@@ -21,14 +21,23 @@ public sealed partial class Cpu8086 {
         this.SetReg8(_AX, this._memory[address]);
       return;
     }
-    this._biosPixels ??= [];
-    var previous = this._biosPixels.GetValueOrDefault((x, y));
+    if (isCga) {
+      this._biosPixels ??= [];
+      var previousCga = this._biosPixels.GetValueOrDefault((x, y));
+      if (!write) {
+        this.SetReg8(_AX, previousCga);
+        return;
+      }
+      var cgaColor = this.Reg8(_AX);
+      this._biosPixels[(x, y)] = (byte)((cgaColor & 0x80) != 0 ? previousCga ^ (cgaColor & 3) : cgaColor & 3);
+      return;
+    }
+    var previous = this.PlanarPixel(x, y);
     if (!write) {
       this.SetReg8(_AX, previous);
       return;
     }
     var color = this.Reg8(_AX);
-    var mask = isCga ? 3 : 15;
-    this._biosPixels[(x, y)] = (byte)((color & 0x80) != 0 ? previous ^ (color & mask) : color & mask);
+    this.SetPlanarPixel(x, y, (byte)((color & 0x80) != 0 ? previous ^ (color & 15) : color & 15));
   }
 }
