@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  pull_request:
-    branches: [main, master]
   # release.yml calls this via `uses: ./.github/workflows/ci.yml` so tag
   # releases run the exact same test matrix as per-PR CI.
   workflow_call: {}

@@ -44,9 +44,12 @@ optional. The full house spec lives in the `Hawkynt/project-template` repo
 
 1. **Before committing**: build and run the test suite locally; iterate until
    green. Update the docs.
-2. **Commit** (rules above) and **push**.
+2. **Commit** (rules above), **push** to a working branch and open a pull request to `main`.
 3. **Wait for CI**: `gh run watch` (or poll `gh run list --branch <branch>`).
    If CI fails, fix it, go to 1.
+   The pull request merges through the **merge train** once its gate run is green — the
+   owner's pull requests automatically, anybody else's after the owner comments `/merge`.
+   Never push to `main`, never merge by hand.
 4. **Wait for the nightly**: on the default branch (`main` — canonical
    everywhere; old-style `master` repos get renamed, never re-adopted), a
    successful CI run triggers `nightly.yml` (builds the validated SHA,
