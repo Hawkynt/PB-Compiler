@@ -99,7 +99,8 @@ public sealed class BackendMetaStatementTests {
 
   [TestCase("$OPTION VRAMPACK OFF", false)]
   [TestCase("$OPTION VRAMPACK ON", true)]
-  [TestCase("'$OPTION VRAMPACK OFF", false)]
+  [TestCase("$OPTION VRAMPACK OFF\n$OPTION VRAMPACK ON", true)]
+  [TestCase("'$OPTION VRAMPACK OFF", true)] // PowerBASIC comments mentioning $OPTION stay comments
   public void Bind_GivenVideoStoreOption_ThenPreprocessorPreservesIndependentPolicy(
       string directive, bool expected) {
     var model = Bind($"""

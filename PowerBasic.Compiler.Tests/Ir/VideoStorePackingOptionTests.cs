@@ -20,7 +20,11 @@ public sealed class VideoStorePackingOptionTests {
     PSET (11,5),2
     PSET (12,5),3
     PSET (13,5),4
-    PRINT POINT(10,5);POINT(11,5);POINT(12,5);POINT(13,5)
+    a% = POINT(10,5)
+    b% = POINT(11,5)
+    c% = POINT(12,5)
+    d% = POINT(13,5)
+    PRINT a%;b%;c%;d%
     END
     """;
 
