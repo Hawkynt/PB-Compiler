@@ -819,17 +819,19 @@ public sealed class PowerBasic35Emitter {
 
   private void WriteLine(LineStmt s) {
     var from = s.From is { } f ? $"({this.Expr(f.X)}, {this.Expr(f.Y)})" : "";
-    var box = s.Box ? (s.Fill ? ", BF" : ", B") : "";
-    var color = s.Color is { } c ? $", {this.Expr(c)}" : (s.Box ? ", " : "");
-    this.Line($"LINE {from}-({this.Expr(s.To.X)}, {this.Expr(s.To.Y)}){color}{box}");
+    var hasBoxOrStyle = s.Box || s.Style is not null;
+    var color = s.Color is { } c ? $", {this.Expr(c)}" : (hasBoxOrStyle ? ", " : "");
+    var box = s.Box ? (s.Fill ? ", BF" : ", B") : (s.Style is not null ? ", " : "");
+    var style = s.Style is { } st ? $", {this.Expr(st)}" : "";
+    this.Line($"LINE {from}-({this.Expr(s.To.X)}, {this.Expr(s.To.Y)}){color}{box}{style}");
   }
 
   private void WriteCircle(CircleStmt s) {
     var sb = new StringBuilder($"CIRCLE ({this.Expr(s.Center.X)}, {this.Expr(s.Center.Y)}), {this.Expr(s.Radius)}");
-    if (s.Color is { } c) sb.Append(", ").Append(this.Expr(c));
-    if (s.Start is { } st) sb.Append(", ").Append(this.Expr(st));
-    if (s.End is { } en) sb.Append(", ").Append(this.Expr(en));
-    if (s.Aspect is { } asp) sb.Append(", ").Append(this.Expr(asp));
+    Expression?[] optional = [s.Color, s.Start, s.End, s.Aspect];
+    var last = Array.FindLastIndex(optional, e => e is not null);
+    for (var i = 0; i <= last; ++i)
+      sb.Append(optional[i] is { } expr ? $", {this.Expr(expr)}" : ", ");
     this.Line(sb.ToString());
   }
 

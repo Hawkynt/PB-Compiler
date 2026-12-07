@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Syntax.Ast;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -356,5 +357,39 @@ public sealed class PowerBasic35EmitterTests {
     var basic = RenderAndRebind("PRINT \"hi\"\n");
     Assert.That(basic, Does.Contain("PRINT \"hi\""));
     Assert.That(basic, Does.Not.Contain("[unsupported:"), "a plain PRINT needs no fallback comment");
+  }
+
+  [Test]
+  public void Render_GivenCircleWithOmittedAnglesAndStyledLine_ThenPreservesPositionalArguments() {
+    const string source = """
+      SCREEN 12
+      LINE (20, 20)-(60, 40), 6, , &HAAAA
+      LINE (20, 20)-(60, 40), , B, &H5555
+      CIRCLE (120, 100), 22, 9, , , 1.5
+      CIRCLE (120, 100), 22, , , , 0.5
+      """;
+    var basic = RenderAndRebind(source, Dialect.Qb45);
+    var reparsed = Parser.Parse(Lexer.Tokenize(basic, "RT.BAS", Dialect.Pb35), "RT.BAS", Dialect.Pb35);
+    var lines = reparsed.Statements.OfType<LineStmt>().ToArray();
+    var circles = reparsed.Statements.OfType<CircleStmt>().ToArray();
+    Assert.Multiple(() => {
+      Assert.That(lines, Has.Length.EqualTo(2));
+      Assert.That(lines[0].Color, Is.Not.Null);
+      Assert.That(lines[0].Box, Is.False);
+      Assert.That(lines[0].Style, Is.Not.Null, "styled LINE must keep its style mask");
+      Assert.That(lines[1].Color, Is.Null);
+      Assert.That(lines[1].Box, Is.True);
+      Assert.That(lines[1].Style, Is.Not.Null, "styled box LINE must keep omitted color and style mask");
+
+      Assert.That(circles, Has.Length.EqualTo(2));
+      Assert.That(circles[0].Color, Is.Not.Null);
+      Assert.That(circles[0].Start, Is.Null, "omitted CIRCLE start angle must stay null");
+      Assert.That(circles[0].End, Is.Null, "omitted CIRCLE end angle must stay null");
+      Assert.That(circles[0].Aspect, Is.Not.Null, "CIRCLE aspect must stay in the aspect slot");
+      Assert.That(circles[1].Color, Is.Null);
+      Assert.That(circles[1].Start, Is.Null);
+      Assert.That(circles[1].End, Is.Null);
+      Assert.That(circles[1].Aspect, Is.Not.Null);
+    });
   }
 }

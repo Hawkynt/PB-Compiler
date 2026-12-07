@@ -18,10 +18,12 @@ namespace PowerBasic.Compiler.Tests.Asm;
 /// folded back to a single short jump wherever the target turns out to be reachable.
 ///
 /// The count below is a byte scan, and a byte scan cannot tell an instruction from a coincidence.
-/// Two matches survive in every graphics image and neither is an instruction: <c>8B 0F</c>
-/// (<c>mov cx,[bx]</c>) followed by <c>8D 77 02</c> (<c>lea si,[bx+2]</c>) straddles a modrm byte
-/// and the next opcode, and <c>7F 0F</c> (<c>jg +15</c>) followed by <c>89 F0</c> (<c>mov ax,si</c>)
-/// straddles a displacement and the next opcode. Two is therefore the floor here, not a remainder.
+/// Three matches survive in graphics images and none is a 386 jump: <c>8B 0F</c> (<c>mov cx,[bx]</c>)
+/// followed by <c>8D 77 02</c> (<c>lea si,[bx+2]</c>) straddles a modrm byte and the next opcode,
+/// <c>7F 0F</c> (<c>jg +15</c>) followed by <c>89 F0</c> (<c>mov ax,si</c>) straddles a displacement
+/// and the next opcode, and <c>EB 0F</c> (<c>jmp +15</c>) followed by <c>80 3E ...</c>
+/// (<c>cmp byte ptr [...], 1</c>) in the planar PAINT fallback straddles a short jump displacement
+/// and the next opcode. Three is therefore the floor here, not a remainder.
 /// </summary>
 [TestFixture]
 public sealed class EightySixOnlyInstructionTests {
@@ -50,14 +52,14 @@ public sealed class EightySixOnlyInstructionTests {
 
   /// <summary>
   /// The graphics runtime is where the long jumps live - its routines are long enough that some
-  /// targets are simply out of a byte's reach. Twelve and eleven real ones before the fix; the two
-  /// that remain are the byte collisions named above.
+  /// targets are simply out of a byte's reach. Twelve and eleven real ones before the fix; the
+  /// matches that remain are the three cross-instruction byte collisions named above.
   /// </summary>
   [TestCase("SCREEN 13\nPAINT (10, 10), 15, 4\nEND\n", TestName = "PAINT carries no 386 jump")]
   [TestCase("SCREEN 13\nCIRCLE (40, 40), 10, 12\nEND\n", TestName = "CIRCLE carries no 386 jump")]
   [TestCase("SCREEN 13\nLINE (0, 0)-(100, 80), 4, BF\nEND\n", TestName = "LINE carries no 386 jump")]
   public void Image_GivenAGraphicsProgram_ThenOnlyTheTwoByteCollisionsMatch(string source) =>
-    Assert.That(Near386JumpBytes(Compile(source, optimize: true)), Is.LessThanOrEqualTo(2));
+    Assert.That(Near386JumpBytes(Compile(source, optimize: true)), Is.LessThanOrEqualTo(3));
 
   /// <summary>
   /// A 386 target keeps the compact encoding: the pair costs a byte, and there is no reason to pay
