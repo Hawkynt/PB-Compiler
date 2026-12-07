@@ -21,9 +21,7 @@
 > executables — written in modern C#, runnable on any 64-bit host, and driven against the
 > original compilers until its programs behave identically, documented bugs and all.
 
-<p align="center">
-  <img src="docs/images/pbc-help.svg" alt="pbc --help: the PB-Compiler command line, listing the dialect, optimizer, back end and emit options" width="798">
-</p>
+![pbc --help: the PB-Compiler command line, listing the dialect, optimizer, back end and emit options](docs/images/pbc-help.svg)
 
 PB-Compiler (`pbc`) reads unmodified BASIC source from the DOS era and emits real
 binaries you can run on actual DOS or in DOSBox:
