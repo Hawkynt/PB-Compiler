@@ -41,11 +41,22 @@ public sealed class GraphicsForegroundTests {
     Assert.That(Run("""
       COLOR 6
       PSET (1, 1)
-      SCREEN 13
+      SCREEN 12
       PSET (2, 2)
       PRINT POINT(1, 1); POINT(2, 2)
       """), Is.EqualTo("0  15"),
-      "SCREEN clears the framebuffer and re-establishes the mode's default foreground");
+      "changing SCREEN modes clears the framebuffer and re-establishes the new mode's default foreground");
+
+  [Test]
+  public void Screen_GivenSameModeRequest_ThenPreservesPixelsAndCurrentForeground() =>
+    Assert.That(Run("""
+      COLOR 6
+      PSET (1, 1)
+      SCREEN 13
+      PSET (2, 2)
+      PRINT POINT(1, 1); POINT(2, 2)
+      """), Is.EqualTo("6  6"),
+      "re-entering the active SCREEN mode preserves display memory and current foreground");
 
   [Test]
   public void Color_GivenAnExplicitPrimitiveColor_ThenExplicitColorStillWins() =>

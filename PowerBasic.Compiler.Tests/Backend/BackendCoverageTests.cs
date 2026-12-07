@@ -748,6 +748,8 @@ public sealed class BackendCoverageTests {
     "SCREENRE.BAS", // PB35 same-mode display preservation
     "SCREENRE.BAS", // GW-BASIC same-mode display preservation
     "SCREENRE.BAS", // QB45 same-mode display preservation
+    "DIFF03.BAS",   // QB45 SCREEN 12 GET/PUT sprite layout
+    "DIFF04.BAS",   // QB45 SCREEN 12 raster and opaque PRINT
     "HIBYTE.BAS",   // string literals keep their bytes above 127
     "INCRLV.BAS",   // INCR / DECR of an array element, a record field and a float
     "INSTRC.BAS",   // INSTR of compile-time needles, short and Horspool
@@ -971,6 +973,8 @@ public sealed class BackendCoverageTests {
     "SCREENRE.BAS",
     "SCREENRE.BAS",
     "SCREENRE.BAS",
+    "DIFF03.BAS",
+    "DIFF04.BAS",
     "HIBYTE.BAS",
     "INCRLV.BAS",
     "INSTRC.BAS",

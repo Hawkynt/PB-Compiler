@@ -201,4 +201,18 @@ public sealed class PlanarGeneralRasterTests {
     var reference = Execute(body, false);
     Assert.That(accelerated.Output, Is.EqualTo(reference.Output));
   }
+
+  [Test]
+  public void Execute_GivenTallEllipseInMode12_ThenMatchesGenuineQuickBasic45Grid() {
+    const string body = """
+      CIRCLE (120, 100), 22, 9, , , 1.5
+      PRINT POINT(120,78);POINT(106,92);POINT(134,92);POINT(106,106);POINT(134,106);POINT(113,120);POINT(127,120)
+      """;
+    var accelerated = Execute(body, true);
+    var reference = Execute(body, false);
+    Assert.Multiple(() => {
+      Assert.That(accelerated.Output.Trim(), Is.EqualTo("9  0  0  9  9  9  9"));
+      Assert.That(reference.Output.Trim(), Is.EqualTo("9  0  0  9  9  9  9"));
+    });
+  }
 }

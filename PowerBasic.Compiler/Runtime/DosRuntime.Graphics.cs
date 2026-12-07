@@ -50,12 +50,70 @@ public sealed partial class DosRuntime {
   private void EmitArc(Assembler asm) {
     var loop = asm.DefineLabel();
     var done = asm.DefineLabel();
+    var afterWalk = asm.DefineLabel();
+    var plotArcPixel = asm.DefineLabel();
+    var plotEllipseQuad = asm.DefineLabel();
+
+    // Shared pixel plot for both the full-ellipse Bresenham walk and the parametric arc walk.
+    // AX = x, BX = y; preserves SI and DI.
+    asm.MarkLabel(plotArcPixel);
+    asm.Mov(Reg.DX, Mem.Word(asm.Lbl("rt_gcolor")));
+    if (this.EnableTargetOptimizations) {
+      var genericPixel = asm.DefineLabel();
+      asm.Cmp(Mem.Byte(asm.Lbl("rt_planar_arc_active")), (Imm)0);
+      asm.Je(genericPixel);
+      asm.Call(asm.Lbl("rt_planar_raster_plot"));
+      asm.Ret();
+      asm.MarkLabel(genericPixel);
+    }
+    asm.Call(this.Pset);
+    asm.Ret();
+
+    // Scale minor axis of (AX = px, BX = py) using QuickBASIC's rounded aspect scaling and plot
+    // all four symmetric quadrant points around (rt_gcx, rt_gcy). Preserves SI and DI.
+    asm.MarkLabel(plotEllipseQuad);
+    asm.Mov(Mem.Word(asm.Lbl("rt_gax")), Reg.AX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_gay")), Reg.BX);
+    {
+      var scaleWide = asm.DefineLabel();
+      var scaled = asm.DefineLabel();
+      asm.Cmp(Mem.Byte(asm.Lbl("rt_arc_tall")), (Imm)0);
+      asm.Je(scaleWide);
+      asm.Fild(Mem.Word(asm.Lbl("rt_gax")));
+      asm.Fdiv(Mem.Qword(asm.Lbl("rt_gaspect")));
+      asm.Fistp(Mem.Word(asm.Lbl("rt_gax")));
+      asm.Jmp(scaled);
+      asm.MarkLabel(scaleWide);
+      asm.Fild(Mem.Word(asm.Lbl("rt_gay")));
+      asm.Fmul(Mem.Qword(asm.Lbl("rt_gaspect")));
+      asm.Fistp(Mem.Word(asm.Lbl("rt_gay")));
+      asm.MarkLabel(scaled);
+    }
+    void PlotQuad(bool negX, bool negY) {
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gcx")));
+      if (negX)
+        asm.Sub(Reg.AX, Mem.Word(asm.Lbl("rt_gax")));
+      else
+        asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gax")));
+      asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_gcy")));
+      if (negY)
+        asm.Sub(Reg.BX, Mem.Word(asm.Lbl("rt_gay")));
+      else
+        asm.Add(Reg.BX, Mem.Word(asm.Lbl("rt_gay")));
+      asm.Call(plotArcPixel);
+    }
+    PlotQuad(false, false);
+    PlotQuad(true, false);
+    PlotQuad(false, true);
+    PlotQuad(true, true);
+    asm.Ret();
 
     this.Arc = asm.MarkLabel("rt_arc");
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
     asm.Push(Reg.CX);
     asm.Push(Reg.DX);
+    asm.Push(Reg.SI);
     asm.Push(Reg.DI);
 
     if (this.EnableTargetOptimizations) {
@@ -141,9 +199,79 @@ public sealed partial class DosRuntime {
       asm.MarkLabel(aspectReady);
     }
 
-    // step = 1/r, guarding a zero radius so a degenerate circle plots its centre and stops
+    // Guard a non-positive radius before pushing anything onto the x87 stack.
     asm.Cmp(Mem.Word(asm.Lbl("rt_gr")), (Imm)0);
-    asm.Jle(done);
+    asm.Jle(afterWalk);
+
+    // Full ellipses (start = 0, end = 2*pi, finite positive aspect, bounded radius) use Microsoft
+    // QuickBASIC / GW-BASIC's exact integer Bresenham circle walk with rounded minor-axis scaling:
+    // symmetric across all four quadrants, gap-free, and pixel-identical to genuine QB 4.5.
+    {
+      var parametric = asm.DefineLabel();
+      var ellipseLoop = asm.DefineLabel();
+      var ellipseShrink = asm.DefineLabel();
+      var ellipseNext = asm.DefineLabel();
+      var twoPiBits = BitConverter.DoubleToInt64Bits(Math.PI * 2);
+
+      asm.Cmp(Mem.Word(asm.Lbl("rt_gr")), 8192);
+      asm.Jg(parametric);
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gastart"), 0));
+      asm.Or(Reg.AX, Mem.Word(asm.Lbl("rt_gastart"), 2));
+      asm.Or(Reg.AX, Mem.Word(asm.Lbl("rt_gastart"), 4));
+      asm.Or(Reg.AX, Mem.Word(asm.Lbl("rt_gastart"), 6));
+      asm.Test(Reg.AX, Reg.AX);
+      asm.Jnz(parametric);
+      for (var word = 0; word < 4; ++word) {
+        var expected = unchecked((short)((twoPiBits >> (word * 16)) & 0xFFFF));
+        asm.Cmp(Mem.Word(asm.Lbl("rt_gaend"), word * 2), (Imm)expected);
+        asm.Jne(parametric);
+      }
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gaspect"), 6));
+      asm.Cmp(Reg.AX, (Imm)0);
+      asm.Jle(parametric);
+      asm.Cmp(Reg.AX, (Imm)0x7FF0);
+      asm.Jge(parametric);
+
+      asm.Xor(Reg.SI, Reg.SI);                              // x = 0
+      asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_gr")));          // y = r
+      asm.Mov(Reg.AX, 1);
+      asm.Sub(Reg.AX, Reg.DI);
+      asm.Mov(Mem.Word(asm.Lbl("rt_gerr")), Reg.AX);        // d = 1 - r
+
+      asm.MarkLabel(ellipseLoop);
+      asm.Cmp(Reg.SI, Reg.DI);
+      asm.Jg(afterWalk);
+
+      asm.Mov(Reg.AX, Reg.SI);
+      asm.Mov(Reg.BX, Reg.DI);
+      asm.Call(plotEllipseQuad);
+      asm.Mov(Reg.AX, Reg.DI);
+      asm.Mov(Reg.BX, Reg.SI);
+      asm.Call(plotEllipseQuad);
+
+      asm.Cmp(Mem.Word(asm.Lbl("rt_gerr")), (Imm)0);
+      asm.Jge(ellipseShrink);
+      asm.Mov(Reg.AX, Reg.SI);
+      asm.Add(Reg.AX, Reg.AX);
+      asm.Add(Reg.AX, 3);
+      asm.Add(Mem.Word(asm.Lbl("rt_gerr")), Reg.AX);
+      asm.Jmp(ellipseNext);
+
+      asm.MarkLabel(ellipseShrink);
+      asm.Mov(Reg.AX, Reg.SI);
+      asm.Sub(Reg.AX, Reg.DI);
+      asm.Add(Reg.AX, Reg.AX);
+      asm.Add(Reg.AX, 5);
+      asm.Add(Mem.Word(asm.Lbl("rt_gerr")), Reg.AX);
+      asm.Dec(Reg.DI);
+
+      asm.MarkLabel(ellipseNext);
+      asm.Inc(Reg.SI);
+      asm.Jmp(ellipseLoop);
+
+      asm.MarkLabel(parametric);
+    }
+
     asm.Fld1();
     asm.Fidiv(Mem.Word(asm.Lbl("rt_gr")));
     asm.Fstp(Mem.Qword(asm.Lbl("rt_gastep")));
@@ -185,25 +313,14 @@ public sealed partial class DosRuntime {
 
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gax")));
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_gay")));
-    asm.Mov(Reg.DX, Mem.Word(asm.Lbl("rt_gcolor")));
-    if (this.EnableTargetOptimizations) {
-      var genericPixel = asm.DefineLabel();
-      var pixelDone = asm.DefineLabel();
-      asm.Cmp(Mem.Byte(asm.Lbl("rt_planar_arc_active")), (Imm)0);
-      asm.Je(genericPixel);
-      asm.Call(asm.Lbl("rt_planar_raster_plot"));
-      asm.Jmp(pixelDone);
-      asm.MarkLabel(genericPixel);
-      asm.Call(this.Pset);
-      asm.MarkLabel(pixelDone);
-    } else
-      asm.Call(this.Pset);
+    asm.Call(plotArcPixel);
 
     asm.Fadd(Mem.Qword(asm.Lbl("rt_gastep")));
     asm.Jmp(loop);
 
     asm.MarkLabel(done);
     asm.Fstp(St.St0);                                      // drop t
+    asm.MarkLabel(afterWalk);
 
     // the last point referenced ends at the centre, as it does after a full CIRCLE
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gcx")));
@@ -220,6 +337,7 @@ public sealed partial class DosRuntime {
     }
 
     asm.Pop(Reg.DI);
+    asm.Pop(Reg.SI);
     asm.Pop(Reg.DX);
     asm.Pop(Reg.CX);
     asm.Pop(Reg.BX);
