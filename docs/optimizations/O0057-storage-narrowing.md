@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — integer and lossless IEEE floating scalar/promoted-phi storage narrowing implemented; observable/global/aggregate storage remains separate |
+| **Status** | 🟡 Partial — integer and lossless IEEE floating scalar/promoted-phi storage narrowing implemented; aggregate and explicitly owned global storage specified below |
 | **Stage** | IR middle end; integer profitability floor supplied by the back end |
 | **IR** | 🟡 `Ir/Passes/StorageNarrowing.cs` — range-proven integers and losslessly-single-representable IEEE floats narrow at storage boundaries while arithmetic stays at source width |
 | **Gate** | `--optimize` |
@@ -160,11 +160,38 @@ those IR boundaries. In particular, `fptrunc` performs the narrowing conversion 
 proof says the narrowing cannot change the represented numerical value. No external
 implementation code was copied or translated.
 
+## Aggregate and global storage contract
+
+- **Must:** narrow fixed homogeneous arrays when every address use is a direct
+  element access, every index is proven in bounds, and every stored value fits
+  the new representation. Recompute the stride at each GEP; never change index
+  evaluation or the width of ordinary arithmetic.
+- **Must:** support zero-initialized scalar and homogeneous array globals only
+  when the module consumer explicitly owns their complete storage layout,
+  including linkage, runtime and backend references. The default is false:
+  the DOS hybrid backend has a second source-level layout and must not opt in.
+  Global storage remains shared across calls; join stores from every function.
+- **Must:** reject escaped addresses, mixed-width accesses, hidden ASM/error
+  paths, initialized globals, unknown indices, and unproven stored values.
+- **Should:** preserve the existing integer target floor and exact IEEE proof.
+- **Won't:** narrow externally observable layouts, packed records or unions
+  without an independent field/layout proof, or approximate floating precision.
+
+Given a private LONG array with stores of -128 through 127, when the target
+allows bytes and all accesses are in bounds, then the allocation is an I8
+array of the same element count, with signed extension at each load.
+Given a private global with stores from several procedures, when the complete
+layout is owned, then the shared cell narrows using the union of their facts.
+Given an unowned global, an escaped array, an out-of-bounds index, or one
+unproven store, when the optimizer runs, then the original layout remains.
+
+The address calculation follows the [LLVM Language Reference](https://llvm.org/docs/LangRef.html#getelementptr-instruction):
+a typed GEP scales its index by the element size. Byte-offset GEPs are accepted
+only when an aligned constant or a proven nonwrapping multiplication by the
+original element size can be recovered. No external code is reused.
+
 ## Still planned
 
-- Wider whole-program/data-layout cases where storage identity is observable; those
-  need their own alias/layout proofs rather than relaxing the scalar safety gate.
-- General aggregate/global storage narrowing where layout and ABI identity are
-  explicitly proven safe.
+- Observable layouts and packed heterogeneous records require independent ABI and field proofs.
 - Approximate floating precision reduction remains [O0347](O0347-mixed-precision.md)
   and requires an explicit error budget rather than O0057's exact round-trip proof.
