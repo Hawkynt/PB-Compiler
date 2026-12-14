@@ -147,12 +147,12 @@ public static class IrLoopDependenceAnalysis {
 
   /// <summary>
   /// Fusion changes the order of first-loop iteration i and second-loop iteration j exactly when
-  /// i > j. Check every conflicting pair in that triangular domain, not just same-iteration aliases.
+  /// firstOffset+i > secondOffset+j. Check every conflicting pair in that triangular domain, not just same-iteration aliases.
   /// Only in-bounds accesses to compiler-owned ordinary storage participate.
   /// </summary>
-  internal static bool CanFuse(IrFunction fn, CountedLoop first, CountedLoop second) {
-    if (first.Trips != second.Trips
-        || !TryFusionAddresses(fn, first, out var a)
+  internal static bool CanFuse(IrFunction fn, CountedLoop first, CountedLoop second,
+      long firstOffset, long secondOffset) {
+    if (!TryFusionAddresses(fn, first, out var a)
         || !TryFusionAddresses(fn, second, out var b))
       return false;
 
@@ -161,7 +161,7 @@ public static class IrLoopDependenceAnalysis {
         if ((!firstAccess.Writes && !secondAccess.Writes)
             || !ReferenceEquals(firstAddress.Root, secondAddress.Root))
           continue;
-        if (HasReversedDependence(firstAddress, secondAddress, first.Trips))
+        if (HasReversedDependence(firstAddress, secondAddress, first.Trips, second.Trips, firstOffset, secondOffset))
           return false;
       }
     return true;
@@ -197,19 +197,36 @@ public static class IrLoopDependenceAnalysis {
     return lo >= 0 && address.Bytes <= size && hi <= size - address.Bytes;
   }
 
-  private static bool HasReversedDependence(AffineAddress first, AffineAddress second, long trips) {
-    if (trips <= 1)
+  private static bool HasReversedDependence(AffineAddress first, AffineAddress second,
+      long firstTrips, long secondTrips, long firstOffset, long secondOffset) {
+    // At fused ordinal t, both bodies keep their source order. Only pairs with firstOffset+i >
+    // secondOffset+j were reordered. For equal strides, solve for d=j-i directly.
+    var distanceLimit = firstOffset - secondOffset;
+    if (firstTrips - 1 + distanceLimit <= 0)
       return false;
-    if (first.Stride == second.Stride)
-      return FindDistances(first, second, trips) is not { } distances || distances.Any(d => d < 0);
+    if (first.Stride == second.Stride) {
+      if (first.Stride == 0)
+        return RangesOverlap(first.Constant, first.Bytes, second.Constant, second.Bytes);
+      for (var delta = 1 - first.Bytes; delta < second.Bytes; ++delta) {
+        var difference = (Int128)first.Constant - second.Constant - delta;
+        if (difference % first.Stride != 0)
+          continue;
+        var distance = difference / first.Stride;
+        if (distance >= 1 - firstTrips && distance < secondTrips && distance < distanceLimit)
+          return true;
+      }
+      return false;
+    }
 
-    // GCD/interval disproof is cheap even for a large domain. If it cannot decide, solve the
-    // triangular domain exactly for small loops; refuse to spend unbounded compilation time.
-    if (FindDistances(first, second, trips) is { Count: 0 })
+    // GCD/interval disproof over the larger domain is conservative for both actual domains.
+    if (FindDistances(first, second, Math.Max(firstTrips, secondTrips)) is { Count: 0 })
       return false;
-    if (trips > 4096)
+    if (secondTrips > 4096)
       return true;
-    for (long j = 0; j < trips - 1; ++j) {
+    for (long j = 0; j < secondTrips; ++j) {
+      var minimum = Math.Max(0, j - distanceLimit + 1);
+      if (minimum >= firstTrips)
+        continue;
       var secondStart = (Int128)second.Constant + (Int128)second.Stride * j;
       for (var delta = 1 - first.Bytes; delta < second.Bytes; ++delta) {
         var difference = secondStart + delta - first.Constant;
@@ -218,8 +235,8 @@ public static class IrLoopDependenceAnalysis {
             return true;
           continue;
         }
-        if (difference % first.Stride == 0 && difference / first.Stride > j
-            && difference / first.Stride < trips)
+        if (difference % first.Stride == 0 && difference / first.Stride >= minimum
+            && difference / first.Stride < firstTrips)
           return true;
       }
     }
