@@ -32,6 +32,25 @@ Field access was already zero-cost: a direct constant-offset memory access.
 The compare widening, the self-copy elision, the self-compare fold and the
 DWORD-wide form each have their own entry (see *Split into* above).
 
+## Requirements (O0015)
+
+- **Must:** Given a non-overlapping whole-record copy that reaches the DOS
+  runtime, when optimization is enabled on an 8086/286 target, then copy
+  `CX / 2` complete words with `REP MOVSW`, followed by `CX mod 2` bytes.
+  Zero-length copies must not access either buffer; odd offsets are legal.
+- **Must:** Given the same copy without optimization, then retain `REP MOVSB`.
+  On optimized 386+ targets retain the existing vector/DWORD path and byte tail.
+- **Must:** Preserve the source, bytes outside the destination, the final
+  SI/DI offsets, exhausted CX, restored DS/ES and the forward-copy convention.
+- **Should:** Reuse the existing target-aware copy emitter without changing
+  other callers' pre-386 behavior (in particular, string copies).
+- **Could:** Refine the cost threshold for small block copies separately.
+- **Won't:** Implement the independently tracked compare and identity passes
+  or change the IR scalarization budget here.
+
+The instruction semantics are from the [Intel MOVS instruction reference](https://intel.github.io/SDM/instruction/MOVS-MOVSB-MOVSW-MOVSD-MOVSQ.html).
+No external implementation code is required.
+
 ## Sample
 
 ```basic
