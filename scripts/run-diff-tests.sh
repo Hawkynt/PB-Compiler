@@ -230,9 +230,17 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
   local t name
   for t in "$@"; do
     name=$(basename "$t"); name="${name%.*}"
+    local shared=0
+    if [[ "$t" == tests/diff-shared/* ]]; then shared=1; fi
 
     # --- genuine oracle: compile AND run inside DOSBox ----------------------
-    cp "$t" "build/diff/$label/real/T.BAS"
+    # Shared batteries use portable, numbered BASIC with END. Interpreter oracles
+    # must return to DOS rather than to their command prompt.
+    if [ "$shared" = 1 ] && [ -n "$interp" ]; then
+      sed -E 's/^([0-9]+ )END$/\1SYSTEM/' "$t" > "build/diff/$label/real/T.BAS"
+    else
+      cp "$t" "build/diff/$label/real/T.BAS"
+    fi
     rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE"
     {
       echo "[sdl]"
@@ -268,11 +276,13 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     fi
 
     # --- our compiler: compile on host, run inside DOSBox -------------------
-    cp "$t" "build/diff/$label/ours/T.BAS"
+    cp "build/diff/$label/real/T.BAS" "build/diff/$label/ours/T.BAS"
     rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
-    if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
+    local direct_flags=("${flags[@]}")
+    if [ "$shared" = 1 ]; then direct_flags+=(--no-optimize); fi
+    if ! $PBC_OURS ${direct_flags[@]+"${direct_flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
       echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
     fi
     {
@@ -302,6 +312,28 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "FAIL  $label/$name (output differs from genuine $label)"
       { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
       fail=1
+    fi
+
+    # Shared batteries also compare the optimized build in the ORIGINAL dialect,
+    # not only the optimized PB35 round-trip below.
+    if [ "$shared" = 1 ]; then
+      local od="build/diff/$label/ours"
+      rm -f "$od/RESULT.TXT" "$od/T.EXE"
+      if ! $PBC_OURS ${flags[@]+"${flags[@]}"} --optimize "$od/T.BAS" -O "$od/T.EXE" > "$od/optcomp.txt" 2>&1; then
+        echo "FAIL  $label/$name (optimized compile)"; sed 's/^/      /' "$od/optcomp.txt"; fail=1; continue
+      fi
+      if ! run_dosbox "build/diff/$label/ours.conf" "$od" || [ ! -f "$od/RESULT.TXT" ]; then
+        echo "FAIL  $label/$name (optimized EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$label/$name/optimized" "$od" "build/diff/$label/ours.conf"
+        fail=1; continue
+      fi
+      if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") >/dev/null; then
+        echo "PASS  $label/$name (optimized identical to genuine $label)"
+      else
+        echo "FAIL  $label/$name (optimized output differs from genuine $label)"
+        { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
+        fail=1
+      fi
     fi
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
@@ -344,7 +376,7 @@ shopt -s nullglob
 # --- main battery: PB 3.5 (the default dialect) ------------------------------
 PB35="${PB35_DIR:-tools/pb35}"
 if [ -f "$PB35/PBC.EXE" ]; then
-  tests=( tests/diff/*.BAS tests/diff/*.bas )
+  tests=( tests/diff/*.BAS tests/diff/*.bas tests/diff-shared/*.BAS tests/diff-shared/*.bas )
   [ ${#tests[@]} -gt 0 ] || { echo "::error::no tests/diff/*.BAS"; exit 1; }
   rm -rf build/diff && mkdir -p build/diff
   run_battery "$PB35" "" "${tests[@]}"
@@ -366,7 +398,7 @@ for dir in tests/diff/*/; do
   [ "$dialect" = "pb36" ] && continue # pb36 runs against the pb35 oracle above
   var="$(echo "$dialect" | tr '[:lower:]' '[:upper:]')_DIR"
   oracle="${!var:-tools/$dialect}"
-  dtests=( "$dir"*.BAS "$dir"*.bas )
+  dtests=( "$dir"*.BAS "$dir"*.bas tests/diff-shared/*.BAS tests/diff-shared/*.bas )
   [ ${#dtests[@]} -gt 0 ] || continue
   if [ -f "$oracle/PBC.EXE" ] \
      || { [ -f "$dir/oracle.conf" ] && [ -d "$oracle" ]; } \
