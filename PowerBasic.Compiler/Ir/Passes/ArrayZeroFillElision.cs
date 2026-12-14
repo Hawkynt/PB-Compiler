@@ -75,7 +75,7 @@ public static class ArrayZeroFillElision {
 
     var elementWrite = FindElementWrite(loop, allocation, dataCell);
     if (elementWrite is null
-        || !TryElementAddress(elementWrite.Pointer, allocation, dataCell, loop.CounterSlot,
+        || !TryElementAddress(elementWrite, allocation, dataCell, loop.CounterSlot,
           preheader, out var lower, out var lowerCell, out var elementBytes)
         || lowerCell is not null && loop.Body.SelectMany(block => block.Instructions).OfType<IrStore>()
           .Any(store => ReferenceEquals(store.Pointer, lowerCell))
@@ -111,7 +111,7 @@ public static class ArrayZeroFillElision {
   }
 
   private static bool IsSafeInstruction(IrInstruction instruction, IrCall allocation, IrAlloca dataCell) {
-    if (instruction is IrCall or IrRaise or IrInlineAsm)
+    if (instruction is IrCall or IrInlineAsm)
       return false;
     // The fresh pointer may be used for element addressing, but not stored, returned, cast into
     // an integer or otherwise exposed before the fill. Reads of the candidate itself are forbidden.
@@ -161,6 +161,7 @@ public static class ArrayZeroFillElision {
         || limit.Pointer is not IrAlloca { Count: 1 }
         || !ReferenceEquals(counter.Parent, header) || !ReferenceEquals(limit.Parent, header)
         || !ReferenceEquals(compare.Parent, header)
+        || header.Instructions.Count != 4
         || !header.Instructions.All(instruction => instruction is IrLoad or IrCmp or IrCondBr))
       return false;
 
@@ -202,18 +203,20 @@ public static class ArrayZeroFillElision {
       .Where(store => ReferenceEquals(store.Pointer, counterSlot)).ToList();
     if (stores.Count != 1 || stores[0].Value is not IrBinary { Op: IrBinaryOp.Add } add)
       return false;
-    return ValueFromSlot(add.Lhs, counterSlot) && add.Rhs is IrConstantInt { Value: 1 }
-      || ValueFromSlot(add.Rhs, counterSlot) && add.Lhs is IrConstantInt { Value: 1 };
+    return ValueFromSlot(add.Lhs, counterSlot, latch) && add.Rhs is IrConstantInt { Value: 1 }
+      || ValueFromSlot(add.Rhs, counterSlot, latch) && add.Lhs is IrConstantInt { Value: 1 };
   }
 
-  private static bool TryElementAddress(IrValue pointer, IrCall allocation, IrValue dataCell,
+  private static bool TryElementAddress(IrStore write, IrCall allocation, IrValue dataCell,
       IrValue counterSlot, IrBasicBlock preheader, out IrValue lower, out IrValue? lowerCell, out long elementBytes) {
     lower = null!;
     lowerCell = null;
     elementBytes = 0;
-    if (pointer is not IrGep { ElementType: null } gep
+    if (write.Pointer is not IrGep { ElementType: null } gep
+        || !ReferenceEquals(gep.Parent, write.Parent)
         || !ReferenceEquals(gep.BasePtr, allocation)
-          && !(gep.BasePtr is IrLoad load && ReferenceEquals(load.Pointer, dataCell)))
+          && !(gep.BasePtr is IrLoad load && ReferenceEquals(load.Pointer, dataCell)
+            && ReferenceEquals(load.Parent, gep.Parent)))
       return false;
 
     IrValue relative = gep.ByteOffset;
@@ -229,16 +232,17 @@ public static class ArrayZeroFillElision {
     }
 
     if (relative is IrBinary { Op: IrBinaryOp.Sub } subtract
-        && ValueFromSlot(subtract.Lhs, counterSlot)) {
+        && ValueFromSlot(subtract.Lhs, counterSlot, gep.Parent!)) {
       lower = StripWideningCast(subtract.Rhs);
       if (lower is IrLoad descriptorLoad) {
         lowerCell = descriptorLoad.Pointer;
-        if (lowerCell is not IrAlloca { Count: 1 } || !TryFindStoredValue(preheader, lowerCell, out lower))
+        if (lowerCell is not IrAlloca { Count: 1 } || !ReferenceEquals(descriptorLoad.Parent, gep.Parent)
+            || !TryFindStoredValue(preheader, lowerCell, out lower))
           return false;
       }
       return elementBytes > 0;
     }
-    if (ValueFromSlot(relative, counterSlot)) {
+    if (ValueFromSlot(relative, counterSlot, gep.Parent!)) {
       lower = new IrConstantInt(IrType.I32, 0);
       return elementBytes > 0;
     }
@@ -304,9 +308,9 @@ public static class ArrayZeroFillElision {
     return value;
   }
 
-  private static bool ValueFromSlot(IrValue value, IrValue slot) {
+  private static bool ValueFromSlot(IrValue value, IrValue slot, IrBasicBlock block) {
     value = StripWideningCast(value);
-    return value is IrLoad load && ReferenceEquals(load.Pointer, slot);
+    return value is IrLoad load && ReferenceEquals(load.Pointer, slot) && ReferenceEquals(load.Parent, block);
   }
 
   private static IrValue StripWideningCast(IrValue value) {
