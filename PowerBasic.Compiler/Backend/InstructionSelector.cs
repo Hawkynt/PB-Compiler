@@ -875,7 +875,7 @@ public sealed partial class InstructionSelector {
     if (!TryMapBinary(bin.Op, out var opcode))
       return this.Decline($"binary: {bin.Op}");   // 16-bit unsigned divide / remainder
     if (IsQuad(bin.Type))
-      return this.SelectQwordBinary(bin, opcode);
+      return this.TrySelectUnsignedLongMulHigh(bin) || this.SelectQwordBinary(bin, opcode);
     if (IsWide(bin.Type))
       return this.SelectWideBinary(bin, opcode, block);
     if (opcode == MOpcode.Imul && this.TryDecomposeConstantMultiply(bin))
@@ -2877,6 +2877,8 @@ public sealed partial class InstructionSelector {
   private bool SelectCast(IrCast cast, MBlock block) {
     var from = cast.Value.Type;
     var to = cast.Type;
+    if (this._target.Optimize && IsReciprocalLongExtension(cast))
+      return true;
     switch (cast.Op) {
       // BASIC's comparison result is already -1/0 in a full word, so widening it to i16 is nothing
       case IrCastOp.SExt when from.IsBool && to.IsInteger && to.Bits == 16 && this._vregs.TryGetValue(cast.Value, out var truth): {

@@ -199,9 +199,8 @@ public static class VerifiedArithmeticLowering {
   }
 
   /// <summary>
-  /// Computes the upper half of the full unsigned product. A 32-bit product is assembled from
-  /// four 16-bit limb products so targets without a 64-bit register can select it too.
-  /// The cross-product low halves and p00's high half sum to at most 3 * 65535.
+  /// Computes the upper half of the full unsigned product. A 32-bit product is spelled as
+  /// a widened product, so targets can select the high half directly.
   /// </summary>
   private static IrValue MultiplyHighUnsigned(IrInstruction before, IrValue value, uint magic) {
     if (value.Type.Bits == 16) {
@@ -210,23 +209,10 @@ public static class VerifiedArithmeticLowering {
       return Cast(before, IrCastOp.Trunc, LogicalShift(before, product, 16), value.Type);
     }
 
-    var type = value.Type;
-    var lo = Cast(before, IrCastOp.ZExt, Cast(before, IrCastOp.Trunc, value, IrType.I16), type);
-    var hi = Cast(before, IrCastOp.ZExt,
-      Cast(before, IrCastOp.Trunc, Emit(before, IrBinaryOp.LShr, value, C(type, 16)), IrType.I16), type);
-    var ml = C(type, magic & ushort.MaxValue);
-    var mh = C(type, magic >> 16);
-    var p00 = Emit(before, IrBinaryOp.Mul, lo, ml);
-    var p01 = Emit(before, IrBinaryOp.Mul, lo, mh);
-    var p10 = Emit(before, IrBinaryOp.Mul, hi, ml);
-    var p11 = Emit(before, IrBinaryOp.Mul, hi, mh);
-
-    IrValue Upper(IrValue product) => Emit(before, IrBinaryOp.LShr, product, C(type, 16));
-    IrValue Lower(IrValue product) => Emit(before, IrBinaryOp.And, product, C(type, ushort.MaxValue));
-    IrValue Add(IrValue left, IrValue right) => Emit(before, IrBinaryOp.Add, left, right);
-
-    var carry = Upper(Add(Add(Upper(p00), Lower(p01)), Lower(p10)));
-    return Add(Add(Add(p11, Upper(p01)), Upper(p10)), carry);
+    var wide = IrType.I64;
+    var widened = Cast(before, IrCastOp.ZExt, value, wide);
+    var fullProduct = Emit(before, IrBinaryOp.Mul, widened, C(wide, magic));
+    return Cast(before, IrCastOp.Trunc, LogicalShift(before, fullProduct, 32), value.Type);
   }
 
   /// <summary>Logical shifts past a whole word need only the high word on a 16-bit target.</summary>

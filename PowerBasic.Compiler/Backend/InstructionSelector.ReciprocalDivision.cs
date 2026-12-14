@@ -101,4 +101,121 @@ public sealed partial class InstructionSelector {
 
     return (extend.Value, checked((short)constant.Value), highShift, truncate);
   }
+  /// <summary>
+  /// The exact unsigned 32-bit high half: trunc(lshr(mul(zext(x), magic), 32)).
+  /// Consume only the product/shift/truncation, never an independently used widening.
+  /// </summary>
+  private static (IrCast Extend, uint Magic, IrBinary Shift, IrCast Truncate)? UnsignedLongMulHighShape(
+      IrBinary multiply) {
+    if (multiply.Op != IrBinaryOp.Mul || multiply.Type is not { IsInteger: true, Bits: 64 }
+        || multiply.Users.Count != 1)
+      return null;
+    var extend = multiply.Lhs as IrCast ?? multiply.Rhs as IrCast;
+    var constant = multiply.Lhs as IrConstantInt ?? multiply.Rhs as IrConstantInt;
+    if (extend is not { Op: IrCastOp.ZExt, Value.Type: { IsInteger: true, Bits: 32 } }
+        || constant is not { Value: >= 0 and <= uint.MaxValue }
+        || multiply.Users.Single() is not IrBinary {
+          Op: IrBinaryOp.LShr, Rhs: IrConstantInt { Value: 32 }, Users.Count: 1
+        } shift || !ReferenceEquals(shift.Lhs, multiply)
+        || shift.Users.Single() is not IrCast { Op: IrCastOp.Trunc, Type: { IsInteger: true, Bits: 32 } } trunc
+        || !ReferenceEquals(trunc.Value, shift)
+        || !ReferenceEquals(multiply.Parent, shift.Parent) || !ReferenceEquals(multiply.Parent, trunc.Parent))
+      return null;
+    return (extend, (uint)constant.Value, shift, trunc);
+  }
+
+  private static bool IsReciprocalLongExtension(IrCast cast)
+    => cast.Op == IrCastOp.ZExt && cast.Type.Bits == 64 && cast.Users.Count > 0
+      && cast.Users.All(user => user is IrBinary binary && UnsignedLongMulHighShape(binary) is { } shape
+        && ReferenceEquals(shape.Extend, cast));
+
+  private bool TrySelectUnsignedLongMulHigh(IrBinary multiply) {
+    if (!this._target.Optimize || UnsignedLongMulHighShape(multiply) is not { } shape
+        || !this.TryOperandPair(shape.Extend.Value, out var low, out var high))
+      return false;
+    this._consumed.Add(shape.Shift);
+    this._consumed.Add(shape.Truncate);
+
+    // Stage both source words before pinning the accumulator. The frame cells also avoid keeping
+    // four overlapping product pairs and carry temporaries live across the accumulator multiplies.
+    var slot = this._function.StackSlots.Count;
+    this._function.StackSlots.Add(10);
+    var sourceLow = new MOperand.StackSlot(slot, MRegSize.Word);
+    var sourceHigh = new MOperand.StackSlot(slot, MRegSize.Word, 2);
+    this.StoreWord(sourceLow, low);
+    this.StoreWord(sourceHigh, high);
+
+    if (this._target.Cpu386OrLater) {
+      this.SelectNativeLongMulHigh(slot, shape.Magic, shape.Truncate);
+      return true;
+    }
+
+    var middle = new MOperand.StackSlot(slot, MRegSize.Word, 4);
+    var resultLow = new MOperand.StackSlot(slot, MRegSize.Word, 6);
+    var resultHigh = new MOperand.StackSlot(slot, MRegSize.Word, 8);
+    var ax = Pinned(Reg.AX);
+    var dx = Pinned(Reg.DX);
+    var factor = Pinned(Reg.CX);
+    Reg[] pinned = [Reg.AX, Reg.DX, Reg.CX];
+    var zero = new MOperand.Immediate(0);
+
+    void Product(MOperand source, ushort word) {
+      var immediate = new MOperand.Immediate(unchecked((short)word));
+      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [factor, immediate],
+        MovEffect(factor, immediate), clobbers: pinned));
+      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [ax, source],
+        MovEffect(ax, source), clobbers: pinned));
+      this._current.Instructions.Add(new MInstr(MOpcode.Mul, [factor],
+        new MInstrEffect([], [0], false, true, false, false), clobbers: pinned));
+    }
+
+    void Accumulate(MOpcode opcode, MOperand cell, MOperand value) =>
+      this._current.Instructions.Add(new MInstr(opcode, [cell, value],
+        new MInstrEffect([], value is MOperand.Register ? [1] : [], opcode == MOpcode.Adc,
+          true, true, true)));
+
+    // Accumulate the three upper limbs of the schoolbook product. Each ADC carries the
+    // preceding ADD into the next word. The discarded bottom limb cannot affect them.
+    var ml = (ushort)shape.Magic;
+    var mh = (ushort)(shape.Magic >> 16);
+    Product(sourceLow, ml);
+    this.StoreWord(middle, dx);
+    this.StoreWord(resultLow, zero);
+    this.StoreWord(resultHigh, zero);
+    Product(sourceLow, mh);
+    Accumulate(MOpcode.Add, middle, ax);
+    Accumulate(MOpcode.Adc, resultLow, dx);
+    Accumulate(MOpcode.Adc, resultHigh, zero);
+    Product(sourceHigh, ml);
+    Accumulate(MOpcode.Add, middle, ax);
+    Accumulate(MOpcode.Adc, resultLow, dx);
+    Accumulate(MOpcode.Adc, resultHigh, zero);
+    Product(sourceHigh, mh);
+    Accumulate(MOpcode.Add, resultLow, ax);
+    Accumulate(MOpcode.Adc, resultHigh, dx);
+
+    var (lo, hi) = this.FreshPair(shape.Truncate);
+    this.LoadWord(lo, resultLow);
+    this.LoadWord(hi, resultHigh);
+    return true;
+  }
+
+  private void SelectNativeLongMulHigh(int slot, uint magic, IrCast truncate) {
+    var eax = new MOperand.Register(MReg.Physical_(Reg.EAX, MRegSize.Dword));
+    var ecx = new MOperand.Register(MReg.Physical_(Reg.ECX, MRegSize.Dword));
+    var edx = new MOperand.Register(MReg.Physical_(Reg.EDX, MRegSize.Dword));
+    Reg[] pinned = [Reg.AX, Reg.CX, Reg.DX];
+    var cell = new MOperand.StackSlot(slot, MRegSize.Dword);
+    var immediate = new MOperand.Immediate(unchecked((int)magic));
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [ecx, immediate],
+      MovEffect(ecx, immediate), clobbers: pinned));
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [eax, cell],
+      MovEffect(eax, cell), clobbers: pinned));
+    this._current.Instructions.Add(new MInstr(MOpcode.Mul, [ecx],
+      new MInstrEffect([], [0], false, true, false, false), clobbers: pinned));
+    this.StoreWord(cell, edx);
+    var (lo, hi) = this.FreshPair(truncate);
+    this.LoadWord(lo, new MOperand.StackSlot(slot, MRegSize.Word));
+    this.LoadWord(hi, new MOperand.StackSlot(slot, MRegSize.Word, 2));
+  }
 }

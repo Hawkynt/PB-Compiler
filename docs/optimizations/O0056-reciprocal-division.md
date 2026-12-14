@@ -95,10 +95,10 @@ a divide to implement the reciprocal; compute the remainder as the original
 dividend minus quotient times the original divisor, in its original width.
 
 **Should:** use ordinary target-independent casts, multiplications and shifts.
-For the 32-bit high half, four unsigned 16-bit limb products and carry
-propagation spell an exact 32-by-32-to-64 product without depending on a
-target's support for a 64-bit integer register. The x86 selector should
-recognize the widened word products and emit accumulator MUL/IMUL. No new
+For the 32-bit high half, a zero-extended 64-bit product followed by a
+logical shift and truncation exposes the exact high half. The x86 selector
+uses one 32-bit accumulator MUL on 386+, or four unsigned word products
+and a three-word carry chain in frame cells on 8086. No new
 runtime ABI or dependencies are required. Actual speed and code size vary
 by target and are not correctness criteria.
 
