@@ -1,0 +1,79 @@
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
+
+namespace PowerBasic.Compiler.Tests.Ir;
+
+[TestFixture]
+public sealed class AggregateNestedAddressTests {
+
+  [Test]
+  public void Run_GivenIndependentNestedConstantAddresses_WhenScalarized_ThenTypedSlotsReplaceBacking() {
+    var fn = new IrFunction("probe", IrType.I16);
+    var entry = fn.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var backing = entry.Append(new IrAlloca(IrType.I8) { Count = 8 });
+    var nested = builder.Gep(backing, IrBuilder.ConstI32(2));
+    var field = builder.Gep(nested, IrBuilder.ConstI32(2));
+    builder.Store(new IrConstantInt(IrType.I16, 7), field);
+    builder.Store(new IrConstantInt(IrType.I32, 9), backing);
+    builder.Ret(builder.Load(IrType.I16, field));
+
+    Assert.That(ScalarReplaceAggregates.Run(fn), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(fn.AllInstructions.OfType<IrGep>(), Is.Empty);
+      Assert.That(fn.AllInstructions.OfType<IrAlloca>().Select(a => a.Allocated),
+        Is.EquivalentTo(new[] { IrType.I16, IrType.I32 }));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [TestCase("escape")]
+  [TestCase("overlap")]
+  [TestCase("outside")]
+  public void Run_GivenUnprovenNestedAddress_WhenScalarized_ThenBackingRemains(string reason) {
+    var fn = new IrFunction("probe", IrType.I16);
+    var entry = fn.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var backing = entry.Append(new IrAlloca(IrType.I8) { Count = 8 });
+    var nested = builder.Gep(backing, IrBuilder.ConstI32(reason == "outside" ? 9 : 2));
+    var field = builder.Gep(nested, IrBuilder.ConstI32(reason == "outside" ? -5 : 2));
+    builder.Store(new IrConstantInt(IrType.I16, 7), field);
+    if (reason == "escape") {
+      var observer = new IrFunction("observe", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
+      builder.Call(IrType.Void, observer, field);
+    }
+    if (reason == "overlap")
+      builder.Store(new IrConstantInt(IrType.I32, 9), builder.Gep(backing, IrBuilder.ConstI32(3)));
+    builder.Ret(builder.Load(IrType.I16, field));
+
+    Assert.That(ScalarReplaceAggregates.Run(fn), Is.Zero);
+    Assert.That(fn.AllInstructions.Contains(backing), Is.True);
+  }
+
+  [Test]
+  public void BlockScalarization_GivenNestedDestinationRead_WhenRun_ThenOnlyThatRegionIsCopied() {
+    var fn = new IrFunction("probe", IrType.I16);
+    var entry = fn.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var source = entry.Append(new IrAlloca(IrType.I8) { Count = 8 });
+    var destination = entry.Append(new IrAlloca(IrType.I8) { Count = 8 });
+    var copy = new IrFunction("llvm.memcpy.p0.p0.i32", IrType.Void, [
+      new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1),
+      new IrArgument(IrType.I32, 2), new IrArgument(IrType.I1, 3),
+    ]);
+    builder.Store(new IrConstantInt(IrType.I16, 7), builder.Gep(source, IrBuilder.ConstI32(4)));
+    builder.Call(IrType.Void, copy, destination, source, IrBuilder.ConstI32(8), IrBuilder.ConstBool(false));
+    var nested = builder.Gep(destination, IrBuilder.ConstI32(2));
+    var field = builder.Gep(nested, IrBuilder.ConstI32(2));
+    builder.Ret(builder.Load(IrType.I16, field));
+
+    Assert.That(ScalarReplaceAggregates.Run(fn), Is.EqualTo(3));
+    Assert.Multiple(() => {
+      Assert.That(fn.AllInstructions.OfType<IrCall>(), Is.Empty);
+      Assert.That(fn.AllInstructions.OfType<IrGep>(), Is.Empty);
+      Assert.That(fn.AllInstructions.OfType<IrAlloca>().All(a => a.Allocated == IrType.I16 && a.Count == 1),
+        Is.True);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+}
