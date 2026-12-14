@@ -272,37 +272,49 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
-    if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
-      echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
-    fi
-    {
-      echo "[sdl]"
-      echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
-      echo "window_position = -10000,-10000" # dosbox-staging key
-      echo "[cpu]"; echo "core=auto"; echo "cycles=max"
-      echo "[dosbox]"; echo "ems=true"
-      echo "[autoexec]"
-      echo "mount c \"$(winpath "build/diff/$label/ours")\""
-      echo "c:"
-      echo "T.EXE"
-      echo "echo ok > DONE.TXT"
-      echo "exit"
-    } > "build/diff/$label/ours.conf"
-    if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
-      echo "FAIL  $label/$name (our EXE produced no RESULT.TXT)"
-      diff_capture_failure "$diagnosticsRoot/$label/$name/direct" \
-        "build/diff/$label/ours" "build/diff/$label/ours.conf"
-      fail=1; continue
-    fi
+    local modes=("") mode variant
+    # O0098 needs both direct optimizer modes against the very same vintage output.
+    [ "$name" = "SELCLUS" ] && modes=(off speed)
+    for mode in "${modes[@]}"; do
+      local variant_flags=("${flags[@]}")
+      variant="$name"
+      case "$mode" in
+        off) variant_flags+=(--no-optimize); variant="$name-off" ;;
+        speed) variant_flags+=(--optimize -OZF); variant="$name-speed" ;;
+      esac
+      rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
+      if ! $PBC_OURS ${variant_flags[@]+"${variant_flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
+        echo "FAIL  $label/$variant (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
+      fi
+      {
+        echo "[sdl]"
+        echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
+        echo "window_position = -10000,-10000" # dosbox-staging key
+        echo "[cpu]"; echo "core=auto"; echo "cycles=max"
+        echo "[dosbox]"; echo "ems=true"
+        echo "[autoexec]"
+        echo "mount c \"$(winpath "build/diff/$label/ours")\""
+        echo "c:"
+        echo "T.EXE"
+        echo "echo ok > DONE.TXT"
+        echo "exit"
+      } > "build/diff/$label/ours.conf"
+      if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
+        echo "FAIL  $label/$variant (our EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$label/$variant/direct" \
+          "build/diff/$label/ours" "build/diff/$label/ours.conf"
+        fail=1; continue
+      fi
 
-    # --- compare -------------------------------------------------------------
-    if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
-      echo "PASS  $label/$name (identical to genuine $label)"
-    else
-      echo "FAIL  $label/$name (output differs from genuine $label)"
-      { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
-      fail=1
-    fi
+      # --- compare -------------------------------------------------------------
+      if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
+        echo "PASS  $label/$variant (identical to genuine $label)"
+      else
+        echo "FAIL  $label/$variant (output differs from genuine $label)"
+        { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
+        fail=1
+      fi
+    done
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the
@@ -368,6 +380,18 @@ for dir in tests/diff/*/; do
   oracle="${!var:-tools/$dialect}"
   dtests=( "$dir"*.BAS "$dir"*.bas )
   [ ${#dtests[@]} -gt 0 ] || continue
+  # Share the SELECT cluster oracle fixture rather than maintain one copy per dialect.
+  # BASICA/GW have no SELECT CASE. Old Microsoft compilers need line numbers and
+  # their interpreter needs SYSTEM to return control to the DOSBox harness.
+  case "$dialect" in
+    basica|gw) ;;
+    qb*|pds*)
+      mkdir -p build/diff/shared
+      awk '{ if ($0 == "END") $0 = "SYSTEM"; print NR * 10, $0 }' tests/diff/SELCLUS.BAS > build/diff/shared/SELCLUS.BAS
+      dtests+=(build/diff/shared/SELCLUS.BAS)
+      ;;
+    *) dtests+=(tests/diff/SELCLUS.BAS) ;;
+  esac
   if [ -f "$oracle/PBC.EXE" ] \
      || { [ -f "$dir/oracle.conf" ] && [ -d "$oracle" ]; } \
      || { [ -f "$dir/oracle.interpreter" ] && [ -d "$oracle" ] && [ -n "$(ls -A "$oracle" 2>/dev/null)" ]; }; then
