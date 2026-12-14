@@ -51,6 +51,34 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     this.Objective = objective;
   }
 
+  /// <summary>
+  /// O0099: chooses a bit-test over an eligible dense table for a scattered set reaching one arm.
+  /// The span includes holes and both endpoints; the caller checks density and destination count.
+  /// </summary>
+  public bool PreferBitTestDispatch(int span) {
+    if (span is < 5 or > 32 || (span > 16 && this.Tier < CpuTier.I80386))
+      return false;
+
+    if (this.Objective == CostObjective.Size) {
+      // Common normalization and bounds check cancel. Include the outgoing branches in the mask
+      // budget and the actual embedded data in the table budget (two slots: member and default).
+      var maskBytes = span <= 16 ? 15 : 22;
+      var tableBytes = 12 + span + 4;
+      return maskBytes < tableBytes;
+    }
+
+    if (this.Objective != CostObjective.Speed)
+      return false;
+    if (this.Tier != CpuTier.I8086)
+      return true; // later cores retain the mask preference: no indexed load or indirect transfer
+
+    // Intel 8086 timings: register SHR CL is 8 + 4 per count, and JMP [BX+disp] is 18 + 9 EA.
+    // Compare worst-case member paths after the shared guard; an early-out costs the same.
+    var maskCycles = 2 + 4 + 8 + 4 * (span - 1) + 4 + 16;
+    const int tableCycles = 2 + 2 + 18 + 9;
+    return maskCycles < tableCycles;
+  }
+
   /// <summary>True while the machine has no dynamic branch predictor - every conditional branch resolves the
   /// same whether taken or not, so a not-taken branch is nearly free and branchless mask arithmetic buys
   /// nothing but extra bytes. The 8086/286/386 are all statically, cheaply mispredicted; the 486 gains a

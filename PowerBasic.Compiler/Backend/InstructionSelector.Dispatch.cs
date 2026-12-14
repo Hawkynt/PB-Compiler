@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 
 namespace PowerBasic.Compiler.Backend;
@@ -22,7 +23,7 @@ namespace PowerBasic.Compiler.Backend;
 /// <para>
 /// <b>The shapes are tried cheapest-answer-first</b>, and the order is what makes each one's gate
 /// simple: a contiguous run to one arm is a range and never anything else; a scattered set to one arm
-/// is a mask; several arms over a small span are a table; a wide span whose values separate under a low
+/// is a mask or a table according to target cost; several arms over a small span are a table; a wide span whose values separate under a low
 /// bit mask is a hash; a many-case set no constant-time shape can cover is a balanced tree. Anything
 /// left falls through to the compare chain, which is what the selector already did and remains the
 /// right answer for a few cases.
@@ -39,10 +40,9 @@ namespace PowerBasic.Compiler.Backend;
 /// </para>
 ///
 /// <para>
-/// <b>What is deliberately not here.</b> A sparse 32-bit subject still dispatches through the existing
-/// high/low compare chain: the tree below compares a 16-bit value, while a LONG needs a sign-extension
-/// guard before that is sound. Dense LONG sets do have a table path because subtracting the minimum
-/// reduces their bounded window to a guarded word index.
+/// <b>What is deliberately not here.</b> A 32-bit subject outside a bounded window still dispatches
+/// through the existing high/low compare chain. Bounded LONG sets can use a table or mask
+/// after subtracting the minimum from both words.
 /// </para>
 /// </summary>
 public sealed partial class InstructionSelector {
@@ -72,6 +72,7 @@ public sealed partial class InstructionSelector {
   // the registers each shape works in; a value live across the dispatch must avoid exactly these
   private static readonly IReadOnlyList<Reg> _rangeRegisters = [Reg.AX];
   private static readonly IReadOnlyList<Reg> _maskRegisters = [Reg.AX, Reg.CX];
+  private static readonly IReadOnlyList<Reg> _wideMaskRegisters = [Reg.AX, Reg.CX, Reg.DX];
   private static readonly IReadOnlyList<Reg> _tableRegisters = [Reg.AX, Reg.BX];
   private static readonly IReadOnlyList<Reg> _wideTableRegisters = [Reg.AX, Reg.BX, Reg.DX];
   private static readonly IReadOnlyList<Reg> _hashRegisters = [Reg.AX, Reg.BX, Reg.CX];
@@ -103,7 +104,8 @@ public sealed partial class InstructionSelector {
     var targets = arms.Select(a => a.Target).Distinct(System.StringComparer.Ordinal).ToList();
 
     var selected = sw.Condition.Type.Bits == 32
-      ? this.TryWideTableDispatch(sw.Condition, arms, min, max, span, fallback)
+      ? this.TryWideMaskDispatch(sw.Condition, arms, targets, min, max, fallback)
+        || this.TryWideTableDispatch(sw.Condition, arms, min, max, span, fallback)
       : this.TryOperand(sw.Condition, out var operand) && operand is MOperand.Register subject && (
       this.TryRangeDispatch(subject, arms, targets, min, span, fallback)
       || this.TryMaskDispatch(subject, arms, targets, min, max, fallback)
@@ -147,18 +149,45 @@ public sealed partial class InstructionSelector {
   /// <para>
   /// The WINDOW bounds it, not the count: <c>max - min</c> up to 15 fits a native 16-bit mask, 16 to 31
   /// needs a 32-bit one and therefore an 80386, and wider than that there is no register to hold the
-  /// mask at all - so it declines and the chain stays. Gated on <c>$OPTIMIZE SPEED</c>, as the direct
-  /// emitter's is.
+  /// mask at all - so it declines. When a table is legal too, the target cost model chooses between
+  /// the two; otherwise retain the SPEED-only mask policy.
   /// </para>
   /// </summary>
   private bool TryMaskDispatch(MOperand.Register subject, List<(long Value, string Target)> arms,
       List<string> targets, long min, long max, string fallback) {
-    if (!this._target.OptimizeSpeed || targets.Count != 1)
-      return false;
-    var window = max - min;
-    if (window > 31 || (window > 15 && !this._target.Cpu386OrLater))
+    if (!this.CanMaskDispatch(arms, targets, max - min + 1))
       return false;
 
+    this.EmitDispatchSubject(subject, min, _maskRegisters);
+    this.EmitMaskDispatch(arms, targets[0], min, max, fallback, _maskRegisters);
+    return true;
+  }
+
+  private bool TryWideMaskDispatch(IrValue condition, List<(long Value, string Target)> arms,
+      List<string> targets, long min, long max, string fallback) {
+    if (!this.CanMaskDispatch(arms, targets, max - min + 1)
+        || !this.EmitWideDispatchSubject(condition, min, fallback, _wideMaskRegisters))
+      return false;
+
+    this.EmitMaskDispatch(arms, targets[0], min, max, fallback, _wideMaskRegisters);
+    return true;
+  }
+
+  private bool CanMaskDispatch(List<(long Value, string Target)> arms, List<string> targets, long span) {
+    if (targets.Count != 1 || span == arms.Count || span > 32
+        || (span > 16 && !this._target.Cpu386OrLater))
+      return false;
+    if (!IsDenseTable(arms, span))
+      return this._target.OptimizeSpeed;
+
+    var cost = this._target.Cost ?? TargetCost.For(this._target.CpuLevel,
+      this._target.OptimizeSpeed, this._target.OptimizeSize);
+    return cost.PreferBitTestDispatch((int)span);
+  }
+
+  private void EmitMaskDispatch(List<(long Value, string Target)> arms, string target,
+      long min, long max, string fallback, IReadOnlyList<Reg> clobbers) {
+    var window = max - min;
     var wide = window > 15;
     var mask = 0L;
     foreach (var (value, _) in arms)
@@ -169,27 +198,25 @@ public sealed partial class InstructionSelector {
     // a property of the part (the 8086 does not mask the count, every later x86 masks it to five bits)
     // rather than an answer. Rejecting out-of-window subjects before the shift is what makes the bit
     // test mean membership.
-    this.EmitDispatchSubject(subject, min, _maskRegisters);
-    this.EmitDispatchCompare(window, _maskRegisters);
-    this.EmitDispatchBranch(Condition.Above, fallback, _maskRegisters);
+    this.EmitDispatchCompare(window, clobbers);
+    this.EmitDispatchBranch(Condition.Above, fallback, clobbers);
 
-    this.ContinueDispatch("mask", _maskRegisters);
+    this.ContinueDispatch("mask", clobbers);
     var counter = Pinned(Reg.CX);
     var accumulator = Pinned(wide ? Reg.EAX : Reg.AX, wide ? MRegSize.Dword : MRegSize.Word);
     var subjectAx = Pinned(Reg.AX);
-    this.EmitPinned(MOpcode.Mov, [counter, subjectAx], MovEffect(counter, subjectAx), _maskRegisters);
+    this.EmitPinned(MOpcode.Mov, [counter, subjectAx], MovEffect(counter, subjectAx), clobbers);
     var literal = new MOperand.Immediate(wide ? unchecked((int)mask) : unchecked((short)mask));
-    this.EmitPinned(MOpcode.Mov, [accumulator, literal], MovEffect(accumulator, literal), _maskRegisters);
+    this.EmitPinned(MOpcode.Mov, [accumulator, literal], MovEffect(accumulator, literal), clobbers);
     var count = Pinned(Reg.CL, MRegSize.Byte);
     this.EmitPinned(MOpcode.Shr, [accumulator, count],
       new MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: true,
-        ReadsMemory: false, WritesMemory: false), _maskRegisters);
+        ReadsMemory: false, WritesMemory: false), clobbers);
     this.EmitPinned(MOpcode.Test, [accumulator, new MOperand.Immediate(1)],
       new MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
-        ReadsMemory: false, WritesMemory: false), _maskRegisters);
-    this.EmitDispatchBranch(Condition.NotEqual, targets[0], _maskRegisters);
-    this.EmitDispatchJump(fallback, _maskRegisters);
-    return true;
+        ReadsMemory: false, WritesMemory: false), clobbers);
+    this.EmitDispatchBranch(Condition.NotEqual, target, clobbers);
+    this.EmitDispatchJump(fallback, clobbers);
   }
 
   /// <summary>
@@ -225,31 +252,41 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private bool TryWideTableDispatch(IrValue condition, List<(long Value, string Target)> arms,
       long min, long max, long span, string fallback) {
-    if (!IsDenseTable(arms, span) || !this.TryOperandPair(condition, out var low, out var high))
+    if (!IsDenseTable(arms, span)
+        || !this.EmitWideDispatchSubject(condition, min, fallback, _wideTableRegisters))
       return false;
-
-    var ax = Pinned(Reg.AX);
-    var dx = Pinned(Reg.DX);
-    this.EmitPinned(MOpcode.Mov, [ax, low], DispatchMovEffect(low), _wideTableRegisters);
-    this.EmitPinned(MOpcode.Mov, [dx, high], DispatchMovEffect(high), _wideTableRegisters);
-    if (min != 0) {
-      var bits = unchecked((uint)(int)min);
-      this.EmitPinned(MOpcode.Sub, [ax, WordImmediate((ushort)bits)],
-        new MInstrEffect([0], [0], ReadsFlags: false, WritesFlags: true,
-          ReadsMemory: false, WritesMemory: false), _wideTableRegisters);
-      this.EmitPinned(MOpcode.Sbb, [dx, WordImmediate((ushort)(bits >> 16))],
-        new MInstrEffect([0], [0], ReadsFlags: true, WritesFlags: true,
-          ReadsMemory: false, WritesMemory: false), _wideTableRegisters);
-    }
-    this.EmitPinned(MOpcode.Test, [dx, dx],
-      new MInstrEffect([], [0, 1], ReadsFlags: false, WritesFlags: true,
-        ReadsMemory: false, WritesMemory: false), _wideTableRegisters);
-    this.EmitDispatchBranch(Condition.NotEqual, fallback, _wideTableRegisters);
-    this.ContinueDispatch("table.word", _wideTableRegisters);
 
     this.EmitDispatchCompare(span, _wideTableRegisters);
     this.EmitDispatchBranch(Condition.AboveOrEqual, fallback, _wideTableRegisters);
     this.EmitIndexedJump(this.BuildDispatchTable(arms, min, max, span, fallback), fallback, _wideTableRegisters);
+    return true;
+  }
+
+  /// <summary>Normalizes both subject words and rejects indices that cannot fit in AX.</summary>
+  private bool EmitWideDispatchSubject(IrValue condition, long min, string fallback,
+      IReadOnlyList<Reg> clobbers) {
+    if (!this.TryOperandPair(condition, out var low, out var high))
+      return false;
+
+    var ax = Pinned(Reg.AX);
+    var dx = Pinned(Reg.DX);
+    this.EmitPinned(MOpcode.Mov, [ax, low], DispatchMovEffect(low), clobbers);
+    this.EmitPinned(MOpcode.Mov, [dx, high], DispatchMovEffect(high), clobbers);
+    if (min != 0) {
+      var bits = unchecked((uint)(int)min);
+      this.EmitPinned(MOpcode.Sub, [ax, WordImmediate((ushort)bits)],
+        new MInstrEffect([0], [0], ReadsFlags: false, WritesFlags: true,
+          ReadsMemory: false, WritesMemory: false), clobbers);
+      this.EmitPinned(MOpcode.Sbb, [dx, WordImmediate((ushort)(bits >> 16))],
+        new MInstrEffect([0], [0], ReadsFlags: true, WritesFlags: true,
+          ReadsMemory: false, WritesMemory: false), clobbers);
+    }
+    this.EmitPinned(MOpcode.Test, [dx, dx],
+      new MInstrEffect([], [0, 1], ReadsFlags: false, WritesFlags: true,
+        ReadsMemory: false, WritesMemory: false), clobbers);
+    this.EmitDispatchBranch(Condition.NotEqual, fallback, clobbers);
+    this.ContinueDispatch("dispatch.word", clobbers);
+
     return true;
   }
 
