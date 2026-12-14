@@ -348,7 +348,6 @@ public sealed class BackendSwitchDispatchTests {
       long subject, string expected)
     => Assert.That(Run(_tree, subject), Is.EqualTo(expected));
 
-
   private static IEnumerable<TestCaseData> ClusterDialects() {
     foreach (var dialect in Enum.GetValues<Dialect>()) {
       if (!DialectFacts.IsAvailable(LanguageFeature.SelectCase, dialect))
@@ -392,6 +391,23 @@ public sealed class BackendSwitchDispatchTests {
     var chain = Execute(false);
     Assert.That(chain.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(expected));
     Assert.That(Execute(true), Is.EqualTo(chain), "observable output must agree byte for byte");
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Dispatch_GivenDuplicateAndMissingValues_WhenClustered_ThenFirstMatchAndDefaultWin(bool hasElse) {
+    var source = "FOR i% = 1 TO 3\nREAD x%\nSELECT CASE x%\n"
+      + string.Concat(Enumerable.Range(0, 17).Select(i => $"CASE {i}\nPRINT \"first{i}\"\n"))
+      + "CASE 0\nPRINT \"duplicate\"\nCASE 1024\nPRINT \"outlier\"\n"
+      + (hasElse ? "CASE ELSE\nPRINT \"default\"\n" : "")
+      + "END SELECT\nPRINT \"end\"\nNEXT i%\nDATA 0,1024,99\nEND\n";
+    var image = Compile(source);
+    Assert.That(Contains(image, 0xFF, 0xA7), Is.True);
+    var expected = hasElse
+      ? new[] { "first0", "end", "outlier", "end", "default", "end" }
+      : new[] { "first0", "end", "outlier", "end", "end" };
+    Assert.That(Cpu8086.Run(image).Output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(expected));
   }
 
   // ---- what the dispatch declines -----------------------------------------
