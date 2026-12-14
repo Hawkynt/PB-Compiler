@@ -249,6 +249,8 @@ public sealed class BackendDivisionTests {
       SignedBoth 17
       UnsignedBoth 0
       UnsignedBoth 2147483648
+      UnsignedBoth 4294967293
+      UnsignedBoth 4294967294
       UnsignedBoth 4294967295
       """;
     var faithful = new CodeGenerator(Bind(source)) { Optimize = false };

@@ -98,7 +98,10 @@ dividend minus quotient times the original divisor, in its original width.
 For the 32-bit high half, a zero-extended 64-bit product followed by a
 logical shift and truncation exposes the exact high half. The x86 selector
 uses one 32-bit accumulator MUL on 386+, or four unsigned word products
-and a three-word carry chain in frame cells on 8086. No new
+and a three-word carry chain in frame cells on 8086. When the high half
+has exactly the add-back consumer shape, the selector also computes the
+correction in pinned registers from those frame cells, preserving the
+carry between the word operations. No new
 runtime ABI or dependencies are required. Actual speed and code size vary
 by target and are not correctness criteria.
 

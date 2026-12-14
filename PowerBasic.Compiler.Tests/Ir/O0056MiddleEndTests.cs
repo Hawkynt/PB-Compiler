@@ -174,6 +174,23 @@ public sealed class O0056MiddleEndTests {
       .Any(i => i.ToString().Contains("div", StringComparison.OrdinalIgnoreCase)), Is.False);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Reciprocal_GivenUnsignedAddBack_WhenSelected_ThenCarryChainUsesPinnedWords(bool cpu386) {
+    var (function, _, _) = Build(IrType.U32, IrBinaryOp.UDiv, 7);
+    Assert.That(VerifiedArithmeticLowering.Run(function, optimizeForSpeed: true), Is.EqualTo(1));
+
+    var machine = InstructionSelector.TrySelect(function, out var reason,
+      new SelectionTarget(Optimize: true, OptimizeSpeed: true, Cpu386OrLater: cpu386));
+    Assert.That(machine, Is.Not.Null, reason);
+    var instructions = machine!.AllInstructions.ToArray();
+    Assert.Multiple(() => {
+      Assert.That(instructions.Any(i => i.Opcode == MOpcode.Sbb && i.Clobbers.Count > 0), Is.True);
+      Assert.That(instructions.Any(i => i.Opcode == MOpcode.Rcr && i.Clobbers.Count > 0), Is.True);
+      Assert.That(instructions.Any(i => i.Opcode == MOpcode.Adc && i.Clobbers.Count > 0), Is.True);
+    });
+  }
+
   private static long Evaluate(IrFunction function, IrArgument source, long raw) {
     var values = new Dictionary<IrValue, IrConstantInt> {
       [source] = new(source.Type, IrConstFold.Wrap(raw, source.Type)),

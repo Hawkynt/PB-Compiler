@@ -101,6 +101,7 @@ public sealed partial class InstructionSelector {
 
     return (extend.Value, checked((short)constant.Value), highShift, truncate);
   }
+
   /// <summary>
   /// The exact unsigned 32-bit high half: trunc(lshr(mul(zext(x), magic), 32)).
   /// Consume only the product/shift/truncation, never an independently used widening.
@@ -232,7 +233,7 @@ public sealed partial class InstructionSelector {
       IrValue numerator, IrCast high) {
     if (high.Users.Count != 2)
       return null;
-    var subtract = high.Users.OfType<IrBinary>().SingleOrDefault(user =>
+    var subtract = high.Users.OfType<IrBinary>().FirstOrDefault(user =>
       user.Op == IrBinaryOp.Sub && ReferenceEquals(user.Lhs, numerator) && ReferenceEquals(user.Rhs, high));
     if (subtract is null || subtract.Users.Count != 1
         || subtract.Users.Single() is not IrBinary {
