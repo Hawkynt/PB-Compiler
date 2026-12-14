@@ -2,10 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — inline scalar `SWAP` and unobserved computation-loop removal; source-empty waits survive (fill, series and copy are on their split pages) |
+| **Status** | ✅ Implemented — inline scalar `SWAP`, deletion of finite unobservable computation loops, and exact counter exit values; source-empty waits survive |
 | **Stage** | IR lowering and middle end (loop passes); x86 back end (peephole) for `SWAP` |
 | **Source** | `Ir/Passes/DeadLoopElimination.cs`, `Ir/Passes/RecurrenceClosedForm.cs` (empty loop); `Ir/IrLowering.cs` — `LowerSwap`, `Backend/Peephole.cs` — `FoldSwaps` (`SWAP`) |
-| **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
+| **Gate** | `--optimize` + `$OPTIMIZE SPEED` (loop deletion); scalar `SWAP` lowering is independent of the loop gate |
+| **Tests** | `DeadLoopEliminationTests`, `AlgorithmicIdiomReplacementTests`, `RecurrenceClosedFormTests`, `Emit_GivenScalarSwap_WhenPb36_ThenInlineXchgNotRuntimeCall` |
 | **Related** | [O0007](O0007-loop-unrolling.md), [O0025](O0025-pure-function-folding.md), [O0073](O0073-algorithmic-idiom-catalog.md) |
 | **Split into** | [O0227](O0227-constant-fill-stosw.md), [O0228](O0228-series-folding.md), [O0229](O0229-copy-loop-movsw.md) |
 
@@ -18,11 +19,12 @@ where the result is provably bit-identical.
 **This page covers optimizer-emptied computation loops**: counted loops whose bodies compute nothing
 anyone reads. `DeadLoopElimination` deletes it under `$OPTIMIZE SPEED` when its
 trip count is a known finite number, every body instruction is discardable, and
-nothing the loop defines — the counter included — is read after it. An
+nothing the loop defines except its provably constant final counter is read after it. An
 accumulator that only adds a constant is first replaced after the loop by its
 closed form `start + step * trips` (`RecurrenceClosedForm`), which is what
-empties such a loop. The counter's own exit value is not computed, so a loop
-whose counter is read afterwards stays. The other recognized shapes — constant
+empties such a loop. For a same-width integer counter with constant start and step, the exit value is
+`start + step * trips` modulo its width. Only external uses of the header counter
+are replaced, and only as part of a successful deletion. The other recognized shapes — constant
 fill, arithmetic series, array copy — each have their own entry (see *Split
 into* above).
 
@@ -44,48 +46,14 @@ assertion and `Emit_GivenScalarSwap_WhenPb36_ThenInlineXchgNotRuntimeCall`.
 
 ```basic
 $OPTIMIZE SPEED
-DIM i%, s%, a%(0 TO 99)
-FOR i% = 1 TO 1000 : NEXT              ' empty
-FOR i% = 0 TO 99 : a%(i%) = 7 : NEXT   ' constant fill
-FOR i% = 1 TO 100 : s% = s% + i% : NEXT ' arithmetic series
-PRINT i%; s%
+DIM i%, t%
+FOR i% = 1 TO 1000 : NEXT              ' intentional wait: retained
+FOR i% = 1 TO 400 : t% = t% + 2 : NEXT ' closed recurrence
+PRINT i%; t%
 ```
 
-## Without the optimizer
-
-Three real loops — 1 000 + 100 + 100 iterations of compare, body, increment and
-back-edge.
-
-## With the optimizer
-
-```asm
-    ; The source-empty first loop remains a real counted loop.
-    push    ds                     ; constant fill
-    pop     es
-    lea     di, [a]
-    mov     cx, 0064h
-    mov     ax, 0007h
-    rep     stosw
-    mov     word ptr [i], 0064h
-    mov     ax, [s]                ; the series total, added once
-    add     ax, 13BAh              ; 5050
-    mov     [s], ax
-    mov     word ptr [i], 0065h
-```
-
-(This shows the full recognition. The empty loop here is kept today, because
-the `PRINT i%` reads its counter after the loop.)
-
-## Equivalent BASIC
-
-```basic
-DIM i%, s%, a%(0 TO 99)
-i% = 1001
-' a%() filled with 7 by a block store
-i% = 101
-s% = s% + 5050
-PRINT i%; s%
-```
+The second loop can be replaced by `i% = 401` and `t% = t% + 800` when
+its integer recurrence is proven. The first loop still executes.
 
 ## Why it is safe
 
@@ -96,11 +64,35 @@ PRINT i%; s%
   a call with unknown effects or inline assembly keeps the loop.
 - `$OPTIMIZE SPEED` gating is not a performance preference but a correctness
   courtesy: DOS-era code uses empty loops as **delay loops**, and under SPEED
-  such a loop goes too; `SLEEP` and `DELAY` are the way to spell a wait. Under
-  `$OPTIMIZE SIZE` the loop stays.
+  source-empty loops stay under SPEED as well as SIZE. Under
+  `$OPTIMIZE SIZE` computation-loop deletion is disabled.
 - The closed form is limited to INTEGER accumulators: two's-complement addition
   wraps the same whether it is repeated or multiplied, and float rounding does
   not.
+
+- A finite outer counter alone is insufficient: a remaining internal cycle may
+  never reach its latch. Reject a region with an internal cycle other than its
+  counted back edge. Preserve other preheader edges and exit-phi incomings.
+
+## Acceptance (MoSCoW / Given–When–Then)
+
+- **Must:** Given a finite effect-free computation loop with only the header
+  counter live out, when optimizing for SPEED, then replace that value with the
+  exact exit constant and remove the loop. Include ascending, descending,
+  non-unit and wrapping steps; reject unknown or nonterminating counts.
+- **Must:** Given a source-empty wait, a surviving internal cycle, a trap,
+  another live-out value or an early exit, when considering deletion, then
+  retain the loop. SIZE and optimizer-off must not enable deletion.
+- **Must:** Given an exit phi or a conditional preheader, when deleting a loop,
+  then preserve the unaffected edge and incoming values and verify the IR.
+- **Should:** Given portable BASIC, when compiled in both optimizer modes for
+  every dialect, then executed output and exit status agree byte for byte.
+- **Could:** Extend recognition to additional independently proved loop shapes.
+- **Won't:** Implement the separately tracked fill, series, copy or catalog
+  idioms here.
+
+Reference: [LLVM loop-deletion contract](https://llvm.org/docs/Passes.html#loop-deletion-delete-dead-loops)
+(behavioral reference only; implementation uses the repository's own IR).
 
 ## Limits
 

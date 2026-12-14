@@ -87,7 +87,7 @@ Conventions used on every page:
 | ✅ | [O0017](O0017-sccp.md) | SCCP / branch folding |
 | ✅ | [O0018](O0018-interprocedural-constant-propagation.md) | Interprocedural constant propagation |
 | ✅ | [O0019](O0019-zero-elision.md) | Definite-assignment zero elision |
-| 🟡 | [O0020](O0020-idiom-replacement.md) | Algorithmic idiom replacement |
+| ✅ | [O0020](O0020-idiom-replacement.md) | Algorithmic idiom replacement |
 | ✅ | [O0021](O0021-register-parameters.md) | Register parameters |
 | ✅ | [O0022](O0022-dead-procedure-elimination.md) | Dead procedure elimination |
 | 🟡 | [O0023](O0023-dead-global-elimination.md) | Dead global / data tree-shaking |
