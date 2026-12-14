@@ -68,7 +68,7 @@ public static class LateLoadStoreOptimization {
 
   private static bool IsRemovableStore(MInstr instruction, IReadOnlyDictionary<int, Reg> allocation,
       int firstSpillSlot, out MOperand.StackSlot slot)
-    => TryStore(instruction, allocation, firstSpillSlot, out slot)
+    => TryStore(instruction, allocation, firstSpillSlot, out slot, out _)
        && instruction.Condition is null && instruction.Clobbers.Count == 0
        && !instruction.Effect.ReadsFlags && !instruction.Effect.WritesFlags;
 
