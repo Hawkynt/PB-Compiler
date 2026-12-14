@@ -14,7 +14,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// phi boundary. Ordinary users therefore keep the source width and its arithmetic/rounding semantics.
 /// </para>
 /// </summary>
-public static class StorageNarrowing {
+public static partial class StorageNarrowing {
 
   private const long _SINGLE_EXACT_INTEGER = 1L << 24;
 
@@ -48,6 +48,8 @@ public static class StorageNarrowing {
     changed += NarrowFloatSlots(fn, ranges);
     changed += NarrowIntegerPhis(fn, ranges, minimumIntegerBits);
     changed += NarrowFloatPhis(fn, ranges);
+    if ((changed == 0 ? ranges : IrRangeAnalysis.Build(fn)) is { } layoutRanges)
+      changed += NarrowArrays(fn, layoutRanges, minimumIntegerBits);
     return changed == 0
       ? IrPassResult.Unchanged
       : IrPassResult.ChangedPreservingSets(changed, IrAnalysisSets.Cfg);
@@ -240,27 +242,30 @@ public static class StorageNarrowing {
     }, slot);
 
     foreach (var user in slot.Users.ToList())
-      switch (user) {
-        case IrLoad load when load.Parent is { } loadBlock: {
-          var narrow = loadBlock.InsertBefore(new IrLoad(storageType, replacement), load);
-          var extension = storageType.IsInteger
-            ? storageType.Signed ? IrCastOp.SExt : IrCastOp.ZExt
-            : IrCastOp.FPExt;
-          var widened = loadBlock.InsertBefore(new IrCast(extension, narrow, load.Type), load);
-          load.ReplaceAllUsesWith(widened);
-          load.EraseFromParent();
-          break;
-        }
-        case IrStore store when store.Parent is { } storeBlock: {
-          var truncation = storageType.IsInteger ? IrCastOp.Trunc : IrCastOp.FPTrunc;
-          var narrow = storeBlock.InsertBefore(new IrCast(truncation, store.Value, storageType), store);
-          storeBlock.InsertBefore(new IrStore(narrow, replacement), store);
-          store.EraseFromParent();
-          break;
-        }
-      }
-
+      RewriteAccess(user, replacement, storageType);
     slot.EraseFromParent();
+  }
+
+  private static void RewriteAccess(IrInstruction user, IrValue replacement, IrType storageType) {
+    switch (user) {
+      case IrLoad load when load.Parent is { } loadBlock: {
+        var narrow = loadBlock.InsertBefore(new IrLoad(storageType, replacement), load);
+        var extension = storageType.IsInteger
+          ? storageType.Signed ? IrCastOp.SExt : IrCastOp.ZExt
+          : IrCastOp.FPExt;
+        var widened = loadBlock.InsertBefore(new IrCast(extension, narrow, load.Type), load);
+        load.ReplaceAllUsesWith(widened);
+        load.EraseFromParent();
+        break;
+      }
+      case IrStore store when store.Parent is { } storeBlock: {
+        var truncation = storageType.IsInteger ? IrCastOp.Trunc : IrCastOp.FPTrunc;
+        var narrow = storeBlock.InsertBefore(new IrCast(truncation, store.Value, storageType), store);
+        storeBlock.InsertBefore(new IrStore(narrow, replacement), store);
+        store.EraseFromParent();
+        break;
+      }
+    }
   }
 
   private static void RewritePhi(IrPhi phi, IrType storageType) {
