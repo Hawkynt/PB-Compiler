@@ -58,7 +58,7 @@ doc opens with:
   `IrDefaultCallCostModel`, which deliberately preserves that same threshold.
 
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
-`PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
+`PreferConstantMultiplyChain` (actual O0078 instruction count), `PreferReciprocalReuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties
 feed the reciprocal query internally rather than being second pass-level policy
 entry points. Other answers below remain ready for their planned consumers.

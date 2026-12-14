@@ -169,27 +169,24 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   };
 
   /// <summary>Representative cost of a shift/add pair, the currency multiply decomposition trades a
-  /// <c>MUL</c> for. One cycle on everything from the 386 up; the 8086's barrel-less shifter makes even this
+  /// <c>MUL</c> for. Two cycles on everything from the 386 up; the 8086's barrel-less shifter makes even this
   /// several cycles, but still an order below its multiply.</summary>
   public int ShiftAddCycles => this.Tier <= CpuTier.I80286 ? 4 : 2;
 
-  /// <summary>True when a constant multiplier with <paramref name="setBits"/> one-bits is cheaper as a
-  /// shift/add chain than a hardware <c>IMUL</c> on this tier (O0078). The chain emits roughly a shift and an
-  /// add per set bit, so it wins where the multiply is expensive (the 8086's ~124-cycle microcoded <c>MUL</c>)
-  /// and loses where the multiply is a handful of cycles (Pentium/P6) - the decomposition should back off to
-  /// the compact single <c>IMUL</c> there. A pure power of two (one set bit) is a single shift and always wins;
-  /// this prices the multi-term chains.</summary>
-  /// <remarks>
-  /// The <c>2 *</c> is unexplained and load-bearing, so leave it alone without measurement.
-  /// <see cref="ShiftAddCycles"/> is already a shift/add PAIR and the summary above prices the chain
-  /// at one pair per set bit, which makes the natural form <c>setBits * ShiftAddCycles</c>; the
-  /// factor doubles that. It is what keeps the four-bit chain 8086-only (its shipped behaviour), and
-  /// it is also why this query would decline the three-bit chain on the 286/386/Pentium - which is
-  /// why O0078's two- and three-bit forms are NOT wired through here, despite that being recorded as
-  /// a mechanical follow-up. See docs/optimizations/O0078 for the table.
-  /// </remarks>
+  /// <summary>The historical population-count approximation for O0078. Retained for callers
+  /// that price chains in those units; new selection uses the actual instruction count below.</summary>
   public bool PreferShiftAddMultiply(int setBits) =>
-    setBits >= 1 && 2 * setBits * this.ShiftAddCycles < this.Mul16Cycles;
+    setBits >= 1 && 2L * setBits * this.ShiftAddCycles < this.Mul16Cycles;
+
+  /// <summary>
+  /// O0078: price every emitted register instruction, including initialization and carry-linked
+  /// word-pair operations, conservatively at one shift/add-pair unit. Only SPEED trades code
+  /// size for cycles. Comparing to a word multiply also conservatively bounds LONG chains,
+  /// which otherwise need the wider runtime helper. A tie keeps the existing multiply.
+  /// </summary>
+  public bool PreferConstantMultiplyChain(int instructionCount) =>
+    this.Objective == CostObjective.Speed && instructionCount > 0
+    && (long)instructionCount * this.ShiftAddCycles < this.Mul16Cycles;
 
   /// <summary>
   /// O0271 indirect-call promotion profitability. The current per-target model intentionally preserves
