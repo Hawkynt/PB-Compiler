@@ -106,11 +106,29 @@ public sealed class SelfDifferentialTests {
     Assert.That(optimized, Is.EqualTo(faithful), "the optimizer changed what the program prints");
   }
 
-  private static byte[] Compile(string source, Dialect dialect, bool optimize) {
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  [TestCase(Dialect.Qb45)]
+  public void Execute_GivenNarrowedArithmetic_WhenSpeedOptimized_ThenSameOutput(Dialect dialect) {
+    const string source = """
+      FOR i& = 32760 TO 32775
+        a% = (i& + 7&) AND 32767&
+        b% = (i& * 3&) AND 32767&
+        c% = (i& - 32770&) AND 32767&
+        PRINT a%; b%; c%
+      NEXT i&
+      END
+      """;
+    var faithful = DosBoxRunner.Normalize(DosBoxRunner.Run(Compile(source, dialect, optimize: false)));
+    var optimized = DosBoxRunner.Normalize(DosBoxRunner.Run(Compile(source, dialect, optimize: true, speed: true)));
+    Assert.That(optimized, Is.EqualTo(faithful));
+  }
+
+  private static byte[] Compile(string source, Dialect dialect, bool optimize, bool speed = false) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", dialect), "TEST.BAS", dialect);
     var model = Binder.Bind(unit, dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = speed };
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     return exe;

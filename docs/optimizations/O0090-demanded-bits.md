@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented — backward low-bit demand and producer narrowing under `$OPTIMIZE SPEED` |
 | **Stage** | IR mid-end |
 | **Source** | `Ir/Passes/DemandedBits.cs`, `Ir/Analysis/IrDemandedWidths.cs` |
-| **Verified by** | `DemandedBitsTests`, `IrVerifier`, `SelfDifferentialTests` |
+| **Verified by** | `DemandedBitsTests`, `IrVerifier`, `SelfDifferentialTests`, `tests/diff/O0090.BAS` |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0057](O0057-storage-narrowing.md), [O0089](O0089-extension-elimination.md) |
 
 ## Requirements
