@@ -167,6 +167,11 @@ public sealed class FloatDemotionTests {
 
   [TestCase(2.0, true)]
   [TestCase(2.5, false)]
+  [TestCase(-0.0, false)]
+  [TestCase(double.NaN, false)]
+  [TestCase(double.PositiveInfinity, false)]
+  [TestCase(16777216.0, true)]
+  [TestCase(16777218.0, false)]
   public void Reset_GivenABranchWithConstantAssignments_ThenOnlyIntegralPhisDemote(double other, bool demotes) {
     var fn = new IrFunction("f", IrType.Void);
     var entry = fn.AddBlock(new IrBasicBlock("entry"));

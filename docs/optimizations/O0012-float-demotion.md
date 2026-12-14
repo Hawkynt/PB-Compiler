@@ -6,7 +6,7 @@
 | **Stage** | IR middle end |
 | **Source** | `Ir/Passes/FloatDemotion.cs` — `Run`, `MatchCounter`, `AccumulatorRange`, `Rewrite`; after `Mem2Reg` |
 | **Gate** | `--optimize` |
-| **Verified by** | `FloatDemotionTests`, `IrPassObservableEquivalenceTests`, `tests/diff/DIFF28.BAS`, `tests/diff/FLOATDEM.BAS` (both modes, all available dialect oracles) |
+| **Verified by** | `FloatDemotionTests`, `BackendDialectDifferentialTests`, `IrPassObservableEquivalenceTests`, `tests/diff/DIFF28.BAS`, `tests/diff/FLOATDEM.BAS` (both modes, all available dialect oracles) |
 | **Related** | [O0013](O0013-promotion-lowering.md), [O0037](O0037-fixed-point-for-counters.md), [O0057](O0057-storage-narrowing.md) |
 
 ## Contract

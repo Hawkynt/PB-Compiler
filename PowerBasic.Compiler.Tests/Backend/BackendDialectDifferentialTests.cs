@@ -25,9 +25,11 @@ public sealed class BackendDialectDifferentialTests {
 
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
-  private static SemanticModel Bind(Dialect dialect) {
+  private static SemanticModel Bind(Dialect dialect) => Bind(dialect, _portableProgram);
+
+  private static SemanticModel Bind(Dialect dialect, string source) {
     var model = Binder.Bind(
-      Parser.Parse(Lexer.Tokenize(_portableProgram, "T.BAS", dialect), "T.BAS", dialect),
+      Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect),
       dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
@@ -53,5 +55,43 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
+  }
+
+  // The proprietary differential lane covers the available historical toolchains. This check also
+  // covers dialects for which no oracle is staged, comparing unoptimized and optimized output.
+  private const string _floatDemotionProgram = """
+    10 T! = 0
+    20 FOR I! = 1 TO 10
+    30 T! = T! + I!
+    40 NEXT I!
+    50 PRINT T!; CINT(I!)
+    60 U# = 0
+    70 FOR J% = 1 TO 3
+    80 U# = U# + J%
+    90 NEXT J%
+    100 PRINT U#
+    110 V! = 0
+    120 FOR K% = 1 TO 4
+    130 V! = V! + .5
+    140 NEXT K%
+    150 PRINT V!
+    160 END
+    """;
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void FloatDemotion_GivenIntegralAndFractionalRecurrences_ThenBothOptimizerModesAgree(Dialect dialect) {
+    var baseline = RunFloatDemotion(dialect, false);
+    Assert.That(baseline, Is.Not.Empty);
+    Assert.That(RunFloatDemotion(dialect, true), Is.EqualTo(baseline));
+  }
+
+  private static string RunFloatDemotion(Dialect dialect, bool optimize) {
+    var generator = new CodeGenerator(Bind(dialect, _floatDemotionProgram)) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, $"{dialect}: " + string.Join("; ", generator.Errors));
+    Assert.That(image, Is.Not.Empty);
+    var result = Cpu8086.Run(image, exactFloatingPoint: true);
+    Assert.That(result.ExitCode, Is.Zero);
+    return result.Output;
   }
 }
