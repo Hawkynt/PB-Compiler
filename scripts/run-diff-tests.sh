@@ -298,11 +298,15 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     fi
 
     # --- compare -------------------------------------------------------------
-    if [ "$name" = "DEFSEG" ] && ! cmp -s "build/diff/$label/real/RESULT.TXT" "build/diff/$label/ours/RESULT.TXT"; then
-      echo "FAIL  $label/$name (unoptimized output not byte-identical to genuine $label)"
-      fail=1
-    fi
-    if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
+    if [ "$name" = "DEFSEG" ]; then
+      if cmp -s "build/diff/$label/real/RESULT.TXT" "build/diff/$label/ours/RESULT.TXT"; then
+        echo "PASS  $label/$name (unoptimized output byte-identical to genuine $label)"
+      else
+        echo "FAIL  $label/$name (unoptimized output differs from genuine $label)"
+        { diff "build/diff/$label/real/RESULT.TXT" "build/diff/$label/ours/RESULT.TXT" || true; } | head -20 | sed 's/^/      /'
+        fail=1
+      fi
+    elif diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
       echo "PASS  $label/$name (identical to genuine $label)"
     else
       echo "FAIL  $label/$name (output differs from genuine $label)"
