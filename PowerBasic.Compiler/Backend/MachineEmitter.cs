@@ -413,6 +413,18 @@ public sealed class MachineEmitter {
     this.LoadSegmentOverride(instr);
     switch (instr.Opcode) {
       case MOpcode.Mov: this.Emit2(ops[0], ops[1], asm.Mov, asm.Mov, asm.Mov, asm.Mov, asm.Mov); break;
+      case MOpcode.Movzx:
+        if (this.ToSource(ops[1]) is Mem unsignedSource)
+          asm.Movzx(this.Reg(ops[0]), unsignedSource);
+        else
+          asm.Movzx(this.Reg(ops[0]), this.Reg(ops[1]));
+        break;
+      case MOpcode.Movsx:
+        if (this.ToSource(ops[1]) is Mem signedSource)
+          asm.Movsx(this.Reg(ops[0]), signedSource);
+        else
+          asm.Movsx(this.Reg(ops[0]), this.Reg(ops[1]));
+        break;
       case MOpcode.Xchg:
         if (ops[0] is MOperand.Register exchangeRegister) {
           switch (this.ToSource(ops[1])) {

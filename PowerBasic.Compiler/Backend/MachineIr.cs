@@ -232,6 +232,8 @@ public readonly record struct MInstrEffect(
 /// <summary>The x86-16 opcodes the selector targets; each maps to an <see cref="Assembler"/> method at emission.</summary>
 public enum MOpcode {
   Mov, Xchg, Lea,
+  /// <summary>386 extending moves: register destination, narrower register or memory source.</summary>
+  Movzx, Movsx,
   Add, Sub, And, Or, Xor, Cmp, Test,
   /// <summary>The carry-chain halves of baseline 32-bit add/subtract over a LONG register pair.</summary>
   Adc, Sbb,
