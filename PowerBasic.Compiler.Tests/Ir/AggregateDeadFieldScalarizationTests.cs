@@ -199,6 +199,81 @@ public sealed class AggregateDeadFieldScalarizationTests {
     });
   }
 
+  [TestCase(true, 1)]
+  [TestCase(false, 2)]
+  public void BlockScalarization_GivenWholeRecordReader_WhenRun_ThenOnlyLiveOriginalFieldsAreCopied(
+      bool overwrite, int expectedLoads) {
+    var store = overwrite ? "destination.B = 7" : "";
+    var module = Lower($"""
+      TYPE Pair
+        A AS INTEGER
+        B AS INTEGER
+      END TYPE
+      PRINT Probe%(3, 4)
+      END
+      FUNCTION Probe%(BYVAL x%, BYVAL y%)
+        DIM source AS Pair
+        DIM destination AS Pair
+        DIM expected AS Pair
+        source.A = x%
+        source.B = y%
+        expected.A = x%
+        expected.B = 7
+        destination = source
+        {store}
+        IF destination = expected THEN Probe% = 1 ELSE Probe% = 0
+      END FUNCTION
+      """);
+    var probe = module.Functions.Single(f => f.Name.Equals("Probe", StringComparison.OrdinalIgnoreCase));
+    var source = probe.AllInstructions.OfType<IrCall>().Single(IsCopy).Args.ToArray()[1];
+
+    Assert.That(AggregateBlockScalarization.Run(probe), Is.EqualTo(2));
+    Assert.Multiple(() => {
+      Assert.That(CountSourceLoads(probe, source), Is.EqualTo(expectedLoads));
+      Assert.That(probe.AllInstructions.OfType<IrCall>()
+        .Any(c => IsCopy(c) || c.Callee is IrFunction { Name: "rt_mem_compare" }), Is.False);
+      Assert.That(IrVerifier.Verify(probe), Is.Empty);
+    });
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void BlockScalarization_GivenLayoutGapAndWholeRecordReader_WhenRun_ThenOnlyUnreadSnapshotsDisappear(
+      bool overwriteBeforeReader) {
+    var laterCopy = overwriteBeforeReader ? "destination = second" : "";
+    var module = Lower($"""
+      TYPE Pair
+        A AS INTEGER
+        B AS INTEGER
+      END TYPE
+      PRINT Probe%(3, 4)
+      END
+      FUNCTION Probe%(BYVAL x%, BYVAL y%)
+        DIM first AS Pair
+        DIM second AS Pair
+        DIM destination AS Pair
+        DIM expected AS Pair
+        first.A = x%
+        second.A = y%
+        expected.A = y%
+        destination = first
+        {laterCopy}
+        IF destination = expected THEN Probe% = 1 ELSE Probe% = 0
+      END FUNCTION
+      """);
+    var probe = module.Functions.Single(f => f.Name.Equals("Probe", StringComparison.OrdinalIgnoreCase));
+    var firstCopy = probe.AllInstructions.OfType<IrCall>().First(IsCopy);
+
+    Assert.That(AggregateBlockScalarization.Run(probe), Is.EqualTo(overwriteBeforeReader ? 1 : 0));
+    Assert.Multiple(() => {
+      Assert.That(probe.AllInstructions.Contains(firstCopy), Is.EqualTo(!overwriteBeforeReader));
+      Assert.That(probe.AllInstructions.OfType<IrCall>().Count(IsCopy), Is.EqualTo(1));
+      Assert.That(probe.AllInstructions.OfType<IrCall>()
+        .Any(c => c.Callee is IrFunction { Name: "rt_mem_compare" }), Is.True);
+      Assert.That(IrVerifier.Verify(probe), Is.Empty);
+    });
+  }
+
   private static bool IsCopy(IrCall call) => call.Callee is IrFunction { Name: "llvm.memcpy.p0.p0.i32" };
 
   private static int CountSourceLoads(IrFunction fn, IrValue source)
