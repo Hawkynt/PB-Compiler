@@ -119,4 +119,84 @@ public sealed class ReassociateTests {
 
     Assert.That(Reassociate.Run(fn), Is.Zero);
   }
+
+  [TestCase(IrBinaryOp.Add)]
+  [TestCase(IrBinaryOp.Mul)]
+  [TestCase(IrBinaryOp.And)]
+  [TestCase(IrBinaryOp.Or)]
+  [TestCase(IrBinaryOp.Xor)]
+  public void Chain_GivenSortedLeavesButRightAssociation_ThenGvnReusesTheLeftAssociatedValue(IrBinaryOp op) {
+    var (fn, entry, a, b) = Function();
+    var c = fn.AddParameter(new IrArgument(IrType.I16, 2, "c"));
+    var left = entry.Append(new IrBinary(op, a, b));
+    var first = entry.Append(new IrBinary(op, left, c));
+    var right = entry.Append(new IrBinary(op, b, c));
+    var second = entry.Append(new IrBinary(op, a, right));
+    entry.Append(new IrRet(entry.Append(new IrBinary(IrBinaryOp.Sub, first, second))));
+
+    Assert.That(Reassociate.Run(fn), Is.EqualTo(1));
+    Assert.That(right.Parent, Is.Null, "the dissolved single-use node must not remain in the block");
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(Reassociate.Run(fn), Is.Zero);
+    Assert.That(Gvn.Run(fn), Is.GreaterThan(0));
+  }
+
+  [Test]
+  public void Chain_GivenMixedSignedness_ThenTheResultTypeAndBoundaryArePreserved() {
+    var (fn, entry, a, _) = Function();
+    var u = fn.AddParameter(new IrArgument(IrType.U16, 2, "u"));
+    var inner = entry.Append(new IrBinary(IrBinaryOp.Add, a, u));
+    var root = entry.Append(new IrBinary(IrBinaryOp.Add, inner, Const(1)));
+    entry.Append(new IrRet(root));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(Reassociate.Run(fn), Is.Zero);
+    Assert.That(root.Lhs, Is.SameAs(inner));
+    Assert.That(root.Type, Is.EqualTo(IrType.I16));
+  }
+
+  [Test]
+  public void Chain_GivenDifferentBlocks_ThenTheIntermediateStaysAtItsDefinition() {
+    var (fn, entry, a, b) = Function();
+    var next = fn.AddBlock(new IrBasicBlock("next"));
+    var inner = entry.Append(new IrBinary(IrBinaryOp.Add, b, Const(1)));
+    entry.Append(new IrBr(next));
+    var root = next.Append(new IrBinary(IrBinaryOp.Add, inner, a));
+    next.Append(new IrRet(root));
+
+    Assert.That(Reassociate.Run(fn), Is.Zero);
+    Assert.That(inner.Parent, Is.SameAs(entry));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(1, 1, 1, 0)]
+  [TestCase(8, 127, 1, -128)]
+  [TestCase(16, 32767, 1, -32768)]
+  [TestCase(32, int.MaxValue, 1, int.MinValue)]
+  [TestCase(64, long.MaxValue, 1, long.MinValue)]
+  public void Chain_GivenWrappingConstants_ThenTheyFoldAtTheResultWidth(int bits, long x, long y, long expected) {
+    var type = IrType.Integer(bits);
+    var a = new IrArgument(type, 0, "a");
+    var fn = new IrFunction("f", type, [a]);
+    var entry = fn.AddBlock(new IrBasicBlock("entry"));
+    var inner = entry.Append(new IrBinary(IrBinaryOp.Add, a, new IrConstantInt(type, x)));
+    var root = entry.Append(new IrBinary(IrBinaryOp.Add, inner, new IrConstantInt(type, y)));
+    var ret = entry.Append(new IrRet(root));
+
+    Assert.That(Reassociate.Run(fn), Is.EqualTo(1));
+    var add = (IrBinary)ret.Operands[0];
+    Assert.That(((IrConstantInt)add.Rhs).Value, Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Chain_GivenSeventeenLeaves_ThenCollectionIsBounded() {
+    var (fn, entry, a, _) = Function();
+    IrValue chain = a;
+    for (var i = 0; i < 16; ++i)
+      chain = entry.Append(new IrBinary(IrBinaryOp.Add, chain, Const(1)));
+    entry.Append(new IrRet(chain));
+
+    Assert.That(Reassociate.Run(fn), Is.Zero);
+  }
 }
