@@ -20,7 +20,7 @@ public static partial class StorageNarrowing {
     var changed = 0;
     foreach (var global in module.Globals.ToArray()) {
       if (!global.IsZeroInitialized || global.HasConstantInitializer || global.HasNoUsers
-          || global.Name.StartsWith("rt_", StringComparison.OrdinalIgnoreCase)
+          || IsRuntimeName(global.Name)
           || global.Name.StartsWith(".", StringComparison.Ordinal)
           || !CanNarrowLayout(global.ValueType, global.Count, minimumIntegerBits))
         continue;
@@ -54,7 +54,7 @@ public static partial class StorageNarrowing {
   }
 
   private static int NarrowArrays(IrFunction fn, IrRangeAnalysis ranges, int minimumIntegerBits) {
-    if (fn.AllInstructions.Any(i => i is IrCast { Op: IrCastOp.IntToPtr or IrCastOp.PtrToInt }))
+    if (HasRawAddressObservation(fn))
       return 0;
     var changed = 0;
     foreach (var array in fn.Entry!.Instructions.OfType<IrAlloca>().ToArray()) {
@@ -82,6 +82,24 @@ public static partial class StorageNarrowing {
     }
     return changed;
   }
+
+  internal static bool IsRuntimeName(string name)
+    => name.StartsWith("rt_", StringComparison.OrdinalIgnoreCase)
+       || name.StartsWith("rt.", StringComparison.OrdinalIgnoreCase);
+
+  // The use-list proof is insufficient when the program can form an independent physical address.
+  internal static bool HasRawAddressObservation(IrFunction fn)
+    => fn.HasInlineAsm || fn.HasErrorHandler || fn.AllInstructions.Any(instruction =>
+      instruction is IrFarPtr or IrCast { Op: IrCastOp.IntToPtr or IrCastOp.PtrToInt }
+      || instruction is IrCall call && (call.Callee is not IrFunction callee
+        || IsRawMemoryRoutine(callee.Name)));
+
+  private static bool IsRawMemoryRoutine(string name)
+    => name.StartsWith("rt_peek", StringComparison.OrdinalIgnoreCase)
+       || name.StartsWith("rt_poke", StringComparison.OrdinalIgnoreCase)
+       || name.StartsWith("rt_reg_", StringComparison.OrdinalIgnoreCase)
+       || name.Equals("rt_interrupt", StringComparison.OrdinalIgnoreCase)
+       || name.Equals("rt_varseg", StringComparison.OrdinalIgnoreCase);
 
   private static bool CanNarrowLayout(IrType type, int count, int minimumIntegerBits)
     => (type.IsInteger && type.Bits > minimumIntegerBits && type.Bits is 16 or 32 or 64

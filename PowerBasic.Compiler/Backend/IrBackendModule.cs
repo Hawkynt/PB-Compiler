@@ -56,6 +56,16 @@ public sealed class IrBackendModule {
     }
 
     module.AsciiOnly = model.AsciiOnly;
+    // The flat native writer reserves each private data label from IrGlobalVariable.ValueType/Count.
+    // DOS uses a separate bound-source layout, and C/LLVM expose linkable global symbols. Claim
+    // ownership only for the closed native program, before runtime generation and ASM lifting can
+    // obscure source-level physical address observations.
+    module.OwnsGlobalStorageLayout = options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64
+      && options.PortableRuntimeHeapBytes is not null
+      && module.ProcedureLoweringDeclines.Count == 0
+      && module.Functions.All(function =>
+        (!function.IsDeclaration || StorageNarrowing.IsRuntimeName(function.Name))
+        && !StorageNarrowing.HasRawAddressObservation(function));
     // x86 inline assembly as IR, for every target that does not assemble x86 text itself: x86-16
     // assembles and emulates it, and the BASIC writer gives the text back as it was
     if (options.Target is not (IrBackendTarget.X86_16 or IrBackendTarget.PowerBasic35)

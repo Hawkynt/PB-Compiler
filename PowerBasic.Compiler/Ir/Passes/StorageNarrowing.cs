@@ -191,7 +191,7 @@ public static partial class StorageNarrowing {
     try {
       switch (value) {
         case IrConstantFloat constant:
-          return ExactlyRepresentableAsSingle(constant.Value);
+          return constant.TryGetDoubleExact(out var exact) && ExactlyRepresentableAsSingle(exact);
 
         case IrCast { Op: IrCastOp.FPExt } cast:
           return ExactlyRepresentableAsSingle(cast.Value, ranges, block, visiting);
