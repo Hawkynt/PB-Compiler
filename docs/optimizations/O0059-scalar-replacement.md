@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — independent local fields, proven whole-record copy/raw-equality decomposition, per-copy dead-field scalarization with whole-record readers, and nested constant address analysis implemented |
+| **Status** | 🟡 Partial — independent local fields, proven whole-record copy/raw-equality decomposition, per-copy dead-field scalarization with whole-record readers, nested constant address analysis, and small declared-padding scalarization implemented |
 | **Stage** | Mid-end, IR byte-region analysis |
-| **Source** | `Ir/Analysis/AggregateRegionAnalysis.cs`, `Ir/Passes/AggregateBlockScalarization.cs`, `Ir/Passes/ScalarReplaceAggregates.cs`, followed by `Mem2Reg` |
+| **Source** | `Ir/Analysis/AggregateRegionAnalysis.cs`, `Ir/Passes/AggregateBlockScalarization.cs`, `Ir/Passes/ScalarReplaceAggregates.cs`, `Ir/IrLowering.cs` (declared padding), followed by `Mem2Reg` |
 | **Gate** | Standard optimized IR pipeline |
 | **Verification** | `AggregateDeadFieldScalarizationTests`, `AggregateBlockScalarizationTests`, `AggregateZeroCostTests`, `AggregateRawBitFloatingEqualityTests`, `AggregateNestedAddressTests`, `BackendArrayUdtDifferentialTests`, `tests/diff/SROA.BAS` |
 | **Related** | [O0015](O0015-udt-zero-cost.md), [O0058](O0058-386-register-allocation.md), [O0011](O0011-literal-overlap-pooling.md) (shared escape-analysis direction) |
@@ -43,6 +43,7 @@ That gives O0059 these implemented cases:
 - **Raw whole-record equality** — `rt_mem_compare(...) ==/!= 0` becomes conjunction/inversion of
   per-region equality. Integer regions compare directly; IEEE binary32/binary64 regions first bitcast
   to same-width integers, so `+0`/`-0` and NaN payload distinctions remain byte-exact;
+- **Declared padding** — for small layout gaps known to be padding, whole-record operations preserve the actual bytes using independent unsigned byte slots;
 - **No aggregate runtime representation** — the optimization introduces no descriptors, tags, boxing,
   dictionaries, or dispatch machinery;
 - **Conservative union handling** — distinct overlapping regions keep their shared backing storage,
@@ -92,9 +93,10 @@ The proof is intentionally narrower than ordinary source-level field reasoning:
   escaping or otherwise unproven derived pointers decline;
 - target-width pointer fields decline for now because their storage width is not target-independent in
   `IrType`;
-- layouts with unobserved gaps/padding still decline for comparisons and for copies whose destination
-  can be observed as a whole. An incomplete copy layout is accepted only when the destination does not escape and no
-  exact whole-record reader can observe its untyped bytes before another whole-record overwrite;
+- layouts with unobserved fields or unproven gaps still decline for comparisons and observable copies.
+  Small declared padding ranges can complete the layout using raw byte regions. Otherwise an incomplete
+  copy layout is accepted only when the destination does not escape and no exact whole-record reader
+  can observe its untyped bytes before another whole-record overwrite;
 - whole-object operations with dynamic size, volatile copy, unknown storage, or non-equality users
   decline;
 - two distinct accessed regions that overlap decline. This is the rule that keeps `UNION` correct;
@@ -189,6 +191,25 @@ overlapping regions or an out-of-bounds intermediate address, when SROA runs, th
 allocation remains. Given a whole-record copy followed by a nested field read, when block
 scalarization runs, then the same region proof and copy-point liveness apply.
 
+## Declared padding requirements
+
+- **Must:** preserve each byte of a whole-object copy or equality, including bytes in declared
+  layout gaps. Do not equate padding with a zero constant, particularly for a BYVAL input.
+- **Must:** recover top-level padding from the bound UDT layout and retain that information
+  on the local allocation when cloning. Every local operand must agree that a proposed gap
+  is padding. The ordinary non-escape and non-overlap proofs remain mandatory.
+- **Should:** represent at most 16 otherwise untyped padding bytes as independent unsigned
+  byte regions, including trailing padding, so the existing scalar promotion can remove them.
+  This bound avoids expanding large reserved buffers into hundreds of instructions.
+- **Won't:** fill unobserved fields, assume a layout for unknown local buffers, or scalarize
+  arbitrarily large padding regions. Nested padding not explicitly recovered remains conservative.
+
+Given a PB36 aligned record, when all fields and small declared gaps cover the record,
+then copies and equality scalarize. Given a BYVAL aligned record with all fields overwritten
+before whole-record equality, then only its padding bytes are loaded at entry. Given an
+unobserved field or more than 16 untyped padding bytes, then the whole operation remains
+when those bytes are observable.
+
 ## Validation
 
 The structural tests exercise both aggregate passes and verify the resulting IR. The x86-16
@@ -208,8 +229,8 @@ storage representation:
 - per-copy field liveness handles exact whole-object readers and writers but does not yet
   exploit partial effects of arbitrary calls or infeasible CFG paths;
 - escaping, dynamically indexed, and otherwise unproven derived aggregate addresses remain materialized;
-- aligned records with observable padding remain byte-backed unless every observable byte is represented
-  in the proof.
+- larger padding regions, unobserved fields and nested gaps without explicit padding information
+  remain byte-backed when their bytes are observable.
 
 Those are optimization opportunities, not permission to weaken the language's existing byte and
 aliasing semantics.

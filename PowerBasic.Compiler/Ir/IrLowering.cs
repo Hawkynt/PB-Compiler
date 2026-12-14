@@ -949,7 +949,9 @@ public sealed partial class IrLowering {
         throw new IrLoweringException("non-scalar array element");
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(elem) { Count = count, Name = symbol.Name });
     } else if (symbol.Type is UdtType udt) {
-      alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I8) { Count = udt.Size, Name = symbol.Name });   // a packed record buffer
+      alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I8) {
+        Count = udt.Size, Name = symbol.Name, AggregatePadding = GetAggregatePadding(udt),
+      });   // a byte-backed record buffer
     } else if (symbol.Type is WideIntType wide) {
       alloca = this._entry.InsertAt(this._entryAllocaCount++,
         new IrAlloca(IrType.I16) { Count = wide.Words, Name = symbol.Name });   // a run of words - see IrLowering.WideIntegers
@@ -962,6 +964,23 @@ public sealed partial class IrLowering {
     alloca.IsSourceVariable = true;
     this._addr[symbol] = alloca;
     return alloca;
+  }
+
+  /// <summary>Recovers declared gaps, not unobserved fields, from the concrete UDT layout.</summary>
+  private static IReadOnlyList<(int Start, int End)> GetAggregatePadding(UdtType udt) {
+    var padding = new List<(int Start, int End)>();
+    var cursor = 0;
+    foreach (var field in udt.Fields.OrderBy(field => field.Offset)) {
+      var end = (long)field.Offset + (long)field.Type.Size * field.ElementCount;
+      if (field.Offset < 0 || end < field.Offset || end > udt.Size)
+        return [];
+      if (field.Offset > cursor)
+        padding.Add((cursor, field.Offset));
+      cursor = Math.Max(cursor, (int)end);
+    }
+    if (cursor < udt.Size)
+      padding.Add((cursor, udt.Size));
+    return padding;
   }
 
   /// <summary>

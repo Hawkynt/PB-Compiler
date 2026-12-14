@@ -8,13 +8,18 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class AggregateBlockScalarizationTests {
 
-  private static IrModule Optimize(string source) {
-    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35);
-    var model = Binder.Bind(unit, Dialect.Pb35);
+  private static IrModule Lower(string source, Dialect dialect = Dialect.Pb35) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+    var model = Binder.Bind(unit, dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var module = IrLowering.TryLowerModule(model, out var why);
     Assert.That(module, Is.Not.Null, $"lowering declined: {why}");
+    Assert.That(IrVerifier.Verify(module!), Is.Empty);
+    return module!;
+  }
 
+  private static IrModule Optimize(string source, Dialect dialect = Dialect.Pb35) {
+    var module = Lower(source, dialect);
     var pipeline = IrMiddleEndPipeline.Standard();
     pipeline.VerifyEachPass = true;
     pipeline.RunOnModule(module!);
@@ -63,6 +68,88 @@ public sealed class AggregateBlockScalarizationTests {
       Assert.That(snapshotLoads, Has.Count.EqualTo(2));
       Assert.That(snapshotLoads.All(load => instructions.IndexOf(load) < mutationIndex), Is.True);
     });
+  }
+
+  [Test]
+  public void Pipeline_GivenAlignedLocalRecords_WhenOptimized_ThenPaddingDoesNotKeepBackingMaterialized() {
+    var module = Optimize("""
+      TYPE Aligned ALIGN 4
+        A AS BYTE
+        B AS LONG
+      END TYPE
+      PRINT Probe%(3, 4)
+      END
+      FUNCTION Probe%(BYVAL x%, BYVAL y&)
+        DIM a AS Aligned
+        DIM b AS Aligned
+        a.A = x%
+        a.B = y&
+        b = a
+        IF a = b THEN Probe% = 1 ELSE Probe% = 0
+      END FUNCTION
+      """, Dialect.Pb36);
+    var probe = module.Functions.Single(f => f.Name.Equals("Probe", StringComparison.OrdinalIgnoreCase));
+    Assert.Multiple(() => {
+      Assert.That(probe.AllInstructions.OfType<IrCall>().Any(c => c.Callee is IrFunction {
+        Name: "llvm.memcpy.p0.p0.i32" or "rt_mem_compare"
+      }), Is.False);
+      Assert.That(probe.AllInstructions.OfType<IrAlloca>()
+        .Any(a => a.Allocated == IrType.I8 && a.Count == 8), Is.False);
+      Assert.That(IrVerifier.Verify(probe), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void BlockScalarization_GivenByValAlignedRecord_WhenFieldsAreOverwritten_ThenPaddingStillSnapshots() {
+    var module = Lower("""
+      TYPE Aligned ALIGN 4
+        A AS BYTE
+        B AS LONG
+      END TYPE
+      DIM r AS Aligned
+      PRINT Probe%(r, r, 3, 4)
+      END
+      FUNCTION Probe%(BYVAL p AS Aligned, q AS Aligned, BYVAL x%, BYVAL y&)
+        p.A = x%
+        p.B = y&
+        IF p = q THEN Probe% = 1 ELSE Probe% = 0
+      END FUNCTION
+      """, Dialect.Pb36);
+    var probe = module.Functions.Single(f => f.Name.Equals("Probe", StringComparison.OrdinalIgnoreCase));
+    var incoming = probe.Parameters[0];
+
+    Assert.That(AggregateBlockScalarization.Run(probe), Is.EqualTo(2));
+    var snapshotLoads = probe.AllInstructions.OfType<IrLoad>()
+      .Where(load => ReferencesBase(load.Pointer, incoming)).ToList();
+    Assert.Multiple(() => {
+      Assert.That(snapshotLoads.Select(load => load.Type), Is.EqualTo(new[] { IrType.U8, IrType.U8, IrType.U8 }));
+      Assert.That(snapshotLoads.Select(load => ((IrConstantInt)((IrGep)load.Pointer).ByteOffset).Value),
+        Is.EqualTo(new long[] { 1, 2, 3 }));
+      Assert.That(IrVerifier.Verify(probe), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void BlockScalarization_GivenLargeDeclaredGap_WhenCompared_ThenBlockOperationRemains() {
+    var module = Lower("""
+      TYPE Reserved SIZE 64
+        A AS INTEGER
+      END TYPE
+      PRINT Probe%(3, 4)
+      END
+      FUNCTION Probe%(BYVAL x%, BYVAL y%)
+        DIM a AS Reserved
+        DIM b AS Reserved
+        a.A = x%
+        b.A = y%
+        IF a = b THEN Probe% = 1 ELSE Probe% = 0
+      END FUNCTION
+      """, Dialect.Pb36);
+    var probe = module.Functions.Single(f => f.Name.Equals("Probe", StringComparison.OrdinalIgnoreCase));
+
+    Assert.That(AggregateBlockScalarization.Run(probe), Is.Zero);
+    Assert.That(probe.AllInstructions.OfType<IrCall>()
+      .Any(c => c.Callee is IrFunction { Name: "rt_mem_compare" }), Is.True);
   }
 
   private static bool ReferencesBase(IrValue pointer, IrValue expected)

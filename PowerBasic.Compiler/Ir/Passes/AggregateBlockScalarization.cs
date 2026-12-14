@@ -17,12 +17,13 @@ namespace PowerBasic.Compiler.Ir.Passes;
 ///
 /// <para>
 /// The complete-layout proof is deliberately stricter than "these fields look useful". Regions must
-/// cover the whole copied/compared extent without gaps or overlap, every region must have one storage
+/// cover the whole copied/compared extent without unproven gaps or overlap, every region must have one storage
 /// type, and every other use of a local backing allocation must be either a typed scalar access or
 /// another exact whole-object copy/comparison. A copy gets one additional conservative path: when its
 /// destination does not escape, bytes not read before an overwrite on any CFG path are unobservable
 /// and need not keep the block copy alive. Exact whole-object readers observe every byte, so a
-/// reachable reader requires a complete layout for any bytes it might see. Padding, UNION type-punning,
+/// reachable reader requires a complete layout for any bytes it might see. Small declared padding
+/// gaps can be preserved as byte regions. Unproven gaps, UNION type-punning,
 /// dynamic offsets, unproven derived addresses, pointer-width fields and escapes otherwise keep the original
 /// byte operation.
 /// </para>
@@ -39,6 +40,7 @@ public static class AggregateBlockScalarization {
 
   private const string _MEMCPY = "llvm.memcpy.p0.p0.i32";
   private const string _MEM_COMPARE = "rt_mem_compare";
+  private const int _MAX_PADDING_BYTES = 16;
 
   /// <summary>Scalarizes qualifying block operations; returns the number of calls removed.</summary>
   public static int Run(IrFunction fn) {
@@ -291,17 +293,32 @@ public static class AggregateBlockScalarization {
     if (distinct.Count == 0)
       return false;
 
+    var complete = new List<Region>();
+    var paddingBytes = 0;
     long cursor = 0;
     foreach (var region in distinct) {
-      if (region.Offset != cursor || region.End > bytes)
-        return false;                                // gap, overlap, conflicting type, or out of bounds
+      if (region.Offset < cursor || region.End > bytes || !AddPadding(cursor, region.Offset))
+        return false;                                // unproven gap, overlap, or out of bounds
+      complete.Add(region);
       cursor = region.End;
     }
-    if (cursor != bytes)
+    if (!AddPadding(cursor, bytes))
       return false;
 
-    layout = distinct;
+    layout = complete;
     return true;
+
+    bool AddPadding(long start, long end) {
+      if (start == end)
+        return true;
+      if (end < start || end - start > _MAX_PADDING_BYTES - paddingBytes
+          || !allocas.All(alloca => alloca.AggregatePadding.Any(gap => gap.Start <= start && end <= gap.End)))
+        return false;
+      paddingBytes += (int)(end - start);
+      for (var offset = start; offset < end; ++offset)
+        complete.Add(new(offset, IrType.U8, 1));
+      return true;
+    }
   }
 
   private static bool TryObservedRegions(IrAlloca alloca, out List<Region> regions) {
