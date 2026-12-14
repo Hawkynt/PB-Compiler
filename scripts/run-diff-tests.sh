@@ -208,6 +208,8 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
   local oracle="$1" dialect="$2"
   shift 2
   local label="${dialect:-pb35}"
+  local mode="${O0020_MODE:-}"
+  if [ -n "$mode" ]; then label="$label-$mode"; fi
 
   # Non-PBC oracles (QB/PDS/TB/...) describe their compile step in
   # tests/diff/<dialect>/oracle.conf: plain DOS commands that turn C:\T.BAS
@@ -272,6 +274,10 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
+    case "$mode" in
+      off) flags+=(--no-optimize) ;;
+      speed) flags+=(--optimize -OZF) ;;
+    esac
     if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
       echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
     fi
@@ -339,6 +345,21 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
   done
 }
 
+# The same portable O0020 program is run against each available vintage oracle
+# with the optimizer explicitly off and explicitly enabled for SPEED. Interpreter
+# guests must return to DOS rather than stop at the interpreter's prompt.
+run_o0020() {
+  local oracle="$1" dialect="$2" source="tests/diff/O0020.BAS"
+  [ -f "$source" ] || return 0
+  if [ -f "tests/diff/$dialect/oracle.interpreter" ]; then
+    mkdir -p build/diff/interpreter
+    sed 's/^120 END$/120 SYSTEM/' "$source" > build/diff/interpreter/O0020.BAS
+    source="build/diff/interpreter/O0020.BAS"
+  fi
+  O0020_MODE=off RT=0 run_battery "$oracle" "$dialect" "$source"
+  O0020_MODE=speed RT=0 run_battery "$oracle" "$dialect" "$source"
+}
+
 shopt -s nullglob
 
 # --- main battery: PB 3.5 (the default dialect) ------------------------------
@@ -348,6 +369,7 @@ if [ -f "$PB35/PBC.EXE" ]; then
   [ ${#tests[@]} -gt 0 ] || { echo "::error::no tests/diff/*.BAS"; exit 1; }
   rm -rf build/diff && mkdir -p build/diff
   run_battery "$PB35" "" "${tests[@]}"
+  run_o0020 "$PB35" ""
 else
   echo "::notice::real PBC.EXE not found in $PB35 - differential tests skipped."
   exit 0
@@ -356,6 +378,7 @@ fi
 # --- pb36 optimizer pass: same batteries, our side compiled with --dialect ---
 # --- pb36; outputs must STILL match genuine PBC 3.50 byte for byte         ---
 run_battery "$PB35" "pb36" "${tests[@]}"
+run_o0020 "$PB35" "pb36"
 
 # --- dialect batteries: tests/diff/<dialect>/ + tools/<dialect>/ oracle ------
 # PB dialects ship PBC.EXE; every other family (QB/PDS/TB/...) ships an
@@ -376,6 +399,7 @@ for dir in tests/diff/*/; do
       echo "SKIP  $dialect battery (${#dtests[@]} file(s)) - oracle cannot run here: $blocker"
     else
       run_battery "$oracle" "$dialect" "${dtests[@]}"
+      run_o0020 "$oracle" "$dialect"
     fi
   else
     echo "SKIP  $dialect battery (${#dtests[@]} file(s)) - no oracle in $oracle (stage the toolchain there to activate)"

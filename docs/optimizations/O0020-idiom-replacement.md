@@ -6,7 +6,7 @@
 | **Stage** | IR lowering and middle end (loop passes); x86 back end (peephole) for `SWAP` |
 | **Source** | `Ir/Passes/DeadLoopElimination.cs`, `Ir/Passes/RecurrenceClosedForm.cs` (empty loop); `Ir/IrLowering.cs` — `LowerSwap`, `Backend/Peephole.cs` — `FoldSwaps` (`SWAP`) |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` (loop deletion); scalar `SWAP` lowering is independent of the loop gate |
-| **Tests** | `DeadLoopEliminationTests`, `AlgorithmicIdiomReplacementTests`, `RecurrenceClosedFormTests`, `Emit_GivenScalarSwap_WhenPb36_ThenInlineXchgNotRuntimeCall` |
+| **Tests** | `DeadLoopEliminationTests`, `AlgorithmicIdiomReplacementTests`, `RecurrenceClosedFormTests`, `Emit_GivenScalarSwap_WhenPb36_ThenInlineXchgNotRuntimeCall`, `tests/diff/O0020.BAS` via `scripts/run-diff-tests.sh` |
 | **Related** | [O0007](O0007-loop-unrolling.md), [O0025](O0025-pure-function-folding.md), [O0073](O0073-algorithmic-idiom-catalog.md) |
 | **Split into** | [O0227](O0227-constant-fill-stosw.md), [O0228](O0228-series-folding.md), [O0229](O0229-copy-loop-movsw.md) |
 
@@ -87,6 +87,9 @@ its integer recurrence is proven. The first loop still executes.
   then preserve the unaffected edge and incoming values and verify the IR.
 - **Should:** Given portable BASIC, when compiled in both optimizer modes for
   every dialect, then executed output and exit status agree byte for byte.
+  The portable file-output fixture also runs against each available genuine
+  vintage oracle with optimizer-off and SPEED explicitly selected. Missing or
+  unusable oracle toolchains retain the harness's existing skip reporting.
 - **Could:** Extend recognition to additional independently proved loop shapes.
 - **Won't:** Implement the separately tracked fill, series, copy or catalog
   idioms here.
