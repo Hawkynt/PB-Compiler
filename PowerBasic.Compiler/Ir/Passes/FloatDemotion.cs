@@ -1,219 +1,318 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// O0012 — float demotion. PowerBASIC types a bare variable name SINGLE, so most DOS-era loop
-/// counters are floating point by accident rather than by intent. When one provably only ever holds
-/// integral values in a bounded range, the whole x87 round trip can be replaced by integer arithmetic.
-///
-/// <para>
-/// The shape accepted is the counter: a float phi whose value on entry is an integral constant, whose
-/// value round the latch is itself plus an integral constant, and which is compared against an
-/// integral constant. That triple is what makes the demotion SOUND rather than merely plausible - it
-/// bounds the counter. Integer arithmetic wraps where float arithmetic saturates, so demoting a value
-/// whose range is unknown trades one wrong answer for another; with an init, a step and a limit all
-/// inside 16 bits, the counter cannot leave i32's range whatever the trip count, and the step's sign
-/// must move toward the limit or the loop does not terminate in either form.
-/// </para>
-/// <para>
-/// Every use has to survive the change too. Arithmetic and comparisons within the cluster are
-/// rewritten; a conversion back to an integer becomes the identity, which is the whole saving; and
-/// anything else at all - a call, a store, a return - declines the cluster, because the value would
-/// escape as an integer where something expects a float.
-/// </para>
+/// O0012 — recover integral SSA representations for constant resets, bounded counters and
+/// additive accumulators. Prove the whole recurrence before changing any use or definition.
 /// </summary>
 public static class FloatDemotion {
+  private const long _COUNTER_LIMIT = short.MaxValue;
+  private const long _EXACT_LIMIT = 1L << 24;
 
-  /// <summary>The widest constant accepted, so the demoted counter cannot leave i32's range.</summary>
-  private const long _LIMIT = short.MaxValue;
-
-  /// <summary>Demotes what it can in <paramref name="fn"/>; returns how many counters moved.</summary>
+  /// <summary>Returns the number of floating phis replaced by signed integer phis.</summary>
   public static int Run(IrFunction fn) {
-    if (fn.HasErrorHandler || fn.HasInlineAsm)
+    ArgumentNullException.ThrowIfNull(fn);
+    if (fn.HasErrorHandler || fn.HasInlineAsm || IrDominators.Build(fn) is not { } dominators)
       return 0;
 
-    var demoted = 0;
-    foreach (var block in fn.Blocks.ToList())
-      foreach (var phi in block.Instructions.OfType<IrPhi>().ToList())
-        if (phi.Parent is not null && phi.Type.IsIeeeFloat && Demote(phi))
-          ++demoted;
-    return demoted;
+    var phis = dominators.ReversePostorder.SelectMany(b => b.Phis).Where(p => IsSupported(p.Type)).ToArray();
+    if (phis.Length == 0)
+      return 0;
+
+    var ranges = new Dictionary<IrValue, ValueRange>();
+    foreach (var phi in phis)
+      if (ResetRange(phi) is { } reset)
+        ranges.Add(phi, reset);
+
+    var counters = new HashSet<IrPhi>();
+    foreach (var loop in IrLoopAnalysis.Build(fn, dominators).Loops) {
+      if (MatchCounter(loop, dominators) is not { } count)
+        continue;
+      ranges[count.Phi] = count.Range;
+      ranges[count.Update] = count.Range;
+      counters.Add(count.Phi);
+      foreach (var phi in loop.Header.Phis.Where(p => IsSupported(p.Type) && !ranges.ContainsKey(p)))
+        if (AccumulatorRange(phi, count, dominators, ranges) is { } accumulator) {
+          ranges.Add(phi, accumulator.Range);
+          ranges[accumulator.Update] = accumulator.Range;
+        }
+    }
+
+    var selected = phis.Where(p => ranges.ContainsKey(p) && (!counters.Contains(p)
+      || p.Users.All(u => IsCounterUse(u, p, ranges)))).ToArray();
+    if (selected.Length != 0)
+      Rewrite(dominators, selected, ranges);
+    return selected.Length;
   }
 
-  /// <summary>
-  /// The integer this float value certainly is, or null.
-  ///
-  /// Both spellings count. The lowering writes a FOR bound as <c>sitofp i16 10 to f32</c> rather than
-  /// as a float literal - the source said 10, and widening an integer constant is how it gets there -
-  /// so a version that only accepted <see cref="IrConstantFloat"/> would decline every counter it
-  /// exists for. It did, until the IR was printed and looked at.
-  /// </summary>
-  private static long? Integral(IrValue value) {
-    if (value is IrConstantFloat c && c.TryGetDoubleExact(out var number))
-      return number == System.Math.Floor(number) && number is >= -_LIMIT and <= _LIMIT ? (long)number : null;
-    if (value is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } widened
-        && widened.Value is IrConstantInt i && i.Value is >= -_LIMIT and <= _LIMIT)
-      return i.Value;
+  private sealed record Counter(IrPhi Phi, IrBinary Update, IrBasicBlock Entry, IrBasicBlock Latch,
+    IrBasicBlock Body, long Trips, ValueRange Range);
+
+  private static bool IsSupported(IrType type) => type.IsIeeeFloat && type.Bits is 32 or 64;
+
+  private static bool IsExact(ValueRange range)
+    => !range.IsEmpty && range.Lo >= -_EXACT_LIMIT && range.Hi <= _EXACT_LIMIT;
+
+  private static bool Fits(ValueRange range, IrType type) {
+    var whole = ValueRange.OfType(type);
+    return !whole.IsTop && !range.IsEmpty && range.Lo >= whole.Lo && range.Hi <= whole.Hi;
+  }
+
+  // ConstantInt.Value is a bit pattern; the cast opcode, not the source's declared signedness,
+  // determines whether (for example) i16 65535 is -1 or 65535.
+  private static long? IntegerConstant(IrConstantInt value, bool signed) {
+    if (value.Type.Bits is < 2 or > 32)
+      return null;
+    var bits = value.Type.Bits;
+    var pattern = (long)value.ZeroExtended;
+    return signed ? pattern << (64 - bits) >> (64 - bits) : pattern;
+  }
+
+  private static long? Integral(IrValue? value) {
+    switch (value) {
+      case IrConstantFloat c when IsSupported(c.Type) && c.TryGetDoubleExact(out var number):
+        return number is >= -_EXACT_LIMIT and <= _EXACT_LIMIT && number == Math.Truncate(number)
+          && BitConverter.DoubleToInt64Bits(number) != long.MinValue ? (long)number : null;
+      case IrConstantInt i:
+        return IntegerConstant(i, i.Type.Signed);
+      case IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP, Value: IrConstantInt i } cast
+          when IsSupported(cast.Type):
+        return IntegerConstant(i, cast.Op == IrCastOp.SIToFP) is { } n
+          && n is >= -_EXACT_LIMIT and <= _EXACT_LIMIT ? n : null;
+      case IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } cast
+          when IsSupported(cast.Type) && IsSupported(cast.Value.Type):
+        return Integral(cast.Value);
+      default:
+        return null;
+    }
+  }
+
+  private static ValueRange? ResetRange(IrPhi phi) {
+    var range = ValueRange.Bottom;
+    foreach (var value in phi.Operands) {
+      if (Integral(value) is not { } n)
+        return null;
+      range = range.Join(ValueRange.Of(n));
+    }
+    return IsExact(range) ? range : null;
+  }
+
+  private static Counter? MatchCounter(IrLoopAnalysis.Loop loop, IrDominators dominators) {
+    var header = loop.Header;
+    if (loop.Latches.Count != 1 || loop.UniqueEnteringBlock is not { } entry
+        || header.Predecessors.Count() != 2 || !loop.Blocks.All(b => dominators.Dominates(header, b))
+        || header.Terminator is not IrCondBr { Condition: IrCmp guard } branch
+        || !loop.Contains(branch.IfTrue) || loop.Contains(branch.IfFalse))
+      return null;
+
+    var latch = loop.Latches[0];
+    if (!dominators.EdgeDominates(header, branch.IfTrue, latch)
+        || guard.Lhs is not IrPhi phi || !ReferenceEquals(phi.Parent, header)
+        || !(IsSupported(phi.Type) || phi.Type.IsInteger && phi.Type.Signed && phi.Type.Bits is 16 or 32)
+        || phi.IncomingFrom(latch) is not IrBinary update || !ReferenceEquals(update.Lhs, phi)
+        || update.Parent is not { } updateBlock || !loop.Contains(updateBlock)
+        || !dominators.EdgeDominates(header, branch.IfTrue, updateBlock)
+        || Integral(phi.IncomingFrom(entry)) is not { } start
+        || Integral(update.Rhs) is not { } step || Integral(guard.Rhs) is not { } limit
+        || start is < -_COUNTER_LIMIT or > _COUNTER_LIMIT
+        || step is < -_COUNTER_LIMIT or > _COUNTER_LIMIT
+        || limit is < -_COUNTER_LIMIT or > _COUNTER_LIMIT)
+      return null;
+
+    if (update.Op is IrBinaryOp.Sub or IrBinaryOp.FSub)
+      step = -step;
+    else if (update.Op is not (IrBinaryOp.Add or IrBinaryOp.FAdd))
+      return null;
+
+    var ascending = guard.Pred is IrCmpPred.Folt or IrCmpPred.Fole or IrCmpPred.Slt or IrCmpPred.Sle;
+    var descending = guard.Pred is IrCmpPred.Fogt or IrCmpPred.Foge or IrCmpPred.Sgt or IrCmpPred.Sge;
+    if (!(ascending && step > 0 || descending && step < 0))
+      return null;
+
+    var inclusive = guard.Pred is IrCmpPred.Fole or IrCmpPred.Foge or IrCmpPred.Sle or IrCmpPred.Sge;
+    var distance = ascending ? limit - start : start - limit;
+    var stride = Math.Abs(step);
+    var trips = distance < 0 ? 0 : inclusive ? distance / stride + 1 : (distance + stride - 1) / stride;
+    var range = ValueRange.Of(start).Join(ValueRange.Of(start + trips * step));
+    if (!IsExact(range) || phi.Type.IsInteger && !Fits(range, phi.Type))
+      return null;
+
+    return new(phi, update, entry, latch, branch.IfTrue, trips, range);
+  }
+
+  private static (IrBinary Update, ValueRange Range)? AccumulatorRange(IrPhi phi, Counter count,
+      IrDominators dominators, Dictionary<IrValue, ValueRange> ranges) {
+    if (Integral(phi.IncomingFrom(count.Entry)) is not { } start
+        || phi.IncomingFrom(count.Latch) is not IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } update
+        || !ReferenceEquals(update.Lhs, phi) || update.Parent is not { } block
+        || !dominators.EdgeDominates(count.Phi.Parent!, count.Body, block)
+        || RangeOf(update.Rhs, ranges) is not { } delta)
+      return null;
+
+    if (update.Op == IrBinaryOp.FSub)
+      delta = delta.Negate();
+    // At most N back edges can carry a new partial sum, regardless of earlier exits.
+    var range = ValueRange.Of(start).Add(delta.Multiply(ValueRange.Of(count.Trips)).Join(ValueRange.Of(0)));
+    return IsExact(range) ? (update, range) : null;
+  }
+
+  private static ValueRange? RangeOf(IrValue value, Dictionary<IrValue, ValueRange> ranges) {
+    if (ranges.TryGetValue(value, out var known))
+      return known;
+    if (Integral(value) is { } n)
+      return ValueRange.Of(n);
+    if (value is IrCast cast && IsSupported(cast.Type)) {
+      if (cast.Op is IrCastOp.FPExt or IrCastOp.FPTrunc && IsSupported(cast.Value.Type))
+        return RangeOf(cast.Value, ranges);
+      if (cast.Op is IrCastOp.SIToFP or IrCastOp.UIToFP && cast.Value.Type.IsInteger
+          && cast.Value.Type.Bits is >= 2 and <= 32) {
+        var signed = cast.Op == IrCastOp.SIToFP;
+        var range = signed == cast.Value.Type.Signed && ranges.TryGetValue(cast.Value, out known)
+          ? known : ValueRange.OfType(cast.Value.Type.WithSign(signed));
+        return IsExact(range) ? range : null;
+      }
+    }
     return null;
   }
 
-  private static bool Demote(IrPhi phi) {
-    if (phi.IncomingBlocks.Count != 2)
-      return false;
+  private static bool IsCounterUse(IrInstruction user, IrPhi phi, Dictionary<IrValue, ValueRange> ranges)
+    => user switch {
+      IrCast { Op: IrCastOp.FPToSI or IrCastOp.FPToSIRound } => true,
+      IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } cast => IsSupported(cast.Type),
+      IrFNeg neg => neg.Users.All(u => u is IrCast { Op: IrCastOp.FPToSI or IrCastOp.FPToSIRound }),
+      IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub or IrBinaryOp.FMul } b
+        => RangeOf(ReferenceEquals(b.Lhs, phi) ? b.Rhs : b.Lhs, ranges) is not null,
+      IrCmp c => RangeOf(ReferenceEquals(c.Lhs, phi) ? c.Rhs : c.Lhs, ranges) is not null,
+      _ => false,
+    };
 
-    // one edge brings a constant in, the other brings the phi plus a constant step
-    IrValue? entry = null;
-    IrBinary? step = null;
-    foreach (var predecessor in phi.IncomingBlocks) {
-      var incoming = phi.IncomingFrom(predecessor);
-      if (incoming is IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } candidate
-          && ReferenceEquals(candidate.Lhs, phi) && Integral(candidate.Rhs) is not null)
-        step = candidate;
-      else
-        entry = incoming;
-    }
-    if (step is null || entry is null || Integral(entry) is not { } start)
-      return false;
-    if (step.Users.Count != 1)
-      return false;                              // the increment feeds the phi and nothing else
-
-    var stride = Integral(step.Rhs)!.Value * (step.Op == IrBinaryOp.FSub ? -1 : 1);
-    if (stride == 0)
-      return false;
-
-    // the guard: a comparison against an integral constant, whose sense the step moves toward
-    var guard = phi.Users.OfType<IrCmp>().FirstOrDefault(c => ReferenceEquals(c.Lhs, phi) && Integral(c.Rhs) is not null);
-    if (guard is null || Integral(guard.Rhs) is not { } limit || !Bounded(start, stride, limit, guard.Pred))
-      return false;
-
-    // every other user must be one this can rewrite
-    foreach (var user in phi.Users)
-      if (!ReferenceEquals(user, step) && !ReferenceEquals(user, guard) && !IsRewritableUse(user, phi))
-        return false;
-
-    Rewrite(phi, step, guard, start, stride);
-    return true;
+  private static ValueRange? ArithmeticRange(IrBinary b, Dictionary<IrValue, ValueRange> ranges) {
+    if (ranges.TryGetValue(b, out var known))
+      return known;
+    if (RangeOf(b.Lhs, ranges) is not { } lhs || RangeOf(b.Rhs, ranges) is not { } rhs)
+      return null;
+    // A negative factor times zero may produce -0, which an integer bridge cannot reproduce.
+    var range = b.Op switch {
+      IrBinaryOp.FAdd => lhs.Add(rhs),
+      IrBinaryOp.FSub => lhs.Subtract(rhs),
+      IrBinaryOp.FMul when !(lhs.Contains(0) && rhs.Lo < 0 || rhs.Contains(0) && lhs.Lo < 0)
+        => lhs.Multiply(rhs),
+      _ => ValueRange.Top,
+    };
+    return IsExact(range) ? range : null;
   }
 
-  /// <summary>
-  /// Whether the step moves the counter toward the limit, so the loop terminates and the counter stays
-  /// within one step of it. A step going the wrong way runs forever in both the float and the integer
-  /// form, but only the integer one wraps - so it is refused rather than reasoned about.
-  /// </summary>
-  private static bool Bounded(long start, long stride, long limit, IrCmpPred pred) => pred switch {
-    IrCmpPred.Folt or IrCmpPred.Fole => stride > 0 && start <= limit,
-    IrCmpPred.Fogt or IrCmpPred.Foge => stride < 0 && start >= limit,
-    _ => false,
-  };
+  private static void Rewrite(IrDominators dominators, IrPhi[] phis, Dictionary<IrValue, ValueRange> ranges) {
+    var replacements = new Dictionary<IrValue, IrValue>();
+    foreach (var phi in phis)
+      replacements.Add(phi, phi.Parent!.AppendPhi(new IrPhi(IrType.I32) { Name = phi.Name }));
 
-  /// <summary>
-  /// Whether a use of the counter survives demotion. A conversion back to an integer becomes the
-  /// identity, which is the saving; arithmetic against an integral constant is rewritten; anything
-  /// else would let the value escape as an integer where a float is expected.
-  /// </summary>
-  private static bool IsRewritableUse(IrInstruction user, IrPhi phi) => user switch {
-    IrCast { Op: IrCastOp.FPToSIRound or IrCastOp.FPToSI } cast => !IsWide(cast.Type) || cast.Type.Bits <= 32,
-    // Negation's sign may escape as -0, so recover it only behind integer conversions.
-    IrFNeg negation => negation.Users.All(consumer => consumer is IrCast {
-      Op: IrCastOp.FPToSIRound or IrCastOp.FPToSI, Type.Bits: <= 32 }),
-    IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub or IrBinaryOp.FMul } b
-      => Integral(ReferenceEquals(b.Lhs, phi) ? b.Rhs : b.Lhs) is not null,
-    IrCmp c => Integral(ReferenceEquals(c.Lhs, phi) ? c.Rhs : c.Lhs) is not null,
-    _ => false,
-  };
+    var updates = phis.SelectMany(p => p.Operands).OfType<IrBinary>().ToHashSet();
+    foreach (var block in dominators.ReversePostorder)
+      foreach (var instruction in block.Instructions.ToArray())
+        RewriteInstruction(instruction, updates, ranges, replacements);
 
-  private static bool IsWide(IrType type) => type.Bits > 16;
+    foreach (var phi in phis) {
+      var replacement = (IrPhi)replacements[phi];
+      foreach (var predecessor in phi.IncomingBlocks)
+        replacement.AddIncoming(IntegerFor(phi.IncomingFrom(predecessor)!, predecessor.Terminator!, replacements),
+          predecessor);
+    }
 
-  private static void Rewrite(IrPhi phi, IrBinary step, IrCmp guard, long start, long stride) {
-    var block = phi.Parent!;
-    var integer = IrType.I32;
-
-    var counter = block.AppendPhi(new IrPhi(integer) { Name = phi.Name });
-    var increment = step.Parent!.InsertBefore(
-      new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(integer, stride)), step);
-
-    foreach (var predecessor in phi.IncomingBlocks)
-      counter.AddIncoming(
-        ReferenceEquals(phi.IncomingFrom(predecessor), step) ? increment : new IrConstantInt(integer, start),
-        predecessor);
-
-    foreach (var user in phi.Users.ToList()) {
-      if (ReferenceEquals(user, step))
-        continue;
-      switch (user) {
-        case IrFNeg negation:
-          RewriteNegation(negation, counter);
-          break;
-        case IrCast { Op: IrCastOp.FPToSIRound or IrCastOp.FPToSI } cast:
-          // the round trip disappears: the counter already IS the integer this was producing
-          cast.ReplaceAllUsesWith(Narrowed(cast, counter));
-          cast.EraseFromParent();
-          break;
-        case IrCmp cmp: {
-          var against = new IrConstantInt(integer, Integral(Other(cmp, phi))!.Value);
-          var replacement = cmp.Parent!.InsertBefore(new IrCmp(IntegerPredicate(cmp.Pred), counter, against), cmp);
-          cmp.ReplaceAllUsesWith(replacement);
-          cmp.EraseFromParent();
-          break;
-        }
-        case IrBinary arithmetic: {
-          var constant = new IrConstantInt(integer, Integral(Other(arithmetic, phi))!.Value);
-          var rewritten = arithmetic.Parent!.InsertBefore(
-            new IrBinary(IntegerOp(arithmetic.Op), counter, constant), arithmetic);
-          // the result was a float and its users still expect one
-          var widened = arithmetic.Parent!.InsertBefore(new IrCast(IrCastOp.SIToFP, rewritten, arithmetic.Type), arithmetic);
-          arithmetic.ReplaceAllUsesWith(widened);
-          arithmetic.EraseFromParent();
-          break;
-        }
+    // Only the remaining float consumers receive a bridge. Keep the original operation's type
+    // and hence the ABI, PRINT formatting, and any out-of-range conversion behavior.
+    foreach (var (value, integer) in replacements) {
+      var original = (IrInstruction)value;
+      if (original.Users.Any(u => !replacements.ContainsKey(u))) {
+        var block = original.Parent!;
+        var anchor = original is IrPhi ? block.Instructions.First(i => i is not IrPhi) : original;
+        var bridge = block.InsertBefore(new IrCast(IrCastOp.SIToFP, integer, original.Type), anchor);
+        original.ReplaceAllUsesWith(bridge);
       }
     }
 
-    step.EraseFromParent();
-    phi.EraseFromParent();
+    foreach (var value in replacements.Keys)
+      ((IrInstruction)value).EraseFromParent();
   }
 
-  private static void RewriteNegation(IrFNeg negation, IrPhi counter) {
-    var negative = negation.Parent!.InsertBefore(
-      new IrBinary(IrBinaryOp.Sub, new IrConstantInt(IrType.I32, 0), counter), negation);
-    foreach (var cast in negation.Users.OfType<IrCast>().ToArray()) {
-      IrValue narrowed = cast.Type.Bits == 32 ? negative
-        : cast.Parent!.InsertBefore(new IrCast(IrCastOp.Trunc, negative, cast.Type), cast);
-      cast.ReplaceAllUsesWith(narrowed);
-      cast.EraseFromParent();
+  private static void RewriteInstruction(IrInstruction instruction, HashSet<IrBinary> updates,
+      Dictionary<IrValue, ValueRange> ranges, Dictionary<IrValue, IrValue> replacements) {
+    var block = instruction.Parent!;
+    switch (instruction) {
+      case IrBinary b when IsSupported(b.Type) && (updates.Contains(b)
+          || replacements.ContainsKey(b.Lhs) || replacements.ContainsKey(b.Rhs))
+          && b.Op is IrBinaryOp.FAdd or IrBinaryOp.FSub or IrBinaryOp.FMul
+          && ArithmeticRange(b, ranges) is { } range:
+        var op = b.Op switch {
+          IrBinaryOp.FAdd => IrBinaryOp.Add,
+          IrBinaryOp.FSub => IrBinaryOp.Sub,
+          _ => IrBinaryOp.Mul,
+        };
+        replacements.Add(b, block.InsertBefore(new IrBinary(op, IntegerFor(b.Lhs, b, replacements),
+          IntegerFor(b.Rhs, b, replacements)), b));
+        ranges[b] = range;
+        break;
+      case IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } cast when IsSupported(cast.Type)
+          && replacements.TryGetValue(cast.Value, out var integer):
+        replacements.Add(cast, integer);
+        ranges[cast] = ranges[cast.Value];
+        break;
+      case IrFNeg neg when replacements.TryGetValue(neg.Value, out var operand)
+          && ranges[neg.Value].Negate() is { } negative && IsExact(negative)
+          && (!negative.Contains(0) || neg.Users.All(u => u is IrCast c && CanConvert(c, negative))):
+        replacements.Add(neg, block.InsertBefore(new IrBinary(IrBinaryOp.Sub,
+          new IrConstantInt(IrType.I32, 0), operand), neg));
+        ranges[neg] = negative;
+        break;
+      case IrCast cast when replacements.TryGetValue(cast.Value, out var converted)
+          && CanConvert(cast, ranges[cast.Value]):
+        var result = cast.Type == IrType.I32 ? converted
+          : block.InsertBefore(new IrCast(IrCastOp.Trunc, converted, cast.Type), cast);
+        cast.ReplaceAllUsesWith(result);
+        cast.EraseFromParent();
+        break;
+      case IrCmp cmp when (replacements.ContainsKey(cmp.Lhs) || replacements.ContainsKey(cmp.Rhs))
+          && RangeOf(cmp.Lhs, ranges) is { } && RangeOf(cmp.Rhs, ranges) is { }
+          && IntegerPredicate(cmp.Pred) is { } pred:
+        var comparison = block.InsertBefore(new IrCmp(pred, IntegerFor(cmp.Lhs, cmp, replacements),
+          IntegerFor(cmp.Rhs, cmp, replacements)) { IsSourceCondition = cmp.IsSourceCondition }, cmp);
+        cmp.ReplaceAllUsesWith(comparison);
+        cmp.EraseFromParent();
+        break;
     }
-    negation.EraseFromParent();
   }
 
-  /// <summary>
-  /// The operand of a two-operand user that is NOT the counter. Both call sites are inside the
-  /// <c>IrCmp</c> and <c>IrBinary</c> arms of <c>Rewrite</c>'s switch, so the fallthrough is an
-  /// internal-consistency failure rather than a shape this pass declines to handle - and it used to
-  /// throw with no message at all, which is the one thing an assertion must not do.
-  /// </summary>
-  private static IrValue Other(IrInstruction instruction, IrPhi phi) => instruction switch {
-    IrBinary b => ReferenceEquals(b.Lhs, phi) ? b.Rhs : b.Lhs,
-    IrCmp c => ReferenceEquals(c.Lhs, phi) ? c.Rhs : c.Lhs,
-    _ => throw new System.InvalidOperationException(
-      $"FloatDemotion.Other: {instruction.GetType().Name} has no second operand - it is called only "
-        + "from the IrCmp and IrBinary arms of Rewrite"),
-  };
+  private static bool CanConvert(IrCast cast, ValueRange range)
+    => cast.Op is IrCastOp.FPToSI or IrCastOp.FPToSIRound && cast.Type.IsInteger
+       && cast.Type.Signed && cast.Type.Bits is 8 or 16 or 32 && Fits(range, cast.Type);
 
-  /// <summary>The counter narrowed to the width the conversion it replaces was producing.</summary>
-  private static IrValue Narrowed(IrCast cast, IrPhi counter)
-    => cast.Type.Bits >= 32 ? counter : cast.Parent!.InsertBefore(new IrCast(IrCastOp.Trunc, counter, cast.Type), cast);
+  private static IrValue IntegerFor(IrValue value, IrInstruction at, Dictionary<IrValue, IrValue> replacements) {
+    if (replacements.TryGetValue(value, out var integer))
+      return integer;
+    if (Integral(value) is { } constant)
+      return new IrConstantInt(IrType.I32, constant);
+    if (value is IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } precision)
+      return IntegerFor(precision.Value, at, replacements);
+    if (value is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } cast) {
+      if (cast.Value.Type == IrType.I32)
+        return cast.Value;
+      var op = cast.Value.Type.Bits == 32 ? IrCastOp.BitCast
+        : cast.Op == IrCastOp.SIToFP ? IrCastOp.SExt : IrCastOp.ZExt;
+      return at.Parent!.InsertBefore(new IrCast(op, cast.Value, IrType.I32), at);
+    }
 
-  private static IrBinaryOp IntegerOp(IrBinaryOp op) => op switch {
-    IrBinaryOp.FAdd => IrBinaryOp.Add,
-    IrBinaryOp.FSub => IrBinaryOp.Sub,
-    _ => IrBinaryOp.Mul,
-  };
+    // A proven integral float can still have an independent, undemoted representation.
+    return at.Parent!.InsertBefore(new IrCast(IrCastOp.FPToSI, value, IrType.I32), at);
+  }
 
-  private static IrCmpPred IntegerPredicate(IrCmpPred pred) => pred switch {
+  private static IrCmpPred? IntegerPredicate(IrCmpPred pred) => pred switch {
     IrCmpPred.Folt => IrCmpPred.Slt,
     IrCmpPred.Fole => IrCmpPred.Sle,
     IrCmpPred.Fogt => IrCmpPred.Sgt,
     IrCmpPred.Foge => IrCmpPred.Sge,
     IrCmpPred.Foeq => IrCmpPred.Eq,
-    _ => IrCmpPred.Ne,
+    IrCmpPred.Fone => IrCmpPred.Ne,
+    _ => null,
   };
 }
