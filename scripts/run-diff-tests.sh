@@ -269,10 +269,9 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
 
     # --- our compiler: compile on host, run inside DOSBox -------------------
     cp "$t" "build/diff/$label/ours/T.BAS"
-    rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
-    local modes=("") mode variant
+    local modes=("") mode variant directFailed=0
     # O0098 needs both direct optimizer modes against the very same vintage output.
     [ "$name" = "SELCLUS" ] && modes=(off speed)
     for mode in "${modes[@]}"; do
@@ -284,7 +283,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       esac
       rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
       if ! $PBC_OURS ${variant_flags[@]+"${variant_flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
-        echo "FAIL  $label/$variant (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
+        echo "FAIL  $label/$variant (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; directFailed=1; continue
       fi
       {
         echo "[sdl]"
@@ -303,7 +302,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
         echo "FAIL  $label/$variant (our EXE produced no RESULT.TXT)"
         diff_capture_failure "$diagnosticsRoot/$label/$variant/direct" \
           "build/diff/$label/ours" "build/diff/$label/ours.conf"
-        fail=1; continue
+        fail=1; directFailed=1; continue
       fi
 
       # --- compare -------------------------------------------------------------
@@ -315,6 +314,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
         fail=1
       fi
     done
+    [ "$directFailed" = 0 ] || continue
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the
