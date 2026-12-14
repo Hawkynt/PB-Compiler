@@ -162,4 +162,71 @@ public sealed class IrCongruenceAnalysisTests {
     Assert.That(analyses.IsCached(IrAnalyses.Facts), Is.False);
     Assert.That(analyses.IsCached(IrAnalyses.Congruences), Is.False);
   }
+
+  [Test]
+  public void GivenABoundedMultiply_WhenAnAndKeepsEveryPossibleBit_ThenTheIdentityIsRemoved() {
+    var x = new IrArgument(IrType.U8, 0, "x");
+    var function = new IrFunction("f", IrType.I16, [x]);
+    var entry = function.CreateBlock("entry");
+    var wide = entry.Append(new IrCast(IrCastOp.ZExt, x, IrType.I16));
+    var product = entry.Append(new IrBinary(IrBinaryOp.Mul, wide, new IrConstantInt(IrType.I16, 3)));
+    var masked = entry.Append(new IrBinary(IrBinaryOp.And, product, new IrConstantInt(IrType.I16, 1023)));
+    var ret = entry.Append(new IrRet(masked));
+
+    Assert.That(KnownBitsSimplify.Run(function), Is.EqualTo(1));
+    Assert.That(ret.Value, Is.SameAs(product));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [Test]
+  public void GivenEveryBytePattern_WhenArithmeticAndCastsAreComposed_ThenEveryConcreteResultFitsTheFacts() {
+    var x = new IrArgument(IrType.U8, 0, "x");
+    var function = new IrFunction("f", IrType.I16, [x]);
+    var entry = function.CreateBlock("entry");
+    var bounded = entry.Append(new IrBinary(IrBinaryOp.And, x, new IrConstantInt(IrType.U8, 63)));
+    var triple = entry.Append(new IrBinary(IrBinaryOp.Mul, bounded, new IrConstantInt(IrType.U8, 3)));
+    var offset = entry.Append(new IrBinary(IrBinaryOp.Add, triple, new IrConstantInt(IrType.U8, 1)));
+    var wrapped = entry.Append(new IrBinary(IrBinaryOp.Mul, offset, new IrConstantInt(IrType.U8, 5)));
+    var signed = entry.Append(new IrCast(IrCastOp.SExt, wrapped, IrType.I16));
+    var truncated = entry.Append(new IrCast(IrCastOp.Trunc, signed, IrType.U8));
+    var zero = entry.Append(new IrCast(IrCastOp.ZExt, truncated, IrType.I16));
+    entry.Append(new IrRet(zero));
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Facts);
+
+    (IrValue Value, Func<int, int> Evaluate)[] cases = [
+      (bounded, n => n & 63),
+      (triple, n => (n & 63) * 3),
+      (offset, n => (n & 63) * 3 + 1),
+      (wrapped, n => ((n & 63) * 3 + 1) * 5 & 255),
+      (signed, n => unchecked((sbyte)(((n & 63) * 3 + 1) * 5))),
+      (truncated, n => ((n & 63) * 3 + 1) * 5 & 255),
+      (zero, n => ((n & 63) * 3 + 1) * 5 & 255),
+    ];
+
+    foreach (var (value, evaluate) in cases) {
+      var congruence = facts.CongruenceAt(value, entry);
+      var range = facts.RangeAt(value, entry);
+      var bits = facts.KnownBitsAt(value, entry);
+      for (var n = 0; n <= byte.MaxValue; ++n) {
+        var actual = evaluate(n);
+        var pattern = (ulong)(actual & ((1 << value.Type.Bits) - 1));
+        Assert.That(congruence.Contains(pattern), Is.True, $"congruence for {value} at input {n}");
+        Assert.That(range.Contains(actual), Is.True, $"range for {value} at input {n}");
+        Assert.That(pattern & bits.Zero, Is.Zero, $"known zero at input {n}");
+        Assert.That(pattern & bits.One, Is.EqualTo(bits.One), $"known one at input {n}");
+      }
+    }
+  }
+
+  [Test]
+  public void GivenEqualPatternsWithDifferentSignedness_WhenComparedForEquality_ThenTheyAreEqual() {
+    var function = new IrFunction("f", IrType.I1);
+    var entry = function.CreateBlock("entry");
+    var equality = entry.Append(new IrCmp(IrCmpPred.Eq, new IrConstantInt(IrType.I8, -1),
+      new IrConstantInt(IrType.U8, 255)));
+    entry.Append(new IrRet(equality));
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Facts);
+
+    Assert.That(facts.Decide(equality, entry), Is.True);
+  }
 }
