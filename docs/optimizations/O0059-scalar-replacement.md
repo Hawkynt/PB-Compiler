@@ -145,6 +145,24 @@ copy into the same local, when the first copy's value cannot reach a read, then 
 can disappear independently. The analysis is an original implementation of ordinary CFG liveness;
 see [LLVM SROA](https://llvm.org/docs/Passes.html#sroa-scalar-replacement-of-aggregates) for context.
 
+## Nested local address requirements
+
+- **Must:** recover a field reached through a chain of constant byte GEPs from the same local
+  allocation, using the existing pointer-identity analysis. Every intermediate offset must be
+  within the original allocation (including one-past); every actual access must fit its extent.
+- **Must:** apply the same non-overlap, typed-access and escape proof to all derived addresses in
+  both aggregate stages. Only root-level exact whole-object calls may be admitted by block
+  scalarization. Erase derived addresses only after all of their memory uses have been rewritten.
+- **Should:** share the byte-region proof rather than have two diverging implementations.
+- **Won't:** accept dynamic offsets, unknown pointer arithmetic, element-indexed addresses or
+  escaping derived addresses merely because their root is known.
+
+Given independent fields reached through nested constant byte addresses, when aggregate SROA runs,
+then the fields become typed slots and no derived address survives. Given an escaping nested address,
+overlapping regions or an out-of-bounds intermediate address, when SROA runs, then the original
+allocation remains. Given a whole-record copy followed by a nested field read, when block
+scalarization runs, then the same region proof and copy-point liveness apply.
+
 ## Still partial
 
 O0059 remains partial rather than complete because useful cases still require stronger proofs or a raw
