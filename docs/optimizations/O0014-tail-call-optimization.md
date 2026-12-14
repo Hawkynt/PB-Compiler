@@ -92,3 +92,43 @@ needed. It declines a whole function if any alloca's address escapes, because
 reusing one frame is only equivalent when no level can still hold a pointer
 into the one before it. A function with an armed error handler or inline
 assembly is never touched.
+
+## Cross-procedure contract (O0213)
+
+### Requirements
+
+- Must: with optimization enabled, a direct tail call between defined near,
+  callee-clean stack procedures on x86-16 reuses the caller's return address
+  and returns directly to its caller, including unequal argument byte counts.
+- Must: evaluate and stage all outgoing arguments before overwriting any
+  incoming argument, saved BP or return address. Copy overlapping argument
+  ranges from high addresses to low addresses.
+- Must: preserve observable output, return values, caller stack balance and
+  the ordinary callee entry (including local initialization). A call with
+  work remaining, an escaping frame address, an opaque body, an error handler
+  or a NOINLINE target remains a call.
+- Should: recognize an empty branch chain ending in the matching return,
+  as for self recursion.
+- Could: extend the same proof to other target ABIs.
+- Won't: change external, indirect, far, caller-clean or register conventions
+  as part of the near stack ABI implementation; these retain ordinary calls.
+
+### Observable behavior
+
+- Given a tail call from A to B with different argument widths, when compiled
+  with optimization, then B receives the staged values in ABI order and
+  returns with the same SP that A would have returned with.
+- Given a chain of eligible calls, when the number of transfers exceeds
+  available stack frames, then execution still completes in bounded stack.
+- Given a call followed by observable work, an incompatible ABI or disabled
+  optimization, when selected, then a normal CALL remains.
+
+The x86-16 stack boundary before A's call is BP+4+na, where na is A's
+incoming argument size. B's return address is placed at BP+2+na-nb,
+where nb is B's outgoing argument size. B's RET nb restores the original
+boundary. This uses the existing call ABI rather than an altered signature.
+
+Reference material: [LLVM Language Reference — call instruction](https://llvm.org/docs/LangRef.html#call-instruction)
+for tail-position and ABI constraints; [Intel CALL](https://intel.github.io/SDM/instruction/CALL.html)
+for near return-address semantics. The implementation is derived from the
+repository's stack ABI and this contract, without importing external code.
