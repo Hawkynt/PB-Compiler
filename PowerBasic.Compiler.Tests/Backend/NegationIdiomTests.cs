@@ -41,6 +41,30 @@ public sealed class NegationIdiomTests {
 
   [TestCase(false)]
   [TestCase(true)]
+  public void Select_GivenLongNegation_ThenUsesNativeWidthOrThreadsTheBorrow(bool native) {
+    var type = IrType.I32;
+    var argument = new IrArgument(type, 0);
+    var function = new IrFunction("NegateLong", type, [argument]);
+    var entry = function.CreateBlock("entry");
+    var result = entry.Append(new IrBinary(IrBinaryOp.Sub, new IrConstantInt(type, 0), argument));
+    entry.Append(new IrRet(result));
+
+    var machine = InstructionSelector.TrySelect(function,
+      new SelectionTarget(Optimize: native, OptimizeSpeed: native, CpuLevel: native ? 386 : 86));
+    Assert.That(machine, Is.Not.Null);
+    var instructions = machine!.AllInstructions.ToArray();
+    var neg = instructions.Single(i => i.Opcode == MOpcode.Neg);
+    Assert.Multiple(() => {
+      Assert.That(((MOperand.Register)neg.Operands[0]).Reg.Size,
+        Is.EqualTo(native ? MRegSize.Dword : MRegSize.Word));
+      Assert.That(instructions.Select(i => i.Opcode), Does.Not.Contain(MOpcode.Sub));
+      if (!native)
+        Assert.That(instructions.Single(i => i.Opcode == MOpcode.Sbb).Effect.ReadsFlags, Is.True);
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
   public void Combine_GivenMultiplyByMinusOne_ThenSelectsNegation(bool constantFirst) {
     var type = IrType.I16;
     var argument = new IrArgument(type, 0);
