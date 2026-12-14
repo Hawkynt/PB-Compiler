@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — alignment shipped; byte-reversal selection and exchange instructions specified below |
+| **Status** | ✅ Implemented — byte-reversal selection, inline exchange instructions and alignment; full oracle verification pending |
 | **Stage** | x86-16 back end (emission) |
-| **Verified by** | `LoopAlignmentTests.Compile_GivenLoopWithCpu586AndSpeed_ThenLoopTopNopPadded`; `OptimizerTests` (C2) |
-| **Source** | `Backend/MachineEmitter.cs` (loop headers); `CodeGen/CodeGenerator.Backend.cs` — `EmitBackendFunction` (procedure entry) |
+| **Verified by** | `C0002Cpu486Tests` (selection, CPU floor, encodings, operand effects, execution); `LoopAlignmentTests.Compile_GivenLoopWithCpu586AndSpeed_ThenLoopTopNopPadded`; `OptimizerTests` (C2) |
+| **Source** | `Backend/InstructionSelector.ByteSwap.cs`, `Backend/MachineEmitter.cs`, `Asm/Assembler.Instructions.cs`, `Asm/TextAssembler.cs`, `Asm/TextAssembler.Effects.cs`, `CodeGen/CodeGenerator.InlineAsmTargeting.cs`; `CodeGen/CodeGenerator.Backend.cs` — `EmitBackendFunction` (procedure entry) |
 | **Gate** | `$CPU 80486` / `-G486` (`LanguageFeature.Cpu486`); loop alignment additionally needs `$OPTIMIZE SPEED` |
 | **Related** | [C0001](C0001-386-codegen.md), [O0041](O0041-branch-layout.md), [R0004](R0004-asm-intrinsics.md) |
 
