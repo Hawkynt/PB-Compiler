@@ -145,11 +145,6 @@ public sealed partial class InstructionSelector {
     this.StoreWord(sourceLow, low);
     this.StoreWord(sourceHigh, high);
 
-    if (this._target.Cpu386OrLater) {
-      this.SelectNativeLongMulHigh(slot, shape.Magic, shape.Truncate);
-      return true;
-    }
-
     var middle = new MOperand.StackSlot(slot, MRegSize.Word, 4);
     var resultLow = new MOperand.StackSlot(slot, MRegSize.Word, 6);
     var resultHigh = new MOperand.StackSlot(slot, MRegSize.Word, 8);
@@ -178,29 +173,45 @@ public sealed partial class InstructionSelector {
     // preceding ADD into the next word. The discarded bottom limb cannot affect them.
     var ml = (ushort)shape.Magic;
     var mh = (ushort)(shape.Magic >> 16);
-    Product(sourceLow, ml);
-    this.StoreWord(middle, dx);
-    this.StoreWord(resultLow, zero);
-    this.StoreWord(resultHigh, zero);
-    Product(sourceLow, mh);
-    Accumulate(MOpcode.Add, middle, ax);
-    Accumulate(MOpcode.Adc, resultLow, dx);
-    Accumulate(MOpcode.Adc, resultHigh, zero);
-    Product(sourceHigh, ml);
-    Accumulate(MOpcode.Add, middle, ax);
-    Accumulate(MOpcode.Adc, resultLow, dx);
-    Accumulate(MOpcode.Adc, resultHigh, zero);
-    Product(sourceHigh, mh);
-    Accumulate(MOpcode.Add, resultLow, ax);
-    Accumulate(MOpcode.Adc, resultHigh, dx);
+    if (this._target.Cpu386OrLater) {
+      this.SelectNativeLongMulHigh(slot, shape.Magic);
+    } else {
+      Product(sourceLow, ml);
+      this.StoreWord(middle, dx);
+      this.StoreWord(resultLow, zero);
+      this.StoreWord(resultHigh, zero);
+      Product(sourceLow, mh);
+      Accumulate(MOpcode.Add, middle, ax);
+      Accumulate(MOpcode.Adc, resultLow, dx);
+      Accumulate(MOpcode.Adc, resultHigh, zero);
+      Product(sourceHigh, ml);
+      Accumulate(MOpcode.Add, middle, ax);
+      Accumulate(MOpcode.Adc, resultLow, dx);
+      Accumulate(MOpcode.Adc, resultHigh, zero);
+      Product(sourceHigh, mh);
+      Accumulate(MOpcode.Add, resultLow, ax);
+      Accumulate(MOpcode.Adc, resultHigh, dx);
+    }
 
-    var (lo, hi) = this.FreshPair(shape.Truncate);
+    // Keep the add-back correction together with the high multiply when it has exactly the
+    // reciprocal shape. The original source and product already occupy independent frame words;
+    // no live virtual pair needs to survive the subtract, rotate and add carry chains.
+    IrValue result = shape.Truncate;
+    if (TryLongReciprocalAddBack(shape.Extend.Value, shape.Truncate) is { } correction) {
+      this._consumed.Add(correction.Subtract);
+      this._consumed.Add(correction.Half);
+      this._consumed.Add(correction.Add);
+      result = correction.Add;
+      this.SelectLongReciprocalAddBack(slot);
+    }
+
+    var (lo, hi) = this.FreshPair(result);
     this.LoadWord(lo, resultLow);
     this.LoadWord(hi, resultHigh);
     return true;
   }
 
-  private void SelectNativeLongMulHigh(int slot, uint magic, IrCast truncate) {
+  private void SelectNativeLongMulHigh(int slot, uint magic) {
     var eax = new MOperand.Register(MReg.Physical_(Reg.EAX, MRegSize.Dword));
     var ecx = new MOperand.Register(MReg.Physical_(Reg.ECX, MRegSize.Dword));
     var edx = new MOperand.Register(MReg.Physical_(Reg.EDX, MRegSize.Dword));
@@ -213,9 +224,57 @@ public sealed partial class InstructionSelector {
       MovEffect(eax, cell), clobbers: pinned));
     this._current.Instructions.Add(new MInstr(MOpcode.Mul, [ecx],
       new MInstrEffect([], [0], false, true, false, false), clobbers: pinned));
-    this.StoreWord(cell, edx);
-    var (lo, hi) = this.FreshPair(truncate);
-    this.LoadWord(lo, new MOperand.StackSlot(slot, MRegSize.Word));
-    this.LoadWord(hi, new MOperand.StackSlot(slot, MRegSize.Word, 2));
+    this.StoreWord(new MOperand.StackSlot(slot, MRegSize.Dword, 6), edx);
+  }
+
+  /// <summary>Recognizes the overflow-free average h + ((n - h) &gt;&gt; 1), including commuted ADD.</summary>
+  private static (IrBinary Subtract, IrBinary Half, IrBinary Add)? TryLongReciprocalAddBack(
+      IrValue numerator, IrCast high) {
+    if (high.Users.Count != 2)
+      return null;
+    var subtract = high.Users.OfType<IrBinary>().SingleOrDefault(user =>
+      user.Op == IrBinaryOp.Sub && ReferenceEquals(user.Lhs, numerator) && ReferenceEquals(user.Rhs, high));
+    if (subtract is null || subtract.Users.Count != 1
+        || subtract.Users.Single() is not IrBinary {
+          Op: IrBinaryOp.LShr, Rhs: IrConstantInt { Value: 1 }, Users.Count: 1
+        } half || !ReferenceEquals(half.Lhs, subtract)
+        || half.Users.Single() is not IrBinary { Op: IrBinaryOp.Add } add
+        || !(ReferenceEquals(add.Lhs, high) && ReferenceEquals(add.Rhs, half)
+          || ReferenceEquals(add.Rhs, high) && ReferenceEquals(add.Lhs, half))
+        || !ReferenceEquals(high.Parent, subtract.Parent) || !ReferenceEquals(high.Parent, half.Parent)
+        || !ReferenceEquals(high.Parent, add.Parent))
+      return null;
+    return (subtract, half, add);
+  }
+
+  /// <summary>Computes the unsigned add-back with the original numerator and high product in frame cells.</summary>
+  private void SelectLongReciprocalAddBack(int slot) {
+    var ax = Pinned(Reg.AX);
+    var dx = Pinned(Reg.DX);
+    var nLow = new MOperand.StackSlot(slot, MRegSize.Word);
+    var nHigh = new MOperand.StackSlot(slot, MRegSize.Word, 2);
+    var hLow = new MOperand.StackSlot(slot, MRegSize.Word, 6);
+    var hHigh = new MOperand.StackSlot(slot, MRegSize.Word, 8);
+    Reg[] pinned = [Reg.AX, Reg.DX];
+
+    void Move(MOperand.Register dest, MOperand source) =>
+      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [dest, source],
+        MovEffect(dest, source), clobbers: pinned));
+
+    void Step(MOpcode opcode, MOperand.Register dest, MOperand source, bool readsCarry = false) =>
+      this._current.Instructions.Add(new MInstr(opcode, [dest, source],
+        new MInstrEffect([0], source is MOperand.Register ? [0, 1] : [0], readsCarry,
+          true, source.IsMemoryAccess(), false), clobbers: pinned));
+
+    Move(ax, nLow);
+    Move(dx, nHigh);
+    Step(MOpcode.Sub, ax, hLow);
+    Step(MOpcode.Sbb, dx, hHigh, readsCarry: true);
+    Step(MOpcode.Shr, dx, new MOperand.Immediate(1));
+    Step(MOpcode.Rcr, ax, new MOperand.Immediate(1), readsCarry: true);
+    Step(MOpcode.Add, ax, hLow);
+    Step(MOpcode.Adc, dx, hHigh, readsCarry: true);
+    this.StoreWord(hLow, ax);
+    this.StoreWord(hHigh, dx);
   }
 }
