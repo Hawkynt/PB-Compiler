@@ -37,6 +37,7 @@ public readonly record struct ValueCongruence {
   /// <summary>Reduce modulo the storage width; odd factors cannot survive arbitrary wrap.</summary>
   public ValueCongruence Wrap(int width) {
     ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+    ArgumentOutOfRangeException.ThrowIfGreaterThan(width, 64);
     var span = BigInteger.One << width;
     return this.Modulus.IsZero
       ? Exact(_Mod(this.Residue, span))
@@ -51,6 +52,8 @@ public readonly record struct ValueCongruence {
 
   /// <summary>Intersection by the generalized Chinese remainder theorem.</summary>
   public ValueCongruence? Meet(ValueCongruence other) {
+    if (this == other)
+      return this;
     if (this.Modulus.IsZero)
       return other.Contains(this.Residue) ? this : null;
     if (other.Modulus.IsZero)

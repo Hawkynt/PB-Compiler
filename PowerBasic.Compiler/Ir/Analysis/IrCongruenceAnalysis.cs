@@ -189,7 +189,10 @@ public sealed class IrCongruenceAnalysis {
       return cached;
     var global = this.FactsFor(value);
     var range = this._ranges?.RangeAt(value, block) ?? global.Range;
-    var seed = ReducedIntegerFacts.Reduce(value.Type, range.Meet(global.Range), global.Bits, global.Congruence);
+    var intersection = range.Meet(global.Range);
+    if (intersection.IsEmpty)
+      return ReducedIntegerFacts.Unknown(value.Type);
+    var seed = ReducedIntegerFacts.Reduce(value.Type, intersection, global.Bits, global.Congruence);
     if (depth <= 0 || value is not IrInstruction instruction)
       return seed;
     var result = this._RefineInstruction(instruction, block, depth, seed);
@@ -212,14 +215,18 @@ public sealed class IrCongruenceAnalysis {
         bits = _Combine(bits, IrKnownBitsAnalysis.TransferBinary(binary, l.Bits, r.Bits));
         var arithmetic = _Arithmetic(binary, l, r);
         range = range.Meet(arithmetic.Range);
-        congruence = congruence.Meet(arithmetic.Congruence) ?? ValueCongruence.Unknown;
+        if (congruence.Meet(arithmetic.Congruence) is not { } combined)
+          return ReducedIntegerFacts.Unknown(instruction.Type);
+        congruence = combined;
         break;
       }
       case IrCast cast when ReducedIntegerFacts.Supports(cast.Value.Type): {
         var source = Operand(cast.Value);
         range = range.Meet(IrRangeAnalysis.Widened(cast, source.Range).Fit(cast.Type));
         bits = _Combine(bits, IrKnownBitsAnalysis.TransferCast(cast, source.Bits));
-        congruence = congruence.Meet(_Cast(cast, source)) ?? ValueCongruence.Unknown;
+        if (congruence.Meet(_Cast(cast, source)) is not { } combined)
+          return ReducedIntegerFacts.Unknown(instruction.Type);
+        congruence = combined;
         break;
       }
       case IrSelect select when ReducedIntegerFacts.Supports(select.IfTrue.Type)
@@ -230,7 +237,9 @@ public sealed class IrCongruenceAnalysis {
           : _PatternRange(select.Type, Math.Min(left.PatternLo, right.PatternLo), Math.Max(left.PatternHi, right.PatternHi));
         range = range.Meet(choiceRange);
         bits = _Combine(bits, new(bits.Width, left.Bits.Zero & right.Bits.Zero, left.Bits.One & right.Bits.One));
-        congruence = congruence.Meet(left.Congruence.Join(right.Congruence)) ?? ValueCongruence.Unknown;
+        if (congruence.Meet(left.Congruence.Join(right.Congruence)) is not { } combined)
+          return ReducedIntegerFacts.Unknown(instruction.Type);
+        congruence = combined;
         break;
       }
     }

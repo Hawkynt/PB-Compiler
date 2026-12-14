@@ -229,4 +229,18 @@ public sealed class IrCongruenceAnalysisTests {
 
     Assert.That(facts.Decide(equality, entry), Is.True);
   }
+
+  [Test]
+  public void GivenTwoIndependentResidues_WhenReduced_ThenTheirIntersectionUsesBothModuli() {
+    var oddModulus = new ValueCongruence(3, 1);
+    var lowBits = new ValueCongruence(4, 3);
+    var intersection = oddModulus.Meet(lowBits);
+    Assert.Multiple(() => {
+      Assert.That(intersection, Is.EqualTo(new ValueCongruence(12, 7)));
+      Assert.That(oddModulus.Meet(new ValueCongruence(6, 2)), Is.Null);
+      Assert.That(ValueCongruence.Exact(1).Subtract(ValueCongruence.Exact(2)).Wrap(8),
+        Is.EqualTo(ValueCongruence.Exact(255)));
+      Assert.That(new ValueCongruence(6, 5).Wrap(8), Is.EqualTo(new ValueCongruence(2, 1)));
+    });
+  }
 }

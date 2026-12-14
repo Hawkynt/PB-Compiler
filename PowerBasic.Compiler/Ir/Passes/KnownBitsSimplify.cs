@@ -80,8 +80,10 @@ public static class KnownBitsSimplify {
     var selected = mask.ZeroExtended & width;
     if (bits.Width == 0)
       return null;
-    if ((selected & ~(bits.Zero | bits.One)) == 0)
-      return new IrConstantInt(and.Type, IrConstFold.Wrap(unchecked((long)(selected & bits.One)), and.Type));
+    if ((selected & ~(bits.Zero | bits.One)) == 0) {
+      var pattern = unchecked((long)(selected & bits.One));
+      return new IrConstantInt(and.Type, and.Type.IsBool ? pattern : IrConstFold.Wrap(pattern, and.Type));
+    }
     var possiblyOne = width & ~bits.Zero;
     return (possiblyOne & ~selected) == 0 ? value : null;
   }

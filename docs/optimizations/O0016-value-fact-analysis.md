@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — implementation of the following three-domain specification in progress |
+| **Status** | ✅ Implemented — intervals, known bits and fixed-width congruences form the reduced IR product (storage narrowing is [O0057](O0057-storage-narrowing.md)) |
 | **Stage** | IR middle end (analyses) |
-| **Source** | `Ir/Analysis/IrRangeAnalysis.cs` — `RangeAt`, `Decide`; `Ir/Analysis/ValueRange.cs`; `Ir/Analysis/IrKnownBitsAnalysis.cs` — `For`; `Ir/Analysis/IrValueFacts.cs` |
+| **Source** | `Ir/Analysis/IrRangeAnalysis.cs`; `Ir/Analysis/ValueRange.cs`; `Ir/Analysis/IrKnownBitsAnalysis.cs`; `Ir/Analysis/ValueCongruence.cs`; `Ir/Analysis/ReducedIntegerFacts.cs`; `Ir/Analysis/IrCongruenceAnalysis.cs`; `Ir/Analysis/IrValueFacts.cs`; `Ir/Passes/RangeCheckElim.cs`; `Ir/Passes/KnownBitsSimplify.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `IrValueFactsTests`, `IrKnownBitsAnalysisTests`, `RangeCheckElimTests`, `DIFF77/78/79/80/87/89/92/93/112.BAS`, `SelfDifferentialTests` |
+| **Verified by** | `IrCongruenceAnalysisTests`, `IrValueFactsTests`, `IrKnownBitsAnalysisTests`, `KnownBitsSimplifyTests`, `RangeCheckElimTests`, `DIFF77/78/79/80/87/89/92/93/112.BAS`, `SelfDifferentialTests` |
 | **Related** | [O0017](O0017-sccp.md), [O0013](O0013-promotion-lowering.md), [O0057](O0057-storage-narrowing.md) |
 | **Split into** | [O0217](O0217-bounds-check-elimination.md), [O0218](O0218-range-comparison-folding.md), [O0219](O0219-overflow-check-elimination.md), [O0220](O0220-divide-guard-elimination.md), [O0221](O0221-operation-narrowing.md), [O0222](O0222-identity-operation-removal.md), [O0223](O0223-constant-result-folding.md), [O0224](O0224-bounded-multiply-off-fpu.md) |
 
@@ -76,7 +76,8 @@ constant-result removal, and keeping a bounded multiply off the FPU.
 The interval transfer functions cover `+ - *`, signed and (non-negative)
 unsigned `\`/`MOD`, `AND`, `OR`/`XOR`, shifts by a constant, and the integer
 casts; anything else is the type's whole range. Known bits cover constants,
-`AND`/`OR`/`XOR`, truncation and extension, selects and phis.
+`AND`/`OR`/`XOR`, constant shifts, low zeros of arithmetic, truncation and extension,
+selects and phis. Reduced point facts feed these transfers without modifying the independent solvers.
 
 ## How ranges are computed
 
@@ -97,6 +98,29 @@ range (`ValueRange.Fit`), and a truncation keeps its operand's range only when
 it already fitted. A sign extension of an unsigned source, or a zero extension
 of a possibly negative one, yields the range that conversion can produce rather
 than the operand's.
+
+## How congruences and reductions are computed
+
+The congruence solver starts with unvisited definitions and joins incoming
+classes by gcd, including the residue difference. A loop with an odd initial
+value and an even stride converges to the odd class. If the bounded solve does
+not converge, its optimistic answers are discarded. Independent range and
+bit facts remain available.
+
+For every query, the product combines the congruence with the contiguous low
+known bits using generalized CRT, then intersects the interval and bit hull.
+Signed intervals are split at the sign boundary before mapping to unsigned
+patterns. Endpoints are rounded inward to members of the class; common high
+bits and singleton values flow back into the other domains. Reduction is
+bounded to three rounds, so it may leave precision on the table but cannot
+exclude an actual value. Program-point refinement re-evaluates arithmetic,
+casts and selects from reduced operands to a bounded depth; phis use the
+global solution. No query traverses an unbounded recurrence.
+
+The shared facts answer equality from incompatible residues, bit masks or
+disjoint pattern hulls, and ordering from ranges only when their interpretation
+matches the predicate. The known-bit pass collects replacements before
+rewiring SSA; analysis prerequisites are invalidated with value changes.
 
 ## Sample
 

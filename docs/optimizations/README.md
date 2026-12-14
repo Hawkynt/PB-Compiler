@@ -83,7 +83,7 @@ Conventions used on every page:
 | ✅ | [O0013](O0013-promotion-lowering.md) | Promotion lowering |
 | 🟡 | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
 | 🟡 | [O0015](O0015-udt-zero-cost.md) | UDT zero-cost copy/compare |
-| 🟡 | [O0016](O0016-value-fact-analysis.md) | Value-fact analysis |
+| ✅ | [O0016](O0016-value-fact-analysis.md) | Value-fact analysis |
 | ✅ | [O0017](O0017-sccp.md) | SCCP / branch folding |
 | ✅ | [O0018](O0018-interprocedural-constant-propagation.md) | Interprocedural constant propagation |
 | ✅ | [O0019](O0019-zero-elision.md) | Definite-assignment zero elision |
