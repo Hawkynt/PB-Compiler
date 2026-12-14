@@ -1,0 +1,74 @@
+namespace PowerBasic.Compiler.Ir.Analysis;
+
+/// <summary>
+/// Proves the complete use graph of a byte-backed local consists of independent typed regions.
+/// Clients may additionally admit exact root-level block operations; derived addresses never escape.
+/// </summary>
+internal static class AggregateRegionAnalysis {
+
+  internal readonly record struct Region(long Offset, IrType Type, int Size) {
+    public long End => this.Offset + this.Size;
+  }
+
+  internal readonly record struct Access(IrInstruction Instruction, Region Region);
+
+  internal static bool TryDescribe(
+      IrAlloca alloca, Func<IrCall, bool>? acceptsWholeCall, out List<Access> accesses, out List<IrGep> addresses) {
+    accesses = [];
+    addresses = [];
+    var identities = new IrPointerIdentityAnalysis();
+    var pending = new Stack<(IrValue Pointer, long Offset)>();
+    pending.Push((alloca, 0));
+    while (pending.TryPop(out var point)) {
+      foreach (var user in point.Pointer.Users) {
+        switch (user) {
+          case IrGep { ElementType: null, ByteOffset: IrConstantInt } gep
+              when ReferenceEquals(gep.BasePtr, point.Pointer):
+            if (identities.TryResolve(gep) is not { ByteOffset: long offset } identity
+                || !ReferenceEquals(identity.Root, alloca) || offset < 0 || offset > alloca.Count)
+              return false;
+            addresses.Add(gep);
+            pending.Push((gep, offset));
+            break;
+
+          case IrCall call when ReferenceEquals(point.Pointer, alloca) && acceptsWholeCall?.Invoke(call) == true:
+            break;
+
+          default:
+            if (!TryAccess(user, point.Pointer, point.Offset, alloca.Count, out var region))
+              return false;
+            accesses.Add(new(user, region));
+            break;
+        }
+      }
+    }
+
+    var regions = GetRegions(accesses);
+    for (var i = 1; i < regions.Count; ++i)
+      if (regions[i].Offset < regions[i - 1].End)
+        return false; // distinct overlapping UNION/type-pun views need shared storage
+    return true;
+  }
+
+  internal static List<Region> GetRegions(IEnumerable<Access> accesses)
+    => accesses.Select(access => access.Region).Distinct().OrderBy(region => region.Offset).ToList();
+
+  private static bool TryAccess(
+      IrInstruction instruction, IrValue pointer, long offset, int allocationSize, out Region region) {
+    IrType? type = instruction switch {
+      IrLoad load when ReferenceEquals(load.Pointer, pointer) => load.Type,
+      IrStore store when ReferenceEquals(store.Pointer, pointer)
+        && !ReferenceEquals(store.Value, pointer) => store.Value.Type,
+      _ => null,
+    };
+
+    if (type is null || IrAliasAnalysis.StorageBytes(type) is not { } size
+        || offset < 0 || offset > allocationSize - size) {
+      region = default;
+      return false;
+    }
+
+    region = new(offset, type, size);
+    return true;
+  }
+}

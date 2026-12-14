@@ -1,3 +1,5 @@
+using static PowerBasic.Compiler.Ir.Analysis.AggregateRegionAnalysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -20,7 +22,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// another exact whole-object copy/comparison. A copy gets one additional conservative path: when its
 /// destination has no escape or whole-object reader, bytes not read before an overwrite on any CFG
 /// path are unobservable and need not keep the block copy alive. Padding, UNION type-punning,
-/// dynamic offsets, nested addresses, pointer-width fields and escapes otherwise keep the original
+/// dynamic offsets, unproven derived addresses, pointer-width fields and escapes otherwise keep the original
 /// byte operation.
 /// </para>
 ///
@@ -36,10 +38,6 @@ public static class AggregateBlockScalarization {
 
   private const string _MEMCPY = "llvm.memcpy.p0.p0.i32";
   private const string _MEM_COMPARE = "rt_mem_compare";
-
-  private readonly record struct Region(long Offset, IrType Type, int Size) {
-    public long End => this.Offset + this.Size;
-  }
 
   /// <summary>Scalarizes qualifying block operations; returns the number of calls removed.</summary>
   public static int Run(IrFunction fn) {
@@ -115,7 +113,8 @@ public static class AggregateBlockScalarization {
   /// before overwriting it. Gaps and even an empty layout are safe under that proof.
   /// </summary>
   private static bool TryObservableDestinationLayout(IrAlloca destination, IrCall copy, out List<Region> layout) {
-    if (!TryObservedRegions(destination, out layout, writesOnly: true))
+    layout = [];
+    if (!TryDescribe(destination, call => IsOverwritingCopy(call, destination), out var accesses, out _))
       return false;
     var block = copy.Parent;
     if (block is null)
@@ -124,11 +123,15 @@ public static class AggregateBlockScalarization {
     if (at < 0)
       return false;
 
-    layout = layout.Where(region => IsReadBeforeOverwrite(destination, region, block, at + 1)).ToList();
+    var regionsByInstruction = accesses.ToDictionary(access => access.Instruction, access => access.Region);
+    layout = GetRegions(accesses)
+      .Where(region => IsReadBeforeOverwrite(destination, region, block, at + 1, regionsByInstruction)).ToList();
     return true;
   }
 
-  private static bool IsReadBeforeOverwrite(IrAlloca destination, Region region, IrBasicBlock start, int at) {
+  private static bool IsReadBeforeOverwrite(
+      IrAlloca destination, Region region, IrBasicBlock start, int at,
+      IReadOnlyDictionary<IrInstruction, Region> regionsByInstruction) {
     // Each work item denotes a point reached with the original copied value still intact.
     // The initial suffix is distinct from a later visit to the same block through a backedge.
     var pending = new Stack<(IrBasicBlock Block, int At)>();
@@ -146,14 +149,7 @@ public static class AggregateBlockScalarization {
           break;
         }
 
-        var pointer = instruction switch {
-          IrLoad load => load.Pointer,
-          IrStore store => store.Pointer,
-          _ => null,
-        };
-        if (pointer is null || !TryDestinationOffset(pointer, destination, out var offset)
-            || !TryAccessRegion(instruction, pointer, offset, destination.Count, out var access)
-            || access != region)
+        if (!regionsByInstruction.TryGetValue(instruction, out var access) || access != region)
           continue;
         if (instruction is IrLoad)
           return true;
@@ -166,17 +162,6 @@ public static class AggregateBlockScalarization {
           pending.Push((successor, 0));
     }
     return false;
-  }
-
-  private static bool TryDestinationOffset(IrValue pointer, IrAlloca destination, out long offset) {
-    offset = 0;
-    if (ReferenceEquals(pointer, destination))
-      return true;
-    if (pointer is not IrGep { ElementType: null, ByteOffset: IrConstantInt constant } gep
-        || !ReferenceEquals(gep.BasePtr, destination))
-      return false;
-    offset = constant.Value;
-    return true;
   }
 
   private static bool IsOverwritingCopy(IrCall call, IrAlloca destination) {
@@ -305,49 +290,11 @@ public static class AggregateBlockScalarization {
     return true;
   }
 
-  /// <summary>
-  /// Recovers typed scalar regions from one byte-backed local. Exact whole-object operations are
-  /// transparent to the complete-layout analysis because they contribute no field type; every other
-  /// non-scalar use is an escape and rejects the layout. When <paramref name="writesOnly"/>
-  /// is true, only exact overwriting copies are allowed; whole-object readers reject the proof.
-  /// </summary>
-  private static bool TryObservedRegions(
-      IrAlloca alloca,
-      out List<Region> regions,
-      bool writesOnly = false) {
+  private static bool TryObservedRegions(IrAlloca alloca, out List<Region> regions) {
     regions = [];
-
-    foreach (var user in alloca.Users)
-      switch (user) {
-        case IrLoad or IrStore:
-          if (!TryAccessRegion(user, alloca, 0, alloca.Count, out var direct))
-            return false;
-          regions.Add(direct);
-          break;
-
-        case IrGep { ElementType: null, ByteOffset: IrConstantInt constant } gep:
-          foreach (var indexed in gep.Users) {
-            if (!TryAccessRegion(indexed, gep, constant.Value, alloca.Count, out var region))
-              return false;
-            regions.Add(region);
-          }
-          break;
-
-        case IrCall call when IsExactWholeObjectCall(call, alloca)
-            && (!writesOnly || IsOverwritingCopy(call, alloca)):
-          break;
-
-        default:
-          return false;
-      }
-
-    var distinct = regions.Distinct().OrderBy(region => region.Offset).ThenBy(region => region.End).ToList();
-    for (var i = 0; i < distinct.Count; ++i)
-      for (var j = i + 1; j < distinct.Count && distinct[j].Offset < distinct[i].End; ++j)
-        if (distinct[i] != distinct[j])
-          return false;                              // overlapping UNION/type-pun views
-
-    regions = distinct;
+    if (!TryDescribe(alloca, call => IsExactWholeObjectCall(call, alloca), out var accesses, out _))
+      return false;
+    regions = GetRegions(accesses);
     return true;
   }
 
@@ -364,33 +311,6 @@ public static class AggregateBlockScalarization {
       _ => false,
     };
   }
-
-  private static bool TryAccessRegion(
-      IrInstruction instruction,
-      IrValue pointer,
-      long offset,
-      int allocationSize,
-      out Region region) {
-    IrType? type = instruction switch {
-      IrLoad load when ReferenceEquals(load.Pointer, pointer) => load.Type,
-      IrStore store when ReferenceEquals(store.Pointer, pointer) && !ReferenceEquals(store.Value, pointer) => store.Value.Type,
-      _ => null,
-    };
-
-    var size = type is null ? 0 : SizeOf(type);
-    if (type is null || size == 0 || offset < 0 || offset > allocationSize - size) {
-      region = default;
-      return false;
-    }
-
-    region = new Region(offset, type, size);
-    return true;
-  }
-
-  private static int SizeOf(IrType type) => type.Kind switch {
-    IrTypeKind.Int or IrTypeKind.Float => Math.Max(1, (type.Bits + 7) / 8),
-    _ => 0,                                          // pointer width is target-dependent
-  };
 
   private static IrValue InsertAddress(IrBasicBlock block, ref int at, IrValue basePointer, long offset)
     => offset == 0
