@@ -21,16 +21,20 @@ public sealed class DefSegCoalescingTests {
     END
     """;
 
-  private static SemanticModel Bind(string source) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
-      "T.BAS", Dialect.Pb36), Dialect.Pb36);
+  private static IEnumerable<Dialect> AllDialects => Enum.GetValues<Dialect>();
+
+  private static SemanticModel Bind(Dialect dialect) {
+    // BASICA and GW-BASIC require line numbers; keep the entire coalescing window on one line.
+    var source = dialect is Dialect.Basica or Dialect.Gw ? "10 " + _SAMPLE.Replace("\n", ":") : _SAMPLE;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect),
+      "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     return model;
   }
 
-  [Test]
-  public void Pipeline_GivenTransparentConsoleCalls_ThenOnlyTheFinalSegmentStoreRemains() {
-    var module = IrLowering.TryLowerModule(Bind(_SAMPLE), out var reason);
+  [TestCaseSource(nameof(AllDialects))]
+  public void Pipeline_GivenTransparentConsoleCalls_ThenOnlyTheFinalSegmentStoreRemains(Dialect dialect) {
+    var module = IrLowering.TryLowerModule(Bind(dialect), out var reason);
     Assert.That(module, Is.Not.Null, reason);
     var pipeline = IrMiddleEndPipeline.Standard();
     pipeline.VerifyEachPass = true;
@@ -43,10 +47,10 @@ public sealed class DefSegCoalescingTests {
     Assert.That(unchecked((ushort)((IrConstantInt)stores[0].Value).Value), Is.EqualTo(0xA000));
   }
 
-  [Test]
-  public void Execute_GivenTransparentConsoleCalls_ThenOutputAndDisplayAreUnchanged() {
-    var plain = Execute(false);
-    var optimized = Execute(true);
+  [TestCaseSource(nameof(AllDialects))]
+  public void Execute_GivenTransparentConsoleCalls_ThenOutputAndDisplayAreUnchanged(Dialect dialect) {
+    var plain = Execute(dialect, false);
+    var optimized = Execute(dialect, true);
     Assert.Multiple(() => {
       Assert.That(optimized.Output, Is.EqualTo(plain.Output));
       Assert.That(optimized.Output, Does.Contain("77"));
@@ -55,8 +59,8 @@ public sealed class DefSegCoalescingTests {
     });
   }
 
-  private static Cpu8086 Execute(bool optimize) {
-    var generator = new CodeGenerator(Bind(_SAMPLE)) { Optimize = optimize };
+  private static Cpu8086 Execute(Dialect dialect, bool optimize) {
+    var generator = new CodeGenerator(Bind(dialect)) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     Assert.That(generator.BackendDeclines, Is.Empty);
