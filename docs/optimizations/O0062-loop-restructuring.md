@@ -132,3 +132,44 @@ Inline-assembly functions are not rotated.
   cross-iteration or affine-index dependence declines rather than being proven
   safe; loops with differing-but-compatible bounds (one a sub-range of the other)
   are also not yet handled.
+
+## IR fusion and extended rotation contract
+
+### Requirements (MoSCoW)
+
+- **Must:** fuse adjacent canonical counted SSA loops when their iteration
+  schedules and all cross-body memory/value dependences are proved compatible;
+  preserve both final counter values, zero-trip behaviour and SSA use lists.
+  Reject unknown aliases, observable calls, potential arithmetic faults,
+  externally entered blocks and reordered memory dependences.
+- **Must:** retain the entry guard when rotating a machine loop and reproduce
+  the complete ordered test at the latch, including multiple conditional
+  branches. Never duplicate opaque assembly or unmodelled control flow.
+- **Should:** accept affine byte accesses with different constant offsets or
+  strides when the bounded dependence check proves that no first-loop access
+  must precede an earlier second-loop iteration. Handle compatible subranges
+  where the original iteration schedule can be preserved.
+- **Could:** simplify additional derived induction expressions when the shared
+  recurrence facts prove the rewrite, without assuming integer no-wrap.
+- **Won't:** speculate about unknown pointer provenance, observable effects or
+  the general symbolic Scalar Evolution domain (O0110).
+
+### Observable behaviour (Given / When / Then)
+
+- Given adjacent equal-trip loops that fill and consume matching array elements,
+  when the optimizing IR pipeline fuses them, then one loop remains, with the
+  producer before the consumer in each iteration and both final counters intact.
+- Given affine byte addresses, when every conflicting pair retains its original
+  order, then fusion is legal; when a consumer can read a future producer
+  element or a scalar carry crosses iterations, then it declines.
+- Given unequal or unproved iteration schedules, opaque effects, escaping
+  intermediate values or out-of-object accesses, when fusion is considered,
+  then the original CFG remains unless an explicit proof covers that case.
+- Given a pre-test machine loop with a sequence of compares and conditional
+  branches to its body or exit, when SPEED rotation runs, then the entry test
+  stays in place and the latch repeats that sequence in the same order.
+
+The legality rules use the compiler's existing counted-loop and byte-dependence
+analysis. Background references (algorithm descriptions only, no external code
+adapted): [LLVM loop fusion](https://llvm.org/docs/LoopFusion.html) and
+[LLVM loop terminology](https://llvm.org/docs/LoopTerminology.html).
