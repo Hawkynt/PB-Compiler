@@ -67,7 +67,7 @@ implementation code or dependencies are imported.
 ## Sample
 
 ```basic
-DIM SHARED counter%     ' read below -> live
+DIM counter AS SHARED INTEGER     ' read below -> live
 DIM debugFlag%          ' only ever written -> dead
 DIM hook&               ' holds a CODEPTR nothing calls -> dead
 
@@ -77,8 +77,8 @@ END SUB
 
 debugFlag% = 1
 hook& = CODEPTR32(Handler)
-counter% = counter% + 1
-PRINT counter%
+counter = counter + 1
+PRINT counter
 ```
 
 ## Without the optimizer
@@ -108,9 +108,9 @@ reference to `Handler`, so the cascade takes the procedure body too
 ## Equivalent BASIC
 
 ```basic
-DIM SHARED counter%
-counter% = counter% + 1
-PRINT counter%
+DIM counter AS SHARED INTEGER
+counter = counter + 1
+PRINT counter
 ```
 
 ## Why it is safe

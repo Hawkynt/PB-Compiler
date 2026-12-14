@@ -46,14 +46,14 @@ public sealed class DeadGlobalDataTests {
   [Test]
   public void Run_GivenTwoWritersAndNoReader_ThenNativeDataSlotDisappears() {
     const string source = """
-      DIM SHARED unused%
+      DIM unused AS SHARED INTEGER
       DECLARE SUB Writer()
-      unused% = 1
+      unused = 1
       CALL Writer()
       PRINT "done"
       END
-      SUB Writer()
-        unused% = 2
+      SUB Writer() NOINLINE
+        unused = 2
         PRINT "writer"
       END SUB
       """;
