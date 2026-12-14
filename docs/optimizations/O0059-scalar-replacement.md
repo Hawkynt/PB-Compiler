@@ -6,6 +6,7 @@
 | **Stage** | Mid-end, IR byte-region analysis |
 | **Source** | `Ir/Passes/AggregateBlockScalarization.cs`, `Ir/Passes/ScalarReplaceAggregates.cs`, followed by `Mem2Reg` |
 | **Gate** | Standard optimized IR pipeline |
+| **Verification** | `AggregateDeadFieldScalarizationTests`, `AggregateBlockScalarizationTests`, `AggregateZeroCostTests`, `AggregateRawBitFloatingEqualityTests` |
 | **Related** | [O0015](O0015-udt-zero-cost.md), [O0058](O0058-386-register-allocation.md), [O0011](O0011-literal-overlap-pooling.md) (shared escape-analysis direction) |
 
 ## The idea
@@ -124,6 +125,25 @@ independent fields; `Mem2Reg` then promotes the destination. The dead-field path
 point and ordering, but omits bytes that the destination proof says no operation can ever observe.
 When later value propagation deletes those stores it is because the scalar data flow already carries
 the same observable copied values - not because the copy was declared unnecessary.
+
+## Per-copy field liveness requirements
+
+- **Must:** for a non-escaping local destination whose whole-object uses are exclusively overwriting
+  copies, omit a copied region only if no reachable path reads that region before a definite overwrite.
+  A typed store to the same region or another exact non-self copy kills the incoming value.
+- **Must:** preserve a region if any successor path (including a loop backedge) reads it first;
+  retain the original snapshot point and load-before-store ordering for surviving regions.
+- **Should:** accept multiple overwriting copies even if the observed destination layout has gaps.
+- **Could:** extend the proof to whole-object readers with explicit byte-region effects.
+- **Won't:** infer pointer widths, reinterpret overlapping fields, or assume anything about escaped
+  addresses; these remain on the existing conservative path.
+
+Given a copy and a field overwritten on every path before its first read, when block scalarization
+runs, then that copy emits no load or store for the field. Given a conditional overwrite, when a
+path can read the original value, then the original snapshot remains. Given a subsequent whole
+copy into the same local, when the first copy's value cannot reach a read, then the first copy
+can disappear independently. The analysis is an original implementation of ordinary CFG liveness;
+see [LLVM SROA](https://llvm.org/docs/Passes.html#sroa-scalar-replacement-of-aggregates) for context.
 
 ## Still partial
 
