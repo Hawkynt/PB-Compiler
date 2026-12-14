@@ -181,7 +181,7 @@ public sealed class O0056MiddleEndTests {
     Assert.That(VerifiedArithmeticLowering.Run(function, optimizeForSpeed: true), Is.EqualTo(1));
 
     var machine = InstructionSelector.TrySelect(function, out var reason,
-      new SelectionTarget(Optimize: true, OptimizeSpeed: true, Cpu386OrLater: cpu386));
+      new SelectionTarget(Optimize: true, OptimizeSpeed: true, CpuLevel: cpu386 ? 386 : 86));
     Assert.That(machine, Is.Not.Null, reason);
     var instructions = machine!.AllInstructions.ToArray();
     Assert.Multiple(() => {
