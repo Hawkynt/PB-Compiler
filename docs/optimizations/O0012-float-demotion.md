@@ -2,127 +2,110 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — FOR counters with integral constant start, step and limit; integral constant resets and accumulators are not demoted on the IR path |
+| **Status** | 🟡 Partial — counter demotion shipped; constant resets and accumulators specified below |
 | **Stage** | IR middle end |
-| **Source** | `Ir/Passes/FloatDemotion.cs` — `Run`, `Demote`, `IsRewritableUse`, `Rewrite`; runs after `Mem2Reg` has made the counter a phi |
+| **Source** | `Ir/Passes/FloatDemotion.cs` — `Run`; after `Mem2Reg` |
 | **Gate** | `--optimize` |
-| **Verified by** | `tests/diff/DIFF28.BAS` (demoted and blocked twins side by side), `FloatDemotionTests`, `IrPassObservableEquivalenceTests` |
+| **Verified by** | `FloatDemotionTests`, `IrPassObservableEquivalenceTests`, `tests/diff/DIFF28.BAS` |
 | **Related** | [O0013](O0013-promotion-lowering.md), [O0037](O0037-fixed-point-for-counters.md), [O0057](O0057-storage-narrowing.md) |
 
-## What it is
+## Contract
 
-PB defaults a bare variable name to **SINGLE**, so most DOS-era loop counters
-and flags are floating-point by accident, not by intent. After `Mem2Reg` a
-float `FOR` counter is a phi. `FloatDemotion` accepts a float phi whose entry
-value is an integral constant, whose value round the latch is itself plus or
-minus an integral constant, and which is compared against an integral
-constant; all three must lie within ±32767. Such a counter is replaced by an
-`i32` phi, and the x87 round trip disappears. The lowering writes a `FOR`
-bound as `sitofp i16 10 to f32` rather than as a float literal, so `Integral`
-accepts both spellings.
+PB defaults a bare variable name to SINGLE. The declaration, implicit or
+explicit, does not prevent an internal representation change when all
+observable values are preserved. After Mem2Reg, demote proven integral
+SINGLE/DOUBLE SSA phis to signed i32. Subsequent storage narrowing may
+choose a smaller representation.
+
+### Requirements (MoSCoW)
+
+- **Must:** demote constant-reset phis (every incoming value is an exact
+  integer constant, including integer-to-float casts), bounded FOR counters
+  and additive accumulators initialized to an integral constant. The
+  accumulator's step may be an integral constant or the bounded counter
+  (including exact precision conversions).
+- **Must:** prove that the continuing edge of the header's actual branch
+  controls the single back edge. A comparison used merely as a value is
+  not a bound. Include the final, post-increment counter value and all
+  partial accumulator sums, including zero trips and early exits.
+- **Must:** preserve floating types at observable boundaries, integer
+  conversion overflow behavior, comparison and subtraction operand order,
+  and signed zero. Decline fractional, nonfinite, negative-zero or
+  unbounded recurrence inputs and operations that cannot be represented
+  exactly. Never touch error-handler or inline-assembly functions.
+- **Should:** replace exact comparisons, arithmetic and integer conversions
+  in the demoted cluster; retain float operations at unsupported boundaries.
+- **Could:** use more precise range proofs for additional recurrence shapes.
+- **Won't:** speculate on runtime trip counts, demote address-taken storage,
+  change calling conventions, or recover arbitrary floating-point algebra.
+
+## Proof
+
+A counted loop has a constant start, nonzero step and constant limit within
+±32767, with the step moving in the direction tested by its header. The
+actual continuing edge must dominate the latch and recurrence update.
+The number of permitted back edges is bounded by the trip count. For an
+accumulator starting at A with step interval [L,H] and at most N
+iterations, every partial sum is in
+[A + min(0,N*L), A + max(0,N*H)]. For subtraction negate the step interval.
+Use checked interval arithmetic; an unknown interval is not a proof.
+
+Every integer in ±2^24 is exactly representable in binary32; use that
+conservative bound for both SINGLE and DOUBLE and stay within signed i32.
+Only rewrite arithmetic whose operands and result satisfy that proof.
+A negative zero constant is not interchangeable with integer zero.
+Add/subtract of exact integers with no negative-zero input preserves the
+zero sign under the default rounding mode; multiplication and negation
+need an additional sign check or an exclusively integer observation.
+Do not replace an integer conversion unless the full range fits its
+destination; leave the original conversion at the float boundary otherwise.
+
+References: [IEEE formats (Oracle Numerical Computation Guide)](https://docs.oracle.com/cd/E77782_01/html/E77791/z4000ac019878.html)
+and [LLVM Language Reference](https://llvm.org/docs/LangRef.html) for
+floating arithmetic, ordered comparisons and conversion semantics.
+The proof and implementation are specific to this IR; no external code
+or dependency is required.
+
+## Observable behavior (Given / When / Then)
+
+- Given a branch merging integral resets, when optimized, then its float
+  phi becomes an integer phi and every downstream value is unchanged.
+- Given a bounded integral FOR and a SINGLE/DOUBLE total initialized to
+  zero, when optimized, then the counter and total can use integer phis
+  and additions while PRINT still receives the original float type.
+- Given a fractional reset/step, a sum beyond the exact range, or a
+  comparison that does not control the loop, when optimized, then the
+  unsupported recurrence remains floating.
+- Given a reversed comparison or subtraction, an out-of-range narrowing
+  or a negative-zero input, when optimized, then operand order, conversion
+  semantics and floating bits are preserved.
+- Given any supported dialect and either optimizer mode, running the
+  differential corpus must produce byte-identical observable output
+  against the corresponding historical oracle.
 
 ## Sample
 
 ```basic
-DIM i                 ' SINGLE by PB's default typing — a float by accident
-DIM total AS SINGLE   ' SINGLE on purpose — demoted just the same
+DIM i AS SINGLE
+DIM total AS SINGLE
 total = 0
 FOR i = 1 TO 10
   total = total + i
-NEXT
+NEXT i
 PRINT total
 ```
 
-The declaration is not a promise about representation, only about observable
-values: an explicitly declared SINGLE counter is demoted exactly like an
-implicit one. On the IR path only the counter shape qualifies, and only when
-every use of it can be rewritten: in this sample `i` feeds `total + i`, whose
-other operand is not a constant, so the counter is not demoted, and `total` is
-not a counter at all. The listing below shows the shape once both are
-integral.
-
-## Without the optimizer
-
-Every iteration runs through the FPU and a memory staging cell:
-
-```asm
-Top:
-    fld     dword ptr [i]
-    fld     dword ptr [limit]
-    fcompp
-    fstsw   ax
-    sahf
-    ja      Done
-    fld     dword ptr [total]
-    fadd    dword ptr [i]
-    fstp    dword ptr [total]
-    fld     dword ptr [i]
-    fadd    dword ptr [one]
-    fstp    dword ptr [i]
-    jmp     Top
-Done:
-```
-
-## With the optimizer
-
-`i` and `total` become 2-byte integer cells (and are then eligible for register
-residency, [O0005](O0005-register-residency.md)):
-
-```asm
-    mov     si, 0001h
-    xor     di, di
-Top:
-    cmp     si, 000Ah
-    jg      Done
-    add     di, si
-    inc     si
-    jmp     Top
-Done:
-    mov     [i], si
-    mov     [total], di
-```
-
-## Equivalent BASIC
-
-The re-typing *is* the transformation, so the equivalent source is the same
-program with different declarations — including for the explicitly declared one:
-
-```basic
-DIM i AS INTEGER          ' was: DIM i            (implicit SINGLE)
-DIM total AS INTEGER      ' was: DIM total AS SINGLE
-total = 0
-FOR i = 1 TO 10 : total = total + i : NEXT
-PRINT total
-```
-
-PRINT formatting is safe by construction: an integral float already prints
-without a decimal point in genuine PBC (see `docs/QUIRKS.md`), so the demoted
-program's output is identical.
-
-## Why it is safe
-
-Demotion is only sound where the counter is bounded, because integer
-arithmetic wraps where float arithmetic saturates. With start, step and limit
-all inside 16 bits, and the step required to move toward the limit
-(`Bounded`), the `i32` counter cannot leave its range whatever the trip count.
-The increment may feed nothing but the phi, and every other use must be one of:
-
-- a conversion back to an integer, which becomes the identity (or a
-  truncation) — the whole saving;
-- `+`, `-` or `*` against an integral constant, rewritten as integer
-  arithmetic followed by a conversion back to float for its users;
-- a comparison against an integral constant.
-
-Anything else — a call, a store, a return, arithmetic with a non-constant
-value — declines the whole counter. A function with an armed error handler or
-inline assembly is never touched. Values within ±32767 are exact in SINGLE, so
-the demoted counter holds the same values the float one did.
+The counter and total are integral throughout (including the final counter
+value 11 and total 55). Integer phis and integer addition replace the x87
+recurrence. At the output boundary a conversion to SINGLE retains the
+original PRINT entry point and formatting; no integer-print substitution
+is required. A fractional increment or a sum that cannot be proven exact
+keeps the original floating operations.
 
 ## Limits
 
-Only the counter phi shape is demoted. Integral constant resets, accumulators
-and a SINGLE assigned from arbitrary integral expressions are not; the
-syntax-level analysis that covered resets was retired with the direct emitter.
-General value tracking belongs to the value-fact analyses
-([O0016](O0016-value-fact-analysis.md)) and storage narrowing
-([O0057](O0057-storage-narrowing.md)).
+This pass is an SSA representation optimization, not a general-purpose
+floating-point range analysis. Arbitrary expressions, aliased variables,
+multiple-latch recurrences, MBF formats and unknown trip counts are outside
+its proof. General value tracking belongs to [O0016](O0016-value-fact-analysis.md)
+and storage narrowing to [O0057](O0057-storage-narrowing.md).
