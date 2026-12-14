@@ -54,4 +54,37 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenSmallConstantSet_ThenBothObjectivesMatchUnoptimizedOutput(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 1 TO 10
+      20 READ X%
+      30 IF X% = 1 OR X% = 3 OR X% = 5 OR X% = 9 THEN PRINT "M" ELSE PRINT "N"
+      40 NEXT I%
+      50 DATA -1,0,1,2,3,5,8,9,10,33
+      60 END
+      """;
+    string Run(bool optimize, bool size) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect),
+        "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) {
+        Optimize = optimize, OptimizeSpeed = optimize && !size, OptimizeSize = optimize && size,
+      };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var expected = Run(optimize: false, size: false);
+    Assert.Multiple(() => {
+      Assert.That(expected.Split(['\r', '\n'], System.StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "N", "N", "M", "N", "M", "M", "N", "M", "N", "N" }));
+      Assert.That(Run(optimize: true, size: true), Is.EqualTo(expected));
+      Assert.That(Run(optimize: true, size: false), Is.EqualTo(expected));
+    });
+  }
 }

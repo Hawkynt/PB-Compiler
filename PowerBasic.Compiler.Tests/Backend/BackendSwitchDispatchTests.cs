@@ -383,4 +383,76 @@ public sealed class BackendSwitchDispatchTests {
       Assert.That(Cpu8086.Run(image).Output.Trim(), Is.EqualTo("b"), "and the chain still answers");
     });
   }
+
+  private const string _denseMask = """
+    DIM x AS INTEGER
+    READ x
+    SELECT CASE x
+      CASE 1, 3, 5, 9
+        PRINT "member"
+      CASE ELSE
+        PRINT "no"
+    END SELECT
+    DATA {v}
+    END
+    """;
+
+  [Test]
+  public void Dispatch_GivenBothMaskAndTable_WhenSize_ThenOnlyTheMaskIsEmitted() {
+    var source = _denseMask.Replace("{v}", "5");
+    var size = Compile(source, size: true);
+    var speed = Compile(source);
+    Assert.Multiple(() => {
+      Assert.That(Contains(size, 0xD3, 0xE8), Is.True, "size chooses the mask");
+      Assert.That(Contains(size, 0xFF, 0xA7), Is.False, "no indexed jump or table");
+      Assert.That(Contains(speed, 0xFF, 0xA7), Is.True, "8086 speed avoids the variable shift");
+      Assert.That(Contains(speed, 0xD3, 0xE8), Is.False);
+    });
+  }
+
+  [TestCase(-1L, "no")]
+  [TestCase(0L, "no")]
+  [TestCase(1L, "member")]
+  [TestCase(2L, "no")]
+  [TestCase(3L, "member")]
+  [TestCase(5L, "member")]
+  [TestCase(8L, "no")]
+  [TestCase(9L, "member")]
+  [TestCase(10L, "no")]
+  [TestCase(33L, "no")]
+  public void Dispatch_GivenCompetingShapes_WhenRun_ThenBothAgree(long subject, string expected) {
+    Assert.Multiple(() => {
+      Assert.That(Run(_denseMask, subject, size: true), Is.EqualTo(expected));
+      Assert.That(Run(_denseMask, subject), Is.EqualTo(expected));
+    });
+  }
+
+  [Test]
+  public void Dispatch_GivenWideMaskWindow_WhenSize_ThenOnly386CanUseIt() {
+    var source = _denseMask.Replace("1, 3, 5, 9", "0, 5, 11, 17, 20, 23").Replace("{v}", "17");
+    var later = Compile("$CPU 80386\n" + source, size: true);
+    var earlier = Compile(source, size: true);
+    Assert.Multiple(() => {
+      Assert.That(Contains(later, 0x66, 0xD3, 0xE8), Is.True);
+      Assert.That(Contains(later, 0xFF, 0xA7), Is.False);
+      Assert.That(Contains(earlier, 0x66, 0xD3, 0xE8), Is.False);
+      Assert.That(Contains(earlier, 0xFF, 0xA7), Is.True);
+    });
+  }
+
+  [TestCase(-65535L, "no")]
+  [TestCase(1L, "member")]
+  [TestCase(2L, "no")]
+  [TestCase(9L, "member")]
+  [TestCase(65541L, "no")]
+  public void Dispatch_GivenLongMask_WhenRun_ThenTheFullSubjectIsChecked(long subject, string expected) {
+    var source = _denseMask.Replace("AS INTEGER", "AS LONG").Replace("{v}",
+      subject.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    var image = Compile(source, size: true);
+    Assert.Multiple(() => {
+      Assert.That(Contains(image, 0xD3, 0xE8), Is.True);
+      Assert.That(Contains(image, 0xFF, 0xA7), Is.False);
+      Assert.That(Cpu8086.Run(image).Output.Trim(), Is.EqualTo(expected));
+    });
+  }
 }

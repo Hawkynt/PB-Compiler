@@ -194,4 +194,17 @@ public sealed class TargetCostTests {
     Assert.That(Cost(CpuTier.I80486, CostObjective.Size).AlignHotLoops, Is.False);
     Assert.That(Cost(CpuTier.I80486, CostObjective.Balanced).AlignHotLoops, Is.False);
   }
+
+  [TestCase(CpuTier.I8086, CostObjective.Size, 5, true)]
+  [TestCase(CpuTier.I8086, CostObjective.Size, 16, true)]
+  [TestCase(CpuTier.I8086, CostObjective.Speed, 9, false)]
+  [TestCase(CpuTier.I80286, CostObjective.Speed, 9, true)]
+  [TestCase(CpuTier.I80286, CostObjective.Size, 17, false)]
+  [TestCase(CpuTier.I80386, CostObjective.Size, 17, true)]
+  [TestCase(CpuTier.I80386, CostObjective.Size, 32, true)]
+  [TestCase(CpuTier.I80386, CostObjective.Size, 33, false)]
+  [TestCase(CpuTier.I80386, CostObjective.Balanced, 9, false)]
+  public void PreferBitTestDispatch_GivenCompetingShapes_ThenHonorsObjectiveAndCpu(
+      CpuTier tier, CostObjective objective, int span, bool expected)
+    => Assert.That(Cost(tier, objective).PreferBitTestDispatch(span), Is.EqualTo(expected));
 }
