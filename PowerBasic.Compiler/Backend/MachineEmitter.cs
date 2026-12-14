@@ -156,13 +156,16 @@ public sealed class MachineEmitter {
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
-    // Register arguments are moved straight into their allocated registers when nothing needs them in
-    // the frame; only otherwise are they spilled below BP and read back like stack parameters. A
-    // multiword WATCALL parameter has more registers than parameters, so it deliberately takes the
-    // spill path where its two words retain their ordinary little-endian ParamCell layout.
+    // The ABI's push order is also the inverse of its negative home offsets: [BP-2] is the first
+    // register pushed, [BP-4] the second, and so on. This works for both words of a WATCALL LONG.
+    // A native dword load cannot be satisfied by one word register and still needs the spill path.
     var direct = registerArguments.Count > 0
-      && registerArguments.Count == registerParameters
-      && ArgumentsStayInRegisters(function, registerParameters);
+      && (registerArguments.Count == registerParameters || allowFrameElision)
+      && ArgumentsStayInRegisters(function, registerParameters)
+      && function.ArgumentLoads.All(load => load.ArgumentIndex >= registerParameters
+        || !allocation.TryGetValue(load.VirtualId, out var reg)
+        || !reg.IsDword() && RegisterHomeIndex(paramOffsets, load.ArgumentIndex, load.ByteDelta) is var index
+          && index >= 0 && index < registerArguments.Count);
     var spills = direct ? [] : registerArguments;
     var emitter = new MachineEmitter(asm, function, allocation, resolveCallee, resolveData, paramOffsets,
       registerSpillBytes: spills.Count * 2) { _emitInlineAsm = emitInlineAsm };
@@ -241,7 +244,8 @@ public sealed class MachineEmitter {
     if (direct)
       EmitParallelMoves(asm, [.. function.ArgumentLoads
         .Where(load => !FromStack(load) && allocation.ContainsKey(load.VirtualId))
-        .Select(load => (allocation[load.VirtualId], registerArguments[load.ArgumentIndex]))]);
+        .Select(load => (allocation[load.VirtualId],
+          registerArguments[RegisterHomeIndex(paramOffsets, load.ArgumentIndex, load.ByteDelta)]))]);
 
     if (function.HasArgumentPlan)
       foreach (var (virtualId, argumentIndex, byteDelta) in function.ArgumentLoads) {
@@ -277,6 +281,10 @@ public sealed class MachineEmitter {
           emitter.EmitInstruction(instr);
     }
   }
+
+  /// <summary>Maps a word in a negative ABI home to the register at that push position.</summary>
+  private static int RegisterHomeIndex(int[] paramOffsets, int argumentIndex, int byteDelta)
+    => -(paramOffsets[argumentIndex] + byteDelta) / 2 - 1;
 
   /// <summary>
   /// Whether a register convention's arguments can go straight from their argument registers to the
