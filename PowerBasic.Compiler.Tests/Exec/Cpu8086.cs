@@ -983,6 +983,11 @@ public sealed partial class Cpu8086 {
 
   private void StepDwordTwoByte() {
     var opcode = this.Fetch();
+    if (opcode is >= 0xC8 and <= 0xCF) { // BSWAP r32; flags are unchanged
+      var register = opcode - 0xC8;
+      this.SetReg32(register, System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(this.Reg32(register)));
+      return;
+    }
     if (opcode is not (0xA4 or 0xAC))
       throw new Cpu8086Exception($"unimplemented opcode 66 0F {opcode:X2}");
 
