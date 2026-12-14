@@ -2,17 +2,18 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — the native build drops a global only when no emitted code references it; `GlobalDce`'s global sweep runs only on the C/LLVM path |
+| **Status** | ✅ Implemented |
 | **Stage** | IR middle end (module passes) + data layout at emission |
-| **Source** | `Ir/Passes/LocalizeGlobals.cs` (a write-first global used by one procedure becomes a local), then `Mem2Reg`/`Dce`; `CodeGen/CodeGenerator.cs` — `SlotOf`, `EmitDataArea` (a data slot exists only once code references it); `Ir/Passes/GlobalDce.cs` with `removeGlobals` (C/LLVM path only) |
+| **Source** | `Ir/Passes/GlobalDce.cs`, `Ir/Passes/IrMiddleEndPipeline.cs`, `LocalizeGlobals` / `Mem2Reg` / `Dce`; native `CodeGen/CodeGenerator.cs` (`SlotOf`, `EmitDataArea`) |
+| **Tests** | `PowerBasic.Compiler.Tests/Ir/DeadGlobalEliminationTests.cs`, `PowerBasic.Compiler.Tests/CodeGen/DeadGlobalDataTests.cs`, `GlobalDceTests.cs` |
 | **Gate** | `--optimize` |
 | **Related** | [O0022](O0022-dead-procedure-elimination.md), [O0002](O0002-dead-code-elimination.md), [P0003](P0003-bss.md) |
 
 ## What it is
 
-The DATA dimension of the tree-shaker. A module global that no code ever
-**reads** is dead: its data slot contributes nothing, and so does every pure
-store to it.
+The DATA dimension of the tree-shaker. A private scalar module global that
+no reachable code can **read** is dead: its data slot contributes nothing,
+and neither does a direct store to it.
 
 The optimized whole-module sweep removes ordinary scalar source globals
 whose remaining uses are exclusively direct stores. It erases the stores,
@@ -21,8 +22,8 @@ address calculations and pure producers disappear, while calls, traps and
 other observable effects remain. It repeats procedure elimination and the
 global-store sweep until neither changes the module. Native emission keeps
 special name-resolved global metadata (DATA, runtime and descriptor cells);
-ordinary source slots are allocated only on reference. Hosted emission
-also sweeps unused global definitions.
+unused private scalar definitions are removed and their source slots are
+allocated only on reference. Hosted emission also sweeps unused global definitions.
 
 The existing `LocalizeGlobals` / `Mem2Reg` / `Dce` route remains useful for
 write-first globals local to a single procedure, including ones with reads.
