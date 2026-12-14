@@ -2,22 +2,19 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — a dynamic rank-1 array a directly-following FOR fills in full allocates without the zero-fill; static arrays and non-adjacent / partial fills remain |
-| **Stage** | Emitter (array allocation) |
+| **Status** | 🟡 Partial — coverage widening and static frame elision specified below |
+| **Stage** | Early IR analysis + native allocation/frame selection |
+| **Source** | `Ir/Passes/ArrayZeroFillElision.cs`, `Ir/Analysis/IrSlotInitialization.cs`, `Backend/InstructionSelector.cs` |
+| **Gate** | Optimizing pipeline; native frame zero-start selection |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ArrayZeroFillElisionTests.cs` |
 | **Related** | [O0019](O0019-zero-elision.md), [O0016](O0016-value-fact-analysis.md), [O0020](O0020-idiom-replacement.md) |
 
-## The idea
+## Contract
 
-[O0019](O0019-zero-elision.md) drops the per-invocation *frame* zeroing when
-every local is provably assigned before use. The same argument applies to
-arrays: PB zero-fills an array at `DIM`/`REDIM`/`ArrAlloc` time, and when an
-initialization loop provably **dominates every read** and covers every element,
-that fill is unobservable.
-
-For a large array this is not a small saving — a `DIM a%(0 TO 32000)` costs a
-64 KB `REP STOSW` before the program's own fill loop writes the same memory.
-
-## Applies to
+PB supplies zero-initialized array storage. Initialization is dead only if
+every byte is overwritten before any operation can observe it, on every
+possible execution reaching an observation. Eliding a fill must not change
+allocation, array bounds, loop execution, error behavior or emitted output.
 
 ```basic
 DIM a%(0 TO 9999), i%
@@ -27,71 +24,63 @@ NEXT
 PRINT a%(500)
 ```
 
-## Today
+This saves the redundant 20 KB of writes when the array occupies a native
+stack frame; the corresponding dynamic array uses `rt_arr_alloc_nz` rather
+than `rt_arr_alloc`. Shared/static-duration data and loader-initialized
+storage are not per-invocation frame allocations.
 
-```asm
-    ; ArrAlloc
-    push    ds
-    pop     es
-    lea     di, [a]
-    mov     cx, 2710h
-    xor     ax, ax
-    rep     stosw            ; 10 000 words zeroed...
-    ...                      ; ...and then immediately overwritten
-```
+## Requirements (MoSCoW)
 
-## Now
+- **Must:** preserve ordinary zero initialization under optimization off and
+  whenever coverage or absence of observation cannot be proved. Reject
+  handlers, inline assembly, escaped addresses, unknown aliasing, partial
+  writes and unproved control flow. Do not elide string-handle initialization.
+- **Must:** retain the existing symbolic rank-1 ascending full-fill proof for
+  dynamic bounds; support fixed-size numeric frame arrays and fixed-size
+  dynamic buffers.
+- **Must:** recognize complete coverage from both ends, complementary strides,
+  intervening scalar work and guarded paths when coverage is provable.
+  A path that observes an unwritten byte must keep the original fill.
+- **Should:** bound analysis cost independently of the source's loop trip count;
+  exceeding the proof budget is not a reason to change program semantics.
+- **Could:** widen the symbolic proof to additional runtime-dependent index
+  expressions, or improve the frame emitter's contiguous zero-range heuristic.
+- **Won't:** change PRESERVE, pointer/string allocators, external storage,
+  or introduce a new optimizer dependency.
 
-```asm
-    ; DIM a(1 TO n) covered by FOR i = 1 TO n : a(i) = i*i
-    ...                          ; bounds + byte count as usual
-    call    rt_arr_alloc_nz      ; bump-allocate, NO rep stosb
-```
+## Observable behavior (Given / When / Then)
 
-`PrepareArrayFill` (per body, gated on no error handler) marks a `DIM` — or a
-`REDIM` without `PRESERVE`, which also allocates a fresh zero-filled block —
-immediately followed by a covering `FOR`; the allocation then calls
-`rt_arr_alloc_nz`
-— the same bump allocator minus the `REP STOSB` — instead of `rt_arr_alloc`. For
-a `DIM a(0 TO 32000)` that skips a 64 KB fill the program's own loop is about to
-overwrite.
+| Given | When | Then |
+|---|---|---|
+| Dynamic numeric array and immediate full unit-stride FOR | optimized | use the no-zero allocator |
+| Constant-size numeric frame array and full fill | optimized | the slot does not require frame zeroing |
+| Constant-size array filled from both ends or by complementary strides | optimized | no allocation zero-fill is required |
+| Scalar work before a complete fill or branches whose paths cover the buffer | optimized | elide only when all paths are safe |
+| Skipped, partial, aliasing or self-reading fill, string array, handler or inline assembly | optimized | preserve zeroing |
+| Any array | optimization disabled | preserve faithful allocation/frame initialization |
 
-### The coverage proof (`IsCoveredArrayFill`)
+## Proof and integration
 
-Conservative and syntactic, so it can never keep a live zero:
+Analyze before mem2reg and loop transforms lose the lowered loop shape.
+For fixed sizes, use bounded path-sensitive coverage of the actual byte
+offsets and full-width stores. Integer control and offsets must be known;
+unknown branches require proof on both successors. Stop a path once the
+whole buffer is covered; a private buffer that returns without observation
+is also safe. Calls, unknown indirect accesses and address escapes before
+coverage conservatively end the proof. A failed or exhausted proof changes
+nothing. Do not infer safety from a write's mere presence in a loop.
 
-- the array is a single **conventional dynamic rank-1** non-string array (a type
-  embedding a string handle never qualifies — a garbage handle would corrupt the
-  string heap);
-- the very next statement is `FOR i = <lower> TO <upper>` matching the array's
-  **explicit** bounds with step 1 (so element *i* is written on pass *i*, every
-  element exactly once);
-- the body has exactly one top-level array-element write `a(i) = expr`
-  subscripted by the counter; any other statement is array-free scalar work (a
-  scalar assign / incr, no array touch, no call, no control flow) so it neither
-  observes the half-filled array nor can skip the coverage write;
-- `expr` calls nothing and reads no element of `a` itself (`IsSafeFillValue`) —
-  so it cannot observe a not-yet-written element; a read of a **different** array
-  (`a(i) = b(i)`, distinct storage, no alias) is allowed, so array copies qualify;
-- **no error handler** in the body — a trapping fill could otherwise re-enter a
-  handler that reads the array before the loop finishes.
+For runtime sizes retain the canonical symbolic FOR proof: explicit matching
+bounds, invariant counter/limit/descriptor inputs, one full-width element
+store per iteration, no calls, no read of the buffer, and no bypassing the
+write. Never infer that a partial element write covers its entire stride.
 
-Verified byte-identical against the genuine oracle (fill then sum every element),
-self-differential (optimized == the golden-faithful build), and a regression test
-that the covered fill emits the no-zero allocator while a fill that *reads* the
-array keeps the zero-filling one. The no-zero routine lives in its own trimmer
-section, so under `$OPTIMIZE OFF` nothing references it and the faithful image is
-byte-for-byte unchanged.
+The dynamic allocation rewrite changes only the callee. The static proof
+feeds the existing native frame initialization decision; no new allocator
+or dependency is required. The native emitter may still zero a proven
+slot when it falls inside a single contiguous region needed by other slots.
+IR/hosted targets retain their own storage-initialization policy.
 
-## Still planned
-
-- **Static arrays** (constant bounds) — zeroed via the frame/data fill, a
-  different mechanism ([O0019](O0019-zero-elision.md)'s territory), so the doc's
-  `DIM a%(0 TO 9999)` constant-bound example is not yet covered; only dynamic
-  (`$DYNAMIC` / runtime-bound / `REDIM`-class) arrays are.
-- **From-both-ends or strided coverage**, and a fill guarded by control flow —
-  each a widening of the proof.
-
-Native-only. On the IR back ends the array is a heap buffer the C/LLVM optimizer
-already sees fully overwritten, so it elides the fill (or the `calloc`→`malloc`
-rewrite) itself.
+Reference: [LLVM MemorySSA](https://www.llvm.org/docs/MemorySSA.html)
+describes the memory dominance/observation model. This implementation uses
+the repository's own IR and constant evaluator; no external code is reused.
