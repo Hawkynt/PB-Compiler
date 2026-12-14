@@ -20,8 +20,9 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// cover the whole copied/compared extent without gaps or overlap, every region must have one storage
 /// type, and every other use of a local backing allocation must be either a typed scalar access or
 /// another exact whole-object copy/comparison. A copy gets one additional conservative path: when its
-/// destination has no escape or whole-object reader, bytes not read before an overwrite on any CFG
-/// path are unobservable and need not keep the block copy alive. Padding, UNION type-punning,
+/// destination does not escape, bytes not read before an overwrite on any CFG path are unobservable
+/// and need not keep the block copy alive. Exact whole-object readers observe every byte, so a
+/// reachable reader requires a complete layout for any bytes it might see. Padding, UNION type-punning,
 /// dynamic offsets, unproven derived addresses, pointer-width fields and escapes otherwise keep the original
 /// byte operation.
 /// </para>
@@ -78,7 +79,7 @@ public static class AggregateBlockScalarization {
         && (sourceAlloca.Allocated != IrType.I8 || sourceAlloca.Count != bytes))
       return false;
 
-    if (!TryObservableDestinationLayout(destinationAlloca, call, out var layout)
+    if (!TryObservableDestinationLayout(destinationAlloca, source as IrAlloca, call, out var layout)
         && !TryCompleteLayout(bytes, destinationAlloca, source as IrAlloca, out layout))
       return false;
 
@@ -108,13 +109,13 @@ public static class AggregateBlockScalarization {
   }
 
   /// <summary>
-  /// A local destination with only scalar accesses and exact overwriting copies cannot expose bytes
-  /// except through its own loads. At this copy point, keep a region if any CFG path reads the value
-  /// before overwriting it. Gaps and even an empty layout are safe under that proof.
+  /// A non-escaping destination exposes a copied region only if some CFG path reads the value before
+  /// overwriting it. Exact whole-object readers expose every byte, including gaps in the typed layout.
   /// </summary>
-  private static bool TryObservableDestinationLayout(IrAlloca destination, IrCall copy, out List<Region> layout) {
+  private static bool TryObservableDestinationLayout(
+      IrAlloca destination, IrAlloca? source, IrCall copy, out List<Region> layout) {
     layout = [];
-    if (!TryDescribe(destination, call => IsOverwritingCopy(call, destination), out var accesses, out _))
+    if (!TryDescribe(destination, call => IsExactWholeObjectCall(call, destination), out var accesses, out _))
       return false;
     var block = copy.Parent;
     if (block is null)
@@ -124,14 +125,25 @@ public static class AggregateBlockScalarization {
       return false;
 
     var regionsByInstruction = accesses.ToDictionary(access => access.Instruction, access => access.Region);
-    layout = GetRegions(accesses)
-      .Where(region => IsReadBeforeOverwrite(destination, region, block, at + 1, regionsByInstruction)).ToList();
+    var wholeCalls = destination.Users.OfType<IrCall>().Distinct()
+      .ToDictionary(call => call, call => IsOverwritingCopy(call, destination));
+    layout = GetRegions(accesses);
+
+    // A null region represents any untyped byte in a gap: typed stores never kill it.
+    // If a whole reader can observe such bytes, recover a complete compatible layout or decline.
+    if (wholeCalls.ContainsValue(false)
+        && IsReadBeforeOverwrite(null, block, at + 1, regionsByInstruction, wholeCalls)
+        && !TryCompleteLayout(destination.Count, destination, source, out layout))
+      return false;
+
+    layout = layout.Where(region =>
+      IsReadBeforeOverwrite(region, block, at + 1, regionsByInstruction, wholeCalls)).ToList();
     return true;
   }
 
   private static bool IsReadBeforeOverwrite(
-      IrAlloca destination, Region region, IrBasicBlock start, int at,
-      IReadOnlyDictionary<IrInstruction, Region> regionsByInstruction) {
+      Region? region, IrBasicBlock start, int at, IReadOnlyDictionary<IrInstruction, Region> regionsByInstruction,
+      IReadOnlyDictionary<IrCall, bool> wholeCalls) {
     // Each work item denotes a point reached with the original copied value still intact.
     // The initial suffix is distinct from a later visit to the same block through a backedge.
     var pending = new Stack<(IrBasicBlock Block, int At)>();
@@ -144,7 +156,9 @@ public static class AggregateBlockScalarization {
       var overwritten = false;
       for (var i = point.At; i < point.Block.Instructions.Count; ++i) {
         var instruction = point.Block.Instructions[i];
-        if (instruction is IrCall call && IsOverwritingCopy(call, destination)) {
+        if (instruction is IrCall call && wholeCalls.TryGetValue(call, out var writes)) {
+          if (!writes)
+            return true;
           overwritten = true;
           break;
         }
