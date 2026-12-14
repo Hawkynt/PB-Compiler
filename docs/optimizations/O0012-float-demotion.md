@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — counter demotion shipped; constant resets and accumulators specified below |
+| **Status** | ✅ Implemented — exact integral resets, bounded counters and additive accumulators |
 | **Stage** | IR middle end |
-| **Source** | `Ir/Passes/FloatDemotion.cs` — `Run`; after `Mem2Reg` |
+| **Source** | `Ir/Passes/FloatDemotion.cs` — `Run`, `MatchCounter`, `AccumulatorRange`, `Rewrite`; after `Mem2Reg` |
 | **Gate** | `--optimize` |
-| **Verified by** | `FloatDemotionTests`, `IrPassObservableEquivalenceTests`, `tests/diff/DIFF28.BAS` |
+| **Verified by** | `FloatDemotionTests`, `IrPassObservableEquivalenceTests`, `tests/diff/DIFF28.BAS`, `tests/diff/FLOATDEM.BAS` (both modes, all available dialect oracles) |
 | **Related** | [O0013](O0013-promotion-lowering.md), [O0037](O0037-fixed-point-for-counters.md), [O0057](O0057-storage-narrowing.md) |
 
 ## Contract
@@ -51,7 +51,7 @@ iterations, every partial sum is in
 Use checked interval arithmetic; an unknown interval is not a proof.
 
 Every integer in ±2^24 is exactly representable in binary32; use that
-conservative bound for both SINGLE and DOUBLE and stay within signed i32.
+conservative bound for both SINGLE and DOUBLE and stay within signed i32 (including x87 expression intermediates).
 Only rewrite arithmetic whose operands and result satisfy that proof.
 A negative zero constant is not interchangeable with integer zero.
 Add/subtract of exact integers with no negative-zero input preserves the
