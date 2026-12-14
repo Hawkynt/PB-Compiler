@@ -1505,10 +1505,7 @@ public sealed partial class InstructionSelector {
       this.Add(MOpcode.Shl, register, new MOperand.Immediate(1));
   }
 
-  /// <summary>
-  /// Appends a two-address instruction of the decomposition chain. A MOV only writes its destination;
-  /// every other opcode here reads it as well, which is what the two-address form means.
-  /// </summary>
+  /// <summary>Copies the source before negation so its other SSA users still see the original value.</summary>
   private bool EmitNativeNegation(IrBinary bin, MOperand source) {
     var register = this.FreshVreg(bin.Type);
     this._vregs[bin] = register;
@@ -1523,6 +1520,10 @@ public sealed partial class InstructionSelector {
       new MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
         ReadsMemory: false, WritesMemory: false)));
 
+  /// <summary>
+  /// Appends a two-address instruction of the decomposition chain. A MOV only writes its destination;
+  /// every other opcode here reads it as well, which is what the two-address form means.
+  /// </summary>
   private void Add(MOpcode opcode, MOperand.Register dest, MOperand source) {
     if (opcode == MOpcode.Mov) {
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [dest, source], MovEffect(dest, source)));
