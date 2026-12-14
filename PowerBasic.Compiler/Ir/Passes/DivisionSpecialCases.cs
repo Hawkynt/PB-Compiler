@@ -82,7 +82,7 @@ public static class DivisionSpecialCases {
       if (signed && divisor == -1) {
         // Narrow IDIV computes both quotient and remainder and may fault on MININT / -1.
         // The wide software remainder has no quotient overflow: it produces zero even there.
-        var minimum = -(1L << (type.Bits - 1));
+        var minimum = ValueRange.OfType(type).Lo;
         if ((remainder && type.Bits is 32 or 64) || !left.Contains(minimum))
           return (remainder ? Rewrite.Zero : Rewrite.Negate, 0);
         return null;
