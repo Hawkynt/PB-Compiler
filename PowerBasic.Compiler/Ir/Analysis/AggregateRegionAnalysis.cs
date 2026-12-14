@@ -13,7 +13,7 @@ internal static class AggregateRegionAnalysis {
   internal readonly record struct Access(IrInstruction Instruction, Region Region);
 
   internal static bool TryDescribe(
-      IrAlloca alloca, Func<IrCall, bool>? acceptsWholeCall, out List<Access> accesses, out List<IrGep> addresses) {
+      IrAlloca alloca, Func<IrCall, bool>? acceptsWholeCall, out List<Access> accesses, out List<IrInstruction> addresses) {
     accesses = [];
     addresses = [];
     var identities = new IrPointerIdentityAnalysis();
@@ -22,13 +22,17 @@ internal static class AggregateRegionAnalysis {
     while (pending.TryPop(out var point)) {
       foreach (var user in point.Pointer.Users) {
         switch (user) {
-          case IrGep { ElementType: null, ByteOffset: IrConstantInt } gep
+          case IrGep { ByteOffset: IrConstantInt } gep
               when ReferenceEquals(gep.BasePtr, point.Pointer):
-            if (identities.TryResolve(gep) is not { ByteOffset: long offset } identity
+          case IrCast { Op: IrCastOp.BitCast } cast
+              when ReferenceEquals(cast.Value, point.Pointer) && cast.Type == point.Pointer.Type:
+            // Pointer identity also checks fixed element stride, multiplication and addition overflow.
+            if (user.Type != point.Pointer.Type
+                || identities.TryResolve(user) is not { ByteOffset: long offset } identity
                 || !ReferenceEquals(identity.Root, alloca) || offset < 0 || offset > alloca.Count)
               return false;
-            addresses.Add(gep);
-            pending.Push((gep, offset));
+            addresses.Add(user);
+            pending.Push((user, offset));
             break;
 
           case IrCall call when ReferenceEquals(point.Pointer, alloca) && acceptsWholeCall?.Invoke(call) == true:

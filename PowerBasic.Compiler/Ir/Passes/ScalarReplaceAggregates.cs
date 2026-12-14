@@ -46,7 +46,7 @@ public static class ScalarReplaceAggregates {
     return split;
   }
 
-  private static bool Split(IrAlloca alloca, List<Access> accesses, List<IrGep> addresses) {
+  private static bool Split(IrAlloca alloca, List<Access> accesses, List<IrInstruction> addresses) {
     var parent = alloca.Parent;
     if (parent is null)
       return false;

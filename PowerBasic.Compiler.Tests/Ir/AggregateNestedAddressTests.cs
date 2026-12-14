@@ -27,6 +27,47 @@ public sealed class AggregateNestedAddressTests {
     });
   }
 
+  [Test]
+  public void Run_GivenFixedStrideAndIdentityCast_WhenScalarized_ThenBothPathsNameOneSlot() {
+    var fn = new IrFunction("probe", IrType.I16);
+    var entry = fn.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var backing = entry.Append(new IrAlloca(IrType.I8) { Count = 8 });
+    var cast = builder.Cast(IrCastOp.BitCast, backing, IrType.Ptr);
+    var indexed = builder.Gep(cast, IrBuilder.ConstI32(2), IrType.I16);
+    var bytes = builder.Gep(backing, IrBuilder.ConstI32(4));
+    builder.Store(new IrConstantInt(IrType.I16, 7), indexed);
+    builder.Ret(builder.Load(IrType.I16, bytes));
+
+    Assert.That(ScalarReplaceAggregates.Run(fn), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(fn.AllInstructions.OfType<IrGep>(), Is.Empty);
+      Assert.That(fn.AllInstructions.OfType<IrCast>(), Is.Empty);
+      Assert.That(fn.AllInstructions.OfType<IrAlloca>().Single().Allocated, Is.EqualTo(IrType.I16));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [TestCase("unknown-stride")]
+  [TestCase("overflow")]
+  [TestCase("address-space")]
+  public void Run_GivenUnprovenAddressTransformation_WhenScalarized_ThenBackingRemains(string reason) {
+    var fn = new IrFunction("probe", IrType.I16);
+    var entry = fn.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var backing = entry.Append(new IrAlloca(IrType.I8) { Count = 8 });
+    IrValue address = reason switch {
+      "unknown-stride" => builder.Gep(backing, IrBuilder.ConstI32(1), IrType.Ptr),
+      "overflow" => builder.Gep(backing, new IrConstantInt(IrType.I64, long.MaxValue), IrType.I16),
+      _ => builder.Cast(IrCastOp.BitCast, backing, IrType.FarPtr),
+    };
+    builder.Store(new IrConstantInt(IrType.I16, 7), address);
+    builder.Ret(builder.Load(IrType.I16, address));
+
+    Assert.That(ScalarReplaceAggregates.Run(fn), Is.Zero);
+    Assert.That(fn.AllInstructions.Contains(backing), Is.True);
+  }
+
   [TestCase("escape")]
   [TestCase("overlap")]
   [TestCase("outside")]
@@ -63,8 +104,9 @@ public sealed class AggregateNestedAddressTests {
     ]);
     builder.Store(new IrConstantInt(IrType.I16, 7), builder.Gep(source, IrBuilder.ConstI32(4)));
     builder.Call(IrType.Void, copy, destination, source, IrBuilder.ConstI32(8), IrBuilder.ConstBool(false));
-    var nested = builder.Gep(destination, IrBuilder.ConstI32(2));
-    var field = builder.Gep(nested, IrBuilder.ConstI32(2));
+    var nested = builder.Gep(destination, IrBuilder.ConstI32(1), IrType.I16);
+    var cast = builder.Cast(IrCastOp.BitCast, nested, IrType.Ptr);
+    var field = builder.Gep(cast, IrBuilder.ConstI32(2));
     builder.Ret(builder.Load(IrType.I16, field));
 
     Assert.That(ScalarReplaceAggregates.Run(fn), Is.EqualTo(3));

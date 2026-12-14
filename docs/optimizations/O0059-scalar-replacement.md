@@ -87,7 +87,8 @@ The proof is intentionally narrower than ordinary source-level field reasoning:
 
 - dynamic offsets decline;
 - out-of-bounds accesses decline;
-- constant nested byte GEPs are supported when every intermediate address stays in bounds;
+- constant nested byte GEPs, element-indexed GEPs with a target-independent stride, and
+  same-address-space pointer bitcasts are supported when every intermediate address stays in bounds;
   escaping or otherwise unproven derived pointers decline;
 - target-width pointer fields decline for now because their storage width is not target-independent in
   `IrType`;
@@ -168,18 +169,22 @@ then the original copy must remain unless the entire layout can be proven.
 
 ## Nested local address requirements
 
-- **Must:** recover a field reached through a chain of constant byte GEPs from the same local
-  allocation, using the existing pointer-identity analysis. Every intermediate offset must be
-  within the original allocation (including one-past); every actual access must fit its extent.
+- **Must:** recover a field reached through a chain of constant byte or fixed-stride element GEPs
+  and same-address-space pointer bitcasts from the same local allocation, using the existing
+  pointer-identity analysis. Every intermediate offset must be within the original allocation
+  (including one-past); every actual access must fit its extent. Unknown strides and arithmetic
+  overflow decline.
 - **Must:** apply the same non-overlap, typed-access and escape proof to all derived addresses in
   both aggregate stages. Only root-level exact whole-object calls may be admitted by block
   scalarization. Erase derived addresses only after all of their memory uses have been rewritten.
 - **Should:** share the byte-region proof rather than have two diverging implementations.
-- **Won't:** accept dynamic offsets, unknown pointer arithmetic, element-indexed addresses or
+- **Won't:** accept dynamic offsets, unknown pointer arithmetic, address-space changes or
   escaping derived addresses merely because their root is known.
 
-Given independent fields reached through nested constant byte addresses, when aggregate SROA runs,
-then the fields become typed slots and no derived address survives. Given an escaping nested address,
+Given independent fields reached through nested constant byte or fixed-stride element addresses
+and same-space pointer bitcasts, when aggregate SROA runs, then the fields become typed slots and
+no derived address survives. Given an unknown element width, overflow or a change of address space,
+then the backing storage remains. Given an escaping nested address,
 overlapping regions or an out-of-bounds intermediate address, when SROA runs, then the original
 allocation remains. Given a whole-record copy followed by a nested field read, when block
 scalarization runs, then the same region proof and copy-point liveness apply.
