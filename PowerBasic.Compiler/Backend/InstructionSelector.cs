@@ -1596,6 +1596,8 @@ public sealed partial class InstructionSelector {
     // DWORD (CODEPTR32) or taken apart again.
     if (WideShiftCount(bin.Rhs) is 16 && opcode is MOpcode.Shl or MOpcode.Shr)
       return this.SelectWideWordSwap(bin, opcode == MOpcode.Shl);
+    if (this._target.Optimize && opcode == MOpcode.Shr && WideShiftCount(bin.Rhs) is >= 17 and <= 31 and var upperCount)
+      return this.SelectWideUpperShift(bin, (int)upperCount);
     // Anything the unrolled steps below will not take goes to the runtime's loop: a count the
     // selector cannot read at all, and equally a constant one too LARGE to write out. Both were
     // declines, and the second is the one that stayed after the first was fixed - a shift by 10 or
@@ -1729,11 +1731,25 @@ public sealed partial class InstructionSelector {
     return true;
   }
 
+  /// <summary>For a logical shift past sixteen, only bits from the original high word survive.</summary>
+  private bool SelectWideUpperShift(IrBinary bin, int count) {
+    if (!this.TryOperandPair(bin.Lhs, out _, out var high))
+      return false;
+    var (destLo, destHi) = this.FreshPair(bin);
+    var zero = new MOperand.Immediate(0);
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destLo, high], MovEffect(destLo, high)));
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destHi, zero], MovEffect(destHi, zero)));
+    return this.SelectConstantShift(MOpcode.Shr, destLo, count - 16, IrType.I16);
+  }
+
   /// <summary>A 32-bit multiply through the runtime's <c>DX:AX, CX:BX -&gt; DX:AX</c> ABI.</summary>
-  private bool SelectWideMultiply(IrBinary bin)
-    => this._target.Optimize && WordProductOperands(bin) is var (left, right, signed)
+  private bool SelectWideMultiply(IrBinary bin) {
+    if (this.TrySelectSignedMulHigh(bin))
+      return true;
+    return this._target.Optimize && WordProductOperands(bin) is var (left, right, signed)
       ? this.SelectWordProduct(bin, left, right, signed)
       : this.SelectWideRuntimeBinary(bin, "rt_lmul");
+  }
 
   /// <summary>
   /// The 16-bit operands of a 32-bit multiply whose factors are both words widened the same way - a
@@ -1746,6 +1762,9 @@ public sealed partial class InstructionSelector {
       IrCast { Op: IrCastOp.SExt, Value.Type: { IsInteger: true, Bits: 16 } } cast => (cast.Value, true),
       IrCast { Op: IrCastOp.ZExt, Value.Type: { IsInteger: true, Bits: 16 } } cast => (cast.Value, false),
       IrConstantInt { Value: >= 0 and <= short.MaxValue } constant => (new IrConstantInt(IrType.I16, constant.Value), null),
+      IrConstantInt { Value: >= short.MinValue and < 0 } constant => (new IrConstantInt(IrType.I16, constant.Value), true),
+      IrConstantInt { Value: > short.MaxValue and <= ushort.MaxValue } constant
+        => (new IrConstantInt(IrType.U16, unchecked((short)constant.Value)), false),
       _ => null,
     };
     if (Widened(bin.Lhs) is not var (left, leftSigned) || Widened(bin.Rhs) is not var (right, rightSigned)
