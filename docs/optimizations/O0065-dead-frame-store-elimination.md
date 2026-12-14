@@ -135,32 +135,55 @@ The implementation lives in `Assembler.LoadForward.cs`, sharing the same
 All byte cuts use the common `RemoveBytes` path, so labels, fixups, relocations and
 instruction-record offsets remain synchronized.
 
-## Remaining backend work
+## Backend spill-store elimination (specification)
 
-The IR proof does not retroactively cover spill stores introduced **after** the
-middle end by register allocation/instruction selection. `LateLoadStoreOptimization`
-covers the local case: within one basic block it drops a store to an
-allocator-created spill slot that a later store to the same slot overwrites before
-any read, and facts die at calls, inline assembly and unknown memory writes.
-Likewise, the assembler cannot infer that a final machine-level frame store is dead merely because
-no later *recorded* instruction reads it: `LEA`, `PUSH mem`, read-modify-write forms,
-indirect operations and other unrecorded instructions may still observe the cell.
+The IR proof does not cover spills introduced after the middle end.
+The post-allocation pass already identifies compiler-private storage using the
+selected-frame boundary recorded by `MachineOptimizationState`. Slots appended by
+the allocator are private; selector-owned storage is not.
 
-Finishing that backend-only form needs either:
+### Requirements (MoSCoW)
 
-- complete memory def/use recording for every instruction shape that can observe a
-  frame cell, or
-- explicit backend metadata identifying private spill/temp slots whose addresses
-  cannot escape.
+- **Must:** After local forwarding and overwrite elimination, remove a plain
+  register/immediate MOV to an allocator-owned spill byte range when no surviving
+  instruction anywhere in the function can observe that range. Count each removed
+  instruction; do not change frame layout.
+- **Must:** Treat overlapping loads, read-modify-write instructions, PUSH memory,
+  and other non-store slot references as observations. Taking a slot's address
+  makes the entire slot observable. Unknown memory aliases, explicit frame/stack
+  register access, inline assembly and out-of-bounds stack references decline the
+  whole-function proof. Ordinary ABI calls cannot observe unexposed private slots.
+- **Must:** Leave selector slots and unoptimized functions unchanged by the new
+  rule. Keep non-MOV memory writes, which may have other effects, intact.
+- **Should:** Use byte ranges within each slot, so a disjoint surviving reader
+  does not prevent elimination. Reuse the existing spill provenance and slot keys.
+- **Could:** Extend the proof to individual definitions with surviving readers
+  using backward memory liveness.
+- **Won't:** Infer spill provenance from raw assembler BP offsets or change the
+  assembler's conservative overwrite-only fallback.
 
-Until then, the assembler fallback keeps its conservative control-flow and record-gap
-barriers; the IR path does not need them for non-escaping private allocas.
+### Observable behavior
+
+| Given | When | Then |
+|---|---|---|
+| A spill MOV followed by its only reload | The reload forwards | The MOV to memory disappears; the forwarded value remains |
+| An unread spill store in a predecessor or loop | The function is optimized | The store disappears even across ordinary calls and branches |
+| A surviving overlapping read anywhere in the function | The pass runs | The store is retained |
+| Only disjoint bytes are read | The pass runs | The unread store is removed |
+| A spill address is taken or frame access is opaque | The pass runs | Potentially observable stores remain |
+| A selector-owned slot or unmarked function | The pass runs | The new elimination does not apply |
+
+A whole-function observation census deliberately does not rely on layout order or
+even a complete CFG: loops, error-handler transfers and conditional paths cannot
+hide a surviving explicit reader. It is conservative when earlier or mutually
+exclusive reads survive. The assembler cannot establish this lifetime proof for
+untyped BP-relative cells, so its straight-line rules remain unchanged.
 
 ## References
 
 The proof shape follows the standard dead-store conditions used by LLVM DSE:
 identify memory definitions, reject intervening observable reads, require a valid
 kill/death relation, and rely on alias/object-lifetime information rather than
-assuming unknown memory is invisible. LLVM's implementation is Apache-2.0 WITH
+assuming unknown memory is invisible. [LLVM's DSE documentation](https://llvm.org/docs/doxygen/DeadStoreElimination_8cpp_source.html) describes object invisibility at return. LLVM's implementation is Apache-2.0 WITH
 LLVM-exception; this implementation is independent and uses only those public
 algorithmic requirements and PB-Compiler's existing IR/alias abstractions.
