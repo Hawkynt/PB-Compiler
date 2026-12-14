@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — 16-bit signed `\`/`MOD` by a positive constant (under `$OPTIMIZE SPEED`) reciprocal-multiplies; 32-bit `LONG`, unsigned, and negative non-power-of-two constants remain |
+| **Status** | ✅ Implemented — signed and unsigned 16-/32-bit reciprocal division and remainder for positive and negative non-power-of-two constants under `$OPTIMIZE SPEED` |
 | **Stage** | IR middle end + target selection (extends [O0004](O0004-strength-reduction.md)) |
-| **Source** | `Ir/Passes/VerifiedArithmeticLowering.cs` — `LowerSignedDivision`, `LowerSignedReciprocal`, `VerifySignedReciprocal`; `Backend/InstructionSelector.ReciprocalDivision.cs` — `TrySelectSignedMulHigh` |
+| **Source** | `Ir/Passes/VerifiedArithmeticLowering.cs` — `LowerSignedReciprocal`, `LowerMagnitudeReciprocal`, `CreateUnsignedReciprocalPlan`, `MultiplyHighUnsigned`; `Backend/InstructionSelector.ReciprocalDivision.cs`, `Backend/InstructionSelector.cs` — `SelectWideMultiply`, `WordProductOperands`, `SelectWideUpperShift` |
+| **Verified by** | `O0056MiddleEndTests`, `BackendDivisionTests.Execute_GivenConstantWideDivision_WhenSpeedOptimized_ThenOutputMatchesFaithfulCode` |
 | **Related** | [O0004](O0004-strength-reduction.md), [R0003](R0003-string-engine.md) |
 
 ## The idea
@@ -39,7 +40,7 @@ r% = n% MOD 10
     mov     [d], ax
 ```
 
-## Now — 16-bit signed in the IR
+## Signed INTEGER in the IR
 
 `VerifiedArithmeticLowering` handles O0056 after the canonical/value passes. Under
 `$OPTIMIZE SPEED`, a positive, non-power-of-two signed 16-bit constant divisor is
@@ -74,11 +75,11 @@ admission rule. This preserves PB's truncate-toward-zero `\` and dividend-signed
 `MOD` semantics rather than trusting an algebraic rewrite on faith.
 
 The `$ERROR` interaction is settled by [O0004](O0004-strength-reduction.md): a
-non-zero positive constant divisor raises neither Error 11 nor a quotient overflow.
+nonzero constant divisor other than -1 raises neither Error 11 nor a quotient overflow.
 The speed gate is intentional; ordinary/size-oriented optimization keeps the compact
 `IDIV` rather than expanding the expression.
 
-## Completion specification
+## LONG and unsigned reciprocal division
 
 **Must:** under SPEED, signed INTEGER/LONG and unsigned WORD/DWORD constant
 division and remainder use an exact reciprocal for every nonzero,
@@ -151,12 +152,3 @@ repository code, not copied from external implementation source.
   when this pass runs, then it does not replace these with reciprocal math.
 - Given a routed DOS program using signed LONG or unsigned DWORD, when it is
   optimized for speed, then its output matches the unoptimized program.
-
-## Still planned
-
-- **32-bit `LONG`** constant division (`l& \ 10`) — needs a 32×32→64 magic and a
-  portable high-half spelling (or an explicit target-independent primitive).
-- **Unsigned** (`WORD`/`DWORD`) — the unsigned magic variant; today a `WORD`
-  operand promotes to `LONG`, so it takes the `LONG` divide path.
-- **Negative non-power-of-two signed constants** — the reciprocal plan is only
-  built for positive divisors.
