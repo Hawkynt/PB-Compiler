@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — independent local fields, proven whole-record copy/raw-equality decomposition, per-copy dead-field scalarization, and nested constant address analysis implemented |
+| **Status** | 🟡 Partial — independent local fields, proven whole-record copy/raw-equality decomposition, per-copy dead-field scalarization with whole-record readers, and nested constant address analysis implemented |
 | **Stage** | Mid-end, IR byte-region analysis |
 | **Source** | `Ir/Analysis/AggregateRegionAnalysis.cs`, `Ir/Passes/AggregateBlockScalarization.cs`, `Ir/Passes/ScalarReplaceAggregates.cs`, followed by `Mem2Reg` |
 | **Gate** | Standard optimized IR pipeline |
@@ -20,9 +20,9 @@ The optimized pipeline now has two aggregate stages:
 
 1. `AggregateBlockScalarization` examines whole-record copies/comparisons. It recovers the typed regions
    observed around local packed records. Comparisons and generally-observable copies require a complete,
-   gap-free, non-overlapping partition of the exact extent. A copy into a local destination may use a
-   narrower proof when that destination has no escape or whole-object reader: only scalar regions
-   that can be read before a definite overwrite need to be snapshotted.
+   gap-free, non-overlapping partition of the exact extent. A copy into a non-escaping local destination can use a
+   narrower proof: only scalar regions that can be read before a definite overwrite need to be
+   snapshotted. A reachable whole-object reader requires complete coverage of observable bytes.
 2. `ScalarReplaceAggregates` then handles the resulting ordinary field loads/stores. Independent regions
    become typed scalar allocas; the immediately following `Mem2Reg` sweep promotes those slots into SSA
    when normal data flow permits it.
@@ -34,8 +34,8 @@ That gives O0059 these implemented cases:
   proof, including chains of bounded constant byte addresses;
 - **Whole-record copy decomposition** — a proven complete layout turns `memcpy` into scalar loads at the
   original copy point plus scalar stores. Later SROA/mem2reg can then remove the materialized records;
-- **Dead-field copy pruning** — when a local copy destination has no escape or whole-object reader,
-  destination regions dead at the particular copy do not keep the `memcpy` alive. Observable regions are still
+- **Dead-field copy pruning** — for a non-escaping local destination, even when exact whole-record
+  readers are present, regions dead at the particular copy do not keep the `memcpy` alive. Observable regions are still
   loaded at the original copy point before any destination store, preserving the same snapshot semantics;
 - **BYVAL snapshot scalarization** — when all bytes are proven by independent scalar fields, the entry
   copy becomes scalar loads from the incoming record pointer at the original copy point, preserving
@@ -71,11 +71,11 @@ not disappear: scalar loads are placed at the original copy point first, and lat
 optimization removes storage only after the values themselves carry the same snapshot.
 
 A local destination can now also scalarize when one field is never observed at all. In that case the
-proof is different: the optimizer first establishes that the destination neither escapes nor has a
-whole-object reader, then copies only scalar regions that can reach a read before a definite overwrite.
-The analysis
-follows CFG successors including loop backedges; multiple overwriting copies are allowed, while
-an address escape or a whole-record reader restores the complete-layout requirement.
+proof is different: the optimizer first establishes that the destination does not escape, then copies
+only scalar regions that can reach a read before a definite overwrite. The analysis follows CFG
+successors including loop backedges. Exact whole-record reads observe all not-yet-overwritten bytes;
+if such a read is reachable before a subsequent whole-record overwrite, the layout must be complete.
+An address escape rejects the proof.
 
 The same path applies to a PB 3.6 generic `TYPE` after monomorphization: the generic template is
 already cloned into a concrete UDT before IR lowering, so aggregate analysis sees no generic machinery
@@ -92,8 +92,8 @@ The proof is intentionally narrower than ordinary source-level field reasoning:
 - target-width pointer fields decline for now because their storage width is not target-independent in
   `IrType`;
 - layouts with unobserved gaps/padding still decline for comparisons and for copies whose destination
-  can be observed as a whole. An incomplete copy layout is accepted only when the destination has no
-  escape or whole-object reader (other exact overwriting copies are permitted);
+  can be observed as a whole. An incomplete copy layout is accepted only when the destination does not escape and no
+  exact whole-record reader can observe its untyped bytes before another whole-record overwrite;
 - whole-object operations with dynamic size, volatile copy, unknown storage, or non-equality users
   decline;
 - two distinct accessed regions that overlap decline. This is the rule that keeps `UNION` correct;
@@ -137,7 +137,7 @@ the same observable copied values - not because the copy was declared unnecessar
 - **Must:** preserve a region if any successor path (including a loop backedge) reads it first;
   retain the original snapshot point and load-before-store ordering for surviving regions.
 - **Should:** accept multiple overwriting copies even if the observed destination layout has gaps.
-- **Could:** extend the proof to whole-object readers with explicit byte-region effects.
+- **Should:** account for exact whole-object readers as described below; unknown calls remain barriers.
 - **Won't:** infer pointer widths, reinterpret overlapping fields, or assume anything about escaped
   addresses; these remain on the existing conservative path.
 
@@ -200,8 +200,8 @@ storage representation:
 - floating regions wider than binary64 still need a target-neutral same-width raw scalar carrier before
   their equality can replace byte comparison;
 - pointer-containing aggregates need target-aware storage widths/address-space rules;
-- per-copy field liveness is limited to destinations with no whole-object readers; it does not yet
-  exploit byte-level effects of whole-object observers or infeasible CFG paths;
+- per-copy field liveness handles exact whole-object readers and writers but does not yet
+  exploit partial effects of arbitrary calls or infeasible CFG paths;
 - escaping, dynamically indexed, and otherwise unproven derived aggregate addresses remain materialized;
 - aligned records with observable padding remain byte-backed unless every observable byte is represented
   in the proof.
