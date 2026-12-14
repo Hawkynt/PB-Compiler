@@ -1057,6 +1057,38 @@ public sealed partial class Assembler {
     this.EmitByte((byte)(0xC8 + register.Index()));
   }
 
+  /// <summary>486+ exchange and add: destination becomes the sum, source becomes the old destination.</summary>
+  public void Xadd(Reg destination, Reg source) => this.EmitExchange486(0xC0, destination, source);
+
+  public void Xadd(Mem destination, Reg source) => this.EmitExchange486(0xC0, destination, source);
+
+  /// <summary>486+ compare accumulator with destination, exchanging on equality.</summary>
+  public void Cmpxchg(Reg destination, Reg source) => this.EmitExchange486(0xB0, destination, source);
+
+  public void Cmpxchg(Mem destination, Reg source) => this.EmitExchange486(0xB0, destination, source);
+
+  private void EmitExchange486(byte opcode, Reg destination, Reg source) {
+    RequireGeneralPurpose(destination, nameof(destination));
+    RequireGeneralPurpose(source, nameof(source));
+    RequireSameSize(destination, source);
+    this.EmitExchange486Opcode(opcode, source);
+    this.EmitModRmRegister(source.Index(), destination);
+  }
+
+  private void EmitExchange486(byte opcode, Mem destination, Reg source) {
+    RequireGeneralPurpose(source, nameof(source));
+    RequireMatchingSize(source, destination);
+    this.EmitSegmentPrefix(destination);
+    this.EmitExchange486Opcode(opcode, source);
+    this.EmitModRmMemory(source.Index(), destination);
+  }
+
+  private void EmitExchange486Opcode(byte opcode, Reg source) {
+    this.EmitOperandSizePrefixIf(source.IsDword());
+    this.EmitByte(0x0F);
+    this.EmitByte(source.IsByte() ? opcode : (byte)(opcode + 1));
+  }
+
   internal int CodeAlignmentPaddingBytes { get; private set; }
 
   /// <summary>Pads with NOPs (0x90) to the next <paramref name="alignment"/>-byte boundary - safe to fall through or jump over.</summary>
