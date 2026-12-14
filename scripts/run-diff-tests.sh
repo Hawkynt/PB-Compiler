@@ -353,7 +353,7 @@ run_o0020() {
   [ -f "$source" ] || return 0
   if [ -f "tests/diff/$dialect/oracle.interpreter" ]; then
     mkdir -p build/diff/interpreter
-    sed 's/^120 END$/120 SYSTEM/' "$source" > build/diff/interpreter/O0020.BAS
+    sed 's/^120 END/120 SYSTEM/' "$source" > build/diff/interpreter/O0020.BAS
     source="build/diff/interpreter/O0020.BAS"
   fi
   O0020_MODE=off RT=0 run_battery "$oracle" "$dialect" "$source"
