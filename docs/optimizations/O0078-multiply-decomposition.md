@@ -6,7 +6,7 @@
 | **Stage** | Emitter |
 | **Source** | `Backend/ConstantMultiplyPlan.cs`, `Backend/InstructionSelector.cs`, `CodeGen/TargetCost.cs` |
 | **Gate** | `$OPTIMIZE SPEED` |
-| **Verified by** | `ConstantMultiplyPlanTests`, `InstructionSelectorTests`, `OptimizerTests`, `BackendDifferentialTests`, `SelfDifferentialTests`, `tests/diff/DIFF41.BAS` (overflow) |
+| **Verified by** | `ConstantMultiplyPlanTests`, `InstructionSelectorTests`, `OptimizerTests`, `BackendDifferentialTests`, `SelfDifferentialTests`, `tests/diff/MULCONST.BAS` (all oracle dialects, both modes), `tests/diff/DIFF41.BAS` (overflow) |
 | **Related** | [O0004](O0004-strength-reduction.md), [O0064](O0064-lea-fusion.md), [O0174](O0174-target-cost-models.md) |
 
 ## Contract

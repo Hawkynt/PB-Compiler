@@ -16,13 +16,14 @@ public sealed class ConstantMultiplyPlanTests {
       if (multiplier is 0 or 1 or -1)
         continue;
       var plan = ConstantMultiplyPlan.Choose(raw, 16, cost);
-      Assert.That(plan, Is.Not.Null, $"8086 should decompose {multiplier}");
+      if (plan is null)
+        Assert.Fail($"8086 should decompose {multiplier}");
       foreach (var operand in operands) {
         var actual = 0;
         foreach (var digit in plan!.Digits)
           actual = unchecked((short)(2 * actual + digit * operand));
-        Assert.That(actual, Is.EqualTo(unchecked((short)(operand * multiplier))),
-          $"{operand} * {multiplier}");
+        if (actual != unchecked((short)(operand * multiplier)))
+          Assert.Fail($"{operand} * {multiplier}: got {actual}");
       }
     }
   }
