@@ -57,16 +57,22 @@ public static class IrConstFold {
       case IrBinaryOp.And: s = l.Value & r.Value; break;
       case IrBinaryOp.Or: s = l.Value | r.Value; break;
       case IrBinaryOp.Xor: s = l.Value ^ r.Value; break;
-      case IrBinaryOp.SDiv:
-        if (r.Value == 0 || (l.Value == long.MinValue && r.Value == -1))
+      case IrBinaryOp.SDiv or IrBinaryOp.SRem: {
+        var dividend = Wrap(l.Value, t);
+        var divisor = Wrap(r.Value, t);
+        if (divisor == 0)
           return null;
-        s = Wrap(l.Value, t) / Wrap(r.Value, t);
-        break;
-      case IrBinaryOp.SRem:
-        if (r.Value == 0 || (l.Value == long.MinValue && r.Value == -1))
+        var minimum = t.Bits >= 64 ? long.MinValue : -(1L << (t.Bits - 1));
+        if (dividend == minimum && divisor == -1) {
+          // Word IDIV may fault even when only the remainder is used. The software
+          // LONG/QUAD remainder instead returns zero without a quotient overflow.
+          if (b.Op == IrBinaryOp.SRem && t.Bits is 32 or 64)
+            return new IrConstantInt(t, 0);
           return null;
-        s = Wrap(l.Value, t) % Wrap(r.Value, t);
+        }
+        s = b.Op == IrBinaryOp.SDiv ? dividend / divisor : dividend % divisor;
         break;
+      }
       case IrBinaryOp.UDiv:
         if (Unsigned(r) == 0)
           return null;
