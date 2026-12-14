@@ -137,7 +137,7 @@ public static class ConstantDataMerging {
     return new(prefix, suffix, left.Length - overlap, bytes, overlap, true);
   }
 
-  private static int SuffixPrefixOverlap(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) {
+  internal static int SuffixPrefixOverlap(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) {
     for (var length = Math.Min(left.Length, right.Length) - 1; length > 0; --length)
       if (left[^length..].SequenceEqual(right[..length]))
         return length;
