@@ -17,6 +17,7 @@ public sealed class DeadGlobalEliminationTests {
     var dead = module.AddGlobal(new IrGlobalVariable("g.dead", IrType.I16));
     var hook = module.AddGlobal(new IrGlobalVariable("g.hook", IrType.I32));
     var runtime = module.AddGlobal(new IrGlobalVariable("rt_cell", IrType.I16));
+    var descriptor = module.AddGlobal(new IrGlobalVariable(".dyn.array.lo", IrType.I16));
 
     var entry = main.CreateBlock("entry");
     entry.Append(new IrStore(new IrConstantInt(IrType.I16, 1), dead));
@@ -42,8 +43,9 @@ public sealed class DeadGlobalEliminationTests {
       Assert.That(module.FindFunction("handler"), Is.Null);
       Assert.That(module.FindFunction("writer"), Is.Not.Null);
       Assert.That(runtime.HasNoUsers, Is.False);
-      Assert.That(module.Globals.Contains(dead), Is.EqualTo(!removeGlobals));
-      Assert.That(module.Globals.Contains(hook), Is.EqualTo(!removeGlobals));
+      Assert.That(module.Globals.Contains(descriptor), Is.EqualTo(!removeGlobals));
+      Assert.That(module.Globals, Does.Not.Contain(dead));
+      Assert.That(module.Globals, Does.Not.Contain(hook));
     });
   }
 

@@ -46,11 +46,10 @@ public static class GlobalDce {
       }
     }
 
-    // globals: a single sweep after the functions are gone (a global's only users were instructions)
-    if (!removeGlobals)
-      return removed;
+    // Native emission needs metadata for special name-resolved cells, not for unused source scalars.
+    // Hosted emission retains its ordinary unused-definition sweep.
     foreach (var global in module.Globals.ToList())
-      if (global.HasNoUsers) {
+      if (global.HasNoUsers && (removeGlobals || canRemoveStores && IsPrivateScalar(global))) {
         module.RemoveGlobal(global);
         ++removed;
       }
