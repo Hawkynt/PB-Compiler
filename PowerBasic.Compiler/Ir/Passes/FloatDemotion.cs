@@ -36,6 +36,7 @@ public static class FloatDemotion {
         if (AccumulatorRange(phi, count, dominators, ranges) is { } accumulator) {
           ranges.Add(phi, accumulator.Range);
           ranges[accumulator.Update] = accumulator.Range;
+          ranges[phi.IncomingFrom(count.Latch)!] = accumulator.Range;
         }
     }
 
@@ -49,7 +50,7 @@ public static class FloatDemotion {
   private sealed record Counter(IrPhi Phi, IrBinary Update, IrBasicBlock Entry, IrBasicBlock Latch,
     IrBasicBlock Body, long Trips, ValueRange Range);
 
-  private static bool IsSupported(IrType type) => type.IsIeeeFloat && type.Bits is 32 or 64;
+  private static bool IsSupported(IrType type) => type.IsIeeeFloat && type.Bits is 32 or 64 or 80;
 
   private static bool IsExact(ValueRange range)
     => !range.IsEmpty && range.Lo >= -_EXACT_LIMIT && range.Hi <= _EXACT_LIMIT;
@@ -144,8 +145,9 @@ public static class FloatDemotion {
   private static (IrBinary Update, ValueRange Range)? AccumulatorRange(IrPhi phi, Counter count,
       IrDominators dominators, Dictionary<IrValue, ValueRange> ranges) {
     if (Integral(phi.IncomingFrom(count.Entry)) is not { } start
-        || phi.IncomingFrom(count.Latch) is not IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } update
-        || !ReferenceEquals(update.Lhs, phi) || update.Parent is not { } block
+        || UnwrapPrecision(phi.IncomingFrom(count.Latch)) is not IrBinary {
+          Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } update
+        || !ReferenceEquals(UnwrapPrecision(update.Lhs), phi) || update.Parent is not { } block
         || !dominators.EdgeDominates(count.Phi.Parent!, count.Body, block)
         || RangeOf(update.Rhs, ranges) is not { } delta)
       return null;
@@ -155,6 +157,15 @@ public static class FloatDemotion {
     // At most N back edges can carry a new partial sum, regardless of earlier exits.
     var range = ValueRange.Of(start).Add(delta.Multiply(ValueRange.Of(count.Trips)).Join(ValueRange.Of(0)));
     return IsExact(range) ? (update, range) : null;
+  }
+
+  // PB evaluates ordinary expressions at x87 precision, then narrows at the assignment.
+  // Crossing these casts is exact under the shared ±2^24 proof.
+  private static IrValue? UnwrapPrecision(IrValue? value) {
+    while (value is IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } cast
+        && IsSupported(cast.Type) && IsSupported(cast.Value.Type))
+      value = cast.Value;
+    return value;
   }
 
   private static ValueRange? RangeOf(IrValue value, Dictionary<IrValue, ValueRange> ranges) {
@@ -176,10 +187,11 @@ public static class FloatDemotion {
     return null;
   }
 
-  private static bool IsCounterUse(IrInstruction user, IrPhi phi, Dictionary<IrValue, ValueRange> ranges)
+  private static bool IsCounterUse(IrInstruction user, IrValue phi, Dictionary<IrValue, ValueRange> ranges)
     => user switch {
       IrCast { Op: IrCastOp.FPToSI or IrCastOp.FPToSIRound } => true,
-      IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } cast => IsSupported(cast.Type),
+      IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } cast
+        => IsSupported(cast.Type) && cast.Users.All(u => IsCounterUse(u, cast, ranges)),
       IrFNeg neg => neg.Users.All(u => u is IrCast { Op: IrCastOp.FPToSI or IrCastOp.FPToSIRound }),
       IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub or IrBinaryOp.FMul } b
         => RangeOf(ReferenceEquals(b.Lhs, phi) ? b.Rhs : b.Lhs, ranges) is not null,
@@ -208,7 +220,7 @@ public static class FloatDemotion {
     foreach (var phi in phis)
       replacements.Add(phi, phi.Parent!.AppendPhi(new IrPhi(IrType.I32) { Name = phi.Name }));
 
-    var updates = phis.SelectMany(p => p.Operands).OfType<IrBinary>().ToHashSet();
+    var updates = phis.SelectMany(p => p.Operands).Select(UnwrapPrecision).OfType<IrBinary>().ToHashSet();
     foreach (var block in dominators.ReversePostorder)
       foreach (var instruction in block.Instructions.ToArray())
         RewriteInstruction(instruction, updates, ranges, replacements);
