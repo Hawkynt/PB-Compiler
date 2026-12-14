@@ -145,6 +145,87 @@ public static class IrLoopDependenceAnalysis {
       .ToList(), complete);
   }
 
+  /// <summary>
+  /// Fusion changes the order of first-loop iteration i and second-loop iteration j exactly when
+  /// i > j. Check every conflicting pair in that triangular domain, not just same-iteration aliases.
+  /// Only in-bounds accesses to compiler-owned ordinary storage participate.
+  /// </summary>
+  internal static bool CanFuse(IrFunction fn, CountedLoop first, CountedLoop second) {
+    if (first.Trips != second.Trips
+        || !TryFusionAddresses(fn, first, out var a)
+        || !TryFusionAddresses(fn, second, out var b))
+      return false;
+
+    foreach (var (firstAccess, firstAddress) in a)
+      foreach (var (secondAccess, secondAddress) in b) {
+        if ((!firstAccess.Writes && !secondAccess.Writes)
+            || !ReferenceEquals(firstAddress.Root, secondAddress.Root))
+          continue;
+        if (HasReversedDependence(firstAddress, secondAddress, first.Trips))
+          return false;
+      }
+    return true;
+  }
+
+  private static bool TryFusionAddresses(IrFunction fn, CountedLoop loop,
+      out List<(IrLoopMemoryAccess Access, AffineAddress Address)> addresses) {
+    addresses = [];
+    if (!TryInduction(loop, out var start, out var step))
+      return false;
+    foreach (var access in CollectAccesses(fn, loop)) {
+      if (access.Instruction is IrLoad { IsDeviceRead: true }
+          || access.Instruction is IrStore { IsPackedMode13Write: true }
+          || !TryAddress(loop, access, start, step, out var address)
+          || !IsWithinStorage(fn, address, loop.Trips))
+        return false;
+      addresses.Add((access, address));
+    }
+    return true;
+  }
+
+  private static bool IsWithinStorage(IrFunction fn, AffineAddress address, long trips) {
+    var (type, count) = address.Root switch {
+      IrAlloca slot when ReferenceEquals(slot.Parent, fn.Entry) => (slot.Allocated, slot.Count),
+      IrGlobalVariable { HasConstantInitializer: false } global => (global.ValueType, global.Count),
+      _ => (IrType.Void, 0),
+    };
+    if (IrAliasAnalysis.StorageBytes(type) is not { } elementBytes || count <= 0)
+      return false;
+    var size = (long)elementBytes * count;
+    if (!TryRange(new(address.Stride, address.Constant), trips, out var lo, out var hi))
+      return false;
+    return lo >= 0 && address.Bytes <= size && hi <= size - address.Bytes;
+  }
+
+  private static bool HasReversedDependence(AffineAddress first, AffineAddress second, long trips) {
+    if (trips <= 1)
+      return false;
+    if (first.Stride == second.Stride)
+      return FindDistances(first, second, trips) is not { } distances || distances.Any(d => d < 0);
+
+    // GCD/interval disproof is cheap even for a large domain. If it cannot decide, solve the
+    // triangular domain exactly for small loops; refuse to spend unbounded compilation time.
+    if (FindDistances(first, second, trips) is { Count: 0 })
+      return false;
+    if (trips > 4096)
+      return true;
+    for (long j = 0; j < trips - 1; ++j) {
+      var secondStart = (Int128)second.Constant + (Int128)second.Stride * j;
+      for (var delta = 1 - first.Bytes; delta < second.Bytes; ++delta) {
+        var difference = secondStart + delta - first.Constant;
+        if (first.Stride == 0) {
+          if (difference == 0)
+            return true;
+          continue;
+        }
+        if (difference % first.Stride == 0 && difference / first.Stride > j
+            && difference / first.Stride < trips)
+          return true;
+      }
+    }
+    return false;
+  }
+
   private static List<IrLoopMemoryAccess> CollectAccesses(IrFunction fn, CountedLoop loop) {
     var result = new List<IrLoopMemoryAccess>();
     foreach (var block in fn.Blocks)
