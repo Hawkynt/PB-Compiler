@@ -54,6 +54,8 @@ public static partial class StorageNarrowing {
   }
 
   private static int NarrowArrays(IrFunction fn, IrRangeAnalysis ranges, int minimumIntegerBits) {
+    if (fn.AllInstructions.Any(i => i is IrCast { Op: IrCastOp.IntToPtr or IrCastOp.PtrToInt }))
+      return 0;
     var changed = 0;
     foreach (var array in fn.Entry!.Instructions.OfType<IrAlloca>().ToArray()) {
       if (array.Count <= 1 || array.EnvRole != ClosureEnvRole.None || array.HasNoUsers
@@ -129,7 +131,8 @@ public static partial class StorageNarrowing {
         return false;
     } else if (index is IrConstantInt) {
       var offset = ranges.RangeAt(index, block);
-      if (offset.IsEmpty || offset.Lo != offset.Hi || offset.Lo < 0 || offset.Lo % width != 0)
+      if (offset.IsEmpty || offset.Lo != offset.Hi || offset.Lo < 0 || offset.Lo % width != 0
+          || offset.Lo / width >= count)
         return false;
       index = new IrConstantInt(IrType.I32, offset.Lo / width);
     } else if (index is IrBinary { Op: IrBinaryOp.Mul, Rhs: IrConstantInt scale } mul
