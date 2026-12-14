@@ -5,8 +5,8 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR middle end |
 | **Gate** | `--optimize` (both size and speed objectives; existing unconditional identities also legalize faithful IR) |
-| **Verified by** | `DivisionSpecialCasesTests`, `DivideByMinusOneTests`, `DIFF139.BAS` |
-| **Source** | `Ir/Passes/InstCombine.cs`, `Ir/Passes/DivisionSpecialCases.cs` |
+| **Verified by** | `DivisionSpecialCasesTests`, `DivideByMinusOneTests`, `DivisionSpecialCasesExecutionTests`, `tests/diff-shared/DIFF139.BAS` |
+| **Source** | `Ir/Passes/InstCombine.cs`, `Ir/Passes/DivisionSpecialCases.cs`, `Ir/IrConstFold.cs` |
 | **Related** | [O0004](O0004-strength-reduction.md), [O0016](O0016-value-fact-analysis.md), [O0056](O0056-reciprocal-division.md) |
 
 ## Specification
@@ -60,6 +60,15 @@ NEXT
 The division and first remainder disappear, the second remainder is a mask,
 and the last division is a negation. On x86-16 this can also make the software
 divide helper unreachable and allow the linker to trim it.
+
+## Validation
+
+The shared differential battery is run against each staged vintage oracle by
+`scripts/run-diff-tests.sh`, in faithful and optimized modes of the original
+dialect. The NUnit execution test compares both modes in every advertised
+dialect even when vintage toolchains are unavailable. The IR tests verify the
+rewritten operation, strict magnitude boundaries, sign facts and the cases
+that must retain a divide.
 
 ## References
 
