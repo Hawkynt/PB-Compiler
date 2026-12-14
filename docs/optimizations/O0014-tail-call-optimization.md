@@ -2,17 +2,17 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — self tail calls are implemented; general cross-procedure tail calls ([O0213](O0213-cross-procedure-tail-call.md)) are not implemented on the IR path |
+| **Status** | ✅ Implemented — self tail recursion and near stack cross-procedure tail transfers on the x86-16 IR path |
 | **Stage** | IR middle end |
-| **Source** | `Ir/Passes/TailRecursion.cs` — `Run`, `TailSelfCall`; registered as `tailrec` in `IrMiddleEndPipeline.Standard()` |
+| **Source** | `Ir/Passes/TailRecursion.cs` — `Run`, `TailSelfCall` (`tailrec`); `Backend/InstructionSelector.TailTransfer.cs` — `FindTailTransfer`, `SelectTailTransfer`; `Backend/MachineEmitter.cs` — `EmitTailTransfer` |
 | **Gate** | `--optimize` |
-| **Verified by** | `tests/diff/DIFF29.BAS` (self-recursion + blocked twins), `DIFF87.BAS` (mutual recursion, differing argument counts, a deliberately non-tail call), `BackendTailRecursionTests` |
+| **Verified by** | `tests/diff/DIFF29.BAS` (self-recursion + blocked twins), `DIFF88.BAS` (mutual recursion, differing argument counts, a deliberately non-tail call), `BackendTailRecursionTests`, `BackendCrossProcedureTailCallTests` |
 | **Related** | [O0006](O0006-inlining.md), [O0070](O0070-leaf-frame-elision.md) |
 | **Split into** | [O0213](O0213-cross-procedure-tail-call.md) |
 
 ## What it is
 
-**This page covers the self-call.** A self-call in tail position — nothing
+A self-call in tail position — nothing
 between it and the return, and the return passing on the call's own result —
 becomes a loop. `TailRecursion` pushes a new entry block in front of the old
 one, which becomes a loop header; each parameter turns into a phi taking the
@@ -24,11 +24,12 @@ Recursion then runs in **constant stack space**: a 60 000-deep tail recursion
 completes where the genuine compiler's default 2 KiB stack dies at about 170
 frames.
 
-The cross-procedure form is [O0213](O0213-cross-procedure-tail-call.md), and
-it is not implemented on the IR path; the syntax-level version was retired with
-the direct emitter. Mutual recursion still runs in constant stack when the
-inliner first turns `A calls B calls A` into a self-call, which `tailrec` then
-rewrites.
+The cross-procedure form is [O0213](O0213-cross-procedure-tail-call.md).
+The x86-16 selector recognizes an eligible tail call that survives inlining,
+stages its arguments and selects a return terminator carrying the target and
+argument byte count. The emitter relocates the return address and arguments
+and jumps to the target's ordinary entry. Mutual recursion can also run in
+constant stack when the inliner turns `A calls B calls A` into a self-call.
 
 ## Sample
 
@@ -107,11 +108,15 @@ assembly is never touched.
   the ordinary callee entry (including local initialization). A call with
   work remaining, an escaping frame address, an opaque body, an error handler
   or a NOINLINE target remains a call.
-- Should: recognize an empty branch chain ending in the matching return,
-  as for self recursion.
+- Should: recognize an empty branch chain ending in a void return,
+  as for self recursion. Non-void calls require the matching return in the
+  same block.
 - Could: extend the same proof to other target ABIs.
 - Won't: change external, indirect, far, caller-clean or register conventions
   as part of the near stack ABI implementation; these retain ordinary calls.
+  Only void and 16-/32-bit integer results and signatures supported by
+  `X86CallAbi.TryDefinitionStackLayout` are eligible. Non-local-jump intrinsics
+  and the module entry also retain ordinary calls.
 
 ### Observable behavior
 
