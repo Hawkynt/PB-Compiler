@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Ir;
 
@@ -38,7 +39,7 @@ public sealed class BackendExtensionEliminationTests {
 
   [TestCase(IrBinaryOp.And, 32767L, 0L)]
   [TestCase(IrBinaryOp.Or, -32768L, 65535L)]
-  public void TrySelect_GivenKnownWordSign_ThenUpperWordIsImmediate(
+  public void TrySelect_GivenKnownWordSign_ThenUpperWordIsConstant(
       IrBinaryOp operation, long mask, long highWord) {
     var x = new IrArgument(IrType.I16, 0);
     var fn = new IrFunction("f", IrType.I32, [x]);
@@ -51,7 +52,18 @@ public sealed class BackendExtensionEliminationTests {
     Assert.That(machine, Is.Not.Null);
     var instructions = machine!.AllInstructions.ToArray();
     Assert.That(instructions.Select(i => i.Opcode), Does.Not.Contain(MOpcode.Sar));
-    Assert.That(instructions.Any(i => i.Opcode == MOpcode.Mov
-      && i.Operands is [_, MOperand.Immediate { Value: var immediate }] && immediate == highWord), Is.True);
+    Assert.That(instructions.Select(i => i.Opcode), Does.Not.Contain(MOpcode.Sbb));
+    Assert.That(instructions.Select(i => i.Opcode), Does.Not.Contain(MOpcode.Cwd));
+
+    // Copy folding places the constant directly in the return register DX. The zero idiom
+    // may then replace MOV DX,0 with XOR DX,DX when the flags are dead.
+    var dx = new MOperand.Register(MReg.Physical_(Reg.DX, MRegSize.Word));
+    var definition = instructions.Last(i => i.Effect.WrittenRegs.Contains(0)
+      && i.Operands.Count > 0 && Equals(i.Operands[0], dx));
+    var isConstant = definition.Opcode == MOpcode.Mov
+      && definition.Operands is [_, MOperand.Immediate { Value: var immediate }] && immediate == highWord;
+    var isZeroIdiom = highWord == 0 && definition.Opcode == MOpcode.Xor
+      && definition.Operands is [_, MOperand.Register source] && source.Equals(dx);
+    Assert.That(isConstant || isZeroIdiom, Is.True, "DX must be defined by the proven high word");
   }
 }
