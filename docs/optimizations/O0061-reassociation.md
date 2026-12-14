@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented — stable SSA-ranked, left-associated integer chains with width-correct constant folding |
 | **Stage** | Mid-end, after mem2reg2 and before CSE/GVN |
-| **IR** | `PowerBasic.Compiler/Ir/Passes/Reassociate.cs` in `IrMiddleEndPipeline.Standard()`; verified by `ReassociateTests`, `IrPassObservableEquivalenceTests`, `BackendDialectDifferentialTests` and `tests/diff/portable/REASSOC.BAS` |
+| **IR** | `PowerBasic.Compiler/Ir/Passes/Reassociate.cs` in `IrMiddleEndPipeline.Standard()`; verified by `ReassociateTests`, `IrPassObservableEquivalenceTests`, `BackendDialectDifferentialTests`, `BackendOverflowTests` and `tests/diff/portable/REASSOC.BAS` |
 | **Related** | [O0003](O0003-common-subexpression-elimination.md), [O0046](O0046-ir-gvn.md), [O0064](O0064-lea-fusion.md) |
 
 ## The idea

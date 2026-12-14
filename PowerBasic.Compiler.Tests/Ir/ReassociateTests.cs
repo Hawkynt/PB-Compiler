@@ -189,14 +189,16 @@ public sealed class ReassociateTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
-  [Test]
-  public void Chain_GivenSeventeenLeaves_ThenCollectionIsBounded() {
+  [TestCase(15, 1)]
+  [TestCase(16, 0)]
+  public void Chain_GivenLeafCountAtTheLimit_ThenCollectionIsBounded(int constantCount, int rewrites) {
     var (fn, entry, a, _) = Function();
     IrValue chain = a;
-    for (var i = 0; i < 16; ++i)
+    for (var i = 0; i < constantCount; ++i)
       chain = entry.Append(new IrBinary(IrBinaryOp.Add, chain, Const(1)));
     entry.Append(new IrRet(chain));
 
-    Assert.That(Reassociate.Run(fn), Is.Zero);
+    Assert.That(Reassociate.Run(fn), Is.EqualTo(rewrites));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 }

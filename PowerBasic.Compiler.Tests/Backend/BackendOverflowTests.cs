@@ -51,4 +51,36 @@ public sealed class BackendOverflowTests {
         Assert.That(routedCpu.Output, Does.Not.Contain("RUNTIME ERROR"), "1 + 1 does not overflow");
     });
   }
+
+  [TestCase(32767, true)]
+  [TestCase(1, false)]
+  public void Execute_GivenCheckedAddChain_ThenTheFirstOverflowIsNotHidden(int input, bool traps) {
+    var source = $"""
+      $ERROR OVERFLOW ON
+      OPEN "IN.TXT" FOR OUTPUT AS #1
+      PRINT #1, "{{input}}"
+      CLOSE #1
+      OPEN "IN.TXT" FOR INPUT AS #1
+      INPUT #1, k%
+      CLOSE #1
+      PRINT (k% + 1) + (-1)
+      PRINT "done"
+      END
+      """;
+
+    foreach (var optimize in new[] { false, true }) {
+      var generator = new CodeGenerator(Bind(source)) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      if (traps) {
+        Assert.That(run.Output, Does.Contain("RUNTIME ERROR"), $"Optimize={optimize}");
+        Assert.That(run.Output, Does.Not.Contain("done"), $"Optimize={optimize}");
+      } else {
+        Assert.That(run.ExitCode, Is.Zero, $"Optimize={optimize}");
+        Assert.That(run.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+          Is.EqualTo(new[] { "1", "done" }), $"Optimize={optimize}");
+      }
+    }
+  }
 }
