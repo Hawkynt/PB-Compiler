@@ -1,32 +1,18 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// O0068: replaces the zero-filling dynamic numeric-array allocator with its no-zero twin when the
-/// canonical FOR loop immediately after the allocation provably overwrites every element before any
-/// element can be observed.
-///
-/// <para>
-/// This pass intentionally runs on freshly lowered IR, before mem2reg/unrolling erase the source
-/// shape that constitutes the proof. It accepts only the rank-1 lowering produced for
-/// <c>DIM/REDIM a(lo TO hi)</c> followed by <c>FOR i = lo TO hi : a(i) = value : NEXT</c>, STEP 1.
-/// The loop body must be one straight-line chain, contain exactly one write through the allocated
-/// buffer, contain no read through that buffer, and contain no call. Any uncertainty keeps the
-/// ordinary zero-filling allocator.
-/// </para>
-///
-/// <para>
-/// String arrays never reach this pass: they use <c>rt_arr_alloc_ptr</c>, because leaving a string
-/// handle uninitialised would turn arbitrary bytes into an owned heap object. Error-handler and
-/// inline-assembly functions are excluded for the same reason as the rest of the middle end: their
-/// observable control/memory edges are not represented completely in the CFG.
-/// </para>
+/// O0068: removes unobservable numeric-array initialization before mem2reg and loop transforms.
+/// Fixed-size private buffers use bounded path-sensitive coverage; runtime extents retain the
+/// canonical symbolic FOR proof. Uncertainty, handlers and inline assembly keep ordinary zeroing.
 /// </summary>
 public static class ArrayZeroFillElision {
 
   private const string Alloc = "rt_arr_alloc";
   private const string AllocNoZero = "rt_arr_alloc_nz";
 
-  /// <summary>Rewrites covered numeric-array allocations in <paramref name="module"/>.</summary>
+  /// <summary>Marks covered frame arrays and rewrites covered dynamic allocations in <paramref name="module"/>.</summary>
   public static int Run(IrModule module) {
     ArgumentNullException.ThrowIfNull(module);
 
@@ -36,11 +22,18 @@ public static class ArrayZeroFillElision {
       if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
         continue;
 
+      foreach (var slot in function.AllInstructions.OfType<IrAlloca>()) {
+        if (!slot.IsNumericArray || slot.HasUnobservableZeroStart || !ArrayCoverageProof.IsCovered(function, slot))
+          continue;
+        slot.HasUnobservableZeroStart = true;
+        ++rewritten;
+      }
+
       foreach (var allocation in function.AllInstructions.OfType<IrCall>().ToList()) {
         if (allocation.Parent is null
             || allocation.Callee is not IrFunction { Name: Alloc } allocator
             || allocation.ArgCount != 1
-            || !IsCovered(function, allocation))
+            || !(ArrayCoverageProof.IsCovered(allocation) || IsCovered(function, allocation)))
           continue;
 
         noZero ??= module.FindFunction(AllocNoZero)
@@ -58,26 +51,20 @@ public static class ArrayZeroFillElision {
     if (preheader.Terminator is not IrBr toHeader)
       return false;
 
-    var dataStores = allocation.Users
-      .OfType<IrStore>()
-      .Where(store => ReferenceEquals(store.Value, allocation) && ReferenceEquals(store.Parent, preheader))
-      .ToList();
-    if (dataStores.Count != 1)
-      return false;
-    var dataCell = dataStores[0].Pointer;
-
-    if (!TryMatchLoop(function, toHeader.Target, preheader, out var loop))
+    if (!ArrayCoverageProof.TryDataCell(allocation, out var dataCell)
+        || !TryMatchLoop(function, toHeader.Target, preheader, out var loop))
       return false;
 
+    var dataStore = (IrStore)allocation.Users[0];
     var allocationIndex = preheader.Instructions.ToList().IndexOf(allocation);
     if (allocationIndex < 0)
       return false;
     foreach (var instruction in preheader.Instructions.Skip(allocationIndex + 1)) {
-      if (instruction is IrCall)
-        return false;
-      if (instruction is IrLoad load && PointerFromAllocation(load.Pointer, allocation, dataCell))
-        return false;
-      if (instruction is IrStore store && PointerFromAllocation(store.Pointer, allocation, dataCell))
+      if (ReferenceEquals(instruction, dataStore))
+        continue;
+      if (!IsSafeInstruction(instruction, allocation, dataCell)
+          || instruction is IrStore store && (ReferenceEquals(store.Pointer, dataCell)
+            || PointerFromAllocation(store.Pointer, allocation, dataCell)))
         return false;
     }
 
@@ -86,34 +73,76 @@ public static class ArrayZeroFillElision {
         || !IsStepOne(loop.Latch, loop.CounterSlot))
       return false;
 
-    IrStore? elementWrite = null;
-    foreach (var block in loop.Body) {
-      foreach (var instruction in block.Instructions) {
-        switch (instruction) {
-          case IrCall:
-            return false;
-          case IrLoad load when PointerFromAllocation(load.Pointer, allocation, dataCell):
-            return false;
-          case IrStore store when PointerFromAllocation(store.Pointer, allocation, dataCell):
-            if (elementWrite is not null)
-              return false;
-            elementWrite = store;
-            break;
-        }
-      }
-    }
-    if (elementWrite is null)
-      return false;
-
-    if (!TryElementAddress(elementWrite.Pointer, allocation, dataCell, loop.CounterSlot,
-          preheader, out var lower, out var elementBytes)
-        || !Equivalent(lower, start))
+    var elementWrite = FindElementWrite(loop, allocation, dataCell);
+    if (elementWrite is null
+        || !TryElementAddress(elementWrite.Pointer, allocation, dataCell, loop.CounterSlot,
+          preheader, out var lower, out var lowerCell, out var elementBytes)
+        || lowerCell is not null && loop.Body.SelectMany(block => block.Instructions).OfType<IrStore>()
+          .Any(store => ReferenceEquals(store.Pointer, lowerCell))
+        || elementWrite.Value.Type.Bits % 8 != 0
+        || elementBytes != elementWrite.Value.Type.Bits / 8
+        || !Equivalent(lower, start, allocation))
       return false;
 
     var bytes = allocation.GetOperand(1);
     return TryElementCount(bytes, elementBytes, out var count)
-      && IsInclusiveCount(count, start, limit);
+      && IsInclusiveCount(count, start, limit, allocation);
   }
+
+  private static IrStore? FindElementWrite(Loop loop, IrCall allocation, IrAlloca dataCell) {
+    IrStore? elementWrite = null;
+    foreach (var block in loop.Body) {
+      foreach (var instruction in block.Instructions) {
+        if (!IsSafeInstruction(instruction, allocation, dataCell))
+          return null;
+        if (instruction is not IrStore store)
+          continue;
+        if (ReferenceEquals(store.Pointer, dataCell) || ReferenceEquals(store.Pointer, loop.LimitSlot)
+            || ReferenceEquals(store.Pointer, loop.CounterSlot) && !ReferenceEquals(block, loop.Latch))
+          return null;
+        if (!PointerFromAllocation(store.Pointer, allocation, dataCell))
+          continue;
+        if (elementWrite is not null)
+          return null;
+        elementWrite = store;
+      }
+    }
+    return elementWrite;
+  }
+
+  private static bool IsSafeInstruction(IrInstruction instruction, IrCall allocation, IrAlloca dataCell) {
+    if (instruction is IrCall or IrRaise or IrInlineAsm)
+      return false;
+    // The fresh pointer may be used for element addressing, but not stored, returned, cast into
+    // an integer or otherwise exposed before the fill. Reads of the candidate itself are forbidden.
+    foreach (var operand in instruction.Operands) {
+      if (!PointerFromAllocation(operand, allocation, dataCell))
+        continue;
+      if (instruction is IrGep gep && ReferenceEquals(gep.BasePtr, operand)
+          || instruction is IrStore write && ReferenceEquals(write.Pointer, operand)
+            && !ReferenceEquals(write.Value, operand))
+        continue;
+      return false;
+    }
+
+    return instruction switch {
+      IrLoad load => IsKnownReadAddress(load.Pointer),
+      IrStore store => PointerFromAllocation(store.Pointer, allocation, dataCell)
+        || store.Pointer is IrAlloca { Count: 1 } local && local.Allocated.SameStorage(store.Value.Type)
+        || store.Pointer is IrGlobalVariable { Count: 1 } global && global.ValueType.SameStorage(store.Value.Type),
+      _ => true,
+    };
+  }
+
+  // A direct slot/global or an ordinary array address is distinct from the fresh buffer. An
+  // arbitrary pointer (PEEK/POKE, ABSOLUTE, parameter alias, etc.) is not evidence of disjointness.
+  private static bool IsKnownReadAddress(IrValue pointer) => pointer switch {
+    IrAlloca or IrGlobalVariable => true,
+    IrGep gep => IsKnownReadAddress(gep.BasePtr)
+      || gep.BasePtr is IrLoad { Pointer: IrAlloca { Count: 1 } local }
+        && local.Allocated.IsFarPointer,
+    _ => false,
+  };
 
   private sealed record Loop(
     IrValue CounterSlot,
@@ -127,7 +156,12 @@ public static class ArrayZeroFillElision {
     if (header.Terminator is not IrCondBr branch
         || branch.Condition is not IrCmp { Pred: IrCmpPred.Sle or IrCmpPred.Ule } compare
         || compare.Lhs is not IrLoad counter
-        || compare.Rhs is not IrLoad limit)
+        || compare.Rhs is not IrLoad limit
+        || counter.Pointer is not IrAlloca { Count: 1 }
+        || limit.Pointer is not IrAlloca { Count: 1 }
+        || !ReferenceEquals(counter.Parent, header) || !ReferenceEquals(limit.Parent, header)
+        || !ReferenceEquals(compare.Parent, header)
+        || !header.Instructions.All(instruction => instruction is IrLoad or IrCmp or IrCondBr))
       return false;
 
     var predecessors = function.Blocks
@@ -164,22 +198,22 @@ public static class ArrayZeroFillElision {
   }
 
   private static bool IsStepOne(IrBasicBlock latch, IrValue counterSlot) {
-    foreach (var store in latch.Instructions.OfType<IrStore>()) {
-      if (!ReferenceEquals(store.Pointer, counterSlot))
-        continue;
-      if (store.Value is not IrBinary { Op: IrBinaryOp.Add } add)
-        return false;
-      return ValueFromSlot(add.Lhs, counterSlot) && add.Rhs is IrConstantInt { Value: 1 }
-        || ValueFromSlot(add.Rhs, counterSlot) && add.Lhs is IrConstantInt { Value: 1 };
-    }
-    return false;
+    var stores = latch.Instructions.OfType<IrStore>()
+      .Where(store => ReferenceEquals(store.Pointer, counterSlot)).ToList();
+    if (stores.Count != 1 || stores[0].Value is not IrBinary { Op: IrBinaryOp.Add } add)
+      return false;
+    return ValueFromSlot(add.Lhs, counterSlot) && add.Rhs is IrConstantInt { Value: 1 }
+      || ValueFromSlot(add.Rhs, counterSlot) && add.Lhs is IrConstantInt { Value: 1 };
   }
 
   private static bool TryElementAddress(IrValue pointer, IrCall allocation, IrValue dataCell,
-      IrValue counterSlot, IrBasicBlock preheader, out IrValue lower, out long elementBytes) {
+      IrValue counterSlot, IrBasicBlock preheader, out IrValue lower, out IrValue? lowerCell, out long elementBytes) {
     lower = null!;
+    lowerCell = null;
     elementBytes = 0;
-    if (pointer is not IrGep gep || !PointerFromAllocation(gep.BasePtr, allocation, dataCell))
+    if (pointer is not IrGep { ElementType: null } gep
+        || !ReferenceEquals(gep.BasePtr, allocation)
+          && !(gep.BasePtr is IrLoad load && ReferenceEquals(load.Pointer, dataCell)))
       return false;
 
     IrValue relative = gep.ByteOffset;
@@ -196,7 +230,12 @@ public static class ArrayZeroFillElision {
 
     if (relative is IrBinary { Op: IrBinaryOp.Sub } subtract
         && ValueFromSlot(subtract.Lhs, counterSlot)) {
-      lower = ResolveDescriptorLoad(subtract.Rhs, preheader);
+      lower = StripWideningCast(subtract.Rhs);
+      if (lower is IrLoad descriptorLoad) {
+        lowerCell = descriptorLoad.Pointer;
+        if (lowerCell is not IrAlloca { Count: 1 } || !TryFindStoredValue(preheader, lowerCell, out lower))
+          return false;
+      }
       return elementBytes > 0;
     }
     if (ValueFromSlot(relative, counterSlot)) {
@@ -225,7 +264,7 @@ public static class ArrayZeroFillElision {
     return false;
   }
 
-  private static bool IsInclusiveCount(IrValue count, IrValue lower, IrValue upper) {
+  private static bool IsInclusiveCount(IrValue count, IrValue lower, IrValue upper, IrCall allocation) {
     if (count is IrConstantInt literal && TryConstant(lower, out var lo) && TryConstant(upper, out var hi))
       return literal.Value == hi - lo + 1;
 
@@ -236,17 +275,10 @@ public static class ArrayZeroFillElision {
       else if (add.Rhs is IrConstantInt { Value: 1 })
         difference = add.Lhs;
       if (difference is IrBinary { Op: IrBinaryOp.Sub } subtract)
-        return Equivalent(subtract.Lhs, upper) && Equivalent(subtract.Rhs, lower);
+        return Equivalent(subtract.Lhs, upper, allocation) && Equivalent(subtract.Rhs, lower, allocation);
     }
 
-    return TryConstant(lower, out var one) && one == 1 && Equivalent(count, upper);
-  }
-
-  private static IrValue ResolveDescriptorLoad(IrValue value, IrBasicBlock preheader) {
-    var stripped = StripWideningCast(value);
-    if (stripped is not IrLoad load || !TryFindStoredValue(preheader, load.Pointer, out var stored))
-      return stripped;
-    return StripWideningCast(stored);
+    return TryConstant(lower, out var one) && one == 1 && Equivalent(count, upper, allocation);
   }
 
   private static bool TryFindStoredValue(IrBasicBlock block, IrValue pointer, out IrValue value) {
@@ -278,25 +310,50 @@ public static class ArrayZeroFillElision {
   }
 
   private static IrValue StripWideningCast(IrValue value) {
-    while (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt, Value: var inner })
+    while (value is IrCast { Value: var inner } cast
+        && (cast.Op == IrCastOp.SExt && inner.Type.Signed || cast.Op == IrCastOp.ZExt && !inner.Type.Signed))
       value = inner;
     return value;
   }
 
-  private static bool Equivalent(IrValue first, IrValue second) {
+  private static bool Equivalent(IrValue first, IrValue second, IrCall allocation) {
     first = StripWideningCast(first);
     second = StripWideningCast(second);
     if (ReferenceEquals(first, second))
       return true;
     if (first is IrConstantInt a && second is IrConstantInt b)
-      return a.Value == b.Value;
+      return a.Value == b.Value && a.Type.Signed == b.Type.Signed;
     if (first is IrLoad al && second is IrLoad bl)
-      return ReferenceEquals(al.Pointer, bl.Pointer);
-    if (first is IrBinary ab && second is IrBinary bb && ab.Op == bb.Op)
-      return Equivalent(ab.Lhs, bb.Lhs) && Equivalent(ab.Rhs, bb.Rhs);
-    if (first is IrCast ac && second is IrCast bc && ac.Op == bc.Op)
-      return Equivalent(ac.Value, bc.Value);
+      return AreStableLoads(al, bl, allocation);
+    if (first is IrBinary ab && second is IrBinary bb && ab.Op == bb.Op && ab.Type.Equals(bb.Type))
+      return Equivalent(ab.Lhs, bb.Lhs, allocation) && Equivalent(ab.Rhs, bb.Rhs, allocation);
+    if (first is IrCast ac && second is IrCast bc && ac.Op == bc.Op && ac.Type.Equals(bc.Type))
+      return Equivalent(ac.Value, bc.Value, allocation);
     return false;
+  }
+
+  private static bool AreStableLoads(IrLoad first, IrLoad second, IrCall allocation) {
+    var block = allocation.Parent!;
+    if (!ReferenceEquals(first.Pointer, second.Pointer) || first.Pointer is not IrAlloca { Count: 1 }
+        || !first.Type.Equals(second.Type) || !ReferenceEquals(first.Parent, block)
+        || !ReferenceEquals(second.Parent, block))
+      return false;
+
+    var instructions = block.Instructions.ToList();
+    var start = instructions.IndexOf(first);
+    var end = instructions.IndexOf(second);
+    if (start > end)
+      (start, end) = (end, start);
+    // Comparing the address alone is insufficient: the bound may have changed between DIM and FOR.
+    for (var index = start + 1; index < end; ++index) {
+      if (instructions[index] is IrCall call && !ReferenceEquals(call, allocation))
+        return false;
+      if (instructions[index] is IrStore store
+          && (ReferenceEquals(store.Pointer, first.Pointer)
+            || store.Pointer is not (IrAlloca or IrGlobalVariable)))
+        return false;
+    }
+    return start >= 0;
   }
 
   private static bool TryConstant(IrValue value, out long constant) {

@@ -947,7 +947,9 @@ public sealed partial class IrLowering {
         count = arr.ElementCount;
       } else
         throw new IrLoweringException("non-scalar array element");
-      alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(elem) { Count = count, Name = symbol.Name });
+      alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(elem) {
+        Count = count, Name = symbol.Name, IsNumericArray = arr.Element is ScalarType,
+      });
     } else if (symbol.Type is UdtType udt) {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I8) { Count = udt.Size, Name = symbol.Name });   // a packed record buffer
     } else if (symbol.Type is WideIntType wide) {
