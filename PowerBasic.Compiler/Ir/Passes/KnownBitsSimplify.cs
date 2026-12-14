@@ -29,6 +29,7 @@ public static class KnownBitsSimplify {
       if (instruction.Parent is null || instruction.HasNoUsers)
         continue;
       IrValue? replacement = instruction switch {
+        IrCast cast => CollapseExtension(cast, known),
         IrCmp compare => DecideCompare(compare, known),
         IrBinary { Op: IrBinaryOp.And } and => SimplifyAnd(and, known),
         IrBinary { Op: IrBinaryOp.SRem } rem => SignClearRemainder(rem, known),
@@ -45,6 +46,24 @@ public static class KnownBitsSimplify {
     return changes == 0
       ? IrPassResult.Unchanged
       : IrPassResult.ChangedPreservingSets(changes, IrAnalysisSets.Cfg);
+  }
+
+  /// <summary>Extending a truncation is an identity only if the discarded bits already match the extension.</summary>
+  private static IrValue? CollapseExtension(IrCast cast, IrKnownBitsAnalysis known) {
+    if (cast.Op is not (IrCastOp.ZExt or IrCastOp.SExt)
+        || cast.Value is not IrCast { Op: IrCastOp.Trunc } trunc
+        || !cast.Type.IsInteger || !trunc.Type.IsInteger || !cast.Type.SameStorage(trunc.Value.Type)
+        || trunc.Type.Bits <= 0 || trunc.Type.Bits >= cast.Type.Bits || cast.Type.Bits > 64)
+      return null;
+
+    var bits = known.For(trunc.Value);
+    var high = Mask(cast.Type.Bits) & ~Mask(trunc.Type.Bits);
+    if (cast.Op == IrCastOp.ZExt)
+      return bits.AreZero(high) ? trunc.Value : null;
+
+    // Include the retained sign bit: known upper ones with an unknown sign are not enough.
+    var signAndHigh = high | (1UL << (trunc.Type.Bits - 1));
+    return bits.AreZero(signAndHigh) || bits.AreOne(signAndHigh) ? trunc.Value : null;
   }
 
   /// <summary><c>x = C</c> is false, and <c>x &lt;&gt; C</c> true, when some bit of <c>x</c> is known to differ from <c>C</c>'s.</summary>
