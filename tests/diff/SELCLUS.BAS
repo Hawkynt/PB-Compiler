@@ -1,0 +1,128 @@
+' O0098: two dense windows, sparse outliers, holes, and a wide word boundary.
+OPEN "RESULT.TXT" FOR OUTPUT AS #1
+FOR i% = 1 TO 45
+  READ x&
+  SELECT CASE x&
+  CASE -8
+    PRINT #1, "arm0"
+  CASE -7
+    PRINT #1, "arm1"
+  CASE -6
+    PRINT #1, "arm2"
+  CASE -5
+    PRINT #1, "arm3"
+  CASE -4
+    PRINT #1, "arm4"
+  CASE -3
+    PRINT #1, "arm5"
+  CASE -2
+    PRINT #1, "arm6"
+  CASE -1
+    PRINT #1, "arm7"
+  CASE 1
+    PRINT #1, "arm8"
+  CASE 2
+    PRINT #1, "arm9"
+  CASE 3
+    PRINT #1, "arm10"
+  CASE 4
+    PRINT #1, "arm11"
+  CASE 5
+    PRINT #1, "arm12"
+  CASE 6
+    PRINT #1, "arm13"
+  CASE 7
+    PRINT #1, "arm14"
+  CASE 8
+    PRINT #1, "arm15"
+  CASE 9
+    PRINT #1, "arm16"
+  CASE 65528
+    PRINT #1, "arm17"
+  CASE 65529
+    PRINT #1, "arm18"
+  CASE 65530
+    PRINT #1, "arm19"
+  CASE 65531
+    PRINT #1, "arm20"
+  CASE 65532
+    PRINT #1, "arm21"
+  CASE 65533
+    PRINT #1, "arm22"
+  CASE 65535
+    PRINT #1, "arm23"
+  CASE 65536
+    PRINT #1, "arm24"
+  CASE 65537
+    PRINT #1, "arm25"
+  CASE 65538
+    PRINT #1, "arm26"
+  CASE 65539
+    PRINT #1, "arm27"
+  CASE 65540
+    PRINT #1, "arm28"
+  CASE 65541
+    PRINT #1, "arm29"
+  CASE 65542
+    PRINT #1, "arm30"
+  CASE 65543
+    PRINT #1, "arm31"
+  CASE 65544
+    PRINT #1, "arm32"
+  CASE 65545
+    PRINT #1, "arm33"
+  CASE -3000
+    PRINT #1, "arm34"
+  CASE 200000
+    PRINT #1, "arm35"
+  CASE ELSE
+    PRINT #1, "default"
+  END SELECT
+NEXT i%
+DATA -8
+DATA -7
+DATA -6
+DATA -5
+DATA -4
+DATA -3
+DATA -2
+DATA -1
+DATA 1
+DATA 2
+DATA 3
+DATA 4
+DATA 5
+DATA 6
+DATA 7
+DATA 8
+DATA 9
+DATA 65528
+DATA 65529
+DATA 65530
+DATA 65531
+DATA 65532
+DATA 65533
+DATA 65535
+DATA 65536
+DATA 65537
+DATA 65538
+DATA 65539
+DATA 65540
+DATA 65541
+DATA 65542
+DATA 65543
+DATA 65544
+DATA 65545
+DATA -3000
+DATA 200000
+DATA -32768
+DATA -9
+DATA 0
+DATA 10
+DATA 65527
+DATA 65534
+DATA 65546
+DATA 131064
+DATA -131064
+CLOSE #1
+END
