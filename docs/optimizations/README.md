@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -34,7 +34,7 @@ implementing something and rediscovering it.
 **Two more things a reader of the 🟡 list should know, from auditing all 22 on
 2026-08-06.**
 
-*Five have no "Still planned" section at all* — O0061, O0081, O0085, O0108 and
+*Four have no "Still planned" section at all* — O0081, O0085, O0108 and
 O0286 carry their remaining work only in the status line, so skimming for the
 heading makes them look finished.
 
@@ -128,7 +128,7 @@ Conventions used on every page:
 | ⬜ | [O0058](O0058-386-register-allocation.md) | 386/486 register allocation |
 | ⬜ | [O0059](O0059-scalar-replacement.md) | Scalar replacement of aggregates |
 | ⬜ | [O0060](O0060-memory-ssa.md) | Memory SSA / alias analysis |
-| 🟡 | [O0061](O0061-reassociation.md) | Reassociation |
+| ✅ | [O0061](O0061-reassociation.md) | Reassociation |
 | 🟡 | [O0062](O0062-loop-restructuring.md) | Loop rotation, IV simplification, fusion |
 | ⬜ | [O0063](O0063-duff-unrolling.md) | Duff's-device unrolling |
 | ⬜ | [O0064](O0064-lea-fusion.md) | `LEA` multiply-add fusion |
