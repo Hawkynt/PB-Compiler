@@ -348,6 +348,52 @@ public sealed class BackendSwitchDispatchTests {
       long subject, string expected)
     => Assert.That(Run(_tree, subject), Is.EqualTo(expected));
 
+
+  private static IEnumerable<TestCaseData> ClusterDialects() {
+    foreach (var dialect in Enum.GetValues<Dialect>()) {
+      if (!DialectFacts.IsAvailable(LanguageFeature.SelectCase, dialect))
+        continue;
+      yield return new TestCaseData(dialect, false);
+      if (DialectFacts.IsAvailable(LanguageFeature.LongType, dialect))
+        yield return new TestCaseData(dialect, true);
+    }
+  }
+
+  [TestCaseSource(nameof(ClusterDialects))]
+  public void Dispatch_GivenTwoDenseWindowsAndOutliers_WhenRun_ThenAgreesWithTheChain(
+      Dialect dialect, bool wide) {
+    var second = wide ? 65528 : 1024;
+    var cases = Enumerable.Range(-8, 18).Where(i => i != 0)
+      .Concat(Enumerable.Range(second, 18).Where(i => i != second + 6))
+      .Append(-3000).Append(wide ? 200000 : 3000).ToArray();
+    var subjects = cases.Concat(new[] { -32768, -9, 0, 10, second - 1, second + 6, second + 18, 32767 })
+      .Concat(wide ? new[] { -65536, 65536 + 9, 131064, -131064 } : Array.Empty<int>()).ToArray();
+    var variable = wide ? "x&" : "x%";
+    var source = $"FOR i% = 1 TO {subjects.Length}\nREAD {variable}\nSELECT CASE {variable}\n"
+      + string.Concat(cases.Select((value, i) => $"CASE {value}\nPRINT \"arm{i}\"\n"))
+      + "CASE ELSE\nPRINT \"default\"\nEND SELECT\nNEXT i%\n"
+      + string.Concat(subjects.Select(value => $"DATA {value}\n")) + "END\n";
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+
+    string Execute(bool optimize) {
+      var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      if (optimize && dialect == Dialect.Pb36) {
+        Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+        Assert.That(Contains(image, 0xFF, 0xA7), Is.True, "a cluster must actually use a jump table");
+      }
+      return Cpu8086.Run(image).Output;
+    }
+
+    var expected = subjects.Select(value => Array.IndexOf(cases, value))
+      .Select(index => index < 0 ? "default" : $"arm{index}");
+    var chain = Execute(false);
+    Assert.That(chain.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(expected));
+    Assert.That(Execute(true), Is.EqualTo(chain), "observable output must agree byte for byte");
+  }
+
   // ---- what the dispatch declines -----------------------------------------
 
   [Test]
