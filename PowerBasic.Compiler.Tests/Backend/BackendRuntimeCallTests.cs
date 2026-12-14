@@ -701,6 +701,21 @@ public sealed class BackendRuntimeCallTests {
   }
 
   [Test]
+  public void Execute_GivenOddSizedUdtCopyUnderCpu8086_ThenTheWordCopyAndItsTailKeepBothFields() {
+    var source = "$CPU 8086\n$OPTIMIZE SPEED\n" + _udtCopyProgram;
+    var routed = new CodeGenerator(Bind(source)) { Optimize = true };
+    var image = routed.EmitExecutable();
+
+    Assert.That(routed.Errors, Is.Empty, string.Join("; ", routed.Errors));
+    Assert.Multiple(() => {
+      Assert.That(routed.BackendRoutedNames, Does.Contain("main"));
+      Assert.That(Contains(image, 0xF3, 0xA5), Is.True,
+        "the routed rt_memcpy should copy thirty-three words and one byte");
+      Assert.That(Cpu8086.Run(image).Output.Trim().Replace(" ", ""), Is.EqualTo("-123987654"));
+    });
+  }
+
+  [Test]
   public void Execute_GivenOddSizedUdtCopyUnderCpu386_ThenTheDwordCopyAndItsTailKeepBothFields() {
     var source = "$CPU 80386\n$OPTIMIZE SPEED\n" + _udtCopyProgram;
     var routed = new CodeGenerator(Bind(source)) { Optimize = true};
