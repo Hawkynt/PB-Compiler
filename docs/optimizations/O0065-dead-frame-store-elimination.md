@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — IR whole-function private-frame stores are eliminated; the back end removes a spill-slot store overwritten in the same block before any read; the late assembler also removes guaranteed straight-line overwrites; a spill store that is simply never read again is still kept |
+| **Status** | ✅ Implemented |
 | **Stage** | IR mid-end + x86 back end + assembler |
 | **Source** | `Ir/Passes/DeadStoreElim.cs`; `Backend/LateLoadStoreOptimization.cs`; `Asm/Assembler.LoadForward.cs` — `RunDeadFrameStoreElimination` |
+| **Tests** | `DeadStoreElimTests`; `O0065DeadFrameStoreTests`; `O0358SpillProvenanceTests`; `O0358RegisterAliasTests`; `DeadFrameStoreControlFlowTests`; `BackendDialectDifferentialTests` |
 | **Related** | [O0034](O0034-redundant-load-elimination.md), [O0048](O0048-ir-dead-store-elimination.md), [O0060](O0060-memory-ssa.md) |
 
 ## The idea
@@ -135,10 +136,10 @@ The implementation lives in `Assembler.LoadForward.cs`, sharing the same
 All byte cuts use the common `RemoveBytes` path, so labels, fixups, relocations and
 instruction-record offsets remain synchronized.
 
-## Backend spill-store elimination (specification)
+## Backend spill-store elimination
 
 The IR proof does not cover spills introduced after the middle end.
-The post-allocation pass already identifies compiler-private storage using the
+The post-allocation pass runs `RemoveUnreadStores` after block-local forwarding and identifies compiler-private storage using the
 selected-frame boundary recorded by `MachineOptimizationState`. Slots appended by
 the allocator are private; selector-owned storage is not.
 
