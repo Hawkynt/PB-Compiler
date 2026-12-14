@@ -55,7 +55,7 @@ public sealed class BackendOverflowTests {
   [TestCase(32767, true)]
   [TestCase(1, false)]
   public void Execute_GivenCheckedAddChain_ThenTheFirstOverflowIsNotHidden(int input, bool traps) {
-    var source = $"""
+    var source = $$"""
       $ERROR OVERFLOW ON
       OPEN "IN.TXT" FOR OUTPUT AS #1
       PRINT #1, "{{input}}"
