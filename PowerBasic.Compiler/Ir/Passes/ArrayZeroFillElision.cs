@@ -57,7 +57,8 @@ public static class ArrayZeroFillElision {
 
     var dataStore = (IrStore)allocation.Users[0];
     var allocationIndex = preheader.Instructions.ToList().IndexOf(allocation);
-    if (allocationIndex < 0)
+    if (allocationIndex < 0 || allocationIndex + 1 >= preheader.Instructions.Count
+        || !ReferenceEquals(preheader.Instructions[allocationIndex + 1], dataStore))
       return false;
     foreach (var instruction in preheader.Instructions.Skip(allocationIndex + 1)) {
       if (ReferenceEquals(instruction, dataStore))
@@ -102,7 +103,7 @@ public static class ArrayZeroFillElision {
           return null;
         if (!PointerFromAllocation(store.Pointer, allocation, dataCell))
           continue;
-        if (elementWrite is not null)
+        if (elementWrite is not null || ReferenceEquals(block, loop.Latch))
           return null;
         elementWrite = store;
       }
@@ -269,8 +270,8 @@ public static class ArrayZeroFillElision {
   }
 
   private static bool IsInclusiveCount(IrValue count, IrValue lower, IrValue upper, IrCall allocation) {
-    if (count is IrConstantInt literal && TryConstant(lower, out var lo) && TryConstant(upper, out var hi))
-      return literal.Value == hi - lo + 1;
+    if (TryConstant(count, out var extent) && TryConstant(lower, out var lo) && TryConstant(upper, out var hi))
+      return extent > 0 && extent == (Int128)hi - lo + 1;
 
     if (count is IrBinary { Op: IrBinaryOp.Add } add) {
       IrValue? difference = null;
@@ -325,8 +326,8 @@ public static class ArrayZeroFillElision {
     second = StripWideningCast(second);
     if (ReferenceEquals(first, second))
       return true;
-    if (first is IrConstantInt a && second is IrConstantInt b)
-      return a.Value == b.Value && a.Type.Signed == b.Type.Signed;
+    if (first is IrConstantInt && second is IrConstantInt)
+      return TryConstant(first, out var a) && TryConstant(second, out var b) && a == b;
     if (first is IrLoad al && second is IrLoad bl)
       return AreStableLoads(al, bl, allocation);
     if (first is IrBinary ab && second is IrBinary bb && ab.Op == bb.Op && ab.Type.Equals(bb.Type))
@@ -362,8 +363,12 @@ public static class ArrayZeroFillElision {
 
   private static bool TryConstant(IrValue value, out long constant) {
     value = StripWideningCast(value);
-    if (value is IrConstantInt literal) {
-      constant = literal.Value;
+    if (value is IrConstantInt literal && literal.Type.Bits is > 0 and <= 64) {
+      if (literal.Type.IsUnsigned) {
+        constant = unchecked((long)literal.ZeroExtended);
+        return constant >= 0;
+      }
+      constant = IrConstFold.Wrap(literal.Value, literal.Type);
       return true;
     }
     constant = 0;
