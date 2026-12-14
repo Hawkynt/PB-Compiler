@@ -121,6 +121,35 @@ public sealed class DivisionSpecialCasesTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
+  [TestCase(16, short.MinValue)]
+  [TestCase(32, int.MinValue)]
+  [TestCase(64, long.MinValue)]
+  public void GivenConstantSignedMinimum_WhenDividedByMinusOne_ThenConstantFolderDoesNotEraseOverflow(
+      int bits, long minimum) {
+    var type = IrType.Integer(bits);
+    var division = new IrBinary(IrBinaryOp.SDiv, C(type, minimum), C(type, -1));
+    Assert.That(IrConstFold.TryFold(division), Is.Null);
+  }
+
+  [Test]
+  public void GivenNarrowConstantMinimum_WhenRemainderByMinusOne_ThenConstantFolderPreservesFault() {
+    var remainder = new IrBinary(IrBinaryOp.SRem, C(IrType.I16, short.MinValue), C(IrType.I16, -1));
+    Assert.That(IrConstFold.TryFold(remainder), Is.Null);
+  }
+
+  [Test]
+  public void GivenWideConstantMinimum_WhenRemainderByMinusOne_ThenConstantFolderReturnsZero() {
+    var remainder = new IrBinary(IrBinaryOp.SRem, C(IrType.I64, long.MinValue), C(IrType.I64, -1));
+    Assert.That(IrConstFold.TryFold(remainder),
+      Is.InstanceOf<IrConstantInt>().And.Property(nameof(IrConstantInt.Value)).EqualTo(0L));
+  }
+
+  [Test]
+  public void GivenRawZeroDivisor_WhenConstantFolded_ThenItIsNotEvaluated() {
+    var division = new IrBinary(IrBinaryOp.SDiv, C(IrType.I16, 5), C(IrType.I16, 65536));
+    Assert.That(IrConstFold.TryFold(division), Is.Null);
+  }
+
   private static (IrFunction Function, IrBasicBlock Entry, IrArgument Source, IrArgument Divisor) Build(IrType type) {
     var source = new IrArgument(type, 0, "x");
     var divisor = new IrArgument(type, 1, "d");
