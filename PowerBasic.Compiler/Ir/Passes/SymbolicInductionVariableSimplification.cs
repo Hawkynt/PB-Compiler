@@ -35,7 +35,7 @@ internal static class SymbolicInductionVariableSimplification {
       var trips = evolution.ExactTripCount(loop);
       var roots = loop.Blocks.SelectMany(block => block.Instructions)
         .OfType<IrBinary>()
-        .Where(root => !root.HasNoUsers && root.Users.All(user => user is not IrPhi))
+        .Where(IsValueRoot)
         .Select(root => (Root: root, Form: Analyze(root, counter, preheader, dominators, trips, 16)))
         .Where(pair => pair.Form is { Varies: true, Extended: true } form
           && (form.Expensive || form.Cost >= 2 || IsZero(form.Delta)))
@@ -43,7 +43,7 @@ internal static class SymbolicInductionVariableSimplification {
       var emitted = new Dictionary<Recipe, IrValue>();
       var carried = new Dictionary<(Recipe First, Recipe Delta), IrValue>();
       foreach (var (root, form) in roots) {
-        if (root.Parent is null || root.HasNoUsers || root.Users.Any(user => user is IrPhi))
+        if (root.Parent is null || !IsValueRoot(root))
           continue;
         var affine = form!;
         var key = (affine.First, affine.Delta);
@@ -71,6 +71,16 @@ internal static class SymbolicInductionVariableSimplification {
     }
     return changed;
   }
+
+  // Keep the symbolic extension on complete value expressions. Counter-indexed address trees
+  // are the input to packed-loop recognition, native address induction and BASIC subscript
+  // reconstruction. Partial arithmetic trees can likewise be target idioms (e.g. the wide
+  // product in a multiply-high reciprocal division). Replacing either with a phi prematurely
+  // destroys information those consumers require. Ordinary constant affine IV handling is unchanged.
+  private static bool IsValueRoot(IrBinary root)
+    => !root.HasNoUsers && root.Users.All(user => user is IrStore store
+      && ReferenceEquals(store.Value, root) && !ReferenceEquals(store.Pointer, root)
+      || user is IrRet);
 
   private static bool Supported(IrType type) => type.IsInteger && type.Bits is 8 or 16 or 32 or 64;
 
