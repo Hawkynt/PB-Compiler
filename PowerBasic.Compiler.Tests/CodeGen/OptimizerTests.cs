@@ -671,10 +671,25 @@ public sealed class OptimizerTests {
       return n;
     }
     // Baseline-robust: the program carries an IMUL unrelated to the multiplier (integer formatting), so
-    // compare a decomposing multiplier (11 = 8+2+1) against one that keeps IMUL (341 = five set bits).
+    // compare a decomposing multiplier (11 = 8+2+1) against a runtime multiplier that keeps IMUL.
     var three = Compile("$OPTIMIZE SPEED\nDIM x AS INTEGER, y AS INTEGER\nLINE INPUT z$\nx = VAL(z$)\ny = x * 11\nPRINT y\nEND", Dialect.Pb36);
-    var keep = Compile("$OPTIMIZE SPEED\nDIM x AS INTEGER, y AS INTEGER\nLINE INPUT z$\nx = VAL(z$)\ny = x * 341\nPRINT y\nEND", Dialect.Pb36);
-    Assert.That(Imuls(three), Is.LessThan(Imuls(keep)), "x * 11 decomposes to shifts/adds; x * 341 (five bits) keeps IMUL");
+    var keep = Compile("$OPTIMIZE SPEED\nDIM x AS INTEGER, y AS INTEGER\nLINE INPUT z$\nx = VAL(z$)\ny = x * x\nPRINT y\nEND", Dialect.Pb36);
+    Assert.That(Imuls(three), Is.LessThan(Imuls(keep)), "x * 11 decomposes to shifts/adds; x * x keeps IMUL");
+  }
+
+  [Test]
+  public void Emit_GivenFiveBitMultiplier_WhenPb36Speed_ThenCostModelDecomposesOn8086ButKeepsImulOn386() {
+    static int Imuls(byte[] img) {
+      var n = 0;
+      for (var i = 0; i < img.Length - 1; ++i)
+        if (img[i] == 0xF7 && img[i + 1] is >= 0xE8 and <= 0xEF)
+          ++n;
+      return n;
+    }
+    const string source = "$OPTIMIZE SPEED\nDIM x AS INTEGER, y AS INTEGER\nLINE INPUT z$\nx = VAL(z$)\ny = x * 341\nPRINT y\nEND";
+    var i8086 = Compile(source, Dialect.Pb36);
+    var i386 = Compile("$CPU 80386\n" + source, Dialect.Pb36);
+    Assert.That(Imuls(i8086), Is.LessThan(Imuls(i386)));
   }
 
   [Test]
