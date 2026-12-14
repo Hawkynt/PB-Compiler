@@ -134,6 +134,68 @@ public sealed class C0002Cpu486Tests {
     }
   }
 
+  [Test]
+  public void Analyze_GivenCmpxchg_ThenTheAccumulatorAndDestinationAreConditionalDefinitions() {
+    var effect = TextAssembler.Analyze("CMPXCHG BX, CX", null);
+    Assert.Multiple(() => {
+      Assert.That(effect.IsOpaque, Is.False);
+      Assert.That(effect.Reads, Is.EquivalentTo(new[] { Reg.AX, Reg.BX, Reg.CX }));
+      Assert.That(effect.Defines, Is.EquivalentTo(new[] { Reg.AX, Reg.BX }));
+      Assert.That(effect.Kills, Is.Empty);
+      Assert.That(effect.ReadsFlags, Is.False);
+      Assert.That(effect.WritesFlags, Is.True);
+    });
+  }
+
+  [Test]
+  public void Analyze_GivenXadd_ThenBothOperandsAreReadAndWritten() {
+    var effect = TextAssembler.Analyze("XADD AL, CL", null);
+    Assert.Multiple(() => {
+      Assert.That(effect.IsOpaque, Is.False);
+      Assert.That(effect.Reads, Is.EquivalentTo(new[] { Reg.AL, Reg.CL }));
+      Assert.That(effect.Defines, Is.EquivalentTo(new[] { Reg.AL, Reg.CL }));
+      Assert.That(effect.Kills, Is.EquivalentTo(new[] { Reg.AL, Reg.CL }));
+      Assert.That(effect.ReadsFlags, Is.False);
+      Assert.That(effect.WritesFlags, Is.True);
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenExchangeInstructions_ThenOperandsAndFlagsMatchTheArchitecture(bool optimize) {
+    const string source = """
+      $CPU 80486
+      DIM sum&, equal%, unequal%, cell&, accumulator&, carry%
+      cell& = -1
+      ! MOV EAX, 1
+      ! XADD cell&, EAX
+      ! MOV sum&, EAX
+      ! PUSHF
+      ! POP carry%
+      PRINT cell&; sum&
+      IF (carry% AND 1) <> 0 THEN PRINT "CARRY"
+      ! MOV EAX, 0
+      ! MOV ECX, 123456
+      ! CMPXCHG cell&, ECX
+      ! PUSHF
+      ! POP equal%
+      ! MOV EAX, 1
+      ! MOV ECX, 42
+      ! CMPXCHG cell&, ECX
+      ! MOV accumulator&, EAX
+      ! PUSHF
+      ! POP unequal%
+      PRINT cell&; accumulator&
+      IF (equal% AND 64) <> 0 AND (unequal% AND 64) = 0 THEN PRINT "ZF"
+      END
+      """;
+    var (image, generator) = Compile(source, optimize);
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    var lines = Cpu8086.Run(image).Output.Split("\r\n", StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()).ToArray();
+    Assert.That(lines, Is.EqualTo(new[] { "0 -1", "CARRY", "123456  123456", "ZF" }));
+  }
+
   private static (byte[] Image, CodeGenerator Generator) Compile(string source, bool optimize) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "C0002.BAS", Dialect.Pb36),
       "C0002.BAS", Dialect.Pb36), Dialect.Pb36);
