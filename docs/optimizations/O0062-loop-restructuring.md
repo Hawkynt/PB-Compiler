@@ -109,7 +109,10 @@ count for same-width modulo arithmetic. Truncation commutes with modular
 addition; sign and zero extension require constant first/delta and an exact
 trip count proving that the source progression stays within the signed or
 unsigned interval. Unproved widening declines. Only pure integer operations
-are speculated, and direct phi-edge rewrites remain excluded.
+are speculated, and direct phi-edge rewrites remain excluded. The symbolic path
+rewrites complete stored or returned values, not partial arithmetic or address
+trees: preserve counter-indexed GEPs for the vectorizer, native address induction
+and BASIC writer, and preserve multiply-high patterns for reciprocal selection.
 
 The pass runs immediately before O0111 `phicong`. That ordering is deliberate:
 O0062 creates derived recurrences; O0111 can then coalesce recurrences that are
