@@ -38,6 +38,54 @@ public sealed class O0092EncodingCompetitionTests {
     Assert.That(asm.ToArray(), Is.EqualTo(new byte[] { 0x05, 0x03, 0x00 }));
   }
 
+  [Test]
+  public void Immediate_GivenUnsignedWordMemoryOperand_WhenOptimized_ThenUsesSignExtendedByte() {
+    var asm = new Assembler { EncodingCost = TargetCost.For(86, true, false) };
+    asm.Add(Mem.Word(Reg.BX), (Imm)0xFFFF);
+    Assert.That(asm.ToArray(), Is.EqualTo(new byte[] { 0x83, 0x07, 0xFF }));
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void DirectLoad_GivenAccumulatorAndLabel_WhenOptimized_ThenShrinksWithoutLosingFixup(bool optimize) {
+    var asm = new Assembler { EncodingCost = optimize ? TargetCost.For(86, true, false) : null };
+    var data = asm.DefineLabel();
+    asm.Mov(Reg.AX, Mem.Word(data));
+    asm.MarkLabel(data);
+    asm.Dw(0x1234);
+    var expected = optimize
+      ? new byte[] { 0xA1, 0x03, 0x00, 0x34, 0x12 }
+      : new byte[] { 0x8B, 0x06, 0x04, 0x00, 0x34, 0x12 };
+    Assert.That(asm.ToArray(), Is.EqualTo(expected));
+  }
+
+  [Test]
+  public void DirectLoad_GivenNonAccumulator_WhenOptimized_ThenRetainsModRm() {
+    var asm = new Assembler { EncodingCost = TargetCost.For(86, true, false) };
+    var data = asm.DefineLabel();
+    asm.Mov(Reg.BX, Mem.Word(data));
+    asm.MarkLabel(data);
+    Assert.That(asm.ToArray(), Is.EqualTo(new byte[] { 0x8B, 0x1E, 0x04, 0x00 }));
+  }
+
+  [Test]
+  public void Cost_GivenCompetingDecoderShapes_ThenPentiumAndP6CanChooseDifferently() {
+    var simple = new EncodingFormCost(8, 4, 4);
+    var mixed = new EncodingFormCost(9, 2, 4, ComplexInstructions: 1);
+    Assert.Multiple(() => {
+      Assert.That(new TargetCost(CpuTier.Pentium, CostObjective.Speed).PreferEncoding(simple, mixed), Is.True);
+      Assert.That(new TargetCost(CpuTier.P6, CostObjective.Speed).PreferEncoding(simple, mixed), Is.False);
+      Assert.That(new TargetCost(CpuTier.P6, CostObjective.Size).PreferEncoding(simple, mixed), Is.True);
+    });
+  }
+
+  [Test]
+  public void Cost_GivenTooManyBytesForTheP6FetchWindow_ThenDecodePressureIncludesFetch() {
+    var longer = new EncodingFormCost(17, 2, 2);
+    var shorter = new EncodingFormCost(15, 3, 3);
+    Assert.That(new TargetCost(CpuTier.P6, CostObjective.Speed).PreferEncoding(longer, shorter), Is.False);
+  }
+
   [TestCase(86, true, false)]
   [TestCase(386, true, false)]
   [TestCase(586, false, true)]
@@ -94,17 +142,22 @@ public sealed class O0092EncodingCompetitionTests {
     Assert.That(cost.DecodeWidth, Is.EqualTo(width));
   }
 
-  [TestCase(CpuTier.I8086, CostObjective.Speed, true)]
-  [TestCase(CpuTier.P6, CostObjective.Size, true)]
-  [TestCase(CpuTier.P6, CostObjective.Speed, false)]
-  public void Allocation_GivenThreeAccumulatorSavingsAndOneCopyHint_ThenPricesTheTrade(
-      CpuTier tier, CostObjective objective, bool useAx) {
+  [TestCase(CpuTier.I8086, CostObjective.Speed, 3, false, true)]
+  [TestCase(CpuTier.P6, CostObjective.Size, 3, false, true)]
+  [TestCase(CpuTier.P6, CostObjective.Speed, 3, false, false)]
+  [TestCase(CpuTier.I8086, CostObjective.Size, 2, false, false)]
+  [TestCase(CpuTier.I8086, CostObjective.Size, 3, true, false)]
+  public void Allocation_GivenAccumulatorSavingsAndOneCopyHint_ThenPricesTheTrade(
+      CpuTier tier, CostObjective objective, int uses, bool clobberAx, bool useAx) {
     var fn = new X86MachineFunction("encoding");
     var block = new MBlock("entry");
     var value = new MOperand.Register(MReg.Virtual(0));
     block.Instructions.Add(new MInstr(MOpcode.Mov, [value, new MOperand.Immediate(5)],
       new MInstrEffect([0], [], false, false, false, false)));
-    for (var i = 0; i < 3; ++i)
+    if (clobberAx)
+      block.Instructions.Add(new MInstr(MOpcode.Call, [new MOperand.LabelRef("callee")],
+        MInstrEffect.None, clobbers: [Reg.AX]));
+    for (var i = 0; i < uses; ++i)
       block.Instructions.Add(new MInstr(MOpcode.Add, [value, new MOperand.Immediate(0x1234)],
         new MInstrEffect([0], [0], false, true, false, false)));
     block.Instructions.Add(new MInstr(MOpcode.Mov,
