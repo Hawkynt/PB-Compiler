@@ -55,3 +55,43 @@ extensions even when there is no adjacent extend/truncate pair.
   incoming paths establish the same high-bit fact.
 - Keep extensions that are load-bearing for integral-to-float promotion or any
   other genuinely wide observation.
+
+## Acceptance specification (O0089)
+
+**Must:** given an integer value of width W (up to 64 bits), truncated to N < W
+and extended back to W, when every discarded bit is proven zero for ZExt, or
+every discarded bit and the retained sign bit are proven all zero or all one
+for SExt, then replace the entire round trip with the original W-bit value.
+Unknown or conflicting bits must retain the conversion. All uses of the
+result, including wide integer and floating-point consumers, must see exactly
+the same bits. Signedness is a storage interpretation, not a proof.
+
+**Must:** given a wide phi or select, the same proof must hold for every
+incoming value; given a forwarded memory read, use the resulting SSA value,
+never infer facts from an unforwarded load. Reuse O0016 and the existing
+memory optimization rather than introducing a second lattice or alias analysis.
+
+**Must:** given a signed widening whose input sign is known, the x86 selector
+may materialize the upper word(s) directly as zero or FFFF rather than smear
+the sign. Under optimized 386 selection, a remaining byte-to-word widening
+uses MOVZX or MOVSX; an already-wide equivalent value needs only ordinary
+moves. Neither a known byte sign nor a narrow memory operand alone proves that
+the rest of a physical register is initialized. Do not widen a memory access.
+
+**Should:** preserve the existing 8086 and optimizer-off paths and check the
+boundary values, mixed incoming paths, unknown inputs, and genuine wide uses.
+Run the existing dialect differential suites in both optimizer modes.
+
+**Could:** improve further target cost choices without altering the ABI.
+**Won't:** change register residency, float conversion semantics, or memory
+alias rules as part of this optimization.
+
+### References
+
+- [LLVM Language Reference — conversion operations](https://llvm.org/docs/LangRef.html):
+  fixed-width truncation, zero filling and sign replication.
+- [x86 instruction reference](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/x86-instructions):
+  MOVZX/MOVSX and ordinary data movement.
+
+The implementation is derived from these semantics and the repository's existing
+known-bits domain; no external implementation code is reused.
