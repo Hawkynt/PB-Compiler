@@ -235,6 +235,41 @@ public sealed class InductionVariableSimplificationTests {
   }
 
   [Test]
+  public void Run_GivenWidenedArrayOffset_ThenPreservesCounterIndexedAddress() {
+    var loop = CreateLoop(limit: 100);
+    var widened = loop.Body.InsertBefore(new IrCast(IrCastOp.SExt, loop.Counter, IrType.I32),
+      loop.Body.Terminator!);
+    var offset = loop.Body.InsertBefore(new IrBinary(IrBinaryOp.Mul, widened,
+      new IrConstantInt(IrType.I32, 2)), loop.Body.Terminator!);
+    var address = loop.Body.InsertBefore(new IrGep(loop.Sink, offset), loop.Body.Terminator!);
+    loop.Body.InsertBefore(new IrStore(loop.Counter, address), loop.Body.Terminator!);
+
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+    Assert.That(address.ByteOffset, Is.SameAs(offset));
+    Assert.That(loop.Header.Phis.Count(), Is.EqualTo(1));
+  }
+
+  [Test]
+  public void Run_GivenWideProductFeedingHighWordExtraction_ThenPreservesSelectionIdiom() {
+    var loop = CreateLoop(limit: 100);
+    var widened = loop.Body.InsertBefore(new IrCast(IrCastOp.SExt, loop.Counter, IrType.I32),
+      loop.Body.Terminator!);
+    var product = loop.Body.InsertBefore(new IrBinary(IrBinaryOp.Mul, widened,
+      new IrConstantInt(IrType.I32, -21845)), loop.Body.Terminator!);
+    var high = loop.Body.InsertBefore(new IrBinary(IrBinaryOp.AShr, product,
+      new IrConstantInt(IrType.I32, 16)), loop.Body.Terminator!);
+    var result = loop.Body.InsertBefore(new IrCast(IrCastOp.Trunc, high, IrType.I16),
+      loop.Body.Terminator!);
+    loop.Body.InsertBefore(new IrStore(result, loop.Sink), loop.Body.Terminator!);
+
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+    Assert.That(high.Lhs, Is.SameAs(product));
+    Assert.That(loop.Header.Phis.Count(), Is.EqualTo(1));
+  }
+
+  [Test]
   public void StandardPipeline_GivenLongAffineLoop_ThenRunsO0062AndKeepsIrValid() {
     var loop = CreateLoop(limit: 32);
     var scaled = new IrBinary(IrBinaryOp.Mul, loop.Counter, new IrConstantInt(IrType.I16, 3));
