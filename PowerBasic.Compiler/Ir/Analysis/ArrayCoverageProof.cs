@@ -10,6 +10,9 @@ internal static class ArrayCoverageProof {
   private const int _MAX_BYTES = 65536;
   private const int _MAX_STEPS = 1000000;
   private const int _MAX_FORKS = 32;
+  // Every integer in this interval is exact even at SINGLE precision. Restrict the proof to
+  // this common subset of all IEEE/x87 widths rather than emulating target floating arithmetic.
+  private const long _EXACT_FLOAT_LIMIT = 1L << 24;
 
   internal static bool IsCovered(IrFunction function, IrAlloca slot) {
     var bytes = (long)slot.Count * (slot.Allocated.Bits / 8);
@@ -243,16 +246,31 @@ internal static class ArrayCoverageProof {
       number = IrConstFold.Wrap(literal.Value, literal.Type);
       return true;
     }
+    if (value is IrConstantFloat floating && value.Type.IsIeeeFloat
+        && floating.TryGetDoubleExact(out var exact)
+        && exact >= -_EXACT_FLOAT_LIMIT && exact <= _EXACT_FLOAT_LIMIT
+        && exact == Math.Truncate(exact)) {
+      number = (long)exact;
+      return true;
+    }
     return state.Values.TryGetValue(value, out number);
   }
 
   private static void Evaluate(IrInstruction instruction, State state) {
     state.Values.Remove(instruction);
+    // PB's integer +/-/* expressions normally lower to floating arithmetic, even when used as
+    // subscripts. Prove the exact integral subset before the ordinary integer evaluator; never
+    // reinterpret a floating value as an IrConstantInt or assume a rounded result is exact.
+    if (instruction.Type.IsFloat || instruction.Operands.Any(operand => operand.Type.IsFloat)) {
+      if (TryExactFloatArithmetic(instruction, state, out var exact))
+        state.Values[instruction] = exact;
+      return;
+    }
     if (!instruction.Type.IsInteger || instruction.Type.Bits is <= 0 or > 64)
       return;
 
     IrConstantInt? Constant(IrValue value)
-      => TryNumber(value, state, out var number) ? new(value.Type, number) : null;
+      => value.Type.IsInteger && TryNumber(value, state, out var number) ? new(value.Type, number) : null;
 
     // Reuse the IR's own width, signedness and cast semantics. The temporary instructions only
     // reference fresh constants, so no use list in the function is changed by the proof.
@@ -266,5 +284,65 @@ internal static class ArrayCoverageProof {
     };
     if (folded is not null && IrConstFold.TryFold(folded) is IrConstantInt result)
       state.Values[instruction] = result.Value;
+  }
+
+  private static bool TryExactFloatArithmetic(IrInstruction instruction, State state, out long number) {
+    number = 0;
+    if (instruction is IrCast cast && TryNumber(cast.Value, state, out var operand))
+      return TryExactFloatCast(cast, operand, out number);
+    if (!instruction.Type.IsIeeeFloat)
+      return false;
+    if (instruction is IrFNeg neg && TryNumber(neg.Value, state, out var negated))
+      return TryExactFloat(-((Int128)negated), out number);
+    if (instruction is not IrBinary binary || !binary.Lhs.Type.IsIeeeFloat
+        || !binary.Rhs.Type.IsIeeeFloat || !TryNumber(binary.Lhs, state, out var left)
+        || !TryNumber(binary.Rhs, state, out var right))
+      return false;
+
+    // Both operands are exact integral floats. Compute in a wider integer so the proof itself
+    // cannot wrap; decline if the mathematical result would require rounding in any IEEE width.
+    return binary.Op switch {
+      IrBinaryOp.FAdd => TryExactFloat((Int128)left + right, out number),
+      IrBinaryOp.FSub => TryExactFloat((Int128)left - right, out number),
+      IrBinaryOp.FMul => TryExactFloat((Int128)left * right, out number),
+      _ => false,
+    };
+  }
+
+  private static bool TryExactFloatCast(IrCast cast, long operand, out long number) {
+    number = 0;
+    var source = cast.Value.Type;
+    var target = cast.Type;
+    if (target.IsIeeeFloat) {
+      if (source.IsIeeeFloat && cast.Op is IrCastOp.FPExt or IrCastOp.FPTrunc)
+        return TryExactFloat(operand, out number);
+      if (!source.IsInteger || source.Bits is <= 0 or > 64)
+        return false;
+      return cast.Op switch {
+        IrCastOp.SIToFP => TryExactFloat(IrConstFold.Wrap(operand, source), out number),
+        IrCastOp.UIToFP => TryExactFloat(new IrConstantInt(source, operand).ZeroExtended, out number),
+        _ => false,
+      };
+    }
+
+    if (!source.IsIeeeFloat || !target.IsInteger || target.Bits is <= 0 or > 64
+        || cast.Op is not (IrCastOp.FPToSI or IrCastOp.FPToSIRound or IrCastOp.FPToUI or IrCastOp.FPToUIRound))
+      return false;
+    // Rounding and truncation coincide for an exact integer, but conversions outside the target
+    // range are dialect/backend dependent. Keep those unknown rather than assuming a wrap.
+    var signed = cast.Op is IrCastOp.FPToSI or IrCastOp.FPToSIRound;
+    var magnitude = (Int128)1 << (signed ? target.Bits - 1 : target.Bits);
+    if (operand < (signed ? -magnitude : 0) || operand >= magnitude)
+      return false;
+    number = IrConstFold.Wrap(operand, target);
+    return true;
+  }
+
+  private static bool TryExactFloat(Int128 value, out long number) {
+    number = 0;
+    if (value < -_EXACT_FLOAT_LIMIT || value > _EXACT_FLOAT_LIMIT)
+      return false;
+    number = (long)value;
+    return true;
   }
 }
