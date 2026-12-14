@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — independent local fields, proven whole-record copy/raw-equality decomposition, and per-copy dead-field scalarization implemented |
+| **Status** | 🟡 Partial — independent local fields, proven whole-record copy/raw-equality decomposition, per-copy dead-field scalarization, and nested constant address analysis implemented |
 | **Stage** | Mid-end, IR byte-region analysis |
-| **Source** | `Ir/Passes/AggregateBlockScalarization.cs`, `Ir/Passes/ScalarReplaceAggregates.cs`, followed by `Mem2Reg` |
+| **Source** | `Ir/Analysis/AggregateRegionAnalysis.cs`, `Ir/Passes/AggregateBlockScalarization.cs`, `Ir/Passes/ScalarReplaceAggregates.cs`, followed by `Mem2Reg` |
 | **Gate** | Standard optimized IR pipeline |
-| **Verification** | `AggregateDeadFieldScalarizationTests`, `AggregateBlockScalarizationTests`, `AggregateZeroCostTests`, `AggregateRawBitFloatingEqualityTests` |
+| **Verification** | `AggregateDeadFieldScalarizationTests`, `AggregateBlockScalarizationTests`, `AggregateZeroCostTests`, `AggregateRawBitFloatingEqualityTests`, `AggregateNestedAddressTests`, `BackendArrayUdtDifferentialTests`, `tests/diff/SROA.BAS` |
 | **Related** | [O0015](O0015-udt-zero-cost.md), [O0058](O0058-386-register-allocation.md), [O0011](O0011-literal-overlap-pooling.md) (shared escape-analysis direction) |
 
 ## The idea
@@ -21,7 +21,7 @@ The optimized pipeline now has two aggregate stages:
 1. `AggregateBlockScalarization` examines whole-record copies/comparisons. It recovers the typed regions
    observed around local packed records. Comparisons and generally-observable copies require a complete,
    gap-free, non-overlapping partition of the exact extent. A copy into a local destination may use a
-   narrower proof when that destination has no escape or other whole-object observer: only scalar regions
+   narrower proof when that destination has no escape or whole-object reader: only scalar regions
    that can be read before a definite overwrite need to be snapshotted.
 2. `ScalarReplaceAggregates` then handles the resulting ordinary field loads/stores. Independent regions
    become typed scalar allocas; the immediately following `Mem2Reg` sweep promotes those slots into SSA
@@ -30,10 +30,11 @@ The optimized pipeline now has two aggregate stages:
 That gives O0059 these implemented cases:
 
 - **Scalar replacement** — independent fields become ordinary scalar values and can register-allocate,
-  constant-propagate, value-number, and die like handwritten locals;
+  constant-propagate, value-number, and die like handwritten locals. Both aggregate stages use the same
+  proof, including chains of bounded constant byte addresses;
 - **Whole-record copy decomposition** — a proven complete layout turns `memcpy` into scalar loads at the
   original copy point plus scalar stores. Later SROA/mem2reg can then remove the materialized records;
-- **Dead-field copy pruning** — when a local copy destination has no escape or other whole-object observer,
+- **Dead-field copy pruning** — when a local copy destination has no escape or whole-object reader,
   destination regions dead at the particular copy do not keep the `memcpy` alive. Observable regions are still
   loaded at the original copy point before any destination store, preserving the same snapshot semantics;
 - **BYVAL snapshot scalarization** — when all bytes are proven by independent scalar fields, the entry
@@ -70,8 +71,9 @@ not disappear: scalar loads are placed at the original copy point first, and lat
 optimization removes storage only after the values themselves carry the same snapshot.
 
 A local destination can now also scalarize when one field is never observed at all. In that case the
-proof is different: the optimizer first establishes that the destination neither escapes nor participates
-in another whole-object operation, then copies only scalar regions that can reach a read before a definite overwrite. The analysis
+proof is different: the optimizer first establishes that the destination neither escapes nor has a
+whole-object reader, then copies only scalar regions that can reach a read before a definite overwrite.
+The analysis
 follows CFG successors including loop backedges; multiple overwriting copies are allowed, while
 an address escape or a whole-record reader restores the complete-layout requirement.
 
@@ -85,7 +87,8 @@ The proof is intentionally narrower than ordinary source-level field reasoning:
 
 - dynamic offsets decline;
 - out-of-bounds accesses decline;
-- nested/escaping pointers decline;
+- constant nested byte GEPs are supported when every intermediate address stays in bounds;
+  escaping or otherwise unproven derived pointers decline;
 - target-width pointer fields decline for now because their storage width is not target-independent in
   `IrType`;
 - layouts with unobserved gaps/padding still decline for comparisons and for copies whose destination
@@ -163,6 +166,14 @@ overlapping regions or an out-of-bounds intermediate address, when SROA runs, th
 allocation remains. Given a whole-record copy followed by a nested field read, when block
 scalarization runs, then the same region proof and copy-point liveness apply.
 
+## Validation
+
+The structural tests exercise both aggregate passes and verify the resulting IR. The x86-16
+execution test checks a conditional overwrite in both optimizer modes. `tests/diff/SROA.BAS`
+adds an independent observable-output case to the existing PB 3.5 oracle battery, including
+consecutive snapshots and a loop. The other dialect batteries remain the cross-dialect regression
+gate; a dialect without TYPE does not acquire a new source-level TYPE case.
+
 ## Still partial
 
 O0059 remains partial rather than complete because useful cases still require stronger proofs or a raw
@@ -173,7 +184,7 @@ storage representation:
 - pointer-containing aggregates need target-aware storage widths/address-space rules;
 - per-copy field liveness is limited to destinations with no whole-object readers; it does not yet
   exploit byte-level effects of whole-object observers or infeasible CFG paths;
-- escaping/nested aggregate addresses remain materialized;
+- escaping, dynamically indexed, and otherwise unproven derived aggregate addresses remain materialized;
 - aligned records with observable padding remain byte-backed unless every observable byte is represented
   in the proof.
 
