@@ -137,6 +137,72 @@ public sealed class InductionVariableSimplificationTests {
   }
 
   [Test]
+  public void Run_GivenRuntimeStartStepAndScale_ThenInitialValueAndDeltaAreHoisted() {
+    var loop = CreateLoop();
+    var start = loop.Fn.AddParameter(new IrArgument(IrType.I16, 1, "start"));
+    var step = loop.Fn.AddParameter(new IrArgument(IrType.I16, 2, "step"));
+    var scale = loop.Fn.AddParameter(new IrArgument(IrType.I16, 3, "scale"));
+    loop.Counter.RemoveIncoming(loop.Entry);
+    loop.Counter.AddIncoming(start, loop.Entry);
+    loop.NextCounter.SetOperand(1, step);
+    var root = loop.Body.InsertBefore(new IrBinary(IrBinaryOp.Mul, loop.Counter, scale), loop.Body.Terminator!);
+    var store = loop.Body.InsertBefore(new IrStore(root, loop.Sink), loop.Body.Terminator!);
+
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+    var iv = loop.Header.Phis.Single(phi => !ReferenceEquals(phi, loop.Counter));
+    var initial = (IrBinary)iv.IncomingFrom(loop.Entry)!;
+    var advance = (IrBinary)iv.IncomingFrom(loop.Latch)!;
+    var delta = (IrBinary)advance.Rhs;
+    Assert.Multiple(() => {
+      Assert.That(store.Value, Is.SameAs(iv));
+      Assert.That(initial.Op, Is.EqualTo(IrBinaryOp.Mul));
+      Assert.That(initial.Operands, Is.EqualTo(new IrValue[] { start, scale }));
+      Assert.That(delta.Op, Is.EqualTo(IrBinaryOp.Mul));
+      Assert.That(delta.Operands, Is.EqualTo(new IrValue[] { step, scale }));
+      Assert.That(delta.Parent, Is.SameAs(loop.Entry));
+      Assert.That(root.Parent, Is.Null);
+    });
+  }
+
+  [Test]
+  public void Run_GivenProvenNonWrappingWidenedCounter_ThenCarriesWideValue() {
+    var loop = CreateLoop(start: 2, limit: 32, step: 3);
+    var widened = loop.Body.InsertBefore(new IrCast(IrCastOp.SExt, loop.Counter, IrType.I32),
+      loop.Body.Terminator!);
+    var root = loop.Body.InsertBefore(new IrBinary(IrBinaryOp.Mul, widened,
+      new IrConstantInt(IrType.I32, 3)), loop.Body.Terminator!);
+    var store = loop.Body.InsertBefore(new IrStore(root, loop.Sink), loop.Body.Terminator!);
+
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+    var iv = (IrPhi)store.Value;
+    Assert.Multiple(() => {
+      Assert.That(iv.Type, Is.EqualTo(IrType.I32));
+      Assert.That(((IrConstantInt)iv.IncomingFrom(loop.Entry)!).Value, Is.EqualTo(6));
+      Assert.That(((IrConstantInt)((IrBinary)iv.IncomingFrom(loop.Latch)!).Rhs).Value, Is.EqualTo(9));
+    });
+  }
+
+  [Test]
+  public void Run_GivenUnprovedWidening_ThenDeclinesRatherThanAssumingNoWrap() {
+    var loop = CreateLoop();
+    var start = loop.Fn.AddParameter(new IrArgument(IrType.I16, 1, "start"));
+    loop.Counter.RemoveIncoming(loop.Entry);
+    loop.Counter.AddIncoming(start, loop.Entry);
+    var widened = loop.Body.InsertBefore(new IrCast(IrCastOp.SExt, loop.Counter, IrType.I32),
+      loop.Body.Terminator!);
+    var root = loop.Body.InsertBefore(new IrBinary(IrBinaryOp.Mul, widened,
+      new IrConstantInt(IrType.I32, 3)), loop.Body.Terminator!);
+    loop.Body.InsertBefore(new IrStore(root, loop.Sink), loop.Body.Terminator!);
+
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+    Assert.That(root.Parent, Is.SameAs(loop.Body));
+  }
+
+  [Test]
   public void StandardPipeline_GivenLongAffineLoop_ThenRunsO0062AndKeepsIrValid() {
     var loop = CreateLoop(limit: 32);
     var scaled = new IrBinary(IrBinaryOp.Mul, loop.Counter, new IrConstantInt(IrType.I16, 3));
