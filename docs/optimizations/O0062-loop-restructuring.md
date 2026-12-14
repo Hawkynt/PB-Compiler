@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — machine-level guard rotation, affine integer IV simplification and adjacent counted-loop IR fusion are implemented; wider symbolic IV and subrange fusion remain |
+| **Status** | 🟡 Partial — multi-block machine guard rotation, symbolic affine IV simplification and counted-loop IR fusion (including aligned contained ranges) are implemented; full dialect/oracle verification remains |
 | **Stage** | IR middle end + x86 back end (instruction selection) |
-| **Source** | `Ir/Passes/InductionVariableSimplification.cs`; `Backend/MachineLoopRotation.cs` (run from `Backend/InstructionSelector.cs` under `$OPTIMIZE SPEED`). `Ir/Passes/LoopFusion.cs`; `Ir/Analysis/IrLoopDependenceAnalysis.cs` |
-| **IR** | ✅ `Ir/Passes/InductionVariableSimplification.cs` — profitable same-width integer `a*i+b` values over a canonical counted loop become loop-carried recurrences; wired as `ivsimplify` immediately before `phicong` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/InductionVariableSimplificationTests.cs` — affine recurrence, modulo-width wrap, nonlinear/cheap/phi-edge declines, and standard-pipeline verification; `PowerBasic.Compiler.Tests/Ir/LoopFusionTests.cs`; `PowerBasic.Compiler.Tests/Backend/MachineLoopRotationTests.cs` |
+| **Source** | `Ir/Passes/InductionVariableSimplification.cs`; `Ir/Passes/SymbolicInductionVariableSimplification.cs`; `Backend/MachineLoopRotation.cs` (run from `Backend/InstructionSelector.cs` under `$OPTIMIZE SPEED`). `Ir/Passes/LoopFusion.cs`; `Ir/Analysis/IrLoopDependenceAnalysis.cs` |
+| **IR** | `loopfusion` merges proved-compatible schedules; `ivsimplify` creates profitable affine recurrences, including invariant SSA coefficients and safe width changes, immediately before `phicong` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/InductionVariableSimplificationTests.cs` — affine recurrence, modulo-width wrap, runtime coefficients/start/step, proven and unproved widening, nonlinear/cheap/phi-edge declines, and standard-pipeline checks; `PowerBasic.Compiler.Tests/Ir/LoopFusionTests.cs`; `PowerBasic.Compiler.Tests/Backend/MachineLoopRotationTests.cs` |
 | **Related** | [O0028](O0028-loop-invariant-code-motion.md), [O0030](O0030-induction-variable-strength-reduction.md), [O0007](O0007-loop-unrolling.md), [O0111](O0111-redundant-induction-variables.md) |
 
 ## The idea
@@ -45,15 +45,17 @@ NEXT
 ```
 
 The IR pass `loopfusion` runs before `ivsimplify`. It fuses adjacent canonical
-counted loops with identical constant counter progressions and one straight-line
-body per loop (the body can share its latch). Both final counter values coincide
-and are represented by the surviving counter. Affine byte addresses are derived
+counted loops with equal trip counts and one straight-line body per loop (the
+body can share its latch). Identical progressions share one counter; different
+progressions retain independent counters. A contained, aligned subrange with
+identical step and proven non-wrapping endpoints can share the larger schedule
+with a guard around the smaller body. Both original final counters are preserved. Affine byte addresses are derived
 by the shared dependence analysis: accesses must stay within compiler-owned
-storage, and any conflicting access with first-loop iteration greater than
-second-loop iteration rejects fusion. Equal strides are solved exactly;
+storage, and any conflicting access whose first-loop scheduled iteration is later
+than its second-loop scheduled iteration rejects fusion. Equal strides are solved exactly;
 unequal strides use GCD and interval disproval, then a bounded exact check.
 Unknown memory, calls, scalar carries, escaping values, address-taken blocks
-and different schedules decline.
+and unproved schedules decline.
 
 The syntax-level version was retired with the direct emitter. The retired `OptLoopFusion` pre-pass merged
 two adjacent `FOR` loops over the **same counter with identical bounds** whose
@@ -88,17 +90,26 @@ header phi initialized once in the preheader and one constant add in the latch.
 The multiply and address/value arithmetic inside the body then become dead and
 are collected by the normal value passes.
 
-The accepted slice is intentionally proof-friendly: the counter and constants
+The constant-coefficient fast path is intentionally proof-friendly: the counter and constants
 must have the same integer width, and the expression tree may contain `add`,
 `sub`, multiplication with one constant side, and a constant left shift. The
 left-shift case matters in the real pipeline: `InstCombine` lowers `i*2` to
 `i<<1`, while `VerifiedArithmeticLowering` lowers factors such as three into a
 shift plus add before O0062 runs. Both are still exactly affine modulo the integer
-width. Nonlinear expressions such as `i*i`, casts, division/right shifts, calls,
+width. Nonlinear expressions such as `i*i`, division/right shifts, calls,
 memory-derived values and direct phi-edge users decline. A cheap `i + constant`
 also stays as-is because replacing one add with another add plus extra
 loop-carried state is not profitable. If the affine scale wraps to zero, the
 derived value collapses to a constant instead.
+
+The symbolic path uses shared additive-recurrence facts and dominating invariant
+SSA values to compute the initial expression and delta once in the preheader.
+It accepts nonconstant starts, steps and coefficients without needing a trip
+count for same-width modulo arithmetic. Truncation commutes with modular
+addition; sign and zero extension require constant first/delta and an exact
+trip count proving that the source progression stays within the signed or
+unsigned interval. Unproved widening declines. Only pure integer operations
+are speculated, and direct phi-edge rewrites remain excluded.
 
 The pass runs immediately before O0111 `phicong`. That ordering is deliberate:
 O0062 creates derived recurrences; O0111 can then coalesce recurrences that are
@@ -107,9 +118,9 @@ equal or differ only by a constant offset instead of carrying redundant phis.
 ## `DO` and `FOR` rotation
 
 Under `$OPTIMIZE SPEED`, `MachineLoopRotation` runs on the selected machine code
-of every function. It matches a pre-tested loop whose header is exactly
-`CMP; Jcc; JMP` with two predecessors and a single latch that ends in `JMP header`,
-and copies that compare-and-branch suffix into the latch:
+of every function. For the simplest pre-tested loop, the header is `CMP; Jcc; JMP`, with two
+predecessors and a single latch that ends in `JMP header`. The pass copies that
+compare-and-branch suffix into the latch:
 
 ```asm
     ; DO WHILE i < n  /  FOR i% = 1 TO n
@@ -132,13 +143,13 @@ test computations and inline-assembly functions are not rotated.
 
 - **The remaining loop shapes** — tests containing non-compare computations or
   externally entered/cyclic guard regions remain top-tested.
-- **General IV analysis** — the implemented IR slice handles constant-coefficient,
-  same-width integer affine values of a canonical counted counter. Runtime
-  coefficients, casted/mixed-width recurrences, non-constant starts/steps and
-  general Scalar-Evolution equivalence remain the wider [O0110](O0110-general-induction-variables.md)
-  problem.
-- **Fusion** — unequal-trip compatible subranges, additional loop-carried
-  state, non-affine memory and unknown pointer provenance remain unsupported.
+- **General IV analysis** — nonlinear and general Scalar-Evolution equivalence,
+  and widening without a no-wrap proof, remain the wider
+  [O0110](O0110-general-induction-variables.md) problem.
+- **Fusion** — non-contained unequal schedules, additional loop-carried state,
+  non-affine memory and unknown pointer provenance remain unsupported.
+- **Verification** — the dialect/optimizer oracle matrix must pass before
+  marking the optimization complete.
 
 
 ## IR fusion and extended rotation contract
@@ -157,8 +168,9 @@ test computations and inline-assembly functions are not rotated.
   strides when the bounded dependence check proves that no first-loop access
   must precede an earlier second-loop iteration. Handle compatible subranges
   where the original iteration schedule can be preserved.
-- **Could:** simplify additional derived induction expressions when the shared
-  recurrence facts prove the rewrite, without assuming integer no-wrap.
+- **Must:** simplify profitable affine expressions with invariant runtime start,
+  step and coefficients; accept truncation and proven non-wrapping extension,
+  without assuming integer no-wrap.
 - **Won't:** speculate about unknown pointer provenance, observable effects or
   the general symbolic Scalar Evolution domain (O0110).
 
@@ -173,6 +185,11 @@ test computations and inline-assembly functions are not rotated.
 - Given unequal or unproved iteration schedules, opaque effects, escaping
   intermediate values or out-of-object accesses, when fusion is considered,
   then the original CFG remains unless an explicit proof covers that case.
+- Given invariant runtime start, step and scale, when IV simplification runs,
+  then the initial value and delta are computed outside the loop and the derived
+  value is advanced by one latch add.
+- Given a widening cast, when its source progression is proved non-wrapping,
+  then the widened recurrence may be carried; otherwise the cast remains.
 - Given a pre-test machine loop with a sequence of compares and conditional
   branches to its body or exit, when SPEED rotation runs, then the entry test
   stays in place and the latch repeats that sequence in the same order.
