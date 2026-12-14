@@ -43,6 +43,7 @@ public static class LoopFusion {
         || header.Instructions is not [IrPhi, IrCmp, IrCondBr branch]
         || loop.Counter.IncomingFrom(loop.Latch) is not IrBinary next
         || !ReferenceEquals(next.Parent, loop.Latch)
+        || next.Users.Any(user => !ReferenceEquals(user, loop.Counter))
         || loop.Latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, header)
         || loop.Preheader.Terminator is not IrBr entry || !ReferenceEquals(entry.Target, header))
       return null;
@@ -107,7 +108,7 @@ public static class LoopFusion {
         if (instruction.IsTerminator || ReferenceEquals(instruction, b.Next))
           continue;
         block.Remove(instruction);
-        first.Latch.InsertBefore(instruction, a.Next);
+        first.Latch.InsertBefore(instruction, first.Latch.Terminator!);
       }
 
     ((IrCondBr)first.Header.Terminator!).IfFalse = second.Exit;
