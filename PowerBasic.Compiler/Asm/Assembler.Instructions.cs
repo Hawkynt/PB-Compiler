@@ -341,13 +341,26 @@ public sealed partial class Assembler {
     var size = destination.Size();
     var isPlainValue = immediate.Label is null && !immediate.IsSegmentReference;
 
-    if (size != OperandSize.Byte && isPlainValue && FitsSByte(immediate.Value)) {
+    var useShort = size != OperandSize.Byte && isPlainValue && FitsSByte(immediate.Value);
+    var useAccumulator = destination.Index() == 0;
+    if (this.EncodingCost is { Objective: not PowerBasic.Compiler.CodeGen.CostObjective.Balanced } cost) {
+      var prefix = destination.IsDword() ? 1 : 0;
+      var generic = new PowerBasic.Compiler.CodeGen.EncodingFormCost(prefix + 2 + (int)size, 1, 1);
+      var accumulator = new PowerBasic.Compiler.CodeGen.EncodingFormCost(prefix + 1 + (int)size, 1, 1);
+      useAccumulator = useAccumulator && cost.PreferEncoding(accumulator, generic);
+      // The word bit pattern, not the source's signed/unsigned spelling, determines equivalence.
+      var signed = size == OperandSize.Word ? unchecked((short)immediate.Value) : immediate.Value;
+      if (!useShort && size != OperandSize.Byte && isPlainValue && FitsSByte(signed))
+        useShort = cost.PreferEncoding(new(prefix + 3, 1, 1), useAccumulator ? accumulator : generic);
+    }
+
+    if (useShort) {
       // sign-extended imm8 form (83 /op)
       this.EmitOperandSizePrefixIf(destination.IsDword());
       this.EmitByte(0x83);
       this.EmitModRmRegister(operation, destination);
       this.EmitImmediate(OperandSize.Byte, immediate);
-    } else if (destination.Index() == 0) {
+    } else if (useAccumulator) {
       // accumulator short form
       this.EmitOperandSizePrefixIf(destination.IsDword());
       this.EmitByte((byte)(operation << 3 | (size == OperandSize.Byte ? 0x04 : 0x05)));
@@ -998,6 +1011,21 @@ public sealed partial class Assembler {
   }
 
   public void Loop(Label target) => this.ShortBranch(0xE2, target);
+
+  /// <summary>
+  /// A generated counted loop whose caller proves arithmetic flags dead at both the target and
+  /// fallthrough. Literal LOOP cannot use this API: DEC changes flags that LOOP preserves.
+  /// </summary>
+  public void LoopWithDeadFlags(Label target) {
+    ArgumentNullException.ThrowIfNull(target);
+    if (this.EncodingCost is not { Objective: PowerBasic.Compiler.CodeGen.CostObjective.Speed } cost
+        || cost.PreferLoopInstruction) {
+      this.Loop(target);
+      return;
+    }
+    this.Dec(Reg.CX);
+    this.Jnz(target);
+  }
   public void Loope(Label target) => this.ShortBranch(0xE1, target);
   public void Loopne(Label target) => this.ShortBranch(0xE0, target);
   public void Jcxz(Label target) => this.ShortBranch(0xE3, target);

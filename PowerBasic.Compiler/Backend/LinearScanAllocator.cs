@@ -356,6 +356,16 @@ public sealed partial class LinearScanAllocator {
   private static IReadOnlyDictionary<int, Reg>? TryAllocate(X86MachineFunction function,
       IReadOnlyDictionary<int, IReadOnlyList<Reg>> asmHeld, SelectionTarget target,
       HashSet<int>? resident = null) {
+    var cost = target.Optimize && (target.OptimizeSize || target.OptimizeSpeed)
+      ? target.Cost ?? CodeGen.TargetCost.For(target.CpuLevel, target.OptimizeSpeed, target.OptimizeSize)
+      : null;
+    return TryAllocateCore(function, asmHeld, target, resident, cost)
+      ?? (cost is null ? null : TryAllocateCore(function, asmHeld, target, resident, null));
+  }
+
+  private static IReadOnlyDictionary<int, Reg>? TryAllocateCore(X86MachineFunction function,
+      IReadOnlyDictionary<int, IReadOnlyList<Reg>> asmHeld, SelectionTarget target,
+      HashSet<int>? resident, CodeGen.TargetCost? encodingCost) {
     var liveness = LivenessAnalysis.Analyze(function);
     var intervals = liveness.Intervals;
     var liveAt = liveness.LiveAt;
@@ -368,6 +378,9 @@ public sealed partial class LinearScanAllocator {
     var dwordInductions = DwordInductionRegisters(function);
     var copyHints = target.Optimize ? CopyHints(function) : [];
     var byIndex = copyHints.Count > 0 ? function.AllInstructions.ToList() : [];
+    var (accumulatorSavings, wordCopies) = encodingCost is not null && copyHints.Count > 0
+      ? AccumulatorEncodingUses(function)
+      : (new Dictionary<int, int>(), new Dictionary<(int, Reg), int>());
     var assignment = new Dictionary<int, Reg>();
     var free = new List<Reg>(_pool);                 // registers currently available, preferred order preserved
     var active = new List<LivenessAnalysis.LiveInterval>();  // live intervals holding a register, kept sorted by End
@@ -417,8 +430,18 @@ public sealed partial class LinearScanAllocator {
             break;
       }
       if (slot < 0 && copyHints.TryGetValue(interval.VirtualId, out var hinted)
-          && (Usable(hinted) || HintSurvivesItsOwnStaging(hinted)))
+          && (Usable(hinted) || HintSurvivesItsOwnStaging(hinted))) {
         slot = free.IndexOf(hinted);
+        // Keep all existing constraints and loop-residency priorities. Only compete with a real
+        // word-copy hint when AX is otherwise legal, available and cheaper for this entire value.
+        if (slot >= 0 && hinted != Reg.AX && size == MRegSize.Word && Usable(Reg.AX)
+            && free.Contains(Reg.AX) && encodingCost is not null
+            && accumulatorSavings.TryGetValue(interval.VirtualId, out var saved)
+            && encodingCost.PreferAccumulatorRegister(saved,
+              wordCopies.GetValueOrDefault((interval.VirtualId, hinted)),
+              wordCopies.GetValueOrDefault((interval.VirtualId, Reg.AX))))
+          slot = free.IndexOf(Reg.AX);
+      }
       if (slot < 0)
         slot = free.FindIndex(Usable);              // the preference is spent - take the ordinary order
       if (slot < 0)
@@ -715,6 +738,32 @@ public sealed partial class LinearScanAllocator {
       hints.TryAdd(virtualReg.VirtualId, WholeRegister(physical));
     }
     return hints;
+  }
+
+  private static (Dictionary<int, int> Savings, Dictionary<(int, Reg), int> Copies)
+      AccumulatorEncodingUses(X86MachineFunction function) {
+    var savings = new Dictionary<int, int>();
+    var copies = new Dictionary<(int, Reg), int>();
+    foreach (var instruction in function.AllInstructions) {
+      if (instruction.Condition is not null)
+        continue;
+      if (instruction.Opcode is MOpcode.Add or MOpcode.Sub or MOpcode.And or MOpcode.Or or MOpcode.Xor
+          or MOpcode.Adc or MOpcode.Sbb or MOpcode.Cmp or MOpcode.Test
+          && instruction.Operands is [
+            MOperand.Register { Reg: { IsVirtual: true, Size: MRegSize.Word } value },
+            MOperand.Immediate { Value: var immediate }]
+          && (instruction.Opcode == MOpcode.Test || unchecked((short)immediate) is < -128 or > 127))
+        savings[value.VirtualId] = savings.GetValueOrDefault(value.VirtualId) + 1;
+      if (instruction.Opcode != MOpcode.Mov
+          || instruction.Operands is not [MOperand.Register { Reg: var to }, MOperand.Register { Reg: var from }])
+        continue;
+      if (to.Size != MRegSize.Word || from.Size != MRegSize.Word || to.IsVirtual == from.IsVirtual)
+        continue;
+      var (vreg, physical) = to.IsVirtual ? (to, from.Physical) : (from, to.Physical);
+      var key = (vreg.VirtualId, WholeRegister(physical));
+      copies[key] = copies.GetValueOrDefault(key) + 1;
+    }
+    return (savings, copies);
   }
 
   private static Reg SizedRegister(Reg register, MRegSize size)

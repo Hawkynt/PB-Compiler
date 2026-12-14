@@ -44,7 +44,8 @@ public sealed partial class Assembler {
   private static ushort RegBit(Reg r) => (ushort)(1 << r.WordSlot());
 
   /// <summary>True when an instruction stream consumer needs the def/use records.</summary>
-  private bool RecordingSched => this.EnableSchedule || this.EnableLoadForwarding;
+  private bool RecordingSched => this.EnableSchedule || this.EnableLoadForwarding
+    || this.EncodingCost is { Objective: CostObjective.Size or CostObjective.Speed };
 
   private void RecordSchedReg(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags) {
     if (this.RecordingSched)
@@ -97,7 +98,8 @@ public sealed partial class Assembler {
     // must have consumed and repaired its records before we inspect them. RunLoadForwarding invokes
     // the peephole too; this call covers assembler users that enable scheduling without forwarding.
     this.RunPeephole();
-    if (!this.EnableSchedule || this._scheduleRan)
+    if (this._scheduleRan || !this.EnableSchedule
+        && this.EncodingCost is not { Objective: CostObjective.Size or CostObjective.Speed })
       return;
 
     // O0092 is a shrink-only canonicalization over these same def/use records. Run it before any
@@ -105,6 +107,8 @@ public sealed partial class Assembler {
     // consumes the repaired instruction lengths/effects (INC/DEC and XOR-zero forms).
     this.RunEncodingSelection();
 
+    if (!this.EnableSchedule)
+      return;
     this._scheduleRan = true;
     if (this._schedInstrs is not { Count: > 2 } recs)
       return;

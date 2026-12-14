@@ -1,8 +1,13 @@
+using PowerBasic.Compiler.CodeGen;
+
 namespace PowerBasic.Compiler.Asm;
 
 public sealed partial class Assembler {
 
   private bool _encodingSelectionRan;
+
+  /// <summary>Target/objective for optimized encoding competition; null retains literal emission.</summary>
+  public TargetCost? EncodingCost { get; set; }
 
   /// <summary>
   /// O0092, flag-safe encoding choices used by the SPEED scheduler:
@@ -28,18 +33,17 @@ public sealed partial class Assembler {
       return;
 
     recs.Sort((left, right) => left.Start.CompareTo(right.Start));
-    // The source language exposes 8086, 386, 486 and 586 floors (no distinct 286 directive today).
-    // Allow386Jcc is therefore the assembler's already-established boundary between the byte-starved
-    // default target and every later selectable core. Keep this decision narrow instead of inventing
-    // a second CPU/cost model inside the assembler.
-    if (!this.Allow386Jcc)
+    // Legacy standalone assembler clients opt into SPEED by enabling scheduling alone.
+    var cost = this.EncodingCost ?? TargetCost.For(this.Allow386Jcc ? 386 : 86, true, false);
+    if (cost.PreferIncDecEncoding)
       this.SelectIncDec(recs);
 
     // INC/DEC deliberately preserve CF. Re-sort after any early-target cuts and only then decide
     // whether a MOV-zero may become XOR, so an ADD/SUB-1 that was shortened can no longer masquerade
     // as the full flag-kill that justified changing the earlier MOV's flag behaviour.
     recs.Sort((left, right) => left.Start.CompareTo(right.Start));
-    this.SelectZeroIdioms(recs);
+    if (cost.PreferEncoding(new(2, 1, 1), new(3, 1, 1)))
+      this.SelectZeroIdioms(recs);
   }
 
   /// <summary>ADD/SUB r16,1 -> INC/DEC r16 when the only semantic difference, CF, is dead.</summary>
@@ -120,8 +124,9 @@ public sealed partial class Assembler {
     register = 0;
     if (instr.Length != 3 || instr.MemRead || instr.MemWrite || instr.Start + 3 > this._buffer.Count)
       return false;
-    if (this._fixups.Any(fixup => fixup.Position >= instr.Start && fixup.Position < instr.Start + instr.Length))
-      return false;                                        // OFFSET label uses zero placeholder bytes pre-resolution
+    if (this._fixups.Any(fixup => fixup.Position >= instr.Start && fixup.Position < instr.Start + instr.Length)
+        || this._segmentRelocations.Any(position => position >= instr.Start && position < instr.Start + instr.Length))
+      return false;                         // symbolic offsets and relocated segments are not numeric zero
     var opcode = this._buffer[instr.Start];
     if (opcode is < 0xB8 or > 0xBF || this._buffer[instr.Start + 1] != 0 || this._buffer[instr.Start + 2] != 0)
       return false;
