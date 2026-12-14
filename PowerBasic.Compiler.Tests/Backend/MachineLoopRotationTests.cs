@@ -59,6 +59,25 @@ public sealed class MachineLoopRotationTests {
   }
 
   [Test]
+  public void Run_GivenMultiCompareGuard_ThenCompleteOrderedGuardIsRepeated() {
+    var function = PreTestedLoop();
+    var header = function.Blocks.Single(block => block.Label == "header");
+    var body = function.Blocks.Single(block => block.Label == "body");
+    header.Instructions.InsertRange(0, [Compare(), JumpIf("exit")]);
+
+    Assert.That(MachineLoopRotation.Run(function), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(body.Instructions.TakeLast(header.Instructions.Count).Select(i => i.Opcode),
+        Is.EqualTo(header.Instructions.Select(i => i.Opcode)));
+      Assert.That(body.Instructions.TakeLast(header.Instructions.Count).Select(i => i.Operands),
+        Is.EqualTo(header.Instructions.Select(i => i.Operands)));
+      Assert.That(body.Successors, Is.EqualTo(header.Successors));
+      Assert.That(header.Instructions.Count, Is.EqualTo(5));
+    });
+    Assert.That(MachineLoopRotation.Run(function), Is.Zero);
+  }
+
+  [Test]
   public void Run_GivenAHeaderThatComputesItsCondition_ThenItStaysUnrotated() {
     var function = PreTestedLoop();
     var header = function.Blocks.Single(block => block.Label == "header");
