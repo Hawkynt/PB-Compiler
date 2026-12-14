@@ -18,8 +18,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// cover the whole copied/compared extent without gaps or overlap, every region must have one storage
 /// type, and every other use of a local backing allocation must be either a typed scalar access or
 /// another exact whole-object copy/comparison. A copy gets one additional conservative path: when its
-/// destination has no escape or other whole-object observer, bytes never named by any destination
-/// scalar access are unobservable and need not keep the block copy alive. Padding, UNION type-punning,
+/// destination has no escape or whole-object reader, bytes not read before an overwrite on any CFG
+/// path are unobservable and need not keep the block copy alive. Padding, UNION type-punning,
 /// dynamic offsets, nested addresses, pointer-width fields and escapes otherwise keep the original
 /// byte operation.
 /// </para>
@@ -80,8 +80,8 @@ public static class AggregateBlockScalarization {
         && (sourceAlloca.Allocated != IrType.I8 || sourceAlloca.Count != bytes))
       return false;
 
-    if (!TryCompleteLayout(bytes, destinationAlloca, source as IrAlloca, out var layout)
-        && !TryObservableDestinationLayout(destinationAlloca, call, out layout))
+    if (!TryObservableDestinationLayout(destinationAlloca, call, out var layout)
+        && !TryCompleteLayout(bytes, destinationAlloca, source as IrAlloca, out layout))
       return false;
 
     var block = call.Parent;
@@ -110,14 +110,81 @@ public static class AggregateBlockScalarization {
   }
 
   /// <summary>
-  /// Recovers the destination regions that can be observed after this copy. Unlike
-  /// <see cref="TryCompleteLayout"/>, this set may contain gaps or even be empty: the proof here is
-  /// instead that the destination has no escaping address and no whole-object observer besides this
-  /// exact copy. A byte no scalar access ever names therefore cannot affect program behaviour through
-  /// this destination. This is deliberately whole-function conservative rather than path-sensitive.
+  /// A local destination with only scalar accesses and exact overwriting copies cannot expose bytes
+  /// except through its own loads. At this copy point, keep a region if any CFG path reads the value
+  /// before overwriting it. Gaps and even an empty layout are safe under that proof.
   /// </summary>
-  private static bool TryObservableDestinationLayout(IrAlloca destination, IrCall copy, out List<Region> layout)
-    => TryObservedRegions(destination, out layout, copy);
+  private static bool TryObservableDestinationLayout(IrAlloca destination, IrCall copy, out List<Region> layout) {
+    if (!TryObservedRegions(destination, out layout, writesOnly: true))
+      return false;
+    var block = copy.Parent;
+    if (block is null)
+      return false;
+    var at = IndexOf(block, copy);
+    if (at < 0)
+      return false;
+
+    layout = layout.Where(region => IsReadBeforeOverwrite(destination, region, block, at + 1)).ToList();
+    return true;
+  }
+
+  private static bool IsReadBeforeOverwrite(IrAlloca destination, Region region, IrBasicBlock start, int at) {
+    // Each work item denotes a point reached with the original copied value still intact.
+    // The initial suffix is distinct from a later visit to the same block through a backedge.
+    var pending = new Stack<(IrBasicBlock Block, int At)>();
+    var visited = new HashSet<(IrBasicBlock Block, int At)>();
+    pending.Push((start, at));
+    while (pending.TryPop(out var point)) {
+      if (!visited.Add(point))
+        continue;
+
+      var overwritten = false;
+      for (var i = point.At; i < point.Block.Instructions.Count; ++i) {
+        var instruction = point.Block.Instructions[i];
+        if (instruction is IrCall call && IsOverwritingCopy(call, destination)) {
+          overwritten = true;
+          break;
+        }
+
+        var pointer = instruction switch {
+          IrLoad load => load.Pointer,
+          IrStore store => store.Pointer,
+          _ => null,
+        };
+        if (pointer is null || !TryDestinationOffset(pointer, destination, out var offset)
+            || !TryAccessRegion(instruction, pointer, offset, destination.Count, out var access)
+            || access != region)
+          continue;
+        if (instruction is IrLoad)
+          return true;
+        overwritten = true;
+        break;
+      }
+
+      if (!overwritten)
+        foreach (var successor in point.Block.Successors)
+          pending.Push((successor, 0));
+    }
+    return false;
+  }
+
+  private static bool TryDestinationOffset(IrValue pointer, IrAlloca destination, out long offset) {
+    offset = 0;
+    if (ReferenceEquals(pointer, destination))
+      return true;
+    if (pointer is not IrGep { ElementType: null, ByteOffset: IrConstantInt constant } gep
+        || !ReferenceEquals(gep.BasePtr, destination))
+      return false;
+    offset = constant.Value;
+    return true;
+  }
+
+  private static bool IsOverwritingCopy(IrCall call, IrAlloca destination) {
+    if (call.Callee is not IrFunction { Name: _MEMCPY } || !IsExactWholeObjectCall(call, destination))
+      return false;
+    var args = call.Args.ToArray();
+    return ReferenceEquals(args[0], destination) && !ReferenceEquals(args[1], destination);
+  }
 
   private static bool TryScalarizeEquality(IrCall call) {
     if (call.Callee is not IrFunction { Name: _MEM_COMPARE } || call.ArgCount != 3)
@@ -241,14 +308,13 @@ public static class AggregateBlockScalarization {
   /// <summary>
   /// Recovers typed scalar regions from one byte-backed local. Exact whole-object operations are
   /// transparent to the complete-layout analysis because they contribute no field type; every other
-  /// non-scalar use is an escape and rejects the layout. When <paramref name="onlyWholeObjectCall"/>
-  /// is supplied, even another otherwise-exact whole-object operation rejects the proof; this is what
-  /// proves omitted destination bytes unobservable for dead-field copy scalarization.
+  /// non-scalar use is an escape and rejects the layout. When <paramref name="writesOnly"/>
+  /// is true, only exact overwriting copies are allowed; whole-object readers reject the proof.
   /// </summary>
   private static bool TryObservedRegions(
       IrAlloca alloca,
       out List<Region> regions,
-      IrCall? onlyWholeObjectCall = null) {
+      bool writesOnly = false) {
     regions = [];
 
     foreach (var user in alloca.Users)
@@ -260,8 +326,6 @@ public static class AggregateBlockScalarization {
           break;
 
         case IrGep { ElementType: null, ByteOffset: IrConstantInt constant } gep:
-          if (gep.Users.Count == 0)
-            return false;
           foreach (var indexed in gep.Users) {
             if (!TryAccessRegion(indexed, gep, constant.Value, alloca.Count, out var region))
               return false;
@@ -270,7 +334,7 @@ public static class AggregateBlockScalarization {
           break;
 
         case IrCall call when IsExactWholeObjectCall(call, alloca)
-            && (onlyWholeObjectCall is null || ReferenceEquals(call, onlyWholeObjectCall)):
+            && (!writesOnly || IsOverwritingCopy(call, alloca)):
           break;
 
         default:
