@@ -63,7 +63,7 @@ public sealed class MachineLoopRotationTests {
     var function = PreTestedLoop();
     var header = function.Blocks.Single(block => block.Label == "header");
     var body = function.Blocks.Single(block => block.Label == "body");
-    header.Instructions.InsertRange(0, [Compare(), JumpIf("exit")]);
+    header.Instructions.Insert(1, JumpIf("exit"));
 
     Assert.That(MachineLoopRotation.Run(function), Is.EqualTo(1));
     Assert.Multiple(() => {
@@ -72,9 +72,53 @@ public sealed class MachineLoopRotationTests {
       Assert.That(body.Instructions.TakeLast(header.Instructions.Count).Select(i => i.Operands),
         Is.EqualTo(header.Instructions.Select(i => i.Operands)));
       Assert.That(body.Successors, Is.EqualTo(header.Successors));
-      Assert.That(header.Instructions.Count, Is.EqualTo(5));
+      Assert.That(header.Instructions.Count, Is.EqualTo(4));
     });
     Assert.That(MachineLoopRotation.Run(function), Is.Zero);
+  }
+
+  [Test]
+  public void Run_GivenASecondGuardBlock_ThenItsEdgesAreCloned() {
+    var function = PreTestedLoop();
+    var header = function.Blocks.Single(block => block.Label == "header");
+    var body = function.Blocks.Single(block => block.Label == "body");
+    var check = new MBlock("check");
+    check.Instructions.AddRange([Compare(), JumpIf("body"), Jump("exit")]);
+    check.Successors.AddRange(["body", "exit"]);
+    header.Instructions[1] = JumpIf("check");
+    header.Successors[0] = "check";
+    function.Blocks.Add(check);
+
+    Assert.That(MachineLoopRotation.Run(function), Is.EqualTo(1));
+    var clonedCheck = function.Blocks.Single(block => block.Label != "check"
+      && block.Label.StartsWith("check.rotated", StringComparison.Ordinal));
+    Assert.Multiple(() => {
+      Assert.That(header.Successors, Is.EqualTo(new[] { "check", "exit" }));
+      Assert.That(body.Successors, Is.EqualTo(new[] { clonedCheck.Label, "exit" }));
+      Assert.That(clonedCheck.Successors, Is.EqualTo(check.Successors));
+      Assert.That(clonedCheck.Instructions.Select(i => i.Opcode), Is.EqualTo(check.Instructions.Select(i => i.Opcode)));
+    });
+  }
+
+  [Test]
+  public void Run_GivenBalancedX87Compare_ThenTheCompleteTestIsRepeated() {
+    var function = PreTestedLoop();
+    var header = function.Blocks.Single(block => block.Label == "header");
+    var body = function.Blocks.Single(block => block.Label == "body");
+    var ax = new MOperand.Register(MReg.Physical_(Reg.AX));
+    var cell = new MOperand.StackSlot(0, MRegSize.Qword);
+    header.Instructions.RemoveAt(0);
+    header.Instructions.InsertRange(0, [
+      new MInstr(MOpcode.Fld, [cell], MInstrEffect.None),
+      new MInstr(MOpcode.Fcomp, [cell], MInstrEffect.None),
+      new MInstr(MOpcode.FstswAx, [ax], MInstrEffect.None, clobbers: [Reg.AX]),
+      new MInstr(MOpcode.Sahf, [ax], MInstrEffect.None),
+    ]);
+
+    Assert.That(MachineLoopRotation.Run(function), Is.EqualTo(1));
+    Assert.That(body.Instructions.TakeLast(header.Instructions.Count).Select(i => i.Opcode),
+      Is.EqualTo(header.Instructions.Select(i => i.Opcode)));
+    Assert.That(body.Instructions[^4].Clobbers, Is.EqualTo(new[] { Reg.AX }));
   }
 
   [Test]
