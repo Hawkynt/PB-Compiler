@@ -6,7 +6,7 @@
 | **Stage** | IR middle end + x86-16 back end |
 | **Source** | `Ir/Passes/SwitchFormation.cs`; `Backend/InstructionSelector.Dispatch.cs`; `CodeGen/TargetCost.cs` |
 | **Gate** | `--optimize`, with SPEED or SIZE as described below |
-| **Verified by** | `BackendDialectDifferentialTests`, `BackendSwitchDispatchTests`, `SelectJumpTableTests`, `LongSubjectBitMaskTests`, `TargetCostTests` |
+| **Verified by** | `BackendDialectDifferentialTests`, `BackendSwitchDispatchTests`, `SelectJumpTableTests`, `LongSubjectBitMaskTests`, `TargetCostTests`, `SelfDifferentialTests`, `tests/diff/O0099.BAS` |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0098](O0098-balanced-decision-tree.md), [O0032](O0032-short-circuit-conditions.md), [O0174](O0174-target-cost-models.md) |
 
 ## Specification
