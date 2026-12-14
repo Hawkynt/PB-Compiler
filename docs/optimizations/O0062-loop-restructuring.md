@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — machine-level loop rotation and affine integer IV simplification are done; loop fusion is not implemented on the IR path; rotation of loops with a multi-instruction header test and general SCEV-style IV handling remain |
+| **Status** | 🟡 Partial — machine-level guard rotation, affine integer IV simplification and adjacent counted-loop IR fusion are implemented; wider symbolic IV and subrange fusion remain |
 | **Stage** | IR middle end + x86 back end (instruction selection) |
-| **Source** | `Ir/Passes/InductionVariableSimplification.cs`; `Backend/MachineLoopRotation.cs` (run from `Backend/InstructionSelector.cs` under `$OPTIMIZE SPEED`). No loop-fusion pass exists |
+| **Source** | `Ir/Passes/InductionVariableSimplification.cs`; `Backend/MachineLoopRotation.cs` (run from `Backend/InstructionSelector.cs` under `$OPTIMIZE SPEED`). `Ir/Passes/LoopFusion.cs`; `Ir/Analysis/IrLoopDependenceAnalysis.cs` |
 | **IR** | ✅ `Ir/Passes/InductionVariableSimplification.cs` — profitable same-width integer `a*i+b` values over a canonical counted loop become loop-carried recurrences; wired as `ivsimplify` immediately before `phicong` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/InductionVariableSimplificationTests.cs` — affine recurrence, modulo-width wrap, nonlinear/cheap/phi-edge declines, and standard-pipeline verification |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/InductionVariableSimplificationTests.cs` — affine recurrence, modulo-width wrap, nonlinear/cheap/phi-edge declines, and standard-pipeline verification; `PowerBasic.Compiler.Tests/Ir/LoopFusionTests.cs`; `PowerBasic.Compiler.Tests/Backend/MachineLoopRotationTests.cs` |
 | **Related** | [O0028](O0028-loop-invariant-code-motion.md), [O0030](O0030-induction-variable-strength-reduction.md), [O0007](O0007-loop-unrolling.md), [O0111](O0111-redundant-induction-variables.md) |
 
 ## The idea
@@ -35,7 +35,7 @@ FOR i% = 0 TO 99 : b%(i%) = a%(i%) * 2 : NEXT
 
 Two loops, 200 iterations of loop overhead, and `a%()` is walked twice.
 
-## Fusion (retired)
+## IR fusion
 
 ```basic
 FOR i% = 0 TO 99
@@ -44,8 +44,18 @@ FOR i% = 0 TO 99
 NEXT
 ```
 
-Not implemented on the IR path; the syntax-level version was retired with the
-direct emitter. The retired `OptLoopFusion` pre-pass merged
+The IR pass `loopfusion` runs before `ivsimplify`. It fuses adjacent canonical
+counted loops with identical constant counter progressions and one straight-line
+body per loop (the body can share its latch). Both final counter values coincide
+and are represented by the surviving counter. Affine byte addresses are derived
+by the shared dependence analysis: accesses must stay within compiler-owned
+storage, and any conflicting access with first-loop iteration greater than
+second-loop iteration rejects fusion. Equal strides are solved exactly;
+unequal strides use GCD and interval disproval, then a bounded exact check.
+Unknown memory, calls, scalar carries, escaping values, address-taken blocks
+and different schedules decline.
+
+The syntax-level version was retired with the direct emitter. The retired `OptLoopFusion` pre-pass merged
 two adjacent `FOR` loops over the **same counter with identical bounds** whose
 bodies are fusion-simple — only scalar or **counter-indexed**-array assignments,
 no I/O, calls, control flow or non-counter subscripts. Because every array
@@ -113,25 +123,23 @@ done:
 The latch's unconditional `jmp header` disappears. The condition is still
 evaluated the **same N+1 times** — once on entry, once after each body — so any
 side effect, the increment-then-test end value (QUIRK 2.28) and every trip count
-are unchanged; a zero-trip loop is skipped by the header. A header with more than
-that one compare (step-sign dispatch, 32-bit or x87 compares) is left top-tested.
-Inline-assembly functions are not rotated.
+are unchanged; a zero-trip loop is skipped by the header. Multi-branch compares sharing flags, acyclic single-entry compare regions,
+and balanced x87 compare sequences are also eligible. The copied graph retains
+all conditional targets and the original evaluation order. Opaque or unsupported
+test computations and inline-assembly functions are not rotated.
 
 ## Still planned
 
-- **The remaining loop shapes** — loops whose header test is more than one
-  `CMP`/`Jcc` (runtime-step dispatch, 32-bit / x87 compares) would each need
-  their multi-branch test duplicated at the bottom.
+- **The remaining loop shapes** — tests containing non-compare computations or
+  externally entered/cyclic guard regions remain top-tested.
 - **General IV analysis** — the implemented IR slice handles constant-coefficient,
   same-width integer affine values of a canonical counted counter. Runtime
   coefficients, casted/mixed-width recurrences, non-constant starts/steps and
   general Scalar-Evolution equivalence remain the wider [O0110](O0110-general-induction-variables.md)
   problem.
-- **Fusion** — no IR pass; the retired pass rejected a subscript that is not exactly the
-  counter (`a(i-1)`, `a(2*i)`) and any non-counter-indexed access, so a
-  cross-iteration or affine-index dependence declines rather than being proven
-  safe; loops with differing-but-compatible bounds (one a sub-range of the other)
-  are also not yet handled.
+- **Fusion** — unequal-trip compatible subranges, additional loop-carried
+  state, non-affine memory and unknown pointer provenance remain unsupported.
+
 
 ## IR fusion and extended rotation contract
 
