@@ -49,24 +49,24 @@ public sealed class DivideByMinusOneTests {
   // accumulation, the PRINT - is the same, so a difference between the two images is the fold and
   // not some unrelated pass reacting to a differently-shaped program.
   private const string Provable = """
-    DIM x AS LONG, i AS LONG, s AS INTEGER
+    DIM x AS LONG, i AS LONG, s AS LONG
     READ x
-    FOR i = 1 TO 5
-      s = s + (i \ -1)
+    FOR i = 100000 TO 100004
+      s = s + (i \ (-1!))
     NEXT i
     PRINT s
-    DATA 7
+    DATA 100007
     END
     """;
 
   private const string Unprovable = """
-    DIM x AS LONG, i AS LONG, s AS INTEGER
+    DIM x AS LONG, i AS LONG, s AS LONG
     READ x
-    FOR i = 1 TO 5
-      s = s + (x \ -1)
+    FOR i = 100000 TO 100004
+      s = s + (x \ (-1!))
     NEXT i
     PRINT s
-    DATA 7
+    DATA 100007
     END
     """;
 
