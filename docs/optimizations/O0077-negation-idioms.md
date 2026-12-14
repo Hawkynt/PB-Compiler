@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — IR identities shipped; native integer negation selection remains |
+| **Status** | ✅ Implemented — native integer negation and double-negation identities |
 | **Stage** | IR middle end and x86-16 instruction selection |
 | **Source** | `Ir/Passes/InstCombine.cs`, `Ir/IrLowering.cs`, `Backend/InstructionSelector.cs` |
-| **Tests** | `IrFNegTests`, `NegationIdiomTests`, `BackendFloatingNegationTests` |
+| **Tests** | `IrFNegTests`, `NegationIdiomTests`, `BackendFloatingNegationTests`, `tests/diff/NEGIDIOM.BAS` |
 | **Related** | [O0076](O0076-algebraic-identities.md), [O0004](O0004-strength-reduction.md), [O0033](O0033-constant-store.md) |
 
 ## Specification
@@ -23,14 +23,17 @@ a zero load or subtraction. Preserve all modular results, including the minimum
 signed INTEGER (`8000h`). Preserve the input if it has another use.
 Given a LONG, preserve its full 32-bit modular result, including a borrow across
 the two words and `80000000h`; use native dword negation when the existing
-386 register policy permits it.
+386 register policy permits it. Otherwise negate the low word and subtract
+the high word from zero with the carry from that negation.
 
 **Must:** given IEEE unary negation, preserve the sign bit semantics, including
 signed zero and payloads; two sign flips cancel. Explicit floating subtraction
 from positive zero must remain arithmetic, not be replaced with a sign flip.
 
 **Should:** verify both optimizer modes and the advertised dialects against
-observable output; retain the genuine compiler differential gate.
+observable output. The shared differential fixture is exercised in both modes
+for each configured genuine compiler/interpreter; the execution fixture also
+covers every advertised dialect, including those without a separate oracle.
 
 **Could:** improve other targets using their own instruction selection rules.
 
