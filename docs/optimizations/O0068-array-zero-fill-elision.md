@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — coverage widening and static frame elision specified below |
+| **Status** | ✅ Implemented — private fixed-size frame and dynamic buffers, canonical runtime-bound fill |
 | **Stage** | Early IR analysis + native allocation/frame selection |
-| **Source** | `Ir/Passes/ArrayZeroFillElision.cs`, `Ir/Analysis/IrSlotInitialization.cs`, `Backend/InstructionSelector.cs` |
+| **Source** | `Ir/Passes/ArrayZeroFillElision.cs`, `Ir/Analysis/ArrayCoverageProof.cs`, `Ir/Analysis/IrSlotInitialization.cs`, `Backend/InstructionSelector.cs` |
 | **Gate** | Optimizing pipeline; native frame zero-start selection |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ArrayZeroFillElisionTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ArrayZeroFillElisionTests.cs`, `PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs` |
 | **Related** | [O0019](O0019-zero-elision.md), [O0016](O0016-value-fact-analysis.md), [O0020](O0020-idiom-replacement.md) |
 
 ## Contract
