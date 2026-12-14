@@ -78,6 +78,20 @@ public sealed class LoopFusionTests {
     Assert.That(LoopFusion.Run(fixture.Fn), Is.Zero);
   }
 
+  [Test]
+  public void Run_GivenEqualTripsWithDifferentProgressions_ThenRetainsIndependentCounters() {
+    var fixture = CreateLoops(-1, scale: 2, secondStart: 1);
+
+    Assert.That(LoopFusion.Run(fixture.Fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+    Assert.Multiple(() => {
+      Assert.That(fixture.Second.Parent, Is.Null);
+      Assert.That(fixture.SecondCounter.Parent, Is.SameAs(fixture.First));
+      Assert.That(fixture.Fn.Blocks.Last().Instructions.OfType<IrStore>().Select(s => s.Value),
+        Is.EqualTo(new IrValue[] { fixture.FirstCounter, fixture.SecondCounter }));
+    });
+  }
+
   [TestCase(0, 16, 4, 8)]
   [TestCase(4, 8, 0, 16)]
   public void Run_GivenAlignedContainedRanges_ThenGuardedFusionPreservesBothFinalValues(
