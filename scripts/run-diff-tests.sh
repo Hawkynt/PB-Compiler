@@ -12,6 +12,8 @@
 # Dialect batteries: tests/diff/<dialect>/*.BAS (e.g. tests/diff/pb30/) are
 # compiled with `pbc --dialect <dialect>` on our side and with the matching
 # oracle compiler from tools/<dialect>/PBC.EXE (override via PB30_DIR etc.).
+# Portable, line-numbered tests/diff/portable/*.BAS are included in every battery
+# with both optimizer modes. They end with END, adapted to SYSTEM for interpreters.
 # Batteries whose oracle binary is absent are SKIPPED - drop the proprietary
 # compiler into tools/<dialect>/ and they activate automatically. So are those
 # whose oracle is present but CANNOT RUN here, with the reason named: a staged
@@ -243,6 +245,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     else
       cp "$t" "build/diff/$label/real/T.BAS"
     fi
+    cp "build/diff/$label/real/T.BAS" "build/diff/$label/ours/T.BAS"
     rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE"
     {
       echo "[sdl]"
@@ -278,36 +281,39 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     fi
 
     # --- our compiler: compile on host, run inside DOSBox -------------------
-    cp "build/diff/$label/real/T.BAS" "build/diff/$label/ours/T.BAS"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
+    {
+      echo "[sdl]"
+      echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
+      echo "window_position = -10000,-10000" # dosbox-staging key
+      echo "[cpu]"; echo "core=auto"; echo "cycles=max"
+      echo "[dosbox]"; echo "ems=true"
+      echo "[autoexec]"
+      echo "mount c \"$(winpath "build/diff/$label/ours")\""
+      echo "c:"
+      echo "T.EXE"
+      echo "echo ok > DONE.TXT"
+      echo "exit"
+    } > "build/diff/$label/ours.conf"
     local mode lane
     for mode in "${modes[@]}"; do
       lane="$label/$name${mode:+ ($mode)}"
       rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
       if ! $PBC_OURS ${flags[@]+"${flags[@]}"} ${mode:+"$mode"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
-        echo "FAIL  $lane (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
+        echo "FAIL  $lane (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1
+        [ -z "$mode" ] && continue 2
+        continue
       fi
-      {
-        echo "[sdl]"
-        echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
-        echo "window_position = -10000,-10000" # dosbox-staging key
-        echo "[cpu]"; echo "core=auto"; echo "cycles=max"
-        echo "[dosbox]"; echo "ems=true"
-        echo "[autoexec]"
-        echo "mount c \"$(winpath "build/diff/$label/ours")\""
-        echo "c:"
-        echo "T.EXE"
-        echo "echo ok > DONE.TXT"
-        echo "exit"
-      } > "build/diff/$label/ours.conf"
       if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
         echo "FAIL  $lane (our EXE produced no RESULT.TXT)"
         diff_capture_failure "$diagnosticsRoot/$label/$name/direct${mode:+-$mode}" \
           "build/diff/$label/ours" "build/diff/$label/ours.conf"
-        fail=1; continue
+        fail=1
+        [ -z "$mode" ] && continue 2
+        continue
       fi
-  
+
       # --- compare -------------------------------------------------------------
       if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
         echo "PASS  $lane (identical to genuine $label)"
