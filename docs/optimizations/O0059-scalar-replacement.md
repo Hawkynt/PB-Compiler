@@ -148,6 +148,24 @@ copy into the same local, when the first copy's value cannot reach a read, then 
 can disappear independently. The analysis is an original implementation of ordinary CFG liveness;
 see [LLVM SROA](https://llvm.org/docs/Passes.html#sroa-scalar-replacement-of-aggregates) for context.
 
+## Whole-object reader liveness requirements
+
+- **Must:** an exact whole-record comparison or copy from a local reads every byte of that
+  local. On any path reaching such a reader before a definite overwrite, retain the original
+  value of each region not already overwritten on that path.
+- **Must:** a gap in the typed layout is observable if any whole-record reader can reach the
+  original copy before a subsequent exact overwriting copy. In that case require the existing
+  complete layout proof; never assume that padding has a particular value.
+- **Should:** discard earlier snapshots even with an incomplete layout when no whole-object
+  reader can reach those bytes before a later full overwrite.
+- **Won't:** model unknown, volatile or escaping calls as precise whole-record accesses.
+
+Given a complete record copy followed by a store to one field and then whole-record equality,
+when block scalarization runs, then only the still-live original fields are loaded from the
+source. Given a gap and an exact whole-record reader after a later overwriting copy, when the
+first snapshot is otherwise unused, then it can disappear. Given a gap read before an overwrite,
+then the original copy must remain unless the entire layout can be proven.
+
 ## Nested local address requirements
 
 - **Must:** recover a field reached through a chain of constant byte GEPs from the same local
