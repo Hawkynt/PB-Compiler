@@ -989,21 +989,21 @@ public sealed partial class Cpu8086 {
       return;
     }
     if (opcode == 0xC1) { // XADD r/m32, r32
-      var (mode, source, address) = this.ModRm();
-      var destination = this.GetRm32(mode, address);
-      var sum = this.Add32(destination, this.Reg32(source), false);
-      this.SetReg32(source, destination);
-      this.SetRm32(mode, address, sum);
+      var (exchangeMode, exchangeSource, address) = this.ModRm();
+      var exchangeDestination = this.GetRm32(exchangeMode, address);
+      var sum = this.Add32(exchangeDestination, this.Reg32(exchangeSource), false);
+      this.SetReg32(exchangeSource, exchangeDestination);
+      this.SetRm32(exchangeMode, address, sum);
       return;
     }
     if (opcode == 0xB1) { // CMPXCHG r/m32, r32
-      var (mode, source, address) = this.ModRm();
-      var destination = this.GetRm32(mode, address);
-      this.Sub32(this.Reg32(_AX), destination, false);
+      var (exchangeMode, exchangeSource, address) = this.ModRm();
+      var exchangeDestination = this.GetRm32(exchangeMode, address);
+      this.Sub32(this.Reg32(_AX), exchangeDestination, false);
       if (this._zf)
-        this.SetRm32(mode, address, this.Reg32(source));
+        this.SetRm32(exchangeMode, address, this.Reg32(exchangeSource));
       else
-        this.SetReg32(_AX, destination);
+        this.SetReg32(_AX, exchangeDestination);
       return;
     }
     if (opcode is not (0xA4 or 0xAC))
