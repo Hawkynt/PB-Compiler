@@ -359,13 +359,14 @@ public sealed partial class LinearScanAllocator {
     var cost = target.Optimize && (target.OptimizeSize || target.OptimizeSpeed)
       ? target.Cost ?? CodeGen.TargetCost.For(target.CpuLevel, target.OptimizeSpeed, target.OptimizeSize)
       : null;
-    return TryAllocateCore(function, asmHeld, target, resident, cost)
-      ?? (cost is null ? null : TryAllocateCore(function, asmHeld, target, resident, null));
+    return TryAllocateCore(function, asmHeld, target, resident, cost, out var changedEncodingPreference)
+      ?? (changedEncodingPreference ? TryAllocateCore(function, asmHeld, target, resident, null, out _) : null);
   }
 
   private static IReadOnlyDictionary<int, Reg>? TryAllocateCore(X86MachineFunction function,
       IReadOnlyDictionary<int, IReadOnlyList<Reg>> asmHeld, SelectionTarget target,
-      HashSet<int>? resident, CodeGen.TargetCost? encodingCost) {
+      HashSet<int>? resident, CodeGen.TargetCost? encodingCost, out bool changedEncodingPreference) {
+    changedEncodingPreference = false;
     var liveness = LivenessAnalysis.Analyze(function);
     var intervals = liveness.Intervals;
     var liveAt = liveness.LiveAt;
@@ -378,9 +379,10 @@ public sealed partial class LinearScanAllocator {
     var dwordInductions = DwordInductionRegisters(function);
     var copyHints = target.Optimize ? CopyHints(function) : [];
     var byIndex = copyHints.Count > 0 ? function.AllInstructions.ToList() : [];
-    var (accumulatorSavings, wordCopies) = encodingCost is not null && copyHints.Count > 0
-      ? AccumulatorEncodingUses(function)
-      : (new Dictionary<int, int>(), new Dictionary<(int, Reg), int>());
+    Dictionary<int, int>? accumulatorSavings = null;
+    Dictionary<(int, Reg), int>? wordCopies = null;
+    if (encodingCost is not null && copyHints.Count > 0)
+      (accumulatorSavings, wordCopies) = AccumulatorEncodingUses(function);
     var assignment = new Dictionary<int, Reg>();
     var free = new List<Reg>(_pool);                 // registers currently available, preferred order preserved
     var active = new List<LivenessAnalysis.LiveInterval>();  // live intervals holding a register, kept sorted by End
@@ -435,12 +437,16 @@ public sealed partial class LinearScanAllocator {
         // Keep all existing constraints and loop-residency priorities. Only compete with a real
         // word-copy hint when AX is otherwise legal, available and cheaper for this entire value.
         if (slot >= 0 && hinted != Reg.AX && size == MRegSize.Word && Usable(Reg.AX)
+            && !byteRegisters.Contains(interval.VirtualId)
             && free.Contains(Reg.AX) && encodingCost is not null
+            && accumulatorSavings is not null && wordCopies is not null
             && accumulatorSavings.TryGetValue(interval.VirtualId, out var saved)
-            && encodingCost.PreferAccumulatorRegister(saved,
-              wordCopies.GetValueOrDefault((interval.VirtualId, hinted)),
-              wordCopies.GetValueOrDefault((interval.VirtualId, Reg.AX))))
+            && wordCopies.TryGetValue((interval.VirtualId, hinted), out var copiesForAccumulator)
+            && encodingCost.PreferAccumulatorRegister(saved, copiesForAccumulator,
+              wordCopies.GetValueOrDefault((interval.VirtualId, Reg.AX)))) {
           slot = free.IndexOf(Reg.AX);
+          changedEncodingPreference = true;
+        }
       }
       if (slot < 0)
         slot = free.FindIndex(Usable);              // the preference is spent - take the ordinary order
