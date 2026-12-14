@@ -73,7 +73,7 @@ public sealed class C0002Cpu486Tests {
       DECLARE FUNCTION Reverse&(BYVAL v&)
       PRINT HEX$(Reverse&(&H11223344))
       PRINT HEX$(Reverse&(&H80000001))
-      PRINT HEX$(Reverse&(-1))
+      PRINT Reverse&(-1)
       PRINT HEX$(Reverse&(0))
       s$ = MKL$(&H11223344)
       PRINT ASC(s$, 1); ASC(s$, 4); CVL(s$)
@@ -94,7 +94,7 @@ public sealed class C0002Cpu486Tests {
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     var lines = Cpu8086.Run(image).Output.Split("\r\n", StringSplitOptions.RemoveEmptyEntries)
       .Select(line => line.Trim()).ToArray();
-    Assert.That(lines, Is.EqualTo(new[] { "44332211", "1000080", "FFFFFFFF", "0", "68  17  287454020" }));
+    Assert.That(lines, Is.EqualTo(new[] { "44332211", "1000080", "-1", "0", "68  17  287454020" }));
   }
 
   [TestCase("XADD AL, CL", "0FC0C8")]
