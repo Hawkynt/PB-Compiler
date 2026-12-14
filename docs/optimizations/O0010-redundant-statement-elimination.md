@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — adjacent `DEF SEG`s coalesce; a window containing a runtime call does not |
+| **Status** | ✅ Implemented — local `DEF SEG` coalescing across proven segment-transparent calls |
 | **Stage** | IR memory optimization (`DeadStoreElim`) |
 | **Source** | `Ir/IrLowering.cs` (`DEF SEG` is a store to the runtime's `rt_defseg` cell); `Ir/Passes/DeadStoreElim.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Ir/DefSegCoalescingTests.cs`; `tests/diff/DEFSEG.BAS` and interpreter variants (`scripts/run-diff-tests.sh`) |
 | **Gate** | `--optimize` |
 | **Related** | [O0002](O0002-dead-code-elimination.md), [O0016](O0016-value-fact-analysis.md), [O0020](O0020-idiom-replacement.md) |
 | **Split into** | [O0211](O0211-console-setter-elimination.md) |
@@ -104,6 +105,16 @@ keeps the `DEF SEG`:
 - inline assembly (it may read `rt_defseg` directly);
 - a user procedure call (the callee may `PEEK`);
 - any control flow — a branch could arrive with a different segment in effect.
+
+## Verification
+
+The IR tests assert the surviving segment word, unchanged console calls and
+observer barriers. The execution test compares stdout, screen and cursor with
+optimization enabled and disabled. The differential probe writes a known byte
+in text video memory and reads it back after the coalescing window; both direct
+optimizer modes are compared byte-for-byte against each available dialect
+oracle. The differential harness also exercises its existing PB35 round-trip
+lane. Oracle availability and CI results determine which runs are verified.
 
 ## Limits
 
