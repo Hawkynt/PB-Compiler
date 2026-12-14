@@ -30,7 +30,7 @@ internal readonly record struct ReducedIntegerFacts(
     if ((bits.Zero & bits.One) != 0)
       return Unknown(type);
     // ValueRange cannot express the upper half of an unsigned 64-bit interval.
-    if (type.IsUnsigned && width == 64)
+    if (type.IsUnsigned && width == 64 && range.Lo < 0)
       range = ValueRange.Top;
 
     ReducedIntegerFacts result = Unknown(type);
