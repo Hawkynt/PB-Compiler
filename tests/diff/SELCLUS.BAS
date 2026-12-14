@@ -124,5 +124,128 @@ DATA 65534
 DATA 65546
 DATA 131064
 DATA -131064
+FOR i% = 1 TO 44
+  READ x%
+  SELECT CASE x%
+  CASE -8
+    PRINT #1, "word0"
+  CASE -7
+    PRINT #1, "word1"
+  CASE -6
+    PRINT #1, "word2"
+  CASE -5
+    PRINT #1, "word3"
+  CASE -4
+    PRINT #1, "word4"
+  CASE -3
+    PRINT #1, "word5"
+  CASE -2
+    PRINT #1, "word6"
+  CASE -1
+    PRINT #1, "word7"
+  CASE 1
+    PRINT #1, "word8"
+  CASE 2
+    PRINT #1, "word9"
+  CASE 3
+    PRINT #1, "word10"
+  CASE 4
+    PRINT #1, "word11"
+  CASE 5
+    PRINT #1, "word12"
+  CASE 6
+    PRINT #1, "word13"
+  CASE 7
+    PRINT #1, "word14"
+  CASE 8
+    PRINT #1, "word15"
+  CASE 9
+    PRINT #1, "word16"
+  CASE 1024
+    PRINT #1, "word17"
+  CASE 1025
+    PRINT #1, "word18"
+  CASE 1026
+    PRINT #1, "word19"
+  CASE 1027
+    PRINT #1, "word20"
+  CASE 1028
+    PRINT #1, "word21"
+  CASE 1029
+    PRINT #1, "word22"
+  CASE 1031
+    PRINT #1, "word23"
+  CASE 1032
+    PRINT #1, "word24"
+  CASE 1033
+    PRINT #1, "word25"
+  CASE 1034
+    PRINT #1, "word26"
+  CASE 1035
+    PRINT #1, "word27"
+  CASE 1036
+    PRINT #1, "word28"
+  CASE 1037
+    PRINT #1, "word29"
+  CASE 1038
+    PRINT #1, "word30"
+  CASE 1039
+    PRINT #1, "word31"
+  CASE 1040
+    PRINT #1, "word32"
+  CASE 1041
+    PRINT #1, "word33"
+  CASE -3000
+    PRINT #1, "word34"
+  CASE 3000
+    PRINT #1, "word35"
+  CASE ELSE
+    PRINT #1, "word default"
+  END SELECT
+NEXT i%
+DATA -8
+DATA -7
+DATA -6
+DATA -5
+DATA -4
+DATA -3
+DATA -2
+DATA -1
+DATA 1
+DATA 2
+DATA 3
+DATA 4
+DATA 5
+DATA 6
+DATA 7
+DATA 8
+DATA 9
+DATA 1024
+DATA 1025
+DATA 1026
+DATA 1027
+DATA 1028
+DATA 1029
+DATA 1031
+DATA 1032
+DATA 1033
+DATA 1034
+DATA 1035
+DATA 1036
+DATA 1037
+DATA 1038
+DATA 1039
+DATA 1040
+DATA 1041
+DATA -3000
+DATA 3000
+DATA -32768
+DATA -9
+DATA 0
+DATA 10
+DATA 1023
+DATA 1030
+DATA 1042
+DATA 32767
 CLOSE #1
 END
