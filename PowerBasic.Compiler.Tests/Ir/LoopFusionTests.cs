@@ -68,7 +68,9 @@ public sealed class LoopFusionTests {
     Assert.Multiple(() => {
       Assert.That(fixture.Second.Parent, Is.Null);
       Assert.That(fixture.FirstCounter.Parent, Is.SameAs(fixture.First));
-      Assert.That(fixture.SecondCounter.Parent, Is.SameAs(fixture.First));
+      Assert.That(fixture.SecondCounter.Parent, Is.Null);
+      Assert.That(fixture.Fn.Blocks.Last().Instructions.OfType<IrStore>().Select(s => s.Value),
+        Is.All.SameAs(fixture.FirstCounter));
       Assert.That(fixture.Load.Parent, Is.SameAs(fixture.Store.Parent));
       Assert.That(fixture.Fn.Blocks.Count(block => block.Terminator is IrCondBr), Is.EqualTo(1));
     });
