@@ -156,7 +156,7 @@ Conventions used on every page:
 | ⬜ | [O0086](O0086-spill-slot-reuse.md) | Spill-slot reuse |
 | ⬜ | [O0087](O0087-rematerialization.md) | Rematerialization |
 | ✅ | [O0088](O0088-boolean-materialization-sbb.md) | Branchless truth values |
-| ⬜ | [O0089](O0089-extension-elimination.md) | Extension elimination |
+| ✅ | [O0089](O0089-extension-elimination.md) | Extension elimination |
 | ⬜ | [O0090](O0090-demanded-bits.md) | Demanded bits |
 | ⬜ | [O0091](O0091-partial-register-hazards.md) | Partial-register hazards |
 | ⬜ | [O0092](O0092-encoding-selection.md) | Encoding selection |
@@ -309,7 +309,7 @@ Conventions used on every page:
 | ✅ | [O0234](O0234-quad-bitwise-inline.md) | Inline 64-bit bitwise operations |
 | ✅ | [O0235](O0235-shld-shrd-shifts.md) | `SHLD`/`SHRD` 64-bit shifts |
 | ✅ | [O0236](O0236-long-shift-rotate-collapse.md) | 32-bit shift/rotate collapse |
-| ⬜ | [O0237](O0237-movzx-movsx-loads.md) | `MOVZX`/`MOVSX` byte loads |
+| 🟡 | [O0237](O0237-movzx-movsx-loads.md) | `MOVZX`/`MOVSX` byte loads |
 | ⬜ | [O0238](O0238-setcc-relationals.md) | `SETcc` relational results |
 | 🟡 | [O0239](O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill |
 | ⬜ | [O0240](O0240-stosd-loop-fill.md) | `REP STOSD` constant loop fill |

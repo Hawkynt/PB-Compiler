@@ -536,7 +536,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0086](docs/optimizations/O0086-spill-slot-reuse.md) | Spill-slot reuse | Temporaries with disjoint live ranges share one frame cell, shrinking the frame and its zero fill. |
 | ⬜ | [O0087](docs/optimizations/O0087-rematerialization.md) | Rematerialization | Recompute a cheap constant or address instead of spilling and reloading it. |
 | ✅ | [O0088](docs/optimizations/O0088-boolean-materialization-sbb.md) | Branchless truth values | A genuinely needed −1/0 comes from `SBB AX,AX` / `SETcc` instead of a branch pair. |
-| 🟡 | [O0089](docs/optimizations/O0089-extension-elimination.md) | Extension elimination | A `CBW`/`CWD`/zero-extend whose result the known bits already guarantee is dropped. |
+| ✅ | [O0089](docs/optimizations/O0089-extension-elimination.md) | Extension elimination | A `CBW`/`CWD`/zero-extend whose result the known bits already guarantee is dropped. |
 | 🟡 | [O0090](docs/optimizations/O0090-demanded-bits.md) | Demanded bits | Compute only the bits consumers observe; a truncation pushes into its producer. |
 | ⬜ | [O0091](docs/optimizations/O0091-partial-register-hazards.md) | Partial-register hazards | Avoid byte/word write mixes and false dependencies on the targets where they stall. |
 | 🟡 | [O0092](docs/optimizations/O0092-encoding-selection.md) | Encoding selection | Choose encodings by bytes, micro-ops and decode width — per target, not universally. |
@@ -689,7 +689,7 @@ next free number rather than displacing anything.
 | ✅ | [O0234](docs/optimizations/O0234-quad-bitwise-inline.md) | Inline 64-bit bitwise operations | `QUAD`/`QWORD` `AND`, `OR`, `XOR`, `EQV` and `IMP` run inline as two 32-bit halves in EAX, instead of calling the `QuadAnd`-family runtime routines. |
 | ✅ | [O0235](docs/optimizations/O0235-shld-shrd-shifts.md) | `SHLD`/`SHRD` 64-bit shifts | A 64-bit `SHIFT LEFT`/`SHIFT RIGHT` by a compile-time-constant count of 1..31 collapses the per-bit loop into `SHLD`/`SHRD` across the dword halves (EAX/EDX only). |
 | ✅ | [O0236](docs/optimizations/O0236-long-shift-rotate-collapse.md) | 32-bit shift/rotate collapse | A `LONG` `SHIFT`/`ROTATE` statement with a constant count of 1..31 becomes a single `SHL`/`SHR`/`ROL`/`ROR dword [cell], imm8`. |
-| ⬜ | [O0237](docs/optimizations/O0237-movzx-movsx-loads.md) | `MOVZX`/`MOVSX` byte loads | A `BYTE`/`SBYTE` cell read widens in one instruction instead of a load plus a separate extension. |
+| 🟡 | [O0237](docs/optimizations/O0237-movzx-movsx-loads.md) | `MOVZX`/`MOVSX` byte loads | A `BYTE`/`SBYTE` cell read widens in one instruction instead of a load plus a separate extension. |
 | ⬜ | [O0238](docs/optimizations/O0238-setcc-relationals.md) | `SETcc` relational results | When a comparison's −1/0 value is genuinely needed, `SETcc` produces it branchlessly on a 386+, instead of the branch-and-load pair. |
 | 🟡 | [O0239](docs/optimizations/O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill | `ERASE` on a static array — and the zero-fill an array allocation performs — moves DWORDs instead of words, with the odd tail handled explicitly. |
 | ⬜ | [O0240](docs/optimizations/O0240-stosd-loop-fill.md) | `REP STOSD` constant loop fill | The constant `FOR`-loop array fill that O0227 lowers to `REP STOSW` widens further to `REP STOSD` under `$CPU 80386`. |

@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — lossless extend/truncate round trips eliminated in IR |
+| **Status** | ✅ Implemented — known-bit round trips and target extension selection |
 | **Stage** | IR mid-end + emitter |
+| **Source** | `Ir/Passes/KnownBitsSimplify.cs` — `CollapseExtension`; `Ir/Passes/DemandedBits.cs`; `Backend/InstructionSelector.cs` — `KnownExtensionWord`, `TryEmitByteExtension` |
+| **Gate** | `--optimize`; extending moves additionally require `$CPU 80386` |
+| **Verified by** | `ExtensionEliminationTests`, `DemandedBitsTests`, `BackendExtensionEliminationTests`, `BackendByteWideningTests` |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0090](O0090-demanded-bits.md), [C0001](C0001-386-codegen.md) |
 
 ## The idea
@@ -34,27 +37,18 @@ an intermediate API but immediately returns it through the original narrow type:
 there is no residual `MOVZX`, `MOVSX`, `CBW`, `CWD`, mask or helper call merely
 because the source abstraction widened internally.
 
-## Wider target
+The reverse round trip, `zext/sext(trunc x to N) to W`, is an identity only
+when the original wide SSA value already has the required bits. The O0016
+known-bits meet supplies this proof for bitwise expressions, selects and phis.
+Memory forwarding and Mem2Reg expose the stored value without guessing about
+unforwarded loads. DCE removes the now-unused casts.
 
-```basic
-DIM b AS BYTE, n%, t&
-n% = b                      ' 0..255: the high byte is already zero
-t& = n% AND &H7FFF          ' non-negative: CWD would write a zero DX
-```
-
-A fully developed pass should use known bits/ranges to avoid redundant
-extensions even when there is no adjacent extend/truncate pair.
-
-## Still planned
-
-- Consume the **known-bits** domain from [O0016](O0016-value-fact-analysis.md) to
-  prove high bytes/words already zero or already sign-filled.
-- Under `$CPU 80386`, feed those facts into target selection so it can choose
-  between `MOVZX`, `MOVSX` and a plain `MOV` ([C0001](C0001-386-codegen.md)).
-- Fold extension through phis, selects and memory-forwarded values where all
-  incoming paths establish the same high-bit fact.
-- Keep extensions that are load-bearing for integral-to-float promotion or any
-  other genuinely wide observation.
+For genuinely narrow values the selector still defines every required bit.
+A known sign permits an immediate upper word, avoiding a sign smear or CWD.
+For 386 byte widening the selector emits MOVZX/MOVSX, selecting MOVZX for a
+provably non-negative signed byte as well. If the round trip is an identity,
+the original wide value is reused instead. A genuinely wide observation
+(including conversion to floating point) never loses a required extension.
 
 ## Acceptance specification (O0089)
 
