@@ -13,16 +13,23 @@ internal static class SymbolicInductionVariableSimplification {
   internal static int Run(IrLoopAnalysis loops, IrScalarEvolution evolution, IrDominators dominators) {
     var changed = 0;
     foreach (var loop in loops.Loops) {
-      if (loop.Preheader is not { } preheader || loop.Latches.Count != 1
-          || loop.Header.Terminator is not IrCondBr { Condition: IrCmp cmp })
+      if (loop.Preheader is not { } preheader || loop.Latches.Count != 1)
         continue;
-      var counter = new[] { cmp.Lhs, cmp.Rhs }.OfType<IrPhi>()
-        .Select(evolution.RecurrenceFor).FirstOrDefault(r => r is not null && ReferenceEquals(r.Loop, loop));
+      var recurrences = evolution.RecurrencesFor(loop);
+      // A runtime-step dispatch can compare the step in the header and the counter in a
+      // successor. A unique additive recurrence still suffices for modular strength reduction.
+      var counter = loop.Header.Terminator is IrCondBr { Condition: IrCmp cmp }
+        ? new[] { cmp.Lhs, cmp.Rhs }.OfType<IrPhi>()
+          .Select(evolution.RecurrenceFor).FirstOrDefault(r => r is not null && ReferenceEquals(r.Loop, loop))
+        : null;
+      counter ??= recurrences.Count == 1 ? recurrences[0] : null;
       if (counter is null || !Supported(counter.Phi.Type)
           || !Available(counter.Start, loop, preheader, dominators)
           || !Available(counter.Step, loop, preheader, dominators)
           || !ReferenceEquals(counter.Phi.IncomingFrom(preheader), counter.Start)
-          || !ReferenceEquals(counter.Phi.IncomingFrom(loop.Latches[0]), counter.Update))
+          || !ReferenceEquals(counter.Phi.IncomingFrom(loop.Latches[0]), counter.Update)
+          || !(ReferenceEquals(counter.Update.Lhs, counter.Phi) && ReferenceEquals(counter.Update.Rhs, counter.Step)
+            || ReferenceEquals(counter.Update.Rhs, counter.Phi) && ReferenceEquals(counter.Update.Lhs, counter.Step)))
         continue;
 
       var trips = evolution.ExactTripCount(loop);
