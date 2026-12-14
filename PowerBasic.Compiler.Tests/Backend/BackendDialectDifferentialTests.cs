@@ -54,4 +54,43 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
   }
+
+  // Line-numbered common subset, including the interpreter dialects. Values stay in range so the
+  // historical dialects that trap integer overflow and those that wrap agree on this program.
+  private const string _reassociationProgram = """
+    10 FOR I% = 1 TO 3
+    20 A% = I%
+    30 B% = I% + 2
+    40 C% = I% + 4
+    50 PRINT (A% + B%) + C%
+    60 PRINT A% + (B% + C%)
+    70 PRINT 1 + (B% + A%)
+    80 PRINT (A% + B%) + 1
+    90 PRINT (A% * B%) * C%
+    100 PRINT C% * (B% * A%)
+    110 NEXT I%
+    120 END
+    """;
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenReassociatedIntegerChains_ThenBothOptimizerModesPrintIdenticalBytes(Dialect dialect) {
+    string Run(bool optimize) {
+      var model = Binder.Bind(
+        Parser.Parse(Lexer.Tokenize(_reassociationProgram, "T.BAS", dialect), "T.BAS", dialect),
+        dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var expected = Run(false);
+    Assert.That(expected.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "9", "9", "5", "5", "15", "15", "12", "12", "7", "7", "48", "48",
+        "15", "15", "9", "9", "105", "105" }));
+    Assert.That(Run(true), Is.EqualTo(expected));
+  }
 }
