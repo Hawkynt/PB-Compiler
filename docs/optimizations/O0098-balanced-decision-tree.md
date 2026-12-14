@@ -3,7 +3,9 @@
 | | |
 |---|---|
 | **Status** | 🟡 Partial (the balanced tree is emitted for sparse single-constant `INTEGER` **and** `LONG`/`DWORD` `SELECT`s; the cluster analysis that makes dense sub-ranges jump tables is not) |
-| **Stage** | Emitter |
+| **Stage** | x86-16 instruction selection |
+| **Source** | `Backend/InstructionSelector.Dispatch.cs` |
+| **Verified by** | `BackendSwitchTests`, `BackendSwitchDispatchTests`, `SelectJumpTableTests` |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0099](O0099-bit-test-dispatch.md), [O0100](O0100-perfect-hash-dispatch.md) |
 
 ## The idea
@@ -87,7 +89,7 @@ failing it cannot equal any point and goes straight to the default path. Without
 the check the tree compares a truncated low word — 0001_0064h reads as 100 — and
 takes an arm the program never selected.
 
-## Still planned
+## Cluster specification
 
 - A **cluster analysis**: dense sub-ranges should still become jump tables and
   only the sparse remainder a tree, so the two lowerings compose (a tree whose
@@ -117,3 +119,29 @@ takes an arm the program never selected.
   SELECT listing 17+ individual dense constants *plus* outliers far enough out to
   push the span past 256 — real, but not common. Gate on the cluster size; do not
   cluster because a run merely exists.
+
+## Acceptance criteria
+
+- **Must:** preserve first-match-wins, default and missing default, signed
+  word ordering and the full 32-bit subject. Only SPEED may cluster, after
+  existing whole-table and hash gates decline.
+- **Must:** each cluster has at least 17 distinct cases (8086/186/Pentium/P6)
+  or 9 (286/386/486), at most 256 entries and at least 25% density. Holes
+  target the default. Scan sorted points, taking the longest eligible window
+  beginning at each point, or keeping the point alone. Split the resulting
+  ordered leaves at their median. Retain the existing word tree if no cluster
+  qualifies. Wide partitions compare signed high words, then unsigned low
+  words; table leaves use the existing full-width index guard.
+- **Should:** preserve whole-table and hash priority and reuse table emission.
+- **Could:** consider profile weights or globally optimal partitioning later.
+- **Won't:** change SIZE/OFF or add dependencies.
+
+Given a profitable cluster with distant outliers and colliding low bytes,
+when selected for SPEED, then a guarded indexed jump and partition branches
+are present. Given a cluster one case below threshold, then no cluster table
+is present. Given holes, duplicate cases, negative and wide values, then the
+selected arm agrees with the unoptimized chain.
+
+Reference: [LLVM switch lowering](https://llvm.org/docs/doxygen/SwitchLoweringUtils_8cpp_source.html)
+for the general cluster concept only; independently implemented using the
+existing repository table machinery and the cost policy from #361.
