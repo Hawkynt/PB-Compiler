@@ -266,7 +266,12 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
       ? Math.Max(form.ComplexInstructions, (form.Instructions + this.DecodeWidth - 1) / this.DecodeWidth)
       : form.ComplexInstructions + (simple + this.DecodeWidth - 1) / this.DecodeWidth;
     var microOpWidth = this.Tier == CpuTier.P6 ? 6 : this.DecodeWidth;
-    return Math.Max(slots, (form.MicroOps + microOpWidth - 1) / microOpWidth) + form.SerialCycles;
+    var decode = Math.Max(slots, (form.MicroOps + microOpWidth - 1) / microOpWidth);
+    // P6 fetches aligned 16-byte chunks. Before final layout only a lower bound is knowable;
+    // exact boundary placement belongs to the scheduler (O0245).
+    if (this.Tier == CpuTier.P6)
+      decode = Math.Max(decode, (form.Bytes + 15) / 16);
+    return decode + form.SerialCycles;
   }
 
   /// <summary>INC/DEC is smaller, but keep the historical later-core SPEED carry-dependency policy.</summary>

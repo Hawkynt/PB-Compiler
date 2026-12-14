@@ -116,6 +116,7 @@ public sealed partial class Assembler {
     recs.Sort((a, b) => a.Start.CompareTo(b.Start));
     var labels = this.BoundLabelPositions();
     var fixupPositions = new HashSet<int>(this._fixups.Select(f => f.Position));
+    fixupPositions.UnionWith(this._segmentRelocations); // relocating a word is also position-sensitive
 
     var i = 0;
     while (i < recs.Count) {

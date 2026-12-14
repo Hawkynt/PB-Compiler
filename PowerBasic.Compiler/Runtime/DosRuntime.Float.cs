@@ -168,8 +168,8 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Mov(Mem.Word(Reg.DI), Reg.AX);
     asm.Sub(Reg.DI, 2);
-    // Both paths redefine arithmetic flags before inspecting them: DIV on the backedge,
-    // ADD DX,'0' at exit. Only this generated loop can use the flags-dead decomposition.
+    // Neither successor reads incoming arithmetic flags: the backedge reaches SUB DI,2,
+    // and the fallthrough reaches ADD DX,'0'. The generated loop may change them.
     asm.LoopWithDeadFlags(asm.Lbl("rt_fd_divword"));
     asm.Pop(Reg.CX);
     asm.Add(Reg.DX, '0');

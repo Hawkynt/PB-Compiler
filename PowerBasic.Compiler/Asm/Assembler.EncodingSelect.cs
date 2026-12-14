@@ -10,11 +10,11 @@ public sealed partial class Assembler {
   public TargetCost? EncodingCost { get; set; }
 
   /// <summary>
-  /// O0092, flag-safe encoding choices used by the SPEED scheduler:
+  /// O0092, flag-safe encoding choices before scheduling and final layout:
   /// <list type="bullet">
   ///   <item>On the default pre-386 target, <c>ADD r16,1</c> / <c>SUB r16,1</c> become one-byte
   ///     <c>INC</c>/<c>DEC</c> when CF is unobservable before a later instruction fully redefines
-  ///     the arithmetic flags. 386+ keeps ADD/SUB: the byte saving is no longer a universal SPEED
+  ///     the arithmetic flags. 386+ SPEED keeps ADD/SUB: the byte saving is no longer a universal
   ///     win once execution/dependency costs matter more than the early prefetch queue.</item>
   ///   <item><c>MOV r16,0</c> becomes <c>XOR r16,r16</c> when the MOV's preserved incoming flags are
   ///     likewise unobservable before a full flag definition.</item>
@@ -29,7 +29,7 @@ public sealed partial class Assembler {
     if (this._encodingSelectionRan)
       return;
     this._encodingSelectionRan = true;
-    if (this._schedInstrs is not { Count: > 1 } recs)
+    if (this._schedInstrs is not { Count: > 0 } recs)
       return;
 
     recs.Sort((left, right) => left.Start.CompareTo(right.Start));
@@ -44,6 +44,34 @@ public sealed partial class Assembler {
     recs.Sort((left, right) => left.Start.CompareTo(right.Start));
     if (cost.PreferEncoding(new(2, 1, 1), new(3, 1, 1)))
       this.SelectZeroIdioms(recs);
+    if (this.EncodingCost is { Objective: CostObjective.Size or CostObjective.Speed })
+      this.SelectDirectAccumulatorLoads(recs, cost);
+  }
+
+  /// <summary>
+  /// MOV AL/AX/EAX,[disp16] has a one-byte-shorter moffs form. Wait until the copy peephole has
+  /// had a chance to retarget the load; the accumulator-only opcode cannot be retargeted later.
+  /// </summary>
+  private void SelectDirectAccumulatorLoads(List<SchedInstr> recs, TargetCost cost) {
+    for (var index = recs.Count - 1; index >= 0; --index) {
+      var instr = recs[index];
+      if (!instr.MemRead || instr.MemWrite || instr.Length < 4)
+        continue;
+      var at = instr.Start;
+      var end = instr.Start + instr.Length;
+      if (end > this._buffer.Count)
+        continue;
+      while (at < end && this._buffer[at] is 0x66 or 0x26 or 0x2E or 0x36 or 0x3E or 0x64 or 0x65)
+        ++at;
+      if (at + 4 != end || this._buffer[at] is not (0x8A or 0x8B) || this._buffer[at + 1] != 0x06)
+        continue;
+      if (!cost.PreferEncoding(new(instr.Length - 1, 1, 2), new(instr.Length, 1, 2)))
+        continue;
+      this._buffer[at] = (byte)(this._buffer[at] == 0x8A ? 0xA0 : 0xA1);
+      recs[index] = instr with { Length = instr.Length - 1 };
+      // The displacement/fixup stays intact: RemoveBytes moves its position by one.
+      this.RemoveBytes(at + 1, 1);
+    }
   }
 
   /// <summary>ADD/SUB r16,1 -> INC/DEC r16 when the only semantic difference, CF, is dead.</summary>
