@@ -32,8 +32,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// Equality remains byte equality. Integer field equality already is bit equality. IEEE floating
 /// regions are reinterpreted as same-width integers before comparison, so signed zero and NaN payload
 /// bits remain observable exactly as they were to <c>rt_mem_compare</c>; no numeric <c>fcmp</c> enters
-/// this path. The current target-neutral scalar set covers binary32 and binary64. Wider floating
-/// storage remains on the byte comparison until every back end has a same-width integer carrier.
+/// this path. EXTENDED and MBF instead use raw byte loads, including for whole-record copies;
+/// they never require a floating conversion or an unsupported wide integer carrier.
 /// </para>
 /// </summary>
 public static class AggregateBlockScalarization {
@@ -96,7 +96,7 @@ public static class AggregateBlockScalarization {
     // ordinary whole-copy snapshot, this is essential for the dead-field path: fields that survive
     // are sampled exactly where the original copy happened rather than at their later use sites.
     var values = new List<(Region Region, IrValue Value)>(layout.Count);
-    foreach (var region in layout) {
+    foreach (var region in layout.SelectMany(TransferRegions)) {
       var sourceAddress = InsertAddress(block, ref at, source, region.Offset);
       var value = block.InsertAt(at++, new IrLoad(region.Type, sourceAddress));
       values.Add((region, value));
@@ -207,8 +207,8 @@ public static class AggregateBlockScalarization {
       return false;                                  // no local observations from which to recover a layout
     if (!TryCompleteLayout(bytes, leftAlloca, rightAlloca, out var layout))
       return false;
-    if (layout.Any(region => RawEqualityType(region.Type) is null))
-      return false;                                  // no target-neutral raw scalar carrier for this region
+    if (layout.Any(region => RawEqualityType(region.Type) is null && !UsesRawBytes(region.Type)))
+      return false;                                  // unrecognized storage encoding
 
     var block = call.Parent;
     if (block is null)
@@ -218,7 +218,7 @@ public static class AggregateBlockScalarization {
       return false;
 
     IrValue? allEqual = null;
-    foreach (var region in layout) {
+    foreach (var region in layout.SelectMany(TransferRegions)) {
       var leftAddress = InsertAddress(block, ref at, left, region.Offset);
       var leftValue = block.InsertAt(at++, new IrLoad(region.Type, leftAddress));
       var rightAddress = InsertAddress(block, ref at, right, region.Offset);
@@ -246,6 +246,21 @@ public static class AggregateBlockScalarization {
     }
     call.EraseFromParent();
     return true;
+  }
+
+  // A raw byte view avoids both the x87's numeric load/store path and MBF conversion. In particular,
+  // there is no portable i80 carrier across the native and C back ends. The later aggregate proof
+  // will retain storage if these byte accesses overlap existing typed views.
+  private static bool UsesRawBytes(IrType type)
+    => type == IrType.F80 || type.IsMbf && type.Bits is 32 or 64;
+
+  private static IEnumerable<Region> TransferRegions(Region region) {
+    if (!UsesRawBytes(region.Type)) {
+      yield return region;
+      yield break;
+    }
+    for (var offset = region.Offset; offset < region.End; ++offset)
+      yield return new(offset, IrType.U8, 1);
   }
 
   private static IrType? RawEqualityType(IrType type) => type.Kind switch {
