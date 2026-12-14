@@ -167,6 +167,38 @@ public sealed class InductionVariableSimplificationTests {
   }
 
   [Test]
+  public void Run_GivenRuntimeStepDispatch_ThenSimplifiesUniqueCounterRecurrence() {
+    var loop = CreateLoop();
+    var step = loop.Fn.AddParameter(new IrArgument(IrType.I16, 1, "step"));
+    loop.NextCounter.SetOperand(1, step);
+    var positive = loop.Fn.CreateBlock("positive");
+    var negative = loop.Fn.CreateBlock("negative");
+    var branch = (IrCondBr)loop.Header.Terminator!;
+    var oldTest = (IrCmp)branch.Condition;
+    var sign = loop.Header.InsertBefore(new IrCmp(IrCmpPred.Sge, step,
+      new IrConstantInt(IrType.I16, 0)), branch);
+    branch.SetOperand(0, sign);
+    branch.IfTrue = positive;
+    branch.IfFalse = negative;
+    oldTest.EraseFromParent();
+    var upper = positive.Append(new IrCmp(IrCmpPred.Slt, loop.Counter,
+      new IrConstantInt(IrType.I16, 8)));
+    positive.Append(new IrCondBr(upper, loop.Body, loop.Exit));
+    var lower = negative.Append(new IrCmp(IrCmpPred.Sgt, loop.Counter,
+      new IrConstantInt(IrType.I16, -8)));
+    negative.Append(new IrCondBr(lower, loop.Body, loop.Exit));
+    var scaled = loop.Body.InsertBefore(new IrBinary(IrBinaryOp.Mul, loop.Counter,
+      new IrConstantInt(IrType.I16, 3)), loop.Body.Terminator!);
+    var store = loop.Body.InsertBefore(new IrStore(scaled, loop.Sink), loop.Body.Terminator!);
+
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+    Assert.That(store.Value, Is.TypeOf<IrPhi>());
+    Assert.That(scaled.Parent, Is.Null);
+  }
+
+  [Test]
   public void Run_GivenProvenNonWrappingWidenedCounter_ThenCarriesWideValue() {
     var loop = CreateLoop(start: 2, limit: 32, step: 3);
     var widened = loop.Body.InsertBefore(new IrCast(IrCastOp.SExt, loop.Counter, IrType.I32),
