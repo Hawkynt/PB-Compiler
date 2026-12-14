@@ -232,7 +232,17 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     name=$(basename "$t"); name="${name%.*}"
 
     # --- genuine oracle: compile AND run inside DOSBox ----------------------
-    cp "$t" "build/diff/$label/real/T.BAS"
+    local modes=("")
+    if [[ "$t" == tests/diff/portable/* ]]; then
+      modes=(--no-optimize --optimize)
+    fi
+    # Portable fixtures end in END; an interpreter needs SYSTEM to return control to DOS.
+    # Compile the exact same adapted source on our side.
+    if [[ "$t" == tests/diff/portable/* && -n "$interp" ]]; then
+      sed '$s/ END$/ SYSTEM/' "$t" > "build/diff/$label/real/T.BAS"
+    else
+      cp "$t" "build/diff/$label/real/T.BAS"
+    fi
     rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE"
     {
       echo "[sdl]"
@@ -268,41 +278,45 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     fi
 
     # --- our compiler: compile on host, run inside DOSBox -------------------
-    cp "$t" "build/diff/$label/ours/T.BAS"
-    rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
+    cp "build/diff/$label/real/T.BAS" "build/diff/$label/ours/T.BAS"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
-    if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
-      echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
-    fi
-    {
-      echo "[sdl]"
-      echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
-      echo "window_position = -10000,-10000" # dosbox-staging key
-      echo "[cpu]"; echo "core=auto"; echo "cycles=max"
-      echo "[dosbox]"; echo "ems=true"
-      echo "[autoexec]"
-      echo "mount c \"$(winpath "build/diff/$label/ours")\""
-      echo "c:"
-      echo "T.EXE"
-      echo "echo ok > DONE.TXT"
-      echo "exit"
-    } > "build/diff/$label/ours.conf"
-    if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
-      echo "FAIL  $label/$name (our EXE produced no RESULT.TXT)"
-      diff_capture_failure "$diagnosticsRoot/$label/$name/direct" \
-        "build/diff/$label/ours" "build/diff/$label/ours.conf"
-      fail=1; continue
-    fi
-
-    # --- compare -------------------------------------------------------------
-    if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
-      echo "PASS  $label/$name (identical to genuine $label)"
-    else
-      echo "FAIL  $label/$name (output differs from genuine $label)"
-      { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
-      fail=1
-    fi
+    local mode lane
+    for mode in "${modes[@]}"; do
+      lane="$label/$name${mode:+ ($mode)}"
+      rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
+      if ! $PBC_OURS ${flags[@]+"${flags[@]}"} ${mode:+"$mode"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
+        echo "FAIL  $lane (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
+      fi
+      {
+        echo "[sdl]"
+        echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
+        echo "window_position = -10000,-10000" # dosbox-staging key
+        echo "[cpu]"; echo "core=auto"; echo "cycles=max"
+        echo "[dosbox]"; echo "ems=true"
+        echo "[autoexec]"
+        echo "mount c \"$(winpath "build/diff/$label/ours")\""
+        echo "c:"
+        echo "T.EXE"
+        echo "echo ok > DONE.TXT"
+        echo "exit"
+      } > "build/diff/$label/ours.conf"
+      if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
+        echo "FAIL  $lane (our EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$label/$name/direct${mode:+-$mode}" \
+          "build/diff/$label/ours" "build/diff/$label/ours.conf"
+        fail=1; continue
+      fi
+  
+      # --- compare -------------------------------------------------------------
+      if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
+        echo "PASS  $lane (identical to genuine $label)"
+      else
+        echo "FAIL  $lane (output differs from genuine $label)"
+        { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
+        fail=1
+      fi
+    done
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the
@@ -341,10 +355,13 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
 
 shopt -s nullglob
 
+# Shared, portable programs are compared in both optimizer modes for every staged oracle.
+portableTests=( tests/diff/portable/*.BAS tests/diff/portable/*.bas )
+
 # --- main battery: PB 3.5 (the default dialect) ------------------------------
 PB35="${PB35_DIR:-tools/pb35}"
 if [ -f "$PB35/PBC.EXE" ]; then
-  tests=( tests/diff/*.BAS tests/diff/*.bas )
+  tests=( tests/diff/*.BAS tests/diff/*.bas "${portableTests[@]}" )
   [ ${#tests[@]} -gt 0 ] || { echo "::error::no tests/diff/*.BAS"; exit 1; }
   rm -rf build/diff && mkdir -p build/diff
   run_battery "$PB35" "" "${tests[@]}"
@@ -364,9 +381,10 @@ for dir in tests/diff/*/; do
   [ -d "$dir" ] || continue
   dialect=$(basename "$dir")
   [ "$dialect" = "pb36" ] && continue # pb36 runs against the pb35 oracle above
+  [ "$dialect" = "portable" ] && continue # shared fixtures are included in each battery
   var="$(echo "$dialect" | tr '[:lower:]' '[:upper:]')_DIR"
   oracle="${!var:-tools/$dialect}"
-  dtests=( "$dir"*.BAS "$dir"*.bas )
+  dtests=( "$dir"*.BAS "$dir"*.bas "${portableTests[@]}" )
   [ ${#dtests[@]} -gt 0 ] || continue
   if [ -f "$oracle/PBC.EXE" ] \
      || { [ -f "$dir/oracle.conf" ] && [ -d "$oracle" ]; } \
