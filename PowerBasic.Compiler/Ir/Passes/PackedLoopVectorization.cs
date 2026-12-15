@@ -531,6 +531,9 @@ public static class PackedLoopVectorization {
     return true;
   }
 
+  /// <summary>The 16-bit lane kernel, shared with the extended-vector legalizer.</summary>
+  internal static string? KernelFor(IrBinaryOp op) => KernelFor(op, 16);
+
   private static string? KernelFor(IrBinaryOp op, int bits) {
     var suffix = op switch {
       IrBinaryOp.Add => "add",
