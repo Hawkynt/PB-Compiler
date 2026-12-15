@@ -14,14 +14,22 @@ public sealed partial class Assembler {
   /// </summary>
   public bool EnableSchedule { get; set; }
 
+  /// <summary>O0175 target costs; null retains the targetless scheduler's historical policy.</summary>
+  public TargetCost? ScheduleCost { get; set; }
+
   /// <summary>
   /// A recorded instruction's data dependencies: which word registers, flags, and memory it reads
   /// and writes.
   /// </summary>
   private readonly record struct SchedInstr(
     int Start, int Length, ushort Reads, ushort Writes, bool ReadsFlags, bool WritesFlags,
-    bool MemRead, bool MemWrite, MemoryCell? MemBase, int MemDisp, int MemBytes) {
+    bool MemRead, bool MemWrite, MemoryCell? MemBase, int MemDisp, int MemBytes,
+    ScheduleOperation Operation = ScheduleOperation.Integer) {
     public bool TouchesMemory => this.MemRead || this.MemWrite;
+
+    public InstructionScheduleCost Cost(TargetCost target) => target.GetScheduleCost(
+      ((this.Reads | this.Writes) & _FPUSTACK) != 0 ? ScheduleOperation.X87 : this.Operation,
+      this.MemRead, this.MemWrite);
   }
 
   /// <summary>
@@ -46,14 +54,15 @@ public sealed partial class Assembler {
   /// <summary>True when an instruction stream consumer needs the def/use records.</summary>
   private bool RecordingSched => this.EnableSchedule || this.EnableLoadForwarding;
 
-  private void RecordSchedReg(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags) {
+  private void RecordSchedReg(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags,
+      ScheduleOperation operation = ScheduleOperation.Integer) {
     if (this.RecordingSched)
       (this._schedInstrs ??= []).Add(new(start, this.Position - start, reads, writes, readsFlags,
-        writesFlags, false, false, null, 0, 0));
+        writesFlags, false, false, null, 0, 0, operation));
   }
 
   private void RecordSchedMem(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags,
-      bool memRead, bool memWrite, Mem mem) {
+      bool memRead, bool memWrite, Mem mem, ScheduleOperation operation = ScheduleOperation.Integer) {
     if (!this.RecordingSched)
       return;
     // address registers are read to form the effective address
@@ -71,7 +80,7 @@ public sealed partial class Assembler {
     // inventing a narrow one that could make two overlapping accesses appear independent.
     var bytes = mem.Size == OperandSize.None ? (int)OperandSize.Tbyte : (int)mem.Size;
     (this._schedInstrs ??= []).Add(new(start, this.Position - start, reads, writes, readsFlags,
-      writesFlags, memRead, memWrite, memBase, mem.Displacement, bytes));
+      writesFlags, memRead, memWrite, memBase, mem.Displacement, bytes, operation));
   }
 
   /// <summary>
@@ -131,8 +140,11 @@ public sealed partial class Assembler {
       var count = j - i;
       if (count >= 3) {
         var window = recs.GetRange(i, count);
-        var order = InlineAsmScheduler.ScheduleByDependency(count,
-          (a, b) => Conflicts(window[a], window[b]), a => window[a].TouchesMemory);
+        var order = this.ScheduleCost is { Objective: CostObjective.Speed } target
+          ? InlineAsmScheduler.ScheduleByDependency(count,
+            (a, b) => Conflicts(window[a], window[b]), a => window[a].Cost(target))
+          : InlineAsmScheduler.ScheduleByDependency(count,
+            (a, b) => Conflicts(window[a], window[b]), a => window[a].TouchesMemory);
         if (order != null)
           this.PermuteWindow(window, order);
       }

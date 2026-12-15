@@ -34,11 +34,14 @@ public static class MachineScheduler {
       MachineCombiner.Run(function, target);
       SuperoptimizedPeepholes.Run(function);
     }
+    var cost = target is { Optimize: true, OptimizeSpeed: true, OptimizeSize: false }
+      ? target.Cost ?? TargetCost.For(target.CpuLevel, true, false)
+      : null;
     foreach (var block in function.Blocks)
-      ScheduleBlock(block);
+      ScheduleBlock(block, cost);
   }
 
-  private static void ScheduleBlock(MBlock block) {
+  private static void ScheduleBlock(MBlock block, TargetCost? cost) {
     var instrs = block.Instructions;
     var n = instrs.Count;
     while (n > 0 && instrs[n - 1].IsTerminator)
@@ -51,9 +54,13 @@ public static class MachineScheduler {
       keys[i] = RegisterKeys(instrs[i]);
     var ordering = WithCopyPartners(instrs, keys, n);
 
-    var order = InlineAsmScheduler.ScheduleByDependency(n,
-      (a, b) => Conflicts(instrs[a], ordering[a], instrs[b], ordering[b]),
-      i => instrs[i].Effect.ReadsMemory || instrs[i].Effect.WritesMemory);
+    var order = cost is { Objective: CostObjective.Speed }
+      ? InlineAsmScheduler.ScheduleByDependency(n,
+        (a, b) => Conflicts(instrs[a], ordering[a], instrs[b], ordering[b]),
+        i => GetScheduleCost(instrs[i], cost))
+      : InlineAsmScheduler.ScheduleByDependency(n,
+        (a, b) => Conflicts(instrs[a], ordering[a], instrs[b], ordering[b]),
+        i => instrs[i].Effect.ReadsMemory || instrs[i].Effect.WritesMemory);
     if (order == null)
       return;
     if (CostsRegisters(keys, order))
@@ -66,6 +73,16 @@ public static class MachineScheduler {
       scheduled.Add(instrs[i]);
     instrs.Clear();
     instrs.AddRange(scheduled);
+  }
+
+  private static InstructionScheduleCost GetScheduleCost(MInstr instruction, TargetCost target) {
+    var operation = instruction.Opcode switch {
+      MOpcode.Lea => ScheduleOperation.Address,
+      MOpcode.Imul => ScheduleOperation.Multiply,
+      _ when UsesX87(instruction) => ScheduleOperation.X87,
+      _ => ScheduleOperation.Integer,
+    };
+    return target.GetScheduleCost(operation, instruction.Effect.ReadsMemory, instruction.Effect.WritesMemory);
   }
 
   /// <summary>
