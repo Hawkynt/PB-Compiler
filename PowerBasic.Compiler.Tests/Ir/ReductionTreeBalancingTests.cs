@@ -76,6 +76,39 @@ public sealed class ReductionTreeBalancingTests {
     Assert.That(shared.Users.Count, Is.GreaterThanOrEqualTo(2));
   }
 
+  [TestCase(true, true, CpuTier.Pentium, 3)]
+  [TestCase(false, true, CpuTier.Pentium, 7)]
+  [TestCase(true, false, CpuTier.Pentium, 7)]
+  [TestCase(true, true, CpuTier.I8086, 7)]
+  public void Pipeline_GivenNativeTargetAndObjective_ThenOnlyEligibleChainsBalance(
+      bool optimize, bool speed, CpuTier tier, int expectedDepth) {
+    var (fn, _) = Chain(IrType.I32, IrBinaryOp.Add, 8);
+    var module = new IrModule("reduction");
+    module.AddFunction(fn);
+    var cost = new TargetCost(tier, speed ? CostObjective.Speed : CostObjective.Balanced);
+
+    IrMiddleEndPipeline.RunNativeModule(module, optimize, optimizeForSpeed: speed,
+      minimumIntegerStorageBits: 32, targetCost: cost);
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(Depth(fn.AllInstructions.OfType<IrRet>().Single().GetOperand(0), IrBinaryOp.Add),
+      Is.EqualTo(expectedDepth));
+  }
+
+  [Test]
+  public void Chain_GivenPromotionBoundary_ThenTheNarrowTreeIsNotAbsorbed() {
+    var (fn, narrow) = Chain(IrType.I16, IrBinaryOp.Add, 3);
+    var ret = fn.AllInstructions.OfType<IrRet>().Single();
+    var block = narrow.Parent!;
+    var wide = block.InsertBefore(new IrCast(IrCastOp.SExt, narrow, IrType.I32), ret);
+    var sum = block.InsertBefore(new IrBinary(IrBinaryOp.Add, wide, new IrConstantInt(IrType.I32, 1)), ret);
+    var truncated = block.InsertBefore(new IrCast(IrCastOp.Trunc, sum, IrType.I16), ret);
+    ret.SetOperand(0, truncated);
+
+    Assert.That(ReductionTreeBalancing.Run(fn, _speed), Is.Zero);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [TestCase(IrBinaryOp.Add)]
   [TestCase(IrBinaryOp.Mul)]
   public void Chain_GivenWrappingOperands_ThenBalancedResultMatchesSerialOracle(IrBinaryOp op) {
