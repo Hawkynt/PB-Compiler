@@ -13,9 +13,83 @@ public static class MachineBranchCleanup {
   public static int Run(X86MachineFunction function) {
     ArgumentNullException.ThrowIfNull(function);
     var made = ThreadJumpOnlyBlocks(function);
+    made += OutlineColdReturns(function);
     made += PlaceJumpTargets(function);
     made += StraightenBranches(function);
     return made;
+  }
+
+  /// <summary>
+  /// O0369 — move an interleaved early return to the function's cold suffix. The continuation
+  /// becomes the fall-through without changing the guard's successor set or the return's body.
+  /// </summary>
+  public static int OutlineColdReturns(X86MachineFunction function) {
+    ArgumentNullException.ThrowIfNull(function);
+    if (function.Blocks.Count < 3 || FallsThrough(function.Blocks[^1])
+        || function.AllInstructions.Any(instruction => instruction.Opcode is
+          MOpcode.InlineAsm or MOpcode.JmpIndirect or MOpcode.JmpIndexed))
+      return 0;
+
+    var moved = 0;
+    for (var index = 0; index + 2 < function.Blocks.Count; ++index) {
+      var guard = function.Blocks[index];
+      var cold = function.Blocks[index + 1];
+      var hot = function.Blocks[index + 2];
+      if (guard.Successors.Count != 2 || !guard.Successors.Contains(cold.Label)
+          || !guard.Successors.Contains(hot.Label) || !IsReturnBlock(cold)
+          || !IsColderReturn(cold, hot)
+          || function.Blocks.Count(block => block.Successors.Contains(cold.Label)) != 1
+          || NamedOutsideBranches(function, cold.Label))
+        continue;
+
+      if (!TryMakeColdBranch(guard, cold.Label, hot.Label))
+        continue;
+
+      function.Blocks.RemoveAt(index + 1);
+      function.Blocks.Add(cold);
+      ++moved;
+    }
+    return moved;
+  }
+
+  private static bool IsReturnBlock(MBlock block)
+    => block.Successors.Count == 0 && block.Instructions.LastOrDefault()?.Opcode == MOpcode.Ret
+       && !block.Instructions.Take(block.Instructions.Count - 1).Any(instruction => instruction.IsTerminator);
+
+  private static bool IsColderReturn(MBlock cold, MBlock hot) {
+    if (cold.ExecutionCount is { } coldCount && hot.ExecutionCount is { } hotCount)
+      return coldCount < hotCount;
+    if (cold.ExecutionCount.HasValue || hot.ExecutionCount.HasValue)
+      return false;
+    return !IsReturnBlock(hot) || cold.Instructions.Count < hot.Instructions.Count;
+  }
+
+  private static bool TryMakeColdBranch(MBlock guard, string cold, string hot) {
+    var body = guard.Instructions;
+    if (body.Count == 0)
+      return false;
+    var branchIndex = body.Count - 1;
+    var fallthrough = cold;
+    if (body[^1] is { Opcode: MOpcode.Jmp, Condition: null, Operands: [MOperand.LabelRef jump] }) {
+      fallthrough = jump.Name;
+      --branchIndex;
+    }
+    if (branchIndex < 0
+        || body[branchIndex] is not { Opcode: MOpcode.Jcc, Condition: { } condition,
+          Operands: [MOperand.LabelRef target] } branch
+        || body.Take(branchIndex).Any(instruction => instruction.IsTerminator))
+      return false;
+    if (target.Name == hot && fallthrough == cold)
+      body[branchIndex] = new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(cold)],
+        branch.Effect, Inverted(condition), branch.Clobbers);
+    else if (target.Name != cold || fallthrough != hot)
+      return false;
+
+    // The branch now names the cold exit explicitly. Its other arm reaches the next block,
+    // so an explicit closing jump is redundant even before generic branch straightening.
+    if (branchIndex + 1 < body.Count)
+      body.RemoveAt(branchIndex + 1);
+    return true;
   }
 
   /// <summary>
