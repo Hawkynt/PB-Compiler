@@ -15,8 +15,8 @@ public sealed class SaturatingPackRecognitionTests {
     var call = function.AllInstructions.OfType<IrCall>().Single();
     Assert.Multiple(() => {
       Assert.That(call.Callee.Name, Is.EqualTo(kernel));
-      Assert.That(((IrConstantInt)call.Args[2]).Value, Is.EqualTo(40));
-      Assert.That(((IrConstantInt)call.Args[3]).Value, Is.EqualTo(19));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(40));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(3)).Value, Is.EqualTo(19));
       Assert.That(IrPrinter.Print(function), Does.Contain("ret i16 19"));
       Assert.That(IrVerifier.Verify(function), Is.Empty);
     });
