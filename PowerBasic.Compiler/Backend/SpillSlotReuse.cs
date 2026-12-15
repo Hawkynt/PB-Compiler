@@ -47,7 +47,7 @@ internal static class SpillSlotReuse {
       for (var i = 0; i < instructions.Count; ++i) {
         var instruction = instructions[i];
         if (instruction.Opcode is MOpcode.InlineAsm or MOpcode.JmpIndirect or MOpcode.JmpIndexed
-            || instruction.Operands.Any(IsOpaqueOperand))
+            || HasOpaqueFrameAddress(instruction))
           return null;
         // A local CALL can enter another block without a new frame; this is not ordinary CFG flow.
         if (instruction.Opcode is MOpcode.Call or MOpcode.CallFar
@@ -79,15 +79,24 @@ internal static class SpillSlotReuse {
     return result;
   }
 
+  private static bool HasOpaqueFrameAddress(MInstr instruction) {
+    // Ordinary caller stack cleanup does not expose a frame address.
+    if (instruction.Opcode is MOpcode.Add or MOpcode.Sub
+        && instruction.Operands is [MOperand.Register { Reg: { IsVirtual: false, Physical: Reg.SP or Reg.ESP } },
+          MOperand.Immediate])
+      return false;
+    return instruction.Operands.Any(IsOpaqueOperand);
+  }
+
   private static bool IsOpaqueOperand(MOperand operand) => operand switch {
     MOperand.BlockOffset => true,
-    MOperand.Register { Reg: { IsVirtual: false, Physical: Reg.BP } } => true,
+    MOperand.Register register => IsFrameRegister(register.Reg),
     MOperand.Memory memory => IsFrameRegister(memory.Base) || IsFrameRegister(memory.Index),
     _ => false,
   };
 
   private static bool IsFrameRegister(MReg? register)
-    => register is { IsVirtual: false, Physical: Reg.BP or Reg.SP };
+    => register is { IsVirtual: false, Physical: Reg.BP or Reg.SP or Reg.EBP or Reg.ESP };
 
   private static int Bytes(MRegSize size) => size switch {
     MRegSize.Byte => 1,

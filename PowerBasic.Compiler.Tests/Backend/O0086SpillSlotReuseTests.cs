@@ -110,6 +110,94 @@ public sealed class O0086SpillSlotReuseTests {
     Assert.That(function.StackSlots, Has.Count.EqualTo(3));
   }
 
+  [TestCase(Reg.BP)]
+  [TestCase(Reg.EBP)]
+  [TestCase(Reg.SP)]
+  [TestCase(Reg.ESP)]
+  public void Reuse_GivenRawFrameAddress_ThenLayoutIsUnchanged(Reg frameRegister) {
+    var (function, block) = Frame(true, 2, 2);
+    block.Instructions.AddRange([Store(1, 11), Read(1), Store(2, 22), Read(2)]);
+    block.Instructions.Add(new MInstr(MOpcode.Mov,
+      [new MOperand.Register(MReg.Physical_(Reg.AX)), new MOperand.Register(MReg.Physical_(frameRegister))],
+      new MInstrEffect([0], [1], false, false, false, false)));
+
+    Assert.That(SpillSlotReuse.Run(function), Is.Zero);
+    Assert.That(function.StackSlots, Has.Count.EqualTo(3));
+  }
+
+  [Test]
+  public void Emit_GivenConditionalExitBeforeOverwrite_ThenTakenPathKeepsOriginalValue() {
+    var (function, entry) = Frame(true, 2, 2);
+    var taken = new MBlock("taken");
+    var end = new MBlock("end");
+    function.Blocks.AddRange([taken, end]);
+    entry.Instructions.AddRange([Store(1, 11), Store(2, 22),
+      new MInstr(MOpcode.Jcc, [new MOperand.LabelRef("taken")],
+        new MInstrEffect([], [], true, false, false, false), Condition.NotEqual),
+      Store(1, 33), Jump("end")]);
+    entry.Successors.AddRange(["taken", "end"]);
+    taken.Instructions.AddRange([Read(1), Jump("end")]);
+    taken.Successors.Add("end");
+    end.Instructions.Add(Read(2));
+
+    Emit(function);
+
+    Assert.That(function.StackSlots, Has.Count.EqualTo(3));
+  }
+
+  [TestCase(true, 2)]
+  [TestCase(false, 3)]
+  public void Run_GivenTwoActualSpillsAcrossCalls_ThenCompactedFrameReturnsBothValues(bool optimize,
+      int expectedSlots) {
+    var (function, block) = Frame(optimize);
+    function.VirtualRegisterCount = 2;
+    var ax = new MOperand.Register(MReg.Physical_(Reg.AX));
+    var first = new MOperand.Register(MReg.Virtual(0));
+    var second = new MOperand.Register(MReg.Virtual(1));
+    var source = new MOperand.StackSlot(0, MRegSize.Word);
+    MInstr Call() => new(MOpcode.Call, [new MOperand.LabelRef("clobber")], MInstrEffect.None,
+      clobbers: [Reg.AX, Reg.BX, Reg.CX, Reg.DX, Reg.SI, Reg.DI]);
+    block.Instructions.AddRange([
+      Move(first, new MOperand.Immediate(11)), Call(), Move(ax, first), Move(source, ax),
+      Move(second, new MOperand.Immediate(22)), Call(), Move(ax, second),
+      new MInstr(MOpcode.Add, [ax, source], new MInstrEffect([0], [0], false, true, true, false)),
+      new MInstr(MOpcode.Ret, [], MInstrEffect.None),
+    ]);
+    Assert.That(Spiller.SpillOne(function), Is.True);
+    Assert.That(Spiller.SpillOne(function), Is.True);
+    Assert.That(function.StackSlots, Has.Count.EqualTo(3));
+
+    var asm = new Assembler();
+    var callee = asm.DefineLabel("clobber");
+    var body = asm.DefineLabel("body");
+    var fail = asm.DefineLabel("fail");
+    asm.Mov(Reg.SP, (Imm)0x4000);
+    asm.Call(body);
+    asm.Cmp(Reg.AX, (Imm)33);
+    asm.J(Condition.NotEqual, fail);
+    asm.Cmp(Reg.SP, (Imm)0x4000);
+    asm.J(Condition.NotEqual, fail);
+    asm.Mov(Reg.AX, (Imm)0x4C00);
+    asm.Int(0x21);
+    asm.MarkLabel(fail);
+    asm.Mov(Reg.AX, (Imm)0x4C01);
+    asm.Int(0x21);
+    asm.MarkLabel(callee);
+    asm.Mov(Reg.AX, (Imm)0x7FFF);
+    asm.Ret();
+    asm.MarkLabel(body);
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0, _ => callee);
+
+    Assert.That(function.StackSlots, Has.Count.EqualTo(expectedSlots));
+    Assert.That(Cpu8086.Run(asm.ToArray()).ExitCode, Is.Zero,
+      "both values must survive their own call and the source word must remain separate");
+  }
+
+  private static MInstr Move(MOperand destination, MOperand source)
+    => new(MOpcode.Mov, [destination, source],
+      new MInstrEffect(destination is MOperand.Register ? [0] : [], source is MOperand.Register ? [1] : [],
+        false, false, source.IsMemoryAccess(), destination.IsMemoryAccess()));
+
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
