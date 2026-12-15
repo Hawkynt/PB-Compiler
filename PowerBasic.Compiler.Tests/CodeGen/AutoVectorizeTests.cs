@@ -171,4 +171,19 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(optimized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+
+  [Test]
+  public void Compile_GivenRuntimeShiftedAlias_ThenNoPackedVersionIsEmitted() {
+    var source = Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", n: 103,
+        body: "a%(i% + 1) = a%(i%) + b%(i%)")
+      .Replace("DIM i%, s%", "DIM i%, s%, n%", StringComparison.Ordinal)
+      .Replace("FOR i% = 1 TO 103\n  a%(i% + 1) =",
+        "n% = Opaque%(102)\nFOR i% = 1 TO n%\n  a%(i% + 1) =", StringComparison.Ordinal)
+      .Replace("PRINT s%; c%(1); c%(103)", "PRINT s%; a%(1); a%(103)", StringComparison.Ordinal);
+    var optimized = Compile(source);
+    var scalar = Compile(source.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF", StringComparison.Ordinal));
+    Assert.That(Count(optimized, 0x0F, 0xFD), Is.Zero, "a shifted destination observes previous stores");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(optimized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
 }
