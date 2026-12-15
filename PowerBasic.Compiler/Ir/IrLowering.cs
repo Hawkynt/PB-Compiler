@@ -1728,17 +1728,24 @@ public sealed partial class IrLowering {
       case CommandStmt { Keyword: "SCREEN" } screen: {
         if (screen.Arguments.Count > 4)
           throw new IrLoweringException("SCREEN accepts at most four arguments");
-        if (screen.Arguments.Count > 0 && screen.Arguments[0] is { } screenMode)
-          this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_mode", IrType.Void, IrType.I16),
-            this.GraphicsWord(screenMode));
-        if (screen.Arguments.Count > 2) {
-          bool HasPage(int index) => screen.Arguments.Count > index && screen.Arguments[index] is not null;
-          IrValue Page(int index) => HasPage(index)
-            ? this.GraphicsWord(screen.Arguments[index]!) : new IrConstantInt(IrType.I16, 0);
-          var presence = (HasPage(2) ? 1 : 0) | (HasPage(3) ? 2 : 0);
-          this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_pages", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
-            Page(2), Page(3), new IrConstantInt(IrType.I16, presence));
+        var mode = screen.Arguments.Count > 0 && screen.Arguments[0] is { } screenMode
+          ? this.GraphicsWord(screenMode) : null;
+        bool HasPage(int index) => screen.Arguments.Count > index && screen.Arguments[index] is not null;
+        IrValue Page(int index) => HasPage(index)
+          ? this.GraphicsWord(screen.Arguments[index]!) : new IrConstantInt(IrType.I16, 0);
+        var presence = (HasPage(2) ? 1 : 0) | (HasPage(3) ? 2 : 0);
+        var active = Page(2);
+        var visual = Page(3);
+        var flags = new IrConstantInt(IrType.I16, presence);
+        if (mode is not null) {
+          if (presence != 0)
+            this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_validate_pages", IrType.Void,
+              IrType.I16, IrType.I16, IrType.I16, IrType.I16), mode, active, visual, flags);
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_mode", IrType.Void, IrType.I16), mode);
         }
+        if (screen.Arguments.Count > 2)
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_pages", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
+            active, visual, flags);
         break;
       }
       case CommandStmt { Keyword: "VIEW PRINT" or "VIEW TEXT" } textView: {

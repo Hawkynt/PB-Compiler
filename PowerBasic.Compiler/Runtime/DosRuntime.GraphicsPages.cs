@@ -35,7 +35,49 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.AX);
   }
 
+  // Preflight explicit page arguments against the requested BASIC mode.
+  // Keep the live-mode check in rt_screen_pages for calls without a mode
+  // and for legacy unmapped SCREEN requests.
+  private void EmitScreenPagePreflight(Assembler asm) {
+    asm.MarkLabel("rt_screen_validate_pages"); // AX=mode, BX=active, DX=visual, CX=presence.
+    var ready = asm.DefineLabel();
+    var activeValid = asm.DefineLabel();
+    var invalid = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.Push(Reg.AX);
+    asm.Push(Reg.SI);
+    foreach (var (mode, maximum) in new[] {
+      (0, 7), (1, 0), (2, 0), (7, 7), (8, 3), (9, 1), (11, 0), (12, 0), (13, 0),
+    }) {
+      var next = asm.DefineLabel();
+      asm.Cmp(Reg.AX, (Imm)mode);
+      asm.Jne(next);
+      asm.Mov(Reg.SI, maximum);
+      asm.Jmp(ready);
+      asm.MarkLabel(next);
+    }
+    asm.Jmp(done);
+    asm.MarkLabel(ready);
+    asm.Test(Reg.CX, (Imm)1);
+    asm.Jz(activeValid);
+    asm.Cmp(Reg.BX, Reg.SI);
+    asm.Ja(invalid);
+    asm.MarkLabel(activeValid);
+    asm.Test(Reg.CX, (Imm)2);
+    asm.Jz(done);
+    asm.Cmp(Reg.DX, Reg.SI);
+    asm.Jbe(done);
+    asm.MarkLabel(invalid);
+    asm.Mov(Reg.AX, 5);
+    asm.Call(asm.Lbl("rt_raise"));
+    asm.MarkLabel(done);
+    asm.Pop(Reg.SI);
+    asm.Pop(Reg.AX);
+    asm.Ret();
+  }
+
   private void EmitGraphicsPages(Assembler asm) {
+    this.EmitScreenPagePreflight(asm);
     asm.MarkLabel("rt_screen_pages"); // AX=active, DX=visual, CX=presence bits.
     var activeValid = asm.DefineLabel();
     var visualValid = asm.DefineLabel();
