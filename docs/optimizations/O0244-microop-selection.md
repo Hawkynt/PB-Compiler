@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — compiler-owned counted branches, lookup, frame exit, register saves and short copies |
+| **Status** | ✅ Implemented — target-priced selection at legal compiler-owned sites |
 | **Stage** | Emitter / assembler |
-| **Source** | `CodeGen/TargetCost.cs`, `Runtime/DosRuntime.Targeting.cs`, `Runtime/DosRuntime.Strings2.cs`, `Runtime/DosRuntime.ConstantInstr.cs` |
-| **Verified by** | `MicroOpSelectionTests` |
+| **Source** | `CodeGen/TargetCost.cs`, `Runtime/DosRuntime.Targeting.cs`, `Runtime/DosRuntime.Strings2.cs`, `Runtime/DosRuntime.ConstantInstr.cs`, `Backend/MachineEmitter.cs`, `Asm/Assembler.Instructions.cs`, `Ir/Passes/MemoryRoutineSpecialization.cs` |
+| **Verified by** | `MicroOpSelectionTests`, `O0339MemoryRoutineSpecializationTests`, `TargetCostTests` |
 | **Related** | [O0092](O0092-encoding-selection.md), [O0174](O0174-target-cost-models.md), [C0002](C0002-486-codegen.md) |
 | **Split from** | [O0092](O0092-encoding-selection.md) |
 
@@ -40,8 +40,10 @@ entry counts eleven decoded micro-ops versus two for DEC/JNZ.
   objective; all dialects and both optimizer modes must retain observable output.
 - **Should:** centralize the relative cost data in TargetCost, and use it in
   compiler-owned runtime sites with local proofs of legality.
-- **Could:** price additional candidate families as their emitters expose a legal
-  choice, including frame code, register saves and short fixed copies.
+- **Should:** price frame code, register saves and short fixed copies when
+  equivalent forms are available; retain the explicit form if legality is unknown.
+- **Could:** extend the cost table to further encodings as their emitters expose
+  legal alternatives. Decode-width scheduling is O0245.
 - **Won't:** rewrite explicit inline assembly, estimate wall-clock time, or
   introduce a global flags or register liveness pass here.
 

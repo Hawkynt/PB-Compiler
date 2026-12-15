@@ -76,8 +76,12 @@ branchless ABS that ships (`TryEmitBranchlessAbsIf`, O0249) does not ask
 where running both arms buys you a mispredict you might not have paid, whereas
 `cwd; xor ax,dx; sub ax,dx` is shorter *and* faster than the compare-and-branch it
 replaces on every tier. An idiom that wins everywhere needs no cost question.
-- `PreferLoopInstruction` — avoids the microcoded `LOOP` from the 486 up unless
-  size-bound.
+- `PreferLoopInstruction` and `PreferXlatInstruction` — O0244 prices compact
+  and decomposed sequences by target execution work, with byte-oriented fallback.
+  Live consumers are the certified counted loops and Horspool lookup in the DOS runtime.
+- `PreferLeaveInstruction` and `PreferAllRegisterSave` — select compact frame and
+  balanced register-save forms under SIZE where the emitter has proved legality.
+  The P6 scalar copy budget also derives from load/store micro-op counts.
 - `UnrollFactor(trip, bodyBytes)` — scales with the tier, clamps to the fetch
   window, and prefers a factor dividing the trip count. Backs O0129.
 - `AlignHotLoops` — the 16-byte hot-loop pad asks the model (speed objective on a
@@ -95,8 +99,8 @@ a pass acting on an answer does, and every such pass stays `Optimize`-gated.
 
 ## Still planned
 
-- A finer encoding-length / micro-op table for [O0092](O0092-encoding-selection.md)
-  and the decode-width scheduler ([O0245](O0245-decode-width-scheduling.md)).
+- Further encoding-length / micro-op entries for [O0092](O0092-encoding-selection.md)
+  beyond O0244's live cases, and the decode-width scheduler ([O0245](O0245-decode-width-scheduling.md)).
 - Cache and alignment penalty parameters for the access-merging family.
 - A cycle-estimate battery to regression-test the numbers —
   [O0177](O0177-cycle-estimate-battery.md).

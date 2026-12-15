@@ -239,6 +239,13 @@ public sealed partial class Assembler {
   /// <summary>O0244 compiler-owned word frame exit policy. Default is the 8086-safe explicit sequence.</summary>
   internal bool PreferLeaveInstruction { get; set; }
 
+  /// <summary>ENTER n,0: only a compiler-proven word frame with dead incoming arithmetic flags.</summary>
+  internal void AllocateWordFrame(ushort frameBytes) {
+    this.EmitByte(0xC8);
+    this.EmitWord(frameBytes);
+    this.EmitByte(0);
+  }
+
   internal void RestoreWordFrame() {
     if (this.PreferLeaveInstruction) {
       this.EmitByte(0xC9); // LEAVE (186+): SP = BP, then POP BP; flags unchanged.
