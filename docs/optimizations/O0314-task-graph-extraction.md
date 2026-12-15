@@ -4,8 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented — conservative hosted C/LLVM first slice; explicit `--parallel-loops` opt-in |
 | **Stage** | Whole-program, before the hosted middle end |
-| **Source** | `Ir/Passes/TaskGraphExtraction.cs`, `runtime/pbc_parallel.c` |
-| **Verified by** | `TaskGraphExtractionTests` |
+| **Source** | `Ir/Passes/TaskGraphExtraction.cs`, `Ir/Passes/TaskLoopRegions.cs`, `Ir/Analysis/IrLoopDependenceAnalysis.cs`, `runtime/pbc_parallel.c` |
+| **Verified by** | `TaskGraphExtractionTests`, `CBackendTests` |
 | **Related** | [O0161](O0161-function-summaries.md), [O0171](O0171-alias-analysis.md), [O0311](O0311-parallel-loop-versioning.md) |
 
 ## The idea
@@ -21,7 +21,10 @@ Adjacent direct SUB calls with proven disjoint writes, including calls with
 BYREF actuals that name statically known elements of ordinary integer globals.
 A callee may also access a constant offset from such an argument. For example,
 two calls operating on disjoint fixed ranges of one global array can be batched.
-Unknown/dynamic descriptors and standalone loop regions remain future extensions.
+Two consecutive canonical counted-loop regions can also be outlined as whole
+sequential tasks when their global memory footprints are disjoint. Unlike
+O0311, each task runs its own iterations in their original order.
+Unknown/dynamic descriptors remain future extensions.
 
 ## What it needs
 
@@ -52,12 +55,18 @@ Unknown/dynamic descriptors and standalone loop regions remain future extensions
   Reject unproven instructions, floating-point state and calls with results.
   The caller's other instructions delimit task regions, except rematerializable
   constant global address calculations. No caller-local SSA state is captured.
+- **Must:** recognize consecutive constant-count, single-entry/single-exit
+  loops with no intervening work, using O0172's affine in-bounds memory
+  footprints. Each loop has a wrap-free terminating counter, no observable
+  effects beyond its global integer accesses, no captured local values and no
+  escaping SSA results. Conflicting footprints, unknown ranges or effects,
+  taken block addresses and observable counters keep the original loops.
 - **Must:** retain sequential execution on every non-opted-in target; both
   hosted optimizer modes use the same legality check.
 - **Should:** preserve source order between batches and reuse O0311's
   existing `rt_parallel_for` ABI and implicit join. An ordinal selects one
   call in an outlined helper; no closure or additional runtime dependency.
-- **Could:** extend precise summaries to dynamic BYREF ranges, captures and loop regions.
+- **Could:** extend precise summaries to dynamic BYREF ranges, captures and more general control-flow regions.
 - **Won't (this slice):** speculate on unknown aliases, reorder observable
   I/O, introduce a general-purpose scheduler or parallelize native DOS.
 
@@ -78,6 +87,11 @@ Unknown/dynamic descriptors and standalone loop regions remain future extensions
 - Given two calls to the same BYREF procedure at distinct known elements,
   when extraction runs, then the helper reconstructs each original address;
   equal addresses or an unknown/out-of-bounds actual keep source order.
+
+- Given adjacent canonical loops with disjoint global footprints, when
+  extraction runs, then each entire loop executes once as a joined task, with
+  its own iteration order preserved. Given a possible cross-loop dependence,
+  neither loop is outlined.
 
 References: [LLVM Mod/Ref](https://llvm.org/docs/AliasAnalysis.html) (conservative
 call-site memory dependencies) and [OpenMP 5.2 worksharing-loop semantics](https://www.openmp.org/spec-html/5.2/openmpse66.html)
