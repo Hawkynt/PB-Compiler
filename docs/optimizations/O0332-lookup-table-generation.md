@@ -132,10 +132,31 @@ keeps its smaller per-domain-member budget. Both fail closed for a division faul
 at the operand width, including narrow signed minimum divided by minus one.
 O0025 produces the canonical signed spelling of the integer bit pattern.
 
+## Exact floating-point tables
+
+**Must:** given a pure user function with a finite integer domain (including a floating
+argument produced by the same direct integer-to-IEEE conversion at every dynamic call),
+when every reachable operation has an exact result at its declared precision and
+the returned binary32/binary64 values fit typed storage, then emit the typed lookup
+table and replace the calls. Intermediate binary80 values must be exactly representable
+as binary64; no approximation is introduced by the interpreter's value representation.
+The existing Extended80 arithmetic is used with both directed rounding modes to
+prove arithmetic exactness. Reject rounded intermediate results, subnormals, negative
+zero, ambiguous arithmetic zero, NaN/infinity, division by zero, unsupported operations,
+MBF encodings, unknown floating domains, or unrepresentable result storage. Float
+conversions must be exact and in range. No host transcendental library is used.
+
+**BDD:** given exact arithmetic and a proven byte domain, all entries agree with the
+mathematical oracle. Given an inexact division or unsupported domain, preserve the
+calls. Given floating tables disabled for the target, preserve the calls.
+
+O0343's explicitly approximate SPEED transcendental specialization remains independent.
+General rounded x87/MBF semantics and arbitrary floating domains are not assumed by
+this pass.
+
 ## Still planned
 
 - Floating-point tables once the evaluator can reproduce the runtime's exact FP
   semantics for arbitrary user functions; O0343 already owns its narrower
   proven-domain FP specialization path.
-- Share the bounded integer evaluator with O0025 after reconciling its folding
-  semantics; support additional operations only with equivalent runtime behavior.
+- Support additional operations only with equivalent runtime behavior.
