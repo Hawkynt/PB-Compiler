@@ -232,7 +232,12 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     name=$(basename "$t"); name="${name%.*}"
 
     # --- genuine oracle: compile AND run inside DOSBox ----------------------
-    cp "$t" "build/diff/$label/real/T.BAS"
+    if [ "$name" = "O0218" ] && [ -n "$interp" ]; then
+      # An interpreter returns to DOS with SYSTEM; compiled BASIC uses END.
+      sed 's/^100 END$/100 SYSTEM/' "$t" > "build/diff/$label/real/T.BAS"
+    else
+      cp "$t" "build/diff/$label/real/T.BAS"
+    fi
     rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE"
     {
       echo "[sdl]"
@@ -268,13 +273,13 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     fi
 
     # --- our compiler: compile on host, run inside DOSBox -------------------
-    cp "$t" "build/diff/$label/ours/T.BAS"
-    rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
+    if [ "$name" = "O0218" ] && [ -n "$interp" ]; then
+      sed 's/^100 END$/100 SYSTEM/' "$t" > "build/diff/$label/ours/T.BAS"
+    else
+      cp "$t" "build/diff/$label/ours/T.BAS"
+    fi
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
-    if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
-      echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
-    fi
     {
       echo "[sdl]"
       echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
@@ -288,21 +293,39 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "echo ok > DONE.TXT"
       echo "exit"
     } > "build/diff/$label/ours.conf"
-    if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
-      echo "FAIL  $label/$name (our EXE produced no RESULT.TXT)"
-      diff_capture_failure "$diagnosticsRoot/$label/$name/direct" \
-        "build/diff/$label/ours" "build/diff/$label/ours.conf"
-      fail=1; continue
-    fi
 
-    # --- compare -------------------------------------------------------------
-    if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
-      echo "PASS  $label/$name (identical to genuine $label)"
-    else
-      echo "FAIL  $label/$name (output differs from genuine $label)"
-      { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
-      fail=1
-    fi
+    # The portable O0218 case is checked against the same oracle in BOTH modes.
+    # Other corpus cases retain their existing dialect-default compilation.
+    local modes=("") mode directFailed=0
+    [ "$name" = "O0218" ] && modes=(--no-optimize --optimize)
+    for mode in "${modes[@]}"; do
+      local directFlags=("${flags[@]}") caseLabel="$label/$name"
+      if [ -n "$mode" ]; then
+        directFlags+=("$mode")
+        caseLabel="$caseLabel/${mode#--}"
+      fi
+      rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
+      if ! $PBC_OURS ${directFlags[@]+"${directFlags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
+        echo "FAIL  $caseLabel (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"
+        fail=1; directFailed=1; continue
+      fi
+      if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
+        echo "FAIL  $caseLabel (our EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$caseLabel/direct" \
+          "build/diff/$label/ours" "build/diff/$label/ours.conf"
+        fail=1; directFailed=1; continue
+      fi
+  
+      # --- compare -------------------------------------------------------------
+      if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
+        echo "PASS  $caseLabel (identical to genuine $label)"
+      else
+        echo "FAIL  $caseLabel (output differs from genuine $label)"
+        { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
+        fail=1
+      fi
+    done
+    [ "$directFailed" -eq 1 ] && continue
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the
@@ -375,10 +398,27 @@ for dir in tests/diff/*/; do
     if [ -n "$blocker" ]; then
       echo "SKIP  $dialect battery (${#dtests[@]} file(s)) - oracle cannot run here: $blocker"
     else
-      run_battery "$oracle" "$dialect" "${dtests[@]}"
+      run_battery "$oracle" "$dialect" "${dtests[@]}" tests/diff/O0218.BAS
     fi
   else
     echo "SKIP  $dialect battery (${#dtests[@]} file(s)) - no oracle in $oracle (stage the toolchain there to activate)"
+  fi
+done
+
+# These advertised PB dialects currently have no per-dialect oracle battery.
+# Run the portable O0218 case when a genuine command-line compiler is staged.
+for dialect in pb20 pb31 pb32; do
+  var="$(echo "$dialect" | tr '[:lower:]' '[:upper:]')_DIR"
+  oracle="${!var:-tools/$dialect}"
+  if [ -f "$oracle/PBC.EXE" ]; then
+    blocker=$(battery_blocker "tests/diff/$dialect" "$oracle")
+    if [ -n "$blocker" ]; then
+      echo "SKIP  $dialect/O0218 - oracle cannot run here: $blocker"
+    else
+      run_battery "$oracle" "$dialect" tests/diff/O0218.BAS
+    fi
+  else
+    echo "SKIP  $dialect/O0218 - no oracle in $oracle"
   fi
 done
 

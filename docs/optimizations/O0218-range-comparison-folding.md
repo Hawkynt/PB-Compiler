@@ -6,7 +6,7 @@
 | **Stage** | IR middle end |
 | **Source** | `Ir/Passes/RangeCheckElim.cs`; `Ir/Passes/KnownBitsSimplify.cs`; `Ir/Analysis/IrValueFacts.cs`; `Ir/Analysis/IrCongruenceAnalysis.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | battery `InvariantComparisonFolded`; `KnownBitsSimplifyTests`; `RangeComparisonFoldingTests`; `BackendDialectDifferentialTests.Run_GivenRangeInvariantComparisons_ThenBothModesMatchTheExpectedOutput` |
+| **Verified by** | battery `InvariantComparisonFolded`; `KnownBitsSimplifyTests`; `RangeComparisonFoldingTests`; `BackendDialectDifferentialTests.Run_GivenRangeInvariantComparisons_ThenBothModesMatchTheExpectedOutput`; `tests/diff/O0218.BAS` (both modes for each available dialect oracle) |
 | **Split from** | [O0016](O0016-value-fact-analysis.md) |
 
 ## What it is
