@@ -155,7 +155,7 @@ public static class StorageNarrowing {
     return true;
   }
 
-  private static IrType NarrowestInteger(IrType original, ValueRange range, int minimumIntegerBits) {
+  internal static IrType NarrowestInteger(IrType original, ValueRange range, int minimumIntegerBits) {
     if (range.IsTop || range.IsEmpty)
       return original;
 
