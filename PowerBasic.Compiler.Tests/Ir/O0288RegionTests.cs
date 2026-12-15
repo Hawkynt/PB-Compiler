@@ -126,23 +126,25 @@ public sealed class O0288RegionTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
-  [TestCase("rt_arr_alloc", "rt_arr_free", true)]
-  [TestCase("rt_arr_alloc_nz", "rt_arr_free", true)]
-  [TestCase("rt_arr_alloc_ptr", "rt_arr_free_ptr", true)]
-  [TestCase("rt_arr_alloc", "rt_arr_free_ptr", false)]
+  [TestCase("rt_arr_alloc", "rt_arr_free", true, false)]
+  [TestCase("rt_arr_alloc", "rt_arr_free", true, true)]
+  [TestCase("rt_arr_alloc_nz", "rt_arr_free", true, true)]
+  [TestCase("rt_arr_alloc_ptr", "rt_arr_free_ptr", true, true)]
+  [TestCase("rt_arr_alloc", "rt_arr_free_ptr", false, true)]
   public void Array_GivenMatchedLifetime_WhenRun_ThenOnlyMatchingReleaseSinks(
-      string allocator, string releaser, bool expected) {
+      string allocator, string releaser, bool expected, bool far) {
     var module = new IrModule("test");
     var condition = new IrArgument(IrType.I1, 0, "condition");
     var fn = module.AddFunction(new IrFunction("f", IrType.Void, [condition]));
-    var allocate = Runtime(module, allocator, IrType.Ptr, IrType.I32);
-    var release = Runtime(module, releaser, IrType.Void, IrType.Ptr, IrType.I32);
+    var pointerType = far ? IrType.FarPtr : IrType.Ptr;
+    var allocate = Runtime(module, allocator, pointerType, IrType.I32);
+    var release = Runtime(module, releaser, IrType.Void, pointerType, IrType.I32);
     var entry = fn.CreateBlock("entry");
     var rare = fn.CreateBlock("rare");
     var exit = fn.CreateBlock("exit");
     var b = new IrBuilder(entry);
     var count = IrBuilder.ConstI32(8);
-    var value = b.Call(IrType.Ptr, allocate, count);
+    var value = b.Call(pointerType, allocate, count);
     b.CondBr(condition, rare, exit);
     var reader = new IrBuilder(rare);
     reader.Store(IrBuilder.ConstI32(42), value);
