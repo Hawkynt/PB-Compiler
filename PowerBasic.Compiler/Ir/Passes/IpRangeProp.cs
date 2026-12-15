@@ -82,7 +82,7 @@ public static class IpRangeProp {
     var whole = ValueRange.OfType(parameter.Type);
     var joined = ValueRange.Bottom;
     foreach (var call in calls) {
-      if (index >= call.ArgCount || !Equals(parameter.Type, call.Args.ElementAt(index).Type)
+      if (index >= call.ArgCount || !Equals(parameter.Type, call.GetOperand(index + 1).Type)
           || call.Parent is not { Parent: { } caller } block || caller.HasErrorHandler || caller.HasInlineAsm)
         return whole;
 
@@ -91,7 +91,7 @@ public static class IpRangeProp {
         callers.Add(caller, ranges);
       }
 
-      var range = ranges?.RangeAt(call.Args.ElementAt(index), block) ?? whole;
+      var range = ranges?.RangeAt(call.GetOperand(index + 1), block) ?? whole;
       // Do not infer that a call cannot execute from an empty local answer.
       if (range.IsEmpty)
         return whole;

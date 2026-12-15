@@ -31,9 +31,10 @@ public sealed class IpRangePropTests {
 
     IpRangeProp.Run(module);
 
-    if (folds)
+    if (folds) {
       Assert.That(result.Value, Is.InstanceOf<IrConstantInt>());
-    else
+      Assert.That(((IrConstantInt)result.Value!).Value, Is.EqualTo(1));
+    } else
       Assert.That(result.Value, Is.InstanceOf<IrCmp>());
   }
 
@@ -72,6 +73,9 @@ public sealed class IpRangePropTests {
   [TestCase("export")]
   [TestCase("handler")]
   [TestCase("recursive")]
+  [TestCase("wrong type")]
+  [TestCase("missing")]
+  [TestCase("asm")]
   public void Ownership_GivenAnUnboundedOrUnseenCall_ThenTheComparisonRemains(string reason) {
     var (module, callee, main, result) = Program();
     Call(main, callee, Const(2));
@@ -90,6 +94,15 @@ public sealed class IpRangePropTests {
       case "handler":
         callee.HasErrorHandler = true;
         break;
+      case "wrong type":
+        Call(main, callee, new IrConstantInt(IrType.I32, 2));
+        break;
+      case "missing":
+        main.Entry!.InsertBefore(new IrCall(IrType.I1, callee, []), main.Entry.Terminator!);
+        break;
+      case "asm":
+        callee.HasInlineAsm = true;
+        break;
       case "recursive":
         var next = callee.Entry!.InsertBefore(
           new IrBinary(IrBinaryOp.Add, callee.Parameters[0], Const(1)), result);
@@ -100,6 +113,25 @@ public sealed class IpRangePropTests {
     IpRangeProp.Run(module);
 
     Assert.That(result.Value, Is.InstanceOf<IrCmp>());
+  }
+
+  [Test]
+  public void Guard_GivenAnUnknownArgumentOnABoundedEdge_ThenTheCallUsesThatEdgeRange() {
+    var (module, callee, main, result) = Program();
+    var unknown = main.AddParameter(new IrArgument(IrType.I16, 0, "unknown"));
+    var entry = main.Entry!;
+    entry.Terminator!.EraseFromParent();
+    var guarded = main.AddBlock(new IrBasicBlock("guarded"));
+    var done = main.AddBlock(new IrBasicBlock("done"));
+    entry.Append(new IrCondBr(entry.Append(new IrCmp(IrCmpPred.Slt, unknown, Const(10))), guarded, done));
+    guarded.Append(new IrCall(IrType.I1, callee, [unknown]));
+    guarded.Append(new IrBr(done));
+    done.Append(new IrRet());
+
+    IpRangeProp.Run(module);
+
+    Assert.That(result.Value, Is.InstanceOf<IrConstantInt>());
+    Assert.That(((IrConstantInt)result.Value!).Value, Is.EqualTo(1));
   }
 
   [Test]
