@@ -8,17 +8,19 @@ namespace PowerBasic.Compiler.Tests.Ir;
 public sealed class RecursiveArgumentEvolutionTests {
 
   private static (IrModule Module, IrFunction Function, IrArgument N, IrArgument Acc, IrArgument Ptr,
-      IrBasicBlock Body) Build(long? start, long limit = 1, long step = 1, bool guard = true) {
+      IrBasicBlock Body) Build(long? start, long limit = 1, long step = 1, bool guard = true,
+      IrType? type = null, IrCmpPred predicate = IrCmpPred.Sgt, bool baseOnTrue = false) {
     var module = new IrModule("recursion");
-    var n = new IrArgument(IrType.I16, 0, "n");
-    var acc = new IrArgument(IrType.I16, 1, "acc");
+    var n = new IrArgument(type ?? IrType.I16, 0, "n");
+    var acc = new IrArgument(n.Type, 1, "acc");
     var ptr = new IrArgument(IrType.Ptr, 2, "ptr");
     var fn = module.AddFunction(new IrFunction("Walk", IrType.Void, [n, acc, ptr]));
     var entry = fn.AddBlock(new IrBasicBlock("entry"));
     var body = fn.AddBlock(new IrBasicBlock("body"));
     var exit = fn.AddBlock(new IrBasicBlock("exit"));
-    var cmp = entry.Append(new IrCmp(IrCmpPred.Sgt, n, new IrConstantInt(n.Type, limit)));
-    entry.Append<IrInstruction>(guard ? new IrCondBr(cmp, body, exit) : new IrBr(body));
+    var cmp = entry.Append(new IrCmp(predicate, n, new IrConstantInt(n.Type, limit)));
+    entry.Append<IrInstruction>(guard
+      ? new IrCondBr(cmp, baseOnTrue ? exit : body, baseOnTrue ? body : exit) : new IrBr(body));
     var next = body.Append(new IrBinary(IrBinaryOp.Sub, n, new IrConstantInt(n.Type, step)));
     var sum = body.Append(new IrBinary(IrBinaryOp.Add, acc, n));
     var advance = body.Append(new IrGep(ptr, new IrConstantInt(IrType.I16, 2)));
@@ -43,6 +45,7 @@ public sealed class RecursiveArgumentEvolutionTests {
 
     Assert.Multiple(() => {
       Assert.That(facts.DepthFor(fn)?.MaxEdges(5), Is.EqualTo(4));
+      Assert.That(facts.DepthFor(fn)?.MaximumActivations, Is.EqualTo(5));
       Assert.That(facts.RangeFor(n), Is.EqualTo(new ValueRange(1, 5)));
       Assert.That(facts.RangeFor(acc), Is.EqualTo(new ValueRange(0, 20)));
       Assert.That(facts.RecurrenceFor(acc)?.Step, Is.SameAs(n));
@@ -51,6 +54,7 @@ public sealed class RecursiveArgumentEvolutionTests {
     });
   }
 
+  [TestCase(32767, 1, 32766)]
   [TestCase(0, 0, 0)]
   [TestCase(1, 1, 0)]
   [TestCase(5, 1, 4)]
@@ -78,6 +82,58 @@ public sealed class RecursiveArgumentEvolutionTests {
     var facts = new IrModuleAnalysisManager(module).Get(IrModuleAnalyses.RecursiveArgumentEvolution);
     Assert.That(facts.DepthFor(fn), Is.Null);
     Assert.That(facts.RangeFor(n), Is.EqualTo(ValueRange.OfType(n.Type)));
+  }
+
+  [Test]
+  public void Analyze_GivenAscendingCounter_ThenUpperGuardBoundsDepth() {
+    var (module, fn, n, _, _, _) = Build(0, 4, -1, predicate: IrCmpPred.Slt);
+    var facts = new IrModuleAnalysisManager(module).Get(IrModuleAnalyses.RecursiveArgumentEvolution);
+    Assert.That(facts.DepthFor(fn)?.MaximumEdges, Is.EqualTo(4));
+    Assert.That(facts.RangeFor(n), Is.EqualTo(new ValueRange(0, 4)));
+  }
+
+  [Test]
+  public void Analyze_GivenTheBaseCaseIsTheTrueArm_ThenTheFalseArmProvesDescent() {
+    var (module, fn, n, _, _, _) = Build(5, predicate: IrCmpPred.Sle, baseOnTrue: true);
+    var facts = new IrModuleAnalysisManager(module).Get(IrModuleAnalyses.RecursiveArgumentEvolution);
+    Assert.That(facts.DepthFor(fn)?.MaximumEdges, Is.EqualTo(4));
+    Assert.That(facts.RangeFor(n), Is.EqualTo(new ValueRange(1, 5)));
+  }
+
+  [Test]
+  public void Analyze_GivenUnsignedNonzeroGuard_ThenUnderflowIsExcluded() {
+    var (module, fn, n, _, _, _) = Build(65535, 0, type: IrType.U16, predicate: IrCmpPred.Ne);
+    var facts = new IrModuleAnalysisManager(module).Get(IrModuleAnalyses.RecursiveArgumentEvolution);
+    Assert.That(facts.DepthFor(fn)?.MaximumActivations, Is.EqualTo(65536));
+    Assert.That(facts.RangeFor(n), Is.EqualTo(new ValueRange(0, 65535)));
+  }
+
+  [Test]
+  public void Analyze_GivenSignednessMismatchedGuard_ThenDepthIsUnknown() {
+    var (module, fn, n, _, _, _) = Build(5, predicate: IrCmpPred.Ugt);
+    var facts = new IrModuleAnalysisManager(module).Get(IrModuleAnalyses.RecursiveArgumentEvolution);
+    Assert.That(facts.DepthFor(fn), Is.Null);
+    Assert.That(facts.RangeFor(n), Is.EqualTo(ValueRange.OfType(n.Type)));
+  }
+
+  [Test]
+  public void Analyze_GivenAccumulatorCanWrap_ThenItsRangeStaysUnknown() {
+    var (module, fn, _, acc, _, _) = Build(32767);
+    var facts = new IrModuleAnalysisManager(module).Get(IrModuleAnalyses.RecursiveArgumentEvolution);
+    Assert.That(facts.DepthFor(fn)?.MaximumEdges, Is.EqualTo(32766));
+    Assert.That(facts.RangeFor(acc), Is.EqualTo(ValueRange.OfType(acc.Type)));
+  }
+
+  [Test]
+  public void Fold_GivenUnsignedRangeAboveSignBit_ThenSignedComparisonIsNotFoldedAsUnsigned() {
+    var (module, fn, n, _, _, _) = Build(65535, 65533, type: IrType.U16, predicate: IrCmpPred.Ugt);
+    var entry = fn.Entry!;
+    var signed = entry.InsertBefore(new IrCmp(IrCmpPred.Sgt, n, new IrConstantInt(n.Type, 0)),
+      entry.Terminator!);
+    var analyses = new IrAnalysisManager(fn, new IrModuleAnalysisManager(module));
+    var ranges = analyses.Get(IrAnalyses.Ranges)!;
+    Assert.That(ranges.RangeOf(n), Is.EqualTo(new ValueRange(65533, 65535)));
+    Assert.That(ranges.Decide(signed, entry), Is.Null);
   }
 
   [Test]
