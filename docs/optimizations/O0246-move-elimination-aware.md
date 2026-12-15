@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Done — target-aware spill-free allocation comparison |
 | **Stage** | Register allocation |
+| **Source** | `Backend/LinearScanAllocator.cs`, `Backend/LinearScanAllocator.MoveCost.cs`, `CodeGen/TargetCost.cs` |
+| **Tests** | `O0246MoveEliminationTests`; `BackendDialectDifferentialTests` |
 | **Related** | [O0085](O0085-copy-coalescing.md), [O0092](O0092-encoding-selection.md), [O0174](O0174-target-cost-models.md) |
 | **Split from** | [O0092](O0092-encoding-selection.md) |
 
@@ -52,8 +54,25 @@ when a dword copy remains, then charge its bytes but no execution premium.
 Given the same program in every dialect, when compiled in both optimization
 modes, then execution must produce identical output.
 
-Reference: Intel 64 and IA-32 Architectures Optimization Reference Manual,
+Reference: [Intel 64 and IA-32 Architectures Optimization Reference Manual](https://cdrdv2-public.intel.com/821612/248966-Optimization-Reference-Manual-V1-050.pdf),
 248966-050, §3.5.1.12 (Zero-Latency MOV Instructions), and the existing assembler
 encoding rules. Intel documents the feature for Ivy Bridge, not the original
 Pentium Pro/P6; the 16-bit example in the idea above is illustrative only and
 does not qualify on that Intel implementation. No external code is reused.
+
+## Implementation
+
+`LinearScanAllocator.TryCoalesced` still uses the O0085 coalescer and the
+existing liveness, fixed-register and addressing constraints. Where a copy has
+been removed and there is an accumulator opportunity or explicit rename tuning,
+it compares the original and coalesced spill-free sweeps using the same loop
+residency preference. If the merged sweep does not fit, it first tries the
+unmerged sweep before starting the existing spiller. No changes are made to
+the unoptimized path.
+
+`TargetCost.HasRegisterMoveElimination` is an explicit opt-in on a supplied
+cost model; all existing CPU floors conservatively leave it off. A 32-bit
+copy costs three bytes in 16-bit code (operand-size prefix and opcode/ModRM);
+a byte/word copy costs two. The comparison is a relative cost, not a complete
+instruction-size or latency estimator. It does not predict downstream peephole
+rewrites, dynamic rename resource pressure or hardware timing.
