@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded SPEED-mode SSA joins; extended trace selection in progress |
+| **Status** | ✅ Implemented — bounded SPEED-mode SSA trace formation and tail duplication |
 | **Stage** | Mid-end + layout |
 | **Source** | [`TraceFormation`](../../PowerBasic.Compiler/Ir/Passes/TraceFormation.cs), [`IrMiddleEndPipeline`](../../PowerBasic.Compiler/Ir/Passes/IrMiddleEndPipeline.cs), [`TargetCost`](../../PowerBasic.Compiler/CodeGen/TargetCost.cs) |
-| **Tests** | [`TraceFormationTests`](../../PowerBasic.Compiler.Tests/Ir/TraceFormationTests.cs), [`TraceFormationObservableTests`](../../PowerBasic.Compiler.Tests/Backend/TraceFormationObservableTests.cs) |
+| **Tests** | [`TraceFormationTests`](../../PowerBasic.Compiler.Tests/Ir/TraceFormationTests.cs), [`TraceFormationObservableTests`](../../PowerBasic.Compiler.Tests/Backend/TraceFormationObservableTests.cs), [`trace-formation.bas`](../../tests/oracles/trace-formation.bas) in [`run-diff-tests.sh`](../../scripts/run-diff-tests.sh) |
 | **Related** | [O0104](O0104-block-placement.md), [O0105](O0105-hot-cold-splitting.md), [O0038](O0038-instruction-scheduling.md) |
 
 ## The idea
@@ -46,7 +46,7 @@ CSE cache at the merge unless `RetainPastMerge` applies.
   unconditional incoming edge (a removable jump). Reject parallel edges,
   indirect predecessors and natural-loop headers.
 - Rank eligible joins by observed incoming edge counts when an IR profile is
-  supplied, otherwise by the estimated incoming edge likelihoods. An
+  supplied through `IrModule.Profile`, otherwise by the estimated incoming edge likelihoods. An
   unconditional edge has probability one; a conditional edge leading away
   from an immediate return/unreachable alternative is favored, and otherwise
   the two outcomes have equal weight. Break ties in original block order.
@@ -54,30 +54,34 @@ CSE cache at the merge unless `RetainPastMerge` applies.
 - Resolve each join phi using its own incoming predecessor; clone instructions
   in their original order, including the terminator, into the arms, eliminating
   the join and all jumps to it from unconditional predecessors. Conditional
-  predecessors keep their other edge and branch directly to an edge-local copy. Return, unconditional and two-way conditional
-  tails are supported. Do not execute anything speculatively.
+  predecessors keep their other edge and branch directly to an edge-local
+  copy. Return, unconditional and two-way conditional tails are supported. Do not execute anything speculatively.
 - Repair successor phi edges and, for a sole unconditional continuation with
   no other predecessor, merge escaping definitions there. Decline other
   escaping definitions, loop-header joins, address-taken blocks, source-empty
   loops, opaque control flow, allocations and unsupported instructions.
 - Price each candidate with a target-dependent cap on extra non-phi IR
-  instructions (a code-size proxy, not an encoded-byte guarantee); multiply the body cost by the number of additional copies and count
-  extra terminators and continuation merge phis conservatively. Never duplicate under SIZE, in the
+  instructions (a code-size proxy, not an encoded-byte guarantee); multiply
+  the body cost by the number of additional copies and count extra terminators
+  and continuation merge phis conservatively. Never duplicate under SIZE, in the
   faithful pipeline, or when the budget is zero.
 - Leave valid SSA, including exact use lists; invalidate CFG/value analyses
   after changes and run before GVN so both extended arms are visible to CSE.
 
 ### Should
 
-- Choose deterministically in function block order; remove one join per accepted candidate. Do not select a join with only
-  conditional predecessors: splitting it would remove no unconditional jump. Use the existing IR cloning and verification infrastructure.
+- Break equally ranked candidates in function block order; remove one join per
+  accepted candidate. Do not select a join with only conditional predecessors:
+  splitting it would remove no unconditional jump. Use the existing IR cloning
+  and verification infrastructure.
 - Preserve output bytes in every dialect and both optimizer modes.
 
 ### Could / won't
 
 Arbitrary region cloning, indirect edges, all-conditional joins and general
 multi-exit SSA repair are outside this bounded implementation. O0104 can
-supply richer static estimates when available. No speculative instruction motion or new scheduler is needed.
+supply richer static estimates when available. No speculative instruction
+motion or new scheduler is needed.
 
 ## Behaviour (Given / When / Then)
 
@@ -98,11 +102,33 @@ supply richer static estimates when available. No speculative instruction motion
 - Given SIZE, balanced or faithful optimization, when the pipeline is built,
   then this growth transform is absent.
 
+## Now
+
+`TraceFormation` is part of the optimizing SPEED middle end before GVN.
+Unconditional predecessors physically receive the tail's instructions, so
+the previous join label and its incoming jump no longer interrupt the trace.
+For conditional edges the copy is placed immediately after its source block;
+the bypass remains unchanged. Repeated passes can extend eligible traces.
+
+`TargetCost.MaxTraceDuplicationInstructions` permits 2 additional IR operations
+on fetch-bound targets, 4 on the 386 and 6 on later targets; SIZE and balanced
+return zero. Targetless SPEED pipelines use the conservative default of 4.
+
+The structural tests exercise both incoming values, multi-predecessor
+joins, conditional edges and exits, use-list/dominance verification and
+profile selection. They also show a concrete GVN win: the two redundant
+multiplications are unavailable before duplication but removed afterward.
+The observable test compares faithful, balanced and SPEED output across
+the dialect enum. The differential harness additionally runs the shared
+fixture against every available genuine compiler/interpreter in faithful
+and SPEED modes; missing oracle toolchains retain the existing skip policy.
+
 ## References
 
 Hwu et al., [The superblock: An effective technique for VLIW and superscalar
 compilation](https://doi.org/10.1007/BF01205185), 1993, describes trace selection
-and tail duplication. LLVM's TailDuplicator (Apache-2.0 with LLVM exception)
+and tail duplication. LLVM's [TailDuplicator](https://llvm.org/docs/doxygen/classllvm_1_1TailDuplicator.html)
+(Apache-2.0 with LLVM exception)
 is a machine-IR reference for bounded duplication; its code is not reused.
 The SSA implementation derives from the local IrCloner and CFG invariants,
 not a translation of an external implementation. No dependency is added.
