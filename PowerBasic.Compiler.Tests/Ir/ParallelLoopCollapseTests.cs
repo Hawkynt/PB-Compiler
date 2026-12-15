@@ -6,11 +6,13 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class ParallelLoopCollapseTests {
 
-  private static (IrModule Module, IrBasicBlock Entry, IrBasicBlock Header, IrBasicBlock Exit) CreateNest(
+  internal static (IrModule Module, IrBasicBlock Entry, IrBasicBlock Header, IrBasicBlock Exit) CreateNest(
       int outerTrips, int innerTrips, bool overlap = false, bool liveCounters = false,
       bool capture = false, bool stepped = false) {
     var module = new IrModule("collapse");
     var destination = module.AddGlobal(new IrGlobalVariable("destination", IrType.I8) { Count = 16384 });
+    var finalOuter = module.AddGlobal(new IrGlobalVariable("finalOuter", IrType.I32));
+    var finalInner = module.AddGlobal(new IrGlobalVariable("finalInner", IrType.I32));
     var fn = module.AddFunction(new IrFunction("f", IrType.Void));
     var entry = fn.CreateBlock("entry");
     var outer = fn.CreateBlock("outer");
@@ -37,7 +39,8 @@ public sealed class ParallelLoopCollapseTests {
     var builder = new IrBuilder(body);
     IrValue row = stepped ? builder.Sub(C(first), i) : i;
     var index = overlap ? (IrValue)j : builder.Add(builder.Mul(row, C(innerTrips)), j);
-    builder.Store(new IrConstantInt(IrType.I8, 7), builder.Gep(root, index));
+    var value = builder.Add(builder.Mul(i, C(3)), j);
+    builder.Store(body.Append(new IrCast(IrCastOp.Trunc, value, IrType.I8)), builder.Gep(root, index));
     var nextJ = builder.Add(j, C(1));
     builder.Br(inner);
     var lb = new IrBuilder(latch);
@@ -52,8 +55,8 @@ public sealed class ParallelLoopCollapseTests {
       var carrier = outer.AppendPhi(new IrPhi(IrType.I32));
       carrier.AddIncoming(C(-1), entry);
       carrier.AddIncoming(j, latch);
-      eb.Store(i, destination);
-      eb.Store(carrier, destination);
+      eb.Store(i, finalOuter);
+      eb.Store(carrier, finalInner);
     }
     eb.Ret();
     Assert.That(IrVerifier.Verify(module), Is.Empty);
