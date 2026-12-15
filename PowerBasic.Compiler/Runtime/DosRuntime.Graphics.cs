@@ -53,6 +53,7 @@ public sealed partial class DosRuntime {
     var afterWalk = asm.DefineLabel();
     var plotArcPixel = asm.DefineLabel();
     var plotEllipseQuad = asm.DefineLabel();
+    var arcCoordinates = asm.DefineLabel();
 
     // Shared pixel plot for both the full-ellipse Bresenham walk and the parametric arc walk.
     // AX = x, BX = y; preserves SI and DI.
@@ -108,6 +109,36 @@ public sealed partial class DosRuntime {
     PlotQuad(true, true);
     asm.Ret();
 
+    // ST0 holds the angle and is preserved; return the rounded endpoint in the shared cells.
+    asm.MarkLabel(arcCoordinates);
+    asm.Fld(St.St0);                                       // x = cx + r*cos t (or r*cos(t)/aspect)
+    asm.Fcos();
+    {
+      var xScaled = asm.DefineLabel();
+      asm.Cmp(Mem.Byte(asm.Lbl("rt_arc_tall")), (Imm)0);
+      asm.Je(xScaled);
+      asm.Fdiv(Mem.Qword(asm.Lbl("rt_gaspect")));
+      asm.MarkLabel(xScaled);
+    }
+    asm.Fimul(Mem.Word(asm.Lbl("rt_gr")));
+    asm.Fiadd(Mem.Word(asm.Lbl("rt_gcx")));
+    asm.Fistp(Mem.Word(asm.Lbl("rt_gax")));
+
+    asm.Fld(St.St0);                                       // y = cy - r*sin(t)*min(aspect,1)
+    asm.Fsin();
+    {
+      var yScaled = asm.DefineLabel();
+      asm.Cmp(Mem.Byte(asm.Lbl("rt_arc_tall")), (Imm)0);
+      asm.Jne(yScaled);
+      asm.Fmul(Mem.Qword(asm.Lbl("rt_gaspect")));
+      asm.MarkLabel(yScaled);
+    }
+    asm.Fimul(Mem.Word(asm.Lbl("rt_gr")));
+    asm.Fchs();
+    asm.Fiadd(Mem.Word(asm.Lbl("rt_gcy")));
+    asm.Fistp(Mem.Word(asm.Lbl("rt_gay")));
+    asm.Ret();
+
     this.Arc = asm.MarkLabel("rt_arc");
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
@@ -116,10 +147,36 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.SI);
     asm.Push(Reg.DI);
 
+    // A negative endpoint denotes a solid radius, not a clockwise angle.
+    // Normalize its sign before unwrapping, but remember each request separately.
+    foreach (var (angle, spoke) in new[] {
+      ("rt_gastart", "rt_arc_start_spoke"), ("rt_gaend", "rt_arc_end_spoke"),
+    }) {
+      var nonnegative = asm.DefineLabel();
+      asm.Mov(Mem.Byte(asm.Lbl(spoke)), (Imm)0);
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl(angle), 6));
+      asm.Test(Reg.AX, (Imm)0x8000);
+      asm.Jz(nonnegative);
+      asm.And(Reg.AX, (Imm)0x7FFF);
+      asm.Cmp(Reg.AX, (Imm)0x401A);
+      asm.Jae(nonnegative);
+      asm.Mov(Mem.Word(asm.Lbl(angle), 6), Reg.AX);
+      for (var offset = 0; offset < 6; offset += 2)
+        asm.Or(Reg.AX, Mem.Word(asm.Lbl(angle), offset));
+      asm.Jz(nonnegative); // signed zero is still zero, not a radius
+      asm.Mov(Mem.Byte(asm.Lbl(spoke)), (Imm)1);
+      asm.MarkLabel(nonnegative);
+    }
+
     if (this.EnableTargetOptimizations) {
       var begin = asm.DefineLabel();
       var planar = asm.DefineLabel();
       asm.Mov(Mem.Byte(asm.Lbl("rt_planar_arc_active")), (Imm)0);
+      // The spoke uses the ordinary LINE entry, never a nested planar raster session.
+      asm.Cmp(Mem.Byte(asm.Lbl("rt_arc_start_spoke")), (Imm)0);
+      asm.Jne(begin);
+      asm.Cmp(Mem.Byte(asm.Lbl("rt_arc_end_spoke")), (Imm)0);
+      asm.Jne(begin);
 
       // Conservative, provably in-bounds ellipse/arc subset:
       // 0 <= aspect < 1, radius 1..230, and all possible rounded
@@ -304,32 +361,7 @@ public sealed partial class DosRuntime {
     asm.Sahf();
     asm.Ja(done);                                          // past the end angle
 
-    asm.Fld(St.St0);                                       // x = cx + r*cos t (or r*cos(t)/aspect)
-    asm.Fcos();
-    {
-      var xScaled = asm.DefineLabel();
-      asm.Cmp(Mem.Byte(asm.Lbl("rt_arc_tall")), (Imm)0);
-      asm.Je(xScaled);
-      asm.Fdiv(Mem.Qword(asm.Lbl("rt_gaspect")));
-      asm.MarkLabel(xScaled);
-    }
-    asm.Fimul(Mem.Word(asm.Lbl("rt_gr")));
-    asm.Fiadd(Mem.Word(asm.Lbl("rt_gcx")));
-    asm.Fistp(Mem.Word(asm.Lbl("rt_gax")));
-
-    asm.Fld(St.St0);                                       // y = cy - r*sin(t)*min(aspect,1)
-    asm.Fsin();
-    {
-      var yScaled = asm.DefineLabel();
-      asm.Cmp(Mem.Byte(asm.Lbl("rt_arc_tall")), (Imm)0);
-      asm.Jne(yScaled);
-      asm.Fmul(Mem.Qword(asm.Lbl("rt_gaspect")));
-      asm.MarkLabel(yScaled);
-    }
-    asm.Fimul(Mem.Word(asm.Lbl("rt_gr")));
-    asm.Fchs();
-    asm.Fiadd(Mem.Word(asm.Lbl("rt_gcy")));
-    asm.Fistp(Mem.Word(asm.Lbl("rt_gay")));
+    asm.Call(arcCoordinates);
 
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gax")));
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_gay")));
@@ -352,6 +384,30 @@ public sealed partial class DosRuntime {
     asm.MarkLabel(done);
     asm.Fstp(St.St0);                                      // drop t
     asm.MarkLabel(afterWalk);
+
+    var noSpokes = asm.DefineLabel();
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gr")), (Imm)0);
+    asm.Jle(noSpokes);
+    foreach (var (angle, spoke) in new[] {
+      ("rt_gastart", "rt_arc_start_spoke"), ("rt_gaend", "rt_arc_end_spoke"),
+    }) {
+      var skip = asm.DefineLabel();
+      asm.Cmp(Mem.Byte(asm.Lbl(spoke)), (Imm)0);
+      asm.Je(skip);
+      asm.Fld(Mem.Qword(asm.Lbl(angle)));
+      asm.Call(arcCoordinates);
+      asm.Fstp(St.St0);
+      foreach (var (source, target) in new[] {
+        ("rt_gcx", "rt_gx1"), ("rt_gcy", "rt_gy1"), ("rt_gax", "rt_gx2"), ("rt_gay", "rt_gy2"),
+      }) {
+        asm.Mov(Reg.AX, Mem.Word(asm.Lbl(source)));
+        asm.Mov(Mem.Word(asm.Lbl(target)), Reg.AX);
+      }
+      asm.Mov(Mem.Word(asm.Lbl("rt_gstyle")), (Imm)(-1));
+      asm.Call(this.Line);
+      asm.MarkLabel(skip);
+    }
+    asm.MarkLabel(noSpokes);
 
     // the last point referenced ends at the centre, as it does after a full CIRCLE
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gcx")));
@@ -382,8 +438,10 @@ public sealed partial class DosRuntime {
 
     asm.MarkLabel("rt_arc_turn");
     asm.Dq(Math.PI * 2);
-    asm.MarkLabel("rt_arc_tall");
-    asm.Db(0);
+    foreach (var cell in new[] { "rt_arc_tall", "rt_arc_start_spoke", "rt_arc_end_spoke" }) {
+      asm.MarkLabel(cell);
+      asm.Db(0);
+    }
     foreach (var cell in new[] { "rt_gax", "rt_gay" }) {
       asm.MarkLabel(cell);
       asm.Dw(0);
