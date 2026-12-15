@@ -51,6 +51,11 @@ public sealed partial class InstructionSelector {
         || update.Users.Count != 1 || !ReferenceEquals(update.Users[0], counter))
       return null;
 
+    // AddressInduction may have removed the last direct subscript use of the counter. Keep its
+    // established register-resident pointer stepping rather than changing the allocation of that loop.
+    if (header.Phis.Any(phi => phi.Type.IsPointer && phi.IncomingFrom(latch) is IrGep))
+      return null;
+
     // Other uses inside the natural loop include other phis, stores, calls and array subscripts.
     // They must see the actual BASIC induction value, not the private remaining-trip count.
     var observed = counter.Users.Where(user => !ReferenceEquals(user, test) && !ReferenceEquals(user, update))
