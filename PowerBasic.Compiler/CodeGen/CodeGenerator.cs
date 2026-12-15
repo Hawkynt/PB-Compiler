@@ -518,9 +518,11 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   /// </summary>
   private void EmitStringLiterals(Assembler asm) {
     var hosts = new List<(string Text, Label Label, List<(int Offset, Label Label)> Contained)>();
+    // Hot labels already bound in code are deliberately not hosts for cold literals.
+    var pending = this._stringLiterals.Where(literal => !literal.Value.IsBound);
     var ordered = this.Optimize
-      ? this._stringLiterals.OrderByDescending(literal => literal.Key.Length).ToList()
-      : this._stringLiterals.ToList();
+      ? pending.OrderByDescending(literal => literal.Key.Length).ToList()
+      : pending.ToList();
     foreach (var (text, label) in ordered) {
       var host = this.Optimize && text.Length > 0
         ? hosts.FindIndex(candidate => candidate.Text.Contains(text, StringComparison.Ordinal))

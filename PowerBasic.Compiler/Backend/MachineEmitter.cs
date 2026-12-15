@@ -153,7 +153,7 @@ public sealed class MachineEmitter {
       int[] paramOffsets, int paramBytes, Func<string, Label?>? resolveCallee = null,
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
-      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null) {
+      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null, Action<MBlock>? afterBlock = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // Register arguments are moved straight into their allocated registers when nothing needs them in
@@ -277,6 +277,7 @@ public sealed class MachineEmitter {
             emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
         else
           emitter.EmitInstruction(instr);
+      afterBlock?.Invoke(block);
     }
   }
 

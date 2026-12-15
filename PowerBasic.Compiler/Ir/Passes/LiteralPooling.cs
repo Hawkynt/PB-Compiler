@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -6,19 +8,28 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </summary>
 public static class LiteralPooling {
 
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, false);
+
+  public static int Run(IrModule module, bool placeHotLiterals) {
     ArgumentNullException.ThrowIfNull(module);
-    if (module.Functions.Any(function => function.HasInlineAsm))
+    var opaque = module.Functions.Any(function => function.HasInlineAsm);
+    if (!placeHotLiterals || opaque)
+      foreach (var global in module.Globals)
+        global.HotLiteralRegion = null;
+    if (opaque)
       return 0;
 
     var literals = module.Globals.Where(IsCandidate)
       .OrderByDescending(global => global.Bytes!.Length)
       .ThenBy(global => global.Name, StringComparer.Ordinal)
       .ToArray();
+    if (placeHotLiterals)
+      LiteralPoolPlacement.Classify(literals);
     var hosts = new List<IrGlobalVariable>();
     var removed = 0;
     foreach (var literal in literals) {
-      var host = hosts.FirstOrDefault(candidate => candidate.Bytes!.AsSpan().IndexOf(literal.Bytes!) >= 0);
+      var host = hosts.FirstOrDefault(candidate => candidate.HotLiteralRegion == literal.HotLiteralRegion
+        && candidate.Bytes!.AsSpan().IndexOf(literal.Bytes!) >= 0);
       if (host is null) {
         hosts.Add(literal);
         continue;

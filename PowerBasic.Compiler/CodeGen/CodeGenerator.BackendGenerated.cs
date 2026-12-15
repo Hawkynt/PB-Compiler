@@ -225,7 +225,8 @@ public sealed partial class CodeGenerator {
       X86ProductionEmitter.EmitFunction(this._asm, generated.MachineProduct,
         generated.StackLayout.ParameterOffsets, cleanupBytes, this.CalleeLabel, this.DataCellOf,
         alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: generated.ElideFrame,
-        registerSpills: [.. generated.StackLayout.Spills], emitInlineAsm: this.EmitRoutedInlineAsm);
+        registerSpills: [.. generated.StackLayout.Spills], emitInlineAsm: this.EmitRoutedInlineAsm,
+        afterBlock: this.HotLiteralPoolsAfter(generated.MachineProduct));
       this._backendEmittedNames.Add(generated.Ir.Name);
     }
   }

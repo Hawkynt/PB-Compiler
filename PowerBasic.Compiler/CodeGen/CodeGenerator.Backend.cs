@@ -4,6 +4,7 @@ using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.Targets;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax.Ast;
 
@@ -269,7 +270,8 @@ public sealed partial class CodeGenerator {
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
       packVideoStores: model.PackVideoStores,
-      legalizeQwords: true);
+      legalizeQwords: true,
+      placeHotLiterals: module.OwnsProcedureAbi && LiteralPoolPlacement.CanPlace(module));
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the
@@ -651,7 +653,8 @@ public sealed partial class CodeGenerator {
       asm => {
         asm.Mov(Asm.Reg.AL, (Asm.Imm)0);
         asm.Jmp(this._rt.Exit);
-      }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm);
+      }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm,
+      afterBlock: this.HotLiteralPoolsAfter(machine));
     this._backendEmittedNames.Add("main");
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
@@ -1269,7 +1272,7 @@ public sealed partial class CodeGenerator {
     var spillRegs = irLayoutSpills?.ToArray() ?? RegisterSpillOrder(proc, convention);
     X86ProductionEmitter.EmitFunction(asm, machine, paramOffsets, calleeCleanupBytes, this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
-      emitInlineAsm: this.EmitRoutedInlineAsm);
+      emitInlineAsm: this.EmitRoutedInlineAsm, afterBlock: this.HotLiteralPoolsAfter(machine));
     this._backendEmittedNames.Add(proc.Name);
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();

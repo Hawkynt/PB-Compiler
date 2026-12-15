@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Backend.X86Native;
 
@@ -32,6 +33,7 @@ public static partial class X86NativeCompiler {
         this.PreserveHandler(save: true);
         foreach (var block in function.Blocks)
           this._blocks.Add(block, this._asm.NewLabel($"{function.Name}.{block.Label}"));
+        var pools = LiteralPoolPlacement.ForFunction(function, module._globals.Keys);
         for (var i = 0; i < function.Blocks.Count; ++i) {
           var block = function.Blocks[i];
           this._next = i + 1 < function.Blocks.Count ? function.Blocks[i + 1] : null;
@@ -42,6 +44,9 @@ public static partial class X86NativeCompiler {
               continue;
             this.Lower(block, instructions[j]);
           }
+          if (pools.TryGetValue(block, out var literals))
+            foreach (var literal in literals)
+              this._asm.TextBytes(module._globals[literal], literal.Bytes!);
         }
       }
 

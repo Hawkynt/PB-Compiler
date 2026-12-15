@@ -14,6 +14,7 @@ public static partial class Mos6502Compiler {
     private readonly Dictionary<IrFunction, M6502Label> _entries = [];
     private readonly Dictionary<IrFunction, Frame> _frames = [];
     private readonly Dictionary<IrGlobalVariable, M6502Label> _globals = [];
+    private readonly HashSet<IrGlobalVariable> _placedLiterals = [];
     private readonly Dictionary<IrFunction, int> _cycleOf = [];
     private readonly HashSet<IrFunction> _recursive = [];
     private readonly List<List<IrFunction>> _cyclesCalleesFirst = [];
@@ -190,7 +191,8 @@ public static partial class Mos6502Compiler {
         this._asm.Bind(label);
         this._asm.Bytes(bytes);
       }
-      foreach (var (global, label) in this._globals.Where(pair => !IsUninitialized(pair.Key))) {
+      foreach (var (global, label) in this._globals.Where(pair => !IsUninitialized(pair.Key)
+          && !this._placedLiterals.Contains(pair.Key))) {
         this._asm.Bind(label);
         this._asm.Bytes(InitialBytes(global));
       }
