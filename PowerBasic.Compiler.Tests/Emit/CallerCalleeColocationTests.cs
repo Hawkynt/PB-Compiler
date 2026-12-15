@@ -11,6 +11,7 @@ public sealed class CallerCalleeColocationTests {
     var unit = CreateUnit();
     var profile = new PostLinkProfile();
     profile.AddCallCount(new("Caller", 1), new("Callee", 0), 100);
+    profile.AddEdgeCount(new("Caller", 1), new("Caller", 2), 99);
     var baseline = new Linker().Link(unit);
     var linker = new Linker();
     linker.UsePostLinkProfile(profile);
@@ -47,6 +48,34 @@ public sealed class CallerCalleeColocationTests {
     var profile = new PostLinkProfile();
     profile.AddCallCount(new("Caller", stale ? 0 : 1), new("Callee", 0), callHeat);
     profile.AddEdgeCount(new("Caller", 1), new("Caller", 2), cfgHeat);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+
+    var baseline = new Linker().Link(unit);
+    var linked = linker.Link(unit);
+
+    Assert.That(linked.Code, Is.EqualTo(baseline.Code));
+    Assert.That(linked.ResolvedExports, Is.EqualTo(baseline.ResolvedExports));
+  }
+
+  [Test]
+  public void Link_GivenRetainedShortBranchWouldOverflow_ThenDeclinesInterproceduralLayout() {
+    var unit = CreateUnit();
+    // Entry contains a retained short jump to the continuation. Moving a large callee
+    // between this instruction and the continuation would exceed the signed-byte range.
+    unit.Code = [0xEB, 3, 0xE8, 17, 0, .. unit.Code[4..], .. new byte[128]];
+    unit.Fragments.Clear();
+    unit.Fragments.Add(new("Caller", 0, 0, 2, 2, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Caller", 1, 2, 3, 3, PbuFragmentControlKind.Unconditional, 2, -1, 0, [2]));
+    unit.Fragments.Add(new("Caller", 2, 5, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Caller", 3, 6, 16, 16, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Callee", 0, 22, 129, 129, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Exports[1] = unit.Exports[1] with { CodeOffset = 22 };
+    unit.RelativeFixups.Clear();
+    unit.RelativeFixups.Add(new(0, 2, PbuRelativeFixupKind.Jump, 0, 5));
+    unit.RelativeFixups.Add(new(2, 3, PbuRelativeFixupKind.Call, 0, 22));
+    var profile = new PostLinkProfile();
+    profile.AddCallCount(new("Caller", 1), new("Callee", 0), 100);
     var linker = new Linker();
     linker.UsePostLinkProfile(profile);
 
