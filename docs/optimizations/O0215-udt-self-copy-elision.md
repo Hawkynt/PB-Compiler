@@ -21,8 +21,9 @@ The IR implementation must remove a non-volatile raw record copy when its
 source and destination have provably identical storage addresses. SSA value
 numbering can establish identity after inlining or specialization; constant
 byte offsets may also prove identity. The address evaluations themselves are
-not removed by this rule: observable calls and bounds checks remain. Unknown
-or far/paged storage identities remain conservative. The existing aggregate
+not removed by this rule: observable calls and bounds checks remain. A shared
+SSA address in the ordinary far-array heap also qualifies. Unknown or explicit
+segmented/paged storage identities remain conservative. The existing aggregate
 scalarization pass runs to a fixed point with GVN, before late copy expansion.
 The lowering records ownership-sensitive copies on the call; cloning and IR
 unit version 5 preserve that flag. Earlier unit versions remain readable but

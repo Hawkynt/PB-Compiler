@@ -66,6 +66,32 @@ public sealed class O0215UdtSelfCopyTests {
     });
   }
 
+  [TestCase(true, 0)]
+  [TestCase(false, 1)]
+  public void Scalarization_GivenOpaqueAddress_ThenOnlyTypedFarHeapIdentityElides(bool isFarHeap, int expected) {
+    var pointerType = isFarHeap ? IrType.FarPtr : IrType.Ptr;
+    var fn = new IrFunction("probe", IrType.Void);
+    var addressProvider = new IrFunction("address_provider", pointerType);
+    var copy = new IrFunction(_MEMCPY, IrType.Void, [
+      new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1),
+      new IrArgument(IrType.I32, 2), new IrArgument(IrType.I1, 3),
+    ]);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var address = b.Gep(b.Call(pointerType, addressProvider), IrBuilder.ConstI32(8));
+    b.Call(IrType.Void, copy, address, address, IrBuilder.ConstI32(8), IrBuilder.ConstBool(false));
+    b.Ret();
+
+    AggregateBlockScalarization.Run(fn);
+    Dce.Run(fn);
+
+    Assert.Multiple(() => {
+      Assert.That(Copies(fn), Is.EqualTo(expected));
+      Assert.That(fn.AllInstructions.OfType<IrCall>().Count(c => ReferenceEquals(c.Callee, addressProvider)),
+        Is.EqualTo(1));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
   [Test]
   public void Pipeline_GivenPlainRecordAfterUnitRoundTrip_ThenElidesItsSelfCopy() {
     var module = Lower(_POINT + "DIM p AS Point\np = p\nPRINT p.X\nEND");

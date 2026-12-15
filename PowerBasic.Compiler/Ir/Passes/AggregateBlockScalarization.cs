@@ -68,7 +68,7 @@ public static class AggregateBlockScalarization {
     var destination = args[0];
     var source = args[1];
     // O0215: unlike scalar replacement, an identical-address copy needs no field layout.
-    // Keep ownership-sensitive copies and opaque/far addresses; a common base alone proves nothing.
+    // Keep ownership-sensitive copies and opaque/segmented addresses; a common base alone proves nothing.
     if (SameStableAddress(destination, source)) {
       if (call.PreserveSelfCopy)
         return false;
@@ -116,6 +116,11 @@ public static class AggregateBlockScalarization {
   }
 
   private static bool SameStableAddress(IrValue destination, IrValue source) {
+    // The dedicated far-heap address space denotes ordinary array storage, not a mapped
+    // EMS window or an explicit segment:offset address. An identical SSA value suffices there.
+    if (ReferenceEquals(destination, source) && destination.Type.IsFarPointer)
+      return true;
+
     var identities = new IrPointerIdentityAnalysis();
     if (identities.TryResolve(destination) is not { } target)
       return false;
