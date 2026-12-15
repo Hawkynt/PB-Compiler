@@ -19,7 +19,8 @@ label; RESUME can jump back to a statement boundary in the same frame.
 
 - Classify landing blocks named by `rt_onerr_arm` and regions reachable only
   from those landings as cold. Ignore synthetic never-taken verifier edges when
-  finding normal reachability. Treat other address-taken blocks as possible entries.
+  finding normal reachability. Follow RESUME statement boundaries from the path
+  that publishes them; treat other address-taken blocks as possible entries.
 - Classify conditional nonreturning `rt_error` stubs, including bounds, overflow,
   numeric checks and exceptional re-raise. Do not infer coldness from user label
   spelling or unconditional ERROR statements.

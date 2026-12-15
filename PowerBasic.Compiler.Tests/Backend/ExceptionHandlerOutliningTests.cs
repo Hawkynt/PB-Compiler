@@ -33,6 +33,55 @@ public sealed class ExceptionHandlerOutliningTests {
   }
 
   [Test]
+  public void GivenHandlerLocalResumeBoundary_WhenClassified_ThenTheHandlerRemainsCold() {
+    var arm = new IrFunction("rt_onerr_arm", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
+    var mark = new IrFunction("rt_resume_mark", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1)]);
+    var function = new IrFunction("main", IrType.Void) { HasErrorHandler = true };
+    var entry = function.CreateBlock("entry");
+    var normal = function.CreateBlock("normal");
+    var handler = function.CreateBlock("handler");
+    var continuation = function.CreateBlock("handler.next");
+    entry.Append(new IrCall(IrType.Void, arm, [new IrBlockAddress(handler)]));
+    entry.Append(new IrCondBr(new IrConstantInt(IrType.I1, 0), handler, normal));
+    normal.Append(new IrCall(IrType.Void, mark, [new IrBlockAddress(normal), new IrBlockAddress(handler)]));
+    normal.Append(new IrRet());
+    handler.Append(new IrCall(IrType.Void, mark, [new IrBlockAddress(handler), new IrBlockAddress(continuation)]));
+    handler.Append(new IrBr(continuation));
+    continuation.Append(new IrRet());
+
+    Assert.That(ExceptionHandlerOutlining.Classify(function), Is.EquivalentTo(new[] { handler, continuation }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void GivenHandler_WhenMachineLowered_ThenOnlyOptimizedModeMarksTheLanding(bool optimize) {
+    var module = new IrModule("T");
+    var arm = module.AddFunction(new IrFunction("rt_onerr_arm", IrType.Void, [new IrArgument(IrType.Ptr, 0)]));
+    var function = module.AddFunction(new IrFunction("main", IrType.Void) { HasErrorHandler = true });
+    var entry = function.CreateBlock("entry");
+    var handler = function.CreateBlock("handler");
+    var normal = function.CreateBlock("normal");
+    entry.Append(new IrCall(IrType.Void, arm, [new IrBlockAddress(handler)]));
+    entry.Append(new IrCondBr(new IrConstantInt(IrType.I1, 0), handler, normal));
+    handler.Append(new IrRet());
+    normal.Append(new IrRet());
+
+    var target = new SelectionTarget(Optimize: optimize);
+    Assert.That(IrMachinePipeline.TryLowerFunction(function, target, out var lowered, out var reason),
+      Is.True, reason);
+    var machine = lowered!.Function;
+    Assert.Multiple(() => {
+      Assert.That(machine.Blocks[0].Label, Is.EqualTo(entry.Label));
+      Assert.That(machine.Blocks.Single(block => block.Label == handler.Label).IsExceptionCold, Is.EqualTo(optimize));
+      Assert.That(machine.AllInstructions.SelectMany(instruction => instruction.Operands)
+        .OfType<MOperand.BlockOffset>().Select(offset => offset.Block), Does.Contain(handler.Label));
+      if (optimize)
+        Assert.That(machine.Blocks[^1].Label, Is.EqualTo(handler.Label));
+    });
+  }
+
+  [Test]
   public void GivenConditionalRaise_WhenClassified_ThenOnlyTheTrapIsCold() {
     var raise = new IrFunction("rt_error", IrType.Void, [new IrArgument(IrType.I32, 0)]);
     var flag = new IrArgument(IrType.I1, 0);

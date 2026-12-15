@@ -14,9 +14,22 @@ public static class ExceptionHandlerOutlining {
     var landings = new HashSet<IrBasicBlock>();
     var normalEntries = new HashSet<IrBasicBlock> { entry };
     var syntheticEdges = new HashSet<(IrBasicBlock Source, IrBasicBlock Target)>();
+    var resumeEdges = new Dictionary<IrBasicBlock, List<IrBasicBlock>>();
+    var addressTaken = new HashSet<IrBasicBlock>();
     foreach (var block in function.Blocks) {
       foreach (var instruction in block.Instructions) {
         foreach (var address in instruction.Operands.OfType<IrBlockAddress>()) {
+          addressTaken.Add(address.Block);
+          // A resume boundary belongs to the path that publishes it, not to an arbitrary
+          // ordinary entry. In particular a CATCH can publish its own statement boundaries.
+          if (CallsRuntime(instruction, "rt_resume_mark")) {
+            if (block.Instructions.Count == 2 && block.Terminator is IrRet { Value: null })
+              continue; // a bare RETURN after the marker cannot fault and resume past the return
+            if (!resumeEdges.TryGetValue(block, out var targets))
+              resumeEdges.Add(block, targets = []);
+            targets.Add(address.Block);
+            continue;
+          }
           if (!CallsRuntime(instruction, "rt_onerr_arm")) {
             normalEntries.Add(address.Block);
             continue;
@@ -36,12 +49,14 @@ public static class ExceptionHandlerOutlining {
       }
     }
 
-    var normal = Reachable(normalEntries, syntheticEdges);
-    var cold = Reachable(landings, syntheticEdges);
-    cold.ExceptWith(normal);
+    var cold = new HashSet<IrBasicBlock>();
+    if (landings.Count != 0) {
+      cold = Reachable(landings, syntheticEdges, resumeEdges);
+      cold.ExceptWith(Reachable(normalEntries, syntheticEdges, resumeEdges));
+    }
 
     foreach (var block in function.Blocks)
-      if (!normalEntries.Contains(block) && IsConditionalTrap(block))
+      if (!normalEntries.Contains(block) && !addressTaken.Contains(block) && IsConditionalTrap(block))
         cold.Add(block);
 
     cold.Remove(entry);
@@ -59,7 +74,8 @@ public static class ExceptionHandlerOutlining {
          && !ReferenceEquals(branch.IfTrue, branch.IfFalse));
 
   private static HashSet<IrBasicBlock> Reachable(IEnumerable<IrBasicBlock> roots,
-      HashSet<(IrBasicBlock Source, IrBasicBlock Target)> syntheticEdges) {
+      HashSet<(IrBasicBlock Source, IrBasicBlock Target)> syntheticEdges,
+      Dictionary<IrBasicBlock, List<IrBasicBlock>> resumeEdges) {
     var seen = new HashSet<IrBasicBlock>();
     var pending = new Stack<IrBasicBlock>(roots);
     while (pending.TryPop(out var block)) {
@@ -68,6 +84,9 @@ public static class ExceptionHandlerOutlining {
       foreach (var successor in block.Successors)
         if (!syntheticEdges.Contains((block, successor)))
           pending.Push(successor);
+      if (resumeEdges.TryGetValue(block, out var targets))
+        foreach (var target in targets)
+          pending.Push(target);
     }
     return seen;
   }
