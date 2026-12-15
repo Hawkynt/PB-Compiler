@@ -1,0 +1,83 @@
+using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.CodeGen;
+
+namespace PowerBasic.Compiler.Tests.CodeGen;
+
+[TestFixture]
+public sealed class CacheLinePlacementTests {
+  [TestCase(13, 4, 3)]
+  [TestCase(12, 4, 0)]
+  [TestCase(16, 4, 0)]
+  [TestCase(11, 6, 0)]
+  [TestCase(15, 1, 0)]
+  [TestCase(15, 17, 0)]
+  public void Assemble_GivenEntrySpan_ThenPadsOnlyAffordableStraddles(int offset, int length, int expected) {
+    var asm = new Assembler { CacheLineBoundary = 16 };
+    asm.Db(new byte[offset]);
+    var entry = asm.MarkLabel("entry");
+    asm.Db(new byte[length]);
+    var end = asm.MarkLabel("end");
+    asm.TrackCacheLineEntry(entry, end);
+
+    var image = asm.ToArray();
+
+    Assert.Multiple(() => {
+      Assert.That(entry.Position, Is.EqualTo(offset + expected));
+      Assert.That(image.Length, Is.EqualTo(offset + length + expected));
+      Assert.That(image.Skip(offset).Take(expected), Is.All.EqualTo((byte)0x90));
+      Assert.That(asm.CacheLinePaddingBytes, Is.EqualTo(expected));
+    });
+  }
+
+  [Test]
+  public void Assemble_GivenRelaxedBranch_ThenUsesFinalOffsetAndRemapsAbsoluteReference() {
+    var asm = new Assembler { CacheLineBoundary = 16, EnableJumpRelaxation = true };
+    var entry = asm.Lbl("entry");
+    asm.Jmp(entry);
+    asm.Db(new byte[11]);
+    asm.MarkLabel(entry);
+    asm.Db(0xB8, 0x34, 0x12, 0x90);
+    asm.TrackCacheLineEntry(entry, asm.MarkLabel("end"));
+    asm.Dw(entry);
+
+    var image = asm.ToArray();
+
+    Assert.Multiple(() => {
+      Assert.That(entry.Position, Is.EqualTo(16));
+      Assert.That(image[..2], Is.EqualTo(new byte[] { 0xEB, 14 }));
+      Assert.That(image[13..16], Is.EqualTo(new byte[] { 0x90, 0x90, 0x90 }));
+      Assert.That(image[16..20], Is.EqualTo(new byte[] { 0xB8, 0x34, 0x12, 0x90 }));
+      Assert.That(image[20..], Is.EqualTo(new byte[] { 16, 0 }));
+      Assert.That(asm.ToArray(), Is.EqualTo(image), "finalization is idempotent");
+    });
+  }
+
+  [Test]
+  public void Assemble_GivenShortBranchAtLimit_ThenRejectsNudge() {
+    var other = new Assembler { CacheLineBoundary = 16, EnableJumpRelaxation = true };
+    var destination = other.Lbl("destination");
+    other.Jmp(destination);
+    other.Db(new byte[11]);
+    var entry = other.MarkLabel("entry");
+    other.Db(0xB8, 0x34, 0x12, 0x90);
+    other.TrackCacheLineEntry(entry, other.MarkLabel("end"));
+    other.Db(new byte[112]);
+    other.MarkLabel(destination);
+    other.Db(0xC3);
+
+    var image = other.ToArray();
+
+    Assert.Multiple(() => {
+      Assert.That(image[..2], Is.EqualTo(new byte[] { 0xEB, 127 }));
+      Assert.That(entry.Position, Is.EqualTo(13));
+      Assert.That(other.CacheLinePaddingBytes, Is.Zero);
+    });
+  }
+
+  [TestCase(CpuTier.I80386, CostObjective.Speed, 0)]
+  [TestCase(CpuTier.I80486, CostObjective.Size, 0)]
+  [TestCase(CpuTier.I80486, CostObjective.Speed, 16)]
+  [TestCase(CpuTier.Pentium, CostObjective.Speed, 32)]
+  public void Target_GivenCpuAndObjective_ThenReportsCacheLineBytes(CpuTier tier, CostObjective objective, int bytes)
+    => Assert.That(new TargetCost(tier, objective).CacheLineEntryBytes, Is.EqualTo(bytes));
+}
