@@ -8,16 +8,15 @@ namespace PowerBasic.Compiler.Ir;
 /// emulated as a run of 16-bit words, low word first.
 ///
 /// <para>
-/// A wide integer is never a VALUE. It has no IR type - <see cref="IrTypeMapper"/> maps the scalars and
-/// nothing else - so its storage is an <c>i16 x Words</c> alloca, standing where a <c>UdtType</c>'s
-/// byte buffer would, and an expression is computed into words in memory: each operand into a frame
-/// cell of the operation's type, the operation into the destination (or into a cell of its own type,
-/// then fitted to the destination as an assignment fits it).
+/// The storage is an <c>i16 x Words</c> alloca, so source conversions and decimal formatting can
+/// access the same words on all targets. Modular binary arithmetic is expressed as typed SSA
+/// loads, operations and stores. The portable backend boundary legalizes these using the same
+/// word routines; LLVM can retain the types and operations directly.
 /// </para>
 /// <para>
-/// Every operation is a call to a loop in <see cref="WideIntegerHelpers"/>: add and subtract with the
-/// carry taken in 32 bits, the bitwise operators, multiply, divide with remainder, compare, shift, copy
-/// with extension and the decimal form. They are ordinary IR functions defined in the module, so x86-16,
+/// <see cref="WideIntegerHelpers"/> implements arithmetic, compare, shift, copy with extension
+/// and decimal formatting for targets without native wide arithmetic. BASIC division and shifts
+/// retain their explicit helper calls for their language-specific exceptional cases. They are ordinary IR functions defined in the module, so x86-16,
 /// x86-32, x64, the 6502, C and LLVM compile them like the program's own procedures and no runtime
 /// carries them; one loop per operation, rather than one store per word, is what keeps a program that
 /// uses an INT512 inside a 6502's memory. Wide integers are pb36-only, so no genuine compiler is an
@@ -131,17 +130,22 @@ public sealed partial class IrLowering {
         this.LowerWideInto(binary.Left, left, type);
         this.LowerWideInto(binary.Right, right, type);
         switch (binary.Op) {
-          case BinaryOp.Add or BinaryOp.Subtract:
-            this._b.Call(IrType.Void, WideIntegerHelpers.AddSub(this._module!), result, left, right, words,
-              new IrConstantInt(IrType.I16, binary.Op == BinaryOp.Subtract ? 1 : 0));
+          case BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply
+              or BinaryOp.And or BinaryOp.Or or BinaryOp.Xor: {
+            var irType = IrType.Integer(type.ByteSize * 8, type.Signed);
+            var op = binary.Op switch {
+              BinaryOp.Add => IrBinaryOp.Add,
+              BinaryOp.Subtract => IrBinaryOp.Sub,
+              BinaryOp.Multiply => IrBinaryOp.Mul,
+              BinaryOp.And => IrBinaryOp.And,
+              BinaryOp.Or => IrBinaryOp.Or,
+              _ => IrBinaryOp.Xor,
+            };
+            var a = this._b.Load(irType, left);
+            var b = this._b.Load(irType, right);
+            this._b.Store(this._b.Binary(op, a, b), result);
             return;
-          case BinaryOp.And or BinaryOp.Or or BinaryOp.Xor:
-            this._b.Call(IrType.Void, WideIntegerHelpers.BitOp(this._module!), result, left, right, words,
-              new IrConstantInt(IrType.I16, binary.Op switch { BinaryOp.And => 0, BinaryOp.Or => 1, _ => 2 }));
-            return;
-          case BinaryOp.Multiply:
-            this._b.Call(IrType.Void, WideIntegerHelpers.Mul(this._module!), result, left, right, words);
-            return;
+          }
           case BinaryOp.IntegerDivide or BinaryOp.Modulo: {
             var other = this.WideTemp(type);
             var (quotient, remainder) = binary.Op == BinaryOp.IntegerDivide ? (result, other) : (other, result);
