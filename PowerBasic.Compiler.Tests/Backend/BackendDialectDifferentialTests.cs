@@ -81,4 +81,37 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenWordArrayCopy_ThenBothModesPreserveContentsAndCounter(Dialect dialect) {
+    const string source = """
+      10 DIM A%(100), B%(100)
+      20 A%(3) = -12345
+      30 A%(97) = 23456
+      40 B%(2) = 17
+      50 B%(98) = -19
+      60 FOR I% = 3 TO 97
+      70 B%(I%) = A%(I%)
+      80 NEXT I%
+      90 PRINT B%(2); B%(3); B%(50); B%(97); B%(98); I%
+      100 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true, OptimizeSpeed = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "17", "-12345", "0", "23456", "-19", "98" }));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+      Assert.That(optimized.BackendRoutedNames, Does.Contain("main"));
+    });
+  }
 }
