@@ -224,23 +224,24 @@ public sealed class RoutedUnitTests {
       bool inLibrary, bool optimize) {
     const string first = """
       $COMPILE UNIT
-      DIM SHARED n%, unusedState%
+      DIM n AS SHARED INTEGER
+      DIM unusedState AS SHARED INTEGER
       DECLARE FUNCTION BumpB%(BYVAL x%)
       FUNCTION BumpA%(BYVAL x%)
-        n% = n% + x%
-        BumpA% = n% + BumpB%(x%)
+        n = n + x%
+        BumpA% = n + BumpB%(x%)
       END FUNCTION
       FUNCTION Unused%()
-        unusedState% = unusedState% + 1
-        Unused% = unusedState%
+        unusedState = unusedState + 1
+        Unused% = unusedState
       END FUNCTION
       """;
     const string second = """
       $COMPILE UNIT
-      DIM SHARED n%
+      DIM n AS SHARED INTEGER
       FUNCTION BumpB%(BYVAL x%)
-        n% = n% + 2 * x%
-        BumpB% = n%
+        n = n + 2 * x%
+        BumpB% = n
       END FUNCTION
       """;
     const string main = """
