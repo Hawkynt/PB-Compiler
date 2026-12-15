@@ -31,6 +31,8 @@ public sealed partial class DosRuntime {
   private void EmitPacked16(Assembler asm) {
     foreach (var (label, packed, scalar) in _packedKernels)
       this.EmitPackedKernel(asm, label, packed, scalar);
+    this.EmitSaturatingPack(asm, "rt_packed16_pack_unsigned", signed: false);
+    this.EmitSaturatingPack(asm, "rt_packed16_pack_signed", signed: true);
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }
@@ -136,6 +138,87 @@ public sealed partial class DosRuntime {
     asm.Add(Reg.SI, 2);
     asm.Add(Reg.DI, 2);
     asm.Loop(word);
+    asm.MarkLabel(done);
+    asm.Ret();
+  }
+
+  /// <summary>Two input vectors become one output vector, followed by a byte-exact scalar tail.</summary>
+  private void EmitSaturatingPack(Assembler asm, string label, bool signed) {
+    asm.MarkLabel(label);
+    // Wider VPACK forms operate in independent 128-bit lanes, not in source-array order.
+    // Use the contiguous SSE2 form on those targets too, until a wider permutation is costed.
+    var width = Math.Min(16, this.Target.PackedIntegerWidthBytes);
+    if (width > 0) {
+      var (first, second, bias) = width == 16 ? (Reg.XMM0, Reg.XMM1, Reg.XMM2) : (Reg.MM0, Reg.MM1, Reg.MM2);
+      var top = asm.DefineLabel();
+      var tail = asm.DefineLabel();
+      asm.Push(Reg.CX);
+      for (var lanes = width; lanes > 1; lanes >>= 1)
+        asm.Shr(Reg.CX, 1);
+      asm.Or(Reg.CX, Reg.CX);
+      asm.Jz(tail);
+
+      // Replicate SI's low word; the undefined upper half of ESI is discarded by the first unpack.
+      if (width == 16)
+        asm.MovdX(bias, Reg.ESI);
+      else
+        asm.Movd(bias, Reg.ESI);
+      asm.EmitPacked(0x61, bias, bias); // PUNPCKLWD
+      asm.EmitPacked(0x62, bias, bias); // PUNPCKLDQ
+      if (width == 16)
+        asm.EmitPacked(0x6C, bias, bias); // PUNPCKLQDQ
+
+      asm.MarkLabel(top);
+      if (width == 16) {
+        asm.Movdqu(first, Mem.At(Reg.BX));
+        asm.Movdqu(second, Mem.At(Reg.BX, width));
+      } else {
+        asm.Movq(first, Mem.At(Reg.BX));
+        asm.Movq(second, Mem.At(Reg.BX, width));
+      }
+      asm.EmitPacked(0xFD, first, bias); // PADDW: wrap before saturation
+      asm.EmitPacked(0xFD, second, bias);
+      asm.EmitPacked(signed ? (byte)0x63 : (byte)0x67, first, second);
+      if (width == 16)
+        asm.MovdquStore(Mem.At(Reg.DI), first);
+      else
+        asm.MovqStore(Mem.At(Reg.DI), first);
+      asm.Add(Reg.BX, 2 * width);
+      asm.Add(Reg.DI, width);
+      asm.Loop(top);
+      if (width == 8)
+        asm.Emms();
+      asm.MarkLabel(tail);
+      asm.Pop(Reg.CX);
+      asm.And(Reg.CX, width - 1);
+    }
+    EmitSaturatingPackTail(asm, signed);
+  }
+
+  private static void EmitSaturatingPackTail(Assembler asm, bool signed) {
+    var top = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    var lowOk = asm.DefineLabel();
+    var highOk = asm.DefineLabel();
+    var lower = signed ? -128 : 0;
+    var upper = signed ? 127 : 255;
+    asm.Or(Reg.CX, Reg.CX);
+    asm.Jz(done);
+    asm.MarkLabel(top);
+    asm.Mov(Reg.AX, Mem.Word(Reg.BX));
+    asm.Add(Reg.AX, Reg.SI);
+    asm.Cmp(Reg.AX, lower);
+    asm.Jge(lowOk);
+    asm.Mov(Reg.AX, lower);
+    asm.MarkLabel(lowOk);
+    asm.Cmp(Reg.AX, upper);
+    asm.Jle(highOk);
+    asm.Mov(Reg.AX, upper);
+    asm.MarkLabel(highOk);
+    asm.Mov(Mem.Byte(Reg.DI), Reg.AL);
+    asm.Add(Reg.BX, 2);
+    asm.Inc(Reg.DI);
+    asm.Loop(top);
     asm.MarkLabel(done);
     asm.Ret();
   }

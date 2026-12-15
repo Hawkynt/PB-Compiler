@@ -48,7 +48,8 @@ public static class PackedLoopVectorization {
       return 0;
     var made = 0;
     foreach (var header in function.Blocks.ToList())
-      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes / 2))
+      if (ReferenceEquals(header.Parent, function) && (SaturatingPack.TryRewrite(module, function, header, vectorBytes)
+          || TryRewrite(module, function, header, vectorBytes / 2)))
         ++made;
     return made;
   }
