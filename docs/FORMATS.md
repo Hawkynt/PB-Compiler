@@ -44,7 +44,6 @@ relocation remains. `$LINK` therefore requires EXE output.
 | | u16 relocation count, then per fixup: u32 site offset, u8 type (0=near target offset, 1=data offset, 2=segment base, 3=import near call, 4=import absolute offset), u16 target (import index for types 3/4, else reserved 0) |
 | | **v2:** u16 fragment count, then per fragment: function (string), i32 stable block id, u32 original code offset, u32 encoded length, u32 body length, u8 control kind, i32 primary target block id, i32 secondary target block id, u8 x86 condition nibble, u16 successor count, then i32 successor ids |
 | | **v2:** u32 internal-relative count, then per record: u32 instruction offset, u8 encoded length, u8 kind (0=CALL, 1=JMP, 2=Jcc), u8 x86 condition nibble, u32 target code offset |
-
 | | **v3:** u32 semantic IR length, then that many bytes of an `IrUnitFile` summary |
 
 Version 1 ends after the ordinary relocation table. A v1 unit therefore reads
