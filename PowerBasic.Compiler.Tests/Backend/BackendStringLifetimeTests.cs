@@ -25,6 +25,27 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class BackendStringLifetimeTests {
 
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Run_GivenSignedStrAtTheBoundaries_WhenPrinted_ThenExactBytesArePreserved(bool optimize) {
+    var (output, names) = Run("""
+      DECLARE SUB FormatValue(BYVAL n&)
+      CALL FormatValue(-2147483647 - 1)
+      CALL FormatValue(0)
+      CALL FormatValue(2147483647)
+      END
+      SUB FormatValue(BYVAL n&) NOINLINE
+        LOCAL t$
+        t$ = STR$(n&)
+        PRINT "["; STR$(n&); "]["; t$; "]"
+      END SUB
+      """, optimize);
+
+    Assert.That(names, Is.SupersetOf(new[] { "FormatValue", "main" }));
+    Assert.That(output.Replace("\r\n", "|"),
+      Is.EqualTo("[-2147483648][-2147483648]|[ 0][ 0]|[ 2147483647][ 2147483647]|"));
+  }
+
   private static SemanticModel Bind(string source) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
