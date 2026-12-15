@@ -32,11 +32,13 @@ public sealed class O0117BoundsCheckTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
-  [TestCase(false, false, true)]
-  [TestCase(true, false, false)]
-  [TestCase(false, true, true)]
+  [TestCase(false, false, false, true)]
+  [TestCase(true, false, false, false)]
+  [TestCase(false, true, false, true)]
+  [TestCase(false, true, true, false)]
+  [TestCase(false, false, true, true)]
   public void GivenPretestedLoop_WhenHoisted_ThenEntryAndEffectOrderArePreserved(
-      bool observableBeforeCheck, bool varyingIndex, bool expected) {
+      bool observableBeforeCheck, bool varyingIndex, bool observableAfterCheck, bool expected) {
     var x = new IrArgument(IrType.I32, 0, "x");
     var n = new IrArgument(IrType.I32, 1, "n");
     var fn = new IrFunction("f", IrType.Void, [x, n]);
@@ -54,6 +56,8 @@ public sealed class O0117BoundsCheckTests {
       new IrBuilder(body).Call(IrType.Void, new IrFunction("observe", IrType.Void, []));
     Guard(fn, body, latch, varyingIndex ? i : x);
     var l = new IrBuilder(latch);
+    if (observableAfterCheck)
+      l.Call(IrType.Void, new IrFunction("observe", IrType.Void, []));
     i.AddIncoming(l.Add(i, IrBuilder.ConstI32(1)), latch);
     l.Br(header);
     new IrBuilder(exit).Ret();
@@ -66,6 +70,37 @@ public sealed class O0117BoundsCheckTests {
       Assert.That(((IrBinary)condition).Op, Is.EqualTo(IrBinaryOp.And));
       Assert.That(body.Terminator, Is.TypeOf<IrBr>());
     }
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(IrCmpPred.Slt, 1, true)]
+  [TestCase(IrCmpPred.Sgt, -1, true)]
+  [TestCase(IrCmpPred.Sle, 1, false)]
+  [TestCase(IrCmpPred.Sge, -1, false)]
+  [TestCase(IrCmpPred.Slt, 2, false)]
+  public void GivenUnknownLimit_WhenWidening_ThenOnlyWrapFreeUnitStepsMove(
+      IrCmpPred predicate, int step, bool expected) {
+    var start = new IrArgument(IrType.I32, 0, "start");
+    var limit = new IrArgument(IrType.I32, 1, "limit");
+    var fn = new IrFunction("f", IrType.Void, [start, limit]);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("header");
+    var body = fn.CreateBlock("body");
+    var latch = fn.CreateBlock("latch");
+    var exit = fn.CreateBlock("exit");
+    new IrBuilder(entry).Br(header);
+    var h = new IrBuilder(header);
+    var i = h.Phi(IrType.I32);
+    i.AddIncoming(start, entry);
+    h.CondBr(h.Cmp(predicate, i, limit), body, exit);
+    Guard(fn, body, latch, i);
+    var l = new IrBuilder(latch);
+    i.AddIncoming(l.Add(i, IrBuilder.ConstI32(step)), latch);
+    l.Br(header);
+    new IrBuilder(exit).Ret();
+
+    Assert.That(BoundsCheckMotion.Run(fn), Is.EqualTo(expected ? 1 : 0));
+    Assert.That(entry.Terminator, expected ? Is.TypeOf<IrCondBr>() : Is.TypeOf<IrBr>());
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
