@@ -561,10 +561,12 @@ public sealed class ArgumentStructureReduction {
     if (gep.ByteOffset is IrConstantInt || gep.Parent is not { Parent: { } function } block
         || IrRangeAnalysis.Build(function) is not { } analysis)
       return false;
-    var stride = gep.ElementType is null ? 1 : StorageBytes(gep.ElementType);
-    if (stride is not { } bytes)
+    if (GepStride(gep) is not { } bytes)
       return false;
-    range = analysis.RangeAt(gep.ByteOffset, block).Multiply(ValueRange.Of(bytes));
+    var index = analysis.RangeAt(gep.ByteOffset, block);
+    if (!IsUnambiguousIndex(gep.ByteOffset.Type, index))
+      return false;
+    range = index.Multiply(ValueRange.Of(bytes));
     return IsBoundedOffset(range);
   }
 
@@ -595,13 +597,9 @@ public sealed class ArgumentStructureReduction {
 
   private bool TryGepOffset(IrGep gep, out long offset) {
     offset = 0;
-    if (gep.ByteOffset is not IrConstantInt index)
-      return false;
-    if (gep.ElementType is null) {
-      offset = index.Value;
-      return true;
-    }
-    if (StorageBytes(gep.ElementType) is not { } elementBytes)
+    if (gep.ByteOffset is not IrConstantInt index
+        || !IsUnambiguousIndex(index.Type, ValueRange.Of(index.Value))
+        || GepStride(gep) is not { } elementBytes)
       return false;
     try {
       offset = checked(index.Value * elementBytes);
@@ -609,6 +607,27 @@ public sealed class ArgumentStructureReduction {
     } catch (OverflowException) {
       return false;
     }
+  }
+
+  // LLVM sign-extends GEP indices; the C writer uses the declared signedness.
+  // A value outside their common mathematical range cannot prove a portable displacement.
+  private static bool IsUnambiguousIndex(IrType type, ValueRange range) {
+    if (!type.IsInteger || type.Bits is < 1 or > 64 || range.IsEmpty)
+      return false;
+    if (type.IsUnsigned && range.Lo < 0)
+      return false;
+    if (type.Bits == 64)
+      return true;
+    var limit = 1L << (type.Bits - 1);
+    return range.Lo >= -limit && range.Hi < limit;
+  }
+
+  private int? GepStride(IrGep gep) {
+    if (gep.ElementType is not { } type)
+      return 1;
+    // The packed storage width is not an ABI allocation stride for types such as x87 f80.
+    var size = StorageBytes(type);
+    return size is 1 or 2 or 4 or 8 or 16 or 32 or 64 ? size : null;
   }
 
   private bool IsValidAggregateLocation(ConcreteLocation location, long requiredBytes) {
