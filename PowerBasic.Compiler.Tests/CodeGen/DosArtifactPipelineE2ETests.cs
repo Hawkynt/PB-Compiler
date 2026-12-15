@@ -79,6 +79,33 @@ public sealed class DosArtifactPipelineE2ETests {
     });
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Program_GivenTimerSamples_ThenDosRestoresVectorsAndWritesOnlyBlockCounts(bool com) {
+    const string source = "FOR i% = 1 TO 100\nNEXT i%\nPRINT i%\nEND 7";
+    var baseline = new CodeGenerator(Bind(source)) { Optimize = false, Container = DosContainer.Exe };
+    var trainer = new CodeGenerator(Bind(source)) {
+      Optimize = false, Container = DosContainer.Exe, ProfileOutput = "SAMPLE.RAW", SampleProfile = true,
+    };
+    var plain = Cpu8086.Run(com ? baseline.EmitCom() : baseline.EmitExecutable());
+    var image = com ? trainer.EmitCom() : trainer.EmitExecutable();
+    Assert.That(trainer.Errors, Is.Empty, string.Join("; ", trainer.Errors));
+    var trained = Cpu8086.Run(image, timerSampleInterval: 17);
+    Assert.Multiple(() => {
+      Assert.That(trained.Output, Is.EqualTo(plain.Output));
+      Assert.That(trained.ExitCode, Is.EqualTo(plain.ExitCode));
+      Assert.That(trained.TimerVectorsRestored, Is.True);
+      Assert.That(trained.FileBytes("SAMPLE.RAW"), Is.Not.Null);
+    });
+    using var stream = new MemoryStream(trained.FileBytes("SAMPLE.RAW")!);
+    var profile = IrNativeProfile.Load(stream);
+    Assert.Multiple(() => {
+      Assert.That(profile.BlockCounts.Values, Has.Some.GreaterThan(0UL));
+      Assert.That(profile.EdgeCounts, Is.Empty);
+      Assert.That(profile.CallCounts, Is.Empty);
+    });
+  }
+
   [Test]
   public void Unit_GivenPbuObjAndLibSerializations_ThenEveryArtifactLinksBackIntoARunningProgram() {
     const string unitSource = """
