@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using PowerBasic.Compiler.Syntax;
 
@@ -25,9 +26,9 @@ namespace PowerBasic.Compiler.Ir;
 public static class IrUnitFile {
 
   private static ReadOnlySpan<byte> Magic => "PBIRUNIT"u8;
-  private const int Version = 3;
+  private const int Version = 4;
 
-  private enum Ref : byte { Instruction, Argument, Global, Function, Int, Float, Null, BlockAddress, FarEntry, Undef }
+  private enum Ref : byte { Instruction, Argument, Global, Function, Int, Float, Null, BlockAddress, FarEntry, Undef, WideInt }
 
   private enum Op : byte {
     Binary, Cmp, Cast, Alloca, Load, Store, InlineAsm, Gep, FarPtr, Phi, Select, Call, Ret, Br, CondBr,
@@ -109,6 +110,10 @@ public static class IrUnitFile {
     w.Write(type.Signed);
     w.Write((byte)type.Format);
     w.Write(type.AddressSpace);
+    if (type.IsVector) {
+      w.Write(type.LaneCount);
+      WriteType(w, type.LaneType!);
+    }
   }
 
   private static IrType ReadType(BinaryReader r) {
@@ -121,8 +126,26 @@ public static class IrUnitFile {
       IrTypeKind.Void => IrType.Void,
       IrTypeKind.Int => IrType.Integer(bits, signed),
       IrTypeKind.Float => IrType.Floating(bits, format),
-      _ => space == 0 ? IrType.Ptr : new IrType(IrTypeKind.Ptr, 0, AddressSpace: space),
+      IrTypeKind.Vector => ReadVectorType(r, bits),
+      IrTypeKind.Ptr => space == 0 ? IrType.Ptr : new IrType(IrTypeKind.Ptr, 0, AddressSpace: space),
+      _ => throw new InvalidDataException($"IR unit: unknown type kind {(byte)kind}"),
     };
+  }
+
+  private static IrType ReadVectorType(BinaryReader r, int bits) {
+    var count = r.ReadInt32();
+    // Lanes are scalars; reject nested encodings before recursion can consume the input.
+    var kind = (IrTypeKind)r.ReadByte();
+    var laneBits = r.ReadInt32();
+    var signed = r.ReadBoolean();
+    var format = (IrFloatFormat)r.ReadByte();
+    _ = r.ReadInt32();
+    try {
+      var type = IrType.Vector(new IrType(kind, laneBits, signed, format), count);
+      return type.Bits == bits ? type : throw new InvalidDataException("IR unit: vector width disagrees with lanes");
+    } catch (ArgumentException e) {
+      throw new InvalidDataException("IR unit: invalid vector shape", e);
+    }
   }
 
   private static void WriteOptionalString(BinaryWriter w, string? text) {
@@ -334,6 +357,14 @@ public static class IrUnitFile {
         case IrFunction function:
           w.Write((byte)Ref.Function);
           w.Write(this._functions[function]);
+          break;
+        case IrConstantWideInt wide:
+          w.Write((byte)Ref.WideInt);
+          WriteType(w, wide.Type);
+          var pattern = wide.BitPattern.ToByteArray(isUnsigned: true);
+          w.Write(pattern);
+          for (var i = pattern.Length; i < wide.Type.Bits / 8; ++i)
+            w.Write((byte)0);
           break;
         case IrConstantInt constant:
           w.Write((byte)Ref.Int);
@@ -655,6 +686,15 @@ public static class IrUnitFile {
           return this._globals[r.ReadInt32()];
         case Ref.Function:
           return this._functions[r.ReadInt32()];
+        case Ref.WideInt: {
+          var type = ReadType(r);
+          if (!type.IsInteger || type.Bits is not (128 or 256 or 512))
+            throw new InvalidDataException("IR unit: invalid wide literal type");
+          var bytes = r.ReadBytes(type.Bits / 8);
+          if (bytes.Length != type.Bits / 8)
+            throw new EndOfStreamException("IR unit: truncated wide literal");
+          return new IrConstantWideInt(type, new BigInteger(bytes, isUnsigned: true));
+        }
         case Ref.Int: {
           var type = ReadType(r);
           return new IrConstantInt(type, r.ReadInt64());

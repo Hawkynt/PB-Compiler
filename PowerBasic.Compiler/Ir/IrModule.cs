@@ -71,6 +71,13 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   public bool OwnsProcedureAbi { get; set; }
 
   /// <summary>
+  /// Explicit consumer contract: every non-runtime global's storage layout, linkage and references
+  /// are owned by this IR module. False for independently laid-out source data, externally visible
+  /// symbols, or hidden accesses. Separate from ownership of procedure calling conventions.
+  /// </summary>
+  public bool OwnsGlobalStorageLayout { get; set; }
+
+  /// <summary>
   /// Whether an array passed to a procedure is described by a pointer-width data address rather than
   /// the DOS descriptor's segment and offset words. A flat machine's addresses do not fit a word, and
   /// it has no segment to put beside one; DOS keeps the vintage layout, which is the ABI a genuine
