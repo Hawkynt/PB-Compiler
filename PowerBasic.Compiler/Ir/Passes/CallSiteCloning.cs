@@ -34,7 +34,7 @@ public static class CallSiteCloning {
       if (size > budget)
         continue;
       var calls = IrCallGraph.Build(module).DirectCallsTo(source);
-      if (calls.Count < 2 || calls.Any(call => !IsExactCall(source, call)))
+      if (calls.Count == 0 || calls.Any(call => !IsExactCall(source, call)))
         continue;
 
       var comparisons = source.AllInstructions.OfType<IrCmp>().Where(cmp => !cmp.HasNoUsers).ToArray();
@@ -42,16 +42,22 @@ public static class CallSiteCloning {
       if (comparisons.Length + reloads.Length == 0)
         continue;
       var shapes = FindShapes(source, calls, comparisons, reloads);
-      if (shapes.Count < 2)
-        continue;
-
       // Keep at least one group on the original. Static call frequency is a deliberately
       // conservative proxy: require the number of eliminated operations to pay for the body.
       var ranked = shapes.OrderByDescending(shape => shape.Benefit * shape.Calls.Count).ToList();
-      foreach (var shape in ranked.Take(Math.Min(_MAX_CLONES, ranked.Count - 1))) {
+      var clones = 0;
+      foreach (var shape in ranked.Take(Math.Min(_MAX_CLONES, Math.Max(0, ranked.Count - 1)))) {
         if (shape.Benefit == 0 || size > budget || shape.Benefit * shape.Calls.Count < size - shape.Benefit)
           continue;
-        Clone(module, source, shape, comparisons, reloads);
+        var clone = Clone(module, source, shape, comparisons, reloads);
+        foreach (var call in shape.Calls)
+          call.SetOperand(0, clone);
+        budget -= size;
+        ++clones;
+        ++changed;
+      }
+      if (clones < _MAX_CLONES && size <= budget
+          && TryCloneGuarded(module, source, calls, comparisons, reloads, size)) {
         budget -= size;
         ++changed;
       }
@@ -94,12 +100,14 @@ public static class CallSiteCloning {
   private static List<Shape> FindShapes(IrFunction source, IReadOnlyList<IrCall> calls,
       IReadOnlyList<IrCmp> comparisons, IReadOnlyList<Reload> reloads) {
     var shapes = new Dictionary<string, Shape>(StringComparer.Ordinal);
+    var callerAnalyses = new Dictionary<IrFunction, IrAnalysisManager>(ReferenceEqualityComparer.Instance);
     foreach (var call in calls) {
       var outcomes = new bool?[comparisons.Count];
       var disjoint = new bool[reloads.Count];
       if (call.Parent is { Parent: { } caller } block && !ReferenceEquals(caller, source)
           && !caller.HasErrorHandler && !caller.HasInlineAsm && caller.ClonedFrom is null) {
-        var analyses = new IrAnalysisManager(caller);
+        if (!callerAnalyses.TryGetValue(caller, out var analyses))
+          callerAnalyses.Add(caller, analyses = new IrAnalysisManager(caller));
         var facts = analyses.Get(IrAnalyses.Facts);
         for (var i = 0; i < comparisons.Count; ++i)
           outcomes[i] = Decide(comparisons[i], call, block, facts);
@@ -148,7 +156,7 @@ public static class CallSiteCloning {
         ? facts.AlignmentAt(actual, block) : 1);
   }
 
-  private static void Clone(IrModule module, IrFunction source, Shape shape,
+  private static IrFunction Clone(IrModule module, IrFunction source, Shape shape,
       IReadOnlyList<IrCmp> comparisons, IReadOnlyList<Reload> reloads) {
     var parameters = source.Parameters.Select(parameter =>
       new IrArgument(parameter.Type, parameter.Index, parameter.Name)).ToList();
@@ -178,7 +186,74 @@ public static class CallSiteCloning {
         last.EraseFromParent();
       }
 
-    foreach (var call in shape.Calls)
-      call.SetOperand(0, clone);
+    return clone;
+  }
+
+  private static bool TryCloneGuarded(IrModule module, IrFunction source, IReadOnlyList<IrCall> calls,
+      IReadOnlyList<IrCmp> comparisons, IReadOnlyList<Reload> reloads, int size) {
+    // A runtime guard is not worth a single straight-line reload. A natural loop gives a
+    // static reuse opportunity; charge ten operations for the guard and one body copy.
+    var loops = new IrAnalysisManager(source).Get(IrAnalyses.Loops);
+    for (var index = 0; index < reloads.Count; ++index) {
+      var reload = reloads[index];
+      if (!loops.Loops.Any(loop => loop.Blocks.Contains(reload.Last.Parent!)))
+        continue;
+      var guarded = calls.Where(call => ReferenceEquals(call.Callee, source) && CanGuard(call, reload)).ToList();
+      if (guarded.Count == 0 || 16 * guarded.Count < 10 * guarded.Count + size - 1)
+        continue;
+      var disjoint = new bool[reloads.Count];
+      disjoint[index] = true;
+      var shape = new Shape("", [], new bool?[comparisons.Count], disjoint);
+      var clone = Clone(module, source, shape, comparisons, reloads);
+      foreach (var call in guarded)
+        SpeculativeDevirtualization.VersionCall(call, clone, block => BuildGuard(block, call, reload), ".o0160");
+      return true;
+    }
+    return false;
+  }
+
+  private static bool CanGuard(IrCall call, Reload reload) {
+    if (call.Parent is not { Parent: { } caller, Terminator: not null }
+        || ReferenceEquals(caller, call.Callee) || caller.HasErrorHandler || caller.HasInlineAsm
+        || caller.ClonedFrom is not null || caller.AddressTakenBlocks().Count != 0)
+      return false;
+    var left = ArgumentAt(call, reload.First.Pointer)!;
+    var right = ArgumentAt(call, reload.Store.Pointer)!;
+    if (left.Type.AddressSpace != 0 || right.Type.AddressSpace != 0
+        || IrAliasAnalysis.StorageBytes(reload.First.Type) is not (> 0 and <= 8)
+        || IrAliasAnalysis.StorageBytes(reload.Store.Value.Type) is not (> 0 and <= 8))
+      return false;
+    var identity = new IrPointerIdentityAnalysis();
+    // A 16-bit offset is not a full segmented address. Require a common known object root
+    // (therefore one segment), and use a widened low-offset test even on flat targets.
+    // On flat targets disjoint low-offset intervals are sufficient, not necessary.
+    return identity.TryResolve(left) is { IsUniqueObject: true } a
+      && identity.TryResolve(right) is { IsUniqueObject: true } b
+      && ReferenceEquals(a.Root, b.Root)
+      && IrAliasAnalysis.Alias(left, reload.First.Type, right, reload.Store.Value.Type, identity)
+        == IrAliasResult.MayAlias;
+  }
+
+  private static IrValue BuildGuard(IrBasicBlock block, IrCall call, Reload reload) {
+    var left = ArgumentAt(call, reload.First.Pointer)!;
+    var right = ArgumentAt(call, reload.Store.Pointer)!;
+    var a = LowOffset(block, left);
+    var b = LowOffset(block, right);
+    var endA = block.Append(new IrBinary(IrBinaryOp.Add, a,
+      IrBuilder.ConstI32(IrAliasAnalysis.StorageBytes(reload.First.Type)!.Value)));
+    var endB = block.Append(new IrBinary(IrBinaryOp.Add, b,
+      IrBuilder.ConstI32(IrAliasAnalysis.StorageBytes(reload.Store.Value.Type)!.Value)));
+    var validA = block.Append(new IrCmp(IrCmpPred.Sle, endA, IrBuilder.ConstI32(65536)));
+    var validB = block.Append(new IrCmp(IrCmpPred.Sle, endB, IrBuilder.ConstI32(65536)));
+    var beforeA = block.Append(new IrCmp(IrCmpPred.Sle, endA, b));
+    var beforeB = block.Append(new IrCmp(IrCmpPred.Sle, endB, a));
+    var valid = block.Append(new IrBinary(IrBinaryOp.And, validA, validB));
+    var disjoint = block.Append(new IrBinary(IrBinaryOp.Or, beforeA, beforeB));
+    return block.Append(new IrBinary(IrBinaryOp.And, valid, disjoint));
+  }
+
+  private static IrValue LowOffset(IrBasicBlock block, IrValue pointer) {
+    var low = block.Append(new IrCast(IrCastOp.PtrToInt, pointer, IrType.U16));
+    return block.Append(new IrCast(IrCastOp.ZExt, low, IrType.I32));
   }
 }
