@@ -174,7 +174,8 @@ public sealed partial class DosRuntime {
     asm.Jne(noMatch);
     asm.Inc(Reg.SI);
     asm.Inc(Reg.BX);
-    asm.Loop(compareLoop);
+    // The taken edge compares bytes; the exit subtracts the match length before reading flags.
+    this.EmitCountedBranchDeadFlags(asm, compareLoop);
     asm.Pop(Reg.CX);                                   // matched: SI already past it
     asm.Pop(Reg.AX);                                   // drop the saved SI
     asm.Sub(Reg.CX, Mem.Word(asm.Lbl("rt_rvmlen")));

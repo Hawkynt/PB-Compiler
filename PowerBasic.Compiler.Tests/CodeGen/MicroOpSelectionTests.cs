@@ -93,7 +93,7 @@ public sealed class MicroOpSelectionTests {
       DATA "xxBEGINyy", "xxBEGIXyy"
       END
       """);
-    Assert.That(Contains(image, [0x8A, 0x01]), Is.EqualTo(expanded), "MOV AL,[BX+DI]");
+    Assert.That(Contains(image, [0x30, 0xE4, 0x89, 0xC7, 0x8A, 0x01]), Is.EqualTo(expanded), "MOV AL,[BX+DI]");
     var output = Cpu8086.Run(image).Output.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
     Assert.That(output, Is.EqualTo(new[] { "3", "0" }));
   }

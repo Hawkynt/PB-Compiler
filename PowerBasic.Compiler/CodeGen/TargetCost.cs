@@ -237,10 +237,34 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// too little ahead to benefit, and a size objective never pays bytes for it.</summary>
   public bool AlignHotLoops => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.I80486;
 
-  /// <summary>True when the one-byte <c>LOOP</c> instruction is preferable to the <c>DEC CX</c>/<c>JNZ</c>
-  /// pair. It is smaller everywhere, but from the 486 on it is microcoded and slower than the two simple ops,
-  /// so only a size objective (or a fetch-bound early part) should still choose it there.</summary>
-  public bool PreferLoopInstruction => this.Tier < CpuTier.I80486 || this.Objective == CostObjective.Size || this.PrefetchBound;
+  /// <summary>O0244 relative work for the compact and decomposed counted branches.
+  /// Early cores keep the shorter encoding; on 486/Pentium the figures estimate execution work,
+  /// and on P6 they estimate decoded micro-ops. See the O0244 specification for sources.</summary>
+  private (int Compact, int Expanded) LoopWork => this.Tier switch {
+    <= CpuTier.I80386 => (1, 2),
+    CpuTier.I80486 => (6, 4),
+    CpuTier.Pentium => (5, 2),
+    _ => (8, 2),
+  };
+
+  /// <summary>Whether to keep the two-byte LOOP rather than a three-byte DEC CX/JNZ.
+  /// The caller must separately prove that the changed arithmetic flags cannot be observed.</summary>
+  public bool PreferLoopInstruction => this.PreferCompactEncoding(this.LoopWork);
+
+  /// <summary>O0244 cost of XLAT plus zeroing AH versus zeroing AH, copying AX to a dead DI,
+  /// and loading AL from DS:BX+DI. The expansion includes an address-generation stall on the
+  /// in-order cores; on P6 the compact lookup is cheaper.</summary>
+  private (int Compact, int Expanded) XlatWork => this.Tier switch {
+    <= CpuTier.I80386 => (1, 2),
+    CpuTier.I80486 or CpuTier.Pentium => (5, 4),
+    _ => (2, 3),
+  };
+
+  /// <summary>Whether to keep XLAT when its result must be zero-extended and DI is dead.</summary>
+  public bool PreferXlatInstruction => this.PreferCompactEncoding(this.XlatWork);
+
+  private bool PreferCompactEncoding((int Compact, int Expanded) work)
+    => this.Objective != CostObjective.Speed || work.Compact <= work.Expanded;
 
   /// <summary>
   /// The central profitability question for O0094/O0108/O0248: should a short data-dependent branch whose

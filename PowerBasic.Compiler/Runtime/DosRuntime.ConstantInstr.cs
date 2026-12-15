@@ -186,8 +186,16 @@ public sealed partial class DosRuntime {
 
     asm.MarkLabel(shift);
     asm.Mov(Reg.BX, table);
-    asm.Xlat();                                      // AL = the safe shift for the byte seen
-    asm.Xor(Reg.AH, Reg.AH);
+    if (this.MicroOpSelectionCost?.PreferXlatInstruction == false) {
+      // DI is dead here (the next candidate rebuilds it from SI). Zero the index BEFORE the
+      // load, so both sequences leave AX equal to the unsigned byte fetched from DS:BX.
+      asm.Xor(Reg.AH, Reg.AH);
+      asm.Mov(Reg.DI, Reg.AX);
+      asm.Mov(Reg.AL, Mem.Byte(Reg.BX, Reg.DI));
+    } else {
+      asm.Xlat();                                    // AL = the safe shift for the byte seen
+      asm.Xor(Reg.AH, Reg.AH);
+    }
     asm.Add(Reg.CX, Reg.AX);
     asm.Cmp(Reg.CX, Reg.DX);
     asm.Jbe(loop);
