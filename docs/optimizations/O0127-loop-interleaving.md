@@ -55,3 +55,38 @@ good arrangement instead of having to discover it.
   bottleneck and there is no overlap to win; from the 486 onward there is. This
   is a cost-model decision ([O0174](O0174-target-cost-models.md)).
 - Register pressure: interleaving N copies needs N live values at once.
+
+
+## Implementation contract
+
+- **Must:** interleave adjacent copies of an already accepted full or runtime
+  unroll, issuing the second independent integer load before the first copy's
+  consumer. Preserve all SSA dependencies, store order, CFG edges, trip counts,
+  remainder iterations and final counter values.
+- **Must:** require SPEED and a 486-or-newer target cost model. Targetless,
+  size, balanced and older-target compilation retains the sequential order.
+- **Must:** use typed alias analysis before moving a load across a store;
+  unknown aliasing, opaque/far memory, calls, checks, floating-point work,
+  device access and other unmodelled instructions keep the pair sequential.
+- **Should:** limit the schedule to two copies with one ordinary scalar load
+  each, avoiding unbounded additional live load results. Reuse the existing
+  unroller and its eligibility/code-size checks.
+- **Could:** extend the cost model to other instruction chains in a later pass.
+- **Won't:** introduce a new unroll factor, speculate across a loop guard,
+  implement modulo scheduling or promise a hardware cycle-count improvement.
+
+### Observable behaviour (given / when / then)
+
+- Given a pair of independent load/compute/store iterations, when the
+  supported SPEED target unrolls it, then both loads precede the first
+  consumer, and the output and final counter are unchanged.
+- Given a loop-carried memory dependency, a call or an unsupported target,
+  when unrolling runs, then the original sequential order is retained.
+- Given a variable trip count, when the existing four-copy main loop is
+  interleaved in pairs, then the zero-trip guard and scalar remainder
+  are unchanged.
+
+Reference: [LLVM Auto-Vectorization](https://llvm.org/docs/Vectorizers.html)
+(partial unrolling for instruction-level parallelism; register pressure and
+code size determine profitability). Original implementation using the existing
+SSA and alias model; no external implementation code or dependencies.
