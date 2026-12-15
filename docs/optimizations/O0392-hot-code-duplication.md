@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (bounded, profile-weighted shared-tail duplication) |
 | **Stage** | Layout + mid-end |
+| **Source** | `Ir/Passes/HotCodeDuplication.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/HotCodeDuplicationTests.cs` (IR regression coverage; external oracle pending) |
 | **Related** | [O0390](O0390-superblock-side-entry.md), [O0391](O0391-cold-code-deduplication.md), [O0095](O0095-branch-tail-merging.md) |
 
 ## The idea
@@ -78,3 +80,8 @@ and [TailDuplicator](https://llvm.org/docs/doxygen/classllvm_1_1TailDuplicator.h
 (Apache-2.0 with LLVM exception) establish the profile/size tradeoff. This is an
 independent IR implementation using the repository's existing cloner and profile
 model; no upstream implementation code is reused.
+
+The native selector can choose reverse postorder rather than the physical IR
+order; the weighted transfer model is an IR estimate, not a measured native
+branch count. End-to-end profiling/CLI collection remains O0268, and a unified
+profile-aware cold-tail merging policy remains O0399.
