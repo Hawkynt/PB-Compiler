@@ -25,9 +25,11 @@ public sealed class BackendDialectDifferentialTests {
 
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
-  private static SemanticModel Bind(Dialect dialect) {
+  private static SemanticModel Bind(Dialect dialect) => Bind(dialect, _portableProgram);
+
+  private static SemanticModel Bind(Dialect dialect, string source) {
     var model = Binder.Bind(
-      Parser.Parse(Lexer.Tokenize(_portableProgram, "T.BAS", dialect), "T.BAS", dialect),
+      Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect),
       dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
@@ -53,5 +55,33 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
+  }
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenPortableStridedArrayLoops_ThenBothOptimizationModesAgreeWithTheExpectedSum(Dialect dialect) {
+    const string source = """
+      10 DIM A%(6)
+      20 N% = 6
+      30 S% = 2
+      40 FOR I% = 0 TO N% STEP S%
+      50 A%(I%) = I% + 1
+      60 NEXT I%
+      70 T% = 0
+      80 FOR I% = N% TO 0 STEP -S%
+      90 T% = T% + A%(I%)
+      100 NEXT I%
+      110 PRINT T%
+      120 END
+      """;
+    string Run(bool optimize) {
+      var generator = new CodeGenerator(Bind(dialect, source)) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, $"{dialect}: " + string.Join("; ", generator.Errors));
+      var cpu = Cpu8086.Run(image);
+      Assert.That(cpu.ExitCode, Is.Zero);
+      Assert.That(cpu.Output.Trim(), Is.EqualTo("16"), "1 + 3 + 5 + 7");
+      return cpu.Output;
+    }
+
+    Assert.That(Run(true), Is.EqualTo(Run(false)));
   }
 }
