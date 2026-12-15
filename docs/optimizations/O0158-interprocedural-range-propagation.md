@@ -2,7 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (constant-only propagation exists — [O0018](O0018-interprocedural-constant-propagation.md)) |
+| **Status** | ✅ Implemented |
+| **Source** | `Ir/Passes/IpRangeProp.cs`, `Ir/Analysis/IrRangeAnalysis.cs` — entry ranges |
+| **Gate** | `--optimize`, whole-module passes; word narrowing only on the native word target |
+| **Verified by** | `IpRangePropTests`, `IrPassObservableEquivalenceTests`, `tests/diff/O0158.BAS` |
 | **Stage** | Whole-program analysis |
 | **Related** | [O0018](O0018-interprocedural-constant-propagation.md), [O0016](O0016-value-fact-analysis.md), [O0160](O0160-call-site-cloning.md) |
 
@@ -31,18 +34,18 @@ CALL Plot(100, 50)
 CALL Plot(319, 199)
 ```
 
-## Today
+## Without interprocedural range propagation
 
 The checks stay: no single call site value dominates.
 
-## Required behavior
+## With interprocedural range propagation
 
 `x% ∈ [10,319]`, `y% ∈ [20,199]` from the three call sites — both inside the
 array bounds, so both checks are dropped.
 
 ## Acceptance contract
 
-- **Must:** Given a fully visible procedure with same-typed integer arguments at
+- **Must:** Given a fully visible procedure with same-typed integer arguments below 64 bits at
   every direct call, when those arguments have distinct but bounded ranges,
   then comparisons and checks proved by their convex hull fold in the callee.
 - **Must:** Given a chain of forwarding calls, when the caller's entry facts
@@ -69,13 +72,27 @@ describe the corresponding interprocedural optimization. The implementation is
 independent, using PB's existing interval and call-visibility infrastructure;
 no GCC (GPL) or LLVM (Apache-2.0 with LLVM exceptions) code is reused.
 
-## What it needs
+## Implementation and safety
 
-- The same **ownership** condition [O0018](O0018-interprocedural-constant-propagation.md)
-  uses: every call site visible, no address taken. An unseen indirect call
-  invalidates the whole range.
-- The lattice already exists ([O0016](O0016-value-fact-analysis.md)); what is
-  new is seeding a procedure's entry state from the join of its call sites, and
-  iterating to a fixpoint over the call graph.
-- Where the joined range is uselessly wide, the answer is
-  [O0160](O0160-call-site-cloning.md) — clone rather than merge.
+- The shared `IrCallGraph.IsFullyVisible` ownership check excludes entry
+  points, exports and escaped addresses; declarations and opaque procedures
+  are excluded as well.
+- The solver starts with the whole type range for each argument. Each sweep
+  evaluates the direct call's operands at the call block using the preceding
+  immutable entry snapshot, joins the intervals, and intersects with the
+  previous result. Each sweep remains an over-approximation of runtime
+  values, so stopping after 24 sweeps cannot make an unproven check disappear.
+- Unmodelled inputs, mismatched call operands, opaque callers and empty
+  local answers contribute the whole type range. The existing lattice cannot
+  represent every unsigned 64-bit value, so 64-bit parameters are not seeded.
+- Seeded analysis managers exist only during the module pass. They feed
+  `RangeCheckElim`, `ConversionRangeCheckElim` and target-gated
+  `ProvenIntegerNarrowing`; no fact survives a later call-graph mutation.
+  The normal function pipeline then collects dead branches and traps.
+- The pass changes neither the signature nor the calls. Where the joined
+  range remains wide, [O0160](O0160-call-site-cloning.md) is the alternative.
+
+The regression suite covers both sides of the comparison boundary, forwarded
+and masked ranges, a guarded call site, recursive edges, escaped/exported
+procedures, opaque contexts and mismatched calls. The differential fixture
+exercises distinct arguments and a comparison whose two outcomes both occur.

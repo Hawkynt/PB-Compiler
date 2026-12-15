@@ -613,7 +613,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0155](docs/optimizations/O0155-bit-plane-transformation.md) | Bit planes / bit slicing | Boolean element arrays become wide bitwise operations, 16 or 32 elements at a time. |
 | ⬜ | [O0156](docs/optimizations/O0156-path-sensitive-propagation.md) | Path-sensitive propagation | Keep per-path value states instead of joining everything away at each merge. |
 | ⬜ | [O0157](docs/optimizations/O0157-relational-range-propagation.md) | Relational ranges | Track `x < y`, not only independent intervals per variable. |
-| ⬜ | [O0158](docs/optimizations/O0158-interprocedural-range-propagation.md) | Interprocedural ranges | Join the argument ranges over all call sites and optimize the callee with them. |
+| ✅ | [O0158](docs/optimizations/O0158-interprocedural-range-propagation.md) | Interprocedural ranges | Join the argument ranges over all call sites and optimize the callee with them. |
 | ✅ | [O0159](docs/optimizations/O0159-return-value-propagation.md) | Return-value propagation | A callee's constant, range and known bits flow back into its callers. |
 | ⬜ | [O0160](docs/optimizations/O0160-call-site-cloning.md) | Call-site cloning | Specialize by range, alignment or aliasing instead of merging into a weak common fact. |
 | 🟡 | [O0161](docs/optimizations/O0161-function-summaries.md) | Function summaries | Purity, mod/ref, escape, return facts and termination recorded per procedure. |

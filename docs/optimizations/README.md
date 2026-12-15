@@ -225,7 +225,7 @@ Conventions used on every page:
 | ⬜ | [O0155](O0155-bit-plane-transformation.md) | Bit planes / bit slicing |
 | ⬜ | [O0156](O0156-path-sensitive-propagation.md) | Path-sensitive propagation |
 | ⬜ | [O0157](O0157-relational-range-propagation.md) | Relational ranges |
-| ⬜ | [O0158](O0158-interprocedural-range-propagation.md) | Interprocedural ranges |
+| ✅ | [O0158](O0158-interprocedural-range-propagation.md) | Interprocedural ranges |
 | ⬜ | [O0159](O0159-return-value-propagation.md) | Return-value propagation |
 | ⬜ | [O0160](O0160-call-site-cloning.md) | Call-site cloning |
 | ⬜ | [O0161](O0161-function-summaries.md) | Function summaries |
