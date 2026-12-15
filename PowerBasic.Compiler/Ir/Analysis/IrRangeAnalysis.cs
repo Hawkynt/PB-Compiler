@@ -62,6 +62,7 @@ public sealed class IrRangeAnalysis {
   private readonly IrDominators _dom;
   private readonly IrArrayFactAnalysis? _arrays;
   private readonly IrStringFactAnalysis _strings;
+  private readonly IrRecursiveArgumentEvolution? _recursiveEvolution;
   private readonly Dictionary<IrValue, ValueRange> _global = new(ReferenceEqualityComparer.Instance);
   /// <summary>Every branch fact, by the value it constrains, with the block where it starts to hold.</summary>
   private readonly Dictionary<IrValue, List<(IrBasicBlock From, IrCmpPred Pred, IrValue Against)>> _facts =
@@ -71,7 +72,9 @@ public sealed class IrRangeAnalysis {
   private readonly Dictionary<IrBasicBlock, (int Enter, int Exit)> _treeOrder = new(ReferenceEqualityComparer.Instance);
   private bool _solved;
 
-  private IrRangeAnalysis(IrDominators dom, IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings) {
+  private IrRangeAnalysis(IrDominators dom, IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings,
+      IrRecursiveArgumentEvolution? recursiveEvolution) {
+    this._recursiveEvolution = recursiveEvolution;
     this._dom = dom;
     this._arrays = arrays;
     this._strings = strings;
@@ -88,9 +91,10 @@ public sealed class IrRangeAnalysis {
 
   /// <summary>Builds the analysis while reusing an already computed dominator result.</summary>
   internal static IrRangeAnalysis? Build(IrFunction fn, IrDominators? dominators,
-      IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings) {
+      IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings,
+      IrRecursiveArgumentEvolution? recursiveEvolution = null) {
     ArgumentNullException.ThrowIfNull(fn);
-    return fn.Entry is null || dominators is null ? null : new IrRangeAnalysis(dominators, arrays, strings);
+    return fn.Entry is null || dominators is null ? null : new IrRangeAnalysis(dominators, arrays, strings, recursiveEvolution);
   }
 
   /// <summary>The dominator tree the refinements were derived from, so a consumer need not rebuild it.</summary>
@@ -244,6 +248,8 @@ public sealed class IrRangeAnalysis {
   private ValueRange Global(IrValue value) {
     if (value is IrConstantInt c)
       return ValueRange.Of(c.Value).Fit(c.Type);
+    if (value is IrArgument argument && this._recursiveEvolution is not null)
+      return this._recursiveEvolution.RangeFor(argument);
     if (this._global.TryGetValue(value, out var known))
       return known;
     // During the solve an unswept instruction is optimistically empty; once it is over, a value with
