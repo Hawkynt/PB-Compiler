@@ -159,6 +159,36 @@ public sealed class DeadFieldEliminationTests {
   }
 
   [Test]
+  public void GivenUnknownUncheckedIndex_WhenCompactionCouldChangeAliasing_ThenTheLayoutRemains() {
+    var module = Lower("$ERROR BOUNDS OFF\n" + _RECORD + "\n" + """
+      DIM p(1 TO 10) AS Particle, i%
+      INPUT i%
+      p(i%).debugId = 7
+      PRINT p(1).x
+      """);
+    Assert.That(DeadFieldElimination.Run(module), Is.Zero);
+    Assert.That(Slot(module, "p").Count, Is.EqualTo(80));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void GivenCheckedRuntimeIndex_WhenTheDeadStoreDisappears_ThenBoundsChecksRemain() {
+    var module = Lower("$ERROR BOUNDS ON\n" + _RECORD + "\n" + """
+      DIM p(1 TO 10) AS Particle, i%
+      INPUT i%
+      p(i%).debugId = 7
+      PRINT p(1).x
+      """);
+    var main = module.FindFunction("main")!;
+    var checks = main.AllInstructions.OfType<IrCall>().Count(c => c.Callee.Name == "rt_error");
+    Assert.That(checks, Is.Positive);
+    Assert.That(DeadFieldElimination.Run(module), Is.EqualTo(1));
+    Assert.That(Slot(module, "p").Count, Is.EqualTo(20));
+    Assert.That(main.AllInstructions.OfType<IrCall>().Count(c => c.Callee.Name == "rt_error"), Is.EqualTo(checks));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
   public void GivenAnOpenCompilation_WhenAFieldIsUnread_ThenItsLayoutIsNotChanged() {
     var module = Lower(_RECORD + "\n" + _ARRAY);
     module.OwnsProcedureAbi = false;

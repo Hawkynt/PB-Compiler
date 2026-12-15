@@ -92,6 +92,7 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   // scalar replacement or address canonicalization can hide the original record layout.
   internal HashSet<string> CompactableRecordTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
   internal Dictionary<IrAlloca, (Semantics.UdtType Layout, bool IsArray)> RecordStorage { get; } = new();
+  internal HashSet<IrGep> CheckedRecordElements { get; } = [];
 
   private readonly Dictionary<string, string> _procedureLoweringDeclines = new(StringComparer.OrdinalIgnoreCase);
 

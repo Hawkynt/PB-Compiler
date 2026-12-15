@@ -1272,7 +1272,11 @@ public sealed partial class IrLowering {
     if (arr.Element is StringType)
       return (this._b.Gep(basePtr, flat, IrType.Ptr), arr.Element);   // ptr-element stride is target-dependent: typed GEP
     var byteOffset = this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size));
-    return (this._b.Gep(basePtr, byteOffset), arr.Element);
+    var address = this._b.Gep(basePtr, byteOffset);
+    if (access.CheckBounds && basePtr is IrAlloca slot && this._module is { } module
+        && module.RecordStorage.ContainsKey(slot))
+      module.CheckedRecordElements.Add(address);
+    return (address, arr.Element);
   }
 
   // A dynamic array is a runtime-allocated buffer plus a bound descriptor: the data

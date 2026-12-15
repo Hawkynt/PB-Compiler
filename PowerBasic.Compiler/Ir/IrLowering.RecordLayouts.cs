@@ -59,10 +59,24 @@ public sealed partial class IrLowering {
       return false;
     return symbol.Type switch {
       UdtType u => u.Name.Equals(name, StringComparison.OrdinalIgnoreCase),
-      ArrayType { IsDynamic: false, Element: UdtType u } => u.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
-        && symbol.ArrayClass is ArrayClass.Default or ArrayClass.Static or ArrayClass.Stack,
+      ArrayType { IsDynamic: false, Element: UdtType u } array => u.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+        && symbol.ArrayClass is ArrayClass.Default or ArrayClass.Static or ArrayClass.Stack
+        && HasRepresentableArraySize(array),
       _ => false,
     };
+  }
+
+  private static bool HasRepresentableArraySize(ArrayType array) {
+    long size = array.Element.Size;
+    if (size <= 0 || array.StaticBounds is not { } bounds || bounds.Count != array.Rank)
+      return false;
+    foreach (var (lower, upper) in bounds) {
+      var count = (long)upper - lower + 1;
+      if (count <= 0 || size > int.MaxValue / count)
+        return false;
+      size *= count;
+    }
+    return true;
   }
 
   private static bool ContainsRecord(PbType? type, string name) => type switch {

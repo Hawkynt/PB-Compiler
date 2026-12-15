@@ -43,7 +43,9 @@ shrinks from 8 bytes to 4 — which also halves the array's memory traffic.
 The early IR middle end implements this for private fixed numeric records and
 fixed arrays of such records when the complete type group has proven accesses.
 It preserves source-level type metadata and declines unproven layouts rather
-than changing a shared or external ABI. Dynamic arrays, nested or managed
+than changing a shared or external ABI. Array indices must be protected by the
+original bounds checks or proven in range by scalar SSA range analysis; an
+unchecked out-of-range index may alias other storage and must not be rescaled. Dynamic arrays, nested or managed
 fields, separately laid-out globals and record parameters remain conservative
 limitations. Independent vintage-oracle comparisons are still required.
 
@@ -66,7 +68,7 @@ limitations. Independent vintage-oracle comparisons are still required.
   in every instance. Remove write-only storage and stores; keep evaluation of
   their operands, including calls and armed error checks, observable.
 - **Must:** update all retained field offsets, allocation sizes and array
-  element strides together. Keep the original bound type and its source
+  element strides together, only for checked or proven in-range array accesses. Keep the original bound type and its source
   semantics intact. Do not change explicit PACKED, ALIGN, SIZE or AT layouts.
 - **Must:** decline a type if any instance or derived address can escape, or
   if its layout or accesses cannot be proved. This includes file transfers,

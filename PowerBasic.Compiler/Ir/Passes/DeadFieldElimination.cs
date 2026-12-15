@@ -15,13 +15,21 @@ public static class DeadFieldElimination {
     public List<Stride> Strides { get; } = [];
   }
 
-  /// <summary>Compacts complete non-escaping type groups; returns the number of types changed.</summary>
+  /// <summary>Prepares scalar SSA for index proofs and compacts complete non-escaping type groups;
+  /// returns the number of record types changed.</summary>
   public static int Run(IrModule module) {
     ArgumentNullException.ThrowIfNull(module);
-    if (!(module.OwnsProcedureAbi || module.OwnsGlobalStorageLayout)
+    if (module.RecordStorage.Count == 0 || !(module.OwnsProcedureAbi || module.OwnsGlobalStorageLayout)
         || module.ProcedureLoweringDeclines.Count != 0
-        || module.Functions.Any(f => f.HasInlineAsm || f.HasErrorHandler))
+        || module.Functions.Any(f => f.HasInlineAsm || f.HasErrorHandler)
+        || !module.OwnsGlobalStorageLayout && module.Functions.Any(StorageNarrowing.HasRawAddressObservation))
       return 0;
+
+    // Establish the SSA form of counters before the range proof. Faithful promotion leaves
+    // write-only source slots alone; the regular optimizing pipeline still handles them later.
+    foreach (var function in module.RecordStorage.Where(p => p.Value.IsArray)
+        .Select(p => p.Key.Parent?.Parent).OfType<IrFunction>().Distinct().ToArray())
+      Mem2Reg.RunForFaithfulSelection(function);
 
     var changed = 0;
     foreach (var group in module.RecordStorage.GroupBy(p => p.Value.Layout).ToArray()) {
@@ -30,7 +38,7 @@ public static class DeadFieldElimination {
         continue;
       var instances = group.Select(p => new Instance(p.Key, p.Value.IsArray)).ToArray();
       // Preflight every instance before modifying any instruction or allocation.
-      if (instances.Any(i => !Describe(i, layout)))
+      if (instances.Any(i => !Describe(module, i, layout)))
         continue;
 
       var live = new bool[layout.Fields.Count];
@@ -53,13 +61,14 @@ public static class DeadFieldElimination {
     }
     // Provenance is valid only for the original MIR representation.
     module.RecordStorage.Clear();
+    module.CheckedRecordElements.Clear();
     return changed;
   }
 
   private static bool IsPacked(UdtType layout) {
     if (layout.IsUnion || layout.ExplicitTotalSize != 0)
       return false;
-    var offset = 0;
+    long offset = 0;
     foreach (var field in layout.Fields) {
       if (field.Offset != offset || field.Type is not ScalarType || field.ElementCount != 1
           || field.Bounds is not null || field.TotalSize <= 0)
@@ -69,21 +78,34 @@ public static class DeadFieldElimination {
     return offset == layout.Size;
   }
 
-  private static bool Describe(Instance instance, UdtType layout) {
+  private static bool Describe(IrModule module, Instance instance, UdtType layout) {
     var slot = instance.Slot;
-    if (slot.Parent is null || slot.Allocated != IrType.I8 || slot.Count <= 0
+    if (slot.Parent?.Parent is not { } function || slot.Allocated != IrType.I8 || slot.Count <= 0
+        || !module.FlatArrayDescriptors && slot.Count > ushort.MaxValue
         || slot.Count % layout.Size != 0 || !instance.IsArray && slot.Count != layout.Size)
       return false;
     if (!instance.IsArray)
       return DescribeRecord(instance, layout, slot);
 
+    IrRangeAnalysis? ranges = null;
+    var elementCount = slot.Count / layout.Size;
     foreach (var user in slot.Users) {
       // This is the exact static array element address produced by ElementAddress, before
       // address canonicalization. The flattened index remains intact, including its checks.
       if (user is not IrGep { ElementType: null, ByteOffset: IrBinary {
             Op: IrBinaryOp.Mul, Rhs: IrConstantInt factor } offset } gep
           || !ReferenceEquals(gep.BasePtr, slot) || offset.Type != IrType.I32
-          || factor.Value != layout.Size || !DescribeRecord(instance, layout, gep))
+          || factor.Type != IrType.I32 || factor.Value != layout.Size || gep.Parent is not { } block)
+        return false;
+      if (!module.CheckedRecordElements.Contains(gep)) {
+        ranges ??= IrRangeAnalysis.Build(function);
+        if (ranges is null)
+          return false;
+        var range = ranges.RangeAt(offset.Lhs, block);
+        if (range.IsEmpty || range.IsTop || range.Lo < 0 || range.Hi >= elementCount)
+          return false;
+      }
+      if (!DescribeRecord(instance, layout, gep))
         return false;
       instance.Strides.Add(new(gep, offset));
     }
@@ -114,7 +136,7 @@ public static class DeadFieldElimination {
     var type = instruction switch {
       IrLoad load when ReferenceEquals(load.Pointer, pointer) && !load.IsDeviceRead => load.Type,
       IrStore store when ReferenceEquals(store.Pointer, pointer) && !ReferenceEquals(store.Value, pointer)
-        => store.Value.Type,
+        && !store.IsPackedMode13Write && !store.IsPackedPrivateWrite => store.Value.Type,
       _ => null,
     };
     if (type is null || IrAliasAnalysis.StorageBytes(type) != layout.Fields[field].TotalSize)
