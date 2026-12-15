@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — mutual tail recursion runs in constant stack; no general cross-procedure `JMP` |
+| **Status** | ✅ Implemented — proven near SUB tail calls reuse the caller boundary on x86-16 |
 | **Stage** | IR middle end |
-| **Source** | `Ir/Passes/Inliner.cs` + `Ir/Passes/TailRecursion.cs`; no back-end tail jump to another procedure |
+| **Source** | `Backend/CrossProcedureTailCall.cs`, `Backend/InstructionSelector.cs`, `Backend/MachineEmitter.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `tests/diff/DIFF88.BAS` (mutual recursion, differing argument counts, a deliberately non-tail call) |
+| **Verified by** | `BackendCrossProcedureTailCallTests`, `BackendTailRecursionTests`, `tests/diff/DIFF88.BAS` |
 | **Split from** | [O0014](O0014-tail-call-optimization.md) (which is now the self-call form) |
 
 ## What it is
@@ -21,12 +21,13 @@ The teardown accounts for A's and B's argument-byte counts **independently** —
 B's return-address slot lands at `[BP+2+(na-nb)]` — so the callee-cleans `RET n`
 discipline stays balanced even when A and B take different argument bytes.
 
-The frame-reusing jump described above was the retired direct emitter's; the IR
-path has no cross-procedure tail jump. Mutual recursion still runs in constant
-stack by a different route: the inliner turns `A calls B calls A` into a
-self-call of A, and `TailRecursion` then rewrites that self tail call as a loop
-(`Execute_GivenDeepMutualTailRecursion_WhenRouted_ThenConstantStack`). A tail call
-to a procedure that is not inlined remains an ordinary `CALL`.
+IR selection proves the call's tail position and non-escaping frame, then records
+its stack contract on the ordinary machine call. Final emission rechecks that
+only the return (and any matching ABI stack cleanup) follows it. Arguments
+already staged by ordinary call selection move to the reused boundary before
+the jump. Register arguments survive the copy. A caller-clean callee's stack
+arguments must fit within the original caller-owned argument area. Inlining
+and self-tail recursion remain independent alternatives.
 
 ## Sample
 
