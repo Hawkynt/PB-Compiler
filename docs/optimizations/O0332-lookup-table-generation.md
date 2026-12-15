@@ -99,6 +99,29 @@ The native policy uses SPEED only, prices the estimated work saved against stati
 storage, and penalizes table bytes more heavily on prefetch-bound processors. These
 are deliberately heuristic cost units, not measured cycle counts or runtime profiles.
 
+## Typed integer tables
+
+**Must:** given an eligible function returning a signed or unsigned 16-, 32- or 64-bit
+integer, when all domain inputs can be evaluated, then preserve every result bit in
+a typed integer constant array (one 64-bit pattern per element), index by elements,
+and price the actual stored bytes. Keep the existing byte-table representation for
+8-bit results. Reject name collisions with a different initializer or storage shape.
+
+Typed integer initializers are mutually exclusive with byte and floating initializers,
+have a positive matching element count, and are not zero-initialized storage.
+IR unit format version 4 serializes them as fixed-width 64-bit patterns; versions 2
+and 3 remain readable. Linking clones the initializer. LLVM and C emit typed arrays;
+little-endian machine backends serialize each element at its actual storage width.
+The BASIC verification writer must explicitly decline an initializer it cannot render,
+rather than silently emitting zero-filled storage.
+
+**BDD:** given each supported width and high-bit patterns, when generating, linking,
+round-tripping and emitting a table, then element count, bit patterns, typed load
+and index stride are preserved. Given malformed typed data, reject it at verification.
+
+Reference: [LLVM Language Reference — array constants and GEP](https://llvm.org/docs/LangRef.html).
+Only the public IR specification is used; no implementation code is imported.
+
 ## Still planned
 
 - Wider integer result types once the IR has a target-independent typed integer
