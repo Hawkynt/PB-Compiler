@@ -2,31 +2,50 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (refines [O0231](O0231-loop-top-alignment.md), which aligns every loop) |
-| **Stage** | Emitter / layout |
+| **Status** | ⬜ Planned |
+| **Stage** | x86-16 back end (emission) |
 | **Related** | [O0231](O0231-loop-top-alignment.md), [O0268](O0268-profile-collection.md), [O0374](O0374-hot-page-packing.md) |
 
-## The idea
+## Requirements
 
-[O0231](O0231-loop-top-alignment.md) pads **every** loop top to 16 bytes under
-`$CPU 80486` + `$OPTIMIZE SPEED`. Indiscriminate alignment wastes cache and
-fetch bandwidth: a loop that runs three times pays the padding bytes forever and
-gains nothing.
+- **Must:** under the existing O0231 optimizer, SPEED and 486+ gate, omit
+  the 16-byte loop-top pad for a natural loop whose canonical header test
+  proves fewer than eight body iterations. Preserve the existing alignment
+  for eight or more iterations and for unknown counts.
+- **Must:** use the shared fixed-width scalar-evolution analysis, not a
+  source-text or machine-immediate heuristic. Carry the cold-loop decision
+  through instruction selection, machine loop rotation and allocation clones.
+- **Must:** preserve control flow and output in every dialect and optimization
+  mode. Padding still precedes the target label; back edges skip it.
+- **Should:** preserve the existing treatment of unclassified machine targets,
+  including inline-assembly edges and loops whose bounds are not provable.
+- **Could:** refine the threshold with measured hardware performance.
+- **Won't:** introduce runtime profile collection or change loop structure,
+  the alignment boundary, or the target cost gate in this pass.
 
-Aligning only **sufficiently hot** loops keeps the benefit and drops the cost.
+Eight is a static profitability cutoff, not a hardware guarantee: very short
+loops are unlikely to amortize up to fifteen padding bytes. Missing evidence
+retains O0231 rather than risking a regression on a genuinely hot dynamic loop.
+Nested loops are judged individually by their own trip count, not the outer
+loop's count.
 
-## Applies to
+## Observable behavior
 
-```basic
-FOR i% = 0 TO 2 : ... : NEXT      ' three iterations: do not pad
-FOR i% = 0 TO 99999 : ... : NEXT  ' pad this one
-```
+- Given a surviving canonical loop with 0–7 trips, when selected and emitted
+  under 486+ SPEED, then its machine loop target requests no padding.
+- Given a loop with 8 or more trips or an unknown count, when emitted under
+  that gate, then existing alignment remains eligible.
+- Given a cold loop whose guard is rotated to the latch, when emitting the
+  new backward target, then it remains unpadded.
+- Given a non-SPEED, pre-486 or unoptimized compilation, then O0231's gate
+  remains unchanged.
+- Given the same BASIC program, when run in both optimizer modes, then
+  output and exit status agree.
 
-## What it needs
+## Reference
 
-- Loop trip counts ([O0268](O0268-profile-collection.md)), or the static
-  estimate that a loop with a constant small bound is not worth padding — which
-  is available **today**, without any profile, and would already improve on the
-  blanket rule.
-- The same output-invariance the current pad has: the pad is on the entry path
-  and skipped by the back edge.
+The [GCC optimization options manual](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)
+describes the same trade-off for `-falign-loops`: repeated execution can
+amortize padding, while cold loops are excluded. This is an independent
+repository-specific policy based on that documented behavior; no external
+implementation code is used.
