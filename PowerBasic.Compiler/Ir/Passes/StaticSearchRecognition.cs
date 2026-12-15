@@ -12,7 +12,7 @@ public static class StaticSearchRecognition {
   private const int _MIN_STATIC_KEYS = 4;
 
   private sealed record SearchResult(IrBasicBlock Exit, IrType Type, IrPhi? Phi, IrValue? FailureValue);
-  private sealed record Search(IrValue Key, long[] Keys, bool Unsigned, SearchResult Result);
+  private sealed record Search(IrValue Key, long[] Keys, int[] Indices, bool Unsigned, SearchResult Result);
 
   /// <summary>Rewrites recognized searches; returns the number replaced.</summary>
   public static int Run(IrModule module) {
@@ -35,9 +35,9 @@ public static class StaticSearchRecognition {
   private static bool TryMatch(IrFunction function, CountedLoop loop, out Search search) {
     search = null!;
     if (loop.Preheader.Terminator is not IrBr preBranch || !ReferenceEquals(preBranch.Target, loop.Header)
-        || loop.Counter.IncomingFrom(loop.Preheader) is not IrConstantInt { IsZero: true }
-        || loop.Counter.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.Add } next
-        || !ReferenceEquals(next.Lhs, loop.Counter) || next.Rhs is not IrConstantInt { Value: 1 }
+        || !loop.TryConstantProgression(out var start, out var step)
+        || loop.Counter.IncomingFrom(loop.Latch) is not IrBinary next
+        || loop.Counter.Type.Bits is not (8 or 16 or 32 or 64)
         || !HasSingleEntry(loop))
       return false;
 
@@ -47,14 +47,17 @@ public static class StaticSearchRecognition {
         continue;
       if (!TryLoadAndKey(comparison, loop.Counter, out var table, out var gep, out var load, out var key)
           || key is IrInstruction { Parent: { } keyBlock } && loop.Region.Contains(keyBlock)
-          || table.Bytes is null || table.Count != loop.Trips || !ReadOnly(table)
-          || !TryKeys(table, out var keys) || keys.Length < _MIN_STATIC_KEYS || keys.Distinct().Count() != keys.Length)
+          || !ReadOnly(table) || !TryKeys(table, loop, start, step, out var keys, out var indices)
+          || keys.Length < _MIN_STATIC_KEYS || keys.Distinct().Count() != keys.Length)
         continue;
 
       var equalMeansFound = comparison.Pred == IrCmpPred.Eq;
       var found = equalMeansFound ? branch.IfTrue : branch.IfFalse;
       var miss = equalMeansFound ? branch.IfFalse : branch.IfTrue;
-      if (!ReferenceEquals(miss, loop.Latch)
+      if (!ReferenceEquals(miss, loop.Latch) || !loop.Region.Contains(found)
+          || !ReferenceEquals(((IrCondBr)loop.Header.Terminator!).IfTrue, block)
+          || loop.Latch.Terminator is not IrBr latchBranch || !ReferenceEquals(latchBranch.Target, loop.Header)
+          || loop.Region.Count != 4
           || !TryResultShape(function, loop, found, out var result)
           || !HasCanonicalExits(loop, found, result.Phi))
         continue;
@@ -67,11 +70,17 @@ public static class StaticSearchRecognition {
           allowed.Add(terminator);
       if (loop.Region.SelectMany(regionBlock => regionBlock.Instructions).Any(instruction => !allowed.Contains(instruction)))
         continue;
-      if (loop.Counter.Users.Any(user => user.Parent is not null && !loop.Region.Contains(user.Parent)
-          && !ReferenceEquals(user, result.Phi)))
+      if (loop.Region.SelectMany(regionBlock => regionBlock.Instructions).Any(instruction =>
+          instruction.Users.Any(user => user.Parent is not null && !loop.Region.Contains(user.Parent)
+            && !(ReferenceEquals(instruction, loop.Counter) && ReferenceEquals(user, result.Phi)))))
         continue;
 
-      search = new(key, keys, table.ValueType.IsUnsigned, result);
+      // Reverse a descending traversal into ascending key order without renumbering its hits.
+      if (keys.Length >= _MIN_BINARY_KEYS && keys.Zip(keys.Skip(1)).All(pair => pair.First > pair.Second)) {
+        Array.Reverse(keys);
+        Array.Reverse(indices);
+      }
+      search = new(key, keys, indices, table.ValueType.IsUnsigned, result);
       return true;
     }
     return false;
@@ -145,7 +154,8 @@ public static class StaticSearchRecognition {
 
     if (candidateLoad is not IrLoad read || read.Pointer is not IrGep indexed
         || indexed.BasePtr is not IrGlobalVariable global || !ReferenceEquals(indexed.ByteOffset, counter)
-        || indexed.ElementType is null || !indexed.ElementType.SameStorage(global.ValueType)
+        || (indexed.ElementType is { } elementType ? !elementType.SameStorage(global.ValueType)
+          : global.ValueType.Bits != 8)
         || !read.Type.SameStorage(global.ValueType) || !candidateKey.Type.SameStorage(global.ValueType)) {
       table = null!;
       gep = null!;
@@ -171,18 +181,38 @@ public static class StaticSearchRecognition {
     return true;
   }
 
-  private static bool TryKeys(IrGlobalVariable table, out long[] keys) {
+  private static bool TryKeys(IrGlobalVariable table, CountedLoop loop, IrConstantInt start,
+      IrConstantInt step, out long[] keys, out int[] indices) {
     keys = [];
+    indices = [];
     if (table.Bytes is not { } bytes || table.ValueType.Kind != IrTypeKind.Int)
       return false;
     var width = table.ValueType.Bits / 8;
-    if (width is not (1 or 2) || bytes.Length != table.Count * width)
+    if (width is not (1 or 2) || bytes.Length != (long)table.Count * width
+        || loop.Trips < _MIN_STATIC_KEYS || loop.Trips > table.Count)
       return false;
 
-    keys = new long[table.Count];
+    // CountedLoop supplies the trip count, but its simulation permits wrapping. A static
+    // search needs a stronger proof: every accessed index and the final increment are exact.
+    var value = start.Value;
+    if (CountedLoop.Truncate(loop.Counter.Type, value) != value
+        || CountedLoop.Truncate(loop.Counter.Type, step.Value) != step.Value)
+      return false;
+    keys = new long[(int)loop.Trips];
+    indices = new int[keys.Length];
     for (var i = 0; i < keys.Length; ++i) {
-      var pattern = width == 1 ? bytes[i] : bytes[i * 2] | (bytes[i * 2 + 1] << 8);
+      if (value < 0 || value >= table.Count)
+        return false;
+      var index = (int)value;
+      indices[i] = index;
+      var pattern = width == 1 ? bytes[index] : bytes[index * 2] | (bytes[index * 2 + 1] << 8);
       keys[i] = table.ValueType.IsUnsigned ? pattern : Signed(pattern, table.ValueType.Bits);
+      if (step.Value > 0 && value > long.MaxValue - step.Value)
+        return false;
+      // The visited value is nonnegative, so a negative long step cannot underflow.
+      value += step.Value;
+      if (CountedLoop.Truncate(loop.Counter.Type, value) != value)
+        return false;
     }
     return true;
   }
@@ -196,7 +226,7 @@ public static class StaticSearchRecognition {
       var dispatchKey = DispatchKey(loop.Preheader, search);
       var dispatch = new IrSwitch(dispatchKey, failure);
       for (var i = 0; i < search.Keys.Length; ++i)
-        dispatch.AddCase(search.Keys[i], Hit(function, search.Result, i));
+        dispatch.AddCase(search.Keys[i], Hit(function, search.Result, search.Indices[i]));
       loop.Preheader.Terminator!.EraseFromParent();
       loop.Preheader.Append(dispatch);
     }
@@ -240,7 +270,7 @@ public static class StaticSearchRecognition {
     var order = function.CreateBlock($"bsearch.order.{mid}");
     var constant = new IrConstantInt(search.Key.Type, search.Keys[mid]);
     var equal = node.Append(new IrCmp(IrCmpPred.Eq, search.Key, constant));
-    node.Append(new IrCondBr(equal, Hit(function, search.Result, mid), order));
+    node.Append(new IrCondBr(equal, Hit(function, search.Result, search.Indices[mid]), order));
     var less = order.Append(new IrCmp(search.Unsigned ? IrCmpPred.Ult : IrCmpPred.Slt, search.Key, constant));
     order.Append(new IrCondBr(less,
       BuildBinary(function, failure, search, lo, mid - 1),
