@@ -6,49 +6,57 @@
 | **Stage** | Mid-end |
 | **Related** | [O0007](O0007-loop-unrolling.md), [O0120](O0120-multiple-accumulators.md), [O0127](O0127-loop-interleaving.md) |
 
-## The idea
+## Specification
 
-Unroll the **outer** loop of a nest and fuse ("jam") the resulting copies of the
-inner loop into one. Two things follow: values loaded for the outer iterations
-are reused inside the merged body, and the body now contains several independent
-operation chains that a scheduler can interleave.
+Unroll the outer counted loop by two, then fuse the two inner iterations.
+For example, a rectangular array kernel can load `b%(j%)` once and use it
+for both `a%(i%, j%)` and `a%(i% + 1, j%)`. Unlike ordinary unrolling,
+the inner loop runs once per pair of outer iterations.
 
-## Applies to
+### Must
 
-```basic
-DIM a%(0 TO 99, 0 TO 99), b%(0 TO 99), i%, j%, s%
-FOR i% = 0 TO 99
-  FOR j% = 0 TO 99
-    s% = s% + a%(i%, j%) * b%(j%)
-  NEXT
-NEXT
-```
+- Match a perfect two-level constant-trip counted nest, with a single straight-line
+  inner body, integer counters and no counter wrap.
+- Prove that the new iteration order preserves memory dependences, using the
+  same conservative affine/alias proof as O0122. Reject unknown or overlapping
+  write dependences, calls, trapping operations, and loop-carried body values.
+- Reuse an outer-independent load across the two lanes; preserve both lanes'
+  distinct addresses and values.
+- Keep an odd final outer iteration as a scalar inner loop. Preserve both
+  counters' original post-loop values and valid SSA/CFG.
+- Leave zero/single-trip, unsupported or unprofitable nests unchanged.
+- Preserve observable output in both optimizer modes and every supported dialect.
 
-## Today
+### Should
 
-`b%(j%)` is re-read for every outer iteration — 10 000 loads for 100 distinct
-values.
+Use a bounded factor-two body growth budget and require at least one reusable
+load. Run before ordinary unrolling can destroy the perfect nest.
 
-## Planned (outer unrolled by 2)
+### Could
 
-```basic
-FOR i% = 0 TO 99 STEP 2
-  FOR j% = 0 TO 99
-    t% = b%(j%)                       ' loaded once, used twice
-    s% = s% + a%(i%, j%) * t%
-    s% = s% + a%(i%+1, j%) * t%
-  NEXT
-NEXT
-```
+Use the general register-pressure and unroll-factor cost model when it can
+evaluate nested loops.
 
-## What it needs
+### Won't
 
-- Legality: jamming is fusion of the unrolled inner copies, so it needs the same
-  dependence check ([O0172](O0172-loop-dependence-analysis.md)) — in particular
-  no dependence from a later outer iteration back to an earlier one within the
-  jammed body.
-- Register pressure grows with the unroll factor, so it needs
-  [O0176](O0176-register-pressure-scheduling.md) and a cost model
-  ([O0129](O0129-unroll-factor-cost-model.md)).
-- Both counters' post-loop values must be exactly what the original nest leaves,
-  including the outer loop's remainder when the trip count is odd.
+This pass does not speculate on unknown dependences, reassociate floating-point
+reductions, or change the execution order of calls. A shared accumulator in the
+original illustrative example is not legal without a separate reduction proof.
+
+## Observable behavior
+
+- Given independent rows and a common inner-indexed source, when optimized,
+  then one inner body contains two stores fed by one shared load.
+- Given an odd outer count, when optimized, then the final row executes once
+  in an unjammed remainder and the exit counters retain their original values.
+- Given a descending progression, when optimized, then the second lane uses
+  the original negative step.
+- Given a possible cross-iteration dependence, a single outer iteration, or
+  no reusable load, when optimized, then the nest remains unchanged.
+
+## Reference
+
+[LLVM pass documentation — loop-unroll-and-jam](https://llvm.org/docs/Passes.html#loop-unroll-and-jam)
+and [transformation metadata](https://llvm.org/docs/TransformMetadata.html#unroll-and-jam).
+The transformation is independently implemented using existing repository IR
+and legality analysis; no external implementation code is imported.
