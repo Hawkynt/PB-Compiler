@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented (independent rectangular affine nests) |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LoopTiling.cs`, `Ir/Passes/LoopInterchange.cs`, `CodeGen/TargetCost.cs` |
-| **Verified by** | `LoopInterchangeTests.Tiling_*`, `LoopInterchangeLoweringTests.LoweredForNest_GivenTransposeWithPartialTiles_ThenBlocksAndPreservesSsa`, `tests/diff/TILING.BAS` |
+| **Verified by** | `LoopInterchangeTests.Tiling_*`, `LoopInterchangeLoweringTests.LoweredForNest_GivenTransposeWithPartialTiles_ThenBlocksAndPreservesSsa`, `BackendDialectDifferentialTests.Run_Given486SpeedTranspose_ThenBothOptimizerModesPreserveEveryElement`, `tests/diff/TILING.BAS` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80486` or later |
 | **Related** | [O0122](O0122-loop-interchange.md), [O0172](O0172-loop-dependence-analysis.md), [O0174](O0174-target-cost-models.md) |
 
@@ -100,6 +100,11 @@ The implementation is deliberately conservative about side effects, unknown
 object sizes, irregular nests, dynamic bounds, aliased accesses, escaping body
 values, and wrapping address arithmetic. General nested direction vectors
 remain part of O0172, not this pass.
+
+The shared differential fixture deliberately uses PB 3.5-compatible source
+without target-specific metastatements so the genuine compiler can compile
+it. A separate PB36 execution test supplies the 486/SPEED directives;
+the IR-level regression tests require the tiling transform itself to fire.
 
 ## Historical motivation
 
