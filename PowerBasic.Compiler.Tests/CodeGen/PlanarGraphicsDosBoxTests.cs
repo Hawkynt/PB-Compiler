@@ -536,4 +536,53 @@ public sealed class PlanarGraphicsDosBoxTests {
       """;
     Assert.That(Run(source, true), Is.EqualTo(new[] { 5, 0, 5, 0, 5, 0, 5, 0 }));
   }
+
+  [TestCase(13, false)]
+  [TestCase(12, true)]
+  public void Window_GivenRealCoordinates_WhenMapping_ThenUsesViewportAndAxisDirection(int mode, bool isOptimized) {
+    var source = $"""
+      SCREEN {mode}
+      VIEW (20,30)-(40,50)
+      WINDOW (-1,-1)-(1,1)
+      PSET (-.5,.5),4
+      LINE (-1,-1)-(1,-1),5
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(-.5,.5);POINT(0,-1);POINT(2,0)
+      ON ERROR RESUME NEXT
+      WINDOW (0,0)-(0,1)
+      PRINT #1,ERR;POINT(-.5,.5)
+      WINDOW SCREEN (1,1)-(-1,-1)
+      PSET (.5,.5),6
+      PRINT #1,POINT(.5,.5)
+      WINDOW
+      PRINT #1,POINT(5,5);POINT(15,15);POINT(10,20)
+      VIEW
+      PRINT #1,POINT(25,35);POINT(35,45)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 4, 5, -1, 5, 4, 6, 4, 6, 5, 4, 6 }));
+  }
+
+  [TestCase(13, true)]
+  [TestCase(12, false)]
+  public void Window_GivenCartesianSprite_WhenPut_ThenAnchorsAtTheLowerLeft(int mode, bool isOptimized) {
+    var source = $"""
+      SCREEN {mode}
+      VIEW SCREEN (20,30)-(40,50)
+      WINDOW (0,0)-(20,20)
+      DIM s%(100)
+      PSET (1,19),4
+      PSET (1,18),5
+      GET (1,19)-(1,18),s%(0)
+      PUT (10,5),s%(0),PSET
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(10,6);POINT(10,5);POINT(10,4)
+      WINDOW
+      PRINT #1,POINT(30,44);POINT(30,45)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 4, 5, 0, 4, 5 }));
+  }
 }
