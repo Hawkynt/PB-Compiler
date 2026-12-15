@@ -116,16 +116,17 @@ public sealed class PlanarGraphicsDosBoxTests {
     });
   }
 
-  private static int[] Run(string source, bool isOptimized, Dialect dialect = Dialect.Pb36) {
+  private static int[] Run(string source, bool isOptimized, Dialect dialect = Dialect.Pb36, bool console = false) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = isOptimized, Container = DosContainer.Exe };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     Assert.That(generator.BackendDeclines, Is.Empty);
-    var result = DosBoxRunner.RunWithFiles(image, ["RESULT.TXT"]);
-    Assert.That(result.Files.ContainsKey("RESULT.TXT"), Is.True);
-    return result.Files["RESULT.TXT"].Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+    var files = console ? DosBoxRunner.RunUnredirectedWithFiles(image, ["RESULT.TXT"])
+      : DosBoxRunner.RunWithFiles(image, ["RESULT.TXT"]).Files;
+    Assert.That(files.ContainsKey("RESULT.TXT"), Is.True);
+    return files["RESULT.TXT"].Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
       .Select(int.Parse).ToArray();
   }
 
@@ -656,5 +657,69 @@ public sealed class PlanarGraphicsDosBoxTests {
     Assert.That(Run(source, optimize, Dialect.Qb45), Is.EqualTo(new[] {
       5, 5, -50, 50, 5, 5, -50, 50, 15, 15, 50, -50, 15, 50, 7, 7, 15, 15, 5, 5,
     }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Screen_GivenSeparateTextPages_WhenPrintingAndClearing_ThenUsesActivePage(bool optimize) {
+    const string source = """
+      SCREEN 0,0,0,0
+      LOCATE 1,1
+      PRINT "A";
+      SCREEN 0,0,1,0
+      LOCATE 1,1
+      PRINT "B";
+      LOCATE 5,1
+      PRINT "C";
+      VIEW PRINT 2 TO 4
+      LOCATE 4,1
+      PRINT "D"
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,SCREEN(1,1);SCREEN(3,1);SCREEN(4,1);SCREEN(5,1);CSRLIN
+      CLS 2
+      PRINT #1,SCREEN(1,1);SCREEN(3,1);SCREEN(5,1);CSRLIN
+      DEF SEG = &H40
+      PRINT #1,PEEK(&H62)
+      DEF SEG
+      SCREEN 0,0,0,0
+      PRINT #1,SCREEN(1,1);SCREEN(5,1)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize, Dialect.Qb45, console: true), Is.EqualTo(new[] {
+      66, 68, 32, 67, 4, 66, 32, 67, 2, 0, 65, 32,
+    }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Screen_GivenHiddenGraphicsPage_WhenPrinting_ThenDoesNotDrawOnVisiblePage(bool optimize) {
+    const string source = """
+      SCREEN 7,0,1,0
+      LOCATE 1,1
+      PRINT "X";
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      n%=0
+      FOR y%=0 TO 7
+      FOR x%=0 TO 7
+      IF POINT(x%,y%)<>0 THEN n%=1
+      NEXT x%
+      NEXT y%
+      PRINT #1,n%;CSRLIN;POS(0)
+      DEF SEG = &H40
+      PRINT #1,PEEK(&H62)
+      DEF SEG
+      SCREEN 7,0,0,0
+      n%=0
+      FOR y%=0 TO 7
+      FOR x%=0 TO 7
+      IF POINT(x%,y%)<>0 THEN n%=1
+      NEXT x%
+      NEXT y%
+      PRINT #1,n%
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize, Dialect.Qb45, console: true), Is.EqualTo(new[] { 1, 1, 2, 0, 0 }));
   }
 }
