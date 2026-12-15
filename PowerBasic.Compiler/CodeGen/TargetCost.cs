@@ -232,6 +232,9 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// on an 8086 where the slot is better filled with independent work while the bus catches up.</summary>
   public bool MacroFusionMatters => this.Tier >= CpuTier.Pentium;
 
+  /// <summary>Independent scalar arithmetic can overlap on Pentium and later SPEED targets.</summary>
+  public bool PreferBalancedReductionTrees => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.Pentium;
+
   /// <summary>True when a hot loop's top is worth NOP-padding to a 16-byte instruction-fetch boundary (O0104
   /// block placement / C2): a speed objective on a core with a cache line to align to. The early parts fetch
   /// too little ahead to benefit, and a size objective never pays bytes for it.</summary>
