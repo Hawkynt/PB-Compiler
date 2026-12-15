@@ -931,6 +931,10 @@ public sealed partial class CodeGenerator {
     // probe emission the pb36 trimmer already keeps knows exactly which rt_ labels the runtime
     // defines, so the question is asked here, where the answer can still be a decline that costs one
     // function.
+    // O0298: keep the legacy ABI for separately linked units and faithful builds. The optimized
+    // standalone image can bind this same three-way comparison ABI to its word-wide implementation.
+    if (name == "rt_strcmp" && this.Optimize && !this._allowExternalCalls)
+      name = "rt_strcmpwide";
     if (name.StartsWith("rt_", System.StringComparison.Ordinal))
       return RuntimeTrimmer.Instance.ProviderOf.ContainsKey(name) ? this._asm.Lbl(name) : null;
     // A FAR ENTRY THUNK, which is a label this generator synthesizes rather than one any procedure

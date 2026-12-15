@@ -932,6 +932,22 @@ public sealed partial class Cpu8086 {
       }
       return;
     }
+    if (opcode == 0xA7) {                              // CMPSD, 16-bit addresses and repeat count
+      var step = (ushort)(this._df ? -4 : 4);
+      var count = repeat == 0 ? 1 : this._r[_CX];
+      while (count-- > 0) {
+        this.Sub32(this.ReadDword(Linear(this.DataSegment, this._r[_SI])),
+          this.ReadDword(Linear(this._es, this._r[_DI])), false);
+        this._r[_SI] += step;
+        this._r[_DI] += step;
+        if (repeat != 0) {
+          --this._r[_CX];
+          if (this._zf != (repeat == 2))
+            break;
+        }
+      }
+      return;
+    }
     if (opcode == 0xAB && repeat == 2) {                 // REP STOSD stores EAX into ES:EDI
       var value = this.Reg32(_AX);
       while (this._r[_CX] != 0) {

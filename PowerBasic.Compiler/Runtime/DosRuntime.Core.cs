@@ -274,6 +274,7 @@ public sealed partial class DosRuntime {
     ("strings2", this.EmitString2Procedures),
     ("trig", this.EmitTrig),
     ("strcmpeq", this.EmitStrCmpEq),
+    ("strcmpwide", this.EmitStrCmpWide),
     ("charat", this.EmitCharAt),
     ("lastchar", this.EmitLastChar),
     ("scanchar", this.EmitScanChar),
