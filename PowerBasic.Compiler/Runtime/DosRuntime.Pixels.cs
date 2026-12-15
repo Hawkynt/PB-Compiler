@@ -67,6 +67,36 @@ public sealed partial class DosRuntime {
     asm.MarkLabel(done);
   }
 
+  // BIOS pixel services must not receive off-surface coordinates. Keep
+  // the source color in DL intact and use unsigned comparisons to also
+  // reject negative signed coordinates.
+  private static void EmitPhysicalPixelBounds(Assembler asm, Label outside) {
+    var invalid = asm.DefineLabel();
+    var valid = asm.DefineLabel();
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DX);
+    EmitGraphicsDimensions(asm);
+    asm.Cmp(Reg.AX, Reg.CX);
+    asm.Jae(invalid);
+    asm.Cmp(Reg.BX, Reg.DX);
+    asm.Jae(invalid);
+    asm.Pop(Reg.DX);
+    asm.Pop(Reg.CX);
+    asm.Jmp(valid);
+    asm.MarkLabel(invalid);
+    asm.Pop(Reg.DX);
+    asm.Pop(Reg.CX);
+    asm.Jmp(outside);
+    asm.MarkLabel(valid);
+  }
+
+  private static void EmitPackedPixelBounds(Assembler asm, Label outside) {
+    asm.Cmp(Reg.AX, (Imm)320);
+    asm.Jae(outside);
+    asm.Cmp(Reg.BX, (Imm)200);
+    asm.Jae(outside);
+  }
+
   private static void EmitPackedModeBranch(Assembler asm, Label packed) {
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
@@ -186,6 +216,7 @@ public sealed partial class DosRuntime {
     var packed = asm.DefineLabel();
     var planar = this.EnableTargetOptimizations ? asm.DefineLabel() : null;
     var bios = asm.DefineLabel();
+    var outside = asm.DefineLabel();
     EmitPackedModeBranch(asm, packed);
     if (planar is not null) {
       asm.Cmp(Reg.AX, (Imm)0);
@@ -201,6 +232,7 @@ public sealed partial class DosRuntime {
       EmitCertifiedPlanarBranch(asm, planar);
     }
     asm.MarkLabel(bios);
+    EmitPhysicalPixelBounds(asm, outside);
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
     asm.Push(Reg.CX);
@@ -217,6 +249,7 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.AX);
     asm.Ret();
     asm.MarkLabel(packed);
+    EmitPackedPixelBounds(asm, outside);
     asm.Push(Reg.ES);
     asm.Push(Reg.DI);
     asm.Push(Reg.CX);
@@ -236,6 +269,8 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.DI);
     asm.Pop(Reg.ES);
     asm.Ret();
+    asm.MarkLabel(outside);
+    asm.Ret();
     if (planar is not null)
       EmitPlanarPixelWrite(asm, planar);
   }
@@ -247,6 +282,7 @@ public sealed partial class DosRuntime {
     // the VGA addressing configuration for its entire bounded flood fill.
     var planar = this.EnableTargetOptimizations ? asm.Lbl("rt_point_planar_certified") : null;
     var bios = asm.DefineLabel();
+    var outside = asm.DefineLabel();
     EmitPackedModeBranch(asm, packed);
     if (planar is not null) {
       asm.Cmp(Reg.AX, (Imm)0);
@@ -260,6 +296,7 @@ public sealed partial class DosRuntime {
       EmitCertifiedPlanarBranch(asm, planar);
     }
     asm.MarkLabel(bios);
+    EmitPhysicalPixelBounds(asm, outside);
     asm.Push(Reg.BX);
     asm.Push(Reg.CX);
     asm.Mov(Reg.CX, Reg.AX);
@@ -273,6 +310,7 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Ret();
     asm.MarkLabel(packed);
+    EmitPackedPixelBounds(asm, outside);
     asm.Push(Reg.ES);
     asm.Push(Reg.DI);
     asm.Push(Reg.CX);
@@ -293,6 +331,10 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.CX);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.ES);
+    asm.Ret();
+    asm.MarkLabel(outside);
+    asm.Mov(Reg.AX, (Imm)0xFFFF);
+    asm.Mov(Reg.DX, (Imm)0xFFFF);
     asm.Ret();
     if (planar is not null)
       EmitPlanarPixelRead(asm, planar);
