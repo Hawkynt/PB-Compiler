@@ -1,0 +1,94 @@
+using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Semantics;
+
+namespace PowerBasic.Compiler.CodeGen;
+
+public sealed partial class CodeGenerator {
+
+  private byte[] _unitLinkTimeIr = [];
+  private IReadOnlyList<PbuFile> _linkTimeUnits = [];
+  private HashSet<PbuFile> _linkTimeArchiveMembers = new(ReferenceEqualityComparer.Instance);
+
+  private void PrepareLinkTimeInputs(IReadOnlyList<PbuFile> units, IReadOnlyList<PblFile> libraries,
+      IReadOnlyList<Emit.Omf.OmfLibrary> omfLibraries) {
+    var candidates = units.Concat(libraries.SelectMany(library => library.Units)).ToArray();
+    // The binary linker is the authority on mixed-language resolution (including decorated names).
+    if (!this.Optimize || omfLibraries.Count != 0 || candidates.Any(unit => unit.Foreign))
+      return;
+    this._linkTimeUnits = candidates;
+    this._linkTimeArchiveMembers = libraries.SelectMany(library => library.Units)
+      .ToHashSet<PbuFile>(ReferenceEqualityComparer.Instance);
+  }
+
+  private void CaptureLinkTimeIr(IrModule module) {
+    var names = model.ProcedureList.Where(proc => !proc.IsExternal && IsSemanticLeafSignature(proc))
+      .Select(IrLowering.IrNameOf);
+    this._unitLinkTimeIr = IrLinkTimeInlining.Capture(module, names);
+  }
+
+  private void ImportLinkTimeIr(IrModule module) {
+    if (this._linkTimeUnits.Count == 0)
+      return;
+    var imports = new HashSet<IrFunction>(ReferenceEqualityComparer.Instance);
+    var summaries = new Dictionary<PbuFile, IrModule?>(ReferenceEqualityComparer.Instance);
+    foreach (var proc in model.ProcedureList.Where(proc => proc.IsExternal && IsSemanticLeafSignature(proc))) {
+      if (module.FindFunction(IrLowering.IrNameOf(proc)) is not { IsDeclaration: true } declaration
+          || this.FindSemanticProvider(proc) is not { } provider)
+        continue;
+      if (!summaries.TryGetValue(provider, out var summary))
+        summaries[provider] = summary = ReadSemanticSummary(provider);
+      if (summary is null || summary.EffectiveDialect != module.EffectiveDialect
+          || summary.Dialect != module.Dialect)
+        continue;
+      var leaf = summary.Functions.FirstOrDefault(f => f.Name.Equals(declaration.Name,
+        StringComparison.OrdinalIgnoreCase));
+      if (leaf is not null && IrLinkTimeInlining.TryImport(declaration, leaf))
+        imports.Add(declaration);
+    }
+
+    IrLinkTimeInlining.Inline(module, imports, this.OptimizeSpeed, this.OptimizeSize);
+  }
+
+  private PbuFile? FindSemanticProvider(ProcedureSymbol proc) {
+    // Refuse ambiguity, even when the binary linker could resolve it by archive extraction order.
+    // In particular, never hide a signature mismatch by removing the import that reports it.
+    var providers = this._linkTimeUnits.SelectMany(unit => unit.Exports
+        .Where(export => export.Name.Equals(proc.Name, StringComparison.OrdinalIgnoreCase)
+          || export.Name.Equals("_" + proc.Name, StringComparison.OrdinalIgnoreCase))
+        .Select(export => (Unit: unit, Export: export))).Take(2).ToArray();
+    if (providers.Length != 1)
+      return null;
+    var (unit, export) = providers[0];
+    if (unit.LinkTimeIr.Length == 0 || export.Kind != PbuExportKind.Function
+        || !export.Name.Equals(proc.Name, StringComparison.OrdinalIgnoreCase)
+        || export.SignatureHash != PbuFile.HashSignature(SignatureOf(proc)))
+      return null;
+    // Removing the last native call to an archive member must not suppress validation of other
+    // imports or duplicate publics that selecting that member would have exposed.
+    if (this._linkTimeArchiveMembers.Contains(unit) && (unit.Imports.Count != 0 || unit.Exports.Count != 1))
+      return null;
+    return unit;
+  }
+
+  private static IrModule? ReadSemanticSummary(PbuFile unit) {
+    try {
+      return IrUnitFile.Read(unit.LinkTimeIr);
+    } catch (Exception ex) when (ex is IOException or ArgumentException or OverflowException
+        or IndexOutOfRangeException or InvalidOperationException or NotSupportedException) {
+      // The optional optimizer input is unusable, but the native representation still links.
+      return null;
+    }
+  }
+
+  private static bool IsSemanticLeafSignature(ProcedureSymbol proc)
+    => proc.IsFunction && !proc.NoInline && !proc.IsStatic && !proc.IsNested
+       && proc.Alias is null && proc.OverloadIndex == 0 && proc.CallConv == CallConvention.Basic
+       && !proc.Name.StartsWith("rt_", StringComparison.OrdinalIgnoreCase)
+       && !proc.Name.StartsWith("thk_", StringComparison.OrdinalIgnoreCase)
+       && IsLinkTimeScalar(proc.ReturnType)
+       && proc.Parameters.All(p => p.ByVal && !p.Seg && IsLinkTimeScalar(p.Type));
+
+  private static bool IsLinkTimeScalar(PbType? type)
+    => type is ScalarType { IsFloat: false, ByteSize: <= 4 };
+}
