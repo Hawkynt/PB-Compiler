@@ -2,8 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — guarded SSA prefix snapshots |
 | **Stage** | Mid-end |
+| **IR** | `LoopUnroll.RunPrefixEvaluation`, scheduled by `IrMiddleEndPipeline`; verified by `LoopPrefixEvaluationTests` and `IrPassObservableEquivalenceTests` |
 | **Related** | [O0132](O0132-compile-time-loop-evaluation.md), [O0115](O0115-loop-peeling.md), [O0025](O0025-pure-function-folding.md) |
 
 ## The idea
@@ -26,11 +27,11 @@ FOR i% = 1 TO n%             ' n% is unknown...
 NEXT
 ```
 
-## Today
+## Before
 
 Every iteration runs, including the first few whose values are fully determined.
 
-## Planned
+## Equivalent BASIC
 
 ```basic
 ' iterations 1..4 evaluated at compile time
