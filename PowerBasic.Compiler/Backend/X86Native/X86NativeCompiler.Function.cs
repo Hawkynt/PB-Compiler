@@ -7,7 +7,7 @@ public static partial class X86NativeCompiler {
   private sealed partial class ModuleGenerator {
 
     /// <summary>One function: prologue, its blocks in IR order, each instruction lowered in place.</summary>
-    private sealed class FunctionGenerator(ModuleGenerator module, IrFunction function) {
+    private sealed partial class FunctionGenerator(ModuleGenerator module, IrFunction function) {
 
       private readonly X86Assembler _asm = module._asm;
       private readonly Frame _frame = module._frames[function];
@@ -889,6 +889,10 @@ public static partial class X86NativeCompiler {
           throw Decline("delegates have no native lowering yet");
         var arguments = call.Args.ToList();
         if (callee.IsDeclaration) {
+          if (callee.Name == Ir.Passes.PackedLoopVectorization.GatherKernel && this.Is64) {
+            this.LowerGather(arguments);
+            return;
+          }
           if (SystemCalls.TryGetValue(callee.Name, out var numbers)) {
             this.SystemCall(call, numbers, arguments);
             return;
