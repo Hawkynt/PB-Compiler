@@ -76,12 +76,13 @@ public sealed partial class DosRuntime {
     // A single final spill works for all wider registers, without requiring cross-lane
     // shuffle extensions. BP is restored and only the allocated stack bytes are read.
     asm.Push(Reg.BP);
-    asm.Mov(Reg.BP, Reg.SP);
     asm.Sub(Reg.SP, width);
-    StoreVector(asm, Mem.At(Reg.BP, -width).Ss(), vector);
-    for (var offset = -width; offset < 0; offset += 2)
+    asm.Mov(Reg.BP, Reg.SP);
+    // A zero displacement also avoids EVEX's compressed disp8 scaling.
+    StoreVector(asm, Mem.At(Reg.BP).Ss(), vector);
+    for (var offset = 0; offset < width; offset += 2)
       asm.Add(Reg.AX, Mem.Word(Reg.BP, offset));
-    asm.Mov(Reg.SP, Reg.BP);
+    asm.Add(Reg.SP, width);
     asm.Pop(Reg.BP);
   }
 }
