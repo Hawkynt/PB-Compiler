@@ -211,7 +211,9 @@ public sealed partial class CodeGenerator {
       this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length);
 
     var linker = new Linker();
-    if (this.PostLinkProfile is { } profile)
+    if (this.LayoutScenarios is { } scenarios)
+      linker.UseScenarioLayout(scenarios, this.ScenarioPageSize);
+    else if (this.PostLinkProfile is { } profile)
       linker.UsePostLinkProfile(profile);
     foreach (var unit in units)
       linker.AddUnit(unit);
@@ -226,6 +228,7 @@ public sealed partial class CodeGenerator {
         this.Errors.Add(new(default, $"linked image is {linked.Code.Length + linked.Data.Length} bytes - the single-segment model allows at most 64 KiB"));
         return [];
       }
+      this.LastScenarioLayout = linked.ScenarioLayout;
       this._linkedSegmentSites = linked.SegmentRelocationSites;
       return [.. linked.Code, .. linked.Data];
     } catch (LinkException e) {
