@@ -46,7 +46,10 @@ actual relaxed hot span fits entirely within one boundary region.
 successors, and remap relocations and exports. Reject a candidate that cannot be
 rewritten safely, loses sampled weighted fall-through, or adds more bytes to
 the unit than the interposed cold bytes removed from the hot span (or adds a
-whole page of code). No new cross-segment transfers are introduced.
+whole page of code). No new cross-segment transfers are introduced. A candidate
+must also fit the remaining single-segment image budget, including alignment,
+all participating code units, and their data; an otherwise valid image must
+not become unlinkable because of extra branch bytes.
 
 **Should:** process functions in address order, using each accepted rewrite's
 actual lengths for subsequent decisions and subsequent aligned unit bases.
