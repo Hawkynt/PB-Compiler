@@ -85,6 +85,59 @@ public static class LoopInterchange {
     return changed;
   }
 
+  // O0316 needs the same perfect-nest and affine legality facts, but not interchange's stride cost.
+  internal sealed record ParallelNest(
+    CountedLoop Outer, CountedLoop Inner, IrBasicBlock Body, IrBinary InnerNext,
+    long OuterStart, long OuterStep, long InnerStart, long InnerStep,
+    IrConstantInt OuterFinal, IrConstantInt InnerFinal, IReadOnlyList<IrPhi> Carriers);
+
+  internal static ParallelNest? MatchParallelNest(IrFunction fn, IrBasicBlock header) {
+    if (TryMatch(fn, header) is not { } nest || !IsLegal(nest)
+        || !nest.Accesses.Any(access => access.Writes))
+      return null;
+
+    // Require distinct global objects for different sites involving a write. Same-iteration
+    // disjointness alone is not sufficient for concurrent iterations.
+    foreach (var first in nest.Accesses) {
+      if (first.Address.Root is not IrGlobalVariable)
+        return null;
+      foreach (var second in nest.Accesses)
+        if (!ReferenceEquals(first, second) && (first.Writes || second.Writes)
+            && ReferenceEquals(first.Address.Root, second.Address.Root))
+          return null;
+    }
+
+    var outer = nest.Outer;
+    var inner = nest.Inner;
+    if (outer.Preheader.Terminator is not IrBr entry || !ReferenceEquals(entry.Target, header)
+        || outer.Exit.Phis.Any()
+        || outer.Counter.Type.Bits is not (8 or 16 or 32)
+        || inner.Counter.Type.Bits is not (8 or 16 or 32)
+        || !outer.RunsItsFullCount(fn) || !inner.RunsItsFullCount(fn))
+      return null;
+
+    // No other entry may bypass the guard or introduce an additional iteration.
+    foreach (var block in outer.Region)
+      if (block.Predecessors.Any(pred => !outer.Region.Contains(pred)
+          && !(ReferenceEquals(block, header) && ReferenceEquals(pred, outer.Preheader))))
+        return null;
+
+    var body = nest.InnerBranch.IfTrue;
+    if (nest.OuterNext.Users.Any(user => !ReferenceEquals(user, outer.Counter))
+        || nest.InnerNext.Users.Any(user => !ReferenceEquals(user, inner.Counter))
+        || outer.Test.Users.Any(user => !ReferenceEquals(user, nest.OuterBranch))
+        || inner.Test.Users.Any(user => !ReferenceEquals(user, nest.InnerBranch))
+        || inner.Counter.Users.Any(user => !ReferenceEquals(user.Parent, body)
+          && !ReferenceEquals(user, nest.InnerNext) && !ReferenceEquals(user, inner.Test)
+          && !nest.InnerExitCarriers.Any(carrier => ReferenceEquals(carrier, user))))
+      return null;
+
+    return new(outer, inner, body, nest.InnerNext,
+      Signed(nest.OuterCounter.Start), nest.OuterCounter.Step,
+      Signed(nest.InnerCounter.Start), nest.InnerCounter.Step,
+      nest.OuterCounter.Final, nest.InnerCounter.Final, nest.InnerExitCarriers);
+  }
+
   private static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader) {
     if (CountedLoop.Match(fn, outerHeader) is not { } outer
         || outer.Header.Terminator is not IrCondBr outerBranch
