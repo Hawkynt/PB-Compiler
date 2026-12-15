@@ -56,3 +56,49 @@ Top:
   too. A `STEP` that can wrap breaks the equivalence.
 - No observable statement may sit between the moved check and its original
   position, or the error would be raised at a different point in the output.
+
+## Implementation contract (SSA)
+
+**Must** preserve Error 9, normal results, zero-trip behavior and the order of
+observable operations. The optimizing middle end may remove a repeated check
+only when the same SSA operands and bounds have already passed on every
+incoming execution. No inference is made from the name of an array or index.
+A changed index or descriptor, alternate entry, error handler or inline assembly
+must not invalidate this proof.
+
+**Must** hoist a loop-invariant Error 9 guard only when the first execution
+would reach it before any observable or potentially trapping instruction.
+A guard in the first body block of a pretested loop needs the initial entry
+predicate in the preheader; a zero-trip loop must not raise.
+
+**Should** widen a unit-step, monotonic, non-wrapping counted loop guard to
+its first and last indices only when all intervening operations are proven
+effect-free and the guard cannot be skipped by an early exit. Otherwise keep
+the original guard. In particular, output, unknown calls, observable stores,
+other errors and potentially wrapping steps block widening.
+
+**Could** extend the analysis to more complicated induction expressions or
+prove private stores unobservable. **Won't** speculate a potentially failing
+check across a source-visible effect or alter unoptimized lowering.
+
+### Observable scenarios
+
+- Given equal bounds and the same index on a straight-line path, when
+  optimized, then only the first Error 9 guard survives.
+- Given a different SSA index or a bypass of the first guard, when optimized,
+  then the second guard remains.
+- Given an invariant guard at loop entry, when optimized, then the preheader
+  checks it only if the loop would execute; a zero-trip loop does not raise.
+- Given an observable operation before the guard, when optimized, then the
+  guard stays in place.
+- Given a wrap-free counted loop with no intervening effects, when optimized,
+  then checking both endpoints is equivalent to checking each iteration.
+
+### References
+
+LLVM's [LICM](https://llvm.org/docs/Passes.html#licm-loop-invariant-code-motion)
+and [loop predication](https://www.llvm.org/docs/doxygen/LoopPredication_8cpp_source.html)
+describe must-execute reasoning and range widening. The latter uses deoptimization
+rather than BASIC's observable terminal error, so its speculation rules do not
+transfer directly. Independently implemented for PB's SSA and Error 9 semantics;
+no external source code or dependencies are incorporated.
