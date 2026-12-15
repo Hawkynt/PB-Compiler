@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for interleaved guarded single-return blocks on the optimized routed x86-16 path |
+| **Source** | `Backend/MachineBranchCleanup.cs`, `Backend/PostRegisterAllocationPeepholes.cs` |
+| **Verified by** | `ColdReturnPathOutliningTests`; `tests/diff/COLDRET.BAS` (PB35/PB36 oracle battery) |
 | **Stage** | Layout |
 | **Related** | [O0103](O0103-shared-epilogue.md), [O0366](O0366-hot-cold-function-splitting.md), [O0104](O0104-block-placement.md) |
 
