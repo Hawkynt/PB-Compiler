@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for contiguous, fragment-aware x86-16 procedures within a PBU2 unit |
 | **Stage** | Linker layout |
+| **Source** | `Emit/PostLinkLayout.FunctionClustering.cs`, `Emit/PostLinkLayout.cs`, `Emit/Linker.cs`, `CodeGen/CodeGenerator.Units.cs` |
+| **Gate** | `--optimize` for linked images; `Linker.UseFunctionClustering` for standalone linker callers |
+| **Verified by** | `WeightedCallGraphClusteringTests` (static/observed weights, relocation, ties, overflow, disabled gate, opaque and short-transfer barriers) |
 | **Related** | [O0360](O0360-basic-block-fragments.md), [O0268](O0268-profile-collection.md), [O0362](O0362-temporal-function-clustering.md) |
 
 ## The idea
