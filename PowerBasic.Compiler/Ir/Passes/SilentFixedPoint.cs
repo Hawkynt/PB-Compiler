@@ -1,14 +1,17 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>O0075: retain exact dyadic numerators in LONG until a floating observation.</summary>
 public static class SilentFixedPoint {
-  private const int _MAX_SCALE = 24;
+  private const int _MAX_SCALE = 31;
 
   // Value = numerator * 2^-Scale. Bounds refer to the numerator, not the float.
   private readonly record struct Fact(int Scale, long Lo, long Hi) {
     public bool Fits(IrType type) {
       var limit = type.Bits == 32 ? 1L << 24 : int.MaxValue;
-      return type.IsIeeeFloat && this.Scale is >= 0 and <= _MAX_SCALE
+      return type.IsIeeeFloat && type.Bits is 32 or 64 or 80 && this.Lo <= this.Hi
+        && this.Scale is >= 0 and <= _MAX_SCALE
         && this.Lo >= (type.Bits == 32 ? -limit : int.MinValue) && this.Hi <= limit;
     }
 
@@ -19,19 +22,33 @@ public static class SilentFixedPoint {
   private sealed record Plan(IrValue Source, Fact Fact, Plan? Left = null, Plan? Right = null, int Ops = 0,
     bool Fractional = false);
 
-  public static int Run(IrFunction fn) {
+  public static int Run(IrFunction fn) => RunCore(fn, null);
+
+  public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
+    ArgumentNullException.ThrowIfNull(fn);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(fn, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
+
+    var changes = RunCore(fn, cast => analyses.Get(IrAnalyses.Ranges)?.RangeAt(cast.Value, cast.Parent!)
+      ?? ValueRange.OfType(cast.Value.Type));
+    return changes == 0 ? IrPassResult.Unchanged : IrPassResult.ChangedPreservingSets(changes, IrAnalysisSets.Cfg);
+  }
+
+  private static int RunCore(IrFunction fn, Func<IrCast, ValueRange>? range) {
     ArgumentNullException.ThrowIfNull(fn);
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;
 
-    var changes = 0;
+    // Query range facts before any mutation; the loop matcher needs no cached value facts.
+    var changes = RecoverChains(fn, range);
     foreach (var block in fn.Blocks)
       changes += RecoverAccumulators(fn, block);
-    return changes + RecoverChains(fn);
+    return changes;
   }
 
-  private static int RecoverChains(IrFunction fn) {
-    var inference = new Inference();
+  private static int RecoverChains(IrFunction fn, Func<IrCast, ValueRange>? range) {
+    var inference = new Inference(range);
     var roots = fn.AllInstructions.OfType<IrBinary>()
       .Where(binary => binary.IsFloatOp && !binary.HasNoUsers)
       .Select(binary => inference.Infer(binary, 0))
@@ -43,12 +60,12 @@ public static class SilentFixedPoint {
     // the component retains its original floating representation at that boundary.
     var selected = new HashSet<IrValue>();
     var pending = new Stack<Plan>(roots);
-    while (pending.TryPop(out var plan)) {
-      if (!selected.Add(plan.Source))
+    while (pending.TryPop(out var pendingPlan)) {
+      if (!selected.Add(pendingPlan.Source))
         continue;
-      if (plan.Left is { } left)
+      if (pendingPlan.Left is { } left)
         pending.Push(left);
-      if (plan.Right is { } right)
+      if (pendingPlan.Right is { } right)
         pending.Push(right);
     }
 
@@ -89,7 +106,7 @@ public static class SilentFixedPoint {
     return null;
   }
 
-  private sealed class Inference {
+  private sealed class Inference(Func<IrCast, ValueRange>? range) {
     private readonly Dictionary<IrValue, Plan?> _plans = [];
     public List<Plan> Order { get; } = [];
 
@@ -112,12 +129,16 @@ public static class SilentFixedPoint {
         return new(value, literal, Fractional: literal.Scale != 0);
 
       if (value is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } widen) {
-        var bits = widen.Value.Type.Bits;
-        if (!widen.Value.Type.IsInteger || bits is < 2 or > 16)
-          return null;
+        var type = widen.Value.Type;
         var signed = widen.Op == IrCastOp.SIToFP;
-        var fact = signed ? new Fact(0, -(1L << (bits - 1)), (1L << (bits - 1)) - 1)
-          : new Fact(0, 0, (1L << bits) - 1);
+        if (!type.IsInteger || type.Bits is < 2 or > 32 || signed != type.Signed)
+          return null;
+        var bounds = ValueRange.OfType(type);
+        if (widen.Value is IrConstantInt constant)
+          bounds = ValueRange.Of(signed ? CountedLoop.Truncate(type, constant.Value) : (long)constant.ZeroExtended);
+        else if (range is not null)
+          bounds = bounds.Meet(range(widen));
+        var fact = new Fact(0, bounds.Lo, bounds.Hi);
         return fact.Fits(value.Type) ? new(value, fact) : null;
       }
 
@@ -179,8 +200,11 @@ public static class SilentFixedPoint {
     if (at is IrCast cast) {
       if (plan.Left is { } operand)
         return numerators[operand.Source];
-      return block.InsertBefore(new IrCast(cast.Op == IrCastOp.SIToFP ? IrCastOp.SExt : IrCastOp.ZExt,
-        cast.Value, IrType.I32), at);
+      if (cast.Value.Type == IrType.I32)
+        return cast.Value;
+      var extension = cast.Value.Type.Bits == 32 ? IrCastOp.BitCast
+        : cast.Op == IrCastOp.SIToFP ? IrCastOp.SExt : IrCastOp.ZExt;
+      return block.InsertBefore(new IrCast(extension, cast.Value, IrType.I32), at);
     }
 
     var binary = (IrBinary)at;
@@ -189,8 +213,8 @@ public static class SilentFixedPoint {
       return left; // dividing by a power of two only moves the binary point
     var right = numerators[plan.Right!.Source];
     if (binary.Op is IrBinaryOp.FAdd or IrBinaryOp.FSub) {
-      left = Align(left, plan.Fact.Scale - plan.Left.Fact.Scale, at);
-      right = Align(right, plan.Fact.Scale - plan.Right.Fact.Scale, at);
+      left = Align(left, plan.Fact.Scale - plan.Left!.Fact.Scale, at);
+      right = Align(right, plan.Fact.Scale - plan.Right!.Fact.Scale, at);
     }
     if (binary.Op == IrBinaryOp.FMul) {
       if (left is IrConstantInt { Value: 1 })
