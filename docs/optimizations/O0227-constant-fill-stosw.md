@@ -14,9 +14,7 @@ A constant-trip `FOR` loop whose body stores a **constant** into an array
 element indexed by the bare counter is a block fill, and the 8086 has an
 instruction for that.
 
-Not implemented on the IR path; the syntax-level version (`TryEmitForIdiom`) was
-retired with the direct emitter. `LibraryCallRecognition` only matches a store of
-one byte per iteration, so an `INTEGER` fill like the sample below stays a loop.
+The DOS IR pipeline recognizes a counted loop over ordinary near word storage and replaces it with a segmented word-fill runtime call. A byte memset is not equivalent to an arbitrary word pattern (for example `&H1234`). Hosted and non-x86 targets retain their existing lowering.
 
 ## Sample
 
@@ -45,9 +43,26 @@ NEXT
 Under `$CPU 80386` the same fill widens to `REP STOSD` with the 16-bit value
 broadcast into both halves of EAX ([C0001](C0001-386-codegen.md)).
 
-## Why it is safe
+## Requirements and observable behavior
 
-The iterates are simulated exactly like the generic loop engine, the element
-range is checked against the array's static bounds, and the counter is left on
-its increment-then-test end value. `$OPTIMIZE SPEED` gating keeps timing loops
-intact.
+- **Must:** Given a terminating constant-trip, ascending unit-step loop with a
+  single constant 16-bit store into contiguous compiler-owned near array storage,
+  when optimized for speed on DOS, then emit a word fill and preserve the exact
+  array contents, untouched neighbors and final counter.
+- **Must:** Given an unproven extent, wrap, side entry or exit, extra observable
+  effect, dynamic/far destination or non-contiguous store, then retain the
+  original loop. Bounds and numeric traps must not disappear.
+- **Must:** Given optimization disabled or a non-SPEED objective, then do not
+  introduce the word-fill operation.
+- **Should:** Given an odd number of words on 386+, broadcast the pattern into
+  EAX, fill pairs with STOSD and write precisely one word of tail.
+- **Could:** Extend recognition to descending or non-unit-step loops separately.
+- **Won't:** Change the hosted IR ABI or treat an arbitrary word as a repeated byte.
+
+The iterates are simulated exactly like the generic loop engine; every byte
+offset must be in the static object's extent and advance by two. The counter
+is left on its increment-then-test end value. The runtime uses the existing
+segmented-pointer ABI, preserving ES and honoring the forward string direction.
+
+Reference: [Intel instruction-set reference: STOS](https://intel.github.io/SDM/instruction/STOS-STOSB-STOSW-STOSD-STOSQ.html).
+Only instruction semantics are used; implementation is original repository code.
