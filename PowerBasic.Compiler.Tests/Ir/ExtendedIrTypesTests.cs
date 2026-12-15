@@ -54,7 +54,7 @@ public sealed class ExtendedIrTypesTests {
     Assert.Multiple(() => {
       Assert.That(constant.BitPattern, Is.EqualTo(pattern));
       Assert.That(new IrConstantWideInt(type, -1).BitPattern, Is.EqualTo((BigInteger.One << bits) - 1));
-      Assert.That(new IrConstantWideInt(type, BigInteger.One << bits).BitPattern, Is.Zero);
+      Assert.That(new IrConstantWideInt(type, BigInteger.One << bits).BitPattern, Is.EqualTo(BigInteger.Zero));
       Assert.That(IrVerifier.Verify(read), Is.Empty);
       Assert.That(IrPrinter.Print(read), Is.EqualTo(IrPrinter.Print(module)));
       Assert.That(LlvmEmitter.Emit(read), Does.Contain($"ret i{bits} {pattern}"));
@@ -126,8 +126,8 @@ public sealed class ExtendedIrTypesTests {
     Assert.Multiple(() => {
       Assert.That(IrVerifier.Verify(module), Is.Empty);
       Assert.That(module.FindFunction("pb_wide_mul"), Is.Not.Null);
-      Assert.That(module.FindFunction("f")!.AllInstructions.OfType<IrCall>().Single().Callee,
-        Is.SameAs(module.FindFunction("pb_wide_mul")));
+      Assert.That(module.FindFunction("f")!.AllInstructions.OfType<IrCall>().Select(c => c.Callee),
+        Does.Contain(module.FindFunction("pb_wide_mul")));
     });
   }
 

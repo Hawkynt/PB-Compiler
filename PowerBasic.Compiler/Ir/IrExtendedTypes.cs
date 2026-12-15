@@ -2,7 +2,7 @@ namespace PowerBasic.Compiler.Ir;
 
 /// <summary>Finds extended values before entering scalar-only analysis or machine lowering.</summary>
 internal static class IrExtendedTypes {
-  private static bool IsExtended(IrType type) => type.IsVector || type.IsInteger && type.Bits > 64;
+  internal static bool IsExtended(IrType type) => type.IsVector || type.IsInteger && type.Bits > 64;
 
   public static IrType? Find(IrModule module) {
     foreach (var global in module.Globals)
