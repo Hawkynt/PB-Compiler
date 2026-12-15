@@ -325,6 +325,7 @@ public static class IrMiddleEndPipeline {
     GlobalDce.Run(module);
     // The same final literal layout as native emission, not an emitter-local string optimization.
     LiteralPooling.Run(module);
+    ProfileGuidedCodeLayout.Run(module);
   }
 
   private static void CompleteSsaBoundary(IrModule module) {
