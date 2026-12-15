@@ -1,17 +1,23 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Runtime;
 
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
-/// <summary>A named DOS scenario target. The same profile configures the compiler and the estimator.</summary>
-internal sealed record OptimizationBatteryTarget(string Cpu, TargetCost Cost) {
+/// <summary>A named scenario target. The same profile configures the compiler and the estimator.</summary>
+internal sealed record OptimizationBatteryTarget(string Cpu, TargetCost Cost, int VectorBits = 0) {
+  public bool IsNative => this.VectorBits != 0;
+  public RuntimeTarget Hardware => RuntimeTarget.For(this.Cpu);
   public static OptimizationBatteryTarget Parse(string name) => name.ToLowerInvariant() switch {
     "8086-speed" => new("8086", TargetCost.For(86, true, false)),
     "386-speed" => new("80386", TargetCost.For(386, true, false)),
     "pentium-speed" => new("80586", TargetCost.For(586, true, false)),
     "p6-speed" => new("686", TargetCost.For(686, true, false)),
     "generic-size" => new("8086", TargetCost.For(86, false, true)),
+    "x86-64-sse2" => new("SSE2", TargetCost.For(686, true, false), 128),
+    "x86-64-avx2" => new("AVX2", TargetCost.For(686, true, false), 256),
+    "x86-64-avx512" => new("AVX512", TargetCost.For(686, true, false), 512),
     _ => throw new InvalidOperationException($"unsupported optimization battery target '{name}'"),
   };
 
