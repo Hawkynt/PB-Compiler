@@ -79,7 +79,7 @@ public sealed class ParallelLoopCollapseTests {
     Assert.That(call.Callee, Is.SameAs(module.FindFunction("rt_parallel_for")));
     Assert.That(call.Args.Take(3).Cast<IrConstantInt>().Select(value => value.Value),
       Is.EqualTo(new long[] { 0, 1, outerTrips * innerTrips }));
-    var helper = (IrFunction)call.Args[3];
+    var helper = (IrFunction)call.Args.ElementAt(3);
     var operations = helper.AllInstructions.OfType<IrBinary>().Select(binary => binary.Op).ToList();
     Assert.That(operations, Does.Contain(stepped ? IrBinaryOp.SDiv : IrBinaryOp.LShr));
     if (!stepped)
