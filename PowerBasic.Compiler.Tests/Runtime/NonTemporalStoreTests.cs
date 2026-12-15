@@ -1,7 +1,7 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
-using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -76,6 +76,50 @@ public sealed class NonTemporalStoreTests {
   }
 
   [Test]
+  public void Compile_GivenExplicitWordZeroLoop_ThenTheProductionPipelineSelectsStreamingMemset() {
+    const string source = """
+      DIM a%(0 TO 17000), i%
+      a%(0) = 7
+      a%(17000) = 9
+      FOR i% = 0 TO 17000
+        a%(i%) = 0
+      NEXT i%
+      PRINT a%(0); a%(17000)
+      END
+      """;
+    var image = CompileSource("$CPU SSE\n$OPTIMIZE SPEED\n" + source, out var generator);
+    var main = generator.BackendModuleForTesting!.FindFunction("main")!;
+    var fills = main.AllInstructions.OfType<IrCall>().Where(call =>
+      call.Callee is IrFunction { Name: "llvm.memset.p0.i32" }).ToList();
+    Assert.Multiple(() => {
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      Assert.That(fills.Any(call => call.Args.ElementAt(2) is IrConstantInt { Value: 34002 }), Is.True,
+        "the explicit loop, not a separate allocation, must become the full-width memset");
+      Assert.That(image.AsSpan().IndexOf(new byte[] { 0x26, 0x0F, 0x2B, 0x05 }), Is.GreaterThanOrEqualTo(0));
+    });
+
+    var baseline = Cpu8086.Run(CompileSource("$CPU 8086\n$OPTIMIZE OFF\n" + source, out _));
+    var optimized = Cpu8086.Run(CompileSource("$CPU 8086\n$OPTIMIZE SPEED\n" + source, out _));
+    Assert.Multiple(() => {
+      Assert.That(baseline.ExitCode, Is.Zero);
+      Assert.That(optimized.ExitCode, Is.Zero);
+      Assert.That(baseline.Output, Is.EqualTo(" 0  0 \r\n"));
+      Assert.That(optimized.Output, Is.EqualTo(baseline.Output));
+    });
+  }
+
+  [Test]
+  public void Compile_GivenSseStartup_ThenVectorStateIsEnabledBeforeBssVectorStores() {
+    var image = Compile("SSE", "SPEED");
+    var enable = image.AsSpan().IndexOf(new byte[] { 0x0F, 0x22, 0xE0 }); // MOV CR4,EAX
+    var firstStore = image.AsSpan().IndexOf(new byte[] { 0x26, 0x0F, 0x11, 0x05 }); // MOVUPS ES:[DI],XMM0
+    Assert.Multiple(() => {
+      Assert.That(enable, Is.GreaterThanOrEqualTo(0));
+      Assert.That(firstStore, Is.GreaterThan(enable));
+    });
+  }
+
+  [Test]
   public void Execute_GivenLegacyArrayInitialization_ThenBothModesAgree() {
     var baseline = Cpu8086.Run(Compile("8086", "OFF"));
     var optimized = Cpu8086.Run(Compile("8086", "SPEED"));
@@ -96,10 +140,14 @@ public sealed class NonTemporalStoreTests {
       PRINT a%(17000)
       END
       """;
+    return CompileSource(source, out _);
+  }
+
+  private static byte[] CompileSource(string source, out CodeGenerator generator) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
       "T.BAS", Dialect.Pb36), Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    generator = new CodeGenerator(model);
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     return image;
