@@ -314,6 +314,39 @@ public sealed class LibraryAndMemoryIdiomTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(0, 0, 6, 6, true)]
+  [TestCase(255, 0, 6, 6, true)]
+  [TestCase(42, 2, 6, 6, true)]
+  [TestCase(0, 0, 6, 5, false)]
+  [TestCase(0, 0, 0, 6, false)]
+  public void ScanLoop_GivenBoundedFirstMatch_ThenTheRuntimeReturnsTheOriginalIndex(
+      int needle, int start, int end, int capacity, bool expected) {
+    var module = new IrModule("test");
+    var fn = module.AddFunction(new IrFunction("scan", IrType.I16));
+    var pre = fn.AddBlock(new IrBasicBlock("pre"));
+    var buffer = pre.Append(new IrAlloca(IrType.I8) { Count = capacity });
+    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, end);
+    var value = body.Append(new IrLoad(IrType.I8, body.Append(new IrGep(buffer, counter))));
+    var found = body.Append(new IrCmp(IrCmpPred.Eq, value, new IrConstantInt(IrType.I8, needle)));
+    body.Append(new IrCondBr(found, exit, latch));
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    latch.Append(new IrBr(header));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, start), pre);
+    counter.AddIncoming(next, latch);
+    exit.Append(new IrRet(counter));
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var call = fn.AllInstructions.OfType<IrCall>().Single();
+      Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo("rt_mem_scan"));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(1)).ZeroExtended, Is.EqualTo((ulong)needle));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(end - start));
+      Assert.That(fn.Blocks, Has.Count.EqualTo(2));
+    } else
+      Assert.That(module.FindFunction("rt_mem_scan"), Is.Null);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [Test]
   public void Memcpy_GivenSixConstantBytesOn8086_ThenTheCallUsesThreeWordMoves() {
     var fn = MemcpyFunction(6);
