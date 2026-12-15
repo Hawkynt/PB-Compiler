@@ -52,6 +52,24 @@ STRING$, a literal constructor or a stable duplicate when construction is first
 in the iteration, its arguments are invariant, and the only users are borrowed
 length or print-view calls and one matching free. No descriptor changes are needed.
 
+For fixed-size strings with changing content, CHR$(code) and numeric
+STRING$(constantPositiveLength, code) may reuse an owned handle even when code
+varies on every iteration. Allocate the exact length once before the counted
+loop; refill all bytes at the original construction point using a non-consuming
+runtime entry; leave borrowed observations in place and release at the exit.
+A single consuming PRINT may instead borrow the full known-length view, provided
+no other consumer or escape exists. Other calls are rejected except the
+non-allocating PRINT newline after the observation. Zero, negative and unproven
+lengths are not candidates; the existing allocator still enforces the length cap.
+
+Given a changing byte code and a stable positive length, when the loop prints
+the temporary, then each trip prints its own byte pattern without allocating
+again. Given a changing length, then this rewrite must not reserve an oversized
+buffer or change the length/error semantics.
+
+Reference: [MLIR buffer loop hoisting](https://mlir.llvm.org/docs/Passes/#-buffer-loop-hoisting);
+the implementation is original and uses PB's existing runtime ownership model.
+
 ## Applies to
 
 The implemented case is a scratch dynamic array whose contents are completely
