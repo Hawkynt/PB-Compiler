@@ -137,15 +137,17 @@ public static class LoopTemporaryReuse {
         || body.TakeWhile(instruction => !ReferenceEquals(instruction, allocation))
           .Any(instruction => !IsSafeBeforeFill(instruction)))
       return false;
-    var length = IsCall(allocation, "rt_str_chr", 1) ? 1
-      : IsCall(allocation, "rt_str_string", 2)
-        && TryConstantInteger(allocation.GetOperand(1), out var count) && count is > 0 and <= 32750
-        ? (int)count : 0;
-    if (length == 0)
+    var isChr = IsCall(allocation, "rt_str_chr", 1);
+    var isSpace = IsCall(allocation, "rt_str_space", 1);
+    if (!isChr && !isSpace && !IsCall(allocation, "rt_str_string", 2))
       return false;
+    IrValue request = isChr ? IrBuilder.ConstI32(1) : allocation.GetOperand(1);
     var characterIndex = allocation.ArgCount;
-    var character = allocation.GetOperand(characterIndex);
-    if (!Equals(character.Type, IrType.I32))
+    var character = isSpace ? IrBuilder.ConstI32(' ') : allocation.GetOperand(characterIndex);
+    if (!Equals(character.Type, IrType.I32) || !Equals(request.Type, IrType.I32))
+      return false;
+    var fixedLength = TryConstantInteger(request, out var length);
+    if (fixedLength ? length is <= 0 or > 32750 : !IsWordCount(request, loop))
       return false;
 
     // The usual source-level PRINT consumes the result. Its full-range view is equivalent
@@ -169,20 +171,62 @@ public static class LoopTemporaryReuse {
     if (exitAnchor is null)
       return false;
 
+    if (!fixedLength)
+      return ReuseCapacity(module, loop, allocation, print, request, character, exitAnchor);
     var refill = Declare(module, "rt_str_refill", IrType.Void, IrType.Ptr, IrType.I32);
     var view = Declare(module, "rt_print_strview", IrType.Void, IrType.Ptr, IrType.I32, IrType.I32);
     var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
-    allocation.Parent!.InsertBefore(new IrCall(IrType.Void, refill, [allocation, character]), allocation);
-    allocation.SetOperand(characterIndex, IrBuilder.ConstI32(0));
-    if (allocation.ArgCount == 2)
-      allocation.SetOperand(1, IrBuilder.ConstI32(length));
+    if (!isSpace) {
+      allocation.Parent!.InsertBefore(new IrCall(IrType.Void, refill, [allocation, character]), allocation);
+      allocation.SetOperand(characterIndex, IrBuilder.ConstI32(0));
+    }
+    if (!isChr)
+      allocation.SetOperand(1, IrBuilder.ConstI32((int)length));
     allocation.Parent!.Remove(allocation);
     loop.Preheader.InsertBefore(allocation, preBranch);
     print.Parent!.InsertBefore(new IrCall(IrType.Void, view,
-      [allocation, IrBuilder.ConstI32(1), IrBuilder.ConstI32(length)]), print);
+      [allocation, IrBuilder.ConstI32(1), IrBuilder.ConstI32((int)length)]), print);
     print.EraseFromParent();
     loop.Exit.InsertBefore(new IrCall(IrType.Void, free, [allocation]), exitAnchor);
     return true;
+  }
+
+  /// <summary>A changing count may use a capacity descriptor, never as the logical string itself.</summary>
+  private static bool ReuseCapacity(IrModule module, CountedLoop loop, IrCall allocation, IrCall print,
+      IrValue request, IrValue character, IrInstruction exitAnchor) {
+    var reuse = Declare(module, "rt_str_reuse_fill", IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I32);
+    var view = Declare(module, "rt_print_strview", IrType.Void, IrType.Ptr, IrType.I32, IrType.I32);
+    var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
+    var capacity = loop.Header.AppendPhi(new IrPhi(IrType.Ptr));
+    capacity.AddIncoming(new IrNullPtr(), loop.Preheader);
+    var result = allocation.Parent!.InsertBefore(new IrCall(IrType.Ptr, reuse,
+      [capacity, request, character]), allocation);
+    capacity.AddIncoming(result, loop.Latch);
+
+    var zero = IrBuilder.ConstI32(0);
+    var positive = print.Parent!.InsertBefore(new IrCmp(IrCmpPred.Sgt, request, zero), print);
+    var logicalLength = print.Parent!.InsertBefore(new IrSelect(positive, request, zero), print);
+    print.Parent!.InsertBefore(new IrCall(IrType.Void, view,
+      [result, IrBuilder.ConstI32(1), logicalLength]), print);
+    print.EraseFromParent();
+    allocation.EraseFromParent();
+    loop.Exit.InsertBefore(new IrCall(IrType.Void, free, [capacity]), exitAnchor);
+    return true;
+  }
+
+  private static bool IsWordCount(IrValue value, CountedLoop loop) {
+    if (value is IrCast { Op: IrCastOp.SExt, Value.Type.IsInteger: true } cast && cast.Value.Type.Bits <= 16)
+      return true;
+    if (!ReferenceEquals(value, loop.Counter) || !loop.TryConstantProgression(out var start, out var step))
+      return false;
+    // A progression entirely within the signed-word range cannot wrap at the counter's width.
+    try {
+      var last = checked(start.Value + checked(step.Value * (loop.Trips - 1)));
+      return start.Value is >= short.MinValue and <= short.MaxValue
+        && last is >= short.MinValue and <= short.MaxValue;
+    } catch (OverflowException) {
+      return false;
+    }
   }
 
   private static bool IsSafeBeforeFill(IrInstruction instruction)

@@ -277,6 +277,16 @@ void rt_str_refill(void *s, int32_t code) {
   }
 }
 
+void *rt_str_reuse_fill(void *s, int32_t n, int32_t code) {
+  if (n <= 0) return s;
+  if (!s || rt_of(s)->len < n) {
+    rt_str_free(s);
+    return rt_str_string(n, code);
+  }
+  rt_str_refill(s, code);
+  return s;
+}
+
 void *rt_str_chr(int32_t code) {
   char c = (char)(unsigned char)code;
   return rt_make(&c, 1);

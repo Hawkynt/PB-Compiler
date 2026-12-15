@@ -70,6 +70,7 @@ void *rt_str_string(int32_t n, int32_t ch);
 void *rt_str_string_s(int32_t n, void *s);
 void *rt_str_chr(int32_t code);
 void rt_str_refill(void *s, int32_t code);
+void *rt_str_reuse_fill(void *s, int32_t n, int32_t code);
 int32_t rt_str_asc(void *s);
 int32_t rt_str_char_at(void *s, int32_t index);
 void *rt_str_hex(int32_t v);

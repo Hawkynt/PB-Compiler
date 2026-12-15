@@ -59,7 +59,7 @@ public static partial class PortableRuntime {
     => name is "rt_str_instr" or "rt_str_instr_start"
          or "rt_print_str" or "rt_print_strvar" or "rt_fprint_str" or "rt_fprint_strvar"
          or "rt_str_chr" or "rt_str_const" or "rt_str_concat" or "rt_str_concat_n" or "rt_str_append_lit"
-         or "rt_str_string" or "rt_str_space" or "rt_str_refill" or "rt_print_nl"
+         or "rt_str_string" or "rt_str_space" or "rt_str_refill" or "rt_str_reuse_fill" or "rt_print_nl"
          or "rt_str_free" or "rt_str_len_borrow" or "rt_str_dup" or "rt_print_strview"
        || (name.StartsWith("rt_print_", StringComparison.Ordinal) || name.StartsWith("rt_fprint_", StringComparison.Ordinal))
           && name[(name.IndexOf("print_", StringComparison.Ordinal) + "print_".Length)..]

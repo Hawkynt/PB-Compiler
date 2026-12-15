@@ -596,6 +596,9 @@ internal static class RuntimeAbi {
     // Refill a private string without changing its descriptor or its allocation.
     ["rt_str_refill"] = new("rt_str_refill",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.LowWord, Reg.DX)], _callerSaved),
+    ["rt_str_reuse_fill"] = new("rt_str_reuse_fill",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.LowWord, Reg.CX), new(ArgKind.LowWord, Reg.DX)],
+      _callerSaved, Result: Reg.AX),
 
     // "Chr: DL=char -> AX". The IR types the code point i32; only the low byte is read, so the word
     // narrowing that puts it in DX puts it in DL

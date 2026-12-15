@@ -894,6 +894,14 @@ public sealed class IrBasicWriter {
       // bookkeeping around calls that are individually spelled already.
       if (callee.Name is "rt_str_free" or "rt_str_coalesce_begin" or "rt_str_coalesce_end")
         return;
+      // The capacity is unobservable in BASIC source; rebuild only the logical value.
+      if (callee.Name == "rt_str_reuse_fill" && call.ArgCount == 3) {
+        var count = this.Ref(call.GetOperand(2));
+        var character = this.Ref(call.GetOperand(3));
+        var result = this.Define(call);
+        this.Line($"  IF {count} > 0 THEN {result} = STRING$({count}, ({character} AND 255)) ELSE {result} = \"\"");
+        return;
+      }
       if (callee.Name == "rt_str_refill" && call.ArgCount == 2) {
         var target = this.Ref(call.GetOperand(1));
         this.Line($"  {target} = STRING$(LEN({target}), ({this.Ref(call.GetOperand(2))} AND 255))");

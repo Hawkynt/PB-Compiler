@@ -1395,6 +1395,35 @@ public sealed partial class DosRuntime {
     asm.MarkLabel(refillDone);
     asm.Ret();
 
+    // The descriptor records capacity; only the private prefix view sees logical length.
+    asm.MarkLabel("rt_str_reuse_fill");
+    var reuseDone = asm.DefineLabel();
+    var grow = asm.DefineLabel();
+    var reuse = asm.DefineLabel();
+    asm.Test(Reg.CX, Reg.CX);
+    asm.Jle(reuseDone);
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(grow);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Cmp(Reg.CX, this.Descriptor(Reg.BX, 2));
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.BX);
+    asm.Jbe(reuse);
+    asm.Call(this.StrFree);
+    asm.MarkLabel(grow);
+    asm.Call(this.StrFill);
+    asm.Ret();
+    asm.MarkLabel(reuse);
+    asm.Push(Reg.AX);
+    asm.Call(asm.Lbl("rt_str_refill"));
+    asm.Pop(Reg.AX);
+    asm.MarkLabel(reuseDone);
+    asm.Ret();
+
     this.Chr = asm.MarkLabel("rt_chr");
     asm.Push(Reg.CX);
     asm.Mov(Reg.CX, 1);
