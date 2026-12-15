@@ -202,4 +202,18 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+  [Test]
+  public void Execute_GivenEqualityCount_ThenReducesMasksAndPreservesInitialCountAndTail() {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103,
+      body: "IF a%(i%) = -1 THEN s% = s% + 1")
+      .Replace("i% * 37 - 900", "i% MOD 3 - 1")
+      .Replace("FOR i% = 1 TO 103\n  IF", "s% = 7\nFOR i% = 1 TO 103\n  IF")
+      .Replace("s% = (s% XOR c%(i%)) + i%", "s% = s%")
+      .Replace("PRINT s%; c%(1); c%(103)", "PRINT s%; i%");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x75), Is.GreaterThan(0), "the equality count must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
 }
