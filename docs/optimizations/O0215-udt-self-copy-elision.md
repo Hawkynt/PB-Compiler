@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Not implemented on the IR path |
-| **Stage** | — |
-| **Source** | None. A whole-record assignment lowers to `llvm.memcpy` (`Ir/IrLowering.cs`), which nothing checks for identical source and destination |
+| **Status** | ✅ Implemented on the optimizing IR path |
+| **Stage** | IR middle end |
+| **Source** | `Ir/Passes/AggregateBlockScalarization.cs` — `TryScalarizeCopy`; `Ir/Analysis/IrPointerIdentityAnalysis.cs`; `Ir/IrLowering.cs` — `CopyBlock` |
 | **Gate** | `--optimize` |
-| **Verified by** | `tests/diff/DIFF34.BAS` |
+| **Verified by** | `O0215UdtSelfCopyTests`; `tests/diff/DIFF34.BAS` |
 | **Split from** | [O0015](O0015-udt-zero-cost.md) |
 
 ## What it is
@@ -21,7 +21,12 @@ The IR implementation must remove a non-volatile raw record copy when its
 source and destination have provably identical storage addresses. SSA value
 numbering can establish identity after inlining or specialization; constant
 byte offsets may also prove identity. The address evaluations themselves are
-not removed by this rule: observable calls and bounds checks remain.
+not removed by this rule: observable calls and bounds checks remain. Unknown
+or far/paged storage identities remain conservative. The existing aggregate
+scalarization pass runs to a fixed point with GVN, before late copy expansion.
+The lowering records ownership-sensitive copies on the call; cloning and IR
+unit version 5 preserve that flag. Earlier unit versions remain readable but
+retain self-copies conservatively because they lack the ownership fact.
 
 ## Requirements (MoSCoW)
 
