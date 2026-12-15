@@ -2560,6 +2560,11 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   page. Ordinary printing outside the text viewport remains permitted.
   Explicit-page glyph writes use BIOS page addressing; scrolling temporarily
   selects the active page and restores the previous visible page.
+- **Must:** Given a CIRCLE arc with explicit nonnegative start and end angles
+  within a full turn, when the end precedes the start, continue through angle
+  zero to the end counterclockwise. Include both endpoints, retain the center
+  as the graphics cursor, and clip using the ordinary pixel path. This follows
+  the circular angle domain of the Microsoft QuickBASIC 4.5 Language Reference.
 - **Should:** Implement full CIRCLE aspect and DRAW/STEP window semantics,
   exact historical text attribute/key-line behavior and remaining historical
   error behavior.
