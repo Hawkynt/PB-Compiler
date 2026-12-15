@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — IR reduction analysis implemented; hosted lowering specified below |
+| **Status** | ✅ Implemented — hosted C/LLVM opt-in, conservative single-reduction slice |
 | **Stage** | Mid-end |
 | **IR** | `Ir/Passes/ParallelReduction.cs`, `Ir/Passes/ParallelLoopVersioning.cs`, `runtime/pbc_parallel.c` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelReductionTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelReductionTests.cs`, `PowerBasic.Compiler.Tests/Ir/CBackendTests.cs` |
 | **Related** | [O0119](O0119-reduction-recognition.md), [O0120](O0120-multiple-accumulators.md), [O0311](O0311-parallel-loop-versioning.md), [O0317](O0317-false-sharing-avoidance.md) |
 
 ## The idea
