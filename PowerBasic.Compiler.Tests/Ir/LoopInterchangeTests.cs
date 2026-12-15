@@ -28,7 +28,8 @@ public sealed class LoopInterchangeTests {
       bool splitBody = false,
       bool addInnerCarriedPhi = false,
       IrBinaryOp? reductionOp = null,
-      bool observeIntermediate = false) {
+      bool observeIntermediate = false,
+      bool lastValue = false) {
     var sink = new IrArgument(IrType.Ptr, 0, "sink");
     var fn = new IrFunction("f", IrType.Void, [sink]);
     var entry = fn.CreateBlock("entry");
@@ -65,11 +66,11 @@ public sealed class LoopInterchangeTests {
     }
     var store = body.Store(loaded, body.Gep(destination, index));
     IrPhi? accumulator = null;
-    if (reductionOp is { } op) {
+    if (reductionOp is not null || lastValue) {
       accumulator = outerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "sum.outer" });
       var innerAccumulator = innerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "sum.inner" });
-      var update = innerLatch.Append(new IrBinary(op, innerAccumulator, i));
-      accumulator.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
+      var update = lastValue ? body.Add(i, j) : innerLatch.Append(new IrBinary(reductionOp!.Value, innerAccumulator, i));
+      accumulator.AddIncoming(new IrConstantInt(IrType.I16, reductionOp == IrBinaryOp.Mul ? 1 : 0), entry);
       accumulator.AddIncoming(innerAccumulator, outerLatch);
       innerAccumulator.AddIncoming(accumulator, innerPreheader);
       innerAccumulator.AddIncoming(update, innerLatch);
@@ -168,6 +169,17 @@ public sealed class LoopInterchangeTests {
     var result = fixture.Exit.Instructions.OfType<IrStore>().Single();
 
     Assert.That(LoopInterchange.Run(fixture.Fn), Is.EqualTo(expected));
+    Assert.That(result.Value, Is.SameAs(accumulator));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [Test]
+  public void Nest_GivenLastValueCarrier_ThenTheFinalTupleRemainsObservable() {
+    var fixture = CreateNest(lastValue: true);
+    var accumulator = fixture.OuterHeader.Phis.Single(phi => phi.Name == "sum.outer");
+    var result = fixture.Exit.Instructions.OfType<IrStore>().Single();
+
+    Assert.That(LoopInterchange.Run(fixture.Fn), Is.EqualTo(1));
     Assert.That(result.Value, Is.SameAs(accumulator));
     Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
   }
