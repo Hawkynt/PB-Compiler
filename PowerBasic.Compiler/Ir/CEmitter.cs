@@ -116,6 +116,8 @@ public sealed class CEmitter {
           .Append("] = {").Append(string.Join(",", bytes)).Append("};\n");
       else if (g.IntegerValues is { } integers)
         EmitIntegerGlobal(sb, g, integers);
+      else if (g.FloatingValues is { } floats)
+        EmitFloatingGlobal(sb, g, floats);
       else
         sb.Append("static ").Append(Ty(g.ValueType)).Append(' ').Append(Sanitize(g.Name))
           .Append(g.Count > 1 ? $"[{g.Count}] = {{0}}" : " = 0").Append(";\n");
@@ -210,6 +212,20 @@ public sealed class CEmitter {
 
   /// <summary>The unsigned C type of the same width - arithmetic runs here so wrap-around is defined.</summary>
   private static string UTy(IrType t) => t.Bits switch { 1 or 8 => "uint8_t", 16 => "uint16_t", 32 => "uint32_t", _ => "uint64_t" };
+
+  private static void EmitFloatingGlobal(StringBuilder sb, IrGlobalVariable global, double[] values) {
+    if (!global.ValueType.IsIeeeFloat || global.ValueType.Bits is not (32 or 64) || values.Length != global.Count
+        || values.Any(value => !double.IsFinite(value)))
+      throw new EmitDeclinedException($"C emission: invalid typed floating initializer for '{global.Name}'");
+    sb.Append("static const ").Append(Ty(global.ValueType)).Append(' ').Append(Sanitize(global.Name))
+      .Append('[').Append(values.Length).Append("] = {");
+    for (var i = 0; i < values.Length; ++i) {
+      if (i > 0)
+        sb.Append(',');
+      sb.Append(FloatLiteral(new IrConstantFloat(global.ValueType, values[i])));
+    }
+    sb.Append("};\n");
+  }
 
   private static void EmitIntegerGlobal(StringBuilder sb, IrGlobalVariable global, long[] values) {
     if (!global.HasValidIntegerInitializer)
@@ -616,7 +632,7 @@ public sealed class CEmitter {
     // global is a plain object whose address has to be taken
     // a global's IR value is its ADDRESS: an array (byte blob or element array) decays, a
     // single object needs its address taken
-    IrGlobalVariable g => (g.Bytes is null && g.IntegerValues is null && g.Count <= 1 ? "(void *)&" : "(void *)") + Sanitize(g.Name),
+    IrGlobalVariable g => (!g.HasConstantInitializer && g.Count <= 1 ? "(void *)&" : "(void *)") + Sanitize(g.Name),
     IrFunction f => FuncName(f),
     _ => this.Name(v),
   };

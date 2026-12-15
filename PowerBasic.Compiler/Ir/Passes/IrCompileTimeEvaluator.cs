@@ -1,11 +1,11 @@
 namespace PowerBasic.Compiler.Ir.Passes;
 
-/// <summary>Shared bounded compile-time interpreter for pure fixed-width integer IR.</summary>
-internal static class IrCompileTimeEvaluator {
+/// <summary>Shared bounded compile-time interpreter for pure fixed-width integer and exact floating IR.</summary>
+internal static partial class IrCompileTimeEvaluator {
 
   // Validate the entire reachable graph, not just paths that happen to execute during evaluation.
   // Visiting each definition once also makes recursive graphs finite to inspect.
-  internal static bool IsPureGraph(IrModule module, IrFunction root) {
+  internal static bool IsPureGraph(IrModule module, IrFunction root, bool allowFloating = false) {
     var pending = new Stack<IrFunction>();
     var visited = new HashSet<IrFunction>(ReferenceEqualityComparer.Instance);
     pending.Push(root);
@@ -14,12 +14,12 @@ internal static class IrCompileTimeEvaluator {
         continue;
       if (!ReferenceEquals(function.Module, module) || function.IsDeclaration || function.NoInline
           || function.HasErrorHandler || function.HasInlineAsm || function.IsVarArgs
-          || !SupportedInteger(function.ReturnType)
-          || function.Parameters.Any(parameter => !SupportedInteger(parameter.Type))
+          || !SupportedValue(function.ReturnType, allowFloating)
+          || function.Parameters.Any(parameter => !SupportedValue(parameter.Type, allowFloating))
           || function.Blocks.Any(block => block.IsSourceEmptyLoopHeader))
         return false;
       foreach (var instruction in function.AllInstructions) {
-        if (!Supported(instruction))
+        if (!Supported(instruction, allowFloating))
           return false;
         if (instruction is IrCall { Callee: IrFunction callee })
           pending.Push(callee);
@@ -28,8 +28,15 @@ internal static class IrCompileTimeEvaluator {
     return true;
   }
 
-  private static bool Supported(IrInstruction instruction) => instruction switch {
-    IrPhi phi => SupportedInteger(phi.Type),
+  private static bool Supported(IrInstruction instruction, bool allowFloating) => instruction switch {
+    IrBinary binary when allowFloating && SupportedFloat(binary.Type) => binary.IsFloatOp,
+    IrCmp compare when allowFloating && SupportedFloat(compare.Lhs.Type) && SupportedFloat(compare.Rhs.Type)
+      => compare.Pred is IrCmpPred.Foeq or IrCmpPred.Fone or IrCmpPred.Folt or IrCmpPred.Fole
+        or IrCmpPred.Fogt or IrCmpPred.Foge,
+    IrCast cast when allowFloating && (cast.Type.IsFloat || cast.Value.Type.IsFloat)
+      => SupportedFloatCast(cast),
+    IrFNeg neg => allowFloating && SupportedFloat(neg.Type),
+    IrPhi phi => SupportedValue(phi.Type, allowFloating),
     IrBinary binary => SupportedInteger(binary.Type) && binary.Op is
       IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul
       or IrBinaryOp.SDiv or IrBinaryOp.UDiv or IrBinaryOp.SRem or IrBinaryOp.URem
@@ -41,25 +48,28 @@ internal static class IrCompileTimeEvaluator {
         or IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge,
     IrCast cast => SupportedInteger(cast.Type) && SupportedInteger(cast.Value.Type)
       && cast.Op is IrCastOp.Trunc or IrCastOp.ZExt or IrCastOp.SExt,
-    IrSelect select => SupportedInteger(select.Type) && SupportedInteger(select.Condition.Type),
-    IrCall { Callee: IrFunction callee } call => SupportedCall(call, callee),
+    IrSelect select => SupportedValue(select.Type, allowFloating) && SupportedInteger(select.Condition.Type),
+    IrCall { Callee: IrFunction callee } call => SupportedCall(call, callee, allowFloating),
     IrBr => true,
     IrCondBr branch => SupportedInteger(branch.Condition.Type),
     IrSwitch @switch => SupportedInteger(@switch.Condition.Type),
-    IrRet { HasValue: true } ret => SupportedInteger(ret.Value!.Type),
+    IrRet { HasValue: true } ret => SupportedValue(ret.Value!.Type, allowFloating),
     _ => false,
   };
 
-  internal static bool SupportedCall(IrCall call, IrFunction callee) {
-    if (!SupportedInteger(call.Type) || !call.Type.SameStorage(callee.ReturnType)
+  internal static bool SupportedCall(IrCall call, IrFunction callee, bool allowFloating = false) {
+    if (!SupportedValue(call.Type, allowFloating) || !call.Type.SameStorage(callee.ReturnType)
         || call.Convention != callee.Convention || call.ArgCount != callee.Parameters.Count)
       return false;
     var index = 0;
     foreach (var argument in call.Args)
-      if (!SupportedInteger(argument.Type) || !argument.Type.SameStorage(callee.Parameters[index++].Type))
+      if (!SupportedValue(argument.Type, allowFloating) || !argument.Type.SameStorage(callee.Parameters[index++].Type))
         return false;
     return true;
   }
+
+  private static bool SupportedValue(IrType type, bool allowFloating)
+    => SupportedInteger(type) || allowFloating && SupportedFloat(type);
 
   internal static bool SupportedInteger(IrType type) => type.IsInteger && type.Bits is >= 1 and <= 64;
 
@@ -94,6 +104,10 @@ internal static class IrCompileTimeEvaluator {
         switch (instruction) {
           case IrBinary binary when TryBinary(binary, values, out var binaryValue):
             values[binary] = binaryValue;
+            break;
+          case IrFNeg neg when ValueOf(neg.Value, values, out var operand)
+                              && TryEncodeFloat(neg.Type, -BitConverter.Int64BitsToDouble(operand), out var negated):
+            values[neg] = negated;
             break;
           case IrCmp compare when TryCompare(compare, values, out var comparison):
             values[compare] = comparison;
@@ -150,8 +164,11 @@ internal static class IrCompileTimeEvaluator {
 
   private static bool TryBinary(IrBinary binary, Dictionary<IrValue, long> values, out long result) {
     result = 0;
-    if (!SupportedInteger(binary.Type) || !ValueOf(binary.Lhs, values, out var left)
-        || !ValueOf(binary.Rhs, values, out var right))
+    if (!ValueOf(binary.Lhs, values, out var left) || !ValueOf(binary.Rhs, values, out var right))
+      return false;
+    if (SupportedFloat(binary.Type))
+      return TryFloatBinary(binary, left, right, out result);
+    if (!SupportedInteger(binary.Type))
       return false;
 
     var bits = binary.Type.Bits;
@@ -212,8 +229,11 @@ internal static class IrCompileTimeEvaluator {
 
   private static bool TryCompare(IrCmp compare, Dictionary<IrValue, long> values, out long result) {
     result = 0;
-    if (!SupportedInteger(compare.Lhs.Type) || !ValueOf(compare.Lhs, values, out var left)
-        || !ValueOf(compare.Rhs, values, out var right))
+    if (!ValueOf(compare.Lhs, values, out var left) || !ValueOf(compare.Rhs, values, out var right))
+      return false;
+    if (SupportedFloat(compare.Lhs.Type) && SupportedFloat(compare.Rhs.Type))
+      return TryFloatCompare(compare.Pred, left, right, out result);
+    if (!SupportedInteger(compare.Lhs.Type) || !SupportedInteger(compare.Rhs.Type))
       return false;
     var bits = compare.Lhs.Type.Bits;
     var unsignedLeft = Unsigned(bits, left);
@@ -238,8 +258,11 @@ internal static class IrCompileTimeEvaluator {
 
   private static bool TryCast(IrCast cast, Dictionary<IrValue, long> values, out long result) {
     result = 0;
-    if (!ValueOf(cast.Value, values, out var value) || !SupportedInteger(cast.Type)
-        || !SupportedInteger(cast.Value.Type))
+    if (!ValueOf(cast.Value, values, out var value))
+      return false;
+    if (cast.Type.IsFloat || cast.Value.Type.IsFloat)
+      return TryFloatCast(cast.Op, cast.Value.Type, cast.Type, value, out result);
+    if (!SupportedInteger(cast.Type) || !SupportedInteger(cast.Value.Type))
       return false;
     result = cast.Op switch {
       IrCastOp.Trunc or IrCastOp.ZExt => Wrap(cast.Type, value),
@@ -254,11 +277,15 @@ internal static class IrCompileTimeEvaluator {
       result = Wrap(constant.Type, constant.Value);
       return true;
     }
+    if (value is IrConstantFloat floating) {
+      result = 0;
+      return floating.TryGetDoubleExact(out var number) && TryEncodeFloat(floating.Type, number, out result);
+    }
     return values.TryGetValue(value, out result);
   }
 
   private static long Wrap(IrType type, long value)
-    => type.Bits >= 64 ? value : unchecked((long)(unchecked((ulong)value) & ((1UL << type.Bits) - 1)));
+    => type.IsFloat || type.Bits >= 64 ? value : unchecked((long)(unchecked((ulong)value) & ((1UL << type.Bits) - 1)));
 
   internal static ulong Unsigned(int bits, long value)
     => bits >= 64 ? unchecked((ulong)value) : unchecked((ulong)value) & ((1UL << bits) - 1);

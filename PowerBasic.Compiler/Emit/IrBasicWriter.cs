@@ -112,8 +112,8 @@ public sealed class IrBasicWriter {
     // A byte blob is the literal pool - a string constant, or the DATA blob. It needs no declaration
     // because every use writes the literal out inline; a use this writer cannot render inline (the
     // DATA cursor, say) declines at the use site, where the diagnostic is more useful anyway.
-    if (global.IntegerValues is not null)
-      throw new IrBasicWriterException($"a typed integer initializer for '{global.Name}'");
+    if (global.IntegerValues is not null || global.FloatingValues is not null)
+      throw new IrBasicWriterException($"a typed constant initializer for '{global.Name}'");
     if (global.Bytes is not null)
       return;
     var name = Sanitize(global.Name);

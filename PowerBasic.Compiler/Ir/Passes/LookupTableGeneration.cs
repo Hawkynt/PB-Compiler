@@ -3,9 +3,9 @@ using PowerBasic.Compiler.Ir.Analysis;
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// O0332 — evaluates a sufficiently expensive pure integer function over a small proven input domain
-/// and replaces repeated dynamic calls with indexed loads from a generated integer table. Evaluation is
-/// deliberately bit-exact and integer-only; floating tables wait for exact runtime FP semantics.
+/// O0332 — evaluates a sufficiently expensive pure function over a small proven input domain
+/// and replaces repeated dynamic calls with indexed loads from a generated table. Evaluation is
+/// bit-exact; floating operations must prove exactness at each declared precision.
 /// </summary>
 public static class LookupTableGeneration {
 
@@ -14,7 +14,7 @@ public static class LookupTableGeneration {
   private const int _MAX_EVAL_STEPS = 4096;
   private const int _MAX_EVAL_DEPTH = 64;
 
-  private readonly record struct CallSite(IrFunction Caller, IrCall Call);
+  private readonly record struct CallSite(IrFunction Caller, IrCall Call, IrValue Source, IrCastOp? InputCast);
 
   private readonly record struct Domain(long Lo, long Hi, bool RawBytePatterns) {
     public int Count => this.RawBytePatterns ? _MAX_DOMAIN : checked((int)(this.Hi - this.Lo + 1));
@@ -24,35 +24,34 @@ public static class LookupTableGeneration {
   public static int Run(IrModule module) => Run(module, null);
 
   /// <summary>Generates tables using the specified target profitability policy.</summary>
-  public static int Run(IrModule module, IIrCallCostModel? costModel) {
+  public static int Run(IrModule module, IIrCallCostModel? costModel) => Run(module, costModel, false);
+
+  /// <summary>Generates typed floating tables as well when the backend supports them.</summary>
+  public static int Run(IrModule module, IIrCallCostModel? costModel, bool allowFloating) {
     ArgumentNullException.ThrowIfNull(module);
     costModel ??= IrDefaultCallCostModel.Instance;
     var generated = 0;
     foreach (var function in module.Functions.Where(function => !function.IsDeclaration).ToList())
-      if (TryGenerate(module, function, costModel))
+      if (TryGenerate(module, function, costModel, allowFloating))
         ++generated;
     return generated;
   }
 
-  private static bool TryGenerate(IrModule module, IrFunction function, IIrCallCostModel costModel) {
+  private static bool TryGenerate(IrModule module, IrFunction function, IIrCallCostModel costModel, bool allowFloating) {
     if (function.Parameters.Count != 1
-        || !IrCompileTimeEvaluator.SupportedInteger(function.Parameters[0].Type)
-        || function.Parameters[0].Type.Bits > _MAX_PARAMETER_BITS
-        || !function.ReturnType.IsInteger || function.ReturnType.Bits is not (8 or 16 or 32 or 64)
-        || !IrCompileTimeEvaluator.IsPureGraph(module, function))
+        || !IsSupportedResult(function.ReturnType, allowFloating)
+        || !IrCompileTimeEvaluator.IsPureGraph(module, function, allowFloating))
       return false;
 
-    var calls = module.Functions
-      .Where(caller => !caller.IsDeclaration && !caller.HasErrorHandler && !caller.HasInlineAsm)
-      .SelectMany(caller => caller.AllInstructions.OfType<IrCall>()
-        .Where(call => ReferenceEquals(call.Callee, function) && IrCompileTimeEvaluator.SupportedCall(call, function))
-        .Select(call => new CallSite(caller, call)))
-      .ToList();
-    var dynamicCalls = calls.Where(site => site.Call.Args.Single() is not IrConstantInt).ToList();
-    if (dynamicCalls.Count < 2)
-      return false;                                  // static data has to replace repeated runtime work, not a literal call
+    var parameterType = function.Parameters[0].Type;
+    if (!(IrCompileTimeEvaluator.SupportedInteger(parameterType) && parameterType.Bits <= _MAX_PARAMETER_BITS)
+        && !(allowFloating && IrCompileTimeEvaluator.SupportedFloat(parameterType)))
+      return false;
 
-    if (!TryDomain(function.Parameters[0].Type, dynamicCalls, out var domain)
+    if (!TryCallSites(module, function, allowFloating, out var dynamicCalls, out var sourceType))
+      return false;
+
+    if (!TryDomain(sourceType, dynamicCalls, out var domain)
         || !costModel.PreferLookupTable(BodyCost(function), dynamicCalls.Count,
           domain.Count * (function.ReturnType.Bits / 8)))
       return false;
@@ -60,6 +59,9 @@ public static class LookupTableGeneration {
     var results = new long[domain.Count];
     for (var index = 0; index < domain.Count; ++index) {
       var input = domain.RawBytePatterns ? index : domain.Lo + index;
+      if (dynamicCalls[0].InputCast is { } cast
+          && !IrCompileTimeEvaluator.TryFloatCast(cast, sourceType, parameterType, input, out input))
+        return false;
       var steps = _MAX_EVAL_STEPS;
       if (!IrCompileTimeEvaluator.TryEvaluate(function, [input], ref steps, 0, _MAX_EVAL_DEPTH, out var result))
         return false;                                // includes a path that traps, loops too long, or leaves the pure subset
@@ -67,21 +69,20 @@ public static class LookupTableGeneration {
     }
 
     var bytes = function.ReturnType.Bits == 8 ? results.Select(value => unchecked((byte)value)).ToArray() : null;
-    var integers = bytes is null ? results : null;
-    var name = TableName(function, domain);
+    var floats = function.ReturnType.IsFloat ? results.Select(BitConverter.Int64BitsToDouble).ToArray() : null;
+    var integers = bytes is null && floats is null ? results : null;
+    var name = TableName(function, sourceType, dynamicCalls[0].InputCast, domain);
     var table = module.FindGlobal(name);
     if (table is null) {
       table = module.AddGlobal(new IrGlobalVariable(name, function.ReturnType) {
         Bytes = bytes,
         IntegerValues = integers,
+        FloatingValues = floats,
         Count = domain.Count,
         IsZeroInitialized = false,
       });
     } else if (!table.ValueType.SameStorage(function.ReturnType) || table.Count != domain.Count
-               || table.IsZeroInitialized || table.FloatingValues is not null
-               || (bytes is not null
-                 ? table.IntegerValues is not null || table.Bytes is null || !table.Bytes.SequenceEqual(bytes)
-                 : table.Bytes is not null || table.IntegerValues is null || !table.IntegerValues.SequenceEqual(integers!)))
+               || table.IsZeroInitialized || !SameInitializer(table, bytes, integers, floats))
       return false;                                  // never silently reuse a same-named object with a different layout/value
 
     foreach (var site in dynamicCalls) {
@@ -89,13 +90,59 @@ public static class LookupTableGeneration {
       var block = call.Parent;
       if (block is null)
         continue;
-      var index = TableIndex(block, call, call.Args.Single(), function.Parameters[0].Type, domain);
+      var index = TableIndex(block, call, site.Source, sourceType, domain);
       var address = block.InsertBefore(new IrGep(table, index, function.ReturnType), call);
       var load = block.InsertBefore(new IrLoad(call.Type, address), call);
       call.ReplaceAllUsesWith(load);
       call.EraseFromParent();
     }
     return true;
+  }
+
+  private static bool IsSupportedResult(IrType type, bool allowFloating)
+    => type.IsInteger && type.Bits is 8 or 16 or 32 or 64
+       || allowFloating && type.IsIeeeFloat && type.Bits is 32 or 64;
+
+  private static bool SameInitializer(IrGlobalVariable table, byte[]? bytes, long[]? integers, double[]? floats) {
+    if ((table.Bytes is null) != (bytes is null) || (table.IntegerValues is null) != (integers is null)
+        || (table.FloatingValues is null) != (floats is null))
+      return false;
+    return (bytes is null || table.Bytes!.SequenceEqual(bytes))
+      && (integers is null || table.IntegerValues!.SequenceEqual(integers))
+      && (floats is null || table.FloatingValues!.Select(BitConverter.DoubleToInt64Bits)
+        .SequenceEqual(floats.Select(BitConverter.DoubleToInt64Bits)));
+  }
+
+  private static bool TryCallSites(IrModule module, IrFunction function, bool allowFloating,
+      out List<CallSite> sites, out IrType sourceType) {
+    sites = [];
+    var parameter = function.Parameters[0].Type;
+    sourceType = parameter;
+    foreach (var caller in module.Functions.Where(caller => !caller.IsDeclaration
+        && !caller.HasErrorHandler && !caller.HasInlineAsm))
+      foreach (var call in caller.AllInstructions.OfType<IrCall>()) {
+        if (!ReferenceEquals(call.Callee, function)
+            || !IrCompileTimeEvaluator.SupportedCall(call, function, allowFloating))
+          continue;
+        var argument = call.Args.Single();
+        if (argument is IrConstant)
+          continue;
+        if (!parameter.IsFloat) {
+          sites.Add(new CallSite(caller, call, argument, null));
+          continue;
+        }
+        // A floating interval alone is not finite. Index the exact integer source of a direct cast.
+        if (argument is not IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } cast
+            || !IrCompileTimeEvaluator.SupportedInteger(cast.Value.Type)
+            || cast.Value.Type.Bits > _MAX_PARAMETER_BITS)
+          return false;
+        if (sites.Count == 0)
+          sourceType = cast.Value.Type;
+        else if (!sourceType.Equals(cast.Value.Type) || sites[0].InputCast != cast.Op)
+          return false;
+        sites.Add(new CallSite(caller, call, cast.Value, cast.Op));
+      }
+    return sites.Count >= 2;
   }
 
   /// <summary>
@@ -110,7 +157,7 @@ public static class LookupTableGeneration {
     var analyses = new Dictionary<IrFunction, IrRangeAnalysis?>(ReferenceEqualityComparer.Instance);
 
     foreach (var site in calls) {
-      var argument = site.Call.Args.Single();
+      var argument = site.Source;
       if (!argument.Type.SameStorage(parameterType) || argument.Type.Bits != parameterType.Bits)
         return false;
 
@@ -154,13 +201,13 @@ public static class LookupTableGeneration {
     return true;
   }
 
-  private static string TableName(IrFunction function, Domain domain) {
-    var parameterType = function.Parameters[0].Type;
-    if (domain.RawBytePatterns)
+  private static string TableName(IrFunction function, IrType sourceType, IrCastOp? cast, Domain domain) {
+    if (domain.RawBytePatterns && cast is null)
       return $".lut.{function.Name}";
-    var startPattern = IrCompileTimeEvaluator.Unsigned(parameterType.Bits, domain.Lo);
-    var sign = parameterType.Bits == 1 || parameterType.Signed ? 's' : 'u';
-    return $".lut.{function.Name}.{sign}{parameterType.Bits}.{startPattern:x}.{domain.Count}";
+    var startPattern = IrCompileTimeEvaluator.Unsigned(sourceType.Bits, domain.RawBytePatterns ? 0 : domain.Lo);
+    var sign = sourceType.Bits == 1 || sourceType.Signed ? 's' : 'u';
+    var conversion = cast is null ? "" : $".{cast}";
+    return $".lut.{function.Name}.{sign}{sourceType.Bits}.{startPattern:x}.{domain.Count}{conversion}";
   }
 
   private static IrValue TableIndex(IrBasicBlock block, IrCall call, IrValue argument,
