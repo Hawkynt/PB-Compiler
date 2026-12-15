@@ -6,7 +6,7 @@
 | **Stage** | IR middle end |
 | **Gate** | Ordinary optimizer |
 | **Source** | `Ir/Passes/StringCopyOnWriteElision.cs`, registered as `strcow` after `mem2reg2` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/StringCopyOnWriteElisionTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/StringCopyOnWriteElisionTests.cs`, `PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs` |
 | **Related** | [O0291](O0291-handle-ownership-elision.md), [O0296](O0296-string-move-instead-of-copy.md), [O0297](O0297-substring-view.md), [O0208](O0208-inplace-literal-append.md) |
 
 ## The idea
@@ -25,9 +25,9 @@ call void @rt_str_free(ptr %b)      ; one name dies
 call void @rt_str_free(ptr %a)      ; the other name dies
 ```
 
-When every raw use of `%a` and `%b` is either another `rt_str_dup` borrow or one
-`rt_str_free`, and the control-flow proof establishes the last release on every path, `%b` can simply be
-replaced by `%a`. The earlier of the two frees is removed and the later free owns
+When every raw use of `%a` and `%b` is either another `rt_str_dup` borrow or an
+`rt_str_free` release, and the control-flow proof establishes the last release on every path, `%b` can simply be
+replaced by `%a`. On each path the first release drops an alias and the last release owns
 the one shared handle:
 
 ```text
