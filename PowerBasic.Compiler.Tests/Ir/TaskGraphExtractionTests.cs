@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Semantics;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -107,6 +108,34 @@ public sealed class TaskGraphExtractionTests {
     Assert.That(module.FindFunction("rt_parallel_for"), Is.Null);
     Assert.That(main.AllInstructions.OfType<IrCall>().Select(call => call.Callee),
       Is.EqualTo(new[] { left, right }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void BasicSource_GivenIndependentSharedAssignments_ThenHostedPipelineExtractsCalls(bool optimize) {
+    const string source = """
+      DIM leftValue AS SHARED INTEGER
+      DIM rightValue AS SHARED INTEGER
+      CALL SetLeft
+      CALL SetRight
+      PRINT leftValue; rightValue
+      END
+      SUB SetLeft
+        leftValue = 1
+      END SUB
+      SUB SetRight
+        rightValue = 2
+      END SUB
+      """;
+    var unit = Parser.Parse(Lexer.Tokenize(source, "TASKS.BAS", Dialect.Pb35), "TASKS.BAS", Dialect.Pb35);
+    var model = Binder.Bind(unit, Dialect.Pb35);
+    Assert.That(model.Errors, Is.Empty);
+    var module = IrLowering.TryLowerModule(model, out var declined);
+    Assert.That(module, Is.Not.Null, declined);
+
+    IrMiddleEndPipeline.RunHostedModule(module!, optimize, parallelLoops: true);
+    Assert.That(IrVerifier.Verify(module!), Is.Empty);
+    Assert.That(module!.FindFunction("rt_parallel_for"), Is.Not.Null);
   }
 
   [TestCase(false, false)]
