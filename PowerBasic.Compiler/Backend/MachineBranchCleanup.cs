@@ -14,6 +14,7 @@ public static class MachineBranchCleanup {
     ArgumentNullException.ThrowIfNull(function);
     var made = ThreadJumpOnlyBlocks(function);
     made += PlaceJumpTargets(function);
+    made += SplitColdBlocks(function);
     made += StraightenBranches(function);
     return made;
   }
@@ -133,6 +134,91 @@ public static class MachineBranchCleanup {
       ++made;
     }
     return made;
+  }
+
+  /// <summary>
+  /// O0105: move a uniquely entered diagnostic/error arm behind the hot body. The machine CFG is
+  /// still symbolic here, so both near and short branch encodings are chosen by the assembler later.
+  /// Only move a closed block and never add a jump on the hot path, including under SIZE.
+  /// </summary>
+  public static int SplitColdBlocks(X86MachineFunction function) {
+    ArgumentNullException.ThrowIfNull(function);
+    if (function.Blocks.Count < 3 || function.AllInstructions.Any(instr =>
+          instr.Opcode == MOpcode.InlineAsm || instr.Operands.Any(operand => operand is MOperand.BlockOffset)))
+      return 0;
+
+    var blocks = function.Blocks;
+    var byLabel = blocks.ToDictionary(block => block.Label, StringComparer.Ordinal);
+    var incoming = blocks.SelectMany(block => block.Successors.Distinct())
+      .GroupBy(label => label, StringComparer.Ordinal)
+      .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+    var candidates = new Dictionary<MBlock, MBlock>();
+    foreach (var guard in blocks) {
+      if (guard.Successors is not [var first, var second] || first == second
+          || !byLabel.TryGetValue(first, out var a) || !byLabel.TryGetValue(second, out var b))
+        continue;
+      var aCold = IsDiagnosticArm(a);
+      var bCold = IsDiagnosticArm(b);
+      if (aCold == bCold)
+        continue;
+      var cold = aCold ? a : b;
+      var hot = aCold ? b : a;
+      if (incoming.GetValueOrDefault(cold.Label) != 1 || blocks.IndexOf(cold) <= blocks.IndexOf(guard)
+          || cold.Successors.Contains(guard.Label) || FallsThrough(cold)
+          || NamedOutsideBranches(function, cold.Label) || !IsConditionalGuard(guard, cold, hot, blocks))
+        continue;
+      candidates.Add(cold, guard);
+    }
+
+    var moved = 0;
+    // Insert in reverse source order at the hot/cold boundary: neither group changes its internal order.
+    foreach (var cold in blocks.Where(candidates.ContainsKey).Reverse().ToArray()) {
+      var index = blocks.IndexOf(cold);
+      var lastHot = blocks.FindLastIndex(block => !candidates.ContainsKey(block));
+      if (index >= lastHot || FallsThrough(blocks[lastHot]))
+        continue;
+
+      var previous = blocks[index - 1];
+      if (FallsThrough(previous) && !TryRedirectColdFallthrough(previous, candidates[cold], cold, blocks[index + 1]))
+        continue;
+
+      blocks.RemoveAt(index);
+      blocks.Insert(lastHot, cold);
+      ++moved;
+    }
+    return moved;
+  }
+
+  /// <summary>Only known runtime diagnostics are a static cold hint; two such arms are ambiguous.</summary>
+  private static bool IsDiagnosticArm(MBlock block)
+    => block.Instructions.Any(instr => instr is { Opcode: MOpcode.Call, Operands: [MOperand.LabelRef { Name:
+      "rt_raise" or "rt_exit" or "rt_print_str" or "rt_str_print" or "rt_str_print_view"
+      or "rt_print_i16" or "rt_print_i32" or "rt_print_i64" or "rt_print_f32" or "rt_print_f64" }] });
+
+  private static bool IsConditionalGuard(MBlock guard, MBlock cold, MBlock hot, List<MBlock> blocks) {
+    if (guard.Instructions is [.., { Opcode: MOpcode.Jcc, Condition: not null,
+          Operands: [MOperand.LabelRef taken] },
+          { Opcode: MOpcode.Jmp, Condition: null, Operands: [MOperand.LabelRef other] }])
+      return (taken.Name == cold.Label && other.Name == hot.Label)
+        || (taken.Name == hot.Label && other.Name == cold.Label);
+    if (guard.Instructions is not [.., { Opcode: MOpcode.Jcc, Condition: not null,
+          Operands: [MOperand.LabelRef target] }])
+      return false;
+    var next = blocks.IndexOf(guard) + 1;
+    return next < blocks.Count
+      && ((target.Name == cold.Label && ReferenceEquals(blocks[next], hot))
+        || (target.Name == hot.Label && ReferenceEquals(blocks[next], cold)));
+  }
+
+  private static bool TryRedirectColdFallthrough(MBlock previous, MBlock guard, MBlock cold, MBlock next) {
+    if (!ReferenceEquals(previous, guard)
+        || guard.Instructions is not [.., { Opcode: MOpcode.Jcc, Condition: { } condition } branch]
+        || branch.Operands is not [MOperand.LabelRef target] || target.Name != next.Label
+        || !guard.Successors.Contains(next.Label))
+      return false;
+    guard.Instructions[^1] = new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(cold.Label)],
+      branch.Effect, Inverted(condition), branch.Clobbers);
+    return true;
   }
 
   /// <summary>Whether control reaches the next block in layout order by running off the end of this one.</summary>
