@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded multi-block regions, multi-context fallback, range/alignment guard specialization, and local SSA exit repair are implemented; general multi-exit SSA and memory-alignment metadata remain planned |
+| **Status** | 🟡 Partial — bounded acyclic single-entry regions, multi-context fallback, range/alignment guard specialization, and pruned multi-exit SSA repair are implemented; target memory contracts and cost-driven versioning remain planned |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/BasicBlockVersioning.cs` |
+| **Source** | `Ir/Passes/BasicBlockVersioning.cs`, `Ir/IrSsaUpdater.cs` |
 | **Gate** | `--optimize` |
 | **Verified by** | `BasicBlockVersioningTests` |
 | **Related** | [O0304](O0304-guarded-specialization.md), [O0156](O0156-path-sensitive-propagation.md), [O0107](O0107-branch-folding-through-phi.md), [O0139](O0139-alignment-versioning.md), [O0225](O0225-ssa-construction.md) |
@@ -32,36 +32,13 @@ reach that version.
 
 ### Bounded multi-block regions
 
-O0305 is no longer limited to a guard in the first reconverged block. Starting
-at the join, it considers increasingly long **single-entry forward chains**:
-
-- the shortest one-block region is tried first, preserving the original
-  transform and minimizing code growth;
-- an interior block may be added only when the previous block branches to it
-  unconditionally and it has exactly that one predecessor;
-- back edges and address-taken blocks terminate the region;
-- at most four blocks are considered;
-- the complete source region must still fit the 32-instruction per-copy budget.
-
-The shortest prefix with a concrete simplification wins. Thus a lowering shape
-such as
-
-```text
-join:
-  br check
-check:
-  %again = cmp x, 256
-  br %again, small, large
-```
-
-can be specialized even though `join` itself contains no useful guard. Both
-`join` and `check` are copied so the path fact remains materialized until the
-redundant comparison is reached.
-
-This is intentionally a bounded SESE-like forward slice rather than arbitrary
-region cloning. A block with another incoming edge is a new context boundary;
-including it without a second entry model would make the clone reachable under
-facts it did not establish.
+Starting at the join, the pass considers increasingly large single-entry acyclic
+regions, including forward chains and internal diamonds. Each interior block
+must have all of its predecessors inside the region. Back edges, address-taken
+blocks and additional external entries are excluded. Candidates are enumerated
+in increasing block count; the shortest profitable region wins, with at most
+four blocks and 32 source instructions per copy. The original fallback retains
+all unversioned incoming contexts. Internal phis are mapped by `IrCloner`.
 
 ### Known-value facts
 
@@ -122,8 +99,7 @@ Cloning a block that defines no externally used value is local. Once a version
 adds a new CFG predecessor or a second definition of a value, SSA has to be
 repaired explicitly.
 
-The current pass handles the two local cases for which the required SSA mapping
-is exact and cheap.
+The pass handles boundary phis and directly escaping definitions separately.
 
 ### Successor phis
 
@@ -146,23 +122,14 @@ A definition used directly after the versioned region gives the logical value
 multiple SSA definitions — one in the generic region and one in every retained
 specialization.
 
-O0305 repairs this when the accepted forward region has one exact continuation:
-
-1. the region tail is an unconditional branch to `exit`;
-2. `exit` had exactly that tail as its original predecessor;
-3. `exit` dominates every non-boundary use of the escaping definition.
-
-A phi is inserted in `exit` with one incoming for the generic definition when
-the fallback survives and one mapped incoming per specialized copy. Outside
-uses are redirected to that merged value. This also handles the important
-one-sided case where, for example, only the `x >= 256` context proves a later
-`x < 128` test false: the exit phi merges the original general result with the
-false-context result.
-
-The pass still declines a directly escaping value when the region has multiple
-exits. Correct repair there needs a general SSA updater / iterated dominance
-frontier placement rather than a local exit phi, and silently choosing one
-successor as the merge point would miscompile uses reached through the others.
+After retargeting the edges, the pass rebuilds dominance on the rewritten CFG.
+For each escaping definition, the original (when retained) and mapped clone
+definitions seed a live-in, iterated dominance-frontier update. Only blocks
+from which a use can be reached without crossing another definition are live.
+Merge phis are placed at their dominance frontiers. Existing phi operands are
+rewritten individually at their incoming predecessor, not at the phi's block.
+This supports distinct exits, later reconvergence, and loop paths outside the
+cloned acyclic region without fabricating a value on a path that lacks one.
 
 ## Applies to
 
@@ -207,16 +174,14 @@ The pass still declines:
 - loop headers/back-edge reconvergences;
 - address-taken blocks and functions with hidden error/inline-asm control flow;
 - an interior region block with any external predecessor;
-- a directly escaping SSA definition when the versioned region has multiple
-  exits or no unique dominating merge continuation;
 - parallel boundary edges to one successor, because this IR's phis are indexed
   by predecessor block rather than individual CFG edge;
 - regions above four blocks or the hard 32-instruction code-growth budget.
 
 These are not semantic limitations of BBV; they are the boundary of the current
-local region and SSA rewrite.
+bounded region rewrite.
 
-## Requirements for the next implementation slice
+## Requirements and acceptance criteria
 
 - **Must:** preserve SSA when a copied definition reaches direct users through multiple exits,
   including downstream reconvergence, loop-carried paths outside the region, and phi operands
@@ -228,8 +193,10 @@ local region and SSA rewrite.
 - **Should:** share the SSA repair with future region-cloning passes using the existing dominance
   frontier infrastructure, placing phis only where the logical value is live.
 - **Could:** use target/profile evidence to increase the budget, and consume further proven facts.
-- **Won't in this slice:** infer machine access alignment from pointer facts, invent alias or
-  non-null guarantees, or alter the target cost model. Those requirements remain open below.
+- **Must:** only infer nullness from explicit pointer null tests, and decompose true conjunctions
+  and false disjunctions of I1 comparisons. Other outcomes do not establish both operands.
+- **Won't in this slice:** infer machine access alignment from pointer facts, invent alias guarantees,
+  or alter the target cost model. Those requirements remain open below.
 
 ### Observable acceptance criteria
 
@@ -251,10 +218,6 @@ dominance frontiers. Implement independently against the IR API; no external cod
 
 ## Still planned
 
-- General multi-exit SSA repair, ideally as a reusable SSA updater driven by the
-  existing `IrDominators.FrontierOf` infrastructure.
-- Richer single-entry regions with internal branches/reconvergence instead of a
-  forward chain only.
 - Target-aware memory-operation alignment contracts, so downstream vector/wide-access
   selection can distinguish an IR pointer low-bit fact from a machine access guarantee.
 - Non-null, alias/dependence and compound fact contexts where existing analyses
@@ -283,6 +246,5 @@ was copied or translated.
   cloning a path by redirecting an entering edge and remapping its copied
   blocks; no implementation code was copied.
 - PB-Compiler's own [O0225](O0225-ssa-construction.md) / `Mem2Reg` — the existing
-  Cytron-style dominance-frontier construction remains the intended basis for a
-  later general multi-exit SSA updater rather than duplicating a new analysis in
-  O0305.
+  Cytron-style dominance-frontier construction remains the intended basis for the
+  general multi-exit SSA updater rather than duplicating a new analysis in O0305.
