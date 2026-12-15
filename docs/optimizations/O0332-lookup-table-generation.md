@@ -136,7 +136,7 @@ O0025 produces the canonical signed spelling of the integer bit pattern.
 ## Exact floating-point tables
 
 **Must:** given a pure user function with a finite integer domain (including a floating
-argument produced by the same direct integer-to-IEEE conversion at every dynamic call),
+argument computed by a proven finite integer-backed expression at every dynamic call),
 when every reachable operation has an exact result at its declared precision and
 the returned binary32/binary64 values fit typed storage, then emit the typed lookup
 table and replace the calls. Intermediate binary80 values retain their full sign/exponent and significand; no
@@ -206,6 +206,23 @@ function that preserves that bit, check every table element, serialization,
 linking and LLVM emission against the raw architectural pattern. Verify that
 unsupported result storage cannot generate a table without the LLVM policy.
 
+## Finite floating input expressions
+
+**Must:** given floating call arguments formed by supported casts, arithmetic and
+negation over one integer source per call site and floating constants, derive a
+finite domain from that source. Enumerate the actual expression with the same
+precision policy used for the function. Every call site must produce the same
+floating bit pattern for each enumerated member before sharing a table; differing
+expressions may share a table only if exhaustive evaluation proves equality.
+Refuse unknown values, multiple independent integer sources, unsupported operations,
+or evaluation-budget exhaustion. Limit expression traversal to 64 distinct nodes
+per call site and 64 distinct expression roots per candidate. The original source
+remains the lookup index, not an inverse floating computation.
+
+**BDD:** given an affine expression and an equivalent expression at a second
+call site, generate the same table as evaluating the function for every source
+value. Given differing expressions or two independent sources, preserve calls.
+
 ## Observable dialect behavior
 
 **Must:** given a portable integer `DEF FN` with repeated calls over a bounded
@@ -218,7 +235,7 @@ A passing self-differential test is not a substitute for the genuine dialect ora
 ## Still planned
 
 - General rounded floating-point functions outside the proven LLVM subset, MBF
-  semantics and finite floating domains beyond direct integer conversions.
+  semantics and finite floating domains beyond bounded single-source expressions.
 - Enable exact floating tables on additional targets after their routing and
   runtime precision contracts are verified.
 - Verify output against genuine dialect oracles in both optimizer modes.
