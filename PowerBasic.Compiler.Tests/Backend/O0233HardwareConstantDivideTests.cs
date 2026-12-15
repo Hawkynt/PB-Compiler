@@ -26,8 +26,8 @@ public sealed class O0233HardwareConstantDivideTests {
   [TestCase(IrBinaryOp.SDiv, 4294967289L, true)]
   public void Select_GivenSafeConstantOnOptimized386_ThenUsesDwordIdiv(
       IrBinaryOp op, long divisor, bool speed) {
-    var machine = InstructionSelector.TrySelect(Divide(op, divisor), out var reason,
-      new SelectionTarget(Optimize: true, OptimizeSpeed: speed, CpuLevel: 386));
+    var target = new SelectionTarget(Optimize: true, OptimizeSpeed: speed, CpuLevel: 386);
+    var machine = InstructionSelector.TrySelect(Divide(op, divisor), out var reason, target);
     Assert.That(machine, Is.Not.Null, reason);
     var instructions = machine!.AllInstructions.ToList();
     Assert.That(instructions.Any(i => i.Opcode == MOpcode.Call), Is.False);
@@ -38,7 +38,8 @@ public sealed class O0233HardwareConstantDivideTests {
     Assert.That(instructions.Skip(instructions.IndexOf(divide) + 1)
       .Any(i => i.Opcode == MOpcode.Mov && i.Operands.Count == 2 && i.Operands[1].Equals(result)), Is.True);
     MachineScheduler.Schedule(machine);
-    Assert.That(LinearScanAllocator.Allocate(machine), Is.Not.Null);
+    var allocation = LinearScanAllocator.Allocate(machine, target, out var allocationReason);
+    Assert.That(allocation, Is.Not.Null, $"allocation declined: {allocationReason}");
   }
 
   [TestCase(IrBinaryOp.SDiv, -1L, true, 386, "rt_ldiv")]
