@@ -227,7 +227,7 @@ Conventions used on every page:
 | ⬜ | [O0157](O0157-relational-range-propagation.md) | Relational ranges |
 | ⬜ | [O0158](O0158-interprocedural-range-propagation.md) | Interprocedural ranges |
 | ⬜ | [O0159](O0159-return-value-propagation.md) | Return-value propagation |
-| ⬜ | [O0160](O0160-call-site-cloning.md) | Call-site cloning |
+| ✅ | [O0160](O0160-call-site-cloning.md) | Call-site cloning |
 | ⬜ | [O0161](O0161-function-summaries.md) | Function summaries |
 | ⬜ | [O0162](O0162-interprocedural-dead-store.md) | Interprocedural dead stores |
 | ⬜ | [O0163](O0163-dead-field-elimination.md) | Dead field elimination |

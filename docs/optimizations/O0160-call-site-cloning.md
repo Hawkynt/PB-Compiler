@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (bounded IR shapes; oracle matrix pending) |
 | **Stage** | Whole-program transformation |
+| **Source** | [`CallSiteCloning`](../../PowerBasic.Compiler/Ir/Passes/CallSiteCloning.cs) |
+| **Tests** | [`CallSiteCloningTests`](../../PowerBasic.Compiler.Tests/Ir/CallSiteCloningTests.cs), [`CallSiteCloningObservableTests`](../../PowerBasic.Compiler.Tests/Emit/CallSiteCloningObservableTests.cs) |
 | **Related** | [O0069](O0069-dead-parameter-elimination.md), [O0158](O0158-interprocedural-range-propagation.md), [O0152](O0152-vector-alias-versioning.md) |
 
 ## The idea
@@ -34,17 +36,40 @@ CALL Fill(small%(), 3, 0)          ' tiny
 CALL Fill(big%(), 30000, 0)        ' huge
 ```
 
-## Today
+## Implemented
 
-One body, optimized for neither: too small to justify unrolling, too large to
-leave scalar.
+The optimizing middle end enables this code-growth trade in speed mode, before
+interprocedural constant propagation. Calls with distinct useful facts are
+ranked by a static savings estimate. Range decisions over whole intervals and
+explicit pointer-alignment tests fold inside a clone; proven singleton loop
+bounds are substituted into the copied SSA body to expose existing loop and
+bulk-memory optimizers. The original stays available to unknown callers.
 
-## Planned
+For memory, the supported shape is two same-address integer loads separated
+by one integer store through another formal. Proven disjoint actual pointers
+allow the second load to be replaced with the first. If the reload is inside a
+natural loop and both actual pointers have the same proven unique object root,
+a call-site guard can instead select a fast clone. Widened low offsets must
+have disjoint half-open byte ranges, with both ends at or below 65536. The
+original call is retained on the miss path; the existing guarded-call diamond
+preserves argument evaluation and joins a returned value with a phi.
 
-Two clones — the tiny one unrolled outright, the huge one vectorized or lowered
-to `REP STOSW` — with each call site bound to its clone at compile time.
+The limits are 48 instructions per original, three clones per procedure, and
+384 duplicated instructions in the module. Profitability charges body size
+against eliminated operations, with a bounded bonus for loop bounds or repeated
+loop loads. Direct recursive cycles, opaque bodies, malformed signatures,
+unowned ABIs and generated clones are declined. Unsupported pointer roots,
+far addressing, non-adjacent memory access patterns and unproven alignment
+remain conservative. The pass does not promise a particular machine opcode
+or force vectorization: final instruction selection remains target-specific.
 
-## What it needs
+The verification fixtures cover literal and nonliteral ranges, loop bounds,
+alignment guards, known disjoint objects, overlap and wrap boundaries, a
+guarded return phi, recursion, clone limits, and rendered BASIC output in PB35
+and PB36 with both optimizer settings. The full external dialect oracle matrix
+remains a separate validation gate.
+
+## Design constraints
 
 - A **cost model** for the size/benefit trade (cloning multiplies code), and a
   cap on the number of clones per procedure.
