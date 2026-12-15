@@ -600,7 +600,7 @@ public static partial class PackedLoopVectorization {
     => ReferenceEquals(destination.Base, source.Base) && destination.Offset != source.Offset
        && Math.Abs(destination.Offset - source.Offset) < trip * 2;
 
-  private static string? KernelFor(IrBinaryOp op) => op switch {
+  internal static string? KernelFor(IrBinaryOp op) => op switch {
     IrBinaryOp.Add => "rt_packed16_add",
     IrBinaryOp.Sub => "rt_packed16_sub",
     IrBinaryOp.And => "rt_packed16_and",
