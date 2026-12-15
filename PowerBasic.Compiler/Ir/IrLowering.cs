@@ -969,18 +969,47 @@ public sealed partial class IrLowering {
   /// <summary>Recovers declared gaps, not unobserved fields, from the concrete UDT layout.</summary>
   private static IReadOnlyList<(int Start, int End)> GetAggregatePadding(UdtType udt) {
     var padding = new List<(int Start, int End)>();
+    var fields = udt.Fields.OrderBy(field => field.Offset).ToList();
     var cursor = 0;
-    foreach (var field in udt.Fields.OrderBy(field => field.Offset)) {
+    var hasOverlap = udt.IsUnion;
+    foreach (var field in fields) {
       var end = (long)field.Offset + (long)field.Type.Size * field.ElementCount;
       if (field.Offset < 0 || end < field.Offset || end > udt.Size)
         return [];
       if (field.Offset > cursor)
         padding.Add((cursor, field.Offset));
+      if (field.Offset < cursor)
+        hasOverlap = true;
       cursor = Math.Max(cursor, (int)end);
     }
     if (cursor < udt.Size)
       padding.Add((cursor, udt.Size));
-    return padding;
+
+    // An alternative field can occupy a nested record's padding. Only descend through layouts
+    // whose fields are independent; top-level gaps remain valid even in overlapping layouts.
+    if (hasOverlap)
+      return padding;
+    foreach (var field in fields)
+      if (field.Type is UdtType nested && field.ElementCount is > 0 and <= 16) {
+        var gaps = GetAggregatePadding(nested);
+        if (gaps.Sum(gap => (long)gap.End - gap.Start) * field.ElementCount > 16)
+          continue;
+        for (var i = 0; i < field.ElementCount; ++i) {
+          var offset = field.Offset + i * nested.Size;
+          foreach (var gap in gaps)
+            padding.Add((offset + gap.Start, offset + gap.End));
+        }
+      }
+
+    // Inner trailing padding and outer leading padding may be one observable byte range.
+    var merged = new List<(int Start, int End)>();
+    foreach (var gap in padding.OrderBy(gap => gap.Start)) {
+      if (merged.Count > 0 && merged[^1].End == gap.Start)
+        merged[^1] = (merged[^1].Start, gap.End);
+      else
+        merged.Add(gap);
+    }
+    return merged;
   }
 
   /// <summary>
