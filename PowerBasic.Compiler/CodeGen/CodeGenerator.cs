@@ -200,7 +200,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     asm.EnableLoadForwarding = standalone;
     // The private string ABI saves ES on the caller's stack. A nonlocal error transfer would
     // bypass its restore, so do not use it anywhere in an image that can install a handler.
-    asm.EnableStringSegmentResidency = standalone && !AllBodies(model).Any(body => body.Any(statement =>
+    asm.EnableSegmentCallResidency = standalone && !AllBodies(model).Any(body => body.Any(statement =>
       statement is Syntax.Ast.OnErrorStmt or Syntax.Ast.TryStmt or Syntax.Ast.InlineAsmStmt
       || AstWalker.DescendantNodes(statement).Any(node =>
         node is Syntax.Ast.OnErrorStmt or Syntax.Ast.TryStmt or Syntax.Ast.InlineAsmStmt)));

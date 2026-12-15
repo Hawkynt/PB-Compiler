@@ -36,6 +36,7 @@ public sealed partial class InstructionSelector {
 
   // the allocas whose zero start is observable, under the optimizer; null means every slot keeps one
   private IReadOnlySet<IrAlloca>? _needingZeroStart;
+  private IrDefaultSegmentAnalysis? _defaultSegments;
 
   /// <summary>
   /// Where each floating-point SSA value lives: a frame cell, not a register. x87 computes on a stack
@@ -168,6 +169,7 @@ public sealed partial class InstructionSelector {
     };
     this._returnsClosure = fn.ReturnsClosure;
     this._needingZeroStart = this._target.Optimize ? IrSlotInitialization.NeedingZeroStart(fn) : null;
+    this._defaultSegments = this._target.Optimize ? new IrDefaultSegmentAnalysis(fn) : null;
 
     if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators)
       this._nativeDwordPhis.UnionWith(NativeDwordPhis(fn, dominators));
@@ -3340,8 +3342,13 @@ public sealed partial class InstructionSelector {
         return this.SelectMathIntrinsic(call, callee, sequence);
       if (callee.Name == "rt_str_concat_n")
         return this.SelectMultiConcat(call);
-      if (RuntimeAbi.For(callee.Name) is { } routine)
+      if (RuntimeAbi.For(callee.Name) is { } routine) {
+        var segment = this._defaultSegments?.Before(call);
+        if (IrDefaultSegmentAnalysis.IsPackedVgaPoke(call, segment)
+            || IrDefaultSegmentAnalysis.IsPackedVgaPeek(call, segment))
+          routine = routine with { Label = routine.Label + "_vga" };
         return this.SelectRuntimeCall(call, callee, routine);
+      }
       if (IsRuntimeName(callee.Name))
         return this.Decline(callee.Name == "rt_draw"
           ? "DRAW: text is not a proved supported constant; dynamic DRAW interpretation is not implemented"

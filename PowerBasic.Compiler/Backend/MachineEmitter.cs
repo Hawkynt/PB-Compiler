@@ -111,9 +111,9 @@ public sealed class MachineEmitter {
     foreach (var block in function.Blocks) {
       emitter.ForgetSegment();
       asm.MarkLabel(emitter._labels[block.Label]);
-      var stringRunEnd = -1;
+      var segmentRunEnd = -1;
       for (var i = 0; i < block.Instructions.Count; ++i)
-        emitter.EmitBlockInstruction(block, i, ref stringRunEnd);
+        emitter.EmitBlockInstruction(block, i, ref segmentRunEnd);
     }
   }
 
@@ -272,7 +272,7 @@ public sealed class MachineEmitter {
       if (loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
       asm.MarkLabel(emitter._labels[block.Label]);
-      var stringRunEnd = -1;
+      var segmentRunEnd = -1;
       for (var i = 0; i < block.Instructions.Count; ++i) {
         var instr = block.Instructions[i];
         if (instr.Opcode == MOpcode.Ret)
@@ -285,7 +285,7 @@ public sealed class MachineEmitter {
           else
             emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
         else
-          emitter.EmitBlockInstruction(block, i, ref stringRunEnd);
+          emitter.EmitBlockInstruction(block, i, ref segmentRunEnd);
       }
     }
   }
@@ -488,14 +488,25 @@ public sealed class MachineEmitter {
     }
   }
 
-  private static bool IsResidentStringCall(MInstr instr) => instr.Opcode == MOpcode.Call
-    && instr.Operands is [MOperand.LabelRef { Name: "rt_stralloc" or "rt_strfree" or "rt_strmem"
-      or "rt_strdup" or "rt_strcat" or "rt_strcatlit" or "rt_strcatvar" or "rt_strcatn" }];
+  private enum CallSegment { StringHeap, PackedVideo }
+
+  private static CallSegment? SegmentOfCall(MInstr instr)
+    => instr.Opcode == MOpcode.Call && instr.Operands is [MOperand.LabelRef target]
+      ? target.Name switch {
+        "rt_stralloc" or "rt_strfree" or "rt_strmem" or "rt_strdup" or "rt_strcat"
+          or "rt_strcatlit" or "rt_strcatvar" or "rt_strcatn" => CallSegment.StringHeap,
+        "rt_pset_mode13_offset" or "rt_poke_vga" or "rt_peek_vga" or "rt_peeki_vga"
+          or "rt_peekl_vga" => CallSegment.PackedVideo,
+        _ => null,
+      }
+      : null;
 
   // Between two calls only staging moves and addresses of compiler-owned cells are safe:
   // no arbitrary memory alias, segment change, SP observation, or implicit stack effect.
-  private bool IsStringRunStaging(MInstr instr) {
-    if (instr.Opcode is not (MOpcode.Mov or MOpcode.Lea)
+  private bool IsSegmentRunStaging(MInstr instr) {
+    if (instr.Opcode is not (MOpcode.Mov or MOpcode.Lea or MOpcode.Add or MOpcode.Sub
+          or MOpcode.And or MOpcode.Or or MOpcode.Xor or MOpcode.Shl or MOpcode.Shr or MOpcode.Sar
+          or MOpcode.Cbw or MOpcode.Cwd)
         || instr.Clobbers.Any(reg => reg.IsSegment() || reg is Asm.Reg.SP or Asm.Reg.ESP))
       return false;
     foreach (var operand in instr.Operands)
@@ -516,35 +527,43 @@ public sealed class MachineEmitter {
       || !this.Resolve(register.Reg).IsSegment());
   }
 
-  private void EmitBlockInstruction(MBlock block, int index, ref int stringRunEnd) {
+  private void EmitBlockInstruction(MBlock block, int index, ref int segmentRunEnd) {
     var instr = block.Instructions[index];
-    var residentCall = IsResidentStringCall(instr);
-    if (this._retainSegment && this._asm.EnableStringSegmentResidency && residentCall
-        && index > stringRunEnd) {
+    var segment = SegmentOfCall(instr);
+    if (this._retainSegment && this._asm.EnableSegmentCallResidency && segment is not null
+        && index > segmentRunEnd) {
       var last = index;
       for (var next = index + 1; next < block.Instructions.Count; ++next) {
         var candidate = block.Instructions[next];
-        if (IsResidentStringCall(candidate))
+        if (SegmentOfCall(candidate) == segment)
           last = next;
-        else if (!this.IsStringRunStaging(candidate))
+        else if (!this.IsSegmentRunStaging(candidate))
           break;
       }
       if (last > index) {
-        stringRunEnd = last;
+        segmentRunEnd = last;
         this.ForgetSegment();
         this._asm.Push(Asm.Reg.ES);
-        this._asm.Mov(Asm.Reg.ES, Asm.Mem.Word(this.ResolveData("rt_strseg").Label!));
+        if (segment == CallSegment.StringHeap)
+          this._asm.Mov(Asm.Reg.ES, Asm.Mem.Word(this.ResolveData("rt_strseg").Label!));
+        else {
+          // The packed VGA aperture is a literal segment; preserve the staged AX argument.
+          this._asm.Push(Asm.Reg.AX);
+          this._asm.Mov(Asm.Reg.AX, 0xA000);
+          this._asm.Mov(Asm.Reg.ES, Asm.Reg.AX);
+          this._asm.Pop(Asm.Reg.AX);
+        }
       }
     }
 
-    this.EmitInstruction(instr, residentCall && index <= stringRunEnd);
-    if (index == stringRunEnd) {
+    this.EmitInstruction(instr, segment is not null && index <= segmentRunEnd);
+    if (index == segmentRunEnd) {
       this._asm.Pop(Asm.Reg.ES);
       this.ForgetSegment();
     }
   }
 
-  private void EmitInstruction(MInstr instr, bool residentStringCall = false) {
+  private void EmitInstruction(MInstr instr, bool residentSegmentCall = false) {
     var asm = this._asm;
     var ops = instr.Operands;
     var transparent = this._retainSegment && this.CanTrackSegmentAcross(instr);
@@ -666,7 +685,7 @@ public sealed class MachineEmitter {
       case MOpcode.Call:
         switch (ops[0]) {
           case MOperand.LabelRef direct:
-            asm.Call(this.ResolveCallee(residentStringCall ? direct.Name + "_resident" : direct.Name));
+            asm.Call(this.ResolveCallee(residentSegmentCall ? direct.Name + "_resident" : direct.Name));
             break;
           case MOperand.Register indirect:
             asm.Call(this.Resolve(indirect.Reg));
