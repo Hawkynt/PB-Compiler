@@ -1,0 +1,107 @@
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+
+namespace PowerBasic.Compiler.Tests.Ir;
+
+[TestFixture]
+public sealed class LoopSkewingTests {
+
+  private static (IrFunction Fn, IrBasicBlock Outer, IrBasicBlock Inner, IrBasicBlock Exit) CreateNest(
+      int readOffset, bool independent = false) {
+    var fn = new IrFunction("f", IrType.Void, []);
+    var entry = fn.CreateBlock("entry");
+    var outer = fn.CreateBlock("outer");
+    var pre = fn.CreateBlock("inner.pre");
+    var inner = fn.CreateBlock("inner");
+    var bodyBlock = fn.CreateBlock("body");
+    var latch = fn.CreateBlock("outer.latch");
+    var exit = fn.CreateBlock("exit");
+    var array = entry.Append(new IrAlloca(IrType.I8) { Count = 64 });
+    var source = independent ? entry.Append(new IrAlloca(IrType.I8) { Count = 64 }) : array;
+    var sink = entry.Append(new IrAlloca(IrType.I16) { Count = 2 });
+    entry.Append(new IrBr(outer));
+
+    var i = outer.AppendPhi(new IrPhi(IrType.I16));
+    var jExit = outer.AppendPhi(new IrPhi(IrType.I16));
+    var testI = outer.Append(new IrCmp(IrCmpPred.Slt, i, new IrConstantInt(IrType.I16, 5)));
+    outer.Append(new IrCondBr(testI, pre, exit));
+    pre.Append(new IrBr(inner));
+    var j = inner.AppendPhi(new IrPhi(IrType.I16));
+    var testJ = inner.Append(new IrCmp(IrCmpPred.Slt, j, new IrConstantInt(IrType.I16, 6)));
+    inner.Append(new IrCondBr(testJ, bodyBlock, latch));
+
+    var body = new IrBuilder(bodyBlock);
+    var index = body.Add(i, body.Mul(j, new IrConstantInt(IrType.I16, 8)));
+    var previous = body.Add(index, new IrConstantInt(IrType.I16, readOffset));
+    var value = body.Load(IrType.I8, body.Gep(source, previous));
+    body.Store(value, body.Gep(array, index));
+    var nextJ = body.Add(j, new IrConstantInt(IrType.I16, 1));
+    body.Br(inner);
+    var advance = new IrBuilder(latch);
+    var nextI = advance.Add(i, new IrConstantInt(IrType.I16, 1));
+    advance.Br(outer);
+
+    i.AddIncoming(new IrConstantInt(IrType.I16, 1), entry);
+    i.AddIncoming(nextI, latch);
+    j.AddIncoming(new IrConstantInt(IrType.I16, 1), pre);
+    j.AddIncoming(nextJ, bodyBlock);
+    jExit.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
+    jExit.AddIncoming(j, latch);
+    var finish = new IrBuilder(exit);
+    finish.Store(i, sink);
+    finish.Store(jExit, finish.Gep(sink, new IrConstantInt(IrType.I16, 2)));
+    finish.Ret();
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    return (fn, outer, inner, exit);
+  }
+
+  [Test]
+  public void Nest_GivenInnerCarriedDependence_ThenWavefrontAndExitValuesArePreserved() {
+    var (fn, outer, inner, exit) = CreateNest(-8);
+    Assert.That(LoopSkewing.Run(fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(outer.Phis.Count(), Is.EqualTo(1));
+    Assert.That(inner.Phis.Count(), Is.EqualTo(1));
+    Assert.That(((IrConstantInt)((IrCmp)((IrCondBr)outer.Terminator!).Condition).Rhs).Value, Is.EqualTo(8));
+    Assert.That(exit.Instructions.OfType<IrStore>().Select(s => ((IrConstantInt)s.Value).Value),
+      Is.EqualTo(new long[] { 5, 6 }));
+    Assert.That(LoopSkewing.Run(fn), Is.Zero);
+  }
+
+  [TestCase(7, false)] // (1,-1) is within the proposed wavefront.
+  [TestCase(-8, true)] // Independent objects require no skew.
+  public void Nest_GivenNoLegalProfitableWavefront_ThenItIsUnchanged(int offset, bool independent) {
+    var (fn, outer, inner, _) = CreateNest(offset, independent);
+    var original = outer.Phis.First();
+    Assert.That(LoopSkewing.Run(fn), Is.Zero);
+    Assert.That(outer.Phis.First(), Is.SameAs(original));
+    Assert.That(inner.Phis.Count(), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void LoweredNest_GivenNorthAndWestDependences_ThenItSkews() {
+    const string source = """
+      DIM g%(0 TO 7, 0 TO 7), i%, j%
+      FOR i% = 1 TO 5
+        FOR j% = 1 TO 6
+          g%(i%, j%) = g%(i% - 1, j%) + g%(i%, j% - 1) + 1
+        NEXT j%
+      NEXT i%
+      PRINT i%; j%; g%(5, 6)
+      """;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
+      "T.BAS", Dialect.Pb36), Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var module = IrLowering.TryLowerModule(model, out var why);
+    Assert.That(module, Is.Not.Null, $"lowering declined: {why}");
+    var fn = module!.Functions.First(f => f.Name.Equals("main", StringComparison.OrdinalIgnoreCase));
+    Mem2Reg.Run(fn);
+    IntegerRecovery.Run(fn);
+    Dce.Run(fn);
+    Assert.That(LoopSkewing.Run(fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+}
