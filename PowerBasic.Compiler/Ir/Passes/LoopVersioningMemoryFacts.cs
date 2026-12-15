@@ -2,49 +2,105 @@ using System.Runtime.CompilerServices;
 
 namespace PowerBasic.Compiler.Ir.Passes;
 
-/// <summary>
-/// Guard-proven memory facts attached to instructions in a loop-versioned fast clone.
-/// <para>
-/// They deliberately live beside O0306 rather than weakening the base IR: the ordinary fallback has
-/// no such facts, and a consumer may use these only for the instruction object on which the guard was
-/// proved. This is also why the table is weak — deleting a clone deletes its assumptions with it.
-/// </para>
-/// </summary>
+/// <summary>Access-specific memory proofs from a loop version's selecting edge.</summary>
 public static class LoopVersioningMemoryFacts {
 
-  private sealed class Facts {
-    public int Alignment { get; set; } = 1;
-    public int NoAliasGroup { get; set; }
+  // A guard is scoped to its exact loop shape. If a later rewrite changes the proof's
+  // inputs, induction or edges, forget the facts rather than assuming it preserved them.
+  internal sealed class Scope {
+    private readonly IrCondBr _chooser;
+    private readonly IrBasicBlock _entry;
+    private readonly IrBasicBlock _fast;
+    private readonly Snapshot _proof;
+    private readonly (IrBasicBlock Block, IrBasicBlock[] Predecessors, IrBasicBlock[] Successors)[] _edges;
+
+    internal Scope(IrCondBr chooser, IEnumerable<IrBasicBlock> blocks) {
+      this._chooser = chooser;
+      this._entry = chooser.Parent!;
+      this._fast = chooser.IfTrue;
+      this._edges = blocks.Select(block => (block, block.Predecessors.ToArray(), block.Successors.ToArray())).ToArray();
+      this._proof = new Snapshot([chooser, this._fast.Terminator!]);
+    }
+
+    internal bool IsValidAt(IrBasicBlock block, IrDominators? dominators)
+      => ReferenceEquals(this._entry.Terminator, this._chooser)
+         && ReferenceEquals(this._chooser.IfTrue, this._fast)
+         && dominators?.EdgeDominates(this._entry, this._fast, block) == true
+         && this._proof.IsValid()
+         && this._edges.All(edge => edge.Predecessors.SequenceEqual(edge.Block.Predecessors)
+                                    && edge.Successors.SequenceEqual(edge.Block.Successors));
   }
 
+  private sealed class Snapshot {
+    private readonly Dictionary<IrInstruction, (IrValue[] Operands, IrBasicBlock[]? Incoming)> _values =
+      new(ReferenceEqualityComparer.Instance);
+
+    public Snapshot(IEnumerable<IrValue> roots) {
+      var pending = new Stack<IrValue>(roots);
+      while (pending.TryPop(out var value)) {
+        if (value is not IrInstruction instruction
+            || !this._values.TryAdd(instruction,
+              (instruction.Operands.ToArray(), (instruction as IrPhi)?.IncomingBlocks.ToArray())))
+          continue;
+        foreach (var operand in instruction.Operands)
+          pending.Push(operand);
+      }
+    }
+
+    public bool IsValid()
+      => this._values.All(pair => pair.Key.Parent is not null
+        && pair.Value.Operands.SequenceEqual(pair.Key.Operands)
+        && (pair.Key is not IrPhi phi || pair.Value.Incoming!.SequenceEqual(phi.IncomingBlocks)));
+  }
+
+  private sealed record Facts(Scope Scope, IrValue Pointer, IrType Type, int Alignment, int Group, Snapshot Address);
+
   private static readonly ConditionalWeakTable<IrInstruction, Facts> _facts = new();
+
+  private static (IrValue Pointer, IrType Type)? Access(IrInstruction instruction) => instruction switch {
+    IrLoad load => (load.Pointer, load.Type),
+    IrStore store => (store.Pointer, store.Value.Type),
+    _ => null,
+  };
+
+  private static Facts? ValidFacts(IrInstruction instruction, IrDominators? dominators) {
+    if (!_facts.TryGetValue(instruction, out var facts)
+        || instruction.Parent is not { } block
+        || Access(instruction) is not { } access
+        || !ReferenceEquals(access.Pointer, facts.Pointer)
+        || !access.Type.Equals(facts.Type)
+        || !facts.Scope.IsValidAt(block, dominators)
+        || !facts.Address.IsValid())
+      return null;
+    return facts;
+  }
 
   /// <summary>The power-of-two byte alignment proved for this access; one means unknown.</summary>
   public static int AlignmentOf(IrInstruction instruction) {
     ArgumentNullException.ThrowIfNull(instruction);
-    return _facts.TryGetValue(instruction, out var facts) ? facts.Alignment : 1;
+    return instruction.Parent?.Parent is { } fn ? AlignmentOf(instruction, IrDominators.Build(fn)) : 1;
   }
 
-  /// <summary>
-  /// The guard-proven disjoint range group. Two non-zero, different groups from the same versioned
-  /// loop are pairwise non-aliasing on that fast path; zero means no runtime alias fact.
-  /// </summary>
+  internal static int AlignmentOf(IrInstruction instruction, IrDominators? dominators)
+    => ValidFacts(instruction, dominators)?.Alignment ?? 1;
+
+  /// <summary>The guard-local disjoint range group; zero means unknown.</summary>
   public static int NoAliasGroupOf(IrInstruction instruction) {
     ArgumentNullException.ThrowIfNull(instruction);
-    return _facts.TryGetValue(instruction, out var facts) ? facts.NoAliasGroup : 0;
+    return instruction.Parent?.Parent is { } fn
+      ? ValidFacts(instruction, IrDominators.Build(fn))?.Group ?? 0 : 0;
   }
 
-  internal static void SetAlignment(IrInstruction instruction, int alignment) {
-    ArgumentNullException.ThrowIfNull(instruction);
-    if (alignment < 1 || (alignment & (alignment - 1)) != 0)
-      throw new ArgumentOutOfRangeException(nameof(alignment), "alignment must be a positive power of two");
-    _facts.GetOrCreateValue(instruction).Alignment = alignment;
+  internal static bool AreDisjoint(IrInstruction first, IrInstruction second, IrDominators? dominators) {
+    var left = ValidFacts(first, dominators);
+    var right = ValidFacts(second, dominators);
+    return left is not null && right is not null && ReferenceEquals(left.Scope, right.Scope)
+           && left.Group != right.Group;
   }
 
-  internal static void SetNoAliasGroup(IrInstruction instruction, int group) {
-    ArgumentNullException.ThrowIfNull(instruction);
-    if (group <= 0)
-      throw new ArgumentOutOfRangeException(nameof(group));
-    _facts.GetOrCreateValue(instruction).NoAliasGroup = group;
+  internal static void Set(IrInstruction instruction, Scope scope, int group, int alignment) {
+    if (Access(instruction) is not { } access)
+      throw new ArgumentException("expected a memory access", nameof(instruction));
+    _facts.Add(instruction, new(scope, access.Pointer, access.Type, alignment, group, new Snapshot([access.Pointer])));
   }
 }
