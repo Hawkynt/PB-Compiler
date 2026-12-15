@@ -272,9 +272,6 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
-    if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
-      echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
-    fi
     {
       echo "[sdl]"
       echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
@@ -288,21 +285,38 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "echo ok > DONE.TXT"
       echo "exit"
     } > "build/diff/$label/ours.conf"
-    if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
-      echo "FAIL  $label/$name (our EXE produced no RESULT.TXT)"
-      diff_capture_failure "$diagnosticsRoot/$label/$name/direct" \
-        "build/diff/$label/ours" "build/diff/$label/ours.conf"
-      fail=1; continue
+    # O0211 fixtures must exercise both direct optimizer settings in their own dialect.
+    local modes=("") mode lane directFlags
+    if [[ "$name" == CONSET* ]]; then
+      modes=(--no-optimize --optimize)
     fi
+    for mode in "${modes[@]}"; do
+      directFlags=("${flags[@]}")
+      lane=direct
+      if [ -n "$mode" ]; then
+        directFlags+=("$mode")
+        lane="direct-${mode#--}"
+      fi
+      rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
+      if ! $PBC_OURS ${directFlags[@]+"${directFlags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
+        echo "FAIL  $label/$name ($lane compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue 2
+      fi
+      if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
+        echo "FAIL  $label/$name ($lane EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$label/$name/$lane" \
+          "build/diff/$label/ours" "build/diff/$label/ours.conf"
+        fail=1; continue 2
+      fi
 
-    # --- compare -------------------------------------------------------------
-    if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
-      echo "PASS  $label/$name (identical to genuine $label)"
-    else
-      echo "FAIL  $label/$name (output differs from genuine $label)"
-      { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
-      fail=1
-    fi
+      # --- compare -------------------------------------------------------------
+      if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
+        echo "PASS  $label/$name ($lane identical to genuine $label)"
+      else
+        echo "FAIL  $label/$name ($lane output differs from genuine $label)"
+        { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
+        fail=1
+      fi
+    done
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the

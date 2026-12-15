@@ -113,11 +113,9 @@ public sealed class DisplayStateEliminationTests {
   public void Execute_GivenPortableRepeatedSetters_ThenBothOptimizerModesAgree(Dialect dialect) {
     const string source = """
       10 SCREEN 0
-      20 COLOR 6
-      30 COLOR 6
+      20 COLOR 6:COLOR 6
       40 CLS
-      50 LOCATE 3,2
-      60 LOCATE 5,6
+      50 LOCATE 3,2:LOCATE 5,6
       70 PRINT "position";
       80 END
       """;
