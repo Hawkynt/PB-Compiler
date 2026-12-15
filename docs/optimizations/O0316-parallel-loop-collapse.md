@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented — conservative two-level hosted slice, explicit O0311 opt-in |
 | **Stage** | Mid-end, alongside O0311 |
 | **Source** | `Ir/Passes/ParallelLoopVersioning.cs`, `Ir/Passes/LoopInterchange.cs` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelLoopCollapseTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelLoopCollapseTests.cs`, `PowerBasic.Compiler.Tests/Ir/CBackendTests.cs` |
 | **Related** | [O0122](O0122-loop-interchange.md), [O0311](O0311-parallel-loop-versioning.md), [O0172](O0172-loop-dependence-analysis.md) |
 
 ## The idea
@@ -50,7 +50,8 @@ NEXT
   guarded runtime ABI, retaining the original sequential nest.
 - **Must:** reuse the O0122 two-counter affine memory proof; reject unknown
   aliasing, overlapping writes, calls, trapping instructions, unsupported
-  captures, irregular control flow and wrapping counter arithmetic.
+  captures, irregular control flow and wrapping counter arithmetic. Only
+  proven in-bounds accesses to fixed global objects are eligible.
 - **Must:** reconstruct each counter from its own signed start and step and
   preserve observable final counters (including the usual mem2reg inner carrier).
   Decline unsupported escaping values or exit phis rather than speculate.
@@ -72,3 +73,8 @@ Reference: [OpenMP 5.2, collapse](https://openmp.org/spec-html/5.2/openmpsu30.ht
 and [loop iteration spaces](https://openmp.org/spec-html/5.2/openmpsu29.html).
 The logical iteration-space semantics are used as specification material;
 no external implementation code is copied.
+
+The hosted opt-in pipeline removes unused mem2reg carriers before matching.
+The C execution regression compares the sequential bytes and final counters
+against the guarded fallback and a test scheduler invoking callbacks in reverse
+ordinal order. It does not claim to measure OpenMP speedup or thread scaling.
