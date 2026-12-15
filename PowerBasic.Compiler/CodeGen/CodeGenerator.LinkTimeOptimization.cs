@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax.Ast;
 
 namespace PowerBasic.Compiler.CodeGen;
 
@@ -12,6 +13,8 @@ public sealed partial class CodeGenerator {
 
   private void PrepareLinkTimeInputs(IReadOnlyList<PbuFile> units, IReadOnlyList<PblFile> libraries,
       IReadOnlyList<Emit.Omf.OmfLibrary> omfLibraries) {
+    this._linkTimeUnits = [];
+    this._linkTimeArchiveMembers.Clear();
     var candidates = units.Concat(libraries.SelectMany(library => library.Units)).ToArray();
     // The binary linker is the authority on mixed-language resolution (including decorated names).
     if (!this.Optimize || omfLibraries.Count != 0 || candidates.Any(unit => unit.Foreign))
@@ -74,7 +77,7 @@ public sealed partial class CodeGenerator {
   private static IrModule? ReadSemanticSummary(PbuFile unit) {
     try {
       return IrUnitFile.Read(unit.LinkTimeIr);
-    } catch (Exception ex) when (ex is IOException or ArgumentException or OverflowException
+    } catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or OverflowException
         or IndexOutOfRangeException or InvalidOperationException or NotSupportedException) {
       // The optional optimizer input is unusable, but the native representation still links.
       return null;
