@@ -42,8 +42,9 @@ internal static class StringPerfectHash {
     if (arms.Count < _MIN_KEYS)
       return false;
     var fallback = arms[^1].Miss;
-    return !arms.Any(arm => ReferenceEquals(arm.Block, fallback)) && !fallback.Phis.Any()
-      && arms.All(arm => arms.All(other => !ReferenceEquals(other.Block, arm.Hit)));
+    var blocks = arms.Select(arm => arm.Block).ToHashSet(ReferenceEqualityComparer.Instance);
+    return !blocks.Contains(fallback) && !fallback.Phis.Any()
+      && arms.All(arm => !blocks.Contains(arm.Hit));
   }
 
   private static bool SameSource(Arm first, Arm next)
