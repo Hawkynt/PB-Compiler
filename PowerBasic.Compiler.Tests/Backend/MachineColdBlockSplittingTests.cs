@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Backend;
 
@@ -94,5 +95,69 @@ public sealed class MachineColdBlockSplittingTests {
     var order = function.Blocks.ToArray();
     Assert.That(MachineBranchCleanup.SplitColdBlocks(function), Is.Zero);
     Assert.That(function.Blocks, Is.EqualTo(order));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void LateCleanup_GivenDiagnosticArm_ThenOnlyOptimizedPipelineSplitsIt(bool optimize) {
+    var (function, guard, cold, hot, exit) = Diamond(implicitCold: true);
+    if (optimize)
+      MachineOptimizationState.Mark(function);
+    PostRegisterAllocationPeepholes.Run(function, new Dictionary<int, Reg>());
+    Assert.That(function.Blocks, Is.EqualTo(optimize
+      ? new[] { guard, hot, exit, cold } : new[] { guard, cold, hot, exit }));
+    if (optimize) {
+      PostRegisterAllocationPeepholes.Run(function, new Dictionary<int, Reg>());
+      Assert.That(function.Blocks, Is.EqualTo(new[] { guard, hot, exit, cold }));
+    }
+  }
+
+  [TestCase(-1, false, 0, 7)]
+  [TestCase(1, false, 0, 9)]
+  [TestCase(-1, false, 60, 7)]
+  [TestCase(1, false, 60, 9)]
+  [TestCase(-1, true, 60, 7)]
+  [TestCase(1, true, 60, 9)]
+  public void Emit_GivenSplitColdArm_ThenRelaxationAndBothBranchOutcomesAreCorrect(
+      int input, bool allow386, int padding, int expected) {
+    var (function, guard, cold, hot, _) = Diamond();
+    guard.Instructions.Insert(0, new MInstr(MOpcode.Cmp,
+      [new MOperand.Register(MReg.Physical_(Reg.AX, MRegSize.Word)), new MOperand.Immediate(0)],
+      new MInstrEffect([], [0], false, true, false, false)));
+    for (var i = 0; i < padding; ++i)
+      hot.Instructions.Insert(0, new MInstr(MOpcode.Mov,
+        [new MOperand.Register(MReg.Physical_(Reg.BX, MRegSize.Word)), new MOperand.Immediate(i)],
+        new MInstrEffect([0], [], false, false, false, false)));
+
+    Assert.That(MachineBranchCleanup.SplitColdBlocks(function), Is.EqualTo(1));
+    MachineBranchCleanup.StraightenBranches(function);
+    var asm = new Assembler { EnableJumpRelaxation = true, Allow386Jcc = allow386 };
+    var work = asm.DefineLabel("work");
+    var diagnostic = asm.DefineLabel("rt_print_str");
+    var normal = asm.DefineLabel("work_body");
+    asm.Mov(Reg.SP, (Imm)0x4000);
+    asm.Mov(Reg.AX, (Imm)input);
+    asm.Call(work);
+    asm.Mov(Reg.AH, (Imm)0x4C);
+    asm.Int(0x21);
+    asm.MarkLabel(work);
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0,
+      name => name == "rt_print_str" ? diagnostic : normal);
+    asm.MarkLabel(diagnostic);
+    asm.Mov(Reg.AX, (Imm)7);
+    asm.Ret();
+    asm.MarkLabel(normal);
+    asm.Mov(Reg.AX, (Imm)9);
+    asm.Ret();
+
+    var image = asm.ToPostLinkRelocatable();
+    var coldOffset = image.AllBoundLabels.Single(label => label.Name == cold.Label).Offset;
+    var branch = image.RelativeFixups.Single(fixup => fixup.Kind == AsmRelativeFixupKind.Conditional);
+    Assert.Multiple(() => {
+      Assert.That(branch.TargetOffset, Is.EqualTo(coldOffset));
+      Assert.That(branch.EncodedLength, Is.EqualTo(padding == 0 ? 2 : allow386 ? 4 : 5));
+      Assert.That(branch.Condition, Is.EqualTo((byte)Condition.Less));
+      Assert.That(Cpu8086.Run(image.Image).ExitCode, Is.EqualTo(expected));
+    });
   }
 }
