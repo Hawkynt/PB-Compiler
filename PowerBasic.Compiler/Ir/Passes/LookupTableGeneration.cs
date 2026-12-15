@@ -13,6 +13,7 @@ public static class LookupTableGeneration {
   private const int _MAX_PARAMETER_BITS = 16;
   private const int _MIN_BODY_COST = 6;
   private const int _MAX_EVAL_STEPS = 4096;
+  private const int _MAX_EVAL_DEPTH = 64;
 
   private readonly record struct CallSite(IrFunction Caller, IrCall Call);
 
@@ -31,13 +32,12 @@ public static class LookupTableGeneration {
   }
 
   private static bool TryGenerate(IrModule module, IrFunction function) {
-    if (function.HasErrorHandler || function.HasInlineAsm || function.Parameters.Count != 1
+    if (function.Parameters.Count != 1
         || !SupportedInteger(function.Parameters[0].Type)
         || function.Parameters[0].Type.Bits > _MAX_PARAMETER_BITS
         || !function.ReturnType.IsInteger || function.ReturnType.Bits != 8
-        || function.Entry is null
         || BodyCost(function) < _MIN_BODY_COST
-        || function.Blocks.SelectMany(block => block.Instructions).Any(instruction => !Supported(instruction)))
+        || !IsPureGraph(module, function))
       return false;
 
     var calls = module.Functions
@@ -56,7 +56,8 @@ public static class LookupTableGeneration {
     var bytes = new byte[domain.Count];
     for (var index = 0; index < domain.Count; ++index) {
       var input = domain.RawBytePatterns ? index : domain.Lo + index;
-      if (!TryEvaluate(function, input, out var result))
+      var steps = _MAX_EVAL_STEPS;
+      if (!TryEvaluate(function, [input], ref steps, 0, out var result))
         return false;                                // includes a path that traps, loops too long, or leaves the pure subset
       bytes[index] = (byte)result;
     }
@@ -170,6 +171,31 @@ public static class LookupTableGeneration {
   private static int BodyCost(IrFunction function)
     => function.Blocks.Sum(block => block.Instructions.Count(instruction => !instruction.IsTerminator && instruction is not IrPhi));
 
+  // Validate the entire reachable graph, not just paths that happen to execute during evaluation.
+  // Visiting each definition once also makes recursive graphs finite to inspect.
+  private static bool IsPureGraph(IrModule module, IrFunction root) {
+    var pending = new Stack<IrFunction>();
+    var visited = new HashSet<IrFunction>(ReferenceEqualityComparer.Instance);
+    pending.Push(root);
+    while (pending.TryPop(out var function)) {
+      if (!visited.Add(function))
+        continue;
+      if (!ReferenceEquals(function.Module, module) || function.IsDeclaration || function.NoInline
+          || function.HasErrorHandler || function.HasInlineAsm || function.IsVarArgs
+          || !SupportedInteger(function.ReturnType)
+          || function.Parameters.Any(parameter => !SupportedInteger(parameter.Type))
+          || function.Blocks.Any(block => block.IsSourceEmptyLoopHeader))
+        return false;
+      foreach (var instruction in function.AllInstructions) {
+        if (!Supported(instruction))
+          return false;
+        if (instruction is IrCall { Callee: IrFunction callee })
+          pending.Push(callee);
+      }
+    }
+    return true;
+  }
+
   private static bool Supported(IrInstruction instruction) => instruction switch {
     IrPhi phi => SupportedInteger(phi.Type),
     IrBinary binary => SupportedInteger(binary.Type) && binary.Op is
@@ -184,6 +210,11 @@ public static class LookupTableGeneration {
     IrCast cast => SupportedInteger(cast.Type) && SupportedInteger(cast.Value.Type)
       && cast.Op is IrCastOp.Trunc or IrCastOp.ZExt or IrCastOp.SExt,
     IrSelect select => SupportedInteger(select.Type) && SupportedInteger(select.Condition.Type),
+    IrCall { Callee: IrFunction callee } call => SupportedInteger(call.Type)
+      && call.Type.SameStorage(callee.ReturnType) && call.Convention == callee.Convention
+      && call.ArgCount == callee.Parameters.Count
+      && call.Args.Zip(callee.Parameters).All(pair => SupportedInteger(pair.First.Type)
+        && pair.First.Type.SameStorage(pair.Second.Type)),
     IrBr => true,
     IrCondBr branch => SupportedInteger(branch.Condition.Type),
     IrSwitch @switch => SupportedInteger(@switch.Condition.Type),
@@ -193,18 +224,17 @@ public static class LookupTableGeneration {
 
   private static bool SupportedInteger(IrType type) => type.IsInteger && type.Bits is >= 1 and <= 64;
 
-  private static bool TryEvaluate(IrFunction function, long input, out long result) {
+  private static bool TryEvaluate(IrFunction function, long[] arguments, ref int steps, int depth, out long result) {
     result = 0;
-    if (function.Entry is not { } block)
+    if (function.Entry is not { } block || depth >= _MAX_EVAL_DEPTH || arguments.Length != function.Parameters.Count)
       return false;
 
-    var values = new Dictionary<IrValue, long>(ReferenceEqualityComparer.Instance) {
-      [function.Parameters[0]] = Wrap(function.Parameters[0].Type, input),
-    };
+    var values = new Dictionary<IrValue, long>(ReferenceEqualityComparer.Instance);
+    for (var i = 0; i < arguments.Length; ++i)
+      values[function.Parameters[i]] = Wrap(function.Parameters[i].Type, arguments[i]);
     IrBasicBlock? predecessor = null;
-    var steps = 0;
 
-    while (steps < _MAX_EVAL_STEPS) {
+    while (steps > 0) {
       var incoming = new List<(IrPhi Phi, long Value)>();
       foreach (var phi in block.Instructions.OfType<IrPhi>()) {
         if (predecessor is null || phi.IncomingFrom(predecessor) is not { } value
@@ -219,7 +249,7 @@ public static class LookupTableGeneration {
       foreach (var instruction in block.Instructions) {
         if (instruction is IrPhi)
           continue;
-        if (++steps > _MAX_EVAL_STEPS)
+        if (--steps < 0)
           return false;
 
         switch (instruction) {
@@ -235,6 +265,10 @@ public static class LookupTableGeneration {
           case IrSelect select when ValueOf(select.Condition, values, out var condition)
                                     && ValueOf(condition != 0 ? select.IfTrue : select.IfFalse, values, out var selected):
             values[select] = Wrap(select.Type, selected);
+            break;
+          case IrCall { Callee: IrFunction callee } call
+              when TryEvaluateCall(call, callee, values, ref steps, depth, out var callValue):
+            values[call] = Wrap(call.Type, callValue);
             break;
           case IrBr branch:
             next = branch.Target;
@@ -262,6 +296,17 @@ public static class LookupTableGeneration {
       block = next;
     }
     return false;
+  }
+
+  private static bool TryEvaluateCall(IrCall call, IrFunction callee, Dictionary<IrValue, long> values,
+      ref int steps, int depth, out long result) {
+    result = 0;
+    var arguments = new long[call.ArgCount];
+    var index = 0;
+    foreach (var argument in call.Args)
+      if (!ValueOf(argument, values, out arguments[index++]))
+        return false;
+    return TryEvaluate(callee, arguments, ref steps, depth + 1, out result);
   }
 
   private static bool TryBinary(IrBinary binary, Dictionary<IrValue, long> values, out long result) {
