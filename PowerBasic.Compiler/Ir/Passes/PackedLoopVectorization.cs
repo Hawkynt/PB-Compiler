@@ -35,7 +35,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// at least 32 elements and two whole vectors.
 /// </para>
 /// </summary>
-public static class PackedLoopVectorization {
+public static partial class PackedLoopVectorization {
 
   /// <summary>Loops shorter than this stay scalar, as they did in the direct emitter.</summary>
   private const int MinimumTrip = 8;
@@ -59,12 +59,15 @@ public static class PackedLoopVectorization {
   private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
     if (MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
-    if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
+    if (Match(function, header, lanes) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
       return false;
 
+    var isInterleaved = loop.A is null;
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
-      [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
-       new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
+      isInterleaved
+        ? [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.I16, 1, "n")]
+        : [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
+           new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
     var preheader = loop.Preheader;
     var jump = preheader.Terminator!;
     IrValue Start(IrValue basePtr, long offset) {
@@ -73,10 +76,11 @@ public static class PackedLoopVectorization {
       return address;
     }
     var destination = Start(loop.C.Base, loop.C.Offset);
-    var left = Start(loop.A.Base, loop.A.Offset);
-    var right = Start(loop.B.Base, loop.B.Offset);
-    preheader.InsertBefore(new IrCall(IrType.Void, kernel,
-      [destination, left, right, new IrConstantInt(IrType.I16, loop.Trip)]), jump);
+    var count = new IrConstantInt(IrType.I16, loop.Trip);
+    IrValue[] args = isInterleaved
+      ? [destination, count]
+      : [destination, Start(loop.A!.Base, loop.A.Offset), Start(loop.B!.Base, loop.B.Offset), count];
+    preheader.InsertBefore(new IrCall(IrType.Void, kernel, args), jump);
 
     // leave by the exit, carrying the counter's final value to anyone who reads it after the loop
     var exitValue = new IrConstantInt(loop.Counter.Type, loop.ExitValue);
@@ -100,9 +104,9 @@ public static class PackedLoopVectorization {
   private sealed record Element(IrValue Base, long Offset);
 
   private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
-    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B);
+    long Trip, long ExitValue, string Kernel, Element C, Element? A, Element? B);
 
-  private static Loop? Match(IrFunction function, IrBasicBlock header) {
+  private static Loop? Match(IrFunction function, IrBasicBlock header, int lanes) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
         || header.Instructions.Count != 3
         || header.Instructions[0] is not IrPhi counter || !ReferenceEquals(header.Instructions[1], compare)
@@ -135,6 +139,12 @@ public static class PackedLoopVectorization {
     var trip = last - start + 1;
     if (trip <= 0 || trip > short.MaxValue)
       return null;
+
+    // O0144 shares the counted-loop and exit proof with the contiguous kernels.
+    if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
+      return null;
+    if (MatchInterleaved(body, counter, start, last, trip, Math.Min(lanes * 2, 16)) is { } interleaved)
+      return new(preheader, body, exit, counter, trip, last + 1, interleaved.Kernel, interleaved.Address, null, null);
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
     var stores = body.Instructions.OfType<IrStore>().ToList();
