@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — implementation and validation tracked in #372 |
+| **Status** | ✅ Implemented for canonical integer unit-stride loops and bounded native 16-bit elementwise SIMD loops |
 | **Stage** | IR middle end |
-| **Verified by** | `LoopUnrollTests`, `AutoVectorizeTests`, `OptimizeAllDialectsTests` |
+| **Verified by** | `LoopUnrollTests`, `AutoVectorizeTests`, `BackendDialectDifferentialTests` |
 | **Source** | `Ir/Passes/LoopUnroll.cs`, `Ir/Passes/PackedLoopVectorization.cs`, `Runtime/DosRuntime.Packed.cs` |
 | **Related** | [O0063](O0063-duff-unrolling.md), [O0129](O0129-unroll-factor-cost-model.md), [O0026](O0026-auto-vectorization.md), [O0146](O0146-vector-tail.md) |
 
@@ -50,6 +50,29 @@ including the final counter and any loop-carried accumulator. Exercise zero,
 one, both sides of each crossover, every remainder, descending loops,
 signed-boundary distances and unsafe vector candidates. Verify the rewritten
 SSA, and compare optimized and unoptimized execution across dialects.
+
+## Implementation
+
+`LoopUnroll` checks the original entry comparison, then compares the unsigned
+distance with three. The short-count edge goes to an unchanged scalar clone;
+the other edge goes through the O0063 remainder prologue and grouped loop.
+The exit phi merges initial, scalar and grouped loop state. The body budget
+counts six copies, including the scalar fallback.
+
+Potential native SIMD candidates survive the normal middle-end sweeps. The late
+native pass chooses the packed version only for a constant nonnegative signed
+16-bit start and an invariant runtime limit. Its interval guard checks the
+minimum count (eight or one vector, whichever is larger) and the maximum safe
+count (the minimum of the remaining storage extents and the non-wrapping
+counter range). The affine proof checks every intermediate offset expression
+over that entire interval. Shifted aliases, unknown objects, device reads,
+potentially trapping instructions and checked bodies decline.
+The existing kernel consumes the dynamic count and handles the scalar tail.
+The packed exit contributes limit + 1 to the counter phi.
+
+The thresholds are conservative static heuristics; no measured
+target/body-specific crossover is claimed. Native SIMD is only used on
+targets that already support the O0026 kernels.
 
 ## Example
 
