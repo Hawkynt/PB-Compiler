@@ -2592,8 +2592,9 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   The arc form also rejects nonfinite angles, angles outside one signed
   revolution (allow the documented single-precision approximation of 2*pi),
   and nonpositive or nonfinite aspect ratios. An invalid invocation leaves
-  the raster cursor and framebuffer unchanged and does not leave x87 operands
-  on the stack. Preserve the existing zero-radius behavior.
+  the raster cursor, saved logical WINDOW cursor after DRAW, and framebuffer
+  unchanged and does not leave x87 operands on the stack. Only a validated
+  CIRCLE consumes the saved logical cursor. Preserve the existing zero-radius behavior.
 - **Should:** Implement remaining CIRCLE/WINDOW aspect and DRAW/STEP window semantics,
   exact historical text attribute/key-line behavior and remaining historical
   error behavior.
