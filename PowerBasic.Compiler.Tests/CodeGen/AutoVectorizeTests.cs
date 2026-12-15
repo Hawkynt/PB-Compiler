@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -21,15 +22,29 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source, string? expectedKernel = null) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    if (expectedKernel is not null) {
+      var main = generator.BackendModuleForTesting?.FindFunction("main");
+      Assert.That(main, Is.Not.Null, "the native SSA module must be selected");
+      Assert.That(main!.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>()
+        .Select(call => (call.Callee as IrFunction)?.Name), Does.Contain(expectedKernel),
+        "the shared runtime section's instruction bytes alone do not prove which kernel was called");
+    }
     return exe;
   }
+
+  private static string Suffix(string op) => op switch {
+    "+" => "add",
+    "-" => "sub",
+    "*" => "mul",
+    _ => op.ToLowerInvariant(),
+  };
 
   private static int Count(byte[] image, params byte[] pattern) {
     var n = 0;
@@ -144,7 +159,7 @@ public sealed class AutoVectorizeTests {
   [TestCase("+", 0xFC)]
   [TestCase("-", 0xF8)]
   public void Execute_GivenByteLanesWithTail_ThenMatchesScalar(string op, byte opcode) {
-    var packed = Compile(ByteLoop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op));
+    var packed = Compile(ByteLoop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op), "rt_packed8_" + Suffix(op));
     var scalar = Compile(ByteLoop("$CPU 80586 MMX\n$OPTIMIZE OFF", op));
     Assert.That(Count(packed, 0x0F, opcode), Is.GreaterThan(0));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
@@ -156,14 +171,14 @@ public sealed class AutoVectorizeTests {
   [TestCase("AVX2", "-", new byte[] { 0xC5, 0xFD, 0xFA })]
   [TestCase("AVX512", "-", new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFA })]
   public void Compile_GivenLongArrayLoop_ThenEmitsDwordLanes(string cpu, string op, byte[] opcode) {
-    var image = Compile(LongLoop("$CPU 80586 " + cpu + "\n$OPTIMIZE SPEED", op));
+    var image = Compile(LongLoop("$CPU 80586 " + cpu + "\n$OPTIMIZE SPEED", op), "rt_packed32_" + Suffix(op));
     Assert.That(Count(image, opcode), Is.GreaterThan(0));
   }
 
   [TestCase("+")]
   [TestCase("-")]
   public void Execute_GivenLongArrayLoopWithTail_ThenMatchesScalar(string op) {
-    var vectorized = Compile(LongLoop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op));
+    var vectorized = Compile(LongLoop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op), "rt_packed32_" + Suffix(op));
     var scalar = Compile(LongLoop("$CPU 80586 MMX\n$OPTIMIZE OFF", op));
     Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
@@ -198,7 +213,7 @@ public sealed class AutoVectorizeTests {
   [TestCase("*")]
   public void Execute_GivenWordBroadcastWithTail_ThenMatchesScalar(string op) {
     const string body = "c%(i%) = a%(i%) {0} 123";
-    var vectorized = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op, 103, body));
+    var vectorized = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op, 103, body), "rt_packed16_" + Suffix(op) + "_scalar");
     var scalar = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE OFF", op, 103, body));
     Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
@@ -210,11 +225,13 @@ public sealed class AutoVectorizeTests {
   [TestCase(8)]
   [TestCase(103)]
   public void Execute_GivenRuntimeTripCount_ThenGuardAndTailMatchScalar(int count) {
-    string Source(string directives) => Loop(directives, n: 103)
+    string Source(string directives) => Loop(directives, n: 103).Replace("\r\n", "\n")
       .Replace("DIM i%, s%", "DIM i%, s%, n%")
       .Replace("FOR i% = 1 TO 103\n  c%", $"n% = Opaque%({count})\nFOR i% = 1 TO n%\n  c%")
       .Replace("NEXT\nFOR i% = 1 TO 103\n  s%", "NEXT\nPRINT i%\nFOR i% = 1 TO 103\n  s%");
-    var packed = Compile(Source("$CPU 80586 MMX\n$OPTIMIZE SPEED"));
+    var source = Source("$CPU 80586 MMX\n$OPTIMIZE SPEED");
+    Assert.That(source, Does.Contain("FOR i% = 1 TO n%"));
+    var packed = Compile(source, "rt_packed16_add");
     var scalar = Compile(Source("$CPU 80586 MMX\n$OPTIMIZE OFF"));
     Assert.That(Count(packed, 0x0F, 0xFD), Is.GreaterThan(0));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
@@ -225,13 +242,14 @@ public sealed class AutoVectorizeTests {
   [TestCase("<", 0xEA)]
   public void Compile_GivenSignedWordSelection_ThenEmitsPackedMinMax(string comparison, byte opcode) {
     var source = Selection("$CPU 80586 SSE2\n$OPTIMIZE SPEED", comparison);
-    Assert.That(Count(Compile(source), 0x66, 0x0F, opcode), Is.GreaterThan(0));
+    Assert.That(Count(Compile(source, comparison == ">" ? "rt_packed16_max" : "rt_packed16_min"), 0x66, 0x0F, opcode), Is.GreaterThan(0));
   }
 
   [TestCase(">")]
   [TestCase("<")]
   public void Execute_GivenSignedWordSelectionWithTail_ThenMatchesScalar(string comparison) {
-    var packed = Compile(Selection("$CPU 80586 MMX\n$OPTIMIZE SPEED", comparison));
+    var packed = Compile(Selection("$CPU 80586 MMX\n$OPTIMIZE SPEED", comparison),
+      comparison == ">" ? "rt_packed16_max" : "rt_packed16_min");
     var scalar = Compile(Selection("$CPU 80586 MMX\n$OPTIMIZE OFF", comparison));
     Assert.That(Count(packed, 0x0F, 0x65), Is.GreaterThan(0), "PCMPGTW");
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
@@ -268,7 +286,7 @@ public sealed class AutoVectorizeTests {
   [TestCase("OR")]
   [TestCase("XOR")]
   public void Execute_GivenWordReductionWithSeedAndTail_ThenMatchesScalar(string op) {
-    var vectorized = Compile(Reduction("$CPU 80586 MMX\n$OPTIMIZE SPEED", op));
+    var vectorized = Compile(Reduction("$CPU 80586 MMX\n$OPTIMIZE SPEED", op), "rt_packed16_" + Suffix(op) + "_reduce");
     var scalar = Compile(Reduction("$CPU 80586 MMX\n$OPTIMIZE OFF", op));
     Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
