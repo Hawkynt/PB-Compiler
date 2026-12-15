@@ -3,6 +3,7 @@ using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Runtime;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -701,6 +702,57 @@ public sealed class BackendRuntimeCallTests {
     Assert.That(selected, Is.Not.Null, reason);
     Assert.That(selected!.AllInstructions, Has.Some.Matches<MInstr>(i => i.Opcode == MOpcode.Call
       && i.Operands is [MOperand.LabelRef { Name: "rt_memcmp" }]));
+  }
+
+  [TestCase(0, 0x0002, 0xFF01, 0x1234, 0x1234, 0)]
+  [TestCase(1, 0x1234, 0x1234, 0x0000, 0xFFFF, 0)]
+  [TestCase(2, 0x1234, 0x1234, 0x5678, 0x5678, 0)]
+  [TestCase(2, 0x0002, 0xFF01, 0x5678, 0x5678, 1)]
+  [TestCase(2, 0xFF01, 0x0002, 0x5678, 0x5678, -1)]
+  [TestCase(2, 0x1234, 0x1234, 0x5678, 0x5778, -1)]
+  public void Runtime_GivenWordCountAndSegmentedRecords_ThenPreservesByteOrderAndSegments(
+      int count, int leftFirst, int rightFirst, int leftLast, int rightLast, int expected) {
+    var asm = new Assembler();
+    asm.Db(new byte[0x100]); // COM load address: label offsets include the PSP.
+    var fail = asm.DefineLabel();
+    asm.Mov(Reg.AX, Reg.CS);
+    asm.Mov(Reg.DS, Reg.AX);
+    asm.Add(Reg.AX, 3);
+    asm.Mov(Reg.ES, Reg.AX);
+    // Address the two labels through different segments, neither the original DS nor ES.
+    asm.Mov(Reg.DX, Reg.CS);
+    asm.Inc(Reg.DX);
+    asm.Mov(Reg.BX, Reg.DX);
+    asm.Inc(Reg.BX);
+    asm.Mov(Reg.SI, Imm.OffsetOf(asm.Lbl("left")));
+    asm.Sub(Reg.SI, 16);
+    asm.Mov(Reg.DI, Imm.OffsetOf(asm.Lbl("right")));
+    asm.Sub(Reg.DI, 32);
+    asm.Mov(Reg.CX, (Imm)count);
+    asm.Call(asm.Lbl("rt_memcmp_words"));
+    asm.Cmp(Reg.AX, (Imm)expected);
+    asm.Jne(fail);
+    asm.Mov(Reg.AX, Reg.DS);
+    asm.Mov(Reg.DX, Reg.CS);
+    asm.Cmp(Reg.AX, Reg.DX);
+    asm.Jne(fail);
+    asm.Mov(Reg.AX, Reg.ES);
+    asm.Add(Reg.DX, 3);
+    asm.Cmp(Reg.AX, Reg.DX);
+    asm.Jne(fail);
+    asm.Mov(Reg.AX, 0x4C00);
+    asm.Int(0x21);
+    asm.MarkLabel(fail);
+    asm.Mov(Reg.AX, 0x4C01);
+    asm.Int(0x21);
+
+    asm.MarkLabel("left");
+    asm.Db((byte)leftFirst, (byte)(leftFirst >> 8), (byte)leftLast, (byte)(leftLast >> 8), 0xAA);
+    asm.MarkLabel("right");
+    asm.Db((byte)rightFirst, (byte)(rightFirst >> 8), (byte)rightLast, (byte)(rightLast >> 8), 0xBB);
+    new DosRuntime().EmitProcedures(asm, filter: name => name == "memory");
+
+    Assert.That(Cpu8086.Run(asm.ToArray()[0x100..]).ExitCode, Is.Zero);
   }
 
   [TestCase(false)]
