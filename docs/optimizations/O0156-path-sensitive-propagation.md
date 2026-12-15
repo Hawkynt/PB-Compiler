@@ -62,7 +62,9 @@ do not enumerate iterations or carry path-local facts across a back edge.
 **Must:** when a comparison has the same proven result on all retained paths,
 fold it directly via rangefold without cloning. Walk backwards through at most
 four complete predecessor contexts and sixteen blocks per context; retain the
-correlation of every selected phi edge across successive merges. If the context
+correlation of every selected phi edge across successive merges. Refine scalar
+integer ranges with constant comparisons on the selected conditional edges,
+using the same signedness guards as the ordinary interval domain. If the context
 budget overflows or any context is undecided or disagrees, do not fold.
 At a loop/back-edge boundary, stop partitioning and use the widened shared
 interval state for the values entering the suffix. This avoids treating the
@@ -83,6 +85,10 @@ introduce a new CFG cloning mechanism.
   can disappear after CFG cleanup without mixing the phi inputs.
 - Given an unknown incoming value, when only one context is decided, then
   the other retains the general guard.
+- Given a phi carrying an argument, when a selected edge constrains the
+  argument's range, then its comparison can be proved within that context.
+- Given arithmetic that wraps or a signedness mismatch, when the mathematical
+  interval is not a valid proof of the bit-width result, then the guard stays.
 - Given successive diamonds, when every retained context proves the same
   comparison, then rangefold replaces it without cloning; a fifth context or
   disagreement keeps the original comparison.
