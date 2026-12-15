@@ -39,6 +39,22 @@ public sealed class O0152DependenceVersioningTests {
     PRINT c%(1); c%(2); c%(3)
     Work a%(), b%(), c%(), Opaque%(-1)
     PRINT c%(1); c%(2); c%(3)
+    DIM x%(), y%(), z%()
+    REDIM x%(0 TO 31), y%(0 TO 31), z%(0 TO 31)
+    FOR i% = 0 TO 31
+      x%(i%) = Opaque%(i% + 4)
+      y%(i%) = Opaque%(i% * 2 + 5)
+    NEXT
+    Work x%(), y%(), z%(), Opaque%(16)
+    FOR i% = 0 TO 17
+      PRINT z%(i%);
+    NEXT
+    PRINT
+    Work x%(), b%(), z%(), Opaque%(16)
+    FOR i% = 0 TO 17
+      PRINT z%(i%);
+    NEXT
+    PRINT
     END
     FUNCTION Opaque%(BYVAL v%) NOINLINE
       ! nop
@@ -62,6 +78,7 @@ public sealed class O0152DependenceVersioningTests {
     var (scalar, _) = Compile(_program.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF", StringComparison.Ordinal));
     var module = generator.BackendModuleForTesting;
     Assert.That(module, Is.Not.Null);
+    Assert.That(generator.BackendRoutedNames, Does.Contain("Work"), "the guarded procedure must route natively");
     Assert.That(module!.Functions.SelectMany(fn => fn.AllInstructions).OfType<IrCall>().Any(call =>
       call.Callee is IrFunction { Name: "rt_packed16_add_segment" }), Is.True,
       "the descriptor-backed loop must actually have a packed path");
