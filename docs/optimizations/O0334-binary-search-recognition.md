@@ -6,7 +6,7 @@
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/StaticSearchRecognition.cs`, `Ir/Passes/ReadOnlyGlobals.cs`, `CodeGen/TargetCost.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
-| **Verified by** | `StaticDispatchOptimizationTests`, `FixedRecordSearchRecognitionTests`, `StringSearchRecognitionTests`, `PerfectHashStaticSearchTests` (CI verification pending) |
+| **Verified by** | `StaticDispatchOptimizationTests`, `FixedRecordSearchRecognitionTests`, `StringSearchRecognitionTests`, `PerfectHashStaticSearchTests`, `BackendDialectDifferentialTests` (CI verification pending) |
 | **Related** | [O0073](O0073-algorithmic-idiom-catalog.md), [O0098](O0098-balanced-decision-tree.md), [O0335](O0335-perfect-hash-data.md) |
 
 ## The idea
@@ -47,7 +47,8 @@ positions; each decision node substitutes a constant 1-based slice start.
 Both three-way and equality-only view calls are recognized, with the latter
 using the existing three-way ABI in the tree. The invariant key may have a
 different length: comparison uses lexicographic bytes followed by length.
-The literal handle must not escape or have any other users.
+The literal handle must not escape or have any other users. Interned literal blobs use their
+initializer byte length and explicit allocation length, not their typed element count.
 
 When native target costs are available, small loops can be kept, dense or
 collision-free word sets can use the existing switch selector, and remaining
@@ -99,4 +100,4 @@ Reference: [NIST DADS, binary search](https://xlinux.nist.gov/dads/HTML/binarySe
 
 - Arbitrary owned dynamic-string comparisons and mutable string arrays. The consuming comparator remains unchanged when ownership, allocation/error behavior, and immutable ordering cannot be proved. Non-consuming packed-literal view and raw fixed-record searches are implemented.
 - Additional non-constant or full-range unsigned induction progressions and runtime-initialized tables not covered by the exact counted-loop proof.
-- Execution/oracle parity across all dialects and both optimizer modes; the constructed IR tests cover recognized shapes and hit/miss behavior but do not establish corpus-wide equivalence.
+- Corpus-wide execution/oracle parity across all dialects and both optimizer modes. The portable source search test compares raw output between modes and checks the result sequence against a linear oracle in every declared dialect; the constructed IR and emitted-native tests independently require actual recognition. Vintage-compiler oracle execution and corpus-wide validation remain pending.
