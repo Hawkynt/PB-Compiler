@@ -1,0 +1,85 @@
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+
+namespace PowerBasic.Compiler.Tests.CodeGen;
+
+[TestFixture]
+public sealed class SaturatingPackTests {
+
+  private static string Program(string directives, string clamp, int n = 19) => $"""
+    {directives}
+    DECLARE FUNCTION Opaque%(BYVAL v%)
+    DIM src%(1 TO {n}), dst(1 TO {n}) AS BYTE
+    DIM i%, v%
+    FOR i% = 1 TO {n}
+      src%(i%) = Opaque%(i% * 37 - 160)
+    NEXT
+    src%(1) = Opaque%(-32768)
+    src%(2) = Opaque%(32767)
+    src%(3) = Opaque%(-41)
+    src%(4) = Opaque%(-40)
+    src%(5) = Opaque%(-39)
+    src%(6) = Opaque%(214)
+    src%(7) = Opaque%(215)
+    src%(8) = Opaque%(216)
+    FOR i% = 1 TO {n}
+      v% = src%(i%) + 40
+      {clamp}
+      dst(i%) = v%
+    NEXT
+    FOR i% = 1 TO {n}
+      PRINT dst(i%);
+    NEXT
+    PRINT
+    END
+    FUNCTION Opaque%(BYVAL v%) NOINLINE
+      ! nop
+      Opaque% = v%
+    END FUNCTION
+    """;
+
+  private const string _MINMAX = "v% = MIN%(255, MAX%(0, v%))";
+  private const string _IFS = "IF v% > 255 THEN v% = 255\nIF v% < 0 THEN v% = 0";
+  private const string _SELECT = "SELECT CASE v%\nCASE IS > 255\n  v% = 255\nCASE IS < 0\n  v% = 0\nEND SELECT";
+
+  private static byte[] Compile(string source) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model);
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    return image;
+  }
+
+  private static bool Contains(byte[] image, params byte[] opcode)
+    => Enumerable.Range(0, image.Length - opcode.Length + 1)
+      .Any(i => image.AsSpan(i, opcode.Length).SequenceEqual(opcode));
+
+  [TestCase(_MINMAX)]
+  [TestCase(_IFS)]
+  [TestCase(_SELECT)]
+  public void GivenExactUnsignedClamp_WhenOptimized_ThenPackAndTailAgreeWithScalar(string clamp) {
+    var packed = Compile(Program("$CPU 80586 MMX\n$OPTIMIZE SPEED", clamp));
+    var scalar = Compile(Program("$CPU 80586 MMX\n$OPTIMIZE OFF", clamp));
+    Assert.That(Contains(packed, 0x0F, 0x67, 0xC1), Is.True, "PACKUSWB MM0, MM1");
+    Assert.That(Contains(packed, 0x0F, 0x77), Is.True, "EMMS");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [Test]
+  public void GivenSse2_WhenOptimized_ThenUsesXmmPack() {
+    var image = Compile(Program("$CPU 80586 SSE2\n$OPTIMIZE SPEED", _MINMAX));
+    Assert.That(Contains(image, 0x66, 0x0F, 0x67, 0xC1), Is.True);
+  }
+
+  [TestCase("$CPU 80586\n$OPTIMIZE SPEED", _MINMAX)]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF", _MINMAX)]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", "v% = MIN%(254, MAX%(0, v%))")]
+  public void GivenIneligibleClamp_WhenCompiled_ThenDoesNotPack(string directives, string clamp) {
+    var image = Compile(Program(directives, clamp));
+    Assert.That(Contains(image, 0x0F, 0x67, 0xC1), Is.False);
+  }
+}
