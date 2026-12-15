@@ -35,7 +35,8 @@
 Given a tiny canonical unit-stride loop with an unknown count, when compiled
 for SPEED, an 8086 can choose two copies, a 386/486 four, and a Pentium/P6 eight.
 Given a larger body, additional live values or expensive operations, the
-factor can decrease; a body exceeding the fetch budget stays scalar.
+factor can decrease; a body exceeding the fetch budget or containing an opaque
+call stays scalar. This protects loop-carried register residency across calls.
 Given a known count, a smaller divisible factor is preferred over a remainder
 where possible, and a short loop stays on the full-unroll or scalar path.
 

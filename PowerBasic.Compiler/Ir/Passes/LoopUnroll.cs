@@ -298,7 +298,7 @@ public static class LoopUnroll {
           => cost.Div16Cycles,
         IrBinary { Op: IrBinaryOp.FMul } => cost.X87MultiplyCycles,
         IrBinary { Op: IrBinaryOp.FDiv } => cost.X87DivideCycles,
-        IrCall => 40, // opaque call: branch removal is a small fraction of its work
+        IrCall => int.MaxValue, // opaque call: no bounded latency or register-clobber estimate
         _ => 1,
       });
     return cost.PartialUnrollFactor(trips, bodyBytes, PeakLiveValues(loop, instructions), latency);

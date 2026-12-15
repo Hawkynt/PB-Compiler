@@ -300,8 +300,8 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// </summary>
   public int PartialUnrollFactor(long tripCount, int bodyInstrBytes, int liveValues, int latencyCycles) {
     if (this.Objective != CostObjective.Speed || tripCount < 0 || liveValues < 0 || latencyCycles < 0
-        || tripCount is > 0 and < 4)
-      return 1;
+        || tripCount is > 0 and < 4 || latencyCycles > 128)
+      return 1; // loop-control savings cannot justify copying an opaque call or very costly operation
 
     var factor = this.UnrollFactor(0, bodyInstrBytes);
     var pressureBudget = this.Tier switch {

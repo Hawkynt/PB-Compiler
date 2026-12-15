@@ -401,6 +401,22 @@ public sealed class LoopUnrollTests {
   }
 
   [Test]
+  public void Unroll_GivenOpaqueCallsInALongLoop_ThenTheTargetKeepsTheLoopScalar() {
+    var module = Lowered("""
+      DIM i AS INTEGER, s AS INTEGER
+      FOR i = 1 TO 100
+        s = s + i
+        PRINT s
+      NEXT i
+      PRINT s
+      END
+      """);
+    var main = module.FindFunction("main")!;
+    Assert.That(LoopUnroll.Run(main, targetCost: new TargetCost(CpuTier.I80386, CostObjective.Speed)), Is.Zero);
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+  }
+
+  [Test]
   public void Unroll_GivenSizeObjective_ThenRuntimeLoopStaysScalar() {
     var module = Lowered("""
       DIM n AS INTEGER, i AS INTEGER, s AS INTEGER

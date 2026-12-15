@@ -186,6 +186,7 @@ public sealed class TargetCostTests {
       Assert.That(cost.PartialUnrollFactor(0, 129, 3, 1), Is.EqualTo(1));
       Assert.That(cost.PartialUnrollFactor(0, 8, 20, 1), Is.EqualTo(2));
       Assert.That(cost.PartialUnrollFactor(0, 8, 3, 40), Is.EqualTo(2));
+      Assert.That(cost.PartialUnrollFactor(0, 8, 3, int.MaxValue), Is.EqualTo(1));
       Assert.That(cost.PartialUnrollFactor(3, 8, 3, 1), Is.EqualTo(1));
       Assert.That(cost.PartialUnrollFactor(12, 8, 3, 1), Is.EqualTo(4));
       Assert.That(cost.PartialUnrollFactor(17, 8, 3, 1), Is.EqualTo(8));
