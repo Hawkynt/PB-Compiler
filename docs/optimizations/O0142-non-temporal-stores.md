@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Implementation in progress |
+| **Status** | 🟡 Partial — array allocation zero fills implemented; explicit fill loops pending |
 | **Stage** | Emitter |
+| **Source** | `DosRuntime.Arrays.cs`, `DosRuntime.Targeting.cs`, `Assembler.Simd.Targeting.cs`, `TargetCost.cs` |
+| **Tests** | `NonTemporalStoreTests.cs` (encoding, target gates, legacy execution) |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0141](O0141-access-clustering.md), [O0174](O0174-target-cost-models.md) |
 
 ## Requirements
