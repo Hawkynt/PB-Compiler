@@ -78,11 +78,16 @@ ASC(CHR$(n)) returns the unsigned low byte of n, including zero and high-bit
 bytes. A fresh proven tree immediately released without reading it can likewise
 disappear. All argument computations remain in their original order.
 
-**Must:** reject an unknown producer, any extra handle user (including a store,
-return, or unknown call), cross-block ownership, inline assembly, error handlers,
-or intervening instructions that can observe or change the heap. The tree and
-its consumer must be in one block; only scalar casts, comparisons, selects and
-other recognized tree producers may occur between them. No target-specific
+**Must:** prove every use of a fresh owner. A single consuming LEN/ASC/free is
+one proof; another is a local owner with exactly one final release, read only by
+non-consuming LEN or by private copies whose sole consumers are LEN, ASC of a
+proven CHR$, or free. Scalar values replace all these observations; no owner or
+copy needs a heap slot. The original owner must outlive every copy and reader.
+Reject an unknown producer or handle user (including a store, return, or unknown
+call), cross-block ownership, inline assembly, error handlers, or intervening
+instructions that can observe or change the heap. The complete graph and its
+final release must be in one block; only scalar casts, comparisons, selects,
+non-trapping integer arithmetic and recognized graph calls may intervene. No target-specific
 runtime entry, frame buffer or new allocation is introduced.
 
 **Should:** run at the existing optimized module pass point and simplify nested
@@ -97,8 +102,9 @@ substring rules.
 Given a fresh CHR$, bounded fill, case-converted or concatenated expression,
 when LEN alone consumes it, then only its scalar length remains. Given an ASC
 of CHR$, when optimized, then the low byte remains. Given a sole immediate free,
-when optimized, then no allocation or release remains. Given a second user or
-an intervening observable operation, when optimized, then the tree stays.
+when optimized, then no allocation or release remains. Given a second supported scalar reader and a final release, when optimized,
+then both readers reuse scalar values. Given an escaping user or an intervening
+observable operation, when optimized, then the tree stays.
 
 Reference: [LLVM transform passes (SROA)](https://llvm.org/docs/Passes.html#sroa-scalar-replacement-of-aggregates)
 for the general scalar-replacement principle. The implementation is original
