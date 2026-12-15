@@ -34,6 +34,7 @@ public static class X86ProductionEmitter {
       alignLoops,
       allowFrameElision,
       registerSpills,
-      emitInlineAsm);
+      emitInlineAsm,
+      function.Source);
   }
 }

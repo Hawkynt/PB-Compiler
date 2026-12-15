@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Layout |
+| **Source** | `Backend/HotPathBlockChaining.cs`, `Backend/MachineEmitter.cs`, `Backend/Targets/X86ProductionEmitter.cs` |
+| **Verified by** | `HotPathBlockChainingTests`, `ProfileGuidedCodeLayoutTests` |
 | **Related** | [O0365](O0365-maximum-weighted-fallthrough.md), [O0104](O0104-block-placement.md), [O0389](O0389-hot-trace-layout.md) |
 
 ## The idea

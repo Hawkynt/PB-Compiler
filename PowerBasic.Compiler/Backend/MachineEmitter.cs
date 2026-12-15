@@ -26,10 +26,12 @@ public sealed class MachineEmitter {
 
   private MachineEmitter(Assembler asm, X86MachineFunction function, IReadOnlyDictionary<int, Reg> allocation,
       Func<string, Label?>? resolveCallee = null, Func<string, Mem?>? resolveData = null,
-      int[]? paramOffsets = null, int registerSpillBytes = 0) {
+      int[]? paramOffsets = null, int registerSpillBytes = 0, Ir.IrFunction? source = null) {
     PostRegisterAllocationPeepholes.Run(function, allocation);
     LateLoadStoreOptimization.Run(function, allocation);
     PostRegisterAllocationPeepholes.Run(function, allocation);
+    if (MachineOptimizationState.IsMarked(function) && source is not { HasErrorHandler: true } and not { HasInlineAsm: true })
+      HotPathBlockChaining.Run(function, HotPathBlockChaining.ResolveProfile(source));
     this._asm = asm;
     this._allocation = allocation;
     this._resolveCallee = resolveCallee;
@@ -153,7 +155,7 @@ public sealed class MachineEmitter {
       int[] paramOffsets, int paramBytes, Func<string, Label?>? resolveCallee = null,
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
-      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null) {
+      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null, Ir.IrFunction? source = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // Register arguments are moved straight into their allocated registers when nothing needs them in
@@ -165,7 +167,7 @@ public sealed class MachineEmitter {
       && ArgumentsStayInRegisters(function, registerParameters);
     var spills = direct ? [] : registerArguments;
     var emitter = new MachineEmitter(asm, function, allocation, resolveCallee, resolveData, paramOffsets,
-      registerSpillBytes: spills.Count * 2) { _emitInlineAsm = emitInlineAsm };
+      registerSpillBytes: spills.Count * 2, source: source) { _emitInlineAsm = emitInlineAsm };
     var loopHeaders = alignLoops ? FindLoopHeaders(function) : null;
     var elideFrame = CanElideFrame(function, emitter._frameBytes, allowFrameElision && spills.Count == 0);
     bool FromStack((int VirtualId, int ArgumentIndex, int ByteDelta) load)

@@ -136,7 +136,7 @@ public static class MachineBranchCleanup {
   }
 
   /// <summary>Whether control reaches the next block in layout order by running off the end of this one.</summary>
-  private static bool FallsThrough(MBlock block)
+  internal static bool FallsThrough(MBlock block)
     => block.Instructions.Count == 0
        || block.Instructions[^1] is not ({ Opcode: MOpcode.Jmp, Condition: null }
          or { Opcode: MOpcode.Ret or MOpcode.JmpIndirect or MOpcode.JmpIndexed });
