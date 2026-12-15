@@ -254,4 +254,67 @@ public sealed class AliasProvenanceTests {
     Assert.That(IrAliasAnalysis.Alias(address, IrType.I8, second, IrType.I8),
       Is.EqualTo(IrAliasResult.MayAlias));
   }
+
+  [Test]
+  public void GivenIndependentNonemptyStrings_WhenQueriedAsHandles_ThenDistinctFromByteAddresses() {
+    var fn = new IrFunction("f", IrType.Void);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var producer = new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]);
+    var duplicate = new IrFunction("rt_str_dup", IrType.Ptr, [new IrArgument(IrType.Ptr, 0)]);
+    var literal = new IrGlobalVariable("literal", IrType.I8) { Bytes = [65] };
+    var slot = b.Alloca(IrType.Ptr);
+    var first = b.Call(IrType.Ptr, producer, literal, IrBuilder.ConstI32(1));
+    var second = b.Call(IrType.Ptr, duplicate, first);
+    b.Store(second, slot);
+    var copy = b.Load(IrType.Ptr, slot);
+    var empty = b.Call(IrType.Ptr, producer, literal, IrBuilder.ConstI32(0));
+    b.Ret();
+
+    Assert.Multiple(() => {
+      Assert.That(IrAliasAnalysis.AliasAllocationHandles(first, copy, IrAllocationHandleKind.String),
+        Is.EqualTo(IrAliasResult.NoAlias));
+      Assert.That(IrAliasAnalysis.AliasAllocationHandles(second, copy, IrAllocationHandleKind.String),
+        Is.Not.EqualTo(IrAliasResult.NoAlias));
+      Assert.That(IrAliasAnalysis.AliasAllocationHandles(first, empty, IrAllocationHandleKind.String),
+        Is.EqualTo(IrAliasResult.MayAlias));
+      Assert.That(IrAliasAnalysis.Alias(first, IrType.I8, second, IrType.I8),
+        Is.EqualTo(IrAliasResult.MayAlias), "DOS string handles are not byte addresses");
+    });
+  }
+
+  [TestCase("rt_huge_alloc", IrAllocationHandleKind.Huge)]
+  [TestCase("rt_ems_alloc", IrAllocationHandleKind.Ems)]
+  public void GivenIndependentPagedAllocations_WhenQueriedAsHandles_ThenDisjoint(
+      string name, IrAllocationHandleKind kind) {
+    var fn = new IrFunction("f", IrType.Void);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var allocator = new IrFunction(name, IrType.I16, [new IrArgument(IrType.I32, 0)]);
+    var slot = b.Alloca(IrType.I16);
+    var first = b.Call(IrType.I16, allocator, IrBuilder.ConstI32(64));
+    var second = b.Call(IrType.I16, allocator, IrBuilder.ConstI32(64));
+    b.Store(second, slot);
+    var copy = b.Load(IrType.I16, slot);
+    b.Ret();
+
+    Assert.That(IrAliasAnalysis.AliasAllocationHandles(first, copy, kind),
+      Is.EqualTo(IrAliasResult.NoAlias));
+  }
+
+  [Test]
+  public void GivenReleasedStringHandle_WhenQueriedWithoutProgramPoint_ThenMayAlias() {
+    var fn = new IrFunction("f", IrType.Void);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var producer = new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]);
+    var release = new IrFunction("rt_str_free", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
+    var literal = new IrGlobalVariable("literal", IrType.I8) { Bytes = [65] };
+    var first = b.Call(IrType.Ptr, producer, literal, IrBuilder.ConstI32(1));
+    b.Call(IrType.Void, release, first);
+    var second = b.Call(IrType.Ptr, producer, literal, IrBuilder.ConstI32(1));
+    b.Ret();
+
+    Assert.That(IrAliasAnalysis.AliasAllocationHandles(first, second, IrAllocationHandleKind.String),
+      Is.EqualTo(IrAliasResult.MayAlias));
+  }
 }
