@@ -220,6 +220,35 @@ public sealed class AggregateBlockScalarizationTests {
   }
 
   [Test]
+  public void BlockScalarization_GivenUnobservedNumericByValField_WhenCompared_ThenEntrySnapshotsItsBytes() {
+    var module = Lower("""
+      TYPE Pair
+        A AS INTEGER
+        B AS INTEGER
+      END TYPE
+      DIM r AS Pair
+      PRINT Probe%(r, r, 3)
+      END
+      FUNCTION Probe%(BYVAL p AS Pair, q AS Pair, BYVAL x%)
+        p.A = x%
+        IF p = q THEN Probe% = 1 ELSE Probe% = 0
+      END FUNCTION
+      """);
+    var probe = module.Functions.Single(f => f.Name.Equals("Probe", StringComparison.OrdinalIgnoreCase));
+    var incoming = probe.Parameters[0];
+
+    Assert.That(AggregateBlockScalarization.Run(probe), Is.EqualTo(2));
+    var snapshots = probe.AllInstructions.OfType<IrLoad>()
+      .Where(load => ReferencesBase(load.Pointer, incoming)).ToList();
+    Assert.Multiple(() => {
+      Assert.That(snapshots.Select(load => load.Type), Is.EqualTo(new[] { IrType.U8, IrType.U8 }));
+      Assert.That(snapshots.Select(load => ((IrConstantInt)((IrGep)load.Pointer).ByteOffset).Value),
+        Is.EqualTo(new long[] { 2, 3 }));
+      Assert.That(IrVerifier.Verify(probe), Is.Empty);
+    });
+  }
+
+  [Test]
   public void BlockScalarization_GivenLargeDeclaredGap_WhenCompared_ThenBlockOperationRemains() {
     var module = Lower("""
       TYPE Reserved SIZE 64

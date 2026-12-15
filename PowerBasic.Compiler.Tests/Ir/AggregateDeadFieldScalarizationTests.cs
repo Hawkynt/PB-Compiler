@@ -238,13 +238,13 @@ public sealed class AggregateDeadFieldScalarizationTests {
 
   [TestCase(true)]
   [TestCase(false)]
-  public void BlockScalarization_GivenLayoutGapAndWholeRecordReader_WhenRun_ThenOnlyUnreadSnapshotsDisappear(
+  public void BlockScalarization_GivenUnprovenStringStorageAndWholeRecordReader_WhenRun_ThenOnlyUnreadSnapshotsDisappear(
       bool overwriteBeforeReader) {
     var laterCopy = overwriteBeforeReader ? "destination = second" : "";
     var module = Lower($"""
       TYPE Pair
         A AS INTEGER
-        B AS INTEGER
+        B AS STRING * 2
       END TYPE
       PRINT Probe%(3, 4)
       END
@@ -270,6 +270,44 @@ public sealed class AggregateDeadFieldScalarizationTests {
       Assert.That(probe.AllInstructions.OfType<IrCall>().Count(IsCopy), Is.EqualTo(1));
       Assert.That(probe.AllInstructions.OfType<IrCall>()
         .Any(c => c.Callee is IrFunction { Name: "rt_mem_compare" }), Is.True);
+      Assert.That(IrVerifier.Verify(probe), Is.Empty);
+    });
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void BlockScalarization_GivenUnobservedNumericFieldAndWholeReader_WhenRun_ThenLiveBytesAreCopied(
+      bool overwriteBeforeReader) {
+    var laterCopy = overwriteBeforeReader ? "destination = second" : "";
+    var module = Lower($"""
+      TYPE Pair
+        A AS INTEGER
+        B AS INTEGER
+      END TYPE
+      PRINT Probe%(3, 4)
+      END
+      FUNCTION Probe%(BYVAL x%, BYVAL y%)
+        DIM first AS Pair
+        DIM second AS Pair
+        DIM destination AS Pair
+        DIM expected AS Pair
+        first.A = x%
+        second.A = y%
+        expected.A = y%
+        destination = first
+        {laterCopy}
+        IF destination = expected THEN Probe% = 1 ELSE Probe% = 0
+      END FUNCTION
+      """);
+    var probe = module.Functions.Single(f => f.Name.Equals("Probe", StringComparison.OrdinalIgnoreCase));
+    var first = probe.AllInstructions.OfType<IrCall>().First(IsCopy).Args.ToArray()[1];
+
+    Assert.That(AggregateBlockScalarization.Run(probe), Is.EqualTo(overwriteBeforeReader ? 3 : 2));
+    Assert.Multiple(() => {
+      Assert.That(CountSourceLoads(probe, first), Is.EqualTo(overwriteBeforeReader ? 0 : 3));
+      Assert.That(probe.AllInstructions.OfType<IrCall>().Count(IsCopy), Is.Zero);
+      Assert.That(probe.AllInstructions.OfType<IrCall>()
+        .Any(c => c.Callee is IrFunction { Name: "rt_mem_compare" }), Is.False);
       Assert.That(IrVerifier.Verify(probe), Is.Empty);
     });
   }
