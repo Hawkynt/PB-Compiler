@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Not implemented on the IR path |
-| **Stage** | — |
-| **Source** | None for word or wider elements. The byte-wide analogue is `Ir/Passes/LibraryCallRecognition.cs` (O0330), which turns a counted one-byte-per-iteration fill into `llvm.memset` → `rt_memset` (`REP STOSB`) |
+| **Status** | ✅ Implemented on the IR path |
+| **Stage** | IR middle end + DOS runtime |
+| **Source** | `Ir/Passes/LibraryCallRecognition.WordFill.cs`, `Runtime/DosRuntime.Memory.cs` (`rt_memfill16`), `Backend/RuntimeAbi.cs` |
+| **Verified by** | `O0227WordFillRecognitionTests`, `O0227ConstantFillTests` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
 | **Split from** | [O0020](O0020-idiom-replacement.md) (which is now the empty-loop closed form) |
 
@@ -31,13 +32,20 @@ NEXT
 ```asm
     ; without: 100 iterations of compare, index, scale, store, increment
 
-    push    ds               ; with
-    pop     es
+    mov     bx, ds           ; with (SS for a stack array)
     lea     di, [a]
     mov     cx, 0064h
     mov     ax, 0007h
+    call    rt_memfill16     ; kernel below
+    ; the counter's end value is now the constant 0064h
+
+rt_memfill16:
+    push    es
+    mov     es, bx
+    cld
     rep     stosw
-    mov     word ptr [i], 0064h   ; the counter's end value
+    pop     es
+    ret
 ```
 
 Under `$CPU 80386` the same fill widens to `REP STOSD` with the 16-bit value
