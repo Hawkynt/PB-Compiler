@@ -44,7 +44,7 @@ public sealed class RangeComparisonFoldingTests {
     AssertResult(ret, comparison, expected);
   }
 
-  [TestCase(-24, 0)]
+  [TestCase(-23, 0)]
   [TestCase(-21, -1)]
   public void Fold_GivenAnOffsetNegativeCongruence_WhenCompared_ThenResiduesAreRespected(
       int candidate, int expected) {
@@ -56,6 +56,41 @@ public sealed class RangeComparisonFoldingTests {
     var shifted = builder.Sub(product, new IrConstantInt(IrType.I16, 1));
     var extended = builder.SExt(shifted, IrType.I32);
     var comparison = builder.Cmp(IrCmpPred.Eq, extended, new IrConstantInt(IrType.I32, candidate));
+    var ret = builder.Ret(comparison);
+
+    RangeCheckElim.Run(function);
+
+    AssertResult(ret, comparison, expected);
+  }
+
+  [TestCase(24, 0)]
+  [TestCase(20, -1)]
+  public void Fold_GivenASelectOfMultiples_WhenCompared_ThenTheCommonCongruenceSurvives(
+      int candidate, int expected) {
+    var condition = new IrArgument(IrType.I1, 0, "condition");
+    var function = new IrFunction("f", IrType.I1, [condition]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var selected = builder.Select(condition, new IrConstantInt(IrType.I16, 20),
+      new IrConstantInt(IrType.I16, 30));
+    var comparison = builder.Cmp(IrCmpPred.Eq, selected, new IrConstantInt(IrType.I16, candidate));
+    var ret = builder.Ret(comparison);
+
+    RangeCheckElim.Run(function);
+
+    AssertResult(ret, comparison, expected);
+  }
+
+  [TestCase(4, -1)]
+  [TestCase(5, 0)]
+  public void Fold_GivenANarrowingCast_WhenCompared_ThenTheWrapModulusIsRespected(
+      int candidate, int expected) {
+    var argument = new IrArgument(IrType.I16, 0, "n");
+    var function = new IrFunction("f", IrType.I1, [argument]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var bounded = builder.And(argument, new IrConstantInt(IrType.I16, 63));
+    var product = builder.Mul(bounded, new IrConstantInt(IrType.I16, 10));
+    var truncated = builder.Trunc(product, IrType.I8); // 26 * 10 wraps to 4.
+    var comparison = builder.Cmp(IrCmpPred.Eq, truncated, new IrConstantInt(IrType.I8, candidate));
     var ret = builder.Ret(comparison);
 
     RangeCheckElim.Run(function);

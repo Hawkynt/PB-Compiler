@@ -25,9 +25,9 @@ public sealed class BackendDialectDifferentialTests {
 
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
-  private static SemanticModel Bind(Dialect dialect) {
+  private static SemanticModel Bind(Dialect dialect, string source) {
     var model = Binder.Bind(
-      Parser.Parse(Lexer.Tokenize(_portableProgram, "T.BAS", dialect), "T.BAS", dialect),
+      Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect),
       dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
@@ -39,7 +39,7 @@ public sealed class BackendDialectDifferentialTests {
   /// </summary>
   [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenAnyAdvertisedDialect_ThenTheBackEndProducesAnExecutablePrintingTheSum(Dialect dialect) {
-    var routed = new CodeGenerator(Bind(dialect)) { Optimize = true};
+    var routed = new CodeGenerator(Bind(dialect, _portableProgram)) { Optimize = true};
 
     var routedImage = routed.EmitExecutable();
 
@@ -52,6 +52,37 @@ public sealed class BackendDialectDifferentialTests {
     Assert.Multiple(() => {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
+    });
+  }
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenRangeInvariantComparisons_ThenBothModesMatchTheExpectedOutput(Dialect dialect) {
+    const string source = """
+      10 FOR N% = 0 TO 7
+      20 T% = (N% AND 7) * 10
+      30 PRINT (T% = 24)
+      40 PRINT (24 <> T%)
+      50 PRINT (T% = 20)
+      60 PRINT (T% < 71)
+      70 NEXT N%
+      80 END
+      """;
+    string Run(bool optimize) {
+      var generator = new CodeGenerator(Bind(dialect, source)) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var faithful = Run(false);
+    var optimized = Run(true);
+    var expected = Enumerable.Range(0, 8).SelectMany(n => new[] { 0, -1, n == 2 ? -1 : 0, -1 });
+    var actual = faithful.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse);
+    Assert.Multiple(() => {
+      Assert.That(actual, Is.EqualTo(expected));
+      Assert.That(optimized, Is.EqualTo(faithful));
     });
   }
 }
