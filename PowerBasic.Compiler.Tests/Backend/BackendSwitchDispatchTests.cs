@@ -368,10 +368,15 @@ public sealed class BackendSwitchDispatchTests {
     var subjects = cases.Concat(new[] { -32768, -9, 0, 10, second - 1, second + 6, second + 18, 32767 })
       .Concat(wide ? new[] { -65536, 65536 + 9, 131064, -131064 } : Array.Empty<int>()).ToArray();
     var variable = wide ? "x&" : "x%";
-    var source = $"FOR i% = 1 TO {subjects.Length}\nREAD {variable}\nSELECT CASE {variable}\n"
-      + string.Concat(cases.Select((value, i) => $"CASE {value}\nPRINT \"arm{i}\"\n"))
+    // Keep the source of the selector nonconstant without depending on the dialect-specific
+    // real-to-LONG READ conversion. Both components fit INTEGER, and the multiply is explicitly
+    // LONG. Every original wide bit pattern, including negatives and word aliases, is retained.
+    var read = wide ? "READ hi%, lo%\nx& = hi% * 1000& + lo%\n" : "READ x%\n";
+    var source = $"FOR i% = 1 TO {subjects.Length}\n" + read + $"SELECT CASE {variable}\n"
+      + string.Concat(cases.Select((value, i) => $"CASE {value}{(wide ? "&" : "")}\nPRINT \"arm{i}\"\n"))
       + "CASE ELSE\nPRINT \"default\"\nEND SELECT\nNEXT i%\n"
-      + string.Concat(subjects.Select(value => $"DATA {value}\n")) + "END\n";
+      + string.Concat(subjects.Select(value => wide ? $"DATA {value / 1000},{value % 1000}\n" : $"DATA {value}\n"))
+      + "END\n";
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
 
@@ -383,7 +388,9 @@ public sealed class BackendSwitchDispatchTests {
         Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
         Assert.That(Contains(image, 0xFF, 0xA7), Is.True, "a cluster must actually use a jump table");
       }
-      return Cpu8086.Run(image).Output;
+      var run = Cpu8086.Run(image, exactFloatingPoint: dialect.HasMbfStorage());
+      Assert.That(run.ExitCode, Is.Zero, $"{dialect}, Optimize={optimize}");
+      return run.Output;
     }
 
     var expected = subjects.Select(value => Array.IndexOf(cases, value))
