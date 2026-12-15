@@ -2508,8 +2508,15 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   independently. Changing pages in the same mode preserves pixels. An
   omitted page retains its selection; an actual mode change resets both
   to zero. Reject a supplied page outside the supported range with Error 5.
-- **Should:** Implement graphics PCOPY, active-page text output, viewport-sensitive
-  CLS, WINDOW mapping, and remaining historical error behavior.
+- **Must:** In dialects supporting PCOPY, copy an entire graphics page to
+  another valid page independently of the active/visual page and viewport.
+  Preserve both selections and reject invalid page indices with Error 5.
+- **Must:** CLS without an argument or CLS 1 clears the active graphics
+  viewport (the whole graphics page if no viewport is defined); CLS 0 clears
+  the entire active graphics page while preserving viewport geometry. Preserve
+  the separate visual page. Use the existing text clearing path in text mode.
+- **Should:** Implement active-page text output, CLS 2 text viewport behavior,
+  WINDOW mapping, and remaining historical error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
   independent hardware and original-compiler comparisons.
 - **Won't:** Introduce new dependencies or change the proven mode-12 image
