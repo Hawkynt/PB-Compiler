@@ -7,8 +7,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// so profile mismatch cannot change program behaviour.
 ///
 /// <para>
-/// Trip distributions also select runtime unroll factors and bimodal versioning. Native collection
-/// (O0268) and target vector widths remain separate concerns.
+/// Trip distributions also select runtime unroll factors, bimodal versioning and packed vector widths.
+/// Native collection (O0268) remains a separate concern.
 /// </para>
 /// </summary>
 public static class ProfileGuidedLoopOptimization {
@@ -91,6 +91,29 @@ public static class ProfileGuidedLoopOptimization {
       if ((decimal)small * 5 >= total && (decimal)large * 5 >= total
           && (decimal)(small + large) * 10 >= total * 9)
         return factor;
+    }
+    return 0;
+  }
+
+  /// <summary>Selects a supported packed integer width without treating a profile as a legality proof.</summary>
+  public static int ChooseVectorWidth(IrBasicBlock header, int maximumBytes, long actualTrips, bool checkedLoop) {
+    ArgumentNullException.ThrowIfNull(header);
+    if (!IrProfileMetadata.TryGetLoopTripCounts(header, out var profile) || profile.TotalSamples < _MIN_SAMPLES)
+      return maximumBytes;
+
+    foreach (var width in new[] { 64, 32, 16, 8 }) {
+      // SSE2 and later targets need not declare MMX, and MMX aliases the x87 stack.
+      if (width > maximumBytes || width == 8 && maximumBytes != 8)
+        continue;
+      var minimum = checkedLoop ? Math.Max(32, width) : Math.Max(8, width / 2);
+      if (actualTrips < minimum)
+        continue;
+      ulong reached = 0;
+      foreach (var (trips, samples) in profile.Histogram)
+        if (trips >= minimum)
+          reached += samples;
+      if ((decimal)reached * 10 >= (decimal)profile.TotalSamples * 9)
+        return width;
     }
     return 0;
   }
