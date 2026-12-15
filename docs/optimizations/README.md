@@ -436,7 +436,7 @@ Conventions used on every page:
 | ⬜ | [O0321](O0321-field-reordering.md) | Field reordering |
 | ⬜ | [O0322](O0322-hot-cold-field-splitting.md) | Hot/cold field splitting |
 | ⬜ | [O0323](O0323-structure-packing-by-range.md) | Structure packing by range |
-| ⬜ | [O0324](O0324-pointer-compression.md) | Pointer compression |
+| ✅ | [O0324](O0324-pointer-compression.md) | Pointer compression |
 | ⬜ | [O0325](O0325-array-padding-alignment.md) | Array padding for alignment |
 | ⬜ | [O0326](O0326-cache-conflict-padding.md) | Cache-conflict padding |
 | ⬜ | [O0327](O0327-data-transposition.md) | Data transposition |
