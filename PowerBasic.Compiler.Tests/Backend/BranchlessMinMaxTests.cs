@@ -5,6 +5,7 @@ using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.CodeGen;
 
 namespace PowerBasic.Compiler.Tests.Backend;
 
@@ -115,5 +116,39 @@ public sealed class BranchlessMinMaxTests {
     var machine = InstructionSelector.TrySelect(module!.FindFunction("main")!, target);
     Assert.That(machine, Is.Not.Null);
     Assert.That(machine!.AllInstructions.Select(i => i.Opcode), Does.Contain(MOpcode.Cmovcc));
+  }
+
+  [TestCase("INTEGER", "MIN%", "MAX%", "-32768,32767\r\n32767,-32768\r\n-1,-1\r\n-1,0\r\n0,-1\r\n")]
+  [TestCase("LONG", "MIN", "MAX", "-2147483648,2147483647\r\n2147483647,-2147483648\r\n-1,-1\r\n65535,65536\r\n65536,65535\r\n")]
+  public void Run_GivenSignedBoundaryPairs_ThenOptimizedOutputMatchesFaithfulOutput(
+      string type, string min, string max, string data) {
+    var source = $"""
+      $CPU 80486
+      $OPTIMIZE SPEED
+      DIM a AS {type}, b AS {type}, lo AS {type}, hi AS {type}, i AS INTEGER
+      OPEN "PAIRS.DAT" FOR INPUT AS #1
+      FOR i = 1 TO 5
+        INPUT #1, a, b
+        lo = {min}(a, b)
+        hi = {max}(a, b)
+        PRINT lo; hi
+      NEXT i
+      CLOSE #1
+      END
+      """;
+    string Run(bool optimize) {
+      var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
+      var model = Binder.Bind(unit, Dialect.Pb36);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var exe = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      return DosBoxRunner.Normalize(DosBoxRunner.RunWithFiles(exe, [],
+        extraFiles: new Dictionary<string, string> { ["PAIRS.DAT"] = data }).Output);
+    }
+    var faithful = Run(false);
+    Assert.That(faithful, Is.Not.Empty);
+    Assert.That(Run(true), Is.EqualTo(faithful));
   }
 }
