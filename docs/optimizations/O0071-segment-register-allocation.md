@@ -59,3 +59,44 @@ Unchanged.
   runtime, and any `REP` op that sets ES itself.
 - Interaction with `ON ERROR`: the handler must not observe a pinned ES that its
   own path did not establish.
+
+## Emitter contract
+
+### Must
+
+- Given two far accesses in the same straight-line machine block, when both
+  require the same runtime-owned heap segment and no intervening instruction
+  may change ES, DS or the segment cell, then emit the first segment load only.
+- Given a segment computed in a general register, reuse ES only while the
+  same physical word register still holds that value; writes to any alias of
+  that word, including byte and dword writes, end the proof.
+- Given a block entry (including ON ERROR/RESUME targets), transfer of control,
+  call, inline assembly, explicit segment-register access or unknown effect,
+  forget residency. DEF SEG, PEEK/POKE, external calls, interrupts and heap
+  compaction are not transparent calls. Do not move a load across a barrier.
+- Given a store that could alias a runtime segment cell, reload before the
+  next access. Compiler-owned heap accesses and frame cells are disjoint from
+  the runtime segment cells. Keep all ES override prefixes and preserve DS.
+- The final byte-level scheduler and memory forwarding must not treat a
+  segmented access as an ordinary DS/SS access or move it across a segment
+  load. With optimization disabled, retain the original instruction stream.
+
+### Should
+
+- In the string self-append fast paths, keep ES on the string heap from the
+  byte copy through the block-header update, saving/restoring the caller's ES
+  once. Preserve the existing stack layout at all calls and branch targets;
+  fallback allocation/compaction remains outside the residency window.
+- Apply the same proof to explicit far pointers (including video-memory
+  arrays) when their segment source remains unchanged.
+
+### Could / won't
+
+Cross-basic-block dataflow and changing the public string runtime ABI are
+outside this conservative tier. No assumptions about the incoming ES at a
+function or runtime call boundary are permitted. Hand-written graphics and
+DEF SEG runtime calls retain their own segment setup.
+
+Reference: Intel 8086 Family User's Manual (October 1979), segment registers,
+MOV and string instructions. This is an original implementation based on the
+existing machine operand/effect model, not a port of external code.
