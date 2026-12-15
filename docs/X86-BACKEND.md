@@ -2468,6 +2468,12 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   scanline, MSB first, zero-filled word-aligned plane rows). All five verbs
   operate on the four-bit palette index. Reject rectangles outside the
   physical surface with Error 5 before transferring pixels.
+- **Must:** For SCREEN 13, preserve the existing packed sprite representation
+  (width in bits, height in pixels, one byte per pixel). Reject a GET rectangle
+  or PUT placement outside the physical surface, and PUT with zero dimensions
+  or a width not divisible by eight, with Error 5 before writing array data or
+  drawing any destination pixels. The same rectangle validation applies to
+  the four-plane format.
 - **Must:** Given a supported graphics mode, when solid PAINT reaches the
   physical edge, terminate the scan there, not at a fixed mode-13 boundary.
   Existing mode-12 and mode-13 acceleration remains restricted to its
