@@ -389,7 +389,7 @@ public sealed class BackendSwitchDispatchTests {
   [TestCase(true, false)]
   [TestCase(false, true)]
   public void Dispatch_GivenAnIndexedTable_WhenEmitted_ThenPayloadImmediatelyFollowsJump(bool size, bool hash) {
-    var image = Compile((hash ? _hash : _table).Replace("{v}", hash ? "67" : "5"), size);
+    var image = Compile("$COMPILE EXE\n" + (hash ? _hash : _table).Replace("{v}", hash ? "67" : "5"), size);
     var origin = ReadWord(image, 8) * 16;
     var jump = Enumerable.Range(origin, image.Length - origin - 3)
       .Single(at => image[at] == 0xFF && image[at + 1] == 0xA7
