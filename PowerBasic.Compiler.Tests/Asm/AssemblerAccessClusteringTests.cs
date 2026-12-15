@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Asm;
 
@@ -129,6 +130,35 @@ public sealed class AssemblerAccessClusteringTests {
       asm.Push(Reg.SI);
       asm.Mov(Reg.BX, Mem.Word(Reg.BP, 2));
     });
+
+  [Test]
+  public void RunSchedule_GivenFlagDependentMemoryArithmetic_ThenPreservesCarryOrder() =>
+    _AssertUnchanged(asm => {
+      asm.Add(Mem.Word(Reg.BP, 4), (Imm)1);
+      asm.Adc(Mem.Word(Reg.BP, 2), (Imm)0);
+    });
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Execute_GivenOutOfOrderFrameStores_ThenEveryByteLandsAtItsOwnAddress(bool enabled) {
+    var asm = new Assembler { EnableSchedule = enabled };
+    asm.Mov(Reg.BP, Reg.SP);
+    asm.Sub(Reg.SP, (Imm)8);
+    asm.Mov(Mem.Byte(Reg.BP, -2), (Imm)0x43);
+    asm.Mov(Mem.Byte(Reg.BP, -6), (Imm)0x41);
+    asm.Mov(Mem.Byte(Reg.BP, -4), (Imm)0x42);
+    asm.Mov(Reg.AX, (Imm)0x4C00);
+    asm.Int(0x21);
+
+    // COM images start with SS=0100h, SP=FFFEh in the existing execution oracle.
+    var cpu = Cpu8086.Run(asm.ToArray());
+    Assert.Multiple(() => {
+      Assert.That(cpu.ExitCode, Is.Zero);
+      Assert.That(cpu.MemoryAt(0x100, 0xFFF8), Is.EqualTo(0x41));
+      Assert.That(cpu.MemoryAt(0x100, 0xFFFA), Is.EqualTo(0x42));
+      Assert.That(cpu.MemoryAt(0x100, 0xFFFC), Is.EqualTo(0x43));
+    });
+  }
 
   private static void _AssertUnchanged(Action<Assembler> emit) {
     var faithful = new Assembler();
