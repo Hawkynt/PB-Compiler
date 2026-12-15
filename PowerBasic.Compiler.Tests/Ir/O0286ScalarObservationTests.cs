@@ -153,6 +153,43 @@ public sealed class O0286ScalarObservationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase("local", true)]
+  [TestCase("escape", false)]
+  [TestCase("early-release", false)]
+  public void Owner_GivenSeveralScalarReaders_WhenOptimized_ThenEveryUseMustBeProven(string shape,
+      bool eliminates) {
+    var module = new IrModule("test");
+    var chr = Runtime(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var borrowLen = Runtime(module, "rt_str_len_borrow", IrType.I32, IrType.Ptr);
+    var dup = Runtime(module, "rt_str_dup", IrType.Ptr, IrType.Ptr);
+    var asc = Runtime(module, "rt_str_asc", IrType.I32, IrType.Ptr);
+    var free = Runtime(module, "rt_str_free", IrType.Void, IrType.Ptr);
+    var observe = Runtime(module, "observe", IrType.Void, IrType.Ptr);
+    var code = new IrArgument(IrType.I32, 0);
+    var fn = module.AddFunction(new IrFunction("f", IrType.I32, [code]));
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    var owner = builder.Call(IrType.Ptr, chr, code);
+    var length = builder.Call(IrType.I32, borrowLen, owner);
+    var copy = builder.Call(IrType.Ptr, dup, owner);
+    if (shape == "early-release")
+      builder.Call(IrType.Void, free, owner);
+    var character = builder.Call(IrType.I32, asc, copy);
+    if (shape == "escape")
+      builder.Call(IrType.Void, observe, owner);
+    if (shape != "early-release")
+      builder.Call(IrType.Void, free, owner);
+    builder.Ret(builder.Add(length, character));
+
+    Assert.That(StringAllocationElimination.Run(module), Is.EqualTo(eliminates ? 1 : 0));
+    Assert.That(fn.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(eliminates ? 0 : shape == "escape" ? 6 : 5));
+    if (eliminates) {
+      var sum = (IrBinary)((IrRet)fn.Entry!.Terminator!).Value!;
+      Assert.That(((IrConstantInt)sum.Lhs).Value, Is.EqualTo(1));
+      Assert.That(((IrBinary)sum.Rhs).Op, Is.EqualTo(IrBinaryOp.And));
+    }
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction Runtime(IrModule module, string name, IrType result, params IrType[] parameters)
     => module.AddFunction(new IrFunction(name, result,
       parameters.Select((type, index) => new IrArgument(type, index)).ToArray()));
