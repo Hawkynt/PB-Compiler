@@ -129,6 +129,14 @@ public sealed class StaticDispatchOptimizationTests {
     var scan = calls.Single(call => call.Callee.Name == "rt_array_scan_num");
     Assert.Multiple(() => {
       Assert.That(calls.Select(call => call.Callee.Name), Does.Contain("rt_arr_desc"));
+      var match = fn.AllInstructions.OfType<IrStore>()
+        .Single(store => store.Pointer is IrGlobalVariable { Name: "rt_num_match" }).Value;
+      if (unsigned) {
+        Assert.That(match, Is.TypeOf<IrCast>());
+        Assert.That(((IrCast)match).Op, Is.EqualTo(IrCastOp.ZExt));
+        Assert.That(match.Type, Is.EqualTo(IrType.I32), "clear stale upper match bytes before unsigned FILD");
+      } else
+        Assert.That(match.Type, Is.EqualTo(IrType.I16));
       Assert.That(fn.AllInstructions.OfType<IrLoad>(), Is.Empty);
       Assert.That(fn.AllInstructions.OfType<IrBinary>().Any(binary => binary.Op == IrBinaryOp.Sub
         && ReferenceEquals(binary.Lhs, scan) && binary.Rhs is IrConstantInt { Value: 1 }), Is.True);

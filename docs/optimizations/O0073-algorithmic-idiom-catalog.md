@@ -68,7 +68,9 @@ ARRAY SORT a%(0)
 - **Must:** preserve values, side effects, errors, loop exit state and the SPEED gate.
 - **Must:** recognize exact integer power accumulation and affine geometric accumulation
   (`t = t * k + b`, including `b = 0`) with known positive trip count. The update
-  must be unconditional, pure, and private to the recurrence; no intermediate
+  must be unconditional, pure, and private to the recurrence; one iteration
+  must be acyclic after removing the counted back edge, and no address-taken
+  block may be bypassed. No intermediate
   value may escape. The replacement is the affine map raised to the trip count
   by composition modulo the integer width, not division by `k - 1`.
 - **Must:** decline checked arithmetic, floating point, early exits, nonconstant
@@ -117,7 +119,9 @@ static word array (including mutable storage), with a loop-invariant same-width
 key and no other loop effects, when the optimizer recognizes it, then use the
 existing numeric ARRAY SCAN parameter block and runtime entry. Convert its
 one-based hit to the original zero-based index and keep the original failure
-edge/value. Accept a direct hit edge to the result phi or an equivalent chain
+edge/value. For unsigned words, zero-extend the match into the full dword
+staging width so the DOS x87 cannot read stale bytes from an earlier scan.
+Accept a direct hit edge to the result phi or an equivalent chain
 of branch-only forwarding blocks; every such block must be inside the proved
 region. Decline dynamic/far storage, partial ranges, other observable loop
 state, address-taken blocks, and unchecked noncanonical control flow.

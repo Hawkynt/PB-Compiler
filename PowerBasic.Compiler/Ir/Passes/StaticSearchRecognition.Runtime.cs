@@ -37,7 +37,10 @@ public static partial class StaticSearchRecognition {
   private static IrValue EmitScan(IrModule module, IrBuilder builder, SearchShape shape, int count) {
     NumericArrayIdiomRuntime.EmitHeader(module, builder, shape.Storage, shape.Element, count);
     NumericArrayIdiomRuntime.Store(module, builder, "rt_num_relop", new IrConstantInt(IrType.I8, 0), IrType.I8);
-    NumericArrayIdiomRuntime.Store(module, builder, "rt_num_match", shape.Key, IrType.F80);
+    // The F80 cell is raw staging storage. An unsigned word is read by the DOS runtime
+    // using a signed dword FILD; explicitly clear the upper word left by earlier scans.
+    var match = shape.Element.IsUnsigned ? builder.Cast(IrCastOp.ZExt, shape.Key, IrType.I32) : shape.Key;
+    NumericArrayIdiomRuntime.Store(module, builder, "rt_num_match", match, IrType.F80);
     return builder.Call(IrType.I16, NumericArrayIdiomRuntime.Declare(module, "rt_array_scan_num", IrType.I16));
   }
 

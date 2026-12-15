@@ -87,6 +87,21 @@ public sealed class WiderAlgorithmicIdiomTests {
   }
 
   [Test]
+  public void Accumulator_GivenAnInternalCycle_WhenClosed_ThenKeepsTheOriginal() {
+    var (fn, accumulator, result) = Build(3, 5, 7, 40, splitLatch: true);
+    var body = fn.Blocks.Single(block => block.Label == "body");
+    var latch = fn.Blocks.Single(block => block.Label == "latch");
+    var counter = accumulator.Parent!.Phis.First();
+    body.Terminator!.EraseFromParent();
+    var repeats = body.Append(new IrCmp(IrCmpPred.Eq, counter, new IrConstantInt(IrType.I16, 0)));
+    body.Append(new IrCondBr(repeats, body, latch));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(RecurrenceClosedForm.Run(fn), Is.Zero);
+    Assert.That(result.Value, Is.SameAs(accumulator));
+  }
+
+  [Test]
   public void Accumulator_GivenHiddenErrorControl_WhenClosed_ThenKeepsTheOriginal() {
     var (fn, accumulator, result) = Build(3, 5, 7, 40);
     fn.HasErrorHandler = true;

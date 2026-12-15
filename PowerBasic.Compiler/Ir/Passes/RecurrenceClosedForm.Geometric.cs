@@ -47,7 +47,8 @@ public static partial class RecurrenceClosedForm {
   }
 
   private static bool CanCloseGeometric(IrFunction fn, CountedLoop loop, IrBasicBlock updateBlock) {
-    if (IrDominators.Build(fn) is not { } dominators || !dominators.Dominates(loop.Preheader, loop.Header)
+    if (!loop.HasSingleIterationControlFlow() || loop.Region.Any(fn.AddressTakenBlocks().Contains)
+        || IrDominators.Build(fn) is not { } dominators || !dominators.Dominates(loop.Preheader, loop.Header)
         || !dominators.Dominates(updateBlock, loop.Latch))
       return false;
     foreach (var block in loop.Region) {
