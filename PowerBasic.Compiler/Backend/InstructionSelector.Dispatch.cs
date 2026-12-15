@@ -54,17 +54,8 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private const int _MIN_DISPATCH_CASES = 3;
 
-  /// <summary>The widest span a dense table covers: past it the table is mostly default entries.</summary>
-  private const int _MAX_TABLE_SPAN = 256;
-
-  /// <summary>
-  /// How many table entries one case value may buy before the table stops being dense enough to pay.
-  /// </summary>
-  private const int _TABLE_DENSITY = 4;
-
-  /// <summary>The smallest set the perfect hash will look at, and the widest mask it will try.</summary>
+  /// <summary>The smallest set the perfect hash will look at.</summary>
   private const int _MIN_HASH_CASES = 8;
-  private const int _MAX_HASH_BITS = 8;
 
   /// <summary>The direct emitter's break-even point for a balanced sparse decision tree.</summary>
   private const int _MIN_TREE_CASES = 8;
@@ -254,7 +245,7 @@ public sealed partial class InstructionSelector {
   }
 
   private static bool IsDenseTable(List<(long Value, string Target)> arms, long span)
-    => arms.Count >= _TABLE_DENSITY && span <= _MAX_TABLE_SPAN && span <= _TABLE_DENSITY * (long)arms.Count;
+    => IrSwitchQueries.IsDenseDispatch(arms.Count, span);
 
   /// <summary>Builds the dense target vector, or SIZE's byte indirection over its distinct targets.</summary>
   private MOperand.BlockAddressTable BuildDispatchTable(List<(long Value, string Target)> arms,
@@ -290,15 +281,7 @@ public sealed partial class InstructionSelector {
     if (!this._target.OptimizeSpeed || arms.Count < _MIN_HASH_CASES)
       return false;
 
-    var bits = -1;
-    for (var width = 3; width <= _MAX_HASH_BITS; ++width) {
-      var mask = (1 << width) - 1;
-      var used = new HashSet<long>();
-      if (arms.All(a => used.Add(a.Value & mask))) {
-        bits = width;
-        break;
-      }
-    }
+    var bits = IrSwitchQueries.FindLowBitPerfectHashWidth(arms.Select(arm => arm.Value));
     if (bits < 0)
       return false;
 

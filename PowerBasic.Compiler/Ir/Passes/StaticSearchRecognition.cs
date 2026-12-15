@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.CodeGen;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -18,7 +20,10 @@ public static class StaticSearchRecognition {
     RecordComparison? Record = null);
 
   /// <summary>Rewrites recognized searches; returns the number replaced.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, null);
+
+  /// <summary>Recognizes searches using the native target's profitability policy when supplied.</summary>
+  public static int Run(IrModule module, TargetCost? cost) {
     ArgumentNullException.ThrowIfNull(module);
     // Inline assembly can name globals without an explicit pointer use.
     if (module.Functions.Any(function => function.HasInlineAsm))
@@ -31,7 +36,12 @@ public static class StaticSearchRecognition {
         if (header.Parent is null || CountedLoop.Match(function, header) is not { } loop
             || !TryMatch(function, loop, out var search))
           continue;
-        Rewrite(function, loop, search);
+        var ordered = search.Record is not null || StrictlySorted(search.Keys);
+        var form = cost?.ChooseStaticSearch(search.Keys, search.Indices.Length, ordered, search.Record is not null)
+          ?? (ordered && search.Indices.Length >= _MIN_BINARY_KEYS ? IrStaticSearchForm.Binary : IrStaticSearchForm.Switch);
+        if (form == IrStaticSearchForm.Linear)
+          continue;
+        Rewrite(function, loop, search, form);
         ++rewritten;
       }
     }
@@ -312,9 +322,9 @@ public static class StaticSearchRecognition {
     return true;
   }
 
-  private static void Rewrite(IrFunction function, CountedLoop loop, Search search) {
+  private static void Rewrite(IrFunction function, CountedLoop loop, Search search, IrStaticSearchForm form) {
     var failure = Failure(function, search.Result);
-    if (search.Record is not null || StrictlySorted(search.Keys) && search.Keys.Length >= _MIN_BINARY_KEYS) {
+    if (form == IrStaticSearchForm.Binary) {
       var root = BuildBinary(function, failure, search, 0, search.Indices.Length - 1);
       ((IrBr)loop.Preheader.Terminator!).Target = root;
     } else {
@@ -412,3 +422,6 @@ public static class StaticSearchRecognition {
     return (pattern ^ sign) - sign;
   }
 }
+
+/// <summary>Profitability decision for an already proven static search.</summary>
+internal enum IrStaticSearchForm { Linear, Binary, Switch }
