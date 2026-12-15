@@ -150,6 +150,55 @@ public sealed class O0290LoopTemporaryReuseTests {
     });
   }
 
+  [TestCase(1, false, 1)]
+  [TestCase(4, false, 1)]
+  [TestCase(0, false, 0)]
+  [TestCase(4, true, 0)]
+  public void Run_GivenChangingFillByte_ThenOnlyStablePositiveLengthIsRefilled(int length,
+      bool changingLength, int expected) {
+    var module = new IrModule("test");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void));
+    var make = module.AddFunction(length == 1
+      ? new IrFunction("rt_str_chr", IrType.Ptr, [new IrArgument(IrType.I32, 0)])
+      : new IrFunction("rt_str_string", IrType.Ptr,
+        [new IrArgument(IrType.I32, 0), new IrArgument(IrType.I32, 1)]));
+    var print = module.AddFunction(new IrFunction("rt_print_strvar", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0)]));
+    var preheader = function.CreateBlock("preheader");
+    var header = function.CreateBlock("header");
+    var body = function.CreateBlock("body");
+    var exit = function.CreateBlock("exit");
+    new IrBuilder(preheader).Br(header);
+    var bh = new IrBuilder(header);
+    var counter = header.AppendPhi(new IrPhi(IrType.I32));
+    counter.AddIncoming(IrBuilder.ConstI32(65), preheader);
+    bh.CondBr(bh.Cmp(IrCmpPred.Sle, counter, IrBuilder.ConstI32(68)), body, exit);
+    var bb = new IrBuilder(body);
+    IrValue[] arguments = length == 1 ? [counter]
+      : [changingLength ? counter : IrBuilder.ConstI32(length), counter];
+    var allocation = bb.Call(IrType.Ptr, make, arguments);
+    bb.Call(IrType.Void, print, allocation);
+    var next = bb.Add(counter, IrBuilder.ConstI32(1));
+    bb.Br(header);
+    counter.AddIncoming(next, body);
+    new IrBuilder(exit).Ret();
+
+    Assert.That(LoopTemporaryReuse.Run(function), Is.EqualTo(expected));
+    if (expected == 1) {
+      Assert.Multiple(() => {
+        Assert.That(preheader.Instructions.OfType<IrCall>().Count(), Is.EqualTo(1));
+        Assert.That(body.Instructions.OfType<IrCall>().Select(c => ((IrFunction)c.Callee).Name),
+          Is.EqualTo(new[] { "rt_str_refill", "rt_print_strview" }));
+        Assert.That(body.Instructions.OfType<IrCall>().First().GetOperand(2), Is.SameAs(counter));
+        Assert.That(exit.Instructions.OfType<IrCall>().Single().Callee,
+          Is.SameAs(module.FindFunction("rt_str_free")));
+      });
+    } else
+      Assert.That(allocation.Parent, Is.SameAs(body));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    Assert.That(LoopTemporaryReuse.Run(function), Is.Zero);
+  }
+
   private static Fixture BuildLoop(bool readBeforeWrite, bool escape, int allocationBytes, IrType readType,
       IrType? storedType = null, bool splitLifetime = false) {
     storedType ??= readType;
