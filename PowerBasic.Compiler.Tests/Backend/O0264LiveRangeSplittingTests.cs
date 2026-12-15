@@ -1,5 +1,9 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.CodeGen;
 
 namespace PowerBasic.Compiler.Tests.Backend;
 
@@ -104,6 +108,59 @@ public sealed class O0264LiveRangeSplittingTests {
     Assert.That(allocation, Is.Not.Null, reason);
     Assert.That(function.AllInstructions.Count(i => IsStore(i, 3)), Is.EqualTo(1));
     Assert.That(function.AllInstructions.Count(i => IsLoad(i, 3)), Is.EqualTo(2));
+  }
+
+  [Test]
+  public void Allocate_GivenImmutableArgumentAcrossCall_ThenReusesItsIncomingCell() {
+    var value = MReg.Virtual(0);
+    var function = new X86MachineFunction("F") { VirtualRegisterCount = 1, HasArgumentPlan = true };
+    function.ArgumentLoads.Add((0, 0, 0));
+    function.StackSlots.AddRange([2, 2]);
+    var block = new MBlock("entry");
+    block.Instructions.AddRange([
+      Store(0, value), Call(MOpcode.Call), Store(0, value), Store(1, value),
+      new MInstr(MOpcode.Ret, [], MInstrEffect.None),
+    ]);
+    function.Blocks.Add(block);
+
+    var allocation = LinearScanAllocator.Allocate(function, _target, out var reason);
+
+    Assert.That(allocation, Is.Not.Null, reason);
+    Assert.That(function.ArgumentLoads, Is.Empty);
+    Assert.That(function.StackSlots, Is.EqualTo(new[] { 2, 2 }));
+    Assert.That(function.AllInstructions.Count(i => i.Opcode == MOpcode.Mov
+      && i.Operands[1] is MOperand.ParamCell), Is.EqualTo(2));
+  }
+
+  [TestCase(Dialect.Pb30)]
+  [TestCase(Dialect.Pb32)]
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  [Category("Slow")]
+  public void Execute_GivenLoopWithCalls_WhenOptimizedAndFaithful_ThenIdenticalOutput(Dialect dialect) {
+    const string source = """
+      $CPU 80386
+      DIM i%, acc&
+      FOR i% = 1 TO 5
+        acc& = acc& + i%
+        PRINT i%; acc&
+        PRINT acc&; i%
+      NEXT i%
+      PRINT acc&
+      END
+      """;
+    var faithful = DosBoxRunner.Run(Compile(source, dialect, false));
+    var optimized = DosBoxRunner.Run(Compile(source, dialect, true));
+    Assert.That(optimized, Is.EqualTo(faithful));
+  }
+
+  private static byte[] Compile(string source, Dialect dialect, bool optimize) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    return image;
   }
 
   private static X86MachineFunction CreateFunction(MOpcode call, MRegSize size, int bytes) {
