@@ -17,8 +17,8 @@ public sealed class InterleavedAccessVectorizationTests {
     Assert.That(PackedLoopVectorization.Run(function, width), Is.EqualTo(1));
     var call = entry.Instructions.OfType<IrCall>().Single();
     Assert.That(((IrFunction)call.Callee).Name, Is.EqualTo($"rt_interleaved8_invert{stride}"));
-    Assert.That(((IrConstantInt)call.Args[1]).Value, Is.EqualTo(trip));
-    Assert.That(((IrConstantInt)((IrGep)call.Args[0]).ByteOffset).Value, Is.EqualTo(channel));
+    Assert.That(((IrConstantInt)call.Args.ElementAt(1)).Value, Is.EqualTo(trip));
+    Assert.That(((IrConstantInt)((IrGep)call.Args.First()).ByteOffset).Value, Is.EqualTo(channel));
     Assert.That(exit.Instructions.OfType<IrRet>().Single().Operands[0],
       Is.TypeOf<IrConstantInt>().With.Property("Value").EqualTo((long)trip));
     Assert.That(IrVerifier.Verify(function), Is.Empty);
@@ -46,7 +46,7 @@ public sealed class InterleavedAccessVectorizationTests {
     Assert.That(PackedLoopVectorization.Run(function, 8), Is.EqualTo(1));
     var call = entry.Instructions.OfType<IrCall>().Single();
     Assert.That(((IrFunction)call.Callee).Name, Is.EqualTo($"rt_interleaved8_pair{channel}_{suffix}"));
-    Assert.That(((IrConstantInt)((IrGep)call.Args[0]).ByteOffset).Value, Is.Zero);
+    Assert.That(((IrConstantInt)((IrGep)call.Args.First()).ByteOffset).Value, Is.Zero);
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
