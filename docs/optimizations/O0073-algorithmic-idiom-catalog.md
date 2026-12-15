@@ -118,3 +118,11 @@ value. Do not binary-search duplicates without a first-match proof.
 
 Reference: [LLVM reduction documentation](https://llvm.org/docs/Vectorizers.html).
 The CFG and dispatch transformations are independent implementations.
+
+Given a canonical zero-based first-match equality scan over a complete ordinary
+static word array (including mutable storage), with a loop-invariant same-width
+key and no other loop effects, when the optimizer recognizes it, then use the
+existing numeric ARRAY SCAN parameter block and runtime entry. Convert its
+one-based hit to the original zero-based index and keep the original failure
+edge/value. Decline dynamic/far storage, partial ranges, other observable loop
+state, address-taken blocks, and unchecked noncanonical control flow.
