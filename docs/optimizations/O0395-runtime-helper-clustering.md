@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Layout |
+| **Status** | ✅ Implemented (procedure-section granularity) |
+| **Stage** | Layout, after runtime trimming |
+| **Source** | `CodeGen/RuntimeTrimmer.cs`, `CodeGen/CodeGenerator.cs`, `Runtime/DosRuntime.Core.cs` |
+| **Tests** | `CodeGen/RuntimeHelperClusteringTests.cs` |
+| **Gate** | `--optimize` |
 | **Related** | [P0001](P0001-runtime-trimming.md), [O0361](O0361-weighted-call-graph-clustering.md), [O0372](O0372-shutdown-code-isolation.md) |
 
 ## The idea
@@ -22,8 +25,9 @@ orders what survives.
 - Call affinity between runtime labels, which the trimmer's reachability graph
   **already computes** — it maps every section to the labels it references, which
   is exactly the affinity graph.
-- Fragment-level placement for the runtime, which is currently emitted as whole
-  sections ([O0360](O0360-basic-block-fragments.md)).
+- Placement of intact runtime procedure sections before final assembly. Unlike
+  [O0360](O0360-basic-block-fragments.md), this does not need to recover or move
+  already-assembled basic blocks.
 
 ## Placement contract
 
@@ -45,6 +49,14 @@ orders what survives.
   when independently placeable runtime fragments are available.
 - **Won't:** Guess basic-block boundaries from machine bytes or reorder opaque
   foreign runtime code.
+
+## Implementation
+
+`RuntimeTrimmer.Analysis.OrderProcedures` builds the affinity matrix, merges
+chain endpoints in descending edge-weight order, and accepts only a strictly
+better neighboring-affinity score. `DosRuntime.EmitOrderedProcedures` emits
+these fragments using the ordinary symbolic assembler. No new runtime or
+third-party dependency is needed.
 
 ## Acceptance
 
