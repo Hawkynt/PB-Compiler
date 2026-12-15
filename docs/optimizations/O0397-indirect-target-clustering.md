@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Layout |
+| **Source** | [Indirect target clustering](../../PowerBasic.Compiler/CodeGen/CodeGenerator.IndirectTargetClustering.cs) |
+| **Tests** | [IndirectTargetClusteringTests](../../PowerBasic.Compiler.Tests/CodeGen/IndirectTargetClusteringTests.cs) |
 | **Related** | [O0271](O0271-indirect-call-promotion.md), [O0279](O0279-whole-program-devirtualization.md), [O0398](O0398-branch-target-alignment.md) |
 
 ## The idea
