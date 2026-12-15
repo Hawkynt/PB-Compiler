@@ -1520,7 +1520,10 @@ public static partial class X86NativeCompiler {
         this._asm.AluImmediate(X86Alu.Sub, X86Width.Dword, X86Reg.Cx, 1);
         this._asm.Jump(X86Cond.NotEqual, top);
 
-        this._asm.MovImmediate(X86Width.Dword, this.Place(loop.Counter), loop.Start + loop.VectorTrips);
+        var next = loop.Start + loop.VectorTrips;
+        this._asm.MovImmediate(X86Width.Dword, this.Place(loop.Counter), next);
+        foreach (var offset in loop.ByteCounters)
+          this._asm.MovImmediate(X86Width.Dword, this.Place(offset), next * 4);
         this._asm.Bind(scalar);
       }
 
