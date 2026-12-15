@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented (IR footprint estimate) |
 | **Stage** | Whole-program |
 | **Source** | `Ir/Passes/Inliner.cs`, `Ir/Passes/IrInlineLayout.cs`, `Ir/Passes/IrInlineGrowthLedger.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/LayoutAwareInliningTests.cs`; existing differential coverage `tests/diff/DIFF30.BAS` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/LayoutAwareInliningTests.cs`; differential fixtures `tests/diff/INLLAY.BAS`, `tests/diff/DIFF30.BAS` |
 | **Related** | [O0269](O0269-profile-guided-inlining.md), [O0006](O0006-inlining.md), [O0375](O0375-working-set-minimization.md) |
 
 ## The idea
