@@ -259,6 +259,44 @@ public sealed class O0288RegionTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [Test]
+  public void Array_GivenMultipleAllocatingExits_WhenRun_ThenEachExitReleasesOnce() {
+    var module = new IrModule("test");
+    var condition = new IrArgument(IrType.I1, 0, "condition");
+    var fn = module.AddFunction(new IrFunction("f", IrType.Void, [condition]));
+    var allocate = Runtime(module, "rt_arr_alloc", IrType.FarPtr, IrType.I32);
+    var release = Runtime(module, "rt_arr_free", IrType.Void, IrType.FarPtr, IrType.I32);
+    var entry = fn.CreateBlock("entry");
+    var rare = fn.CreateBlock("rare");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var exit = fn.CreateBlock("exit");
+    var b = new IrBuilder(entry);
+    var count = IrBuilder.ConstI32(8);
+    var value = b.Call(IrType.FarPtr, allocate, count);
+    b.CondBr(condition, rare, exit);
+    var reader = new IrBuilder(rare);
+    reader.Store(IrBuilder.ConstI32(42), value);
+    reader.CondBr(condition, left, right);
+    new IrBuilder(left).Br(exit);
+    new IrBuilder(right).Br(exit);
+    var tail = new IrBuilder(exit);
+    tail.Call(IrType.Void, release, value, count);
+    tail.Ret();
+
+    Assert.That(AllocationSinking.Run(fn), Is.EqualTo(1));
+    Assert.That(value.Parent, Is.SameAs(rare));
+    Assert.That(exit.Instructions.OfType<IrCall>(), Is.Empty);
+    foreach (var block in new[] { left, right }) {
+      var cleanup = block.Instructions.OfType<IrCall>().Single();
+      Assert.That(cleanup.Callee, Is.SameAs(release));
+      Assert.That(cleanup.GetOperand(1), Is.SameAs(value));
+      Assert.That(cleanup.GetOperand(2), Is.SameAs(count));
+    }
+    Assert.That(AllocationSinking.Run(fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static (IrModule Module, IrFunction Function, IrArgument Condition,
       IrFunction Allocate, IrFunction Release, IrFunction Length) Fixture(string producer) {
     var module = new IrModule("test");
