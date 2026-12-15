@@ -511,6 +511,41 @@ public sealed class PlanarGraphicsDosBoxTests {
     Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { first, second, otherRow, otherColumn, border, 0 }));
   }
 
+  [TestCase(1, 1, 3, 85, false)]
+  [TestCase(13, 5, 15, 5, true)]
+  public void Paint_GivenMatchingSpan_ThenStopsUnlessItIsTheBackgroundSlice(
+    int mode, int ink, int border, int tile, bool optimize) {
+    var source = $"""
+      SCREEN {mode}
+      LINE (0,0)-(12,12),{border},B
+      LINE (1,6)-(11,6),{ink}
+      PAINT (6,3),CHR$({tile}),{border}
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(6,5);POINT(6,6);POINT(6,7)
+      PAINT (6,3),CHR$({tile}),{border},CHR$({tile})
+      PRINT #1,POINT(6,5);POINT(6,6);POINT(6,7);POINT(0,6)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize), Is.EqualTo(new[] { ink, ink, 0, ink, ink, ink, border }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Paint_GivenMatchingPlanarSpan_ThenStopsBeforeUnpaintedRegion(bool optimize) {
+    const string source = """
+      SCREEN 12
+      LINE (0,0)-(12,12),15,B
+      LINE (1,6)-(11,6),1
+      PAINT (6,3),CHR$(255)+CHR$(0)+CHR$(0)+CHR$(0),15
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(6,5);POINT(6,6);POINT(6,7);POINT(0,6)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize), Is.EqualTo(new[] { 1, 1, 0, 15 }));
+  }
+
   [TestCase(1, 4)]
   [TestCase(2, 2)]
   [TestCase(12, 16)]
@@ -538,22 +573,22 @@ public sealed class PlanarGraphicsDosBoxTests {
     Assert.That(Run(source, true), Is.EqualTo(new[] { 5, 0, 5, 0, 5, 0, 5, 0 }));
   }
 
-  [TestCase(1, 20, false)]
-  [TestCase(2, 10, true)]
-  [TestCase(7, 20, true)]
-  [TestCase(8, 10, false)]
-  [TestCase(9, 18, true)]
-  [TestCase(12, 24, false)]
-  [TestCase(13, 20, true)]
+  [TestCase(1, 40, false)]
+  [TestCase(2, 20, true)]
+  [TestCase(7, 40, true)]
+  [TestCase(8, 20, false)]
+  [TestCase(9, 35, true)]
+  [TestCase(12, 48, false)]
+  [TestCase(13, 40, true)]
   public void Circle_GivenMicrosoftDefaultAspect_ThenUsesPhysicalModeGeometry(
     int mode, int verticalRadius, bool optimize) {
     var source = $"""
       SCREEN {mode}
-      CIRCLE (60,60),24,1
-      CIRCLE (120,60),24,1,,,1
+      CIRCLE (60,60),48,1
+      CIRCLE (180,60),48,1,,,1
       OPEN "RESULT.TXT" FOR OUTPUT AS #1
-      PRINT #1,POINT(84,60);POINT(36,60);POINT(60,60-{verticalRadius});POINT(60,60+{verticalRadius})
-      PRINT #1,POINT(60,60-{verticalRadius}-1);POINT(60,60);POINT(144,60);POINT(120,36)
+      PRINT #1,POINT(108,60);POINT(12,60);POINT(60,60-{verticalRadius});POINT(60,60+{verticalRadius})
+      PRINT #1,POINT(60,60-{verticalRadius}-1);POINT(60,60);POINT(228,60);POINT(180,12)
       CLOSE #1
       END
       """;
