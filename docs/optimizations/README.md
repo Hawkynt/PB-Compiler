@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 85 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **86** | **152** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -197,7 +197,7 @@ Conventions used on every page:
 | ⬜ | [O0127](O0127-loop-interleaving.md) | Loop interleaving |
 | ⬜ | [O0128](O0128-software-pipelining.md) | Software pipelining |
 | 🟡 | [O0129](O0129-unroll-factor-cost-model.md) | Unroll factor by cost model |
-| 🟡 | [O0130](O0130-trip-count-versioning.md) | Trip-count versioning |
+| ✅ | [O0130](O0130-trip-count-versioning.md) | Trip-count versioning |
 | ⬜ | [O0131](O0131-exact-trip-count.md) | Exact trip count |
 | ⬜ | [O0132](O0132-compile-time-loop-evaluation.md) | Compile-time loop evaluation |
 | ⬜ | [O0133](O0133-loop-prefix-evaluation.md) | Loop prefix evaluation |
@@ -213,7 +213,7 @@ Conventions used on every page:
 | ⬜ | [O0143](O0143-slp-vectorization.md) | SLP vectorization |
 | ⬜ | [O0144](O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization |
 | ⬜ | [O0145](O0145-vector-reduction.md) | Vector reduction |
-| ⬜ | [O0146](O0146-vector-tail.md) | Vector tails |
+| 🟡 | [O0146](O0146-vector-tail.md) | Vector tails |
 | ⬜ | [O0147](O0147-vector-width-cost-model.md) | Vector width by cost model |
 | ⬜ | [O0148](O0148-packed-width-selection.md) | Packed vs widening lanes |
 | ⬜ | [O0149](O0149-saturating-pack.md) | Saturating pack recognition |
