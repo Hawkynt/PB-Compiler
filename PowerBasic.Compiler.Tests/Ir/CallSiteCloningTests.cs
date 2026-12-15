@@ -6,9 +6,10 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class CallSiteCloningTests {
 
-  [TestCase(true)]
-  [TestCase(false)]
-  public void Range_GivenDifferentSmallArguments_ThenOnlyOwnedCallsShareASpecializedBody(bool ownsAbi) {
+  [TestCase(true, false)]
+  [TestCase(false, false)]
+  [TestCase(true, true)]
+  public void Range_GivenDifferentSmallArguments_ThenOnlyOwnedCallsShareASpecializedBody(bool ownsAbi, bool intervals) {
     var module = new IrModule("t") { OwnsProcedureAbi = ownsAbi };
     var n = new IrArgument(IrType.I16, 0, "n");
     var callee = module.AddFunction(new IrFunction("small", IrType.I16, [n]));
@@ -17,10 +18,17 @@ public sealed class CallSiteCloningTests {
     body.Append(new IrRet(body.Append(new IrSelect(test, new IrConstantInt(IrType.I16, 1),
       new IrConstantInt(IrType.I16, 2)))));
 
-    var caller = module.AddFunction(new IrFunction("main", IrType.Void));
+    var input = new IrArgument(IrType.I16, 0, "input");
+    var caller = module.AddFunction(new IrFunction("main", IrType.Void, [input]));
     var entry = caller.CreateBlock("entry");
-    var a = entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.I16, 3)]));
-    var b = entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.I16, 4)]));
+    IrValue smallA = new IrConstantInt(IrType.I16, 3);
+    IrValue smallB = new IrConstantInt(IrType.I16, 4);
+    if (intervals) {
+      smallA = entry.Append(new IrBinary(IrBinaryOp.And, input, smallA));
+      smallB = entry.Append(new IrBinary(IrBinaryOp.And, input, new IrConstantInt(IrType.I16, 7)));
+    }
+    var a = entry.Append(new IrCall(IrType.I16, callee, [smallA]));
+    var b = entry.Append(new IrCall(IrType.I16, callee, [smallB]));
     var c = entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.I16, 10)]));
     entry.Append(new IrRet());
 
@@ -100,8 +108,13 @@ public sealed class CallSiteCloningTests {
       Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
-  [Test]
-  public void Alias_GivenUnknownOffsetsIntoOneObject_ThenGuardedLoopCloneRetainsFallback() {
+  [TestCase(0, 2, true)]
+  [TestCase(0, 1, false)]
+  [TestCase(0, 0, false)]
+  [TestCase(65534, 0, true)]
+  [TestCase(65535, 0, false)]
+  public void Alias_GivenUnknownOffsetsIntoOneObject_ThenGuardedLoopCloneRetainsFallback(
+      int offsetA, int offsetB, bool disjoint) {
     var module = new IrModule("t") { OwnsProcedureAbi = true };
     var p = new IrArgument(IrType.Ptr, 0, "p");
     var q = new IrArgument(IrType.Ptr, 1, "q");
@@ -141,6 +154,17 @@ public sealed class CallSiteCloningTests {
     foreach (var function in module.Functions)
       Assert.That(IrVerifier.Verify(function), Is.Empty);
     Assert.That(CallSiteCloning.Run(module), Is.Zero);
+
+    // Evaluate the emitted predicate with concrete low offsets, including partial overlap and wrap.
+    // The branch must be selected by the actual IR arithmetic rather than a duplicate test formula.
+    var casts = entry.Instructions.OfType<IrCast>().Where(cast => cast.Op == IrCastOp.PtrToInt).ToArray();
+    Assert.That(casts, Has.Length.EqualTo(2));
+    casts[0].ReplaceAllUsesWith(new IrConstantInt(IrType.U16, offsetA));
+    casts[1].ReplaceAllUsesWith(new IrConstantInt(IrType.U16, offsetB));
+    Sccp.Run(caller);
+    SimplifyCfg.Run(caller);
+    var surviving = caller.AllInstructions.OfType<IrCall>().Single();
+    Assert.That(surviving.Callee, Is.SameAs(disjoint ? fastCall.Callee : callee));
   }
 
   [Test]
