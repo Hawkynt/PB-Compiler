@@ -118,7 +118,7 @@ public static class IrMiddleEndPipeline {
       (module, analyses) => IndirectCallPromotion.Run(module, analyses, callCostModel))
     .AddModuleAnalyzedWhen(includeModulePasses, "return-structure-reduction", ReturnStructureReduction.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "argstruct",
-      (module, analyses) => ArgumentStructureReduction.Run(module, analyses, callCostModel))
+      (module, analyses) => ArgumentStructureReduction.Run(module, analyses, callCostModel, dataLayoutTarget))
     .AddModuleAnalyzedWhen(includeModulePasses && optimizeForSpeed, "spec-devirt", SpeculativeDevirtualization.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-speed",
       module => Inliner.Run(module, optimizeForSpeed: true))
@@ -167,7 +167,8 @@ public static class IrMiddleEndPipeline {
       TargetCost? targetCost = null,
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
-      bool packVideoStores = true) {
+      bool packVideoStores = true,
+      int? pointerBits = null) {
     ArgumentNullException.ThrowIfNull(module);
 
     // A complete block of compiler-owned MOV-immediate stores contains no
@@ -179,6 +180,7 @@ public static class IrMiddleEndPipeline {
 
     Func<IrPassManager> pipeline = optimize
       ? () => Standard(optimizeForSpeed,
+          dataLayoutTarget: pointerBits is { } bits ? new IrDataLayoutTarget(bits) : null,
           arithmeticCostModel: arithmeticCostModel,
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
@@ -281,11 +283,13 @@ public static class IrMiddleEndPipeline {
       bool enableFpLookupTables = false,
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
-      bool portableRuntime = false) {
+      bool portableRuntime = false,
+      int? pointerBits = null) {
     ArgumentNullException.ThrowIfNull(module);
 
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
+          dataLayoutTarget: pointerBits is { } bits ? new IrDataLayoutTarget(bits) : null,
           recoverIntegerArithmetic: recoverIntegerArithmetic)
       : Legalize();
 
