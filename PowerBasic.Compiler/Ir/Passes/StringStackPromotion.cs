@@ -24,7 +24,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// The first slice handles the bounded builders whose exact byte count is already explicit in IR:
 /// <c>CHR$</c>, pooled literals, pairwise concatenation, O0352 literal append, and O0024 multi-concat.
 /// Stack objects are capped at 64 bytes on the 16-bit target. Signed numeric <c>STR$</c> also
-/// supports a private SSA lifetime ending in PRINT duplicates and a terminal free. Other dynamic
+/// supports private SSA lifetimes through branches and loops with proven PRINT/free ownership. Other dynamic
 /// lengths and handle-visible string variables remain heap handles.
 /// </para>
 ///
@@ -93,37 +93,33 @@ public static class StringStackPromotion {
 
     var reads = new List<IrCall>();
     var copies = new List<IrCall>();
-    IrCall? release = null;
+    var frees = new List<IrCall>();
+    var releases = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance);
     foreach (var user in producer.Users) {
-      if (user is not IrCall call || !ReferenceEquals(call.Parent, block))
+      if (user is not IrCall call || call.Parent?.Parent != function)
         return false;
       if (IsPrintOf(call, producer)) {
-        // A consuming direct print must be the only user of the owned value.
-        if (producer.Users.Count != 1)
-          return false;
         reads.Add(call);
+        releases.Add(call);
       } else if (call.Callee is IrFunction { Name: "rt_str_dup", IsDeclaration: true } && call.ArgCount == 1
           && ReferenceEquals(call.GetOperand(1), producer) && call.Users.Count == 1
-          && call.Users[0] is IrCall read && ReferenceEquals(read.Parent, block) && IsPrintOf(read, call)) {
+          && call.Users[0] is IrCall read && ReferenceEquals(read.Parent, call.Parent) && IsPrintOf(read, call)) {
         copies.Add(call);
         reads.Add(read);
       } else if (call.Callee is IrFunction { Name: "rt_str_free", IsDeclaration: true } && call.ArgCount == 1
-          && ReferenceEquals(call.GetOperand(1), producer) && release is null) {
-        release = call;
+          && ReferenceEquals(call.GetOperand(1), producer) && call.Users.Count == 0) {
+        frees.Add(call);
+        releases.Add(call);
       } else {
         return false;
       }
     }
 
-    if (reads.Count == 0 || (copies.Count > 0 && release is null))
+    var uses = new HashSet<IrInstruction>(reads, ReferenceEqualityComparer.Instance);
+    uses.UnionWith(copies);
+    uses.UnionWith(frees);
+    if (reads.Count == 0 || releases.Count == 0 || !ProveLifetime(entry, producer, uses, releases))
       return false;
-    // The local is immutable until its terminal free; no raw handle use can survive the rewrite.
-    if (release is not null) {
-      var order = block.Instructions.ToList();
-      var end = order.IndexOf(release);
-      if (copies.Any(copy => order.IndexOf(copy) >= end) || reads.Any(read => order.IndexOf(read) >= end))
-        return false;
-    }
 
     var at = 0;
     while (at < entry.Instructions.Count && entry.Instructions[at] is IrAlloca)
@@ -133,13 +129,54 @@ public static class StringStackPromotion {
     var format = Declare(module, "rt_str_i32_frame", IrType.I16, IrType.I32, IrType.Ptr);
     var length = block.InsertBefore(new IrCall(IrType.I16, format, [number, frame]), producer);
     foreach (var read in reads)
-      ReplaceNumericPrint(module, block, read, frame, length);
+      ReplaceNumericPrint(module, read.Parent!, read, frame, length);
 
     foreach (var copy in copies)
       copy.EraseFromParent();
-    release?.EraseFromParent();
+    foreach (var free in frees)
+      free.EraseFromParent();
     producer.EraseFromParent();
     return true;
+  }
+
+  /// <summary>
+  /// Checks the complete ownership lifetime using two states per reachable block. Re-entering the
+  /// producer while live would overwrite an earlier allocation; a read or release while dead would
+  /// observe the wrong instance. Loops which only borrow the live owner are harmless.
+  /// </summary>
+  private static bool ProveLifetime(IrBasicBlock entry, IrCall producer,
+      HashSet<IrInstruction> uses, HashSet<IrInstruction> releases) {
+    var pending = new Queue<(IrBasicBlock Block, bool IsLive)>();
+    var visited = new HashSet<(IrBasicBlock Block, bool IsLive)>();
+    var observed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance);
+    pending.Enqueue((entry, false));
+    var sawProducer = false;
+    while (pending.TryDequeue(out var state)) {
+      if (!visited.Add(state))
+        continue;
+      var isLive = state.IsLive;
+      foreach (var instruction in state.Block.Instructions) {
+        if (ReferenceEquals(instruction, producer)) {
+          if (isLive)
+            return false;
+          isLive = true;
+          sawProducer = true;
+        } else if (uses.Contains(instruction)) {
+          if (!isLive)
+            return false;
+          observed.Add(instruction);
+          if (releases.Contains(instruction))
+            isLive = false;
+        }
+      }
+      var successors = state.Block.Successors.ToList();
+      if (successors.Count == 0 && isLive)
+        return false;
+      foreach (var successor in successors)
+        pending.Enqueue((successor, isLive));
+    }
+    // Do not rewrite an unreachable user whose lifetime was never checked.
+    return sawProducer && observed.SetEquals(uses);
   }
 
   private static bool IsPrintOf(IrCall call, IrValue value)
