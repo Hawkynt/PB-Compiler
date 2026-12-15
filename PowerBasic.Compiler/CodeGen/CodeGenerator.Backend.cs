@@ -259,6 +259,7 @@ public sealed partial class CodeGenerator {
     // register there rather than saving anything; only a 16-bit target profits from word storage.
     var narrowestStorageBits = this.Has32BitCpu ? 32 : 16;
     var definedBefore = module.Functions.Where(f => !f.IsDeclaration).Select(f => f.Name).ToList();
+    this._layoutOutliningActive = this.CanTrialLayoutOutlining;
     IrMiddleEndPipeline.RunNativeModule(module,
       optimize: this.Optimize,
       optimizeForSpeed: this.OptimizeSpeed,
@@ -269,7 +270,10 @@ public sealed partial class CodeGenerator {
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
       packVideoStores: model.PackVideoStores,
-      legalizeQwords: true);
+      legalizeQwords: true,
+      deferColdOutlining: this._layoutOutliningActive);
+    if (this._layoutOutliningActive)
+      this.PrepareLayoutOutlining(module);
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the
@@ -647,11 +651,13 @@ public sealed partial class CodeGenerator {
   /// <summary>Emits the module body from the back end, ending in the implicit END the direct path also emits.</summary>
   private void EmitBackendMain() {
     var machine = this._backendMain!;
+    var layoutStart = this.BeginLayoutCaller();
     X86ProductionEmitter.EmitFunction(this._asm, machine, [], 0, this.CalleeLabel, this.DataCellOf,
       asm => {
         asm.Mov(Asm.Reg.AL, (Asm.Imm)0);
         asm.Jmp(this._rt.Exit);
       }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm);
+    this.EndLayoutCaller("main", layoutStart);
     this._backendEmittedNames.Add("main");
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
@@ -1233,7 +1239,8 @@ public sealed partial class CodeGenerator {
     var paramBytes = this.LayoutFrame(proc);       // assigns each parameter its [BP+offset]
     if (this.Optimize && this.Cpu486)
       asm.AlignCode(16);
-    asm.MarkLabel(this.ProcLabelOf(proc));
+    var entryLabel = this.ProcLabelOf(proc);
+    asm.MarkLabel(entryLabel);
     var paramOffsets = proc.Parameters.Select(p => p.Offset).ToArray();
     IReadOnlyList<Asm.Reg>? irLayoutSpills = null;   // set where the layout comes from the IR signature
     // ...but a source parameter is not always ONE IR argument. A pb36 delegate is four, because eight
@@ -1270,6 +1277,7 @@ public sealed partial class CodeGenerator {
     X86ProductionEmitter.EmitFunction(asm, machine, paramOffsets, calleeCleanupBytes, this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
       emitInlineAsm: this.EmitRoutedInlineAsm);
+    this.EndLayoutCaller(IrLowering.IrNameOf(proc), entryLabel);
     this._backendEmittedNames.Add(proc.Name);
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();

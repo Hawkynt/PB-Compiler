@@ -209,22 +209,33 @@ public static class Driver {
         return 1;
       }
 
-      var generator = new CodeGenerator(model) {
-        CheckBounds = checkBounds,
-        CheckNumeric = checkNumeric,
-        CheckOverflow = checkOverflow,
-        CheckStack = checkStack,
-        OptimizeSpeed = optimizeSpeed,
-      };
-      if (optimize is { } opt)
-        generator.Optimize = opt;
+      CodeGenerator CreateGenerator(SemanticModel bound) {
+        var result = new CodeGenerator(bound) {
+          CheckBounds = checkBounds,
+          CheckNumeric = checkNumeric,
+          CheckOverflow = checkOverflow,
+          CheckStack = checkStack,
+          OptimizeSpeed = optimizeSpeed,
+        };
+        if (optimize is { } opt)
+          result.Optimize = opt;
+        return result;
+      }
+
+      var generator = CreateGenerator(model);
+      byte[] EmitStandalone(bool emitCom) {
+        var result = CodeGenerator.CompileLayoutAwareDos(generator,
+          () => CreateGenerator(Binder.Bind(unit, dialect)), emitCom);
+        generator = result.Generator;
+        return result.Image;
+      }
 
       if (dumpStage == "--emit-com") {
         if (model.MetaStatements.Any(m => m.Command == "LINK")) {
           stderr.WriteLine("error: COM output cannot use $LINK; DOS COM has no relocation table (use EXE)");
           return 1;
         }
-        var com = generator.EmitCom();
+        var com = EmitStandalone(true);
         if (generator.Errors.Count > 0) {
           foreach (var error in generator.Errors)
             stderr.WriteLine($"error: {error}");
@@ -261,13 +272,14 @@ public static class Driver {
             stderr.WriteLine("error: COM output cannot use $LINK; DOS COM has no relocation table (use EXE)");
             return 1;
           }
-          var image = generator.EmitCom();
+          var image = EmitStandalone(true);
           if (image.Length == 0 && generator.Errors.Count == 0)
             return 1;
         } else {
           if (!TryLoadLinkTargets(model, [.. linkPaths, sourceDir], stderr, out var units, out var libraries))
             return 1;
-          var image = generator.EmitExecutable(units, libraries);
+          var image = units.Count == 0 && libraries.Count == 0
+            ? EmitStandalone(false) : generator.EmitExecutable(units, libraries);
           if (image.Length == 0 && generator.Errors.Count == 0)
             return 1;
         }
@@ -296,12 +308,13 @@ public static class Driver {
           stderr.WriteLine("error: COM output cannot use $LINK; DOS COM has no relocation table (use EXE)");
           return 1;
         }
-        artifact = generator.EmitCom();
+        artifact = EmitStandalone(true);
         output ??= Path.ChangeExtension(source, ".COM");
       } else {
         if (!TryLoadLinkTargets(model, [.. linkPaths, sourceDir], stderr, out var units, out var libraries))
           return 1;
-        artifact = generator.EmitExecutable(units, libraries);
+        artifact = units.Count == 0 && libraries.Count == 0
+          ? EmitStandalone(false) : generator.EmitExecutable(units, libraries);
         var isChain = model.MetaStatements.Any(m => m.Command == "COMPILE"
           && m.Arguments is [{ } chainTarget, ..] && chainTarget.Text.Equals("CHAIN", StringComparison.OrdinalIgnoreCase));
         // an optimized self-contained program is written as a flat COM (CodeGenerator.Container), and

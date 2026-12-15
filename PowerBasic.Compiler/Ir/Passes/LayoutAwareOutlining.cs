@@ -4,8 +4,13 @@ namespace PowerBasic.Compiler.Ir.Passes;
 public readonly record struct IrCodeSpan(ulong Start, ulong Length) {
   internal bool IsValid => this.Length != 0 && this.Length - 1 <= ulong.MaxValue - this.Start;
 
-  internal bool Fits(ulong boundaryBytes)
-    => this.IsValid && this.Length <= boundaryBytes - this.Start % boundaryBytes;
+  // For a boundary divisible by the load alignment, the possible phases have offsets
+  // r, r + alignment, ..., boundary - alignment + r, where r = Start % alignment.
+  internal bool FitsEveryPhase(int loadAlignmentBytes)
+    => this.IsValid && this.Length <= (ulong)loadAlignmentBytes - this.Start % (ulong)loadAlignmentBytes;
+
+  internal bool CrossesEveryPhase(int boundaryBytes, int loadAlignmentBytes)
+    => this.IsValid && this.Length > (ulong)boundaryBytes - this.Start % (ulong)loadAlignmentBytes;
 }
 
 /// <summary>Current and predicted placement of the hot function before and after extraction.</summary>
@@ -25,13 +30,20 @@ public static class LayoutAwareOutlining {
     ArgumentOutOfRangeException.ThrowIfNegativeOrZero(boundaryBytes);
     ArgumentNullException.ThrowIfNull(predictLayout);
 
-    var boundary = (ulong)boundaryBytes;
     return ColdCodeOutlining.Run(module, (function, blocks, liveIns) =>
       predictLayout(function, blocks, liveIns) is { } layout
-      && layout.Before.IsValid
-      && layout.After.IsValid
-      && layout.After.Length < layout.Before.Length
-      && !layout.Before.Fits(boundary)
-      && layout.After.Fits(boundary));
+      && EnablesFit(layout, boundaryBytes, boundaryBytes));
+  }
+
+  /// <summary>Prices actual or predicted placement, conservatively across every possible load phase.</summary>
+  internal static bool EnablesFit(IrOutlineLayout layout, int boundaryBytes, int loadAlignmentBytes) {
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(boundaryBytes);
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(loadAlignmentBytes);
+    if (boundaryBytes % loadAlignmentBytes != 0)
+      throw new ArgumentOutOfRangeException(nameof(loadAlignmentBytes), "must divide the fit boundary");
+
+    return layout.After.Length < layout.Before.Length
+      && layout.Before.CrossesEveryPhase(boundaryBytes, loadAlignmentBytes)
+      && layout.After.FitsEveryPhase(loadAlignmentBytes);
   }
 }
