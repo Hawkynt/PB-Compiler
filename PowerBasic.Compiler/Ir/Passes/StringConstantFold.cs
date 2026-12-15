@@ -80,30 +80,29 @@ public static class StringConstantFold {
     // O0303 shares this late module phase because it also materializes pooled literal bytes after the
     // function pipeline has exposed every formatted field whose scaled value is constant.
     var folded = FormattedPrintSpecialization.Run(module);
-    foreach (var function in module.Functions.ToList()) {
-      if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
-        continue;
-      // to a fixpoint per function: folding `"a" + "b"` makes a literal that the enclosing
-      // `+ "c"` can then fold with, and the chain is left-leaning so one sweep sees only the innermost
-      for (var sweep = 0; sweep < 8; ++sweep) {
-        var changes = FoldOnce(module, function) + FoldFactObservations(module, function);
-        if (changes == 0)
-          break;
-        folded += changes;
-      }
-    }
+    // The function pipeline owns the analysis cache. Invalidate between literal rewrites and
+    // fact queries, and again after fact rewrites: both can change ownership and reaching memory.
+    var pipeline = new IrFunctionPassPipeline()
+      .Add("strfold-literals", (function, _) => Result(FoldOnce(module, function)))
+      .Add("strfold-facts", (function, analyses) => Result(FoldFactObservations(module, function, analyses)));
+    foreach (var function in module.Functions.ToList())
+      if (!function.IsDeclaration)
+        folded += pipeline.RunToFixpoint(function, maxIterations: 8);
     return folded;
   }
 
+  private static IrPassResult Result(int changes)
+    => changes == 0 ? IrPassResult.Unchanged : IrPassResult.Changed(changes);
+
   /// <summary>Spend the shared domain after the existing cheaper literal and ownership rewrites.</summary>
-  private static int FoldFactObservations(IrModule module, IrFunction function) {
+  private static int FoldFactObservations(IrModule module, IrFunction function, IrAnalysisManager analyses) {
     var candidates = function.AllInstructions.OfType<IrCall>().Where(static call =>
       call.Callee is IrFunction { IsDeclaration: true, Name: "rt_str_len" or "rt_str_len_borrow"
         or "rt_str_asc" or "rt_str_left" or "rt_str_right" or "rt_str_mid" or "rt_str_mid2"
         or "rt_str_compare" or "rt_str_compare_eq" or "rt_str_instr" or "rt_str_instr_start" }).ToList();
     if (candidates.Count == 0)
       return 0;
-    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Strings);
+    var facts = analyses.Get(IrAnalyses.Strings);
     var scalar = new List<(IrCall Call, long Value, int[] Consumed)>();
     var slices = new List<(IrCall Call, string Bytes)>();
     foreach (var call in candidates) {

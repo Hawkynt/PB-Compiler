@@ -33,9 +33,13 @@ public static class ConstantInstrSpecialization {
         call.Callee is IrFunction { IsDeclaration: true, Name: "rt_str_instr" or "rt_str_instr_start" }).ToList();
       if (candidates.Count == 0)
         continue;
+      // Each candidate is a separate transform: the executor invalidates the shared facts after
+      // a successful rewrite before the next candidate reads ownership or reaching definitions.
+      var pipeline = new IrFunctionPassPipeline();
       foreach (var call in candidates)
-        // Recreate after a rewrite: ownership and use-lists are part of the proof.
-        rewritten += TryRewrite(module, call, new IrAnalysisManager(function)) ? 1 : 0;
+        pipeline.Add("instr-specialization", (_, analyses) =>
+          TryRewrite(module, call, analyses) ? IrPassResult.Changed(1) : IrPassResult.Unchanged);
+      rewritten += pipeline.Run(function);
     }
     return rewritten;
   }
