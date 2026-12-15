@@ -130,6 +130,62 @@ public sealed class BackendPagedArrayTests {
     Assert.That(image, Is.Not.Empty);
   }
 
+  [TestCase("HUGE", false)]
+  [TestCase("HUGE", true)]
+  [TestCase("VIRTUAL", false)]
+  [TestCase("VIRTUAL", true)]
+  [TestCase("EMS", false)]
+  [TestCase("EMS", true)]
+  [TestCase("XMS", false)]
+  [TestCase("XMS", true)]
+  public void Execute_GivenPagedValues_WhenPreservedAcrossBoundaries_ThenPrefixAndBoundsSurvive(
+      string arrayClass, bool optimize) {
+    var source = $"""
+      DIM {arrayClass} a(1 TO 17000) AS LONG
+      DIM {arrayClass} b(1 TO 3) AS LONG
+      a(1) = 11
+      a(4096) = 22
+      a(4097) = 33
+      a(16385) = 44
+      a(17000) = 55
+      b(2) = 99
+      REDIM PRESERVE a(1 TO 18000)
+      PRINT a(1); a(4096); a(4097); a(16385); a(17000); a(18000)
+      PRINT LBOUND(a); UBOUND(a); b(2)
+      REDIM PRESERVE a(1 TO 4097)
+      PRINT a(4097); UBOUND(a)
+      REDIM PRESERVE a(1 TO 17000)
+      PRINT a(4097); a(16385); a(17000); b(2)
+      """;
+    var generator = new CodeGenerator(Bind(source)) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(
+      " 11  22  33  44  55  0 | 1  18000  99 | 33  4097 | 33  0  0  99 |"));
+  }
+
+  [TestCase("HUGE")]
+  [TestCase("VIRTUAL")]
+  public void Execute_GivenOddByteArray_WhenShrunkAndRegrown_ThenRemovedBytesAreZero(string arrayClass) {
+    var source = $"""
+      DIM {arrayClass} a(1 TO 5) AS BYTE
+      a(3) = 37
+      a(4) = 48
+      a(5) = 59
+      REDIM PRESERVE a(1 TO 3)
+      REDIM PRESERVE a(1 TO 5)
+      PRINT a(3); a(4); a(5)
+      ERASE a
+      REDIM PRESERVE a(2 TO 4)
+      PRINT LBOUND(a); UBOUND(a); a(3)
+      """;
+    var generator = new CodeGenerator(Bind(source)) { Optimize = true };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(" 37  0  0 | 2  4  0 |"));
+  }
+
   /// <summary>
   /// The boundary of what lowers, pinned so widening it stays a deliberate act. Each of these is a
   /// shape the direct emitter refused too, or one whose descriptor the lowering cannot model - and a
@@ -139,8 +195,6 @@ public sealed class BackendPagedArrayTests {
     "rank above one: the direct emitter reports it unsupported")]
   [TestCase("DIM HUGE h(0 TO 9) AS STRING\nh(0) = \"x\"",
     "a string element is a heap handle, not storage")]
-  [TestCase("DIM HUGE h(0 TO 9) AS LONG\nREDIM PRESERVE h(0 TO 19)",
-    "PRESERVE would have to copy between two segment-stepped blocks")]
   [TestCase("DIM EMS e(0 TO 9) AS LONG\ne(0) = 1\nERASE e",
     "ERASE of an EMS array reclaims it as a heap block on the direct path")]
   [TestCase("DIM HUGE h(0 TO 9) AS LONG\nCALL Bump(h(0))\nSUB Bump(BYREF n AS LONG)\n n = n + 1\nEND SUB",
