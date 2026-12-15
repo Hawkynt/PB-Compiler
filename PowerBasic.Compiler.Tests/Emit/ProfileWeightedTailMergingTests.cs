@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -106,6 +107,42 @@ public sealed class ProfileWeightedTailMergingTests {
       }));
       Assert.That(linked.Fragments.Single(fragment => fragment.BlockId == 2).Successors, Is.EqualTo(new[] { 1 }));
     });
+  }
+
+  [TestCase(0)]
+  [TestCase(1)]
+  public void Execute_GivenEitherColdArm_WhenMerged_ThenOutputMatchesUnmergedImage(int selector) {
+    var main = new PbuFile {
+      Name = "CALLER",
+      Code = [0xB8, (byte)selector, 0, 0x09, 0xC0, 0xE8, 0, 0,
+        0x88, 0xC2, 0x80, 0xC2, 0x30, 0xB4, 2, 0xCD, 0x21, 0xB8, 0, 0x4C, 0xCD, 0x21],
+    };
+    main.Imports.Add(new("Work", 0));
+    main.Fixups.Add(new(6, PbuFixupKind.ImportCall, 0));
+    var unit = ReturnTails();
+    var baselineLinker = new Linker();
+    baselineLinker.AddUnit(unit);
+    var optimizedLinker = new Linker();
+    optimizedLinker.AddUnit(unit);
+    optimizedLinker.UsePostLinkProfile(Profile(1, 1));
+    var baseline = baselineLinker.Link(main);
+    var optimized = optimizedLinker.Link(main);
+    var baselineRun = Run(baseline);
+    var optimizedRun = Run(optimized);
+
+    Assert.Multiple(() => {
+      Assert.That(optimized.Code.Length, Is.LessThan(baseline.Code.Length));
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output, Is.EqualTo("7"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+
+    static Cpu8086 Run(LinkedImage image) {
+      var writer = new MzExeWriter(image.Code);
+      writer.SetStackAfterImage(256);
+      return Cpu8086.Run(writer.ToArray());
+    }
   }
 
   private static LinkedImage Link(PbuFile unit, PostLinkProfile profile) {
