@@ -110,6 +110,91 @@ public sealed class O0058RegisterAllocationTests {
       "the whole parameter is stored before its low/high words are consumed by DX:AX return staging");
   }
 
+
+  [TestCase(386, true, true, true)]
+  [TestCase(486, true, true, true)]
+  [TestCase(86, true, true, false)]
+  [TestCase(386, false, true, false)]
+  [TestCase(386, true, false, false)]
+  public void Select_GivenTwoLongArrayRecurrences_WhenTargetSelected_ThenUsesExpectedWidth(
+      int cpu, bool optimize, bool speed, bool native) {
+    var fn = new IrFunction("F", IrType.I32, []);
+    var entry = fn.CreateBlock("entry");
+    var head = fn.CreateBlock("head");
+    var body = fn.CreateBlock("body");
+    var exit = fn.CreateBlock("exit");
+    var array = new IrGlobalVariable("g.a", IrType.I32) { Count = 4 };
+    new IrBuilder(entry).Br(head);
+    var loop = new IrBuilder(head);
+    var counter = loop.Phi(IrType.I16);
+    var sum = loop.Phi(IrType.I32);
+    var xor = loop.Phi(IrType.I32);
+    loop.CondBr(loop.Cmp(IrCmpPred.Slt, counter, IrBuilder.ConstI16(4)), body, exit);
+    var latch = new IrBuilder(body);
+    var element = latch.Load(IrType.I32, latch.Gep(array, counter, IrType.I32));
+    var nextSum = latch.Add(sum, element);
+    var nextXor = latch.Xor(xor, element);
+    var nextCounter = latch.Add(counter, IrBuilder.ConstI16(1));
+    latch.Br(head);
+    counter.AddIncoming(IrBuilder.ConstI16(0), entry);
+    counter.AddIncoming(nextCounter, body);
+    sum.AddIncoming(IrBuilder.ConstI32(0), entry);
+    sum.AddIncoming(nextSum, body);
+    xor.AddIncoming(IrBuilder.ConstI32(0), entry);
+    xor.AddIncoming(nextXor, body);
+    var finish = new IrBuilder(exit);
+    finish.Ret(finish.Add(sum, xor));
+
+    var target = new SelectionTarget(CpuLevel: cpu, Optimize: optimize, OptimizeSpeed: speed);
+    var machine = InstructionSelector.TrySelect(fn, out var reason, target);
+
+    Assert.That(machine, Is.Not.Null, $"selection declined: {reason}");
+    var instructions = machine!.AllInstructions.ToList();
+    Assert.Multiple(() => {
+      Assert.That(instructions.Any(instruction => instruction.Opcode == MOpcode.Mov
+        && instruction.Operands is [MOperand.Register { Reg.Size: MRegSize.Dword }, MOperand.Memory]),
+        Is.EqualTo(native), "the array element is captured at its load");
+      Assert.That(instructions.Any(instruction => instruction.Opcode == MOpcode.Xor
+        && instruction.Operands[0] is MOperand.Register { Reg.Size: MRegSize.Dword }),
+        Is.EqualTo(native));
+      Assert.That(instructions.Any(instruction => instruction.Opcode == MOpcode.Adc),
+        Is.EqualTo(!native));
+    });
+
+    MachineScheduler.Schedule(machine);
+    var allocation = LinearScanAllocator.Allocate(machine, target, out var allocationReason);
+    Assert.That(allocation, Is.Not.Null, $"allocation declined: {allocationReason}");
+  }
+
+  [Test]
+  public void Select_GivenNativeArgumentEnteringPairPhi_ThenBridgeIsInPredecessor() {
+    var argument = new IrArgument(IrType.I32, 0);
+    var flag = new IrArgument(IrType.I16, 1);
+    var fn = new IrFunction("F", IrType.I32, [argument, flag]);
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    var branch = new IrBuilder(entry);
+    branch.CondBr(branch.Cmp(IrCmpPred.Eq, flag, IrBuilder.ConstI16(0)), left, right);
+    new IrBuilder(left).Br(join);
+    new IrBuilder(right).Br(join);
+    var finish = new IrBuilder(join);
+    var phi = finish.Phi(IrType.I32);
+    phi.AddIncoming(argument, left);
+    phi.AddIncoming(IrBuilder.ConstI32(0), right);
+    finish.Ret(phi);
+
+    var machine = InstructionSelector.TrySelect(fn, out var reason, _speed386);
+
+    Assert.That(machine, Is.Not.Null, $"selection declined: {reason}");
+    var instructions = machine!.Blocks.Single(block => block.Label == "left").Instructions;
+    var bridge = instructions.FindIndex(instruction => instruction.Opcode == MOpcode.Mov
+      && instruction.Operands[0] is MOperand.StackSlot { Size: MRegSize.Dword });
+    Assert.That(bridge, Is.GreaterThanOrEqualTo(0));
+    Assert.That(bridge, Is.LessThan(instructions.FindIndex(instruction => instruction.IsTerminator)));
+  }
+
   private static IrFunction IdentityFunction() {
     var argument = new IrArgument(IrType.I32, 0);
     var fn = new IrFunction("F", IrType.I32, [argument]);
