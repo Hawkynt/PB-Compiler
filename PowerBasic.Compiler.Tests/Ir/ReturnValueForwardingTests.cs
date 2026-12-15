@@ -12,20 +12,20 @@ namespace PowerBasic.Compiler.Tests.Ir;
 public sealed class ReturnValueForwardingTests {
 
   private const string _SOURCE = """
-    DECLARE FUNCTION Choose$(BYVAL mode%, BYVAL seed$)
-    PRINT "["; Choose$(0, "a"); "]"
-    PRINT "["; Choose$(1, "b"); "]"
-    PRINT "["; Choose$(2, "c"); "]"
+    DECLARE FUNCTION PickResult$(BYVAL mode%, BYVAL seed$)
+    PRINT "["; PickResult$(0, "a"); "]"
+    PRINT "["; PickResult$(1, "b"); "]"
+    PRINT "["; PickResult$(2, "c"); "]"
     END
-    FUNCTION Choose$(BYVAL mode%, BYVAL seed$) NOINLINE
+    FUNCTION PickResult$(BYVAL mode%, BYVAL seed$) NOINLINE
       DIM scratch AS STRING
       scratch = seed$ + "!"
       IF mode% = 0 THEN EXIT FUNCTION
-      Choose$ = "old"
+      PickResult$ = "old"
       IF mode% = 1 THEN
-        Choose$ = scratch
+        PickResult$ = scratch
       ELSE
-        Choose$ = seed$ + "?"
+        PickResult$ = seed$ + "?"
       END IF
     END FUNCTION
     """;
@@ -42,7 +42,7 @@ public sealed class ReturnValueForwardingTests {
   public void Promote_GivenPrivateStringResultOnMultipleExits_ThenEachReturnUsesItsReachingHandle(bool optimize) {
     var module = IrLowering.TryLowerModule(Bind(), out var why);
     Assert.That(module, Is.Not.Null, $"lowering declined: {why}");
-    var fn = module!.FindFunction("Choose")!;
+    var fn = module!.FindFunction("PickResult")!;
     Assert.That(fn.AllInstructions.OfType<IrAlloca>(), Is.Not.Empty,
       "the lowering must expose the result cell before promotion");
 
@@ -80,7 +80,7 @@ public sealed class ReturnValueForwardingTests {
     var generator = new CodeGenerator(Bind()) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
-    Assert.That(generator.BackendRoutedNames, Does.Contain("Choose"),
+    Assert.That(generator.BackendRoutedNames, Does.Contain("PickResult"),
       "the return channel under test must be selected by the back end");
     var run = Cpu8086.Run(image);
     Assert.Multiple(() => {
