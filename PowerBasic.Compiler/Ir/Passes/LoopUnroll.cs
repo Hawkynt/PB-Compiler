@@ -49,7 +49,7 @@ public static class LoopUnroll {
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
-  public static int Run(IrFunction fn, bool runtimeUnrolling = true) {
+  public static int Run(IrFunction fn, bool runtimeUnrolling = true, bool interleaveLoads = false) {
     if (fn.HasErrorHandler)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
 
@@ -60,11 +60,11 @@ public static class LoopUnroll {
     foreach (var header in fn.Blocks.ToList()) {
       if (header.IsSourceEmptyLoopHeader)
         continue;
-      if (Match(fn, header) is { } loop && TryUnroll(fn, loop)) {
+      if (Match(fn, header) is { } loop && TryUnroll(fn, loop, interleaveLoads && !fn.HasInlineAsm)) {
         ++unrolled;
         continue;
       }
-      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
+      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime, interleaveLoads && !fn.HasInlineAsm))
         ++unrolled;
     }
     return unrolled;
@@ -302,7 +302,7 @@ public static class LoopUnroll {
     block.Append(new IrBr(target));
   }
 
-  private static bool TryUnroll(IrFunction fn, Loop loop) {
+  private static bool TryUnroll(IrFunction fn, Loop loop, bool interleaveLoads) {
     var phis = loop.Header.Instructions.OfType<IrPhi>().ToList();
 
     // each phi's value at the start of the iteration about to be cloned
@@ -319,6 +319,8 @@ public static class LoopUnroll {
     // also makes the value after the fully-unrolled loop a literal.
     var counterValue = loop.CounterInit.Value;
 
+    var interleave = interleaveLoads && LoopInterleaving.CanInterleave(loop.Body);
+    IReadOnlyList<IrBasicBlock>? previousCopy = null;
     IrBasicBlock? first = null, previousLatch = null;
     for (var trip = 0; trip < loop.Trips; ++trip) {
       current[loop.Counter] = new IrConstantInt(loop.Counter.Type, counterValue);
@@ -333,6 +335,14 @@ public static class LoopUnroll {
       if (previousLatch is not null)
         Retarget(previousLatch, clones[loop.Body[0]]);
       previousLatch = clones[loop.Latch];
+      if (interleave) {
+        var copy = loop.Body.Select(b => clones[b]).ToArray();
+        if (previousCopy is not null) {
+          LoopInterleaving.TryInterleave(previousCopy, copy);
+          previousCopy = null;
+        } else
+          previousCopy = copy;
+      }
 
       // what each phi carries into the NEXT iteration is what this copy computed for it, which is
       // the clone of the value the latch edge named
@@ -380,7 +390,7 @@ public static class LoopUnroll {
   /// each copy.
   /// </para>
   /// </summary>
-  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop) {
+  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, bool interleaveLoads) {
     if (loop.Header.Terminator is not IrCondBr headerBranch)
       return false;
 
@@ -459,6 +469,8 @@ public static class LoopUnroll {
     foreach (var phi in loop.Phis)
       current[phi] = mainPhis[phi];
 
+    var interleave = interleaveLoads && LoopInterleaving.CanInterleave(loop.Body);
+    IReadOnlyList<IrBasicBlock>? previousCopy = null;
     IrBasicBlock? firstCopy = null, previousLatch = null;
     for (var copy = 0; copy < _RUNTIME_FACTOR; ++copy) {
       var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
@@ -470,6 +482,14 @@ public static class LoopUnroll {
       if (previousLatch is not null)
         Retarget(previousLatch, clones[loop.Body[0]]);
       previousLatch = clones[loop.Latch];
+      if (interleave) {
+        var blocks = loop.Body.Select(b => clones[b]).ToArray();
+        if (previousCopy is not null) {
+          LoopInterleaving.TryInterleave(previousCopy, blocks);
+          previousCopy = null;
+        } else
+          previousCopy = blocks;
+      }
 
       // what this copy hands the next one is its clone of the value the latch edge named
       foreach (var phi in loop.Phis)
