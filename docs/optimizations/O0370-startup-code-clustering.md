@@ -26,3 +26,40 @@ of the initialization itself.
 - Placeable fragments ([O0360](O0360-basic-block-fragments.md)).
 - It pairs with [O0371](O0371-steady-state-clustering.md): separating the two
   phases is one decision with two names.
+
+## Requirements and acceptance
+
+- **Must:** accept separate startup and steady-state observations against the
+  stable block identities used by O0276. A positive startup count and no positive
+  steady-state count identify a startup-only block in the supplied profile.
+- **Must:** keep block #0 first, and pack the remaining startup-only blocks
+  immediately after it within each relocatable function. Preserve relative order
+  within each phase, using the existing weighted layout when it improves
+  fall-through. Phase separation takes priority over that weighted objective.
+- **Must:** require positive steady-state evidence in the same function before
+  separating phases; blocks seen in both phases or neither are not startup-only.
+  Zero counts are not evidence. Unmarked profiles retain existing behavior.
+- **Must:** retain all blocks, successors, exports and fixups through O0360's
+  existing rewriter; never move opaque code or guess missing block boundaries.
+- **Should:** accept phase-separated instruction-pointer samples through the
+  existing address attribution API, retaining aggregate block and edge counts.
+- **Could:** measure startup page/cache traffic on representative programs.
+- **Won't:** infer program phases from ordinary heat alone, split function regions
+  across the image, add a profiler or change the PBU format in this pass.
+  Sampling is evidence of observed behavior, not proof of execution frequency.
+
+### Given / When / Then
+
+- Given interleaved startup-only and steady-state fragments, when linking with
+  phase observations, then startup-only fragments are contiguous after entry,
+  terminal branches are regenerated and entry exports stay valid.
+- Given shared, unobserved, zero-count or startup-only observations without a
+  steady-state comparison, when planning, then no unsupported phase placement
+  is introduced.
+- Given a baseline linked image and samples separated by execution phase, when
+  attributing them, then both stable phase counts and ordinary aggregate counts
+  are retained, and malformed sample offsets are rejected.
+
+Reference: [Microsoft PGO basic block optimization](https://learn.microsoft.com/en-us/cpp/build/profile-guided-optimizations)
+describes temporal locality of code pages. The implementation uses the existing
+repository planner and rewriter; no external implementation code is reused.
