@@ -14,6 +14,9 @@ public sealed partial class Assembler {
   /// </summary>
   public bool EnableSchedule { get; set; }
 
+  /// <summary>Optional target profitability model for decode placement; null preserves the legacy schedule.</summary>
+  public TargetCost? ScheduleCost { get; set; }
+
   /// <summary>
   /// A recorded instruction's data dependencies: which word registers, flags, and memory it reads
   /// and writes.
@@ -131,13 +134,25 @@ public sealed partial class Assembler {
       var count = j - i;
       if (count >= 3) {
         var window = recs.GetRange(i, count);
-        var order = InlineAsmScheduler.ScheduleByDependency(count,
-          (a, b) => Conflicts(window[a], window[b]), a => window[a].TouchesMemory);
+        var order = this.ScheduleWindow(window);
         if (order != null)
           this.PermuteWindow(window, order);
       }
       i = j;
     }
+  }
+
+  private int[]? ScheduleWindow(List<SchedInstr> window) {
+    bool Depends(int a, int b) => Conflicts(window[a], window[b]);
+    bool TouchesMemory(int a) => window[a].TouchesMemory;
+
+    var order = InlineAsmScheduler.ScheduleByDependency(window.Count, Depends, TouchesMemory);
+    if (this.ScheduleCost is not { DecodeWidth: > 1 } cost)
+      return order;
+
+    var shapes = window.Select(w => DecodePlacement.Classify(cost, this._buffer[w.Start], w.Length,
+      w.MemRead, w.MemWrite)).ToArray();
+    return DecodePlacement.PreferSchedule(cost, shapes, Depends, TouchesMemory, order);
   }
 
   private static bool RangeHasFixup(HashSet<int> fixups, int start, int length) {
