@@ -351,6 +351,45 @@ public sealed class LookupTableGenerationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void ExtendedFunction_GivenAValueBeyondBinary64_ThenRawBitsSurviveTypedStorage(bool llvmPolicy) {
+    var module = new IrModule("test");
+    var x = new IrArgument(IrType.U8, 0, "x");
+    var fn = module.AddFunction(new IrFunction("extended", IrType.F80, [x]));
+    var body = fn.CreateBlock("entry");
+    IrValue v = body.Append(new IrCast(IrCastOp.UIToFP, x, IrType.F80));
+    // Keep an input dependency without rounding away the lowest significand bit.
+    v = body.Append(new IrBinary(IrBinaryOp.FMul, v, new IrConstantFloat(IrType.F80, 0)));
+    v = body.Append(new IrBinary(IrBinaryOp.FAdd, v, IrConstantFloat.FromFloat80Bits(0x3fff, 0x8000000000000001UL)));
+    for (var i = 0; i < 3; ++i)
+      v = body.Append(new IrBinary(IrBinaryOp.FMul, v, new IrConstantFloat(IrType.F80, 1)));
+    body.Append(new IrRet(v));
+
+    var input = new IrArgument(IrType.U8, 0, "input");
+    var caller = module.AddFunction(new IrFunction("caller", IrType.F80, [input]));
+    var entry = caller.CreateBlock("entry");
+    var first = entry.Append(new IrCall(IrType.F80, fn, [input]));
+    var second = entry.Append(new IrCall(IrType.F80, fn, [input]));
+    entry.Append(new IrRet(entry.Append(new IrBinary(IrBinaryOp.FAdd, first, second))));
+
+    Assert.That(LookupTableGeneration.Run(module, null, true, llvmPolicy), Is.EqualTo(llvmPolicy ? 1 : 0));
+    if (!llvmPolicy)
+      return;
+    var table = module.FindGlobal(".lut.extended")!;
+    var expected = new IrFloat80(0x3fff, 0x8000000000000001UL);
+    var restored = IrUnitFile.Read(IrUnitFile.Write(module)).FindGlobal(table.Name)!;
+    var linked = IrModuleLinker.Link(module, []).FindGlobal(table.Name)!;
+    Assert.Multiple(() => {
+      Assert.That(table.ExtendedValues, Is.EqualTo(Enumerable.Repeat(expected, 256)));
+      Assert.That(restored.ExtendedValues, Is.EqualTo(table.ExtendedValues));
+      Assert.That(linked.ExtendedValues, Is.EqualTo(table.ExtendedValues));
+      Assert.That(LlvmEmitter.Emit(module), Does.Contain("x86_fp80 0xK3FFF8000000000000001").IgnoreCase);
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+      Assert.That(caller.AllInstructions.OfType<IrCall>(), Is.Empty);
+    });
+  }
+
   private static IrFunction AddByteTransform(IrModule module, string name) {
     var x = new IrArgument(IrType.U8, 0, "x");
     var transform = module.AddFunction(new IrFunction(name, IrType.U8, [x]));
