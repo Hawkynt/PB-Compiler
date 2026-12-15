@@ -112,6 +112,45 @@ public sealed class ShutdownCodeIsolationTests {
   }
 
   [Test]
+  public void Placement_GivenExclusiveAndSharedHelpers_ThenOnlyExclusiveCallGraphIsCold() {
+    var main = new X86MachineFunction("main");
+    var entry = new MBlock("entry");
+    var ordinary = new MBlock("ordinary");
+    var shutdown = new MBlock("shutdown");
+    main.Blocks.AddRange([entry, ordinary, shutdown]);
+    entry.Instructions.Add(new(MOpcode.Jcc, [new MOperand.LabelRef("shutdown")], MInstrEffect.None, Condition.Equal));
+    entry.Successors.AddRange(["ordinary", "shutdown"]);
+    ordinary.Instructions.Add(Call("Shared"));
+    ordinary.Instructions.Add(new(MOpcode.Jmp, [new MOperand.LabelRef("shutdown")], MInstrEffect.None));
+    ordinary.Successors.Add("shutdown");
+    shutdown.Instructions.Add(Call("Only"));
+    shutdown.Instructions.Add(Call("Shared"));
+    shutdown.Instructions.Add(new(MOpcode.Ret, [], MInstrEffect.None));
+
+    var only = Helper("Only", "Leaf");
+    var leaf = Helper("Leaf");
+    var shared = Helper("Shared");
+    X86MachineFunction[] functions = [main, only, leaf, shared];
+    var visible = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Only", "Leaf", "Shared" };
+
+    Assert.That(ShutdownCodeIsolation.PlanFunctions(functions, visible), Is.EquivalentTo(new[] { "Only", "Leaf" }));
+
+    ordinary.Instructions.Insert(0, Call("Only"));
+    Assert.That(ShutdownCodeIsolation.PlanFunctions(functions, visible), Is.Empty);
+  }
+
+  private static MInstr Call(string name) => new(MOpcode.Call, [new MOperand.LabelRef(name)], MInstrEffect.None);
+
+  private static X86MachineFunction Helper(string name, params string[] calls) {
+    var function = new X86MachineFunction(name);
+    var block = new MBlock("entry");
+    block.Instructions.AddRange(calls.Select(Call));
+    block.Instructions.Add(new(MOpcode.Ret, [], MInstrEffect.None));
+    function.Blocks.Add(block);
+    return function;
+  }
+
+  [Test]
   public void Program_GivenEarlyEnd_ThenLaterOutputDoesNotExecute([Values] Dialect dialect, [Values] bool optimize) {
     const string source = """
       FOR i% = 1 TO 5
