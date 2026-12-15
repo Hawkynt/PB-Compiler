@@ -9,11 +9,12 @@ public sealed class LoopDistributionTests {
   private sealed record Fixture(IrFunction Function, IrBasicBlock Header, IrBasicBlock Body,
     IrBasicBlock Exit, IrPhi Counter, IrPhi Result, IrStore First, IrStore Second);
 
-  private static Fixture Create(bool backward = false, bool trap = false, bool opaque = false, int trips = 32) {
+  private static Fixture Create(bool backward = false, bool trap = false, bool opaque = false, int trips = 32, bool separateLatch = false) {
     var fn = new IrFunction("f", IrType.I16);
     var entry = fn.CreateBlock("entry");
     var header = fn.CreateBlock("head");
     var body = fn.CreateBlock("body");
+    var latch = separateLatch ? fn.CreateBlock("latch") : body;
     var exit = fn.CreateBlock("exit");
     var a = entry.Append(new IrAlloca(IrType.I16) { Count = 64 });
     var b = entry.Append(new IrAlloca(IrType.I16) { Count = 64 });
@@ -36,10 +37,13 @@ public sealed class LoopDistributionTests {
     if (opaque)
       body.Append(new IrCall(IrType.Void, new IrFunction("opaque", IrType.Void), []));
     var second = builder.Store(other, builder.Gep(d, offset));
-    var next = builder.Add(i, new IrConstantInt(IrType.I16, 1));
-    builder.Br(header);
+    if (separateLatch)
+      builder.Br(latch);
+    var increment = new IrBuilder(latch);
+    var next = increment.Add(i, new IrConstantInt(IrType.I16, 1));
+    increment.Br(header);
     i.AddIncoming(new IrConstantInt(IrType.I16, 1), entry);
-    i.AddIncoming(next, body);
+    i.AddIncoming(next, latch);
     var result = exit.AppendPhi(new IrPhi(IrType.I16));
     result.AddIncoming(i, header);
     new IrBuilder(exit).Ret(result);
@@ -47,9 +51,10 @@ public sealed class LoopDistributionTests {
     return new(fn, header, body, exit, i, result, first, second);
   }
 
-  [Test]
-  public void Loop_GivenIndependentStores_ThenTwoLoopsPreserveExitValue() {
-    var fixture = Create();
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Loop_GivenIndependentStores_ThenTwoLoopsPreserveExitValue(bool separateLatch) {
+    var fixture = Create(separateLatch: separateLatch);
     Assert.That(LoopDistribution.Run(fixture.Function), Is.EqualTo(1));
     Assert.That(IrVerifier.Verify(fixture.Function), Is.Empty);
     Assert.That(fixture.Function.Blocks.Count(b => b.Terminator is IrCondBr), Is.EqualTo(2));
@@ -64,6 +69,7 @@ public sealed class LoopDistributionTests {
   [TestCase(true, false, false, 32, TestName = "Loop_GivenBackwardDependence_ThenDeclines")]
   [TestCase(false, true, false, 32, TestName = "Loop_GivenPotentialTrap_ThenDeclines")]
   [TestCase(false, false, true, 32, TestName = "Loop_GivenOpaqueCall_ThenDeclines")]
+  [TestCase(false, false, false, 64, TestName = "Loop_GivenOutOfBoundsAccess_ThenDeclines")]
   [TestCase(false, false, false, 1, TestName = "Loop_GivenShortTripCount_ThenDeclines")]
   [TestCase(false, false, false, 0, TestName = "Loop_GivenZeroTripCount_ThenDeclines")]
   public void Loop_GivenUnsafeOrUnprofitablePartition_ThenDeclines(bool backward, bool trap, bool opaque, int trips) {
