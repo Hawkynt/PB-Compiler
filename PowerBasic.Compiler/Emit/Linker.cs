@@ -116,13 +116,15 @@ public sealed class Linker {
     // changes code offsets but never symbol names/signatures/imports, so selection above remains valid;
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
     if (this._postLinkProfile is { } profile) {
-      var rewritten = new List<PbuFile>(participating.Count);
+      var local = new List<PbuFile>(participating.Count);
       foreach (var unit in participating) {
         var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
-        var local = layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts);
-        rewritten.Add(PostLinkLayoutRewriter.RewriteInterprocedural(local, profile));
+        local.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
       }
-      participating = rewritten;
+      var rewritten = local.Select(unit => PostLinkLayoutRewriter.RewriteInterprocedural(unit, profile)).ToList();
+      // A new jump can grow a unit even when its hot working set shrinks. Keep
+      // the previous layout if the complete single-segment image would not fit.
+      participating = FitsSingleSegment(rewritten) ? rewritten : local;
       bySensitive.Clear();
       byInsensitive.Clear();
       foreach (var unit in participating)
@@ -215,6 +217,16 @@ public sealed class Linker {
       .OrderBy(fragment => fragment.Offset)
       .ToArray();
     return new(code, data, bssSize, segmentSites, resolved) { Fragments = fragments };
+  }
+
+  private static bool FitsSingleSegment(IReadOnlyList<PbuFile> units) {
+    var codeSize = 0UL;
+    var dataSize = 0UL;
+    foreach (var unit in units) {
+      codeSize = ((codeSize + 1) & ~1UL) + (uint)unit.Code.Length;
+      dataSize = ((dataSize + 1) & ~1UL) + (uint)unit.Data.Length;
+    }
+    return ((codeSize + 1) & ~1UL) + dataSize <= 0x10000;
   }
 
   private static ushort Read16(byte[] image, int site) => (ushort)(image[site] | (image[site + 1] << 8));
