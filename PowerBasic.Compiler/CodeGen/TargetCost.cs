@@ -227,6 +227,11 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// P6 the partial-register write introduces a false dependency / merge stall that costs more than it saves.</summary>
   public bool SubRegisterPackingProfitable => this.Tier < CpuTier.P6;
 
+  /// <summary>O0091: prefer one independent wider definition over staged partial writes on later
+  /// speed targets. The Pentium saves staging instructions; the P6 also avoids register merges.</summary>
+  public bool PreferIndependentByteExtension => this.Tier >= CpuTier.Pentium
+    && this.Objective == CostObjective.Speed;
+
   /// <summary>True when the <c>CMP</c> that feeds a conditional branch should be kept physically adjacent to
   /// it (macro-fusion / avoiding an AGI-style stall, O0109): required from the Pentium on, and counterproductive
   /// on an 8086 where the slot is better filled with independent work while the bus catches up.</summary>

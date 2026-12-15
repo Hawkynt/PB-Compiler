@@ -440,6 +440,8 @@ public sealed class MachineEmitter {
     this.LoadSegmentOverride(instr);
     switch (instr.Opcode) {
       case MOpcode.Mov: this.Emit2(ops[0], ops[1], asm.Mov, asm.Mov, asm.Mov, asm.Mov, asm.Mov); break;
+      case MOpcode.Movzx: this.EmitExtension(ops[0], ops[1], asm.Movzx, asm.Movzx); break;
+      case MOpcode.Movsx: this.EmitExtension(ops[0], ops[1], asm.Movsx, asm.Movsx); break;
       case MOpcode.Xchg:
         if (ops[0] is MOperand.Register exchangeRegister) {
           switch (this.ToSource(ops[1])) {
@@ -734,6 +736,16 @@ public sealed class MachineEmitter {
             + "Immediate/DataOffset/LabelRef/Register, and Spiller.CanSpill refuses an instruction that "
             + "already carries a cell");
       }
+    }
+  }
+
+  private void EmitExtension(MOperand dest, MOperand src, Action<Reg, Reg> rr, Action<Reg, Mem> rm) {
+    var register = this.Reg(dest);
+    switch (this.ToSource(src)) {
+      case Reg source: rr(register, source); break;
+      case Mem memory: rm(register, memory); break;
+      default: throw new BackendInvariantException("MachineEmitter.EmitExtension",
+        "MOVZX/MOVSX requires a register destination and a narrower register or memory source");
     }
   }
 
