@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -8,6 +10,7 @@ public static class LoopVersioning {
 
   private const int _MAX_INSTRUCTIONS = 96;
   private const int _MAX_RUNTIME_ALIAS_ROOTS = 3;
+  private const long _WIDE_LIMIT = long.MaxValue - 65536L - int.MaxValue;
 
   private enum Direction {
     Ascending,
@@ -577,10 +580,10 @@ public static class LoopVersioning {
       if (!IsGuardScalar(term.Value))
         return false;
       magnitude += Int128.Abs((Int128)term.Coefficient) * SignedMagnitude(term.Value.Type.Bits);
-      if (magnitude > long.MaxValue - 65536)
+      if (magnitude > _WIDE_LIMIT)
         return false;
     }
-    return magnitude <= long.MaxValue - 65536;
+    return magnitude <= _WIDE_LIMIT;
   }
 
   private static Int128 SignedMagnitude(int bits) => (Int128)1 << (bits - 1);
@@ -594,14 +597,16 @@ public static class LoopVersioning {
       IrPhi counter,
       IReadOnlyCollection<IrBasicBlock> region) {
     var accesses = new List<MemoryAccess>();
-    foreach (var block in region)
+    // The header also executes the failing termination test, with a counter beyond the
+    // body interval. Its memory accesses cannot inherit that interval's range proof.
+    foreach (var block in region.Where(block => !ReferenceEquals(block, counter.Parent)))
       foreach (var instruction in block.Instructions)
         switch (instruction) {
-          case IrLoad load when StorageBytes(load.Type) is { } bytes
+          case IrLoad load when IrAliasAnalysis.StorageBytes(load.Type) is { } bytes
                                 && TryPointerOffset(load.Pointer, counter, region, out var root, out var offset):
             accesses.Add(new(load, root, offset, bytes));
             break;
-          case IrStore store when StorageBytes(store.Value.Type) is { } bytes
+          case IrStore store when IrAliasAnalysis.StorageBytes(store.Value.Type) is { } bytes
                                   && TryPointerOffset(store.Pointer, counter, region, out var root, out var offset):
             accesses.Add(new(store, root, offset, bytes));
             break;
@@ -672,7 +677,7 @@ public static class LoopVersioning {
           || !TryLinear(gep.ByteOffset, counter, region, out var displacement))
         return false;
       if (gep.ElementType is { } elementType) {
-        if (StorageBytes(elementType) is not { } elementBytes
+        if (IrAliasAnalysis.StorageBytes(elementType) is not { } elementBytes
             || !TryScale(displacement, elementBytes, out displacement))
           return false;
       }
@@ -686,16 +691,6 @@ public static class LoopVersioning {
     root = pointer;
     offset = new(0, 0, []);
     return true;
-  }
-
-  private static int? StorageBytes(IrType type) {
-    if (type.IsVoid || type.IsPointer || type.Bits <= 0)
-      return null;
-    try {
-      return checked((type.Bits + 7) / 8);
-    } catch (OverflowException) {
-      return null;
-    }
   }
 
   /// <summary>
@@ -814,6 +809,8 @@ public static class LoopVersioning {
     }
 
     ApplyMemoryFacts(loop.Memory, fastValues, chooser, fastBlocks.Values);
+    if (loop.Memory is not null)
+      SpecializeAlignment(fn, fastBlocks.Values);
     return true;
   }
 
@@ -837,6 +834,17 @@ public static class LoopVersioning {
       foreach (var access in root.Accesses)
         if (fastValues.GetValueOrDefault(access.Instruction) is IrInstruction clone)
           LoopVersioningMemoryFacts.Set(clone, scope, root.Group, root.Alignment);
+  }
+
+  private static void SpecializeAlignment(IrFunction fn, IEnumerable<IrBasicBlock> blocks) {
+    var alignment = new IrAnalysisManager(fn).Get(IrAnalyses.Alignment);
+    var decided = new List<(IrCmp Comparison, bool Outcome)>();
+    foreach (var block in blocks)
+      foreach (var comparison in block.Instructions.OfType<IrCmp>())
+        if (!comparison.HasNoUsers && alignment.Decide(comparison, block) is { } outcome)
+          decided.Add((comparison, outcome));
+    foreach (var (comparison, outcome) in decided)
+      comparison.ReplaceAllUsesWith(IrBuilder.ConstBool(outcome));
   }
 
   private static IEnumerable<WidthProof> WidthProofs(Loop loop) {
