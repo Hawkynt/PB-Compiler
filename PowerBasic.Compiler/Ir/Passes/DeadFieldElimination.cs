@@ -9,7 +9,8 @@ public static class DeadFieldElimination {
   private sealed record Access(IrInstruction Instruction, int Field);
   private sealed record FieldAddress(IrGep Address, int Field);
   private sealed record Stride(IrGep Address, IrBinary Offset);
-  private sealed record Instance(IrAlloca Slot, bool IsArray) {
+  private sealed record Instance(IrValue Slot, bool IsArray) {
+    public int Count => Slot switch { IrAlloca a => a.Count, IrGlobalVariable g => g.Count, _ => 0 };
     public List<Access> Accesses { get; } = [];
     public List<FieldAddress> Fields { get; } = [];
     public List<Stride> Strides { get; } = [];
@@ -28,7 +29,8 @@ public static class DeadFieldElimination {
     // Establish the SSA form of counters before the range proof. Faithful promotion leaves
     // write-only source slots alone; the regular optimizing pipeline still handles them later.
     foreach (var function in module.RecordStorage.Where(p => p.Value.IsArray)
-        .Select(p => p.Key.Parent?.Parent).OfType<IrFunction>().Distinct().ToArray())
+        .SelectMany(p => p.Key.Users).Select(u => u.Parent?.Parent).OfType<IrFunction>()
+        .Distinct().ToArray())
       Mem2Reg.RunForFaithfulSelection(function);
 
     var changed = 0;
@@ -56,7 +58,7 @@ public static class DeadFieldElimination {
           size += layout.Fields[i].TotalSize;
       }
       foreach (var instance in instances)
-        Rewrite(instance, layout, live, offsets, size);
+        Rewrite(module, instance, layout, live, offsets, size);
       ++changed;
     }
     // Provenance is valid only for the original MIR representation.
@@ -80,15 +82,21 @@ public static class DeadFieldElimination {
 
   private static bool Describe(IrModule module, Instance instance, UdtType layout) {
     var slot = instance.Slot;
-    if (slot.Parent?.Parent is not { } function || slot.Allocated != IrType.I8 || slot.Count <= 0
-        || !module.FlatArrayDescriptors && slot.Count > ushort.MaxValue
-        || slot.Count % layout.Size != 0 || !instance.IsArray && slot.Count != layout.Size)
+    var isOwned = slot switch {
+      IrAlloca a => a.Parent?.Parent?.Module == module && a.Allocated == IrType.I8,
+      IrGlobalVariable g => module.OwnsGlobalStorageLayout && module.Globals.Contains(g)
+        && g.ValueType == IrType.I8 && g.IsZeroInitialized && !g.HasConstantInitializer,
+      _ => false,
+    };
+    var count = instance.Count;
+    if (!isOwned || count <= 0 || !module.FlatArrayDescriptors && count > ushort.MaxValue
+        || count % layout.Size != 0 || !instance.IsArray && count != layout.Size)
       return false;
     if (!instance.IsArray)
       return DescribeRecord(instance, layout, slot);
 
-    IrRangeAnalysis? ranges = null;
-    var elementCount = slot.Count / layout.Size;
+    var analyses = new Dictionary<IrFunction, IrRangeAnalysis>();
+    var elementCount = count / layout.Size;
     foreach (var user in slot.Users) {
       // This is the exact static array element address produced by ElementAddress, before
       // address canonicalization. The flattened index remains intact, including its checks.
@@ -98,9 +106,13 @@ public static class DeadFieldElimination {
           || factor.Type != IrType.I32 || factor.Value != layout.Size || gep.Parent is not { } block)
         return false;
       if (!module.CheckedRecordElements.Contains(gep)) {
-        ranges ??= IrRangeAnalysis.Build(function);
-        if (ranges is null)
+        if (block.Parent is not { } function || function.Module != module)
           return false;
+        if (!analyses.TryGetValue(function, out var ranges)) {
+          if (IrRangeAnalysis.Build(function) is not { } facts)
+            return false;
+          analyses.Add(function, ranges = facts);
+        }
         var range = ranges.RangeAt(offset.Lhs, block);
         if (range.IsEmpty || range.IsTop || range.Lo < 0 || range.Hi >= elementCount)
           return false;
@@ -145,7 +157,8 @@ public static class DeadFieldElimination {
     return true;
   }
 
-  private static void Rewrite(Instance instance, UdtType layout, bool[] live, int[] offsets, int size) {
+  private static void Rewrite(IrModule module, Instance instance, UdtType layout, bool[] live,
+      int[] offsets, int size) {
     foreach (var access in instance.Accesses)
       if (!live[access.Field])
         access.Instruction.EraseFromParent(); // Only stores: keep value and subscript evaluation for DCE.
@@ -167,15 +180,28 @@ public static class DeadFieldElimination {
       address.SetOperand(1, scaled);
     }
 
-    var slot = instance.Slot;
+    RewriteStorage(module, instance, instance.Count / layout.Size * size, size);
+  }
+
+  private static void RewriteStorage(IrModule module, Instance instance, int count, int size) {
+    if (instance.Slot is IrGlobalVariable global) {
+      if (!global.HasNoUsers) {
+        var replacement = new IrGlobalVariable(global.Name, IrType.I8) { Count = count };
+        global.ReplaceAllUsesWith(replacement);
+        module.RemoveGlobal(global);
+        module.AddGlobal(replacement);
+      } else
+        module.RemoveGlobal(global);
+      return;
+    }
+
+    var slot = (IrAlloca)instance.Slot;
     if (!slot.HasNoUsers) {
       var replacement = slot.Parent!.InsertBefore(new IrAlloca(IrType.I8) {
         Name = slot.Name,
-        Count = slot.Count / layout.Size * size,
+        Count = count,
         IsSourceVariable = slot.IsSourceVariable,
-        AggregateScalarBytes = instance.IsArray ? [] : [.. layout.Fields
-          .Select((f, i) => (Field: f, Index: i)).Where(p => live[p.Index])
-          .Select(p => (offsets[p.Index], offsets[p.Index] + p.Field.TotalSize))],
+        AggregateScalarBytes = instance.IsArray ? [] : [(0, size)],
       }, slot);
       slot.ReplaceAllUsesWith(replacement);
     }

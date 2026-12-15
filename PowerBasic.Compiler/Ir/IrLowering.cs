@@ -1111,6 +1111,7 @@ public sealed partial class IrLowering {
       name = $"{name}.{++suffix}";
     var global = this._module.AddGlobal(new IrGlobalVariable(name, valueType) { Count = count });
     this._sharedStorage[symbol] = global;
+    this.RegisterRecordStorage(symbol, global);
     return global;
   }
 
@@ -1273,8 +1274,8 @@ public sealed partial class IrLowering {
       return (this._b.Gep(basePtr, flat, IrType.Ptr), arr.Element);   // ptr-element stride is target-dependent: typed GEP
     var byteOffset = this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size));
     var address = this._b.Gep(basePtr, byteOffset);
-    if (access.CheckBounds && basePtr is IrAlloca slot && this._module is { } module
-        && module.RecordStorage.ContainsKey(slot))
+    if (access.CheckBounds && this._module is { } module
+        && module.RecordStorage.ContainsKey(basePtr))
       module.CheckedRecordElements.Add(address);
     return (address, arr.Element);
   }

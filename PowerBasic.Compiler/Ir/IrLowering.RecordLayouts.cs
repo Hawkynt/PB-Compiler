@@ -38,7 +38,7 @@ public sealed partial class IrLowering {
       if (model.ProcedureList.Any(p => ContainsRecord(p.ReturnType, name)))
         continue;
       if (symbols.Any(s => ContainsRecord(s.Type, name)
-          && !IsPrivateRecord(s, name, sharedStorage, model)))
+          && !IsPrivateRecord(s, name, sharedStorage, model, module.FlatArrayDescriptors)))
         continue;
       module.CompactableRecordTypes.Add(name);
     }
@@ -52,8 +52,9 @@ public sealed partial class IrLowering {
     || keyword.Equals("INTERRUPTX", StringComparison.OrdinalIgnoreCase);
 
   private static bool IsPrivateRecord(VariableSymbol symbol, string name,
-      IReadOnlySet<VariableSymbol> sharedStorage, SemanticModel model) {
-    if (symbol.Storage is not (VariableStorage.Local or VariableStorage.Global)
+      IReadOnlySet<VariableSymbol> sharedStorage, SemanticModel model, bool flatLayout) {
+    if (symbol.Storage is not (VariableStorage.Local or VariableStorage.Global or VariableStorage.Static)
+        || symbol.Storage == VariableStorage.Static && !flatLayout
         || symbol.IsCaptured || symbol.IsShared || sharedStorage.Contains(symbol)
         || model.ResourceData.ContainsKey(symbol))
       return false;
@@ -89,7 +90,7 @@ public sealed partial class IrLowering {
     _ => false,
   };
 
-  private void RegisterRecordStorage(VariableSymbol symbol, IrAlloca alloca) {
+  private void RegisterRecordStorage(VariableSymbol symbol, IrValue storage) {
     if (this._module is null)
       return;
     var layout = symbol.Type switch {
@@ -98,6 +99,6 @@ public sealed partial class IrLowering {
       _ => null,
     };
     if (layout is not null && this._module.CompactableRecordTypes.Contains(layout.Name))
-      this._module.RecordStorage.Add(alloca, (layout, symbol.Type is ArrayType));
+      this._module.RecordStorage.Add(storage, (layout, symbol.Type is ArrayType));
   }
 }
