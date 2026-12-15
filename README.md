@@ -77,6 +77,8 @@ real optimization pipeline and a lean backend — that existing programs opt int
 - Typed floating negation preserves signed zero and full EXT precision without zero-subtraction
   or multiplication; captured QuickBASIC output and raw-byte tests cover optimized and plain builds
 - An SSA-based optimization pipeline available in every dialect via `--optimize`
+- Shared string-length/byte and array-bound/element facts fold proven runtime observations and
+  integer checks; unknown aliases, clobbers and error paths retain the original behavior.
 - Proven DOS `SCREEN 13` pixel calls use an inlineable IR address calculation, exposing row strides
   to ordinary loop strength reduction and late direct framebuffer loads/stores. Certified adjacent
   pixels and in-bounds horizontal/rectangle/PAINT spans use CPU-gated word/dword writes; styled
@@ -145,6 +147,10 @@ both `pbc` and the original and asserts the outputs match byte for byte. See
 [docs/DIALECTS.md](docs/DIALECTS.md) for the PowerBASIC feature matrix,
 [docs/CONFORMANCE.md](docs/CONFORMANCE.md) for the positive, negative, syntax-oracle and runtime-oracle test lanes, and
 [docs/BASIC-FAMILY.md](docs/BASIC-FAMILY.md) for the cross-family lineage.
+
+Rank-one `REDIM PRESERVE` supports HUGE and VIRTUAL arrays, including EMS
+and XMS in `pb36`. VIRTUAL preservation is an extension to original PBC 3.50;
+see [the array preservation contract](docs/PB36.md#preserving-memory-model-arrays-597).
 
 ## 📦 Installation
 
@@ -275,6 +281,8 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 - **From-end array index** — `arr(^1)` is the last element.
 
 **Procedures**
+- **`BYVAL` TYPE parameters** — internal BASIC/PASCAL procedures receive a private copy of a
+  record; member writes do not affect the caller. Foreign aggregate ABIs are not implied.
 - **Expression-bodied `FUNCTION`** — `FUNCTION F(...) AS T = expression`.
 - **`FUNCTION` returning a TYPE by value** — `FUNCTION MakeP(...) AS Point`; the result
   is written straight into the assignment target (struct return, no copy).
@@ -426,16 +434,17 @@ of the pass ships and the page's header table says which cases are done; ⬜
 planned, an idea on the roadmap that the compiler does not do yet. The icon here
 is the one on the optimization's own page - that page is the source of truth.
 
-**Where it stands.** Counted from the pages themselves, so this table and the
-status column below cannot drift apart:
+**Where it stands.** Generated from the pages themselves by
+`scripts/gen-optimization-status.py`, together with the status column below, and
+refreshed on `main` after every merge — so neither is edited by hand:
 
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 176 | 82 | 152 | 410 |
+| O — optimization passes | 175 | 83 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **188** | **83** | **153** | **424** |
+| **all** | **187** | **84** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -855,7 +864,7 @@ next free number rather than displacing anything.
 | ✅ | [O0346](docs/optimizations/O0346-fp-classification-simplification.md) | Floating-point classification simplification | Float code carries defensive cases — NaN checks, sign tests, zero comparisons — that value facts can often decide. |
 | 🟡 | [O0347](docs/optimizations/O0347-mixed-precision.md) | Mixed-precision computation | Compute parts of an expression at narrower precision where error analysis proves it acceptable: `SINGLE` instead of `DOUBLE`, or `DOUBLE` instead of `EXT`. |
 | ✅ | [O0348](docs/optimizations/O0348-x87-stack-scheduling.md) | x87 stack scheduling | The x87 is a stack machine, so the evaluation order determines how many `FXCH` instructions, spills and reloads a expression costs. |
-| ✅ | [O0349](docs/optimizations/O0349-x87-value-retention.md) | x87 value retention across expressions | Private TBYTE values stay on the x87 stack across expressions and proven loop backedges; dedicated exits materialize the current value. |
+| 🟡 | [O0349](docs/optimizations/O0349-x87-value-retention.md) | x87 value retention across expressions | Private TBYTE values stay on the x87 stack across expressions and proven loop backedges; dedicated exits materialize the current value. |
 
 ### O — checked-operation elimination
 
