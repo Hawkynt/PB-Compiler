@@ -49,7 +49,10 @@ public static class LoopUnroll {
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
-  public static int Run(IrFunction fn, bool runtimeUnrolling = true) {
+  /// <param name="fpReductionFlags">Relaxed floating-point permissions, supplied only on targets
+  /// where breaking the recurrence is profitable. None keeps the original serial recurrence.</param>
+  public static int Run(IrFunction fn, bool runtimeUnrolling = true,
+      IrFastMathFlags fpReductionFlags = IrFastMathFlags.None) {
     if (fn.HasErrorHandler)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
 
@@ -64,7 +67,8 @@ public static class LoopUnroll {
         ++unrolled;
         continue;
       }
-      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
+      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime
+          && TryRuntimeUnroll(fn, runtime, fpReductionFlags))
         ++unrolled;
     }
     return unrolled;
@@ -380,7 +384,7 @@ public static class LoopUnroll {
   /// each copy.
   /// </para>
   /// </summary>
-  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop) {
+  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, IrFastMathFlags fpReductionFlags) {
     if (loop.Header.Terminator is not IrCondBr headerBranch)
       return false;
 
@@ -397,6 +401,7 @@ public static class LoopUnroll {
     // read the merge block: the initial state on the zero-trip edge, the state after the last group
     // otherwise. The old header phi would dominate neither path once the guard is in front of it.
     var inside = new HashSet<IrBasicBlock>(loop.Body, ReferenceEqualityComparer.Instance) { loop.Header };
+    var reduction = FindFpReduction(fn, loop, inside, fpReductionFlags);
     var outsideUses = new Dictionary<IrPhi, List<(IrInstruction User, int Operand)>>(ReferenceEqualityComparer.Instance);
     foreach (var phi in loop.Phis) {
       var uses = new List<(IrInstruction, int)>();
@@ -451,6 +456,15 @@ public static class LoopUnroll {
       carried.AddIncoming(phi, loop.Header);
       mainPhis[phi] = carried;
     }
+    IrPhi? alternatePhi = null;
+    IrValue? alternate = null;
+    if (reduction is not null) {
+      var update = (IrBinary)latched[reduction];
+      alternatePhi = main.AppendPhi(new IrPhi(reduction.Type));
+      alternatePhi.AddIncoming(new IrConstantFloat(reduction.Type, update.Op == IrBinaryOp.FMul ? 1 : 0),
+        loop.Header);
+      alternate = alternatePhi;
+    }
     var mainTest = main.Append(new IrCmp(pred, mainPhis[loop.Counter], loop.Limit) {
       IsSourceCondition = isSourceCondition,
     });
@@ -465,6 +479,10 @@ public static class LoopUnroll {
       foreach (var phi in loop.Phis)
         seed[phi] = current[phi];
 
+      // Alternate the four existing copies between two independent recurrence chains.
+      var oddLane = reduction is not null && (copy & 1) != 0;
+      if (oddLane)
+        seed[reduction!] = alternate!;
       var clones = IrCloner.Clone(fn, loop.Body, seed, $"{stem}.c{copy}.", out var values);
       firstCopy ??= clones[loop.Body[0]];
       if (previousLatch is not null)
@@ -472,22 +490,41 @@ public static class LoopUnroll {
       previousLatch = clones[loop.Latch];
 
       // what this copy hands the next one is its clone of the value the latch edge named
-      foreach (var phi in loop.Phis)
-        current[phi] = values.GetValueOrDefault(latched[phi], latched[phi]);
+      foreach (var phi in loop.Phis) {
+        var next = values.GetValueOrDefault(latched[phi], latched[phi]);
+        if (ReferenceEquals(phi, reduction)) {
+          ((IrBinary)next).FastMathFlags |= FpFastMath.ArithmeticFlags(fpReductionFlags);
+          if (oddLane) {
+            alternate = next;
+            continue;
+          }
+        }
+        current[phi] = next;
+      }
     }
     if (firstCopy is null || previousLatch is null)
       return false;
     Retarget(previousLatch, main);
     foreach (var phi in loop.Phis)
       mainPhis[phi].AddIncoming(current[phi], previousLatch);
-    main.Append(new IrCondBr(mainTest, firstCopy, merge));
+    var mainExit = merge;
+    IrValue? reduced = null;
+    if (reduction is not null) {
+      alternatePhi!.AddIncoming(alternate!, previousLatch);
+      mainExit = fn.CreateBlock($"{stem}.reduce");
+      reduced = mainExit.Append(new IrBinary(((IrBinary)latched[reduction]).Op, mainPhis[reduction], alternatePhi) {
+        FastMathFlags = FpFastMath.ArithmeticFlags(fpReductionFlags),
+      });
+      mainExit.Append(new IrBr(merge));
+    }
+    main.Append(new IrCondBr(mainTest, firstCopy, mainExit));
 
     // the exit now sees one block, whichever way the loop finished
     var exitState = new Dictionary<IrPhi, IrPhi>(ReferenceEqualityComparer.Instance);
     foreach (var phi in loop.Phis) {
       var merged = merge.AppendPhi(new IrPhi(phi.Type));
       merged.AddIncoming(entry[phi], guard);
-      merged.AddIncoming(mainPhis[phi], main);
+      merged.AddIncoming(ReferenceEquals(phi, reduction) ? reduced! : mainPhis[phi], mainExit == merge ? main : mainExit);
       exitState[phi] = merged;
     }
     merge.Append(new IrBr(loop.Exit));
@@ -498,6 +535,30 @@ public static class LoopUnroll {
       phi.RenameIncomingBlock(loop.Header, merge);
 
     return true;
+  }
+
+  /// <summary>
+  /// O0344: a single unobserved recurrence can use two lanes without increasing the body-copy count.
+  /// The single-use update and absence of other in-loop phi users also prove input independence.
+  /// </summary>
+  private static IrPhi? FindFpReduction(IrFunction fn, RuntimeLoop loop, HashSet<IrBasicBlock> inside,
+      IrFastMathFlags flags) {
+    const IrFastMathFlags required = IrFastMathFlags.Reassociate | IrFastMathFlags.NoSignedZeros;
+    if (fn.HasInlineAsm || (flags & required) != required)
+      return null;
+    foreach (var phi in loop.Phis) {
+      if (!phi.Type.IsIeeeFloat || phi.Type.Bits is not (32 or 64)
+          || phi.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FMul } update
+          || update.Parent is not { } block || !loop.Body.Contains(block)
+          || update.Users.Count != 1 || !ReferenceEquals(update.Users[0], phi)
+          || ReferenceEquals(update.Lhs, phi) == ReferenceEquals(update.Rhs, phi))
+        continue;
+      if (phi.Users.Any(user => user.Parent is { } parent && inside.Contains(parent)
+          && !ReferenceEquals(user, update)))
+        continue;
+      return phi;
+    }
+    return null;
   }
 
   /// <summary>
