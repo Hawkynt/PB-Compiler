@@ -103,6 +103,75 @@ public sealed class CBackendTests {
     }
   }
 
+  [TestCase(IrBinaryOp.Add, 16)]
+  [TestCase(IrBinaryOp.Mul, 16)]
+  [TestCase(IrBinaryOp.And, 16)]
+  [TestCase(IrBinaryOp.Or, 16)]
+  [TestCase(IrBinaryOp.Xor, 16)]
+  [TestCase(IrBinaryOp.Add, 32)]
+  [TestCase(IrBinaryOp.Mul, 64)]
+  public void Emit_GivenLargeReduction_WhenExecutedOnHost_ThenMatchesSequentialOutput(IrBinaryOp op, int bits) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var module = ParallelReductionTests.BuildHostedReduction(op, IrType.Integer(bits));
+    var sequential = CEmitter.Emit(module);
+    Assert.That(ParallelLoopVersioning.Run(module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var parallel = CEmitter.Emit(module);
+
+    var work = Path.Combine(Path.GetTempPath(), "pbc-reduction-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(work);
+    try {
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var source = Path.Combine(work, "reduction.c");
+      var executable = Path.Combine(work, "reduction.exe");
+      var driver = $"""
+        
+        #include <stdio.h>
+        #include <inttypes.h>
+        #ifdef _OPENMP
+        #include <omp.h>
+        #endif
+        int main(void) {
+        #ifdef _OPENMP
+          omp_set_dynamic(0);
+          omp_set_num_threads(2);
+          if (!rt_parallel_should_run(2048)) return 3;
+        #endif
+          printf("%" PRIu64 "\n", (uint64_t)(uint{{bits}}_t)reduction());
+          return 0;
+        }
+        """;
+      var arguments = $"-std=c99 -O2 -I \"{runtime}\" -o \"{executable}\" \"{source}\" \"{Path.Combine(runtime, "pbc_parallel.c")}\"";
+      File.WriteAllText(source, sequential + driver);
+      var build = Run(_cc!, arguments, work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var oracle = Run(executable, "", work, null);
+      Assert.That(oracle.ExitCode, Is.Zero, oracle.Output);
+
+      File.WriteAllText(source, parallel + driver);
+      build = Run(_cc!, arguments, work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var fallback = Run(executable, "", work, null);
+      Assert.That(fallback.ExitCode, Is.Zero, fallback.Output);
+      Assert.That(fallback.Output, Is.EqualTo(oracle.Output));
+
+      // Probe OpenMP support separately so a real generated-code build failure is never skipped.
+      File.WriteAllText(source, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+      if (Run(_cc!, arguments + " -fopenmp", work, null).ExitCode != 0) {
+        TestContext.WriteLine("OpenMP unavailable; sequential fallback verified.");
+        return;
+      }
+      File.WriteAllText(source, parallel + driver);
+      build = Run(_cc!, arguments + " -fopenmp", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var threaded = Run(executable, "", work, null);
+      Assert.That(threaded.ExitCode, Is.Zero, threaded.Output);
+      Assert.That(threaded.Output, Is.EqualTo(oracle.Output));
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCaseSource(nameof(Programs))]
   public void Emit_GivenBatteryProgram_WhenBuiltThroughCBackend_ThenPrintsTheDosGoldenOutput(string program) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH - C back-end test skipped");
