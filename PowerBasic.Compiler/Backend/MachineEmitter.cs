@@ -153,7 +153,7 @@ public sealed class MachineEmitter {
       int[] paramOffsets, int paramBytes, Func<string, Label?>? resolveCallee = null,
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
-      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null) {
+      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null, Label? procedureEntry = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // Register arguments are moved straight into their allocated registers when nothing needs them in
@@ -167,6 +167,19 @@ public sealed class MachineEmitter {
     var emitter = new MachineEmitter(asm, function, allocation, resolveCallee, resolveData, paramOffsets,
       registerSpillBytes: spills.Count * 2) { _emitInlineAsm = emitInlineAsm };
     var loopHeaders = alignLoops ? FindLoopHeaders(function) : null;
+    // Opaque inline assembly may encode unrecorded position-dependent transfers.
+    if (function.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.InlineAsm))
+      asm.CacheLineBoundary = 0;
+    var targets = asm.CacheLineBoundary == 0 ? null : function.Blocks
+      .SelectMany(block => block.SuccessorsWithAsmJumps()).ToHashSet(StringComparer.Ordinal);
+    if (asm.CacheLineBoundary == 0)
+      procedureEntry = null;
+    void TrackPrologue() {
+      if (procedureEntry is null || asm.Position == procedureEntry.Position)
+        return;
+      asm.TrackCacheLineEntry(procedureEntry, asm.DefineLabel());
+      procedureEntry = null;
+    }
     var elideFrame = CanElideFrame(function, emitter._frameBytes, allowFrameElision && spills.Count == 0);
     bool FromStack((int VirtualId, int ArgumentIndex, int ByteDelta) load)
       => !direct || load.ArgumentIndex >= registerParameters;
@@ -178,11 +191,14 @@ public sealed class MachineEmitter {
     // pushed by the caller, which is why no ABI table describes it. CX does not survive the frame
     // zero-fill below, so it is parked in DX first; BX and DX both do. The direct emitter's prologue
     // performs exactly this pair, in this order, for the same reason.
-    if (function.ClosureEnvSlots is not null)
+    if (function.ClosureEnvSlots is not null) {
       asm.Mov(Asm.Reg.DX, Asm.Reg.CX);
+      TrackPrologue();
+    }
 
     if (!elideFrame || loadArgumentsThroughFrame) {
       asm.Push(Asm.Reg.BP);
+      TrackPrologue();
       asm.Mov(Asm.Reg.BP, Asm.Reg.SP);
     }
 
@@ -261,11 +277,14 @@ public sealed class MachineEmitter {
     if (loadArgumentsThroughFrame)
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
+    TrackPrologue();
     foreach (var block in function.Blocks) {
       if (loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
-      asm.MarkLabel(emitter._labels[block.Label]);
-      foreach (var instr in block.Instructions)
+      var entry = emitter._labels[block.Label];
+      asm.MarkLabel(entry);
+      var trackEntry = targets?.Contains(block.Label) == true || procedureEntry is not null;
+      foreach (var instr in block.Instructions) {
         if (instr.Opcode == MOpcode.Ret)
           if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
             emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
@@ -277,6 +296,12 @@ public sealed class MachineEmitter {
             emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
         else
           emitter.EmitInstruction(instr);
+        if (trackEntry && asm.Position > entry.Position) {
+          asm.TrackCacheLineEntry(entry, asm.DefineLabel());
+          trackEntry = false;
+          procedureEntry = null;
+        }
+      }
     }
   }
 
