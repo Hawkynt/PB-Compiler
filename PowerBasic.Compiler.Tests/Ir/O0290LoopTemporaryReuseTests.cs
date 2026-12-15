@@ -150,18 +150,24 @@ public sealed class O0290LoopTemporaryReuseTests {
     });
   }
 
-  [TestCase(1, false, 1)]
-  [TestCase(4, false, 1)]
-  [TestCase(0, false, 0)]
-  [TestCase(4, true, 1)]
+  [TestCase(1, false, 1, false)]
+  [TestCase(1, false, 1, true)]
+  [TestCase(4, false, 1, false)]
+  [TestCase(4, false, 1, true)]
+  [TestCase(0, false, 0, false)]
+  [TestCase(0, false, 0, true)]
+  [TestCase(4, true, 1, false)]
+  [TestCase(4, true, 1, true)]
   public void Run_GivenChangingFillByte_ThenOnlyStablePositiveLengthIsRefilled(int length,
-      bool changingLength, int expected) {
+      bool changingLength, int expected, bool file) {
     var module = new IrModule("test");
     var function = module.AddFunction(new IrFunction("f", IrType.Void));
     var make = module.AddFunction(new IrFunction("rt_str_string", IrType.Ptr,
       [new IrArgument(IrType.I32, 0), new IrArgument(IrType.I32, 1)]));
-    var print = module.AddFunction(new IrFunction("rt_print_strvar", IrType.Void,
-      [new IrArgument(IrType.Ptr, 0)]));
+    var print = module.AddFunction(new IrFunction(file ? "rt_fprint_strvar" : "rt_print_strvar", IrType.Void,
+      file ? [new IrArgument(IrType.I32, 0), new IrArgument(IrType.Ptr, 1)] : [new IrArgument(IrType.Ptr, 0)]));
+    var fileNumber = IrBuilder.ConstI32(1);
+    var viewName = file ? "rt_fprint_strview" : "rt_print_strview";
     var preheader = function.CreateBlock("preheader");
     var header = function.CreateBlock("header");
     var body = function.CreateBlock("body");
@@ -174,7 +180,7 @@ public sealed class O0290LoopTemporaryReuseTests {
     var bb = new IrBuilder(body);
     IrValue[] arguments = [changingLength ? counter : IrBuilder.ConstI32(length), counter];
     var allocation = bb.Call(IrType.Ptr, make, arguments);
-    bb.Call(IrType.Void, print, allocation);
+    bb.Call(IrType.Void, print, file ? [fileNumber, allocation] : [allocation]);
     var next = bb.Add(counter, IrBuilder.ConstI32(1));
     bb.Br(header);
     counter.AddIncoming(next, body);
@@ -189,14 +195,18 @@ public sealed class O0290LoopTemporaryReuseTests {
         Assert.That(reuse.GetOperand(1), Is.InstanceOf<IrPhi>());
         Assert.That(((IrPhi)reuse.GetOperand(1)).IncomingFrom(body), Is.SameAs(reuse));
         Assert.That(reuse.GetOperand(2), Is.SameAs(counter));
-        Assert.That(body.Instructions.OfType<IrCall>().Last().GetOperand(3), Is.Not.SameAs(reuse));
+        var view = body.Instructions.OfType<IrCall>().Last();
+        Assert.That(((IrFunction)view.Callee).Name, Is.EqualTo(viewName));
+        Assert.That(view.GetOperand(file ? 2 : 1), Is.SameAs(reuse));
+        if (file)
+          Assert.That(view.GetOperand(1), Is.SameAs(fileNumber));
         Assert.That(exit.Instructions.OfType<IrCall>().Single().GetOperand(1), Is.SameAs(reuse.GetOperand(1)));
       });
     } else if (expected == 1) {
       Assert.Multiple(() => {
         Assert.That(preheader.Instructions.OfType<IrCall>().Count(), Is.EqualTo(1));
         Assert.That(body.Instructions.OfType<IrCall>().Select(c => ((IrFunction)c.Callee).Name),
-          Is.EqualTo(new[] { "rt_str_refill", "rt_print_strview" }));
+          Is.EqualTo(new[] { "rt_str_refill", viewName }));
         Assert.That(body.Instructions.OfType<IrCall>().First().GetOperand(2), Is.SameAs(counter));
         Assert.That(exit.Instructions.OfType<IrCall>().Single().Callee,
           Is.SameAs(module.FindFunction("rt_str_free")));
