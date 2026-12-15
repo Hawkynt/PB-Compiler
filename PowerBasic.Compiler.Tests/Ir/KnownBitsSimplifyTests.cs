@@ -64,4 +64,23 @@ public sealed class KnownBitsSimplifyTests {
       Assert.That(main.AllInstructions.OfType<IrCondBr>(), Is.Not.Empty);
     });
   }
+
+  [Test]
+  public void Fold_GivenAnExactMultipleOfFive_ThenTheRemainderIsGone() {
+    var main = Main("PRINT ((n% AND 255) * 10) MOD 5\n");
+
+    Assert.That(Binaries(main, IrBinaryOp.SRem), Is.Empty);
+  }
+
+  [Test]
+  public void Fold_GivenACheckedMultipleOfFive_ThenTheOverflowCheckStays() {
+    var main = Main("$ERROR OVERFLOW ON\nPRINT (n% * 10) MOD 5\n");
+
+    Assert.Multiple(() => {
+      Assert.That(Binaries(main, IrBinaryOp.SRem), Is.Empty);
+      Assert.That(main.AllInstructions.OfType<IrCall>().Any(call =>
+        call.Callee is IrFunction { Name: "rt_error" }
+        && call.Args.FirstOrDefault() is IrConstantInt { Value: 6 }), Is.True);
+    });
+  }
 }
