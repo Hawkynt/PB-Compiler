@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 173 | 85 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **185** | **86** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -218,7 +218,7 @@ Conventions used on every page:
 | ⬜ | [O0148](O0148-packed-width-selection.md) | Packed vs widening lanes |
 | ⬜ | [O0149](O0149-saturating-pack.md) | Saturating pack recognition |
 | ⬜ | [O0150](O0150-vector-compare-select.md) | Vector compare & select |
-| ⬜ | [O0151](O0151-gather-scatter.md) | Gather / scatter |
+| 🟡 | [O0151](O0151-gather-scatter.md) | Gather / scatter |
 | ⬜ | [O0152](O0152-vector-alias-versioning.md) | Runtime dependence checks |
 | ⬜ | [O0153](O0153-swar-arithmetic.md) | SWAR packed arithmetic |
 | ⬜ | [O0154](O0154-swar-search.md) | SWAR search idioms |

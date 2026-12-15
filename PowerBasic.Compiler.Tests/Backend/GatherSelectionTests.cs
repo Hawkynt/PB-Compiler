@@ -100,6 +100,7 @@ public sealed class GatherSelectionTests {
       FOR i% = 0 TO 258
         dst&(i%) = pal&(src(i%))
       NEXT
+      PRINT i%
       FOR i% = 0 TO 258
         PRINT dst&(i%)
       NEXT
@@ -107,6 +108,10 @@ public sealed class GatherSelectionTests {
       END
       """;
     var scalar = source.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF", StringComparison.Ordinal);
-    Assert.That(FlatTargets.Run("x64", source), Is.EqualTo(FlatTargets.Run("x64", scalar)));
+    var actual = FlatTargets.RunOn("x64", source, image =>
+      Assert.That(Convert.ToHexString(image), Does.Contain("C4E26D90048B"), "source selects VPGATHERDD"));
+    var expected = FlatTargets.RunOn("x64", scalar, image =>
+      Assert.That(Convert.ToHexString(image), Does.Not.Contain("C4E26D90048B"), "OFF remains scalar"));
+    Assert.That(actual, Is.EqualTo(expected));
   }
 }

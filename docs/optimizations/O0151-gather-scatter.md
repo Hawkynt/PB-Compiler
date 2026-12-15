@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ In progress |
+| **Status** | 🟡 Implemented subset; validation in progress |
 | **Stage** | Emitter |
+| **Source** | `Ir/Passes/PackedLoopVectorization.Gather.cs`, `Backend/IrBackendModule.cs`, `Backend/X86Native/X86NativeCompiler.Gather.cs`, `Backend/X86Native/X86Assembler.Gather.cs` |
+| **Tests** | `GatherSelectionTests` (selection, rejection, opcode/guard encoding and source-level output) |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0144](O0144-interleaved-access-vectorization.md), [O0172](O0172-loop-dependence-analysis.md), [O0174](O0174-target-cost-models.md) |
 | **Split into** | [O0259](O0259-scatter-stores.md) |
 
