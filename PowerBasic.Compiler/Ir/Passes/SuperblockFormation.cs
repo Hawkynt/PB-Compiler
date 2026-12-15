@@ -7,7 +7,12 @@ public static class SuperblockFormation {
   private const int _MAX_BLOCKS = 4;
 
   /// <summary>Copies at most one trace suffix; returns one on success, otherwise zero.</summary>
-  public static int Run(IrFunction fn) {
+  public static int Run(IrFunction fn) => Run(fn, requireInteriorSideEntry: false);
+
+  /// <summary>Unprofiled SPEED policy: require a genuine multi-block trace with an interior side entry.</summary>
+  public static int RunForSpeed(IrFunction fn) => Run(fn, requireInteriorSideEntry: true);
+
+  private static int Run(IrFunction fn, bool requireInteriorSideEntry) {
     ArgumentNullException.ThrowIfNull(fn);
     if (fn.Entry is null || fn.HasErrorHandler || fn.HasInlineAsm
         || fn.AllInstructions.Any(inst => inst is IrIndirectBr))
@@ -26,7 +31,8 @@ public static class SuperblockFormation {
           continue;
         var region = ForwardSuffix(fn, predecessor, join, dominators, addressed);
         while (region.Count > 0) {
-          if (TryPlan(region, dominators, out var escapes, out var mergeExit)) {
+          if ((!requireInteriorSideEntry || HasInteriorSideEntry(region))
+              && TryPlan(region, dominators, out var escapes, out var mergeExit)) {
             Duplicate(fn, predecessor, region, escapes, mergeExit);
             return 1;
           }
@@ -35,6 +41,15 @@ public static class SuperblockFormation {
       }
     }
     return 0;
+  }
+
+  // A single shared block can trade code size for no scheduling window at all. In the absence
+  // of edge weights, only spend the production budget to remove a further entry into a trace.
+  private static bool HasInteriorSideEntry(IReadOnlyList<IrBasicBlock> region) {
+    for (var i = 1; i < region.Count; ++i)
+      if (region[i].Predecessors.Any(pred => !ReferenceEquals(pred, region[i - 1])))
+        return true;
+    return false;
   }
 
   private static bool CanCopy(IrBasicBlock block, IrFunction fn, IrDominators dominators,

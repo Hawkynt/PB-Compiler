@@ -356,7 +356,7 @@ public static class IrMiddleEndPipeline {
   // This is a one-shot growth budget, not a member of the ordinary fixed-point pipeline.
   private static void FormSuperblocks(IrModule module) {
     foreach (var function in module.Functions)
-      if (!function.IsDeclaration && SuperblockFormation.Run(function) > 0) {
+      if (!function.IsDeclaration && SuperblockFormation.RunForSpeed(function) > 0) {
         SimplifyCfg.Run(function);
         Dce.Run(function);
       }
