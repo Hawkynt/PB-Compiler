@@ -96,7 +96,9 @@ a pass acting on an answer does, and every such pass stays `Optimize`-gated.
 ## Still planned
 
 - A finer encoding-length / micro-op table for [O0092](O0092-encoding-selection.md)
-  and the decode-width scheduler ([O0245](O0245-decode-width-scheduling.md)).
+  and further refinement of the decode-width scheduler ([O0245](O0245-decode-width-scheduling.md)).
+  O0245 already consumes `DecodeWidth` under SPEED: two slots for Pentium, three for P6,
+  with conservative instruction-shape classification and a strict estimated-group improvement gate.
 - Cache and alignment penalty parameters for the access-merging family.
 - A cycle-estimate battery to regression-test the numbers —
   [O0177](O0177-cycle-estimate-battery.md).
