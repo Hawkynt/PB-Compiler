@@ -59,7 +59,8 @@ compare.
   bottom DEC/JNZ instead of an upper/lower-bound comparison. Other loop-carried values are unchanged.
 - Must: preserve the counter's original increment-then-test value (QUIRK 2.28) on normal exit if used.
 - Must: decline loops that can wrap, have runtime bounds or STEP, read or write the counter in the
-  body (including through an array index or by reference), or have an early exit or opaque assembly.
+  body (including through an array index or by reference), carry a stepped element pointer,
+  or have an early exit or opaque assembly.
   Zero-trip loops must still execute zero times; the ordinary path may fold their entry test.
 - Should: apply to ascending and descending constant STEP, including steps greater than one in
   magnitude, for every native x86 dialect with optimization enabled.
@@ -74,8 +75,10 @@ then selection initializes the hidden countdown with that count. At the latch, D
 JNZ returns to the body; no separate compare is needed. The ordinary counter value is restored
 on the dedicated exit when live. The counter need not occupy a particular physical register.
 
-Given an observed counter, an ambiguous entry/exit, a zero or unknown trip count, or a final
+Given an observed counter, a stepped element pointer, an ambiguous entry/exit, a zero or unknown trip count, or a final
 value outside INTEGER range, when selecting the loop, then the ordinary compare path remains.
+A stepped element pointer can hide the original subscript use from SSA; keep the existing
+address-induction selection and register allocation for that loop.
 For example, 1 TO 32767 STEP 1 can wrap and run forever, and must not be made finite.
 
 Given an ascending, descending or zero-trip BASIC loop, when optimized and faithful images run,
