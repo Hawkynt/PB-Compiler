@@ -41,11 +41,12 @@ public static class Inliner {
   /// </param>
   /// <param name="optimizeForSize">Whether to retain SIZE's strict instruction budget.</param>
   /// <param name="layout">Optional target footprint geometry; null uses the default IR estimate.</param>
+  /// <param name="growthLedger">Optional shared duplication accounting for repeated middle-end sweeps.</param>
   public static int Run(IrModule module, bool optimizeForSpeed = false, Func<IrCall, ulong?>? callEdgeCount = null,
-      bool optimizeForSize = false, IrInlineLayout? layout = null) {
+      bool optimizeForSize = false, IrInlineLayout? layout = null, IrInlineGrowthLedger? growthLedger = null) {
     ArgumentNullException.ThrowIfNull(module);
     layout ??= IrInlineLayout.Default;
-    var acceptedGrowth = new Dictionary<IrFunction, UInt128>(ReferenceEqualityComparer.Instance);
+    growthLedger ??= new();
     var inlined = 0;
     foreach (var fn in module.Functions) {
       // A function with an armed error handler is not duplicable, in either direction. Its blocks are
@@ -73,11 +74,11 @@ public static class Inliner {
           : InlineBudgetFor(call, optimizeForSpeed, count);
         var calleeInstructions = callee.AllInstructions.Count();
         var growth = layout.GrowthBytes(calleeInstructions, call.ArgCount);
-        var priorGrowth = acceptedGrowth.GetValueOrDefault(callee);
+        var priorGrowth = growthLedger.GetGrowth(callee);
         if (!layout.Fits(fn, calleeInstructions, budget, growth, priorGrowth))
           continue;
         InlineCall(call, callee, fn, inlined);
-        acceptedGrowth[callee] = priorGrowth + growth;
+        growthLedger.Record(callee, growth);
         ++inlined;
       }
     }
