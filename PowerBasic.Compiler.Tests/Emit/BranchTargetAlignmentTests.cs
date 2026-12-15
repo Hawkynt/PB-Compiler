@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -107,6 +108,50 @@ public sealed class BranchTargetAlignmentTests {
 
     Assert.That(linked.Code.Length + linked.Data.Length, Is.EqualTo(65536));
     Assert.That(linked.ResolvedExports["Destination"], Is.EqualTo(8));
+  }
+
+  [TestCase(true, "A")]
+  [TestCase(false, "B")]
+  public void Run_GivenProfiledConditional_ThenBothPathsPrintIdenticalOutput(bool takeHot, string expected) {
+    // CMP AX,1; JNE cold; JMP hot. Each arm prints one character and exits through DOS.
+    var unit = new PbuFile {
+      Name = "MAIN",
+      Code = [
+        0xB8, (byte)(takeHot ? 1 : 0), 0, 0x3D, 1, 0, 0x75, 14, 0xE9, 0, 0,
+        0xB2, 0x41, 0xB4, 2, 0xCD, 0x21, 0xB8, 0, 0x4C, 0xCD, 0x21,
+        0xB2, 0x42, 0xB4, 2, 0xCD, 0x21, 0xB8, 0, 0x4C, 0xCD, 0x21,
+      ],
+    };
+    unit.Fragments.Add(new("Work", 0, 0, 11, 6, PbuFragmentControlKind.Conditional, 2, 1, 5, [1, 2]));
+    unit.Fragments.Add(new("Work", 1, 11, 11, 11, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Work", 2, 22, 11, 11, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.Add(new(6, 2, PbuRelativeFixupKind.Conditional, 5, 22));
+    unit.RelativeFixups.Add(new(8, 3, PbuRelativeFixupKind.Jump, 0, 11));
+
+    var profile = new PostLinkProfile();
+    profile.AddEdgeCount(new("Work", 0), new("Work", 1), 1000);
+    profile.AddEdgeCount(new("Work", 0), new("Work", 2), 1);
+
+    var baseline = new Linker().Link(unit);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile, 16);
+    var aligned = linker.Link(unit);
+
+    var originalRun = Execute(baseline);
+    var alignedRun = Execute(aligned);
+    Assert.Multiple(() => {
+      Assert.That(aligned.Fragments.Single(fragment => fragment.BlockId == 1).Offset, Is.EqualTo(16));
+      Assert.That(originalRun.Output, Is.EqualTo(expected));
+      Assert.That(alignedRun.Output, Is.EqualTo(originalRun.Output));
+      Assert.That(originalRun.ExitCode, Is.Zero);
+      Assert.That(alignedRun.ExitCode, Is.Zero);
+    });
+  }
+
+  private static Cpu8086 Execute(LinkedImage image) {
+    var writer = new MzExeWriter([.. image.Code, .. image.Data]) { StackPointer = 0xFFFE };
+    writer.AddRelocations(image.SegmentRelocationSites);
+    return Cpu8086.Run(writer.ToArray());
   }
 
   private static PbuFile JumpUnit() {
