@@ -91,6 +91,9 @@ public static class InductionVariableSimplification {
       }
     }
 
+    if (analyses.Get(IrAnalyses.Dominators) is { } dominators)
+      changed += SymbolicInductionVariableSimplification.Run(loops, scalarEvolution, dominators);
+
     return changed == 0
       ? IrPassResult.Unchanged
       : IrPassResult.ChangedPreservingSets(changed, IrAnalysisSets.Cfg);
