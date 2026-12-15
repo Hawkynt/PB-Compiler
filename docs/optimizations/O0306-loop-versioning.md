@@ -28,6 +28,7 @@ optimized and unoptimized loop versions.
 - **Must:** accept only the exact generated signed overflow predicate, not a source Error 6 condition or a predicate which merely depends on arithmetic.
 - **Must:** require nonzero step and a conservative no-wrap termination bound; preserve SSA exit values and observable errors.
 - **Must:** use half-open disjoint byte ranges and alignment predicates for supported near-pointer accesses. Only the fast clone receives memory facts.
+- **Must:** expose guarded memory facts to the existing memory and alignment analyses only while the selecting edge dominates the access and both alias facts belong to the same guard scope.
 - **Should:** accept affine subscripts and non-unit or runtime signed strides when their guard is representable.
 - **Could:** refine conservative endpoint or duplication budgets in a later optimization.
 - **Won't:** speculate through error handlers, inline assembly, unsupported types or CFGs, or unproved checks.
@@ -38,6 +39,7 @@ optimized and unoptimized loop versions.
 - Given a source Error 6 condition depending on signed arithmetic, when the loop is inspected, then the source condition must remain intact.
 - Given safe signed affine arithmetic, when the single preheader guard succeeds, then the generated checks may be removed from the clone and the original loop remains checked.
 - Given overlapping or misaligned near-pointer ranges, when the preheader guard fails, then execution uses the original loop without fast-path memory facts.
+- Given a repeated load separated by a store to a different guarded root, when redundant-memory elimination runs, then only the fast copy may forward the load. Alignment analysis must likewise distinguish the fast access from its fallback.
 - Given unsupported or statically impossible guards, when the pass runs, then it declines without cloning.
 
 ## Example
