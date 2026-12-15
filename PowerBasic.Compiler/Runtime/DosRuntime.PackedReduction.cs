@@ -8,7 +8,10 @@ public sealed partial class DosRuntime {
   private void EmitPackedSum(Assembler asm) {
     asm.MarkLabel("rt_packed16_sum");
     asm.Xor(Reg.AX, Reg.AX);
+    // VPADDW on ZMM needs BW; F-only targets still declare AVX2 through RuntimeTarget.
     var width = this.Target.PackedIntegerWidthBytes;
+    if (width == 64 && !this.Target.Has(RuntimeCpuFeatures.Avx512Bw))
+      width = 32;
     if (width > 0) {
       var (vector, scratch, shift) = width switch {
         64 => (Reg.ZMM0, Reg.ZMM1, 5),

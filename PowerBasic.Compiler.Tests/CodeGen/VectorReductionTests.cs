@@ -60,12 +60,16 @@ public sealed class VectorReductionTests {
 
   [TestCase("SSE2", new byte[] { 0x66, 0x0F, 0xFD })]
   [TestCase("AVX2", new byte[] { 0xC5, 0xFD, 0xFD })]
-  [TestCase("AVX512", new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFD })]
+  [TestCase("AVX512F", new byte[] { 0xC5, 0xFD, 0xFD })]
+  [TestCase("AVX512BW", new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFD })]
   public void Compile_GivenWiderTarget_ThenEmitsPackedAdd(string feature, byte[] opcode) {
     var result = Compile(Loop(feature, "SPEED", 103));
     Assert.That(result.Packed, Is.True);
     Assert.That(Enumerable.Range(0, result.Image.Length - opcode.Length + 1)
       .Any(i => result.Image.AsSpan(i, opcode.Length).SequenceEqual(opcode)), Is.True);
+    if (feature == "AVX512F")
+      Assert.That(Enumerable.Range(0, result.Image.Length - 5 + 1)
+        .Any(i => result.Image.AsSpan(i, 5).SequenceEqual(new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFD })), Is.False);
   }
 
   [TestCase("", "SPEED", 100, "", "s% = s% + a%(i%)")]

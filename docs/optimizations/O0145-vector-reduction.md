@@ -68,8 +68,9 @@ Top:
   same way. This does **not** hold for a float reduction.
 - A scalar tail consumes the remaining words; a surviving error check keeps
   the original loop. The original seed is combined once in the caller.
-- SSE2, AVX2 and AVX-512 use the widest packed accumulator and one final stack
-  spill for the horizontal combine. Short loops may already have been unrolled.
+- SSE2, AVX2 and AVX-512BW use the widest supported packed accumulator and one final stack
+  spill for the horizontal combine. AVX-512F without BW uses AVX2 (the existing
+  width gate is conservative in this case). Short loops may already have been unrolled.
 
 
 ## Acceptance specification
