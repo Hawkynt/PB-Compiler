@@ -237,6 +237,9 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// too little ahead to benefit, and a size objective never pays bytes for it.</summary>
   public bool AlignHotLoops => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.I80486;
 
+  /// <summary>Fetch granularity for profiled jump-only targets (O0398); one disables padding.</summary>
+  public int BranchTargetAlignment => this.AlignHotLoops ? 16 : 1;
+
   /// <summary>True when the one-byte <c>LOOP</c> instruction is preferable to the <c>DEC CX</c>/<c>JNZ</c>
   /// pair. It is smaller everywhere, but from the 486 on it is microcoded and slower than the two simple ops,
   /// so only a size objective (or a fetch-bound early part) should still choose it there.</summary>
