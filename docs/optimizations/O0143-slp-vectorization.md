@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Mid-end |
+| **Status** | ✅ Implemented (full-width 16-bit binary packs, native SPEED) |
+| **Stage** | Mid-end (late native pipeline) |
+| **Source** | `Ir/Passes/PackedSlpVectorization.cs`, `Ir/Passes/IrMiddleEndPipeline.cs`, `Ir/Passes/PackedLoopVectorization.cs` |
+| **Tests** | `PackedSlpVectorizationTests`, `AutoVectorizeTests` (IR legality, source shape, MMX differential execution) |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0074](O0074-wider-vectorization.md), [O0007](O0007-loop-unrolling.md) |
 
 ## The idea
@@ -32,9 +34,9 @@ c.z = a.z + b.z
 c.w = a.w + b.w
 ```
 
-## Expected native code
+## Native code
 
-Each scalar statement has two loads, one arithmetic operation and one store. A full pack needs only two packed reads, one packed operation and one packed store.
+Each scalar statement has two loads, one arithmetic operation and one store. A full pack needs two packed reads, one packed operation and one packed store. The late native pass calls the existing packed runtime, which chooses MMX/SSE2/AVX2/AVX-512 according to the target. The following is the MMX kernel's equivalent inner operation sequence; address setup and the kernel loop are omitted.
 
 ```asm
     movq    mm0, [a]         ; four 16-bit lanes
