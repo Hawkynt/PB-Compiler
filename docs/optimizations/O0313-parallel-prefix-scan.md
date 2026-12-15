@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented — integer SSA formation and conservative hosted C/LLVM worker splitting via [O0311](O0311-parallel-loop-versioning.md) |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/ParallelPrefixScan.cs`, `Ir/Passes/ParallelPrefixScan.Hosted.cs`, `runtime/pbc_parallel.c` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelPrefixScanTests.cs`, `PowerBasic.Compiler.Tests/Ir/CBackendTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelPrefixScanTests.cs`, `PowerBasic.Compiler.Tests/Ir/CBackendTests.cs`, `PowerBasic.Compiler.Tests/Backend/HostedPipelineParityTests.cs` |
 | **Related** | [O0119](O0119-reduction-recognition.md), [O0312](O0312-parallel-reduction.md), [O0134](O0134-recurrence-shortening.md), [O0172](O0172-loop-dependence-analysis.md) |
 
 ## The idea
@@ -66,7 +66,7 @@ floating-point semantics and is not algebraically valid for subtraction.
 
 ## Hosted worker contract
 
-O0311's hosted opt-in and profitability guard are the entry point. Before
+O0311's hosted opt-in and profitability guard are the entry point. After mem2reg and straight-line CFG canonicalization, before
 ordinary optimization, a module pass shall version a straight-line counted
 scan with a distinct input and output array. The original loop remains the
 false branch of `rt_parallel_should_run`; no native DOS threading is introduced.
