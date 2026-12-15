@@ -283,7 +283,7 @@ void *rt_str_reuse_fill(void *s, int32_t n, int32_t code) {
     rt_str_free(s);
     return rt_str_string(n, code);
   }
-  rt_str_refill(s, code);
+  memset(rt_of(s)->data, (unsigned char)code, (size_t)n);
   return s;
 }
 

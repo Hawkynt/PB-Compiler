@@ -25,6 +25,36 @@ public sealed class BackendDialectDifferentialTests {
 
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenStringFillLoops_WhenOptimizedAndFaithful_ThenEveryLogicalPrefixIsPrinted(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 65 TO 68
+      20 PRINT STRING$(2, I%);
+      30 NEXT I%
+      40 PRINT "|"
+      50 FOR I% = 4 TO 1 STEP -1
+      60 PRINT STRING$(I%, 88);
+      70 NEXT I%
+      80 PRINT "|"
+      90 FOR I% = 0 TO 4
+      100 PRINT STRING$(I%, 89);
+      110 NEXT I%
+      120 PRINT "|"
+      130 END
+      """;
+    foreach (var optimize in new[] { false, true }) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      Assert.That(run.Output.Replace("\\r\\n", "\\n"), Is.EqualTo("AABBCCDD|\\nXXXXXXXXXX|\\nYYYYYYYYYY|\\n"));
+    }
+  }
+
   private static SemanticModel Bind(Dialect dialect) {
     var model = Binder.Bind(
       Parser.Parse(Lexer.Tokenize(_portableProgram, "T.BAS", dialect), "T.BAS", dialect),

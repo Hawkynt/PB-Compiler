@@ -137,11 +137,11 @@ public static class LoopTemporaryReuse {
         || body.TakeWhile(instruction => !ReferenceEquals(instruction, allocation))
           .Any(instruction => !IsSafeBeforeFill(instruction)))
       return false;
-    var isChr = IsCall(allocation, "rt_str_chr", 1);
+    // O0287 already eliminates the allocation for direct PRINT CHR$; do not preempt it.
     var isSpace = IsCall(allocation, "rt_str_space", 1);
-    if (!isChr && !isSpace && !IsCall(allocation, "rt_str_string", 2))
+    if (!isSpace && !IsCall(allocation, "rt_str_string", 2))
       return false;
-    IrValue request = isChr ? IrBuilder.ConstI32(1) : allocation.GetOperand(1);
+    var request = allocation.GetOperand(1);
     var characterIndex = allocation.ArgCount;
     var character = isSpace ? IrBuilder.ConstI32(' ') : allocation.GetOperand(characterIndex);
     if (!Equals(character.Type, IrType.I32) || !Equals(request.Type, IrType.I32))
@@ -180,8 +180,7 @@ public static class LoopTemporaryReuse {
       allocation.Parent!.InsertBefore(new IrCall(IrType.Void, refill, [allocation, character]), allocation);
       allocation.SetOperand(characterIndex, IrBuilder.ConstI32(0));
     }
-    if (!isChr)
-      allocation.SetOperand(1, IrBuilder.ConstI32((int)length));
+    allocation.SetOperand(1, IrBuilder.ConstI32((int)length));
     allocation.Parent!.Remove(allocation);
     loop.Preheader.InsertBefore(allocation, preBranch);
     print.Parent!.InsertBefore(new IrCall(IrType.Void, view,
@@ -216,14 +215,14 @@ public static class LoopTemporaryReuse {
 
   private static bool IsWordCount(IrValue value, CountedLoop loop) {
     if (value is IrCast { Op: IrCastOp.SExt, Value.Type.IsInteger: true } cast && cast.Value.Type.Bits <= 16)
-      return true;
+      value = cast.Value;
     if (!ReferenceEquals(value, loop.Counter) || !loop.TryConstantProgression(out var start, out var step))
       return false;
     // A progression entirely within the signed-word range cannot wrap at the counter's width.
     try {
       var last = checked(start.Value + checked(step.Value * (loop.Trips - 1)));
-      return start.Value is >= short.MinValue and <= short.MaxValue
-        && last is >= short.MinValue and <= short.MaxValue;
+      return start.Value is >= 0 and <= short.MaxValue
+        && last is >= 0 and <= short.MaxValue;
     } catch (OverflowException) {
       return false;
     }

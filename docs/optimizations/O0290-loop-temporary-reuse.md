@@ -52,7 +52,7 @@ STRING$, a literal constructor or a stable duplicate when construction is first
 in the iteration, its arguments are invariant, and the only users are borrowed
 length or print-view calls and one matching free. No descriptor changes are needed.
 
-For fixed-size strings with changing content, CHR$(code) and numeric
+For fixed-size strings with changing content, numeric
 STRING$(constantPositiveLength, code) may reuse an owned handle even when code
 varies on every iteration. Allocate the exact length once before the counted
 loop; refill all bytes at the original construction point using a non-consuming
@@ -69,9 +69,9 @@ the header phi instead. For numeric STRING$ and SPACE$ printed directly, the
 logical length is the signed-word request clamped to zero, while the descriptor
 retains the capacity. The runtime allocates lazily and grows only when the
 request exceeds capacity, releasing the previous block before growth. Each
-PRINT borrows exactly the logical prefix, never stale trailing bytes; zero and
-negative requests print no bytes. The single final free releases the carried
-handle. A proven signed-word request is required on all targets. This avoids
+PRINT borrows exactly the logical prefix, never stale trailing bytes; zero requests print no bytes; potentially negative requests are declined. The single final free releases the carried
+handle. A proven nonnegative signed-word induction request is required on all targets.
+Direct PRINT CHR$ is left to O0287's allocation-free stack promotion. This avoids
 early allocation failures and preserves the existing cap check on growth.
 
 Reference: [MLIR buffer loop hoisting](https://mlir.llvm.org/docs/Passes/#-buffer-loop-hoisting);

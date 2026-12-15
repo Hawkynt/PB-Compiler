@@ -339,13 +339,15 @@ public static partial class PortableRuntime {
           w.B.Call(IrType.Void, this.Release, handle.Get());
           handle.Set(w.B.Call(IrType.Ptr, this.NewString, count));
         });
-        this.Refill(w, handle.Get(), character);
+        this.Refill(w, handle.Get(), character, count);
       });
       w.B.Ret(handle.Get());
     }
 
-    private void Refill(IrWriter w, IrValue handle, IrValue character) {
-      var length = this.Length(w, handle);
+    private void Refill(IrWriter w, IrValue handle, IrValue character)
+      => this.Refill(w, handle, character, this.Length(w, handle));
+
+    private void Refill(IrWriter w, IrValue handle, IrValue character, IrValue length) {
       var i = w.Variable(w.Index, w.Ix(0));
       w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), length), () => {
         w.SetByte(Bytes(w, handle), i.Get(), character);

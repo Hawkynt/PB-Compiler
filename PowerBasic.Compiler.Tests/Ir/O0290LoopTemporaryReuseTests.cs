@@ -158,10 +158,8 @@ public sealed class O0290LoopTemporaryReuseTests {
       bool changingLength, int expected) {
     var module = new IrModule("test");
     var function = module.AddFunction(new IrFunction("f", IrType.Void));
-    var make = module.AddFunction(length == 1
-      ? new IrFunction("rt_str_chr", IrType.Ptr, [new IrArgument(IrType.I32, 0)])
-      : new IrFunction("rt_str_string", IrType.Ptr,
-        [new IrArgument(IrType.I32, 0), new IrArgument(IrType.I32, 1)]));
+    var make = module.AddFunction(new IrFunction("rt_str_string", IrType.Ptr,
+      [new IrArgument(IrType.I32, 0), new IrArgument(IrType.I32, 1)]));
     var print = module.AddFunction(new IrFunction("rt_print_strvar", IrType.Void,
       [new IrArgument(IrType.Ptr, 0)]));
     var preheader = function.CreateBlock("preheader");
@@ -174,8 +172,7 @@ public sealed class O0290LoopTemporaryReuseTests {
     counter.AddIncoming(IrBuilder.ConstI32(65), preheader);
     bh.CondBr(bh.Cmp(IrCmpPred.Sle, counter, IrBuilder.ConstI32(68)), body, exit);
     var bb = new IrBuilder(body);
-    IrValue[] arguments = length == 1 ? [counter]
-      : [changingLength ? counter : IrBuilder.ConstI32(length), counter];
+    IrValue[] arguments = [changingLength ? counter : IrBuilder.ConstI32(length), counter];
     var allocation = bb.Call(IrType.Ptr, make, arguments);
     bb.Call(IrType.Void, print, allocation);
     var next = bb.Add(counter, IrBuilder.ConstI32(1));
