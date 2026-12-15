@@ -35,7 +35,7 @@ public static class LoopInterchange {
 
   private const int _MAX_AFFINE_DEPTH = 20;
 
-  private sealed record Nest(
+  internal sealed record Nest(
     CountedLoop Outer,
     CountedLoop Inner,
     IrCondBr OuterBranch,
@@ -47,7 +47,7 @@ public static class LoopInterchange {
     IReadOnlyList<IrPhi> InnerExitCarriers,
     IReadOnlyList<MemoryAccess> Accesses);
 
-  private readonly record struct CounterInfo(
+  internal readonly record struct CounterInfo(
     IrConstantInt Start,
     IrConstantInt StepConstant,
     long Step,
@@ -57,18 +57,19 @@ public static class LoopInterchange {
 
   private readonly record struct Affine2(long Outer, long Inner, long Constant);
 
-  private sealed record MemoryAccess(
+  internal sealed record MemoryAccess(
     IrInstruction Instruction,
     IrValue Pointer,
     IrType AccessType,
     bool Writes,
     Address2 Address);
 
-  private readonly record struct Address2(
+  internal readonly record struct Address2(
     IrValue Root,
     long OuterStride,
     long InnerStride,
-    int Bytes);
+    int Bytes,
+    long Constant);
 
   /// <summary>Interchanges all profitable canonical nests in <paramref name="fn"/>; returns the number changed.</summary>
   public static int Run(IrFunction fn) {
@@ -85,7 +86,7 @@ public static class LoopInterchange {
     return changed;
   }
 
-  private static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader) {
+  internal static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader) {
     if (CountedLoop.Match(fn, outerHeader) is not { } outer
         || outer.Header.Terminator is not IrCondBr outerBranch
         || outerBranch.IfTrue.Instructions is not { Count: 1 } innerPreheaderInstructions
@@ -315,7 +316,9 @@ public static class LoopInterchange {
       address = new(root,
         checked(total.Outer * outerCounter.Step),
         checked(total.Inner * innerCounter.Step),
-        bytes);
+        bytes,
+        checked(total.Constant + checked(total.Outer * Signed(outerCounter.Start))
+          + checked(total.Inner * Signed(innerCounter.Start))));
       return true;
     } catch (OverflowException) {
       return false;
