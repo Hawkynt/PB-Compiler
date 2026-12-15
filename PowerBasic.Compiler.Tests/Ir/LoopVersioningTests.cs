@@ -454,7 +454,7 @@ public sealed class LoopVersioningTests {
     Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
     var chooser = (IrCondBr)fn.Entry!.Terminator!;
     var arguments = new Dictionary<IrValue, long>(ReferenceEqualityComparer.Instance) {
-      [fn.Arguments[0]] = source, [fn.Arguments[1]] = destination, [fn.Arguments[2]] = limit,
+      [fn.Parameters[0]] = source, [fn.Parameters[1]] = destination, [fn.Parameters[2]] = limit,
     };
     Assert.That(!EvaluateGuard(chooser.Condition, arguments).IsZero, Is.EqualTo(expectedFast));
   }
