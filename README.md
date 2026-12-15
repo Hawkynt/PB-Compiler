@@ -77,6 +77,8 @@ real optimization pipeline and a lean backend — that existing programs opt int
 - Typed floating negation preserves signed zero and full EXT precision without zero-subtraction
   or multiplication; captured QuickBASIC output and raw-byte tests cover optimized and plain builds
 - An SSA-based optimization pipeline available in every dialect via `--optimize`
+- Shared string-length/byte and array-bound/element facts fold proven runtime observations and
+  integer checks; unknown aliases, clobbers and error paths retain the original behavior.
 - Proven DOS `SCREEN 13` pixel calls use an inlineable IR address calculation, exposing row strides
   to ordinary loop strength reduction and late direct framebuffer loads/stores. Certified adjacent
   pixels and in-bounds horizontal/rectangle/PAINT spans use CPU-gated word/dword writes; styled
@@ -145,6 +147,10 @@ both `pbc` and the original and asserts the outputs match byte for byte. See
 [docs/DIALECTS.md](docs/DIALECTS.md) for the PowerBASIC feature matrix,
 [docs/CONFORMANCE.md](docs/CONFORMANCE.md) for the positive, negative, syntax-oracle and runtime-oracle test lanes, and
 [docs/BASIC-FAMILY.md](docs/BASIC-FAMILY.md) for the cross-family lineage.
+
+Rank-one `REDIM PRESERVE` supports HUGE and VIRTUAL arrays, including EMS
+and XMS in `pb36`. VIRTUAL preservation is an extension to original PBC 3.50;
+see [the array preservation contract](docs/PB36.md#preserving-memory-model-arrays-597).
 
 ## 📦 Installation
 
@@ -275,6 +281,8 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 - **From-end array index** — `arr(^1)` is the last element.
 
 **Procedures**
+- **`BYVAL` TYPE parameters** — internal BASIC/PASCAL procedures receive a private copy of a
+  record; member writes do not affect the caller. Foreign aggregate ABIs are not implied.
 - **Expression-bodied `FUNCTION`** — `FUNCTION F(...) AS T = expression`.
 - **`FUNCTION` returning a TYPE by value** — `FUNCTION MakeP(...) AS Point`; the result
   is written straight into the assignment target (struct return, no copy).
@@ -426,16 +434,17 @@ of the pass ships and the page's header table says which cases are done; ⬜
 planned, an idea on the roadmap that the compiler does not do yet. The icon here
 is the one on the optimization's own page - that page is the source of truth.
 
-**Where it stands.** Counted from the pages themselves, so this table and the
-status column below cannot drift apart:
+**Where it stands.** Generated from the pages themselves by
+`scripts/gen-optimization-status.py`, together with the status column below, and
+refreshed on `main` after every merge — so neither is edited by hand:
 
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 176 | 83 | 151 | 410 |
+| O — optimization passes | 175 | 83 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **188** | **84** | **152** | **424** |
+| **all** | **187** | **84** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -538,7 +547,7 @@ next free number rather than displacing anything.
 | ✅ | [O0088](docs/optimizations/O0088-boolean-materialization-sbb.md) | Branchless truth values | A genuinely needed −1/0 comes from `SBB AX,AX` / `SETcc` instead of a branch pair. |
 | 🟡 | [O0089](docs/optimizations/O0089-extension-elimination.md) | Extension elimination | A `CBW`/`CWD`/zero-extend whose result the known bits already guarantee is dropped. |
 | 🟡 | [O0090](docs/optimizations/O0090-demanded-bits.md) | Demanded bits | Compute only the bits consumers observe; a truncation pushes into its producer. |
-| ✅ | [O0091](docs/optimizations/O0091-partial-register-hazards.md) | Partial-register hazards | Pentium/P6 SPEED widening avoids byte/word staging through independent `MOVZX`/`MOVSX` definitions. |
+| ⬜ | [O0091](docs/optimizations/O0091-partial-register-hazards.md) | Partial-register hazards | Pentium/P6 SPEED widening avoids byte/word staging through independent `MOVZX`/`MOVSX` definitions. |
 | 🟡 | [O0092](docs/optimizations/O0092-encoding-selection.md) | Encoding selection | Choose encodings by bytes, micro-ops and decode width — per target, not universally. |
 | ✅ | [O0093](docs/optimizations/O0093-jump-threading.md) | Jump threading | A branch whose target is itself a jump goes straight to the final destination. |
 | ⬜ | [O0094](docs/optimizations/O0094-branch-inversion.md) | Branch inversion | Invert the condition and swap the arms where that removes the arm-closing `JMP`. |
