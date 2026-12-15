@@ -68,7 +68,8 @@ public static class LoopInterchange {
     IrValue Root,
     long OuterStride,
     long InnerStride,
-    int Bytes);
+    int Bytes,
+    bool IsWithinObject);
 
   /// <summary>Interchanges all profitable canonical nests in <paramref name="fn"/>; returns the number changed.</summary>
   public static int Run(IrFunction fn) {
@@ -315,11 +316,32 @@ public static class LoopInterchange {
       address = new(root,
         checked(total.Outer * outerCounter.Step),
         checked(total.Inner * innerCounter.Step),
-        bytes);
+        bytes,
+        IsWithinObject(root, total, bytes, outerCounter, innerCounter));
       return true;
     } catch (OverflowException) {
       return false;
     }
+  }
+
+  // Use the last visited point, not the failed test's counter, for object bounds.
+  private static CounterInfo PointRange(CounterInfo counter) {
+    var first = Signed(counter.Start);
+    var last = Signed(counter.Final) - counter.Step;
+    return counter with { Minimum = Math.Min(first, last), Maximum = Math.Max(first, last) };
+  }
+
+  private static bool IsWithinObject(IrValue root, Affine2 offset, int width, CounterInfo outer, CounterInfo inner) {
+    var size = root switch {
+      IrAlloca slot when IrAliasAnalysis.StorageBytes(slot.Allocated) is { } bytes => (long)slot.Count * bytes,
+      IrGlobalVariable global when IrAliasAnalysis.StorageBytes(global.ValueType) is { } bytes =>
+        (long)global.Count * bytes,
+      _ => 0,
+    };
+    // The DOS near address space must not wrap into an adjacent object.
+    return size is > 0 and <= 65536
+      && TryRange(offset, PointRange(outer), PointRange(inner), out var lo, out var hi)
+      && lo >= 0 && hi <= size - width;
   }
 
   private static bool TryAffine(
