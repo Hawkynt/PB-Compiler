@@ -170,7 +170,7 @@ public sealed partial class LinearScanAllocator {
         function.Adopt(candidate);
         return plain;
       }
-      if (!AdvanceSpiller(candidate, ref progress))
+      if (!AdvanceSpiller(candidate, ref progress, target.Cpu386OrLater && target.TargetFamily == MachineTargetFamily.X86_16))
         return null;
       ++rounds;
     }
@@ -293,8 +293,13 @@ public sealed partial class LinearScanAllocator {
   /// nothing simply never applies.
   /// </para>
   /// </summary>
-  private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress) {
-    foreach (var move in _spillerMoves) {
+  private static readonly Func<X86MachineFunction, bool>[] _callSplittingMoves =
+    [Spiller.RematerializeOne, Spiller.SplitCallRegionsOne, Spiller.SpillOne,
+      Spiller.SplitCrossingOne, Spiller.SplitPressureOne];
+
+  private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress,
+      bool splitCalls = false) {
+    foreach (var move in splitCalls ? _callSplittingMoves : _spillerMoves) {
       var candidate = function.Clone();
       if (!move(candidate))
         continue;

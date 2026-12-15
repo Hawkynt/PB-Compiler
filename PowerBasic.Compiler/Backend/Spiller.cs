@@ -20,7 +20,7 @@ namespace PowerBasic.Compiler.Backend;
 /// rematerialized at each use, pointer parameters reload from their incoming cell, and an ordinary
 /// value can be split through an explicit store/reload spill slot.
 /// </summary>
-internal static class Spiller {
+internal static partial class Spiller {
 
   // where the emitter can take a memory operand: the Emit2 family accepts reg,mem / mem,reg / mem,imm
   private static readonly HashSet<MOpcode> _memoryCapable = [

@@ -177,6 +177,7 @@ public sealed partial class InstructionSelector {
   private X86MachineFunction? Run(IrFunction fn) {
     this._function = new X86MachineFunction(fn.Name) {
       HasArgumentPlan = true,
+      HasErrorHandler = fn.HasErrorHandler,
       ZeroStartSlots = this._target.Optimize ? [] : null,
     };
     this._returnsClosure = fn.ReturnsClosure;

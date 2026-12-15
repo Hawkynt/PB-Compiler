@@ -414,6 +414,9 @@ public sealed class X86MachineFunction(string name) {
   public List<MBlock> Blocks { get; } = [];
   public int VirtualRegisterCount { get; set; }
 
+  /// <summary>Whether error handling can re-enter this frame through edges absent from its CFG.</summary>
+  public bool HasErrorHandler { get; set; }
+
   /// <summary>The frame stack slots (allocas + register spills), as byte sizes; frame offsets are assigned at emission.</summary>
   public List<int> StackSlots { get; } = [];
 
@@ -479,6 +482,7 @@ public sealed class X86MachineFunction(string name) {
     var copy = new X86MachineFunction(this.Name) {
       VirtualRegisterCount = this.VirtualRegisterCount,
       HasArgumentPlan = this.HasArgumentPlan,
+      HasErrorHandler = this.HasErrorHandler,
       TargetFamily = this.TargetFamily,
       ZeroStartSlots = this.ZeroStartSlots is null ? null : [.. this.ZeroStartSlots],
     };
@@ -501,6 +505,7 @@ public sealed class X86MachineFunction(string name) {
     ArgumentNullException.ThrowIfNull(other);
     this.VirtualRegisterCount = other.VirtualRegisterCount;
     this.HasArgumentPlan = other.HasArgumentPlan;
+    this.HasErrorHandler = other.HasErrorHandler;
     this.TargetFamily = other.TargetFamily;
     this.ZeroStartSlots = other.ZeroStartSlots is null ? null : [.. other.ZeroStartSlots];
     this.StackSlots.Clear();
