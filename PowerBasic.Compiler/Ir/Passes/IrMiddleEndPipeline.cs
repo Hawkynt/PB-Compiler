@@ -26,7 +26,8 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
+      bool narrowProvenWords = false,
+      IIrArithmeticCostModel? lookupTableCostModel = null)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -131,7 +132,7 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "fpdomain",
       module => FpDomainSpecialization.Run(module, enableFpLookupTables))
     .AddModuleConservativeWhen(includeModulePasses, "lutelim",
-      module => LookupTableElimination.Run(module, arithmeticCostModel))
+      module => LookupTableElimination.Run(module, lookupTableCostModel ?? arithmeticCostModel))
     .AddModuleConservativeWhen(includeModulePasses, "const-data-merge", ConstantDataMerging.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strfold", StringConstantFold.Run)
     .AddModuleConservativeWhen(includeModulePasses, "draw-string-specialization", DrawStringSpecialization.Run)
@@ -179,7 +180,8 @@ public static class IrMiddleEndPipeline {
 
     Func<IrPassManager> pipeline = optimize
       ? () => Standard(optimizeForSpeed,
-          arithmeticCostModel: arithmeticCostModel ?? targetCost,
+          arithmeticCostModel: arithmeticCostModel,
+          lookupTableCostModel: targetCost,
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
@@ -286,7 +288,7 @@ public static class IrMiddleEndPipeline {
 
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
-          arithmeticCostModel: new TargetCost(CpuTier.P6,
+          lookupTableCostModel: new TargetCost(CpuTier.P6,
             optimizeForSpeed ? CostObjective.Speed : CostObjective.Balanced),
           recoverIntegerArithmetic: recoverIntegerArithmetic)
       : Legalize();
