@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Runtime.Portable;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -12,6 +14,7 @@ public static class LibraryCallRecognition {
   private const string _MEM_COMPARE = "rt_mem_compare";
   private const string _MEM_MOVE = "rt_mem_copy";
   private const string _MEM_SCAN = "rt_mem_scan";
+  private const string _MUL_POW = "pb_o0330_mul_pow";
 
   private readonly record struct Range(IrValue Root, long Start, long Length) {
     public long End => this.Start + this.Length;
@@ -28,7 +31,7 @@ public static class LibraryCallRecognition {
         if (header.Parent is null || CountedLoop.Match(function, header) is not { } loop)
           continue;
         if (TryReplace(module, function, loop) || TryCompare(module, function, loop)
-            || TryScan(module, function, loop))
+            || TryScan(module, function, loop) || TryPower(module, function, loop))
           ++replaced;
       }
     }
@@ -179,6 +182,66 @@ public static class LibraryCallRecognition {
     return true;
   }
 
+  private static bool TryPower(IrModule module, IrFunction function, CountedLoop loop) {
+    if (!TryProgression(loop, out _, out var next) || loop.Trips < 16
+        || loop.Exit.Phis.Any() || !HasSingleIterationControlFlow(loop)
+        || loop.Header.Phis.Where(phi => !ReferenceEquals(phi, loop.Counter)).ToList() is not [var accumulator]
+        || !accumulator.Type.IsInteger || accumulator.Type.Bits is not (8 or 16 or 32)
+        || accumulator.IncomingFrom(loop.Preheader) is not { } start || DefinedInside(start, loop.Region)
+        || accumulator.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.Mul } product
+        || !ReferenceEquals(product.Lhs, accumulator) || DefinedInside(product.Rhs, loop.Region)
+        || product.Parent is not { } productBlock || !loop.Region.Contains(productBlock)
+        || ReferenceEquals(productBlock, loop.Header)
+        || IrDominators.Build(function) is not { } dominators || !dominators.Dominates(productBlock, loop.Latch))
+      return false;
+
+    var allowed = LoopInstructions(loop, next);
+    allowed.UnionWith([accumulator, product]);
+    if (accumulator.Users.Any(user => user.Parent is { } block && loop.Region.Contains(block)
+          && !ReferenceEquals(user, product))
+        || !accumulator.Users.Any(user => user.Parent is { } block && !loop.Region.Contains(block))
+        || !IsExactRegion(loop, allowed, accumulator))
+      return false;
+
+    var anchor = loop.Preheader.Terminator!;
+    var callee = PowerRoutine(module);
+    IrValue result = loop.Preheader.InsertBefore(new IrCall(IrType.I32, callee, [
+      Widen(start), Widen(product.Rhs), new IrConstantInt(IrType.I32, loop.Trips),
+    ]), anchor);
+    if (accumulator.Type.Bits != 32)
+      result = loop.Preheader.InsertBefore(new IrCast(IrCastOp.Trunc, result, accumulator.Type), anchor);
+    accumulator.ReplaceAllUsesWith(result);
+    ReplaceRegion(function, loop);
+    return true;
+
+    IrValue Widen(IrValue value) => value.Type.Bits == 32 ? value
+      : loop.Preheader.InsertBefore(new IrCast(IrCastOp.ZExt, value, IrType.I32), anchor);
+  }
+
+  private static IrFunction PowerRoutine(IrModule module) {
+    if (module.FindFunction(_MUL_POW) is { } existing)
+      return existing;
+    // Ordinary IR, like WideIntegerHelpers: one implementation shared by every target.
+    var fn = module.AddFunction(new IrFunction(_MUL_POW, IrType.I32, [
+      new IrArgument(IrType.I32, 0), new IrArgument(IrType.I32, 1), new IrArgument(IrType.I32, 2),
+    ]) { NoInline = true });
+    fn.MayGainCallers = true;
+    var w = new IrWriter(fn, IrType.I32);
+    var result = w.Variable(IrType.I32, fn.Parameters[0]);
+    var factor = w.Variable(IrType.I32, fn.Parameters[1]);
+    var remaining = w.Variable(IrType.I32, fn.Parameters[2]);
+    // Congruence modulo 2^32 commutes with truncation to any smaller power-of-two width.
+    w.While(() => w.Cmp(IrCmpPred.Ne, remaining.Get(), w.I32(0)), () => {
+      w.If(w.Cmp(IrCmpPred.Ne, w.B.And(remaining.Get(), w.I32(1)), w.I32(0)),
+        () => result.Set(w.B.Mul(result.Get(), factor.Get())));
+      factor.Set(w.B.Mul(factor.Get(), factor.Get()));
+      remaining.Set(w.B.Binary(IrBinaryOp.LShr, remaining.Get(), w.I32(1)));
+    });
+    w.B.Ret(result.Get());
+    Mem2Reg.Run(fn);
+    return fn;
+  }
+
   private static HashSet<IrInstruction> LoopInstructions(CountedLoop loop, IrBinary next) {
     var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) { loop.Counter, loop.Test, next };
     foreach (var block in loop.Region)
@@ -268,7 +331,10 @@ public static class LibraryCallRecognition {
       var elementWidth = fixedOffset.ElementType is null ? 1
         : fixedOffset.ElementType.IsInteger && fixedOffset.ElementType.Bits is 8 or 16 or 32 or 64
           ? fixedOffset.ElementType.Bits / 8 : 0;
-      if (offset.Value < 0 || elementWidth == 0 || DefinedInside(fixedOffset.BasePtr, loop.Region))
+      if (!offset.Type.IsInteger || offset.Type.Bits is not (8 or 16 or 32 or 64)
+          || offset.Value < 0 || offset.ZeroExtended != (ulong)offset.Value
+          || offset.Type.Bits < 64 && offset.Value >= 1L << (offset.Type.Bits - 1)
+          || elementWidth == 0 || DefinedInside(fixedOffset.BasePtr, loop.Region))
         return false;
       displacement = (decimal)offset.Value * elementWidth;
       root = fixedOffset.BasePtr;
