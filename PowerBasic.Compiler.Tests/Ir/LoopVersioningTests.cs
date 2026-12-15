@@ -458,4 +458,57 @@ public sealed class LoopVersioningTests {
     };
     Assert.That(!EvaluateGuard(chooser.Condition, arguments).IsZero, Is.EqualTo(expectedFast));
   }
+  private static IrFunction CheckedProductLoop(int bits, int factor) {
+    var narrow = IrType.Integer(bits, signed: true);
+    var wide = IrType.Integer(bits * 2, signed: true);
+    var limit = new IrArgument(narrow, 0, "limit");
+    var fn = new IrFunction("work", IrType.Void, [limit]);
+    var error = new IrFunction("rt_error", IrType.Void, [new IrArgument(IrType.I16, 0)]);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("head");
+    var body = fn.CreateBlock("body");
+    var trap = fn.CreateBlock("trap");
+    var latch = fn.CreateBlock("latch");
+    var exit = fn.CreateBlock("exit");
+    entry.Append(new IrBr(header));
+    var counter = header.AppendPhi(new IrPhi(narrow));
+    var test = header.Append(new IrCmp(IrCmpPred.Sle, counter, limit));
+    header.Append(new IrCondBr(test, body, exit));
+
+    var extended = body.Append(new IrCast(IrCastOp.SExt, counter, wide));
+    var product = body.Append(new IrBinary(IrBinaryOp.Mul, extended, new IrConstantInt(wide, factor)));
+    var low = body.Append(new IrCmp(IrCmpPred.Slt, product, new IrConstantInt(wide, -(1L << (bits - 1)))));
+    var high = body.Append(new IrCmp(IrCmpPred.Sgt, product, new IrConstantInt(wide, (1L << (bits - 1)) - 1)));
+    var outside = body.Append(new IrBinary(IrBinaryOp.Or, low, high));
+    body.Append(new IrCondBr(outside, trap, latch));
+    trap.Append(new IrCall(IrType.Void, error, [new IrConstantInt(IrType.I16, 6)]));
+    trap.Append(new IrUnreachable());
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(narrow, 1)));
+    latch.Append(new IrBr(header));
+    exit.Append(new IrRet());
+    counter.AddIncoming(new IrConstantInt(narrow, 0), entry);
+    counter.AddIncoming(next, latch);
+    return fn;
+  }
+
+  [TestCase(16, 2, 16383, true)]
+  [TestCase(16, 2, 16384, false)]
+  [TestCase(16, -2, 16384, true)]
+  [TestCase(16, -2, 16385, false)]
+  [TestCase(32, 2, 1073741823, true)]
+  [TestCase(32, 2, 1073741824, false)]
+  public void OverflowGuard_GivenWidenedConstantProduct_ThenNativeSignedRangeSelectsVersion(
+      int bits, int factor, int limit, bool expectedFast) {
+    var fn = CheckedProductLoop(bits, factor);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var chooser = (IrCondBr)fn.Entry!.Terminator!;
+    var arguments = new Dictionary<IrValue, long>(ReferenceEqualityComparer.Instance) {
+      [fn.Parameters[0]] = limit,
+    };
+    Assert.That(!EvaluateGuard(chooser.Condition, arguments).IsZero, Is.EqualTo(expectedFast));
+    Assert.That(ErrorGuards(fn, 6, fast: true).Single().Condition, Is.TypeOf<IrConstantInt>());
+    Assert.That(ErrorGuards(fn, 6, fast: false).Single().Condition, Is.TypeOf<IrBinary>());
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
 }
