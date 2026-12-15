@@ -54,7 +54,9 @@ public sealed partial class Assembler {
 
   private void RecordSchedMem(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags,
       bool memRead, bool memWrite, Mem mem) {
-    if (!this.RecordingSched)
+    // A segment override depends on hidden segment-register state. Do not let the late
+    // scheduler or load forwarder treat it as an ordinary DS/SS access (O0071).
+    if (!this.RecordingSched || mem.Segment is not null)
       return;
     // address registers are read to form the effective address
     if (mem.Base is { } b)

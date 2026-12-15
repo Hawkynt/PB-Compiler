@@ -20,6 +20,9 @@ public sealed class MachineEmitter {
   private readonly Func<string, Label?>? _resolveCallee;
   private readonly Func<string, Mem?>? _resolveData;
   private readonly int[] _paramOffsets;
+  private readonly bool _retainSegment;
+  private string? _residentSegmentCell;
+  private Reg? _residentSegmentRegister;
 
   /// <summary>The bytes of stack slots the function still references - the frame the prologue allocates.</summary>
   private readonly int _frameBytes;
@@ -31,6 +34,7 @@ public sealed class MachineEmitter {
     LateLoadStoreOptimization.Run(function, allocation);
     PostRegisterAllocationPeepholes.Run(function, allocation);
     this._asm = asm;
+    this._retainSegment = MachineOptimizationState.IsMarked(function);
     this._allocation = allocation;
     this._resolveCallee = resolveCallee;
     this._resolveData = resolveData;
@@ -105,6 +109,7 @@ public sealed class MachineEmitter {
   public static void Emit(Assembler asm, X86MachineFunction function, IReadOnlyDictionary<int, Reg> allocation) {
     var emitter = new MachineEmitter(asm, function, allocation);
     foreach (var block in function.Blocks) {
+      emitter.ForgetSegment();
       asm.MarkLabel(emitter._labels[block.Label]);
       foreach (var instr in block.Instructions)
         emitter.EmitInstruction(instr);
@@ -262,6 +267,7 @@ public sealed class MachineEmitter {
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
     foreach (var block in function.Blocks) {
+      emitter.ForgetSegment();
       if (loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
       asm.MarkLabel(emitter._labels[block.Label]);
@@ -405,10 +411,9 @@ public sealed class MachineEmitter {
   /// Points <c>ES</c> at the segment an operand of this instruction is relative to, when one of them
   /// names a memory outside the program's own (<see cref="MOperand.Memory.SegmentCell"/>).
   ///
-  /// It is emitted here, after scheduling and allocation, so the load and the access it serves are
-  /// adjacent bytes - nothing can be moved between them, and a CALL in between is what would otherwise
-  /// destroy it. <c>ES</c> is never allocated and holds nothing across an instruction boundary, so
-  /// overwriting it costs nothing; the runtime routines that use it set it themselves.
+  /// O0071: after allocation, keep a proven segment resident through a straight-line run.
+  /// Every block starts with unknown ES, including error-handler and RESUME entry points. The
+  /// final assembler treats segment overrides and segment loads as scheduling barriers.
   /// </summary>
   private void LoadSegmentOverride(MInstr instr) {
     string? cell = null;
@@ -422,21 +427,68 @@ public sealed class MachineEmitter {
         cell = name;
       }
     if (cell is { } segment) {
-      this._asm.Mov(Asm.Reg.ES, Asm.Mem.Word(this.ResolveData(segment).Label!));
+      if (this._residentSegmentCell != segment)
+        this._asm.Mov(Asm.Reg.ES, Asm.Mem.Word(this.ResolveData(segment).Label!));
+      this._residentSegmentCell = this._retainSegment && IsHeapSegment(segment) ? segment : null;
+      this._residentSegmentRegister = null;
       return;
     }
     // and the other origin of a segment: one the PROGRAM computed, which is already in a register
     // because MOV ES, imm does not exist. DIM a(...) AT &HB800 is the form that gets here.
     foreach (var operand in instr.Operands)
       if (operand is MOperand.Memory { Segment: { } held }) {
-        this._asm.Mov(Asm.Reg.ES, this.Resolve(held));
+        var register = this.Resolve(held);
+        if (this._residentSegmentRegister != register)
+          this._asm.Mov(Asm.Reg.ES, register);
+        this._residentSegmentRegister = this._retainSegment ? register : null;
+        this._residentSegmentCell = null;
         return;
       }
+  }
+
+  private static bool IsHeapSegment(string cell) => cell is "rt_arrseg" or "rt_strseg";
+
+  private void ForgetSegment() {
+    this._residentSegmentCell = null;
+    this._residentSegmentRegister = null;
+  }
+
+  // Only ordinary integer instructions are transparent. Calls (including DEF SEG, PEEK/POKE,
+  // allocation and software-x87 helpers), inline assembly, and control transfers are not.
+  private bool CanTrackSegmentAcross(MInstr instr) => instr.Clobbers.Count == 0
+    && instr.Opcode is (MOpcode.Mov or MOpcode.Xchg or MOpcode.Lea
+      or MOpcode.Add or MOpcode.Sub or MOpcode.And or MOpcode.Or or MOpcode.Xor
+      or MOpcode.Cmp or MOpcode.Test or MOpcode.Adc or MOpcode.Sbb
+      or MOpcode.Neg or MOpcode.Not or MOpcode.Inc or MOpcode.Dec
+      or MOpcode.Shl or MOpcode.Shr or MOpcode.Sar or MOpcode.Shld or MOpcode.Shrd
+      or MOpcode.Rcl or MOpcode.Rcr)
+    && !instr.Operands.OfType<MOperand.Register>().Any(operand => this.Resolve(operand.Reg).IsSegment());
+
+  private void ForgetChangedSegment(MInstr instr) {
+    if (this._residentSegmentRegister is { } held)
+      foreach (var index in instr.Effect.WrittenRegs)
+        if (instr.Operands[index] is MOperand.Register destination
+            && this.Resolve(destination.Reg).WordSlot() == held.WordSlot()) {
+          this._residentSegmentRegister = null;
+          break;
+        }
+
+    if (this._residentSegmentCell is not null && instr.Effect.WritesMemory) {
+      // The runtime owns two separate 64 KiB heaps. Their contents and compiler frame cells
+      // cannot alias the segment words in DGROUP. All other stores need a fresh proof.
+      var memory = instr.Operands.Where(operand => operand.IsMemoryAccess()).ToArray();
+      if (memory.Length == 0 || memory.Any(operand => operand is not (MOperand.StackSlot or MOperand.ParamCell
+            or MOperand.Memory { Segment: null, SegmentCell: "rt_arrseg" or "rt_strseg" })))
+        this._residentSegmentCell = null;
+    }
   }
 
   private void EmitInstruction(MInstr instr) {
     var asm = this._asm;
     var ops = instr.Operands;
+    var transparent = this._retainSegment && this.CanTrackSegmentAcross(instr);
+    if (!transparent)
+      this.ForgetSegment();
     this.LoadSegmentOverride(instr);
     switch (instr.Opcode) {
       case MOpcode.Mov: this.Emit2(ops[0], ops[1], asm.Mov, asm.Mov, asm.Mov, asm.Mov, asm.Mov); break;
@@ -621,6 +673,10 @@ public sealed class MachineEmitter {
         $"machine opcode {instr.Opcode} has no emission arm, and only this back end's own selector, "
           + "peephole and spiller construct one");
     }
+    if (transparent)
+      this.ForgetChangedSegment(instr);
+    else
+      this.ForgetSegment();
   }
 
   /// <summary>
