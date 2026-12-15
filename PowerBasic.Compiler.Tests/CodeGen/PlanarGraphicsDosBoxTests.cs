@@ -192,4 +192,30 @@ public sealed class PlanarGraphicsDosBoxTests {
     // A one-bit mode uses the border color as the paint color.
     Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { color, color, 1, 0 }));
   }
+
+  [TestCase(13, 319, 199, false)]
+  [TestCase(13, 319, 199, true)]
+  [TestCase(12, 639, 479, false)]
+  [TestCase(12, 639, 479, true)]
+  public void Pixel_GivenAnOffscreenCoordinate_WhenDrawnOrRead_ThenClipsInsteadOfWrapping(
+      int mode, int right, int bottom, bool isOptimized) {
+    var source = $"""
+      SCREEN {mode}
+      PSET (0,1),3
+      PSET ({right},0),4
+      PSET ({right + 1},0),7
+      PSET (-1,1),7
+      x% = {right + 1}
+      y% = {bottom + 1}
+      PSET (x%,0),8
+      PSET (0,y%),8
+      LINE (-2,2)-(2,2),9
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(0,1);POINT({right},0);POINT({right},1);POINT(0,2);POINT(2,2)
+      PRINT #1,POINT(-1,1);POINT({right + 1},0);POINT(0,y%);POINT(x%,0)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 3, 4, 0, 9, 9, -1, -1, -1, -1 }));
+  }
 }
