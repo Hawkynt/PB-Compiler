@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Mid-end |
+| **Source** | `Ir/Passes/LoopUnrollAndJam.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopUnrollAndJamTests.cs`, `IrPassObservableEquivalenceTests.cs`, `tests/diff/O0126.BAS` |
 | **Related** | [O0007](O0007-loop-unrolling.md), [O0120](O0120-multiple-accumulators.md), [O0127](O0127-loop-interleaving.md) |
 
 ## Specification
