@@ -2510,6 +2510,9 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   independently. Changing pages in the same mode preserves pixels. An
   omitted page retains its selection; an actual mode change resets both
   to zero. Reject a supplied page outside the supported range with Error 5.
+  When a supported mode and explicit pages are supplied together, validate both
+  pages against the requested mode before changing mode, page or viewport.
+  Invalid page arguments preserve the previous framebuffer and selections.
 - **Must:** In dialects supporting PCOPY, copy an entire graphics page to
   another valid page independently of the active/visual page and viewport.
   Preserve both selections and reject invalid page indices with Error 5.
