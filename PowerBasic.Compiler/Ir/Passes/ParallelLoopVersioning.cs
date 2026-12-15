@@ -52,7 +52,20 @@ public static class ParallelLoopVersioning {
         continue;
 
       foreach (var header in fn.Blocks.ToList()) {
-        if (header.Parent is null || TryMatch(fn, header) is not { } candidate)
+        if (header.Parent is null)
+          continue;
+
+        if (TryCollapse(fn, header) is { } nest) {
+          shouldRun ??= GetOrCreateShouldRun(module);
+          parallelFor ??= GetOrCreateParallelFor(module);
+          var collapsed = OutlineCollapsedIteration(module, nest, ref helperOrdinal);
+          PreserveFinalCounters(nest);
+          Apply(nest.Outer, collapsed, shouldRun, parallelFor, 0, 1, nest.Outer.Trips * nest.Inner.Trips);
+          ++changed;
+          continue;
+        }
+
+        if (TryMatch(fn, header) is not { } candidate)
           continue;
 
         var dependence = IrLoopDependenceAnalysis.Analyze(fn, header);
@@ -64,12 +77,82 @@ public static class ParallelLoopVersioning {
         shouldRun ??= GetOrCreateShouldRun(module);
         parallelFor ??= GetOrCreateParallelFor(module);
         var helper = OutlineIteration(module, candidate, ref helperOrdinal);
-        Apply(candidate, helper, shouldRun, parallelFor);
+        Apply(candidate.Loop, helper, shouldRun, parallelFor,
+          Signed(candidate.Start), Signed(candidate.Step), candidate.Loop.Trips);
         ++changed;
       }
     }
 
     return changed;
+  }
+
+  private static LoopInterchange.ParallelNest? TryCollapse(IrFunction fn, IrBasicBlock header) {
+    if (LoopInterchange.MatchParallelNest(fn, header) is not { } nest
+        || nest.Outer.Trips >= MinimumTrips || nest.Inner.Trips >= MinimumTrips
+        || nest.Outer.Trips * nest.Inner.Trips < MinimumTrips)
+      return null;
+
+    var body = nest.Body.Instructions
+      .Where(instruction => !instruction.IsTerminator && !ReferenceEquals(instruction, nest.InnerNext))
+      .ToHashSet<IrInstruction>(ReferenceEqualityComparer.Instance);
+    foreach (var instruction in body) {
+      if (!IsParallelBodyInstruction(instruction)
+          || instruction is IrLoad { IsDeviceRead: true }
+          || instruction is IrStore { IsPackedMode13Write: true } or IrStore { IsPackedPrivateWrite: true }
+          || instruction.Users.Any(user => !body.Contains(user)))
+        return null;
+      foreach (var operand in instruction.Operands)
+        if (!ReferenceEquals(operand, nest.Inner.Counter)
+            && !IsAvailableInOutlinedBody(operand, nest.Outer.Counter, body))
+          return null;
+    }
+
+    return nest;
+  }
+
+  private static IrFunction OutlineCollapsedIteration(
+      IrModule module, LoopInterchange.ParallelNest nest, ref int ordinal) {
+    var helper = CreateHelper(module, ref ordinal, out var iteration);
+    var entry = helper.CreateBlock("entry");
+    IrConstantInt C(long value) => new(IrType.I64, value);
+    IrValue Binary(IrBinaryOp op, IrValue left, IrValue right) => entry.Append(new IrBinary(op, left, right));
+
+    var extent = nest.Inner.Trips;
+    IrValue outerIndex;
+    IrValue innerIndex;
+    if ((extent & (extent - 1)) == 0) {
+      outerIndex = Binary(IrBinaryOp.LShr, iteration, C(System.Numerics.BitOperations.Log2((ulong)extent)));
+      innerIndex = Binary(IrBinaryOp.And, iteration, C(extent - 1));
+    } else {
+      outerIndex = Binary(IrBinaryOp.SDiv, iteration, C(extent));
+      innerIndex = Binary(IrBinaryOp.Sub, iteration, Binary(IrBinaryOp.Mul, outerIndex, C(extent)));
+    }
+
+    IrValue Reconstruct(IrValue index, long start, long step, IrType type) {
+      // The original signed progression is proven wrap-free. Widening also avoids intermediate
+      // overflow when the distance from a negative start does not fit the source type.
+      var scaled = step == 1 ? index : Binary(IrBinaryOp.Mul, index, C(step));
+      var value = start == 0 ? scaled : Binary(IrBinaryOp.Add, scaled, C(start));
+      return entry.Append(new IrCast(IrCastOp.Trunc, value, type));
+    }
+
+    var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance) {
+      [nest.Outer.Counter] = Reconstruct(outerIndex, nest.OuterStart, nest.OuterStep, nest.Outer.Counter.Type),
+      [nest.Inner.Counter] = Reconstruct(innerIndex, nest.InnerStart, nest.InnerStep, nest.Inner.Counter.Type),
+    };
+    CloneBody(helper, entry, nest.Body, nest.InnerNext, seed);
+    return helper;
+  }
+
+  private static void PreserveFinalCounters(LoopInterchange.ParallelNest nest) {
+    foreach (var user in nest.Outer.Counter.Users.ToArray())
+      if (user.Parent is { } parent && !nest.Outer.Region.Contains(parent))
+        user.ReplaceOperand(nest.Outer.Counter, nest.OuterFinal);
+
+    foreach (var carrier in nest.Carriers) {
+      carrier.ReplaceAllUsesWith(nest.InnerFinal);
+      carrier.EraseFromParent();
+    }
   }
 
   private static Candidate? TryMatch(IrFunction fn, IrBasicBlock header) {
@@ -151,13 +234,7 @@ public static class ParallelLoopVersioning {
   };
 
   private static IrFunction OutlineIteration(IrModule module, Candidate candidate, ref int ordinal) {
-    string name;
-    do
-      name = $"pb_parallel_body_{ordinal++}";
-    while (module.FindFunction(name) is not null);
-
-    var iteration = new IrArgument(IrType.I64, 0, "iteration");
-    var helper = module.AddFunction(new IrFunction(name, IrType.Void, [iteration]) { NoInline = true });
+    var helper = CreateHelper(module, ref ordinal, out var iteration);
     var entry = helper.CreateBlock("entry");
     IrValue counter = iteration;
     if (!Equals(candidate.Loop.Counter.Type, IrType.I64))
@@ -166,35 +243,50 @@ public static class ParallelLoopVersioning {
     var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance) {
       [candidate.Loop.Counter] = counter,
     };
-    var blocks = IrCloner.Clone(helper, [candidate.Body], seed, "body.", out var values);
-    var clonedBody = blocks[candidate.Body];
-    entry.Append(new IrBr(clonedBody));
-
-    if (values.TryGetValue(candidate.Next, out var clonedNext) && clonedNext is IrInstruction next)
-      next.EraseFromParent();
-    clonedBody.Terminator?.EraseFromParent();
-    clonedBody.Append(new IrRet());
+    CloneBody(helper, entry, candidate.Body, candidate.Next, seed);
     return helper;
   }
 
+  private static IrFunction CreateHelper(IrModule module, ref int ordinal, out IrArgument iteration) {
+    string name;
+    do
+      name = $"pb_parallel_body_{ordinal++}";
+    while (module.FindFunction(name) is not null);
+
+    iteration = new IrArgument(IrType.I64, 0, "iteration");
+    return module.AddFunction(new IrFunction(name, IrType.Void, [iteration]) { NoInline = true });
+  }
+
+  private static void CloneBody(IrFunction helper, IrBasicBlock entry, IrBasicBlock body, IrBinary next,
+      Dictionary<IrValue, IrValue> seed) {
+    var blocks = IrCloner.Clone(helper, [body], seed, "body.", out var values);
+    var clonedBody = blocks[body];
+    entry.Append(new IrBr(clonedBody));
+
+    if (values.TryGetValue(next, out var clonedNext) && clonedNext is IrInstruction instruction)
+      instruction.EraseFromParent();
+    clonedBody.Terminator?.EraseFromParent();
+    clonedBody.Append(new IrRet());
+  }
+
   private static void Apply(
-      Candidate candidate,
+      CountedLoop loop,
       IrFunction helper,
       IrFunction shouldRun,
-      IrFunction parallelFor) {
-    var loop = candidate.Loop;
+      IrFunction parallelFor,
+      long start, long step, long tripCount) {
     var preheader = loop.Preheader;
     preheader.Terminator!.EraseFromParent();
 
-    var trips = new IrConstantInt(IrType.I64, loop.Trips);
+    var trips = new IrConstantInt(IrType.I64, tripCount);
     var should = preheader.Append(new IrCall(IrType.I32, shouldRun, [trips]));
     var condition = preheader.Append(new IrCmp(IrCmpPred.Ne, should, new IrConstantInt(IrType.I32, 0)));
     var parallel = preheader.Parent!.CreateBlock(loop.Header.Label + ".parallel");
     preheader.Append(new IrCondBr(condition, parallel, loop.Header));
 
     parallel.Append(new IrCall(IrType.Void, parallelFor, [
-      new IrConstantInt(IrType.I64, Signed(candidate.Start)),
-      new IrConstantInt(IrType.I64, Signed(candidate.Step)),
+      new IrConstantInt(IrType.I64, start),
+      new IrConstantInt(IrType.I64, step),
       trips,
       helper,
     ]));
