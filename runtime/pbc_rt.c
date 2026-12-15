@@ -864,6 +864,13 @@ void rt_arr_free_ptr(void *p, int32_t count) { (void)count; free(p); }
 
 void rt_mem_copy(void *dst, void *src, int32_t n) { memmove(dst, src, (size_t)(n < 0 ? 0 : n)); }
 
+int32_t rt_mem_scan(void *buffer, int8_t needle, int32_t n) {
+  if (n <= 0) return 0;
+  const unsigned char *start = buffer;
+  const unsigned char *found = memchr(start, (unsigned char)needle, (size_t)n);
+  return found ? (int32_t)(found - start) : n;
+}
+
 int32_t rt_mem_compare(void *a, void *b, int32_t n) {
   int c = memcmp(a, b, (size_t)(n < 0 ? 0 : n));
   return c < 0 ? -1 : (c > 0 ? 1 : 0);

@@ -465,6 +465,9 @@ internal static class RuntimeAbi {
     ["rt_packed16_add_checked"] = PackedKernel("rt_packed16_add_checked") with { Result = Reg.AX },
     ["rt_packed16_sub_checked"] = PackedKernel("rt_packed16_sub_checked") with { Result = Reg.AX },
     // O0330 emits this helper only when a forward traversal is snapshot-equivalent.
+    ["rt_mem_scan"] = new("rt_mem_scan",
+      [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX, Answer: ResultKind.WidenedWord),
     ["rt_mem_copy"] = new("rt_memcpy",
       [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
        new(ArgKind.Word, Reg.CX)], _callerSaved),

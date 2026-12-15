@@ -268,6 +268,7 @@ void rt_arr_free(void *p, int32_t bytes);
 void rt_arr_free_ptr(void *p, int32_t count);
 void rt_mem_copy(void *dst, void *src, int32_t n);
 int32_t rt_mem_compare(void *a, void *b, int32_t n);
+int32_t rt_mem_scan(void *buffer, int8_t needle, int32_t n);
 
 void rt_error(int32_t code);
 void rt_unreachable(void);

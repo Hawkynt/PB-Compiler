@@ -156,7 +156,7 @@ public static class IrEffects {
 
       // Raw memory helpers. memcpy/memset have a volatile operand at the call site; the declaration-level
       // fact is conservatively volatile because this overload cannot inspect that operand.
-      "rt_mem_compare" => _deterministicRead,
+      "rt_mem_compare" or "rt_mem_scan" => _deterministicRead,
       "rt_mem_copy" => _readWrite,
       "llvm.memcpy.p0.p0.i32" => new(
         IrEffectKind.ReadsMemory | IrEffectKind.WritesMemory | IrEffectKind.Volatile,

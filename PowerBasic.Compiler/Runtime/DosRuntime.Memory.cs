@@ -8,6 +8,7 @@ public sealed partial class DosRuntime {
   public Label MemCompare { get; private set; } = null!;
   public Label MemCopy { get; private set; } = null!;
   public Label MemSet { get; private set; } = null!;
+  public Label MemScan { get; private set; } = null!;
 
   /// <summary>
   /// Compares CX bytes at DX:SI and BX:DI. The signed AX result is -1, 0, or 1 according to the
@@ -52,6 +53,28 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.ES, Reg.BX);
     asm.Rep();
     asm.Stosb();
+    asm.Pop(Reg.ES);
+    asm.Ret();
+
+    this.EmitMemoryScan(asm);
+  }
+
+  /// <summary>BX:DI buffer, AL needle, CX length; AX = first index or length when absent.</summary>
+  private void EmitMemoryScan(Assembler asm) {
+    this.MemScan = asm.MarkLabel("rt_mem_scan");
+    var done = asm.DefineLabel();
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Reg.BX);
+    asm.Mov(Reg.DX, Reg.CX);
+    asm.Jcxz(done);
+    asm.Cld();
+    asm.Repne();
+    asm.Scasb();
+    asm.Jne(done);
+    asm.Sub(Reg.DX, Reg.CX);
+    asm.Dec(Reg.DX);
+    asm.MarkLabel(done);
+    asm.Mov(Reg.AX, Reg.DX);
     asm.Pop(Reg.ES);
     asm.Ret();
   }

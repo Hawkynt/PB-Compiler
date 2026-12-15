@@ -163,6 +163,7 @@ public static partial class PortableRuntime {
         "rt_outp" => w => w.B.Ret(),
         "llvm.memcpy.p0.p0.i32" => this.MemoryCopy,
         "llvm.memset.p0.i32" => this.MemorySet,
+        "rt_mem_scan" => this.MemoryScan,
         _ => null,
       });
       if (body is null)

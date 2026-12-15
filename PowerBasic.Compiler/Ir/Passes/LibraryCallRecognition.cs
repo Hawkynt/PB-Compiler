@@ -11,6 +11,7 @@ public static class LibraryCallRecognition {
   private const string _MEMSET = "llvm.memset.p0.i32";
   private const string _MEM_COMPARE = "rt_mem_compare";
   private const string _MEM_MOVE = "rt_mem_copy";
+  private const string _MEM_SCAN = "rt_mem_scan";
 
   private readonly record struct Range(IrValue Root, long Start, long Length) {
     public long End => this.Start + this.Length;
@@ -26,7 +27,8 @@ public static class LibraryCallRecognition {
       foreach (var header in function.Blocks.ToList()) {
         if (header.Parent is null || CountedLoop.Match(function, header) is not { } loop)
           continue;
-        if (TryReplace(module, function, loop) || TryCompare(module, function, loop))
+        if (TryReplace(module, function, loop) || TryCompare(module, function, loop)
+            || TryScan(module, function, loop))
           ++replaced;
       }
     }
@@ -38,7 +40,7 @@ public static class LibraryCallRecognition {
     next = null!;
     if (loop.Preheader.Terminator is not IrBr branch || !ReferenceEquals(branch.Target, loop.Header)
         || !loop.TryConstantProgression(out var start, out var step) || step.Value != 1
-        || start.Value < 0 || loop.Trips <= 0 || loop.Trips > ushort.MaxValue
+        || start.Value < 0 || loop.Trips <= 0 || loop.Trips > short.MaxValue
         || loop.Counter.Type.Bits is not (8 or 16 or 32 or 64))
       return false;
     var max = loop.Counter.Type.Bits == 64 ? long.MaxValue : (1L << (loop.Counter.Type.Bits - 1)) - 1;
@@ -137,6 +139,46 @@ public static class LibraryCallRecognition {
     return true;
   }
 
+  private static bool TryScan(IrModule module, IrFunction function, CountedLoop loop) {
+    if (!TryProgression(loop, out var initial, out var next)
+        || loop.Trips > short.MaxValue || initial.Value + loop.Trips > short.MaxValue
+        || loop.Region.Count != 3 || loop.Header.Terminator is not IrCondBr headerBranch
+        || headerBranch.IfTrue is not { } body || ReferenceEquals(body, loop.Latch)
+        || body.Terminator is not IrCondBr { Condition: IrCmp { Pred: IrCmpPred.Eq } found } branch
+        || !ReferenceEquals(branch.IfTrue, loop.Exit) || !ReferenceEquals(branch.IfFalse, loop.Latch)
+        || loop.Latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, loop.Header)
+        || body.Predecessors.Count() != 1 || loop.Latch.Predecessors.Count() != 1
+        || loop.Exit.Predecessors.Count() != 2 || loop.Exit.Phis.Any())
+      return false;
+
+    if (found.Lhs is not IrLoad load || load.IsDeviceRead || !ReferenceEquals(load.Parent, body)
+        || !load.Type.SameStorage(IrType.I8) || !found.Rhs.Type.SameStorage(IrType.I8)
+        || DefinedInside(found.Rhs, loop.Region))
+      return false;
+
+    var allowed = LoopInstructions(loop, next);
+    allowed.UnionWith([load, found]);
+    if (!TryRange(load.Pointer, load.Type, loop, initial, allowed, out var range)
+        || !IsExactRegion(loop, allowed, loop.Counter))
+      return false;
+
+    var callee = module.FindFunction(_MEM_SCAN) ?? module.AddFunction(new IrFunction(_MEM_SCAN, IrType.I32, [
+      new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I8, 1), new IrArgument(IrType.I32, 2),
+    ]));
+    var anchor = loop.Preheader.Terminator!;
+    IrValue index = loop.Preheader.InsertBefore(new IrCall(IrType.I32, callee,
+      [Start(loop, range.Root, range.Start), found.Rhs, new IrConstantInt(IrType.I32, range.Length)]), anchor);
+    var counterType = loop.Counter.Type;
+    if (counterType.Bits != 32)
+      index = loop.Preheader.InsertBefore(new IrCast(counterType.Bits < 32 ? IrCastOp.Trunc : IrCastOp.ZExt,
+        index, counterType), anchor);
+    if (!initial.IsZero)
+      index = loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.Add, index, initial), anchor);
+    loop.Counter.ReplaceAllUsesWith(index);
+    ReplaceRegion(function, loop);
+    return true;
+  }
+
   private static HashSet<IrInstruction> LoopInstructions(CountedLoop loop, IrBinary next) {
     var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) { loop.Counter, loop.Test, next };
     foreach (var block in loop.Region)
@@ -145,9 +187,9 @@ public static class LibraryCallRecognition {
     return allowed;
   }
 
-  private static bool IsExactRegion(CountedLoop loop, HashSet<IrInstruction> allowed)
+  private static bool IsExactRegion(CountedLoop loop, HashSet<IrInstruction> allowed, IrInstruction? liveOut = null)
     => loop.Region.All(block => block.Instructions.All(allowed.Contains))
-      && allowed.All(instruction => instruction.Type.IsVoid || instruction.Users.All(user =>
+      && allowed.All(instruction => ReferenceEquals(instruction, liveOut) || instruction.Type.IsVoid || instruction.Users.All(user =>
         user.Parent is null || loop.Region.Contains(user.Parent)));
 
   private static void ReplaceRegion(IrFunction function, CountedLoop loop) {
@@ -232,7 +274,7 @@ public static class LibraryCallRecognition {
       root = fixedOffset.BasePtr;
     }
     var end = displacement + relativeEnd;
-    if (end > ushort.MaxValue || end > StorageBytes(root))
+    if (end > short.MaxValue || end > StorageBytes(root))
       return false;
 
     if (indexed.ElementType is { } element) {
