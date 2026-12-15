@@ -173,6 +173,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb21/DIFF02.BAS",
     "pb30/QUIRK30.BAS",
     "pb36/ARITH.BAS",
+    "pb36/COLDDED.BAS", // O0391 cleanup paths round-trip through the IR writer
     "pb36/CTRL.BAS",
     "pb36/DIFF01.BAS",
     "pb36/DIFF03.BAS",
