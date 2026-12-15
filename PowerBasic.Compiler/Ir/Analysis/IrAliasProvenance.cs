@@ -19,7 +19,7 @@ internal static class IrAliasProvenance {
     var proof = new Proof();
     var left = new List<Location>();
     var right = new List<Location>();
-    if (!proof.Collect(first, 0, firstBytes, left, 0) || !proof.Collect(second, 0, secondBytes, right, 0))
+    if (!proof.Collect(first, ValueRange.Of(0), firstBytes, left, 0) || !proof.Collect(second, ValueRange.Of(0), secondBytes, right, 0))
       return false;
 
     // Type-based reasoning is permitted only for actual typed objects, not for the instruction's
@@ -42,7 +42,7 @@ internal static class IrAliasProvenance {
     private readonly HashSet<IrValue> _active = new(ReferenceEqualityComparer.Instance);
     private readonly IrPointerEscapeAnalysis _escape = new();
 
-    public bool Collect(IrValue pointer, long offset, int width, List<Location> locations, int depth) {
+    public bool Collect(IrValue pointer, ValueRange offset, int width, List<Location> locations, int depth) {
       if (!pointer.Type.IsPointer || depth >= _MAX_DEPTH || locations.Count >= _MAX_LOCATIONS
           || !this._active.Add(pointer))
         return false;
@@ -55,7 +55,7 @@ internal static class IrAliasProvenance {
       }
     }
 
-    private bool CollectCore(IrValue pointer, long offset, int width, List<Location> locations, int depth) {
+    private bool CollectCore(IrValue pointer, ValueRange offset, int width, List<Location> locations, int depth) {
       switch (pointer) {
         case IrAlloca slot when IrAliasAnalysis.StorageBytes(slot.Allocated) is { } bytes:
           return AddLocation(slot, offset, width, (long)bytes * slot.Count, slot.Allocated, locations);
@@ -68,11 +68,12 @@ internal static class IrAliasProvenance {
           return this.IsConfinedAllocation(call)
             && AddLocation(call, offset, width, extent, null, locations);
 
-        case IrGep gep when gep.ByteOffset is IrConstantInt index:
-          var displacement = gep.ElementType is null ? index.Value
-            : checked(index.Value * (IrAliasAnalysis.StorageBytes(gep.ElementType) ?? 0));
-          return (gep.ElementType is null || IrAliasAnalysis.StorageBytes(gep.ElementType) is not null)
-            && this.Collect(gep.BasePtr, checked(offset + displacement), width, locations, depth + 1);
+        case IrGep gep:
+          var stride = gep.ElementType is null ? 1 : IrAliasAnalysis.StorageBytes(gep.ElementType);
+          if (stride is not { } elementBytes)
+            return false;
+          var displacement = RangeOf(gep.ByteOffset).Multiply(ValueRange.Of(elementBytes));
+          return this.Collect(gep.BasePtr, offset.Add(displacement), width, locations, depth + 1);
 
         case IrCast { Op: IrCastOp.BitCast } cast when cast.Value.Type == cast.Type:
           return this.Collect(cast.Value, offset, width, locations, depth + 1);
@@ -87,7 +88,7 @@ internal static class IrAliasProvenance {
               return false;
           return true;
 
-        case IrLoad { Pointer: IrAlloca descriptor } load when FindDescriptorStore(descriptor) is { } store
+        case IrLoad { Pointer: IrAlloca descriptor } load when FindDescriptorStore(descriptor, load) is { } store
             && load.Type == descriptor.Allocated:
           return this.Collect(store.Value, offset, width, locations, depth + 1);
 
@@ -96,24 +97,38 @@ internal static class IrAliasProvenance {
       }
     }
 
-    private static bool AddLocation(IrValue root, long start, int width, long extent, IrType? type,
+    private static ValueRange RangeOf(IrValue value)
+      => value is IrConstantInt constant ? ValueRange.Of(constant.Value) : ValueRange.OfType(value.Type);
+
+    private static bool AddLocation(IrValue root, ValueRange offset, int width, long extent, IrType? type,
         List<Location> locations) {
-      var end = checked(start + width);
-      if (start < 0 || end > extent)
+      if (offset.IsEmpty || offset.IsTop || offset.Lo < 0)
         return false;
-      // Only a whole, aligned element inherits the declared storage class.
-      if (type is not null && (IrAliasAnalysis.StorageBytes(type) != width || start % width != 0
-          || width == 1))
+      var end = checked(offset.Hi + width);
+      if (end > extent)
+        return false;
+      // Only a whole, aligned element inherits the declared storage class. A range of
+      // starts is not proof of alignment, even when its endpoints are aligned.
+      if (type is not null && (IrAliasAnalysis.StorageBytes(type) != width || offset.Lo != offset.Hi
+          || offset.Lo % width != 0 || width == 1))
         type = null;
-      locations.Add(new(root, start, end, type));
+      locations.Add(new(root, offset.Lo, end, type));
       return true;
     }
 
-    private static long? TryAllocationSize(IrCall call)
-      => call.Type == IrType.FarPtr && call.ArgCount == 1
-        && call.Callee is IrFunction { IsDeclaration: true, Name: "rt_arr_alloc" or "rt_arr_alloc_nz" }
-        && call.GetOperand(1) is IrConstantInt { Value: > 0 and <= 0xfff0 } size
-          ? size.Value : null;
+    private static long? TryAllocationSize(IrCall call) {
+      if (call.Type != IrType.FarPtr || call.ArgCount != 1
+          || call.Callee is not IrFunction { IsDeclaration: true, Name: "rt_arr_alloc" or "rt_arr_alloc_nz" })
+        return null;
+      var count = call.GetOperand(1);
+      if (count.Type != IrType.I32)
+        return null;
+      var range = RangeOf(count);
+      if (count is not IrConstantInt && call.Parent?.Parent is { } function
+          && IrRangeAnalysis.Build(function) is { } ranges)
+        range = ranges.RangeAt(count, call.Parent!);
+      return !range.IsEmpty && range.Lo > 0 && range.Hi <= 0xfff0 ? range.Lo : null;
+    }
 
     private bool IsConfinedAllocation(IrCall allocation) {
       var function = allocation.Parent?.Parent;
@@ -125,7 +140,8 @@ internal static class IrAliasProvenance {
       // reject opaque writes, releases and explicit raw addresses anywhere in this function.
       foreach (var instruction in function.AllInstructions)
         if (instruction is IrFarPtr or IrInlineAsm
-            || instruction is IrCast cast && cast.Type.IsPointer != cast.Value.Type.IsPointer
+            || instruction is IrCast cast && (cast.Type.IsPointer || cast.Value.Type.IsPointer)
+              && cast.Type != cast.Value.Type
             || instruction is IrCall call && !IsFreshArrayCall(call) && IrEffects.ForCall(call).DefinesMemory)
           return false;
 
@@ -150,9 +166,10 @@ internal static class IrAliasProvenance {
               break;
 
             case IrStore { Pointer: IrAlloca descriptor } store when ReferenceEquals(store.Value, pointer)
-                && ReferenceEquals(FindDescriptorStore(descriptor), store):
+                && IsPrivateDescriptor(descriptor):
               foreach (var load in descriptor.Users.OfType<IrLoad>())
-                if (!this.IsConfined(load, active, depth + 1))
+                if (ReferenceEquals(FindDescriptorStore(descriptor, load), store)
+                    && !this.IsConfined(load, active, depth + 1))
                   return false;
               break;
 
@@ -174,27 +191,35 @@ internal static class IrAliasProvenance {
       }
     }
 
-    private static IrStore? FindDescriptorStore(IrAlloca slot) {
-      if (slot.IsSourceVariable || slot.Count != 1 || !slot.Allocated.IsPointer
-          || slot.Parent?.Parent is not { } function || !ReferenceEquals(slot.Parent, function.Entry))
+    private static bool IsPrivateDescriptor(IrAlloca slot) {
+      if (slot.IsSourceVariable || slot.EnvRole != ClosureEnvRole.None || slot.Count != 1
+          || !slot.Allocated.IsPointer || slot.Parent?.Parent is not { } function
+          || !ReferenceEquals(slot.Parent, function.Entry))
+        return false;
+
+      // Restrict writes to the entry block: they execute once, in a known order.
+      // An address escape or a write on any other CFG path defeats the proof.
+      foreach (var user in slot.Users)
+        if (user is IrStore store && ReferenceEquals(store.Pointer, slot)
+            && store.Value.Type == slot.Allocated && ReferenceEquals(store.Parent, function.Entry))
+          continue;
+        else if (user is not IrLoad load || !ReferenceEquals(load.Pointer, slot)
+                 || load.Type != slot.Allocated || !ReferenceEquals(load.Parent?.Parent, function))
+          return false;
+      return true;
+    }
+
+    private static IrStore? FindDescriptorStore(IrAlloca slot, IrLoad load) {
+      if (!IsPrivateDescriptor(slot))
         return null;
 
       IrStore? definition = null;
-      foreach (var user in slot.Users) {
-        if (user is IrStore store && ReferenceEquals(store.Pointer, slot) && store.Value.Type == slot.Allocated
-            && ReferenceEquals(store.Parent, function.Entry) && definition is null)
+      foreach (var instruction in slot.Parent!.Instructions) {
+        if (ReferenceEquals(instruction, load))
+          break;
+        if (instruction is IrStore store && ReferenceEquals(store.Pointer, slot))
           definition = store;
-        else if (user is not IrLoad load || !ReferenceEquals(load.Pointer, slot) || load.Type != slot.Allocated
-                 || !ReferenceEquals(load.Parent?.Parent, function))
-          return null;
       }
-
-      if (definition is null)
-        return null;
-      foreach (var load in slot.Users.OfType<IrLoad>())
-        if (ReferenceEquals(load.Parent, definition.Parent)
-            && !definition.Parent!.Instructions.TakeWhile(i => !ReferenceEquals(i, load)).Contains(definition))
-          return null;
       return definition;
     }
   }
