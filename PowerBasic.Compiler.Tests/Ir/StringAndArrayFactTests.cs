@@ -122,6 +122,69 @@ public sealed class StringAndArrayFactTests {
 
   [TestCase(false)]
   [TestCase(true)]
+  public void FirstByte_GivenEditedHandleInSlot_ThenOnlyUnclobberedLoadFolds(bool clobber) {
+    var module = new IrModule("test");
+    var literal = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var assign = module.AddFunction(new IrFunction("rt_str_mid_assign", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1), new IrArgument(IrType.I32, 2),
+        new IrArgument(IrType.Ptr, 3)]));
+    var dup = module.AddFunction(new IrFunction("rt_str_dup", IrType.Ptr, [new IrArgument(IrType.Ptr, 0)]));
+    var asc = module.AddFunction(new IrFunction("rt_str_asc", IrType.I32, [new IrArgument(IrType.Ptr, 0)]));
+    var opaque = module.AddFunction(new IrFunction("opaque", IrType.Void));
+    var function = module.AddFunction(new IrFunction("main", IrType.I32));
+    var entry = function.CreateBlock("entry");
+    var slot = entry.Append(new IrAlloca(IrType.Ptr));
+    var target = entry.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("xyz"u8.ToArray()), new IrConstantInt(IrType.I32, 3)]));
+    var source = entry.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("A"u8.ToArray()), new IrConstantInt(IrType.I32, 1)]));
+    var edited = entry.Append(new IrCall(IrType.Ptr, assign,
+      [target, new IrConstantInt(IrType.I32, 1), new IrConstantInt(IrType.I32, 1), source]));
+    entry.Append(new IrStore(edited, slot));
+    var load = entry.Append(new IrLoad(IrType.Ptr, slot));
+    if (clobber)
+      entry.Append(new IrCall(IrType.Void, opaque, []));
+    var copy = entry.Append(new IrCall(IrType.Ptr, dup, [load]));
+    var code = entry.Append(new IrCall(IrType.I32, asc, [copy]));
+    entry.Append(new IrRet(code));
+
+    StringConstantFold.Run(module);
+
+    Assert.That(((IrRet)entry.Terminator!).Value is IrConstantInt { Value: 65 }, Is.EqualTo(!clobber));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase("rt_str_instr", 2)]
+  [TestCase("rt_str_compare_eq", 1)]
+  [TestCase("rt_str_compare", -1)]
+  public void Observation_GivenKnownPrefix_ThenFoldsOnlyProvableAnswer(string name, int expected) {
+    var module = new IrModule("test");
+    var literal = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var concat = module.AddFunction(new IrFunction("rt_str_concat", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1)]));
+    var observe = module.AddFunction(new IrFunction(name, IrType.I32,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1)]));
+    var tail = new IrArgument(IrType.Ptr, 0);
+    var function = module.AddFunction(new IrFunction("main", IrType.I32, [tail]));
+    var entry = function.CreateBlock("entry");
+    var prefix = entry.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("abc"u8.ToArray()), new IrConstantInt(IrType.I32, 3)]));
+    var joined = entry.Append(new IrCall(IrType.Ptr, concat, [prefix, tail]));
+    var needle = entry.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("bc"u8.ToArray()), new IrConstantInt(IrType.I32, 2)]));
+    var answer = entry.Append(new IrCall(IrType.I32, observe, [joined, needle]));
+    entry.Append(new IrRet(answer));
+
+    StringConstantFold.Run(module);
+
+    Assert.That(((IrRet)entry.Terminator!).Value is IrConstantInt c && c.Value == expected, Is.True);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
   public void Length_GivenDominatingBorrowedGuard_ThenOnlyUnclobberedSliceHasExactLength(bool clobber) {
     var module = new IrModule("test");
     var len = module.AddFunction(new IrFunction("rt_str_len_borrow", IrType.I32,
