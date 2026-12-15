@@ -1,15 +1,16 @@
 namespace PowerBasic.Compiler.Ir.Passes;
 
-/// <summary>O0335 — chooses one collision-free feature of a literal string set, then verifies the whole string.</summary>
+/// <summary>O0335 — chooses a collision-free feature hash of a literal string set, then verifies the whole string.</summary>
 internal static class StringPerfectHash {
 
   private const int _MIN_KEYS = 4;
   private const int _MAX_KEYS = 256;
   private const int _MAX_POSITION = 32;
+  private const int _MAX_PAIR_POSITION = 8;
 
   private sealed record Arm(IrBasicBlock Block, IrCondBr Branch, IrValue Handle, IrCall Copy,
     byte[] Bytes, IrBasicBlock Hit, IrBasicBlock Miss, IrLoad? Reload, IrInstruction[] Suffix);
-  private sealed record Feature(int Position, DataPerfectHash Hash, long[] Values);
+  private sealed record Feature(int Position, DataPerfectHash Hash, long[] Values, int? Second = null, int MixShift = 0);
 
   public static int Run(IrModule module) {
     var changed = 0;
@@ -100,15 +101,38 @@ internal static class StringPerfectHash {
 
   private static Feature? ChooseFeature(List<Arm> arms) {
     var lengths = arms.Select(arm => (long)arm.Bytes.Length).ToArray();
-    if (lengths.All(length => length <= short.MaxValue)
-        && DataPerfectHash.TryCreate(lengths, 16, isStringFeature: true) is { } lengthHash)
+    var lengthFits = lengths.All(length => length <= short.MaxValue);
+    if (lengthFits && DataPerfectHash.TryCreate(lengths, 16, isStringFeature: true) is { } lengthHash)
       return new(-1, lengthHash, lengths);
 
     var common = Math.Min(_MAX_POSITION, arms.Min(arm => arm.Bytes.Length));
+    var columns = new long[common][];
     for (var position = 0; position < common; ++position) {
-      var values = arms.Select(arm => (long)arm.Bytes[position]).ToArray();
+      var values = columns[position] = arms.Select(arm => (long)arm.Bytes[position]).ToArray();
       if (DataPerfectHash.TryCreate(values, 8, isStringFeature: true) is { } hash)
         return new(position, hash, values);
+    }
+
+    var pairLimit = Math.Min(common, _MAX_PAIR_POSITION);
+    for (var right = 0; right < pairLimit; ++right)
+      if (lengthFits && Mix(-1, lengths, right, columns[right]) is { } lengthPair)
+        return lengthPair;
+    if (arms.Count < 8)
+      return null;
+    for (var left = 0; left < pairLimit; ++left)
+      for (var right = 0; right < pairLimit; ++right)
+        if (left != right && Mix(left, columns[left], right, columns[right]) is { } pair)
+          return pair;
+    return null;
+  }
+
+  private static Feature? Mix(int left, long[] first, int right, long[] second) {
+    for (var shift = 1; shift <= 7; ++shift) {
+      var values = new long[first.Length];
+      for (var i = 0; i < values.Length; ++i)
+        values[i] = (first[i] ^ (second[i] << shift)) & 0xffff;
+      if (DataPerfectHash.TryCreate(values, 16, isStringFeature: true) is { } hash)
+        return new(left, hash, values, right, shift);
     }
     return null;
   }
@@ -127,21 +151,13 @@ internal static class StringPerfectHash {
     arms[0] = first with { Block = verification };
     var handle = first.Reload is { } load
       ? block.Append(new IrLoad(load.Type, load.Pointer)) : first.Handle;
-    IrValue observed;
-    if (feature.Position < 0) {
-      var length = module.FindFunction("rt_str_len_borrow")
-        ?? module.AddFunction(new IrFunction("rt_str_len_borrow", IrType.I32, [new IrArgument(IrType.Ptr, 0)]));
-      observed = block.Append(new IrCall(IrType.I32, length, [handle]));
-    } else {
-      var copy = block.Append(new IrCall(IrType.Ptr, arms[0].Copy.Callee, [handle], arms[0].Copy.Convention));
-      var charAt = module.FindFunction("rt_str_char_at")
-        ?? module.AddFunction(new IrFunction("rt_str_char_at", IrType.I32,
-          [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
-      observed = block.Append(new IrCall(IrType.I32, charAt,
-        [copy, new IrConstantInt(IrType.I32, feature.Position + 1)]));
+    IrValue subject = Observe(module, block, first, handle, feature.Position);
+    if (feature.Second is { } second) {
+      var other = Observe(module, block, first, handle, second);
+      var shifted = block.Append(new IrBinary(IrBinaryOp.Shl, other,
+        new IrConstantInt(IrType.U16, feature.MixShift)));
+      subject = block.Append(new IrBinary(IrBinaryOp.Xor, subject, shifted));
     }
-
-    IrValue subject = block.Append(new IrCast(IrCastOp.Trunc, observed, IrType.U16));
     if (feature.Hash.Shift != 0)
       subject = block.Append(new IrBinary(IrBinaryOp.LShr, subject,
         new IrConstantInt(IrType.U16, feature.Hash.Shift)));
@@ -159,5 +175,22 @@ internal static class StringPerfectHash {
         arm.Branch.IfFalse = fallback;
     }
     block.Append(dispatch);
+  }
+
+  private static IrValue Observe(IrModule module, IrBasicBlock block, Arm arm, IrValue handle, int position) {
+    IrValue observed;
+    if (position < 0) {
+      var length = module.FindFunction("rt_str_len_borrow")
+        ?? module.AddFunction(new IrFunction("rt_str_len_borrow", IrType.I32, [new IrArgument(IrType.Ptr, 0)]));
+      observed = block.Append(new IrCall(IrType.I32, length, [handle]));
+    } else {
+      var copy = block.Append(new IrCall(IrType.Ptr, arm.Copy.Callee, [handle], arm.Copy.Convention));
+      var charAt = module.FindFunction("rt_str_char_at")
+        ?? module.AddFunction(new IrFunction("rt_str_char_at", IrType.I32,
+          [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+      observed = block.Append(new IrCall(IrType.I32, charAt,
+        [copy, new IrConstantInt(IrType.I32, position + 1)]));
+    }
+    return block.Append(new IrCast(IrCastOp.Trunc, observed, IrType.U16));
   }
 }
