@@ -19,6 +19,8 @@ public static class LoopPeeling {
   public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(fn, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return IrPassResult.Unchanged;
 
@@ -30,7 +32,7 @@ public static class LoopPeeling {
     var evolution = analyses.Get(IrAnalyses.ScalarEvolution);
     var addressed = fn.AddressTakenBlocks();
     foreach (var loop in loops.Loops)
-      if (Match(loop, evolution, addressed) is { } candidate) {
+      if (Match(fn, loop, evolution, addressed) is { } candidate) {
         Peel(fn, candidate);
         return 1; // analyses are invalid after cloning; the pipeline revisits on its next sweep
       }
@@ -40,7 +42,7 @@ public static class LoopPeeling {
   private sealed record Candidate(IrBasicBlock Header, IrBasicBlock Preheader, IrBasicBlock Entry,
     IrBasicBlock Latch, IReadOnlyList<IrBasicBlock> Body, IrCondBr Branch, bool FirstOutcome);
 
-  private static Candidate? Match(IrLoopAnalysis.Loop loop, IrScalarEvolution evolution,
+  private static Candidate? Match(IrFunction fn, IrLoopAnalysis.Loop loop, IrScalarEvolution evolution,
       HashSet<IrBasicBlock> addressed) {
     var header = loop.Header;
     if (header.IsSourceEmptyLoopHeader || loop.Preheader is not { } preheader
@@ -59,8 +61,9 @@ public static class LoopPeeling {
         || latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, header))
       return null;
 
-    var body = loop.Blocks.Where(b => !ReferenceEquals(b, header)).ToList();
+    var body = fn.Blocks.Where(b => loop.Contains(b) && !ReferenceEquals(b, header)).ToList();
     if (body.Sum(b => b.Instructions.Count) > _MAX_INSTRUCTIONS
+        || body.Any(b => b.Instructions.Any(i => i is IrAlloca or IrInlineAsm))
         || body.Any(b => b.Predecessors.Any(p => !loop.Contains(p))
           || b.Terminator is not (IrBr or IrCondBr)
           || b.Successors.Any(s => !loop.Contains(s))))
@@ -73,11 +76,25 @@ public static class LoopPeeling {
         || evolution.ExactTripCount(loop) is not > 0)
       return null;
 
-    if (!CanCarryState(header, preheader, latch, body)
+    if (!IsAcyclic(body, header) || !CanCarryState(header, preheader, latch, body)
         || !TryFirstOutcome(loop, evolution, special, out var firstOutcome))
       return null;
 
     return new(header, preheader, entry, latch, body, branches[0], firstOutcome);
+  }
+
+  private static bool IsAcyclic(IReadOnlyList<IrBasicBlock> body, IrBasicBlock header) {
+    var remaining = body.ToHashSet(ReferenceEqualityComparer.Instance);
+    // Topological elimination ignoring the single back edge to the original header.
+    while (remaining.Count > 0) {
+      var ready = body.Where(b => remaining.Contains(b) && b.Predecessors.All(p =>
+        ReferenceEquals(p, header) || !remaining.Contains(p))).ToList();
+      if (ready.Count == 0)
+        return false;
+      foreach (var block in ready)
+        remaining.Remove(block);
+    }
+    return true;
   }
 
   private static bool CanCarryState(IrBasicBlock header, IrBasicBlock preheader,
