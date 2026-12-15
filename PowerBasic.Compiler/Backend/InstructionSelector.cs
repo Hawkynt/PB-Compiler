@@ -365,18 +365,40 @@ public sealed partial class InstructionSelector {
     return candidates;
   }
 
-  /// <summary>Only ordinary compiler-owned near array storage admits a single dword read.</summary>
+  /// <summary>
+  /// Only ordinary compiler-owned near array storage admits a single dword read. AddressInduction
+  /// replaces a GEP by a cyclic pointer phi, so follow every incoming address to its storage root.
+  /// Unknown inputs invalidate the proof even if another edge reaches a known array.
+  /// </summary>
   private static bool IsNativeArrayLoad(IrLoad load) {
-    if (!IsWide(load.Type) || load.IsDeviceRead || load.Pointer is not IrGep)
+    if (!IsWide(load.Type) || load.IsDeviceRead || load.Pointer is not (IrGep or IrPhi))
       return false;
-    var pointer = load.Pointer;
-    while (pointer is IrGep gep) {
-      if (gep.Type.IsFarPointer)
+    var visited = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    var pending = new Stack<IrValue>();
+    pending.Push(load.Pointer);
+    var rooted = false;
+    while (pending.TryPop(out var pointer)) {
+      if (!visited.Add(pointer))
+        continue;
+      if (pointer.Type.IsFarPointer)
         return false;
-      pointer = gep.BasePtr;
+      switch (pointer) {
+        case IrGep gep:
+          pending.Push(gep.BasePtr);
+          break;
+        case IrPhi phi when phi.Operands.Count > 0:
+          foreach (var incoming in phi.Operands)
+            pending.Push(incoming);
+          break;
+        case IrAlloca { Count: > 1 }:
+        case IrGlobalVariable { Count: > 1 } global when IsAddressableGlobal(global):
+          rooted = true;
+          break;
+        default:
+          return false;
+      }
     }
-    return pointer is IrAlloca { Count: > 1 }
-      || pointer is IrGlobalVariable { Count: > 1 } global && IsAddressableGlobal(global);
+    return rooted;
   }
 
   /// <summary>
@@ -2356,7 +2378,14 @@ public sealed partial class InstructionSelector {
       return true;
     }
 
-    if (!this.TryOperand(gep.ByteOffset, out var index))
+    // A real-mode near offset is modulo 2^16. Native LONG selection must not feed a
+    // dword register to a word ADD, scale move or 16-bit addressing operand. In particular,
+    // AddressOffsetNarrowing deliberately leaves lone wide leaves unchanged.
+    MOperand index;
+    if (IsWide(gep.ByteOffset.Type)) {
+      if (!this.TryOperandPair(gep.ByteOffset, out index, out _))
+        return false;
+    } else if (!this.TryOperand(gep.ByteOffset, out index))
       return false;
     if (index is not MOperand.Register indexReg)
       return this.Decline("gep: offset is neither a constant nor a register");
