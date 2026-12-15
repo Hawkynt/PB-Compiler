@@ -25,9 +25,9 @@ public sealed class BackendDialectDifferentialTests {
 
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
-  private static SemanticModel Bind(Dialect dialect) {
+  private static SemanticModel Bind(Dialect dialect, string source = _portableProgram) {
     var model = Binder.Bind(
-      Parser.Parse(Lexer.Tokenize(_portableProgram, "T.BAS", dialect), "T.BAS", dialect),
+      Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect),
       dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
@@ -52,6 +52,41 @@ public sealed class BackendDialectDifferentialTests {
     Assert.Multiple(() => {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
+    });
+  }
+
+  // The common BASIC surface keeps this regression independent of dialect-specific declarations.
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenSmallDomainArrays_WhenOptimized_ThenEveryElementRetainsItsValue(Dialect dialect) {
+    const string source = """
+      10 DIM A%(255), B%(255)
+      20 FOR I% = 0 TO 8
+      30 A%(I%) = I% AND 3
+      40 B%(I%) = -(I% AND 7)
+      50 NEXT I%
+      60 A%(3) = 1
+      70 B%(2) = -7
+      80 FOR I% = 0 TO 9
+      90 PRINT A%(I%); B%(I%)
+      100 NEXT I%
+      110 END
+      """;
+
+    var outputs = new List<string>();
+    foreach (var optimize in new[] { false, true }) {
+      var generator = new CodeGenerator(Bind(dialect, source)) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      outputs.Add(run.Output);
+    }
+
+    string[] expected = ["0", "0", "1", "-1", "2", "-7", "1", "-3", "0", "-4",
+      "1", "-5", "2", "-6", "3", "-7", "0", "0", "0", "0"];
+    Assert.Multiple(() => {
+      Assert.That(outputs[1], Is.EqualTo(outputs[0]), "optimization must preserve the exact output");
+      Assert.That(outputs[1].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(expected));
     });
   }
 }

@@ -6,7 +6,7 @@
 | **Stage** | Whole-program data layout |
 | **Source** | `Ir/Passes/BitsetSubstitution.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `DataRepresentationOptimizationTests`, `BitsetSubstitutionTests` |
+| **Verified by** | `DataRepresentationOptimizationTests`, `BitsetSubstitutionTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0155](O0155-bit-plane-transformation.md), [O0323](O0323-structure-packing-by-range.md), [O0099](O0099-bit-test-dispatch.md) |
 
 ## The idea
