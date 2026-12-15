@@ -6,13 +6,14 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// becomes an <see cref="IrSwitch"/>, whose target-specific lowering already includes the perfect-hash
 /// dispatcher. The switch default is the mandatory verification/failure path.
 /// </summary>
-public static class StaticSearchRecognition {
+public static partial class StaticSearchRecognition {
 
   private const int _MIN_BINARY_KEYS = 8;
   private const int _MIN_STATIC_KEYS = 4;
 
   private sealed record SearchResult(IrBasicBlock Exit, IrType Type, IrPhi? Phi, IrValue? FailureValue);
   private sealed record Search(IrValue Key, long[] Keys, bool Unsigned, SearchResult Result);
+  private sealed record SearchShape(IrValue Storage, IrType Element, IrValue Key, SearchResult Result);
 
   /// <summary>Rewrites recognized searches; returns the number replaced.</summary>
   public static int Run(IrModule module) {
@@ -23,38 +24,47 @@ public static class StaticSearchRecognition {
         continue;
       foreach (var header in function.Blocks.ToList()) {
         if (header.Parent is null || CountedLoop.Match(function, header) is not { } loop
-            || !TryMatch(function, loop, out var search))
+            || !TryMatch(function, loop, out var shape))
           continue;
-        Rewrite(function, loop, search);
+        if (shape.Storage is IrGlobalVariable table && ReadOnly(table)
+            && TryKeys(table, out var keys) && keys.Distinct().Count() >= _MIN_STATIC_KEYS)
+          Rewrite(function, loop, new(shape.Key, keys, table.ValueType.IsUnsigned, shape.Result));
+        else if (CanUseRuntimeScan(loop, shape))
+          RewriteRuntimeScan(module, function, loop, shape);
+        else
+          continue;
         ++rewritten;
       }
     }
     return rewritten;
   }
 
-  private static bool TryMatch(IrFunction function, CountedLoop loop, out Search search) {
+  private static bool TryMatch(IrFunction function, CountedLoop loop, out SearchShape search) {
     search = null!;
     if (loop.Preheader.Terminator is not IrBr preBranch || !ReferenceEquals(preBranch.Target, loop.Header)
         || loop.Counter.IncomingFrom(loop.Preheader) is not IrConstantInt { IsZero: true }
         || loop.Counter.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.Add } next
         || !ReferenceEquals(next.Lhs, loop.Counter) || next.Rhs is not IrConstantInt { Value: 1 }
-        || !HasSingleEntry(loop))
+        || !HasSingleEntry(loop) || loop.Region.Any(function.AddressTakenBlocks().Contains))
       return false;
 
     foreach (var block in loop.Region) {
       if (block.Terminator is not IrCondBr branch || ReferenceEquals(branch, loop.Header.Terminator)
           || branch.Condition is not IrCmp { Pred: IrCmpPred.Eq or IrCmpPred.Ne } comparison)
         continue;
-      if (!TryLoadAndKey(comparison, loop.Counter, out var table, out var gep, out var load, out var key)
+      if (!TryLoadAndKey(comparison, loop.Counter, out var storage, out var element, out var count,
+          out var gep, out var load, out var key)
           || key is IrInstruction { Parent: { } keyBlock } && loop.Region.Contains(keyBlock)
-          || table.Bytes is null || table.Count != loop.Trips || !ReadOnly(table)
-          || !TryKeys(table, out var keys) || keys.Distinct().Count() < _MIN_STATIC_KEYS)
+          || count != loop.Trips || load.IsDeviceRead)
         continue;
 
       var equalMeansFound = comparison.Pred == IrCmpPred.Eq;
       var found = equalMeansFound ? branch.IfTrue : branch.IfFalse;
       var miss = equalMeansFound ? branch.IfFalse : branch.IfTrue;
-      if (!ReferenceEquals(miss, loop.Latch)
+      if (!ReferenceEquals(((IrCondBr)loop.Header.Terminator!).IfTrue, block)
+          || !ReferenceEquals(miss, loop.Latch)
+          || loop.Region.Count != 4 || !loop.Region.Contains(found)
+          || loop.Latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, loop.Header)
           || !TryResultShape(function, loop, found, out var result)
           || !HasCanonicalExits(loop, found, result.Phi))
         continue;
@@ -71,7 +81,7 @@ public static class StaticSearchRecognition {
           && !ReferenceEquals(user, result.Phi)))
         continue;
 
-      search = new(key, keys, table.ValueType.IsUnsigned, result);
+      search = new(storage, element, key, result);
       return true;
     }
     return false;
@@ -125,35 +135,35 @@ public static class StaticSearchRecognition {
     return true;
   }
 
-  private static bool TryLoadAndKey(IrCmp comparison, IrPhi counter, out IrGlobalVariable table,
-      out IrGep gep, out IrLoad load, out IrValue key) {
-    IrValue candidateLoad;
-    IrValue candidateKey;
-    if (comparison.Lhs is IrLoad) {
-      candidateLoad = comparison.Lhs;
-      candidateKey = comparison.Rhs;
-    } else if (comparison.Rhs is IrLoad) {
-      candidateLoad = comparison.Rhs;
-      candidateKey = comparison.Lhs;
-    } else {
-      table = null!;
-      gep = null!;
-      load = null!;
-      key = null!;
-      return false;
-    }
-
+  private static bool TryLoadAndKey(IrCmp comparison, IrPhi counter, out IrValue storage,
+      out IrType element, out int count, out IrGep gep, out IrLoad load, out IrValue key) {
+    storage = null!;
+    element = null!;
+    count = 0;
+    gep = null!;
+    load = null!;
+    key = null!;
+    var (candidateLoad, candidateKey) = comparison.Lhs is IrLoad
+      ? (comparison.Lhs, comparison.Rhs) : (comparison.Rhs, comparison.Lhs);
     if (candidateLoad is not IrLoad read || read.Pointer is not IrGep indexed
-        || indexed.BasePtr is not IrGlobalVariable global || !ReferenceEquals(indexed.ByteOffset, counter)
-        || indexed.ElementType is null || !indexed.ElementType.SameStorage(global.ValueType)
-        || !read.Type.SameStorage(global.ValueType) || !candidateKey.Type.SameStorage(global.ValueType)) {
-      table = null!;
-      gep = null!;
-      load = null!;
-      key = null!;
+        || !ReferenceEquals(indexed.ByteOffset, counter)
+        || indexed.ElementType is null)
       return false;
+    switch (indexed.BasePtr) {
+      case IrGlobalVariable global:
+        (element, count) = (global.ValueType, global.Count);
+        break;
+      case IrAlloca alloca when ReferenceEquals(alloca.Parent, counter.Parent?.Parent?.Entry):
+        (element, count) = (alloca.Allocated, alloca.Count);
+        break;
+      default:
+        return false;
     }
-    table = global;
+    if (!indexed.ElementType.SameStorage(element)
+        || !read.Type.SameStorage(element) || !candidateKey.Type.SameStorage(element))
+      return false;
+
+    storage = indexed.BasePtr;
     gep = indexed;
     load = read;
     key = candidateKey;
