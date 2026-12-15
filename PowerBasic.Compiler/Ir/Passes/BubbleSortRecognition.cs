@@ -97,11 +97,10 @@ public static class BubbleSortRecognition {
         || left.IsDeviceRead || right.IsDeviceRead
         || left.Pointer is not IrGep a || right.Pointer is not IrGep b
         || !ReferenceEquals(a.BasePtr, b.BasePtr)
-        || !ReferenceEquals(a.ByteOffset, inner.Counter)
-        || b.ByteOffset is not IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } offset
-        || !ReferenceEquals(offset.Lhs, inner.Counter)
-        || a.ElementType is not { IsInteger: true, Bits: 16 } element
-        || !Equals(b.ElementType, element) || !Equals(left.Type, element) || !Equals(right.Type, element))
+        || left.Type is not { IsInteger: true, Bits: 16 } element
+        || !Equals(right.Type, element)
+        || !StaticArrayIndex.Matches(a, inner.Counter, element, 0, work)
+        || !StaticArrayIndex.Matches(b, inner.Counter, element, 1, work))
       return false;
     if (!IsStorage(function, a.BasePtr, element, count))
       return false;
@@ -109,10 +108,11 @@ public static class BubbleSortRecognition {
     if (!descend && condition.Pred != (element.IsUnsigned ? IrCmpPred.Ugt : IrCmpPred.Sgt))
       return false;
     if (inner.Swap.Instructions is not [IrStore first, IrStore second, IrBr]
+        || first.IsPackedMode13Write || second.IsPackedMode13Write
         || !ReferenceEquals(first.Pointer, a) || !ReferenceEquals(first.Value, right)
         || !ReferenceEquals(second.Pointer, b) || !ReferenceEquals(second.Value, left))
       return false;
-    work.UnionWith([condition, left, right, a, b, offset, first, second]);
+    work.UnionWith([condition, left, right, a, b, first, second]);
     sort = new(a.BasePtr, element, count, descend);
     return true;
   }

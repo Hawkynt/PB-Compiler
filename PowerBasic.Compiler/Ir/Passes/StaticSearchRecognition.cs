@@ -53,7 +53,7 @@ public static partial class StaticSearchRecognition {
           || branch.Condition is not IrCmp { Pred: IrCmpPred.Eq or IrCmpPred.Ne } comparison)
         continue;
       if (!TryLoadAndKey(comparison, loop.Counter, out var storage, out var element, out var count,
-          out var gep, out var load, out var key)
+          out var gep, out var load, out var key, out var addressWork)
           || key is IrInstruction { Parent: { } keyBlock } && loop.Region.Contains(keyBlock)
           || count != loop.Trips || load.IsDeviceRead)
         continue;
@@ -72,13 +72,15 @@ public static partial class StaticSearchRecognition {
       var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) {
         loop.Counter, loop.Test, next, gep, load, comparison, branch, found.Terminator!,
       };
+      allowed.UnionWith(addressWork);
       foreach (var regionBlock in loop.Region)
         if (regionBlock.Terminator is { } terminator)
           allowed.Add(terminator);
       if (loop.Region.SelectMany(regionBlock => regionBlock.Instructions).Any(instruction => !allowed.Contains(instruction)))
         continue;
-      if (loop.Counter.Users.Any(user => user.Parent is not null && !loop.Region.Contains(user.Parent)
-          && !ReferenceEquals(user, result.Phi)))
+      if (allowed.Any(instruction => !instruction.Type.IsVoid && instruction.Users.Any(user =>
+          user.Parent is not { } parent || !loop.Region.Contains(parent)
+            && !(ReferenceEquals(instruction, loop.Counter) && ReferenceEquals(user, result.Phi)))))
         continue;
 
       search = new(storage, element, key, result);
@@ -136,18 +138,18 @@ public static partial class StaticSearchRecognition {
   }
 
   private static bool TryLoadAndKey(IrCmp comparison, IrPhi counter, out IrValue storage,
-      out IrType element, out int count, out IrGep gep, out IrLoad load, out IrValue key) {
+      out IrType element, out int count, out IrGep gep, out IrLoad load, out IrValue key,
+      out HashSet<IrInstruction> addressWork) {
     storage = null!;
     element = null!;
     count = 0;
     gep = null!;
     load = null!;
     key = null!;
+    addressWork = new(ReferenceEqualityComparer.Instance);
     var (candidateLoad, candidateKey) = comparison.Lhs is IrLoad
       ? (comparison.Lhs, comparison.Rhs) : (comparison.Rhs, comparison.Lhs);
-    if (candidateLoad is not IrLoad read || read.Pointer is not IrGep indexed
-        || !ReferenceEquals(indexed.ByteOffset, counter)
-        || indexed.ElementType is null)
+    if (candidateLoad is not IrLoad read || read.Pointer is not IrGep indexed)
       return false;
     switch (indexed.BasePtr) {
       case IrGlobalVariable global:
@@ -159,8 +161,8 @@ public static partial class StaticSearchRecognition {
       default:
         return false;
     }
-    if (!indexed.ElementType.SameStorage(element)
-        || !read.Type.SameStorage(element) || !candidateKey.Type.SameStorage(element))
+    if (!read.Type.SameStorage(element) || !candidateKey.Type.SameStorage(element)
+        || !StaticArrayIndex.Matches(indexed, counter, element, 0, addressWork))
       return false;
 
     storage = indexed.BasePtr;
