@@ -60,9 +60,14 @@ public static class PackedLoopVectorization {
       return 0;
     if (!function.Blocks.Any(HasSamples))
       return 0;
+    // Integer recovery leaves the obsolete floating-point tree behind until DCE. The
+    // runtime matcher requires every surviving instruction to belong to the packed computation;
+    // run the ordinary effect-aware cleanup before matching rather than ignore extra work.
+    var made = Dce.Run(function);
     // Raw FOR lowering separates the body and increment. Canonicalize the chain before
     // the scalar unroller can consume its profile; unprofiled functions keep their usual order.
-    var made = SimplifyCfg.Run(function);
+    made += SimplifyCfg.Run(function);
+    made += Dce.Run(function);
     foreach (var header in function.Blocks.ToList())
       if (ReferenceEquals(header.Parent, function) && HasSamples(header)
           && TryRewrite(module, function, header, vectorBytes))

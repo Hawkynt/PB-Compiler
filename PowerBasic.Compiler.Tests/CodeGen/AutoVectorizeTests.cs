@@ -178,10 +178,10 @@ public sealed class AutoVectorizeTests {
 
   private static void AssertPackedCall(CodeGenerator generator, string kernel) {
     Assert.That(generator.BackendEmittedNamesForTesting, Does.Contain("main"), "production machine emission");
-    var calls = generator.BackendModuleForTesting!.FindFunction("main")!.Blocks
-      .SelectMany(block => block.Instructions).OfType<IrCall>();
+    var main = generator.BackendModuleForTesting!.FindFunction("main")!;
+    var calls = main.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>();
     Assert.That(calls.Any(call => call.Callee is IrFunction callee && callee.Name == kernel), Is.True,
-      $"expected actual call to {kernel}");
+      $"expected actual call to {kernel}\n{IrPrinter.Print(main)}");
   }
 
   [TestCase(8, 16)]
