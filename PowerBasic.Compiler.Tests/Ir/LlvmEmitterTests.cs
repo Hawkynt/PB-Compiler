@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
@@ -89,6 +90,29 @@ public sealed class LlvmEmitterTests {
     var (code, err) = Run("llvm-as", "-o /dev/null -", ll);
 
     Assert.That(code, Is.EqualTo(0), $"llvm-as rejected the module:\n{err}\n--- IR ---\n{ll}");
+  }
+
+  [TestCase(64)]
+  [TestCase(128)]
+  [TestCase(256)]
+  [TestCase(512)]
+  public void LlvmAs_GivenPackedAndWideIntegerOperations_ThenAcceptsTheModule(int width) {
+    RequireTool("llvm-as");
+    var type = IrType.Vector(IrType.U16, width / 16);
+    var module = new IrModule("extended");
+    var vector = module.AddFunction(new IrFunction("packed", type,
+      [new IrArgument(type, 0), new IrArgument(type, 1)]));
+    var b = new IrBuilder(vector.CreateBlock("entry"));
+    b.Ret(b.Add(vector.Parameters[0], vector.Parameters[1]));
+    if (width > 64) {
+      var scalar = IrType.Integer(width);
+      var wide = module.AddFunction(new IrFunction("wide", scalar, [new IrArgument(scalar, 0)]));
+      b.Position(wide.CreateBlock("entry"));
+      b.Ret(b.Xor(wide.Parameters[0], new IrConstantWideInt(scalar, (BigInteger.One << width) - 1)));
+    }
+    var ll = LlvmEmitter.Emit(module, "x86_64-unknown-linux-gnu");
+    var (code, err) = Run("llvm-as", "-o /dev/null -", ll);
+    Assert.That(code, Is.Zero, $"llvm-as rejected extended IR:\n{err}\n{ll}");
   }
 
   [Test]

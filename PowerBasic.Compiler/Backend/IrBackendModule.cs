@@ -55,6 +55,10 @@ public sealed class IrBackendModule {
       }
     }
 
+    if (options.Target != IrBackendTarget.Llvm
+        && !IrExtendedLegalization.TryRun(module, out declinedBecause))
+      return null;
+
     module.AsciiOnly = model.AsciiOnly;
     // The flat native writer reserves each private data label from IrGlobalVariable.ValueType/Count.
     // DOS uses a separate bound-source layout, and C/LLVM expose linkable global symbols. Claim
@@ -87,7 +91,8 @@ public sealed class IrBackendModule {
     else if (options.Target is IrBackendTarget.X86_16 or IrBackendTarget.Mos6502)
       IrMiddleEndPipeline.RunNativeModule(module, options.Optimize, options.OptimizeForSpeed,
         options.OptimizeForSize, minimumIntegerStorageBits: 16,
-        recoverIntegerArithmetic: options.RecoverIntegerArithmetic);
+        recoverIntegerArithmetic: options.RecoverIntegerArithmetic,
+        legalizeQwords: options.Target == IrBackendTarget.X86_16);
     else {
       declinedBecause = $"target '{options.Target}' has no emitter yet";
       return null;
