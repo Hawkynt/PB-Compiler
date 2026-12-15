@@ -33,10 +33,7 @@ public sealed class BitPlaneDialectTests {
     END
     """;
 
-  [TestCase(IrBackendTarget.X86_32)]
-  [TestCase(IrBackendTarget.X64)]
-  public void BooleanNeighbours_GivenBasicSource_ThenNativePipelinePacksItsArrays(IrBackendTarget target) {
-    const string source = """
+  private const string LargeSource = """
       DIM a%(0 TO 999), b%(0 TO 999)
       a%(0) = -1
       a%(16) = -1
@@ -47,8 +44,12 @@ public sealed class BitPlaneDialectTests {
       PRINT b%(15); b%(17); b%(998); i%
       END
       """;
+
+  [TestCase(IrBackendTarget.X86_32)]
+  [TestCase(IrBackendTarget.X64)]
+  public void BooleanNeighbours_GivenBasicSource_ThenNativePipelinePacksItsArrays(IrBackendTarget target) {
     IrModule Compile(bool optimize) {
-      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", Dialect.Pb36),
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(LargeSource, "TEST.BAS", Dialect.Pb36),
         "TEST.BAS", Dialect.Pb36), Dialect.Pb36);
       Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
       var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
@@ -67,6 +68,28 @@ public sealed class BitPlaneDialectTests {
       Assert.That(optimized.AllInstructions.OfType<IrAlloca>().Any(a => a.Count == 1000), Is.False);
       Assert.That(IrVerifier.Verify(optimized), Is.Empty);
     });
+  }
+
+  [Test]
+  public void BooleanNeighbours_Given8086Source_ThenTheRoutedFrameUsesPackedWords() {
+    string Run(bool optimize, out IrFunction main) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize("$CPU 8086\n" + LargeSource, "TEST.BAS", Dialect.Pb36),
+        "TEST.BAS", Dialect.Pb36), Dialect.Pb36);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      main = generator.BackendModuleForTesting!.FindFunction("main")!;
+      return Cpu8086.Run(image).Output;
+    }
+    var baseline = Run(false, out var plain);
+    Assert.That(Run(true, out var packed), Is.EqualTo(baseline));
+    Assert.That(baseline.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse),
+      Is.EqualTo(new[] { -1, -1, -1, 999 }));
+    Assert.That(plain.AllInstructions.OfType<IrAlloca>().Count(a => a.Count == 1000), Is.EqualTo(2));
+    Assert.That(packed.AllInstructions.OfType<IrAlloca>().Count(a => a.Count == 63 && a.Allocated == IrType.I16),
+      Is.EqualTo(2), "the routed 8086 frame must use the packed layout");
   }
 
   private static int[] Expected() {

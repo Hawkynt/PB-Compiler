@@ -52,7 +52,10 @@ public sealed class BitPlaneTransformationTests {
 
   private static (IrModule Module, IrFunction Function) Build(IrBinaryOp operation, string? problem = null,
       bool local = false, int count = 35) {
-    var module = new IrModule("test") { OwnsGlobalStorageLayout = problem != "ownership" };
+    var module = new IrModule("test") {
+      OwnsGlobalStorageLayout = !local && problem != "ownership",
+      OwnsFrameStorageLayout = local && problem != "ownership",
+    };
     var fn = module.AddFunction(new IrFunction("f", IrType.I16));
     var entry = fn.CreateBlock("entry");
     IrValue Array(string name) => local
