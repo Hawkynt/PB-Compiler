@@ -47,7 +47,23 @@ implemented inference is deliberately explicit about that information loss:
 - multiple successors: distribute the source block count in proportion to the
   observed successor block heat;
 - if none of the successors was sampled, split the source flow evenly;
-- the allocated outgoing edge counts always sum back to the sampled source count.
+- the allocated outgoing edge counts always sum back to the sampled source count;
+- globally refine those initial estimates: move flow from sampled targets
+  whose inferred incoming count exceeds their heat to sampled non-entry
+  targets with an incoming deficit. Transfers may traverse several shared
+  branch/join sites, but never change a source's total or its sole successor.
+  A residual-network maximum flow removes as much of the observed discrepancy
+  as possible without inventing CFG edges. Unobserved targets are not treated
+  as cold; entry deficits may come from outside the function.
+
+Given two branches joining the same hot block, the known flow from a
+single-successor predecessor reduces the inferred demand on the ambiguous
+branch. Given a loop with a measured backedge, the same residual network
+reconciles the loop header's incoming estimate. When observations are
+inconsistent, preserve source conservation and leave the unmatched residual
+rather than inventing counts. This is an original constrained refinement,
+inspired by the flow formulation in *Profile Inference Revisited*
+(DOI 10.1145/3498714), not a port of its implementation.
 
 This is a conservative source-side flow-conservation estimate, not a claim that
 point sampling recovered branch history it never observed. Hardware branch
@@ -114,8 +130,7 @@ format or the external text format above without changing the baseline.
 
 Must: reject invalid binary captures (including odd byte counts, truncation
 and trailing bytes), preserve the baseline for an empty capture, and preserve
-the child exit code when collection succeeds. Should: improve global inference
-for loops and joins. DOS interrupt
+the child exit code when collection succeeds. Must: refine ambiguous branch counts globally while retaining source conservation. DOS interrupt
 services and EXEC behavior follow the MS-DOS programmer's reference
 (https://www.pcjs.org/documents/books/mspl13/msdos/dosref40/). Stale structural matching is tracked separately in O0404; exact-image
 capture matching must fail closed until then.
