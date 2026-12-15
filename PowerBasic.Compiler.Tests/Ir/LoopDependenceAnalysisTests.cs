@@ -146,6 +146,7 @@ public sealed class LoopDependenceAnalysisTests {
   }
 
   [TestCase(4, 6, 2, 8, 1)]
+  [TestCase(4, 6, 2, 2, 1)]
   [TestCase(4, 6, 10, 3, 1)]
   [TestCase(0, 3, -6, 8, 1)]
   [TestCase(-2, 3, -4, 8, 1)]
@@ -222,6 +223,54 @@ public sealed class LoopDependenceAnalysisTests {
     if (overlaps)
       Assert.That(info.Dependences.Single().Directions,
         Is.EqualTo(new[] { IrDependenceDirection.Less, IrDependenceDirection.Greater }));
+  }
+
+  [Test]
+  public void DescendingCounter_UsesExecutionOrdinalRatherThanCounterOrder() {
+    var info = AnalyzeLoop((builder, i, first, _) => {
+      builder.Load(IrType.I8, Address(builder, first, i, offset: 1));
+      builder.Store(new IrConstantInt(IrType.I8, 1), Address(builder, first, i));
+    }, start: 7, limit: 0, step: -1);
+
+    Assert.That(info.IsComplete, Is.True);
+    Assert.That(info.Dependences.Single().Kind, Is.EqualTo(IrDependenceKind.Flow));
+    Assert.That(info.Dependences.Single().Distance, Is.EqualTo(1));
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void MixedCoefficients_GivenSmallNest_MatchExhaustiveDirectionOracle(bool equalStrides) {
+    long[] trips = [3, 2, 4];
+    long[] first = [1, -4, 12];
+    long[] second = equalStrides ? [1, -4, 12] : [2, 3, -8];
+    var points = (from i in Enumerable.Range(0, 3)
+                  from j in Enumerable.Range(0, 2)
+                  from k in Enumerable.Range(0, 4)
+                  select new long[] { i, j, k }).ToArray();
+    foreach (var a in Enum.GetValues<IrDependenceDirection>())
+      foreach (var b in Enum.GetValues<IrDependenceDirection>())
+        foreach (var c in Enum.GetValues<IrDependenceDirection>())
+          for (var offset = -5; offset <= 5; ++offset) {
+            IrDependenceDirection[] directions = [a, b, c];
+            var expected = points.Any(p => points.Any(q => {
+              for (var axis = 0; axis < directions.Length; ++axis) {
+                var direction = p[axis] < q[axis] ? IrDependenceDirection.Less
+                  : p[axis] > q[axis] ? IrDependenceDirection.Greater : IrDependenceDirection.Equal;
+                if (direction != directions[axis])
+                  return false;
+              }
+              var x = first.Zip(p, (stride, i) => stride * i).Sum();
+              var y = offset + second.Zip(q, (stride, i) => stride * i).Sum();
+              return x < y + 3 && y < x + 2;
+            }));
+            Assert.That(IrAffineDependenceSolver.Test(first, second, 0, offset, 2, 3, trips, directions),
+              Is.EqualTo(expected), $"vector {a}/{b}/{c}, offset {offset}");
+          }
+  }
+
+  [Test]
+  public void ExcessiveDistanceSet_RemainsUnknownRatherThanTruncating() {
+    Assert.That(IrAffineDependenceSolver.FindDistances(1, 0, 0, 0, 1, 1, 100000), Is.Null);
   }
 
   [Test]
