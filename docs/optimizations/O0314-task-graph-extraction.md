@@ -23,7 +23,8 @@ A callee may also access a constant offset from such an argument. For example,
 two calls operating on disjoint fixed ranges of one global array can be batched.
 Two consecutive canonical counted-loop regions can also be outlined as whole
 sequential tasks when their global memory footprints are disjoint. Unlike
-O0311, each task runs its own iterations in their original order.
+O0311, each task runs its own iterations in their original order; the hosted
+pipeline excludes these outlined regions from O0311 to avoid nested worker teams.
 Unknown/dynamic descriptors remain future extensions.
 
 ## What it needs

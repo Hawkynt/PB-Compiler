@@ -39,7 +39,9 @@ public static class ParallelLoopVersioning {
     IrConstantInt Step);
 
   /// <summary>Versions every eligible loop in <paramref name="module"/>; returns the number changed.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, null);
+
+  internal static int Run(IrModule module, IReadOnlySet<IrFunction>? excludedFunctions) {
     ArgumentNullException.ThrowIfNull(module);
 
     var changed = 0;
@@ -48,7 +50,7 @@ public static class ParallelLoopVersioning {
     var helperOrdinal = 0;
 
     foreach (var fn in module.Functions.Where(function => !function.IsDeclaration).ToList()) {
-      if (fn.HasErrorHandler || fn.HasInlineAsm)
+      if (fn.HasErrorHandler || fn.HasInlineAsm || excludedFunctions?.Contains(fn) == true)
         continue;
 
       foreach (var header in fn.Blocks.ToList()) {

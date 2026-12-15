@@ -5,7 +5,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <summary>O0314 — extracts consecutive closed counted-loop regions as whole tasks.</summary>
 internal static class TaskLoopRegions {
 
-  internal static int Run(IrModule module, ref int ordinal) {
+  internal static int Run(IrModule module, HashSet<IrFunction> loopTasks, ref int ordinal) {
     var changed = 0;
     foreach (var function in module.Functions.ToArray()) {
       if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
@@ -17,7 +17,7 @@ internal static class TaskLoopRegions {
             || !ReferenceEquals(first.Exit, second.Preheader) || first.Region.Overlaps(second.Region)
             || !IrLoopDependenceAnalysis.CanRunConcurrently(function, first, second))
           continue;
-        _Apply(module, function, first, second, ref ordinal);
+        _Apply(module, function, first, second, loopTasks, ref ordinal);
         ++changed;
       }
     }
@@ -82,9 +82,12 @@ internal static class TaskLoopRegions {
     _ => TaskGraphExtraction.IsSafeIntegerOperation(instruction),
   };
 
-  private static void _Apply(IrModule module, IrFunction fn, CountedLoop first, CountedLoop second, ref int ordinal) {
+  private static void _Apply(IrModule module, IrFunction fn, CountedLoop first, CountedLoop second,
+      HashSet<IrFunction> loopTasks, ref int ordinal) {
     var firstTask = _Outline(module, first, ref ordinal);
     var secondTask = _Outline(module, second, ref ordinal);
+    loopTasks.Add(firstTask);
+    loopTasks.Add(secondTask);
     var preheader = first.Preheader;
     var terminator = (IrBr)preheader.Terminator!;
     var firstCall = preheader.InsertBefore(new IrCall(IrType.Void, firstTask, []), terminator);

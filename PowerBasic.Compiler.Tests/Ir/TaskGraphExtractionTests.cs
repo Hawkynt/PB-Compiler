@@ -94,9 +94,9 @@ public sealed class TaskGraphExtractionTests {
     Assert.That(main.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(2));
   }
 
-  internal static (IrModule Module, IrFunction Main) CreateLoops(int secondStart = 4, bool liveCounter = false) {
+  internal static (IrModule Module, IrFunction Main) CreateLoops(int secondStart = 4, bool liveCounter = false, int trips = 4) {
     var module = new IrModule("loop-tasks");
-    var data = module.AddGlobal(new IrGlobalVariable("data", IrType.I16) { Count = 12 });
+    var data = module.AddGlobal(new IrGlobalVariable("data", IrType.I16) { Count = 3 * trips });
     var main = module.AddFunction(new IrFunction("main", IrType.Void));
     var preheader = main.CreateBlock("entry");
     AddLoop(0);
@@ -113,7 +113,7 @@ public sealed class TaskGraphExtractionTests {
       preheader.Append(new IrBr(header));
       var counter = header.AppendPhi(new IrPhi(IrType.I16));
       counter.AddIncoming(new IrConstantInt(IrType.I16, start), preheader);
-      var condition = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, start + 4)));
+      var condition = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, start + trips)));
       header.Append(new IrCondBr(condition, body, exit));
       var builder = new IrBuilder(body);
       var cell = builder.Gep(data, counter, IrType.I16);
@@ -149,6 +149,15 @@ public sealed class TaskGraphExtractionTests {
     Assert.That(TaskGraphExtraction.Run(module), Is.Zero);
     Assert.That(CEmitter.Emit(module), Does.Contain("rt_parallel_for("));
     Assert.That(LlvmEmitter.Emit(module), Does.Contain("@rt_parallel_for("));
+  }
+
+  [Test]
+  public void LargeIndependentLoops_WhenPreparedForHostedExecution_ThenNoNestedParallelForIsIntroduced() {
+    var (module, _) = CreateLoops(secondStart: 2048, trips: 2048);
+    IrMiddleEndPipeline.RunHostedModule(module, optimize: false, parallelLoops: true);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    Assert.That(module.FindFunction("rt_parallel_for"), Is.Not.Null);
+    Assert.That(module.FindFunction("rt_parallel_should_run"), Is.Null);
   }
 
   internal static (IrModule Module, IrFunction Main, IrFunction Worker, IrGlobalVariable Data) CreateByRef(

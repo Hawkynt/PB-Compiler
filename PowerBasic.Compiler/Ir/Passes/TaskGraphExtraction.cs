@@ -15,8 +15,11 @@ public static class TaskGraphExtraction {
   private readonly record struct Access(Address Address, IrType Type, bool Writes);
 
   /// <summary>Extracts independent call batches; returns the number of dispatched batches.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, out _);
+
+  internal static int Run(IrModule module, out HashSet<IrFunction> loopTasks) {
     ArgumentNullException.ThrowIfNull(module);
+    loopTasks = new(ReferenceEqualityComparer.Instance);
 
     var summaries = FunctionSummaries.Compute(module);
     var batches = new List<IrCall[]>();
@@ -33,7 +36,7 @@ public static class TaskGraphExtraction {
       foreach (var batch in batches)
         ApplyBatch(module, dispatch, batch, ref ordinal);
     }
-    return batches.Count + TaskLoopRegions.Run(module, ref ordinal);
+    return batches.Count + TaskLoopRegions.Run(module, loopTasks, ref ordinal);
   }
 
   private static void _FindBatches(IrModule module, IrBasicBlock block, FunctionSummaries summaries,
