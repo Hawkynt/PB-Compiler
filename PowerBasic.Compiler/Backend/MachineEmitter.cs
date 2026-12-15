@@ -155,7 +155,16 @@ public sealed class MachineEmitter {
       int[] paramOffsets, int paramBytes, Func<string, Label?>? resolveCallee = null,
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
-      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null, Ir.IrFunction? source = null) {
+      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null)
+    => EmitProfiledFunction(asm, function, allocation, paramOffsets, paramBytes, null,
+      resolveCallee, resolveData, onReturn, alignLoops, allowFrameElision, registerSpills, emitInlineAsm);
+
+  internal static void EmitProfiledFunction(Assembler asm, X86MachineFunction function,
+      IReadOnlyDictionary<int, Reg> allocation, int[] paramOffsets, int paramBytes, Ir.IrFunction? source,
+      Func<string, Label?>? resolveCallee = null, Func<string, Mem?>? resolveData = null,
+      Action<Assembler>? onReturn = null, bool alignLoops = false, bool allowFrameElision = false,
+      IReadOnlyList<Asm.Reg>? registerSpills = null,
+      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // Register arguments are moved straight into their allocated registers when nothing needs them in

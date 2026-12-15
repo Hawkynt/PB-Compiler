@@ -111,7 +111,7 @@ public sealed class HotPathBlockChainingTests {
     if (optimize)
       MachineOptimizationState.Mark(function);
 
-    MachineEmitter.EmitFunction(new Assembler(), function, new Dictionary<int, Reg>(), [], 0, source: source);
+    MachineEmitter.EmitProfiledFunction(new Assembler(), function, new Dictionary<int, Reg>(), [], 0, source);
 
     Assert.That(function.Blocks, Is.EqualTo(optimize
       ? new[] { entry, hot, cold }
@@ -158,9 +158,8 @@ public sealed class HotPathBlockChainingTests {
       return run.Output;
     }
 
-    var expected = Execute(false);
-    Assert.That(expected.Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries),
-      Is.EqualTo(new[] { "hot", "hot", "cold", "hot", "hot" }));
+    const string expected = "hot\r\nhot\r\ncold\r\nhot\r\nhot\r\n";
+    Assert.That(Execute(false), Is.EqualTo(expected));
     Assert.That(Execute(true), Is.EqualTo(expected));
   }
 
