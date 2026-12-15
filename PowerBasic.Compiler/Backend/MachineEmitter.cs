@@ -351,19 +351,38 @@ public sealed class MachineEmitter {
   }
 
   /// <summary>
-  /// Finds loop headers from machine layout: a successor at or before its predecessor is a backward
-  /// edge, and its target is the block a repeated iteration re-enters.
+  /// Finds backward layout edges that actually close a cycle. Rotation and branch placement can
+  /// put a loop exit before its predecessor; jumping back to that exit does not repeat anything.
+  /// Opaque inline assembly retains the conservative layout rule because its full CFG is unknown.
   /// </summary>
-  private static HashSet<string> FindLoopHeaders(X86MachineFunction function) {
+  internal static HashSet<string> FindLoopHeaders(X86MachineFunction function) {
     var positions = function.Blocks
       .Select((block, index) => (block.Label, Index: index))
       .ToDictionary(item => item.Label, item => item.Index, StringComparer.Ordinal);
+    var opaque = function.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.InlineAsm);
     var headers = new HashSet<string>(StringComparer.Ordinal);
     for (var index = 0; index < function.Blocks.Count; ++index)
       foreach (var successor in function.Blocks[index].SuccessorsWithAsmJumps())
-        if (positions.TryGetValue(successor, out var target) && target <= index)
+        if (positions.TryGetValue(successor, out var target) && target <= index
+            && !headers.Contains(successor) && (opaque || ClosesCycle(target, index)))
           headers.Add(successor);
     return headers;
+
+    bool ClosesCycle(int target, int source) {
+      var pending = new Stack<int>();
+      var seen = new HashSet<int>();
+      pending.Push(target);
+      while (pending.TryPop(out var at)) {
+        if (at == source)
+          return true;
+        if (!seen.Add(at))
+          continue;
+        foreach (var successor in function.Blocks[at].Successors)
+          if (positions.TryGetValue(successor, out var next))
+            pending.Push(next);
+      }
+      return false;
+    }
   }
 
   /// <summary>

@@ -19,8 +19,11 @@
   through instruction selection, machine loop rotation and allocation clones.
 - **Must:** preserve control flow and output in every dialect and optimization
   mode. Padding still precedes the target label; back edges skip it.
-- **Should:** preserve the existing treatment of unclassified machine targets,
-  including inline-assembly edges and loops whose bounds are not provable.
+- **Should:** preserve alignment for unclassified cyclic machine targets,
+  including loops whose bounds are not provable. Opaque inline assembly
+  retains the conservative backward-edge policy.
+- **Must:** do not pad a backward layout edge that does not close a cycle;
+  loop rotation and branch placement can put an exit before its predecessor.
 - **Could:** refine the threshold with measured hardware performance.
 - **Won't:** introduce runtime profile collection or change loop structure,
   the alignment boundary, or the target cost gate in this pass.

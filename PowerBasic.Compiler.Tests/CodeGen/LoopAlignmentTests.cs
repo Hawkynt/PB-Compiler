@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -22,6 +23,8 @@ public sealed class LoopAlignmentTests {
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     Assert.That(generator.BackendRoutedNames, Does.Contain("main"), "the alignment test must exercise routed code");
+    if (generator.BackendModuleForTesting is { } module)
+      TestContext.WriteLine(IrPrinter.Print(module));
     return (exe, generator.CodeAlignmentPaddingForTesting);
   }
 

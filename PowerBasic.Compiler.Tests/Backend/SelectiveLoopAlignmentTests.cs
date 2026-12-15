@@ -8,6 +8,21 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class SelectiveLoopAlignmentTests {
 
+  [Test]
+  public void FindLoopHeaders_GivenBackwardExitAndRealCycle_ThenOnlyRepeatedTargetsQualify() {
+    var function = new X86MachineFunction("layout");
+    var entry = new MBlock("entry");
+    var exit = new MBlock("exit");
+    var header = new MBlock("header");
+    var latch = new MBlock("latch");
+    entry.Successors.AddRange(["header", "exit"]);
+    header.Successors.Add("latch");
+    latch.Successors.AddRange(["header", "exit"]);
+    function.Blocks.AddRange([entry, exit, header, latch]);
+
+    Assert.That(MachineEmitter.FindLoopHeaders(function), Is.EquivalentTo(new[] { "header" }));
+  }
+
   [TestCase(0, false)]
   [TestCase(3, false)]
   [TestCase(7, false)]
@@ -68,6 +83,8 @@ public sealed class SelectiveLoopAlignmentTests {
     MachineEmitter.EmitFunction(asm, machine!.Function, machine.Allocation,
       layout.ParameterOffsets, layout.ParameterBytes, alignLoops: align);
     Assert.That(Cpu8086.Run(asm.ToArray()).ExitCode, Is.Zero);
+    TestContext.WriteLine(string.Join("\n", machine.Function.Blocks.Select(block =>
+      $"{block.Label} (align={block.LoopAlignmentPreference}): {string.Join(", ", block.Successors)}")));
     return asm.CodeAlignmentPaddingBytes;
   }
 }
