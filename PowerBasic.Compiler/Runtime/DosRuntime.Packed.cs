@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Backend;
 
 namespace PowerBasic.Compiler.Runtime;
 
@@ -95,6 +96,7 @@ public sealed partial class DosRuntime {
         16 => (Reg.XMM0, 3),
         _ => (Reg.MM0, 2),
       };
+      var lanes = Enumerable.Range(0, width / 2).ToArray();
       var tail = asm.DefineLabel();
       var top = asm.DefineLabel();
       asm.Push(Reg.CX);                            // the element count, for the tail
@@ -104,10 +106,10 @@ public sealed partial class DosRuntime {
       asm.Jz(tail);
       asm.MarkLabel(top);
       EmitVectorLoad(asm, width, vector);
-      EmitVectorOperation(asm, width, vector, packed, Reg.SI, multiplyAdd);
+      vector = EmitVectorOperation(asm, width, vector, packed, Reg.SI, multiplyAdd, lanes);
       if (multiplyAdd) {
         asm.Xchg(Reg.BX, Reg.BP);
-        EmitVectorOperation(asm, width, vector, 0xFD, Reg.BX, true);
+        vector = EmitVectorOperation(asm, width, vector, 0xFD, Reg.BX, true, lanes);
         asm.Xchg(Reg.BX, Reg.BP);
         asm.Add(Reg.BP, width);
       }
@@ -160,17 +162,28 @@ public sealed partial class DosRuntime {
   // destination must be tied to the first source; the three-operand forms can choose that same
   // register without a move. Legacy SSE2 arithmetic requires an aligned memory operand, so the
   // new chain loads each potentially unaligned right operand into a separate scratch register.
-  private static void EmitVectorOperation(Assembler asm, int width, Reg vector, byte op, Reg source, bool chain) {
+  private static Reg EmitVectorOperation(Assembler asm, int width, Reg vector, byte op, Reg source,
+      bool chain, ReadOnlyMemory<int> lanes) {
     var memory = Mem.At(source);
+    Reg? scratch = width == 16 && chain ? Reg.XMM1 : null;
+    // The accumulator's last use is this operation; the matcher established that the
+    // intermediate does not escape. All the loads have the same logical lane order.
+    var plan = PackedLaneAllocator.Allocate(new(vector, lanes, true), new(scratch, lanes, true),
+      lanes.Span, free: null, destructive: width <= 16, commutative: false)
+      ?? throw new InvalidOperationException("The packed kernel has no compatible accumulator.");
+    if (scratch is { } register)
+      asm.Movdqu(register, memory);
     switch (width) {
-      case 64: asm.EvexPacked(op, vector, vector, memory); break;
-      case 32: asm.VexPacked(op, vector, vector, memory); break;
-      case 16 when chain:
-        asm.Movdqu(Reg.XMM1, memory);
-        asm.EmitPacked(op, vector, Reg.XMM1);
+      case 64: asm.EvexPacked(op, plan.Destination, plan.FirstSource, memory); break;
+      case 32: asm.VexPacked(op, plan.Destination, plan.FirstSource, memory); break;
+      default:
+        if (plan.SecondSource is { } second)
+          asm.EmitPacked(op, plan.Destination, second);
+        else
+          asm.EmitPacked(op, plan.Destination, memory);
         break;
-      default: asm.EmitPacked(op, vector, memory); break;
     }
+    return plan.Destination;
   }
 
   private static void EmitVectorStore(Assembler asm, int width, Reg vector) {
