@@ -11,14 +11,14 @@ public static class ReturnContinuationClustering {
     if (unit.Foreign || profile.ReturnCounts.Count == 0 || unit.Fragments.Count < 3)
       return unit;
 
-    var sites = ResolveSites(unit, profile);
-    if (sites.Count == 0)
+    if (unit.Fragments.Select(f => new PostLinkBlockId(f.Function, f.BlockId)).Distinct().Count()
+        != unit.Fragments.Count)
       return unit;
 
     var runs = new List<List<PbuFragment>>();
     foreach (var fragment in unit.Fragments.OrderBy(f => f.Offset)) {
       var end = runs.Count == 0 ? 0UL : (ulong)runs[^1][^1].Offset + runs[^1][^1].Length;
-      if (fragment.Length == 0 || fragment.Offset < end
+      if (fragment.Length == 0 || fragment.BodyLength > fragment.Length || fragment.Offset < end
           || (ulong)fragment.Offset + fragment.Length > (ulong)unit.Code.Length)
         return unit;
       if (runs.Count == 0 || end != fragment.Offset)
@@ -34,6 +34,10 @@ public static class ReturnContinuationClustering {
           || f.SecondaryTargetBlockId >= 0 && !ids.Contains(new(f.Function, f.SecondaryTargetBlockId))))
         return unit;
     }
+
+    var sites = ResolveSites(unit, profile);
+    if (sites.Count == 0)
+      return unit;
 
     var orders = runs.Select(run => Plan(run, sites)).ToArray();
     if (orders.Select((order, index) => order.SequenceEqual(runs[index])).All(same => same))
@@ -72,6 +76,12 @@ public static class ReturnContinuationClustering {
           || (ulong)call.InstructionOffset + 3 >= end
           || (ulong)call.InstructionOffset + 3 >= (ulong)unit.Code.Length
           || unit.Code[(int)call.InstructionOffset] != 0xE8)
+        continue;
+
+      var offset = (int)call.InstructionOffset;
+      var displacement = unchecked((short)(unit.Code[offset + 1] | unit.Code[offset + 2] << 8));
+      var encodedTarget = unchecked((ushort)((long)call.InstructionOffset + 3 + displacement));
+      if (encodedTarget != entry.Offset)
         continue;
 
       sites.Add(new(exit, caller, call.InstructionOffset + 3 - caller.Offset, count));
