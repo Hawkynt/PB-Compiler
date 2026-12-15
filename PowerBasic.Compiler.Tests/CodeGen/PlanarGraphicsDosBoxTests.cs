@@ -585,4 +585,45 @@ public sealed class PlanarGraphicsDosBoxTests {
       """;
     Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 4, 5, 0, 4, 5 }));
   }
+
+  [TestCase(1, 4)]
+  [TestCase(12, 16)]
+  public void View_GivenReversedCornersAndInvalidColors_ThenNormalizesAndPreservesOnError(int mode, int invalid) {
+    var source = $"""
+      SCREEN {mode}
+      VIEW (30,40)-(20,30),2
+      PSET (0,0),3
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(0,0);POINT(10,10)
+      ON ERROR RESUME NEXT
+      VIEW (0,0)-(10,10),{invalid}
+      PRINT #1,ERR;POINT(0,0)
+      ERRCLEAR
+      VIEW (0,0)-(10,10),,-1
+      PRINT #1,ERR;POINT(0,0)
+      VIEW
+      PRINT #1,POINT(20,30);POINT(0,0)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, true), Is.EqualTo(new[] { 3, 2, 5, 3, 5, 3, 3, 0 }));
+  }
+
+  [Test]
+  public void Paint_GivenABackgroundSlice_ThenRepaintsAndRejectsThreeMatchingRows() {
+    const string source = """
+      SCREEN 1
+      LINE (0,0)-(12,12),3,B
+      PAINT (6,6),2,3
+      PAINT (6,6),CHR$(&H55)+CHR$(&HAA),3,CHR$(&HAA)
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(2,2);POINT(2,3)
+      ON ERROR RESUME NEXT
+      PAINT (6,6),CHR$(&HAA)+CHR$(&HAA)+CHR$(&HAA)+CHR$(&H55),3,CHR$(&HAA)
+      PRINT #1,ERR;POINT(2,2);POINT(2,3)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, true), Is.EqualTo(new[] { 1, 2, 5, 1, 2 }));
+  }
 }
