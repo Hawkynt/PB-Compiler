@@ -65,7 +65,7 @@ public sealed class AliasProvenanceTests {
   }
 
   [Test]
-  public void GivenEscapedAllocationOrRewrittenDescriptor_WhenQueried_ThenMayAlias() {
+  public void GivenRewrittenPrivateDescriptor_WhenLoaded_ThenLatestDefinitionWins() {
     var fn = new IrFunction("f", IrType.Void);
     var b = new IrBuilder(fn.CreateBlock("entry"));
     var slot = b.Alloca(IrType.FarPtr);
@@ -77,7 +77,7 @@ public sealed class AliasProvenanceTests {
     b.Ret();
 
     Assert.That(IrAliasAnalysis.Alias(unknown, IrType.I16, first, IrType.I16),
-      Is.EqualTo(IrAliasResult.MayAlias));
+      Is.EqualTo(IrAliasResult.NoAlias));
   }
 
   [Test]
@@ -118,5 +118,59 @@ public sealed class AliasProvenanceTests {
 
     var memory = IrMemorySsa.Build(fn);
     Assert.That(memory.GetClobberingAccess(load), Is.SameAs(memory.AccessFor(initial)));
+  }
+
+  [Test]
+  public void GivenLoadsOnEitherSideOfDescriptorWrite_WhenQueried_ThenDefinitionsStayDistinct() {
+    var fn = new IrFunction("f", IrType.Void);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var slot = b.Alloca(IrType.FarPtr);
+    var uninitialized = b.Load(IrType.FarPtr, slot);
+    var first = Allocate(b, 8);
+    var second = Allocate(b, 8);
+    b.Store(first, slot);
+    var before = b.Load(IrType.FarPtr, slot);
+    b.Store(second, slot);
+    var after = b.Load(IrType.FarPtr, slot);
+    b.Ret();
+
+    Assert.Multiple(() => {
+      Assert.That(IrAliasAnalysis.Alias(before, IrType.I16, after, IrType.I16),
+        Is.EqualTo(IrAliasResult.NoAlias));
+      Assert.That(IrAliasAnalysis.Alias(uninitialized, IrType.I16, first, IrType.I16),
+        Is.EqualTo(IrAliasResult.MayAlias));
+    });
+  }
+
+  [Test]
+  public void GivenBoundedDynamicOffset_WhenEveryByteFits_ThenDistinctAllocationsAreDisjoint() {
+    var index = new IrArgument(IrType.I1, 0);
+    var fn = new IrFunction("f", IrType.Void, [index]);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var first = Allocate(b, 4);
+    var second = Allocate(b, 4);
+    var address = b.Gep(first, index, IrType.I16);
+    b.Ret();
+
+    Assert.Multiple(() => {
+      Assert.That(IrAliasAnalysis.Alias(address, IrType.I16, second, IrType.I16),
+        Is.EqualTo(IrAliasResult.NoAlias));
+      Assert.That(IrAliasAnalysis.Alias(address, IrType.I32, second, IrType.I16),
+        Is.EqualTo(IrAliasResult.MayAlias));
+    });
+  }
+
+  [Test]
+  public void GivenAllocationPassedToOpaqueCall_WhenQueried_ThenMayAlias() {
+    var fn = new IrFunction("f", IrType.Void);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var first = Allocate(b, 8);
+    var second = Allocate(b, 8);
+    var opaque = new IrFunction("opaque", IrType.Void, [new IrArgument(IrType.FarPtr, 0)]);
+    b.Call(IrType.Void, opaque, first);
+    b.Ret();
+
+    Assert.That(IrAliasAnalysis.Alias(first, IrType.I16, second, IrType.I16),
+      Is.EqualTo(IrAliasResult.MayAlias));
   }
 }
