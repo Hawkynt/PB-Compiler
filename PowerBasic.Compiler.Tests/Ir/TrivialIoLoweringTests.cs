@@ -31,8 +31,8 @@ public sealed class TrivialIoLoweringTests {
     var module = IrLowering.TryLowerModule(Bind(source))!;
     Assert.That(module, Is.Not.Null);
     module.OwnsProcedureAbi = true;
+    IrMiddleEndPipeline.Standard().RunOnModule(module);
     ConstantNumericPrint.Run(module);
-    SimplifyCfg.Run(module.FindFunction("main")!);
     return module;
   }
 

@@ -170,7 +170,8 @@ public static class IrMiddleEndPipeline {
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
       bool packVideoStores = true,
-      bool legalizeQwords = false) {
+      bool legalizeQwords = false,
+      bool enableTrivialIoLowering = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     // The target-neutral IR can carry operations wider than the scalar machine. The DOS target
@@ -259,6 +260,9 @@ public static class IrMiddleEndPipeline {
     // to callers that are not here, and a linked object may call one by name.
     if (optimize && module.OwnsProcedureAbi)
       GlobalDce.Run(module, removeGlobals: false);
+
+    if (optimize && enableTrivialIoLowering)
+      TrivialIoLowering.Run(module);
 
     // O0282: with the call graph final, owned procedures may take their words in registers
     if (optimizeForSpeed)
