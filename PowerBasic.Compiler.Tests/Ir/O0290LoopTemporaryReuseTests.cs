@@ -393,6 +393,56 @@ public sealed class O0290LoopTemporaryReuseTests {
     });
   }
 
+  [TestCase(true, 1)]
+  [TestCase(false, 0)]
+  public void Run_GivenConditionalArray_ThenAllocateOnlyOnFirstVisitedPath(bool overwrite, int expected) {
+    var function = new IrFunction("f", IrType.Void);
+    var allocate = new IrFunction("rt_arr_alloc", IrType.FarPtr, [new IrArgument(IrType.I32, 0)]);
+    var free = new IrFunction("rt_arr_free", IrType.Void,
+      [new IrArgument(IrType.FarPtr, 0), new IrArgument(IrType.I32, 1)]);
+    var preheader = function.CreateBlock("preheader");
+    var header = function.CreateBlock("header");
+    var entry = function.CreateBlock("entry");
+    var work = function.CreateBlock("work");
+    var latch = function.CreateBlock("latch");
+    var exit = function.CreateBlock("exit");
+    new IrBuilder(preheader).Br(header);
+    var bh = new IrBuilder(header);
+    var counter = header.AppendPhi(new IrPhi(IrType.I32));
+    counter.AddIncoming(IrBuilder.ConstI32(1), preheader);
+    bh.CondBr(bh.Cmp(IrCmpPred.Sle, counter, IrBuilder.ConstI32(4)), entry, exit);
+    var be = new IrBuilder(entry);
+    be.CondBr(be.Cmp(IrCmpPred.Sgt, counter, IrBuilder.ConstI32(2)), work, latch);
+    var bw = new IrBuilder(work);
+    var allocation = bw.Call(IrType.FarPtr, allocate, IrBuilder.ConstI32(4));
+    if (overwrite)
+      bw.Store(counter, allocation);
+    bw.Load(IrType.I32, allocation);
+    var release = bw.Call(IrType.Void, free, allocation, IrBuilder.ConstI32(4));
+    bw.Br(latch);
+    var bl = new IrBuilder(latch);
+    var next = bl.Add(counter, IrBuilder.ConstI32(1));
+    bl.Br(header);
+    counter.AddIncoming(next, latch);
+    new IrBuilder(exit).Ret();
+
+    Assert.That(LoopTemporaryReuse.Run(function), Is.EqualTo(expected));
+    if (overwrite) {
+      Assert.Multiple(() => {
+        Assert.That(allocation.Parent!.Predecessors.Single().Terminator, Is.InstanceOf<IrCondBr>());
+        Assert.That(release.Parent!.Predecessors.Single(), Is.SameAs(exit));
+        Assert.That(exit.Terminator, Is.InstanceOf<IrCondBr>());
+        Assert.That(preheader.Instructions.OfType<IrCall>(), Is.Empty);
+        Assert.That(header.Phis.Any(phi => phi.Type.Equals(IrType.I1)), Is.True);
+      });
+    } else {
+      Assert.That(allocation.Parent, Is.SameAs(work));
+      Assert.That(release.Parent, Is.SameAs(work));
+    }
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+    Assert.That(LoopTemporaryReuse.Run(function), Is.Zero);
+  }
+
   private static Fixture BuildLoop(bool readBeforeWrite, bool escape, int allocationBytes, IrType readType,
       IrType? storedType = null, bool splitLifetime = false) {
     storedType ??= readType;
