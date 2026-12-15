@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for optimized standalone x86-16 source procedures |
 | **Stage** | Layout |
+| **Source** | `Backend/CrossFunctionFallthrough.cs` — `Plan`; `CodeGen/CodeGenerator.Backend.cs` — `EmitBackendProcedures`; `Asm/Assembler.cs` — `RunJumpRelaxation` |
+| **Gate** | `--optimize`, standalone x86-16 |
+| **Verified by** | `BackendCrossFunctionFallthroughTests`, `BackendCrossProcedureTailCallTests`, `tests/diff/DIFF88.BAS` |
 | **Related** | [O0213](O0213-cross-procedure-tail-call.md), [O0388](O0388-tail-call-layout.md), [O0363](O0363-interprocedural-block-placement.md) |
 
 ## The idea
