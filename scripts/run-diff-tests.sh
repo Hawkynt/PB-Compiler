@@ -9,6 +9,10 @@
 # goes straight to video memory, so stdout capture is useless with the real
 # compiler); the two RESULT.TXT files must match byte for byte (CRLF aside).
 #
+# A fixture may opt into explicit direct comparisons in both optimizer modes with
+# a BASIC REM comment containing @diff-optimizer both. Other fixtures use the
+# dialect's normal optimizer setting, as before.
+#
 # Dialect batteries: tests/diff/<dialect>/*.BAS (e.g. tests/diff/pb30/) are
 # compiled with `pbc --dialect <dialect>` on our side and with the matching
 # oracle compiler from tools/<dialect>/PBC.EXE (override via PB30_DIR etc.).
@@ -267,42 +271,58 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       fail=1; continue
     fi
 
-    # --- our compiler: compile on host, run inside DOSBox -------------------
-    cp "$t" "build/diff/$label/ours/T.BAS"
-    rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
+    # Opt in per fixture so the large existing batteries keep their default direct lane.
+    local modes=("") mode modeFlags=() directLabel directDir directFailed=0
+    if grep -Eiq '^[[:space:]]*([0-9]+[[:space:]]+)?REM[[:space:]]+@diff-optimizer[[:space:]]+both([[:space:]]|$)' "$t"; then
+      modes=(--no-optimize --optimize)
+    fi
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
-    if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
-      echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
-    fi
-    {
-      echo "[sdl]"
-      echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
-      echo "window_position = -10000,-10000" # dosbox-staging key
-      echo "[cpu]"; echo "core=auto"; echo "cycles=max"
-      echo "[dosbox]"; echo "ems=true"
-      echo "[autoexec]"
-      echo "mount c \"$(winpath "build/diff/$label/ours")\""
-      echo "c:"
-      echo "T.EXE"
-      echo "echo ok > DONE.TXT"
-      echo "exit"
-    } > "build/diff/$label/ours.conf"
-    if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
-      echo "FAIL  $label/$name (our EXE produced no RESULT.TXT)"
-      diff_capture_failure "$diagnosticsRoot/$label/$name/direct" \
-        "build/diff/$label/ours" "build/diff/$label/ours.conf"
-      fail=1; continue
-    fi
+    for mode in "${modes[@]}"; do
+      modeFlags=()
+      directLabel="$label/$name"
+      directDir=direct
+      if [ -n "$mode" ]; then
+        modeFlags=("$mode")
+        directLabel="$directLabel ($mode)"
+        directDir="direct-${mode#--}"
+      fi
+      # --- our compiler: compile on host, run inside DOSBox -------------------
+      cp "$t" "build/diff/$label/ours/T.BAS"
+      rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
+      if ! $PBC_OURS ${flags[@]+"${flags[@]}"} ${modeFlags[@]+"${modeFlags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
+        echo "FAIL  $directLabel (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; directFailed=1; fail=1; continue
+      fi
+      {
+        echo "[sdl]"
+        echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
+        echo "window_position = -10000,-10000" # dosbox-staging key
+        echo "[cpu]"; echo "core=auto"; echo "cycles=max"
+        echo "[dosbox]"; echo "ems=true"
+        echo "[autoexec]"
+        echo "mount c \"$(winpath "build/diff/$label/ours")\""
+        echo "c:"
+        echo "T.EXE"
+        echo "echo ok > DONE.TXT"
+        echo "exit"
+      } > "build/diff/$label/ours.conf"
+      if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
+        echo "FAIL  $directLabel (our EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$label/$name/$directDir" \
+          "build/diff/$label/ours" "build/diff/$label/ours.conf"
+        directFailed=1; fail=1; continue
+      fi
 
-    # --- compare -------------------------------------------------------------
-    if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
-      echo "PASS  $label/$name (identical to genuine $label)"
-    else
-      echo "FAIL  $label/$name (output differs from genuine $label)"
-      { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
-      fail=1
-    fi
+      # --- compare -------------------------------------------------------------
+      if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
+        echo "PASS  $directLabel (identical to genuine $label)"
+      else
+        echo "FAIL  $directLabel (output differs from genuine $label)"
+        { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
+        fail=1
+      fi
+    done
+    [ "$directFailed" -eq 0 ] || continue
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the
