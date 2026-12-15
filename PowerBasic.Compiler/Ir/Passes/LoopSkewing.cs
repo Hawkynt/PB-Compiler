@@ -8,6 +8,7 @@ public static class LoopSkewing {
   // Bound compile-time work independently of the size of the inner iteration space.
   private const int _MAX_OUTER_TRIPS = 4096;
   private const int _MAX_ACCESSES = 16;
+  private const long _MAX_DEPENDENCE_WORK = 8_000_000;
 
   /// <summary>Skews canonical nests and returns the number changed.</summary>
   public static int Run(IrFunction fn) {
@@ -32,7 +33,8 @@ public static class LoopSkewing {
     var body = nest.InnerBranch.IfTrue;
     if (outer.Header.IsSourceEmptyLoopHeader || inner.Header.IsSourceEmptyLoopHeader
         || outer.Trips is < 2 or > _MAX_OUTER_TRIPS || inner.Trips < 2
-        || nest.OuterCounter.Step != 1 || nest.InnerCounter.Step != 1
+        || !ValueRange.OfType(outer.Counter.Type).Contains(nest.OuterCounter.Step * (outer.Trips - 1))
+        || !ValueRange.OfType(inner.Counter.Type).Contains(nest.InnerCounter.Step * (inner.Trips - 1))
         || !Equals(outer.Counter.Type, inner.Counter.Type)
         || inner.Header.Phis.Count() != 1
         || nest.Accesses.Count is 0 or > _MAX_ACCESSES)
@@ -53,11 +55,12 @@ public static class LoopSkewing {
         return false;
 
     var hasInnerDependence = false;
+    var budget = _MAX_DEPENDENCE_WORK;
     foreach (var first in nest.Accesses)
       foreach (var second in nest.Accesses) {
         if ((!first.Writes && !second.Writes) || first.Address.Root != second.Address.Root)
           continue;
-        if (!CheckDistances(first.Address, second.Address, outer.Trips, inner.Trips, ref hasInnerDependence, ref factor))
+        if (!CheckDistances(first.Address, second.Address, outer.Trips, inner.Trips, ref hasInnerDependence, ref factor, ref budget))
           return false;
       }
     return hasInnerDependence && factor <= inner.Trips
@@ -94,9 +97,12 @@ public static class LoopSkewing {
   // (dx,dy), not on the source point. Enumerate dx and the possible byte overlaps,
   // then solve exactly for dy. Every bounded distance has a witness in the rectangle.
   private static bool CheckDistances(LoopInterchange.Address2 first, LoopInterchange.Address2 second,
-      long rows, long columns, ref bool hasInnerDependence, ref long factor) {
+      long rows, long columns, ref bool hasInnerDependence, ref long factor, ref long budget) {
     if (first.OuterStride != second.OuterStride || first.InnerStride != second.InnerStride
         || first.InnerStride == 0)
+      return CheckGeneralDistances(first, second, rows, columns, ref hasInnerDependence, ref factor, ref budget);
+    budget -= rows * (first.Bytes + second.Bytes - 1);
+    if (budget < 0)
       return false;
     for (long dx = 0; dx < rows; ++dx)
       for (var overlap = 1 - first.Bytes; overlap < second.Bytes; ++overlap) {
@@ -106,12 +112,54 @@ public static class LoopSkewing {
         var dy = numerator / first.InnerStride;
         if (dy <= -columns || dy >= columns || (dx == 0 && dy <= 0))
           continue;
-        if (dx == 0)
-          hasInnerDependence = true;
-        else if (dy <= 0)
-          factor = Math.Max(factor, (long)(-dy / dx + 1));
+        RecordDistance(dx, (long)dy, ref hasInnerDependence, ref factor);
       }
     return true;
+  }
+
+  // General MIV fallback: enumerate the first three coordinates and solve the fourth
+  // exactly, including partial byte overlap. Declining on work exhaustion is not a proof.
+  private static bool CheckGeneralDistances(LoopInterchange.Address2 first, LoopInterchange.Address2 second,
+      long rows, long columns, ref bool hasInnerDependence, ref long factor, ref long budget) {
+    var work = (Int128)rows * (rows + 1) / 2 * columns * (first.Bytes + second.Bytes - 1);
+    if (work > budget)
+      return false;
+    budget -= (long)work;
+
+    for (long x1 = 0; x1 < rows; ++x1)
+      for (var x2 = x1; x2 < rows; ++x2)
+        for (long y1 = 0; y1 < columns; ++y1) {
+          var delta = (Int128)first.Constant + (Int128)first.OuterStride * x1
+            + (Int128)first.InnerStride * y1 - second.Constant - (Int128)second.OuterStride * x2;
+          for (var overlap = 1 - first.Bytes; overlap < second.Bytes; ++overlap) {
+            var numerator = delta - overlap;
+            if (second.InnerStride == 0) {
+              if (numerator != 0)
+                continue;
+              // All sink columns conflict; the earliest gives the strongest factor constraint.
+              if (x2 != x1)
+                RecordDistance(x2 - x1, -y1, ref hasInnerDependence, ref factor);
+              else if (y1 + 1 < columns)
+                hasInnerDependence = true;
+              continue;
+            }
+
+            if (numerator % second.InnerStride != 0)
+              continue;
+            var y2 = numerator / second.InnerStride;
+            if (y2 < 0 || y2 >= columns || (x1 == x2 && y2 <= y1))
+              continue;
+            RecordDistance(x2 - x1, (long)y2 - y1, ref hasInnerDependence, ref factor);
+          }
+        }
+    return true;
+  }
+
+  private static void RecordDistance(long dx, long dy, ref bool hasInnerDependence, ref long factor) {
+    if (dx == 0)
+      hasInnerDependence = true;
+    else if (dy <= 0)
+      factor = Math.Max(factor, -dy / dx + 1);
   }
 
   private static void Apply(LoopInterchange.Nest nest, long factor) {
@@ -160,8 +208,8 @@ public static class LoopSkewing {
     var anchor = body.Instructions[0];
     IrValue scaledX = factor == 1 ? x : body.InsertBefore(new IrBinary(IrBinaryOp.Mul, x, scale), anchor);
     var y = body.InsertBefore(new IrBinary(IrBinaryOp.Sub, wave, scaledX), anchor);
-    var originalI = body.InsertBefore(new IrBinary(IrBinaryOp.Add, x, nest.OuterCounter.Start), anchor);
-    var originalJ = body.InsertBefore(new IrBinary(IrBinaryOp.Add, y, nest.InnerCounter.Start), anchor);
+    var originalI = Reconstruct(body, anchor, x, nest.OuterCounter);
+    var originalJ = Reconstruct(body, anchor, y, nest.InnerCounter);
 
     foreach (var carrier in nest.InnerExitCarriers) {
       carrier.ReplaceAllUsesWith(nest.InnerCounter.Final);
@@ -169,6 +217,13 @@ public static class LoopSkewing {
     }
     ReplaceCounter(outer, nest.OuterNext, originalI, nest.OuterCounter.Final, body);
     ReplaceCounter(inner, nest.InnerNext, originalJ, nest.InnerCounter.Final, body);
+  }
+
+  private static IrValue Reconstruct(IrBasicBlock body, IrInstruction anchor, IrValue index,
+      LoopInterchange.CounterInfo counter) {
+    if (counter.Step != 1)
+      index = body.InsertBefore(new IrBinary(IrBinaryOp.Mul, index, counter.StepConstant), anchor);
+    return body.InsertBefore(new IrBinary(IrBinaryOp.Add, index, counter.Start), anchor);
   }
 
   private static void ReplaceCounter(CountedLoop loop, IrBinary next, IrValue coordinate,
