@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace PowerBasic.Compiler.Tests.Ir;
@@ -9,9 +8,12 @@ namespace PowerBasic.Compiler.Tests.Ir;
 ///
 /// It had drifted badly: 125 of its rows disagreed with the page they linked to, almost all of them
 /// showing an optimization as planned that had already shipped, and one page had no row at all.
-/// Nothing catches that by reading either file alone - the README looks internally consistent and so
-/// does every page. This fixture reads both and fails when they disagree, so the answer to "what is
-/// implemented" cannot depend on which document the reader happened to open.
+/// The status icons and the tally are therefore generated from the pages by
+/// <c>scripts/gen-optimization-status.py</c>, which <c>generate.yml</c> runs on main after every
+/// merge-train landing. A pull request changes its page only: when every optimization pull request
+/// also bumped the same tally line, any two of them conflicted and the train landed one per run.
+/// What stays checked here is what the generator cannot repair - a page with no row, a row with no
+/// page, a marker nothing defines, a README that lost its tally.
 /// </summary>
 [TestFixture]
 public sealed class OptimizationStatusTableTests {
@@ -54,41 +56,28 @@ public sealed class OptimizationStatusTableTests {
   }
 
   [Test]
-  public void Readme_GivenEveryOptimizationPage_ThenTheTableAgreesWithIt() {
+  public void Readme_GivenEveryOptimizationPage_ThenTheTableHasARowForIt() {
     var pages = PageStatuses();
     var readme = File.ReadAllText(Path.Combine(_root, "README.md"));
     var rows = _tableRow.Matches(readme)
-      .ToDictionary(m => m.Groups[2].Value, m => m.Groups[1].Value, StringComparer.Ordinal);
-
-    var disagreeing = new StringBuilder();
-    foreach (var (id, icon) in rows.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-      if (pages.TryGetValue(id, out var page) && page != icon)
-        disagreeing.AppendLine($"  {id}: README says {icon}, {id}'s page says {page}");
+      .Select(m => m.Groups[2].Value)
+      .ToHashSet(StringComparer.Ordinal);
 
     Assert.Multiple(() => {
-      Assert.That(disagreeing.ToString(), Is.Empty,
-        "the README table is a view of the pages; update the page, then the table");
-      Assert.That(pages.Keys.Except(rows.Keys, StringComparer.Ordinal), Is.Empty,
+      Assert.That(pages.Keys.Except(rows, StringComparer.Ordinal), Is.Empty,
         "every optimization page needs a row in the README table");
-      Assert.That(rows.Keys.Except(pages.Keys, StringComparer.Ordinal), Is.Empty,
+      Assert.That(rows.Except(pages.Keys, StringComparer.Ordinal), Is.Empty,
         "every README row needs the page it links to");
     });
   }
 
   [Test]
-  public void Readme_GivenTheStatusTally_ThenItCountsThePages() {
-    var pages = PageStatuses();
+  public void Readme_GivenTheStatusTally_ThenTheGeneratorFindsIt() {
     var readme = File.ReadAllText(Path.Combine(_root, "README.md"));
-    var tally = Regex.Match(readme,
+    var tally = Regex.Matches(readme,
       @"^\|\s*\*\*all\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*",
       RegexOptions.Multiline);
-    Assert.That(tally.Success, Is.True, "the README lost its status tally");
-
-    Assert.Multiple(() => {
-      Assert.That(int.Parse(tally.Groups[1].Value), Is.EqualTo(pages.Values.Count(s => s == "✅")), "implemented");
-      Assert.That(int.Parse(tally.Groups[2].Value), Is.EqualTo(pages.Values.Count(s => s == "\U0001F7E1")), "partial");
-      Assert.That(int.Parse(tally.Groups[3].Value), Is.EqualTo(pages.Values.Count(s => s == "⬜")), "planned");
-      Assert.That(int.Parse(tally.Groups[4].Value), Is.EqualTo(pages.Count), "total");
-    });
+    Assert.That(tally, Has.Count.EqualTo(1),
+      "the README needs exactly one **all** tally row for scripts/gen-optimization-status.py to rewrite");
   }
 }
