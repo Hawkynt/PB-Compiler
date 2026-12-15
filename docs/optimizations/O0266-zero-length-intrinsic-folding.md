@@ -2,18 +2,16 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — `LEFT$`/`RIGHT$`/`MID$` with a zero length, `SPACE$(0)` and `STRING$(0, c)` fold; `MID$(s$, i)` with `i > LEN(s$)` provable does not |
+| **Status** | 🟡 Partial — zero-count intrinsics fold; the two-argument MID$ extension is specified below |
 | **Stage** | IR middle end |
-| **Verified by** | `OptimizerTests.Emit_GivenZeroLengthLeftDollar_WhenPb36_ThenFoldedToEmptyNoCall`; `FlatTargetRuntimeTests` (`empty-string-identities`) |
-| **Source** | `Ir/Passes/StringConstantFold.cs` — `FoldEmptySubstring` and the `SPACE$`/`STRING$` cases |
-| **IR** | ✅ `Ir/Passes/StringConstantFold.cs` — registered as `strfold` in `IrPassManager.Standard()`. A PB string is a runtime HANDLE, so a zero-length substring is spelled as a call and neither `Sccp` nor `InstCombine` can reach it: they reason about values, not about what a particular runtime routine means. The fold has to account for the handles the call was going to eat - it cancels the borrow an argument came from, or frees it where the call stood. Getting that wrong reads as OUT OF STRING SPACE much later, not as a leak |
+| **Verified by** | `OptimizerTests.Emit_GivenZeroLengthLeftDollar_WhenPb36_ThenFoldedToEmptyNoCall`; `FlatTargetRuntimeTests` (`empty-string-identities`); `ZeroLengthStringIntrinsicTests` |
+| **Source** | `Ir/Passes/StringConstantFold.cs` |
 | **Related** | [O0178](O0178-empty-string-simplification.md), [O0001](O0001-constant-folding.md), [O0016](O0016-value-fact-analysis.md), [O0180](O0180-string-length-caching.md), [O0181](O0181-empty-string-comparison.md) |
 | **Split from** | [O0178](O0178-empty-string-simplification.md) |
 
 ## The idea
 
-String intrinsics with a provably zero length produce the empty string and need
-no runtime call at all:
+String intrinsics with a provably zero length produce the empty string:
 
 | Expression | Result |
 |---|---|
@@ -21,41 +19,45 @@ no runtime call at all:
 | `SPACE$(0)`, `STRING$(0, c)` | `""` |
 | `MID$(s$, i)` where `i > LEN(s$)` is provable | `""` |
 
-## Applies to
+The two-argument MID$ uses the 1-based position and the remaining suffix.
+The [QuickBASIC language reference](https://pcjs.jdmulloy.com/documents/books/mspl13/basic/qblang/)
+describes an empty result past the end. The repository's DOS and portable runtimes
+are the behavioral reference for the compiler's dialects; no external implementation
+code is required.
+
+## Requirements
+
+- **Must:** Given a two-argument MID$ with a proven source byte-length upper
+  bound and a signed start whose entire range is strictly above that bound,
+  when the optimizing IR pipeline runs, then replace the result with handle
+  zero and eliminate the substring call.
+- **Must:** Given a start at or before the final byte, an unknown length or
+  overlapping start range, then leave the two-argument intrinsic intact.
+  An index outside the signed 16-bit count ABI is not a valid proof.
+- **Must:** Preserve operand evaluation, traps and ownership. Only a private
+  owned source handle (or null) may be consumed by the replacement.
+  Eliminate a private literal producer, cancel a private duplication or release
+  the owned source in place, as appropriate. Never remove an opaque producer
+  or a start expression merely because its result is no longer needed.
+- **Must:** Keep existing explicit-zero folds and the non-optimizing pipeline
+  unchanged. Optimized and unoptimized output must agree in all dialects.
+- **Should:** Recognize literal byte lengths, null handles and bounds from
+  known string-producing intrinsics; use the existing SSA interval analysis
+  for nonconstant starts, including dominating guards.
+- **Could:** Extend the set of length proofs as additional string facts become
+  available.
+- **Won't:** Speculate about mutable storage, introduce a new string lattice,
+  or change any runtime ABI or dialect's substring semantics.
+
+## Example
 
 ```basic
-DIM s$, t$, n%
-n% = 0
-t$ = LEFT$(s$, n%)           ' n% is provably 0
+DIM t$
+t$ = MID$("abc", 4)          ' empty; no rt_str_mid2 call
+t$ = MID$("abc", 3)          ' "c"; not an empty-substring fold
 ```
 
-## Now
-
-```asm
-    ; t$ = LEFT$(s$, 0)   ->   t$ = ""
-    xor     ax, ax           ; handle 0 - no rt_strleft call
-```
-
-`IsZeroLengthStringIntrinsic` (in `EmitIntrinsic`) folds `LEFT$`/`RIGHT$`/`MID$`
-with a zero length, and `SPACE$`/`STRING$` with a zero count, to `xor ax, ax` —
-the very instruction an `""` literal emits, so the result is handle 0 and
-composes with every empty-handle path ([O0181](O0181-empty-string-comparison.md)
-comparison, assignment, concat).
-
-### How it stays correct
-
-- **Zero is proven, not guessed.** The length feeds `FactsOf(...).Range`, so
-  both a literal `0` and a provably-zero *variable* (`n% = 0 : LEFT$(s$, n%)`,
-  `STRING$(z%, "x")`) fold — the useful case, via the
-  [O0016](O0016-value-fact-analysis.md) lattice.
-- **Nothing observable is skipped.** The source string and any index must be
-  side-effect-free (a literal, named constant, or plain variable) — a function
-  call or array element there declines the fold, so its evaluation and any trap
-  still happen through the normal call.
-- **`MID$(s$, i, 0)` is `""` for any start `i`**, out-of-range included — matched
-  against `rt_strmid` by a self-differential run over `i = -1 … 7` (optimized ==
-  the golden-faithful unoptimized build).
-
-Native-only, in `CodeGenerator.EmitIntrinsic`. On the IR back ends these
-intrinsics lower to `rt_*` calls with a constant `0` length, which the host C
-compiler's own constant-folding collapses, so no dedicated IR pass is needed.
+The pass runs as `strfold` in the optimizing IR middle end. PB strings are
+runtime handles, not ordinary SSA scalars. The existing constant folders alone
+cannot infer the meaning of a consuming runtime call; the replacement must
+account for its input handle even when the result is null.
