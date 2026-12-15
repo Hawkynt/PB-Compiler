@@ -100,4 +100,68 @@ public sealed class ExtendedIrTypesTests {
       Assert.That(IrVerifier.Verify(BinaryModule(floats, floats, IrBinaryOp.Add)), Has.Some.Contains("integer op"));
     });
   }
+
+  [TestCase(64)]
+  [TestCase(128)]
+  [TestCase(256)]
+  [TestCase(512)]
+  public void Legalize_GivenPackedWordMemoryOperation_ThenScalarTargetCanSelectIt(int bits) {
+    var vector = IrType.Vector(IrType.I16, bits / 16);
+    var module = MemoryBinaryModule(vector, IrBinaryOp.Add);
+    Assert.That(IrExtendedLegalization.TryRun(module, out var error), Is.True, error);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var function = module.FindFunction("f")!;
+    Assert.Multiple(() => {
+      Assert.That(function.AllInstructions.OfType<IrBinary>().Count(b => b.Op == IrBinaryOp.Add),
+        Is.EqualTo(vector.LaneCount));
+      Assert.That(function.AllInstructions.Any(i => i.Type.IsVector || i.Operands.Any(o => o.Type.IsVector)), Is.False);
+      Assert.That(InstructionSelector.TrySelect(function, out var why), Is.Not.Null, why);
+    });
+  }
+
+  [Test]
+  public void Legalize_GivenWideMemoryArithmetic_ThenReusesPortableWordHelper() {
+    var module = MemoryBinaryModule(IrType.I256, IrBinaryOp.Mul);
+    Assert.That(IrExtendedLegalization.TryRun(module, out var error), Is.True, error);
+    Assert.Multiple(() => {
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+      Assert.That(module.FindFunction("pb_wide_mul"), Is.Not.Null);
+      Assert.That(module.FindFunction("f")!.AllInstructions.OfType<IrCall>().Single().Callee,
+        Is.SameAs(module.FindFunction("pb_wide_mul")));
+    });
+  }
+
+  [Test]
+  public void Legalize_GivenExtendedAbi_ThenDeclinesWithoutMutatingModule() {
+    var vector = IrType.Vector(IrType.I16, 8);
+    var module = BinaryModule(vector, vector, IrBinaryOp.Add);
+    var before = IrPrinter.Print(module);
+    Assert.Multiple(() => {
+      Assert.That(IrExtendedLegalization.TryRun(module, out var error), Is.False);
+      Assert.That(error, Does.Contain("signature"));
+      Assert.That(IrPrinter.Print(module), Is.EqualTo(before));
+    });
+  }
+
+  [Test]
+  public void Legalize_GivenPackedTarget_ThenReusesDosKernel() {
+    var module = MemoryBinaryModule(IrType.Vector(IrType.I16, 16), IrBinaryOp.Xor);
+    Assert.That(IrExtendedLegalization.TryRun(module, out var error, packedVectorBytes: 16), Is.True, error);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    Assert.That(module.FindFunction("f")!.AllInstructions.OfType<IrCall>().Single().Callee,
+      Is.SameAs(module.FindFunction("rt_packed16_xor")));
+  }
+
+  private static IrModule MemoryBinaryModule(IrType type, IrBinaryOp op) {
+    var module = new IrModule("memory");
+    var function = new IrFunction("f", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1), new IrArgument(IrType.Ptr, 2)]);
+    module.AddFunction(function);
+    var b = new IrBuilder(function.CreateBlock("entry"));
+    var left = b.Load(type, function.Parameters[0]);
+    var right = b.Load(type, function.Parameters[1]);
+    b.Store(b.Binary(op, left, right), function.Parameters[2]);
+    b.Ret();
+    return module;
+  }
 }
