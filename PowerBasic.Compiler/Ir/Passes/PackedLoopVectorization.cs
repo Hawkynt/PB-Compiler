@@ -411,7 +411,7 @@ public static class PackedLoopVectorization {
       return null;
     var first = (Int128)f.Scale * short.MinValue + f.Bias;
     var last = (Int128)f.Scale * short.MaxValue + f.Bias;
-    return first is >= int.MinValue and <= int.MaxValue && last is >= int.MinValue and <= int.MaxValue
+    return first >= int.MinValue && first <= int.MaxValue && last >= int.MinValue && last <= int.MaxValue
       ? f
       : null;
   }
