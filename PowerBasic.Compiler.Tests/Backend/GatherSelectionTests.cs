@@ -88,6 +88,8 @@ public sealed class GatherSelectionTests {
 
   [Test]
   public void Execute_GivenRepeatedBoundaryIndicesAndTail_ThenMatchesScalar() {
+    // A reverse-order producer and a second observable read prevent temporary-array fusion
+    // from replacing the index load with its producer expression before gather selection.
     const string source = """
       $OPTIMIZE SPEED
       DIM i%, src(0 TO 258) AS BYTE, pal&(0 TO 255), dst&(0 TO 258)
@@ -95,23 +97,24 @@ public sealed class GatherSelectionTests {
         pal&(i%) = CLNG(i%) * 100003 - 5000000
       NEXT
       FOR i% = 0 TO 258
-        src(i%) = (i% * 17) MOD 256
+        src(258 - i%) = (i% * 17) MOD 256
       NEXT
       FOR i% = 0 TO 258
         dst&(i%) = pal&(src(i%))
       NEXT
       PRINT i%
       FOR i% = 0 TO 258
-        PRINT dst&(i%)
+        PRINT src(i%); dst&(i%)
       NEXT
       PRINT i%
       END
       """;
     var scalar = source.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF", StringComparison.Ordinal);
     var actual = FlatTargets.RunOn("x64", source, image =>
-      Assert.That(Convert.ToHexString(image), Does.Contain("C4E26D90048B"), "source selects VPGATHERDD"));
+      Assert.That(image.AsSpan().IndexOf(Convert.FromHexString("C4E26D90048B")), Is.GreaterThanOrEqualTo(0),
+        "source selects VPGATHERDD"));
     var expected = FlatTargets.RunOn("x64", scalar, image =>
-      Assert.That(Convert.ToHexString(image), Does.Not.Contain("C4E26D90048B"), "OFF remains scalar"));
+      Assert.That(image.AsSpan().IndexOf(Convert.FromHexString("C4E26D90048B")), Is.EqualTo(-1), "OFF remains scalar"));
     Assert.That(actual, Is.EqualTo(expected));
   }
 }
