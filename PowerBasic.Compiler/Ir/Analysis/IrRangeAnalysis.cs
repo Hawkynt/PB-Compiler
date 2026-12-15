@@ -224,7 +224,7 @@ public sealed class IrRangeAnalysis {
         return cached;
       if (--this._remaining < 0)
         return ValueRange.Top;
-      var result = this.Evaluate(value);
+      var result = this.RefineAlongPath(value, this.Evaluate(value));
       this._cache[value] = result;
       return result;
     }
@@ -256,6 +256,46 @@ public sealed class IrRangeAnalysis {
       if (binary.Op is not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul))
         return ValueRange.Top;
       return ranges.EvaluateBinary(binary, this.Range(binary.Lhs), this.Range(binary.Rhs)).Fit(type);
+    }
+
+    private ValueRange RefineAlongPath(IrValue value, ValueRange own) {
+      if (own.IsEmpty || own.IsTop)
+        return own;
+      var from = predecessor;
+      foreach (var to in region) {
+        if (from.Terminator is IrCondBr { Condition: IrCmp cmp } branch
+            && !ReferenceEquals(branch.IfTrue, branch.IfFalse)) {
+          if (ReferenceEquals(branch.IfTrue, to))
+            own = RefineOnEdge(value, own, cmp, outcome: true);
+          else if (ReferenceEquals(branch.IfFalse, to))
+            own = RefineOnEdge(value, own, cmp, outcome: false);
+        }
+        from = to;
+      }
+      return own;
+    }
+
+    private static ValueRange RefineOnEdge(IrValue value, ValueRange own, IrCmp cmp, bool outcome) {
+      if (own.IsEmpty || !value.Type.IsInteger || value.Type.Bits is <= 1 or >= 64)
+        return own;
+      var pred = outcome ? cmp.Pred : Negate(cmp.Pred);
+      IrConstantInt constant;
+      if (ReferenceEquals(cmp.Lhs, value) && cmp.Rhs is IrConstantInt right)
+        constant = right;
+      else if (ReferenceEquals(cmp.Rhs, value) && cmp.Lhs is IrConstantInt left && pred is { } relation) {
+        constant = left;
+        pred = Swap(relation);
+      } else
+        return own;
+      if (pred is not { } predicate || !value.Type.Equals(constant.Type))
+        return own;
+      if (!value.Type.Signed && predicate is IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge)
+        return own;
+      var boundValue = value.Type.Signed
+        ? IrConstFold.Wrap(constant.Value, value.Type) : (long)constant.ZeroExtended;
+      if (IsUnsigned(predicate) && (own.Lo < 0 || boundValue < 0))
+        return own;
+      return Bound(predicate, ValueRange.Of(boundValue), own) is { } bound ? own.Meet(bound) : own;
     }
 
     private ValueRange ExternalRange(IrValue value) {
