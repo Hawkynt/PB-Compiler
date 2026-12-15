@@ -49,7 +49,7 @@ public static class DosSampleLauncher {
     asm.Db(0);
     asm.MarkLabel(execParameters);
     foreach (var word in new[] { 0, 0x80, 0, 0x5C, 0, 0x6C, 0 })
-      asm.Dw(word);
+      asm.Dw((ushort)word);
     asm.MarkLabel(target);
     asm.Db(executableName);
     asm.Db(0);
