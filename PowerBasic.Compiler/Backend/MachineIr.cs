@@ -68,7 +68,10 @@ public abstract record MOperand {
     MReg? Segment = null, string? SegmentCell = null) : MOperand;
 
   /// <summary>A code label (branch target) or a data/global symbol address.</summary>
-  public sealed record LabelRef(string Name) : MOperand;
+  public sealed record LabelRef(string Name) : MOperand {
+    // Only a direct call target can carry this proof; operand rewrites preserve the immutable label.
+    internal X86TailCallPlan? TailCall { get; init; }
+  }
 
   /// <summary>
   /// A frame stack slot - allocas and register spills resolve to <c>[BP + Offset]</c> at emission.

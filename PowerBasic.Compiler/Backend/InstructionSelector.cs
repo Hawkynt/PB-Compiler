@@ -66,6 +66,7 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private readonly Dictionary<IrValue, int> _qslots = new(ReferenceEqualityComparer.Instance);
   private X86MachineFunction _function = null!;
+  private IReadOnlyDictionary<IrCall, X86TailCallPlan> _tailCalls = new Dictionary<IrCall, X86TailCallPlan>();
 
   /// <summary>Whether this function's result is a pb36 closure - see <see cref="IrFunction.ReturnsClosure"/>.</summary>
   private bool _returnsClosure;
@@ -167,6 +168,8 @@ public sealed partial class InstructionSelector {
       ZeroStartSlots = this._target.Optimize ? [] : null,
     };
     this._returnsClosure = fn.ReturnsClosure;
+    if (this._target.Optimize)
+      this._tailCalls = CrossProcedureTailCall.Analyze(fn);
     this._needingZeroStart = this._target.Optimize ? IrSlotInitialization.NeedingZeroStart(fn) : null;
 
     if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators)
@@ -3398,9 +3401,11 @@ public sealed partial class InstructionSelector {
       if (this.ClosureCell(call.Callee) is not { } cell)
         return false;
       callTarget = cell;
-    } else if (callee is not null)
-      callTarget = new MOperand.LabelRef(callee.Name);
-    else {
+    } else if (callee is not null) {
+      var tail = this._tailCalls.TryGetValue(call, out var plan) && plan.CalleeStackBytes == stackBytes
+        ? plan : (X86TailCallPlan?)null;
+      callTarget = new MOperand.LabelRef(callee.Name) { TailCall = tail };
+    } else {
       // The IR's generic pointer type is a NEAR code offset here, not PB36's source-level fat closure
       // (ProcPtrType lowers through the legacy far-call path). Keep the computed target in a pinned
       // word register immediately across the CALL: `FF /2` accepts any r/m16 on the 8086. BX is the

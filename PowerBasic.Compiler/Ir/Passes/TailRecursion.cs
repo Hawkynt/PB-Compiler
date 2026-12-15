@@ -129,7 +129,7 @@ public static class TailRecursion {
   /// stops the walk rather than being reasoned about: its value depends on which edge arrived, and
   /// that is a question about the whole CFG rather than about this path.
   /// </summary>
-  private static IrRet? ReturnAfter(IrBasicBlock block) {
+  internal static IrRet? ReturnAfter(IrBasicBlock block) {
     var current = block;
     for (var hops = 0; hops < 8; ++hops) {
       switch (current.Terminator) {

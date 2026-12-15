@@ -167,7 +167,9 @@ public sealed class MachineEmitter {
     var emitter = new MachineEmitter(asm, function, allocation, resolveCallee, resolveData, paramOffsets,
       registerSpillBytes: spills.Count * 2) { _emitInlineAsm = emitInlineAsm };
     var loopHeaders = alignLoops ? FindLoopHeaders(function) : null;
-    var elideFrame = CanElideFrame(function, emitter._frameBytes, allowFrameElision && spills.Count == 0);
+    var tails = onReturn is null ? CrossProcedureTailCall.FindMachineSites(function, paramBytes) : new();
+    var elideFrame = CanElideFrame(function, emitter._frameBytes,
+      allowFrameElision && spills.Count == 0 && tails.Count == 0);
     bool FromStack((int VirtualId, int ArgumentIndex, int ByteDelta) load)
       => !direct || load.ArgumentIndex >= registerParameters;
     var loadArgumentsThroughFrame = elideFrame && (function.HasArgumentPlan
@@ -265,7 +267,11 @@ public sealed class MachineEmitter {
       if (loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
       asm.MarkLabel(emitter._labels[block.Label]);
-      foreach (var instr in block.Instructions)
+      foreach (var instr in block.Instructions) {
+        if (tails.TryGetValue(instr, out var tail)) {
+          CrossProcedureTailCall.Emit(asm, tail, emitter.ResolveCallee(((MOperand.LabelRef)instr.Operands[0]).Name));
+          break; // The remainder of this block was proved to contain only the return path.
+        }
         if (instr.Opcode == MOpcode.Ret)
           if (onReturn is not null)
             onReturn(asm);                           // the module body leaves through the runtime's exit
@@ -275,6 +281,7 @@ public sealed class MachineEmitter {
             emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
         else
           emitter.EmitInstruction(instr);
+      }
     }
   }
 
