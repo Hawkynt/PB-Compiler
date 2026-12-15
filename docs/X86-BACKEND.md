@@ -2472,8 +2472,13 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   physical edge, terminate the scan there, not at a fixed mode-13 boundary.
   Existing mode-12 and mode-13 acceleration remains restricted to its
   certified hardware configuration.
-- **Should:** Implement graphics clipping, viewport-relative coordinates,
-  active/visual page semantics, and remaining historical error behavior.
+- **Must:** Given physical screen coordinates outside the graphics surface,
+  PSET/PRESET and the pixel-based drawing fallbacks do not write a pixel;
+  POINT returns -1. A direct SCREEN-13 IR load or store requires proof that
+  both coordinates are in range, not just proof of the video mode. In-range
+  operations retain the existing optimized paths.
+- **Should:** Implement viewport-relative coordinates, active/visual page
+  semantics, and remaining historical error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
   independent hardware and original-compiler comparisons.
 - **Won't:** Introduce new dependencies or change the proven mode-12 image
