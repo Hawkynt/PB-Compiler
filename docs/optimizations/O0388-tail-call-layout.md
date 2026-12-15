@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — standalone x86-16 procedure placement |
 | **Stage** | Layout |
+| **Source** | `Backend/TailCallLayout.cs` — `Order`; `CodeGen/CodeGenerator.cs`, `CodeGen/CodeGenerator.BackendGenerated.cs` |
+| **Gate** | `--optimize`, standalone x86-16 |
+| **Verified by** | `BackendTailCallLayoutTests`, `BackendCrossProcedureTailCallTests`, `tests/diff/DIFF88.BAS` |
 | **Related** | [O0213](O0213-cross-procedure-tail-call.md), [O0385](O0385-cross-function-fallthrough.md), [O0381](O0381-branch-distance-minimization.md) |
 
 ## The idea
