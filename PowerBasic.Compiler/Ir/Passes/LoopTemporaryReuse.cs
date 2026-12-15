@@ -23,6 +23,8 @@ public static class LoopTemporaryReuse {
 
   private const string _ALLOC = "rt_arr_alloc";
   private const string _FREE = "rt_arr_free";
+  private const string _ALLOC_PTR = "rt_arr_alloc_ptr";
+  private const string _FREE_PTR = "rt_arr_free_ptr";
 
   /// <summary>Reuses qualifying loop temporaries; returns the number of allocation/free pairs moved.</summary>
   public static int Run(IrFunction function) {
@@ -66,19 +68,22 @@ public static class LoopTemporaryReuse {
     if (!TryBranchRegion(loop, branch, out var branching))
       return false;
     body = branching.SelectMany(block => block.Instructions).ToList();
-    return TryReuseArray(loop, body, body.OfType<IrCall>().ToList(), preBranch, branching);
+    var branchCalls = body.OfType<IrCall>().ToList();
+    return TryReuseFilledString(loop, body, branchCalls, preBranch, branching)
+      || TryReuseArray(loop, body, branchCalls, preBranch, branching);
   }
 
   private static bool TryReuseArray(CountedLoop loop, List<IrInstruction> body, List<IrCall> calls,
       IrBr preBranch, List<IrBasicBlock>? branching) {
-    var allocations = calls.Where(call => IsCall(call, _ALLOC, 1)).ToList();
-    var frees = calls.Where(call => IsCall(call, _FREE, 2)).ToList();
+    var allocations = calls.Where(call => IsCall(call, _ALLOC, 1) || IsCall(call, _ALLOC_PTR, 1)).ToList();
+    var frees = calls.Where(call => IsCall(call, _FREE, 2) || IsCall(call, _FREE_PTR, 2)).ToList();
     if (calls.Count != 2 || allocations.Count != 1 || frees.Count != 1)
       return false;                         // another call could allocate, escape, or observe heap state
 
     var allocation = allocations[0];
     var free = frees[0];
-    if (!allocation.Type.IsFarPointer
+    var pointerElements = IsCall(allocation, _ALLOC_PTR, 1);
+    if (!allocation.Type.IsFarPointer || !IsCall(free, pointerElements ? _FREE_PTR : _FREE, 2)
         || !TryConstantInteger(allocation.GetOperand(1), out var size) || size <= 0
         || !ReferenceEquals(free.GetOperand(1), allocation)
         || !TryConstantInteger(free.GetOperand(2), out var freedSize) || freedSize != size)
@@ -97,8 +102,8 @@ public static class LoopTemporaryReuse {
         || !PrivateWithinLifetime(allocation, free, positions, allocationIndex, freeIndex))
       return false;
     if (branching is null
-        ? !ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size)
-        : !BranchReadsSeeCurrentWrites(allocation, free, branching, size))
+        ? !ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size, pointerElements)
+        : !BranchReadsSeeCurrentWrites(allocation, free, branching, size, pointerElements))
       return false;
 
     // Resolve every insertion point before mutating either block. Apart from being tidier, this means
@@ -179,7 +184,7 @@ public static class LoopTemporaryReuse {
   }
 
   private static bool BranchReadsSeeCurrentWrites(IrCall allocation, IrCall free,
-      List<IrBasicBlock> blocks, long size) {
+      List<IrBasicBlock> blocks, long size, bool pointerElements) {
     if (!ReferenceEquals(allocation.Parent, blocks[0]) || !ReferenceEquals(free.Parent, blocks[^1])
         || blocks[0].Instructions.TakeWhile(i => !ReferenceEquals(i, allocation))
           .Any(i => !IsSafeBeforeFill(i) && !TryConstantInteger(i, out _)))
@@ -199,7 +204,7 @@ public static class LoopTemporaryReuse {
         ? instructions.ToList().IndexOf(allocation) + 1 : 0;
       var end = ReferenceEquals(block, free.Parent) ? instructions.ToList().IndexOf(free) : instructions.Count;
       for (var i = start; i < end; ++i)
-        if (!TrackCoverage(allocation, instructions[i], size, written))
+        if (!TrackCoverage(allocation, instructions[i], size, written, pointerElements))
           return false;
       outgoing[block] = written;
     }
@@ -221,12 +226,12 @@ public static class LoopTemporaryReuse {
 
   /// <summary>Refills a private, exact-length string at the original allocation point.</summary>
   private static bool TryReuseFilledString(CountedLoop loop, List<IrInstruction> body,
-      List<IrCall> calls, IrBr preBranch) {
+      List<IrCall> calls, IrBr preBranch, List<IrBasicBlock>? branching = null) {
     if (loop.Header.Parent?.Module is not { } module
         || calls.FirstOrDefault() is not { } allocation
         || !Equals(allocation.Type, IrType.Ptr)
-        || body.TakeWhile(instruction => !ReferenceEquals(instruction, allocation))
-          .Any(instruction => !IsSafeBeforeFill(instruction)))
+        || (branching is null && body.TakeWhile(instruction => !ReferenceEquals(instruction, allocation))
+          .Any(instruction => !IsSafeBeforeFill(instruction))))
       return false;
     // O0287 already eliminates the allocation for direct PRINT CHR$; do not preempt it.
     var isSpace = IsCall(allocation, "rt_str_space", 1);
@@ -251,6 +256,8 @@ public static class LoopTemporaryReuse {
         || (file && (!Equals(print.GetOperand(1).Type, IrType.I32)
           || ReferenceEquals(print.GetOperand(1), allocation))))
       return false;
+    if (branching is not null && calls.Any(call => !ReferenceEquals(call.Parent, allocation.Parent)))
+      return false;
     var printed = false;
     foreach (var call in calls) {
       if (ReferenceEquals(call, allocation))
@@ -268,8 +275,8 @@ public static class LoopTemporaryReuse {
     if (exitAnchor is null)
       return false;
 
-    if (!fixedLength)
-      return ReuseCapacity(module, loop, allocation, print, request, character, exitAnchor, file);
+    if (!fixedLength || branching is not null)
+      return ReuseCapacity(module, loop, allocation, print, request, character, exitAnchor, file, branching);
     var refill = Declare(module, "rt_str_refill", IrType.Void, IrType.Ptr, IrType.I32);
     var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
     if (!isSpace) {
@@ -286,14 +293,16 @@ public static class LoopTemporaryReuse {
 
   /// <summary>A changing count may use a capacity descriptor, never as the logical string itself.</summary>
   private static bool ReuseCapacity(IrModule module, CountedLoop loop, IrCall allocation, IrCall print,
-      IrValue request, IrValue character, IrInstruction exitAnchor, bool file) {
+      IrValue request, IrValue character, IrInstruction exitAnchor, bool file, List<IrBasicBlock>? branching) {
     var reuse = Declare(module, "rt_str_reuse_fill", IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I32);
     var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
     var capacity = loop.Header.AppendPhi(new IrPhi(IrType.Ptr));
     capacity.AddIncoming(new IrNullPtr(), loop.Preheader);
-    var result = allocation.Parent!.InsertBefore(new IrCall(IrType.Ptr, reuse,
-      [capacity, request, character]), allocation);
-    capacity.AddIncoming(result, loop.Latch);
+    var result = branching is null
+      ? allocation.Parent!.InsertBefore(new IrCall(IrType.Ptr, reuse, [capacity, request, character]), allocation)
+      : CarryConditionalCapacity(loop, branching, capacity, allocation, reuse, request, character);
+    if (branching is null)
+      capacity.AddIncoming(result, loop.Latch);
 
     var zero = IrBuilder.ConstI32(0);
     var positive = print.Parent!.InsertBefore(new IrCmp(IrCmpPred.Sgt, request, zero), print);
@@ -302,6 +311,31 @@ public static class LoopTemporaryReuse {
     allocation.EraseFromParent();
     loop.Exit.InsertBefore(new IrCall(IrType.Void, free, [capacity]), exitAnchor);
     return true;
+  }
+
+  private static IrCall CarryConditionalCapacity(CountedLoop loop, List<IrBasicBlock> blocks,
+      IrPhi capacity, IrCall allocation, IrFunction reuse, IrValue request, IrValue character) {
+    var outgoing = new Dictionary<IrBasicBlock, IrValue>(ReferenceEqualityComparer.Instance) {
+      [loop.Header] = capacity,
+    };
+    IrCall? result = null;
+    foreach (var block in blocks) {
+      var predecessors = block.Predecessors.ToList();
+      IrValue incoming = outgoing[predecessors[0]];
+      if (predecessors.Any(predecessor => !ReferenceEquals(outgoing[predecessor], incoming))) {
+        var join = block.AppendPhi(new IrPhi(IrType.Ptr));
+        foreach (var predecessor in predecessors)
+          join.AddIncoming(outgoing[predecessor], predecessor);
+        incoming = join;
+      }
+      if (ReferenceEquals(block, allocation.Parent)) {
+        result = block.InsertBefore(new IrCall(IrType.Ptr, reuse, [incoming, request, character]), allocation);
+        incoming = result;
+      }
+      outgoing[block] = incoming;
+    }
+    capacity.AddIncoming(outgoing[loop.Latch], loop.Latch);
+    return result!;
   }
 
   private static bool SameFile(IrValue left, IrValue right)
@@ -503,24 +537,27 @@ public static class LoopTemporaryReuse {
   /// but cannot establish coverage for a later read.
   /// </summary>
   private static bool ReadsSeeCurrentIterationWrites(IrCall allocation, List<IrInstruction> body,
-      int allocationIndex, int freeIndex, long allocationBytes) {
+      int allocationIndex, int freeIndex, long allocationBytes, bool pointerElements) {
     var written = new List<(long Start, long End)>();
 
     for (var i = allocationIndex + 1; i < freeIndex; ++i)
-      if (!TrackCoverage(allocation, body[i], allocationBytes, written))
+      if (!TrackCoverage(allocation, body[i], allocationBytes, written, pointerElements))
         return false;
     return true;
   }
 
   private static bool TrackCoverage(IrCall allocation, IrInstruction instruction, long allocationBytes,
-      List<(long Start, long End)> written) {
+      List<(long Start, long End)> written, bool pointerElements) {
     switch (instruction) {
       case IrStore store when DerivedFrom(store.Pointer, allocation):
-        if (TryRange(store.Pointer, store.Value.Type, allocation, allocationBytes, out var stored))
+        if (TryRange(store.Pointer, store.Value.Type, allocation, allocationBytes, pointerElements, out var stored))
           AddCoverage(written, stored);
+        else if (pointerElements)
+          return false;
         break;
       case IrLoad load when DerivedFrom(load.Pointer, allocation):
-        if (!TryRange(load.Pointer, load.Type, allocation, allocationBytes, out var read) || !Covered(written, read))
+        if (!TryRange(load.Pointer, load.Type, allocation, allocationBytes, pointerElements, out var read)
+            || !Covered(written, read))
           return false;
         break;
     }
@@ -535,9 +572,12 @@ public static class LoopTemporaryReuse {
   }
 
   private static bool TryRange(IrValue pointer, IrType valueType, IrCall allocation, long allocationBytes,
-      out (long Start, long End) range) {
+      bool pointerElements, out (long Start, long End) range) {
     range = default;
-    if (!TryStorageBytes(valueType, out var width) || !TryOffset(pointer, allocation, out var offset))
+    var width = 1;
+    if (pointerElements ? !Equals(valueType, IrType.Ptr) : !TryStorageBytes(valueType, out width))
+      return false;
+    if (!TryOffset(pointer, allocation, pointerElements, out var offset))
       return false;
     try {
       var end = checked(offset + width);
@@ -550,19 +590,21 @@ public static class LoopTemporaryReuse {
     }
   }
 
-  private static bool TryOffset(IrValue pointer, IrCall allocation, out long offset) {
+  private static bool TryOffset(IrValue pointer, IrCall allocation, bool pointerElements, out long offset) {
     if (ReferenceEquals(pointer, allocation)) {
       offset = 0;
       return true;
     }
     if (pointer is not IrGep gep || !TryConstantInteger(gep.ByteOffset, out var displacement)
-        || !TryOffset(gep.BasePtr, allocation, out var baseOffset)) {
+        || !TryOffset(gep.BasePtr, allocation, pointerElements, out var baseOffset)) {
       offset = 0;
       return false;
     }
 
     var scale = 1;
-    if (gep.ElementType is { } element && !TryStorageBytes(element, out scale)) {
+    if (pointerElements
+        ? (gep.ElementType is null ? displacement != 0 : !Equals(gep.ElementType, IrType.Ptr))
+        : gep.ElementType is { } element && !TryStorageBytes(element, out scale)) {
       offset = 0;
       return false;
     }
