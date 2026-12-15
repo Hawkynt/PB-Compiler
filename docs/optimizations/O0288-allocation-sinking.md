@@ -41,9 +41,13 @@ predecessors as necessary. The shared suffix up to original cleanup must be
 transparent. Borrowed string handles may pass through phis whose incoming
 edges and downstream readers are all inside the allocating region.
 
-The available module is screened for opaque calls and bodies, explicit
-free-space queries including `rt_ems_fre`, and current or potential in-place
-growth/heap reservation operations. An array release never receives null.
+The whole program is screened for source-level `FRE` references before
+lowering can replace them with advisory constants, opaque calls and bodies,
+explicit `rt_ems_fre` queries, and current or potential in-place growth/heap
+reservation operations. A DOS compilation unit or externally linked program
+cannot claim a closed heap; it disables sinking. If the DOS selector later
+leaves any source body to the direct emitter after sinking, re-run routing
+with sinking disabled. An array release never receives null.
 
 ## Still planned
 
@@ -51,8 +55,7 @@ growth/heap reservation operations. An array release never receives null.
   allocating region, and cyclic regions.
 - Length-growing consuming string producers and other array families, after
   their ownership, release and failure contracts can be proven.
-- Heap-observer and resource-exhaustion equivalence across the direct emitter,
-  foreign code and portable runtime boundaries. Freeing a DOS string does not
+- Resource-exhaustion equivalence across DOS and portable runtime boundaries. Freeing a DOS string does not
   rewind its bump pointer; skipping an allocation can therefore affect
   compaction and allocation failures beyond the local lifetime.
 - Verification against the oracle for every dialect and both optimizer modes.
@@ -79,7 +82,9 @@ growth/heap reservation operations. An array release never receives null.
   mixed-successor edges; never free a null array handle. Repair existing scalar
   phis after edge splitting and recompute CFG analyses before further moves.
 - **Must:** keep observable heap queries, in-place growth, and opaque operations
-  as barriers; inspect other functions in the available module as well.
+  as barriers; inspect other functions in the available module as well. Preserve
+  the source-level `FRE` fact across lowering and disable sinking for open DOS
+  heap boundaries and hybrid routing.
 - **Should:** accept scalar-only string constructors (CHR$, SPACE$, STRING$ with
   a numeric fill) and matching dynamic-array allocation/release pairs whose
   byte/element count is identical and whose pointer does not escape.
@@ -113,8 +118,9 @@ growth/heap reservation operations. An array release never receives null.
 - Given a consuming substring with a fresh uniquely used input, when sinking,
   then the producer consumes that input on the taken path and a separate
   conditional cleanup releases it on the bypass path.
-- Given a heap observer in another available function, when sinking is attempted,
-  then the allocation is retained.
+- Given a heap observer in another available function, a source `FRE` replaced
+  by a constant during lowering, or a backend unable to claim a closed heap,
+  when sinking is attempted, then the allocation is retained.
 
 The general control-flow principle is described by
 [LLVM code sinking](https://llvm.org/docs/Passes.html#sink-code-sinking)
@@ -122,7 +128,6 @@ and [MLIR control-flow-sink](https://mlir.llvm.org/docs/Passes/).
 The implementation is independent; no external source is copied. PB's heap
 and ownership contracts are specified by its own runtime and `IrEffects`.
 
-Resource exhaustion and direct-emitter/foreign heap observers are not modeled
-by the existing literal-sinking contract. Do not mark the optimization complete
+Resource exhaustion is not modeled by the existing literal-sinking contract. Do not mark the optimization complete
 until those limits and the remaining consuming-argument ownership cases have been resolved and the
 dialect oracle matrix has been verified.
