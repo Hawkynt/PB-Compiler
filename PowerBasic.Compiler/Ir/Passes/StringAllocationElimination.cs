@@ -41,6 +41,10 @@ public static class StringAllocationElimination {
         if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
           continue;
 
+        foreach (var owner in function.AllInstructions.OfType<IrCall>().ToList())
+          if (TryEliminateOwner(owner))
+            ++sweep;
+
         foreach (var consumer in function.AllInstructions.OfType<IrCall>().ToList())
           if (TryEliminateFreshTree(consumer))
             ++sweep;
@@ -84,6 +88,82 @@ public static class StringAllocationElimination {
   }
 
 
+  // A local owner can have several scalar readers. The handle is unnecessary only if the
+  // complete use graph (including every private copy and the final release) is accounted for.
+  private static bool TryEliminateOwner(IrCall owner) {
+    if (owner.Parent is not { Parent: not null } block || !owner.Type.IsPointer || owner.Users.Count < 2)
+      return false;
+    var tree = new FreshTree(block);
+    if (!tree.TryDescribe(owner, 0, out _, isOwner: true))
+      return false;
+
+    IrCall? release = null;
+    var readers = new List<IrCall>();
+    var copies = new List<IrCall>();
+    var isCharacter = owner.Callee is IrFunction { Name: "rt_str_chr" };
+    foreach (var user in owner.Users) {
+      if (UnaryUse(user, owner, block) is not { } call || call.Callee is not IrFunction callee)
+        return false;
+      switch (callee.Name) {
+        case "rt_str_free" when call.Type == IrType.Void && release is null:
+          release = call;
+          break;
+        case "rt_str_len_borrow" when call.Type == IrType.I32:
+          readers.Add(call);
+          break;
+        case "rt_str_dup" when call.Type.IsPointer && call.Users.Count == 1:
+          if (UnaryUse(call.Users[0], call, block) is not { } reader || !IsScalarConsumer(reader, isCharacter))
+            return false;
+          copies.Add(call);
+          readers.Add(reader);
+          break;
+        default:
+          return false;
+      }
+    }
+
+    if (release is null || !IsUnobserved(block, release, [.. tree.Producers, .. copies, .. readers]))
+      return false;
+    ReplaceOwnerReaders(block, owner, tree, readers);
+    release.EraseFromParent();
+    foreach (var copy in copies)
+      copy.EraseFromParent();
+    for (var i = tree.Producers.Count - 1; i >= 0; --i)
+      tree.Producers[i].EraseFromParent();
+    return true;
+  }
+
+  private static IrCall? UnaryUse(IrInstruction user, IrValue value, IrBasicBlock block)
+    => user is IrCall { Callee: IrFunction { IsDeclaration: true }, ArgCount: 1 } call
+       && ReferenceEquals(call.Parent, block) && ReferenceEquals(call.GetOperand(1), value) ? call : null;
+
+  private static bool IsScalarConsumer(IrCall call, bool isCharacter)
+    => call.Callee is IrFunction callee && callee.Name switch {
+      _LEN => call.Type == IrType.I32,
+      "rt_str_asc" => isCharacter && call.Type == IrType.I32,
+      "rt_str_free" => call.Type == IrType.Void,
+      _ => false,
+    };
+
+  private static void ReplaceOwnerReaders(IrBasicBlock block, IrCall owner, FreshTree tree, List<IrCall> readers) {
+    IrValue? length = null;
+    IrValue? character = null;
+    foreach (var reader in readers) {
+      switch (((IrFunction)reader.Callee).Name) {
+        case _LEN or "rt_str_len_borrow":
+          length ??= tree.EmitLength(owner);
+          reader.ReplaceAllUsesWith(length);
+          break;
+        case "rt_str_asc":
+          character ??= block.InsertBefore(new IrBinary(IrBinaryOp.And, owner.GetOperand(1),
+            IrBuilder.ConstI32(255)), owner);
+          reader.ReplaceAllUsesWith(character);
+          break;
+      }
+      reader.EraseFromParent();
+    }
+  }
+
   // A bounded tree proves both non-escape (one ownership use per node) and the absence of a
   // byte observer. Restrict its lifetime to one block with no intervening heap observations.
   private static bool TryEliminateFreshTree(IrCall consumer) {
@@ -126,13 +206,13 @@ public static class StringAllocationElimination {
 
     public List<IrCall> Producers { get; } = [];
 
-    public bool TryDescribe(IrValue value, int depth, out int maxLength) {
+    public bool TryDescribe(IrValue value, int depth, out int maxLength, bool isOwner = false) {
       maxLength = 0;
       if (value is IrNullPtr)
         return true;
       // Bound recursion even for adversarially deep expression trees.
       if (depth >= 64 || value is not IrCall { Callee: IrFunction { IsDeclaration: true } callee } call
-          || !ReferenceEquals(call.Parent, block) || !call.Type.IsPointer || call.Users.Count != 1
+          || !ReferenceEquals(call.Parent, block) || !call.Type.IsPointer || (!isOwner && call.Users.Count != 1)
           || this.Producers.Contains(call))
         return false;
 
@@ -241,7 +321,9 @@ public static class StringAllocationElimination {
         started = true;
         continue;
       }
-      if (started && instruction is not (IrCast or IrCmp or IrSelect))
+      if (started && instruction is not (IrCast or IrCmp or IrSelect or IrBinary {
+          Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor,
+          Type.IsInteger: true }))
         return false;
     }
     return false;
