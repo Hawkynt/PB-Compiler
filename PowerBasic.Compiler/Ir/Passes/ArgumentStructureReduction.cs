@@ -441,43 +441,49 @@ public static class ArgumentStructureReduction {
     }
   }
 
+  private static bool TryDecomposePointer(IrValue value, out IrValue root, out ValueRange offset) {
+    var budget = 128;
+    return TryDecomposePointer(value, out root, out offset, ref budget);
+  }
+
   private static bool TryDecomposePointer(IrValue value, out IrValue root, out ValueRange offset,
-      int depth = 0) {
+      ref int budget) {
     root = value;
     offset = ValueRange.Of(0);
-    if (!value.Type.IsPointer || value.Type.AddressSpace != 0 || depth >= 32)
+    // Bound the entire walk, not just its depth: shared phi/select graphs can branch repeatedly.
+    if (!value.Type.IsPointer || value.Type.AddressSpace != 0 || --budget < 0)
       return false;
 
     switch (value) {
       case IrCast { Op: IrCastOp.BitCast } cast when cast.Value.Type.Equals(cast.Type):
-        return TryDecomposePointer(cast.Value, out root, out offset, depth + 1);
+        return TryDecomposePointer(cast.Value, out root, out offset, ref budget);
       case IrCast { Op: IrCastOp.IntToPtr, Value: IrCast { Op: IrCastOp.PtrToInt } bits }
           when bits.Type.Equals(IrType.U64) && bits.Value.Type.Equals(value.Type):
         // All supported ordinary pointer representations fit in 64 bits.
-        return TryDecomposePointer(bits.Value, out root, out offset, depth + 1);
+        return TryDecomposePointer(bits.Value, out root, out offset, ref budget);
       case IrGep gep:
-        if (!TryDecomposePointer(gep.BasePtr, out root, out var basis, depth + 1)
+        if (!TryDecomposePointer(gep.BasePtr, out root, out var basis, ref budget)
             || !TryGepRange(gep, out var displacement))
           return false;
         offset = basis.Add(displacement);
         return IsBoundedOffset(offset);
       case IrLoad load when TryFindPointerDefinition(load, out var definition):
-        return TryDecomposePointer(definition, out root, out offset, depth + 1);
+        return TryDecomposePointer(definition, out root, out offset, ref budget);
       case IrSelect select:
-        return TryMergePointers([select.IfTrue, select.IfFalse], depth, out root, out offset);
+        return TryMergePointers([select.IfTrue, select.IfFalse], ref budget, out root, out offset);
       case IrPhi phi:
-        return TryMergePointers(phi.Operands, depth, out root, out offset);
+        return TryMergePointers(phi.Operands, ref budget, out root, out offset);
       default:
         return value is IrAlloca or IrGlobalVariable or IrArgument;
     }
   }
 
-  private static bool TryMergePointers(IEnumerable<IrValue> incoming, int depth,
+  private static bool TryMergePointers(IEnumerable<IrValue> incoming, ref int budget,
       out IrValue root, out ValueRange offsets) {
     root = null!;
     offsets = ValueRange.Bottom;
     foreach (var value in incoming) {
-      if (!TryDecomposePointer(value, out var candidate, out var range, depth + 1)
+      if (!TryDecomposePointer(value, out var candidate, out var range, ref budget)
           || root is not null && !ReferenceEquals(root, candidate))
         return false;
       root = candidate;
