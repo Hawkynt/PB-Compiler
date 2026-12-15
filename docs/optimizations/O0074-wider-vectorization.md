@@ -21,11 +21,17 @@ saturating reductions are permitted.
 **when** its sole store is an unchecked elementwise add or subtract,
 **then** emit the corresponding packed lane operation for the declared SIMD
 width and process the remainder in scalar order. Bitwise operations are also
-lane-independent; word multiplication retains its existing support.
+lane-independent; word multiplication retains its existing support. For BYTE
+add/subtract, PB's exact integer-valued floating-point intermediate followed
+by a rounding conversion back to BYTE is also eligible: the operands are in
+0..255, the intermediate is integral and in -255..510, and the final low
+byte is identical to modular packed arithmetic. No general floating-point
+expression or narrowing of a nonintegral value is allowed.
 
 **Given** a loop-invariant word operand, **when** the same word operation is
 applied to each source element, **then** broadcast the operand and preserve
-operand order, including subtraction. **Given** an associative integer
+operand order, including subtraction (a subtraction of a constant may already
+have been canonicalized into addition of its modular negation). **Given** an associative integer
 reduction, **when** the accumulator and its initial value are proven safe,
 **then** combine partial lanes and the scalar remainder exactly once.
 
