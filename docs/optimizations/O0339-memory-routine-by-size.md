@@ -79,6 +79,50 @@ machine combiner rejoins only matching repeated-word pairs into one DWORD
 immediate store, so DWORD **legality** follows `$CPU`, not the separate policy for
 keeping general LONG values resident in 32-bit registers.
 
+## v4 requirements (O0339)
+
+**Must:** preserve every observable byte and the existing scalar budgets; for SPEED
+on x86-16, select a counted native-width REP kernel for nonvolatile, known-size
+copies/fills of directly named stack or data objects when the byte count is an
+exact multiple of the native width and exceeds the existing scalar store budget.
+The selector divides the byte count at compile time. The specialized runtime
+entries receive a count of complete words (8086/286) or DWORDs (386+), not bytes.
+No run-time division or tail handling is needed in this form. Fill broadcasts the
+low byte into the entire accumulator before STOS, including nonzero values.
+
+**Should:** give aggregate scalar replacement one final opportunity after the
+late module transforms and before expanding generic memory operations; promote
+the resulting slots to SSA and delete dead instructions. Keep the existing
+ordinary byte-count ABI for uncertain sizes, odd tails, far/derived/unknown
+addresses, volatile calls, SIZE and nonoptimized builds.
+
+**Could:** refine profitability using measured cycle counts, including alignment
+penalties on later cores. Real-mode x86 permits unaligned word/DWORD transfers;
+the complete-unit policy makes no assumption that pointers are aligned.
+
+**Won't:** introduce new external dependencies, new portable IR intrinsics,
+change the existing segmented byte-count ABI, or claim hardware benchmarks
+without measured evidence.
+
+### Given / when / then
+
+- Given a direct nonvolatile whole-unit transfer above the scalar budget, when
+  selected for SPEED, then the native-width runtime receives a unit count.
+- Given a tiny transfer, an odd tail, volatile memory, an unknown size/address,
+  SIZE or optimization off, when selected, then the existing path survives.
+- Given a medium constant or dynamic byte fill, when executed, then every byte
+  is replicated exactly, and neighbouring bytes are untouched.
+- Given a late scalarizable aggregate, when the final memory pass runs, then
+  aggregate scalarization takes precedence over byte-wise open coding.
+
+The REP threshold is a conservative static cost rule, not a measured hardware
+crossover. It deliberately reuses the established copy/fill store budgets;
+dynamic-byte fills use the constant-fill budget as an additional setup allowance
+for the broadcast. The existing byte-count runtime handles other sizes and
+arbitrary tails. The Intel 80386 Programmer's Reference Manual §3.6.3 describes
+the unit-count semantics of MOVS/STOS; LLVM's target-lowering store budget API
+remains the reference for the scalar limit. No implementation code is reused.
+
 ## References and licensing
 
 The threshold shape is based on LLVM's documented target-lowering contract, not
