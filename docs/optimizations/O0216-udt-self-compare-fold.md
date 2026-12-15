@@ -14,10 +14,28 @@
 `rec = rec` as an **expression** folds to its constant truth: `-1` for `=`, `0`
 for `<>`. A memory comparison of identical bytes is always equal.
 
-Not implemented on the IR path; the syntax-level version (`SameLValue`) was
-retired with the direct emitter, and `r = r` runs the runtime byte compare
-unless `Ir/Passes/AggregateBlockScalarization.cs` has first split it into
-per-field compares.
+The optimizer must eliminate the runtime byte comparison before aggregate
+scalarization when both operands designate the same string-free record.
+The ordinary lowering still emits `rt_mem_compare` and the BASIC signed
+truth conversion; a proven self-compare replaces the byte-compare result
+with zero, which the existing integer simplifier turns into BASIC truth.
+
+## Requirements (MoSCoW)
+
+- **Must:** Given a string-free record and identical proven IR addresses,
+  when optimized, then `=` yields `-1`, `<>` yields `0`, and no memory compare remains.
+- **Must:** Given distinct or unproven addresses, a string-bearing record
+  (including nested fields), or optimization disabled, retain the normal comparison.
+- **Must:** Preserve operand evaluation, including calls and bounds checks;
+  never infer identity merely from matching source text.
+- **Should:** Recognize the same base with matching constant byte offsets,
+  including nested record fields and statically addressed array elements.
+- **Could:** Recognize more complex equivalent address expressions through existing SSA simplification.
+- **Won't:** Introduce field-wise numeric comparison or new alias assumptions.
+
+The runtime contract is byte comparison (`runtime/pbc_rt.c`, `rt_mem_compare`),
+consistent with [the C memcmp contract](https://en.cppreference.com/w/c/string/byte/memcmp.html).
+No external implementation code is reused.
 
 ## Sample
 
