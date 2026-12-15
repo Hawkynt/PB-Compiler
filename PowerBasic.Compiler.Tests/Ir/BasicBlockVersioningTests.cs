@@ -345,7 +345,7 @@ public sealed class BasicBlockVersioningTests {
   }
 
   [Test]
-  public void Branch_GivenAnEscapingValueAndMultipleExits_ThenItIsNotVersioned() {
+  public void Branch_GivenAnEscapingValueAndMultipleExits_ThenEachExitMergesVersions() {
     var x = new IrArgument(IrType.I16, 0, "x");
     var fn = new IrFunction("f", IrType.I16, [x]);
     var entry = fn.CreateBlock("entry");
@@ -367,8 +367,107 @@ public sealed class BasicBlockVersioningTests {
     large.Append(new IrRet(payload));
 
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
-    Assert.That(BasicBlockVersioning.Run(fn), Is.Zero,
-      "a direct SSA value crossing multiple versioned exits still needs a general SSA updater");
+    Assert.That(BasicBlockVersioning.Run(fn), Is.EqualTo(1));
+    var copies = fn.Blocks.Where(block => block.Label.EndsWith(".join")).ToArray();
+    Assert.Multiple(() => {
+      Assert.That(join.Parent, Is.Null);
+      Assert.That(copies, Has.Length.EqualTo(2));
+      foreach (var exit in new[] { small, large }) {
+        var merge = exit.Phis.Single();
+        Assert.That(merge.IncomingBlocks, Is.EquivalentTo(copies));
+        Assert.That(((IrRet)exit.Terminator!).Value, Is.SameAs(merge));
+      }
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+
+  [TestCase(256, false)]
+  [TestCase(128, true)]
+  public void Branch_GivenMultipleExitsAndDownstreamPhi_ThenOnlyLiveMergesAreInserted(
+      int limit, bool keepsFallback) {
+    var x = new IrArgument(IrType.I16, 0, "x");
+    var fn = new IrFunction("f", IrType.I16, [x]);
+    var entry = fn.CreateBlock("entry");
+    var whenTrue = fn.CreateBlock("when.true");
+    var whenFalse = fn.CreateBlock("when.false");
+    var join = fn.CreateBlock("join");
+    var small = fn.CreateBlock("small");
+    var large = fn.CreateBlock("large");
+    var exit = fn.CreateBlock("exit");
+    var guard = entry.Append(new IrCmp(IrCmpPred.Slt, x, new IrConstantInt(IrType.I16, 256)));
+    entry.Append(new IrCondBr(guard, whenTrue, whenFalse));
+    whenTrue.Append(new IrBr(join));
+    whenFalse.Append(new IrBr(join));
+    var payload = join.AppendPhi(new IrPhi(IrType.I16));
+    payload.AddIncoming(new IrConstantInt(IrType.I16, 10), whenTrue);
+    payload.AddIncoming(new IrConstantInt(IrType.I16, 20), whenFalse);
+    var repeated = join.Append(new IrCmp(IrCmpPred.Slt, x, new IrConstantInt(IrType.I16, limit)));
+    join.Append(new IrCondBr(repeated, small, large));
+    small.Append(new IrBr(exit));
+    large.Append(new IrBr(exit));
+    var result = exit.AppendPhi(new IrPhi(IrType.I16));
+    result.AddIncoming(payload, small);
+    result.AddIncoming(new IrConstantInt(IrType.I16, 99), large);
+    exit.Append(new IrRet(result));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(BasicBlockVersioning.Run(fn), Is.EqualTo(1));
+
+    Assert.Multiple(() => {
+      Assert.That(join.Parent is not null, Is.EqualTo(keepsFallback));
+      Assert.That(result.IncomingFrom(small), Is.SameAs(small.Phis.Single()));
+      Assert.That(result.IncomingFrom(large), Is.TypeOf<IrConstantInt>());
+      Assert.That(large.Phis, Is.Empty, "the logical value is not live along this edge");
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Branch_GivenAnInternalDiamond_ThenOnlySingleEntryRegionsAreVersioned(bool externalEntry) {
+    var x = new IrArgument(IrType.I16, 0, "x");
+    var choose = new IrArgument(IrType.I1, 1, "choose");
+    var fn = new IrFunction("f", IrType.I16, [x, choose]);
+    var entry = fn.CreateBlock("entry");
+    var dispatch = externalEntry ? fn.CreateBlock("dispatch") : entry;
+    var whenTrue = fn.CreateBlock("when.true");
+    var whenFalse = fn.CreateBlock("when.false");
+    var join = fn.CreateBlock("join");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var check = fn.CreateBlock("check");
+    var small = fn.CreateBlock("small");
+    var large = fn.CreateBlock("large");
+
+    if (externalEntry)
+      entry.Append(new IrCondBr(choose, dispatch, left));
+    var guard = dispatch.Append(new IrCmp(IrCmpPred.Slt, x, new IrConstantInt(IrType.I16, 256)));
+    dispatch.Append(new IrCondBr(guard, whenTrue, whenFalse));
+    whenTrue.Append(new IrBr(join));
+    whenFalse.Append(new IrBr(join));
+    join.Append(new IrCondBr(choose, left, right));
+    left.Append(new IrBr(check));
+    right.Append(new IrBr(check));
+    var payload = check.AppendPhi(new IrPhi(IrType.I16));
+    payload.AddIncoming(new IrConstantInt(IrType.I16, 10), left);
+    payload.AddIncoming(new IrConstantInt(IrType.I16, 20), right);
+    var repeated = check.Append(new IrCmp(IrCmpPred.Slt, x, new IrConstantInt(IrType.I16, 256)));
+    check.Append(new IrCondBr(repeated, small, large));
+    small.Append(new IrRet(payload));
+    large.Append(new IrRet(payload));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(BasicBlockVersioning.Run(fn), Is.EqualTo(externalEntry ? 0 : 1));
+    if (!externalEntry) {
+      foreach (var prefix in new[] { "bbv.t.", "bbv.f." }) {
+        var copy = fn.Blocks.Single(block => block.Label == prefix + "check");
+        Assert.That(copy.Phis.Single().IncomingBlocks.Select(block => block.Label),
+          Is.EquivalentTo(new[] { prefix + "left", prefix + "right" }));
+        Assert.That(((IrCondBr)copy.Terminator!).Condition, Is.TypeOf<IrConstantInt>());
+      }
+      Assert.That(join.Parent, Is.Null);
+    }
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
