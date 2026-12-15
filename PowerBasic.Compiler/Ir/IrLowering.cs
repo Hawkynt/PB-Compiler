@@ -5839,6 +5839,15 @@ public sealed partial class IrLowering {
           this._b.FarPtr(new IrConstantInt(IrType.I16, unchecked((short)0xB800)), offset)), IrType.I16),
         PbType.Integer, this._model.TypeOf(call));
     }
+    // PMAP and POINT(selector) share the real-valued inverse transform.
+    if (name.Equals("PMAP", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count == 2)
+      return this.Coerce(this._b.Call(IrType.F64,
+          this.RuntimeFn("rt_pmap", IrType.F64, IrType.F64, IrType.I16),
+          this.Coerce(this.LowerExpr(call.Arguments[0]), this._model.TypeOf(call.Arguments[0]), PbType.Double),
+          this.GraphicsWord(call.Arguments[1])), PbType.Double, this._model.TypeOf(call));
+    if (name.Equals("POINT", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count == 1)
+      return this.Coerce(this._b.Call(IrType.F64, this.RuntimeFn("rt_point_cursor", IrType.F64, IrType.I16),
+          this.GraphicsWord(call.Arguments[0])), PbType.Double, this._model.TypeOf(call));
     // POINT(x, y) reads a pixel back, and takes its pair in the same registers PSET writes with.
     if (name.Equals("POINT", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count == 2)
       return this.Coerce(

@@ -4754,9 +4754,11 @@ public sealed class Binder {
       }
       if (this._optionSigned && intrinsic.Name is "VARPTR" or "VARSEG" or "STRPTR" or "STRSEG" or "CODEPTR" or "CODESEG")
         return PbType.Integer;   // $OPTION SIGNED
-      return intrinsic.Name == "RND" && call.Arguments.Count == 2
-        ? PbType.Long // RND(a, z) -> LONG in [a, z]
-        : this.ReturnTypeOf(intrinsic, firstArg);
+      return intrinsic.Name switch {
+        "RND" when call.Arguments.Count == 2 => PbType.Long,
+        "POINT" when call.Arguments.Count == 1 => PbType.Single,
+        _ => this.ReturnTypeOf(intrinsic, firstArg),
+      };
     }
 
     // 3a. PB 3.6 nested function of the enclosing proc (scoped); captures appended later
