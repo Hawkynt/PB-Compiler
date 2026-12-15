@@ -85,6 +85,32 @@ public static class ReturnStructureReduction {
         IrModuleAnalyses.Reachability);
   }
 
+  /// <summary>
+  /// A small straight-line producer can return its actually written words in registers.
+  /// Reuse O0281's nonescaping-buffer proof; do not transport a word that was not written.
+  /// </summary>
+  internal static int[]? RegisterResultWordOffsets(IrFunction function, IReadOnlyList<IrCall> calls) {
+    if (function.HasErrorHandler || function.HasInlineAsm || function.Blocks.Count != 1
+        || function.Entry?.Terminator is not IrRet { HasValue: false }
+        || StructReturnParameter(function) is not { } sret
+        || !TryDescribeCallers(function, sret, calls, out var size, out _)
+        || size is < 2 or > 8
+        || !TryDescribeCallee(sret, size, out var writes, out var reads)
+        || reads.Count != 0 || writes.Count == 0)
+      return null;
+
+    var offsets = new SortedSet<int>();
+    foreach (var write in writes) {
+      if (!ReferenceEquals(write.Store.Parent, function.Entry)
+          || write.Store.Value.Type is not { IsInteger: true, Bits: 16 or 32 }
+          || (write.Region.Offset & 1) != 0)
+        return null;
+      for (var delta = 0; delta < write.Region.Size; delta += 2)
+        offsets.Add((int)write.Region.Offset + delta);
+    }
+    return offsets.Count is > 0 and <= 4 ? [.. offsets] : null;
+  }
+
   private static IrArgument? StructReturnParameter(IrFunction function) {
     if (!function.ReturnType.IsVoid || function.Parameters.Count == 0)
       return null;

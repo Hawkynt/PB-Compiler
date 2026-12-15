@@ -140,9 +140,9 @@ public sealed record X86CallAbi(
       declineReason = $"far definition ABI is not supported ({function.Convention})";
       return false;
     }
-    var sizes = new int[function.Parameters.Count];
+    var sizes = new int[function.PrivateAbiParameterCount];
     for (var i = 0; i < sizes.Length; ++i)
-      if (StackSlotSize(function.Parameters[i].Type) is not { } size) {
+      if ((function.HasPrivateFarParameter(i) ? 4 : StackSlotSize(function.Parameters[i].Type)) is not { } size) {
         declineReason = $"parameter {i} has no routed x86-16 ABI slot ({function.Parameters[i].Type})";
         return false;
       } else
@@ -150,8 +150,8 @@ public sealed record X86CallAbi(
 
     X86RegisterArgumentLayout registerLayout;
     if (function.Convention == IrCallConvention.Watcall) {
-      registerLayout = PlanWatcallArguments(function.Parameters
-        .Select(parameter => WatcallWordCount(parameter.Type)).ToArray());
+      registerLayout = PlanWatcallArguments(Enumerable.Range(0, sizes.Length)
+        .Select(index => WatcallWordCount(function, index)).ToArray());
       if (registerLayout.UnsupportedRegisterArgumentIndex is { } unsupported) {
         declineReason = $"register parameter {unsupported} has an unsupported WATCALL shape "
           + $"({function.Parameters[unsupported].Type})";
@@ -167,7 +167,8 @@ public sealed record X86CallAbi(
 
     // Register parameters are spilled below BP. Within a multiword value the high register is pushed
     // first, leaving its low word at the parameter's base offset in ordinary little-endian order.
-    var offsets = new int[sizes.Length];
+    // The logical hidden result formal remains in SSA; the native ABI never loads it.
+    var offsets = new int[function.Parameters.Count];
     var spillBytes = 0;
     var spills = new List<Reg>();
     foreach (var placement in registerLayout.RegisterArguments) {
@@ -192,6 +193,9 @@ public sealed record X86CallAbi(
     layout = new X86DefinitionStackLayout(offsets, offset - 4, spills);
     return true;
   }
+
+  internal static int? WatcallWordCount(IrFunction function, int index)
+    => function.HasPrivateFarParameter(index) ? 2 : WatcallWordCount(function.Parameters[index].Type);
 
   /// <summary>Word count for a typed register value; IEEE reals use the private raw-word channel.</summary>
   internal static int? WatcallWordCount(IrType type) => type switch {

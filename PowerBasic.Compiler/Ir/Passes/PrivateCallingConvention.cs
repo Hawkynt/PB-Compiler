@@ -55,13 +55,19 @@ public static class PrivateCallingConvention {
       var sites = graph.DirectCallsTo(function);
       if (sites.Count == 0 || sites.Any(site => !SignatureMatches(function, site)))
         continue;
+      if (!PrivateFarArguments.TryAnalyze(function, sites, out var farParameters))
+        continue;
+      function.PrivateFarParameters = farParameters.Count == 0 ? null : farParameters;
+      function.PrivateResultWordOffsets = ReturnStructureReduction.RegisterResultWordOffsets(function, sites);
       var convention = SelectArgumentConvention(function);
       var predicate = function.HasErrorHandler || HasCallerCleanupOverflow(function, convention)
         ? null : ReturnedConditionConvention.Analyze(function, sites);
-      if (convention == IrCallConvention.Basic && predicate is null)
+      if (convention == IrCallConvention.Basic && predicate is null && function.PrivateResultWordOffsets is null)
         continue;
       function.SpecializeConvention(convention);
       function.PrivateReturnCondition = predicate;
+      if (function.PrivateFarParameters is not null || function.PrivateResultWordOffsets is not null)
+        function.SignatureRewritten = true;
       foreach (var site in sites)
         site.SpecializeConvention(convention);
       ++changed;
@@ -74,16 +80,22 @@ public static class PrivateCallingConvention {
        && !GlobalDce.IsEntry(function)
        && !function.IsVarArgs
        && function.PrivateReturnCondition is null
+       && function.PrivateResultWordOffsets is null
        && function.Parameters.All(parameter => IsWatcallValue(parameter.Type));
 
   // Compare the two supported private argument channels using weighted transfer operations.
   // Common computation, call/return, and parameter reads cancel; the estimate does not depend
   // on the eventual physical allocation. Keep the existing register preference on a tie.
   private static IrCallConvention SelectArgumentConvention(IrFunction function) {
-    var widths = function.Parameters.Select(parameter => X86CallAbi.WatcallWordCount(parameter.Type)).ToArray();
+    var widths = Enumerable.Range(0, function.PrivateAbiParameterCount)
+      .Select(index => X86CallAbi.WatcallWordCount(function, index)).ToArray();
     var plan = X86CallAbi.PlanWatcallArguments(widths);
     var words = widths.Sum(width => width ?? 0);
     var registerWords = plan.RegisterArguments.Sum(argument => argument.WordRegisters.Count);
+    // BASIC has no two-word explicit far parameter representation; the typed private ABI is
+    // the only legal candidate when this proof succeeds (including its stack overflow path).
+    if (function.PrivateFarParameters is not null)
+      return IrCallConvention.Watcall;
     if (registerWords == 0)
       return IrCallConvention.Basic;
 
@@ -97,9 +109,9 @@ public static class PrivateCallingConvention {
 
   private static bool HasCallerCleanupOverflow(IrFunction function, IrCallConvention convention)
     => convention == IrCallConvention.Watcall
-      && X86CallAbi.PlanWatcallArguments(function.Parameters
-        .Select(parameter => X86CallAbi.WatcallWordCount(parameter.Type)).ToArray()).FirstStackArgument
-        < function.Parameters.Count;
+      && X86CallAbi.PlanWatcallArguments(Enumerable.Range(0, function.PrivateAbiParameterCount)
+        .Select(index => X86CallAbi.WatcallWordCount(function, index)).ToArray()).FirstStackArgument
+        < function.PrivateAbiParameterCount;
 
   private static bool IsWatcallValue(IrType type)
     => type is { IsInteger: true, Bits: 16 or 32 }
