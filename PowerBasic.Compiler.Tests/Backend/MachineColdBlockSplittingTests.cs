@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -246,5 +247,58 @@ public sealed class MachineColdBlockSplittingTests {
       [(guard.Label, cold.Label)] = 0.01,
     };
     Assert.That(MachineBranchCleanup.SplitColdBlocks(function, probabilities), Is.Zero);
+  }
+
+  [Test]
+  public void Run_GivenBranchingColdRegion_ThenMovesInternalJoinButNotSharedJoin() {
+    var (function, guard, cold, hot, exit) = Diamond();
+    var left = new MBlock("left");
+    var right = new MBlock("right");
+    var join = new MBlock("cold.join");
+    cold.Instructions.RemoveAt(1);
+    cold.Instructions.AddRange([Branch(left.Label), Jump(right.Label)]);
+    cold.Successors.Clear();
+    cold.Successors.AddRange([left.Label, right.Label]);
+    foreach (var arm in new[] { left, right }) {
+      arm.Instructions.AddRange([Call("detail"), Jump(join.Label)]);
+      arm.Successors.Add(join.Label);
+    }
+    join.Instructions.Add(Jump(exit.Label));
+    join.Successors.Add(exit.Label);
+    function.Blocks.InsertRange(2, [left, right, join]);
+
+    Assert.That(MachineBranchCleanup.SplitColdBlocks(function), Is.EqualTo(4));
+    Assert.That(function.Blocks, Is.EqualTo(new[] { guard, hot, exit, cold, left, right, join }));
+  }
+
+  [TestCase(true, false)]
+  [TestCase(false, false)]
+  [TestCase(true, true)]
+  public void Select_GivenEarlyReturn_ThenOnlyOptimizedTransparentFunctionsCarryColdEstimates(
+      bool optimize, bool opaque) {
+    var condition = new IrArgument(IrType.I1, 0, "ok");
+    var function = new IrFunction("work", IrType.Void, [condition]) { HasErrorHandler = opaque };
+    var entry = function.CreateBlock("entry");
+    var cold = function.CreateBlock("cold");
+    var hot = function.CreateBlock("hot");
+    var end = function.CreateBlock("end");
+    entry.Append(new IrCondBr(condition, hot, cold));
+    cold.Append(new IrRet());
+    hot.Append(new IrBr(end));
+    end.Append(new IrRet());
+
+    var machine = InstructionSelector.TrySelect(function, new SelectionTarget(Optimize: optimize));
+    Assert.That(machine, Is.Not.Null);
+    var estimates = machine!.LayoutEdgeProbabilities;
+    if (optimize && !opaque) {
+      Assert.That(estimates, Is.Not.Null);
+      Assert.That(estimates![("entry", "cold")], Is.EqualTo(0.2).Within(1e-12));
+      MachineBranchCleanup.Run(machine);
+      Assert.That(machine.Blocks[^1].Label, Is.EqualTo("cold"));
+      Assert.That(machine.Blocks[^1].IsCold, Is.True);
+      MachineBranchCleanup.Run(machine);
+      Assert.That(machine.Blocks[^1].Label, Is.EqualTo("cold"));
+    } else
+      Assert.That(estimates, Is.Null.Or.Empty);
   }
 }
