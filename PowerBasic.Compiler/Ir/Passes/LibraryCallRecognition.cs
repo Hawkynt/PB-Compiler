@@ -1,10 +1,9 @@
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// O0330 — recognizes canonical counted byte fill/copy loops and replaces them with the existing LLVM
-/// memory intrinsics. The matcher is deliberately narrower than a general loop-idiom pass: one
-/// byte per iteration, unit positive stride, no extra effects, and memcpy only when distinct storage
-/// objects prove non-overlap.
+/// O0330/O0229 — recognizes canonical counted byte fill/copy and word copy loops and replaces them
+/// with existing LLVM memory intrinsics. Only positive unit stride and exactly one memory operation
+/// per iteration are accepted, with distinct storage objects for memcpy.
 /// </summary>
 public static class LibraryCallRecognition {
 
@@ -43,8 +42,11 @@ public static class LibraryCallRecognition {
       return false;
     var store = stores[0];
     if (store.Parent is not { } storeBlock || ReferenceEquals(storeBlock, loop.Header)
-        || !dominators.Dominates(storeBlock, loop.Latch)
-        || !TryIndexedByte(store.Pointer, loop.Counter, out var targetBase, out var targetGep)
+        || !dominators.Dominates(storeBlock, loop.Latch))
+      return false;
+    if (store.Value.Type.SameStorage(IrType.I16))
+      return TryReplaceWordCopy(module, function, loop, initial, next, store, storeBlock, dominators);
+    if (!TryIndexedByte(store.Pointer, loop.Counter, out var targetBase, out var targetGep)
         || DefinedInside(targetBase, loop.Region))
       return false;
 
@@ -85,6 +87,132 @@ public static class LibraryCallRecognition {
     foreach (var block in loop.Region.ToList())
       function.RemoveBlock(block);
     return true;
+  }
+
+  private static bool TryReplaceWordCopy(IrModule module, IrFunction function, CountedLoop loop,
+      IrConstantInt initial, IrBinary next, IrStore store, IrBasicBlock storeBlock, IrDominators dominators) {
+    if (loop.Test.Pred is not (IrCmpPred.Slt or IrCmpPred.Sle)
+        || loop.Trips > ushort.MaxValue / 2 || !Fits(loop.Counter.Type, initial.Value + loop.Trips)
+        || store.Value is not IrLoad { IsDeviceRead: false } load || load.Parent is not { } loadBlock
+        || !loop.Region.Contains(loadBlock) || ReferenceEquals(loadBlock, loop.Header)
+        || !dominators.Dominates(loadBlock, storeBlock) || load.Users.Count != 1
+        || !ReferenceEquals(load.Users[0], store))
+      return false;
+
+    var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) {
+      loop.Counter, loop.Test, next, store, load,
+    };
+    foreach (var block in loop.Region)
+      if (block.Terminator is { } terminator)
+        allowed.Add(terminator);
+    if (!TryWordRange(store.Pointer, loop, initial.Value, allowed, out var targetBase, out var targetOffset)
+        || !TryWordRange(load.Pointer, loop, initial.Value, allowed, out var sourceBase, out var sourceOffset)
+        || !ProvenDisjoint(targetBase, sourceBase)
+        || loop.Region.SelectMany(block => block.Instructions).Any(instruction => !allowed.Contains(instruction)))
+      return false;
+
+    foreach (var instruction in allowed)
+      if (!ReferenceEquals(instruction, loop.Counter) && !instruction.Type.IsVoid
+          && instruction.Users.Any(user => user.Parent is not null && !loop.Region.Contains(user.Parent)))
+        return false;
+
+    var final = new IrConstantInt(loop.Counter.Type, initial.Value + loop.Trips);
+    foreach (var user in loop.Counter.Users.ToList())
+      if (user.Parent is { } parent && !loop.Region.Contains(parent))
+        user.ReplaceOperand(loop.Counter, final);
+
+    var branch = (IrBr)loop.Preheader.Terminator!;
+    var target = ByteStart(loop, targetBase, targetOffset);
+    var source = ByteStart(loop, sourceBase, sourceOffset);
+    loop.Preheader.InsertBefore(new IrCall(IrType.Void, MemoryIntrinsic(module, _MEMCPY), [
+      target, source, new IrConstantInt(IrType.I32, loop.Trips * 2), new IrConstantInt(IrType.I1, 0),
+    ]), branch);
+    branch.Target = loop.Exit;
+    foreach (var block in loop.Region.ToList())
+      function.RemoveBlock(block);
+    return true;
+  }
+
+  private static IrValue ByteStart(CountedLoop loop, IrValue basePointer, long offset)
+    => offset == 0 ? basePointer : loop.Preheader.InsertBefore(
+      new IrGep(basePointer, new IrConstantInt(IrType.I32, offset)), loop.Preheader.Terminator!);
+
+  private static bool TryWordRange(IrValue pointer, CountedLoop loop, long start,
+      HashSet<IrInstruction> allowed, out IrValue basePointer, out long offset) {
+    basePointer = null!;
+    offset = 0;
+    if (pointer is not IrGep gep || gep.BasePtr.Type.IsFarPointer || DefinedInside(gep.BasePtr, loop.Region))
+      return false;
+    var capacity = gep.BasePtr switch {
+      IrAlloca alloca when alloca.Allocated.SameStorage(IrType.I16) => alloca.Count,
+      IrGlobalVariable global when global.ValueType.SameStorage(IrType.I16) => global.Count,
+      _ => 0,
+    };
+    if (capacity <= 0 || !TryAffine(gep.ByteOffset, loop.Counter, start, start + loop.Trips, allowed,
+        out var first, out var end))
+      return false;
+    if (gep.ElementType is { } element) {
+      if (!element.SameStorage(IrType.I16))
+        return false;
+      first *= 2;
+      end *= 2;
+    }
+    // The exclusive end is also evaluated to prove the stride, even for a single iteration.
+    // The DOS ABI passes a byte count in CX and may not cross a segment boundary.
+    if (first < 0 || end - first != loop.Trips * 2 || end > Math.Min(capacity * 2L, 65536L))
+      return false;
+    allowed.Add(gep);
+    basePointer = gep.BasePtr;
+    offset = first;
+    return true;
+  }
+
+  /// <summary>
+  /// Accept only affine expressions with constant operands and value-preserving casts. Every
+  /// intermediate is linear and representable at both endpoints, hence cannot wrap between them.
+  /// </summary>
+  private static bool TryAffine(IrValue value, IrPhi counter, long start, long end,
+      HashSet<IrInstruction> allowed, out long first, out long last) {
+    first = start;
+    last = end;
+    if (ReferenceEquals(value, counter))
+      return Fits(value.Type, first) && Fits(value.Type, last);
+    if (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast) {
+      if (!TryAffine(cast.Value, counter, start, end, allowed, out first, out last)
+          || cast.Op == IrCastOp.ZExt && Math.Min(first, last) < 0)
+        return false;
+    } else if (value is IrBinary binary) {
+      var variable = binary.Lhs;
+      var constant = binary.Rhs as IrConstantInt;
+      if (constant is null && binary.Op is IrBinaryOp.Add or IrBinaryOp.Mul) {
+        variable = binary.Rhs;
+        constant = binary.Lhs as IrConstantInt;
+      }
+      if (constant is null || !Fits(constant.Type, constant.Value)
+          || !TryAffine(variable, counter, start, end, allowed, out first, out last))
+        return false;
+      var c = constant.Value;
+      switch (binary.Op) {
+        case IrBinaryOp.Add: first += c; last += c; break;
+        case IrBinaryOp.Sub: first -= c; last -= c; break;
+        case IrBinaryOp.Mul when c == 2:
+        case IrBinaryOp.Shl when c == 1: first *= 2; last *= 2; break;
+        default: return false;
+      }
+    } else
+      return false;
+    if (!Fits(value.Type, first) || !Fits(value.Type, last))
+      return false;
+    allowed.Add((IrInstruction)value);
+    return true;
+  }
+
+  private static bool Fits(IrType type, long value) {
+    if (!type.IsInteger || type.Bits is not (8 or 16 or 32))
+      return false;
+    return type.IsUnsigned
+      ? value >= 0 && value <= (1L << type.Bits) - 1
+      : value >= -(1L << (type.Bits - 1)) && value < (1L << (type.Bits - 1));
   }
 
   /// <summary>
