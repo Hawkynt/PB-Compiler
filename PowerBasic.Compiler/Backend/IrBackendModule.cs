@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Runtime.Portable;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Backend.Targets;
@@ -16,6 +17,7 @@ public sealed class IrBackendModule {
   public IrModule Module { get; }
   public IrBackendOptions Options { get; }
   public IrMachineModule? Machine { get; private set; }
+  internal IrProfileSites? ProfileSites { get; private init; }
 
   /// <summary>Completes the explicit Low IR → Machine SSA → Machine IR boundary.</summary>
   public bool TryLowerMachine(out IReadOnlyList<string> errors) {
@@ -55,6 +57,7 @@ public sealed class IrBackendModule {
       }
     }
 
+    var profileSites = options.CollectProfile ? IrProfileSites.Capture(module) : null;
     module.Profile = options.Profile;
     module.AsciiOnly = model.AsciiOnly;
     // x86 inline assembly as IR, for every target that does not assemble x86 text itself: x86-16
@@ -105,6 +108,6 @@ public sealed class IrBackendModule {
     if (module.RepresentationStage < IrBackendTargetContract.RequiredInputStage(options.Target))
       throw new InvalidOperationException($"target '{options.Target}' requires {IrBackendTargetContract.RequiredInputStage(options.Target)}");
 
-    return new(module, options);
+    return new(module, options) { ProfileSites = profileSites };
   }
 }

@@ -28,6 +28,7 @@ public static class Driver {
     string? source = null;
     string? output = null;
     string? profilePath = null;
+    string? profileOutput = null;
     var includePaths = new List<string>();
     var linkPaths = new List<string>();
     var dumpStage = "";
@@ -92,6 +93,14 @@ public static class Driver {
         case "--no-optimize":
           optimize = false; // the pb35-faithful escape hatch, even for pb36
           break;
+        case "--profile-generate":
+          if (profileOutput is not null || i + 1 >= args.Length || args[i + 1].StartsWith('-')
+              || string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].Contains('\0')) {
+            stderr.WriteLine("pbc: --profile-generate requires exactly one profile file");
+            return 1;
+          }
+          profileOutput = args[++i];
+          break;
         case "--profile-use":
           if (profilePath is not null || i + 1 >= args.Length || args[i + 1].StartsWith('-')
               || string.IsNullOrWhiteSpace(args[i + 1])) {
@@ -139,6 +148,12 @@ public static class Driver {
       return 1;
     }
 
+    if (profileOutput is not null && (profilePath is not null || optimize == true || optimizeSpeed
+        || platform is not (Platform.X86_32 or Platform.X64) || dumpStage != "")) {
+      stderr.WriteLine("pbc: --profile-generate requires a Linux native executable without optimization or profile input");
+      return 1;
+    }
+
     IrProfile? profile = null;
     if (profilePath is not null) {
       if (dumpStage is "--dump-tokens" or "--dump-ast" or "--dump-bind" or "--emit-basic") {
@@ -147,7 +162,7 @@ public static class Driver {
       }
       try {
         using var stream = File.OpenRead(profilePath);
-        profile = IrProfile.Load(stream);
+        profile = IrNativeProfile.LoadAny(stream);
       } catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
         stderr.WriteLine($"pbc: --profile-use '{profilePath}': {e.Message}");
         return 1;
@@ -207,6 +222,11 @@ public static class Driver {
         return 0;
       }
 
+      if (profileOutput is not null && (IsUnitCompile(model) || IsComCompile(model))) {
+        stderr.WriteLine("pbc: --profile-generate requires an executable, not a unit or COM image");
+        return 1;
+      }
+
       if (profile is not null && platform != Platform.X86_16
           && dumpStage is not ("--emit-llvm" or "--emit-c")
           && (IsUnitCompile(model) || (platform == Platform.Mos6502 && dumpStage is "--emit-obj" or "--emit-lib"))) {
@@ -229,9 +249,9 @@ public static class Driver {
 
       switch (platform) {
         case Platform.X86_32:
-          return BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimizeSpeed, profile, [.. linkPaths, sourceDir], stdout, stderr);
+          return BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimizeSpeed, profile, profileOutput, [.. linkPaths, sourceDir], stdout, stderr);
         case Platform.X64:
-          return BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimizeSpeed, profile, [.. linkPaths, sourceDir], stdout, stderr);
+          return BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimizeSpeed, profile, profileOutput, [.. linkPaths, sourceDir], stdout, stderr);
         case Platform.Mos6502:
           return BuildC64(model, source, dumpStage, output, optimize, optimizeSpeed, profile, [.. linkPaths, sourceDir], stdout, stderr);
       }
@@ -440,7 +460,7 @@ public static class Driver {
   /// own container - a PSP and an entry at 0100h - and has no Linux form.
   /// </summary>
   private static int BuildNative(SemanticModel model, string source, X86Machine machine, string dumpStage,
-      string? output, bool? optimize, bool optimizeSpeed, IrProfile? profile,
+      string? output, bool? optimize, bool optimizeSpeed, IrProfile? profile, string? profileOutput,
       IReadOnlyList<string> linkDirs, TextWriter stdout, TextWriter stderr) {
     var name = machine == X86Machine.Amd64 ? "x64" : "x86-32";
     if (dumpStage == "--emit-com" || IsComCompile(model)) {
@@ -455,14 +475,17 @@ public static class Driver {
       return 1;
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = machine == X86Machine.Amd64 ? IrBackendTarget.X64 : IrBackendTarget.X86_32,
-      Optimize = effectiveOptimize,
+      Optimize = effectiveOptimize && profileOutput is null,
       Profile = profile,
-      OptimizeForSpeed = effectiveSpeed,
-      RecoverIntegerArithmetic = effectiveOptimize,
+      CollectProfile = profileOutput is not null,
+      OptimizeForSpeed = effectiveSpeed && profileOutput is null,
+      RecoverIntegerArithmetic = effectiveOptimize && profileOutput is null,
       PortableRuntimeHeapBytes = NativeHeapBytes,
       LinkedModules = linked,
     }, out var declined);
-    var program = compiled is null ? null : X86NativeCompiler.TryCompile(compiled.Module, machine, out declined);
+    var program = compiled is null ? null : profileOutput is null
+      ? X86NativeCompiler.TryCompile(compiled.Module, machine, out declined)
+      : X86NativeCompiler.TryCompile(compiled, machine, profileOutput, out declined);
     if (program is null) {
       stderr.WriteLine($"error: {name}: {declined ?? "unsupported construct"}");
       return 1;
@@ -852,6 +875,7 @@ public static class Driver {
     w.WriteLine("  --optimize     enable the optimizer for any dialect");
     w.WriteLine("  --no-optimize  disable optimization even for pb36 / $OPTIMIZE SPEED");
     w.WriteLine("  --profile-use <file> load PB IR execution counts before optimization");
+    w.WriteLine("  --profile-generate <file> build an unoptimized Linux x86 training executable");
     w.WriteLine("  --parallel-loops opt in to O0311 for hosted C/LLVM; link runtime/pbc_parallel.c with OpenMP");
     w.WriteLine("  --dump-tokens  stop after lexing/preprocessing and list tokens");
     w.WriteLine("  --dump-ast     stop after parsing");

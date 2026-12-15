@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Profiling;
 
 namespace PowerBasic.Compiler.Backend.X86Native;
 
@@ -32,8 +33,28 @@ public static partial class X86NativeCompiler {
 
   public static Program? TryCompile(IrModule module, X86Machine machine, out string? declined) {
     ArgumentNullException.ThrowIfNull(module);
+    return TryCompile(module, machine, null, null, out declined);
+  }
+
+  /// <summary>Emit a training executable with the captured original IR sites.</summary>
+  public static Program? TryCompile(IrBackendModule compilation, X86Machine machine, string profilePath,
+      out string? declined) {
+    ArgumentNullException.ThrowIfNull(compilation);
+    ArgumentException.ThrowIfNullOrWhiteSpace(profilePath);
+    if (profilePath.Contains('\0'))
+      throw new ArgumentException("profile path contains a null character", nameof(profilePath));
+    if (compilation.ProfileSites is not { } sites)
+      throw new ArgumentException("compilation did not capture profile sites", nameof(compilation));
+    return TryCompile(compilation.Module, machine, sites, profilePath, out declined);
+  }
+
+  private static Program? TryCompile(IrModule module, X86Machine machine, IrProfileSites? sites,
+      string? profilePath, out string? declined) {
     try {
-      var program = new ModuleGenerator(module, machine).Generate();
+      var generator = new ModuleGenerator(module, machine);
+      if (sites is not null)
+        generator.ConfigureProfile(sites, profilePath!);
+      var program = generator.Generate();
       declined = null;
       return program;
     } catch (DeclinedException exception) {
