@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — equal and constant-offset integer recurrences are implemented; affine equivalence and safe reconstruction are specified below |
+| **Status** | ✅ Implemented — affine integer step equivalence, invariant offsets and dominance-safe reconstruction |
 | **Stage** | Mid-end |
-| **IR** | `Ir/Passes/PhiCongruence.cs`, shared natural-loop and scalar-evolution analysis in `Ir/Analysis/`; verified by `PhiCongruenceTests`, `OffsetInductionCongruenceTests`, `AffineInductionCongruenceTests`, `IrPassObservableEquivalenceTests` and `BackendDialectDifferentialTests` |
+| **IR** | `Ir/Passes/PhiCongruence.cs`, shared `Ir/Analysis/IrScalarEvolution.cs` and `Ir/Analysis/IrAffineStep.cs`; verified by `PhiCongruenceTests`, `OffsetInductionCongruenceTests`, `AffineInductionCongruenceTests`, `IrPassObservableEquivalenceTests` and `BackendDialectDifferentialTests` |
 | **Related** | [O0110](O0110-general-induction-variables.md), [O0112](O0112-countdown-loop.md), [O0027](O0027-copy-propagation.md), [O0016](O0016-value-fact-analysis.md) |
 
 ## The idea

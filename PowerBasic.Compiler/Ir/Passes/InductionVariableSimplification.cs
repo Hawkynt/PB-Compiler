@@ -64,7 +64,10 @@ public static class InductionVariableSimplification {
       var candidates = loop.Region
         .SelectMany(block => block.Instructions)
         .OfType<IrBinary>()
-        .Where(root => root.Parent is not null && !root.HasNoUsers && root.Users.All(user => user is not IrPhi))
+        // O0111 reconstructs cheap affine values in the header. Carrying these again would
+        // undo the register reduction on every fixed-point sweep; strength-reduce body work instead.
+        .Where(root => root.Parent is not null && !ReferenceEquals(root.Parent, loop.Header)
+          && !root.HasNoUsers && root.Users.All(user => user is not IrPhi))
         .Select(root => (Root: root, Form: TryAffine(root, loop.Counter, root.Type, _MAX_AFFINE_DEPTH, out var form) ? form : (Affine?)null))
         .Where(candidate => candidate.Form is { } form && IsProfitable(form))
         .Select(candidate => (candidate.Root, Form: candidate.Form!.Value))
