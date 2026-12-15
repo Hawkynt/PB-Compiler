@@ -57,7 +57,11 @@ public static class InductionVariableSimplification {
 
     var loops = analyses.Get(IrAnalyses.Loops);
     var scalarEvolution = analyses.Get(IrAnalyses.ScalarEvolution);
-    var changed = 0;
+    // General roots go first: reducing just the constant-scaled child of a runtime-base
+    // expression would hide the whole profitable affine tree behind a new phi.
+    var changed = analyses.Get(IrAnalyses.Dominators) is { } dominators
+      ? ReduceGeneral(fn, loops, scalarEvolution, dominators)
+      : 0;
     foreach (var header in fn.Blocks.ToList()) {
       if (header.Parent is null
           || CountedLoop.Match(fn, header, loops, scalarEvolution) is not { } loop
@@ -90,9 +94,6 @@ public static class InductionVariableSimplification {
         ++changed;
       }
     }
-
-    if (analyses.Get(IrAnalyses.Dominators) is { } dominators)
-      changed += ReduceGeneral(fn, loops, scalarEvolution, dominators);
 
     return changed == 0
       ? IrPassResult.Unchanged
@@ -243,7 +244,7 @@ public static class InductionVariableSimplification {
 
   /// <summary>
   /// General additive recurrences do not need a trip count: the identity holds in the integer ring
-  /// even on an iteration that exits early or wraps. Keep the constant fast path above for sharing.
+  /// even on an iteration that exits early or wraps. Keep the constant fast path for sharing.
   /// </summary>
   private static int ReduceGeneral(IrFunction fn, IrLoopAnalysis loops, IrScalarEvolution evolution,
       IrDominators dominators) {
@@ -251,6 +252,8 @@ public static class InductionVariableSimplification {
     foreach (var loop in loops.Loops.OrderByDescending(loop => loop.Depth)) {
       if (loop.UniqueEnteringBlock is not { Terminator: not null } entry || loop.Latches is not [var latch])
         continue;
+      var counted = CountedLoop.Match(fn, loop.Header, loops, evolution);
+      var useConstantPath = counted is not null && counted.TryConstantProgression(out _, out _);
       foreach (var counter in loop.Header.Phis.ToList()) {
         if (counter.Type is not { IsInteger: true, Bits: 8 or 16 or 32 or 64 }
             || counter.IncomingFrom(entry) is not { } start || !Equals(start.Type, counter.Type)
@@ -275,6 +278,10 @@ public static class InductionVariableSimplification {
         foreach (var (root, _) in candidates) {
           if (root.Parent is null || root.HasNoUsers || root.Users.Any(user => user is IrPhi)
               || Classify(root, counter, loop, entry, dominators, _MAX_AFFINE_DEPTH) is not { IsProfitable: true })
+            continue;
+          // Leave the constant counted-loop cases to the existing sharing-aware matcher.
+          if (useConstantPath && ReferenceEquals(counted!.Counter, counter)
+              && TryAffine(root, counter, root.Type, _MAX_AFFINE_DEPTH, out _))
             continue;
           var delta = subtract ? Build(entry, IrBinaryOp.Sub, new IrConstantInt(counter.Type, 0), step) : step;
           RewriteGeneral(loop, entry, latch, root, counter, start, delta);
