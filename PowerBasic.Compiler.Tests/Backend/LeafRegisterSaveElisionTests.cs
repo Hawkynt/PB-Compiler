@@ -10,9 +10,10 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class LeafRegisterSaveElisionTests {
 
-  private static IrMachineFunction Lower(bool optimize, bool liveSlot = false, bool parameter = false) {
+  private static IrMachineFunction Lower(bool optimize, bool liveSlot = false, bool parameter = false,
+      IrCallConvention convention = IrCallConvention.Basic) {
     var argument = new IrArgument(IrType.I16, 0);
-    var source = new IrFunction("leaf", IrType.I16, parameter ? [argument] : []);
+    var source = new IrFunction("leaf", IrType.I16, parameter ? [argument] : []) { Convention = convention };
     var entry = source.CreateBlock("entry");
     var local = entry.Append(new IrAlloca(IrType.I16));
     IrValue result = liveSlot ? entry.Append(new IrLoad(IrType.I16, local))
@@ -46,12 +47,17 @@ public sealed class LeafRegisterSaveElisionTests {
       Assert.That(bytes, Does.Not.Contain((byte)0x5D), "no POP BP");
   }
 
-  [TestCase(true, false)]
-  [TestCase(false, false)]
-  [TestCase(true, true)]
-  [TestCase(false, true)]
-  public void Execute_GivenLeafAndSentinelCallerFrame_ThenResultAndStackSurvive(bool optimize, bool parameter) {
-    var product = Lower(optimize, parameter: parameter);
+  [TestCase(true, false, false)]
+  [TestCase(false, false, false)]
+  [TestCase(true, true, false)]
+  [TestCase(false, true, false)]
+  [TestCase(true, true, true)]
+  [TestCase(false, true, true)]
+  public void Execute_GivenLeafAndSentinelCallerFrame_ThenResultAndStackSurvive(bool optimize, bool parameter,
+      bool registerParameter) {
+    var product = Lower(optimize, parameter: parameter,
+      convention: registerParameter ? IrCallConvention.Fastcall : IrCallConvention.Basic);
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(product.Source, out var layout, out var error), Is.True, error);
     var asm = new Assembler();
     var leaf = asm.DefineLabel("leaf");
     var fail = asm.DefineLabel("fail");
@@ -59,7 +65,8 @@ public sealed class LeafRegisterSaveElisionTests {
     asm.Mov(Reg.BP, (Imm)0x1234);
     if (parameter) {
       asm.Mov(Reg.AX, (Imm)42);
-      asm.Push(Reg.AX);
+      if (!registerParameter)
+        asm.Push(Reg.AX);
     }
     asm.Call(leaf);
     asm.Cmp(Reg.AX, (Imm)42);
@@ -74,9 +81,38 @@ public sealed class LeafRegisterSaveElisionTests {
     asm.Mov(Reg.AX, (Imm)0x4C01);
     asm.Int(0x21);
     asm.MarkLabel(leaf);
-    Emit(asm, product, parameter ? [4] : [], parameter ? 2 : 0);
+    X86ProductionEmitter.EmitFunction(asm, product, layout.ParameterOffsets, layout.ParameterBytes,
+      null, null, allowFrameElision: false, registerSpills: layout.Spills);
 
     Assert.That(Cpu8086.Run(asm.ToArray()).ExitCode, Is.Zero);
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Emit_GivenRegisterArgument_ThenOnlyOptimizedLeafOmitsBpStaging(bool optimize) {
+    var product = Lower(optimize, parameter: true, convention: IrCallConvention.Fastcall);
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(product.Source, out var layout, out var error), Is.True, error);
+    var asm = new Assembler();
+
+    X86ProductionEmitter.EmitFunction(asm, product, layout.ParameterOffsets, layout.ParameterBytes,
+      null, null, allowFrameElision: false, registerSpills: layout.Spills);
+
+    var bytes = asm.ToArray();
+    Assert.That(bytes[0] == 0x55, Is.EqualTo(!optimize));
+    Assert.That(bytes[^1], Is.EqualTo(0xC3), "the register argument occupies no caller stack bytes");
+  }
+
+  [TestCase(true, false)]
+  [TestCase(false, true)]
+  public void Emit_GivenOpaqueSourceState_ThenKeepsBp(bool handler, bool inlineAsm) {
+    var product = Lower(true);
+    product.Source.HasErrorHandler = handler;
+    product.Source.HasInlineAsm = inlineAsm;
+    var asm = new Assembler();
+
+    Emit(asm, product, [], 0);
+
+    Assert.That(asm.ToArray()[0], Is.EqualTo(0x55));
   }
 
   [Test]
