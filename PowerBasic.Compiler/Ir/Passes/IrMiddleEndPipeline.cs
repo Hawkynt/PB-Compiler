@@ -99,8 +99,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("memopt", RedundantMemory.Run)
     .AddAnalyzed("dse", DeadStoreElim.Run)
     .InFunctionPhase(IrMiddleEndPhase.LoopOptimization)
-    .AddAnalyzed("interchange", (fn, _) => Conservative(() =>
-      LoopInterchange.Run(fn, loopCostModel, Math.Max(loopVectorBytes, dataLayoutTarget?.VectorBytes ?? 0))))
+    .AddAnalyzed("interchange", (fn, analyses) =>
+      LoopInterchange.RunAnalyzed(fn, analyses, loopCostModel, Math.Max(loopVectorBytes, dataLayoutTarget?.VectorBytes ?? 0)))
     .AddAnalyzed("licm", Licm.Run)
     .AddAnalyzed("reciprocal-reuse", (fn, analyses) => ReciprocalSequenceReuse.Run(fn, arithmeticCostModel, analyses))
     .AddAnalyzed("unswitch", (fn, _) => Conservative(() => LoopUnswitch.Run(fn)))

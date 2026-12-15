@@ -58,7 +58,9 @@ when the dependence facts permit it.
 The CFG does **not** need to be cloned. A perfect canonical nest already has the
 same block topology after interchange. The pass keeps the blocks and body in
 place, creates new induction phis/tests/increments, and swaps which source
-counter occupies the outer and inner loop-control positions.
+counter occupies the outer and inner loop-control positions. The pass consumes
+the pipeline-owned natural-loop forest and preserves CFG analyses, invalidating
+SSA-dependent facts after a successful swap.
 
 ### Memory legality
 

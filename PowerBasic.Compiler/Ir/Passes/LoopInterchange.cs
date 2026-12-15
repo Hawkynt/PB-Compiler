@@ -73,18 +73,32 @@ public static class LoopInterchange {
   public static int Run(IrFunction fn, IIrLoopCostModel? costModel, int vectorBytes = 0) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentOutOfRangeException.ThrowIfNegative(vectorBytes);
+    return IrFunctionPassPipeline.RunStandalone(fn, "interchange",
+      (function, analyses) => RunAnalyzed(function, analyses, costModel, vectorBytes));
+  }
+
+  /// <summary>Uses the shared loop forest and preserves CFG analyses while invalidating SSA facts.</summary>
+  public static IrPassResult RunAnalyzed(IrFunction fn, IrAnalysisManager analyses,
+      IIrLoopCostModel? costModel = null, int vectorBytes = 0) {
+    ArgumentNullException.ThrowIfNull(fn);
+    ArgumentNullException.ThrowIfNull(analyses);
+    ArgumentOutOfRangeException.ThrowIfNegative(vectorBytes);
+    if (!ReferenceEquals(fn, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
     if (fn.HasErrorHandler || fn.HasInlineAsm)
-      return 0;
+      return IrPassResult.Unchanged;
 
     var changed = 0;
     // Interchange preserves CFG topology, so the natural-loop forest remains valid across swaps.
-    var loops = new IrAnalysisManager(fn).Get(IrAnalyses.Loops);
+    var loops = analyses.Get(IrAnalyses.Loops);
     foreach (var header in fn.Blocks.ToList())
       if (header.Parent is not null && TryMatch(fn, header, loops) is { } nest && IsLegal(nest) && IsProfitable(nest, costModel, vectorBytes)) {
         Apply(nest);
         ++changed;
       }
-    return changed;
+    return changed == 0
+      ? IrPassResult.Unchanged
+      : IrPassResult.ChangedPreservingSets(changed, IrAnalysisSets.Cfg);
   }
 
   private static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader, IrLoopAnalysis loops) {

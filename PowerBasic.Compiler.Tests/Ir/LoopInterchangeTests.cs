@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Tests.Ir;
@@ -145,6 +146,32 @@ public sealed class LoopInterchangeTests {
     Assert.That(fixture.InnerCounter.Parent, Is.Null);
     Assert.That(fixture.OuterHeader.Phis.Single().Name, Is.EqualTo("j"));
     Assert.That(fixture.InnerHeader.Phis.Single().Name, Is.EqualTo("i"));
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void RunAnalyzed_GivenCachedLoopAndScalarFacts_ThenOnlyChangedSsaFactsAreInvalidated(bool profitable) {
+    var fixture = CreateNest(outerCoefficient: profitable ? 1 : 64, innerCoefficient: profitable ? 64 : 1);
+    IrLoopAnalysis? loops = null;
+    IrScalarEvolution? scalarEvolution = null;
+    var manager = new IrPassManager { VerifyEachPass = true }
+      .AddAnalyzed("before", (_, analyses) => {
+        loops = analyses.Get(IrAnalyses.Loops);
+        scalarEvolution = analyses.Get(IrAnalyses.ScalarEvolution);
+        return IrPassResult.Unchanged;
+      })
+      .AddAnalyzed("interchange", (fn, analyses) => LoopInterchange.RunAnalyzed(fn, analyses))
+      .AddAnalyzed("after", (_, analyses) => {
+        Assert.That(analyses.Get(IrAnalyses.Loops), Is.SameAs(loops));
+        if (profitable) {
+          Assert.That(analyses.IsCached(IrAnalyses.ScalarEvolution), Is.False);
+          Assert.That(analyses.Get(IrAnalyses.ScalarEvolution), Is.Not.SameAs(scalarEvolution));
+        } else
+          Assert.That(analyses.Get(IrAnalyses.ScalarEvolution), Is.SameAs(scalarEvolution));
+        return IrPassResult.Unchanged;
+      });
+
+    Assert.That(manager.Run(fixture.Fn), Is.EqualTo(profitable ? 1 : 0));
   }
 
   [Test]
