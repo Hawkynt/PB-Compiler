@@ -289,6 +289,64 @@ public sealed class CBackendTests {
     }
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void NumaRuntime_GivenOddArrayAndDescendingCounter_ThenMatchesSequentialOracle(bool openMp) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    const string driver = """
+      #include "pbc_parallel.c"
+      #define TRIPS 20003
+      static uint32_t values[TRIPS + 2];
+      static int owners[TRIPS];
+      static void body(int64_t counter) {
+        int64_t i = (100000 - counter) / 3;
+        values[i + 1] += (uint32_t)(i + 1);
+#ifdef _OPENMP
+        owners[i] = omp_get_thread_num();
+#endif
+      }
+      int main(void) {
+        rt_parallel_for_numa(100000, -3, TRIPS, values + 1, sizeof(values[0]), body);
+#if defined(__linux__) && defined(_OPENMP) && _OPENMP >= 201307
+        long page = sysconf(_SC_PAGESIZE);
+        if (page > 0 && omp_get_num_places() > 1 && omp_get_proc_bind() != omp_proc_bind_false) {
+          for (int i = 1; i < TRIPS; ++i)
+            if ((uintptr_t)(values + i) / page == (uintptr_t)(values + i + 1) / page
+                && owners[i] != owners[i - 1]) return 3;
+        }
+        int nodes[] = {2, 4, 2, 4};
+        if (pbc_numa_owner(0, 8, 4, nodes, 4) != 1) return 4;
+        if (pbc_numa_owner(7, 8, 2, nodes, 4) != 0) return 5;
+        if (pbc_numa_owner(4, 8, -1, nodes, 4) != 2) return 6;
+#endif
+        rt_parallel_for_numa(100000, -3, TRIPS, values + 1, sizeof(values[0]), body);
+        for (int i = 0; i < TRIPS; ++i)
+          if (values[i + 1] != (uint32_t)(2 * (i + 1))) return 1;
+        return values[0] != 0 || values[TRIPS + 1] != 0;
+      }
+      """;
+    var work = Path.Combine(Path.GetTempPath(), "pbc-numa-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(work);
+    try {
+      var source = Path.Combine(work, "numa.c");
+      var exe = Path.Combine(work, "numa.exe");
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var flags = openMp ? "-fopenmp" : "";
+      if (openMp) {
+        File.WriteAllText(source, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+        var probe = Run(_cc!, $"-std=c99 {flags} -o \"{exe}\" \"{source}\"", work, null);
+        Assume.That(probe.ExitCode, Is.Zero, "OpenMP unavailable: " + probe.Output);
+      }
+      File.WriteAllText(source, driver);
+      var build = Run(_cc!, $"-std=c99 -O2 {flags} -I \"{runtime}\" -o \"{exe}\" \"{source}\"", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(exe, "", work, null, openMp);
+      Assert.That(run.ExitCode, Is.Zero, run.Output);
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   private static SemanticModel Bind(string path) {
     var name = Path.GetFileName(path);
     var text = File.ReadAllText(path);
@@ -299,7 +357,8 @@ public sealed class CBackendTests {
     return model;
   }
 
-  private static (int ExitCode, string Output) Run(string file, string arguments, string workingDirectory, string? input) {
+  private static (int ExitCode, string Output) Run(string file, string arguments, string workingDirectory, string? input,
+      bool bindWorkers = false) {
     var psi = new ProcessStartInfo(file, arguments) {
       WorkingDirectory = workingDirectory,
       RedirectStandardOutput = true,
@@ -307,6 +366,12 @@ public sealed class CBackendTests {
       RedirectStandardInput = input is not null,
       UseShellExecute = false,
     };
+    if (bindWorkers) {
+      psi.Environment["OMP_NUM_THREADS"] = "4";
+      psi.Environment["OMP_DYNAMIC"] = "FALSE";
+      psi.Environment["OMP_PLACES"] = "cores";
+      psi.Environment["OMP_PROC_BIND"] = "spread";
+    }
     using var process = Process.Start(psi)!;
     if (input is not null) {
       process.StandardInput.Write(input);
