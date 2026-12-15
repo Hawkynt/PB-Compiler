@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial — bounded incoming-edge propagation and guard versioning; full dialect oracle validation pending |
+| **Source** | `Ir/Analysis/IrRangeAnalysis.cs`, `Ir/Passes/BasicBlockVersioning.cs` |
+| **Tests** | `PathSensitivePropagationTests`, `BackendDialectDifferentialTests` |
 | **Stage** | SSA mid-end |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0045](O0045-ir-correlated-value-propagation.md), [O0107](O0107-branch-folding-through-phi.md) |
 
@@ -26,9 +28,14 @@ IF mode% THEN x% = 5 ELSE x% = 100
 IF x% < 50 THEN PRINT "low" ELSE PRINT "high"     ' decidable per path
 ```
 
-## Today
+## Implementation
 
-`x%` joins to `[5,100]`, so the second test is emitted and branched on.
+The shared range solver still computes the joined `[5,100]` interval. At a
+versionable reconvergence, a separate memoized query resolves the phi to 5
+on one edge and 100 on the other. The existing versioner materializes the
+proven comparison result in each copy and ordinary CFG cleanup folds the
+constant branch. Unknown contexts keep the original join. The existing
+widened fixpoint remains the fallback for cyclic or out-of-budget regions.
 
 ## Specification
 
