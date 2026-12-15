@@ -232,7 +232,7 @@ public sealed class LoopUnrollTests {
         DIM s AS INTEGER
         s = 0
         FOR i = 1 TO n
-          s = s * 10 + i
+          s = s + i * 7
         NEXT i
         PRINT s; i
       END SUB
