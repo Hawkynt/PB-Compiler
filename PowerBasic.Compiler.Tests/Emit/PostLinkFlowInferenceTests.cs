@@ -19,6 +19,19 @@ public sealed class PostLinkFlowInferenceTests {
   }
 
   [Test]
+  public void Attribute_GivenBalancedIntermediateTarget_ThenReassignsAcrossSeveralBranches() {
+    var profile = Attribute([[3, 4], [4, 5], [3], [], [], []], [10, 20, 10, 10, 20, 10]);
+
+    Assert.Multiple(() => {
+      Assert.That(Edge(profile, 0, 3), Is.Zero);
+      Assert.That(Edge(profile, 0, 4), Is.EqualTo(10UL));
+      Assert.That(Edge(profile, 1, 4), Is.EqualTo(10UL));
+      Assert.That(Edge(profile, 1, 5), Is.EqualTo(10UL));
+      Assert.That(Edge(profile, 2, 3), Is.EqualTo(10UL));
+    });
+  }
+
+  [Test]
   public void Attribute_GivenLoopBackedge_ThenEntryFlowIsReconciledWithLoopHeader() {
     var profile = Attribute([[1, 2], [2, 3], [1], []], [10, 100, 90, 10]);
 
