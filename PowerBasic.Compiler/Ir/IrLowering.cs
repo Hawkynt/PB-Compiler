@@ -153,7 +153,8 @@ public sealed partial class IrLowering {
     var module = new IrModule(model.FileName, model.Dialect, model.CompatDialect) {
       FlatArrayDescriptors = flatArrayDescriptors,
       AllocationSinkingDenied = ContainsFre(model.MainBody)
-        || model.ProcedureList.Any(proc => proc.Body is { } body && ContainsFre(body)),
+        || model.ProcedureList.Any(proc => proc.Body is { } body && ContainsFre(body))
+        || model.MetaStatements.Any(meta => meta.Command.Equals("STRING", StringComparison.OrdinalIgnoreCase)),
     };
     var procMap = new Dictionary<ProcedureSymbol, IrFunction>(ReferenceEqualityComparer.Instance);
 

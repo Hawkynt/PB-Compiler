@@ -55,6 +55,10 @@ public sealed class IrBackendModule {
       }
     }
 
+    // The capacity proof is specific to the closed DOS runtime's separate heaps.
+    // Other emitters and linked modules cannot inherit that resource contract.
+    module.AllocationSinkingDenied |= options.Target != IrBackendTarget.X86_16
+      || options.LinkedModules.Count != 0 || options.PortableRuntimeHeapBytes is not null;
     module.AsciiOnly = model.AsciiOnly;
     // x86 inline assembly as IR, for every target that does not assemble x86 text itself: x86-16
     // assembles and emulates it, and the BASIC writer gives the text back as it was

@@ -16,7 +16,7 @@ public static class AllocationSinking {
     ArgumentNullException.ThrowIfNull(fn);
     if (fn.Entry is null || fn.HasErrorHandler || fn.HasInlineAsm
         || !fn.AllInstructions.OfType<IrCall>().Any(call => ReleaseName(call) is not null)
-        || HasHeapObserver(fn))
+        || HasHeapObserver(fn) || !HasBoundedHeapDemand(fn))
       return 0;
 
     var changed = 0;
@@ -54,8 +54,9 @@ public static class AllocationSinking {
                 : allocation.Type != IrType.Ptr)
       return false;
     IrValue? consumedInput = null;
-    if (IsSubstring(allocation) && allocation.GetOperand(1) is not IrNullPtr) {
-      consumedInput = allocation.GetOperand(1);
+    var consumedOperand = ConsumedOperand(allocation);
+    if (consumedOperand != 0 && allocation.GetOperand(consumedOperand) is not IrNullPtr) {
+      consumedInput = allocation.GetOperand(consumedOperand);
       if (!IsUniqueOwnedInput(consumedInput))
         return false;
     }
@@ -308,15 +309,19 @@ public static class AllocationSinking {
     return (callee.Name, call.ArgCount) switch {
       ("rt_str_const", 2) or ("rt_str_dup", 1) or ("rt_str_chr", 1)
         or ("rt_str_space", 1) or ("rt_str_string", 2)
-        or ("rt_str_left" or "rt_str_right" or "rt_str_mid2", 2) or ("rt_str_mid", 3) => _FREE,
+        or ("rt_str_left" or "rt_str_right" or "rt_str_mid2" or "rt_str_repeat", 2)
+        or ("rt_str_mid", 3) => _FREE,
       ("rt_arr_alloc" or "rt_arr_alloc_nz", 1) => "rt_arr_free",
       ("rt_arr_alloc_ptr", 1) => "rt_arr_free_ptr",
       _ => null,
     };
   }
 
-  private static bool IsSubstring(IrCall call)
-    => call.Callee is IrFunction { Name: "rt_str_left" or "rt_str_right" or "rt_str_mid" or "rt_str_mid2" };
+  private static int ConsumedOperand(IrCall call) => call.Callee is IrFunction callee ? callee.Name switch {
+    "rt_str_left" or "rt_str_right" or "rt_str_mid" or "rt_str_mid2" => 1,
+    "rt_str_repeat" => 2, // count-first ABI
+    _ => 0,
+  } : 0;
 
   private static bool IsUniqueOwnedInput(IrValue value)
     => value.Type == IrType.Ptr && value.Users.Count == 1
@@ -416,6 +421,149 @@ public static class AllocationSinking {
       }
     }
     return false;
+  }
+
+  // DOS runtime contracts: each heap starts empty and has 0xfff0 usable bytes.
+  // Nonempty strings have a four-byte header and one of 511 usable descriptors.
+  // Bound cumulative demand (not just live demand), even across mutually exclusive
+  // branches, so neither compaction nor a topmost-block free is needed to fit.
+  private const int _HEAP_LIMIT = 0xfff0;
+  private const int _STRING_LIMIT = 32750;
+  private const int _HANDLE_LIMIT = 511;
+
+  private readonly record struct HeapDemand(long StringBytes, long Handles, long ArrayBytes) {
+    public static HeapDemand operator +(HeapDemand a, HeapDemand b)
+      => new(a.StringBytes + b.StringBytes, a.Handles + b.Handles, a.ArrayBytes + b.ArrayBytes);
+    public bool Fits => this.StringBytes <= _HEAP_LIMIT && this.Handles <= _HANDLE_LIMIT
+      && this.ArrayBytes <= _HEAP_LIMIT;
+  }
+
+  private static bool HasBoundedHeapDemand(IrFunction fn) {
+    var functions = (fn.Module?.Functions ?? [fn]).Where(function => !function.IsDeclaration).ToArray();
+    var memo = new Dictionary<IrFunction, HeapDemand>();
+    var active = new HashSet<IrFunction>();
+
+    bool Measure(IrFunction function, out HeapDemand demand) {
+      if (memo.TryGetValue(function, out demand))
+        return true;
+      // Refuse recursion and very deep call graphs rather than relying on the
+      // analyzer's own call stack for an unbounded computation.
+      if (active.Count >= 128 || !active.Add(function))
+        return false;
+      foreach (var call in function.AllInstructions.OfType<IrCall>()) {
+        if (call.Callee is not IrFunction callee)
+          return false;
+        HeapDemand amount;
+        if (callee.IsDeclaration) {
+          if (!MeasureAllocation(call, callee.Name, out amount))
+            return false;
+        } else if (!Measure(callee, out amount))
+          return false;
+        demand += amount;
+        if (!demand.Fits)
+          return false;
+      }
+      if (demand != default && !IsAcyclic(function))
+        return false;
+      active.Remove(function);
+      memo.Add(function, demand);
+      return true;
+    }
+
+    // Counting every definition as an additional entry deliberately overestimates
+    // real closed-program demand; it also covers isolated IR test functions.
+    var total = new HeapDemand();
+    foreach (var function in functions) {
+      if (!Measure(function, out var demand))
+        return false;
+      total += demand;
+      if (!total.Fits)
+        return false;
+    }
+    return true;
+  }
+
+  private static bool IsAcyclic(IrFunction function) {
+    if (function.AddressTakenBlocks().Count != 0)
+      return false;
+    var indegree = function.Blocks.ToDictionary(block => block, block => block.Predecessors.Count());
+    var ready = new Queue<IrBasicBlock>(function.Blocks.Where(block => indegree[block] == 0));
+    var visited = 0;
+    while (ready.TryDequeue(out var block)) {
+      ++visited;
+      foreach (var next in block.Successors.Distinct())
+        if (!indegree.TryGetValue(next, out var count))
+          return false;
+        else if ((indegree[next] = count - 1) == 0)
+          ready.Enqueue(next);
+    }
+    return visited == indegree.Count;
+  }
+
+  private static bool MeasureAllocation(IrCall call, string name, out HeapDemand demand) {
+    demand = default;
+    if (IsKnownOutput(name) || (IrEffects.ForCall(call).Effects & IrEffectKind.MayAllocate) == 0)
+      return true;
+    if (name is "rt_arr_alloc" or "rt_arr_alloc_nz" or "rt_arr_alloc_ptr") {
+      var scale = name == "rt_arr_alloc_ptr" ? 2 : 1;
+      if (call.ArgCount != 1 || !TryCount(call.GetOperand(1), _HEAP_LIMIT / scale, out var count))
+        return false;
+      demand = new(0, 0, count * scale);
+      return true;
+    }
+    if (!TryStringLength(call, 0, out var length))
+      return false;
+    if (length != 0)
+      demand = new(length + 4, 1, 0);
+    return true;
+  }
+
+  private static bool TryCount(IrValue value, int limit, out long count) {
+    count = 0;
+    if (value is not IrConstantInt constant || constant.Value < 0 || constant.Value > limit)
+      return false;
+    count = constant.Value;
+    return true;
+  }
+
+  private static bool TryStringLength(IrValue value, int depth, out long length) {
+    length = 0;
+    if (depth >= 64)
+      return false;
+    if (value is IrNullPtr)
+      return true;
+    if (value is IrPhi phi) {
+      foreach (var operand in phi.Operands) {
+        if (!TryStringLength(operand, depth + 1, out var incoming))
+          return false;
+        length = Math.Max(length, incoming);
+      }
+      return phi.Operands.Count != 0;
+    }
+    if (value is not IrCall { Callee: IrFunction { IsDeclaration: true } callee } call)
+      return false;
+    switch (callee.Name, call.ArgCount) {
+      case ("rt_str_const", 2):
+        return TryCount(call.GetOperand(2), _STRING_LIMIT, out length);
+      case ("rt_str_space", 1):
+      case ("rt_str_string", 2):
+        return TryCount(call.GetOperand(1), _STRING_LIMIT, out length);
+      case ("rt_str_chr", 1):
+        length = 1;
+        return true;
+      case ("rt_str_dup", 1):
+      case ("rt_str_left" or "rt_str_right" or "rt_str_mid2", 2):
+      case ("rt_str_mid", 3):
+        return TryStringLength(call.GetOperand(1), depth + 1, out length);
+      case ("rt_str_repeat", 2):
+        if (!TryCount(call.GetOperand(1), _STRING_LIMIT, out var count)
+            || !TryStringLength(call.GetOperand(2), depth + 1, out var inputLength))
+          return false;
+        length = count * inputLength;
+        return length <= _STRING_LIMIT;
+      default:
+        return false;
+    }
   }
 
   private static bool IsKnownOutput(string name) => name is
