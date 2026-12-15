@@ -136,6 +136,37 @@ public sealed class PerfectHashStaticSearchTests {
     });
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void StaticSearch_GivenForwardingBlock_ThenOnlyUnconditionalPathIsRewritten(bool bypass) {
+    byte[] keys = [0x50, 0x10, 0x70, 0x30, 0x20, 0x60, 0x40, 0x00];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "forward", IrType.U8, IrType.U8, keys);
+    var body = fn.Blocks.Single(block => block.Label == "body");
+    var branch = (IrCondBr)body.Terminator!;
+    var latch = branch.IfFalse;
+    var forwarding = fn.CreateBlock("forwarding");
+    branch.IfFalse = forwarding;
+    if (bypass) {
+      // A conditional early exit cannot be deleted just because its predicate
+      // is defined outside the loop and hence is not in the instruction whitelist.
+      var pre = fn.Blocks.Single(block => block.Label == "pre");
+      var test = pre.InsertBefore(new IrCmp(IrCmpPred.Eq, fn.Parameters[0],
+        new IrConstantInt(IrType.U8, 42)), pre.Terminator!);
+      var other = fn.CreateBlock("other.return");
+      other.Append(new IrRet(new IrConstantInt(IrType.I16, -99)));
+      forwarding.Append(new IrCondBr(test, other, latch));
+    } else
+      forwarding.Append(new IrBr(latch));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(bypass ? 0 : 1));
+    Assert.Multiple(() => {
+      Assert.That(fn.Blocks.Contains(forwarding), Is.EqualTo(bypass));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys) {
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,
