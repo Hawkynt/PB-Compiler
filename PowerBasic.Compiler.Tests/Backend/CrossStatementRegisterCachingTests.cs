@@ -90,6 +90,22 @@ public sealed class CrossStatementRegisterCachingTests {
     Assert.That(function.AllInstructions.Count(i => i.Effect.WritesMemory), Is.EqualTo(7));
   }
 
+  [TestCase("g.W")]
+  [TestCase("g.w%")]
+  [TestCase("g.wE")]
+  public void Allocate_GivenPossiblyEquivalentGlobalName_ThenTheWriteEndsTheRun(string writtenName) {
+    var function = new X86MachineFunction("F");
+    var block = new MBlock("entry");
+    function.Blocks.Add(block);
+    var cell = new MOperand.DataCell("g.w", 0, MRegSize.Word);
+    AppendReads(function, block, cell, 2);
+    block.Instructions.Add(Store(new MOperand.DataCell(writtenName, 0, MRegSize.Word), new MOperand.Immediate(9)));
+    AppendReads(function, block, cell, 2);
+
+    Assert.That(LinearScanAllocator.Allocate(function, _speed), Is.Not.Null);
+    Assert.That(CountLoads(function, cell), Is.EqualTo(4));
+  }
+
   [Test]
   public void Allocate_GivenFullRegisterPressure_ThenTheOriginalAllocationRemainsAvailable() {
     var function = new X86MachineFunction("F");
