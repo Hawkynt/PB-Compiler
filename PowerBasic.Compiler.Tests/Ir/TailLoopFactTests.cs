@@ -42,13 +42,23 @@ public sealed class TailLoopFactTests {
   [Test]
   public void Run_GivenCountedTailLoop_ThenTheOrdinaryLoopAnalysesFindItsRecurrence() {
     var n = new IrArgument(IrType.I16, 0, "n");
-    var function = new IrFunction("count", IrType.Void, [n]);
+    var module = new IrModule("tail-loop") { OwnsProcedureAbi = true };
+    var main = module.AddFunction(new IrFunction("main", IrType.Void));
+    var function = module.AddFunction(new IrFunction("count", IrType.Void, [n]));
+    var observe = module.AddFunction(new IrFunction("observe", IrType.Void,
+      [new IrArgument(IrType.I1, 0, "safe"), new IrArgument(IrType.I1, 1, "unknown")]));
+    var caller = new IrBuilder(main.CreateBlock("entry"));
+    caller.Call(IrType.Void, function, new IrConstantInt(IrType.I16, 2));
+    caller.Ret();
     var header = function.CreateBlock("header");
     var tail = function.CreateBlock("tail");
     var exit = function.CreateBlock("exit");
     var guard = new IrBuilder(header);
     guard.CondBr(guard.Cmp(IrCmpPred.Slt, n, new IrConstantInt(IrType.I16, 10)), tail, exit);
     var body = new IrBuilder(tail);
+    var impossible = body.Cmp(IrCmpPred.Slt, n, new IrConstantInt(IrType.I16, 2));
+    var possible = body.Cmp(IrCmpPred.Slt, n, new IrConstantInt(IrType.I16, 5));
+    var observation = body.Call(IrType.Void, observe, impossible, possible);
     var next = body.Binary(IrBinaryOp.Add, n, new IrConstantInt(IrType.I16, 1));
     body.Call(IrType.Void, function, next);
     body.Ret();
@@ -56,8 +66,7 @@ public sealed class TailLoopFactTests {
 
     Assert.That(TailRecursion.Run(function), Is.EqualTo(1));
     var phi = header.Phis.Single();
-    // Model an initial argument established by whole-program constant propagation.
-    n.ReplaceAllUsesWith(new IrConstantInt(IrType.I16, 2));
+    Assert.That(IpConstantProp.Run(module), Is.GreaterThan(0));
     var analyses = new IrAnalysisManager(function);
     var loop = analyses.Get(IrAnalyses.Loops).Loops.Single();
     var range = analyses.Get(IrAnalyses.Facts).RangeAt(phi, tail);
@@ -67,6 +76,13 @@ public sealed class TailLoopFactTests {
       Assert.That(analyses.Get(IrAnalyses.ScalarEvolution).ExactTripCount(loop), Is.EqualTo(8));
       Assert.That(range, Is.EqualTo(new ValueRange(2, 9)));
       Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+
+    Assert.That(RangeCheckElim.Run(function), Is.GreaterThan(0));
+    Assert.Multiple(() => {
+      Assert.That(observation.Args[0], Is.TypeOf<IrConstantInt>());
+      Assert.That((observation.Args[0] as IrConstantInt)?.Value, Is.Zero);
+      Assert.That(observation.Args[1], Is.SameAs(possible), "a check that can fail must remain");
     });
   }
 
