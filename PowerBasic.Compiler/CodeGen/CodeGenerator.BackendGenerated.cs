@@ -217,8 +217,7 @@ public sealed partial class CodeGenerator {
     this._backendGeneratedEmitted = true;
 
     foreach (var generated in this._backendGenerated.Values) {
-      if (this.Optimize && this.Cpu486)
-        this._asm.AlignCode(16);
+      this.AlignBackendFunction(generated.Ir.Name);
       this._asm.MarkLabel(this.GeneratedCalleeLabel(generated.Ir.Name)!);
       var abi = X86CallAbi.For(generated.Ir.Convention);
       var cleanupBytes = abi.StackCleanup == X86StackCleanup.Caller ? 0 : generated.StackLayout.ParameterBytes;

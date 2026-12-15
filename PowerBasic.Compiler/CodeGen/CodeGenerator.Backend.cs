@@ -1231,8 +1231,7 @@ public sealed partial class CodeGenerator {
     var (machine, elideFrame) = this.BackendProcs()[proc];
     var asm = this._asm;
     var paramBytes = this.LayoutFrame(proc);       // assigns each parameter its [BP+offset]
-    if (this.Optimize && this.Cpu486)
-      asm.AlignCode(16);
+    this.AlignBackendFunction(IrLowering.IrNameOf(proc));
     asm.MarkLabel(this.ProcLabelOf(proc));
     var paramOffsets = proc.Parameters.Select(p => p.Offset).ToArray();
     IReadOnlyList<Asm.Reg>? irLayoutSpills = null;   // set where the layout comes from the IR signature
