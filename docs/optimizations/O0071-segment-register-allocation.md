@@ -2,16 +2,16 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — call-free machine blocks and string self-append fast paths |
+| **Status** | ✅ Implemented — local ES residency and certified runtime call runs |
 | **Stage** | Emitter |
-| **Source** | [MachineEmitter.cs](../../PowerBasic.Compiler/Backend/MachineEmitter.cs), [Assembler.Schedule.cs](../../PowerBasic.Compiler/Asm/Assembler.Schedule.cs), [DosRuntime.Strings.cs](../../PowerBasic.Compiler/Runtime/DosRuntime.Strings.cs) |
-| **Tests** | [SegmentRegisterAllocationTests](../../PowerBasic.Compiler.Tests/Backend/SegmentRegisterAllocationTests.cs) |
+| **Source** | [MachineEmitter.cs](../../PowerBasic.Compiler/Backend/MachineEmitter.cs), [Assembler.Schedule.cs](../../PowerBasic.Compiler/Asm/Assembler.Schedule.cs), [DosRuntime.Strings.cs](../../PowerBasic.Compiler/Runtime/DosRuntime.Strings.cs), [DosRuntime.LowLevel.cs](../../PowerBasic.Compiler/Runtime/DosRuntime.LowLevel.cs), [IrDefaultSegmentAnalysis.cs](../../PowerBasic.Compiler/Ir/Analysis/IrDefaultSegmentAnalysis.cs) |
+| **Tests** | [SegmentRegisterAllocationTests](../../PowerBasic.Compiler.Tests/Backend/SegmentRegisterAllocationTests.cs), [SEGALLOC.BAS](../../tests/diff/SEGALLOC.BAS) |
 | **Related** | [O0005](O0005-register-residency.md), [O0015](O0015-udt-zero-cost.md), [R0003](R0003-string-engine.md) |
 
 ## The idea
 
 On x86-16 the segment registers are a register class that a modern compiler
-never gets to play with. Today ES is reloaded per access to the string/array
+never gets to play with. Without optimization ES is reloaded per access to the string/array
 heap; keeping it **pinned across a run of statements** removes a `PUSH DS` /
 `POP ES` pair (or a `MOV AX,seg` / `MOV ES,AX`) from every one of them.
 
@@ -40,13 +40,17 @@ Each string operation reloads the heap segment before its `REP MOVSB`:
     rep     movsb
 ```
 
-## Target shape across string statements
+## With optimization across string statements
 
 ```asm
-    mov     ax, [rt_strseg]
-    mov     es, ax               ; pinned for the whole run
-    rep     movsb
-    rep     movsb
+    push    es
+    mov     es, [rt_strseg]
+    call    rt_strcat_resident
+    ; stage the next arguments
+    call    rt_strcatlit_resident
+    ; stage the next arguments
+    call    rt_strcatvar_resident
+    pop     es
 ```
 
 ## Equivalent BASIC
@@ -73,9 +77,9 @@ Unchanged.
   same physical word register still holds that value; writes to any alias of
   that word, including byte and dword writes, end the proof.
 - Given a block entry (including ON ERROR/RESUME targets), transfer of control,
-  call, inline assembly, explicit segment-register access or unknown effect,
-  forget residency. DEF SEG, PEEK/POKE, external calls, interrupts and heap
-  compaction are not transparent calls. Do not move a load across a barrier.
+  unknown call, inline assembly, explicit segment-register access or unknown effect,
+  forget residency. DEF SEG, uncertified PEEK/POKE, external calls, interrupts and heap
+  compaction are barriers. Only certified private runtime entries preserve a call-run fact. Do not move a load across a barrier.
 - Given a store that could alias a runtime segment cell, reload before the
   next access. Compiler-owned heap accesses and frame cells are disjoint from
   the runtime segment cells. Keep all ES override prefixes and preserve DS.
@@ -88,7 +92,7 @@ Unchanged.
 - In the string self-append fast paths, keep ES on the string heap from the
   byte copy through the block-header update, saving/restoring the caller's ES
   once. Preserve the existing stack layout at all calls and branch targets;
-  fallback allocation/compaction remains outside the residency window.
+  fallback allocation either uses the ordinary ABI or the certified private helpers; compaction reestablishes ES.
 - Apply the same proof to explicit far pointers (including video-memory
   arrays) when their segment source remains unchanged.
 
@@ -96,7 +100,7 @@ Unchanged.
 
 Cross-basic-block dataflow and changing the public string runtime ABI are
 outside this conservative tier. No assumptions about the incoming ES at a
-function or runtime call boundary are permitted. Hand-written graphics and
+function or runtime call boundary are permitted. Uncertified graphics and
 DEF SEG runtime calls retain their own segment setup.
 
 Reference: Intel 8086 Family User's Manual (October 1979), segment registers,
@@ -120,18 +124,6 @@ general register. With optimization disabled, each access still emits its
 own segment load. The literal and variable string self-append routines also
 hold ES between copying the bytes and updating the heap block header;
 caller ES is saved and restored once on those paths.
-
-## Still planned
-
-- Pin the string heap across separate BASIC string runtime calls. The runtime
-  currently saves/restores ES at its public entries. A dedicated internal
-  calling convention and an error-exit restoration proof are needed before
-  those calls may share a residency window; the existing ABI is unchanged.
-- Extend residency to hand-written graphics and DEF SEG runtime loops where
-  the required segment can be proved across their internal control flow.
-- Verify byte-identical observable output against the genuine dialect oracles
-  in both optimizer modes. The regression fixture also compares both builds
-  through the in-tree 8086 execution model.
 
 ## Internal string-call residency
 
@@ -158,3 +150,13 @@ proved by the existing default-segment analysis. Unknown or arbitrary
 segments are barriers: POKE can otherwise overwrite rt_defseg itself or a
 saved stack word. A single access retains its ordinary ABI entry; every
 resident access preserves its volatile memory operation and order.
+
+## Validation
+
+The NUnit fixture checks exact segment-load counts, retained overrides,
+register aliases, heap switches, call and block barriers, private string
+helper references, video call runs and both optimizer settings across the
+advertised dialects. The PB35/PB36 differential fixture writes a result file
+for the existing genuine compiler harness. Run the full dialect-oracle
+matrix before merging; implementation status does not assert that every
+external toolchain was available or executed.
