@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Layout |
+| **Source** | `Emit/PostLinkLayout.cs`, `Emit/MaximumWeightedFallThrough.cs`, `Emit/Linker.cs` |
+| **Verified by** | `PostLinkLayoutTests` — competing chains, wide counts, ties, exact/greedy boundary and linked-image report |
 | **Related** | [O0364](O0364-hot-path-block-chaining.md), [O0094](O0094-branch-inversion.md), [O0406](O0406-layout-assertion-battery.md) |
 
 ## The idea
