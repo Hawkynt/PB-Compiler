@@ -35,20 +35,20 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// at least 32 elements and two whole vectors.
 /// </para>
 /// </summary>
-public static class PackedLoopVectorization {
+public static partial class PackedLoopVectorization {
 
   /// <summary>Loops shorter than this stay scalar, as they did in the direct emitter.</summary>
   private const int MinimumTrip = 8;
 
   /// <summary>Rewrites qualifying loops of <paramref name="function"/>; returns how many.</summary>
-  public static int Run(IrFunction function, int vectorBytes) {
+  public static int Run(IrFunction function, int vectorBytes, bool enableSwar = false) {
     ArgumentNullException.ThrowIfNull(function);
-    if (vectorBytes < 8 || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
+    if ((vectorBytes < 8 && !enableSwar) || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
         || function.Module is not { } module)
       return 0;
     var made = 0;
     foreach (var header in function.Blocks.ToList())
-      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes / 2))
+      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes / 2, enableSwar))
         ++made;
     return made;
   }
@@ -56,10 +56,13 @@ public static class PackedLoopVectorization {
   /// <summary>The preflight scan is a second walk over the arrays; below this many elements it does not pay.</summary>
   private const int MinimumCheckedTrip = 32;
 
-  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
-    if (MatchChecked(function, header) is { } checkedLoop)
+  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes, bool enableSwar) {
+    if (lanes >= 4 && MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
-    if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
+    var loop = lanes >= 4 ? Match(function, header) : null;
+    if (loop is null && enableSwar)
+      loop = Match(function, header, byteLanes: true);
+    if (loop is null || loop.Trip < Math.Max(MinimumTrip, loop.Kernel.StartsWith("rt_packed8_", StringComparison.Ordinal) ? 4 : lanes))
       return false;
 
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
@@ -102,7 +105,7 @@ public static class PackedLoopVectorization {
   private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
     long Trip, long ExitValue, string Kernel, Element C, Element A, Element B);
 
-  private static Loop? Match(IrFunction function, IrBasicBlock header) {
+  private static Loop? Match(IrFunction function, IrBasicBlock header, bool byteLanes = false) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
         || header.Instructions.Count != 3
         || header.Instructions[0] is not IrPhi counter || !ReferenceEquals(header.Instructions[1], compare)
@@ -118,7 +121,7 @@ public static class PackedLoopVectorization {
         || function.AddressTakenBlocks().Contains(header))
       return null;
     var predecessors = header.Predecessors.ToList();
-    if (predecessors.Count != 2 || counter.IncomingBlocks.Count != 2)
+    if (predecessors.Count != 2 || !predecessors.Contains(body) || counter.IncomingBlocks.Count != 2)
       return null;
     var preheader = predecessors.Single(p => !ReferenceEquals(p, body));
     if (preheader.Terminator is not IrBr
@@ -135,6 +138,9 @@ public static class PackedLoopVectorization {
     var trip = last - start + 1;
     if (trip <= 0 || trip > short.MaxValue)
       return null;
+
+    if (byteLanes)
+      return MatchBytes(header, preheader, body, exit, counter, compare, branch, next, start, trip, last + 1);
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
     var stores = body.Instructions.OfType<IrStore>().ToList();
