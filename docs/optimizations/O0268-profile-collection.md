@@ -90,6 +90,38 @@ and the metadata/consumer separation follows the
 [LLVM instrumentation profile format](https://llvm.org/docs/InstrProfileFormat.html).
 These are design references, not source or binary-format dependencies.
 
+## Linux native instrumentation contract
+
+**Must:** `--profile-generate <file>` builds a training executable for x86-32
+or x64. Training disables discretionary optimization, captures site identities
+before runtime definition and legalization, and instruments only surviving
+original sites. Both process exit paths flush a separate profile file;
+BASIC stdout and the exit code are unchanged. Generation and use are mutually
+exclusive, and generation is rejected for other targets and non-executables
+until their runtime collectors exist.
+
+The native writer stores a versioned raw snapshot: ASCII `PBPROF01`, a
+little-endian unsigned 32-bit byte length of a version-1 JSON site map, that
+map, and one little-endian unsigned 64-bit counter per site. The existing JSON
+map fields identify each site; their count values are distinct zero-based
+indices into the counter vector. Only actually emitted sites appear in the map.
+A native snapshot is accepted by `--profile-use` and converted to the ordinary
+`IrProfile` representation; the JSON persistence format itself is unchanged.
+Malformed lengths, duplicate indices and trailing/truncated data are rejected.
+Counters saturate. A runtime file error is best-effort collection failure,
+not a change to the BASIC program's result.
+
+**Should:** retain ordinary static heuristics for unobserved sites.
+**Could:** add merging and report conversion commands later.
+**Won't:** fabricate observations for sites introduced by legalization or
+attempt cross-source matching (O0404).
+
+Given a training executable with a branch and direct calls, when it runs,
+then its output and exit status match the uninstrumented executable and the
+profile reports the traversed sites. Given its snapshot, when the same
+source is recompiled with profile input, then the native counters are
+available through the existing IR representation.
+
 ## Still planned
 
 - `--profile-generate` CLI plumbing and target-runtime counter emission/flush for native images;
