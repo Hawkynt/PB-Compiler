@@ -590,7 +590,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0140](docs/optimizations/O0140-load-store-motion.md) | Load hoisting & store sinking | Move memory operations across provably non-aliasing ones. |
 | ⬜ | [O0141](docs/optimizations/O0141-access-clustering.md) | Access clustering | Order memory operations by address for bus, cache-line and merge behavior. |
 | ⬜ | [O0142](docs/optimizations/O0142-non-temporal-stores.md) | Non-temporal stores | Large streaming writes bypass the cache on targets that have one. |
-| ⬜ | [O0143](docs/optimizations/O0143-slp-vectorization.md) | SLP vectorization | Pack isomorphic straight-line statements, including after unrolling. |
+| ✅ | [O0143](docs/optimizations/O0143-slp-vectorization.md) | SLP vectorization | Pack adjacent independent 16-bit binary statements into full-width native SIMD kernels, including after unrolling. |
 | ⬜ | [O0144](docs/optimizations/O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization | De-interleave RGB-style data with the unpack family, operate, re-interleave. |
 | ⬜ | [O0145](docs/optimizations/O0145-vector-reduction.md) | Vector reduction | Packed accumulators plus one horizontal combine — the commonest loop shape there is. |
 | ⬜ | [O0146](docs/optimizations/O0146-vector-tail.md) | Vector tails | A runtime remainder, masked lanes, or an overlapping final vector. |
