@@ -56,6 +56,35 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenRectangularNest_ThenNativeModesPreserveOutputAndFinalCounters(Dialect dialect) {
+    const string source = """
+      10 DIM A%(31,31)
+      20 FOR I% = 0 TO 31
+      30 FOR J% = 0 TO 31
+      40 A%(I%,J%) = I% + J%
+      50 NEXT J%
+      60 NEXT I%
+      70 PRINT A%(31,31) + A%(1,2) + I% + J%
+      80 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("129"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenFixedArray_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
     const string source = """
       10 DIM A%(3)
