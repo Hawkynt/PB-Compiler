@@ -15,13 +15,10 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// in place and their counter operands are rewired.
 /// </para>
 /// <para>
-/// Memory legality is deliberately stronger than necessary. Read/read pairs do not constrain order;
-/// distinct objects are dismissed by <see cref="IrAliasAnalysis"/>. If a write may alias a different
-/// access site, this version declines. A write's own affine two-dimensional address must also be
-/// injective over the rectangular iteration domain, with adjacent starts separated by at least its
-/// access width. That proves distinct iterations cannot overlap without needing to guess a missing
-/// dependence direction. O0172 can later replace this conservative boundary with full nested
-/// direction vectors.
+/// Memory legality uses direction-constrained affine byte overlap. Distinct objects are dismissed
+/// by <see cref="IrAliasAnalysis"/>. A dependence with opposite nonzero directions in the two
+/// dimensions reverses order after interchange and blocks the transformation. Unknown facts
+/// remain conservative.
 /// </para>
 /// <para>
 /// Profitability is target-independent and layout-independent: sum the absolute byte displacement of
@@ -68,7 +65,10 @@ public static class LoopInterchange {
     IrValue Root,
     long OuterStride,
     long InnerStride,
-    int Bytes);
+    long Constant,
+    int Bytes) {
+    public IrNestedAffineAddress Affine => new(OuterStride, InnerStride, Constant, Bytes);
+  }
 
   /// <summary>Interchanges all profitable canonical nests in <paramref name="fn"/>; returns the number changed.</summary>
   public static int Run(IrFunction fn) {
@@ -315,6 +315,8 @@ public static class LoopInterchange {
       address = new(root,
         checked(total.Outer * outerCounter.Step),
         checked(total.Inner * innerCounter.Step),
+        checked(checked(total.Outer * Signed(outerCounter.Start))
+          + checked(total.Inner * Signed(innerCounter.Start)) + total.Constant),
         bytes);
       return true;
     } catch (OverflowException) {
@@ -397,35 +399,22 @@ public static class LoopInterchange {
         var second = accesses[j];
         if (!first.Writes && !second.Writes)
           continue;
-        if (IrAliasAnalysis.Alias(first.Pointer, first.AccessType, second.Pointer, second.AccessType)
-            == IrAliasResult.NoAlias)
+        if (!ReferenceEquals(first.Address.Root, second.Address.Root)) {
+          if (IrAliasAnalysis.Alias(first.Pointer, first.AccessType, second.Pointer, second.AccessType)
+              != IrAliasResult.NoAlias)
+            return false; // unknown relation between the invariant roots
           continue;
-        if (!ReferenceEquals(first.Address.Root, second.Address.Root))
-          return false;                           // may-alias roots with unknown provenance
-        if (i != j)
-          return false;                           // nested direction vectors are not implemented yet
-        if (!SelfAccessIsDisjoint(first.Address, nest.Outer.Trips, nest.Inner.Trips))
+        }
+
+        // Test both orientations: a pair is unordered here, and either site may execute first.
+        // Equal or same-sign directions retain their relative order under the permutation.
+        if (IrNestedLoopDependenceAnalysis.MayOverlap(first.Address.Affine, second.Address.Affine,
+              nest.Outer.Trips, nest.Inner.Trips, IrDependenceDirection.Less, IrDependenceDirection.Greater)
+            || IrNestedLoopDependenceAnalysis.MayOverlap(first.Address.Affine, second.Address.Affine,
+              nest.Outer.Trips, nest.Inner.Trips, IrDependenceDirection.Greater, IrDependenceDirection.Less))
           return false;
       }
     return true;
-  }
-
-  private static bool SelfAccessIsDisjoint(Address2 address, long outerTrips, long innerTrips) {
-    if (outerTrips <= 1 && innerTrips <= 1)
-      return true;
-    if (outerTrips > 1 && address.OuterStride == 0)
-      return false;
-    if (innerTrips > 1 && address.InnerStride == 0)
-      return false;
-    if (!TryGcd(address.OuterStride, address.InnerStride, out var gcd) || gcd <= 0 || address.Bytes > gcd)
-      return false;
-
-    if (address.OuterStride == 0 || address.InnerStride == 0)
-      return true;                                // the varying dimension is separated by >= width
-
-    var outerDelta = Math.Abs(address.InnerStride / gcd);
-    var innerDelta = Math.Abs(address.OuterStride / gcd);
-    return outerDelta > outerTrips - 1 || innerDelta > innerTrips - 1;
   }
 
   private static bool IsProfitable(Nest nest) {
@@ -562,18 +551,6 @@ public static class LoopInterchange {
   }
 
   private static bool IsConstant(Affine2 value) => value.Outer == 0 && value.Inner == 0;
-
-  private static bool TryGcd(long left, long right, out long gcd) {
-    gcd = 0;
-    if (left == long.MinValue || right == long.MinValue)
-      return false;
-    var a = Math.Abs(left);
-    var b = Math.Abs(right);
-    while (b != 0)
-      (a, b) = (b, a % b);
-    gcd = a;
-    return true;
-  }
 
   private static ulong Magnitude(long value)
     => value == long.MinValue ? 1UL << 63 : (ulong)Math.Abs(value);
