@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (486 and later) |
+| **Status** | ✅ Implemented for sampled hot entry conflicts in profiled x86-16 links |
 | **Stage** | Layout |
+| **Source** | `CodeGen/TargetCost.cs`, `CodeGen/CodeGenerator.Units.cs`, `Emit/InstructionCachePlacement.cs`, `Emit/PostLinkLayout.cs`, `Emit/Linker.cs` |
+| **Tests** | `InstructionCachePlacementTests` |
 | **Related** | [O0326](O0326-cache-conflict-padding.md), [O0374](O0374-hot-page-packing.md), [O0174](O0174-target-cost-models.md) |
 
 ## Specification
@@ -14,6 +16,10 @@ set must run out of ways first. Use representative target geometry (not
 host CPU detection): 486 DX unified 8 KiB / 4 ways / 16-byte lines,
 original Pentium instruction 8 KiB / 2 ways / 32-byte lines, Pentium Pro
 instruction 8 KiB / 4 ways / 32-byte lines. Earlier tiers have no model.
+
+The compiler wires this into the existing profiled linked EXE path; standalone
+EXE/COM emission and non-x86-16 backends do not use that linker. A caller of
+`Linker` supplies `UsePostLinkProfile` and `UseInstructionCachePlacement`.
 
 ### Requirements (MoSCoW)
 
