@@ -197,20 +197,25 @@ scalarization runs, then the same region proof and copy-point liveness apply.
 
 - **Must:** preserve each byte of a whole-object copy or equality, including bytes in declared
   layout gaps. Do not equate padding with a zero constant, particularly for a BYVAL input.
-- **Must:** recover top-level padding from the bound UDT layout and retain that information
+- **Must:** recover top-level and independently nested padding from the bound UDT layout and retain that information
   on the local allocation when cloning. Every local operand must agree that a proposed gap
   is padding. The ordinary non-escape and non-overlap proofs remain mandatory.
 - **Should:** represent at most 16 otherwise untyped padding bytes as independent unsigned
   byte regions, including trailing padding, so the existing scalar promotion can remove them.
   This bound avoids expanding large reserved buffers into hundreds of instructions.
 - **Won't:** fill unobserved fields, assume a layout for unknown local buffers, or scalarize
-  arbitrarily large padding regions. Nested padding not explicitly recovered remains conservative.
+  arbitrarily large padding regions. Do not recover nested gaps through overlapping fields or UNION
+  alternatives. Expand fixed arrays of nested records only when their combined padding is at most
+  16 bytes; merge adjacent proven gaps before checking coverage.
 
 Given a PB36 aligned record, when all fields and small declared gaps cover the record,
 then copies and equality scalarize. Given a BYVAL aligned record with all fields overwritten
 before whole-record equality, then only its padding bytes are loaded at entry. Given an
 unobserved field or more than 16 untyped padding bytes, then the whole operation remains
-when those bytes are observable.
+when those bytes are observable. Given a packed outer record containing an aligned inner record,
+when its independent fields are observed, then the inner padding participates in the same exact
+byte partition (including adjacent outer padding). Given an overlapping outer layout, then no
+nested gap is assumed to be padding.
 
 ## Wide and non-IEEE floating storage requirements
 
@@ -249,7 +254,7 @@ storage representation:
 - per-copy field liveness handles exact whole-object readers and writers but does not yet
   exploit partial effects of arbitrary calls or infeasible CFG paths;
 - escaping, dynamically indexed, and otherwise unproven derived aggregate addresses remain materialized;
-- larger padding regions, unobserved fields and nested gaps without explicit padding information
+- larger padding regions, unobserved fields and nested gaps through overlapping layouts
   remain byte-backed when their bytes are observable.
 
 Those are optimization opportunities, not permission to weaken the language's existing byte and
