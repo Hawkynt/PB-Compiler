@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the by-construction shape is done — [O0041](O0041-branch-layout.md)) |
+| **Status** | ✅ Implemented (static inference and SPEED trace placement) |
 | **Stage** | SSA CFG analysis / x86-16 emitter |
+| **Source** | `Ir/Analysis/IrBranchProbabilities.cs`, `Backend/MachineBlockPlacement.cs`, `Backend/InstructionSelector.cs` |
+| **Verified by** | `BranchProbabilityPlacementTests` |
+| **Gate** | Optimizer enabled, `$OPTIMIZE SPEED` |
 | **Related** | [O0041](O0041-branch-layout.md), [O0094](O0094-branch-inversion.md), [O0105](O0105-hot-cold-splitting.md), [O0274](O0274-profile-guided-code-layout.md) |
 
 ## Specification
