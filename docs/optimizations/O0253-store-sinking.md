@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — proven ordinary RAM stores, unconditional joins and dominated dedicated loop exits |
 | **Stage** | Mid-end / scheduler |
+| **Source** | `Ir/Passes/StoreSinking.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Verified by** | `StoreSinkingTests`, `IrPassManagerTests` |
 | **Related** | [O0140](O0140-load-store-motion.md), [O0118](O0118-loop-dead-store-elimination.md), [O0060](O0060-memory-ssa.md) |
 | **Split from** | [O0140](O0140-load-store-motion.md) |
 
