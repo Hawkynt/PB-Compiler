@@ -8,7 +8,7 @@ internal static class DosIrLink {
   public static bool CanCapture(IrModule module) {
     if (module.ProcedureLoweringDeclines.Count != 0
         || module.FindFunction("main") is not { IsDeclaration: false }
-        || module.Globals.Any(global => !IsPrivateCell(global)))
+        || module.Globals.Any(global => !IsUnitGlobal(global)))
       return false;
     return module.Functions.Where(function => function.Name != "main").All(IsUnitFunction);
   }
@@ -28,7 +28,9 @@ internal static class DosIrLink {
 
     entry.ClearBody();
     unit.RemoveFunction(entry);
-    foreach (var global in unit.Globals)
+    foreach (var declaration in unit.Functions.Where(function => function.IsDeclaration && function.HasNoUsers).ToArray())
+      unit.RemoveFunction(declaration);
+    foreach (var global in unit.Globals.Where(IsPrivateCell))
       global.Name = $"{_PRIVATE_PREFIX}{ordinal}.{global.Name}";
     return true;
   }
@@ -39,33 +41,48 @@ internal static class DosIrLink {
         || function.Name.StartsWith("llvm.", StringComparison.Ordinal));
 
   public static bool IsImportedCell(IrGlobalVariable global)
-    => global.Name.StartsWith(_PRIVATE_PREFIX, StringComparison.Ordinal)
-       && global is { Count: 1, IsZeroInitialized: true, HasConstantInitializer: false }
-       && IsInteger(global.ValueType);
+    => global.Name.StartsWith(_PRIVATE_PREFIX, StringComparison.Ordinal) && CellBytes(global) > 0;
+
+  public static int CellBytes(IrGlobalVariable global) {
+    if (global.Count <= 0 || !global.IsZeroInitialized || global.HasConstantInitializer)
+      return 0;
+    var type = global.ValueType;
+    var elementBytes = type.IsPointer && type.AddressSpace == 0 ? 2
+      : type.IsInteger || type.IsFloat ? (type.Bits + 7) / 8 : 0;
+    var bytes = (long)elementBytes * global.Count;
+    return bytes is > 0 and <= ushort.MaxValue ? (int)bytes : 0;
+  }
 
   private static bool IsPrivateCell(IrGlobalVariable global)
     => (global.Name.StartsWith("g.", StringComparison.Ordinal)
-        || global.Name.StartsWith("static.", StringComparison.Ordinal))
-       && global is { Count: 1, IsZeroInitialized: true, HasConstantInitializer: false }
-       && IsInteger(global.ValueType);
+        || global.Name.StartsWith("static.", StringComparison.Ordinal)
+        || global.Name.StartsWith(".dyn.", StringComparison.Ordinal))
+       && CellBytes(global) > 0;
 
-  private static bool IsInteger(IrType type)
-    => type.IsInteger && type.Bits is 1 or 8 or 16 or 32;
+  private static bool IsUnitGlobal(IrGlobalVariable global)
+    => IsPrivateCell(global)
+       || (global.Name.StartsWith(".str", StringComparison.Ordinal) && global.Bytes is not null
+           && global.ValueType.Equals(IrType.I8))
+       || (global.Name.StartsWith("rt_", StringComparison.Ordinal) && global.IsZeroInitialized
+           && !global.HasConstantInitializer);
 
   private static bool IsNearPointer(IrType type) => type.IsPointer && type.AddressSpace == 0;
 
-  private static bool IsAbiInteger(IrType type) => type.IsInteger && type.Bits is 16 or 32;
+  private static bool IsAbiParameter(IrType type)
+    => IsNearPointer(type) || type is { IsInteger: true, Bits: 16 or 32 }
+       || type is { IsIeeeFloat: true, Bits: 32 or 64 };
 
   private static bool IsUnitFunction(IrFunction function) {
-    // The unit's synthetic entry can declare runtime functions; they are unused once the entry is
-    // removed. Actual unit procedures must use the source-independent scalar ABI.
-    if (function.IsDeclaration && function.Name.StartsWith("rt_", StringComparison.Ordinal))
-      return function.HasNoUsers || function.Users.All(user => user.Parent?.Parent?.Name == "main");
-    return IsCloneable(function) && function.Convention == IrCallConvention.Basic
-       && !function.IsVarArgs
-       && (function.ReturnType.IsVoid || IsAbiInteger(function.ReturnType))
-       && function.Parameters.All(parameter => IsAbiInteger(parameter.Type) || IsNearPointer(parameter.Type))
-       && function.AllInstructions.All(IsUnitInstruction);
+    if (!IsCloneable(function))
+      return false;
+    if (function.IsDeclaration && (function.Name.StartsWith("rt_", StringComparison.Ordinal)
+        || function.Name.StartsWith("llvm.", StringComparison.Ordinal)))
+      return true;
+    return function.Convention == IrCallConvention.Basic && !function.IsVarArgs
+       && (function.ReturnType.IsVoid || IsNearPointer(function.ReturnType)
+           || function.ReturnType is { IsInteger: true, Bits: 8 or 16 or 32 }
+           || function.ReturnType is { IsIeeeFloat: true, Bits: 32 or 64 or 80 })
+       && function.Parameters.All(parameter => IsAbiParameter(parameter.Type));
   }
 
   private static bool IsCloneable(IrFunction function)
@@ -81,20 +98,4 @@ internal static class DosIrLink {
        && function.AllInstructions.All(instruction =>
          instruction.Operands.All(operand => operand is not (IrFarEntry or IrBlockAddress)));
 
-  private static bool IsUnitInstruction(IrInstruction instruction) => instruction switch {
-    IrAlloca alloca => alloca.Count == 1 && IsInteger(alloca.Allocated),
-    IrLoad load => IsInteger(load.Type) && IsNearPointer(load.Pointer.Type),
-    IrStore store => IsInteger(store.Value.Type) && IsNearPointer(store.Pointer.Type),
-    IrBinary binary => IsInteger(binary.Type),
-    IrCmp cmp => IsInteger(cmp.Lhs.Type) && IsInteger(cmp.Rhs.Type),
-    IrCast cast => IsInteger(cast.Type) && IsInteger(cast.Value.Type),
-    IrPhi phi => IsInteger(phi.Type),
-    IrSelect select => IsInteger(select.Type),
-    IrCall call => call.Callee is IrFunction callee && call.Convention == IrCallConvention.Basic
-      && !callee.Name.StartsWith("rt_", StringComparison.Ordinal)
-      && !callee.Name.StartsWith("llvm.", StringComparison.Ordinal),
-    IrRet ret => !ret.HasValue || IsInteger(ret.Value!.Type),
-    IrBr or IrCondBr or IrSwitch or IrUnreachable => true,
-    _ => false,
-  };
 }

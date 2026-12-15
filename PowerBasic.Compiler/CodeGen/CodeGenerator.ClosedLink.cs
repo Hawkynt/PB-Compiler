@@ -105,7 +105,7 @@ public sealed partial class CodeGenerator {
     if (!materialize)
       return _ProbeCell;
     if (!this._importedCells.TryGetValue(name, out var cell)) {
-      cell = (this._asm.DefineLabel(), Math.Max(1, global.ValueType.Bits / 8));
+      cell = (this._asm.DefineLabel(), DosIrLink.CellBytes(global));
       this._importedCells.Add(name, cell);
     }
     return Mem.At(cell.Label);
@@ -125,9 +125,14 @@ public sealed partial class CodeGenerator {
        && !proc.Name.Equals("main", StringComparison.OrdinalIgnoreCase)
        && !proc.Name.StartsWith("rt_", StringComparison.OrdinalIgnoreCase)
        && !proc.Name.StartsWith("thk_", StringComparison.OrdinalIgnoreCase)
-       && (!proc.IsFunction || IsClosedScalar(proc.ReturnType))
-       && proc.Parameters.All(parameter => !parameter.Seg && IsClosedScalar(parameter.Type));
+       && (!proc.IsFunction || IsClosedReturn(proc.ReturnType))
+       && proc.Parameters.All(parameter => !parameter.Seg && IsClosedParameter(parameter.Type));
 
-  private static bool IsClosedScalar(PbType? type)
-    => type is ScalarType { IsFloat: false, ByteSize: 2 or 4 };
+  private static bool IsClosedReturn(PbType? type)
+    => type is StringType or ScalarType { ByteSize: 1 or 2 or 4 }
+       or ScalarType { IsFloat: true, ByteSize: 8 or 10 };
+
+  private static bool IsClosedParameter(PbType type)
+    => type is StringType or UdtType or ArrayType or ScalarType { ByteSize: 1 or 2 or 4 }
+       or ScalarType { IsFloat: true, ByteSize: 8 };
 }

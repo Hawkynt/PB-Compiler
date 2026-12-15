@@ -5596,7 +5596,8 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private static string? SegmentCellOf(IrType type) => type.IsFarPointer ? "rt_arrseg" : null;
   private static bool IsAddressableGlobal(IrGlobalVariable global)
-    => global.Name.StartsWith("g.", System.StringComparison.Ordinal)
+    => DosIrLink.IsImportedCell(global)
+       || global.Name.StartsWith("g.", System.StringComparison.Ordinal)
        || global.Name.StartsWith("static.", System.StringComparison.Ordinal)
        || global.Name.StartsWith("rt_", System.StringComparison.Ordinal)
        // the IR's own DATA pool and read cursor, emitted beside the direct emitter's pair rather

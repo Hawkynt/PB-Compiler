@@ -70,18 +70,25 @@ internal static class IrLinkTimeInlining {
 
   private static bool IsScalar(IrType type) => type.IsInteger && type.Bits is >= 1 and <= 32;
 
+  // PowerBASIC's integer expression may be promoted to x87 before the assignment narrows it.
+  // Keep the source's exact intermediate and rounding cast, rather than inventing integer wrap.
+  private static bool IsNumeric(IrType type)
+    => IsScalar(type) || type is { IsIeeeFloat: true, Bits: 32 or 64 or 80 };
+
   private static bool IsIndependentInstruction(IrInstruction instruction) {
-    if (!instruction.Operands.All(o => o is IrArgument or IrInstruction or IrConstantInt))
+    if (!instruction.Operands.All(o => o is IrArgument or IrInstruction or IrConstantInt or IrConstantFloat))
       return false;
     return instruction switch {
-      IrAlloca a => a.Count == 1 && a.EnvRole == ClosureEnvRole.None && IsScalar(a.Allocated),
-      IrLoad load => load.Pointer is IrAlloca && IsScalar(load.Type),
-      IrStore store => store.Pointer is IrAlloca && IsScalar(store.Value.Type),
-      IrBinary binary => IsScalar(binary.Type) && binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub
-        or IrBinaryOp.Mul or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor,
-      IrCmp cmp => IsScalar(cmp.Lhs.Type) && IsScalar(cmp.Rhs.Type),
-      IrCast cast => IsScalar(cast.Type) && IsScalar(cast.Value.Type),
-      IrSelect select => IsScalar(select.Type),
+      IrAlloca a => a.Count == 1 && a.EnvRole == ClosureEnvRole.None && IsNumeric(a.Allocated),
+      IrLoad load => load.Pointer is IrAlloca && IsNumeric(load.Type),
+      IrStore store => store.Pointer is IrAlloca && IsNumeric(store.Value.Type),
+      IrBinary binary => IsNumeric(binary.Type) && binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub
+        or IrBinaryOp.Mul or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor
+        or IrBinaryOp.FAdd or IrBinaryOp.FSub or IrBinaryOp.FMul,
+      IrFNeg neg => IsNumeric(neg.Type),
+      IrCmp cmp => IsNumeric(cmp.Lhs.Type) && IsNumeric(cmp.Rhs.Type),
+      IrCast cast => IsNumeric(cast.Type) && IsNumeric(cast.Value.Type),
+      IrSelect select => IsNumeric(select.Type),
       IrRet ret => ret.HasValue && IsScalar(ret.Value!.Type),
       _ => false,
     };

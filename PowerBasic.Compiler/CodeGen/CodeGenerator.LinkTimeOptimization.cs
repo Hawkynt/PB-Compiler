@@ -57,7 +57,11 @@ public sealed partial class CodeGenerator {
         continue;
       // Complete snapshots still contain memory-form locals; derive a leaf summary for mixed links.
       if (summary.FindFunction("main") is not null) {
-        var bytes = IrLinkTimeInlining.Capture(summary, [declaration.Name]);
+        var source = summary.Functions.FirstOrDefault(function => function.Name.Equals(declaration.Name,
+          StringComparison.OrdinalIgnoreCase));
+        if (source is null)
+          continue;
+        var bytes = IrLinkTimeInlining.Capture(summary, [source.Name]);
         if (bytes.Length == 0)
           continue;
         summary = IrUnitFile.Read(bytes);

@@ -224,9 +224,9 @@ public sealed class RoutedUnitTests {
       bool inLibrary, bool optimize) {
     const string first = """
       $COMPILE UNIT
+      DIM SHARED n%
       DECLARE FUNCTION BumpB%(BYVAL x%)
       FUNCTION BumpA%(BYVAL x%)
-        STATIC n%
         n% = n% + x%
         BumpA% = n% + BumpB%(x%)
       END FUNCTION
@@ -236,8 +236,8 @@ public sealed class RoutedUnitTests {
       """;
     const string second = """
       $COMPILE UNIT
+      DIM SHARED n%
       FUNCTION BumpB%(BYVAL x%)
-        STATIC n%
         n% = n% + 2 * x%
         BumpB% = n%
       END FUNCTION
