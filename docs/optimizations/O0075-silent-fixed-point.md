@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the FOR-counter case is done — [O0037](O0037-fixed-point-for-counters.md)) |
+| **Status** | 🟡 Partial — exact dyadic SSA chains and simple counted accumulators; broader inference and oracle verification remain |
 | **Stage** | Mid-end analysis + emitter |
+| **Source** | `Ir/Passes/SilentFixedPoint.cs`, `IrMiddleEndPipeline.Standard` |
+| **Gate** | `--optimize` |
+| **Verified by** | `SilentFixedPointTests`, `IrPassObservableEquivalenceTests`, `tests/diff/FIXPOINT.BAS` |
 | **Related** | [O0037](O0037-fixed-point-for-counters.md), [O0012](O0012-float-demotion.md), [O0016](O0016-value-fact-analysis.md) |
 
 ## The idea
