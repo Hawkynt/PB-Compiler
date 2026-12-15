@@ -2,7 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — call-free register regions, with conservative fallback |
+| **Source** | `Backend/Spiller.CallRegions.cs`, `Backend/LinearScanAllocator.cs`, `Backend/InstructionSelector.cs` |
+| **Gate** | `--optimize` and 386+ x86-16 |
+| **Verified by** | `O0264LiveRangeSplittingTests`, `BackendErrorHandlerTests`, dialect differential suites |
 | **Stage** | Register allocation |
 | **Related** | [O0176](O0176-register-pressure-scheduling.md), [O0058](O0058-386-register-allocation.md), [O0087](O0087-rematerialization.md) |
 | **Split from** | [O0176](O0176-register-pressure-scheduling.md) |
