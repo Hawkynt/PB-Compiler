@@ -109,6 +109,39 @@ LLVM likewise exposes a configurable aggregate-expansion limit, although LLVM
 24's `ArgumentPromotionPass` constructor currently defaults `MaxElements` to two
 (the source-file overview still describes the historical three-operand default).
 
+## Extension requirements (issue #392)
+
+Must:
+- Preserve the closed ABI, all-call-site extent and BYREF mod/ref proofs. A
+  dynamic GEP is eligible only when its whole proven displacement interval
+  fits the concrete object, including the selected fields or full BYVAL copy.
+- Recover a pointer loaded from an unescaped local pointer cell with a unique
+  preceding store in the same block and no intervening memory definition.
+  Pointer selections may merge proven offsets of the same object.
+- Recognize constant typed field GEPs and fixed-size typed aggregate storage
+  when their byte extent is target-independent. Never guess pointer width.
+- For nonvolatile LLVM memcpy/memset declarations, use their destination and
+  constant byte count to reject overlapping writes but permit disjoint writes.
+  Unknown external effects and device memory remain barriers.
+- Delegate the scalar expansion budget to the existing call cost model;
+  preserve three pieces as the targetless default. Native targets price
+  scalar storage in machine-width units and respect the size/speed objective.
+
+Given a bounded dynamic actual, when every possible field read fits, then
+the signature and all visible calls are rewritten; given one out-of-bounds
+alternative, then the signature remains unchanged. Given a local pointer
+reload with a unique reaching definition, then the same proof applies.
+Given a disjoint nonvolatile memory intrinsic, then BYREF promotion is
+allowed; overlapping or volatile writes decline. Given a typed field with
+known storage size, then the correct byte offset is used. Given a target
+budget that rejects the pieces, then no signature change occurs.
+
+Should: extend provenance only where the IR proves identity, extent and
+address space; keep unsupported integer/pointer casts, explicit segment:offset
+addresses, unknown loads and target-dependent descriptor layouts conservative.
+Could: improve precision through richer reaching-definition and range facts.
+Won't: implement writable aggregate return-channel reconstruction here (O0281).
+
 ## Still planned
 
 - Pointer provenance through dynamic GEPs, loaded pointers, integer/pointer
