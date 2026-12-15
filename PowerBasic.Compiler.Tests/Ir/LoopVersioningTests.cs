@@ -47,7 +47,7 @@ public sealed class LoopVersioningTests {
     }
   }
 
-  private static (IrFunction Function, IrLoad Load, IrStore Store) RuntimeAliasingLoop(bool repeatLoad = false) {
+  private static (IrFunction Function, IrLoad Load, IrStore Store) RuntimeAliasingLoop(bool repeatLoad = false, bool checkAlignment = false, bool headerRead = false) {
     var source = new IrArgument(IrType.Ptr, 0, "source");
     var destination = new IrArgument(IrType.Ptr, 1, "destination");
     var limit = new IrArgument(IrType.I16, 2, "limit");
@@ -60,6 +60,11 @@ public sealed class LoopVersioningTests {
 
     entry.Append(new IrBr(header));
     var counter = header.AppendPhi(new IrPhi(IrType.I16) { Name = "i" });
+    if (headerRead) {
+      var headerOffset = header.Append(new IrBinary(IrBinaryOp.Mul, counter, new IrConstantInt(IrType.I16, 2)));
+      var headerAddress = header.Append(new IrGep(source, headerOffset));
+      header.Append(new IrLoad(IrType.I16, headerAddress));
+    }
     var inRange = header.Append(new IrCmp(IrCmpPred.Sle, counter, limit));
     header.Append(new IrCondBr(inRange, body, exit));
 
@@ -73,7 +78,15 @@ public sealed class LoopVersioningTests {
     var store = body.Append(new IrStore(load, destinationAddress));
     if (repeatLoad)
       body.Append(new IrLoad(IrType.I16, sourceAddress));
-    body.Append(new IrBr(latch));
+    if (checkAlignment) {
+      var address = body.Append(new IrCast(IrCastOp.PtrToInt, sourceAddress, IrType.U16));
+      var masked = body.Append(new IrBinary(IrBinaryOp.And, address, new IrConstantInt(IrType.U16, 1)));
+      var aligned = body.Append(new IrCmp(IrCmpPred.Eq, masked, new IrConstantInt(IrType.U16, 0)));
+      var unaligned = fn.CreateBlock("unaligned");
+      unaligned.Append(new IrBr(latch));
+      body.Append(new IrCondBr(aligned, latch, unaligned));
+    } else
+      body.Append(new IrBr(latch));
 
     var next = latch.Append(new IrBinary(
       IrBinaryOp.Add,
@@ -509,6 +522,29 @@ public sealed class LoopVersioningTests {
     Assert.That(!EvaluateGuard(chooser.Condition, arguments).IsZero, Is.EqualTo(expectedFast));
     Assert.That(ErrorGuards(fn, 6, fast: true).Single().Condition, Is.TypeOf<IrConstantInt>());
     Assert.That(ErrorGuards(fn, 6, fast: false).Single().Condition, Is.TypeOf<IrBinary>());
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+  [Test]
+  public void FastMemory_GivenAlignmentComparison_ThenOnlyFastBranchIsSpecialized() {
+    var (fn, originalLoad, _) = RuntimeAliasingLoop(checkAlignment: true);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var fastBody = fn.Blocks.Single(block => block.Label.StartsWith("ver.fast.loop.body", StringComparison.Ordinal));
+    var fastBranch = (IrCondBr)fastBody.Terminator!;
+    var fallbackBranch = (IrCondBr)originalLoad.Parent!.Terminator!;
+    Assert.That(fastBranch.Condition, Is.TypeOf<IrConstantInt>());
+    Assert.That(((IrConstantInt)fastBranch.Condition).IsZero, Is.False);
+    Assert.That(fallbackBranch.Condition, Is.TypeOf<IrCmp>());
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void FastMemory_GivenHeaderAccess_ThenNoBodyRangeProofIsAttachedToIt() {
+    var (fn, _, _) = RuntimeAliasingLoop(headerRead: true);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var fastHeader = fn.Blocks.Single(block => block.Label.StartsWith("ver.fast.loop.head", StringComparison.Ordinal));
+    var load = fastHeader.Instructions.OfType<IrLoad>().Single();
+    Assert.That(LoopVersioningMemoryFacts.NoAliasGroupOf(load), Is.Zero);
+    Assert.That(LoopVersioningMemoryFacts.AlignmentOf(load), Is.EqualTo(1));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 }
