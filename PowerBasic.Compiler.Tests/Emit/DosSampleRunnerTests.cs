@@ -65,10 +65,20 @@ public sealed class DosSampleRunnerTests {
 
   [Test]
   public void Compile_GivenRunnerWithoutMap_ThenRejects() {
-    var stderr = new StringWriter();
-    Assert.That(Driver.Run(["--sample-launcher", "SAMPLE.EXE", "HELLO.BAS"], new StringWriter(), stderr),
-      Is.EqualTo(1));
-    Assert.That(stderr.ToString(), Does.Contain("--sample-launcher"));
+    var dir = Path.Combine(Path.GetTempPath(), "pbc-runner-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    try {
+      var source = Path.Combine(dir, "HELLO.BAS");
+      var runner = Path.Combine(dir, "SAMPLE.EXE");
+      File.WriteAllText(source, "$COMPILE EXE\nEND 6\n");
+      var stderr = new StringWriter();
+      Assert.That(Driver.Run(["--dialect", "pb36", "--sample-launcher", runner, source],
+        new StringWriter(), stderr), Is.EqualTo(1));
+      Assert.That(stderr.ToString(), Does.Contain("--sample-launcher").And.Contain("--sample-map"));
+      Assert.That(File.Exists(runner), Is.False);
+    } finally {
+      Directory.Delete(dir, recursive: true);
+    }
   }
 
   private static MemoryStream Capture(string hash, ushort segment, ushort count, ushort[] ips) {
