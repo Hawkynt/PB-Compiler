@@ -50,8 +50,27 @@ public sealed partial class DosRuntime {
     this.MemSet = asm.MarkLabel("rt_memset");
     asm.Push(Reg.ES);
     asm.Mov(Reg.ES, Reg.BX);
-    asm.Rep();
-    asm.Stosb();
+    if (this.Use32BitFastPath) {
+      // Only a zero byte may be widened by the zero-fill helper. Preserve the accumulator and
+      // flags, which the original byte-string operation leaves untouched.
+      var nonzero = asm.DefineLabel();
+      var filled = asm.DefineLabel();
+      asm.Pushf();
+      asm.Test(Reg.AL, Reg.AL);
+      asm.Jnz(nonzero);
+      asm.Push(Reg.EAX);
+      this.EmitRepStosbZeroWidened(asm);
+      asm.Pop(Reg.EAX);
+      asm.Jmp(filled);
+      asm.MarkLabel(nonzero);
+      asm.Rep();
+      asm.Stosb();
+      asm.MarkLabel(filled);
+      asm.Popf();
+    } else {
+      asm.Rep();
+      asm.Stosb();
+    }
     asm.Pop(Reg.ES);
     asm.Ret();
   }
