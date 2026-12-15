@@ -3,6 +3,43 @@ using PowerBasic.Compiler.Asm;
 namespace PowerBasic.Compiler.Runtime;
 
 public sealed partial class DosRuntime {
+  // The format differs by mode, but neither sprite operation may clip.
+  private static void EmitValidateGetBounds(Assembler asm, Label invalid) {
+    EmitGraphicsDimensions(asm);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gbx1")), (Imm)0);
+    asm.Jl(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gbx2")), Reg.CX);
+    asm.Jge(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gby1")), (Imm)0);
+    asm.Jl(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gby2")), Reg.DX);
+    asm.Jge(invalid);
+  }
+
+  private static void EmitValidatePutBounds(Assembler asm, Label invalid) {
+    EmitGraphicsDimensions(asm);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gpw")), (Imm)0);
+    asm.Je(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gpw")), Reg.CX);
+    asm.Ja(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gph")), (Imm)0);
+    asm.Je(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gph")), Reg.DX);
+    asm.Ja(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gx1")), (Imm)0);
+    asm.Jl(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gy1")), (Imm)0);
+    asm.Jl(invalid);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gx1")));
+    asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gpw")));
+    asm.Cmp(Reg.AX, Reg.CX);
+    asm.Ja(invalid);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gy1")));
+    asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gph")));
+    asm.Cmp(Reg.AX, Reg.DX);
+    asm.Ja(invalid);
+  }
+
   /// <summary>
   /// Four-plane GET uses the existing mode-12 image representation:
   /// [width in pixels:word][height:word], then, for each scanline, one
@@ -56,15 +93,7 @@ public sealed partial class DosRuntime {
 
     // GET never clips. Microsoft BASIC raises Error 5 when the requested
     // rectangle is not wholly inside the current graphics area.
-    EmitGraphicsDimensions(asm);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gbx1")), (Imm)0);
-    asm.Jl(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gbx2")), Reg.CX);
-    asm.Jge(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gby1")), (Imm)0);
-    asm.Jl(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gby2")), Reg.DX);
-    asm.Jge(invalid);
+    EmitValidateGetBounds(asm, invalid);
     asm.Jmp(valid);
     asm.MarkLabel(invalid);
     asm.Mov(Reg.AX, (Imm)5);
@@ -339,27 +368,7 @@ public sealed partial class DosRuntime {
 
     // PUT does not clip either. Reject malformed dimensions and any placement
     // that would make even one source pixel land outside the physical surface.
-    EmitGraphicsDimensions(asm);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gpw")), (Imm)0);
-    asm.Je(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gpw")), Reg.CX);
-    asm.Ja(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gph")), (Imm)0);
-    asm.Je(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gph")), Reg.DX);
-    asm.Ja(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gx1")), (Imm)0);
-    asm.Jl(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gy1")), (Imm)0);
-    asm.Jl(invalid);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gx1")));
-    asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gpw")));
-    asm.Cmp(Reg.AX, Reg.CX);
-    asm.Ja(invalid);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gy1")));
-    asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gph")));
-    asm.Cmp(Reg.AX, Reg.DX);
-    asm.Ja(invalid);
+    EmitValidatePutBounds(asm, invalid);
     asm.Jmp(valid);
     asm.MarkLabel(invalid);
     asm.Mov(Reg.AX, (Imm)5);

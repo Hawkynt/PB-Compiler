@@ -423,6 +423,7 @@ public sealed partial class DosRuntime {
       var colLoop = asm.DefineLabel();
       var nextRow = asm.DefineLabel();
       var rowsDone = asm.DefineLabel();
+      var invalid = asm.DefineLabel();
       var xOrdered = asm.DefineLabel();
       var yOrdered = asm.DefineLabel();
       asm.Push(Reg.AX);
@@ -452,6 +453,7 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_gby1")), Reg.AX);
       asm.Mov(Mem.Word(asm.Lbl("rt_gby2")), Reg.BX);
 
+      EmitValidateGetBounds(asm, invalid);
       asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_gbufseg")));
       asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_gbufofs")));
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gbx2")));
@@ -493,6 +495,10 @@ public sealed partial class DosRuntime {
       asm.Pop(Reg.BX);
       asm.Pop(Reg.AX);
       asm.Ret();
+      asm.MarkLabel(invalid);
+      asm.Mov(Reg.AX, (Imm)5);
+      asm.Call(this.Raise);
+      asm.Jmp(rowsDone);
     }
     this.EmitPlanarGet(asm, planarGet);
 
@@ -503,6 +509,7 @@ public sealed partial class DosRuntime {
       var colLoop = asm.DefineLabel();
       var nextRow = asm.DefineLabel();
       var rowsDone = asm.DefineLabel();
+      var invalid = asm.DefineLabel();
       var combined = asm.DefineLabel();
       var doPreset = asm.DefineLabel();
       var doAnd = asm.DefineLabel();
@@ -520,10 +527,13 @@ public sealed partial class DosRuntime {
       asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_gbufseg")));
       asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_gbufofs")));
       asm.Mov(Reg.AX, Mem.Word(Reg.DI).Seg(Reg.ES));
+      asm.Test(Reg.AX, (Imm)7);
+      asm.Jnz(invalid);
       asm.Shr(Reg.AX, 3);                               // bits back to pixels
       asm.Mov(Mem.Word(asm.Lbl("rt_gpw")), Reg.AX);
       asm.Mov(Reg.AX, Mem.Word(Reg.DI, 2).Seg(Reg.ES));
       asm.Mov(Mem.Word(asm.Lbl("rt_gph")), Reg.AX);
+      EmitValidatePutBounds(asm, invalid);
       asm.Add(Reg.DI, (Imm)4);
 
       asm.Xor(Reg.SI, Reg.SI);                          // SI = row within the sprite
@@ -591,6 +601,10 @@ public sealed partial class DosRuntime {
       asm.Pop(Reg.BX);
       asm.Pop(Reg.AX);
       asm.Ret();
+      asm.MarkLabel(invalid);
+      asm.Mov(Reg.AX, (Imm)5);
+      asm.Call(this.Raise);
+      asm.Jmp(rowsDone);
     }
     this.EmitPlanarPut(asm, planarPut);
 
