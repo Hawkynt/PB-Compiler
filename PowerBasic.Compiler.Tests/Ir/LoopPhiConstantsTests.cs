@@ -1,5 +1,9 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -93,4 +97,35 @@ public sealed class LoopPhiConstantsTests {
     else
       Assert.That(loop.Successors, Does.Not.Contain(loop));
   }
+
+  [TestCaseSource(nameof(_dialects))]
+  public void Run_GivenPortableLoopProgram_ThenBothOptimizerModesPrintIdenticalBytes(Dialect dialect) {
+    const string source = """
+      10 B% = 5
+      20 S% = 0
+      30 FOR I% = 1 TO 6
+      40 S% = S% + B%
+      50 NEXT I%
+      60 S% = S% + 1
+      70 IF B% < 0 THEN 60
+      80 PRINT S%
+      90 END
+      """;
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, "emit: " + string.Join("; ", generator.Errors));
+      var result = Cpu8086.Run(image);
+      Assert.That(result.ExitCode, Is.Zero);
+      return result.Output;
+    }
+
+    var baseline = Run(false);
+    Assert.That(baseline.Trim(), Is.EqualTo("31"));
+    Assert.That(Run(true), Is.EqualTo(baseline));
+  }
+
+  private static readonly Dialect[] _dialects = Enum.GetValues<Dialect>();
 }
