@@ -84,6 +84,27 @@ public sealed class LayoutAwareInliningTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [Test]
+  public void Run_GivenDefaultGeometryAndManyUnprofiledCopies_ThenGrowthEventuallyStopsInlining() {
+    var module = BuildCallee(out var callee, bodyInstructions: 40);
+    var calls = Enumerable.Range(0, 20).Select(i => AddCaller(module, callee, $"caller{i}", 0)).ToArray();
+
+    var inlined = Inliner.Run(module);
+
+    Assert.That(inlined, Is.GreaterThan(0).And.LessThan(calls.Length));
+    Assert.That(calls.Count(call => call.Parent is null), Is.EqualTo(inlined));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Run_GivenExtremeGeometry_ThenLargeCostsDoNotWrap() {
+    var (module, call) = BuildSingleCall(0);
+
+    Assert.That(Inliner.Run(module, optimizeForSpeed: true, callEdgeCount: _ => ulong.MaxValue,
+      layout: new(int.MaxValue, 1, 1)), Is.Zero);
+    Assert.That(call.Parent, Is.Not.Null);
+  }
+
   [TestCase(0, 64, 4096)]
   [TestCase(4, 0, 4096)]
   [TestCase(4, 64, 0)]
