@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — single-entry diagnostic regions; production O0104 probability integration remains planned |
+| **Status** | 🟡 Partial — probability-driven region relocation; verification pending |
 | **Source** | [`MachineBranchCleanup.SplitColdBlocks`](../../PowerBasic.Compiler/Backend/MachineBranchCleanup.cs) |
 | **Tests** | [`MachineColdBlockSplittingTests`](../../PowerBasic.Compiler.Tests/Backend/MachineColdBlockSplittingTests.cs) |
 | **Stage** | Assembler layout |
@@ -34,7 +34,7 @@ NEXT
 
 Late machine branch cleanup recognizes known runtime diagnostics on exactly one
 side of a conditional guard. Forward, single-entry, explicitly terminated
-blocks along an exclusive linear arm move to the procedure tail; shared joins
+blocks along an exclusive arm move to the procedure tail; shared joins
 stay in place. The explicit edge-probability overload instead uses normalized
 estimates (cold at most 20%, hot at least 80%) and declines missing estimates. The guard keeps its original branch targets,
 or inverts its condition when the old fall-through was the cold arm. Block
@@ -47,11 +47,22 @@ arms, indirect control flow, inline assembly and address-taken blocks alone.
 The focused fixture checks layout, both branch outcomes, long and short
 encodings, optimizer gating and dialect-wide output comparison.
 
-## Still planned
+## Region and probability contract
 
-Production consumption of O0104's edge probability analysis (not yet on
-main; see PR #724), and arbitrary branching cold regions. Genuine vintage-oracle validation is
-required in the full differential tier.
+The selector projects O0104's SSA edge probabilities onto the actual machine
+block that exits each source block. The shared `IrBranchProbabilities` analysis
+from PR #724 is reused verbatim so this branch builds independently of its merge.
+No probabilities are attached to opaque control flow. A missing or neutral
+estimate does not designate a production cold edge.
+
+A cold region consists of the reachable blocks of its rare successor that are
+not reachable from the hot successor without crossing the guard, and have no
+external predecessor except the guard at the region entry. Branching regions
+and internal joins are allowed; shared joins, the function entry and backward
+edges to the guard stay outside. Only explicit transfers or verified
+fallthroughs may be moved. A changed cold fallthrough may be repaired with an
+explicit jump; a changed hot fallthrough must be the invertible guard. Preserve
+the cold partition in later jump-target placement.
 
 ## Integration considerations
 
@@ -68,21 +79,21 @@ required in the full differential tier.
 
 - **Must:** identify a rare arm from a two-successor machine CFG guard using
   known error/termination or diagnostic runtime calls (not arbitrary user
-  procedure names). A single-entry cold block or exclusive linear region is moved behind the hot body,
+  procedure names). A single-entry cold block or exclusive region is moved behind the hot body,
   keeping the procedure entry, labels, instruction order within each block and
   CFG successor sets unchanged.
 - **Must:** never introduce a new hot-path jump. If the preceding block falls
   into the cold arm, the guard must be invertible to fall into its other arm
-  instead. Otherwise leave the layout alone. A cold block must already end in
-  an explicit transfer; never move a block that depends on its old neighbour.
+  instead. Otherwise leave the layout alone. Every fallthrough must still reach its original destination; a cold exit may
+  gain an explicit jump to that destination.
 - **Must:** decline opaque inline assembly and address-taken block operands.
   Apply the move in optimized x86 machine layout, before branch straightening
   and assembler jump relaxation; the unoptimized path is unchanged.
 - **Should:** preserve relative order within hot and cold groups, make repeated
   late cleanup safe, and accept explicit edge probabilities (cold ≤ 20%, hot ≥ 80%)
-  without guessing missing edges. An exclusive region follows single-successor
-  links while each next block has exactly one predecessor; a shared join stays hot.
-- **Could:** wire O0104's probability producer into that interface once available on main.
+  without guessing missing edges. An exclusive region may branch and rejoin internally; a shared hot/cold join
+  stays hot. The selector supplies O0104's estimates to the late pass.
+- **Could:** extend static estimates with measured profile data.
 - **Won't:** outline a new function or section, invent a profile, or duplicate
   cold instructions.
 
@@ -90,8 +101,10 @@ Given a conditional guard, a diagnostic arm and a normal continuation, when
 optimized machine layout runs, then the diagnostic follows the normal body and
 both original branch outcomes still reach their original labels. Given an
 implicit fall-through into that arm, the inverse condition must target the
-cold arm and the hot arm must become the fall-through. Given an exclusive multi-block diagnostic arm, its blocks move in original
-order without moving the shared join. Given an explicit probability map, only
+cold arm and the hot arm must become the fall-through. Given an exclusive branching cold arm, its blocks move in original
+order without moving the shared join. Given an optimized SSA guard with a biased
+edge, the production selector and late layout relocate the arm without a manually
+provided probability map. Given an explicit probability map, only
 strongly biased guards qualify. Given an ambiguous or opaque CFG, layout must
 remain unchanged. Given a diagnostic arm beyond short
 branch range, the assembler must encode a valid long branch.
