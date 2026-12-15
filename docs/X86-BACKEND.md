@@ -2565,6 +2565,11 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   zero to the end counterclockwise. Include both endpoints, retain the center
   as the graphics cursor, and clip using the ordinary pixel path. This follows
   the circular angle domain of the Microsoft QuickBASIC 4.5 Language Reference.
+- **Must:** A negative explicit CIRCLE start or end angle requests a solid
+  radius from the center to the corresponding arc endpoint. Use its absolute
+  magnitude for the angle itself, and do not draw a radius for a positive
+  endpoint or signed zero. Both radii obey the same clipping and aspect
+  rules as the arc; leave the cursor at the center.
 - **Should:** Implement full CIRCLE aspect and DRAW/STEP window semantics,
   exact historical text attribute/key-line behavior and remaining historical
   error behavior.
