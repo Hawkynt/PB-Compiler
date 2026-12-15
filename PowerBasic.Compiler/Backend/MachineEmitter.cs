@@ -145,6 +145,10 @@ public sealed class MachineEmitter {
   /// for the 486+ SPEED objective; placing the pad before the label means it runs on entry, not on
   /// each back-edge.
   /// </param>
+  /// <param name="allowLeafRegisterSaveElision">
+  /// The source has no opaque frame state; optimized leaf code may prove frame elision independently
+  /// of the middle-end request, after all machine rewrites.
+  /// </param>
   /// <param name="allowFrameElision">
   /// The optimized IR proved that the function owns no fixed local stack storage. The emitter still
   /// re-checks the final machine function and target ABI before acting on that proof.
@@ -171,7 +175,8 @@ public sealed class MachineEmitter {
     // last reference to an alloca that was still present in the IR.
     var elideFrame = CanElideFrame(function, emitter._frameBytes, spills.Count == 0
       && (allowFrameElision || allowLeafRegisterSaveElision && onReturn is null
-        && MachineOptimizationState.IsMarked(function) && IsLeafWithoutStackRegisterUse(function, allocation)));
+        && emitter._frameBytes == 0 && MachineOptimizationState.IsMarked(function)
+        && IsLeafWithoutStackRegisterUse(function, allocation)));
     bool FromStack((int VirtualId, int ArgumentIndex, int ByteDelta) load)
       => !direct || load.ArgumentIndex >= registerParameters;
     var loadArgumentsThroughFrame = elideFrame && (function.HasArgumentPlan
@@ -395,7 +400,7 @@ public sealed class MachineEmitter {
   }
 
   private static bool IsStackRegister(Reg register)
-    => register is Reg.BP or Reg.EBP or Reg.SP or Reg.ESP;
+    => register is Asm.Reg.BP or Asm.Reg.EBP or Asm.Reg.SP or Asm.Reg.ESP;
 
   /// <summary>
   /// Finds loop headers from machine layout: a successor at or before its predecessor is a backward

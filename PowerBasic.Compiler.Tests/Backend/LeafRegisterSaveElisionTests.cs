@@ -15,7 +15,7 @@ public sealed class LeafRegisterSaveElisionTests {
     var source = new IrFunction("leaf", IrType.I16, parameter ? [argument] : []);
     var entry = source.CreateBlock("entry");
     var local = entry.Append(new IrAlloca(IrType.I16));
-    var result = liveSlot ? (IrValue)entry.Append(new IrLoad(IrType.I16, local))
+    IrValue result = liveSlot ? entry.Append(new IrLoad(IrType.I16, local))
       : parameter ? argument : new IrConstantInt(IrType.I16, 42);
     entry.Append(new IrRet(result));
     Assert.That(FrameElision.IsCandidate(source), Is.False, "O0070 cannot prove the surviving IR alloca");
@@ -118,6 +118,32 @@ public sealed class LeafRegisterSaveElisionTests {
       Assert.That(bytes, Does.Not.Contain((byte)(0x50 + index.Index())));
       Assert.That(bytes, Does.Not.Contain((byte)(0x58 + index.Index())));
     });
+  }
+
+  [TestCase(Reg.BP)]
+  [TestCase(Reg.SP)]
+  public void Emit_GivenExplicitStackRegisterRead_ThenKeepsBp(Reg register) {
+    var product = Lower(true);
+    product.Function.Blocks[0].Instructions.Insert(0, new MInstr(MOpcode.Mov,
+      [new MOperand.Register(MReg.Physical_(Reg.SI)), new MOperand.Register(MReg.Physical_(register))],
+      new MInstrEffect([0], [1], false, false, false, false)));
+    var asm = new Assembler();
+    Emit(asm, product, [], 0);
+
+    Assert.That(asm.ToArray()[0], Is.EqualTo(0x55));
+  }
+
+  [Test]
+  public void Emit_GivenBpRelativeAddress_ThenKeepsBp() {
+    var product = Lower(true);
+    product.Function.Blocks[0].Instructions.Insert(0, new MInstr(MOpcode.Mov,
+      [new MOperand.Register(MReg.Physical_(Reg.SI)),
+        new MOperand.Memory(MReg.Physical_(Reg.BP), null, 1, 4, MRegSize.Word)],
+      new MInstrEffect([0], [], false, false, true, false)));
+    var asm = new Assembler();
+    Emit(asm, product, [], 0);
+
+    Assert.That(asm.ToArray()[0], Is.EqualTo(0x55));
   }
 
   [Test]
