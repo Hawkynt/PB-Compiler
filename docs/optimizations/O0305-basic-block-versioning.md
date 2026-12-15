@@ -246,16 +246,21 @@ bounded region rewrite.
 The default limit remains four blocks and 32 instructions per copy. SIZE limits
 the search to two blocks and 16 instructions. A measured guard with at least
 1024 edge traversals and a dominant outcome (at least 90%) may search six blocks
-and 48 instructions, or eight blocks and 64 instructions if the target has a
-vector width above one byte or a branch misprediction penalty of at least four
-cycles. Only the measured dominant outcome may justify exceeding the default
-budget, and it must independently prove a guard. A profile never supplies a
+and 48 instructions. The upper tier of eight blocks and 64 instructions needs
+a branch misprediction penalty of at least four cycles, an exact access-pointer
+alignment guard meeting the target vector width, or a provable new word-operation
+or integer-phi storage narrowing opportunity on the selected context. A vector
+width alone is not evidence that an access benefits. Only the measured dominant
+outcome may justify exceeding the default budget, and it must independently
+prove a guard. A profile never supplies a
 semantic fact. The enlarged candidate retains the other outcome as fallback.
 
 Given a large join whose measured dominant outcome proves a later comparison,
 when versioning runs with a non-SIZE objective, then a bounded hot copy is
 allowed. Given no profile, insufficient samples, a cold profitable outcome, or
-SIZE, then the larger candidate is rejected.
+SIZE, then the larger candidate is rejected. Given a candidate beyond the
+48-instruction/six-block tier, then target branch cost or an actual alignment
+or narrowing opportunity must justify the upper tier.
 
 ### Observable acceptance criteria
 
@@ -278,8 +283,7 @@ dominance frontiers. Implement independently against the IR API; no external cod
 ## Still planned
 
 - More general disjoint-range/alias and compound facts, including dynamic offsets.
-- Profitability from actual vectorization and operation/storage narrowing savings,
-  beyond target vector width and branch cost evidence.
+- Exact post-selection profitability measurements and general vectorization cost modelling.
 
 ## References
 
