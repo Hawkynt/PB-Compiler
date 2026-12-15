@@ -128,7 +128,6 @@ public sealed class PostLinkLayoutTests {
       PostLinkSampleAttribution.Attribute(image, [new((uint)image.Code.Length, 1)]));
   }
 
-
   [Test]
   public void Link_GivenInterleavedStartupAndSteadyState_ThenStartupBlocksAreAdjacentToEntry() {
     var profile = new PostLinkProfile();
@@ -205,7 +204,6 @@ public sealed class PostLinkLayoutTests {
       Throws.TypeOf<LinkException>().With.Message.Contains("stale post-link phase block"));
   }
 
-
   [TestCase(0, "A")]
   [TestCase(1, "B")]
   public void Run_GivenReorderedStartupDiamond_ThenBothPathsPrintTheSameBytes(int input, string expected) {
@@ -244,6 +242,82 @@ public sealed class PostLinkLayoutTests {
       Assert.That(referenceRun.Output, Is.EqualTo(expected));
       Assert.That(clusteredRun.Output, Is.EqualTo(referenceRun.Output));
     });
+  }
+
+  [Test]
+  public void Link_GivenAdjacentReturningStartupFunctions_ThenTheirCallsAndExportsMoveTogether() {
+    var unit = PhaseFunctions();
+    var baseline = new Linker().Link(unit);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(FunctionPhaseProfile());
+    var clustered = linker.Link(unit);
+
+    var baselineRun = Cpu8086.Run(ToExecutable(baseline));
+    var clusteredRun = Cpu8086.Run(ToExecutable(clustered));
+    Assert.Multiple(() => {
+      Assert.That(clustered.Fragments.OrderBy(fragment => fragment.Offset).Select(fragment => fragment.Function),
+        Is.EqualTo(new[] { "First", "Last", "Hot" }));
+      Assert.That(clustered.ResolvedExports["First"], Is.EqualTo(14));
+      Assert.That(clustered.ResolvedExports["Last"], Is.EqualTo(21));
+      Assert.That(clustered.ResolvedExports["Hot"], Is.EqualTo(28));
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(clusteredRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output, Is.EqualTo("ABH"));
+      Assert.That(clusteredRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
+  [TestCase("gap")]
+  [TestCase("short")]
+  [TestCase("fallthrough")]
+  public void Link_GivenUnsafeFunctionBoundary_ThenWholeFunctionOrderIsUnchanged(string barrier) {
+    var unit = PhaseFunctions(barrier);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(FunctionPhaseProfile());
+
+    var clustered = linker.Link(unit);
+    var baseline = new Linker().Link(unit);
+    Assert.Multiple(() => {
+      Assert.That(clustered.Code, Is.EqualTo(baseline.Code));
+      Assert.That(clustered.Fragments.OrderBy(fragment => fragment.Offset).Select(fragment => fragment.Function),
+        Is.EqualTo(new[] { "First", "Hot", "Last" }));
+    });
+  }
+
+  private static PostLinkProfile FunctionPhaseProfile() {
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("First", 0), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Hot", 0), PostLinkPhase.SteadyState, 100);
+    profile.AddPhaseBlockCount(new("Last", 0), PostLinkPhase.Startup, 1);
+    return profile;
+  }
+
+  private static PbuFile PhaseFunctions(string barrier = "") {
+    var unit = new PbuFile { Name = "MAIN" };
+    // Opaque entry calls A, B and H, then exits. All three leaf functions return independently.
+    var code = new List<byte> { 0xE8, 11, 0, 0xE8, 22, 0, 0xE8, 12, 0, 0xB8, 0, 0x4C, 0xCD, 0x21 };
+    foreach (var (name, value) in new[] { ("First", 'A'), ("Hot", 'H'), ("Last", 'B') }) {
+      if (barrier == "gap" && name == "Last") {
+        code.Add(0x90);
+        ++code[4];
+      }
+      var start = (uint)code.Count;
+      code.AddRange([0xB2, (byte)value, 0xB4, 0x02, 0xCD, 0x21,
+        barrier == "fallthrough" && name == "Hot" ? (byte)0x90 : (byte)0xC3]);
+      unit.Fragments.Add(new(name, 0, start, 7, 7, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+      unit.Exports.Add(new(name, PbuExportKind.Sub, 0, start));
+    }
+    var last = unit.Exports.Single(export => export.Name == "Last").CodeOffset;
+    if (barrier == "short") {
+      code[0] = 0xEB;
+      code[1] = (byte)(last - 2);
+      unit.RelativeFixups.Add(new(0, 2, PbuRelativeFixupKind.Jump, 0, last));
+    } else
+      unit.RelativeFixups.Add(new(0, 3, PbuRelativeFixupKind.Call, 0, 14));
+    unit.RelativeFixups.Add(new(3, 3, PbuRelativeFixupKind.Call, 0, last));
+    unit.RelativeFixups.Add(new(6, 3, PbuRelativeFixupKind.Call, 0, 21));
+    unit.Code = code.ToArray();
+    return unit;
   }
 
   private static byte[] ToExecutable(LinkedImage image) {
