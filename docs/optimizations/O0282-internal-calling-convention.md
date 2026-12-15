@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — per-procedure selection includes words, BYREF near pointers, LONG and typed IEEE real register arguments, transfer-cost selection and comparison flags; aggregate returns and far pointers remain planned |
+| **Status** | 🟡 Partial — per-procedure selection includes words, BYREF near pointers, LONG and typed IEEE real register arguments, transfer-cost selection and comparison flags; small hidden-buffer aggregate results and explicit far pointer arguments |
 | **Stage** | Whole-module IR + x86 back end (emission) |
-| **Source** | `Ir/Passes/PrivateCallingConvention.cs`; `Backend/X86CallAbi.cs`; `Backend/MachineEmitter.cs`; `Ir/Passes/ReturnedConditionConvention.cs`; `Backend/InstructionSelector.cs` |
+| **Source** | `Ir/Passes/PrivateCallingConvention.cs`; `Backend/X86CallAbi.cs`; `Backend/MachineEmitter.cs`; `Ir/Passes/ReturnedConditionConvention.cs`; `Backend/InstructionSelector.cs`; `Ir/Passes/ReturnStructureReduction.cs`; `Ir/Passes/PrivateFarArguments.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/PrivateCallingConventionTests.cs`, `CallingConventionTests.cs`, `PowerBasic.Compiler.Tests/Backend/X86DefinitionAbiTests.cs`, `PowerBasic.Compiler.Tests/Ir/PrivateResultConventionTests.cs` |
 | **Gate** | Optimizer + `$OPTIMIZE SPEED`; self-contained program only |
 | **Related** | [O0021](O0021-register-parameters.md), [O0069](O0069-dead-parameter-elimination.md), [O0169](O0169-returned-condition-propagation.md), [O0070](O0070-leaf-frame-elision.md), [O0279](O0279-whole-program-devirtualization.md) |
@@ -18,7 +18,7 @@ implementation detail it may choose **per procedure**:
   [O0021](O0021-register-parameters.md) case;
 - one-word BYREF near pointers in those same private register slots — implemented here;
 - LONG arguments in Watcom's DX:AX/CX:BX register pairs — implemented;
-- SINGLE in a register pair and DOUBLE in four registers; far-pointer arguments remain planned;
+- SINGLE in a register pair and DOUBLE in four registers; explicit far segment:offset arguments use legal pairs;
 - unused arguments dropped ([O0069](O0069-dead-parameter-elimination.md));
 - **multiple** return values in registers (a natural fit for `pb36` tuples);
 - a Boolean result returned **in the flags**
@@ -69,7 +69,8 @@ declaration is rewritten.
 - Should reuse the existing dead-parameter pipeline before choosing the final ABI.
 - Must compare BASIC and the available private register convention using an explicit transfer-cost proxy.
 - Must use a flags result only for completely owned comparisons whose results are immediately branched on.
-- Could extend aggregate result channels once their source lowering is available.
+- Must transport proven written aggregate result words in up to four result registers, preserving untouched bytes.
+- Must transmit an explicit far pointer as offset and segment, never reinterpret a near or implicit-heap pointer as an arbitrary segment:offset pair.
 - Won't change the public foreign WATCALL declaration diagnostics or introduce
   external dependencies.
 
@@ -110,6 +111,32 @@ incompatible predicates and hidden error control retain the scalar result.
 The return channel is final native ABI metadata, not a change to the portable
 SSA result type. It is not exposed to separately compiled callers.
 
+## Explicit far arguments
+
+Given an owned procedure and an opaque pointer formal for which every actual is
+an explicit `IrFarPtr` (two word-sized segment/offset operands), and the formal
+is only used for direct loads/stores through that address, then transfer offset
+and segment in a legal Watcom pair (or adjacent stack words after overflow).
+The callee uses the received segment rather than DS. Mixed near/far actuals,
+pointer escapes and other uses retain their existing ABI. The implicit far heap
+address space still represents an offset with a runtime-selected segment;
+it is not interchangeable with an explicit far value.
+
+## Aggregate result channel (O0281)
+
+Given a fully-owned void procedure with a trailing `$sret` parameter, all
+callers supplying the same-sized nonescaping local byte buffer, and a single
+straight-line callee body that only writes aligned word/LONG regions to that
+buffer, return the distinct written words (at most four, within eight bytes)
+in AX, DX, BX, CX, in increasing byte-offset order. The hidden result pointer
+does not cross the machine call. The callee writes its private frame cell
+and stages the words at RET; the caller copies them to its original buffer
+immediately after the call. Unwritten bytes remain untouched, including after
+O0281 eliminates an unobserved store. Any read through the hidden callee
+pointer, dynamic/escaping buffer, incompatible caller, hidden control flow
+or unsupported field width retains the existing ABI. Portable IR continues
+to describe the original call and stores.
+
 ## Applies to the implemented slice
 
 ```basic
@@ -130,7 +157,7 @@ PRINT n
 the definition either keeps it in its allocated register or spills AX into a
 frame slot before the body dereferences it. Reference semantics are unchanged.
 
-LONG inputs now use register pairs, but the wider intended return shape remains, for example:
+LONG inputs now use register pairs. The hidden-buffer IR representation of small tuple results can use a separate register channel, for example:
 
 ```basic
 FUNCTION DivMod(BYVAL a&, BYVAL b&) AS (LONG, LONG)
@@ -138,13 +165,11 @@ DIM q&, r&
 q&, r& = DivMod(x&, y&)
 ```
 
-— here the inputs can use Watcom pairs; the tuple result is still future work.
+— here the inputs can use Watcom pairs and the two LONG result fields fit the four-word return channel. Source-level tuple lowering to this IR remains a prerequisite.
 
-## Still planned
+## Remaining proof and lowering boundaries
 
-- Register assignment for far-pointer arguments (the current IR far heap represents
-  offsets with an implicit segment, not arbitrary segment:offset values).
-- Multi-register / tuple returns coordinated with O0281.
+- Ordinary BASIC UDT/tuple source lowering to the hidden-buffer IR and more general multi-exit result proofs remain outside the implemented slice.
 - O0069 already removes dead parameters and clones call shapes before O0282;
   the final selection uses the surviving signature and exact call shapes.
 - Arbitrary indirect pointer flows for which O0279 cannot prove a complete target set remain fenced.
