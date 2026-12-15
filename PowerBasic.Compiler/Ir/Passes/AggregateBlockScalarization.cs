@@ -1,3 +1,5 @@
+using static PowerBasic.Compiler.Ir.Analysis.AggregateRegionAnalysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -15,12 +17,14 @@ namespace PowerBasic.Compiler.Ir.Passes;
 ///
 /// <para>
 /// The complete-layout proof is deliberately stricter than "these fields look useful". Regions must
-/// cover the whole copied/compared extent without gaps or overlap, every region must have one storage
+/// cover the whole copied/compared extent without unproven gaps or overlap, every region must have one storage
 /// type, and every other use of a local backing allocation must be either a typed scalar access or
 /// another exact whole-object copy/comparison. A copy gets one additional conservative path: when its
-/// destination has no escape or other whole-object observer, bytes never named by any destination
-/// scalar access are unobservable and need not keep the block copy alive. Padding, UNION type-punning,
-/// dynamic offsets, nested addresses, pointer-width fields and escapes otherwise keep the original
+/// destination does not escape, bytes not read before an overwrite on any CFG path are unobservable
+/// and need not keep the block copy alive. Exact whole-object readers observe every byte, so a
+/// reachable reader requires a complete layout for any bytes it might see. Small declared padding
+/// gaps and unobserved independent numeric storage can be preserved as byte regions. Unproven gaps, UNION type-punning,
+/// dynamic offsets, unproven derived addresses, pointer-width fields and escapes otherwise keep the original
 /// byte operation.
 /// </para>
 ///
@@ -28,18 +32,15 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// Equality remains byte equality. Integer field equality already is bit equality. IEEE floating
 /// regions are reinterpreted as same-width integers before comparison, so signed zero and NaN payload
 /// bits remain observable exactly as they were to <c>rt_mem_compare</c>; no numeric <c>fcmp</c> enters
-/// this path. The current target-neutral scalar set covers binary32 and binary64. Wider floating
-/// storage remains on the byte comparison until every back end has a same-width integer carrier.
+/// this path. EXTENDED and MBF instead use raw byte loads, including for whole-record copies;
+/// they never require a floating conversion or an unsupported wide integer carrier.
 /// </para>
 /// </summary>
 public static class AggregateBlockScalarization {
 
   private const string _MEMCPY = "llvm.memcpy.p0.p0.i32";
   private const string _MEM_COMPARE = "rt_mem_compare";
-
-  private readonly record struct Region(long Offset, IrType Type, int Size) {
-    public long End => this.Offset + this.Size;
-  }
+  private const int _MAX_RAW_GAP_BYTES = 16;
 
   /// <summary>Scalarizes qualifying block operations; returns the number of calls removed.</summary>
   public static int Run(IrFunction fn) {
@@ -80,8 +81,8 @@ public static class AggregateBlockScalarization {
         && (sourceAlloca.Allocated != IrType.I8 || sourceAlloca.Count != bytes))
       return false;
 
-    if (!TryCompleteLayout(bytes, destinationAlloca, source as IrAlloca, out var layout)
-        && !TryObservableDestinationLayout(destinationAlloca, call, out layout))
+    if (!TryObservableDestinationLayout(destinationAlloca, source as IrAlloca, call, out var layout)
+        && !TryCompleteLayout(bytes, destinationAlloca, source as IrAlloca, out layout))
       return false;
 
     var block = call.Parent;
@@ -95,7 +96,7 @@ public static class AggregateBlockScalarization {
     // ordinary whole-copy snapshot, this is essential for the dead-field path: fields that survive
     // are sampled exactly where the original copy happened rather than at their later use sites.
     var values = new List<(Region Region, IrValue Value)>(layout.Count);
-    foreach (var region in layout) {
+    foreach (var region in layout.SelectMany(TransferRegions)) {
       var sourceAddress = InsertAddress(block, ref at, source, region.Offset);
       var value = block.InsertAt(at++, new IrLoad(region.Type, sourceAddress));
       values.Add((region, value));
@@ -110,14 +111,81 @@ public static class AggregateBlockScalarization {
   }
 
   /// <summary>
-  /// Recovers the destination regions that can be observed after this copy. Unlike
-  /// <see cref="TryCompleteLayout"/>, this set may contain gaps or even be empty: the proof here is
-  /// instead that the destination has no escaping address and no whole-object observer besides this
-  /// exact copy. A byte no scalar access ever names therefore cannot affect program behaviour through
-  /// this destination. This is deliberately whole-function conservative rather than path-sensitive.
+  /// A non-escaping destination exposes a copied region only if some CFG path reads the value before
+  /// overwriting it. Exact whole-object readers expose every byte, including gaps in the typed layout.
   /// </summary>
-  private static bool TryObservableDestinationLayout(IrAlloca destination, IrCall copy, out List<Region> layout)
-    => TryObservedRegions(destination, out layout, copy);
+  private static bool TryObservableDestinationLayout(
+      IrAlloca destination, IrAlloca? source, IrCall copy, out List<Region> layout) {
+    layout = [];
+    if (!TryDescribe(destination, call => IsExactWholeObjectCall(call, destination), out var accesses, out _))
+      return false;
+    var block = copy.Parent;
+    if (block is null)
+      return false;
+    var at = IndexOf(block, copy);
+    if (at < 0)
+      return false;
+
+    var regionsByInstruction = accesses.ToDictionary(access => access.Instruction, access => access.Region);
+    var wholeCalls = destination.Users.OfType<IrCall>().Distinct()
+      .ToDictionary(call => call, call => IsOverwritingCopy(call, destination));
+    layout = GetRegions(accesses);
+
+    // A null region represents any untyped byte in a gap: typed stores never kill it.
+    // If a whole reader can observe such bytes, recover a complete compatible layout or decline.
+    if (wholeCalls.ContainsValue(false)
+        && IsReadBeforeOverwrite(null, block, at + 1, regionsByInstruction, wholeCalls)
+        && !TryCompleteLayout(destination.Count, destination, source, out layout))
+      return false;
+
+    layout = layout.Where(region =>
+      IsReadBeforeOverwrite(region, block, at + 1, regionsByInstruction, wholeCalls)).ToList();
+    return true;
+  }
+
+  private static bool IsReadBeforeOverwrite(
+      Region? region, IrBasicBlock start, int at, IReadOnlyDictionary<IrInstruction, Region> regionsByInstruction,
+      IReadOnlyDictionary<IrCall, bool> wholeCalls) {
+    // Each work item denotes a point reached with the original copied value still intact.
+    // The initial suffix is distinct from a later visit to the same block through a backedge.
+    var pending = new Stack<(IrBasicBlock Block, int At)>();
+    var visited = new HashSet<(IrBasicBlock Block, int At)>();
+    pending.Push((start, at));
+    while (pending.TryPop(out var point)) {
+      if (!visited.Add(point))
+        continue;
+
+      var overwritten = false;
+      for (var i = point.At; i < point.Block.Instructions.Count; ++i) {
+        var instruction = point.Block.Instructions[i];
+        if (instruction is IrCall call && wholeCalls.TryGetValue(call, out var writes)) {
+          if (!writes)
+            return true;
+          overwritten = true;
+          break;
+        }
+
+        if (!regionsByInstruction.TryGetValue(instruction, out var access) || access != region)
+          continue;
+        if (instruction is IrLoad)
+          return true;
+        overwritten = true;
+        break;
+      }
+
+      if (!overwritten)
+        foreach (var successor in point.Block.Successors)
+          pending.Push((successor, 0));
+    }
+    return false;
+  }
+
+  private static bool IsOverwritingCopy(IrCall call, IrAlloca destination) {
+    if (call.Callee is not IrFunction { Name: _MEMCPY } || !IsExactWholeObjectCall(call, destination))
+      return false;
+    var args = call.Args.ToArray();
+    return ReferenceEquals(args[0], destination) && !ReferenceEquals(args[1], destination);
+  }
 
   private static bool TryScalarizeEquality(IrCall call) {
     if (call.Callee is not IrFunction { Name: _MEM_COMPARE } || call.ArgCount != 3)
@@ -139,8 +207,8 @@ public static class AggregateBlockScalarization {
       return false;                                  // no local observations from which to recover a layout
     if (!TryCompleteLayout(bytes, leftAlloca, rightAlloca, out var layout))
       return false;
-    if (layout.Any(region => RawEqualityType(region.Type) is null))
-      return false;                                  // no target-neutral raw scalar carrier for this region
+    if (layout.Any(region => RawEqualityType(region.Type) is null && !UsesRawBytes(region.Type)))
+      return false;                                  // unrecognized storage encoding
 
     var block = call.Parent;
     if (block is null)
@@ -150,7 +218,7 @@ public static class AggregateBlockScalarization {
       return false;
 
     IrValue? allEqual = null;
-    foreach (var region in layout) {
+    foreach (var region in layout.SelectMany(TransferRegions)) {
       var leftAddress = InsertAddress(block, ref at, left, region.Offset);
       var leftValue = block.InsertAt(at++, new IrLoad(region.Type, leftAddress));
       var rightAddress = InsertAddress(block, ref at, right, region.Offset);
@@ -178,6 +246,21 @@ public static class AggregateBlockScalarization {
     }
     call.EraseFromParent();
     return true;
+  }
+
+  // A raw byte view avoids both the x87's numeric load/store path and MBF conversion. In particular,
+  // there is no portable i80 carrier across the native and C back ends. The later aggregate proof
+  // will retain storage if these byte accesses overlap existing typed views.
+  private static bool UsesRawBytes(IrType type)
+    => type == IrType.F80 || type.IsMbf && type.Bits is 32 or 64;
+
+  private static IEnumerable<Region> TransferRegions(Region region) {
+    if (!UsesRawBytes(region.Type)) {
+      yield return region;
+      yield break;
+    }
+    for (var offset = region.Offset; offset < region.End; ++offset)
+      yield return new(offset, IrType.U8, 1);
   }
 
   private static IrType? RawEqualityType(IrType type) => type.Kind switch {
@@ -222,68 +305,57 @@ public static class AggregateBlockScalarization {
     }
 
     var distinct = layout.Distinct().OrderBy(region => region.Offset).ThenBy(region => region.End).ToList();
-    if (distinct.Count == 0)
+    if (allocas.Count == 0)
       return false;
 
+    var complete = new List<Region>();
+    var rawGapBytes = 0;
     long cursor = 0;
     foreach (var region in distinct) {
-      if (region.Offset != cursor || region.End > bytes)
-        return false;                                // gap, overlap, conflicting type, or out of bounds
+      if (region.Offset < cursor || region.End > bytes || !AddMissingBytes(cursor, region.Offset))
+        return false;                                // unproven gap, overlap, or out of bounds
+      complete.Add(region);
       cursor = region.End;
     }
-    if (cursor != bytes)
+    if (!AddMissingBytes(cursor, bytes))
       return false;
 
-    layout = distinct;
+    layout = complete;
     return true;
+
+    bool AddMissingBytes(long start, long end) {
+      if (start == end)
+        return true;
+      if (end < start || end - start > _MAX_RAW_GAP_BYTES - rawGapBytes
+          || !allocas.All(alloca => CoversMissingBytes(alloca, start, end)))
+        return false;
+      rawGapBytes += (int)(end - start);
+      for (var offset = start; offset < end; ++offset)
+        complete.Add(new(offset, IrType.U8, 1));
+      return true;
+    }
   }
 
-  /// <summary>
-  /// Recovers typed scalar regions from one byte-backed local. Exact whole-object operations are
-  /// transparent to the complete-layout analysis because they contribute no field type; every other
-  /// non-scalar use is an escape and rejects the layout. When <paramref name="onlyWholeObjectCall"/>
-  /// is supplied, even another otherwise-exact whole-object operation rejects the proof; this is what
-  /// proves omitted destination bytes unobservable for dead-field copy scalarization.
-  /// </summary>
-  private static bool TryObservedRegions(
-      IrAlloca alloca,
-      out List<Region> regions,
-      IrCall? onlyWholeObjectCall = null) {
+  private static bool CoversMissingBytes(IrAlloca alloca, long start, long end) {
+    var cursor = start;
+    foreach (var range in alloca.AggregatePadding.Concat(alloca.AggregateScalarBytes)
+        .OrderBy(range => range.Start)) {
+      if (range.End <= cursor)
+        continue;
+      if (range.Start > cursor)
+        return false;
+      cursor = range.End;
+      if (cursor >= end)
+        return true;
+    }
+    return false;
+  }
+
+  private static bool TryObservedRegions(IrAlloca alloca, out List<Region> regions) {
     regions = [];
-
-    foreach (var user in alloca.Users)
-      switch (user) {
-        case IrLoad or IrStore:
-          if (!TryAccessRegion(user, alloca, 0, alloca.Count, out var direct))
-            return false;
-          regions.Add(direct);
-          break;
-
-        case IrGep { ElementType: null, ByteOffset: IrConstantInt constant } gep:
-          if (gep.Users.Count == 0)
-            return false;
-          foreach (var indexed in gep.Users) {
-            if (!TryAccessRegion(indexed, gep, constant.Value, alloca.Count, out var region))
-              return false;
-            regions.Add(region);
-          }
-          break;
-
-        case IrCall call when IsExactWholeObjectCall(call, alloca)
-            && (onlyWholeObjectCall is null || ReferenceEquals(call, onlyWholeObjectCall)):
-          break;
-
-        default:
-          return false;
-      }
-
-    var distinct = regions.Distinct().OrderBy(region => region.Offset).ThenBy(region => region.End).ToList();
-    for (var i = 0; i < distinct.Count; ++i)
-      for (var j = i + 1; j < distinct.Count && distinct[j].Offset < distinct[i].End; ++j)
-        if (distinct[i] != distinct[j])
-          return false;                              // overlapping UNION/type-pun views
-
-    regions = distinct;
+    if (!TryDescribe(alloca, call => IsExactWholeObjectCall(call, alloca), out var accesses, out _))
+      return false;
+    regions = GetRegions(accesses);
     return true;
   }
 
@@ -300,33 +372,6 @@ public static class AggregateBlockScalarization {
       _ => false,
     };
   }
-
-  private static bool TryAccessRegion(
-      IrInstruction instruction,
-      IrValue pointer,
-      long offset,
-      int allocationSize,
-      out Region region) {
-    IrType? type = instruction switch {
-      IrLoad load when ReferenceEquals(load.Pointer, pointer) => load.Type,
-      IrStore store when ReferenceEquals(store.Pointer, pointer) && !ReferenceEquals(store.Value, pointer) => store.Value.Type,
-      _ => null,
-    };
-
-    var size = type is null ? 0 : SizeOf(type);
-    if (type is null || size == 0 || offset < 0 || offset > allocationSize - size) {
-      region = default;
-      return false;
-    }
-
-    region = new Region(offset, type, size);
-    return true;
-  }
-
-  private static int SizeOf(IrType type) => type.Kind switch {
-    IrTypeKind.Int or IrTypeKind.Float => Math.Max(1, (type.Bits + 7) / 8),
-    _ => 0,                                          // pointer width is target-dependent
-  };
 
   private static IrValue InsertAddress(IrBasicBlock block, ref int at, IrValue basePointer, long offset)
     => offset == 0
