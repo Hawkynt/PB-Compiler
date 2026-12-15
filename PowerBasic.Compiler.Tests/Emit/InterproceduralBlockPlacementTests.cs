@@ -1,4 +1,7 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
@@ -129,6 +132,27 @@ public sealed class InterproceduralBlockPlacementTests {
       Assert.That(after.ExitCode, Is.Zero);
       Assert.That(before.Output, Is.EqualTo(expected));
       Assert.That(after.Output, Is.EqualTo(before.Output));
+    });
+  }
+
+  [Test]
+  public void Listing_GivenNoncontiguousProcedures_ThenShowsEveryFinalBlockRange() {
+    const string source = "END";
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36),
+      Dialect.Pb36);
+    var unit = BuildUnit();
+    var image = Link(unit, Profile());
+    var info = new CodeGenerator.ListingInfo(image.Code.Length, image.Data.Length, 0,
+      PbuCpuFlags.None, [], [], []) { Fragments = image.Fragments };
+
+    var listing = Listing.Render("T.BAS", model, info);
+
+    Assert.Multiple(() => {
+      Assert.That(listing, Does.Contain("Basic blocks"));
+      Assert.That(listing, Does.Contain("0006  0003  MAIN:B#0"));
+      Assert.That(listing, Does.Contain("000A  0002  MAIN:A#1"));
+      Assert.That(listing.IndexOf("MAIN:B#0", StringComparison.Ordinal),
+        Is.LessThan(listing.IndexOf("MAIN:A#1", StringComparison.Ordinal)));
     });
   }
 
