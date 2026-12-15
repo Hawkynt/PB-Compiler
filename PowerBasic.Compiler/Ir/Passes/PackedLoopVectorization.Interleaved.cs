@@ -105,10 +105,10 @@ public static partial class PackedLoopVectorization {
   private static (long First, long Last)? AffineRange(IrValue value, IrPhi counter, long start, long last) {
     if (ReferenceEquals(value, counter))
       return (start, last);
-    if (value is IrConstantInt constant)
-      return (constant.Value, constant.Value);
     if (value.Type is not { IsInteger: true, Bits: >= 1 and <= 32 })
       return null;
+    if (value is IrConstantInt constant)
+      return Fits(value.Type, constant.Value, constant.Value) ? (constant.Value, constant.Value) : null;
     if (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast) {
       if (AffineRange(cast.Value, counter, start, last) is not { } range
           || cast.Op == IrCastOp.ZExt && Math.Min(range.First, range.Last) < 0
