@@ -49,3 +49,39 @@ PRINT Scale%(3, 4)           ' constant-foldable, but not across the unit bounda
   `IrModuleLinker` is the consumer once those modules have been recovered.
 - A rule for what an **exported** entry point still guarantees, so a unit
   compiled for linking by a foreign tool keeps its ABI.
+
+
+## DOS fat-unit contract
+
+- **Must:** preserve native code, data, exports, imports and fixups for binary and
+  foreign consumers; retain the ability to read PBU versions 1 and 2. Version 3
+  appends a length-prefixed optional pre-optimization `IrUnitFile` payload.
+  PBL's existing member framing carries the payload without a library version change.
+- **Must:** optimization off, opaque inputs and unsupported semantic imports retain
+  native linking; no ABI changes or duplicate storage between native and IR bodies.
+- **Must:** check symbol identity, canonical signature and runtime dialect before
+  using a semantic body. Do not optimize across ambiguous or foreign providers.
+- **Should:** initially import only independent scalar integer leaf bodies with no
+  observable storage, runtime calls or assembly. Inline them into eligible main
+  callers using the existing inliner; retain the original native entry points.
+- **Could:** extend to mutually dependent units, private globals and ABI ownership
+  once all participating objects can be re-emitted together.
+- **Won't:** optimize through foreign machine code or change its calling convention.
+
+### Observable scenarios
+
+- Given a compiled unit with an IR payload, when written and read as PBU or as a
+  PBL member, then its native bytes and semantic payload survive.
+- Given a legacy PBU, when loaded, then it has no semantic payload and can still link.
+- Given a truncated v3 payload, when read, then the unit is rejected.
+- Given an eligible separately compiled leaf, when linked with optimization on,
+  then its body can be substituted into its caller and output remains identical
+  to a native-only link. With optimization off the native call remains.
+- Given a body that uses module storage or has an incompatible signature or
+  runtime dialect, when linked, then the normal native linker remains authoritative.
+
+The design follows the fat-object concept described in the
+[GCC optimization options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)
+and the [LLVM LTO design](https://llvm.org/docs/LinkTimeOptimization.html).
+No external code or dependency is required; the payload reuses this repository's
+IR serializer and the transformation reuses its inliner.
