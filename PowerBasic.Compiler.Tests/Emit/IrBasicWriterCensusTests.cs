@@ -262,6 +262,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
     "pb36/SHAREDG.BAS",
+    "pb36/SPNARROW.BAS", // O0309 differential fixture renders and re-binds under pb35
     "pb36/STRHEAP.BAS",
     "pds70/DIFF02.BAS",
     "pds71/DIFF02.BAS",
