@@ -6,7 +6,7 @@
 | **Stage** | Emitter |
 | **IR** | `PowerBasic.Compiler/Ir/Passes/FormattedPrintSpecialization.cs` (late `strfold`) |
 | **Source** | `Ir/Passes/FormattedPrintSpecialization.cs`, `Runtime/Portable/PortableRuntime.cs` |
-| **Verified by** | `O0303MiddleEndTests`, `BackendPrintUsingTests` |
+| **Verified by** | `O0303MiddleEndTests`, `BackendPrintUsingTests`, `EmitterNeverThrowsTests` |
 | **Related** | [P0007](P0007-trivial-io-lowering.md), [P0001](P0001-runtime-trimming.md), [R0003](R0003-string-engine.md) |
 
 ## The idea
@@ -99,3 +99,7 @@ zeroes, values wider than their fields, the full signed-32-bit magnitude, file
 routing, dynamic specialization, helper reuse, and the unknown-specification fallback. The backend `PRINT USING` tests compare optimized and unoptimized output bytes
 for every advertised dialect and check file, printer, and USING$ capture with
 runtime values. The existing constant cases cover ties-to-even rounding.
+
+The hosted C emission regression also requires a dynamic value with a literal
+format to render with optimization enabled, while the faithful unoptimized
+path must still decline by naming the unsupported generic `rt_using_field`.

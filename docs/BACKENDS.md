@@ -2051,7 +2051,8 @@ What declines, measured rather than assumed - the corpus figures are what
 | `IrFarPtr` | declines | declines | a segment:offset pointer (`DIM … AT`, a segmented access); flattening it to a near pointer silently substitutes the default segment. The native flat back ends get it flattened first, by `FarPointerFlattening`, to an address they can name |
 | `IrInlineAsm` | declines | declines | x86-16 machine code by definition |
 | `IrIndirectBr` | (unreachable) | renders | `GOTO DWORD`/`GOSUB DWORD`. LLVM has `indirectbr`; the C arm exists but nothing reaches it, because the address such a branch jumps to is a block address, which the row above declines first. Plain `GOSUB` is a `switch` and renders in both |
-| `rt_using_field`, `rt_lprint_*`, `rt_capture_*`, `rt_reg_*`, `rt_interrupt*` | declines | renders | `runtime/pbc_rt.c` has no entry, and a stub would lie about what the program did |
+| `rt_using_field`, `rt_fusing_field` | declines if the call remains | renders | `runtime/pbc_rt.c` has no entry; [O0303](optimizations/O0303-formatted-print-specialization.md) can replace literal-format fields with ordinary output before emission |
+| `rt_lprint_*`, `rt_capture_*`, `rt_reg_*`, `rt_interrupt*` | declines | renders | `runtime/pbc_rt.c` has no entry, and a stub would lie about what the program did |
 
 Two failures that are NOT declines, and are spelled apart from them so a stack trace
 can be read: `BackendInvariantException` now carries the back end's name and covers
