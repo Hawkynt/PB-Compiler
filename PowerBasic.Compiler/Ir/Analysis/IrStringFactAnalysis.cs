@@ -74,7 +74,7 @@ public sealed class IrStringFactAnalysis {
         guarded.Hi < global.Hi ? guarded.Hi : long.MaxValue);
       var refined = facts.Length.Meet(proven);
       if (!refined.IsEmpty)
-        facts = new(refined, facts.KnownPrefix, facts.KnownSuffix);
+        facts = facts.RefineLength(refined);
     }
     return facts;
   }
@@ -182,7 +182,11 @@ public sealed class IrStringFactAnalysis {
       prefix = prefix[..short.MaxValue];
     if (suffix.Length > short.MaxValue)
       suffix = suffix[^short.MaxValue..];
-    return new(length, prefix, suffix);
+    var positions = left.Positions();
+    if (left.ExactLength is { } offset)
+      positions = positions.Concat(right.Positions().Where(pair => pair.Key <= long.MaxValue - offset)
+        .Select(pair => new KeyValuePair<long, byte>(offset + pair.Key, pair.Value)));
+    return IrStringFacts.WithPositions(length, prefix, suffix, positions);
   }
 
   private IrStringFacts Slice(IrCall call, int depth, bool fromEnd) {
@@ -196,10 +200,11 @@ public sealed class IrStringFactAnalysis {
       return source;
     if (fromEnd) {
       var suffix = source.KnownSuffix[^Math.Min(source.KnownSuffix.Length, (int)length.Lo)..];
+      if (source.ExactLength is { } total && length.Lo == length.Hi)
+        return SubstringFacts(source, length, total - length.Lo, suffix);
       return new(length, length.Lo == length.Hi && suffix.Length == length.Lo ? suffix : "", suffix);
     }
-    var prefix = source.KnownPrefix[..Math.Min(source.KnownPrefix.Length, (int)length.Lo)];
-    return new(length, prefix, length.Lo == length.Hi && prefix.Length == length.Lo ? prefix : "");
+    return SubstringFacts(source, length, 0, "");
   }
 
   private IrStringFacts Mid(IrCall call, int depth) {
@@ -215,9 +220,24 @@ public sealed class IrStringFactAnalysis {
       Math.Min(Math.Max(0, source.Length.Hi - offset), count.Hi));
     if (length.Hi == 0)
       return IrStringFacts.Empty;
-    var prefix = offset < source.KnownPrefix.Length
-      ? source.KnownPrefix.Substring(offset, Math.Min(source.KnownPrefix.Length - offset, (int)length.Lo)) : "";
-    return new(length, prefix, length.Lo == length.Hi && prefix.Length == length.Lo ? prefix : "");
+    return SubstringFacts(source, length, offset, "");
+  }
+
+  private static IrStringFacts SubstringFacts(IrStringFacts source, ValueRange length, long offset, string suffix) {
+    // Materialize only the guaranteed leading bytes. An isolated known interior byte can now
+    // become the entire prefix (and exact contents) of a one-character MID$.
+    var prefix = new StringBuilder();
+    for (var i = 0L; i < length.Lo && i < short.MaxValue && offset <= long.MaxValue - i; ++i) {
+      if (source.KnownByteAt(offset + i) is not { } value)
+        break;
+      prefix.Append((char)value);
+    }
+    var known = prefix.ToString();
+    if (length.Lo == length.Hi && known.Length == length.Lo)
+      return IrStringFacts.Literal(known);
+    var positions = source.Positions().Where(pair => pair.Key >= offset)
+      .Select(pair => new KeyValuePair<long, byte>(pair.Key - offset, pair.Value));
+    return IrStringFacts.WithPositions(length, known, suffix, positions);
   }
 
   private IrStringFacts MidAssign(IrCall call, int depth) {
@@ -248,6 +268,11 @@ public sealed class IrStringFactAnalysis {
     }
     var suffix = target.ExactLength is { } length && offset + (long)count <= length - target.KnownSuffix.Length
       ? target.KnownSuffix : "";
-    return new(target.Length, prefix, suffix);
+    var possible = Math.Min(Math.Min(Math.Max(0, target.Length.Hi - offset), source.Length.Hi), count);
+    var guaranteedWrite = Math.Min(Math.Min(Math.Max(0, target.Length.Lo - offset), source.Length.Lo), count);
+    var positions = target.Positions().Where(pair => pair.Key < offset || pair.Key - offset >= possible)
+      .Concat(source.Positions().Where(pair => pair.Key < guaranteedWrite)
+        .Select(pair => new KeyValuePair<long, byte>(offset + pair.Key, pair.Value)));
+    return IrStringFacts.WithPositions(target.Length, prefix, suffix, positions);
   }
 }
