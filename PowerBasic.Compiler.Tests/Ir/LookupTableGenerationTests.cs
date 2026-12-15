@@ -261,6 +261,49 @@ public sealed class LookupTableGenerationTests {
     Assert.That(IrVerifier.Verify(module), Is.Not.Empty);
   }
 
+  [TestCase(32, false, true, true)]
+  [TestCase(64, true, true, true)]
+  [TestCase(64, false, false, true)]
+  [TestCase(64, false, true, false)]
+  public void FloatingFunction_GivenIntegerBackedInput_ThenOnlyExactEnabledTablesAreGenerated(
+      int bits, bool floatParameter, bool enabled, bool exact) {
+    var module = new IrModule("test");
+    var type = bits == 32 ? IrType.F32 : IrType.F64;
+    var parameterType = floatParameter ? type : IrType.U8;
+    var x = new IrArgument(parameterType, 0, "x");
+    var transform = module.AddFunction(new IrFunction("floating", type, [x]));
+    var body = transform.CreateBlock("entry");
+    IrValue value = floatParameter ? x : body.Append(new IrCast(IrCastOp.UIToFP, x, type));
+    value = body.Append(new IrBinary(IrBinaryOp.FAdd, value, new IrConstantFloat(type, 1)));
+    value = body.Append(new IrBinary(IrBinaryOp.FMul, value, new IrConstantFloat(type, 4)));
+    value = body.Append(new IrBinary(IrBinaryOp.FDiv, value, new IrConstantFloat(type, exact ? 2 : 3)));
+    for (var i = 0; i < 3; ++i)
+      value = body.Append(new IrBinary(IrBinaryOp.FAdd, value, new IrConstantFloat(type, 1)));
+    body.Append(new IrRet(value));
+
+    var input = new IrArgument(IrType.U8, 0, "input");
+    var caller = module.AddFunction(new IrFunction("caller", type, [input]));
+    var entry = caller.CreateBlock("entry");
+    IrValue argument = floatParameter ? entry.Append(new IrCast(IrCastOp.UIToFP, input, type)) : input;
+    var first = entry.Append(new IrCall(type, transform, [argument]));
+    var second = entry.Append(new IrCall(type, transform, [argument]));
+    entry.Append(new IrRet(entry.Append(new IrBinary(IrBinaryOp.FAdd, first, second))));
+
+    var expected = enabled && exact;
+    Assert.That(LookupTableGeneration.Run(module, null, enabled), Is.EqualTo(expected ? 1 : 0));
+    var table = module.Globals.SingleOrDefault(global => global.Name.StartsWith(".lut.floating", StringComparison.Ordinal));
+    if (expected) {
+      Assert.That(table!.FloatingValues, Is.EqualTo(Enumerable.Range(0, 256).Select(i => (double)(2 * i + 5))));
+      Assert.That(LlvmEmitter.Emit(module), Does.Contain("private constant [256 x"));
+      Assert.That(CEmitter.Emit(module), Does.Contain("static const " + (bits == 32 ? "float" : "double")));
+    } else
+      Assert.That(table, Is.Null);
+    Assert.Multiple(() => {
+      Assert.That(caller.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(expected ? 0 : 2));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+  }
+
   private static IrFunction AddByteTransform(IrModule module, string name) {
     var x = new IrArgument(IrType.U8, 0, "x");
     var transform = module.AddFunction(new IrFunction(name, IrType.U8, [x]));
