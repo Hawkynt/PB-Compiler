@@ -6,6 +6,37 @@
 | **Stage** | Emitter |
 | **Related** | [O0026](O0026-auto-vectorization.md), [R0004](R0004-asm-intrinsics.md), [C0001](C0001-386-codegen.md) |
 
+## Acceptance specification
+
+**Must:** use the existing native SSA pass, target feature and SPEED gates;
+preserve scalar results, the final FOR counter, error behavior, and unrelated
+memory. A packed operation must have at least eight trips and one whole vector.
+All addresses must be near, affine and non-overlapping or exactly in-place.
+Integer arithmetic wraps at the declared lane width; no floating-point or
+saturating reductions are permitted.
+
+**Given** a constant counted loop over 1-, 2- or 4-byte integer elements,
+**when** its sole store is an unchecked elementwise add or subtract,
+**then** emit the corresponding packed lane operation for the declared SIMD
+width and process the remainder in scalar order. Bitwise operations are also
+lane-independent; word multiplication retains its existing support.
+
+**Given** a loop-invariant word operand, **when** the same word operation is
+applied to each source element, **then** broadcast the operand and preserve
+operand order, including subtraction. **Given** an associative integer
+reduction, **when** the accumulator and its initial value are proven safe,
+**then** combine partial lanes and the scalar remainder exactly once.
+
+**Should:** recognize variable trip counts with a guarded runtime count and
+compare/select loops with a proven equivalent mask. **Could:** extend
+broadcasts and reductions to other supported lane widths. **Won't:** speculate
+about aliasing, unchecked bounds, floating point reassociation or checked
+arithmetic.
+
+Reference: [Intel instruction set reference](https://intel.github.io/SDM/instruction/PADDB-PADDW-PADDD-PADDQ.html)
+for packed wrap semantics; [LLVM vectorization overview](https://llvm.org/docs/Vectorizers.html)
+for legality and scalar epilogues. No upstream implementation code is reused.
+
 ## The idea
 
 [O0026](O0026-auto-vectorization.md) vectorizes exactly one shape:
