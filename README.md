@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 176 | 83 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **188** | **84** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -550,7 +550,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0100](docs/optimizations/O0100-perfect-hash-dispatch.md) | Perfect-hash dispatch | A sparse case set maps through a collision-free arithmetic hash plus one verifying compare. |
 | 🟡 | [O0101](docs/optimizations/O0101-jump-table-compression.md) | Jump-table sharing & compression | Nested dispatches share a range check; tables use byte offsets where the span allows. |
 | 🟡 | [O0102](docs/optimizations/O0102-return-value-forwarding.md) | Return-value forwarding | The final expression computes straight into the return register, with no result slot. |
-| ⬜ | [O0103](docs/optimizations/O0103-shared-epilogue.md) | Shared epilogue | Several exits route through one teardown — without a jump from the block already adjacent to it. |
+| ✅ | [O0103](docs/optimizations/O0103-shared-epilogue.md) | Shared epilogue | Several exits route through one teardown — without a jump from the block already adjacent to it. |
 | ⬜ | [O0104](docs/optimizations/O0104-block-placement.md) | Block placement | Infer edge probabilities and lay the common path out as one fall-through run. |
 | ⬜ | [O0105](docs/optimizations/O0105-hot-cold-splitting.md) | Hot/cold splitting | Error and diagnostic arms move out of the hot instruction stream. |
 | ⬜ | [O0106](docs/optimizations/O0106-trace-formation.md) | Trace formation | Tail-duplicate small joins into superblocks so scheduling and CSE reach further. |

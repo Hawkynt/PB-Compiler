@@ -272,7 +272,7 @@ public sealed partial class InstructionSelector {
     // virtual register (see Peephole). Gated on the objective: with the optimizer off this stage must
     // write what it would have written.
     if (this._target.Optimize)
-      Peephole.Run(this._function);
+      Peephole.Run(this._function, this._target.OptimizeSpeed && !this._target.Cpu386OrLater);
     return this._function;
   }
 

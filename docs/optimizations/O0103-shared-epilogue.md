@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | x86 back end (emission) |
 | **Source** | `Backend/MachineEmitter.cs` |
 | **Verifying tests** | `Backend/BackendSharedEpilogueTests.cs`, `Backend/BackendStringLifetimeTests.cs`, `Backend/BackendCrossProcedureTailCallTests.cs` |
