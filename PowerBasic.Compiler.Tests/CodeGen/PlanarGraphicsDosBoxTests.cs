@@ -271,4 +271,64 @@ public sealed class PlanarGraphicsDosBoxTests {
       """;
     Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 5, 3 }));
   }
+
+  [TestCase(13, false)]
+  [TestCase(13, true)]
+  [TestCase(12, false)]
+  [TestCase(12, true)]
+  [TestCase(8, true)]
+  public void View_GivenRelativeAndAbsoluteViewports_WhenDrawing_ThenClipsAndTranslates(
+      int mode, bool isOptimized) {
+    var source = $"""
+      SCREEN {mode}
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      VIEW (20,30)-(30,40),2,3
+      PSET (0,0),4
+      LINE (-2,1)-(12,1),5
+      PAINT (5,5),6,5
+      PRINT #1,POINT(0,0);POINT(10,1);POINT(5,5);POINT(-1,1);POINT(11,1)
+      VIEW SCREEN (20,30)-(30,40)
+      PSET (29,39),7
+      PSET (0,0),8
+      PRINT #1,POINT(29,39);POINT(0,0)
+      VIEW
+      PRINT #1,POINT(20,30);POINT(20,31);POINT(30,31);POINT(19,31);POINT(31,31);POINT(0,0)
+      SCREEN {mode}
+      PRINT #1,POINT(29,39)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] {
+      4, 5, 6, -1, -1, 7, -1, 4, 5, 5, 3, 3, 0, 7,
+    }));
+  }
+
+  [TestCase(13, false)]
+  [TestCase(12, true)]
+  public void View_GivenASpriteCrossingTheViewportEdge_ThenRaisesWithoutWriting(
+      int mode, bool isOptimized) {
+    var source = $"""
+      SCREEN {mode}
+      DIM s%(100)
+      VIEW (20,30)-(30,40)
+      PSET (0,0),4
+      PSET (1,0),5
+      GET (0,0)-(1,0),s%(0)
+      PUT (5,5),s%(0),PSET
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(5,5);POINT(6,5)
+      ON ERROR RESUME NEXT
+      PUT (10,5),s%(0),PSET
+      PRINT #1,ERR;POINT(10,5)
+      ERRCLEAR
+      GET (0,0)-(11,0),s%(0)
+      PRINT #1,ERR
+      ERRCLEAR
+      VIEW (-1,0)-(30,40)
+      PRINT #1,ERR;POINT(5,5)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 4, 5, 5, 0, 5, 5, 4 }));
+  }
 }
