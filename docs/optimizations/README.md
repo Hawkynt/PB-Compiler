@@ -141,7 +141,7 @@ Conventions used on every page:
 | ⬜ | [O0071](O0071-segment-register-allocation.md) | Segment-register allocation |
 | ⬜ | [O0072](O0072-register-reassignment.md) | Register reassignment |
 | ⬜ | [O0073](O0073-algorithmic-idiom-catalog.md) | Wider idiom catalog |
-| ⬜ | [O0074](O0074-wider-vectorization.md) | Wider auto-vectorization |
+| ✅ | [O0074](O0074-wider-vectorization.md) | Wider auto-vectorization |
 | ⬜ | [O0075](O0075-silent-fixed-point.md) | Silent fixed-point arithmetic |
 | ✅ | [O0076](O0076-algebraic-identities.md) | Algebraic identities & annihilators |
 | 🟡 | [O0077](O0077-negation-idioms.md) | Negation idioms |
