@@ -618,19 +618,28 @@ public static class LoopVersioning {
       .Select(group => group.ToList())
       .Where(group => group.Count != 0)
       .ToList();
-    if (ambiguous.Count is < 2 or > _MAX_RUNTIME_ALIAS_ROOTS)
+    if (ambiguous.Count is 0 or > _MAX_RUNTIME_ALIAS_ROOTS)
       return null;
-    if (!ambiguous.SelectMany(group => group).Any(access => access.Instruction is IrStore))
-      return null;
+    var checkAlias = ambiguous.Count >= 2
+      && ambiguous.SelectMany(group => group).Any(access => access.Instruction is IrStore);
+    var comparisons = region.Where(block => !ReferenceEquals(block, counter.Parent))
+      .SelectMany(block => block.Instructions.OfType<IrCmp>()).ToList();
 
     var roots = new List<MemoryRoot>();
     for (var i = 0; i < ambiguous.Count; ++i) {
       var group = ambiguous[i];
       var alignment = CommonAlignment(group);
-      roots.Add(new(group[0].Root, group, i + 1, alignment));
+      if (!checkAlias && (alignment <= 1 || !group.Any(access =>
+            comparisons.Any(comparison => IrAlignmentAnalysis.IsAlignmentTest(
+              comparison, AccessPointer(access.Instruction), alignment)))))
+        continue;
+      roots.Add(new(group[0].Root, group, checkAlias ? i + 1 : 0, alignment));
     }
 
-    return new(roots);
+    return roots.Count == 0 ? null : new(roots);
+
+    static IrValue AccessPointer(IrInstruction instruction)
+      => instruction is IrLoad load ? load.Pointer : ((IrStore)instruction).Pointer;
   }
 
   private static bool IsRuntimeAliasRoot(IrValue root)
@@ -931,13 +940,15 @@ public static class LoopVersioning {
   }
 
   private static void AddMemoryGuards(Loop loop, IrInstruction anchor, List<IrValue> conditions) {
-    if (loop.Memory is not { Roots.Count: >= 2 } plan)
+    if (loop.Memory is not { Roots.Count: > 0 } plan)
       return;
 
     var ranges = new Dictionary<IrValue, (IrValue Start, IrValue End, IrValue Valid)>(
       ReferenceEqualityComparer.Instance);
     foreach (var root in plan.Roots) {
-      ranges[root.Root] = BuildMemoryRange(loop, root, anchor);
+      var range = BuildMemoryRange(loop, root, anchor);
+      ranges[root.Root] = range;
+      conditions.Add(range.Valid);
       if (root.Alignment > 1) {
         var address = loop.Preheader.InsertBefore(new IrCast(IrCastOp.PtrToInt, root.Root, IrType.U16), anchor);
         var masked = loop.Preheader.InsertBefore(
@@ -949,13 +960,14 @@ public static class LoopVersioning {
 
     for (var i = 0; i < plan.Roots.Count; ++i)
       for (var j = i + 1; j < plan.Roots.Count; ++j) {
+        if (plan.Roots[i].Group == 0 || plan.Roots[j].Group == 0)
+          continue;
         var left = ranges[plan.Roots[i].Root];
         var right = ranges[plan.Roots[j].Root];
         var leftBefore = loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, left.End, right.Start), anchor);
         var rightBefore = loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, right.End, left.Start), anchor);
         var disjoint = loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.Or, leftBefore, rightBefore), anchor);
-        var valid = loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.And, left.Valid, right.Valid), anchor);
-        conditions.Add(loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.And, valid, disjoint), anchor));
+        conditions.Add(disjoint);
       }
   }
 
