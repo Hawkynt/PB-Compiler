@@ -27,6 +27,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   private readonly List<(Label Slot, double Value)> _floatConstants = [];
   private readonly List<(Label Slot, IrFloat80 Value)> _float80Constants = [];
   private Label _scratch = null!;
+  private List<Action>? _shutdownFragments;
+  private Action<Action>? ShutdownFragmentSink => this._shutdownFragments is { } fragments ? fragments.Add : null;
 
   // current frame (main or procedure)
   // pb36 O14 general tail calls: a tail-position CALL to ANOTHER in-module proc B
@@ -190,6 +192,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // optimizer is dialect-agnostic; SPEED merely defaults on for pb36) - resolved above, before the
     // back end could be asked anything.
     var standalone = this.Optimize && !this._allowExternalCalls && !this._isUnit;
+    this._shutdownFragments = standalone && this._softwareX87Engine is null ? [] : null;
     asm.EnableSchedule = standalone && this.OptimizeSpeed;
     asm.EnablePeephole = standalone && !asm.EnableSchedule;
     // jump threading composes with either pass: a pure fixup rewrite over the final stream,
@@ -320,7 +323,24 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         .Select(t => t.Name!)
         .Distinct(StringComparer.OrdinalIgnoreCase);
       trimmedSections = RuntimeTrimmer.Instance.CloseOver(seed);
-      this._rt.EmitProcedures(asm, trimmedSections.Contains, isolateShutdown: this.Optimize);
+      if (this._shutdownFragments is { Count: > 0 } fragments) {
+        // Emit only the runtime reachable before entering shutdown. The exit itself remains cold.
+        var emitted = trimmedSections.Where(name => name != "exit").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        this._rt.EmitProcedures(asm, emitted.Contains);
+        foreach (var emit in fragments)
+          emit();
+        fragments.Clear();
+
+        // The second closure is seeded by the real assembler references produced by the deferred
+        // code, not by a second, inevitably incomplete catalogue of machine instruction effects.
+        trimmedSections.UnionWith(RuntimeTrimmer.Instance.CloseOver(asm.LabelReferences()
+          .Select(reference => reference.Target)
+          .Where(target => target is { Name: not null, IsBound: false })
+          .Select(target => target.Name!)));
+        this._rt.EmitProcedures(asm, name => trimmedSections.Contains(name) && !emitted.Contains(name),
+          isolateShutdown: true);
+      } else
+        this._rt.EmitProcedures(asm, trimmedSections.Contains, isolateShutdown: this.Optimize);
     }
 
     this._listingCodeLength = asm.Position; // listing: code ends, data area begins here

@@ -131,7 +131,7 @@ public sealed partial class CodeGenerator {
         this.CalleeLabel, this.DataCellOf,
         alignLoops: this.Optimize && this.Cost.AlignHotLoops,
         allowFrameElision: helper.ElideFrame,
-        emitInlineAsm: this.EmitRoutedInlineAsm);
+        emitInlineAsm: this.EmitRoutedInlineAsm, deferShutdown: this.ShutdownFragmentSink);
       this._backendEmittedNames.Add(helper.Function.Name);
     }
   }

@@ -153,7 +153,7 @@ public sealed class MachineEmitter {
       int[] paramOffsets, int paramBytes, Func<string, Label?>? resolveCallee = null,
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
-      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null) {
+      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null, Action<Action>? deferShutdown = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // Register arguments are moved straight into their allocated registers when nothing needs them in
@@ -261,22 +261,36 @@ public sealed class MachineEmitter {
     if (loadArgumentsThroughFrame)
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
-    foreach (var block in function.Blocks) {
-      if (loopHeaders?.Contains(block.Label) == true)
-        asm.AlignCode(16);
-      asm.MarkLabel(emitter._labels[block.Label]);
-      foreach (var instr in block.Instructions)
-        if (instr.Opcode == MOpcode.Ret)
-          if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
-            emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
-          else if (onReturn is not null)
-            onReturn(asm);                           // the module body leaves through the runtime's exit
-          else if (elideFrame)
-            emitter.EmitReturn(paramBytes);          // no BP state exists; return straight to the caller
+    HashSet<MBlock> cold = deferShutdown is null ? [] : ShutdownCodeIsolation.PlanMachine(function, onReturn is not null);
+    for (var index = 0; index < function.Blocks.Count; ++index) {
+      var block = function.Blocks[index];
+      var next = index + 1 < function.Blocks.Count ? function.Blocks[index + 1] : null;
+      var restoreFallthrough = next is not null && cold.Contains(block) != cold.Contains(next)
+        && MachineBranchCleanup.FallsThrough(block);
+      void EmitBlock() {
+        if (loopHeaders?.Contains(block.Label) == true)
+          asm.AlignCode(16);
+        asm.MarkLabel(emitter._labels[block.Label]);
+        foreach (var instr in block.Instructions)
+          if (instr.Opcode == MOpcode.Ret)
+            if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
+              emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
+            else if (onReturn is not null)
+              onReturn(asm);                         // the module body leaves through the runtime's exit
+            else if (elideFrame)
+              emitter.EmitReturn(paramBytes);        // no BP state exists; return straight to the caller
+            else
+              emitter.EmitEpilogue(paramBytes);      // result already in AX; tear the frame down and RET n
           else
-            emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
-        else
-          emitter.EmitInstruction(instr);
+            emitter.EmitInstruction(instr);
+        if (restoreFallthrough)
+          asm.Jmp(emitter._labels[next!.Label]);
+      }
+
+      if (cold.Contains(block))
+        deferShutdown!(EmitBlock);
+      else
+        EmitBlock();
     }
   }
 
