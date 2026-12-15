@@ -114,4 +114,6 @@ keeps it as its own inspectable code.
 
 Directly recursive callees and bodies above the size budget stay calls; the
 budget and profile-weighted variants are described in
-[O0053](O0053-ir-inliner.md).
+[O0053](O0053-ir-inliner.md) and [O0269](O0269-profile-guided-inlining.md).
+[O0401](O0401-layout-aware-inlining.md) additionally charges estimated code
+footprint against the applicable budget before cloning.

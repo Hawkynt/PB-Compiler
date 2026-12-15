@@ -46,11 +46,12 @@ remove the hard cap.
 The callee's IR instruction count is the code-growth proxy. That is a close fit
 for this inliner: cloning preserves the callee's instruction count, each cloned
 `ret` becomes one `br`, and the original `call` is replaced by the branch into
-the cloned entry. The model is intentionally target-neutral; target layout/cache
-cost belongs to [O0401](O0401-layout-aware-inlining.md).
+the cloned entry. The profile budget remains target-neutral; [O0401](O0401-layout-aware-inlining.md)
+charges estimated code layout against that budget.
 
-With no profile for a site, behavior is unchanged: the static budgets remain 64
-instructions normally and 256 under `$OPTIMIZE SPEED`.
+With no profile for a site, the static budget remains 64 instructions normally
+and 256 under `$OPTIMIZE SPEED`. O0401 can decline a candidate whose layout surcharge
+exceeds the remaining budget. SIZE retains its cap of eight instructions.
 
 ## Applies to
 

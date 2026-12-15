@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (IR footprint estimate) |
 | **Stage** | Whole-program |
 | **Source** | `Ir/Passes/Inliner.cs`, `Ir/Passes/IrInlineLayout.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/LayoutAwareInliningTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/LayoutAwareInliningTests.cs`; existing differential coverage `tests/diff/DIFF30.BAS` |
 | **Related** | [O0269](O0269-profile-guided-inlining.md), [O0006](O0006-inlining.md), [O0375](O0375-working-set-minimization.md) |
 
 ## The idea
@@ -20,7 +20,7 @@ Including instruction-cache and page cost in the inline decision is what turns
 
 ## Applies to
 
-Every inline decision — and especially the trivial-method inlining
+Every IR inline decision — and especially the trivial-method inlining
 ([O0200](O0200-trivial-method-inlining.md)) that `pb36`'s object model relies
 on, where the multiplier is large.
 
@@ -66,6 +66,9 @@ instruction count. Accept only if the total fits the existing inline budget.
 A non-growing candidate pays no layout surcharge. Recompute the caller estimate
 on each decision; the cumulative duplication ledger is local to one sweep.
 Use wide arithmetic so large estimates and extreme profile counts cannot wrap.
+Capture eligible call counts before splitting a caller's blocks so its later calls
+retain their original profile lookup. SIZE takes the smaller of its static hard
+cap and any supplied profile budget.
 
 ### Should
 
