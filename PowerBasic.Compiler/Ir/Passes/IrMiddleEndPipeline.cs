@@ -91,6 +91,9 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("verified-arith", (fn, _) => Conservative(() => VerifiedArithmeticLowering.Run(fn, optimizeForSpeed)))
     .AddAnalyzed("polynomial", (fn, _) => Conservative(() => PolynomialEvaluation.Run(fn)))
     .AddAnalyzed("demote", (fn, _) => Conservative(() => FloatDemotion.Run(fn)))
+    // Cache blocking needs the original affine subscripts, before IV simplification carries them in phis.
+    .AddAnalyzedWhen(optimizeForSpeed && !optimizeForSize && targetCost?.LoopTileSize(1) > 0, "tiling",
+      (fn, _) => Conservative(() => LoopTiling.Run(fn, targetCost!)))
     .AddAnalyzed("ivsimplify", InductionVariableSimplification.Run)
     .AddAnalyzed("phicong", (fn, _) => Conservative(() => PhiCongruence.Run(fn)))
     .AddAnalyzed("gvn", Gvn.Run)
@@ -98,8 +101,6 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("memopt", RedundantMemory.Run)
     .AddAnalyzed("dse", DeadStoreElim.Run)
     .InFunctionPhase(IrMiddleEndPhase.LoopOptimization)
-    .AddAnalyzedWhen(optimizeForSpeed && !optimizeForSize && targetCost?.LoopTileSize(1) > 0, "tiling",
-      (fn, _) => Conservative(() => LoopTiling.Run(fn, targetCost!)))
     .AddAnalyzed("interchange", (fn, _) => Conservative(() => LoopInterchange.Run(fn)))
     .AddAnalyzed("licm", Licm.Run)
     .AddAnalyzed("reciprocal-reuse", (fn, analyses) => ReciprocalSequenceReuse.Run(fn, arithmeticCostModel, analyses))
@@ -183,8 +184,7 @@ public static class IrMiddleEndPipeline {
       ? () => Standard(optimizeForSpeed,
           arithmeticCostModel: arithmeticCostModel,
           callCostModel: callCostModel ?? targetCost,
-          targetCost: targetCost,
-          optimizeForSize: optimizeForSize,
+          targetCost: optimizeForSize ? null : targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
           narrowProvenWords: minimumIntegerStorageBits <= 16)
