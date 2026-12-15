@@ -226,6 +226,7 @@ public static class IrMiddleEndPipeline {
           // Perform source-visible byte-store batching after the ordinary
           // optimizers have established constant values and pointer identities.
           // This pass only touches non-escaping stack buffers, never DIM AT.
+          AdjacentAccessMerging.Run(function, cost);
           PrivateByteStorePacking.Run(function, cost);
         }
     }
