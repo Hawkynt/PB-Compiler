@@ -35,6 +35,10 @@ public static class IrAnalyses {
     new("ranges", static (function, analyses) =>
       IrRangeAnalysis.Build(function, analyses.Get(Dominators)));
 
+  /// <summary>Length and known-byte facts for owned string SSA handles.</summary>
+  public static IrAnalysisKey<IrStringFactAnalysis> Strings { get; } =
+    new("string-facts", static (function, analyses) => new IrStringFactAnalysis(function, analyses.Get(Ranges)));
+
   /// <summary>Floating domains adapted from the shared integer range facts.</summary>
   public static IrAnalysisKey<FpDomainAnalysis?> FpDomains { get; } =
     new("fp-domains", static (function, analyses) =>

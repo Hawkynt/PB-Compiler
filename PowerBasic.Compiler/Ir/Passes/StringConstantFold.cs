@@ -1,3 +1,6 @@
+using PowerBasic.Compiler.Ir.Analysis;
+using System.Text;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -83,13 +86,71 @@ public static class StringConstantFold {
       // to a fixpoint per function: folding `"a" + "b"` makes a literal that the enclosing
       // `+ "c"` can then fold with, and the chain is left-leaning so one sweep sees only the innermost
       for (var sweep = 0; sweep < 8; ++sweep) {
-        var changes = FoldOnce(module, function);
+        var changes = FoldOnce(module, function) + FoldFactObservations(module, function);
         if (changes == 0)
           break;
         folded += changes;
       }
     }
     return folded;
+  }
+
+  /// <summary>Spend the shared domain after the existing cheaper literal and ownership rewrites.</summary>
+  private static int FoldFactObservations(IrModule module, IrFunction function) {
+    var candidates = function.AllInstructions.OfType<IrCall>().Where(static call =>
+      call.Callee is IrFunction { IsDeclaration: true, Name: "rt_str_len" or "rt_str_len_borrow"
+        or "rt_str_asc" or "rt_str_left" or "rt_str_right" or "rt_str_mid" }).ToList();
+    if (candidates.Count == 0)
+      return 0;
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Strings);
+    var scalar = new List<(IrCall Call, long Value)>();
+    var slices = new List<(IrCall Call, string Bytes)>();
+    foreach (var call in candidates) {
+      if (call.Callee is not IrFunction callee || call.ArgCount == 0)
+        continue;
+      if (callee.Name is "rt_str_left" or "rt_str_right" or "rt_str_mid") {
+        if (call.GetOperand(1) is IrNullPtr || call.GetOperand(1).Users.Count == 1)
+          if (facts.For(call).ExactBytes is { } bytes)
+            slices.Add((call, bytes));
+        continue;
+      }
+      if (call.ArgCount != 1 || !call.Type.IsInteger)
+        continue;
+      var handle = facts.For(call.GetOperand(1));
+      long? value = callee.Name == "rt_str_asc" ? handle.KnownByteAt(0) : handle.ExactLength;
+      // ASC("") differs between runtime targets; without a known first byte do not fold it.
+      if (value is { } known && ValueRange.OfType(call.Type).Contains(known))
+        scalar.Add((call, known));
+    }
+    foreach (var (call, value) in scalar) {
+      if (((IrFunction)call.Callee).Name != "rt_str_len_borrow")
+        ConsumeKnownHandle(module, call);
+      call.ReplaceAllUsesWith(new IrConstantInt(call.Type, value));
+      call.EraseFromParent();
+    }
+    foreach (var (call, bytes) in slices)
+      FoldKnownSlice(module, call, bytes);
+    return scalar.Count + slices.Count;
+  }
+
+  private static void ConsumeKnownHandle(IrModule module, IrCall call) {
+    var handle = call.GetOperand(1);
+    // Keep the producer, including allocation/error effects, and free at the original observation.
+    if (handle is not IrNullPtr)
+      call.Parent!.InsertBefore(new IrCall(IrType.Void, FreeEntry(module), [handle]), call);
+  }
+
+  private static void FoldKnownSlice(IrModule module, IrCall call, string bytes) {
+    IrValue replacement = new IrNullPtr();
+    if (bytes.Length != 0) {
+      var literal = module.FindFunction(_CONST) ?? module.AddFunction(new IrFunction(_CONST, IrType.Ptr,
+        [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+      replacement = call.Parent!.InsertBefore(new IrCall(IrType.Ptr, literal,
+        [module.AddStringConstant(Encoding.Latin1.GetBytes(bytes)), new IrConstantInt(IrType.I32, bytes.Length)]), call);
+    }
+    ConsumeKnownHandle(module, call);
+    call.ReplaceAllUsesWith(replacement);
+    call.EraseFromParent();
   }
 
   private static int FoldOnce(IrModule module, IrFunction function) {
