@@ -446,7 +446,7 @@ public sealed class TextAssemblerTests {
 
   [Test]
   public void TryParse_GivenVmovdquYmm_ThenVexLoad()
-    => Assert.That(AssembleLine("VMOVDQU YMM0, [BX]"), Is.EqualTo(new byte[] { 0xC5, 0x86, 0x6F, 0x07 }));
+    => Assert.That(AssembleLine("VMOVDQU YMM0, [BX]"), Is.EqualTo(new byte[] { 0xC5, 0xFE, 0x6F, 0x07 }));
 
   [Test]
   public void TryParse_GivenVpaddwZmm_ThenEvexEncoded()
