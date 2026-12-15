@@ -88,3 +88,35 @@ The design follows the fat-object concept described in the
 and the [LLVM LTO design](https://llvm.org/docs/LinkTimeOptimization.html).
 No external code or dependency is required; the payload reuses this repository's
 IR serializer and the transformation reuses its inliner.
+
+
+### Closed-program DOS link
+
+- **Must:** persist complete, verified pre-middle-end IR for units whose
+  procedures and storage can be reconstructed by the DOS backend. A complete
+  payload includes the synthetic unit `main` as a completeness marker; it is
+  never executed. Partial leaf summaries remain useful in mixed native links.
+- **Must:** select explicit units and transitive archive providers using the
+  native symbol/signature contract before merging. An ambiguous, incomplete,
+  unsupported or opaque participating unit prevents claiming whole-program
+  ownership. An unreferenced archive member does not participate.
+- **Must:** namespace every imported private storage cell by unit, and emit it
+  only once on demand. The original native bytes are not appended when the
+  entire graph is emitted from IR. The separately compiled PBU/PBL still
+  exposes the original ABI to native consumers.
+- **Must:** if the merged graph or its target routing cannot be established,
+  discard the speculative graph before artifact emission and use native
+  linking (including its usual diagnostics).
+- **Should:** run the existing module pipeline with procedure ABI ownership
+  on the closed graph; dead procedures and unused private cells disappear,
+  ordinary interprocedural constant propagation and private conventions apply.
+- **Won't:** assert whole-program ownership for opaque native/foreign inputs,
+  unsupported unit storage, inline assembly, indirect calls or incompatible
+  source/runtime contracts.
+
+Given two separately compiled units where the first calls the second, and
+each declares its own identically named private integer cell, when the
+optimized main links the units (directly or through an archive), then their
+calls share one optimizer graph, their cells remain distinct, unreferenced
+unit definitions are absent, and the output matches the native link. With the
+optimizer off, the native link remains authoritative.
