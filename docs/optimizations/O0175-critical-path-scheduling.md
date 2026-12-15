@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (target-costed list scheduling; existing dependency and pressure constraints) |
 | **Stage** | Assembler scheduling and x86 machine scheduling |
 | **Source** | `CodeGen/TargetCost.cs`, `CodeGen/InlineAsmScheduler.cs`, `Asm/Assembler.Schedule.cs`, `Backend/MachineScheduler.cs` |
 | **Gate** | Existing scheduling gates; target-aware ordering under SPEED |
 | **Verified by** | `O0175SchedulingTests`, `AssemblerScheduleTests`, `MachineSchedulerTests`, `BackendDialectDifferentialTests`; differential oracle gate |
 | **Related** | [O0038](O0038-instruction-scheduling.md), [O0174](O0174-target-cost-models.md), [O0176](O0176-register-pressure-scheduling.md) |
 
-## Specification
+## Implemented behavior and specification
 
 [O0038](O0038-instruction-scheduling.md) constructs a conservative dependency
 DAG. O0175 changes the selection among ready instructions, not that DAG.
