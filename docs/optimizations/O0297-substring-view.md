@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (general DOS and hosted C views ship; portable comparison parity and end-to-end verification remain) |
+| **Status** | ✅ Implemented (expression-local comparison, print, length and character consumers) |
 | **Stage** | Mid-end + emitter |
+| **Source** | `Ir/Passes/StringSliceView.cs`, `Backend/RuntimeAbi.cs`, `Runtime/DosRuntime.StringViews.cs`, `Runtime/Portable/PortableRuntime.Strings.cs`, `runtime/pbc_rt.h` |
+| **Tests** | `PowerBasic.Compiler.Tests/Ir/StringSliceViewTests.cs`, `PowerBasic.Compiler.Tests/CodeGen/SubstringViewExecutionTests.cs` |
 | **IR** | ✅ `Ir/Passes/StringByteRead.cs` (`strbyte`) covers the single-character case; `Ir/Passes/StringSliceLength.cs` (`strslice`) covers immediately measured general slices. `ASC(MID$(s$, i, 1))` lowers to a substring allocation whose only reader is `ASC`, so the heap is entered and left again for one byte; `rt_charat` reads it out of the source buffer. The two agree at every boundary - both clamp a start below 1 to 1, both answer 0 past the end, both consume the handle - and the length must be the CONSTANT 1, since proving a runtime length equal to 1 is SCCP's job. `LEN(LEFT$/RIGHT$/MID$)` instead consumes the original handle with `rt_str_len` at the slice producer site and derives the clamped slice length in SSA, removing the allocation/copy without extending the handle lifetime |
 | **Related** | [O0286](O0286-allocation-elimination.md), [O0293](O0293-copy-on-write-elision.md), [O0298](O0298-string-compare-length-guard.md) |
 
@@ -91,14 +93,20 @@ compaction, but no raw address may do so. The repository runtime is the semantic
 reference; [LLVM StringRef](https://llvm.org/docs/ProgrammersManual.html#the-stringref-class)
 is a design reference only. No external code or dependency is required.
 
-## What it needs
+## Implementation and verification
 
-- A **view representation** the emitter can pass to the remaining comparison and print
-  paths without entering the string manager — segment, offset, length. The LEN consumer
-  no longer needs one because the middle end can derive its answer directly.
-- A lifetime rule: the view is only valid while the base string is unchanged and
-  unmoved, so any allocation (which can compact the heap) between address resolution and use
-  invalidates the raw address. A stable handle can be resolved after allocation. That makes views strictly *expression-local* unless
-  [O0260](O0260-escape-analysis.md) proves more.
-- The fallback stays the real substring, so nothing is lost where the view is
-  illegal.
+`strview` follows `strcmpeq`, so equality and inequality use the equality-only
+range comparator while ordering keeps the three-way result. The ordinary
+comparison operand is released immediately after the borrowed comparison; the
+base of an eliminated slice is not released. Console and file PRINT borrow the
+same range. The portable runtime shares its unsigned byte comparison loop
+between owned and borrowed ranges; only the owned entry releases its arguments.
+The ordinary materialized substring remains the fallback when the borrow is
+not proven safe. No faithful DOS runtime bytes are changed by the portable fix.
+
+`StringSliceViewTests` pins the generated IR and opaque-call fallback.
+`SubstringViewExecutionTests` compares raw output between optimizer modes for
+all executable-producing dialects and exercises console and file output on
+DOS, x86-32, x64 and 6502 with explicit expected text. The tests are specified
+here; their exact-head CI results and original compiler oracle runs must be
+recorded separately before claiming verification.
