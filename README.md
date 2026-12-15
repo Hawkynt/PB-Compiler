@@ -90,8 +90,9 @@ real optimization pipeline and a lean backend — that existing programs opt int
   boundaries stay interpreted. Four-plane `GET/PUT` supports SCREEN 7/8/9/12; single-plane packed
   sprites support SCREEN 1/2/11/13. Solid `PAINT` uses physical mode dimensions, and sprite buffers
   are validated before transfer. Relative/absolute `VIEW`, independent active/visible graphics pages,
-  graphics `PCOPY` and viewport-aware `CLS` use the shared runtime. Patterned PAINT, WINDOW,
-  text-page output and full historical error conformance remain open
+  graphics `PCOPY` and viewport-aware `CLS` use the shared runtime. Tiled `PAINT` supports packed
+  and planar palettes with bounded flood traversal; `WINDOW` maps logical coordinates before rasterization.
+  Exact historical tile stopping rules, text-page output and full error conformance remain open
 - Whole-function, private MOV-immediate inline ASM can become ordinary SSA stores after an explicit
   no-escape proof; unrecognized instructions and register/flag dependencies remain opaque
 - Default QuickBASIC 1–3 uses MBF32/MBF64 storage, including numeric string codecs, near static arrays,
