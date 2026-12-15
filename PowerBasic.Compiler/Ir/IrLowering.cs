@@ -949,7 +949,10 @@ public sealed partial class IrLowering {
         throw new IrLoweringException("non-scalar array element");
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(elem) { Count = count, Name = symbol.Name });
     } else if (symbol.Type is UdtType udt) {
-      alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I8) { Count = udt.Size, Name = symbol.Name });   // a packed record buffer
+      alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I8) {
+        Count = udt.Size, Name = symbol.Name, AggregatePadding = GetAggregatePadding(udt),
+        AggregateScalarBytes = GetAggregateScalarBytes(udt),
+      });   // a byte-backed record buffer
     } else if (symbol.Type is WideIntType wide) {
       alloca = this._entry.InsertAt(this._entryAllocaCount++,
         new IrAlloca(IrType.I16) { Count = wide.Words, Name = symbol.Name });   // a run of words - see IrLowering.WideIntegers
@@ -962,6 +965,98 @@ public sealed partial class IrLowering {
     alloca.IsSourceVariable = true;
     this._addr[symbol] = alloca;
     return alloca;
+  }
+
+  /// <summary>Recovers declared gaps, not unobserved fields, from the concrete UDT layout.</summary>
+  private static IReadOnlyList<(int Start, int End)> GetAggregatePadding(UdtType udt) {
+    var padding = new List<(int Start, int End)>();
+    var fields = udt.Fields.OrderBy(field => field.Offset).ToList();
+    var cursor = 0;
+    var hasOverlap = udt.IsUnion;
+    foreach (var field in fields) {
+      var end = (long)field.Offset + (long)field.Type.Size * field.ElementCount;
+      if (field.Offset < 0 || end < field.Offset || end > udt.Size)
+        return [];
+      if (field.Offset > cursor)
+        padding.Add((cursor, field.Offset));
+      if (field.Offset < cursor)
+        hasOverlap = true;
+      cursor = Math.Max(cursor, (int)end);
+    }
+    if (cursor < udt.Size)
+      padding.Add((cursor, udt.Size));
+
+    // An alternative field can occupy a nested record's padding. Only descend through layouts
+    // whose fields are independent; top-level gaps remain valid even in overlapping layouts.
+    if (hasOverlap)
+      return padding;
+    foreach (var field in fields)
+      if (field.Type is UdtType nested && field.ElementCount is > 0 and <= 16) {
+        var gaps = GetAggregatePadding(nested);
+        if (gaps.Sum(gap => (long)gap.End - gap.Start) * field.ElementCount > 16)
+          continue;
+        for (var i = 0; i < field.ElementCount; ++i) {
+          var offset = field.Offset + i * nested.Size;
+          foreach (var gap in gaps)
+            padding.Add((offset + gap.Start, offset + gap.End));
+        }
+      }
+
+    // Inner trailing padding and outer leading padding may be one observable byte range.
+    var merged = new List<(int Start, int End)>();
+    foreach (var gap in padding.OrderBy(gap => gap.Start)) {
+      if (merged.Count > 0 && merged[^1].End == gap.Start)
+        merged[^1] = (merged[^1].Start, gap.End);
+      else
+        merged.Add(gap);
+    }
+    return merged;
+  }
+
+  /// <summary>Proves numeric storage ranges without inferring any value for an unobserved field.</summary>
+  private static IReadOnlyList<(int Start, int End)> GetAggregateScalarBytes(UdtType udt) {
+    if (udt.IsUnion)
+      return [];
+    var fields = udt.Fields.OrderBy(field => field.Offset).ToList();
+    var size = udt.Size;
+    var cursor = 0;
+    foreach (var field in fields) {
+      var end = (long)field.Offset + (long)field.Type.Size * field.ElementCount;
+      if (field.Offset < cursor || end <= field.Offset || end > size)
+        return [];
+      cursor = (int)end;
+    }
+
+    var ranges = new List<(int Start, int End)>();
+    foreach (var field in fields) {
+      if (field.Type is ScalarType or MbfType) {
+        ranges.Add((field.Offset, field.Offset + field.Type.Size * field.ElementCount));
+        continue;
+      }
+      if (field.Type is not UdtType nested)
+        continue;
+      var children = GetAggregateScalarBytes(nested);
+      if (children.Count == 1 && children[0] == (0, nested.Size)) {
+        ranges.Add((field.Offset, field.Offset + nested.Size * field.ElementCount));
+        continue;
+      }
+      if (field.ElementCount > 16)
+        continue; // bound expansion of fragmented nested layouts
+      for (var i = 0; i < field.ElementCount; ++i) {
+        var offset = field.Offset + i * nested.Size;
+        foreach (var child in children)
+          ranges.Add((offset + child.Start, offset + child.End));
+      }
+    }
+
+    var merged = new List<(int Start, int End)>();
+    foreach (var range in ranges) {
+      if (merged.Count > 0 && merged[^1].End == range.Start)
+        merged[^1] = (merged[^1].Start, range.End);
+      else
+        merged.Add(range);
+    }
+    return merged;
   }
 
   /// <summary>
