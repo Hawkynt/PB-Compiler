@@ -80,6 +80,38 @@ public sealed class ConditionalBranchInversionTests {
   }
 
   [Test]
+  public void Run_GivenExplicitEdges_WhenOptimized_ThenInvertsWithoutAddingAnotherJump() {
+    var function = Diamond();
+    function.Blocks[0].Instructions.Add(Jump("first"));
+    function.Blocks[2].Instructions.Add(Jump("join"));
+    MachineBranchCleanup.Run(function);
+    AssertInverted(function, Condition.Equal);
+    Assert.That(function.AllInstructions.Count(i => i.Opcode == MOpcode.Jmp), Is.EqualTo(1));
+  }
+
+  [Test]
+  public void Emit_GivenReturningArm_WhenInverted_ThenTheShortEncodingAndDestinationAreCorrect() {
+    static byte[] Emit(X86MachineFunction function) {
+      var assembler = new Assembler { EnableJumpRelaxation = true };
+      MachineEmitter.Emit(assembler, function, new Dictionary<int, Reg>());
+      return assembler.ToArray();
+    }
+
+    var function = Diamond(returns: true);
+    var before = Emit(function);
+    MachineBranchCleanup.Run(function);
+    var after = Emit(function);
+
+    Assert.That(after.Length, Is.EqualTo(before.Length - 2), "one short JMP disappeared");
+    Assert.That(after[0], Is.EqualTo(0x74), "JE, the complement of JNE");
+    var target = 2 + (sbyte)after[1];
+    Assert.That(after[target..(target + 3)], Is.EqualTo(new byte[] { 0xB8, 10, 0 }),
+      "the taken edge still enters the original first arm");
+    Assert.That(after[2..6], Is.EqualTo(new byte[] { 0xB8, 20, 0, 0xC3 }),
+      "fallthrough enters the returning second arm");
+  }
+
+  [Test]
   public void Run_GivenEveryX86Condition_WhenInverted_ThenComplementsTheEncoding() {
     for (var cc = 0; cc < 16; ++cc) {
       var function = Diamond(condition: (Condition)cc);
@@ -141,6 +173,10 @@ public sealed class ConditionalBranchInversionTests {
   [TestCase(true)]
   public void PostAllocation_GivenOptimizerGate_WhenRun_ThenOnlyOptimizedLayoutChanges(bool optimize) {
     var function = Diamond();
+    // The post-allocation pass can also remove overwritten immediate moves; use measured counts
+    // to isolate the layout decision from that earlier optimization.
+    function.Blocks[1].ExecutionCount = 1;
+    function.Blocks[2].ExecutionCount = 10;
     if (optimize)
       MachineOptimizationState.Mark(function);
     PostRegisterAllocationPeepholes.Run(function, new Dictionary<int, Reg>());
