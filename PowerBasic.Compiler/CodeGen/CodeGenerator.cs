@@ -192,6 +192,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     }
     this._rt.ProfileSnapshot = this._profileSnapshot;
     this._rt.ProfileOutput = this.ProfileOutput;
+    this._rt.SampleProfile = this.SampleProfile && this.ProfileOutput is not null;
 
     var asm = this._asm;
     // Model COM's PSP:0100h load origin inside the assembler itself. The prefix is not written to
@@ -316,6 +317,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         "IR/x86-16 compilation reached image emission without a machine body for main"));
       return [];
     }
+    if (this._rt.SampleProfile)
+      asm.Call(asm.Lbl("rt_profile_install"));
     this.EmitBackendMain();
 
     // Emit exactly the source definitions that survived the IR module pipeline, preserving source
@@ -327,6 +330,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         this.EmitBackendFunction(proc);
 
     this.EmitFarThunks();
+    if (this._rt.SampleProfile && !this.EmitDosSamplingRoutines())
+      return [];
 
     HashSet<string>? trimmedSections = null;
     if (trimRuntime) {
@@ -495,6 +500,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       asm.Db(snapshot);
       asm.MarkLabel("rt_profile_path");
       asm.Db(System.Text.Encoding.ASCII.GetBytes(this.ProfileOutput + "\0"));
+      if (this._rt.SampleProfile)
+        this.EmitDosSamplingData(asm);
     }
 
     if (!this._isUnit) {

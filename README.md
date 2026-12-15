@@ -190,6 +190,7 @@ pbc --optimize --profile-use profile.json OLD.BAS # load O0268 IR execution coun
 pbc --platform x64 --profile-generate profile.raw PROG.BAS # training executable
 pbc --platform 6502 --profile-generate TRAIN.RAW PROG.BAS # device-8 disk profile
 pbc --platform x86-16 --profile-generate TRAIN.RAW PROG.BAS # DOS disk profile
+pbc --platform x86-16 --profile-sample SAMPLE.RAW PROG.BAS # BIOS timer samples
 pbc --no-optimize APP.BAS     # disable the optimizer (faithful codegen)
 pbc --no-x-backend OLD.BAS    # rejected: the routed backend is mandatory
 pbc -G386 TEST.BAS            # allow 80386 instructions ($CPU 80386)

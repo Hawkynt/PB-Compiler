@@ -2,10 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — stable IR identities, block/edge/direct-call counts, merge and versioned persistence are implemented; profile input and Linux x86, DOS and C64 instrumentation are implemented; DOS timer sampling remains |
+| **Status** | ✅ Implemented — stable IR identities, versioned persistence, native instrumentation and DOS timer sampling |
 | **Stage** | Compiler + runtime infrastructure |
 | **IR** | ✅ `Ir/Profiling/IrProfile.cs`; blocks receive monotonic function-local `ProfileId`s when attached to an `IrFunction`, and `IrModule.Profile` is the shared consumer hook |
-| **Verified by** | `IrProfileTests` — identity stability, object-based block/edge/call lookup, deterministic round-trip persistence, saturating merge, malformed-version rejection; `ProfileInputTests` — CLI loading, diagnostics, module attachment and empty-profile parity; `NativeProfileTests` — Linux executable training, profile loading and output parity |
+| **Verified by** | `IrProfileTests` — identity stability, object-based block/edge/call lookup, deterministic round-trip persistence, saturating merge, malformed-version rejection; `ProfileInputTests` — CLI loading, diagnostics, module attachment and empty-profile parity; `NativeProfileTests` — Linux executable training, profile loading and output parity; `Mos6502ProgramTests` and `DosArtifactPipelineE2ETests` — native disk snapshots and DOS timer samples |
+| **Runtime/CLI** | `Ir/Profiling/IrNativeProfile.cs`, `IrDosInstrumentation.cs`, `CodeGen/CodeGenerator.Profile.cs`, `Backend/X86Native/X86NativeCompiler.Profile.cs`, `Backend/Mos6502/Mos6502Compiler.Profile.cs`, `pbc/Driver.cs` |
 | **Related** | [O0269](O0269-profile-guided-inlining.md), [O0274](O0274-profile-guided-code-layout.md), [O0404](O0404-stale-profile-matching.md) |
 
 ## The idea

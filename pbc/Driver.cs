@@ -29,6 +29,7 @@ public static class Driver {
     string? output = null;
     string? profilePath = null;
     string? profileOutput = null;
+    var sampleProfile = false;
     var includePaths = new List<string>();
     var linkPaths = new List<string>();
     var dumpStage = "";
@@ -93,12 +94,13 @@ public static class Driver {
         case "--no-optimize":
           optimize = false; // the pb35-faithful escape hatch, even for pb36
           break;
-        case "--profile-generate":
+        case "--profile-generate" or "--profile-sample":
           if (profileOutput is not null || i + 1 >= args.Length || args[i + 1].StartsWith('-')
               || string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].Contains('\0')) {
-            stderr.WriteLine("pbc: --profile-generate requires exactly one profile file");
+            stderr.WriteLine("pbc: profile collection requires exactly one profile file");
             return 1;
           }
+          sampleProfile = args[i] == "--profile-sample";
           profileOutput = args[++i];
           break;
         case "--profile-use":
@@ -154,6 +156,10 @@ public static class Driver {
       return 1;
     }
 
+    if (sampleProfile && platform != Platform.X86_16) {
+      stderr.WriteLine("pbc: --profile-sample is only available for DOS executables");
+      return 1;
+    }
     if (profileOutput is not null && platform == Platform.Mos6502
         && !Mos6502Compiler.IsProfileFileName(profileOutput)) {
       stderr.WriteLine("pbc: --profile-generate expects a 1–16 character C64 disk file name");
@@ -285,6 +291,7 @@ public static class Driver {
         OptimizeSpeed = optimizeSpeed,
         Profile = profile,
         ProfileOutput = profileOutput,
+        SampleProfile = sampleProfile,
       };
       if (optimize is { } opt)
         generator.Optimize = opt;
@@ -898,6 +905,7 @@ public static class Driver {
     w.WriteLine("  --no-optimize  disable optimization even for pb36 / $OPTIMIZE SPEED");
     w.WriteLine("  --profile-use <file> load PB IR execution counts before optimization");
     w.WriteLine("  --profile-generate <file> build an unoptimized native training executable");
+    w.WriteLine("  --profile-sample <file> build a DOS executable sampling BIOS timer ticks");
     w.WriteLine("  --parallel-loops opt in to O0311 for hosted C/LLVM; link runtime/pbc_parallel.c with OpenMP");
     w.WriteLine("  --dump-tokens  stop after lexing/preprocessing and list tokens");
     w.WriteLine("  --dump-ast     stop after parsing");
