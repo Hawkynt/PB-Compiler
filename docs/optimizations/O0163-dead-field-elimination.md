@@ -42,12 +42,15 @@ shrinks from 8 bytes to 4 — which also halves the array's memory traffic.
 
 The early IR middle end implements this for private fixed numeric records and
 fixed arrays of such records when the complete type group has proven accesses.
+Private procedure STATIC records and fixed STATIC arrays are eligible when
+an owned global storage layout is available; a type group with such storage
+is retained on independently laid-out targets such as DOS.
 It preserves source-level type metadata and declines unproven layouts rather
 than changing a shared or external ABI. Array indices must be protected by the
 original bounds checks or proven in range by scalar SSA range analysis; an
 unchecked out-of-range index may alias other storage and must not be rescaled.
 Dynamic arrays, nested or managed
-fields, separately laid-out globals and record parameters remain conservative
+fields, externally or separately laid-out globals and record parameters remain conservative
 limitations. The `O0163.BAS` vintage differential fixtures opt into raw byte comparisons
 with both optimizer modes in the original dialect. Their execution against
 available vintage toolchains remains required.
@@ -79,6 +82,7 @@ available vintage toolchains remains required.
   and inline assembly.
 - **Should:** optimize fixed-size arrays with runtime subscripts, including
   nonzero lower bounds, and multiple private instances across procedures.
+  Include private STATIC storage when the target owns the global layout.
 - **Could:** extend the proof to dynamic/segmented storage, nested aggregates,
   managed fields and separately laid-out globals when their complete
   representation and lifetime are available.
