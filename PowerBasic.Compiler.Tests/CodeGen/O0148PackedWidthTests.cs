@@ -66,6 +66,17 @@ public sealed class O0148PackedWidthTests {
       .Any(i => packed.Image[i] == 0x66 && packed.Image[i + 1] == 0x0F && packed.Image[i + 2] == opcode), Is.True);
   }
 
+  [Test]
+  public void Compile_GivenShiftedInPlaceLoop_ThenPreservesElementOrder() {
+    var source = Loop("MMX", "SPEED", "a(i%) + b(i%)", 103, true)
+      .Replace("a(i%) = a(i%) + b(i%)", "a(i% + 1) = a(i%) + b(i%)")
+      .Replace("FOR i% = 1 TO 103\n  a(i% + 1)", "FOR i% = 1 TO 102\n  a(i% + 1)");
+    Assert.That(source, Does.Contain("FOR i% = 1 TO 102\n  a(i% + 1)"));
+    var compiled = Compile(source);
+    Assert.That(compiled.Calls.Any(name => name.StartsWith("rt_packed8_", StringComparison.Ordinal)), Is.False);
+  }
+
+  [TestCase("SSE2", "SPEED", 15)]
   [TestCase("MMX", "SPEED", 7)]
   [TestCase("", "SPEED", 103)]
   [TestCase("MMX", "OFF", 103)]
