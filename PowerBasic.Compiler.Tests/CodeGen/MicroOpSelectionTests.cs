@@ -148,4 +148,20 @@ public sealed class MicroOpSelectionTests {
     var expected = compact ? new byte[] { 0xC9, 0xC3 } : new byte[] { 0x89, 0xEC, 0x5D, 0xC3 };
     Assert.That(asm.ToArray()[^expected.Length..], Is.EqualTo(expected));
   }
+  [TestCase(true, true)]
+  [TestCase(false, false)]
+  public void GivenNonemptyFrame_WhenSizeAndZeroFill_ThenEnterOnlyWithDeadFlags(bool zeroFill, bool compact) {
+    var asm = new Assembler { PreferLeaveInstruction = true };
+    var function = new X86MachineFunction("frame") { ZeroStartSlots = zeroFill ? [0] : [] };
+    function.StackSlots.Add(2);
+    var block = new MBlock("entry");
+    block.Instructions.Add(new MInstr(MOpcode.Mov,
+      [new MOperand.Register(MReg.Physical_(Reg.AX)), new MOperand.StackSlot(0, MRegSize.Word)],
+      new MInstrEffect([], [], false, false, true, false)));
+    block.Instructions.Add(new MInstr(MOpcode.Ret, [], MInstrEffect.None));
+    function.Blocks.Add(block);
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0);
+    var expected = compact ? new byte[] { 0xC8, 2, 0, 0 } : new byte[] { 0x55, 0x89, 0xE5 };
+    Assert.That(asm.ToArray()[..expected.Length], Is.EqualTo(expected));
+  }
 }
