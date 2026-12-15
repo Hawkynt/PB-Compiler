@@ -648,7 +648,8 @@ public sealed class PlanarGraphicsDosBoxTests {
       ON ERROR RESUME NEXT
       a=PMAP(1,4)
       PRINT #1,ERR
-      ERRCLEAR
+      ON ERROR GOTO 0
+      ON ERROR RESUME NEXT
       a=POINT(-1)
       PRINT #1,ERR
       CLOSE #1
@@ -664,9 +665,11 @@ public sealed class PlanarGraphicsDosBoxTests {
   public void Screen_GivenSeparateTextPages_WhenPrintingAndClearing_ThenUsesActivePage(bool optimize) {
     const string source = """
       SCREEN 0,0,0,0
+      CLS 0
       LOCATE 1,1
       PRINT "A";
       SCREEN 0,0,1,0
+      CLS 0
       LOCATE 1,1
       PRINT "B";
       LOCATE 5,1
