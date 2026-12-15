@@ -234,7 +234,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     # --- genuine oracle: compile AND run inside DOSBox ----------------------
     cp "$t" "build/diff/$label/real/T.BAS"
     if [ "$name" = "LITPOOL" ] && [ -n "$interp" ]; then
-      sed -i 's/^90 END$/90 SYSTEM/' "build/diff/$label/real/T.BAS"
+      sed -i 's/^90 END\(\r\?\)$/90 SYSTEM\1/' "build/diff/$label/real/T.BAS"
     fi
     rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE"
     {
@@ -273,7 +273,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     # --- our compiler: compile on host, run inside DOSBox -------------------
     cp "$t" "build/diff/$label/ours/T.BAS"
     if [ "$name" = "LITPOOL" ] && [ -n "$interp" ]; then
-      sed -i 's/^90 END$/90 SYSTEM/' "build/diff/$label/ours/T.BAS"
+      sed -i 's/^90 END\(\r\?\)$/90 SYSTEM\1/' "build/diff/$label/ours/T.BAS"
     fi
     rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
     local flags=()
