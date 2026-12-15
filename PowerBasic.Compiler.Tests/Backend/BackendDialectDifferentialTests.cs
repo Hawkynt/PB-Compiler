@@ -25,9 +25,9 @@ public sealed class BackendDialectDifferentialTests {
 
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
-  private static SemanticModel Bind(Dialect dialect) {
+  private static SemanticModel Bind(Dialect dialect, string source = _portableProgram) {
     var model = Binder.Bind(
-      Parser.Parse(Lexer.Tokenize(_portableProgram, "T.BAS", dialect), "T.BAS", dialect),
+      Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect),
       dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
@@ -52,6 +52,33 @@ public sealed class BackendDialectDifferentialTests {
     Assert.Multiple(() => {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenFixedArray_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 DIM A%(3)
+      20 FOR I% = 1 TO 3
+      30 A%(I%) = I% + 19
+      40 NEXT I%
+      50 PRINT A%(1) + A%(3)
+      60 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("42"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
 }
