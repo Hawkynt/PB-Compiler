@@ -55,6 +55,33 @@ unreachable blocks, no-profile and zero-profile no-ops, opaque-control-flow
 no-ops, duplicate/saturating counts, stale/non-CFG edge rejection, IR verification,
 and emitted LLVM block order.
 
+## Acceptance specification
+
+- **Must:** Given an attached `IrModule.Profile`, resolve only positive counts
+  for surviving current-CFG edges by stable function/block identity. Deleted
+  blocks and edges are unknown, not new edges or zero-frequency evidence.
+  Direct callers supplying concrete invalid edges still receive an error.
+- **Must:** Given native selection, keep the reverse-postorder definition/use
+  traversal unchanged. After selection and phi copies, lay out the selected
+  groups in the profile order only when the observed adjacent-edge weight
+  improves over the normal machine order. A group includes all synthetic
+  machine blocks emitted for that IR block, in their original relative order.
+  Keep the entry first, explicit transfers and all machine instructions intact.
+- **Must:** Given no usable profile, disabled optimization or opaque control
+  flow, keep the normal native layout. Hosted optimized compilation may consume
+  the same IR profile at its final IR layout boundary.
+- **Should:** Given the same counts, produce deterministic placement; preserve
+  observable results in both optimized and faithful compilation across dialects.
+- **Could:** Use the existing O0276 linker consumer for final branch rewriting
+  when a post-link profile is supplied.
+- **Won't:** Add another profile format, runtime collector, or whole-program
+  call-graph clustering policy; those belong to O0268 and O0361 respectively.
+
+Reference: [LLVM MachineBlockPlacement](https://llvm.org/docs/doxygen/MachineBlockPlacement_8cpp.html)
+( Apache-2.0 with LLVM exception); conceptual comparison only. The existing
+O0274 planner and repository-native machine groups are reused; no external
+implementation code or dependencies are imported.
+
 ## What remains outside this slice
 
 - [O0268](O0268-profile-collection.md): instrumentation/sampling, profile files and
