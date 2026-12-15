@@ -37,7 +37,7 @@ public static class BitPlaneTransformation {
       // Keep checks that the normal range proof cannot remove.
       for (var sweep = 0; sweep < 2; ++sweep) {
         if (recoverIntegerArithmetic)
-          changes += IntegerRecovery.Run(function, new IrAnalysisManager(function)).Changes;
+          changes += IrFunctionPassPipeline.RunStandalone(function, "integer-recovery", IntegerRecovery.Run);
         changes += Sccp.Run(function);
         changes += InstCombine.Run(function);
         changes += RangeCheckElim.Run(function);
