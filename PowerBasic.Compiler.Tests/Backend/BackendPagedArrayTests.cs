@@ -64,9 +64,11 @@ public sealed class BackendPagedArrayTests {
     PRINT FRE(-11) - before&
     """;
 
-  private static SemanticModel Bind(string source) {
-    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
-    var model = Binder.Bind(unit, Dialect.Pb36);
+  private static SemanticModel Bind(string source) => Bind(source, Dialect.Pb36);
+
+  private static SemanticModel Bind(string source, Dialect dialect) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+    var model = Binder.Bind(unit, dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
   }
@@ -128,6 +130,129 @@ public sealed class BackendPagedArrayTests {
     Assert.That(routed.Errors, Is.Empty, string.Join("; ", routed.Errors));
     Assert.That(routed.BackendRoutedNames, Does.Contain("main"));
     Assert.That(image, Is.Not.Empty);
+  }
+
+  [Test]
+  public void Execute_GivenPb35VirtualArray_WhenPreserved_ThenValuesAndEmsOwnershipAreCorrect() {
+    const string source = """
+      before& = FRE(-11)
+      DIM VIRTUAL a(1 TO 3) AS INTEGER
+      a(3) = 37
+      REDIM PRESERVE a(1 TO 5)
+      PRINT a(3); a(5); LBOUND(a); UBOUND(a)
+      PRINT before& - FRE(-11)
+      ERASE a
+      PRINT before& - FRE(-11)
+      """;
+    var generator = new CodeGenerator(Bind(source, Dialect.Pb35)) { Optimize = false };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(" 37  0  1  5 | 32768 | 0 |"));
+  }
+
+  [TestCase("HUGE", false)]
+  [TestCase("HUGE", true)]
+  [TestCase("VIRTUAL", false)]
+  [TestCase("VIRTUAL", true)]
+  [TestCase("EMS", false)]
+  [TestCase("EMS", true)]
+  [TestCase("XMS", false)]
+  [TestCase("XMS", true)]
+  public void Execute_GivenPagedValues_WhenPreservedAcrossBoundaries_ThenPrefixAndBoundsSurvive(
+      string arrayClass, bool optimize) {
+    var source = $"""
+      DIM {arrayClass} a(1 TO 17000) AS LONG
+      DIM {arrayClass} b(1 TO 3) AS LONG
+      a(1) = 11
+      a(4096) = 22
+      a(4097) = 33
+      a(16385) = 44
+      a(17000) = 55
+      b(2) = 99
+      REDIM PRESERVE a(1 TO 18000)
+      PRINT a(1); a(4096); a(4097); a(16385); a(17000); a(18000)
+      PRINT LBOUND(a); UBOUND(a); b(2)
+      REDIM PRESERVE a(1 TO 4097)
+      PRINT a(4097); UBOUND(a)
+      REDIM PRESERVE a(1 TO 17000)
+      PRINT a(4097); a(16385); a(17000); b(2)
+      """;
+    var generator = new CodeGenerator(Bind(source)) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(
+      " 11  22  33  44  55  0 | 1  18000  99 | 33  4097 | 33  0  0  99 |"));
+  }
+
+  [TestCase("HUGE")]
+  [TestCase("VIRTUAL")]
+  public void Execute_GivenOddByteArray_WhenShrunkAndRegrown_ThenRemovedBytesAreZero(string arrayClass) {
+    var source = $"""
+      DIM {arrayClass} a(1 TO 5) AS BYTE
+      a(3) = 37
+      a(4) = 48
+      a(5) = 59
+      REDIM PRESERVE a(1 TO 3)
+      REDIM PRESERVE a(1 TO 5)
+      PRINT a(3); a(4); a(5)
+      ERASE a
+      REDIM PRESERVE a(2 TO 4)
+      PRINT LBOUND(a); UBOUND(a); a(3)
+      """;
+    var generator = new CodeGenerator(Bind(source)) { Optimize = true };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(" 37  0  0 | 2  4  0 |"));
+  }
+
+  [TestCase("HUGE", false)]
+  [TestCase("HUGE", true)]
+  [TestCase("VIRTUAL", false)]
+  [TestCase("VIRTUAL", true)]
+  [TestCase("EMS", false)]
+  [TestCase("EMS", true)]
+  [TestCase("XMS", false)]
+  [TestCase("XMS", true)]
+  public void Execute_GivenLivePagedArray_WhenLowerBoundChanges_ThenErrorNineLeavesItIntact(
+      string arrayClass, bool optimize) {
+    var source = $"""
+      DIM {arrayClass} a(1 TO 5) AS INTEGER
+      a(1) = 37
+      lo% = 2
+      ON ERROR GOTO failed
+      REDIM PRESERVE a(lo% TO 7)
+      PRINT -1
+      END
+      failed:
+      PRINT ERR; LBOUND(a); UBOUND(a); a(1)
+      END
+      """;
+    var generator = new CodeGenerator(Bind(source)) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(" 9  1  5  37 |"));
+  }
+
+  [Test]
+  public void Execute_GivenVirtualRecords_WhenPreserved_ThenPageStraddlingFieldsSurvive() {
+    const string source = """
+      TYPE Triple
+        A AS BYTE
+        B AS BYTE
+        C AS BYTE
+      END TYPE
+      DIM VIRTUAL a(1 TO 5500) AS Triple
+      a(5462).A = 11
+      a(5462).B = 22
+      a(5462).C = 33
+      REDIM PRESERVE a(1 TO 6000)
+      PRINT a(5462).A; a(5462).B; a(5462).C; a(6000).C
+      """;
+    var generator = new CodeGenerator(Bind(source)) { Optimize = true };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(" 11  22  33  0 |"));
   }
 
   [TestCase("HUGE", true)]
@@ -216,8 +341,6 @@ public sealed class BackendPagedArrayTests {
   /// </summary>
   [TestCase("DIM HUGE h(0 TO 9) AS STRING\nh(0) = \"x\"",
     "a string element is a heap handle, not storage")]
-  [TestCase("DIM HUGE h(0 TO 9) AS LONG\nREDIM PRESERVE h(0 TO 19)",
-    "PRESERVE would have to copy between two segment-stepped blocks")]
   [TestCase("DIM EMS e(0 TO 9) AS LONG\ne(0) = 1\nERASE e",
     "ERASE of an EMS array reclaims it as a heap block on the direct path")]
   [TestCase("DIM HUGE h(0 TO 9) AS LONG\nCALL Bump(h(0))\nSUB Bump(BYREF n AS LONG)\n n = n + 1\nEND SUB",

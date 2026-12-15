@@ -34,11 +34,19 @@ before any back end saw it, visible in the emitted LLVM as `float 0x4050AAAAA000
 With it modelled, `rt_print_ext` / `rt_fprint_ext` are in the runtime ABI table and DIFF24.BAS agrees.
 Differential: 102 compilations, 100 agreeing, 0 disagreeing.
 
-One consequence is recorded rather than fixed. The IR-to-BASIC writer materializes every SSA value
-into a declared BASIC variable, and BASIC source cannot separate "format as SINGLE" from "the value is
-SINGLE" - giving the temporary a SINGLE type rounds it, giving it an EXT type changes the digit count.
-Only rendering the arithmetic inline, so PB types the expression from its operands as the original
-does, would be faithful. `pb36/DIFF35.BAS` is a known writer gap for that reason.
+The IR-to-BASIC writer follows the same contract (issue #612):
+
+- **Must:** Given a SINGLE or DOUBLE expression computed at f80 width, when it is printed to the
+  console or a file, render its arithmetic inline with operands of the appropriate BASIC type so
+  the formatter's digit count is preserved without rounding the intermediate value.
+- **Must:** Given a widening conversion of a stored SINGLE or DOUBLE, when the value is printed,
+  preserve the original display precision; given an explicit narrowing conversion or typed store,
+  keep that rounding boundary.
+- **Must:** Given a nested expression, preserve grouping and evaluation order. Do not duplicate
+  potentially trapping arithmetic or move it across control-flow or effectful statements.
+- **Should:** Given the fixed-point and non-dyadic FOR loops in `pb36/DIFF35.BAS`, the rendered
+  program writes the same file as the original, including the final counters and accumulated sums.
+- **Won't:** Change the IR's floating-point semantics, runtime formatters, or other back ends.
 
 ### The direct emitter holds an integral operand on the x87 stack across a CALL — eight deep and it is silently wrong
 
@@ -76,6 +84,16 @@ unit test. It is recorded here rather than attempted because it is a task of its
 
 The routed path is correct on both programs: it computes in integers after `IntegerRecovery` and spills
 to the frame, so it has no eight-value ceiling.
+
+### REDIM PRESERVE for memory-model arrays
+
+**Implemented (#597).** Rank-one HUGE, VIRTUAL, EMS and XMS arrays preserve the
+common byte prefix, zero-fill new storage and release the old allocation. The
+DOS runtime copies HUGE blocks in 32 KiB chunks and EMS blocks by mapping one
+page from each handle into separate physical windows. The descriptor is updated
+only after copying; lower-bound changes raise Error 9. Regression coverage is
+in `BackendPagedArrayTests`; see [PB36.md](PB36.md) for the contract and the
+historical VIRTUAL compatibility distinction.
 
 ## A. Foreign-object interop / ABI (the active frontier)
 
@@ -195,7 +213,7 @@ Straight from the `Unsupported(...)` survey.
   the counter with a literal per iteration would need every semantic side-table repopulated for
   the cloned nodes. A per-iteration constant-override consulted by the folder and
   `IndexRangeOf`/`TryFoldSubscripts` is the smaller path.
-- `REDIM PRESERVE` on more array classes.
+- `REDIM PRESERVE` of multidimensional memory-class arrays.
 - Non-literal / multi-value `PRINT USING` formats.
 - UDT compare/copy edge cases; `ABSOLUTE` arrays without an `AT` segment.
 
@@ -428,7 +446,15 @@ spiller cannot move, so any instruction clobbering the whole register file in be
 to go. Inline asm is exactly such an instruction; the register file it clobbers is why the function
 selected and never allocated.
 
-The `LEA` is still emitted and is now dead for scalars, which is worth cleaning up but costs only size.
+**Dead single-slot alloca addresses — implemented (#614).** Given a single-slot alloca whose
+address register has no machine-level reader after phi lowering, selection must omit its defining
+`LEA`, including with optimization disabled. Direct stack-slot accesses, frame layout and zero-start
+requirements remain unchanged. Given an address that is read as a value, a memory base/index/segment,
+or on a phi edge, the defining instruction must remain. Multi-slot allocas retain their existing
+last-slot address convention. This is a selection cleanup, not general dead-code elimination.
+
+`LEA` computes an effective address without reading memory or modifying flags (Intel instruction
+reference, [LEA](https://intel.github.io/SDM/instruction/LEA.html)).
 
 ### Float comparison as a value - implemented, and the precision gap it exposed is closed
 
@@ -824,59 +850,69 @@ routed procedure WITH stack parameters still needs BP to address them, because t
 loads and frame cells are written against it, and a frame-pointer-free addressing mode off SP is a
 separate piece of work.
 
-### Wider integers and SIMD as IR operations - not started
+### Wider integers and SIMD as IR operations - partial
 
-The IR has no integer tier above the dialects' own widths and no vector type; `MRegSize` reads
-`Byte, Word, Dword, Qword, Tbyte`, which is a 16-bit machine's operand set. Making 64/128/256/512-bit
-integers and MMX/SSE/AVX-shaped operations IR nodes would let each back end choose how to realise
-them - a loop on an 8086, register pairs on a 386, one instruction on an MMX or SSE target - without
-the front end knowing which. That is the difference between one emitter per target and one emitter
-with a target parameter.
+The IR already has signed and unsigned 64/128/256/512-bit integer types. Fixed 64/128/256/512-bit
+vector shapes and full-width integer constants now have a representation in the IR and unit format.
+LLVM emission retains these types; portable legalization can lower memory-backed arithmetic to word
+helpers or scalar lanes, and the DOS target can select its existing packed word kernels when available.
+Unsigned 32-bit divide/remainder and a target-parameterized selector already exist.
 
-Ordering note: the existing back end is x86-**16** and now implements signed 32-bit arithmetic with
-word pairs and runtime helpers, but unsigned divide/remainder and general 64-bit values still lack a
-machine representation. Widening that integer tier and parameterizing the selector comes before
-vectors.
+Still open: general 64-bit machine values on x86-16, first-class wide source lowering, extended
+calling conventions and phi legalization, and execution coverage across scalar and SIMD targets.
+See [IR.md](IR.md) for the extended type contract.
 
-### Facts about strings and arrays, not only numbers - not started
+### Facts about strings and arrays, not only numbers - implemented (#611)
 
-`IrRangeAnalysis` tracks what a numeric value can be, constant or not, and passes already spend it:
-proven-word narrowing, range-check elimination, the loop counters' widening. Strings and arrays get
-nothing comparable. A string is only ever "a handle", so every `LEN`, `MID$`, `INSTR` and
-subscript on it re-asks the runtime what the program has often already settled.
+The string/array counterpart of the O0016 integer facts lives beside `IrRangeAnalysis`
+in `IrAnalyses.Strings` and `IrAnalyses.Arrays`. Consumers share the proof rather than
+reconstructing string or array semantics at every use.
 
-The lattice worth having per string value is its **length interval**, its **known bytes** (a known
-prefix and suffix, plus individual positions), and **emptiness** as a special case of the first. Per
-array, the same shape: **declared and REDIMmed bounds** as facts, **element facts** (a value range
-over every element, "all zero" straight after `DIM`/`ERASE`), and eventually order properties.
+**Must — string facts.** Given a pooled literal, a bounded SPACE$/STRING$ count, CHR$, a
+concatenation, a substring or alternative SSA definitions, when the handle is observed, then the
+analysis supplies an inclusive length interval, emptiness/non-emptiness, common prefix/suffix and
+known individual byte positions. Bytes are raw Latin-1 code units, not decoded Unicode text.
+The interior map and recursive proof budgets are bounded; exhausting either loses precision.
 
-Where the facts come from:
+**Must — memory and guards.** Given a borrowed LEN and a dominated observation of the same handle
+(or the same stable cell), when the memory version is unchanged, then the integer range domain's
+branch facts refine the length. A different memory version or an escaping/consuming use invalidates
+the proof. MID$ assignment preserves length and establishes bytes only where the write is guaranteed
+to fit and the replacement bytes are known. The current portable and DOS kernels clip writes rather
+than guaranteeing that an invalid range traps; success alone does not establish a minimum length.
+Functions with inline assembly or error handlers are excluded.
 
-- A literal, `SPACE$(n)`, `STRING$(n, c)` and `LEFT$`/`RIGHT$`/`MID$` of a known-length source have a
-  length interval, and literals have every byte. Concatenation adds lengths and joins the known
-  prefix of the left operand with the known suffix of the right.
-- A statement that completes proves its preconditions. After `MID$(a$, 1, 1) = "A"` the program
-  knows `LEN(a$) >= 1`, `ASC(a$) = 65`, `LEFT$(a$, 1) = "A"` and `MID$(a$, 1, 1) = "A"`. The MID$
-  statement never lengthens its target: on a string too short it raises an error instead of
-  writing. So the fact holds only on the path where the statement finished, which is every path
-  except under an `ON ERROR` handler that `RESUME NEXT`s past it. Branch conditions refine the same
-  way numeric ones do (`IF LEN(a$) > 3 THEN` holds inside the THEN arm).
-- An array subscript that passed its bounds check proves the index in range for every later access
-  the check dominates, as a condition does for a number.
+**Must — array facts.** Given fixed storage, a lowered DIM/REDIM descriptor or an element load,
+when its reaching definition is proven, then physical bounds, source lower/extent bounds and
+integer element facts are available. Fresh zeroing allocations and a covering nonvolatile zero
+memset establish zero; nonzeroing allocations, partial writes and opaque calls do not. MemorySSA
+joins constant element ranges across alternatives and rejects unknown paths and exhausted budgets.
+A known allocator may be crossed for a non-escaping private stack descriptor, never for a shared
+descriptor or arbitrary external call. A REDIM uses the new descriptor definition, not the original
+declaration; the lowered source bounds, not the physical zero-based offset, govern Error 9.
 
-What they buy:
+**Should — spend the facts.** `IrRangeAnalysis` consumes the definition-only string domain and
+array facts, so existing integer comparison/check folding removes proven Error 5/9 paths and
+emptiness branches. The refined string domain in turn uses solved ranges and MemorySSA, avoiding an
+analysis dependency cycle. `StringConstantFold` folds LEN, ASC, LEFT$/RIGHT$/MID$, comparisons and
+INSTR when enough bytes/length information is available. It keeps runtime producers and releases
+consumed handles at the observation. O0302's existing short/Horspool search specializes a computed
+needle whose entire byte vector is known, without introducing another ABI entry.
 
-- `LEN`, `ASC`, `LEFT$`/`RIGHT$` of a known prefix, `INSTR` of a needle known to sit at a known
-  position, and comparisons fold at compile time.
-- Bounds checks and the Error 5/9 paths are eliminated where the length or index is proven, and
-  with them the code paths only an error could reach.
-- The runtime's generic routines give way to fixed-length specialisations (compares and copies of a
-  known length, the O0302 INSTR search).
-- Emptiness tests disappear on a string proven non-empty.
+**Could / Won't.** Array ordering, symbolic relations between different elements, arbitrary
+interprocedural handle/descriptor identity, and general fixed-length compare/copy kernels are
+precision/profitability extensions, not assumptions of this domain. Unknown values fall back to
+the existing runtime/checks. ASC of an empty string and INSTR with an empty needle are deliberately
+not folded because the native and flat runtime answers differ. No new runtime representation,
+third-party dependencies or imported implementation code.
 
-This is the string/array counterpart of the O0016 value facts. It belongs beside
-`IrRangeAnalysis` as its own analysis in `IrAnalyses`, so the passes that already consume ranges can
-ask one more question instead of each re-deriving it.
+Regression scenarios are in
+[`StringAndArrayFactTests`](../PowerBasic.Compiler.Tests/Ir/StringAndArrayFactTests.cs):
+literal/fill observations, clipped edits, common and isolated bytes across SSA alternatives,
+guarded and clobbered loads, search specialization, REDIM descriptor versions, reaching stores,
+memory joins, allocation zeroing and static ERASE. Design reference:
+[LLVM MemorySSA](https://llvm.org/docs/MemorySSA.html); language behavior is grounded in the
+repository's lowering, runtime ABI and DOS/portable/C implementations.
 
 ### Porting the optimization catalogue to the IR — the real denominator
 

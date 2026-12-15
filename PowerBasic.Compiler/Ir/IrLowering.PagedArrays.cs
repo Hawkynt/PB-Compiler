@@ -38,8 +38,7 @@ namespace PowerBasic.Compiler.Ir;
 /// </para>
 /// <list type="bullet">
 ///   <item>elements other than scalars and inline records; their storage requirements differ;</item>
-///   <item><c>REDIM PRESERVE</c>, refused on the direct path for the same reason it is refused here -
-///   the copy would have to walk two segment-stepped or page-mapped blocks at once;</item>
+///   <item><c>REDIM PRESERVE</c> above rank one; the prefix copy is defined for rank one only;</item>
 ///   <item><c>ERASE</c> of an <c>EMS</c> or <c>XMS</c> array. HUGE and VIRTUAL have their own arms in
 ///   the direct emitter's <c>EmitErase</c> and EMS/XMS do not, so one falls through to the
 ///   conventional path and reclaims a heap block out of a descriptor that is not one. Reproducing
@@ -176,6 +175,66 @@ public sealed partial class IrLowering {
     // rt_emszero remaps the frame as it goes and invalidates the window cache itself, so nothing here
     // has to - which is also why the first element access after a DIM always remaps
     this._b.Call(IrType.Void, this.RuntimeFn("rt_ems_zero", IrType.Void, IrType.I16, IrType.I32), handle, bytes);
+  }
+
+  /// <summary>Allocate a zeroed replacement, retain its shared byte prefix, then release the old block.</summary>
+  private void LowerPagedPreserve(VariableSymbol symbol, ArrayType arr,
+      IReadOnlyList<(Expression? Lower, Expression Upper)> dims) {
+    this.RequirePagedArrayShape(symbol, arr);
+    if (dims.Count != 1)
+      throw new IrLoweringException($"{symbol.ArrayClass} array rank mismatch");
+
+    var descriptor = this.PagedDescriptor(symbol);
+    var bounds = this.DynDescriptor(symbol, 1);
+    var paged = IsEmsPaged(symbol.ArrayClass);
+    var storage = paged ? descriptor.Handle : descriptor.Segment;
+    var old = this._b.Load(IrType.I16, storage);
+    var hasOld = this._b.Cmp(IrCmpPred.Ne, old, new IrConstantInt(IrType.I16, 0));
+    var (lower, upper) = dims[0];
+    var lo = lower is null
+      ? new IrConstantInt(IrType.I32, 0)
+      : this.Coerce(this.LowerExpr(lower), this._model.TypeOf(lower), PbType.Long);
+    var hi = this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long);
+    var size = this._b.Add(this._b.Sub(hi, lo), new IrConstantInt(IrType.I32, 1));
+    this.RaiseWhen(this._b.Or(this._b.Cmp(IrCmpPred.Slt, hi, lo),
+      this._b.Cmp(IrCmpPred.Sle, size, new IrConstantInt(IrType.I32, 0))), 9, "paged.preserve.bounds");
+    // Prevent overflow of the byte count and the DOS paragraph/EMS page count.
+    var maxBytes = paged ? 0x3FFF7FFF : 0xFFFF0;
+    this.RaiseWhen(this._b.Cmp(IrCmpPred.Ugt, size,
+      new IrConstantInt(IrType.I32, maxBytes / System.Math.Max(arr.Element.Size, 1))),
+      7, "paged.preserve.size");
+
+    var check = this.NewBlock("paged.preserve.check");
+    var allocate = this.NewBlock("paged.preserve.allocate");
+    this._b.CondBr(hasOld, check, allocate);
+    this._b.Position(check);
+    this.RaiseWhen(this._b.Cmp(IrCmpPred.Ne, lo, this._b.Load(IrType.I32, bounds.Lo[0])),
+      9, "paged.preserve.shape");
+    this._b.Br(allocate);
+    this._b.Position(allocate);
+
+    var bytes = this.ArrayBytes(size, arr);
+    var prefix = paged ? "rt_ems_" : "rt_huge_";
+    var fresh = this._b.Call(IrType.I16, this.RuntimeFn(prefix + "alloc", IrType.I16, IrType.I32), bytes);
+    this._b.Call(IrType.Void, this.RuntimeFn(prefix + "zero", IrType.Void, IrType.I16, IrType.I32), fresh, bytes);
+
+    var copy = this.NewBlock("paged.preserve.copy");
+    var done = this.NewBlock("paged.preserve.done");
+    this._b.CondBr(hasOld, copy, done);
+    this._b.Position(copy);
+    var oldSize = this._b.Load(IrType.I32, bounds.Size[0]);
+    var kept = this._b.Select(this._b.Cmp(IrCmpPred.Ult, oldSize, size), oldSize, size);
+    this._b.Call(IrType.Void, this.RuntimeFn(prefix + "copy", IrType.Void, IrType.I16, IrType.I16, IrType.I32),
+      old, fresh, this.ArrayBytes(kept, arr));
+    this._b.Call(IrType.Void, this.RuntimeFn(prefix + "free", IrType.Void, IrType.I16), old);
+    this._b.Br(done);
+    this._b.Position(done);
+
+    this._b.Store(fresh, storage);
+    if (paged)
+      this._b.Store(this._b.Call(IrType.I16, this.RuntimeFn("rt_ems_frame", IrType.I16)), descriptor.Segment);
+    this._b.Store(lo, bounds.Lo[0]);
+    this._b.Store(size, bounds.Size[0]);
   }
 
   /// <summary>
