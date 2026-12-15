@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented — signed 16-bit constant-trip series |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/RecurrenceClosedForm.cs`, `CountedLoop.cs`, `IrMiddleEndPipeline.cs` and `DeadLoopElimination.cs` |
-| **Tests** | `RecurrenceClosedFormTests`, `DeadLoopEliminationTests`, `tests/diff/DIFF139.BAS` |
+| **Tests** | `RecurrenceClosedFormTests`, `DeadLoopEliminationTests`, `BackendDialectDifferentialTests`, `tests/diff/DIFF139.BAS` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
 | **Split from** | [O0020](O0020-idiom-replacement.md) |
 
