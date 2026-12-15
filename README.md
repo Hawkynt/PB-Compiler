@@ -435,7 +435,7 @@ status column below cannot drift apart:
 | O — optimization passes | 173 | 86 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-undefined
+| **all** | **185** | **87** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
