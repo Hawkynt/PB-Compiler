@@ -434,16 +434,17 @@ of the pass ships and the page's header table says which cases are done; ⬜
 planned, an idea on the roadmap that the compiler does not do yet. The icon here
 is the one on the optimization's own page - that page is the source of truth.
 
-**Where it stands.** Counted from the pages themselves, so this table and the
-status column below cannot drift apart:
+**Where it stands.** Generated from the pages themselves by
+`scripts/gen-optimization-status.py`, together with the status column below, and
+refreshed on `main` after every merge — so neither is edited by hand:
 
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 176 | 83 | 151 | 410 |
+| O — optimization passes | 175 | 83 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **188** | **84** | **152** | **424** |
+| **all** | **187** | **84** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -622,7 +623,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0164](docs/optimizations/O0164-partial-evaluation.md) | Partial evaluation | Specialize on the arguments that are known and pre-compute the static part of the body. |
 | ✅ | [O0165](docs/optimizations/O0165-readonly-global-propagation.md) | Read-only global propagation | A global with one constant initializer and no writes is a compile-time constant. |
 | ✅ | [O0166](docs/optimizations/O0166-dead-call-result-elimination.md) | Dead call results | A pure call whose result nobody uses is removed, arguments and all. |
-| ✅ | [O0167](docs/optimizations/O0167-tail-call-fact-propagation.md) | Tail-call fact propagation | Facts flow into a tail call, and the resulting loop is optimized as a loop. |
+| ⬜ | [O0167](docs/optimizations/O0167-tail-call-fact-propagation.md) | Tail-call fact propagation | Facts flow into a tail call, and the resulting loop is optimized as a loop. |
 | ⬜ | [O0168](docs/optimizations/O0168-recursive-argument-evolution.md) | Recursive argument evolution | Recognize `n-1`, `acc+n`, `ptr+stride` recurrences and their depth bounds. |
 | ⬜ | [O0169](docs/optimizations/O0169-returned-condition-propagation.md) | Returned conditions | A Boolean-returning function leaves its answer in the flags instead of materializing −1/0. |
 | ⬜ | [O0170](docs/optimizations/O0170-leaf-register-save-elision.md) | Leaf save/restore elision | Do not save callee-stable registers the selected code demonstrably never writes. |
