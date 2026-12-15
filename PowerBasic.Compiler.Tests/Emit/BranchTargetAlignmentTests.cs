@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
 
 namespace PowerBasic.Compiler.Tests.Emit;
@@ -24,7 +25,7 @@ public sealed class BranchTargetAlignmentTests {
       Assert.That(linked.Code[3] | linked.Code[4] << 8, Is.EqualTo(address));
       Assert.That(linked.Data[0] | linked.Data[1] << 8, Is.EqualTo(address));
       Assert.That(linked.Code[6] | linked.Code[7] << 8, Is.EqualTo(address - 8));
-      Assert.That(linked.Code[8..(int)address], Is.All.EqualTo(0x90));
+      Assert.That(linked.Code[8..(int)address], Is.EqualTo(Enumerable.Repeat((byte)0x90, (int)address - 8)));
       Assert.That(unit.Code, Is.EqualTo(new byte[] { 0xB8, 6, 0, 0xE9, 0, 0, 0xC3 }));
     });
   }
@@ -73,6 +74,39 @@ public sealed class BranchTargetAlignmentTests {
 
     Assert.That(linked.Fragments.Single(fragment => fragment.BlockId == 1).Offset, Is.EqualTo(7));
     Assert.That(linked.Code[2..132], Is.EqualTo(unit.Code));
+  }
+
+  [TestCase(CpuTier.I8086, CostObjective.Speed, 1)]
+  [TestCase(CpuTier.I80386, CostObjective.Speed, 1)]
+  [TestCase(CpuTier.I80486, CostObjective.Speed, 16)]
+  [TestCase(CpuTier.Pentium, CostObjective.Speed, 16)]
+  [TestCase(CpuTier.Pentium, CostObjective.Size, 1)]
+  [TestCase(CpuTier.Pentium, CostObjective.Balanced, 1)]
+  public void TargetCost_GivenCpuAndObjective_ThenSelectsFetchGranularity(
+      CpuTier tier, CostObjective objective, int alignment)
+    => Assert.That(new TargetCost(tier, objective).BranchTargetAlignment, Is.EqualTo(alignment));
+
+  [Test]
+  public void Link_GivenNoProfile_ThenRetainsOriginalCode() {
+    var linker = new Linker();
+    linker.AddUnit(JumpUnit());
+
+    var linked = linker.Link(new PbuFile { Name = "MAIN", Code = [0xC3, 0x90] });
+
+    Assert.That(linked.ResolvedExports["Destination"], Is.EqualTo(8));
+  }
+
+  [Test]
+  public void Link_GivenNearImageAtCapacity_ThenDeclinesPadding() {
+    var unit = JumpUnit();
+    // Two bytes of main, eight bytes of word-aligned unit code, and 65526 bytes of data.
+    unit.Data = new byte[65526];
+    unit.Data[0] = 6;
+
+    var linked = Link(unit, 1000, 16);
+
+    Assert.That(linked.Code.Length + linked.Data.Length, Is.EqualTo(65536));
+    Assert.That(linked.ResolvedExports["Destination"], Is.EqualTo(8));
   }
 
   private static PbuFile JumpUnit() {
