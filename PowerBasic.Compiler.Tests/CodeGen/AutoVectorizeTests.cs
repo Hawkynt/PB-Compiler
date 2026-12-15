@@ -180,7 +180,7 @@ public sealed class AutoVectorizeTests {
   public void Execute_GivenPackedIntrinsic_ThenMatchesScalar(string expression) {
     string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103,
       body: "c%(i%) = " + expression)
-      .Replace("i% * 37 - 900", "(i% - 1) * 317 - 32768")
+      .Replace("i% * 37 - 900", "((i% - 1) * 317 - 32768) * (1 - 2 * ((i% + 1) MOD 2))")
       .Replace("i% * 101 + 7", "i% * 37 - 900");
     var packed = Compile(Source("SPEED"));
     var scalar = Compile(Source("OFF"));
@@ -193,7 +193,7 @@ public sealed class AutoVectorizeTests {
   public void Execute_GivenConditionalInPlaceAbs_ThenMatchesScalarIncludingMinValue() {
     string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103,
       body: "IF a%(i%) < 0 THEN a%(i%) = -a%(i%)")
-      .Replace("i% * 37 - 900", "(i% - 1) * 317 - 32768")
+      .Replace("i% * 37 - 900", "((i% - 1) * 317 - 32768) * (1 - 2 * ((i% + 1) MOD 2))")
       .Replace("XOR c%(i%)", "XOR a%(i%)")
       .Replace("c%(1); c%(103)", "a%(1); a%(103)");
     var packed = Compile(Source("SPEED"));
@@ -239,7 +239,9 @@ public sealed class AutoVectorizeTests {
       var source = Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, op, 103,
         "c%(i%) = (a%(i%) {0} b%(i%))")
         .Replace("i% * 101 + 7", "i% * 37 - 900 + (i% MOD 3 - 1) * 100");
-      return unsigned ? source.Replace("a%", "a??").Replace("b%", "b??") : source;
+      return unsigned ? source.Replace("DIM a%(1 TO 103), b%(1 TO 103), c%(1 TO 103)",
+          "DIM a(1 TO 103) AS WORD\nDIM b(1 TO 103) AS WORD\nDIM c%(1 TO 103)")
+        .Replace("a%(", "a(").Replace("b%(", "b(") : source;
     }
     var packed = Compile(Source("SPEED"));
     var scalar = Compile(Source("OFF"));

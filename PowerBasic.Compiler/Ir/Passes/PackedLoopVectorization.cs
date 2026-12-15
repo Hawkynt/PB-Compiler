@@ -166,6 +166,8 @@ public static partial class PackedLoopVectorization {
         continue;
       if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp or IrSelect))
         return null;
+      if (!packed.RequiresProof && instruction is (IrCmp or IrSelect))
+        return null;
       if (packed.RequiresProof && instruction is
           (IrBinary { Op: not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl
             or IrBinaryOp.AShr or IrBinaryOp.Xor) }
@@ -448,6 +450,7 @@ public static partial class PackedLoopVectorization {
   private static PackedOperation? MatchOperation(IrValue value) {
     if (value is IrBinary { Op: IrBinaryOp.Sub, Lhs: IrBinary { Op: IrBinaryOp.Xor } inverted,
           Rhs: IrBinary { Op: IrBinaryOp.AShr, Rhs: IrConstantInt { Value: 15 } } mask }
+        && mask.Lhs.Type == IrType.I16
         && (ReferenceEquals(inverted.Lhs, mask) && ReferenceEquals(inverted.Rhs, mask.Lhs)
             || ReferenceEquals(inverted.Rhs, mask) && ReferenceEquals(inverted.Lhs, mask.Lhs)))
       return new("rt_packed16_abs", mask.Lhs, mask.Lhs, true);
@@ -540,7 +543,7 @@ public static partial class PackedLoopVectorization {
       IrGlobalVariable { ValueType: { IsInteger: true, Bits: 16 } } global => global.Count,
       _ => 0,
     };
-    if (count <= 0 || trip <= 0 || start < short.MinValue || start + trip - 1 > short.MaxValue)
+    if (counter.Type != IrType.I16 || count <= 0 || trip <= 0 || start < short.MinValue || start + trip - 1 > short.MaxValue)
       return null;
     try {
       if (Affine(gep.ByteOffset, counter, start, trip, 16) is not { Step: 2 } offset
@@ -576,7 +579,7 @@ public static partial class PackedLoopVectorization {
         IrBinaryOp.Sub => new Linear(l.First - r.First, l.Step - r.Step),
         IrBinaryOp.Mul when r.Step == 0 => new Linear(l.First * r.First, l.Step * r.First),
         IrBinaryOp.Mul when l.Step == 0 => new Linear(r.First * l.First, r.Step * l.First),
-        IrBinaryOp.Shl when r.Step == 0 && r.First is >= 0 and < 32
+        IrBinaryOp.Shl when r.Step == 0 && r.First >= 0 && r.First < binary.Lhs.Type.Bits
           => new Linear(l.First * (1L << (int)r.First), l.Step * (1L << (int)r.First)),
         _ => (Linear?)null,
       });
