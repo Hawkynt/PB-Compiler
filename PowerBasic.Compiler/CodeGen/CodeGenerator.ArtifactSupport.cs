@@ -190,8 +190,15 @@ public sealed partial class CodeGenerator {
 
   // ---- x86-16 source ABI metadata --------------------------------------------------------------
 
-  private static int ParamSlotSize(VariableSymbol parameter)
-    => parameter.ByVal ? Math.Max(2, (parameter.Type.Size + 1) & ~1) : 2;
+  // Internal records cross as a near address, even BYVAL: the callee copies the payload on entry.
+  // Keep the foreign ABI fenced and use the ordinary source slot widths for all other parameters.
+  private static bool IsBackendRecordCopyParameter(ProcedureSymbol procedure, VariableSymbol parameter)
+    => !procedure.IsExternal && procedure.CallConv is (CallConvention.Basic or CallConvention.Pascal)
+      && parameter is { ByVal: true, Type: UdtType { IsUnion: false } };
+
+  private static int ParamSlotSize(ProcedureSymbol procedure, VariableSymbol parameter)
+    => !parameter.ByVal || IsBackendRecordCopyParameter(procedure, parameter)
+      ? 2 : Math.Max(2, (parameter.Type.Size + 1) & ~1);
 
   private static Reg[] ConventionRegisters(CallConvention convention) => convention switch {
     CallConvention.Watcall => [Reg.AX, Reg.DX, Reg.BX, Reg.CX],
@@ -207,7 +214,7 @@ public sealed partial class CodeGenerator {
     var registers = ConventionRegisters(convention);
     if (convention == CallConvention.Watcall)
       return X86CallAbi.PlanWatcallArguments(
-        procedure.Parameters.Select(parameter => WatcallArgumentWords(parameter,
+        procedure.Parameters.Select(parameter => WatcallArgumentWords(procedure, parameter,
           allowPrivateFloats: procedure.CallConv == CallConvention.Basic)).ToArray());
 
     var count = Math.Min(registers.Length, procedure.Parameters.Count);
@@ -217,11 +224,12 @@ public sealed partial class CodeGenerator {
     return new(placements, count);
   }
 
-  private static int? WatcallArgumentWords(VariableSymbol parameter, bool allowPrivateFloats) {
-    if (ParamSlotSize(parameter) == 2)
+  private static int? WatcallArgumentWords(ProcedureSymbol procedure, VariableSymbol parameter,
+      bool allowPrivateFloats) {
+    if (ParamSlotSize(procedure, parameter) == 2)
       return 1;
     if (allowPrivateFloats && parameter is { ByVal: true, Type: ScalarType { IsFloat: true, ByteSize: 4 or 8 } })
-      return ParamSlotSize(parameter) / 2;
+      return ParamSlotSize(procedure, parameter) / 2;
     return parameter is { ByVal: true, Type: ScalarType { IsFloat: false, ByteSize: 4 } }
       ? 2
       : null;
@@ -248,7 +256,7 @@ public sealed partial class CodeGenerator {
 
   private static bool HasUnsupportedRegisterParam(ProcedureSymbol procedure)
     => procedure.CallConv switch {
-      CallConvention.Fastcall => procedure.Parameters.Any(parameter => ParamSlotSize(parameter) != 2),
+      CallConvention.Fastcall => procedure.Parameters.Any(parameter => ParamSlotSize(procedure, parameter) != 2),
       CallConvention.Watcall => RegisterArgumentLayout(procedure, procedure.CallConv)
         .UnsupportedRegisterArgumentIndex is not null,
       _ => false,
@@ -295,7 +303,7 @@ public sealed partial class CodeGenerator {
     var registerLayout = RegisterArgumentLayout(procedure, convention);
     foreach (var placement in registerLayout.RegisterArguments) {
       var parameter = procedure.Parameters[placement.ArgumentIndex];
-      this._frameLocalBytes += ParamSlotSize(parameter);
+      this._frameLocalBytes += ParamSlotSize(procedure, parameter);
       parameter.Offset = -this._frameLocalBytes;
     }
 
@@ -307,7 +315,7 @@ public sealed partial class CodeGenerator {
       ? stackParameters
       : Enumerable.Reverse(stackParameters)) {
       procedure.Parameters[i].Offset = offset;
-      offset += ParamSlotSize(procedure.Parameters[i]);
+      offset += ParamSlotSize(procedure, procedure.Parameters[i]);
     }
 
     foreach (var symbol in this.StackLocalsOf(procedure)) {
