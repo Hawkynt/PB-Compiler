@@ -56,7 +56,14 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
-  public void Run_GivenPortableTranspose_ThenBothOptimizerModesPreserveEveryElement(Dialect dialect) {
+  public void Run_GivenPortableTranspose_ThenBothOptimizerModesPreserveEveryElement(Dialect dialect)
+    => CheckTranspose(dialect, "");
+
+  [Test]
+  public void Run_Given486SpeedTranspose_ThenBothOptimizerModesPreserveEveryElement()
+    => CheckTranspose(Dialect.Pb36, "$CPU 80486\n$OPTIMIZE SPEED\n");
+
+  private static void CheckTranspose(Dialect dialect, string directives) {
     const string source = """
       10 DIM A%(18,20)
       20 DIM B%(20,18)
@@ -83,7 +90,8 @@ public sealed class BackendDialectDifferentialTests {
       """;
 
     string Run(bool optimize) {
-      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      var model = Binder.Bind(
+        Parser.Parse(Lexer.Tokenize(directives + source, "T.BAS", dialect), "T.BAS", dialect), dialect);
       Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
       var generator = new CodeGenerator(model) { Optimize = optimize };
       var image = generator.EmitExecutable();
