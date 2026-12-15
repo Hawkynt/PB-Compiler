@@ -117,7 +117,7 @@ state.
 
 ## Limits
 
-Reductions, `a(i) OP scalar`, non-2-byte elements and variable trip counts are
-[O0074](O0074-wider-vectorization.md). Only the MMX path executes under DOSBox;
+[O0074](O0074-wider-vectorization.md) extends this pass with byte/dword lanes,
+word reductions and broadcasts, guarded runtime counts and signed-word min/max. Only the MMX path executes under DOSBox;
 the XMM/YMM/ZMM encodings are verified by assembler unit tests against
 hand-computed VEX/EVEX opcodes.
