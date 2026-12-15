@@ -140,8 +140,9 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  /// <summary>Two input vectors become one output vector, followed by a byte-exact scalar tail.</summary>
-  private void EmitSaturatingPack(Assembler asm, string label, bool signed) {
+  /// <summary>Word pack or byte saturation, followed by a byte-exact scalar tail.</summary>
+  private void EmitSaturatingPack(Assembler asm, string label, bool signed, int sourceBytes = 2,
+      byte byteOperation = 0, bool subtract = false) {
     asm.MarkLabel(label);
     // Wider VPACK forms operate in independent 128-bit lanes, not in source-array order.
     // Use the contiguous SSE2 form on those targets too, until a wider permutation is costed.
@@ -161,6 +162,8 @@ public sealed partial class DosRuntime {
         asm.MovdX(bias, Reg.ESI);
       else
         asm.Movd(bias, Reg.ESI);
+      if (sourceBytes == 1)
+        asm.EmitPacked(0x60, bias, bias); // PUNPCKLBW
       asm.EmitPacked(0x61, bias, bias); // PUNPCKLWD
       asm.EmitPacked(0x62, bias, bias); // PUNPCKLDQ
       if (width == 16)
@@ -169,19 +172,24 @@ public sealed partial class DosRuntime {
       asm.MarkLabel(top);
       if (width == 16) {
         asm.Movdqu(first, Mem.At(Reg.BX));
-        asm.Movdqu(second, Mem.At(Reg.BX, width));
+        if (sourceBytes == 2)
+          asm.Movdqu(second, Mem.At(Reg.BX, width));
       } else {
         asm.Movq(first, Mem.At(Reg.BX));
-        asm.Movq(second, Mem.At(Reg.BX, width));
+        if (sourceBytes == 2)
+          asm.Movq(second, Mem.At(Reg.BX, width));
       }
-      asm.EmitPacked(0xFD, first, bias); // PADDW: wrap before saturation
-      asm.EmitPacked(0xFD, second, bias);
-      asm.EmitPacked(signed ? (byte)0x63 : (byte)0x67, first, second);
+      if (sourceBytes == 2) {
+        asm.EmitPacked(0xFD, first, bias); // PADDW: wrap before saturation
+        asm.EmitPacked(0xFD, second, bias);
+        asm.EmitPacked(signed ? (byte)0x63 : (byte)0x67, first, second);
+      } else
+        asm.EmitPacked(byteOperation, first, bias);
       if (width == 16)
         asm.MovdquStore(Mem.At(Reg.DI), first);
       else
         asm.MovqStore(Mem.At(Reg.DI), first);
-      asm.Add(Reg.BX, 2 * width);
+      asm.Add(Reg.BX, sourceBytes * width);
       asm.Add(Reg.DI, width);
       asm.Loop(top);
       if (width == 8)
@@ -190,10 +198,10 @@ public sealed partial class DosRuntime {
       asm.Pop(Reg.CX);
       asm.And(Reg.CX, width - 1);
     }
-    EmitSaturatingPackTail(asm, signed);
+    EmitSaturatingPackTail(asm, signed, sourceBytes, subtract);
   }
 
-  private static void EmitSaturatingPackTail(Assembler asm, bool signed) {
+  private static void EmitSaturatingPackTail(Assembler asm, bool signed, int sourceBytes, bool subtract) {
     var top = asm.DefineLabel();
     var done = asm.DefineLabel();
     var lowOk = asm.DefineLabel();
@@ -203,8 +211,19 @@ public sealed partial class DosRuntime {
     asm.Or(Reg.CX, Reg.CX);
     asm.Jz(done);
     asm.MarkLabel(top);
-    asm.Mov(Reg.AX, Mem.Word(Reg.BX));
-    asm.Add(Reg.AX, Reg.SI);
+    if (sourceBytes == 2)
+      asm.Mov(Reg.AX, Mem.Word(Reg.BX));
+    else {
+      asm.Mov(Reg.AL, Mem.Byte(Reg.BX));
+      if (signed)
+        asm.Cbw();
+      else
+        asm.Xor(Reg.AH, Reg.AH);
+    }
+    if (subtract)
+      asm.Sub(Reg.AX, Reg.SI);
+    else
+      asm.Add(Reg.AX, Reg.SI);
     asm.Cmp(Reg.AX, lower);
     asm.Jge(lowOk);
     asm.Mov(Reg.AX, lower);
@@ -214,7 +233,7 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.AX, upper);
     asm.MarkLabel(highOk);
     asm.Mov(Mem.Byte(Reg.DI), Reg.AL);
-    asm.Add(Reg.BX, 2);
+    asm.Add(Reg.BX, sourceBytes);
     asm.Inc(Reg.DI);
     asm.Loop(top);
     asm.MarkLabel(done);

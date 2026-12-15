@@ -1,6 +1,6 @@
 namespace PowerBasic.Compiler.Ir.Passes;
 
-/// <summary>Recognizes an exact signed-word to byte clamp in a counted native loop.</summary>
+/// <summary>Recognizes exact narrowing and saturated byte arithmetic in counted native loops.</summary>
 internal static class SaturatingPack {
 
   private sealed record Element(IrValue Base, long Offset);
@@ -38,7 +38,7 @@ internal static class SaturatingPack {
 
     var instructions = blocks.SelectMany(block => block.Instructions).ToArray();
     if (instructions.OfType<IrLoad>().ToArray() is not [IrLoad { IsDeviceRead: false } load]
-        || load.Type != IrType.I16
+        || load.Type != IrType.I16 && load.Type != IrType.I8 && load.Type != IrType.U8
         || instructions.OfType<IrStore>().ToArray() is not [IrStore { IsPackedMode13Write: false,
           IsPackedPrivateWrite: false } store]
         || !ReferenceEquals(store.Parent, latch) || store.Value.Type is not { IsInteger: true, Bits: 8 }
@@ -47,7 +47,7 @@ internal static class SaturatingPack {
         || instructions.Any(instruction => !IsPureBodyInstruction(instruction, store, load)
           || instruction.Users.Any(user => !blocks.Contains(user.Parent!) && !ReferenceEquals(user, counter))))
       return false;
-    if (MatchElement(load.Pointer, counter, start, trip, 2) is not { } source
+    if (MatchElement(load.Pointer, counter, start, trip, load.Type.Bits / 8) is not { } source
         || MatchElement(store.Pointer, counter, start, trip, 1) is not { } destination
         || ReferenceEquals(source.Base, destination.Base))
       return false;
@@ -57,10 +57,11 @@ internal static class SaturatingPack {
     var upper = signed ? 127 : 255;
     foreach (var raw in instructions.Prepend(load).Distinct()) {
       if (Addend(raw, load) is not { } addend
+          || SelectKernel(load.Type, signed, addend) is not { } kernel
           || !ProvesClamp(branch.IfTrue, latch, header, narrow.Value, raw, instructions, lower, upper))
         continue;
       Rewrite(module, function, header, blocks, preheader, jump, exit, counter, last + 1,
-        source, destination, trip, addend, signed);
+        source, destination, trip, kernel.Name, kernel.Bias);
       return true;
     }
     return false;
@@ -103,20 +104,42 @@ internal static class SaturatingPack {
 
   // A wrapping word addition can be moved before the pack; a widened mathematical sum cannot.
   private static short? Addend(IrValue value, IrLoad load) {
-    if (ReferenceEquals(value, load))
-      return 0;
     if (value.Type != IrType.I16)
       return null;
+    if (ReferenceEquals(value, load))
+      return 0;
     var operand = value is IrCast { Op: IrCastOp.Trunc, Value: IrBinary wide } ? wide : value;
     if (operand is not IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub } arithmetic)
       return null;
     bool IsSource(IrValue candidate) => ReferenceEquals(candidate, load)
-      || candidate is IrCast { Op: IrCastOp.SExt, Value: var input } && ReferenceEquals(input, load);
+      || candidate is IrCast cast && ReferenceEquals(cast.Value, load)
+        && cast.Op == (load.Type.Signed ? IrCastOp.SExt : IrCastOp.ZExt)
+        && cast.Type.Bits >= 16;
     if (IsSource(arithmetic.Lhs) && arithmetic.Rhs is IrConstantInt right)
       return unchecked((short)(arithmetic.Op == IrBinaryOp.Add ? right.Value : -right.Value));
     if (arithmetic.Op == IrBinaryOp.Add && arithmetic.Lhs is IrConstantInt left && IsSource(arithmetic.Rhs))
       return unchecked((short)left.Value);
     return null;
+  }
+
+  // Byte lanes need the matching signedness and a representable bias. A signed
+  // subtraction by -128 also represents +128 without overflowing a word.
+  private static (string Name, short Bias)? SelectKernel(IrType source, bool signed, short addend) {
+    if (source == IrType.I16)
+      return (signed ? "rt_packed16_pack_signed" : "rt_packed16_pack_unsigned", addend);
+    if (source.Signed != signed)
+      return null;
+    if (!signed)
+      return addend switch {
+        >= 0 and <= 255 => ("rt_packed8_addsat_unsigned", addend),
+        >= -255 and < 0 => ("rt_packed8_subsat_unsigned", (short)-addend),
+        _ => null,
+      };
+    return addend switch {
+      >= 0 and <= 127 or -128 => ("rt_packed8_addsat_signed", addend),
+      >= -127 and < 0 or 128 => ("rt_packed8_subsat_signed", (short)-addend),
+      _ => null,
+    };
   }
 
   // The accepted decision language contains only the input word, constants, sign extension,
@@ -248,8 +271,7 @@ internal static class SaturatingPack {
 
   private static void Rewrite(IrModule module, IrFunction function, IrBasicBlock header,
       HashSet<IrBasicBlock> blocks, IrBasicBlock preheader, IrBr jump, IrBasicBlock exit, IrPhi counter,
-      long exitValue, Element source, Element destination, long trip, short addend, bool signed) {
-    var name = signed ? "rt_packed16_pack_signed" : "rt_packed16_pack_unsigned";
+      long exitValue, Element source, Element destination, long trip, string name, short addend) {
     var kernel = module.FindFunction(name) ?? module.AddFunction(new IrFunction(name, IrType.Void,
       [new IrArgument(IrType.Ptr, 0, "dst"), new IrArgument(IrType.Ptr, 1, "src"),
        new IrArgument(IrType.I16, 2, "addend"), new IrArgument(IrType.I16, 3, "n")]));

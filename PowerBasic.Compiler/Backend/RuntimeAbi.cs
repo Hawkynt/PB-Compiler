@@ -197,6 +197,10 @@ internal static class RuntimeAbi {
   // inspection establish balanced saves for the excluded registers.
   private static readonly Reg[] _callerSaved = [Reg.AX, Reg.BX, Reg.CX, Reg.DX, Reg.SI, Reg.DI];
 
+  private static Routine SaturatingKernel(string label) => new(label,
+    [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
+     new(ArgKind.Word, Reg.SI), new(ArgKind.Word, Reg.CX)], _callerSaved);
+
   private static Routine PackedKernel(string label) => new(label,
     [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
      new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX)],
@@ -455,13 +459,13 @@ internal static class RuntimeAbi {
     // R4 packed kernels (PackedLoopVectorization): DI=c, BX=a, SI=b, CX=element count, all near.
     // c(i) = a(i) OP b(i) with the target's widest SIMD, then a scalar tail; the vector registers
     // they use hold nothing of the caller's.
-    // O0149: DI=byte destination, BX=word source, SI=wrapping word addend, CX=element count.
-    ["rt_packed16_pack_unsigned"] = new("rt_packed16_pack_unsigned",
-      [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
-       new(ArgKind.Word, Reg.SI), new(ArgKind.Word, Reg.CX)], _callerSaved),
-    ["rt_packed16_pack_signed"] = new("rt_packed16_pack_signed",
-      [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
-       new(ArgKind.Word, Reg.SI), new(ArgKind.Word, Reg.CX)], _callerSaved),
+    // O0149: DI=byte destination, BX=source, SI=constant bias, CX=element count.
+    ["rt_packed16_pack_unsigned"] = SaturatingKernel("rt_packed16_pack_unsigned"),
+    ["rt_packed16_pack_signed"] = SaturatingKernel("rt_packed16_pack_signed"),
+    ["rt_packed8_addsat_unsigned"] = SaturatingKernel("rt_packed8_addsat_unsigned"),
+    ["rt_packed8_subsat_unsigned"] = SaturatingKernel("rt_packed8_subsat_unsigned"),
+    ["rt_packed8_addsat_signed"] = SaturatingKernel("rt_packed8_addsat_signed"),
+    ["rt_packed8_subsat_signed"] = SaturatingKernel("rt_packed8_subsat_signed"),
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
     ["rt_packed16_and"] = PackedKernel("rt_packed16_and"),
