@@ -136,6 +136,51 @@ public sealed class SegmentRegisterAllocationTests {
     });
   }
 
+  [TestCase(true, false, 1, 2)]
+  [TestCase(true, true, 0, 0)]
+  [TestCase(false, false, 0, 0)]
+  public void Emit_GivenAStringCallRun_ThenOnlyProvenRunsUseResidentEntries(
+      bool enabled, bool barrier, int expectedLoads, int expectedCalls) {
+    var function = new X86MachineFunction("string_run");
+    var block = new MBlock("entry");
+    MInstr Call(string name) => new(MOpcode.Call, [new MOperand.LabelRef(name)], MInstrEffect.None);
+    block.Instructions.Add(Call("rt_strdup"));
+    block.Instructions.Add(Set(Reg.CX));
+    if (barrier)
+      block.Instructions.Add(Call("unknown"));
+    block.Instructions.Add(Call("rt_strcatlit"));
+    function.Blocks.Add(block);
+    MachineOptimizationState.Mark(function);
+    var asm = new Assembler { EnableStringSegmentResidency = enabled };
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0,
+      resolveData: name => Mem.Word(asm.Lbl(name)), allowFrameElision: true);
+    var names = asm.LabelReferences().Select(reference => reference.Target.Name).ToArray();
+    Assert.Multiple(() => {
+      Assert.That(names.Count(name => name == "rt_strseg"), Is.EqualTo(expectedLoads));
+      Assert.That(names.Count(name => name?.EndsWith("_resident", StringComparison.Ordinal) == true),
+        Is.EqualTo(expectedCalls));
+    });
+  }
+
+  [Test]
+  public void Runtime_GivenPrivateEntries_ThenTheyUseResidentAllocationAndFree() {
+    var asm = new Assembler();
+    var runtime = new DosRuntime { EnableTargetOptimizations = true };
+    runtime.EmitEntry(asm, asm.DefineLabel());
+    runtime.EmitProcedures(asm);
+    var start = asm.Lbl("rt_strcat_resident").Position;
+    var end = asm.Lbl("rt_strcatlit_resident").Position;
+    Assert.That(start, Is.GreaterThanOrEqualTo(0));
+    Assert.That(end, Is.GreaterThan(start));
+    var names = asm.LabelReferences().Where(reference => reference.Position >= start && reference.Position < end)
+      .Select(reference => reference.Target.Name).ToArray();
+    Assert.Multiple(() => {
+      Assert.That(names, Does.Contain("rt_stralloc_resident"));
+      Assert.That(names, Does.Contain("rt_strfree_resident"));
+      Assert.That(names, Does.Not.Contain("rt_strseg"));
+    });
+  }
+
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
