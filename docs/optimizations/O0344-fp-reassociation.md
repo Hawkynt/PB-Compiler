@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented — local tree balancing and target-gated two-lane loop reductions |
 | **Stage** | IR middle end |
 | **Source** | `Ir/Passes/FpFastMath.cs`, `Ir/Passes/LoopUnroll.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
-| **Verified by** | `FpReassociationTests`, `LoopUnrollTests` |
+| **Verified by** | `FpReassociationTests`, `LoopUnrollTests`, `BackendDialectDifferentialTests` |
 | **Gate** | Optimizer + `$OPTIMIZE SPEED` / `-OZF` |
 | **IR** | `FpFastMath` with `IrFastMathFlags.Reassociate`; subtraction additionally requires `NoSignedZeros` |
 | **Related** | [O0120](O0120-multiple-accumulators.md), [O0121](O0121-reduction-tree-balancing.md), [O0061](O0061-reassociation.md), [O0312](O0312-parallel-reduction.md) |
