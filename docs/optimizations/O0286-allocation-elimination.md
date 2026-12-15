@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (targeted cases: `LEN(LEFT$/RIGHT$/MID$)` derives the result length without a substring allocation; `ASC(MID$/LEFT$/RIGHT$)` reads the byte with no substring — [O0297](O0297-substring-view.md); `PRINT CHR$(n)` prints the byte with no 1-char string) |
+| **Status** | 🟡 Partial — scalar replacement of fresh string producer trees and complete local owner-use graphs implemented; cross-block/procedure escape proofs and other heap object kinds remain open |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/StringAllocationElimination.cs`, `Ir/Passes/StringByteRead.cs`, `Ir/Passes/StringSliceView.cs` |
 | **Tests** | `O0286AllocationEliminationTests`, `O0286PipelineTests`, `O0286ScalarObservationTests`, `SelfDifferentialTests`, `tests/diff/**/O0286.BAS` |
@@ -26,8 +26,8 @@ The temporary exists only to have its length taken.
 
 ## Now
 
-The general escape-analysis-driven elimination is not built yet, but common cases
-ship as targeted rewrites:
+Complete local def-use analysis now handles fresh string producer trees and local owners
+whose readers are all scalar. The older targeted rewrites also remain:
 
 - **`LEN(LEFT$(s$, n))`** and **`LEN(RIGHT$(s$, n))`** are reduced in the IR to
   `MIN(MAX(n, 0), LEN(s$))`. The source length is read at the original substring
@@ -49,15 +49,16 @@ ship as targeted rewrites:
   byte straight from the source buffer with no substring allocation — see
   [O0297](O0297-substring-view.md).
 
-The IR rewrite only fires when the fresh substring has exactly one user and that
-user is `rt_str_len`; a value with any other user still materializes normally.
+The length-only substring rewrite still requires exactly one user, `rt_str_len`.
+The scalar producer-tree analysis below additionally accounts for every supported
+reader of a local owner before removing its allocation and release.
 
 ## What it needs
 
-- [O0260](O0260-escape-analysis.md) for the general case, plus a **use analysis**
-  showing every use is satisfiable without materializing the object (a length, a
-  byte compare, a single character). The targeted length rule above does not need
-  a separate escape analysis because its exact single user proves non-escape.
+- [O0260](O0260-escape-analysis.md) for cross-block and interprocedural escape proofs.
+  The local scalar use analysis below proves all supported consumers without a
+  shared cross-procedure escape analysis; other heap object representations still
+  need their own scalar-observation contracts.
 - Further per-intrinsic rewrite rules, for example bounded comparisons such as
   `LEFT$(a,n) = LEFT$(b,n)` ([O0297](O0297-substring-view.md) generalizes this).
 - Where the object is needed but not on the heap, the answer is
