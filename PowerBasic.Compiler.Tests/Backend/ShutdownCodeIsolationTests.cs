@@ -58,9 +58,61 @@ public sealed class ShutdownCodeIsolationTests {
     Assert.That(sections, Is.EqualTo(isolate ? new[] { "print_nl", "exit" } : new[] { "exit", "print_nl" }));
   }
 
-  [TestCase(false)]
-  [TestCase(true)]
-  public void Program_GivenEarlyEnd_ThenLaterOutputDoesNotExecute(bool optimize) {
+  [Test]
+  public void Emission_GivenFallthroughIntoShutdown_ThenDeferredBlockRetainsItsOriginalEdge() {
+    var function = new X86MachineFunction("Work");
+    var entry = new MBlock("entry");
+    var shutdown = new MBlock("shutdown");
+    var normal = new MBlock("normal");
+    function.Blocks.AddRange([entry, shutdown, normal]);
+    entry.Instructions.Add(new(MOpcode.Jcc, [new MOperand.LabelRef("normal")], MInstrEffect.None, Condition.Equal));
+    entry.Successors.AddRange(["normal", "shutdown"]);
+    shutdown.Instructions.Add(new(MOpcode.Call, [new MOperand.LabelRef("rt_exit")], MInstrEffect.None));
+    shutdown.Instructions.Add(new(MOpcode.Ret, [], MInstrEffect.None));
+    normal.Instructions.Add(new(MOpcode.Ret, [], MInstrEffect.None));
+
+    var asm = new Assembler();
+    var deferred = new List<Action>();
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0, deferShutdown: deferred.Add);
+
+    Assert.That(deferred, Has.Count.EqualTo(1));
+    var target = asm.LabelReferences().Single(reference => reference.Target.Name == "shutdown").Target;
+    Assert.That(target.IsBound, Is.False, "the implicit fallthrough has become a forward jump");
+    var warmEnd = asm.Position;
+    asm.Nop();
+    deferred.Single()();
+    asm.MarkLabel("rt_exit");
+    asm.Ret();
+
+    Assert.Multiple(() => {
+      Assert.That(target.Position, Is.GreaterThan(warmEnd));
+      Assert.That(asm.ToArray(), Is.Not.Empty);
+    });
+  }
+
+  [Test]
+  public void Placement_GivenCleanupWithOnlyShutdownSuccessors_ThenItJoinsTheRegion() {
+    var function = new X86MachineFunction("Work");
+    var entry = new MBlock("entry");
+    var cleanup = new MBlock("cleanup");
+    var shutdown = new MBlock("shutdown");
+    var normal = new MBlock("normal");
+    function.Blocks.AddRange([entry, cleanup, shutdown, normal]);
+    entry.Instructions.Add(new(MOpcode.Jcc, [new MOperand.LabelRef("normal")], MInstrEffect.None, Condition.Equal));
+    entry.Successors.AddRange(["cleanup", "normal"]);
+    cleanup.Instructions.Add(new(MOpcode.Call, [new MOperand.LabelRef("rt_fcloseall")], MInstrEffect.None));
+    cleanup.Successors.Add("shutdown");
+    shutdown.Instructions.Add(new(MOpcode.Call, [new MOperand.LabelRef("rt_exit")], MInstrEffect.None));
+    shutdown.Instructions.Add(new(MOpcode.Ret, [], MInstrEffect.None));
+    normal.Instructions.Add(new(MOpcode.Ret, [], MInstrEffect.None));
+
+    Assert.That(ShutdownCodeIsolation.PlanMachine(function, isMain: false), Is.EquivalentTo(new[] { cleanup, shutdown }));
+    cleanup.Successors.Add("normal");
+    Assert.That(ShutdownCodeIsolation.PlanMachine(function, isMain: false), Is.EquivalentTo(new[] { shutdown }));
+  }
+
+  [Test]
+  public void Program_GivenEarlyEnd_ThenLaterOutputDoesNotExecute([Values] Dialect dialect, [Values] bool optimize) {
     const string source = """
       FOR i% = 1 TO 5
         PRINT "tick"
@@ -69,13 +121,20 @@ public sealed class ShutdownCodeIsolationTests {
       PRINT "not reached"
       END
       """;
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
-      "T.BAS", Dialect.Pb36), Dialect.Pb36);
+    var program = dialect.IsGwBasica()
+      ? string.Join("\n", source.Split('\n').Select((line, index) => $"{(index + 1) * 10} {line}")) + "\n"
+      : source;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(program, "T.BAS", dialect),
+      "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
 
-    Assert.That(Cpu8086.Run(image).Output.Trim(), Is.EqualTo("tick\r\ntick"));
+    var cpu = Cpu8086.Run(image);
+    Assert.Multiple(() => {
+      Assert.That(cpu.Output.Trim(), Is.EqualTo("tick\r\ntick"));
+      Assert.That(cpu.ExitCode, Is.Zero);
+    });
   }
 }
