@@ -632,6 +632,33 @@ public sealed class BasicBlockVersioningTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(false, 1, 0, false, 0)]
+  [TestCase(false, 16, 0, false, 0)]
+  [TestCase(false, 1, 4, false, 1)]
+  [TestCase(false, 1, 0, true, 1)]
+  [TestCase(true, 1, 4, true, 0)]
+  public void Branch_GivenUpperTierCandidate_ThenOnlyConcreteTargetEvidenceExpandsBudget(
+      bool size, int vectorBytes, int branchPenalty, bool narrowPhi, int expected) {
+    var (fn, join, whenTrue, whenFalse) = VersionableDiamond(repeatedLimit: 128, extraInstructions: 49);
+    if (narrowPhi) {
+      var phi = join.AppendPhi(new IrPhi(IrType.I32));
+      phi.AddIncoming(new IrConstantInt(IrType.I32, 1 << 20), whenTrue);
+      phi.AddIncoming(new IrConstantInt(IrType.I32, 10), whenFalse);
+    }
+    var profile = new PowerBasic.Compiler.Ir.Profiling.IrProfile();
+    var module = new IrModule("profiled") { Profile = profile };
+    module.AddFunction(fn);
+    profile.RecordEdge(fn.Entry!, whenTrue, 1);
+    profile.RecordEdge(fn.Entry!, whenFalse, 2048);
+    var analyses = new PowerBasic.Compiler.Ir.Analysis.IrAnalysisManager(fn);
+
+    var result = BasicBlockVersioning.Run(fn, analyses, size, vectorBytes, branchPenalty,
+      narrowProvenWords: false, minimumIntegerStorageBits: 16);
+
+    Assert.That(result.Changes, Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [Test]
   public void Branch_GivenTheBlockExceedsTheGrowthBudget_ThenItIsNotVersioned() {
     var (fn, join, _, _) = VersionableDiamond(extraInstructions: 31);
