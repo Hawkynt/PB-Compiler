@@ -254,6 +254,7 @@ internal static class RuntimeAbi {
     // SCREEN n -> AX = the PB screen number, which the routine maps onto a BIOS video mode. The
     // mapping belongs to the runtime and not to either emitter, so both paths reach the same table.
     ["rt_screen_mode"] = new("rt_screenmode", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_screen_pages"] = new("rt_screen_pages", [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX)], _callerSaved),
     ["rt_view"] = new("rt_view", [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.BX),
       new(ArgKind.Word, Reg.DX)], _callerSaved),
     // COLOR's foreground field is mode-sensitive (SCREEN 1 uses its first field differently), so

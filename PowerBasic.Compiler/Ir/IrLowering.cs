@@ -1719,19 +1719,22 @@ public sealed partial class IrLowering {
       case CommandStmt { Keyword: "SHIFT LEFT" or "SHIFT RIGHT" } shift: this.LowerShift(shift); break;
       case CommandStmt { Keyword: "ROTATE LEFT" or "ROTATE RIGHT" } rotate: this.LowerRotate(rotate); break;
       case CommandStmt { Keyword: "LOCATE" } locate: this.LowerLocate(locate); break;
-      // SCREEN n. The PB-number-to-BIOS-mode table lives in the runtime rather than in either
-      // emitter, so this is the whole statement: one word, one call, and both paths map alike.
-      //
-      // The further arguments PB accepts - active page, visual page, burst - are IGNORED, which is
-      // what the direct emitter does with them too. This used to decline instead, on the reasoning
-      // that inheriting the gap quietly would bake it into a second path rather than leave it
-      // visible. That reasoning holds only while there IS a second path: with routing mandatory a
-      // decline is not a visible gap, it is `SCREEN 0, 0` failing to compile at all. The gap is real
-      // and belongs to the RUNTIME, which has no page switching to offer either emitter.
-      case CommandStmt { Keyword: "SCREEN", Arguments: [{ } screenMode, ..] }:
-        this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_mode", IrType.Void, IrType.I16),
-          this.Coerce(this.LowerExpr(screenMode), this._model.TypeOf(screenMode), PbType.Integer));
+      // SCREEN mode[, burst][, active page][, visual page]. Keep the mode-only ABI
+      // for existing mode proofs; the page selection call is an observable barrier.
+      case CommandStmt { Keyword: "SCREEN" } screen: {
+        if (screen.Arguments.Count > 4)
+          throw new IrLoweringException("SCREEN accepts at most four arguments");
+        if (screen.Arguments.Count > 0 && screen.Arguments[0] is { } screenMode)
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_mode", IrType.Void, IrType.I16),
+            this.GraphicsWord(screenMode));
+        if (screen.Arguments.Count > 2) {
+          IrValue Page(int index) => screen.Arguments.Count > index && screen.Arguments[index] is { } page
+            ? this.GraphicsWord(page) : new IrConstantInt(IrType.I16, -1);
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_pages", IrType.Void, IrType.I16, IrType.I16),
+            Page(2), Page(3));
+        }
         break;
+      }
       case CommandStmt { Keyword: "VIEW" or "VIEW SCREEN" } view: {
         var flag = view.Arguments.Count == 0 ? 0 : view.Keyword == "VIEW SCREEN" ? 2 : 1;
         if (flag != 0) {

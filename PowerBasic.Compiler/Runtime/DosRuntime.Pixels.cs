@@ -268,7 +268,7 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.CX, Reg.AX);
     asm.Mov(Reg.AX, Reg.DX);
     asm.Mov(Reg.DX, Reg.BX);
-    asm.Xor(Reg.BX, Reg.BX); // Page zero; firmware handles the active mode's pixel encoding.
+    asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
     asm.Mov(Reg.AH, (Imm)0x0C);
     asm.Int(0x10);
     asm.Pop(Reg.DX);
@@ -344,7 +344,7 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.CX);
     asm.Mov(Reg.CX, Reg.AX);
     asm.Mov(Reg.DX, Reg.BX);
-    asm.Xor(Reg.BX, Reg.BX);
+    asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
     asm.Mov(Reg.AH, (Imm)0x0D);
     asm.Int(0x10);
     asm.Xor(Reg.AH, Reg.AH);

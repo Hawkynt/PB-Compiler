@@ -1,0 +1,85 @@
+using PowerBasic.Compiler.Asm;
+
+namespace PowerBasic.Compiler.Runtime;
+
+public sealed partial class DosRuntime {
+  // Maximum page index on a standard 256 KiB VGA adapter. Only the
+  // EGA-compatible modes have multiple graphics pages.
+  private static void EmitGraphicsPageLimit(Assembler asm) {
+    var eight = asm.DefineLabel();
+    var four = asm.DefineLabel();
+    var two = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.Push(Reg.AX);
+    asm.Call(asm.Lbl("rt_graphics_mode"));
+    asm.And(Reg.AL, (Imm)0x7F);
+    asm.Xor(Reg.CX, Reg.CX);
+    asm.Cmp(Reg.AL, (Imm)0x0D);
+    asm.Je(eight);
+    asm.Cmp(Reg.AL, (Imm)0x0E);
+    asm.Je(four);
+    asm.Cmp(Reg.AL, (Imm)0x10);
+    asm.Je(two);
+    // The existing SCREEN text mapping uses 80-column color text.
+    asm.Cmp(Reg.AL, (Imm)3);
+    asm.Jne(done);
+    asm.MarkLabel(eight);
+    asm.Mov(Reg.CX, 7);
+    asm.Jmp(done);
+    asm.MarkLabel(four);
+    asm.Mov(Reg.CX, 3);
+    asm.Jmp(done);
+    asm.MarkLabel(two);
+    asm.Mov(Reg.CX, 1);
+    asm.MarkLabel(done);
+    asm.Pop(Reg.AX);
+  }
+
+  private void EmitGraphicsPages(Assembler asm) {
+    asm.MarkLabel("rt_screen_pages"); // AX=active, DX=visual (-1 retains selection).
+    var activeValid = asm.DefineLabel();
+    var visualValid = asm.DefineLabel();
+    var keepActive = asm.DefineLabel();
+    var keepVisual = asm.DefineLabel();
+    var invalid = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DX);
+    EmitGraphicsPageLimit(asm);
+    asm.Cmp(Reg.AX, (Imm)0xFFFF);
+    asm.Je(activeValid);
+    asm.Cmp(Reg.AX, Reg.CX);
+    asm.Ja(invalid);
+    asm.MarkLabel(activeValid);
+    asm.Cmp(Reg.DX, (Imm)0xFFFF);
+    asm.Je(visualValid);
+    asm.Cmp(Reg.DX, Reg.CX);
+    asm.Ja(invalid);
+    asm.MarkLabel(visualValid);
+    asm.Cmp(Reg.AX, (Imm)0xFFFF);
+    asm.Je(keepActive);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_graphics_page")), Reg.AL);
+    asm.MarkLabel(keepActive);
+    asm.Cmp(Reg.DX, (Imm)0xFFFF);
+    asm.Je(keepVisual);
+    asm.Mov(Reg.AX, Reg.DX);
+    asm.Mov(Reg.AH, (Imm)5);
+    asm.Int(0x10);
+    asm.MarkLabel(keepVisual);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Jmp(done);
+    asm.MarkLabel(invalid);
+    asm.Mov(Reg.AX, (Imm)5);
+    asm.Call(this.Raise);
+    asm.MarkLabel(done);
+    asm.Pop(Reg.DX);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
+    asm.Pop(Reg.AX);
+    asm.Ret();
+    asm.MarkLabel("rt_graphics_page");
+    asm.Db(0);
+  }
+}
