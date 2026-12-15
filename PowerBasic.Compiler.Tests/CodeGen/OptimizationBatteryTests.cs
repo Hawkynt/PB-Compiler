@@ -39,6 +39,8 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 ///   <item><c>bytes&lt;= &lt;n&gt;</c> - the SUB's emitted code is at most n bytes.</item>
 ///   <item><c>smaller-than-unoptimized</c> - the SUB shrank versus the same source with the
 ///     optimizer off.</item>
+///   <item><c>estimated-cycles&lt;= &lt;n&gt;</c> / <c>estimated-cycles-better-than-unoptimized</c> -
+///     static serial estimates for a scenario with an explicit DOS <c>@target</c> profile.</item>
 /// </list>
 ///
 /// <c>@status done</c> scenarios gate the build; <c>@status roadmap</c> ones are reported but
@@ -108,7 +110,7 @@ public sealed class OptimizationBatteryTests {
   };
 
   /// <summary>One annotated scenario: a NOINLINE procedure plus what is expected of its code.</summary>
-  private sealed record Scenario(string Name, string What, string Expect, string Status, IReadOnlyList<string> Asserts, int Line) {
+  private sealed record Scenario(string Name, string What, string Expect, string Status, IReadOnlyList<string> Asserts, int Line, string Target) {
     public bool IsRoadmap => this.Status.Equals("roadmap", StringComparison.OrdinalIgnoreCase);
   }
 
@@ -160,17 +162,19 @@ public sealed class OptimizationBatteryTests {
     var scenarios = ParseScenarios(source);
     Assert.That(scenarios, Is.Not.Empty, $"{Path.GetFileName(file)} declares no @scenario blocks");
 
-    var optimized = Compile(source, file, optimize: true);
-    var plain = Compile(source, file, optimize: false);
+    var optimizedByTarget = CompileVariants(source, file, scenarios, optimize: true);
+    var plainByTarget = CompileVariants(source, file, scenarios, optimize: false);
 
     var unmet = new List<string>();
     foreach (var scenario in scenarios) {
+      var optimized = optimizedByTarget[scenario.Target];
+      var plain = plainByTarget[scenario.Target];
       if (!optimized.Extents.ContainsKey(scenario.Name)) {
         unmet.Add($"{scenario.Name}: absent from the routed image");
         continue;
       }
       foreach (var assertion in scenario.Asserts) {
-        var (ok, detail) = Evaluate(assertion, scenario.Name, optimized, plain);
+        var (ok, detail) = Evaluate(assertion, scenario.Name, optimized, plain, scenario.Target);
         if (!ok)
           unmet.Add($"{scenario.Name}: {assertion} -> {detail}");
       }
@@ -218,18 +222,20 @@ public sealed class OptimizationBatteryTests {
     var scenarios = ParseScenarios(source);
     Assert.That(scenarios, Is.Not.Empty, $"{Path.GetFileName(file)} declares no @scenario blocks");
 
-    var optimized = Compile(source, file, optimize: true);
-    var plain = Compile(source, file, optimize: false);
+    var optimizedByTarget = CompileVariants(source, file, scenarios, optimize: true);
+    var plainByTarget = CompileVariants(source, file, scenarios, optimize: false);
 
     var failures = new List<string>();
     var roadmap = new List<string>();
     foreach (var scenario in scenarios) {
+      var optimized = optimizedByTarget[scenario.Target];
+      var plain = plainByTarget[scenario.Target];
       if (!optimized.Extents.ContainsKey(scenario.Name)) {
         Report(scenario, $"no procedure named '{scenario.Name}' survived to the image - is it called from the main body, and is it NOINLINE?");
         continue;
       }
       foreach (var assertion in scenario.Asserts) {
-        var (ok, detail) = Evaluate(assertion, scenario.Name, optimized, plain);
+        var (ok, detail) = Evaluate(assertion, scenario.Name, optimized, plain, scenario.Target);
         if (!ok)
           Report(scenario, $"{assertion} -> {detail}");
       }
@@ -259,14 +265,51 @@ public sealed class OptimizationBatteryTests {
     var source = File.ReadAllText(file);
     var expected = DosBoxRunner.Normalize(File.ReadAllText(expectedFile));
 
+    foreach (var (target, variant) in SourceVariants(source, ParseScenarios(source)))
     foreach (var optimize in (bool[])[false, true]) {
-      var model = Bind(source, file);
+      var model = Bind(variant, file);
       var generator = new CodeGenerator(model) { Optimize = optimize };
       var exe = generator.EmitExecutable();
       Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
       var output = DosBoxRunner.Normalize(DosBoxRunner.Run(exe));
-      Assert.That(output, Is.EqualTo(expected), $"{Path.GetFileName(file)} with optimize={optimize}");
+      Assert.That(output, Is.EqualTo(expected), $"{Path.GetFileName(file)} target={target} with optimize={optimize}");
     }
+  }
+
+  [Test]
+  public void Battery_GivenTargetAndCycleLimit_WhenCompiled_ThenTheAssertionUsesProcedureBytes() {
+    const string source = """
+      DECLARE SUB Probe(BYVAL n%)
+      Probe 3
+      Probe 5
+      END
+      ' @scenario Probe
+      ' @target 8086-speed
+      ' @assert estimated-cycles<= 10000
+      SUB Probe(BYVAL n%) NOINLINE
+        PRINT n%
+      END SUB
+      """;
+    var scenarios = ParseScenarios(source);
+    var scenario = scenarios.Single();
+    var optimized = CompileVariants(source, "cycles.bas", scenarios, true)[scenario.Target];
+    var plain = CompileVariants(source, "cycles.bas", scenarios, false)[scenario.Target];
+    var result = Evaluate(scenario.Asserts.Single(), scenario.Name, optimized, plain, scenario.Target);
+    Assert.That(result.Ok, Is.True, result.Detail);
+    Assert.That(Evaluate("estimated-cycles<= 0", scenario.Name, optimized, plain, scenario.Target).Ok, Is.False);
+    Assert.That(Evaluate(scenario.Asserts.Single(), scenario.Name, optimized, plain, "").Ok, Is.False);
+  }
+
+  [Test]
+  public void Battery_GivenDuplicateTarget_WhenParsed_ThenItIsRejected() {
+    const string source = """
+      ' @scenario Probe
+      ' @target 8086-speed
+      ' @target generic-size
+      SUB Probe NOINLINE
+      END SUB
+      """;
+    Assert.Throws<InvalidOperationException>(() => ParseScenarios(source));
   }
 
   #region annotations
@@ -275,7 +318,7 @@ public sealed class OptimizationBatteryTests {
   private static List<Scenario> ParseScenarios(string source) {
     var scenarios = new List<Scenario>();
     var lines = source.Replace("\r\n", "\n").Split('\n');
-    string? name = null, what = null, expect = null, status = null;
+    string? name = null, what = null, expect = null, status = null, target = null;
     var asserts = new List<string>();
     var line = 0;
 
@@ -293,6 +336,12 @@ public sealed class OptimizationBatteryTests {
           case "expect": expect = value; break;
           case "status": status = value; break;
           case "assert": asserts.Add(value); break;
+          case "target":
+            if (target is not null)
+              throw new InvalidOperationException($"duplicate @target at line {i + 1}");
+            _ = OptimizationBatteryTarget.Parse(value);
+            target = value;
+            break;
         }
         continue;
       }
@@ -300,8 +349,8 @@ public sealed class OptimizationBatteryTests {
         continue;
       // the first non-comment line closes the block; it must be the procedure it describes
       if (text.StartsWith("SUB ", StringComparison.OrdinalIgnoreCase) || text.StartsWith("FUNCTION ", StringComparison.OrdinalIgnoreCase))
-        scenarios.Add(new(name, what ?? "", expect ?? "", status ?? "done", [.. asserts], line));
-      (name, what, expect, status) = (null, null, null, null);
+        scenarios.Add(new(name, what ?? "", expect ?? "", status ?? "done", [.. asserts], line, target ?? ""));
+      (name, what, expect, status, target) = (null, null, null, null, null);
       asserts.Clear();
     }
     return scenarios;
@@ -310,6 +359,19 @@ public sealed class OptimizationBatteryTests {
   #endregion
 
   #region compilation
+
+  private static IEnumerable<(string Target, string Source)> SourceVariants(string source,
+      IReadOnlyList<Scenario> scenarios) {
+    yield return ("", source);
+    foreach (var target in scenarios.Select(scenario => scenario.Target)
+        .Where(target => target.Length != 0).Distinct(StringComparer.OrdinalIgnoreCase))
+      yield return (target, OptimizationBatteryTarget.Parse(target).ConfigureSource(source));
+  }
+
+  private static Dictionary<string, Compiled> CompileVariants(string source, string path,
+      IReadOnlyList<Scenario> scenarios, bool optimize)
+    => SourceVariants(source, scenarios).ToDictionary(variant => variant.Target,
+      variant => Compile(variant.Source, path, optimize), StringComparer.OrdinalIgnoreCase);
 
   private static SemanticModel Bind(string source, string path) {
     var name = Path.GetFileName(path);
@@ -345,7 +407,8 @@ public sealed class OptimizationBatteryTests {
 
   #region assertions
 
-  private static (bool Ok, string Detail) Evaluate(string assertion, string procedure, Compiled optimized, Compiled plain) {
+  private static (bool Ok, string Detail) Evaluate(string assertion, string procedure, Compiled optimized,
+      Compiled plain, string target) {
     var space = assertion.IndexOf(' ');
     var verb = (space < 0 ? assertion : assertion[..space]).Trim();
     var argument = space < 0 ? "" : assertion[(space + 1)..].Trim();
@@ -409,6 +472,17 @@ public sealed class OptimizationBatteryTests {
           return (false, "the unoptimized build has no such procedure");
         var before = plain.CodeOf(procedure).Length;
         return (code.Length < before, $"{before} -> {code.Length} bytes");
+      }
+
+      case "estimated-cycles<=":
+      case "estimated-cycles-better-than-unoptimized": {
+        if (target.Length == 0)
+          return (false, "cycle assertions require an explicit @target");
+        var compare = verb.Equals("estimated-cycles-better-than-unoptimized", StringComparison.OrdinalIgnoreCase);
+        if (compare && !plain.Extents.ContainsKey(procedure))
+          return (false, "the unoptimized build has no such procedure");
+        return OptimizationBatteryCycles.Evaluate(verb, argument, code,
+          compare ? plain.CodeOf(procedure) : ReadOnlySpan<byte>.Empty, OptimizationBatteryTarget.Parse(target).Cost);
       }
 
       default:
