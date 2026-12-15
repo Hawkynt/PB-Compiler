@@ -120,6 +120,45 @@ public sealed class ImportCallLayoutTests {
     Assert.That(ReadWord(image.Code, 1), Is.EqualTo(20));
   }
 
+  [Test]
+  public void Link_GivenTransitiveLibraryCalls_WhenProfiled_ThenExtractionAndBackwardCallsStillWork() {
+    var main = new PbuFile { Name = "MAIN", Code = [0xE8, 0, 0, 0xC3, 0xC3] };
+    main.Exports.Add(new("Leaf", PbuExportKind.Sub, 0, 4));
+    main.Imports.Add(new("Work", 0));
+    main.Fixups.Add(new(1, PbuFixupKind.ImportCall, 0));
+    main.Fragments.Add(new("Main", 0, 0, 4, 4, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    var work = Provider("Work", 4);
+    work.Code = [0xE8, 0, 0, 0xC3];
+    work.Imports.Add(new("Helper", 0));
+    work.Fixups.Add(new(1, PbuFixupKind.ImportCall, 0));
+    var helper = Provider("Helper", 4);
+    helper.Code = [0xE8, 0, 0, 0xC3];
+    helper.Imports.Add(new("Leaf", 0));
+    helper.Fixups.Add(new(1, PbuFixupKind.ImportCall, 0));
+    var library = new PblFile();
+    library.Units.Add(work);
+    library.Units.Add(helper);
+    library.Units.Add(Provider("Unused", 2));
+    var linker = new Linker();
+    linker.AddUnit(Provider("Cold", 16));
+    linker.AddLibrary(library);
+    var profile = new PostLinkProfile();
+    profile.AddBlockCount(new("Main", 0), ulong.MaxValue);
+    linker.UsePostLinkProfile(profile);
+
+    var image = linker.Link(main);
+
+    Assert.Multiple(() => {
+      Assert.That(image.ResolvedExports["Work"], Is.EqualTo(6));
+      Assert.That(image.ResolvedExports["Helper"], Is.EqualTo(10));
+      Assert.That(CallTarget(image, 1), Is.EqualTo(6));
+      Assert.That(CallTarget(image, 7), Is.EqualTo(10));
+      Assert.That(CallTarget(image, 11), Is.EqualTo(4));
+      Assert.That(image.ResolvedExports.ContainsKey("Unused"), Is.False);
+      Assert.That(image.Code.Length, Is.EqualTo(30));
+    });
+  }
+
   private static PbuFile Provider(string name, int length) {
     var unit = new PbuFile { Name = name, Code = new byte[length] };
     Array.Fill(unit.Code, (byte)0x90);
