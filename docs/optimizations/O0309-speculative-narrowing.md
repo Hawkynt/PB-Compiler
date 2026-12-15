@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — guarded scalar loop versioning |
+| **Status** | 🟡 Partial — guarded scalar loop versioning; widening products and indexed-load guards specified |
 | **Stage** | Mid-end |
 | **IR** | 🟡 `Ir/Passes/SpeculativeIntegerNarrowing.cs` — SPEED-gated canonical loop versioning behind invariant scalar word-range guards; aggregate/profile guards and widening-result arithmetic remain planned |
 | **Source** | `Ir/Passes/SpeculativeIntegerNarrowing.cs` |
@@ -36,6 +36,34 @@ The operations admitted in the fast clone are:
 
 Each narrow arithmetic result is sign- or zero-extended back to the original 32-bit SSA type, so users outside
 the operation keep exactly the same type and value.
+
+## Completion requirements (MoSCoW)
+
+- **Must:** preserve the entire 32-bit product of two guarded word operands, including negative
+  signed products and unsigned products above 65535. Reuse the widened-word operand form of
+  O0221; do not introduce a new instruction or truncate the result.
+- **Must:** for an indexed scalar load in a canonical loop, a word-range check may be placed
+  immediately before a multiply using the already-loaded SSA value. On a hit, use the word
+  multiply with a wide result; on a miss, execute the original wide multiply and join the
+  results. Do not pre-scan the aggregate, reload its element, or assume that a previous element
+  was representative. This is a per-element guarded alternative to an aggregate preheader scan.
+- **Must:** preserve original load order, loop-carried state, SSA types, exit phis, and SPEED gating;
+  decline unsupported shapes and avoid repeatedly specializing the same multiply.
+- **Should:** share invariant guards using the existing scalar loop versioner before considering
+  indexed loads. Keep the existing instruction and guard budgets.
+- **Could:** use aggregate value profiles as profitability evidence if such profiles become
+  available. Profiles alone are never a proof of runtime values.
+- **Won't:** invent a declared range for mutable storage, scan arrays, add a profile file format,
+  or introduce new backend opcodes.
+
+### Observable behavior
+
+- Given a guarded LONG or DWORD operand and a word-sized factor, when the loop is versioned,
+  then the fast product retains its full 32-bit value and the wide fallback remains intact.
+- Given an indexed load and a word-sized factor, when the loaded value is in range, then the
+  multiply uses widened word operands; otherwise the original wide multiply runs.
+- Given an empty loop, an out-of-range element, or a store between iterations, when executing
+  the optimized loop, then no extra load occurs and the output matches the unoptimized loop.
 
 ## Safety boundary
 
