@@ -23,6 +23,27 @@ tail when the optimizer is on and the target has 32-bit registers, and plain
 `REP MOVSB` otherwise. The 8086 `REP MOVSW` form described here is not
 implemented.
 
+## Acceptance criteria (MoSCoW)
+
+- **Must:** Given a forward block copy of N bytes, when optimization is disabled,
+  retain byte transfers; when enabled on an 8086/286, transfer N / 2 words and
+  N % 2 bytes; on a 386+, transfer N / 4 DWORDs and N % 4 bytes after any
+  existing vector prefix.
+- **Must:** Given zero, odd, even or unaligned lengths, copy exactly N bytes,
+  advance SI and DI by N and leave CX zero without changing the segment ABI.
+- **Must:** Preserve TYPE and LSET results, including truncation and blank padding,
+  and preserve BCD values in record copies. Compare optimized and faithful
+  output and retain the existing vintage-compiler differential coverage.
+- **Should:** Reuse the shared copy emitter for fixed and dynamic string
+  justification where the source is independent of the destination.
+- **Could:** Retain the existing scalar specialization for small records.
+- **Won't:** Change record layouts, numeric conversion, dialect semantics,
+  or introduce new copy-loop recognition.
+
+Instruction semantics: Intel 80386 Programmer's Reference Manual,
+[MOVS](https://courses.cs.washington.edu/courses/cse451/21sp/readings/i386/MOVS.htm);
+the operand width does not change the 16-bit address/count registers.
+
 ## Sample
 
 ```basic
