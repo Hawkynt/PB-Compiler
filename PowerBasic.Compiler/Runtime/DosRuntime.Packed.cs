@@ -76,67 +76,138 @@ public sealed partial class DosRuntime {
   private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar) {
     asm.MarkLabel(label);
     var width = this.Target.PackedIntegerWidthBytes;
+    var tail = asm.DefineLabel();
     if (width > 0) {
-      var (vector, laneShift) = width switch {
-        64 => (Reg.ZMM0, 5),
-        32 => (Reg.YMM0, 4),
-        16 => (Reg.XMM0, 3),
-        _ => (Reg.MM0, 2),
-      };
-      var tail = asm.DefineLabel();
-      var top = asm.DefineLabel();
-      asm.Push(Reg.CX);                            // the element count, for the tail
-      for (var k = 0; k < laneShift; ++k)
-        asm.Shr(Reg.CX, 1);                         // whole vectors
-      asm.Or(Reg.CX, Reg.CX);
-      asm.Jz(tail);
-      asm.MarkLabel(top);
-      switch (width) {
-        case 64:
-          asm.Vmovdqu512(vector, Mem.At(Reg.BX));
-          asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
-          asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
-          break;
-        case 32:
-          asm.Vmovdqu(vector, Mem.At(Reg.BX));
-          asm.VexPacked(packed, vector, vector, Mem.At(Reg.SI));
-          asm.VmovdquStore(Mem.At(Reg.DI), vector);
-          break;
-        case 16:
-          asm.Movdqu(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
-          asm.MovdquStore(Mem.At(Reg.DI), vector);
-          break;
-        default:
-          asm.Movq(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
-          asm.MovqStore(Mem.At(Reg.DI), vector);
-          break;
+      EmitSegmentGuard(asm, tail);
+      if (width is 8 or 16) {
+        var unaligned = asm.DefineLabel();
+        EmitAlignmentPeel(asm, width, scalar, unaligned, tail);
+        if (width == 16)
+          EmitWholeVectors(asm, width, packed, true, tail);
+        asm.MarkLabel(unaligned);
       }
-      asm.Add(Reg.BX, width);
-      asm.Add(Reg.SI, width);
-      asm.Add(Reg.DI, width);
-      asm.Loop(top);
-      if (width == 8)
-        asm.Emms();                                 // MMX aliases the x87 stack
-      asm.MarkLabel(tail);
-      asm.Pop(Reg.CX);
-      asm.And(Reg.CX, (width / 2) - 1);             // the elements no whole vector covered
+
+      EmitWholeVectors(asm, width, packed, false, tail);
     }
 
+    asm.MarkLabel(tail);
     var done = asm.DefineLabel();
     var word = asm.DefineLabel();
     asm.Or(Reg.CX, Reg.CX);
     asm.Jz(done);
     asm.MarkLabel(word);
+    EmitScalarElement(asm, scalar);
+    asm.Loop(word);
+    asm.MarkLabel(done);
+    asm.Ret();
+  }
+
+  /// <summary>Prove that the last requested byte of every span lies in DS, without offset wrap.</summary>
+  private static void EmitSegmentGuard(Assembler asm, Label scalar) {
+    asm.Or(Reg.CX, Reg.CX);
+    asm.Jz(scalar);
+    asm.Mov(Reg.AX, Reg.CX);
+    asm.Add(Reg.AX, Reg.AX);
+    asm.Jc(scalar);
+    asm.Dec(Reg.AX);
+    // AX is the inclusive byte extent (2 * count - 1); adding each start must not carry.
+    foreach (var pointer in new[] { Reg.BX, Reg.SI, Reg.DI }) {
+      asm.Add(Reg.AX, pointer);
+      asm.Jc(scalar);
+      asm.Sub(Reg.AX, pointer);
+    }
+  }
+
+  /// <summary>Only equal, even residues can all reach zero by advancing two bytes at a time.</summary>
+  private static void EmitAlignmentPeel(Assembler asm, int width, Action<Assembler> scalar,
+      Label unaligned, Label tail) {
+    var mask = width - 1;
+    asm.Test(Reg.BX, 1);
+    asm.Jnz(unaligned);
+    foreach (var pointer in new[] { Reg.SI, Reg.DI }) {
+      asm.Mov(Reg.AX, Reg.BX);
+      asm.Xor(Reg.AX, pointer);
+      asm.Test(Reg.AX, mask);
+      asm.Jnz(unaligned);
+    }
+
+    // DS is paragraph-aligned in real mode, so these offset bits prove linear alignment.
+    var top = asm.DefineLabel();
+    var aligned = asm.DefineLabel();
+    asm.MarkLabel(top);
+    asm.Test(Reg.BX, mask);
+    asm.Jz(aligned);
+    asm.Cmp(Reg.CX, width / 2);
+    asm.Jb(tail);
+    EmitScalarElement(asm, scalar);
+    asm.Dec(Reg.CX);
+    asm.Jmp(top);
+    asm.MarkLabel(aligned);
+  }
+
+  private static void EmitWholeVectors(Assembler asm, int width, byte packed, bool isAligned, Label tail) {
+    var (vector, laneShift) = width switch {
+      64 => (Reg.ZMM0, 5),
+      32 => (Reg.YMM0, 4),
+      16 => (Reg.XMM0, 3),
+      _ => (Reg.MM0, 2),
+    };
+    var finish = asm.DefineLabel();
+    var top = asm.DefineLabel();
+    asm.Push(Reg.CX);
+    for (var k = 0; k < laneShift; ++k)
+      asm.Shr(Reg.CX, 1);
+    asm.Or(Reg.CX, Reg.CX);
+    asm.Jz(finish);
+    asm.MarkLabel(top);
+    switch (width) {
+      case 64:
+        asm.Vmovdqu512(vector, Mem.At(Reg.BX));
+        asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
+        asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
+        break;
+      case 32:
+        asm.Vmovdqu(vector, Mem.At(Reg.BX));
+        asm.VexPacked(packed, vector, vector, Mem.At(Reg.SI));
+        asm.VmovdquStore(Mem.At(Reg.DI), vector);
+        break;
+      case 16 when isAligned:
+        asm.Movdqa(vector, Mem.At(Reg.BX));
+        asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+        asm.MovdqaStore(Mem.At(Reg.DI), vector);
+        break;
+      case 16:
+        // Legacy SSE2 arithmetic memory operands also require alignment; MOVDQU alone
+        // on the first input cannot make the second input safe.
+        asm.Movdqu(vector, Mem.At(Reg.BX));
+        asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+        asm.EmitPacked(packed, vector, Reg.XMM1);
+        asm.MovdquStore(Mem.At(Reg.DI), vector);
+        break;
+      default:
+        asm.Movq(vector, Mem.At(Reg.BX));
+        asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+        asm.MovqStore(Mem.At(Reg.DI), vector);
+        break;
+    }
+    asm.Add(Reg.BX, width);
+    asm.Add(Reg.SI, width);
+    asm.Add(Reg.DI, width);
+    asm.Loop(top);
+    if (width == 8)
+      asm.Emms();
+    asm.MarkLabel(finish);
+    asm.Pop(Reg.CX);
+    asm.And(Reg.CX, width / 2 - 1);
+    asm.Jmp(tail);
+  }
+
+  private static void EmitScalarElement(Assembler asm, Action<Assembler> scalar) {
     asm.Mov(Reg.AX, Mem.Word(Reg.BX));
     scalar(asm);
     asm.Mov(Mem.Word(Reg.DI), Reg.AX);
     asm.Add(Reg.BX, 2);
     asm.Add(Reg.SI, 2);
     asm.Add(Reg.DI, 2);
-    asm.Loop(word);
-    asm.MarkLabel(done);
-    asm.Ret();
   }
 }
