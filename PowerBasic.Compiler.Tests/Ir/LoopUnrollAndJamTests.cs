@@ -1,7 +1,9 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -91,6 +93,43 @@ public sealed class LoopUnrollAndJamTests {
     Assert.That(LoopUnrollAndJam.Run(fixture.Fn), Is.Zero);
     Assert.That(fixture.Fn.AllInstructions, Is.EqualTo(before));
     Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Execute_GivenOddRectangularNest_ThenBothOptimizerModesPrintTheSameBytes(Dialect dialect) {
+    const string source = """
+      10 DIM A%(7, 7), B%(7)
+      20 FOR J% = 0 TO 7
+      30 B%(J%) = J% + 10
+      40 NEXT J%
+      50 FOR I% = 0 TO 4
+      60 FOR J% = 0 TO 7
+      70 A%(I%, J%) = B%(J%) + I%
+      80 NEXT J%
+      90 NEXT I%
+      100 PRINT I%; J%
+      110 FOR I% = 0 TO 4
+      120 PRINT A%(I%, 0); A%(I%, 7)
+      130 NEXT I%
+      140 END
+      """;
+
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+      var result = Cpu8086.Run(image);
+      Assert.That(result.ExitCode, Is.Zero);
+      return result.Output;
+    }
+
+    var expected = Run(false);
+    Assert.That(expected, Does.Contain("21"));
+    Assert.That(Run(true), Is.EqualTo(expected));
   }
 
   [Test]
