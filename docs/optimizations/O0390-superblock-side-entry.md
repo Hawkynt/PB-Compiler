@@ -6,7 +6,7 @@
 | **Stage** | Layout + mid-end |
 | **Source** | `Ir/Passes/SuperblockFormation.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
 | **Gate** | Optimizing SPEED, final one-shot sweep |
-| **Verified by** | `SuperblockFormationTests`; existing dialect and oracle batteries (execution pending) |
+| **Verified by** | `SuperblockFormationTests`, `BackendDialectDifferentialTests`, `OptimizeSpeedCorpusTests`, `tests/diff/O0390.BAS` |
 | **Related** | [O0106](O0106-trace-formation.md), [O0389](O0389-hot-trace-layout.md), [O0392](O0392-hot-code-duplication.md) |
 
 ## The idea
@@ -57,6 +57,13 @@ other still reaches the original. Given predecessor-specific phi values and
 exit phis, each path receives its own value and the verifier accepts the
 result. Given an unsupported escape, a back edge, an opaque transfer or a
 suffix exceeding the budget, the pass leaves that candidate alone.
+A unique continuation with a single original predecessor can instead merge
+escaping definitions using one phi per escaping value (charged to the budget).
+
+The shared vintage-oracle fixture runs in every available dialect battery with
+`--no-optimize` and `--optimize -OZF`, comparing the complete result file with
+that dialect's original compiler or interpreter. Missing or unusable oracle
+toolchains are reported as skipped by the existing harness.
 
 ### References
 
