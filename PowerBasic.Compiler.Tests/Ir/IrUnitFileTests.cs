@@ -25,6 +25,21 @@ public sealed class IrUnitFileTests {
     });
   }
 
+  [Test]
+  public void Read_GivenImpossibleGlobalCount_ThenRejectsBeforeAllocating() {
+    using var stream = new MemoryStream();
+    using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true)) {
+      writer.Write("PBIRUNIT"u8);
+      writer.Write(3);
+      writer.Write("malformed");
+      writer.Write((int)Dialect.Pb35);
+      writer.Write((int)Dialect.Pb35);
+      writer.Write(false);
+      writer.Write(int.MaxValue);
+    }
+    Assert.Throws<InvalidDataException>(() => IrUnitFile.Read(stream.ToArray()));
+  }
+
   private static readonly string _repoRoot =
     Path.GetFullPath(Path.Combine(TestContext.CurrentContext.TestDirectory, "..", "..", "..", ".."));
 
