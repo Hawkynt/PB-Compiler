@@ -72,8 +72,7 @@ public static class ProvenIntegerNarrowing {
           ++made;
           break;
         }
-        case IrCmp { Lhs.Type: { IsInteger: true, Bits: 32 } } compare
-            when FitsSigned(Range(compare.Lhs)) && FitsSigned(Range(compare.Rhs)): {
+        case IrCmp compare when CanNarrowComparison(compare, Range): {
           var left = block.InsertBefore(new IrCast(IrCastOp.Trunc, compare.Lhs, IrType.I16), compare);
           var right = block.InsertBefore(new IrCast(IrCastOp.Trunc, compare.Rhs, IrType.I16), compare);
           var narrow = block.InsertBefore(new IrCmp(compare.Pred, left, right) { IsSourceCondition = compare.IsSourceCondition }, compare);
@@ -106,6 +105,10 @@ public static class ProvenIntegerNarrowing {
     var word = block.InsertBefore(new IrCast(IrCastOp.Trunc, value, IrType.I16), at);
     return block.InsertBefore(new IrCast(widen, word, value.Type), at);
   }
+
+  internal static bool CanNarrowComparison(IrCmp compare, Func<IrValue, ValueRange> range)
+    => compare.Lhs.Type is { IsInteger: true, Bits: 32 }
+       && FitsSigned(range(compare.Lhs)) && FitsSigned(range(compare.Rhs));
 
   private static bool FitsSigned(ValueRange range) => !range.IsEmpty && range.Lo >= short.MinValue && range.Hi <= short.MaxValue;
 
