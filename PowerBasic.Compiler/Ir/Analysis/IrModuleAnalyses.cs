@@ -11,6 +11,10 @@ public static class IrModuleAnalyses {
     static (module, analyses) =>
       global::PowerBasic.Compiler.Ir.Passes.FunctionSummaries.Compute(module, analyses.Get(CallGraph)));
 
+  public static readonly IrModuleAnalysisKey<IrRecursiveArgumentEvolution> RecursiveArgumentEvolution = new(
+    "recursive-argument-evolution",
+    static (module, analyses) => IrRecursiveArgumentEvolution.Build(module, analyses.Get(CallGraph)));
+
   public static readonly IrModuleAnalysisKey<IrWholeProgramReachability> Reachability = new(
     "whole-program-reachability",
     static (module, analyses) => IrWholeProgramReachability.Build(module, analyses.Get(CallGraph)));
