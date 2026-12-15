@@ -626,4 +626,35 @@ public sealed class PlanarGraphicsDosBoxTests {
       """;
     Assert.That(Run(source, true), Is.EqualTo(new[] { 1, 2, 5, 1, 2 }));
   }
+
+  [TestCase(13, false)]
+  [TestCase(12, true)]
+  public void PmapAndPoint_GivenAWindow_ThenMapBothDirectionsWithoutMovingCursor(int mode, bool optimize) {
+    var source = $"""
+      SCREEN {mode}
+      VIEW (20,30)-(40,50)
+      WINDOW (-1,-1)-(1,1)
+      PSET (-.5,.5),4
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,PMAP(-.5,0);PMAP(.5,1);PMAP(5,2)*100;PMAP(5,3)*100
+      PRINT #1,POINT(0);POINT(1);POINT(2)*100;POINT(3)*100
+      LINE -(.5,-.5),6
+      PRINT #1,POINT(0);POINT(1);POINT(2)*100;POINT(3)*100
+      WINDOW SCREEN (-1,-1)-(1,1)
+      PRINT #1,PMAP(.5,1);PMAP(15,3)*100
+      WINDOW
+      PRINT #1,PMAP(7,0);PMAP(7,2);POINT(0);POINT(2)
+      ON ERROR RESUME NEXT
+      a=PMAP(1,4)
+      PRINT #1,ERR
+      ERRCLEAR
+      a=POINT(-1)
+      PRINT #1,ERR
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize, Dialect.Qb45), Is.EqualTo(new[] {
+      5, 5, -50, 50, 5, 5, -50, 50, 15, 15, 50, -50, 15, 50, 7, 7, 15, 15, 5, 5,
+    }));
+  }
 }
