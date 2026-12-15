@@ -41,7 +41,8 @@ public static class IrAnalyses {
   /// <summary>Reaching array element and descriptor definitions, shared with integer ranges.</summary>
   public static IrAnalysisKey<IrArrayFactAnalysis> Arrays { get; } =
     new("array-facts", static (function, analyses) => new IrArrayFactAnalysis(function,
-      analyses.Get(MemorySsa), analyses.Get(PointerIdentity), analyses.Get(Dominators), analyses.Get(PointerEscape)));
+      analyses.Get(MemorySsa), analyses.Get(PointerIdentity), analyses.Get(Dominators), analyses.Get(PointerEscape),
+      analyses.Get(AllocationSites)));
 
   // Range solving may consume definition-only string facts, but not the range-refined version
   // below: that version in turn depends on the completed integer range solution.
@@ -81,6 +82,11 @@ public static class IrAnalyses {
   /// <summary>Pointer root/object identity shared by alias and memory analyses.</summary>
   public static IrAnalysisKey<IrPointerIdentityAnalysis> PointerIdentity { get; } =
     new("pointer-identity", static (_, _) => new IrPointerIdentityAnalysis());
+
+  /// <summary>Live runtime allocation sites through SSA and private descriptor copies.</summary>
+  public static IrAnalysisKey<IrAllocationSiteAnalysis> AllocationSites { get; } =
+    new("allocation-sites", static (function, analyses) => new IrAllocationSiteAnalysis(function,
+      analyses.Get(MemorySsa), analyses.Get(PointerIdentity), analyses.Get(PointerEscape)));
 
   /// <summary>Conservative pointer capture/escape facts over explicit derived-pointer use graphs.</summary>
   public static IrAnalysisKey<IrPointerEscapeAnalysis> PointerEscape { get; } =

@@ -40,7 +40,8 @@ public static class IrAliasAnalysis {
       IrType firstAccessType,
       IrValue secondPointer,
       IrType secondAccessType,
-      IrPointerIdentityAnalysis? identities = null) {
+      IrPointerIdentityAnalysis? identities = null,
+      IrAllocationSiteAnalysis? allocations = null) {
     ArgumentNullException.ThrowIfNull(firstPointer);
     ArgumentNullException.ThrowIfNull(firstAccessType);
     ArgumentNullException.ThrowIfNull(secondPointer);
@@ -48,6 +49,9 @@ public static class IrAliasAnalysis {
 
     if (ReferenceEquals(firstPointer, secondPointer))
       return IrAliasResult.MustAlias;
+
+    if (allocations?.AreDisjointAccesses(firstPointer, firstAccessType, secondPointer, secondAccessType) == true)
+      return IrAliasResult.NoAlias;
 
     var first = Decompose(firstPointer, identities);
     var second = Decompose(secondPointer, identities);
@@ -79,8 +83,9 @@ public static class IrAliasAnalysis {
       IrType firstAccessType,
       IrValue secondPointer,
       IrType secondAccessType,
-      IrPointerIdentityAnalysis? identities = null)
-    => Alias(firstPointer, firstAccessType, secondPointer, secondAccessType, identities)
+      IrPointerIdentityAnalysis? identities = null,
+      IrAllocationSiteAnalysis? allocations = null)
+    => Alias(firstPointer, firstAccessType, secondPointer, secondAccessType, identities, allocations)
        != IrAliasResult.NoAlias;
 
   /// <summary>
