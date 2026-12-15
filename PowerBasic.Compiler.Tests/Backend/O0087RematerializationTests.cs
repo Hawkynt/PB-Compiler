@@ -65,6 +65,29 @@ public sealed class O0087RematerializationTests {
   }
 
   [Test]
+  public void Rematerialize_GivenInputDiesInPreparationRun_ThenInsertsBeforeThatUse() {
+    var function = Create(3, out var block);
+    function.StackSlots.Add(2);
+    block.Instructions.Add(Define(0, MOpcode.Mov, new MOperand.StackSlot(0, MRegSize.Word), readsMemory: true));
+    block.Instructions.Add(Define(1, MOpcode.Lea,
+      new MOperand.Memory(MReg.Virtual(0), null, 1, 1, MRegSize.Word)));
+    block.Instructions.Add(Clobber());
+    var preparation = new MInstr(MOpcode.Mov,
+      [new MOperand.Register(MReg.Virtual(2)), new MOperand.Register(MReg.Virtual(0))],
+      new MInstrEffect([0], [1], false, false, false, false));
+    block.Instructions.Add(preparation);
+    block.Instructions.Add(new MInstr(MOpcode.Mov,
+      [new MOperand.Memory(MReg.Virtual(1), null, 1, 0, MRegSize.Word), new MOperand.Register(MReg.Virtual(2))],
+      new MInstrEffect([], [1], false, false, false, true)));
+
+    Assert.That(Spiller.RematerializeOne(function, TargetCost.For(86, true, false)), Is.True);
+
+    var recipe = block.Instructions.Single(instruction => instruction.Opcode == MOpcode.Lea);
+    Assert.That(block.Instructions.IndexOf(recipe), Is.LessThan(block.Instructions.IndexOf(preparation)),
+      "the input must still be live when the recipe is actually inserted");
+  }
+
+  [Test]
   public void Rematerialize_GivenPhysicalBase_ThenDoesNotCloneAnUntrackedRegister() {
     var function = Create(1, out var block);
     var definition = Define(0, MOpcode.Lea,
