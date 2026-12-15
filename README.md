@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -547,7 +547,7 @@ next free number rather than displacing anything.
 | ✅ | [O0097](docs/optimizations/O0097-repeated-comparison-elimination.md) | Repeated comparison elimination | The same unchanged condition is not tested twice along a path. |
 | 🟡 | [O0098](docs/optimizations/O0098-balanced-decision-tree.md) | Balanced decision tree | A sparse `SELECT CASE` dispatches in O(log n) compares instead of a linear chain. |
 | 🟡 | [O0099](docs/optimizations/O0099-bit-test-dispatch.md) | Bit-test dispatch | Membership in a small constant set becomes a mask shift and a bit test. |
-| 🟡 | [O0100](docs/optimizations/O0100-perfect-hash-dispatch.md) | Perfect-hash dispatch | A sparse case set maps through a collision-free arithmetic hash plus one verifying compare. |
+| ✅ | [O0100](docs/optimizations/O0100-perfect-hash-dispatch.md) | Perfect-hash dispatch | A sparse case set maps through a collision-free arithmetic hash plus one verifying compare. |
 | 🟡 | [O0101](docs/optimizations/O0101-jump-table-compression.md) | Jump-table sharing & compression | Nested dispatches share a range check; tables use byte offsets where the span allows. |
 | 🟡 | [O0102](docs/optimizations/O0102-return-value-forwarding.md) | Return-value forwarding | The final expression computes straight into the return register, with no result slot. |
 | ⬜ | [O0103](docs/optimizations/O0103-shared-epilogue.md) | Shared epilogue | Several exits route through one teardown — without a jump from the block already adjacent to it. |
