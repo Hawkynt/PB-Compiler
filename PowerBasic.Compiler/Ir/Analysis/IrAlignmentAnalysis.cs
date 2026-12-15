@@ -175,6 +175,11 @@ public sealed class IrAlignmentAnalysis {
     return true;
   }
 
+  internal static bool? DecideWithMinimum(IrCmp comparison, Func<IrValue, ulong> minimum)
+    => TryAlignmentTest(comparison, out var test) && minimum(test.Pointer) >= test.Alignment
+      ? test.IsZero
+      : null;
+
   private static bool TryAlignmentTest(IrCmp comparison, out AlignmentTest test) {
     test = default;
     if (comparison.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne))
