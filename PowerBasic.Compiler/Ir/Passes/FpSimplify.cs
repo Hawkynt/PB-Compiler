@@ -38,6 +38,7 @@ public static class FpSimplify {
     var domains = analyses.Get(IrAnalyses.FpDomains);
     var changes = SimplifyClassifications(function, assumptions, ranges, domains);
     changes += NarrowDemandedPrecision(function, assumptions);
+    changes += NarrowExactExpressions(function, ranges);
     return changes == 0
       ? IrPassResult.Unchanged
       : IrPassResult.ChangedPreserving(changes, IrAnalyses.Dominators, IrAnalyses.Loops);
@@ -337,5 +338,37 @@ public static class FpSimplify {
       ++changes;
     }
     return changes;
+  }
+
+  private static int NarrowExactExpressions(IrFunction function, IrRangeAnalysis? ranges) {
+    var changes = 0;
+    foreach (var wide in function.AllInstructions.OfType<IrBinary>().ToList()) {
+      if (wide.Parent is not { } block || !wide.IsFloatOp || wide.HasNoUsers)
+        continue;
+      var narrowType = wide.Type == IrType.F64 ? IrType.F32 : wide.Type == IrType.F80 ? IrType.F64 : null;
+      if (narrowType is null || !new FpExactPrecision(narrowType, ranges, block).CanRepresent(wide))
+        continue;
+
+      var left = NarrowOperand(wide.Lhs, narrowType, wide);
+      var right = NarrowOperand(wide.Rhs, narrowType, wide);
+      var narrow = block.InsertBefore(new IrBinary(wide.Op, left, right) {
+        FastMathFlags = wide.FastMathFlags,
+      }, wide);
+      var restored = block.InsertBefore(new IrCast(IrCastOp.FPExt, narrow, wide.Type), wide);
+      wide.ReplaceAllUsesWith(restored);
+      wide.EraseFromParent();
+      ++changes;
+    }
+    return changes;
+  }
+
+  private static IrValue NarrowOperand(IrValue value, IrType narrowType, IrBinary before) {
+    if (value is IrCast { Op: IrCastOp.FPExt } extension && extension.Value.Type == narrowType)
+      return extension.Value;
+    if (value is IrConstantFloat constant && constant.TryGetDoubleExact(out var number))
+      return new IrConstantFloat(narrowType, number);
+    if (value is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } integer)
+      return before.Parent!.InsertBefore(new IrCast(integer.Op, integer.Value, narrowType), before);
+    return before.Parent!.InsertBefore(new IrCast(IrCastOp.FPTrunc, value, narrowType), before);
   }
 }
