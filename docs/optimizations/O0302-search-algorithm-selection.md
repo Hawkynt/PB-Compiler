@@ -15,7 +15,7 @@ already knows enough about the needle to select a better search:
 
 | Pattern | Strategy |
 |---|---|
-| one byte | `REPNE SCASB` byte scan |
+| one byte | Versioned word scan ([O0252](O0252-safe-overread-versioning.md)); exact byte fallback |
 | 2–4 byte constant | `REPNE SCASB` candidate scan + `REPE CMPSB` verification |
 | 5+ byte constant | Boyer-Moore-Horspool with a compile-time-generated skip table |
 | runtime pattern | the general per-position `REPE CMPSB` probe |
@@ -35,8 +35,11 @@ p% = INSTR(k%, s$, "BEGIN")  ' Horspool, explicit start retained
 
 ## Implementation
 
-The existing single-byte path remains `rt_scanchar` (`EmitScanChar`), using
-`REPNE SCASB` and passing the byte in `DL`, so a one-byte needle never allocates.
+The existing byte-needle entry `rt_scanchar` passes the byte in `DL` without
+allocating a needle. Under optimization it shares O0252's versioned word scan
+with the one-byte case of `rt_instr` (which consumes its existing needle handle).
+The unoptimized byte-needle entry retains `REPNE SCASB`; an unproven odd tail is
+read exactly one byte at a time.
 
 For a foldable 2–4 byte needle the emitter reads the needle directly from the
 literal pool. `REPNE SCASB` advances between occurrences of the first byte and a
