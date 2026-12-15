@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | 🟡 Partial — typed integer and exact FP LUTs, shared pure-call interpreter and target profitability implemented; general rounded FP evaluation remains |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/LookupTableGeneration.cs`, `Ir/Passes/IrCompileTimeEvaluator.cs`, `Ir/Passes/IrCompileTimeEvaluator.Float.cs`, `Ir/IrGlobalValue.cs`, `Ir/Passes/IIrCallCostModel.cs`, `CodeGen/TargetCost.cs` |
+| **Source** | `Ir/Passes/LookupTableGeneration.cs`, `Ir/Passes/IrCompileTimeEvaluator.cs`, `Ir/Passes/IrCompileTimeEvaluator.Float.cs`, `Ir/Passes/IrCompileTimeEvaluator.Mbf.cs`, `Ir/IrGlobalValue.cs`, `Ir/Passes/IIrCallCostModel.cs`, `CodeGen/TargetCost.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
 | **Verified by** | `DataRepresentationOptimizationTests`, `LookupTableGenerationTests`, `PureCallEvaluationTests`, `BackendArrayElementTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0025](O0025-pure-function-folding.md), [O0132](O0132-compile-time-loop-evaluation.md), [O0333](O0333-lookup-table-elimination.md) |
@@ -276,6 +276,10 @@ BASIC dialect, then the executed stdout streams must agree byte for byte and
 match independently calculated character values. The test covers the compiler's
 own executable path; the IR fixtures separately assert actual table generation.
 A passing self-differential test is not a substitute for the genuine dialect oracle.
+The `O0332.BAS` batteries use the same portable function with observable text
+written to RESULT.TXT. For these fixtures `run-diff-tests.sh` explicitly tests
+both `--no-optimize` and `--optimize -OZF` against the genuine compiler or
+interpreter's output, separately from the existing round-trip lane.
 
 ## Still planned
 
