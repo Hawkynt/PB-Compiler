@@ -202,6 +202,10 @@ internal static class RuntimeAbi {
      new(broadcast ? ArgKind.Word : ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX)],
     _callerSaved);
 
+  private static Routine PackedReduction(string label) => new(label,
+    [new(ArgKind.NearPointer, Reg.BX), new(ArgKind.Word, Reg.DI), new(ArgKind.Word, Reg.CX)],
+    _callerSaved, Result: Reg.AX);
+
   // These three numeric-print entries have balanced SI/DI saves in their runtime bodies. Keeping the
   // arithmetic registers conservative while exposing that verified index-register preservation is
   // what lets an optimized 386 loop retain an ESI counter and EDI accumulator across PRINT.
@@ -471,6 +475,10 @@ internal static class RuntimeAbi {
     ["rt_packed16_or_scalar"] = PackedKernel("rt_packed16_or_scalar", broadcast: true),
     ["rt_packed16_xor_scalar"] = PackedKernel("rt_packed16_xor_scalar", broadcast: true),
     ["rt_packed16_mul_scalar"] = PackedKernel("rt_packed16_mul_scalar", broadcast: true),
+    ["rt_packed16_add_reduce"] = PackedReduction("rt_packed16_add_reduce"),
+    ["rt_packed16_and_reduce"] = PackedReduction("rt_packed16_and_reduce"),
+    ["rt_packed16_or_reduce"] = PackedReduction("rt_packed16_or_reduce"),
+    ["rt_packed16_xor_reduce"] = PackedReduction("rt_packed16_xor_reduce"),
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
     ["rt_packed16_and"] = PackedKernel("rt_packed16_and"),
