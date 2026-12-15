@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
+| **Source** | `Backend/InstructionSelector.cs`, `Backend/MachineEmitter.cs`, `Backend/MachineLoopRotation.cs`, `Backend/MachineIr.cs` |
+| **Verified by** | `SelectiveLoopAlignmentTests`, `LoopAlignmentTests` |
 | **Stage** | x86-16 back end (emission) |
 | **Related** | [O0231](O0231-loop-top-alignment.md), [O0268](O0268-profile-collection.md), [O0374](O0374-hot-page-packing.md) |
 
