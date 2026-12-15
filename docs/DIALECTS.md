@@ -210,8 +210,8 @@ as EXT and print byte-identically to genuine PBC (DIFF16, divergences in
 QUIRKS.md). HUGE arrays allocate conventional memory via DOS 48h with
 segment-stepping element access, VIRTUAL arrays live in EMS (int 67h, page
 pair mapped around each access), ABSOLUTE arrays map `AT segment`, and REDIM
-PRESERVE keeps the contents prefix (all DIFF17). Rank is limited to 1 for
-HUGE/VIRTUAL; dynamic strings inside them are diagnosed per the spec.
+PRESERVE keeps the contents prefix (all DIFF17). HUGE/VIRTUAL and pb36 EMS/XMS support
+multiple dimensions in first-subscript-fastest order; dynamic strings inside them remain unsupported.
 
 ## Array allocation classes (DIM [class] a(bounds) [AS type] [AT seg])
 
