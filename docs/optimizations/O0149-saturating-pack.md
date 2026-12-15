@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the saturating instructions are implemented in the assembler — [R0004](R0004-asm-intrinsics.md)) |
-| **Stage** | Emitter |
+| **Status** | 🟡 Partial — native pack recognizer and kernels implemented; end-to-end verification pending |
+| **Stage** | Native SSA loop optimization and DOS runtime |
+| **Source** | `Ir/Passes/SaturatingPack.cs`, `Ir/Passes/PackedLoopVectorization.cs`, `Runtime/DosRuntime.Packed.cs` |
+| **Tests** | `Ir/SaturatingPackRecognitionTests.cs`, `CodeGen/SaturatingPackTests.cs` |
 | **Related** | [O0148](O0148-packed-width-selection.md), [O0150](O0150-vector-compare-select.md), [R0004](R0004-asm-intrinsics.md) |
 
 ## The idea
@@ -26,30 +28,34 @@ FOR i% = 0 TO 999
 NEXT
 ```
 
-## Today
+## Implementation
 
-Two compares and two branches per element, and no vectorization (the body
-branches).
+The native SPEED loop pass checks signed word clamp decisions against the
+exact byte bounds. A single ordinary word load and byte store must address
+distinct allocated arrays with contiguous, in-bounds indices. All intermediate
+values must stay inside the loop except for the final counter. The runtime
+receives the two addresses, wrapping word addend and trip count.
 
-## Planned
+For MMX the kernel processes eight input words at once:
 
 ```asm
-    movq    mm0, [si]        ; four words
-    paddw   mm0, mm7         ; +40 per lane
-    packuswb mm0, mm0        ; clamp to 0..255 and narrow, in one instruction
-    movd    [di], mm0
+    movq     mm0, [bx]
+    movq     mm1, [bx+8]
+    paddw    mm0, mm2       ; wrapping addition, not saturating addition
+    paddw    mm1, mm2
+    packuswb mm0, mm1       ; eight consecutive unsigned bytes
+    movq     [di], mm0
 ```
 
-## What it needs
+The signed destination uses PACKSSWB instead. SSE2 processes sixteen
+words using XMM registers. Wider targets currently use the SSE2 kernel
+because wider VPACK instructions interleave independent 128-bit lanes.
+A scalar tail handles any remaining elements; MMX exits with EMMS.
 
-- An **idiom recognizer** for the clamp shape in all its spellings (two `IF`s, a
-  `MIN`/`MAX` pair, a `SELECT CASE`), producing a canonical "saturating narrow"
-  node the vectorizer can lower.
-- Signed and unsigned variants (`PACKSSWB` vs `PACKUSWB`) chosen by the clamp
-  bounds.
-- Exactness: saturation must reproduce the scalar clamp for **every** input,
-  including the boundary values and the negative side — which is what makes the
-  recognizer's bound matching strict rather than approximate.
+The dedicated saturating add/sub idioms are not selected separately:
+wrapping word arithmetic before a clamp is not generally equivalent.
+The recognizer falls back to the original loop when it cannot prove
+the exact clamp, memory layout or control flow.
 
 ## Acceptance specification
 
