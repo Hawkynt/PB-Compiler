@@ -293,6 +293,11 @@ public static class IrMiddleEndPipeline {
         if (function.IsDeclaration)
           continue;
         Mem2Reg.Run(function);
+        // Lowering widens integer literals explicitly, including the FOR bounds
+        // and affine subscripts. Fold these before demanding constant progression
+        // and affine addresses, without folding source conditions.
+        InstCombine.RunForFaithfulSelection(function);
+        Dce.Run(function);
         // FOR lowering separates the iteration body and the increment. The hosted
         // dependence consumers require the canonical straight-line latch.
         SimplifyCfg.Run(function);
