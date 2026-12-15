@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (bounded DOS runtime scans) |
 | **Stage** | Runtime |
-| **Source** | `Runtime/DosRuntime.Strings.cs`, `DosRuntime.Extras.cs`, `DosRuntime.ArrayNum.cs` |
+| **Source** | `Runtime/DosRuntime.SwarSearch.cs`, `DosRuntime.Strings.cs`, `DosRuntime.Extras.cs`, `DosRuntime.ArrayNum.cs` |
 | **Gate** | `--optimize`; 8086 integer instructions only |
-| **Verified by** | `PowerBasic.Compiler.Tests/CodeGen/SwarSearchTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/CodeGen/SwarSearchTests.cs`, `tests/diff/O0154.BAS` |
 | **Related** | [O0153](O0153-swar-arithmetic.md), [O0073](O0073-algorithmic-idiom-catalog.md), [R0003](R0003-string-engine.md) |
 
 ## Specification
