@@ -12,7 +12,7 @@ public static class StaticSearchRecognition {
   private const int _MIN_STATIC_KEYS = 4;
 
   private sealed record SearchResult(IrBasicBlock Exit, IrType Type, IrPhi? Phi, IrValue? FailureValue);
-  private sealed record Search(IrValue Key, long[] Keys, bool Unsigned, SearchResult Result);
+  private sealed record Search(IrValue Key, IrGlobalVariable Table, long[] Keys, bool Unsigned, SearchResult Result);
 
   /// <summary>Rewrites recognized searches; returns the number replaced.</summary>
   public static int Run(IrModule module) {
@@ -25,7 +25,7 @@ public static class StaticSearchRecognition {
         if (header.Parent is null || CountedLoop.Match(function, header) is not { } loop
             || !TryMatch(function, loop, out var search))
           continue;
-        Rewrite(function, loop, search);
+        Rewrite(module, function, loop, search);
         ++rewritten;
       }
     }
@@ -71,7 +71,7 @@ public static class StaticSearchRecognition {
           && !ReferenceEquals(user, result.Phi)))
         continue;
 
-      search = new(key, keys, table.ValueType.IsUnsigned, result);
+      search = new(key, table, keys, table.ValueType.IsUnsigned, result);
       return true;
     }
     return false;
@@ -187,11 +187,13 @@ public static class StaticSearchRecognition {
     return true;
   }
 
-  private static void Rewrite(IrFunction function, CountedLoop loop, Search search) {
+  private static void Rewrite(IrModule module, IrFunction function, CountedLoop loop, Search search) {
     var failure = Failure(function, search.Result);
     if (StrictlySorted(search.Keys) && search.Keys.Length >= _MIN_BINARY_KEYS) {
       var root = BuildBinary(function, failure, search, 0, search.Keys.Length - 1);
       ((IrBr)loop.Preheader.Terminator!).Target = root;
+    } else if (search.Result.Type.Bits == 16 && DataPerfectHash.TryCreate(search.Keys, search.Key.Type.Bits) is { } plan) {
+      BuildDataHash(module, function, loop.Preheader, failure, search, plan);
     } else {
       var dispatchKey = DispatchKey(loop.Preheader, search);
       var dispatch = new IrSwitch(dispatchKey, failure);
@@ -206,6 +208,45 @@ public static class StaticSearchRecognition {
         resultPhi.RemoveIncoming(block);
     foreach (var block in loop.Region.ToList())
       function.RemoveBlock(block);
+  }
+
+  private static void BuildDataHash(IrModule module, IrFunction function, IrBasicBlock preheader,
+      IrBasicBlock failure, Search search, DataPerfectHash plan) {
+    var ordinal = module.Globals.Count;
+    string name;
+    do
+      name = $".datahash.{ordinal++}";
+    while (module.FindGlobal(name) is not null);
+    var indices = module.AddGlobal(new IrGlobalVariable(name, IrType.U8) {
+      Bytes = plan.Indices,
+      Count = plan.Indices.Length,
+      IsZeroInitialized = false,
+    });
+
+    var anchor = preheader.Terminator!;
+    var key = DispatchKey(preheader, search);
+    if (plan.Shift != 0)
+      key = preheader.InsertBefore(new IrBinary(IrBinaryOp.LShr, key,
+        new IrConstantInt(key.Type, plan.Shift)), anchor);
+    var slot = preheader.InsertBefore(new IrBinary(IrBinaryOp.And, key,
+      new IrConstantInt(key.Type, plan.Indices.Length - 1)), anchor);
+    var address = preheader.InsertBefore(new IrGep(indices, slot, IrType.U8), anchor);
+    var indexByte = preheader.InsertBefore(new IrLoad(IrType.U8, address), anchor);
+    var index = preheader.InsertBefore(new IrCast(IrCastOp.ZExt, indexByte, search.Result.Type), anchor);
+
+    // Empty slots point at index zero. Every index is in bounds, but even an occupied
+    // slot is only a candidate: the complete original key must match.
+    var original = preheader.InsertBefore(new IrGep(search.Table, index, search.Table.ValueType), anchor);
+    var candidate = preheader.InsertBefore(new IrLoad(search.Table.ValueType, original), anchor);
+    var equal = preheader.InsertBefore(new IrCmp(IrCmpPred.Eq, candidate, search.Key), anchor);
+    var hit = function.CreateBlock($"search.hash.hit.{function.Blocks.Count}");
+    if (search.Result.Phi is { } phi) {
+      hit.Append(new IrBr(search.Result.Exit));
+      phi.AddIncoming(index, hit);
+    } else
+      hit.Append(new IrRet(index));
+    anchor.EraseFromParent();
+    preheader.Append(new IrCondBr(equal, hit, failure));
   }
 
   /// <summary>
