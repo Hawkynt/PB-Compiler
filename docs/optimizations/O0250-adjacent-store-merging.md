@@ -2,7 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
+| **Source** | `Ir/Passes/PrivateByteStorePacking.cs`; `Backend/InstructionSelector.AdjacentStores.cs`, `CollectPackedStore`, `SelectPackedStore` |
+| **Gate** | native `--optimize`; 32-bit packets require `$CPU 80386` or later |
+| **Verified by** | `PrivateByteStorePackingTests`: constant and computed packets, barriers, object bounds, device exclusion and executed record fields |
 | **Stage** | Emitter |
 | **Related** | [O0136](O0136-adjacent-access-merging.md), [O0033](O0033-constant-store.md), [C0001](C0001-386-codegen.md) |
 | **Split from** | [O0136](O0136-adjacent-access-merging.md) |
