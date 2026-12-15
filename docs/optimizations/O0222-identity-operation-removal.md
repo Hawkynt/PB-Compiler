@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented — fact-proven bitwise and remainder identities, including nonliteral operands; demanded-bit identities under truncation |
 | **Stage** | IR middle end |
-| **Verified by** | `KnownBitsSimplifyTests`; `FactProvenIdentityTests`; `DemandedBitsTests` |
+| **Verified by** | `KnownBitsSimplifyTests`; `FactProvenIdentityTests`; `DemandedBitsTests`; `tests/diff/O0222.BAS` via `scripts/run-diff-tests.sh` |
 | **Source** | `Ir/Passes/KnownBitsSimplify.cs`; `Ir/Passes/DemandedBits.cs` — `TryDropDiscardedBitOperation`; `Ir/Analysis/IrKnownBitsAnalysis.cs`; `Ir/Analysis/IrRangeAnalysis.cs` |
 | **Gate** | `--optimize` |
 | **Split from** | [O0016](O0016-value-fact-analysis.md) |
@@ -40,8 +40,9 @@ and a dividend possibly equal to the divisor are not sufficient proofs.
   for the existing sign-clear power-of-two reduction.
 - **Must:** Given incomplete facts or an observable operand evaluation,
   preserve all observable effects, including calls and runtime checks.
-- **Should:** Given the same portable BASIC program in any dialect, optimized
-  and unoptimized execution produce byte-identical output.
+- **Must:** Given the same portable BASIC program in any dialect, optimized
+  and unoptimized execution produce byte-identical output against the genuine
+  dialect oracle whenever its toolchain is available.
 - **Won't:** Infer arbitrary algebraic correlations, change floating-point
   semantics, or introduce a new abstract domain.
 
