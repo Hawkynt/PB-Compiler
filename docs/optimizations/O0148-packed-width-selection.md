@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for unsigned BYTE add/subtract and half-add loops |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Runtime/DosRuntime.Packed.cs`, `Backend/RuntimeAbi.cs` |
+| **Verified by** | `O0148PackedWidthTests` (MMX differential and SSE2 encoding checks) |
 | **Stage** | Emitter |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0016](O0016-value-fact-analysis.md), [O0149](O0149-saturating-pack.md) |
 
@@ -31,8 +33,8 @@ NEXT
 
 ## Today
 
-Byte-element loops are not vectorized at all (the recognizer requires 2-byte
-elements).
+Previously the recognizer required 2-byte elements. It now also recognizes
+unsigned BYTE add/subtract and two halved BYTE loads followed by addition.
 
 ## Specification (O0148)
 
@@ -54,7 +56,7 @@ remaining element, without accessing beyond the trip count.
 Should: exercise MMX execution against the unoptimized scalar build, including
 255, carry/borrow, odd inputs, in-place and non-multiple trip counts; verify
 SSE2 encodings. Could: use wider registers when their byte/word features and
-instruction forms are available. For this change use at most SSE2 (128 bits),
+instruction forms are available. The byte kernels use at most SSE2 (128 bits),
 including on wider targets, to avoid assuming AVX-512BW from AVX-512F.
 Won't: general expression trees, signed bytes, checked loops with surviving
 traps, or saturating arithmetic (O0149).
