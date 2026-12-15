@@ -668,6 +668,32 @@ public sealed class PlanarGraphicsDosBoxTests {
 
   [TestCase(13, false)]
   [TestCase(12, true)]
+  public void Circle_GivenDrawAndInvalidArguments_ThenRetainsBothCursors(int mode, bool optimize) {
+    var source = $"""
+      SCREEN {mode}
+      VIEW (20,30)-(40,50)
+      WINDOW SCREEN (0,0)-(20,20)
+      PSET (5,5),4
+      DRAW "BM12,12"
+      ON ERROR RESUME NEXT
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      CIRCLE (6,6),-1,2
+      PRINT #1,ERR;POINT(0);POINT(1);POINT(2);POINT(3)
+      ERRCLEAR
+      CIRCLE (6,6),2,2,,,0
+      PRINT #1,ERR;POINT(0);POINT(1);POINT(2);POINT(3)
+      ERRCLEAR
+      CIRCLE STEP(1,1),2,3,,,1
+      PRINT #1,ERR;POINT(0);POINT(1);POINT(2);POINT(3);POINT(8,6)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize),
+      Is.EqualTo(new[] { 5, 12, 12, 5, 5, 5, 12, 12, 5, 5, 0, 6, 6, 6, 6, 3 }));
+  }
+
+  [TestCase(13, false)]
+  [TestCase(12, true)]
   public void Step_GivenWindowAndDraw_WhenUsingRelativePoints_ThenUsesLogicalCursor(int mode, bool optimize) {
     var source = $"""
       SCREEN {mode}
