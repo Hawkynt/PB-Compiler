@@ -34,14 +34,14 @@ public sealed class BackendBranchlessSelectTests {
     return result!.AllInstructions.ToArray();
   }
 
-  [TestCase(486, false, "SetccMask")]
-  [TestCase(586, true, "SetccMask")]
-  [TestCase(686, true, "Cmovcc")]
-  [TestCase(686, false, "Cmovcc")]
-  public void Select_GivenProfitableArms_ThenNoConditionalBranch(int cpu, bool constants, string opcode) {
+  [TestCase(486, false, MOpcode.SetccMask)]
+  [TestCase(586, true, MOpcode.SetccMask)]
+  [TestCase(686, true, MOpcode.Cmovcc)]
+  [TestCase(686, false, MOpcode.Cmovcc)]
+  public void Select_GivenProfitableArms_ThenNoConditionalBranch(int cpu, bool constants, MOpcode opcode) {
     var instructions = Select(Choice(IrCmpPred.Sgt, constants), Target(cpu));
     Assert.That(instructions.Select(i => i.Opcode), Does.Not.Contain(MOpcode.Jcc));
-    var select = instructions.Single(i => i.Opcode.ToString() == opcode);
+    var select = instructions.Single(i => i.Opcode == opcode);
     Assert.That(select.Condition, Is.EqualTo(constants ? Condition.Greater : Condition.GreaterOrEqual));
     Assert.That(select.Effect.ReadsFlags, Is.True);
   }
@@ -56,33 +56,46 @@ public sealed class BackendBranchlessSelectTests {
       int cpu, bool optimize, bool size, bool cost) {
     var instructions = Select(Choice(IrCmpPred.Sgt, true), Target(cpu, optimize, size, cost));
     Assert.That(instructions.Select(i => i.Opcode), Does.Contain(MOpcode.Jcc));
-    Assert.That(instructions.Any(i => i.Opcode.ToString() is "SetccMask" or "Cmovcc"), Is.False);
+    Assert.That(instructions.Any(i => i.Opcode is MOpcode.SetccMask or MOpcode.Cmovcc), Is.False);
   }
 
   [Test]
   public void Select_GivenAnImmediateOnTheLeft_ThenMirrorsTheSignedPredicate() {
     var instructions = Select(Choice(IrCmpPred.Sgt, true, mirror: true), Target(586));
-    Assert.That(instructions.Single(i => i.Opcode.ToString() == "SetccMask").Condition, Is.EqualTo(Condition.Less));
+    Assert.That(instructions.Single(i => i.Opcode == MOpcode.SetccMask).Condition, Is.EqualTo(Condition.Less));
   }
 
   [Test]
   public void Select_GivenUnsignedComparison_ThenRetainsUnsignedFlags() {
     var instructions = Select(Choice(IrCmpPred.Ult, true), Target(686));
-    Assert.That(instructions.Single(i => i.Opcode.ToString() == "Cmovcc").Condition, Is.EqualTo(Condition.Below));
+    Assert.That(instructions.Single(i => i.Opcode == MOpcode.Cmovcc).Condition, Is.EqualTo(Condition.Below));
   }
 
   [Test]
   public void Select_GivenLongConstantArms_ThenBothWordsUseTheSameNonzeroCondition() {
-    var condition = new IrArgument(IrType.I16, 0);
+    var condition = new IrArgument(IrType.I1, 0);
     var fn = new IrFunction("Wide", IrType.I32, [condition]);
     var entry = fn.CreateBlock("entry");
     entry.Append(new IrRet(entry.Append(new IrSelect(condition,
       new IrConstantInt(IrType.I32, 0x12345678), new IrConstantInt(IrType.I32, -1234567)))));
     var instructions = Select(fn, Target(686));
     Assert.That(instructions.Select(i => i.Opcode), Does.Not.Contain(MOpcode.Jcc));
-    var moves = instructions.Where(i => i.Opcode.ToString() == "Cmovcc").ToArray();
+    var moves = instructions.Where(i => i.Opcode == MOpcode.Cmovcc).ToArray();
     Assert.That(moves, Has.Length.EqualTo(2));
     Assert.That(moves.Select(i => i.Condition), Is.All.EqualTo(Condition.NotEqual));
+  }
+
+  [TestCase(586, 0x9F)]
+  [TestCase(686, 0x4F)]
+  public void Emit_GivenProfitableSelect_ThenEncodesConditionalInstruction(int cpu, int opcode) {
+    var target = Target(cpu);
+    Assert.That(IrMachinePipeline.TryLowerFunction(Choice(IrCmpPred.Sgt, true), target,
+      out var product, out var error), Is.True, error);
+    var assembler = new Assembler();
+    MachineEmitter.EmitFunction(assembler, product!.Function, product.Allocation, [6, 4], 4);
+    var bytes = assembler.ToArray();
+    Assert.That(Enumerable.Range(0, bytes.Length - 2).Any(i =>
+      bytes[i] == 0x0F && bytes[i + 1] == opcode && bytes[i + 2] >= 0xC0), Is.True);
   }
 
   private static string Run(string source, Dialect dialect, bool optimize) {
