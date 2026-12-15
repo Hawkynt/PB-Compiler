@@ -4,6 +4,7 @@ using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.X86Native;
 using PowerBasic.Compiler.Emit.Elf;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Runtime;
 
 namespace PowerBasic.Compiler.Tests.Backend;
@@ -84,6 +85,18 @@ public sealed class ScatterStoresTests {
     Assert.That(HasScatter(program), Is.True);
     Assert.That(program.Assembler.Text.ToArray().AsSpan()
       .IndexOf(new byte[] { 0xC5, 0xF4, 0x46, 0xC9 }), Is.GreaterThanOrEqualTo(0), "reset K1 before scatter");
+  }
+
+  [Test]
+  public void Emit_GivenStrengthReducedByteOffsets_ThenStillScatters() {
+    var module = Loop(35);
+    var main = module.Functions.Single(function => function.Name == "main");
+    Assert.That(InductionVariableSimplification.Run(main), Is.GreaterThan(0));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var fast = Compile(module, X86Machine.Amd64);
+    Assert.That(HasScatter(fast), Is.True);
+    if (OperatingSystem.IsLinux() && Environment.Is64BitProcess && Avx512F.IsSupported)
+      Assert.That(Run(fast), Is.EqualTo(Run(Compile(module, X86Machine.Amd64, optimize: false))));
   }
 
   [TestCase(31, false, false, true, true, "AVX512")]
