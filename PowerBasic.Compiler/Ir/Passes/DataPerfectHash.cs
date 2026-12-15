@@ -7,8 +7,8 @@ internal sealed record DataPerfectHash(int Shift, byte[] Indices) {
   private const int _MAX_KEYS = 256;
 
   /// <summary>Finds the smallest compact table, or leaves the existing dispatch strategy in place.</summary>
-  public static DataPerfectHash? TryCreate(long[] keys, int bits) {
-    if (keys.Length is < _MIN_KEYS or > _MAX_KEYS || bits is not (8 or 16))
+  public static DataPerfectHash? TryCreate(long[] keys, int bits, bool isStringFeature = false) {
+    if (keys.Length < (isStringFeature ? 4 : _MIN_KEYS) || keys.Length > _MAX_KEYS || bits is not (8 or 16))
       return null;
 
     for (var width = 1; width <= Math.Min(8, bits); ++width) {
@@ -32,7 +32,7 @@ internal sealed record DataPerfectHash(int Shift, byte[] Indices) {
           continue;
         // A small low-bit set already has a cheap backend dispatch. Avoid replacing
         // it with two dependent memory reads merely to use another hash.
-        if (shift == 0 && keys.Length < 16)
+        if (!isStringFeature && shift == 0 && keys.Length < 16)
           return null;
         return new(shift, indices);
       }

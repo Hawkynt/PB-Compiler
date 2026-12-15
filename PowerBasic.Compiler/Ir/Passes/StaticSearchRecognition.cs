@@ -31,7 +31,7 @@ public static class StaticSearchRecognition {
         ++rewritten;
       }
     }
-    return rewritten;
+    return rewritten + StringPerfectHash.Run(module);
   }
 
   private static bool TryMatch(IrFunction function, CountedLoop loop, out Search search) {
