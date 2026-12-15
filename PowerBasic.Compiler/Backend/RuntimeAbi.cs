@@ -479,6 +479,8 @@ internal static class RuntimeAbi {
     ["rt_packed16_and_reduce"] = PackedReduction("rt_packed16_and_reduce"),
     ["rt_packed16_or_reduce"] = PackedReduction("rt_packed16_or_reduce"),
     ["rt_packed16_xor_reduce"] = PackedReduction("rt_packed16_xor_reduce"),
+    ["rt_packed16_max"] = PackedKernel("rt_packed16_max"),
+    ["rt_packed16_min"] = PackedKernel("rt_packed16_min"),
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
     ["rt_packed16_and"] = PackedKernel("rt_packed16_and"),
