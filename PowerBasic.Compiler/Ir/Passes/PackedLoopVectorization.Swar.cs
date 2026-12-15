@@ -62,8 +62,11 @@ public static partial class PackedLoopVectorization {
   }
 
   private static IrLoad? FloatByteLoad(IrValue value)
-    => value is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP, Value: var integer }
-      ? ByteLoad(integer) : null;
+    => value is IrCast {
+      Op: IrCastOp.SIToFP or IrCastOp.UIToFP,
+      Type: { IsIeeeFloat: true, Bits: >= 32 },
+      Value: { Type: { IsInteger: true, Bits: 8 } } integer,
+    } ? ByteLoad(integer) : null;
 
   private static IrLoad? ByteLoad(IrValue value) {
     while (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast

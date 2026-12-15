@@ -47,6 +47,12 @@ public sealed class SwarPackedArithmeticTests {
   }
 
   [Test]
+  public void Run_GivenWiderReinterpretedFloatingOperand_ThenKeepsScalarLoop() {
+    var function = Loop(IrBinaryOp.FAdd, floating: true, wideFloatInput: true);
+    Assert.That(PackedLoopVectorization.Run(function, 0, enableSwar: true), Is.Zero);
+  }
+
+  [Test]
   public void Run_GivenNoSwarGate_ThenDoesNotSelectByteKernel() {
     Assert.That(PackedLoopVectorization.Run(Loop(IrBinaryOp.Xor), 0), Is.Zero);
   }
@@ -77,7 +83,7 @@ public sealed class SwarPackedArithmeticTests {
 
   private static IrFunction Loop(IrBinaryOp operation, int destinationOffset = 0,
       int sourceOffset = 0, int trip = 9, bool alias = false, bool unary = false,
-      bool promoted = false, bool nonlinear = false, bool floating = false) {
+      bool promoted = false, bool nonlinear = false, bool floating = false, bool wideFloatInput = false) {
     var module = new IrModule("swar");
     var a = module.AddGlobal(new IrGlobalVariable("a", IrType.U8) { Count = 11 });
     var b = module.AddGlobal(new IrGlobalVariable("b", IrType.U8) { Count = 11 });
@@ -105,6 +111,8 @@ public sealed class SwarPackedArithmeticTests {
       right = unary ? IrBuilder.ConstInt(IrType.I16, -1) : loop.ZExt(right, IrType.I16);
     }
     if (floating) {
+      if (wideFloatInput)
+        left = loop.SExt(left, IrType.U32);
       left = loop.Cast(IrCastOp.UIToFP, left, IrType.F80);
       right = loop.Cast(IrCastOp.UIToFP, right, IrType.F80);
     }
