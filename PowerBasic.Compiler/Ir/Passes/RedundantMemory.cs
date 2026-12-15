@@ -76,7 +76,7 @@ public static class RedundantMemory {
             break;
           }
           case IrCall { Callee: IrFunction callee } when !callee.IsDeclaration && !callee.NoInline
-              && moduleAnalyses is not null
+              && (stored.Count != 0 || loaded.Count != 0) && moduleAnalyses is not null
               && moduleAnalyses.Get(IrModuleAnalyses.FunctionSummaries).For(callee)
                 is { WritesMemory: false, CanDiscard: true }:
             break;
