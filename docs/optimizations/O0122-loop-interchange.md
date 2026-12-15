@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — two-level affine direction analysis, acyclic multi-block bodies, closed reductions and target-aware locality; deeper nests remain |
+| **Status** | 🟡 Partial — rank-independent affine direction queries, adjacent interchange, closed carried values and target locality; oracle validation pending |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/LoopInterchange.cs` |
+| **Source** | `Ir/Passes/LoopInterchange.cs`, `Ir/Analysis/IrNestedLoopDependenceAnalysis.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopInterchangeTests.cs` |
 | **Related** | [O0062](O0062-loop-restructuring.md), [O0110](O0110-general-induction-variables.md), [O0172](O0172-loop-dependence-analysis.md) |
 
@@ -39,12 +39,13 @@ when the dependence facts permit it.
 
 ## Implemented IR slice
 
-`LoopInterchange` recognizes a deliberately strict canonical nest:
+`LoopInterchange` recognizes adjacent levels of a canonical rectangular nest:
 
-- two `CountedLoop`s with constant, non-wrapping integer start/limit/step;
-- a rectangular iteration space — the inner start/limit/step are constants and
-  therefore cannot depend on the outer counter;
-- the inner loop is the only body of the outer loop;
+- two or more `CountedLoop`s with constant, non-wrapping integer start/limit/step;
+- a rectangular iteration space — the start/limit/step are constants and
+  therefore cannot depend on an enclosing counter;
+- a chain of nested loops with no other observable work between levels; a
+  preheader may contain pure, trap-free computations invariant over the pair;
 - the innermost body is a single-entry acyclic region, with every path reaching
   the inner latch and no other exits; conditional branches and body-local phis
   are allowed;
@@ -61,9 +62,10 @@ counter occupies the outer and inner loop-control positions.
 
 ### Memory legality
 
-The pass forms a two-counter affine byte address for each body load/store:
+The pass forms an affine byte address for each body load/store across all
+recognized enclosing and nested counters:
 
-`root + outerStride * outerIteration + innerStride * innerIteration + constant`
+`root + sum(stride[k] * iteration[k]) + constant`
 
 Every intermediate integer expression must stay within its signed IR type for
 the whole rectangle; a potentially wrapping expression declines.
@@ -75,13 +77,17 @@ byte range with at least one write imposes an order. The only direction
 reversed by a two-loop interchange is `(<, >)` (or its reverse before
 normalizing source/sink order). Same-iteration statement order is unchanged.
 
-O0172 computes conservative two-dimensional direction facts: for each
-direction pair it bounds the possible difference of affine byte addresses,
+O0172 computes conservative direction facts at any recognized nest rank: for
+any direction vector (including unspecified components) it bounds the possible difference of affine byte addresses,
 including both access widths. Equal-stride pairs use a bounded exact integer
 test, falling back to conservative interval reasoning when the work budget is
 exhausted. Unequal strides use direction-constrained interval bounds. A
 possible reversed dependence blocks interchange; unknown roots also block it.
-The test includes self-pairs, so partial overlap is not ignored.
+The test includes self-pairs, so partial overlap is not ignored. For an
+adjacent swap, earlier components must be equal, the swapped components
+must be opposite nonzero directions, and later components are unrestricted.
+Each successful adjacent swap changes only the two control positions; repeated
+passes can move the cheapest dimension inward through a deeper nest.
 
 ### Requirements and observable behavior
 
@@ -91,8 +97,8 @@ The test includes self-pairs, so partial overlap is not ignored.
   post-loop counter semantics and strict profitability gate.
 - **Should:** accept same-root elementwise operations and loop-carried
   dependences whose direction remains forward after permutation.
-- **Could:** refine conservative unequal-stride answers and extend the same
-  analysis to more dimensions.
+- **Could:** refine conservative unequal-stride answers and support additional
+  imperfect-nest shapes.
 - **Won't:** reorder an unproved side effect or invent independence from
   incomplete facts.
 
@@ -176,8 +182,8 @@ contain storage not originating from a BASIC array.
 
 ## Still planned
 
-- Extend O0172 beyond two dimensions and refine unequal-stride direction bounds.
-- Support deeper perfect nests and selected imperfect nests.
+- Refine unequal-stride direction bounds and extend imperfect nests beyond
+  invariant preheader work.
 - Preserve general LCSSA values and other proven reductions beyond the closed
   wrapping integer pattern.
 - Refine the cache and vector locality estimates with measured costs.
