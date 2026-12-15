@@ -32,6 +32,8 @@ public sealed class PostLinkProfile {
   private readonly Dictionary<PostLinkBlockId, ulong> _blocks = [];
   private readonly Dictionary<PostLinkEdgeId, ulong> _edges = [];
 
+  internal IReadOnlyDictionary<string, string>? Structure { get; init; }
+
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;
 
@@ -66,7 +68,7 @@ public static class PostLinkSampleAttribution {
       if (fragments[index - 1].Offset + fragments[index - 1].Length > fragments[index].Offset)
         throw new InvalidDataException("linked fragment map contains overlapping ranges");
 
-    var profile = new PostLinkProfile();
+    var profile = new PostLinkProfile { Structure = image.ProfileStructure };
     foreach (var sample in samples) {
       if (sample.Count == 0)
         continue;

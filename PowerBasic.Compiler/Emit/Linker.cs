@@ -1,9 +1,13 @@
+using PowerBasic.Compiler.Ir.Profiling;
+
 namespace PowerBasic.Compiler.Emit;
 
 /// <summary>One linked artifact ready for the MZ writer.</summary>
 public sealed record LinkedImage(byte[] Code, byte[] Data, uint BssSize, IReadOnlyList<int> SegmentRelocationSites, IReadOnlyDictionary<string, uint> ResolvedExports) {
   /// <summary>Final address map for every fragment-aware machine block in <see cref="Code"/>.</summary>
   public IReadOnlyList<LinkedFragment> Fragments { get; init; } = [];
+
+  internal IReadOnlyDictionary<string, string>? ProfileStructure { get; init; }
 }
 
 /// <summary>Raised when symbol resolution fails or signatures mismatch.</summary>
@@ -22,6 +26,9 @@ public sealed class Linker {
   private readonly List<Omf.OmfLibrary> _omfLibraries = [];
   private PostLinkProfile? _postLinkProfile;
   private bool _crtSupportPulled;
+
+  /// <summary>Staleness report for the last cross-build profile ingestion, if any.</summary>
+  public ProfileMatchReport? ProfileMatchReport { get; private set; }
 
   public void AddUnit(PbuFile unit) => this._mandatoryUnits.Add(unit);
   public void AddLibrary(PblFile library) => this._libraries.Add(library);
@@ -115,7 +122,13 @@ public sealed class Linker {
     // O0276 runs only after library extraction has fixed the program's actual unit set. Rewriting
     // changes code offsets but never symbol names/signatures/imports, so selection above remains valid;
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
+    var profileStructure = PostLinkProfileMatcher.CaptureStructure(participating);
+    this.ProfileMatchReport = null;
     if (this._postLinkProfile is { } profile) {
+      if (profile.Structure is not null) {
+        profile = PostLinkProfileMatcher.Match(profile, participating, profileStructure, out var report);
+        this.ProfileMatchReport = report;
+      }
       var rewritten = new List<PbuFile>(participating.Count);
       foreach (var unit in participating) {
         var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
@@ -213,7 +226,10 @@ public sealed class Linker {
         fragment.Successors)))
       .OrderBy(fragment => fragment.Offset)
       .ToArray();
-    return new(code, data, bssSize, segmentSites, resolved) { Fragments = fragments };
+    return new(code, data, bssSize, segmentSites, resolved) {
+      Fragments = fragments,
+      ProfileStructure = profileStructure,
+    };
   }
 
   private static ushort Read16(byte[] image, int site) => (ushort)(image[site] | (image[site + 1] << 8));
