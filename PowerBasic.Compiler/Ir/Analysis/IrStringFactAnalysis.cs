@@ -51,7 +51,11 @@ public sealed class IrStringFactAnalysis {
           Callee: IrFunction { IsDeclaration: true, Name: "rt_str_len_borrow" or "rt_str_dup" }, ArgCount: 1 }))
       return facts;
 
-    foreach (var reader in value.Users.OfType<IrCall>()) {
+    if (value is IrLoad load && this._memory.AccessFor(load) is { } read
+        && ReferenceEquals(read.DefiningAccess, use.DefiningAccess))
+      facts = this.StoredHandle(load, read.DefiningAccess, depth - 1);
+
+    foreach (var reader in this.LengthReaders(value, use.DefiningAccess)) {
       if (ReferenceEquals(reader, observation)
           || reader.Callee is not IrFunction { IsDeclaration: true, Name: "rt_str_len_borrow" }
           || reader.ArgCount != 1 || !reader.Type.Equals(IrType.I32)
@@ -73,6 +77,35 @@ public sealed class IrStringFactAnalysis {
         facts = new(refined, facts.KnownPrefix, facts.KnownSuffix);
     }
     return facts;
+  }
+
+  private IEnumerable<IrCall> LengthReaders(IrValue value, IrMemoryAccess version) {
+    foreach (var reader in value.Users.OfType<IrCall>())
+      yield return reader;
+    // Separate loads of the same stable cell also read the same handle if memory has not changed.
+    if (value is not IrLoad { Pointer: IrAlloca or IrGlobalVariable } load
+        || this._memory?.AccessFor(load) is not { } access || !ReferenceEquals(access.DefiningAccess, version))
+      yield break;
+    foreach (var other in load.Pointer.Users.OfType<IrLoad>()) {
+      if (ReferenceEquals(other, load) || !other.Type.Equals(load.Type)
+          || this._memory.AccessFor(other) is not { } otherRead
+          || !ReferenceEquals(otherRead.DefiningAccess, version))
+        continue;
+      foreach (var reader in other.Users.OfType<IrCall>())
+        yield return reader;
+    }
+  }
+
+  private IrStringFacts StoredHandle(IrLoad load, IrMemoryAccess access, int depth) {
+    if (depth <= 0 || load.IsDeviceRead
+        || load.Pointer is not (IrAlloca or IrGlobalVariable)
+        || access is not IrMemoryDef { Instruction: IrStore store }
+        || !ReferenceEquals(store.Pointer, load.Pointer) || !store.Value.Type.Equals(load.Type))
+      return IrStringFacts.Unknown;
+    // The store is the actual reaching definition, not an earlier value of this variable.
+    // The producer has not escaped through another use, and the observation's memory version
+    // matches the load's; otherwise a mutation/free through an alias would invalidate the bytes.
+    return this.Evaluate(store.Value, depth - 1);
   }
 
   private IrStringFacts Evaluate(IrValue value, int depth) {
@@ -109,8 +142,8 @@ public sealed class IrStringFactAnalysis {
     ("rt_str_string", 2) => this.Fill(call, ByteValue(call.GetOperand(2))),
     ("rt_str_chr", 1) => ByteValue(call.GetOperand(1)) is { } ch
       ? IrStringFacts.Literal(new string(ch, 1)) : new(ValueRange.Of(1), "", ""),
-    ("rt_str_concat", 2) => Concat(this.Evaluate(call.GetOperand(1), depth),
-      this.Evaluate(call.GetOperand(2), depth)),
+    ("rt_str_concat", 2) => Concat(this.At(call.GetOperand(1), call, depth),
+      this.At(call.GetOperand(2), call, depth)),
     ("rt_str_left", 2) => this.Slice(call, depth, fromEnd: false),
     ("rt_str_right", 2) => this.Slice(call, depth, fromEnd: true),
     ("rt_str_mid", 3) => this.Mid(call, depth),

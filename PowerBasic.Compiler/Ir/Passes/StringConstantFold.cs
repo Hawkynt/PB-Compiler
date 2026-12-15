@@ -99,11 +99,12 @@ public static class StringConstantFold {
   private static int FoldFactObservations(IrModule module, IrFunction function) {
     var candidates = function.AllInstructions.OfType<IrCall>().Where(static call =>
       call.Callee is IrFunction { IsDeclaration: true, Name: "rt_str_len" or "rt_str_len_borrow"
-        or "rt_str_asc" or "rt_str_left" or "rt_str_right" or "rt_str_mid" or "rt_str_mid2" }).ToList();
+        or "rt_str_asc" or "rt_str_left" or "rt_str_right" or "rt_str_mid" or "rt_str_mid2"
+        or "rt_str_compare" or "rt_str_compare_eq" or "rt_str_instr" or "rt_str_instr_start" }).ToList();
     if (candidates.Count == 0)
       return 0;
     var facts = new IrAnalysisManager(function).Get(IrAnalyses.Strings);
-    var scalar = new List<(IrCall Call, long Value)>();
+    var scalar = new List<(IrCall Call, long Value, int[] Consumed)>();
     var slices = new List<(IrCall Call, string Bytes)>();
     foreach (var call in candidates) {
       if (call.Callee is not IrFunction callee || call.ArgCount == 0)
@@ -114,17 +115,14 @@ public static class StringConstantFold {
             slices.Add((call, bytes));
         continue;
       }
-      if (call.ArgCount != 1 || !call.Type.IsInteger)
+      if (!call.Type.IsInteger || FactAnswer(call, callee.Name, facts) is not { } answer
+          || !ValueRange.OfType(call.Type).Contains(answer.Value))
         continue;
-      var handle = facts.At(call.GetOperand(1), call);
-      long? value = callee.Name == "rt_str_asc" ? handle.KnownByteAt(0) : handle.ExactLength;
-      // ASC("") differs between runtime targets; without a known first byte do not fold it.
-      if (value is >= 0 and <= short.MaxValue && ValueRange.OfType(call.Type).Contains(value.Value))
-        scalar.Add((call, value.Value));
+      scalar.Add((call, answer.Value, answer.Consumed));
     }
-    foreach (var (call, value) in scalar) {
-      if (((IrFunction)call.Callee).Name != "rt_str_len_borrow")
-        ConsumeKnownHandle(module, call);
+    foreach (var (call, value, consumed) in scalar) {
+      foreach (var operand in consumed)
+        ConsumeKnownHandle(module, call, operand);
       call.ReplaceAllUsesWith(new IrConstantInt(call.Type, value));
       call.EraseFromParent();
     }
@@ -133,8 +131,68 @@ public static class StringConstantFold {
     return scalar.Count + slices.Count;
   }
 
-  private static void ConsumeKnownHandle(IrModule module, IrCall call) {
-    var handle = call.GetOperand(1);
+  private static (long Value, int[] Consumed)? FactAnswer(
+      IrCall call, string name, IrStringFactAnalysis facts) {
+    if (call.ArgCount == 1 && name is "rt_str_asc" or "rt_str_len" or "rt_str_len_borrow") {
+      var handle = facts.At(call.GetOperand(1), call);
+      long? value = name == "rt_str_asc" ? handle.KnownByteAt(0) : handle.ExactLength;
+      // ASC("") differs between runtime targets; without a known first byte do not fold it.
+      return value is >= 0 and <= short.MaxValue
+        ? (value.Value, name == "rt_str_len_borrow" ? [] : [1]) : null;
+    }
+    if (call.ArgCount == 2 && name is "rt_str_compare" or "rt_str_compare_eq") {
+      var left = facts.At(call.GetOperand(1), call);
+      var right = facts.At(call.GetOperand(2), call);
+      return CompareFacts(left, right, name == "rt_str_compare_eq") is { } result ? (result, [1, 2]) : null;
+    }
+    var start = name switch {
+      "rt_str_instr" when call.ArgCount == 2 => 1,
+      "rt_str_instr_start" when call.ArgCount == 3
+        && call.GetOperand(1) is IrConstantInt { Value: >= short.MinValue and <= short.MaxValue } index
+        => Math.Max(1, (int)index.Value),
+      _ => 0,
+    };
+    if (start == 0)
+      return null;
+    var hay = call.ArgCount - 1;
+    return SearchFacts(facts.At(call.GetOperand(hay), call), facts.At(call.GetOperand(hay + 1), call), start)
+      is { } found ? (found, [hay, hay + 1]) : null;
+  }
+
+  private static int? CompareFacts(IrStringFacts left, IrStringFacts right, bool equalityOnly) {
+    var count = Math.Min(left.KnownPrefix.Length, right.KnownPrefix.Length);
+    var order = left.KnownPrefix.AsSpan(0, count).SequenceCompareTo(right.KnownPrefix.AsSpan(0, count));
+    if (order != 0)
+      return equalityOnly ? 1 : Math.Sign(order);
+    if (equalityOnly && (left.Length.Hi < right.Length.Lo || right.Length.Hi < left.Length.Lo))
+      return 1;
+    if (left.ExactLength == count && right.ExactLength == count)
+      return 0;
+    if (left.ExactLength == count && right.Length.Lo > count)
+      return equalityOnly ? 1 : -1;
+    if (right.ExactLength == count && left.Length.Lo > count)
+      return 1;
+    return null;
+  }
+
+  private static int? SearchFacts(IrStringFacts haystack, IrStringFacts needle, int start) {
+    // Empty needles have target-dependent semantics. A nonempty match wholly inside the known
+    // prefix proves the first match as well: every earlier candidate fits within that prefix.
+    if (needle.ExactBytes is not { Length: > 0 } bytes)
+      return null;
+    var offset = start - 1;
+    if (offset > haystack.Length.Hi - bytes.Length)
+      return 0;
+    if (offset <= haystack.KnownPrefix.Length) {
+      var found = haystack.KnownPrefix.IndexOf(bytes, offset, StringComparison.Ordinal);
+      if (found >= 0)
+        return found + 1;
+    }
+    return haystack.ExactBytes is not null ? 0 : null;
+  }
+
+  private static void ConsumeKnownHandle(IrModule module, IrCall call, int operand = 1) {
+    var handle = call.GetOperand(operand);
     // Keep the producer, including allocation/error effects, and free at the original observation.
     if (handle is not IrNullPtr)
       call.Parent!.InsertBefore(new IrCall(IrType.Void, FreeEntry(module), [handle]), call);
