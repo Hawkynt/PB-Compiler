@@ -6,22 +6,48 @@
 | **Stage** | SSA mid-end |
 | **Related** | [O0017](O0017-sccp.md), [O0114](O0114-loop-unswitching.md), [O0002](O0002-dead-code-elimination.md) |
 
-## The idea
+## Specification
 
-Two facts a loop can hide:
+A loop-carried SSA value with an entry seed and only identical executable
+incoming values (including references to the phi itself) is invariant.
+SCCP must substitute the proven constant and remove the constant phi; a
+different executable input, an unknown seed, or an unseeded cycle must not
+be mistaken for a constant.
 
-1. **A loop-carried value that is actually constant.** `x = phi(5, x)` — the
-   back-edge input is the phi itself, so the value never changes, but the phi's
-   presence stops SCCP from lowering it. Detecting the self-reference makes it a
-   constant everywhere in the loop.
-2. **A back-edge condition that is provably always true or false.** Once loop
-   invariants are known, a condition guarding the back edge may be decidable —
-   turning the loop into a straight line, or proving it infinite (which is a
-   diagnostic, not an optimization).
+A conditional latch can use a comparison computed before the loop. Its
+value may be unknown at the definition but decidable under facts that
+dominate the loop header. Fold only the latch's use, not other uses of the
+comparison. A comparison defined in the header or latch can also be decided
+at its own program point. Use the existing value-fact analysis and CFG
+cleanup: an untaken backedge loses its phi inputs, even when the header
+survives. Retain all executable work, exits and side effects. An always-taken
+backedge stays a cycle; do not infer termination or delete an intentional
+wait. A taken backedge alone does not establish that the loop is infinite
+(e.g. other exits or traps may exist).
 
-The second also cleans up after specialization: unswitching
-([O0114](O0114-loop-unswitching.md)) and cloning leave loop-carried values that
-became invariant in the clone.
+### Requirements (MoSCoW)
+
+- **Must:** preserve changing or unknown recurrences and all observable
+  behavior; remove proven constant phis and untaken backedges; retain taken
+  backedges. Work under both optimization objectives.
+- **Should:** use header/latch value facts for invariant comparisons and
+  preserve all other uses of such comparisons.
+- **Could:** report a statically nonterminating loop separately when an
+  independent termination diagnostic exists.
+- **Won't:** speculate about termination, duplicate the SCCP lattice or
+  introduce a dialect-specific transformation.
+
+### Observable behavior
+
+- Given a loop phi seeded with 5 and fed by itself, when SCCP runs, then
+  its uses see 5 and the phi is removed.
+- Given a changing or unknown loop-carried value, when SCCP runs, then
+  the recurrence remains.
+- Given a pre-loop comparison whose result is forced by the entry guard,
+  when range folding and CFG cleanup run, then the latch takes only the
+  feasible edge; any other use of the original comparison is unchanged.
+- Given an unknown latch condition, when the same passes run, then both
+  edges remain. Given an always-taken backedge, the cycle remains.
 
 ## Applies to
 
@@ -29,25 +55,20 @@ became invariant in the clone.
 DIM i%, base%, s%
 base% = 5
 FOR i% = 1 TO 100
-  s% = s% + base%            ' base% is loop-invariant but flows through a phi
+  s% = s% + base%
 NEXT
 ```
 
-## Today
+The current production SSA tier already solves self-referential phis in
+[O0017](O0017-sccp.md); [O0052](O0052-ir-simplify-cfg.md) removes trivial
+phis and repairs CFG edges. [O0016](O0016-value-fact-analysis.md) supplies
+program-point facts. Extend these existing passes rather than the historical
+AST-tier design.
 
-`base%` reaches the loop body through a phi with two inputs (the entry value and
-itself), so SCCP treats it as unknown inside the loop and the read stays a
-memory access.
+## References
 
-## Planned
-
-The phi is recognized as trivial, `base%` folds to 5 inside the body, and
-`s% = s% + 5` becomes an immediate add — after which the whole loop is an
-arithmetic series ([O0134](O0134-recurrence-shortening.md)).
-
-## What it needs
-
-- Trivial-phi detection over the loop form — the IR tier already has it for the
-  general case ([O0052](O0052-ir-simplify-cfg.md)); the AST-tier SSA does not.
-- For the back-edge case, the invariant facts from
-  [O0016](O0016-value-fact-analysis.md) evaluated at the loop header.
+- Wegman and Zadeck, *Constant Propagation with Conditional Branches* (1991),
+  [publication](https://research.ibm.com/publications/constant-propagation-with-conditional-branches).
+- [LLVM Loop Terminology](https://llvm.org/docs/LoopTerminology.html), for
+  natural loop and termination distinctions. No external implementation code
+  is reused.
