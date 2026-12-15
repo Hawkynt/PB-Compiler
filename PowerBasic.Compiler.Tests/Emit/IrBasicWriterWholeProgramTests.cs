@@ -49,6 +49,35 @@ public sealed class IrBasicWriterWholeProgramTests {
   }
 
   [Test]
+  public void RoundTrip_GivenSingleAndDoubleArithmetic_ThenPrintDoesNotRoundBeforeFormatting() =>
+    RoundTrips("""
+      DIM x AS SINGLE
+      DIM y AS DOUBLE
+      DIM s AS SINGLE
+      DIM d AS DOUBLE
+      x = 200
+      y = 200
+      s = x / 3
+      d = y / 3
+      PRINT x / 3; s
+      PRINT y / 3; d
+      PRINT (x / 3) * 3.0!; x / (3.0! * 2.0!)
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1, x / 3; s
+      PRINT #1, y / 3; d
+      CLOSE #1
+      END
+      """);
+
+  [Test]
+  public void RoundTrip_GivenFloatForCounters_ThenTheDifferentialBatteryWritesTheSameFile() {
+    var path = Path.GetFullPath(Path.Combine(TestContext.CurrentContext.TestDirectory,
+      "..", "..", "..", "..", "tests", "diff", "DIFF35.BAS"));
+    Assert.That(File.Exists(path), Is.True, "DIFF35.BAS regression fixture");
+    RoundTrips(File.ReadAllText(path));
+  }
+
+  [Test]
   public void RoundTrip_GivenPrintingAndArithmetic_ThenTheRenderedProgramBehavesTheSame() =>
     RoundTrips("""
       x% = 7
