@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -21,14 +22,26 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source) => Compile(source, out _);
+
+  private static byte[] Compile(string source, out CodeGenerator generator) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     return exe;
+  }
+
+  // Unoptimized executables include unused runtime bodies, so their raw opcode bytes do not
+  // establish that a source loop was vectorized. Inspect the actual native IR call sites.
+  private static bool CallsPackedSelect(CodeGenerator generator) {
+    Assert.That(generator.BackendModuleForTesting, Is.Not.Null, "native module");
+    return generator.BackendModuleForTesting!.Functions
+      .Where(fn => !fn.IsDeclaration).SelectMany(fn => fn.AllInstructions).OfType<IrCall>()
+      .Any(call => call.Callee is IrFunction callee
+        && callee.Name.StartsWith("rt_packed16_select_", StringComparison.Ordinal));
   }
 
   private static int Count(byte[] image, params byte[] pattern) {
@@ -154,7 +167,8 @@ public sealed class AutoVectorizeTests {
   [TestCase("SSE2")]
   public void Compile_GivenConditionalWordLoop_ThenEmitsPackedBlend(string isa) {
     var image = Compile(Loop($"$CPU 80586 {isa}\n$OPTIMIZE SPEED", n: 103,
-      body: "IF a%(i%) > b%(i%) THEN c%(i%) = b%(i%) ELSE c%(i%) = a%(i%)"));
+      body: "IF a%(i%) > b%(i%) THEN c%(i%) = b%(i%) ELSE c%(i%) = a%(i%)"), out var generator);
+    Assert.That(CallsPackedSelect(generator), Is.True, "the loop calls a packed select");
     var prefix = isa == "SSE2" ? new byte[] { 0x66, 0x0F } : new byte[] { 0x0F };
     Assert.Multiple(() => {
       foreach (byte opcode in new byte[] { 0x65, 0xDB, 0xDF, 0xEB })
@@ -174,9 +188,11 @@ public sealed class AutoVectorizeTests {
     var body = $"IF a%(i%) {op} {rhs} THEN c%(i%) = {yes} ELSE c%(i%) = {no}";
     var source = Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", n: 103, body: body)
       .Replace("i% * 101 + 7", "i% * 73 - 1800");
-    var vectorized = Compile(source);
-    var scalar = Compile(source.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF"));
-    Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "must actually vectorize");
+    var vectorized = Compile(source, out var optimizedGenerator);
+    var scalar = Compile(source.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF"), out var scalarGenerator);
+    Assert.That(CallsPackedSelect(optimizedGenerator), Is.True, "must actually vectorize");
+    Assert.That(CallsPackedSelect(scalarGenerator), Is.False, "scalar reference must not vectorize");
+    Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "MMX state is released");
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
@@ -185,15 +201,15 @@ public sealed class AutoVectorizeTests {
   [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF", 103)]
   [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", 4)]
   public void Compile_GivenDisabledSelectGate_ThenStaysScalar(string directives, int n) {
-    var image = Compile(Loop(directives, n: n,
-      body: "IF a%(i%) > 0 THEN c%(i%) = a%(i%) ELSE c%(i%) = 0"));
-    Assert.That(Count(image, 0x0F, 0x77), Is.Zero);
+    Compile(Loop(directives, n: n,
+      body: "IF a%(i%) > 0 THEN c%(i%) = a%(i%) ELSE c%(i%) = 0"), out var generator);
+    Assert.That(CallsPackedSelect(generator), Is.False);
   }
 
   [Test]
   public void Compile_GivenEffectfulSelectArm_ThenStaysScalar() {
-    var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED",
-      body: "IF a%(i%) > 0 THEN c%(i%) = Opaque%(a%(i%)) ELSE c%(i%) = 0"));
-    Assert.That(Count(image, 0x0F, 0x77), Is.Zero);
+    Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED",
+      body: "IF a%(i%) > 0 THEN c%(i%) = Opaque%(a%(i%)) ELSE c%(i%) = 0"), out var generator);
+    Assert.That(CallsPackedSelect(generator), Is.False);
   }
 }
