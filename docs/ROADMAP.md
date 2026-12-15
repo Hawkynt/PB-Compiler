@@ -720,7 +720,8 @@ Three of them need facts target-neutral IR does not have - pointer storage width
 geometry - and take them from an `IrDataLayoutTarget`. **No production caller supplies one.**
 `CodeGenerator.Backend.cs` calls `IrPassManager.Standard(this.OptimizeSpeed)` and leaves the parameter
 null, so `ptrcompress`, `arraypad` and `cachepad` never register on the routed x86-16 path and are
-reached only by `DataLayoutTransformsTests`. Declining rather than guessing a target is the right
+reached only by explicit-target tests. O0324 also covers exact private packed pointer fields, with
+bounds and region-dominance proofs; it does not change the source-level far-pointer ABI. Declining rather than guessing a target is the right
 default - a layout pass that assumes the wrong pointer width miscompiles silently - but O0324/O0325/
 O0326 are implemented and unreached, not implemented and running.
 
