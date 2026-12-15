@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -539,7 +539,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0089](docs/optimizations/O0089-extension-elimination.md) | Extension elimination | A `CBW`/`CWD`/zero-extend whose result the known bits already guarantee is dropped. |
 | 🟡 | [O0090](docs/optimizations/O0090-demanded-bits.md) | Demanded bits | Compute only the bits consumers observe; a truncation pushes into its producer. |
 | ⬜ | [O0091](docs/optimizations/O0091-partial-register-hazards.md) | Partial-register hazards | Avoid byte/word write mixes and false dependencies on the targets where they stall. |
-| 🟡 | [O0092](docs/optimizations/O0092-encoding-selection.md) | Encoding selection | Choose encodings by bytes, micro-ops and decode width — per target, not universally. |
+| ✅ | [O0092](docs/optimizations/O0092-encoding-selection.md) | Encoding selection | Choose encodings by bytes, micro-ops and decode width — per target, not universally. |
 | ✅ | [O0093](docs/optimizations/O0093-jump-threading.md) | Jump threading | A branch whose target is itself a jump goes straight to the final destination. |
 | ⬜ | [O0094](docs/optimizations/O0094-branch-inversion.md) | Branch inversion | Invert the condition and swap the arms where that removes the arm-closing `JMP`. |
 | ⬜ | [O0095](docs/optimizations/O0095-branch-tail-merging.md) | Branch-tail merging | Identical suffixes of `THEN`/`ELSE`/`CASE` arms are emitted once. |

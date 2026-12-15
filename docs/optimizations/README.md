@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -159,7 +159,7 @@ Conventions used on every page:
 | ⬜ | [O0089](O0089-extension-elimination.md) | Extension elimination |
 | ⬜ | [O0090](O0090-demanded-bits.md) | Demanded bits |
 | ⬜ | [O0091](O0091-partial-register-hazards.md) | Partial-register hazards |
-| ⬜ | [O0092](O0092-encoding-selection.md) | Encoding selection |
+| ✅ | [O0092](O0092-encoding-selection.md) | Encoding selection |
 | ✅ | [O0093](O0093-jump-threading.md) | Jump threading |
 | ⬜ | [O0094](O0094-branch-inversion.md) | Branch inversion |
 | ⬜ | [O0095](O0095-branch-tail-merging.md) | Branch-tail merging |
