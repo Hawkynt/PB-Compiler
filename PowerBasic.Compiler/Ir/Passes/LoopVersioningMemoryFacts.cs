@@ -11,6 +11,7 @@ public static class LoopVersioningMemoryFacts {
     private readonly IrCondBr _chooser;
     private readonly IrBasicBlock _entry;
     private readonly IrBasicBlock _fast;
+    private readonly IrBasicBlock _body;
     private readonly Snapshot _proof;
     private readonly (IrBasicBlock Block, IrBasicBlock[] Predecessors, IrBasicBlock[] Successors)[] _edges;
 
@@ -18,21 +19,25 @@ public static class LoopVersioningMemoryFacts {
       this._chooser = chooser;
       this._entry = chooser.Parent!;
       this._fast = chooser.IfTrue;
+      this._body = ((IrCondBr)this._fast.Terminator!).IfTrue;
       this._edges = blocks.Select(block => (block, block.Predecessors.ToArray(), block.Successors.ToArray())).ToArray();
       this._proof = new Snapshot([chooser, this._fast.Terminator!]);
     }
 
     internal bool IsValidAt(IrBasicBlock block, IrDominators? dominators)
-      => ReferenceEquals(this._entry.Terminator, this._chooser)
+      => !ReferenceEquals(block, this._fast)
+         && this._edges.Any(edge => ReferenceEquals(edge.Block, block))
+         && ReferenceEquals(this._entry.Terminator, this._chooser)
          && ReferenceEquals(this._chooser.IfTrue, this._fast)
          && dominators?.EdgeDominates(this._entry, this._fast, block) == true
+         && dominators.EdgeDominates(this._fast, this._body, block)
          && this._proof.IsValid()
          && this._edges.All(edge => edge.Predecessors.SequenceEqual(edge.Block.Predecessors)
                                     && edge.Successors.SequenceEqual(edge.Block.Successors));
   }
 
   private sealed class Snapshot {
-    private readonly Dictionary<IrInstruction, (IrValue[] Operands, IrBasicBlock[]? Incoming)> _values =
+    private readonly Dictionary<IrInstruction, (IrBasicBlock? Parent, IrValue[] Operands, IrBasicBlock[]? Incoming)> _values =
       new(ReferenceEqualityComparer.Instance);
 
     public Snapshot(IEnumerable<IrValue> roots) {
@@ -40,7 +45,7 @@ public static class LoopVersioningMemoryFacts {
       while (pending.TryPop(out var value)) {
         if (value is not IrInstruction instruction
             || !this._values.TryAdd(instruction,
-              (instruction.Operands.ToArray(), (instruction as IrPhi)?.IncomingBlocks.ToArray())))
+              (instruction.Parent, instruction.Operands.ToArray(), (instruction as IrPhi)?.IncomingBlocks.ToArray())))
           continue;
         foreach (var operand in instruction.Operands)
           pending.Push(operand);
@@ -48,7 +53,7 @@ public static class LoopVersioningMemoryFacts {
     }
 
     public bool IsValid()
-      => this._values.All(pair => pair.Key.Parent is not null
+      => this._values.All(pair => pair.Key.Parent is not null && ReferenceEquals(pair.Key.Parent, pair.Value.Parent)
         && pair.Value.Operands.SequenceEqual(pair.Key.Operands)
         && (pair.Key is not IrPhi phi || pair.Value.Incoming!.SequenceEqual(phi.IncomingBlocks)));
   }
@@ -85,6 +90,10 @@ public static class LoopVersioningMemoryFacts {
 
   internal static int AlignmentOf(IrInstruction instruction, IrDominators? dominators)
     => ValidFacts(instruction, dominators)?.Alignment ?? 1;
+
+  internal static int AlignmentAt(IrInstruction instruction, IrBasicBlock block, IrDominators? dominators)
+    => ValidFacts(instruction, dominators) is { } facts && facts.Scope.IsValidAt(block, dominators)
+      ? facts.Alignment : 1;
 
   /// <summary>The guard-local disjoint range group; zero means unknown.</summary>
   public static int NoAliasGroupOf(IrInstruction instruction) {
