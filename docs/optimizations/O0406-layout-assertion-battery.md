@@ -88,3 +88,28 @@ from unordered counts, or silently classify unknown code as cold.
 Reference material: LLVM's [CodeLayout model](https://llvm.org/doxygen/CodeLayout_8cpp.html)
 motivates weighted physical adjacency and locality. The definitions above are
 specific to this battery; no external implementation is imported.
+
+### Encoded branches and replay input
+
+Where the existing PBU2 terminal-control records describe a source block,
+actual fall-through requires a physically adjacent successor and no explicit
+transfer to it: an omitted terminal JMP, or the untaken path of a single
+terminal conditional. If a positive edge has no supported terminal metadata,
+the encoded fall-through ratio is unknown; physical adjacency remains
+separately available. Only recorded direct conditional/unconditional relative
+branches count towards short (two-byte) and long (other length) totals.
+Inter-unit alignment gaps recorded by the linker count as known padding
+inside the span from the first hot block to the end of the last hot block;
+opaque bytes and unrecorded alignment never count as padding.
+
+The test suite lives under `tests/layout/`, separate from the per-procedure
+optimization battery. A scenario supplies a BASIC program and explicit profile
+annotations `@profile block FUNCTION BLOCK COUNT`,
+`@profile edge FUNCTION SOURCE TARGET COUNT`, and
+`@startup block FUNCTION BLOCK COUNT`. Assertions use invariant numbers and
+unknown/malformed directives fail the test. The same profile is replayed
+against both linked images. The first scenario uses a small constructed PBU
+unit with independently specified machine code and control-flow metadata to
+exercise actual post-link reordering without relying on unstable IR IDs.
+Run the BASIC driver separately through the existing DOS execution harness
+and compare its output with the known result in both optimizer modes.
