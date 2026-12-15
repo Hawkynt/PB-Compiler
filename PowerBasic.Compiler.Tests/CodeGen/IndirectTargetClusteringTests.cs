@@ -2,6 +2,7 @@ using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
@@ -86,7 +87,7 @@ public sealed class IndirectTargetClusteringTests {
   [TestCase(false)]
   [TestCase(true)]
   public void Execute_GivenCallbackReassignment_ThenCallsKeepTheirObservableResults(bool optimize) {
-    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(Emit(optimize).Image)),
+    Assert.That(DosBoxRunner.Normalize(Cpu8086.Run(Emit(optimize).Image).Output),
       Is.EqualTo(" 11\n 12\n 13\n 14\n"));
   }
 
@@ -144,11 +145,11 @@ public sealed class IndirectTargetClusteringTests {
       END SUB
       """;
     var result = Emit(new CodeGenerator(Bind(source, dialect)) { Optimize = optimize });
-    Assert.Multiple(() => {
-      Assert.That(result.Order, Is.EqualTo(optimize
-        ? new[] { "FIRSTA", "SECONDA", "FIRSTB", "SECONDB" }
-        : new[] { "FIRSTA", "FIRSTB", "SECONDA", "SECONDB" }));
-      Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(result.Image)), Is.EqualTo("A1\nB1\nA2\nB2\n"));
-    });
+    Assert.That(result.Order, Is.EqualTo(optimize
+      ? new[] { "FIRSTA", "SECONDA", "FIRSTB", "SECONDB" }
+      : new[] { "FIRSTA", "FIRSTB", "SECONDA", "SECONDB" }));
+    // The smoke tier has no DOSBox installation; use the in-process execution oracle.
+    var output = Cpu8086.Run(result.Image).Output;
+    Assert.That(DosBoxRunner.Normalize(output), Is.EqualTo("A1\nB1\nA2\nB2\n"));
   }
 }
