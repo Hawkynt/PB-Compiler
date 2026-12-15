@@ -60,6 +60,51 @@ public sealed class CBackendTests {
         yield return Path.GetFileName(file);
   }
 
+  [Test]
+  public void GpuChain_GivenNoOpenMp_WhenExecutedAsC_ThenRetainsCpuResultAndLeavesOutputUntouchedOnDecline() {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var fixture = AutomaticGpuOffloadTests.CreateLoop();
+    Assert.That(AutomaticGpuOffload.Run(fixture.Module), Is.EqualTo(1));
+    const string driver = """
+
+      int main(void) {
+        for (unsigned i = 0; i < 65536; ++i) {
+          uint32_t av = UINT32_MAX - i;
+          uint32_t bv = 2u * i + 1u;
+          memcpy(a + i, &av, sizeof(av));
+          memcpy(b + i, &bv, sizeof(bv));
+          output[i] = -1;
+        }
+        if (rt_gpu_try_chain(a, b, output, 65536, 26833) != 0) return 1;
+        for (unsigned i = 0; i < 65536; ++i)
+          if (output[i] != -1) return 2;
+        f();
+        for (unsigned i = 0; i < 65536; ++i) {
+          uint32_t av = UINT32_MAX - i, bv = 2u * i + 1u;
+          uint32_t expected = ((((av + bv) - bv) * bv) & bv) ^ bv;
+          uint32_t observed;
+          memcpy(&observed, output + i, sizeof(observed));
+          if (observed != expected) return 3;
+        }
+        return 0;
+      }
+      """;
+    var work = Directory.CreateTempSubdirectory("pbc-gpu-fallback-").FullName;
+    try {
+      var source = Path.Combine(work, "gpu.c");
+      File.WriteAllText(source, CEmitter.Emit(fixture.Module) + driver);
+      var executable = Path.Combine(work, "gpu.exe");
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var build = Run(_cc!, $"-std=c99 -O2 -I \"{runtime}\" -o \"{executable}\" \"{source}\" " +
+        $"\"{Path.Combine(runtime, "pbc_gpu.c")}\"", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(executable, "", work, null);
+      Assert.That(run.ExitCode, Is.Zero, run.Output);
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCase(32)]
   [TestCase(64)]
   public void Emit_GivenFloatingNegation_WhenExecutedAsC_ThenChangesOnlyTheSignBit(int width) {

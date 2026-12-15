@@ -9,7 +9,7 @@ public static class AutomaticGpuOffload {
   private const int _MAX_OPERATIONS = 15;
   private const string _RUNTIME = "rt_gpu_try_chain";
 
-  private sealed record Kernel(IrGlobalVariable First, IrGlobalVariable Second, IrGlobalVariable Output, long Program);
+  private sealed record Kernel(IrValue First, IrValue Second, IrValue Output, long Program);
 
   /// <summary>Estimates whether device work plus launch and round-trip transfer costs less than CPU work.</summary>
   public static bool IsProfitable(long trips, int operations) {
@@ -32,7 +32,7 @@ public static class AutomaticGpuOffload {
       if (function.HasErrorHandler || function.HasInlineAsm)
         continue;
       foreach (var header in function.Blocks.ToList()) {
-        if (ParallelLoopVersioning.TryMatch(function, header) is not { } candidate
+        if (ParallelLoopVersioning.TryMatch(function, header, allowEntryAllocas: true) is not { } candidate
             || MatchKernel(function, candidate) is not { } kernel)
           continue;
         runtime ??= module.AddFunction(new IrFunction(_RUNTIME, IrType.I32, [
@@ -58,9 +58,9 @@ public static class AutomaticGpuOffload {
         } dependence)
       return null;
 
-    var arrays = new Dictionary<IrInstruction, IrGlobalVariable>(ReferenceEqualityComparer.Instance);
+    var arrays = new Dictionary<IrInstruction, IrValue>(ReferenceEqualityComparer.Instance);
     foreach (var access in dependence.Accesses) {
-      if (IrLoopDependenceAnalysis.ContiguousGlobal(loop, access) is not { } global)
+      if (IrLoopDependenceAnalysis.ContiguousStorage(function, loop, access) is not { } global)
         return null;
       arrays.Add(access.Instruction, global);
     }
@@ -77,7 +77,7 @@ public static class AutomaticGpuOffload {
       return null;
 
     // Every memory access must participate in the expression. Its address computation was
-    // already proved affine and wrap-free by ContiguousGlobal.
+    // already proved affine and wrap-free by ContiguousStorage.
     if (arrays.Keys.Any(access => !used.Contains(access)))
       return null;
     foreach (var access in dependence.Accesses)
@@ -89,13 +89,13 @@ public static class AutomaticGpuOffload {
     return new(kernel.First, kernel.Second, output, kernel.Program);
   }
 
-  private static bool TryEncode(IrValue value, Dictionary<IrInstruction, IrGlobalVariable> arrays,
-      HashSet<IrInstruction> used, out (IrGlobalVariable First, IrGlobalVariable Second, long Program) kernel,
+  private static bool TryEncode(IrValue value, Dictionary<IrInstruction, IrValue> arrays,
+      HashSet<IrInstruction> used, out (IrValue First, IrValue Second, long Program) kernel,
       out int operations) {
     kernel = default;
     operations = 0;
     long program = 0;
-    IrGlobalVariable? second = null;
+    IrValue? second = null;
     // Walk backward from the store, putting the last operation in the high bits.
     while (value is IrBinary binary) {
       var opcode = Opcode(binary.Op);

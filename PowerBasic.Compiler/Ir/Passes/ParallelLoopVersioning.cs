@@ -72,7 +72,7 @@ public static class ParallelLoopVersioning {
     return changed;
   }
 
-  internal static Candidate? TryMatch(IrFunction fn, IrBasicBlock header) {
+  internal static Candidate? TryMatch(IrFunction fn, IrBasicBlock header, bool allowEntryAllocas = false) {
     if (CountedLoop.Match(fn, header) is not { } loop
         || !loop.Counter.Type.IsInteger
         || !loop.Counter.Type.Signed
@@ -122,7 +122,8 @@ public static class ParallelLoopVersioning {
     var bodySet = body.ToHashSet<IrInstruction>(ReferenceEqualityComparer.Instance);
     foreach (var instruction in body)
       foreach (var operand in instruction.Operands)
-        if (!IsAvailableInOutlinedBody(operand, loop.Counter, bodySet))
+        if (!(allowEntryAllocas && operand is IrAlloca slot && ReferenceEquals(slot.Parent, fn.Entry))
+            && !IsAvailableInOutlinedBody(operand, loop.Counter, bodySet))
           return null;
 
     return new(loop, loop.Latch, next, start, step);

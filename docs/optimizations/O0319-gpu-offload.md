@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned — hosted back ends only (see [O0311](O0311-parallel-loop-versioning.md)) |
+| **Status** | ⬜ Planned — first hosted array-chain slice implemented; general loop nests outstanding |
 | **Stage** | Back end |
+| **Source** | `Ir/Passes/AutomaticGpuOffload.cs`, `runtime/pbc_gpu.c` |
+| **Tests** | `Ir/AutomaticGpuOffloadTests.cs`, `Ir/CBackendTests.cs` |
 | **Related** | [O0311](O0311-parallel-loop-versioning.md), [O0172](O0172-loop-dependence-analysis.md), [docs/BACKENDS.md](../BACKENDS.md) |
 
 ## The idea
@@ -43,7 +45,7 @@ NEXT
   analysis, exact trip counts, in-bounds contiguous accesses and an explicit profitability gate.
   Without a device or OpenMP support, execute the original loop unchanged.
 - **Must:** restrict the first kernel to straight-line, zero-based, unit-stride counted loops
-  over three distinct mutable, compiler-owned 32-bit integer global arrays. The expression
+  over three distinct mutable, compiler-owned 32-bit integer arrays (globals or fixed entry allocas). The expression
   starts with a load from the first input and applies 1–15 modular add, subtract, multiply,
   AND, OR or XOR operations with the corresponding element of the second input, then stores
   once to the output. No other effects, escaping values, checked arithmetic or unknown
@@ -52,7 +54,7 @@ NEXT
   selected explicitly with `--gpu-offload` for optimized C/LLVM output only. No native DOS
   or other native target changes, and no new package dependency.
 - **Could:** extend to arbitrary straight-line expressions, multidimensional loop nests,
-  local/dynamic arrays, calibrated target costs and LLVM-generated device kernels.
+  dynamic arrays, calibrated target costs and LLVM-generated device kernels.
 - **Won't:** change floating-point rounding or speculate about aliasing, traps or bounds.
 
 ### Cost and runtime contract
@@ -73,6 +75,20 @@ All arithmetic uses unsigned 32-bit wraparound, including for signed BASIC stora
 OpenMP's own host fallback is semantically equivalent if the runtime chooses it.
 An application using `OMP_TARGET_OFFLOAD=MANDATORY` accepts the OpenMP runtime's
 failure policy.
+
+### Hosted usage
+
+```bash
+pbc --emit-c --optimize --gpu-offload PROG.BAS -O prog.c
+cc -std=c99 -O2 -fopenmp -I runtime -o prog prog.c \
+  runtime/pbc_rt.c runtime/pbc_gpu.c -lm
+```
+
+For LLVM output, link the same runtime sources beside the emitted module. A GPU-enabled
+OpenMP toolchain also needs its device-target options (for example Clang's
+`-fopenmp-targets=nvptx64-nvidia-cuda` with the appropriate GPU toolchain). Without
+device support the original CPU loop remains usable; even a build without OpenMP links.
+The GPU runtime is an optional hosted companion, like `pbc_parallel.c`.
 
 ### Observable behaviour
 

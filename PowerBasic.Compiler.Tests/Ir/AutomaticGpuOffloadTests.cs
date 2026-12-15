@@ -6,17 +6,18 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class AutomaticGpuOffloadTests {
 
-  private static (IrModule Module, IrBasicBlock Entry, IrBasicBlock Header, IrBasicBlock Exit) CreateLoop(
+  internal static (IrModule Module, IrBasicBlock Entry, IrBasicBlock Header, IrBasicBlock Exit) CreateLoop(
       int trips = 65536, int operations = 5, bool alias = false, bool shortArray = false,
-      bool counterEscapes = false, bool shifted = false) {
+      bool counterEscapes = false, bool shifted = false, bool entryAllocas = false) {
     var module = new IrModule("gpu-test");
-    var a = module.AddGlobal(new IrGlobalVariable("a", IrType.I32) { Count = trips });
-    var b = module.AddGlobal(new IrGlobalVariable("b", IrType.I32) { Count = trips });
-    var output = alias ? a : module.AddGlobal(new IrGlobalVariable("output", IrType.I32) {
-      Count = shortArray ? trips - 1 : trips,
-    });
     var function = module.AddFunction(new IrFunction("f", IrType.Void));
     var entry = function.CreateBlock("entry");
+    IrValue Array(string name, int count) => entryAllocas
+      ? entry.Append(new IrAlloca(IrType.I32) { Name = name, Count = count })
+      : module.AddGlobal(new IrGlobalVariable(name, IrType.I32) { Count = count });
+    var a = Array("a", trips);
+    var b = Array("b", trips);
+    var output = alias ? a : Array("output", shortArray ? trips - 1 : trips);
     var header = function.CreateBlock("head");
     var body = function.CreateBlock("body");
     var exit = function.CreateBlock("exit");
@@ -61,6 +62,15 @@ public sealed class AutomaticGpuOffloadTests {
     Assert.That(AutomaticGpuOffload.Run(fixture.Module), Is.Zero);
     Assert.That(LlvmEmitter.Emit(fixture.Module), Does.Contain("call i32 @rt_gpu_try_chain("));
     Assert.That(CEmitter.Emit(fixture.Module), Does.Contain("rt_gpu_try_chain("));
+  }
+
+  [Test]
+  public void FixedEntryArrays_WhenOffloaded_ThenTransferUsesTheirAddresses() {
+    var fixture = CreateLoop(entryAllocas: true);
+    Assert.That(AutomaticGpuOffload.Run(fixture.Module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Module), Is.Empty);
+    var call = fixture.Entry.Instructions.OfType<IrCall>().Single();
+    Assert.That(call.Args.Take(3), Is.All.InstanceOf<IrAlloca>());
   }
 
   [TestCase(65535, 15)]

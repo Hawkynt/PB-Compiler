@@ -309,12 +309,17 @@ public static class IrMiddleEndPipeline {
           recoverIntegerArithmetic: recoverIntegerArithmetic)
       : Legalize();
 
-    if (optimize && (parallelLoops || gpuOffload)) {
+    if (parallelLoops || optimize && gpuOffload) {
       foreach (var function in module.Functions)
         if (!function.IsDeclaration)
           Mem2Reg.Run(function);
-      if (gpuOffload)
+      if (optimize && gpuOffload) {
+        // FOR lowering has a separate increment block. Canonicalize it before matching the loop.
+        foreach (var function in module.Functions)
+          if (!function.IsDeclaration)
+            SimplifyCfg.Run(function);
         AutomaticGpuOffload.Run(module);
+      }
       if (parallelLoops)
         ParallelLoopVersioning.Run(module);
     }
