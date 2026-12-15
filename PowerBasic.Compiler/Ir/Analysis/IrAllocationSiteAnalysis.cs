@@ -90,7 +90,7 @@ public sealed class IrAllocationSiteAnalysis {
         for (var i = 1; i < phi.Operands.Count && joined is not null; ++i)
           joined = Merge(joined, this.Resolve(phi.GetOperand(i), ref budget, depth - 1));
         return joined;
-      case IrLoad load when this.IsDescriptor(load.Pointer, load.Type)
+      case IrLoad load when !load.IsDeviceRead && this.IsDescriptor(load.Pointer, load.Type)
                            && this._memory.AccessFor(load) is { } access:
         return this.Reaching(load, access.DefiningAccess, ref budget, depth - 1);
       default:
@@ -99,6 +99,8 @@ public sealed class IrAllocationSiteAnalysis {
   }
 
   private Origin? ResolveCall(IrCall call, ref int budget, int depth) {
+    if (!IsRuntimeOperation(call))
+      return null;
     var name = RuntimeName(call);
     if (call.Type.IsFarPointer) {
       var index = name switch {
@@ -131,7 +133,8 @@ public sealed class IrAllocationSiteAnalysis {
   private Origin? ResolveGep(IrGep gep, ref int budget, int depth) {
     if (this.Resolve(gep.BasePtr, ref budget, depth) is not { } origin)
       return null;
-    if (origin.Offset is not { } start || gep.ByteOffset is not IrConstantInt index)
+    if (origin.Offset is not { } start || gep.ByteOffset is not IrConstantInt index
+        || !IsUnambiguousIndex(index))
       return origin with { Offset = null };
     var scale = origin.IsPointerArray
       ? gep.ElementType is { IsPointer: true } ? 1 : (int?)null
@@ -141,10 +144,22 @@ public sealed class IrAllocationSiteAnalysis {
     if (scale is not { } stride)
       return origin with { Offset = null };
     try {
-      return origin with { Offset = checked(start + index.Value * stride) };
+      var offset = checked(start + index.Value * stride);
+      // Do not recover a bound after an intermediate address left the allocation.
+      return origin with { Offset = offset >= 0 && offset <= origin.Extent ? offset : null };
     } catch (OverflowException) {
       return origin with { Offset = null };
     }
+  }
+
+  private static bool IsUnambiguousIndex(IrConstantInt index) {
+    var bits = index.Type.Bits;
+    if (!index.Type.IsInteger || bits <= 0)
+      return false;
+    if (bits >= 64)
+      return true;
+    var limit = 1L << (bits - 1);
+    return index.Value >= -limit && index.Value < limit;
   }
 
   private static Origin? Merge(Origin? first, Origin? second)
@@ -192,16 +207,32 @@ public sealed class IrAllocationSiteAnalysis {
   private static string? RuntimeName(IrCall call)
     => call.Callee is IrFunction { IsDeclaration: true } callee ? callee.Name : null;
 
-  private static bool IsRuntimeOperation(IrCall call) => (RuntimeName(call), call.ArgCount) switch {
-    ("rt_arr_alloc" or "rt_arr_alloc_nz" or "rt_arr_alloc_ptr", 1) => true,
-    ("rt_arr_realloc" or "rt_arr_realloc_ptr", 3) => true,
-    ("rt_arr_free" or "rt_arr_free_ptr", 2) => true,
-    ("rt_str_chr" or "rt_str_space" or "rt_str_dup" or "rt_str_free" or "rt_str_len_borrow"
-      or "rt_str_len", 1) => true,
-    ("rt_str_const" or "rt_str_from_fixed" or "rt_str_string" or "rt_str_char_at_borrow", 2) => true,
-    ("rt_error", 1) => true,
-    _ => false,
+  private static bool IsRuntimeOperation(IrCall call) => RuntimeName(call) switch {
+    "rt_arr_alloc" or "rt_arr_alloc_nz" or "rt_arr_alloc_ptr"
+      => HasSignature(call, IrType.FarPtr, IrType.I32),
+    "rt_arr_realloc" or "rt_arr_realloc_ptr"
+      => HasSignature(call, IrType.FarPtr, IrType.FarPtr, IrType.I32, IrType.I32),
+    "rt_arr_free" or "rt_arr_free_ptr" => HasSignature(call, IrType.Void, IrType.FarPtr, IrType.I32),
+    "rt_str_chr" or "rt_str_space" => HasSignature(call, IrType.Ptr, IrType.I32),
+    "rt_str_dup" => HasSignature(call, IrType.Ptr, IrType.Ptr),
+    "rt_str_free" or "rt_print_strvar" => HasSignature(call, IrType.Void, IrType.Ptr),
+    "rt_str_len_borrow" or "rt_str_len" => HasSignature(call, IrType.I32, IrType.Ptr),
+    "rt_str_const" or "rt_str_from_fixed" => HasSignature(call, IrType.Ptr, IrType.Ptr, IrType.I32),
+    "rt_str_string" => HasSignature(call, IrType.Ptr, IrType.I32, IrType.I32),
+    "rt_str_char_at_borrow" => HasSignature(call, IrType.I32, IrType.Ptr, IrType.I32),
+    "rt_error" or "rt_print_i32" => HasSignature(call, IrType.Void, IrType.I32),
+    "rt_print_i16" => HasSignature(call, IrType.Void, IrType.I16),
+    "rt_print_nl" or "rt_print_comma" => HasSignature(call, IrType.Void),
+    "rt_print_str" => HasSignature(call, IrType.Void, IrType.Ptr, IrType.I32),
+    _ => IrEffects.ForCall(call).IsEffectFree && !call.Type.IsPointer
+      && call.Args.All(argument => !argument.Type.IsPointer),
   };
+
+  private static bool HasSignature(IrCall call, IrType result, params IrType[] arguments)
+    => call.Callee is IrFunction callee && call.Type.Equals(result) && callee.ReturnType.Equals(result)
+       && call.ArgCount == arguments.Length && !callee.IsVarArgs
+       && arguments.SequenceEqual(call.Args.Select(argument => argument.Type))
+       && arguments.SequenceEqual(callee.Parameters.Select(parameter => parameter.Type));
 
   private bool IsLive(IrCall site, int depth) {
     if (depth <= 0)
@@ -231,11 +262,20 @@ public sealed class IrAllocationSiteAnalysis {
         return RuntimeName(call) switch {
           "rt_arr_free" or "rt_arr_free_ptr" or "rt_arr_realloc" or "rt_arr_realloc_ptr"
             => site.Type.IsFarPointer && this.ArrayReleaseMayInvalidate(call, site),
-          "rt_str_free" or "rt_str_len" => !site.Type.IsFarPointer && this.MayDenote(call.GetOperand(1), site),
+          "rt_str_free" or "rt_str_len" or "rt_print_strvar"
+            => !site.Type.IsFarPointer && this.MayDenote(call.GetOperand(1), site),
           _ => false,
         };
-      case IrStore store when store.Value.Type.IsPointer && !this.IsDescriptor(store.Pointer, store.Value.Type):
-        return this.MayDenote(store.Value, site);
+      case IrStore { IsPackedMode13Write: true }:
+        return true;
+      case IrStore store:
+        // Arbitrary pointer writes can change descriptor cells or allocator state. Ordinary
+        // storage objects and derived array pointers have an identified storage origin.
+        if (this._identities.TryResolve(store.Pointer) is not { IsUniqueObject: true }
+            && (!store.Pointer.Type.IsFarPointer || this.Resolve(store.Pointer) is null))
+          return true;
+        return store.Value.Type.IsPointer && !this.IsDescriptor(store.Pointer, store.Value.Type)
+          && this.MayDenote(store.Value, site);
       case IrRet { Value: { } value }:
         return this.MayDenote(value, site);
       default:
