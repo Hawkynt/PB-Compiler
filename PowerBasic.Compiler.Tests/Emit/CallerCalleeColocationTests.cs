@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -54,6 +55,52 @@ public sealed class CallerCalleeColocationTests {
 
     Assert.That(linked.Code, Is.EqualTo(baseline.Code));
     Assert.That(linked.ResolvedExports, Is.EqualTo(baseline.ResolvedExports));
+  }
+
+  [Test]
+  public void Link_GivenAnExecutedHotCall_ThenOutputMatchesUnprofiledImageByteForByte() {
+    var unit = new PbuFile {
+      Name = "OBSERVABLE",
+      Code = [
+        0x90, 0xE8, 27, 0, // nop; call Callee
+        0xB4, 2, 0xB2, 0x42, 0xCD, 0x21, 0xB8, 0, 0x4C, 0xCD, 0x21, // print B; exit
+        0xC3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+        0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+        0xB4, 2, 0xB2, 0x41, 0xCD, 0x21, 0xC3, // print A; ret
+      ],
+    };
+    unit.Exports.Add(new("Caller", PbuExportKind.Sub, 0, 0));
+    unit.Exports.Add(new("Callee", PbuExportKind.Sub, 0, 31));
+    unit.Fragments.Add(new("Caller", 0, 0, 1, 1, PbuFragmentControlKind.Unconditional, 1, -1, 0, [1]));
+    unit.Fragments.Add(new("Caller", 1, 1, 3, 3, PbuFragmentControlKind.Unconditional, 2, -1, 0, [2]));
+    unit.Fragments.Add(new("Caller", 2, 4, 11, 11, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Caller", 3, 15, 16, 16, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Callee", 0, 31, 7, 7, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.Add(new(1, 3, PbuRelativeFixupKind.Call, 0, 31));
+
+    var profile = new PostLinkProfile();
+    profile.AddCallCount(new("Caller", 1), new("Callee", 0), ulong.MaxValue);
+    profile.AddCallCount(new("Caller", 1), new("Callee", 0), 1);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+    var baseline = new Linker().Link(unit);
+    var linked = linker.Link(unit);
+
+    static Cpu8086 Run(LinkedImage image) {
+      var writer = new MzExeWriter(image.Code);
+      writer.SetStackAfterImage(256);
+      return Cpu8086.Run(writer.ToArray());
+    }
+
+    var expected = Run(baseline);
+    var actual = Run(linked);
+    Assert.Multiple(() => {
+      Assert.That(profile.CallCounts[new(new("Caller", 1), new("Callee", 0))], Is.EqualTo(ulong.MaxValue));
+      Assert.That(linked.Code, Is.Not.EqualTo(baseline.Code));
+      Assert.That(expected.Output, Is.EqualTo("AB"));
+      Assert.That(actual.Output, Is.EqualTo(expected.Output));
+      Assert.That(actual.ExitCode, Is.EqualTo(expected.ExitCode));
+    });
   }
 
   private static PbuFile CreateUnit(bool opaqueGap = false) {
