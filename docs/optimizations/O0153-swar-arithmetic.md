@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (constant-trip near byte loops) |
+| **Stage** | IR middle end + DOS runtime |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Ir/Passes/PackedLoopVectorization.Swar.cs`, `Runtime/DosRuntime.Swar.cs`, `Backend/RuntimeAbi.cs` |
+| **Gate** | `--optimize` + `$OPTIMIZE SPEED`, at least eight byte iterations |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/SwarPackedArithmeticTests.cs`, `PowerBasic.Compiler.Tests/CodeGen/SwarPackedArithmeticExecutionTests.cs` |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0137](O0137-load-widening.md), [O0154](O0154-swar-search.md) |
 
 ## The idea
@@ -27,11 +30,11 @@ FOR i% = 0 TO 999
 NEXT
 ```
 
-## Today
+## Without optimization
 
 One byte load, one `XOR`, one byte store per element.
 
-## Planned
+## With optimization
 
 ```asm
     mov     ax, [si]         ; two bytes
@@ -39,16 +42,19 @@ One byte load, one `XOR`, one byte store per element.
     mov     [bx], ax
 ```
 
-Two elements per iteration on an 8086; four under `$CPU 80386`.
+Two elements per iteration on an 8086; four under `$CPU 80386`. The actual
+kernel uses the existing DOS ABI (DI = destination, BX = left, SI = right,
+CX = count); it returns after processing the scalar remainder.
 
-## What it needs
+## Legality and fallback
 
 - The **lane-isolation proof**: for `AND`/`OR`/`XOR`/`NOT` it is free; for
-  `+`/`-` the carry must be shown not to cross, which needs either a mask-and-
-  correct sequence or the range facts from
-  [O0016](O0016-value-fact-analysis.md).
-- Alignment and over-read safety for the wide access
-  ([O0139](O0139-alignment-versioning.md)), and a tail for the odd element.
+  `+`/`-` the carry must be shown not to cross, which uses a mask-and-
+  correct sequence (a future alternative is the range facts from
+  [O0016](O0016-value-fact-analysis.md)).
+- A proven affine byte offset across the entire trip, within ordinary near
+  byte storage. Unaligned x86 accesses are legal; the scalar tail prevents over-read.
+  Shifted overlapping source/destination ranges remain scalar.
 - Byte-order care: the low lane is the low address, so the packed result must be
   stored back in the same orientation.
 

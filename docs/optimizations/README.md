@@ -220,7 +220,7 @@ Conventions used on every page:
 | ⬜ | [O0150](O0150-vector-compare-select.md) | Vector compare & select |
 | ⬜ | [O0151](O0151-gather-scatter.md) | Gather / scatter |
 | ⬜ | [O0152](O0152-vector-alias-versioning.md) | Runtime dependence checks |
-| ⬜ | [O0153](O0153-swar-arithmetic.md) | SWAR packed arithmetic |
+| ✅ | [O0153](O0153-swar-arithmetic.md) | SWAR packed arithmetic |
 | ⬜ | [O0154](O0154-swar-search.md) | SWAR search idioms |
 | ⬜ | [O0155](O0155-bit-plane-transformation.md) | Bit planes / bit slicing |
 | ⬜ | [O0156](O0156-path-sensitive-propagation.md) | Path-sensitive propagation |
