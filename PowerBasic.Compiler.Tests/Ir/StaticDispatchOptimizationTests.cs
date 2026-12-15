@@ -114,6 +114,45 @@ public sealed class StaticDispatchOptimizationTests {
     });
   }
 
+  [TestCase(1, 2, 18)]
+  [TestCase(18, -2, 0)]
+  public void SortedConstantSearch_GivenNonnegativeUnsignedInduction_ThenOriginalIndicesArePreserved(
+      int start, int step, int limit) {
+    var module = new IrModule("test");
+    var keys = Enumerable.Range(0, 20).Select(i => (byte)(2 * i + 1)).ToArray();
+    var fn = BuildSearch(module, "unsigned", IrType.U8, IrType.U8, keys,
+      start: start, step: step, limit: limit, unsignedCondition: true);
+    var visited = new List<int>();
+    for (var i = start; step > 0 ? i < limit : i > limit; i += step)
+      visited.Add(i);
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(HasCycle(fn), Is.False);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+      for (var key = 0; key <= byte.MaxValue; ++key) {
+        var index = visited.FindIndex(i => keys[i] == key);
+        Assert.That(EvaluateTree(fn, key), Is.EqualTo(index < 0 ? -1 : visited[index]));
+      }
+    });
+  }
+
+  [TestCase(-1, 1, 18)]
+  [TestCase(17, -2, 0)]
+  [TestCase(1, 2, -1)]
+  public void SortedConstantSearch_GivenUnsignedInductionCrossingSignedRange_ThenLoopRemains(
+      int start, int step, int limit) {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "unsigned-range", IrType.U8, IrType.U8,
+      Enumerable.Range(0, 20).Select(i => (byte)i).ToArray(),
+      start: start, step: step, limit: limit, unsignedCondition: true);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.Zero);
+    Assert.That(HasCycle(fn), Is.True);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [TestCase(-1, 1, 10)]
   [TestCase(1, 2, 20)]
   public void SortedConstantSearch_GivenAnOutOfBoundsProgression_ThenTheLoopRemains(
@@ -272,7 +311,7 @@ public sealed class StaticDispatchOptimizationTests {
 
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys,
       bool invertedEquality = false, int start = 0, int step = 1, int? limit = null, bool byteAddressed = false,
-      bool widenIndex = false) {
+      bool widenIndex = false, bool unsignedCondition = false) {
     var count = keys.Length / (tableType.Bits / 8);
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,
@@ -290,7 +329,10 @@ public sealed class StaticDispatchOptimizationTests {
 
     pre.Append(new IrBr(header));
     var counter = header.AppendPhi(new IrPhi(IrType.I16));
-    var inRange = header.Append(new IrCmp(step < 0 ? IrCmpPred.Sgt : IrCmpPred.Slt, counter,
+    var predicate = unsignedCondition
+      ? step < 0 ? IrCmpPred.Ugt : IrCmpPred.Ult
+      : step < 0 ? IrCmpPred.Sgt : IrCmpPred.Slt;
+    var inRange = header.Append(new IrCmp(predicate, counter,
       new IrConstantInt(IrType.I16, limit ?? count)));
     header.Append(new IrCondBr(inRange, body, exit));
     IrValue index = counter;
