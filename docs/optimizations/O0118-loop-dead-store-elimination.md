@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — fixed-address integer stores with guarded exit flushing |
 | **Stage** | SSA mid-end |
+| **Source** | `Ir/Passes/LoopDeadStoreElimination.cs` |
+| **Verified by** | `LoopDeadStoreEliminationTests`, `IrPassManagerTests` |
 | **Related** | [O0002](O0002-dead-code-elimination.md), [O0048](O0048-ir-dead-store-elimination.md), [O0060](O0060-memory-ssa.md) |
 
 ## The idea
@@ -25,11 +27,11 @@ NEXT
 PRINT last%
 ```
 
-## Today
+## Before optimization
 
 1 000 stores to `last%`, 999 of them dead.
 
-## Planned
+## After optimization
 
 ```basic
 FOR i% = 0 TO 999
@@ -48,8 +50,8 @@ recognizes, by a different route.
 - Loop-carried liveness: the store is dead only if the variable is **not read**
   anywhere in the loop after the store (including through a call or an alias),
   and not read on any exit path taken before the last iteration.
-- Memory stores (array elements) need [O0060](O0060-memory-ssa.md); scalars need
-  only the existing SSA form extended across the back edge.
+- Memory stores (array elements) use the width-aware alias and pointer facts from
+  [O0060](O0060-memory-ssa.md); direct non-escaping scalars are already promoted by Mem2Reg.
 - `EXIT FOR`, `GOTO` out of the loop and error handlers all create exit paths
   where an intermediate value *is* observable.
 
@@ -79,3 +81,9 @@ recognizes, by a different route.
 Reference: [LLVM LICM, scalar promotion](https://llvm.org/docs/Passes.html#licm-loop-invariant-code-motion).
 The implementation uses repository IR contracts rather than importing LLVM code (Apache-2.0 with
 LLVM exceptions).
+
+The pass uses the natural-loop forest, dominance, fixed object identity and typed alias queries.
+For a pre-tested loop, the header carries a last-value phi and an executed phi, and the dedicated
+exit is split into a guard and a flush. For a store that dominates the exit, the store simply moves
+to the beginning of that exit after its phis. No RHS is moved or duplicated. Both optimizer
+objectives schedule the pass after LICM; faithful legalization does not schedule it.
