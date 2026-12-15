@@ -26,7 +26,9 @@ public sealed class LoopInterchangeTests {
       int sourceOffset = 0,
       bool wideAccess = false,
       bool splitBody = false,
-      bool addInnerCarriedPhi = false) {
+      bool addInnerCarriedPhi = false,
+      IrBinaryOp? reductionOp = null,
+      bool observeIntermediate = false) {
     var sink = new IrArgument(IrType.Ptr, 0, "sink");
     var fn = new IrFunction("f", IrType.Void, [sink]);
     var entry = fn.CreateBlock("entry");
@@ -62,6 +64,18 @@ public sealed class LoopInterchangeTests {
       body = new IrBuilder(innerLatch);
     }
     var store = body.Store(loaded, body.Gep(destination, index));
+    IrPhi? accumulator = null;
+    if (reductionOp is { } op) {
+      accumulator = outerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "sum.outer" });
+      var innerAccumulator = innerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "sum.inner" });
+      var update = innerLatch.Append(new IrBinary(op, innerAccumulator, i));
+      accumulator.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
+      accumulator.AddIncoming(innerAccumulator, outerLatch);
+      innerAccumulator.AddIncoming(accumulator, innerPreheader);
+      innerAccumulator.AddIncoming(update, innerLatch);
+      if (observeIntermediate)
+        body.Store(update, sink);
+    }
     var nextJ = body.Add(j, new IrConstantInt(IrType.I16, 1));
     body.Br(innerHeader);
 
@@ -80,6 +94,8 @@ public sealed class LoopInterchangeTests {
     }
 
     var exitBuilder = new IrBuilder(exit);
+    if (accumulator is not null)
+      exitBuilder.Store(accumulator, sink);
     if (addOuterExitUse)
       exitBuilder.Store(i, sink);
     if (addInnerExitCarrier) {
@@ -138,6 +154,21 @@ public sealed class LoopInterchangeTests {
     var fixture = CreateNest(addInnerCarriedPhi: true);
 
     Assert.That(LoopInterchange.Run(fixture.Fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [TestCase(IrBinaryOp.Add, false, 1)]
+  [TestCase(IrBinaryOp.Mul, false, 1)]
+  [TestCase(IrBinaryOp.Sub, false, 0)]
+  [TestCase(IrBinaryOp.Add, true, 0)]
+  public void Nest_GivenReduction_ThenOnlyClosedAssociativeRecurrencesInterchange(
+      IrBinaryOp op, bool observeIntermediate, int expected) {
+    var fixture = CreateNest(reductionOp: op, observeIntermediate: observeIntermediate);
+    var accumulator = fixture.OuterHeader.Phis.Single(phi => phi.Name == "sum.outer");
+    var result = fixture.Exit.Instructions.OfType<IrStore>().Single();
+
+    Assert.That(LoopInterchange.Run(fixture.Fn), Is.EqualTo(expected));
+    Assert.That(result.Value, Is.SameAs(accumulator));
     Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
   }
 
