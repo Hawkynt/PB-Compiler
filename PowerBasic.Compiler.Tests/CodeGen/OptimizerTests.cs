@@ -2405,8 +2405,9 @@ public sealed class OptimizerTests {
     // r! = a! + b! with b! a SINGLE adds it straight from its cell (FADD m32); an expression right
     // operand (b! * a!) is an eighty-bit intermediate, which no x87 arithmetic takes from memory, so it
     // is FLD-ed and combined with FADDP. Two call sites, one opaque, keep n% from folding.
-    const string mem = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns INP(&H60)\ns 3\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  b! = n% + 1\n  r! = a! + b!\n  r! = r! + b!\n  PRINT r!\nEND SUB";
-    const string staged = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns INP(&H60)\ns 3\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  b! = n% + 1\n  r! = a! + (b! * a!)\n  r! = r! + (b! * a!)\n  PRINT r!\nEND SUB";
+    // The non-dyadic division prevents O0347 from proving the staged expression exactly narrowable.
+    const string mem = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns INP(&H60)\ns 3\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  b! = (n% + 1) / 3.0\n  r! = a! + b!\n  r! = r! + b!\n  PRINT r!\nEND SUB";
+    const string staged = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns INP(&H60)\ns 3\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  b! = (n% + 1) / 3.0\n  r! = a! + (b! * a!)\n  r! = r! + (b! * a!)\n  PRINT r!\nEND SUB";
     Assert.That(CountFaddMem(ProcedureBytes(mem, "s").ToArray()), Is.GreaterThan(CountFaddMem(ProcedureBytes(staged, "s").ToArray())),
       "a direct-cell float operand is added as an FPU memory operand (FADD m32); a staged operand uses FADDP");
   }
@@ -2424,8 +2425,9 @@ public sealed class OptimizerTests {
   public void Emit_GivenFloatCompareWithDirectCellOperand_WhenPb36_ThenFcompMemoryOperand() {
     // IF a! < b! with b! a SINGLE compares it where it lives (FCOMP m32); an expression right operand
     // (b! * a!) is an eighty-bit intermediate and is FLD-ed and compared with FXCH;FCOMPP.
-    const string mem = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns INP(&H60)\ns 3\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  b! = n% + 1\n  IF a! < b! THEN PRINT \"lt\"\n  IF a! > b! THEN PRINT \"gt\"\nEND SUB";
-    const string staged = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns INP(&H60)\ns 3\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  b! = n% + 1\n  IF a! < (b! * a!) THEN PRINT \"lt\"\n  IF a! > (b! * a!) THEN PRINT \"gt\"\nEND SUB";
+    // The non-dyadic division prevents O0347 from proving the staged expression exactly narrowable.
+    const string mem = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns INP(&H60)\ns 3\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  b! = (n% + 1) / 3.0\n  IF a! < b! THEN PRINT \"lt\"\n  IF a! > b! THEN PRINT \"gt\"\nEND SUB";
+    const string staged = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns INP(&H60)\ns 3\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  b! = (n% + 1) / 3.0\n  IF a! < (b! * a!) THEN PRINT \"lt\"\n  IF a! > (b! * a!) THEN PRINT \"gt\"\nEND SUB";
     Assert.That(CountFcompMem(ProcedureBytes(mem, "s").ToArray()), Is.GreaterThan(CountFcompMem(ProcedureBytes(staged, "s").ToArray())),
       "a direct-cell float compare operand uses FCOMP m32; a staged operand uses FXCH;FCOMPP");
   }
@@ -2464,9 +2466,10 @@ public sealed class OptimizerTests {
   public void Emit_GivenFloatTimesConstant_WhenPb36_ThenFpuConstantMemoryOperand() {
     // r! = a! * 1.5 multiplies by the data-segment float constant in place (FMUL qword [f_n]);
     // an expression right operand (b! + b!) must be FLD-ed and combined with FMULP.
-    const string mem = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns 3\ns 5\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  r! = a! * 1.5\n  r! = r! * 2.5\n  PRINT r!\nEND SUB";
-    const string staged = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns 3\ns 5\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  b! = n% + 1\n  r! = a! * (b! + b!)\n  r! = r! * (b! + b!)\n  PRINT r!\nEND SUB";
-    Assert.That(CountFmulMem(Compile(mem, Dialect.Pb36)), Is.GreaterThan(CountFmulMem(Compile(staged, Dialect.Pb36))),
+    // The non-dyadic division prevents O0347 from proving the staged expression exactly narrowable.
+    const string mem = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns INP(&H60)\ns 5\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  r! = a! * 1.5\n  r! = r! * 2.5\n  PRINT r!\nEND SUB";
+    const string staged = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns INP(&H60)\ns 5\nEND\nSUB s(BYVAL n%) NOINLINE\n  a! = n%\n  b! = (n% + 1) / 3.0\n  r! = a! * (b! + b!)\n  r! = r! * (b! + b!)\n  PRINT r!\nEND SUB";
+    Assert.That(CountFmulMem(ProcedureBytes(mem, "s").ToArray()), Is.GreaterThan(CountFmulMem(ProcedureBytes(staged, "s").ToArray())),
       "a float constant operand multiplies via an FPU memory operand (FMUL qword [f_n]); an expression operand uses FMULP");
   }
 
