@@ -38,8 +38,10 @@ accesses in the allocating region, without another heap operation (the DOS
 array heap is a bump allocator). Release on every boundary edge leaving the
 allocating region, splitting mixed-successor edges and renaming successor phi
 predecessors as necessary. The shared suffix up to original cleanup must be
-transparent. Borrowed string handles may pass through phis whose incoming
-edges and downstream readers are all inside the allocating region.
+transparent. Borrowed string handles may pass through mixed joins when each incoming
+edge carrying the original handle is dominated by the new allocation. All
+transitive readers must remain before the original cleanup; only non-consuming
+length/character queries may read an alias outside the allocating region.
 
 The whole program is screened for source-level `FRE` references before
 lowering can replace them with advisory constants, opaque calls and bodies,
@@ -51,8 +53,7 @@ with sinking disabled. An array release never receives null.
 
 ## Still planned
 
-- Escaping/consuming phi-carried handle uses, phi-carried readers outside the
-  allocating region, and cyclic regions.
+- Escaping/consuming phi-carried handle uses and cyclic regions.
 - Length-growing consuming string producers and other array families, after
   their ownership, release and failure contracts can be proven.
 - Resource-exhaustion equivalence across DOS and portable runtime boundaries. Freeing a DOS string does not
@@ -68,9 +69,10 @@ with sinking disabled. An array release never receives null.
   allocation region; all paths from the original allocation to cleanup must be
   acyclic, and no outside edge may enter the region or its cleanup.
 - **Must:** sink only when all non-cleanup uses are dominated by the destination
-  and there is a path that skips it. Phi-carried borrowed string readers are supported when all incoming edges
-  and readers are dominated by the destination; consuming or escaping aliases
-  are rejected. The pass repairs SSA for cleanup values. Preserve
+  and there is a path that skips it. Phi-carried borrowed string readers are supported when each edge carrying
+  the allocation is dominated by the destination, even at mixed joins;
+  consuming or escaping aliases are rejected. Direct consuming readers are
+  not permitted alongside an explicit release. The pass repairs SSA for cleanup values. Preserve
   every heap operation on paths that enter the destination.
 - **Must:** reject calls, memory accesses, trapping operations, indirect branches
   and hidden entries on paths crossed by allocation movement or on bypass paths.
@@ -114,7 +116,10 @@ with sinking disabled. An array release never receives null.
   array once, bypasses never release it, and existing phis keep their values.
 - Given a phi of string handles wholly inside the allocating region, when all
   transitive readers borrow the handle, then sinking preserves those reads;
-  if an alias is consumed or escapes, retain the original placement.
+  if an alias is consumed or escapes, retain the original placement. Given a
+  mixed join selecting the handle on the allocating edge and a different value
+  on the bypass, retain the original phi and conditional cleanup. Given a
+  consuming LEN and a separate free, decline rather than risking a second free.
 - Given a consuming substring with a fresh uniquely used input, when sinking,
   then the producer consumes that input on the taken path and a separate
   conditional cleanup releases it on the bypass path.
