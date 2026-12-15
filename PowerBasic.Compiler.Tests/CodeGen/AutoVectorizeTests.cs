@@ -150,9 +150,24 @@ public sealed class AutoVectorizeTests {
 
   [Test]
   public void Compile_GivenNonVectorizableBody_ThenStaysScalar() {
-    // c(i) = a(i) + 1 is not the a(i) OP b(i) shape -> no MMX
-    var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", body: "c%(i%) = a%(i%) + 1"));
+    // The counter is not a loop-invariant scalar.
+    var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", body: "c%(i%) = a%(i%) + i%"));
     Assert.That(Count(image, 0x0F, 0xFD), Is.EqualTo(0));
+  }
+
+  [TestCase("+")]
+  [TestCase("-")]
+  [TestCase("AND")]
+  [TestCase("OR")]
+  [TestCase("XOR")]
+  [TestCase("*")]
+  public void Execute_GivenWordBroadcastWithTail_ThenMatchesScalar(string op) {
+    const string body = "c%(i%) = a%(i%) {0} 123";
+    var vectorized = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op, 103, body));
+    var scalar = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE OFF", op, 103, body));
+    Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
 
   /// <summary>
