@@ -6,7 +6,7 @@
 | **Stage** | Late native IR / emitter |
 | **Source** | `Ir/Passes/UnrolledLoadWidening.cs`, `IrMiddleEndPipeline.RunNativeModule`, `Backend/InstructionSelector.cs` — `SelectLoad` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80386` or later |
-| **Verified by** | `UnrolledLoadWideningTests` (packet shape, selection, legality, observable output) |
+| **Verified by** | `UnrolledLoadWideningTests` (unroll composition, packet shape, selection, legality, every dialect in both modes), `tests/diff/O0137.BAS` (PB oracle battery) |
 | **Related** | [O0136](O0136-adjacent-access-merging.md), [O0007](O0007-loop-unrolling.md), [O0153](O0153-swar-arithmetic.md) |
 
 ## The idea

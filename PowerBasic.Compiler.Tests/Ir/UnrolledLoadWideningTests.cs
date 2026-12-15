@@ -169,4 +169,38 @@ public sealed class UnrolledLoadWideningTests {
     }
     Assert.That(Run(true), Is.EqualTo(Run(false)));
   }
+
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Execute_GivenPortableWordLoop_ThenBothModesAgreeForEveryDialect(Dialect dialect) {
+    const string source = """
+      10 DIM A%(4), B%(4), C%(4)
+      20 FOR I% = 1 TO 4
+      30 READ A%(I%), B%(I%)
+      40 NEXT I%
+      50 FOR I% = 1 TO 4
+      60 C%(I%) = A%(I%) XOR B%(I%)
+      70 NEXT I%
+      80 FOR I% = 1 TO 4
+      90 PRINT C%(I%)
+      100 NEXT I%
+      110 END
+      120 DATA 1,2,3,4,5,6,7,8
+      """;
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var compiler = new CodeGenerator(model) { Optimize = optimize };
+      var image = compiler.EmitExecutable();
+      Assert.That(compiler.Errors, Is.Empty, string.Join("; ", compiler.Errors));
+      var execution = Cpu8086.Run(image);
+      Assert.That(execution.ExitCode, Is.Zero);
+      return execution.Output;
+    }
+    var faithful = Run(false);
+    Assert.That(faithful.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "3", "7", "3", "15" }));
+    Assert.That(Run(true), Is.EqualTo(faithful));
+  }
 }
