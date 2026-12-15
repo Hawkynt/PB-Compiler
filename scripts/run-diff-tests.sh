@@ -233,6 +233,10 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
 
     # --- genuine oracle: compile AND run inside DOSBox ----------------------
     cp "$t" "build/diff/$label/real/T.BAS"
+    # The shared encoding fixture uses END for compilers; interpreters must exit to DOS.
+    if [ "$name" = "ENCROUND" ] && [ -n "$interp" ]; then
+      sed 's/^140 END$/140 SYSTEM/' "$t" > "build/diff/$label/real/T.BAS"
+    fi
     rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE"
     {
       echo "[sdl]"
@@ -304,6 +308,29 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       fail=1
     fi
 
+    # O0301 must agree with the same vintage oracle in both native optimizer modes.
+    # Only the encoding fixtures need this extra lane; keep the rest of the corpus unchanged.
+    if [ "$name" = "ENCROUND" ] || [ "$name" = "O0301" ]; then
+      local od="build/diff/$label/ours" alternate=--optimize
+      [ "$dialect" = "pb36" ] && alternate=--no-optimize
+      rm -f "$od/RESULT.TXT" "$od/T.EXE"
+      if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "$alternate" "$od/T.BAS" -O "$od/T.EXE" > "$od/pbcout.txt" 2>&1; then
+        echo "FAIL  $label/$name ($alternate compile)"
+        sed 's/^/      /' "$od/pbcout.txt"
+        fail=1
+      elif ! run_dosbox "build/diff/$label/ours.conf" "$od" || [ ! -f "$od/RESULT.TXT" ]; then
+        echo "FAIL  $label/$name ($alternate EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$label/$name/$alternate" "$od" "build/diff/$label/ours.conf"
+        fail=1
+      elif diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") >/dev/null; then
+        echo "PASS  $label/$name ($alternate identical to genuine $label)"
+      else
+        echo "FAIL  $label/$name ($alternate output differs from genuine $label)"
+        { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
+        fail=1
+      fi
+    fi
+
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the
     # pb35 dialect WITH the optimizer on, still produces the genuine oracle's output - i.e. "fully
@@ -368,6 +395,7 @@ for dir in tests/diff/*/; do
   oracle="${!var:-tools/$dialect}"
   dtests=( "$dir"*.BAS "$dir"*.bas )
   [ ${#dtests[@]} -gt 0 ] || continue
+  dtests+=( tests/diff/ENCROUND.BAS )
   if [ -f "$oracle/PBC.EXE" ] \
      || { [ -f "$dir/oracle.conf" ] && [ -d "$oracle" ]; } \
      || { [ -f "$dir/oracle.interpreter" ] && [ -d "$oracle" ] && [ -n "$(ls -A "$oracle" 2>/dev/null)" ]; }; then
