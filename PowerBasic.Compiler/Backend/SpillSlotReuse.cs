@@ -51,7 +51,7 @@ internal static class SpillSlotReuse {
           return null;
         // A local CALL can enter another block without a new frame; this is not ordinary CFG flow.
         if (instruction.Opcode is MOpcode.Call or MOpcode.CallFar
-            && instruction.Operands.OfType<MOperand.LabelRef>().Any(label => labels.ContainsKey(label.Name)))
+            && instruction.Operands.OfType<MOperand.LabelRef>().Any(callee => labels.ContainsKey(callee.Name)))
           return null;
         var target = -1;
         if (instruction.Opcode is MOpcode.Jmp or MOpcode.Jcc
