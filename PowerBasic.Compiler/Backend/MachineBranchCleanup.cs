@@ -137,13 +137,25 @@ public static class MachineBranchCleanup {
     return made;
   }
 
-  /// <summary>
-  /// O0105: move a uniquely entered diagnostic/error arm behind the hot body. The machine CFG is
-  /// still symbolic here, so both near and short branch encodings are chosen by the assembler later.
-  /// Only move a closed block and never add a jump on the hot path, including under SIZE.
-  /// </summary>
+  /// <summary>O0105: move exclusive diagnostic/error arms behind the hot body.</summary>
   public static int SplitColdBlocks(X86MachineFunction function) {
     ArgumentNullException.ThrowIfNull(function);
+    return SplitColdBlocksCore(function, null);
+  }
+
+  /// <summary>
+  /// Move exclusive cold arms identified by normalized edge probabilities, without guessing
+  /// missing estimates. Branch encodings are chosen after placement by the assembler.
+  /// </summary>
+  public static int SplitColdBlocks(X86MachineFunction function,
+    IReadOnlyDictionary<(string Source, string Target), double> edgeProbabilities) {
+    ArgumentNullException.ThrowIfNull(function);
+    ArgumentNullException.ThrowIfNull(edgeProbabilities);
+    return SplitColdBlocksCore(function, edgeProbabilities);
+  }
+
+  private static int SplitColdBlocksCore(X86MachineFunction function,
+    IReadOnlyDictionary<(string Source, string Target), double>? probabilities) {
     if (function.Blocks.Count < 3 || function.AllInstructions.Any(instr =>
           instr.Opcode is MOpcode.InlineAsm or MOpcode.JmpIndirect
           || instr.Operands.Any(operand => operand is MOperand.BlockOffset or MOperand.BlockAddressTable)))
@@ -154,41 +166,68 @@ public static class MachineBranchCleanup {
     var incoming = blocks.SelectMany(block => block.Successors.Distinct())
       .GroupBy(label => label, StringComparer.Ordinal)
       .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
-    var candidates = new Dictionary<MBlock, MBlock>();
+    var positions = blocks.Select((block, index) => (block, index)).ToDictionary(x => x.block, x => x.index);
+    var heads = new Dictionary<MBlock, (MBlock Guard, MBlock Hot)>();
+    var coldBlocks = new HashSet<MBlock>();
     foreach (var guard in blocks) {
       if (guard.Successors is not [var first, var second] || first == second
           || !byLabel.TryGetValue(first, out var a) || !byLabel.TryGetValue(second, out var b))
         continue;
-      var aCold = IsDiagnosticArm(a);
-      var bCold = IsDiagnosticArm(b);
+      var armA = CollectArm(function, guard, a, b, byLabel, incoming, positions);
+      var armB = CollectArm(function, guard, b, a, byLabel, incoming, positions);
+      var (aCold, bCold) = probabilities is null
+        ? (IsDiagnosticArm(a) || armA.Any(IsDiagnosticArm), IsDiagnosticArm(b) || armB.Any(IsDiagnosticArm))
+        : EstimateColdEdges(probabilities, guard.Label, first, second);
       if (aCold == bCold)
         continue;
       var cold = aCold ? a : b;
       var hot = aCold ? b : a;
-      if (incoming.GetValueOrDefault(cold.Label) != 1 || blocks.IndexOf(cold) <= blocks.IndexOf(guard)
-          || cold.Successors.Contains(guard.Label) || FallsThrough(cold)
-          || NamedOutsideBranches(function, cold.Label) || !IsConditionalGuard(guard, cold, hot, blocks))
+      var region = aCold ? armA : armB;
+      if (region.Count == 0 || coldBlocks.Contains(guard) || coldBlocks.Contains(hot)
+          || region.Any(coldBlocks.Contains) || !IsConditionalGuard(guard, cold, hot, blocks))
         continue;
-      candidates.Add(cold, guard);
+      heads.Add(cold, (guard, hot));
+      coldBlocks.UnionWith(region);
     }
 
-    var moved = 0;
-    // Insert in reverse source order at the hot/cold boundary: neither group changes its internal order.
-    foreach (var cold in blocks.Where(candidates.ContainsKey).Reverse().ToArray()) {
-      var index = blocks.IndexOf(cold);
-      var lastHot = blocks.FindLastIndex(block => !candidates.ContainsKey(block));
-      if (index >= lastHot || FallsThrough(blocks[lastHot]))
-        continue;
-
-      var previous = blocks[index - 1];
-      if (FallsThrough(previous) && !TryRedirectColdFallthrough(previous, candidates[cold], cold, blocks[index + 1]))
-        continue;
-
-      blocks.RemoveAt(index);
-      blocks.Insert(lastHot, cold);
-      ++moved;
-    }
+    var lastHot = blocks.FindLastIndex(block => !coldBlocks.Contains(block));
+    var moved = blocks.Take(lastHot + 1).Count(coldBlocks.Contains);
+    if (moved == 0)
+      return 0;
+    List<MBlock> order = [.. blocks.Where(block => !coldBlocks.Contains(block)), .. blocks.Where(coldBlocks.Contains)];
+    if (!TryPreserveFallthroughs(blocks, order, heads))
+      return 0;
+    blocks.Clear();
+    blocks.AddRange(order);
     return moved;
+  }
+
+  private static List<MBlock> CollectArm(X86MachineFunction function, MBlock guard, MBlock start, MBlock other,
+    Dictionary<string, MBlock> byLabel, Dictionary<string, int> incoming, Dictionary<MBlock, int> positions) {
+    var region = new List<MBlock>();
+    var current = start;
+    var previous = guard;
+    while (!ReferenceEquals(current, other) && positions[current] > positions[previous]
+        && incoming.GetValueOrDefault(current.Label) == 1 && !FallsThrough(current)
+        && !NamedOutsideBranches(function, current.Label)) {
+      if (current.Successors.Contains(guard.Label))
+        return [];
+      region.Add(current);
+      if (current.Successors is not [var successor] || !byLabel.TryGetValue(successor, out var next))
+        break;
+      previous = current;
+      current = next;
+    }
+    return region;
+  }
+
+  private static (bool, bool) EstimateColdEdges(
+    IReadOnlyDictionary<(string Source, string Target), double> probabilities, string guard, string a, string b) {
+    if (!probabilities.TryGetValue((guard, a), out var p) || !probabilities.TryGetValue((guard, b), out var q)
+        || !double.IsFinite(p) || !double.IsFinite(q) || p is < 0 or > 1 || q is < 0 or > 1
+        || Math.Abs(p + q - 1) > 1e-9)
+      return (false, false);
+    return (p <= 0.2 && q >= 0.8, q <= 0.2 && p >= 0.8);
   }
 
   /// <summary>Only known runtime diagnostics are a static cold hint; two such arms are ambiguous.</summary>
@@ -212,14 +251,31 @@ public static class MachineBranchCleanup {
         || (target.Name == hot.Label && ReferenceEquals(blocks[next], cold)));
   }
 
-  private static bool TryRedirectColdFallthrough(MBlock previous, MBlock guard, MBlock cold, MBlock next) {
-    if (!ReferenceEquals(previous, guard)
-        || guard.Instructions is not [.., { Opcode: MOpcode.Jcc, Condition: { } condition } branch]
-        || branch.Operands is not [MOperand.LabelRef target] || target.Name != next.Label
-        || !guard.Successors.Contains(next.Label))
-      return false;
-    guard.Instructions[^1] = new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(cold.Label)],
-      branch.Effect, Inverted(condition), branch.Clobbers);
+  private static bool TryPreserveFallthroughs(List<MBlock> blocks, List<MBlock> order,
+    Dictionary<MBlock, (MBlock Guard, MBlock Hot)> heads) {
+    var positions = order.Select((block, index) => (block, index)).ToDictionary(x => x.block, x => x.index);
+    var rewrites = new List<(MBlock Block, MInstr Branch)>();
+    for (var i = 0; i < blocks.Count; ++i) {
+      var block = blocks[i];
+      if (!FallsThrough(block))
+        continue;
+      var oldNext = i + 1 < blocks.Count ? blocks[i + 1] : null;
+      var nextIndex = positions[block] + 1;
+      var newNext = nextIndex < order.Count ? order[nextIndex] : null;
+      if (ReferenceEquals(oldNext, newNext))
+        continue;
+      // Only invert a guard whose formerly cold fallthrough is replaced by its taken hot edge.
+      // Delay all mutations until every fallthrough has been checked.
+      if (oldNext is null || newNext is null || !heads.TryGetValue(oldNext, out var head)
+          || !ReferenceEquals(head.Guard, block) || !ReferenceEquals(head.Hot, newNext)
+          || block.Instructions is not [.., { Opcode: MOpcode.Jcc, Condition: { } condition } branch]
+          || branch.Operands is not [MOperand.LabelRef target] || target.Name != newNext.Label)
+        return false;
+      rewrites.Add((block, new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(oldNext.Label)],
+        branch.Effect, Inverted(condition), branch.Clobbers)));
+    }
+    foreach (var (block, branch) in rewrites)
+      block.Instructions[^1] = branch;
     return true;
   }
 
