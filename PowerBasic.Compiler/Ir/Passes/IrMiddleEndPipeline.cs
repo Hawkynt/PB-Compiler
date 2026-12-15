@@ -26,7 +26,7 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
+      bool narrowProvenWords = false, bool allowPhiThreadDuplication = true)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -108,7 +108,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzedWhen(optimizeForSpeed, "deadloop", (fn, _) => Conservative(() => DeadLoopElimination.Run(fn)))
     .InFunctionPhase(IrMiddleEndPhase.LateScalarCleanup)
     .AddAnalyzed("ifconv", (fn, _) => Conservative(() => IfConversion.Run(fn)))
-    .AddAnalyzed("simplifycfg", (fn, _) => Conservative(() => SimplifyCfg.Run(fn, !optimizeForSize)))
+    .AddAnalyzed("simplifycfg", (fn, _) => Conservative(() => SimplifyCfg.Run(fn, allowPhiThreadDuplication && !optimizeForSize)))
     .AddAnalyzed("tailrec", (fn, _) => Conservative(() => TailRecursion.Run(fn)))
     .AddAnalyzed("console-setters", ConsoleSetterCoalescing.Run)
     .AddAnalyzed("switchform", (fn, _) => Conservative(() => SwitchFormation.Run(fn)))
@@ -180,7 +180,7 @@ public static class IrMiddleEndPipeline {
       ? () => Standard(optimizeForSpeed,
           arithmeticCostModel: arithmeticCostModel,
           callCostModel: callCostModel ?? targetCost,
-          optimizeForSize: optimizeForSize,
+          allowPhiThreadDuplication: !optimizeForSize,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
           narrowProvenWords: minimumIntegerStorageBits <= 16)

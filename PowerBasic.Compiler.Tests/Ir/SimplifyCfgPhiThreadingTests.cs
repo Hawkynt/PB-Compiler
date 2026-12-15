@@ -143,4 +143,76 @@ public sealed class SimplifyCfgPhiThreadingTests {
       Assert.That(fn.AllInstructions.OfType<IrCondBr>().Count(), Is.EqualTo(2));
     });
   }
+
+  [Test]
+  public void Run_GivenSwitchAndUnknownPhiInput_ThenOnlyKnownEdgeIsThreaded() {
+    var fn = new IrFunction("f", IrType.I32, [
+      new IrArgument(IrType.I32, 0, "selector"), new IrArgument(IrType.I1, 1, "unknown")]);
+    var entry = fn.CreateBlock("entry");
+    var dynamic = fn.CreateBlock("dynamic");
+    var join = fn.CreateBlock("join");
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    var dispatch = new IrBuilder(entry).Switch(fn.Parameters[0], dynamic);
+    dispatch.AddCase(1, join);
+    dispatch.AddCase(2, join);
+    dispatch.AddCase(3, yes);
+    new IrBuilder(dynamic).Br(join);
+    var j = new IrBuilder(join);
+    var flag = j.Phi(IrType.I1);
+    flag.AddIncoming(IrBuilder.ConstBool(true), entry);
+    flag.AddIncoming(fn.Parameters[1], dynamic);
+    j.CondBr(flag, yes, no);
+    var y = new IrBuilder(yes);
+    var result = y.Phi(IrType.I32);
+    result.AddIncoming(IrBuilder.ConstI32(7), entry);
+    result.AddIncoming(IrBuilder.ConstI32(9), join);
+    y.Ret(result);
+    new IrBuilder(no).Ret(IrBuilder.ConstI32(11));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+
+    SimplifyCfg.Run(fn);
+
+    Assert.Multiple(() => {
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+      var rewritten = (IrSwitch)entry.Terminator!;
+      Assert.That(rewritten.TargetFor(1), Is.SameAs(rewritten.TargetFor(2)));
+      Assert.That(rewritten.TargetFor(1), Is.Not.SameAs(rewritten.TargetFor(3)));
+      Assert.That(rewritten.TargetFor(1).Successors.Single(), Is.SameAs(yes));
+      Assert.That(rewritten.DefaultTarget.Terminator, Is.InstanceOf<IrCondBr>());
+      Assert.That(yes.Phis.Single().IncomingBlocks, Has.Count.EqualTo(3));
+    });
+  }
+
+  [Test]
+  public void Run_GivenDivisionTheFolderDeclines_ThenItStillExecutesOnItsOriginalEdge() {
+    var fn = new IrFunction("f", IrType.I32, [new IrArgument(IrType.I1, 0, "c")]);
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var join = fn.CreateBlock("join");
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    new IrBuilder(entry).CondBr(fn.Parameters[0], join, left);
+    new IrBuilder(left).Br(join);
+    var j = new IrBuilder(join);
+    var divisor = j.Phi(IrType.I32);
+    divisor.AddIncoming(IrBuilder.ConstI32(0), entry);
+    divisor.AddIncoming(IrBuilder.ConstI32(2), left);
+    var quotient = j.SDiv(IrBuilder.ConstI32(10), divisor);
+    j.CondBr(j.Cmp(IrCmpPred.Eq, divisor, IrBuilder.ConstI32(0)), yes, no);
+    new IrBuilder(yes).Ret(quotient);
+    new IrBuilder(no).Ret(quotient);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+
+    SimplifyCfg.Run(fn);
+
+    Assert.Multiple(() => {
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+      var branch = (IrCondBr)entry.Terminator!;
+      var divide = fn.AllInstructions.OfType<IrBinary>().Single();
+      Assert.That(divide.Op, Is.EqualTo(IrBinaryOp.SDiv));
+      Assert.That(divide.Parent, Is.SameAs(branch.IfTrue));
+      Assert.That(IrPrinter.Print(fn), Does.Contain("ret i32 5"));
+    });
+  }
 }

@@ -25,10 +25,14 @@ namespace PowerBasic.Compiler.Ir;
 public sealed class IrCloner {
 
   private readonly Dictionary<IrValue, IrValue> _values;
+  private readonly Func<IrValue, IrValue> _map;
   private readonly Dictionary<IrBasicBlock, IrBasicBlock> _blocks = new(ReferenceEqualityComparer.Instance);
   private readonly List<(IrInstruction Source, IrInstruction Clone)> _cloned = [];
 
-  private IrCloner(Dictionary<IrValue, IrValue> seed) => this._values = seed;
+  private IrCloner(Dictionary<IrValue, IrValue> seed) {
+    this._values = seed;
+    this._map = this.Map;
+  }
 
   /// <summary>
   /// Clones <paramref name="source"/> blocks into <paramref name="into"/>, prefixing
@@ -123,7 +127,7 @@ public sealed class IrCloner {
         dstPhis[i].AddIncoming(this.Map(srcPhis[i].GetOperand(j)), this.MapBlock(srcPhis[i].IncomingBlocks[j]));
   }
 
-  private IrInstruction CloneInstruction(IrInstruction inst) => CloneScalar(inst, this.Map) ?? (inst switch {
+  private IrInstruction CloneInstruction(IrInstruction inst) => CloneScalar(inst, this._map) ?? (inst switch {
     IrAlloca a => new IrAlloca(a.Allocated) { Count = a.Count, IsSourceVariable = a.IsSourceVariable },
     IrLoad l => new IrLoad(l.Type, this.Map(l.Pointer)),
     IrStore s => new IrStore(this.Map(s.Value), this.Map(s.Pointer)),

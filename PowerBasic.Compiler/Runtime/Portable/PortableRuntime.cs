@@ -84,7 +84,7 @@ public static partial class PortableRuntime {
       if (cleanUp)
         foreach (var function in this._defined) {
           Mem2Reg.Run(function);
-          SimplifyCfg.Run(function);
+          SimplifyCfg.Run(function, allowDuplication: false);
           Dce.Run(function);
         }
       var errors = IrVerifier.Verify(module);
