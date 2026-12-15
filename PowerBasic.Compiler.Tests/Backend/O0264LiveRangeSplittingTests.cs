@@ -42,7 +42,7 @@ public sealed class O0264LiveRangeSplittingTests {
       new SelectionTarget(Optimize: optimize, OptimizeSpeed: true, CpuLevel: cpu), out var reason);
 
     Assert.That(allocation, Is.Not.Null, reason);
-    Assert.That(function.AllInstructions.Count(i => IsLoad(i, 3)), Is.EqualTo(2));
+    AssertExistingSpillShape(function);
   }
 
   [Test]
@@ -95,7 +95,7 @@ public sealed class O0264LiveRangeSplittingTests {
 
     Assert.That(allocation, Is.Not.Null, reason);
     Assert.That(function.HasErrorHandler, Is.True);
-    Assert.That(function.AllInstructions.Count(i => IsLoad(i, 3)), Is.EqualTo(2));
+    AssertExistingSpillShape(function);
   }
 
   [Test]
@@ -161,6 +161,24 @@ public sealed class O0264LiveRangeSplittingTests {
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     return image;
+  }
+
+  private static void AssertExistingSpillShape(X86MachineFunction function) {
+    var instructions = function.Blocks[0].Instructions;
+    var at = instructions.FindIndex(i => i.Opcode == MOpcode.Call);
+    var before = instructions.Take(at).ToList();
+    var after = instructions.Skip(at + 1).ToList();
+    Assert.That(function.StackSlots, Is.EqualTo(new[] { 2, 2, 2, 2 }));
+    // The existing spiller saves each definition, including the read-modify-write ADD,
+    // which must reload the previous definition before it can update the spill cell.
+    Assert.That(before.Count(i => IsStore(i, 3)), Is.EqualTo(2));
+    Assert.That(before.Count(i => IsLoad(i, 3)), Is.EqualTo(1));
+    Assert.That(after.Count(i => IsLoad(i, 3)), Is.EqualTo(2));
+    var reloads = after.Where(i => IsLoad(i, 3))
+      .Select(i => ((MOperand.Register)i.Operands[0]).Reg).ToArray();
+    Assert.That(reloads.Select(r => r.VirtualId), Is.Unique);
+    Assert.That(after.Where(i => IsStore(i, 1) || IsStore(i, 2))
+      .Select(i => ((MOperand.Register)i.Operands[1]).Reg), Is.EqualTo(reloads));
   }
 
   private static X86MachineFunction CreateFunction(MOpcode call, MRegSize size, int bytes) {
