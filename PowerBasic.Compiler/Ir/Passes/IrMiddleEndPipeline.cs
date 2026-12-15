@@ -294,7 +294,8 @@ public static class IrMiddleEndPipeline {
       bool enableFpLookupTables = false,
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
-      bool portableRuntime = false) {
+      bool portableRuntime = false,
+      bool prepareScatterStores = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (IrExtendedTypes.Find(module) is not null) {
@@ -307,6 +308,14 @@ public static class IrMiddleEndPipeline {
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
           recoverIntegerArithmetic: recoverIntegerArithmetic)
       : Legalize();
+
+    // Recognize dword scatter before scalar storage narrowing and induction rewriting
+    // destroy the original memory layout. Canonicalization supplies the same SSA contract
+    // used by the late native matcher; the prefix call is an opaque memory effect.
+    if (optimize && optimizeForSpeed && prepareScatterStores) {
+      Legalize(recoverIntegerArithmetic).RunOnModule(module);
+      ScatterStores.Run(module);
+    }
 
     if (parallelLoops) {
       foreach (var function in module.Functions)

@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented (AVX-512F, native x86 LONG stores) |
 | **Stage** | Emitter |
-| **Source** | `Ir/Analysis/ScatterLoopAnalysis.cs`, `Backend/X86Native/X86NativeCompiler.Function.cs`, `Backend/X86Native/X86Assembler.cs` |
+| **Source** | `Ir/Analysis/ScatterLoopAnalysis.cs`, `Ir/Passes/ScatterStores.cs`, `Backend/X86Native/X86NativeCompiler.Function.cs`, `Backend/X86Native/X86Assembler.cs` |
 | **Tests** | `PowerBasic.Compiler.Tests/Backend/ScatterStoresTests.cs` |
 | **Related** | [O0151](O0151-gather-scatter.md), [O0172](O0172-loop-dependence-analysis.md) |
 | **Split from** | [O0151](O0151-gather-scatter.md) |
@@ -58,6 +58,10 @@ FOR i& = 0 TO 63
   dst&(idx&(i&)) = src&(i&)
 NEXT
 ```
+
+Recognition runs on canonical SSA before scalar storage narrowing can change the LONG array layout.
+A native-only, conservatively effectful prefix call returns either the original start or the first
+unprocessed index; the ordinary scalar loop remains responsible for everything thereafter.
 
 The existing INTEGER example remains scalar. The preflight is intentionally conservative: it
 accepts a monotone sparse index stream, not every possible permutation. Since the flat native

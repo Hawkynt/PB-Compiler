@@ -207,7 +207,8 @@ public sealed class ScatterStoresTests {
     try {
       var executable = Path.Combine(work.FullName, "prog");
       File.WriteAllBytes(executable, ElfWriter.Executable(program));
-      File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+      if (OperatingSystem.IsLinux())
+        File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
       using var process = Process.Start(new ProcessStartInfo(executable) {
         RedirectStandardOutput = true, UseShellExecute = false,
       })!;
