@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (no benefit before a pipelined target) |
+| **Status** | ✅ Implemented (exact counted integer reductions; target-gated) |
 | **Stage** | Mid-end |
+| **Source** | [`MultipleAccumulators`](../../PowerBasic.Compiler/Ir/Passes/MultipleAccumulators.cs), `TargetCost`, `IrMiddleEndPipeline` |
+| **Tests** | [`ParallelReductionTests`](../../PowerBasic.Compiler.Tests/Ir/ParallelReductionTests.cs) |
 | **Related** | [O0119](O0119-reduction-recognition.md), [O0121](O0121-reduction-tree-balancing.md), [O0126](O0126-unroll-and-jam.md) |
 
 ## The idea
@@ -31,8 +33,9 @@ NEXT
 
 ## Today
 
-One accumulator in DI, one add per iteration — which is optimal on an 8086,
-where the add is not pipelined and nothing overlaps.
+On 8086–486 the original single accumulator remains. On Pentium-class native
+SPEED targets the late middle end splits eligible scalar reductions after packed
+vectorization and before address induction.
 
 ## Specification (target-gated)
 
