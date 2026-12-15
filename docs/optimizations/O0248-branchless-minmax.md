@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — the `MIN`/`MAX`/`MIN%`/`MAX%` intrinsics with all-INTEGER **or** all-LONG arguments fold with a signed compare (16-bit over AX, 32-bit over DX:AX) of any arity, and a hand-written `IF a > b THEN m = a ELSE m = b` diamond is recognized and folded to the same integer code; the true branchless (`CMOV`/mask) forms remain |
+| **Status** | 🟡 Partial — scalar word/LONG carry-mask and CMOV selection, native P6 x87 FCMOV selection implemented; source spelling and oracle verification outstanding |
 | **Stage** | Emitter |
+| **Source** | [Instruction selector](../../PowerBasic.Compiler/Backend/InstructionSelector.Idioms.cs), [machine emitter](../../PowerBasic.Compiler/Backend/MachineEmitter.cs) |
+| **Tests** | [BranchlessMinMaxTests](../../PowerBasic.Compiler.Tests/Backend/BranchlessMinMaxTests.cs) |
 | **Related** | [O0108](O0108-branchless-select.md), [O0119](O0119-reduction-recognition.md), [O0257](O0257-vector-minmax.md) |
 | **Split from** | [O0108](O0108-branchless-select.md) |
 
@@ -25,7 +27,7 @@ DIM a%, b%, m%
 IF a% > b% THEN m% = a% ELSE m% = b%
 ```
 
-## Now
+## Earlier implementation (direct emitter)
 
 The `MIN`/`MAX`/`MIN%`/`MAX%` intrinsics, when every argument and the result are
 `INTEGER`, fold with a signed integer compare rather than the x87 path they used
@@ -71,20 +73,9 @@ and off) in the battery.
 
 ## Still planned
 
-- The `SELECT`/ternary spellings of the same idiom.
-- The **true branchless** forms: `CMOVcc` on a 686 (encoding-verified only — DOSBox
-  has no `CMOV`) and the 8086 carry-mask blend, chosen by the
-  [O0174](O0174-target-cost-models.md) cost model (`PreferBranchless`), which keeps
-  the compare-and-branch on the predictor-less early parts where it already wins.
-- The `LONG`/`SINGLE`/`DOUBLE` argument forms, and packed `PMAXSW`/`PMINSW` in a
-  vector loop ([O0257](O0257-vector-minmax.md)).
-
-## What it needs
-
-- A recognizer over the `IF`/`SELECT`/ternary spellings of the same idiom.
-- Profitability: on an 8086 a predictable branch beats mask arithmetic, so the
-  cost model decides ([O0174](O0174-target-cost-models.md)).
-- Signed versus unsigned selection, and the `-32768` edge for the negated forms.
+- Source-level verification of SELECT CASE and ternary forms, and output comparison against the oracle across dialects and optimization modes.
+- Packed PMAXSW/PMINSW reduction lowering is tracked separately in [O0257](O0257-vector-minmax.md).
+- Native P6 execution is not covered by the DOSBox oracle.
 
 ## Routed backend specification
 
@@ -100,7 +91,7 @@ The current implementation lives in `IrLowering.LowerMinMax` and
   when optimization is disabled, the cost model declines, or SIZE is selected.
 - **Must:** select CMP/CMOVcc on P6, without an immediate CMOV source; before
   P6 use a carry-derived mask where the model approves. A signed carry comparison
-  biases both words by XOR 8000h before the unsigned comparison. Never infer signed
+  biases both operands by XOR 8000h (word) or 80000000h (LONG) before the unsigned comparison. Never infer signed
   order from the sign of a wrapping subtraction.
 - **Should:** extend the same rule to LONG and eligible SELECT CASE / conditional
   expression spellings, using the existing IR and preserving evaluation order.
@@ -121,4 +112,9 @@ The current implementation lives in `IrLowering.LowerMinMax` and
 - Given a non-min/max select, then this rule does not alter it.
 
 Instruction semantics reference: Intel SDM, [CMOVcc](https://intel.github.io/SDM/instruction/CMOVcc.html),
-CMP and SBB. No external implementation code is reused.
+CMP, SBB and FCMOVcc. No external implementation code is reused.
+
+The routed selector uses the same min/max predicate and operand order for native
+x87 FCMOV as the existing branching comparison; the result remains in the x87
+format. Software-x87 and unprofitable targets retain the previous lowering.
+Draft CI has skipped the Smoke jobs; the new tests have not yet been executed.
