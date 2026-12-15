@@ -37,9 +37,9 @@ One byte load, one `XOR`, one byte store per element.
 ## With optimization
 
 ```asm
-    mov     ax, [si]         ; two bytes
-    xor     ax, [di]         ; both lanes at once, no correction needed
-    mov     [bx], ax
+    mov     ax, [bx]         ; two bytes
+    xor     ax, [si]         ; both lanes at once, no correction needed
+    mov     [di], ax
 ```
 
 Two elements per iteration on an 8086; four under `$CPU 80386`. The actual
@@ -55,6 +55,10 @@ CX = count); it returns after processing the scalar remainder.
 - A proven affine byte offset across the entire trip, within ordinary near
   byte storage. Unaligned x86 accesses are legal; the scalar tail prevents over-read.
   Shifted overlapping source/destination ranges remain scalar.
+- PowerBASIC's promotion of byte addition/subtraction to floating point is
+  recognized only for two exactly converted byte inputs and an immediate rounded
+  byte store. These integer-valued results fit the floating significand and
+  the native store's low-byte semantics; arbitrary floating operations stay scalar.
 - Byte-order care: the low lane is the low address, so the packed result must be
   stored back in the same orientation.
 

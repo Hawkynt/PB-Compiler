@@ -9,11 +9,25 @@ public static partial class PackedLoopVectorization {
       return null;
     var operation = store.Value is IrCast { Op: IrCastOp.Trunc, Value: IrBinary narrowed }
       ? narrowed : store.Value as IrBinary;
-    if (operation is null || !operation.Type.IsInteger || operation.Type.Bits < 8
-        || ByteLoad(operation.Lhs) is not { } left)
+    var floating = store.Value is IrCast {
+      Op: IrCastOp.FPToUIRound or IrCastOp.FPToSIRound,
+      Value: IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } sum,
+    } && sum.Type.IsIeeeFloat && sum.Type.Bits >= 32;
+    if (floating)
+      operation = (IrBinary)((IrCast)store.Value).Value;
+    if (operation is null || !floating && (!operation.Type.IsInteger || operation.Type.Bits < 8))
       return null;
-    var right = ByteLoad(operation.Rhs);
+    // PB promotes byte +/- to floating point before rounding into byte storage.
+    // The two converted byte values and their sum/difference are exact (at most
+    // 510 in magnitude), including negative results. The native rounding store
+    // keeps the low byte, which is exactly the modular lane operation.
+    var left = floating ? FloatByteLoad(operation.Lhs) : ByteLoad(operation.Lhs);
+    var right = floating ? FloatByteLoad(operation.Rhs) : ByteLoad(operation.Rhs);
+    if (left is null)
+      return null;
     var kernel = operation.Op switch {
+      IrBinaryOp.FAdd when floating && right is not null => "rt_packed8_add",
+      IrBinaryOp.FSub when floating && right is not null => "rt_packed8_sub",
       IrBinaryOp.Add when right is not null => "rt_packed8_add",
       IrBinaryOp.Sub when right is not null => "rt_packed8_sub",
       IrBinaryOp.And when right is not null => "rt_packed8_and",
@@ -46,6 +60,10 @@ public static partial class PackedLoopVectorization {
     }
     return new(preheader, body, exit, counter, trip, exitValue, kernel, c, a, b);
   }
+
+  private static IrLoad? FloatByteLoad(IrValue value)
+    => value is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP, Value: var integer }
+      ? ByteLoad(integer) : null;
 
   private static IrLoad? ByteLoad(IrValue value) {
     while (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast

@@ -20,7 +20,7 @@ public sealed class SwarPackedArithmeticExecutionTests {
     var packed = Compile(Program(cpu, "SPEED", expression));
     var scalar = Compile(Program(cpu, "OFF", expression));
     Assert.That(Calls(packed.Generator), Does.Contain("rt_packed8_" + kernel),
-      "the optimized program must exercise the packed kernel");
+      "the optimized program must exercise the packed kernel:\n" + IrPrinter.Print(packed.Generator.BackendModuleForTesting!));
     Assert.That(Calls(scalar.Generator), Does.Not.Contain("rt_packed8_" + kernel));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(packed.Image)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.Run(scalar.Image))));

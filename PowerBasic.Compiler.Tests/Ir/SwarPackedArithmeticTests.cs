@@ -36,6 +36,16 @@ public sealed class SwarPackedArithmeticTests {
       Is.EqualTo("rt_packed8_add"));
   }
 
+  [TestCase(IrBinaryOp.FAdd, "add")]
+  [TestCase(IrBinaryOp.FSub, "sub")]
+  public void Run_GivenPowerBasicFloatingPromotion_ThenPacksExactRoundedBytes(IrBinaryOp operation, string name) {
+    var function = Loop(operation, floating: true);
+    Assert.That(PackedLoopVectorization.Run(function, 0, enableSwar: true), Is.EqualTo(1));
+    Assert.That(((IrFunction)function.AllInstructions.OfType<IrCall>().Single().Callee).Name,
+      Is.EqualTo("rt_packed8_" + name));
+    Assert.That(IrVerifier.Verify(function.Module!), Is.Empty);
+  }
+
   [Test]
   public void Run_GivenNoSwarGate_ThenDoesNotSelectByteKernel() {
     Assert.That(PackedLoopVectorization.Run(Loop(IrBinaryOp.Xor), 0), Is.Zero);
@@ -67,7 +77,7 @@ public sealed class SwarPackedArithmeticTests {
 
   private static IrFunction Loop(IrBinaryOp operation, int destinationOffset = 0,
       int sourceOffset = 0, int trip = 9, bool alias = false, bool unary = false,
-      bool promoted = false, bool nonlinear = false) {
+      bool promoted = false, bool nonlinear = false, bool floating = false) {
     var module = new IrModule("swar");
     var a = module.AddGlobal(new IrGlobalVariable("a", IrType.U8) { Count = 11 });
     var b = module.AddGlobal(new IrGlobalVariable("b", IrType.U8) { Count = 11 });
@@ -94,7 +104,13 @@ public sealed class SwarPackedArithmeticTests {
       left = loop.ZExt(left, IrType.I16);
       right = unary ? IrBuilder.ConstInt(IrType.I16, -1) : loop.ZExt(right, IrType.I16);
     }
+    if (floating) {
+      left = loop.Cast(IrCastOp.UIToFP, left, IrType.F80);
+      right = loop.Cast(IrCastOp.UIToFP, right, IrType.F80);
+    }
     IrValue result = loop.Binary(operation, left, right);
+    if (floating)
+      result = loop.Cast(IrCastOp.FPToUIRound, result, IrType.U8);
     if (promoted)
       result = loop.Trunc(result, IrType.U8);
     loop.Store(result, At(c, destinationOffset));
