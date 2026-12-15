@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Emitter / assembler |
 | **Source** | `Backend/MachineBranchCleanup.cs` (post-allocation arm placement) |
-| **Verified by** | `ConditionalBranchInversionTests`; `ConditionalBranchInversionExecutionTests` |
+| **Verified by** | `ConditionalBranchInversionTests`; `ConditionalBranchInversionExecutionTests`; `tests/diff/O0094.BAS` |
 | **Gate** | Optimized x86-16 machine functions |
 | **Related** | [O0041](O0041-branch-layout.md), [O0093](O0093-jump-threading.md), [O0104](O0104-block-placement.md) |
 
@@ -83,7 +83,8 @@ short encoding.
 - Given shared or address-taken arm labels, opaque assembly, an unsupported
   control-flow shape or no improvement, then no inversion is made.
 - Given a BASIC program exercising both outcomes, optimized and faithful
-  execution must have byte-identical observable output in each compiling dialect.
+  execution must have byte-identical observable output in each dialect supported by the compiler's execution harness. The vintage
+  PB35/PB36 differential battery also exercises the diamond via `tests/diff/O0094.BAS`.
 
 ## References
 
