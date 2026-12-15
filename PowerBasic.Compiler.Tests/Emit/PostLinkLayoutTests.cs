@@ -213,6 +213,29 @@ public sealed class PostLinkLayoutTests {
     });
   }
 
+  [Test]
+  public void Plan_GivenPreservedDispatch_ThenItsEdgesCannotEarnFallThroughWeight() {
+    var unit = new PbuFile { Name = "SWITCH", Code = new byte[4] };
+    unit.Fragments.Add(new("Work", 0, 0, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, [1, 2, 3]));
+    unit.Fragments.Add(new("Work", 1, 1, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Work", 2, 2, 1, 1, PbuFragmentControlKind.Unconditional, 3, -1, 0, [3]));
+    unit.Fragments.Add(new("Work", 3, 3, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    var profile = new PostLinkProfile();
+    profile.AddEdgeCount(new("Work", 0), new("Work", 2), 100);
+    profile.AddEdgeCount(new("Work", 2), new("Work", 3), 10);
+
+    var order = PostLinkLayoutPlanner.Plan(unit, profile, out var statistics);
+    var score = statistics.Single();
+
+    Assert.Multiple(() => {
+      Assert.That(order, Is.Empty);
+      Assert.That(score.TotalWeight, Is.EqualTo((UInt128)110));
+      Assert.That(score.OriginalWeight, Is.EqualTo((UInt128)10));
+      Assert.That(score.SelectedWeight, Is.EqualTo((UInt128)10));
+      Assert.That(score.SelectedRatio, Is.EqualTo(10d / 110));
+    });
+  }
+
   private static PbuFile DiamondUnit() {
     var unit = new PbuFile { Name = "DIAMOND" };
     unit.Code = [0x90, 0x74, 0x03, 0x91, 0xEB, 0x01, 0x92, 0xC3];
