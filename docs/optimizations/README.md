@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -194,7 +194,7 @@ Conventions used on every page:
 | ⬜ | [O0124](O0124-loop-tiling.md) | Loop tiling |
 | ⬜ | [O0125](O0125-loop-skewing.md) | Loop skewing |
 | ⬜ | [O0126](O0126-unroll-and-jam.md) | Unroll and jam |
-| ⬜ | [O0127](O0127-loop-interleaving.md) | Loop interleaving |
+| ✅ | [O0127](O0127-loop-interleaving.md) | Loop interleaving |
 | ⬜ | [O0128](O0128-software-pipelining.md) | Software pipelining |
 | 🟡 | [O0129](O0129-unroll-factor-cost-model.md) | Unroll factor by cost model |
 | 🟡 | [O0130](O0130-trip-count-versioning.md) | Trip-count versioning |

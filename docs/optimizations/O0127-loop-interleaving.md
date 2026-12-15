@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Mid-end + scheduler |
+| **Status** | ✅ Implemented (pairwise independent scalar loads in full and runtime unrolls) |
+| **Stage** | Mid-end, before instruction selection and scheduling |
+| **Source** | `Ir/Passes/LoopInterleaving.cs`, `Ir/Passes/LoopUnroll.cs`, `CodeGen/TargetCost.cs` |
+| **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80486` or later |
+| **Verified by** | `LoopInterleavingTests`, `IrPassObservableEquivalenceTests.Interleave_GivenIndependentArrayIterations_ThenTheProgramStillPrintsTheSame` (CI validation pending) |
 | **Related** | [O0038](O0038-instruction-scheduling.md), [O0126](O0126-unroll-and-jam.md), [O0128](O0128-software-pipelining.md) |
 
 ## The idea
@@ -28,33 +31,42 @@ which hides its latency without changing what is computed.
 ## Applies to
 
 ```basic
+$CPU 80486
 $OPTIMIZE SPEED
-DIM i%, a%(0 TO 999), b%(0 TO 999)
-FOR i% = 0 TO 999
+DIM i%, a%(0 TO 7), b%(0 TO 7)
+FOR i% = 0 TO 7
   b%(i%) = a%(i%) * 3
 NEXT
 ```
 
-## Today
+## Before
 
 Unrolling ([O0007](O0007-loop-unrolling.md)) emits N sequential copies; the
 assembler-level scheduler ([O0038](O0038-instruction-scheduling.md)) can then
 reorder within a window, but only if the copies are adjacent, fixup-free and
 label-free.
 
-## Planned
+## Now
 
-The unroller itself emits the interleaved order, so the scheduler starts from a
-good arrangement instead of having to discover it.
+The unroller schedules adjacent copies in pairs, moving the second read and
+its address preparation immediately after the first read. A required integer
+counter advance can move with the address; SSA def-use order and typed alias
+analysis constrain every moved operation. All stores stay in their original
+order. Later CFG simplification and instruction selection see the interleaved
+order without needing to rediscover the iteration relationship.
 
-## What it needs
+The target cost model ([O0174](O0174-target-cost-models.md)) enables this only
+for SPEED on 486 and newer targets. At most two load results and eight moved
+instructions are admitted per pair; an odd final copy stays sequential.
 
-- Unrolling and scheduling to cooperate: the unroller knows the copies are
-  independent, which the byte-level scheduler has to re-derive.
-- **A target where loads have latency to hide.** On an 8086 the bus is the
-  bottleneck and there is no overlap to win; from the 486 onward there is. This
-  is a cost-model decision ([O0174](O0174-target-cost-models.md)).
-- Register pressure: interleaving N copies needs N live values at once.
+## Limits
+
+Only loops already accepted by O0007/O0063 are eligible. Long constant-trip
+loops outside the unroller's budget, multi-load bodies, opaque or far memory,
+and any potentially aliasing crossed store stay sequential. Profile-guided
+specialization and software pipelining are not changed. The SSA schedule
+exposes instruction-level parallelism; actual hardware latency and register
+allocation effects require measurement on the target.
 
 
 ## Implementation contract
