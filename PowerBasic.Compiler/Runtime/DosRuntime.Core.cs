@@ -270,6 +270,7 @@ public sealed partial class DosRuntime {
     ("packed16_compare", this.EmitPacked16Compare),
     ("packed16_minmax", this.EmitPacked16MinMax),
     ("packed16_abs", this.EmitPacked16Abs),
+    ("packed16_count", this.EmitPacked16Count),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),
     ("strviews", this.EmitStringViewProcedures),
