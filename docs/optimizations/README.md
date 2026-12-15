@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -202,7 +202,7 @@ Conventions used on every page:
 | ⬜ | [O0132](O0132-compile-time-loop-evaluation.md) | Compile-time loop evaluation |
 | ⬜ | [O0133](O0133-loop-prefix-evaluation.md) | Loop prefix evaluation |
 | ⬜ | [O0134](O0134-recurrence-shortening.md) | Recurrence shortening & closed forms |
-| ⬜ | [O0135](O0135-loop-phi-constants.md) | Loop-phi constants |
+| ✅ | [O0135](O0135-loop-phi-constants.md) | Loop-phi constants |
 | ⬜ | [O0136](O0136-adjacent-access-merging.md) | Adjacent access merging |
 | ⬜ | [O0137](O0137-load-widening.md) | Load widening across iterations |
 | ⬜ | [O0138](O0138-overlapping-load-combining.md) | Overlapping loads combined |

@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
+| **IR** | `Ir/Passes/Sccp.cs`, `Ir/Passes/RangeCheckElim.cs`, `Ir/Passes/SimplifyCfg.cs` (existing production pipeline) |
+| **Tests** | `LoopPhiConstantsTests`, `SccpTests`, `tests/diff/**/O0135.BAS` (historical oracles; execution requires their toolchains) |
 | **Stage** | SSA mid-end |
 | **Related** | [O0017](O0017-sccp.md), [O0114](O0114-loop-unswitching.md), [O0002](O0002-dead-code-elimination.md) |
 
