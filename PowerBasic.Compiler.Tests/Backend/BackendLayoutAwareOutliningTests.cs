@@ -66,8 +66,16 @@ public sealed class BackendLayoutAwareOutliningTests {
     var result = Cpu8086.Run(actual.Image);
     Assert.Multiple(() => {
       Assert.That((result.Output, result.ExitCode), Is.EqualTo(("cold\r\npath\r\ntaken\r\ndone\r\n", 0)));
-      Assert.That(actual.Generator.LayoutOutliningTrialCountForTesting,
-        optimize ? Is.GreaterThan(0) : Is.Zero);
+      if (optimize) {
+        Assert.That(actual.Generator.LayoutOutliningTrialCountForTesting, Is.GreaterThan(0));
+        Assert.That(actual.Generator.BackendGeneratedRoutedNames, Has.Some.StartsWith("Probe__cold_"),
+          "the final artifact must retain the outlined region, not merely attempt it");
+        Assert.That(actual.Generator.GetLayoutSpanForTesting("Probe") is { } span
+          && span.FitsEveryPhase(16), Is.True, "measure the final caller, after relaxation");
+      } else {
+        Assert.That(actual.Generator.LayoutOutliningTrialCountForTesting, Is.Zero);
+        Assert.That(actual.Generator.BackendGeneratedRoutedNames, Has.None.StartsWith("Probe__cold_"));
+      }
     });
   }
 }
