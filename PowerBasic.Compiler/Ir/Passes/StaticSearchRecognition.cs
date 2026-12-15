@@ -76,7 +76,7 @@ public static class StaticSearchRecognition {
         continue;
 
       // Reverse a descending traversal into ascending key order without renumbering its hits.
-      if (keys.Length >= _MIN_BINARY_KEYS && keys.Zip(keys.Skip(1)).All(pair => pair.First > pair.Second)) {
+      if (keys.Length >= _MIN_BINARY_KEYS && StrictlyDescending(keys)) {
         Array.Reverse(keys);
         Array.Reverse(indices);
       }
@@ -292,6 +292,13 @@ public static class StaticSearchRecognition {
   private static bool StrictlySorted(long[] values) {
     for (var i = 1; i < values.Length; ++i)
       if (values[i - 1] >= values[i])
+        return false;
+    return true;
+  }
+
+  private static bool StrictlyDescending(long[] values) {
+    for (var i = 1; i < values.Length; ++i)
+      if (values[i - 1] <= values[i])
         return false;
     return true;
   }
