@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -15,7 +16,7 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class LoopAlignmentTests {
 
-  private static (byte[] Image, int PaddingBytes) Compile(string source, bool optimize = true) {
+  private static (byte[] Image, int LoopPaddingBytes, int TotalPaddingBytes, IrFunction Main) Compile(string source, bool optimize = true) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
@@ -23,9 +24,9 @@ public sealed class LoopAlignmentTests {
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     Assert.That(generator.BackendRoutedNames, Does.Contain("main"), "the alignment test must exercise routed code");
-    if (generator.BackendModuleForTesting is { } module)
-      TestContext.WriteLine(IrPrinter.Print(module));
-    return (exe, generator.CodeAlignmentPaddingForTesting);
+    var main = generator.BackendModuleForTesting!.Functions.Single(function => function.Name == "main");
+    TestContext.WriteLine(IrPrinter.Print(main));
+    return (exe, generator.LoopAlignmentPaddingForTesting, generator.CodeAlignmentPaddingForTesting, main);
   }
 
   // a CALL in the loop body keeps it off every register-resident / closed-form fast path,
@@ -39,22 +40,23 @@ public sealed class LoopAlignmentTests {
   public void Compile_GivenNopValuedImmediate_ThenDoesNotCountItAsAlignment() {
     var image = Compile("! MOV AX, 144\nEND\n");
     Assert.That(image.Image, Does.Contain((byte)0x90), "the immediate deliberately contains the NOP byte value");
-    Assert.That(image.PaddingBytes, Is.Zero, "operand bytes are not alignment instructions");
+    Assert.That(image.TotalPaddingBytes, Is.Zero, "operand bytes are not alignment instructions");
+    Assert.That(image.LoopPaddingBytes, Is.Zero);
   }
 
   [Test]
   public void Compile_GivenLoopWithCpu586AndSpeed_ThenLoopTopNopPadded() {
-    // $CPU 80586 has no procedure-entry alignment (that is 486-only), so this isolates the loop-top pad
+    // Both 486 and later CPUs can align procedure entries; count only the loop-top pad.
     var aligned = Compile("$CPU 80586\n$OPTIMIZE SPEED\n" + _LOOP);
     var noSpeed = Compile("$CPU 80586\n" + _LOOP);
     Assert.Multiple(() => {
-      Assert.That(aligned.PaddingBytes, Is.GreaterThan(0), "the loop top is NOP-padded under 586 + SPEED");
-      Assert.That(aligned.PaddingBytes, Is.GreaterThan(noSpeed.PaddingBytes), "alignment is a SPEED-gated tradeoff");
+      Assert.That(aligned.LoopPaddingBytes, Is.GreaterThan(0), "the loop top is NOP-padded under 586 + SPEED");
+      Assert.That(aligned.LoopPaddingBytes, Is.GreaterThan(noSpeed.LoopPaddingBytes), "alignment is a SPEED-gated tradeoff");
     });
   }
 
   [Test]
-  public void Compile_GivenShortBasicLoopWithCpu586AndSpeed_ThenNoPaddingAndSameOutput() {
+  public void Compile_GivenUnrolledShortBasicLoopWithCpu586AndSpeed_ThenNoLoopPaddingAndSameOutput() {
     var source = "$CPU 80586\n$OPTIMIZE SPEED\n" + _LOOP
       .Replace("TO 100", "TO 3", StringComparison.Ordinal)
       .Replace("NEXT\nEND\n", "NEXT\nPRINT i%\nEND\n", StringComparison.Ordinal);
@@ -64,8 +66,31 @@ public sealed class LoopAlignmentTests {
     var faithfulRun = Cpu8086.Run(faithful.Image);
 
     Assert.Multiple(() => {
-      Assert.That(optimized.PaddingBytes, Is.Zero, "a three-trip loop does not need padding");
-      Assert.That(faithful.PaddingBytes, Is.Zero, "the optimizer gate is unchanged");
+      Assert.That(new IrAnalysisManager(optimized.Main).Get(IrAnalyses.Loops).Loops, Is.Empty,
+        "the three-trip call loop is fully unrolled");
+      Assert.That(optimized.LoopPaddingBytes, Is.Zero, "an unrolled loop has no loop-top padding");
+      Assert.That(faithful.LoopPaddingBytes, Is.Zero, "the optimizer gate is unchanged");
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(faithfulRun.ExitCode, Is.Zero);
+      Assert.That(faithfulRun.Output.Trim(), Is.EqualTo("4"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(faithfulRun.Output));
+    });
+  }
+
+  [Test]
+  public void Compile_GivenSurvivingShortBasicDelayLoop_ThenNoLoopPaddingAndSameOutput() {
+    // Source-empty loops intentionally survive unrolling and dead-loop elimination.
+    const string source = "$CPU 80586\n$OPTIMIZE SPEED\nDIM i%\nFOR i% = 1 TO 3\nNEXT\nPRINT i%\nEND\n";
+    var optimized = Compile(source);
+    var faithful = Compile(source, optimize: false);
+    var optimizedRun = Cpu8086.Run(optimized.Image);
+    var faithfulRun = Cpu8086.Run(faithful.Image);
+    var loops = new IrAnalysisManager(optimized.Main).Get(IrAnalyses.Loops).Loops;
+
+    Assert.Multiple(() => {
+      Assert.That(loops, Has.Count.EqualTo(1), "the optimized IR retains the source-empty loop");
+      Assert.That(optimized.LoopPaddingBytes, Is.Zero, "the surviving three-trip loop needs no pad");
+      Assert.That(faithful.LoopPaddingBytes, Is.Zero);
       Assert.That(optimizedRun.ExitCode, Is.Zero);
       Assert.That(faithfulRun.ExitCode, Is.Zero);
       Assert.That(faithfulRun.Output.Trim(), Is.EqualTo("4"));
@@ -79,8 +104,8 @@ public sealed class LoopAlignmentTests {
     var asm386 = Compile("$CPU 80386\n$OPTIMIZE SPEED\n" + _LOOP);
     var noCpu = Compile("$OPTIMIZE SPEED\n" + _LOOP);
     Assert.Multiple(() => {
-      Assert.That(asm386.PaddingBytes, Is.Zero, "a 386 target must not request alignment padding");
-      Assert.That(noCpu.PaddingBytes, Is.Zero, "an 8086 target must not request alignment padding");
+      Assert.That(asm386.LoopPaddingBytes, Is.Zero, "a 386 target must not request alignment padding");
+      Assert.That(noCpu.LoopPaddingBytes, Is.Zero, "an 8086 target must not request alignment padding");
     });
   }
 }

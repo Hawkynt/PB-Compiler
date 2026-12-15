@@ -49,6 +49,11 @@ FOR i& = 0 TO 99999 : PRINT i& : NEXT  ' long loop: alignment eligible
   under 486+ SPEED, then its machine loop target requests no padding.
 - Given a loop with 8 or more trips or an unknown count, when emitted under
   that gate, then existing alignment remains eligible.
+- Given a short loop fully unrolled by the middle end, when emitting the
+  program, then no loop padding is recorded. Procedure-entry padding is
+  measured separately and its policy is unchanged.
+- Given a source-empty short delay loop preserved by the middle end, when
+  emitted under 486+ SPEED, then its surviving loop remains unpadded.
 - Given a cold loop whose guard is rotated to the latch, when emitting the
   new backward target, then it remains unpadded.
 - Given a non-SPEED, pre-486 or unoptimized compilation, then O0231's gate

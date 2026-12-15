@@ -1058,6 +1058,14 @@ public sealed partial class Assembler {
   }
 
   internal int CodeAlignmentPaddingBytes { get; private set; }
+  internal int LoopAlignmentPaddingBytes { get; private set; }
+
+  /// <summary>Aligns a loop entry while accounting for its padding separately from procedure entries.</summary>
+  internal void AlignLoopCode(int alignment) {
+    var start = this.Position;
+    this.AlignCode(alignment);
+    this.LoopAlignmentPaddingBytes += this.Position - start;
+  }
 
   /// <summary>Pads with NOPs (0x90) to the next <paramref name="alignment"/>-byte boundary - safe to fall through or jump over.</summary>
   public void AlignCode(int alignment) {

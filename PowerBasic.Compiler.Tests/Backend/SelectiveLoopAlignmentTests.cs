@@ -9,6 +9,19 @@ namespace PowerBasic.Compiler.Tests.Backend;
 public sealed class SelectiveLoopAlignmentTests {
 
   [Test]
+  public void Align_GivenProcedureAndLoopPadding_ThenCountersDistinguishThem() {
+    var asm = new Assembler();
+    asm.Nop();
+    asm.AlignCode(16);
+    asm.Nop();
+    asm.AlignLoopCode(16);
+    Assert.Multiple(() => {
+      Assert.That(asm.CodeAlignmentPaddingBytes, Is.EqualTo(30));
+      Assert.That(asm.LoopAlignmentPaddingBytes, Is.EqualTo(15));
+    });
+  }
+
+  [Test]
   public void FindLoopHeaders_GivenBackwardExitAndRealCycle_ThenOnlyRepeatedTargetsQualify() {
     var function = new X86MachineFunction("layout");
     var entry = new MBlock("entry");
@@ -85,6 +98,6 @@ public sealed class SelectiveLoopAlignmentTests {
     Assert.That(Cpu8086.Run(asm.ToArray()).ExitCode, Is.Zero);
     TestContext.WriteLine(string.Join("\n", machine.Function.Blocks.Select(block =>
       $"{block.Label} (align={block.LoopAlignmentPreference}): {string.Join(", ", block.Successors)}")));
-    return asm.CodeAlignmentPaddingBytes;
+    return asm.LoopAlignmentPaddingBytes;
   }
 }

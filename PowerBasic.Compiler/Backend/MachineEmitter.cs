@@ -263,7 +263,7 @@ public sealed class MachineEmitter {
 
     foreach (var block in function.Blocks) {
       if (block.LoopAlignmentPreference != false && loopHeaders?.Contains(block.Label) == true)
-        asm.AlignCode(16);
+        asm.AlignLoopCode(16);
       asm.MarkLabel(emitter._labels[block.Label]);
       foreach (var instr in block.Instructions)
         if (instr.Opcode == MOpcode.Ret)
