@@ -121,11 +121,12 @@ public sealed class PathSensitivePropagationTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
-  [TestCase(2, false, true)]
-  [TestCase(2, true, false)]
-  [TestCase(3, false, false)]
+  [TestCase(2, false, false, true)]
+  [TestCase(2, true, false, false)]
+  [TestCase(2, false, true, false)]
+  [TestCase(3, false, false, false)]
   public void RangeFold_GivenSuccessiveMerges_ThenEveryContextMustAgree(
-      int merges, bool unknown, bool folded) {
+      int merges, bool unknown, bool disagree, bool folded) {
     var a = new IrArgument(IrType.I1, 0, "a");
     var b = new IrArgument(IrType.I1, 1, "b");
     var c = new IrArgument(IrType.I1, 2, "c");
@@ -144,7 +145,7 @@ public sealed class PathSensitivePropagationTests {
       var ly = left.Append(new IrBinary(IrBinaryOp.Add, y, I16(10)));
       left.Append(new IrBr(join));
       var rx = right.Append(new IrBinary(IrBinaryOp.Add, x, I16(20)));
-      var ry = right.Append(new IrBinary(IrBinaryOp.Add, y, I16(20)));
+      var ry = right.Append(new IrBinary(IrBinaryOp.Add, y, I16(disagree && i == merges - 1 ? 21 : 20)));
       right.Append(new IrBr(join));
       var px = join.AppendPhi(new IrPhi(IrType.I16));
       px.AddIncoming(lx, left);
@@ -217,6 +218,74 @@ public sealed class PathSensitivePropagationTests {
       Assert.That(branch.Condition, Is.TypeOf<IrConstantInt>());
     else
       Assert.That(branch.Condition, Is.SameAs(cmp));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void RangeFold_GivenAnEdgePredicate_ThenThePhiUsesItsRefinedArgumentRange() {
+    var input = new IrArgument(IrType.I16, 0, "input");
+    var fn = new IrFunction("f", IrType.I16, [input]);
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    var guard = entry.Append(new IrCmp(IrCmpPred.Slt, input, I16(10)));
+    entry.Append(new IrCondBr(guard, left, right));
+    left.Append(new IrBr(join));
+    right.Append(new IrBr(join));
+    var x = join.AppendPhi(new IrPhi(IrType.I16));
+    x.AddIncoming(input, left);
+    x.AddIncoming(I16(100), right);
+    var y = join.AppendPhi(new IrPhi(IrType.I16));
+    y.AddIncoming(I16(10), left);
+    y.AddIncoming(I16(101), right);
+    var cmp = join.Append(new IrCmp(IrCmpPred.Slt, x, y));
+    var branch = join.Append(new IrCondBr(cmp, yes, no));
+    yes.Append(new IrRet(I16(11)));
+    no.Append(new IrRet(I16(22)));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(RangeCheckElim.Run(fn), Is.EqualTo(1));
+    Assert.That(branch.Condition, Is.TypeOf<IrConstantInt>());
+    Assert.That(((IrConstantInt)branch.Condition).IsZero, Is.False);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void RangeFold_GivenWrappingOrUnsignedSignBit_ThenItDoesNotProveSignedOrdering(bool unsigned) {
+    var type = unsigned ? IrType.U16 : IrType.I16;
+    var choose = new IrArgument(IrType.I1, 0, "choose");
+    var fn = new IrFunction("f", IrType.I16, [choose]);
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    entry.Append(new IrCondBr(choose, left, right));
+    left.Append(new IrBr(join));
+    right.Append(new IrBr(join));
+    var x = join.AppendPhi(new IrPhi(type));
+    x.AddIncoming(new IrConstantInt(type, 32767), left);
+    x.AddIncoming(new IrConstantInt(type, 1), right);
+    var sum = join.Append(new IrBinary(IrBinaryOp.Add, x, new IrConstantInt(type, 1)));
+    var cmp = join.Append(new IrCmp(IrCmpPred.Slt, sum, new IrConstantInt(type, 0)));
+    var branch = join.Append(new IrCondBr(cmp, yes, no));
+    yes.Append(new IrRet(I16(11)));
+    no.Append(new IrRet(I16(22)));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    // In the unsigned case the existing joined domain interprets the storage as unsigned;
+    // exercise the new path specialization directly, which must not use that interpretation.
+    if (unsigned)
+      Assert.That(BasicBlockVersioning.Run(fn), Is.Zero);
+    else {
+      Assert.That(RangeCheckElim.Run(fn), Is.Zero);
+      Assert.That(branch.Condition, Is.SameAs(cmp));
+    }
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 }
