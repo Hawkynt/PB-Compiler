@@ -35,9 +35,9 @@ internal static class Spiller {
   /// </summary>
   /// <param name="Untouched">
   /// virtual registers still present that the spiller has not moved yet. Every move consumes its
-  /// subject - the id is replaced everywhere by fresh ones, or by a memory cell - and every id a move
-  /// mints is recorded in <see cref="X86MachineFunction.MovedValues"/> at birth, so a first move on a value
-  /// lowers this by one and nothing can ever raise it.
+  /// subject - the id is replaced by fresh ones or a memory cell, or retained only on one side of a
+  /// call and marked moved. Every id a move mints is recorded in <see cref="X86MachineFunction.MovedValues"/>
+  /// at birth, so a first move on a value lowers this by one and nothing can ever raise it.
   /// </param>
   /// <param name="Crossings">
   /// live ranges caught across an instruction that clobbers physical registers - the pressure this
@@ -589,11 +589,16 @@ internal static class Spiller {
         || block.Instructions.Any(i => i.Opcode == MOpcode.InlineAsm))
       return false;
     var instructions = block.Instructions;
+    var calls = Enumerable.Range(0, instructions.Count)
+      .Where(i => instructions[i].Opcode is MOpcode.Call or MOpcode.CallFar).ToArray();
+    if (calls.Length == 0)
+      return false;
     foreach (var interval in LivenessAnalysis.Compute(function)) {
       var id = interval.VirtualId;
-      if (function.MovedValues.Contains(id) || function.ArgumentLoads.Any(a => a.VirtualId == id)
+      if (!calls.Any(at => interval.Start < at && at < interval.End)
+          || function.MovedValues.Contains(id) || function.ArgumentLoads.Any(a => a.VirtualId == id)
           || !TryFindDefinitions(function, id, out var definitions, out var target)
-          || definitions is not [var definition])
+          || definitions is not [var definition] || FindVirtualSize(function, id) != target.Size)
         continue;
       var from = instructions.IndexOf(definition);
       if (from != interval.Start || definition.Condition is not null || interval.End <= from)
