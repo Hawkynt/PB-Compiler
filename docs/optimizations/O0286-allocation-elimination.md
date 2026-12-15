@@ -4,6 +4,8 @@
 |---|---|
 | **Status** | 🟡 Partial (targeted cases: `LEN(LEFT$/RIGHT$/MID$)` derives the result length without a substring allocation; `ASC(MID$/LEFT$/RIGHT$)` reads the byte with no substring — [O0297](O0297-substring-view.md); `PRINT CHR$(n)` prints the byte with no 1-char string) |
 | **Stage** | Mid-end |
+| **Source** | `Ir/Passes/StringAllocationElimination.cs`, `Ir/Passes/StringByteRead.cs`, `Ir/Passes/StringSliceView.cs` |
+| **Tests** | `O0286AllocationEliminationTests`, `O0286PipelineTests`, `O0286ScalarObservationTests` |
 | **Related** | [O0260](O0260-escape-analysis.md), [O0059](O0059-scalar-replacement.md), [O0287](O0287-stack-promotion.md), [O0009](O0009-string-temp-economy.md) |
 
 ## The idea
@@ -60,3 +62,41 @@ user is `rt_str_len`; a value with any other user still materializes normally.
   `LEFT$(a,n) = LEFT$(b,n)` ([O0297](O0297-substring-view.md) generalizes this).
 - Where the object is needed but not on the heap, the answer is
   [O0287](O0287-stack-promotion.md).
+
+## Scalar observations of fresh allocation trees
+
+**Must:** given a single-use fresh string expression whose result is observed only
+by LEN, derive the result without allocating when its length can be proven
+statically. CHR$ has length one even for byte zero; SPACE$ and numeric STRING$
+with a constant count in 0..255 have that count; case conversion preserves the
+length; concatenation of proven pieces has their summed length (at most 255).
+ASC(CHR$(n)) returns the unsigned low byte of n, including zero and high-bit
+bytes. A fresh proven tree immediately released without reading it can likewise
+disappear. All argument computations remain in their original order.
+
+**Must:** reject an unknown producer, any extra handle user (including a store,
+return, or unknown call), cross-block ownership, inline assembly, error handlers,
+or intervening instructions that can observe or change the heap. The tree and
+its consumer must be in one block; only scalar casts, comparisons, selects and
+other recognized tree producers may occur between them. No target-specific
+runtime entry, frame buffer or new allocation is introduced.
+
+**Should:** run at the existing optimized module pass point and simplify nested
+trees to a fixpoint; the faithful pipeline remains untouched.
+
+**Could:** extend the producer proof with target-aware dynamic length ranges and
+shared escape summaries. **Won't:** speculate about unknown calls, materialize
+escaping objects, or remove allocations with observable heap effects. The usual
+optimization assumption of sufficient string heap applies, as for the existing
+substring rules.
+
+Given a fresh CHR$, bounded fill, case-converted or concatenated expression,
+when LEN alone consumes it, then only its scalar length remains. Given an ASC
+of CHR$, when optimized, then the low byte remains. Given a sole immediate free,
+when optimized, then no allocation or release remains. Given a second user or
+an intervening observable operation, when optimized, then the tree stays.
+
+Reference: [LLVM transform passes (SROA)](https://llvm.org/docs/Passes.html#sroa-scalar-replacement-of-aggregates)
+for the general scalar-replacement principle. The implementation is original
+and uses the existing runtime contracts in `DosRuntime.Strings.cs`,
+`PortableRuntime.Strings.cs` and `runtime/pbc_rt.c`; no external code is reused.
