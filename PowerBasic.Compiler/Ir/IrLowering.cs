@@ -1480,6 +1480,25 @@ public sealed partial class IrLowering {
     // pointer and stepped with a GEP.
     var data = descriptor.Segment is null ? this._b.Load(IrType.FarPtr, descriptor.Data) : null;
 
+    var flat = this.DescriptorFlatIndex(access, descriptor);
+
+    var stride = arr.Element is StringType ? 2 : arr.Element.Size;
+    if (descriptor.Segment is { } segmentCell) {
+      // Truncated to 16 bits for the same reason AbsoluteElementAddress truncates: address arithmetic
+      // inside a segment wraps at 64 KiB on this target, and computing it wider invents a carry the
+      // machine does not have.
+      var byteOffset = this._b.Trunc(this._b.Mul(flat, new IrConstantInt(IrType.I32, Math.Max(stride, 1))), IrType.I16);
+      var address = this._b.Add(this._b.Load(IrType.I16, descriptor.Data), byteOffset);
+      return (this._b.FarPtr(this._b.Load(IrType.I16, segmentCell), address), arr.Element);
+    }
+    if (arr.Element is StringType)
+      return (this._b.Gep(data!, flat, IrType.Ptr), arr.Element);
+    return (this._b.Gep(data!, this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size))), arr.Element);
+  }
+
+  /// <summary>Flatten descriptor-backed subscripts in first-subscript-fastest order.</summary>
+  private IrValue DescriptorFlatIndex(HirArrayElementAccess access, DynArr descriptor) {
+    var arr = access.Type;
     // Preserve source-order evaluation just as the direct emitter does. Descriptor extents are read
     // afterwards for the reverse Horner fold, so changing the physical layout never reorders a call
     // nested inside a subscript expression.
@@ -1501,18 +1520,7 @@ public sealed partial class IrLowering {
     for (var k = arr.Rank - 2; k >= 0; --k)
       flat = this._b.Add(this._b.Mul(flat, this._b.Load(IrType.I32, descriptor.Size[k])), relative[k]);
 
-    var stride = arr.Element is StringType ? 2 : arr.Element.Size;
-    if (descriptor.Segment is { } segmentCell) {
-      // Truncated to 16 bits for the same reason AbsoluteElementAddress truncates: address arithmetic
-      // inside a segment wraps at 64 KiB on this target, and computing it wider invents a carry the
-      // machine does not have.
-      var byteOffset = this._b.Trunc(this._b.Mul(flat, new IrConstantInt(IrType.I32, Math.Max(stride, 1))), IrType.I16);
-      var address = this._b.Add(this._b.Load(IrType.I16, descriptor.Data), byteOffset);
-      return (this._b.FarPtr(this._b.Load(IrType.I16, segmentCell), address), arr.Element);
-    }
-    if (arr.Element is StringType)
-      return (this._b.Gep(data!, flat, IrType.Ptr), arr.Element);
-    return (this._b.Gep(data!, this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size))), arr.Element);
+    return flat;
   }
 
   /// <summary>
@@ -1541,21 +1549,7 @@ public sealed partial class IrLowering {
       throw new IrLoweringException("ABSOLUTE array HIR rank mismatch");
 
     var descriptor = this.DynDescriptor(symbol, arr.Rank);
-    var relative = new IrValue[arr.Rank];
-    for (var k = 0; k < arr.Rank; ++k) {
-      var subscript = access.Subscripts[k];
-      var idx = this.Coerce(this.LowerExpr(subscript), this._model.TypeOf(subscript), PbType.Long);
-      var lo = this._b.Load(IrType.I32, descriptor.Lo[k]);
-      if (access.CheckBounds) {
-        var size = this._b.Load(IrType.I32, descriptor.Size[k]);
-        this.EmitBoundsCheck(idx, lo, this._b.Sub(this._b.Add(lo, size), new IrConstantInt(IrType.I32, 1)));
-      }
-      relative[k] = this._b.Sub(idx, lo);
-    }
-
-    IrValue flat = relative[^1];
-    for (var k = arr.Rank - 2; k >= 0; --k)
-      flat = this._b.Add(this._b.Mul(flat, this._b.Load(IrType.I32, descriptor.Size[k])), relative[k]);
+    var flat = this.DescriptorFlatIndex(access, descriptor);
 
     var offset = this._b.Trunc(this._b.Mul(flat, new IrConstantInt(IrType.I32, Math.Max(arr.Element.Size, 1))), IrType.I16);
     return (this._b.FarPtr(this._b.Load(IrType.I16, segmentCell), offset), arr.Element);
@@ -2559,12 +2553,9 @@ public sealed partial class IrLowering {
   /// <c>ctx.Timers(i).Active</c>.
   ///
   /// <para>
-  /// The index is used RAW. A TYPE's array field is zero-based and carries no lower bound -
-  /// <see cref="UdtField"/> has only an element count - so <c>Timers(8)</c> is subscripted 0 to 7, and
-  /// the direct emitter's <c>EmitFieldArrayPlace</c> scales the subscript straight off the base. It
-  /// does not range-check one either, which is the reason none is emitted here: a check the other path
-  /// does not perform is a difference in the bytes for every program that has one, and the golden gate
-  /// holds those bytes.
+  /// Each dimension has its own inclusive bounds; the first subscript varies fastest.
+  /// Field offsets are relative to the containing record, including records in far storage.
+  /// As before, field subscripts are not range-checked.
   /// </para>
   /// </summary>
   private IrValue FieldElementAddress(IndexExpr ix, PbType element) {
@@ -2598,7 +2589,10 @@ public sealed partial class IrLowering {
     IrValue offset = this._b.Mul(index!, new IrConstantInt(IrType.I16, element.Size));
     if (field.Offset != 0)
       offset = this._b.Add(offset, new IrConstantInt(IrType.I16, field.Offset));
-    return this._b.Gep(recordBase, offset);
+    // A computed field offset must carry the segment just like a constant member offset.
+    return recordBase is IrFarPtr far
+      ? this._b.FarPtr(far.Segment, this._b.Add(far.Offset, offset))
+      : this._b.Gep(recordBase, offset);
   }
 
   #region data pointers (PB 3.2)

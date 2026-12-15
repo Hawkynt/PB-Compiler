@@ -37,8 +37,7 @@ namespace PowerBasic.Compiler.Ir;
 /// What it deliberately refuses, each because lowering it would be a guess rather than a translation:
 /// </para>
 /// <list type="bullet">
-///   <item>rank above one, and any element that is not a scalar. The direct emitter refuses both
-///   (<c>TryEmitLongBoundsAndByteCount</c>), so there is no behaviour to agree with;</item>
+///   <item>elements other than scalars and inline records; their storage requirements differ;</item>
 ///   <item><c>REDIM PRESERVE</c>, refused on the direct path for the same reason it is refused here -
 ///   the copy would have to walk two segment-stepped or page-mapped blocks at once;</item>
 ///   <item><c>ERASE</c> of an <c>EMS</c> or <c>XMS</c> array. HUGE and VIRTUAL have their own arms in
@@ -95,9 +94,8 @@ public sealed partial class IrLowering {
 
   /// <summary>The shape both paths agree on; anything else declines rather than being approximated.</summary>
   private void RequirePagedArrayShape(VariableSymbol symbol, ArrayType arr) {
-    if (arr.Rank != 1)
-      throw new IrLoweringException(
-        $"a {symbol.ArrayClass} array of rank {arr.Rank} (the direct emitter takes rank 1 only)");
+    if (arr.Rank < 1)
+      throw new IrLoweringException($"a {symbol.ArrayClass} array without dimensions");
     if (arr.Element is StringType or FlexType)
       throw new IrLoweringException($"dynamic strings inside a {symbol.ArrayClass} array");
     // A RECORD element is addressed exactly as a scalar one is - the element address is a far pointer
@@ -133,11 +131,11 @@ public sealed partial class IrLowering {
   private void LowerPagedAllocation(VariableSymbol symbol, ArrayType arr,
       IReadOnlyList<(Expression? Lower, Expression Upper)> dims) {
     this.RequirePagedArrayShape(symbol, arr);
-    if (dims.Count != 1)
+    if (dims.Count != arr.Rank)
       throw new IrLoweringException($"{symbol.ArrayClass} array rank mismatch");
 
     var descriptor = this.PagedDescriptor(symbol);
-    var bounds = this.DynDescriptor(symbol, 1);
+    var bounds = this.DynDescriptor(symbol, arr.Rank);
     var paged = IsEmsPaged(symbol.ArrayClass);
 
     // the previous allocation goes back BEFORE the new bounds are written, because the bounds about to
@@ -152,17 +150,19 @@ public sealed partial class IrLowering {
       this._b.Store(new IrConstantInt(IrType.I16, 0), descriptor.Segment);
     }
 
-    var (lower, upper) = dims[0];
-    var lo = lower is null
-      ? new IrConstantInt(IrType.I32, 0)
-      : this.Coerce(this.LowerExpr(lower), this._model.TypeOf(lower), PbType.Long);
-    var hi = this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long);
-    var size = this._b.Add(this._b.Sub(hi, lo), new IrConstantInt(IrType.I32, 1));
-    this._b.Store(lo, bounds.Lo[0]);
-    this._b.Store(size, bounds.Size[0]);
-    // the byte count is a 32-bit product for the reason ArrayBytes gives, and more so here: an array
-    // that fits a word had no business being HUGE
-    var bytes = this._b.Mul(size, new IrConstantInt(IrType.I32, System.Math.Max(arr.Element.Size, 1)));
+    IrValue? count = null;
+    for (var k = 0; k < dims.Count; ++k) {
+      var (lower, upper) = dims[k];
+      var lo = lower is null
+        ? new IrConstantInt(IrType.I32, 0)
+        : this.Coerce(this.LowerExpr(lower), this._model.TypeOf(lower), PbType.Long);
+      var hi = this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long);
+      var size = this._b.Add(this._b.Sub(hi, lo), new IrConstantInt(IrType.I32, 1));
+      this._b.Store(lo, bounds.Lo[k]);
+      this._b.Store(size, bounds.Size[k]);
+      count = count is null ? size : this._b.Mul(count, size);
+    }
+    var bytes = this.ArrayBytes(count!, arr);
 
     if (!paged) {
       var block = this._b.Call(IrType.I16, this.RuntimeFn("rt_huge_alloc", IrType.I16, IrType.I32), bytes);
@@ -220,7 +220,7 @@ public sealed partial class IrLowering {
     var symbol = access.Target;
     var arr = access.Type;
     this.RequirePagedArrayShape(symbol, arr);
-    if (access.BoundsSource != HirArrayBoundsSource.Descriptor || access.Subscripts.Count != 1)
+    if (access.BoundsSource != HirArrayBoundsSource.Descriptor || access.Subscripts.Count != arr.Rank)
       throw new IrLoweringException($"{symbol.ArrayClass} array HIR rank mismatch");
     if (access.CheckBounds)
       throw new IrLoweringException($"{symbol.ArrayClass} array HIR unexpectedly requests a bounds check");
@@ -231,11 +231,8 @@ public sealed partial class IrLowering {
       throw new IrLoweringException($"element of {symbol.Name} before its DIM was lowered");
 
     var descriptor = this.PagedDescriptor(symbol);
-    var bounds = this.DynDescriptor(symbol, 1);
-    var subscript = access.Subscripts[0];
-    var index = this.Coerce(this.LowerExpr(subscript), this._model.TypeOf(subscript), PbType.Long);
-    var byteOffset = this._b.Mul(this._b.Sub(index, this._b.Load(IrType.I32, bounds.Lo[0])),
-      new IrConstantInt(IrType.I32, System.Math.Max(arr.Element.Size, 1)));
+    var bounds = this.DynDescriptor(symbol, arr.Rank);
+    var byteOffset = this.ArrayBytes(this.DescriptorFlatIndex(access, bounds), arr);
     var low = this._b.Trunc(byteOffset, IrType.I16);
     var high = this._b.Trunc(
       this._b.Binary(IrBinaryOp.LShr, byteOffset, new IrConstantInt(IrType.I32, 16)), IrType.I16);
