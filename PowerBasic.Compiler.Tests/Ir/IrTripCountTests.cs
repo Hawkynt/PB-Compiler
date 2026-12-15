@@ -13,7 +13,7 @@ public sealed class IrTripCountTests {
   [TestCase(10, 1, 0, IrCmpPred.Sle, 0L)]
   [TestCase(1, 10, 0, IrCmpPred.Sle, null)]
   [TestCase(32766, 32767, 2, IrCmpPred.Sle, null)]
-  [TestCase(32766, 32766, 2, IrCmpPred.Sle, 32767L)]
+  [TestCase(32766, 32766, 3, IrCmpPred.Sle, 43691L)]
   [TestCase(32766, -32768, 2, IrCmpPred.Ne, 1L)]
   [TestCase(0, 3, 2, IrCmpPred.Ne, null)]
   [TestCase(65534, 65535, 1, IrCmpPred.Ule, null)]
