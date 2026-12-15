@@ -6,7 +6,7 @@
 | **Stage** | Mid-end + target dispatch |
 | **Source** | `Ir/Passes/StaticSearchRecognition.cs`, `Ir/Passes/DataPerfectHash.cs`, `Ir/Passes/StringPerfectHash.cs`, existing `IrSwitch` target dispatch |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
-| **Verified by** | `StaticDispatchOptimizationTests`, `PerfectHashStaticSearchTests`, `StringPerfectHashTests`, `PerfectHashDifferentialTests` |
+| **Verified by** | `StaticDispatchOptimizationTests`, `PerfectHashStaticSearchTests`, `StringPerfectHashTests`, `PerfectHashDifferentialTests`, `tests/diff/O0335.BAS` |
 | **Related** | [O0100](O0100-perfect-hash-dispatch.md), [O0334](O0334-binary-search-recognition.md), [O0336](O0336-fsm-compilation.md) |
 
 ## The idea
@@ -116,6 +116,17 @@ Reference: [GNU gperf description](https://ftp.gnu.org/old-gnu/Manuals/gperf-2.7
 for the static dictionary and membership-verification principle only; the
 bit-window search and IR construction are original, with no external code
 or dependency reused.
+
+## Oracle acceptance
+
+The shared `tests/diff/O0335.BAS` probe exercises keyword membership,
+non-member collisions, short keys and integer record-index lookup. The
+existing vintage differential harness runs it against every configured
+dialect oracle, then compares both SPEED-enabled and explicitly unoptimized
+executables with the same oracle output. The interpreter variant ends with
+`SYSTEM` to return to DOS. Only the probe opts into this additional run; the
+other differential fixtures keep their original compiler settings.
+The ordinary CRLF normalization of the harness remains unchanged.
 
 ## Still planned
 

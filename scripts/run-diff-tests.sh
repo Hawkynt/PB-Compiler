@@ -233,6 +233,9 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
 
     # --- genuine oracle: compile AND run inside DOSBox ----------------------
     cp "$t" "build/diff/$label/real/T.BAS"
+    if [ "$name" = O0335 ] && [ -n "$interp" ]; then
+      sed -i 's/^450 END$/450 SYSTEM/' "build/diff/$label/real/T.BAS"
+    fi
     rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE"
     {
       echo "[sdl]"
@@ -268,11 +271,15 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     fi
 
     # --- our compiler: compile on host, run inside DOSBox -------------------
-    cp "$t" "build/diff/$label/ours/T.BAS"
+    cp "build/diff/$label/real/T.BAS" "build/diff/$label/ours/T.BAS"
     rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
-    if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
+    local direct_flags=("${flags[@]}")
+    if [ "$name" = O0335 ]; then
+      direct_flags+=(--optimize -OZF)
+    fi
+    if ! $PBC_OURS ${direct_flags[@]+"${direct_flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
       echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
     fi
     {
@@ -302,6 +309,27 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "FAIL  $label/$name (output differs from genuine $label)"
       { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
       fail=1
+    fi
+
+    # O0335 requires both optimizer modes against the very same vintage result.
+    if [ "$name" = O0335 ]; then
+      local od="build/diff/$label/ours"
+      rm -f "$od/RESULT.TXT" "$od/T.EXE"
+      if ! $PBC_OURS "${flags[@]}" --no-optimize "$od/T.BAS" -O "$od/T.EXE" > "$od/pbcout.txt" 2>&1; then
+        echo "FAIL  $label/$name (unoptimized compile)"; sed 's/^/      /' "$od/pbcout.txt"; fail=1; continue
+      fi
+      if ! run_dosbox "build/diff/$label/ours.conf" "$od" || [ ! -f "$od/RESULT.TXT" ]; then
+        echo "FAIL  $label/$name (unoptimized EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$label/$name/unoptimized" "$od" "build/diff/$label/ours.conf"
+        fail=1; continue
+      fi
+      if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") >/dev/null; then
+        echo "PASS  $label/$name (unoptimized identical to genuine $label)"
+      else
+        echo "FAIL  $label/$name (unoptimized output differs from genuine $label)"
+        { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
+        fail=1
+      fi
     fi
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
@@ -368,6 +396,7 @@ for dir in tests/diff/*/; do
   oracle="${!var:-tools/$dialect}"
   dtests=( "$dir"*.BAS "$dir"*.bas )
   [ ${#dtests[@]} -gt 0 ] || continue
+  [ ! -f tests/diff/O0335.BAS ] || dtests+=(tests/diff/O0335.BAS)
   if [ -f "$oracle/PBC.EXE" ] \
      || { [ -f "$dir/oracle.conf" ] && [ -d "$oracle" ]; } \
      || { [ -f "$dir/oracle.interpreter" ] && [ -d "$oracle" ] && [ -n "$(ls -A "$oracle" 2>/dev/null)" ]; }; then

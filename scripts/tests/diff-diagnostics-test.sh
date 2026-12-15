@@ -39,6 +39,7 @@ fi
 # without a sentinel; a later successful case overwrites the working directory.
 cat > "$testRoot/bin/dotnet" <<'STUB'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "$DOTNET_LOG"
 exit 0
 STUB
 cat > "$testRoot/bin/emulator" <<'STUB'
@@ -73,13 +74,19 @@ printf 'NEVER_UPLOAD_COMPILER' > "$testRoot/oracle/PBC.EXE"
 printf "PRINT \"FIRST\"\n" > "$sandbox/tests/diff/FIRST.BAS"
 printf "PRINT \"MISSING\"\n" > "$sandbox/tests/diff/MISSING.BAS"
 printf "PRINT \"SECOND\"\n" > "$sandbox/tests/diff/SECOND.BAS"
+printf 'PRINT "LOOKUP"\n' > "$sandbox/tests/diff/O0335.BAS"
 status=0
-PATH="$testRoot/bin:$PATH" DOSBOX_EXE="$testRoot/bin/emulator" \
+DOTNET_LOG="$testRoot/dotnet.log" PATH="$testRoot/bin:$PATH" DOSBOX_EXE="$testRoot/bin/emulator" \
   PB35_DIR="$testRoot/oracle" PB_TOOLCHAIN_KEY='' RT=0 \
   bash "$sandbox/scripts/run-diff-tests.sh" > "$testRoot/harness.log" 2>&1 || status=$?
 [ "$status" -eq 1 ] || { echo "FAIL: expected failing harness status 1, got $status" >&2; exit 1; }
 grep -q 'PASS  pb35/SECOND' "$testRoot/harness.log"
 grep -q 'PASS  pb36/SECOND' "$testRoot/harness.log"
+for dialect in pb35 pb36; do
+  grep -q "PASS  $dialect/O0335 (unoptimized identical" "$testRoot/harness.log"
+  grep -q -- "--optimize -OZF build/diff/$dialect/ours/T.BAS" "$testRoot/dotnet.log"
+  grep -q -- "--no-optimize build/diff/$dialect/ours/T.BAS" "$testRoot/dotnet.log"
+done
 for dialect in pb35 pb36; do
   mapfile -t captures < <(find "$sandbox/build/diff-failures" -path "*/$dialect/FIRST/oracle/DOSBOX.LOG")
   [ "${#captures[@]}" -eq 1 ] || { echo "FAIL: missing $dialect failure evidence" >&2; exit 1; }
