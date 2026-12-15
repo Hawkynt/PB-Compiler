@@ -7,8 +7,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// so profile mismatch cannot change program behaviour.
 ///
 /// <para>
-/// Trip distributions also select runtime unroll factors. Native collection (O0268), vector widths,
-/// and bimodal versioning (O0130) remain separate concerns.
+/// Trip distributions also select runtime unroll factors and bimodal versioning. Native collection
+/// (O0268) and target vector widths remain separate concerns.
 /// </para>
 /// </summary>
 public static class ProfileGuidedLoopOptimization {
@@ -69,6 +69,27 @@ public static class ProfileGuidedLoopOptimization {
         if (trips >= factor)
           reached += samples;
       if ((decimal)reached * 10 >= (decimal)profile.TotalSamples * 9)
+        return factor;
+    }
+    return 0;
+  }
+
+  /// <summary>Finds separated small and large populations suitable for runtime versioning.</summary>
+  internal static int ChooseRuntimeVersionFactor(IrBasicBlock header, int maximumFactor) {
+    if (!IrProfileMetadata.TryGetLoopTripCounts(header, out var profile) || profile.TotalSamples < _MIN_SAMPLES)
+      return 0;
+    foreach (var factor in new[] { 8, 4, 2 }) {
+      if (factor > maximumFactor)
+        continue;
+      ulong small = 0, large = 0;
+      foreach (var (trips, samples) in profile.Histogram)
+        if (trips < factor)
+          small += samples;
+        else if (trips >= 4 * factor)
+          large += samples;
+      var total = (decimal)profile.TotalSamples;
+      if ((decimal)small * 5 >= total && (decimal)large * 5 >= total
+          && (decimal)(small + large) * 10 >= total * 9)
         return factor;
     }
     return 0;
