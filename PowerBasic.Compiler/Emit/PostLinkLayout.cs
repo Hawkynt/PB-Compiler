@@ -146,7 +146,7 @@ public static class PostLinkSampleAttribution {
   }
 }
 
-/// <summary>Execution-weighted adjacency before and after placement, for a single function.</summary>
+/// <summary>Execution-weighted eligible adjacency before and after placement, for a single function.</summary>
 public readonly record struct PostLinkFallThroughStatistics(
   string Unit, string Function, UInt128 TotalWeight, UInt128 OriginalWeight, UInt128 SelectedWeight) {
 
@@ -179,6 +179,7 @@ public static class PostLinkLayoutPlanner {
         .Select((fragment, index) => (fragment.BlockId, Index: index))
         .ToDictionary(item => item.BlockId, item => item.Index);
       var weights = new Dictionary<(int From, int To), ulong>();
+      UInt128 totalWeight = 0;
       foreach (var (edge, count) in profile.EdgeCounts) {
         if (!string.Equals(edge.Source.Function, function.Key, StringComparison.Ordinal)
             && !string.Equals(edge.Target.Function, function.Key, StringComparison.Ordinal))
@@ -189,14 +190,17 @@ public static class PostLinkLayoutPlanner {
             || !byId.ContainsKey(edge.Target.BlockId)
             || !source.Successors.Contains(edge.Target.BlockId))
           throw new LinkException($"stale post-link profile edge {edge.Source} -> {edge.Target}");
-        if (count != 0)
+        totalWeight += count;
+        // A preserved dispatch still transfers control explicitly even if its target is adjacent.
+        if (count != 0 && (source.Control == PbuFragmentControlKind.Unconditional
+              && source.PrimaryTargetBlockId == edge.Target.BlockId
+            || source.Control == PbuFragmentControlKind.Conditional
+              && (source.PrimaryTargetBlockId == edge.Target.BlockId
+                || source.SecondaryTargetBlockId == edge.Target.BlockId)))
           weights[(edge.Source.BlockId, edge.Target.BlockId)] = count;
       }
       var original = fragments.Select(fragment => fragment.BlockId).ToArray();
       var originalWeight = FallthroughWeight(original, weights);
-      UInt128 totalWeight = 0;
-      foreach (var count in weights.Values)
-        totalWeight += count;
 
       if (weights.Count == 0 || original.Length == 1) {
         reports.Add(new(unit.Name, function.Key, totalWeight, originalWeight, originalWeight));
