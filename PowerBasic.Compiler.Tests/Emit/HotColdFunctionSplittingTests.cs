@@ -1,5 +1,8 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
@@ -148,6 +151,85 @@ public sealed class HotColdFunctionSplittingTests {
 
     Assert.That(image.Code, Is.EqualTo(baseline.Code));
     Assert.That(image.Code.Length + image.Data.Length, Is.EqualTo(0x10000));
+  }
+
+  [Test]
+  public void Link_GivenTwoSplitFunctions_ThenColdRangesShareARegionWithDistinctBlockIdentities() {
+    var unit = FrameUnit(false, 1);
+    var second = FrameUnit(false, 1);
+    var secondStart = (uint)unit.Code.Length + 2;
+    unit.Code = [.. unit.Code, 0xCC, 0xCC, .. second.Code, 0xAA, 0xBB];
+    unit.Exports.AddRange(second.Exports.Select(export => export with {
+      Name = export.Name + "2", CodeOffset = secondStart + export.CodeOffset,
+    }));
+    unit.Fragments.AddRange(second.Fragments.Select(fragment => fragment with {
+      Function = fragment.Function + "2", Offset = secondStart + fragment.Offset,
+    }));
+    unit.RelativeFixups.AddRange(second.RelativeFixups.Select(fixup => fixup with {
+      InstructionOffset = secondStart + fixup.InstructionOffset, TargetOffset = secondStart + fixup.TargetOffset,
+    }));
+    unit.Data = [8, 0]; // original address of Work's cold block
+    unit.Fixups.Add(new(0, PbuFixupKind.NearCode, 0, InData: true));
+
+    var profile = ColdProfile();
+    profile.AddBlockCount(new("Work2", 0), 100);
+    profile.AddBlockCount(new("Work2", 1), 0);
+    profile.AddBlockCount(new("Work2", 2), 100);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+    var image = linker.Link(unit);
+    var cold = image.Fragments.Single(fragment => fragment.Function == "Work" && fragment.BlockId == 1);
+    var last = image.Fragments[^1];
+    var other = image.Fragments.Single(fragment => fragment.Function == "Other");
+
+    Assert.Multiple(() => {
+      Assert.That(image.Fragments.Select(fragment => (fragment.Function, fragment.BlockId)),
+        Is.EqualTo(new[] { ("Work", 0), ("Work", 2), ("Other", 0), ("Work2", 0), ("Work2", 2),
+          ("Other2", 0), ("Work", 1), ("Work2", 1) }));
+      Assert.That(image.Data[0] | image.Data[1] << 8, Is.EqualTo(cold.Offset));
+      Assert.That(image.Code.AsSpan((int)(other.Offset + other.Length), 2).ToArray(),
+        Is.EqualTo(new byte[] { 0xCC, 0xCC }));
+      Assert.That(image.Code.AsSpan((int)(last.Offset + last.Length), 2).ToArray(),
+        Is.EqualTo(new byte[] { 0xAA, 0xBB }));
+    });
+  }
+
+  private static IEnumerable<TestCaseData> DialectsAndModes() {
+    foreach (var dialect in Enum.GetValues<Dialect>()) {
+      yield return new TestCaseData(dialect, false);
+      yield return new TestCaseData(dialect, true);
+    }
+  }
+
+  [TestCaseSource(nameof(DialectsAndModes))]
+  public void EmitExecutable_GivenProfiledUnit_ThenPortableOutputIsIdentical(Dialect dialect, bool optimize) {
+    const string source = """
+      10 A% = 0
+      20 FOR I% = 1 TO 6
+      30 A% = A% + I%
+      40 NEXT I%
+      50 A% = A% * 2
+      60 PRINT A%
+      70 END
+      """;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var baseline = new CodeGenerator(model) { Optimize = optimize };
+    var split = new CodeGenerator(model) { Optimize = optimize, PostLinkProfile = ColdProfile() };
+    var baselineImage = baseline.EmitExecutable([FrameUnit(false, 200)], []);
+    var splitImage = split.EmitExecutable([FrameUnit(false, 200)], []);
+    Assert.That(baseline.Errors, Is.Empty, "baseline: " + string.Join("; ", baseline.Errors));
+    Assert.That(split.Errors, Is.Empty, "split: " + string.Join("; ", split.Errors));
+
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var splitRun = Cpu8086.Run(splitImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(splitRun.ExitCode, Is.EqualTo(baselineRun.ExitCode));
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("42"));
+      Assert.That(splitRun.Output, Is.EqualTo(baselineRun.Output));
+      Assert.That(splitImage, Is.Not.EqualTo(baselineImage), "the profiled unit must actually move");
+    });
   }
 
   private static PostLinkProfile ColdProfile() {
