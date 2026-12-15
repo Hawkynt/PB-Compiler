@@ -94,7 +94,7 @@ public sealed class PostLinkLayoutTests {
     var optimizedLinker = new Linker();
     optimizedLinker.AddUnit(DiamondUnit());
     optimizedLinker.UsePostLinkProfile(profile);
-    var optimized = optimizedLinker.Link(new PbuFile { Name = "MAIN", Code = [0xC3] });
+    var optimized = optimizedLinker.Link(new PbuFile { Name = "MAIN", Code = [0x90, 0x90, 0xC3] });
 
     Assert.Multiple(() => {
       Assert.That(profile.BlockCounts[new("Work", 2)], Is.EqualTo(100));
@@ -102,7 +102,9 @@ public sealed class PostLinkLayoutTests {
       Assert.That(optimized.Fragments.Where(fragment => fragment.Function == "Work")
           .OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId),
         Is.EqualTo(new[] { 0, 2, 3, 1 }));
-      Assert.That(optimized.ResolvedExports["Work"], Is.EqualTo(2));
+      Assert.That(optimized.ResolvedExports["Work"], Is.EqualTo(4));
+      Assert.That(optimizedLinker.ProfileMatchReport!.MatchedBlocks, Is.EqualTo(4));
+      Assert.That(optimizedLinker.ProfileMatchReport!.DiscardedEdges, Is.Zero);
     });
   }
 

@@ -95,6 +95,54 @@ public sealed class StaleProfileMatchingTests {
   }
 
   [Test]
+  public void Ingest_GivenReorderedBlocksAndInvalidCounterKeys_ThenOnlyLiveSitesMatch() {
+    var module = new IrModule("same");
+    var main = module.AddFunction(new IrFunction("main", IrType.Void));
+    var entry = main.CreateBlock("entry");
+    var middle = main.CreateBlock("middle");
+    var exit = main.CreateBlock("exit");
+    entry.Append(new IrBr(middle));
+    middle.Append(new IrBr(exit));
+    exit.Append(new IrRet());
+    var profile = IrProfile.CreateFor(module);
+    profile.RecordBlock(middle, 30);
+    profile.RecordEdge(entry, middle, 30);
+    profile.AddEdgeCount("main", 0, 2, 100);
+    profile.AddCallCount("main", 0, 0, "missing", 100);
+    profile.AddBlockCount("main", 99, 100);
+
+    main.ReorderBlocks([entry, exit, middle]);
+    var report = module.UseProfile(profile);
+
+    Assert.Multiple(() => {
+      Assert.That(module.Profile!.GetBlockCount(middle), Is.EqualTo(30));
+      Assert.That(module.Profile!.GetEdgeCount(entry, middle), Is.EqualTo(30));
+      Assert.That(report.MatchedBlocks, Is.EqualTo(1));
+      Assert.That(report.DiscardedBlocks, Is.EqualTo(1));
+      Assert.That(report.DiscardedEdges, Is.EqualTo(1));
+      Assert.That(report.DiscardedCalls, Is.EqualTo(1));
+      Assert.That(report.IsStale, Is.True);
+    });
+  }
+
+  [Test]
+  public void Merge_GivenIncompatibleStructuralManifests_ThenNoCountersAreCombined() {
+    var module = new IrModule("same");
+    var main = module.AddFunction(new IrFunction("main", IrType.Void));
+    var entry = main.CreateBlock("entry");
+    entry.Append(new IrRet());
+    var before = IrProfile.CreateFor(module);
+    before.RecordBlock(entry, 3);
+
+    main.CreateBlock("new").Append(new IrRet());
+    var after = IrProfile.CreateFor(module);
+    after.RecordBlock(entry, 5);
+
+    Assert.That(() => before.Merge(after), Throws.ArgumentException);
+    Assert.That(before.GetBlockCount(entry), Is.EqualTo(3));
+  }
+
+  [Test]
   public void Ingest_GivenLegacyCountsWithoutStructure_ThenCrossBuildIdentityIsUnknown() {
     var current = new IrModule("new");
     var main = current.AddFunction(new IrFunction("main", IrType.Void));

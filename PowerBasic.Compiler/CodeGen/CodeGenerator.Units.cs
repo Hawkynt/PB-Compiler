@@ -211,6 +211,7 @@ public sealed partial class CodeGenerator {
       this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length);
 
     var linker = new Linker();
+    this.PostLinkProfileMatchReport = null;
     if (this.PostLinkProfile is { } profile)
       linker.UsePostLinkProfile(profile);
     foreach (var unit in units)
@@ -222,6 +223,7 @@ public sealed partial class CodeGenerator {
 
     try {
       var linked = linker.Link(main);
+      this.PostLinkProfileMatchReport = linker.ProfileMatchReport;
       if (linked.Code.Length + linked.Data.Length > 0x10000) {
         this.Errors.Add(new(default, $"linked image is {linked.Code.Length + linked.Data.Length} bytes - the single-segment model allows at most 64 KiB"));
         return [];

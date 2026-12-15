@@ -75,7 +75,8 @@ public static class PostLinkSampleAttribution {
       if (sample.Offset >= image.Code.Length)
         throw new ArgumentOutOfRangeException(nameof(samples), sample.Offset,
           "sample offset lies outside the linked code image");
-      if (FindFragment(fragments, sample.Offset) is { } fragment)
+      if (FindFragment(fragments, sample.Offset) is { } fragment
+          && (profile.Structure is null || profile.Structure.ContainsKey(fragment.Function)))
         profile.AddBlockCount(new(fragment.Function, fragment.BlockId), sample.Count);
     }
 
@@ -104,6 +105,8 @@ public static class PostLinkSampleAttribution {
 
   private static void InferEdges(IReadOnlyList<LinkedFragment> fragments, PostLinkProfile profile) {
     foreach (var function in fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
+      if (profile.Structure is not null && !profile.Structure.ContainsKey(function.Key))
+        continue;
       var byId = function.ToDictionary(fragment => fragment.BlockId);
       foreach (var source in function) {
         var sourceId = new PostLinkBlockId(source.Function, source.BlockId);
