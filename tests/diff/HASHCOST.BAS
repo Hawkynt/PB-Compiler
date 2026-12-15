@@ -1,0 +1,51 @@
+$OPTIMIZE SPEED
+' O0100: compact sparse hash with holes, oversized hash/tree, and wide aliases.
+DIM x AS INTEGER, w AS LONG, i AS INTEGER
+OPEN "RESULT.TXT" FOR OUTPUT AS #1
+FOR i = 1 TO 12
+  READ x
+  SELECT CASE x
+    CASE 17: PRINT #1, "a"
+    CASE 34: PRINT #1, "b"
+    CASE 51: PRINT #1, "c"
+    CASE 68: PRINT #1, "d"
+    CASE 85: PRINT #1, "e"
+    CASE 102: PRINT #1, "f"
+    CASE 119: PRINT #1, "g"
+    CASE 137: PRINT #1, "h"
+    CASE ELSE: PRINT #1, "z"
+  END SELECT
+NEXT i
+FOR i = 1 TO 12
+  READ x
+  SELECT CASE x
+    CASE 0: PRINT #1, "a"
+    CASE 128: PRINT #1, "b"
+    CASE 257: PRINT #1, "c"
+    CASE 514: PRINT #1, "d"
+    CASE 771: PRINT #1, "e"
+    CASE 1028: PRINT #1, "f"
+    CASE 1285: PRINT #1, "g"
+    CASE 1542: PRINT #1, "h"
+    CASE ELSE: PRINT #1, "z"
+  END SELECT
+NEXT i
+FOR i = 1 TO 12
+  READ w
+  SELECT CASE w
+    CASE -16: PRINT #1, "a"
+    CASE 33: PRINT #1, "b"
+    CASE 50: PRINT #1, "c"
+    CASE 67: PRINT #1, "d"
+    CASE 84: PRINT #1, "e"
+    CASE 101: PRINT #1, "f"
+    CASE 118: PRINT #1, "g"
+    CASE 135: PRINT #1, "h"
+    CASE ELSE: PRINT #1, "z"
+  END SELECT
+NEXT i
+CLOSE #1
+END
+DATA 17,34,51,68,85,102,119,137,0,33,8,-1
+DATA 0,128,257,514,771,1028,1285,1542,256,-128,1543,-1
+DATA -16,33,50,67,84,101,118,135,65520,-65552,65569,0
