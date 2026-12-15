@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -674,7 +674,7 @@ next free number rather than displacing anything.
 | ✅ | [O0219](docs/optimizations/O0219-overflow-check-elimination.md) | Overflow-check elimination | An `INTEGER` add or subtract over an affine counter range that provably stays inside 16 bits cannot raise Error 6, so its `JNO` guard is not emitted. |
 | ✅ | [O0220](docs/optimizations/O0220-divide-guard-elimination.md) | Divide-by-zero guard elimination | The Error-11 guard before an `INTEGER` `\` or `MOD` is emitted unconditionally — it is not an `$ERROR` option but part of the language's behavior. |
 | ✅ | [O0221](docs/optimizations/O0221-operation-narrowing.md) | 32-bit operation narrowing | A 32-bit comparison or integral multiply whose operands the lattice proves both fit one 16-bit word runs on the 16-bit ALU:. |
-| 🟡 | [O0222](docs/optimizations/O0222-identity-operation-removal.md) | Fact-proven identity removal | An operation whose facts prove it changes nothing is not emitted — only its operand is:. |
+| ✅ | [O0222](docs/optimizations/O0222-identity-operation-removal.md) | Fact-proven identity removal | An operation whose facts prove it changes nothing is not emitted — only its operand is used. |
 | 🟡 | [O0223](docs/optimizations/O0223-constant-result-folding.md) | Fact-proven constant result | An operation whose result the facts already know emits the constant — while still evaluating the operand for its effects:. |
 | ✅ | [O0224](docs/optimizations/O0224-bounded-multiply-off-fpu.md) | Bounded multiply stays off the FPU | PB promotes an integer multiply to floating point, so `p& = a% * b%` normally pays `FILD` for each operand, `FMUL`, and `FISTP`. |
 | ✅ | [O0225](docs/optimizations/O0225-ssa-construction.md) | SSA construction (CFG, dominators, phi placement) | The substrate every other SSA pass stands on:. |
