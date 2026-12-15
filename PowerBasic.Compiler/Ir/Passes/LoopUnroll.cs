@@ -49,11 +49,7 @@ public static class LoopUnroll {
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
-  public static int Run(IrFunction fn, bool runtimeUnrolling = true)
-    => Run(fn, runtimeUnrolling, null);
-
-  internal static int Run(IrFunction fn, bool runtimeUnrolling,
-      Func<IrBasicBlock, bool>? preserveRuntimeLoop) {
+  public static int Run(IrFunction fn, bool runtimeUnrolling = true) {
     if (fn.HasErrorHandler)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
 
@@ -68,9 +64,21 @@ public static class LoopUnroll {
         ++unrolled;
         continue;
       }
-      if (runtimeUnrolling && preserveRuntimeLoop?.Invoke(header) != true && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
+      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
         ++unrolled;
     }
+    return unrolled;
+  }
+
+  /// <summary>Runtime-only unrolling after the native vectorizer has had first refusal.</summary>
+  internal static int RunRuntime(IrFunction fn) {
+    if (fn.HasErrorHandler)
+      return 0;
+    var unrolled = 0;
+    foreach (var header in fn.Blocks.ToList())
+      if (ReferenceEquals(header.Parent, fn) && !header.IsSourceEmptyLoopHeader
+          && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
+        ++unrolled;
     return unrolled;
   }
 
