@@ -83,8 +83,7 @@ the correctness is verified.
 
 ## Limits
 
-The remaining amplifier is **register reassignment** to break the AX-centric
-serialization, which is a distinct subsystem rather than an extension of the
-scheduler ([O0072](O0072-register-reassignment.md)): it needs codegen-supplied
-liveness and re-encoding, because renaming `AX` → `BX` turns the accumulator
-short form into the longer modrm form and is therefore not length-preserving.
+Register reassignment ([O0072](O0072-register-reassignment.md)) is implemented
+in the routed machine-IR pipeline: virtual-register scheduling precedes linear-scan
+allocation and the assembler encodes the resulting registers. The byte-level
+scheduler does not rename physical registers or change instruction lengths.

@@ -2,7 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (routed machine IR; bounded frame independence) |
+| **Source** | `Backend/MachineScheduler.cs`, `LivenessAnalysis.cs`, `LinearScanAllocator.cs`, `MachineEmitter.cs` |
+| **Gate** | x86 machine pipeline; additional frame independence under optimized SPEED |
+| **Verified by** | `O0072RegisterReassignmentTests`, `LinearScanAllocatorTests`, `BackendDialectDifferentialTests`, `OptimizeSpeedCorpusTests` |
 | **Stage** | Machine IR / assembler boundary |
 | **Related** | [O0038](O0038-instruction-scheduling.md), [O0058](O0058-386-register-allocation.md), [x86 back end](../X86-BACKEND.md) |
 
