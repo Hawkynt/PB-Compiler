@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
+| **Source** | `Emit/TemporalFunctionClustering.cs`, `Emit/PostLinkLayout.cs`, `Emit/Linker.cs` |
+| **Verified by** | `TemporalFunctionClusteringTests` (placement, relocation, execution, dialect/mode output comparison) |
 | **Stage** | Linker layout |
 | **Related** | [O0361](O0361-weighted-call-graph-clustering.md), [O0370](O0370-startup-code-clustering.md), [O0373](O0373-phase-aware-layout.md) |
 

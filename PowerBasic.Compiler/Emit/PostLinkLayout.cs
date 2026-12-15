@@ -8,6 +8,9 @@ public readonly record struct PostLinkBlockId(string Function, int BlockId) {
 /// <summary>Stable identity of one directed linker-visible CFG edge.</summary>
 public readonly record struct PostLinkEdgeId(PostLinkBlockId Source, PostLinkBlockId Target);
 
+/// <summary>Stable identity of a linker-visible procedure, including its owning unit.</summary>
+public readonly record struct PostLinkFunctionId(string Unit, string Function);
+
 /// <summary>One sampled instruction pointer in the linked code image.</summary>
 public readonly record struct PostLinkIpSample(uint Offset, ulong Count = 1);
 
@@ -31,6 +34,8 @@ public sealed class PostLinkProfile {
 
   private readonly Dictionary<PostLinkBlockId, ulong> _blocks = [];
   private readonly Dictionary<PostLinkEdgeId, ulong> _edges = [];
+  private readonly Dictionary<(PostLinkFunctionId, PostLinkFunctionId), ulong> _temporalAffinity = [];
+  private readonly Dictionary<(PostLinkFunctionId, PostLinkFunctionId), ulong> _callAffinity = [];
 
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;
@@ -41,6 +46,51 @@ public sealed class PostLinkProfile {
   public void AddEdgeCount(PostLinkBlockId source, PostLinkBlockId target, ulong count) {
     var edge = new PostLinkEdgeId(source, target);
     this._edges[edge] = SaturatingAdd(this._edges.GetValueOrDefault(edge), count);
+  }
+
+  /// <summary>Records one independent observation window; repeated function identities count once.</summary>
+  public void AddFunctionWindow(IEnumerable<PostLinkFunctionId> functions) {
+    ArgumentNullException.ThrowIfNull(functions);
+    var distinct = functions.Distinct().ToArray();
+    foreach (var function in distinct)
+      ValidateFunction(function, nameof(functions));
+    for (var first = 0; first < distinct.Length; ++first)
+      for (var second = first + 1; second < distinct.Length; ++second) {
+        var pair = Pair(distinct[first], distinct[second]);
+        this._temporalAffinity[pair] = SaturatingAdd(this._temporalAffinity.GetValueOrDefault(pair), 1);
+      }
+  }
+
+  /// <summary>Adds observed transitions to the symmetric call term of the placement objective.</summary>
+  public void AddFunctionCallCount(PostLinkFunctionId caller, PostLinkFunctionId callee, ulong count) {
+    ValidateFunction(caller, nameof(caller));
+    ValidateFunction(callee, nameof(callee));
+    if (caller == callee || count == 0)
+      return;
+    var pair = Pair(caller, callee);
+    this._callAffinity[pair] = SaturatingAdd(this._callAffinity.GetValueOrDefault(pair), count);
+  }
+
+  internal bool HasTemporalAffinity => this._temporalAffinity.Count != 0;
+
+  internal ulong GetTemporalAffinity(PostLinkFunctionId first, PostLinkFunctionId second)
+    => this._temporalAffinity.GetValueOrDefault(Pair(first, second));
+
+  internal ulong GetFunctionAffinity(PostLinkFunctionId first, PostLinkFunctionId second) {
+    var pair = Pair(first, second);
+    return SaturatingAdd(this._temporalAffinity.GetValueOrDefault(pair), this._callAffinity.GetValueOrDefault(pair));
+  }
+
+  private static void ValidateFunction(PostLinkFunctionId function, string paramName) {
+    if (string.IsNullOrWhiteSpace(function.Unit) || string.IsNullOrWhiteSpace(function.Function))
+      throw new ArgumentException("profile function identities require a unit and a procedure name", paramName);
+  }
+
+  private static (PostLinkFunctionId, PostLinkFunctionId) Pair(PostLinkFunctionId first, PostLinkFunctionId second) {
+    var comparison = StringComparer.Ordinal.Compare(first.Unit, second.Unit);
+    if (comparison == 0)
+      comparison = StringComparer.Ordinal.Compare(first.Function, second.Function);
+    return comparison <= 0 ? (first, second) : (second, first);
   }
 
   private static ulong SaturatingAdd(ulong left, ulong right)
@@ -61,10 +111,7 @@ public static class PostLinkSampleAttribution {
     ArgumentNullException.ThrowIfNull(image);
     ArgumentNullException.ThrowIfNull(samples);
 
-    var fragments = image.Fragments.OrderBy(fragment => fragment.Offset).ToArray();
-    for (var index = 1; index < fragments.Length; ++index)
-      if (fragments[index - 1].Offset + fragments[index - 1].Length > fragments[index].Offset)
-        throw new InvalidDataException("linked fragment map contains overlapping ranges");
+    var fragments = GetFragments(image);
 
     var profile = new PostLinkProfile();
     foreach (var sample in samples) {
@@ -79,6 +126,39 @@ public static class PostLinkSampleAttribution {
 
     InferEdges(fragments, profile);
     return profile;
+  }
+
+  /// <summary>Attributes independent windows of sampled IPs without inferring temporal data from counts.</summary>
+  public static PostLinkProfile AttributeWindows(LinkedImage image, IEnumerable<IEnumerable<uint>> windows) {
+    ArgumentNullException.ThrowIfNull(image);
+    ArgumentNullException.ThrowIfNull(windows);
+    var fragments = GetFragments(image);
+    var profile = new PostLinkProfile();
+    foreach (var window in windows) {
+      ArgumentNullException.ThrowIfNull(window);
+      var functions = new HashSet<PostLinkFunctionId>();
+      foreach (var offset in window) {
+        if (offset >= image.Code.Length)
+          throw new ArgumentOutOfRangeException(nameof(windows), offset,
+            "sample offset lies outside the linked code image");
+        if (FindFragment(fragments, offset) is { } fragment)
+          functions.Add(new(fragment.Unit, fragment.Function));
+      }
+      profile.AddFunctionWindow(functions);
+    }
+    return profile;
+  }
+
+  private static LinkedFragment[] GetFragments(LinkedImage image) {
+    var fragments = image.Fragments.OrderBy(fragment => fragment.Offset).ToArray();
+    for (var index = 0; index < fragments.Length; ++index) {
+      var fragment = fragments[index];
+      if ((ulong)fragment.Offset + fragment.Length > (ulong)image.Code.Length)
+        throw new InvalidDataException("linked fragment map contains a range outside the code image");
+      if (index > 0 && (ulong)fragments[index - 1].Offset + fragments[index - 1].Length > fragment.Offset)
+        throw new InvalidDataException("linked fragment map contains overlapping ranges");
+    }
+    return fragments;
   }
 
   private static LinkedFragment? FindFragment(IReadOnlyList<LinkedFragment> fragments, uint offset) {
@@ -258,7 +338,21 @@ public static class PostLinkLayoutRewriter {
   public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts) {
     ArgumentNullException.ThrowIfNull(source);
     ArgumentNullException.ThrowIfNull(layouts);
-    if (layouts.Count == 0 || source.Fragments.Count == 0)
+    return RewriteCore(source, layouts, null);
+  }
+
+  /// <summary>O0362: moves complete procedures without changing their internal block layout.</summary>
+  public static PbuFile RewriteFunctions(PbuFile source, PostLinkProfile profile) {
+    ArgumentNullException.ThrowIfNull(source);
+    ArgumentNullException.ThrowIfNull(profile);
+    if (source.Foreign || !profile.HasTemporalAffinity)
+      return source;
+    return RewriteCore(source, new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal), profile);
+  }
+
+  private static PbuFile RewriteCore(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
+      PostLinkProfile? temporalProfile) {
+    if ((layouts.Count == 0 && temporalProfile is null) || source.Fragments.Count == 0)
       return source;
 
     var functionGroups = source.Fragments
@@ -278,7 +372,10 @@ public static class PostLinkLayoutRewriter {
       if (!order.SequenceEqual(region.Fragments.Select(fragment => fragment.BlockId)))
         requested.Add(region.Name, order);
     }
-    if (requested.Count == 0)
+    var placement = temporalProfile is null
+      ? functionGroups
+      : PlanFunctionRegions(source.Name, functionGroups, temporalProfile);
+    if (requested.Count == 0 && placement.SequenceEqual(functionGroups))
       return source;
 
     var output = new List<byte>(source.Code.Length);
@@ -288,9 +385,12 @@ public static class PostLinkLayoutRewriter {
     var rewrittenRegions = new List<(uint Start, uint End)>();
     var oldCursor = 0u;
 
-    foreach (var region in functionGroups) {
-      if (oldCursor < region.Start)
-        CopyOpaque(source.Code, oldCursor, region.Start - oldCursor, output, map);
+    for (var index = 0; index < functionGroups.Length; ++index) {
+      var slot = functionGroups[index];
+      var region = placement[index];
+      // The slot determines where opaque gaps remain, not the region moved into that slot.
+      if (oldCursor < slot.Start)
+        CopyOpaque(source.Code, oldCursor, slot.Start - oldCursor, output, map);
 
       if (!requested.TryGetValue(region.Name, out var order)) {
         var newStart = checked((uint)output.Count);
@@ -311,7 +411,7 @@ public static class PostLinkLayoutRewriter {
         generatedRelativeFixups.AddRange(built.RelativeFixups);
         rewrittenRegions.Add((region.Start, region.End));
       }
-      oldCursor = region.End;
+      oldCursor = slot.End;
     }
     if (oldCursor < source.Code.Length)
       CopyOpaque(source.Code, oldCursor, checked((uint)source.Code.Length - oldCursor), output, map);
@@ -348,6 +448,11 @@ public static class PostLinkLayoutRewriter {
         $"relative instruction {relative.InstructionOffset:X4}");
       var target = map.Map(relative.TargetOffset, $"relative target {relative.TargetOffset:X4}");
       var rewritten = relative with { InstructionOffset = instruction, TargetOffset = target };
+      // Whole-function moves preserve instruction widths. An otherwise valid short transfer
+      // crossing a region boundary may not survive the new placement.
+      if (temporalProfile is not null && relative.EncodedLength == 2
+          && !FitsSByte((long)target - instruction - 2))
+        return source;
       PatchRelative(result.Code, rewritten);
       result.RelativeFixups.Add(rewritten);
     }
@@ -361,6 +466,22 @@ public static class PostLinkLayoutRewriter {
     }
 
     return result;
+  }
+
+  private static FunctionRegion[] PlanFunctionRegions(string unit, FunctionRegion[] original, PostLinkProfile profile) {
+    var placement = original.ToArray();
+    for (var start = 0; start < original.Length;) {
+      var end = start + 1;
+      while (end < original.Length && original[end - 1].End == original[end].Start)
+        ++end;
+      var run = original[start..end];
+      var identities = run.Select(region => new PostLinkFunctionId(unit, region.Name)).ToArray();
+      var order = TemporalFunctionClustering.Plan(identities, profile);
+      for (var index = 0; index < order.Length; ++index)
+        placement[start + index] = run[order[index]];
+      start = end;
+    }
+    return placement;
   }
 
   private static FunctionBuild BuildFunction(PbuFile source, FunctionRegion region,
