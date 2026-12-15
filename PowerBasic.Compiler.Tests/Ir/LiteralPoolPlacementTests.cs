@@ -1,8 +1,10 @@
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.X86Native;
+using PowerBasic.Compiler.Backend.Mos6502;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -141,6 +143,47 @@ public sealed class LiteralPoolPlacementTests {
     Assert.Multiple(() => {
       Assert.That(asm.Text.ToArray().AsSpan().IndexOf("HOT marker"u8), Is.GreaterThanOrEqualTo(0));
       Assert.That(asm.Data.ToArray().AsSpan().IndexOf("COLD HOT marker diagnostic"u8), Is.GreaterThanOrEqualTo(0));
+    });
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Plan_GivenAHotReference_ThenOnlySafeBoundariesAreEligible(bool safe) {
+    var (module, hot, _, body) = CreateReads();
+    LiteralPooling.Run(module, true);
+    var function = body.Parent!;
+    var plan = LiteralPoolPlacement.Plan(function.Name, function.Blocks, module.Globals,
+      block => block.Label, index => safe && index == 2,
+      (block, global) => block.Instructions.Any(instruction => instruction.Operands.Contains(global)));
+    if (safe)
+      Assert.That(plan[function.Blocks[2]], Is.EqualTo(new[] { hot }));
+    else
+      Assert.That(plan, Is.Empty);
+  }
+
+  [Test]
+  public void Emit_GivenSizeObjective_ThenNoHotIslandsAreEmitted() {
+    var generator = new CodeGenerator(Bind(Dialect.Pb35)) { Optimize = true, OptimizeSize = true };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(image, Is.Not.Empty);
+    Assert.That(generator.HotLiteralOffsetsForTesting, Is.Empty);
+  }
+
+  [Test]
+  public void Emit_Given6502Loop_WhenSpeedOptimized_ThenHotBytesPrecedeColdData() {
+    var compiled = IrBackendModule.TryCompile(Bind(Dialect.Pb35), new() {
+      Target = IrBackendTarget.Mos6502, Optimize = true, OptimizeForSpeed = true,
+      PortableRuntimeHeapBytes = 4096, PortableRuntimeIndexBits = 16, PortableRuntimeSoftMath = true,
+    }, out var why);
+    Assert.That(compiled, Is.Not.Null, why);
+    var image = Mos6502Compiler.TryCompile(compiled!.Module, 0x0801, 0x10000, out why);
+    Assert.That(image, Is.Not.Null, why);
+    var hot = image!.Bytes.AsSpan().IndexOf("HOT marker"u8);
+    var cold = image.Bytes.AsSpan().IndexOf("COLD HOT marker diagnostic"u8);
+    Assert.Multiple(() => {
+      Assert.That(hot, Is.GreaterThanOrEqualTo(0));
+      Assert.That(cold, Is.GreaterThan(hot + "HOT marker"u8.Length));
     });
   }
 }
