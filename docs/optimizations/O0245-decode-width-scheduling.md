@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (no effect before a superscalar target) |
+| **Status** | ✅ Implemented (conservative Pentium/P6 decode placement) |
 | **Stage** | Assembler scheduling |
+| **Source** | `Asm/Assembler.Schedule.cs`, `CodeGen/DecodePlacement.cs`, `CodeGen/TargetCost.cs` |
+| **Gate** | Existing optimized standalone SPEED schedule, Pentium/P6 CPU tier |
+| **Verified by** | `DecodeWidthScheduleTests`, `AssemblerScheduleTests`, differential oracle suite (execution pending) |
 | **Related** | [O0092](O0092-encoding-selection.md), [O0038](O0038-instruction-scheduling.md), [O0174](O0174-target-cost-models.md) |
 | **Split from** | [O0092](O0092-encoding-selection.md) |
 
