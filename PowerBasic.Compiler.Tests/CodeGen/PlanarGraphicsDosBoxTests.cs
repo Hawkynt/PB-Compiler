@@ -360,10 +360,16 @@ public sealed class PlanarGraphicsDosBoxTests {
       ON ERROR RESUME NEXT
       SCREEN {mode},0,{lastPage + 1},0
       PRINT #1,ERR;POINT(5,5)
+      ERRCLEAR
+      SCREEN {mode},0,-1,0
+      PRINT #1,ERR;POINT(5,5)
+      ERRCLEAR
+      SCREEN {mode},0,,-1
+      PRINT #1,ERR;POINT(5,5)
       CLOSE #1
       END
       """;
-    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 4, 0, lastPage, 7, 7, 6, 0, 5, 7 }));
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 4, 0, lastPage, 7, 7, 6, 0, 5, 7, 5, 7, 5, 7 }));
   }
 
   [TestCase(1, 2, 3, 10, 0x6C, false)]
