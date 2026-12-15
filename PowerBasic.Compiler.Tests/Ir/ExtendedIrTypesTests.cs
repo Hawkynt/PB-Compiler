@@ -300,4 +300,29 @@ public sealed class ExtendedIrTypesTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
     Assert.That(module.Functions.SelectMany(f => f.AllInstructions).Any(i => i.Type.Equals(type)), Is.False);
   }
+
+  [TestCase(true, IrBinaryOp.Add)]
+  [TestCase(false, IrBinaryOp.UDiv)]
+  [TestCase(false, IrBinaryOp.Mul)]
+  public void QwordFallback_GivenMemoryBackedQwords_ThenLowersAllFourWords(bool signed, IrBinaryOp op) {
+    var module = MemoryBinaryModule(IrType.Integer(64, signed), op);
+    Assert.That(IrExtendedLegalization.RunQwordFallbacks(module), Is.EqualTo(1));
+    var fn = module.FindFunction("f")!;
+    Assert.Multiple(() => {
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+      Assert.That(fn.AllInstructions.Any(i => i.Type == IrType.I64 || i.Type == IrType.U64
+        || i.Operands.Any(o => o.Type == IrType.I64 || o.Type == IrType.U64)), Is.False);
+      Assert.That(fn.AllInstructions.OfType<IrAlloca>().Any(a => a.Allocated == IrType.I16 && a.Count == 4), Is.True);
+      Assert.That(InstructionSelector.TrySelect(fn, out var why), Is.Not.Null, why);
+    });
+  }
+
+  [Test]
+  public void QwordFallback_GivenUnsignedQwordReturn_ThenDeclinesRatherThanTruncates() {
+    var fn = new IrFunction("f", IrType.U64);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    b.Ret(new IrConstantInt(IrType.U64, -1));
+    Assert.That(InstructionSelector.TrySelect(fn, out var reason), Is.Null);
+    Assert.That(reason, Does.Contain("64-bit"));
+  }
 }
