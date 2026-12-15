@@ -97,6 +97,8 @@ public sealed class IrCongruenceAnalysis {
       IrBinaryOp.Sub => left.Subtract(right),
       _ => left.Multiply(right),
     };
+    if (result.Modulus.IsZero)
+      return result.Wrap(binary.Type);
     if (result.Modulus.IsOne)
       return result;
     // Mathematical congruences with odd factors survive only when the operation cannot wrap.
@@ -106,11 +108,13 @@ public sealed class IrCongruenceAnalysis {
   }
 
   private bool CannotWrap(IrBinary binary) {
-    if (this._ranges is null || binary.Parent is not { } block)
+    // ValueRange is long-based and cannot represent the whole unsigned 64-bit domain.
+    if (binary.Type is { Bits: 64, IsUnsigned: true }
+        || this._ranges is null || binary.Parent is not { } block)
       return false;
     var left = this.RangeAt(binary.Lhs, block);
     var right = this.RangeAt(binary.Rhs, block);
-    if (left.IsTop || right.IsTop || left.IsEmpty || right.IsEmpty)
+    if (!Fits(left, binary.Type) || !Fits(right, binary.Type))
       return false;
     var result = binary.Op switch {
       IrBinaryOp.Add => left.Add(right),
@@ -140,7 +144,8 @@ public sealed class IrCongruenceAnalysis {
   }
 
   private Congruence Truncate(IrCast cast, Congruence fact)
-    => cast.Parent is { } block && Fits(this.RangeAt(cast.Value, block), cast.Type)
+    => !fact.Modulus.IsZero && cast.Value.Type is not { Bits: 64, IsUnsigned: true }
+      && cast.Parent is { } block && Fits(this.RangeAt(cast.Value, block), cast.Type)
       ? fact : fact.Wrap(cast.Type);
 
   private Congruence Join(IrType type, IEnumerable<IrValue> values, int depth) {
