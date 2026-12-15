@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Not implemented on the IR path |
-| **Stage** | x86 back end (instruction selection, planned) |
-| **Source** | None. `Backend/InstructionSelector.cs` materializes a comparison's value with `MOV dest,-1` / `Jcc` / `MOV dest,0` on every CPU; `SETcc` is not in the back end's `MOpcode` set (`Backend/MachineIr.cs`) |
+| **Status** | ✅ Implemented on the IR path |
+| **Stage** | x86 back end (instruction selection) |
+| **Source** | `Backend/InstructionSelector.cs` (`MaterializeCondition`), `Backend/MachineIr.cs`, `Backend/MachineEmitter.cs` | 
+| **Tests** | `Backend/BackendSetccTests.cs` |
 | **Gate** | `--optimize` + `$CPU 80386` |
 | **Split from** | [C0001](C0001-386-codegen.md) |
 
