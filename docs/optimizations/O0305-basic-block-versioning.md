@@ -80,10 +80,19 @@ known mathematical interval may be negative.
 
 ### Pointer-alignment facts
 
-The target-neutral IR does not attach target load/store alignment metadata here;
-the LLVM emitter intentionally emits `align 1` for every access. O0305 therefore
-does **not** claim a machine memory operation is aligned merely because one path
-checked it.
+The target-neutral IR does not attach an unconditional machine alignment
+promise. The memory-access contract queries the *current* CFG for an explicit
+dominating alignment guard on the exact access pointer. A target must opt in
+to linear integral pointer addresses; otherwise the result is one. LLVM
+emission with an explicit flat x86 target triple may use this result as its
+load/store alignment, while unspecified or other triples remain at `align 1`.
+Hidden or address-taken control flow is not eligible. Recompute the query after
+CFG or operand changes rather than retaining stale annotations.
+
+Given a guarded load or store on the aligned version, when emitting for a
+supported flat target, then its alignment reflects the guard; the undecided
+fallback and a target without the linear-address contract still use one.
+Neither a low-bit fact on a different pointer nor a failed guard suffices.
 
 The low-bit reasoning itself is now shared infrastructure rather than O0305-private
 folklore. `IrAlignmentAnalysis` records dominating alignment guards and explicit
@@ -206,8 +215,8 @@ bounded region rewrite.
 - **Must:** use target/profile evidence for bounded growth and keep the default limits without it.
 - **Must:** only infer nullness from explicit pointer null tests, and decompose true conjunctions
   and false disjunctions of I1 comparisons. Other outcomes do not establish both operands.
-- **Won't in this slice:** infer machine access alignment from pointer facts, invent alias guarantees,
-  or alter the target cost model. Those requirements remain open below.
+- **Must:** expose machine alignment only for a compatible target and a currently dominating guard.
+- **Won't in this slice:** invent alias guarantees or treat profile evidence as semantic proof.
 
 ### Profitability and profile policy
 
@@ -245,8 +254,6 @@ dominance frontiers. Implement independently against the IR API; no external cod
 
 ## Still planned
 
-- Target-aware memory-operation alignment contracts, so downstream vector/wide-access
-  selection can distinguish an IR pointer low-bit fact from a machine access guarantee.
 - Alias/dependence and richer compound fact contexts where existing analyses
   can prove them.
 - Profitability tied to target costs, profile information, vectorization and
