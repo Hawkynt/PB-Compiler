@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -21,14 +22,23 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source) => CompileProgram(source).Image;
+
+  private static (byte[] Image, CodeGenerator Generator) CompileProgram(string source) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
-    return exe;
+    return (exe, generator);
+  }
+
+  private static int CountAbsCalls(CodeGenerator generator) {
+    var main = generator.BackendModuleForTesting?.FindFunction("main");
+    Assert.That(main, Is.Not.Null, "the production backend must lower main through IR");
+    return main!.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>()
+      .Count(call => call.Callee is IrFunction { Name: "rt_packed16_abs" });
   }
 
   private static int Count(byte[] image, params byte[] pattern) {
@@ -178,7 +188,8 @@ public sealed class AutoVectorizeTests {
   [TestCase("SSE2", new byte[] { 0x66, 0x0F, 0x71, 0xE1, 15 })]
   [TestCase("SSSE3", new byte[] { 0x66, 0x0F, 0x38, 0x1D })]
   public void Compile_GivenPackedAbsLoop_ThenEmitsTargetInstruction(string cpu, byte[] encoding) {
-    var image = Compile(AbsLoop($"$CPU 80586 {cpu}\n$OPTIMIZE SPEED"));
+    var (image, generator) = CompileProgram(AbsLoop($"$CPU 80586 {cpu}\n$OPTIMIZE SPEED"));
+    Assert.That(CountAbsCalls(generator), Is.EqualTo(1));
     Assert.That(Count(image, encoding), Is.GreaterThan(0));
   }
 
@@ -197,8 +208,10 @@ public sealed class AutoVectorizeTests {
   [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", 4, "a%(i%)")]
   [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", 103, "a%(i% + 1)")]
   [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED\n$ERROR OVERFLOW ON", 103, "a%(i%)")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED\n$ERROR ALL ON", 103, "a%(i%)")]
   public void Compile_GivenIneligibleAbsLoop_ThenStaysScalar(string directives, int n, string destination) {
-    var image = Compile(AbsLoop(directives, n, destination));
+    var (image, generator) = CompileProgram(AbsLoop(directives, n, destination));
+    Assert.That(CountAbsCalls(generator), Is.Zero);
     Assert.That(Count(image, 0x0F, 0x71, 0xE1, 15), Is.Zero);
   }
 }

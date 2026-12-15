@@ -109,7 +109,10 @@ public static class PackedLoopVectorization {
 
   /// <summary>O0258: the conditional store is an in-place, wrapping signed word absolute value.</summary>
   private static Loop? MatchAbs(IrFunction function, IrBasicBlock header) {
-    if (header.Instructions.Count != 3 || header.Instructions[0] is not IrPhi counter
+    // Unary negation does not always carry a distinct overflow guard in the IR. Until
+    // it does, decline ABS for any module that armed overflow checking, including inlined code.
+    if (function.Module?.HasOverflowChecking == true
+        || header.Instructions.Count != 3 || header.Instructions[0] is not IrPhi counter
         || counter.Type != IrType.I16
         || header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
         || !ReferenceEquals(header.Instructions[1], compare)
@@ -166,7 +169,8 @@ public static class PackedLoopVectorization {
         || AbsElementAt(operand.Pointer, counter, start, last) != element
         || AbsElementAt(store.Pointer, counter, start, last) != element)
       return null;
-    if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
+    if (compare.Users.Any(user => !ReferenceEquals(user, branch))
+        || next.Users.Any(user => !ReferenceEquals(user, counter)))
       return null;
     return new(preheader, body, branch.IfFalse, counter, trip, last + 1,
       "rt_packed16_abs", element, element, element, extras.ToArray());

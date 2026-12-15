@@ -43,10 +43,12 @@ NEXT
   replace it with a packed kernel; preserve the final counter and all other memory.
 - **Must:** retain scalar execution when the optimizer is off, the target lacks
   SIMD, the trip is too short, or checks/side effects prevent the rewrite.
+  Conservatively keep ABS scalar throughout a module that arms overflow checking.
 - **Must:** preserve every 16-bit result including `&H8000`, and never read or write
   beyond the loop's elements. Release MMX state before returning.
 - **Should:** use PABSW on SSSE3, the arithmetic sign-mask sequence on MMX/SSE2,
-  and a scalar remainder for incomplete vectors.
+  and a scalar remainder for incomplete vectors. Keep the kernel in its own runtime
+  trim section; a full unoptimized runtime provides only its branchful scalar fallback.
 - **Could:** use wider VEX/EVEX packed instructions where supported.
 - **Won't:** speculate checked negation or vectorize arbitrary conditional stores.
 

@@ -31,13 +31,21 @@ public sealed partial class DosRuntime {
   private void EmitPacked16(Assembler asm) {
     foreach (var (label, packed, scalar) in _packedKernels)
       this.EmitPackedKernel(asm, label, packed, scalar);
-    this.EmitPackedKernel(asm, "rt_packed16_abs", null, a => {
-      a.Cwd();
-      a.Xor(Reg.AX, Reg.DX);
-      a.Sub(Reg.AX, Reg.DX);
-    });
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
+  }
+
+  /// <summary>O0258 lives in its own trim section; unrelated binary kernels do not retain it.</summary>
+  private void EmitPackedAbs16(Assembler asm) {
+    this.EmitPackedKernel(asm, "rt_packed16_abs", null, a => {
+      // A full faithful runtime can still provide the symbol to a linked object, without
+      // embedding either the SIMD kernel or the optimized scalar ABS instruction pattern.
+      var nonNegative = a.DefineLabel();
+      a.Test(Reg.AX, Reg.AX);
+      a.Jns(nonNegative);
+      a.Neg(Reg.AX);
+      a.MarkLabel(nonNegative);
+    });
   }
 
   /// <summary>
@@ -80,7 +88,8 @@ public sealed partial class DosRuntime {
 
   private void EmitPackedKernel(Assembler asm, string label, byte? packed, Action<Assembler> scalar) {
     asm.MarkLabel(label);
-    var width = packed is null ? Math.Min(16, this.Target.PackedIntegerWidthBytes) : this.Target.PackedIntegerWidthBytes;
+    var width = packed is not null ? this.Target.PackedIntegerWidthBytes
+      : this.EnableTargetOptimizations ? Math.Min(16, this.Target.PackedIntegerWidthBytes) : 0;
     if (width > 0) {
       var (vector, laneShift) = width switch {
         64 => (Reg.ZMM0, 5),

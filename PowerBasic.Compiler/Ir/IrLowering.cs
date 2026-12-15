@@ -86,6 +86,8 @@ public sealed partial class IrLowering {
     this._module = module;
     this._folder = new ConstantFolder(model.Equates);
     this._armed = ArmedForProcedures(model);
+    if (module is not null && this._armed.Overflow)
+      module.HasOverflowChecking = true;
     this._checkStack = this._armed.Stack;
   }
 
@@ -7321,6 +7323,8 @@ public sealed partial class IrLowering {
       // $ERROR OVERFLOW ON: integer +, - and * raise Error 6 when they wrap (see CheckedArithmetic)
       case "ERROR" when arm.Equals("OVERFLOW", StringComparison.OrdinalIgnoreCase):
         this._checkOverflow = on;
+        if (on && this._module is { } overflowModule)
+          overflowModule.HasOverflowChecking = true;
         return;
       // $ERROR NUMERIC ON: the FOR counter increment is the one place this raises - see LowerFor
       case "ERROR" when arm.Equals("NUMERIC", StringComparison.OrdinalIgnoreCase):
@@ -7332,6 +7336,8 @@ public sealed partial class IrLowering {
         return;
       case "ERROR" when arm.Equals("ALL", StringComparison.OrdinalIgnoreCase):
         this._checkBounds = this._checkOverflow = this._checkNumeric = on;
+        if (on && this._module is { } allModule)
+          allModule.HasOverflowChecking = true;
         return;
       case "ERROR" when meta.Arguments.Count >= 2 && !on:
         return;          // turning a check OFF is exactly what this lowering already assumes
