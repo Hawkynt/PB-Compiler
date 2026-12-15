@@ -4,8 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented for phase-profiled relocatable x86-16 blocks and adjacent functions |
 | **Stage** | Layout |
-| **Source** | `Emit/PostLinkLayout.cs` (`PostLinkPhase`, `PostLinkProfile`, `PostLinkSampleAttribution`, `PostLinkLayoutPlanner`) |
-| **Tests** | `PowerBasic.Compiler.Tests/Emit/PostLinkLayoutTests.cs` (phase attribution, layout, stale identity and executed branch equivalence) |
+| **Source** | `Emit/PostLinkLayout.cs` (`PostLinkPhase`, `PostLinkProfile`, `PostLinkSampleAttribution`, `PostLinkLayoutPlanner`, `PostLinkLayoutRewriter`), `Emit/Linker.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Emit/PostLinkLayoutTests.cs` (phase attribution, layout, stale identity, executed branch/function equivalence and dialect matrix) |
 | **Related** | [O0371](O0371-steady-state-clustering.md), [O0373](O0373-phase-aware-layout.md), [O0375](O0375-working-set-minimization.md) |
 
 ## The idea
@@ -42,7 +42,8 @@ of the initialization itself.
   startup evidence and no steady-state evidence before other functions when
   the same run contains steady-state evidence. Preserve the first function in
   each run, opaque gaps, unit boundaries and the order inside each group.
-  A function without a provable return at its physical end is a barrier;
+  A function without a terminal, successor-free CFG block ending in a return
+  opcode spelling is a barrier;
   retained short relative transfers crossing function boundaries prevent
   function placement in the affected run.
 - **Must:** require positive steady-state evidence in the same function before
@@ -67,6 +68,10 @@ of the initialization itself.
   linking, then startup functions are grouped and calls/exports to moved
   functions still resolve. Given an opaque gap or crossing short transfer,
   then no whole-function movement crosses that safety boundary.
+- Given a portable BASIC program in each dialect and either optimizer mode,
+  when linking the same unit with and without phase placement, then the image
+  changes but the executed program's output and exit status remain identical.
+  The separate machine-level tests execute the moved procedures themselves.
 - Given shared, unobserved, zero-count or startup-only observations without a
   steady-state comparison, when planning, then no unsupported phase placement
   is introduced.
