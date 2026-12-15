@@ -2580,7 +2580,12 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   that logical reference until an ordinary graphics statement or a new
   coordinate system replaces it. An omitted LINE start or STEP after DRAW
   uses that logical reference, as documented in [Microsoft KB44352](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/44352).
-- **Should:** Implement full CIRCLE aspect and remaining DRAW/STEP window semantics,
+- **Must:** In QuickBASIC 4.0/4.5, QBasic and BASIC PDS, an omitted CIRCLE
+  aspect uses the active graphics mode's physical resolution: y-radius/x-radius
+  = 4 * height / (3 * width), as specified by the QuickBASIC Language Reference.
+  Explicit aspects take precedence. Preserve the existing Borland-family
+  pixel-circle behavior until its original-compiler defaults are verified.
+- **Should:** Implement remaining CIRCLE/WINDOW aspect and DRAW/STEP window semantics,
   exact historical text attribute/key-line behavior and remaining historical
   error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
