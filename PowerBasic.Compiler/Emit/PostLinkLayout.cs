@@ -146,18 +146,31 @@ public static class PostLinkSampleAttribution {
   }
 }
 
+/// <summary>Execution-weighted adjacency before and after placement, for a single function.</summary>
+public readonly record struct PostLinkFallThroughStatistics(
+  string Unit, string Function, UInt128 TotalWeight, UInt128 OriginalWeight, UInt128 SelectedWeight) {
+
+  public double OriginalRatio => this.TotalWeight == 0 ? 0 : (double)this.OriginalWeight / (double)this.TotalWeight;
+  public double SelectedRatio => this.TotalWeight == 0 ? 0 : (double)this.SelectedWeight / (double)this.TotalWeight;
+}
+
 /// <summary>Builds the profile-guided block orders consumed by the binary rewriter.</summary>
 public static class PostLinkLayoutPlanner {
 
-  public static IReadOnlyDictionary<string, IReadOnlyList<int>> Plan(PbuFile unit, PostLinkProfile profile) {
+  public static IReadOnlyDictionary<string, IReadOnlyList<int>> Plan(PbuFile unit, PostLinkProfile profile)
+    => Plan(unit, profile, out _);
+
+  /// <summary>Plans strictly improving layouts and reports the objective for each fragment-aware function.</summary>
+  public static IReadOnlyDictionary<string, IReadOnlyList<int>> Plan(PbuFile unit, PostLinkProfile profile,
+      out IReadOnlyList<PostLinkFallThroughStatistics> statistics) {
     ArgumentNullException.ThrowIfNull(unit);
     ArgumentNullException.ThrowIfNull(profile);
 
     var result = new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal);
+    var reports = new List<PostLinkFallThroughStatistics>();
+    statistics = reports.AsReadOnly();
     foreach (var function in unit.Fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
       var fragments = function.OrderBy(fragment => fragment.Offset).ToArray();
-      if (fragments.Length < 2)
-        continue;
       var byId = fragments.ToDictionary(fragment => fragment.BlockId);
       if (!byId.ContainsKey(0))
         throw new LinkException($"fragment function {function.Key} has no entry block #0");
@@ -179,11 +192,17 @@ public static class PostLinkLayoutPlanner {
         if (count != 0)
           weights[(edge.Source.BlockId, edge.Target.BlockId)] = count;
       }
-      if (weights.Count == 0)
-        continue;
-
       var original = fragments.Select(fragment => fragment.BlockId).ToArray();
       var originalWeight = FallthroughWeight(original, weights);
+      UInt128 totalWeight = 0;
+      foreach (var count in weights.Values)
+        totalWeight += count;
+
+      if (weights.Count == 0 || original.Length == 1) {
+        reports.Add(new(unit.Name, function.Key, totalWeight, originalWeight, originalWeight));
+        continue;
+      }
+
       var chains = original.ToDictionary(block => block, block => new Chain(block));
       var chainOf = original.ToDictionary(block => block, block => chains[block]);
 
@@ -225,17 +244,29 @@ public static class PostLinkLayoutPlanner {
         candidate.AddRange(chain.Blocks);
 
       var candidateWeight = FallthroughWeight(candidate, weights);
-      if (candidateWeight > originalWeight && !candidate.SequenceEqual(original))
+      if (original.Length <= MaximumWeightedFallThrough.ExactBlockLimit) {
+        var optimal = MaximumWeightedFallThrough.FindOrder(original, weights);
+        var optimalWeight = FallthroughWeight(optimal, weights);
+        if (optimalWeight > candidateWeight) {
+          candidate = optimal;
+          candidateWeight = optimalWeight;
+        }
+      }
+
+      var improves = candidateWeight > originalWeight;
+      if (improves)
         result.Add(function.Key, candidate);
+      reports.Add(new(unit.Name, function.Key, totalWeight, originalWeight,
+        improves ? candidateWeight : originalWeight));
     }
     return result;
   }
 
-  private static ulong FallthroughWeight(IReadOnlyList<int> order,
+  private static UInt128 FallthroughWeight(IReadOnlyList<int> order,
       IReadOnlyDictionary<(int From, int To), ulong> weights) {
-    var result = 0UL;
+    UInt128 result = 0;
     for (var index = 0; index + 1 < order.Count; ++index)
-      result = SaturatingAdd(result, weights.GetValueOrDefault((order[index], order[index + 1])));
+      result += weights.GetValueOrDefault((order[index], order[index + 1]));
     return result;
   }
 
