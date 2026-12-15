@@ -100,3 +100,21 @@ The affine composition is derived independently from modular integer arithmetic.
 For background on the loop/reduction analysis model, see
 [LLVM loop terminology](https://llvm.org/docs/LoopTerminology.html) and
 [LLVM reductions](https://llvm.org/docs/Vectorizers.html); no external code is reused.
+
+### Integer extrema and first-match search
+
+Given a signed or unsigned 16-bit loop-carried accumulator and an already
+evaluated candidate, when an ordering comparison selects exactly one of those
+two values across an empty conditional arm, then form a select at the compare.
+The existing flag-select lowering and register allocator can keep the reduction
+in registers; no candidate load is moved or speculated. The loop's initial
+value, trip count and counter remain unchanged. Reject nonempty arms, side
+entries, extra merge phis, mismatched operands and hidden control flow.
+
+Given a read-only constant table with repeated values, when a canonical
+first-match linear search is replaced by switch dispatch, then every distinct
+key maps to its earliest original index and failure retains its original
+value. Do not binary-search duplicates without a first-match proof.
+
+Reference: [LLVM reduction documentation](https://llvm.org/docs/Vectorizers.html).
+The CFG and dispatch transformations are independent implementations.
