@@ -253,6 +253,9 @@ public static class IrLoopDependenceAnalysis {
         case IrCastOp.SExt when cast.Value.Type.Signed:
           affine = source;
           return Fits(affine, cast.Type, trips);
+        case IrCastOp.ZExt when TryRange(source, trips, out var low, out _) && low >= 0:
+          affine = source;
+          return Fits(affine, cast.Type, trips);
         case IrCastOp.Trunc when cast.Type.Signed && Fits(source, cast.Type, trips):
           affine = source;                         // the truncation provably changes no bit
           return true;
