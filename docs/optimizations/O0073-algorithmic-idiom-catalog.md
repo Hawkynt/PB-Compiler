@@ -117,7 +117,9 @@ static word array (including mutable storage), with a loop-invariant same-width
 key and no other loop effects, when the optimizer recognizes it, then use the
 existing numeric ARRAY SCAN parameter block and runtime entry. Convert its
 one-based hit to the original zero-based index and keep the original failure
-edge/value. Decline dynamic/far storage, partial ranges, other observable loop
+edge/value. Accept a direct hit edge to the result phi or an equivalent chain
+of branch-only forwarding blocks; every such block must be inside the proved
+region. Decline dynamic/far storage, partial ranges, other observable loop
 state, address-taken blocks, and unchecked noncanonical control flow.
 
 ### Bubble and adjacent-swap insertion sort
@@ -134,7 +136,8 @@ An inverted comparison/branch and repeated loads in the swap arm are accepted
 only when symbolic evaluation of the two addressed elements proves that the
 original left and right values are exchanged. Reading an overwritten element
 instead of the original value is not a swap. Address-taken blocks may not be
-removed.
+removed. Branch-only forwarding blocks from structured IF lowering may be
+traversed, but the complete region must still match the proof.
 
 The proof is the ordinary bubble-sort invariant: after each full pass, the
 largest (or smallest for descending order) remaining element occupies its

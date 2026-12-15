@@ -38,10 +38,12 @@ public sealed class BubbleSortIdiomTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
-  [TestCase(false)]
-  [TestCase(true)]
-  public void Sort_GivenReloadedValuesAndEitherBranchPolarity_ThenRecognizesTheSwap(bool inverted) {
-    var (module, fn, _) = Build(false, false, false, false, reload: true, inverted: inverted);
+  [TestCase(false, false)]
+  [TestCase(true, false)]
+  [TestCase(false, true)]
+  [TestCase(true, true)]
+  public void Sort_GivenReloadedValuesAndEitherBranchPolarity_ThenRecognizesTheSwap(bool inverted, bool bridge) {
+    var (module, fn, _) = Build(false, false, false, false, reload: true, inverted: inverted, bridge: bridge);
 
     Assert.That(BubbleSortRecognition.Run(module), Is.EqualTo(1));
     Assert.That(fn.AllInstructions.OfType<IrCall>().Select(call => call.Callee.Name),
@@ -70,7 +72,7 @@ public sealed class BubbleSortIdiomTests {
 
   private static (IrModule Module, IrFunction Function, IrStore Store) Build(
       bool unsigned, bool descend, bool observed, bool wrongSignedness, bool insertion = false,
-      bool earlyStop = false, bool reload = false, bool inverted = false, bool overwritten = false) {
+      bool earlyStop = false, bool reload = false, bool inverted = false, bool overwritten = false, bool bridge = false) {
     const int count = 20;
     var type = unsigned ? IrType.U16 : IrType.I16;
     var module = new IrModule("sort");
@@ -108,6 +110,11 @@ public sealed class BubbleSortIdiomTests {
       predicate = IrCmpPred.Sle;
     var condition = compare.Append(new IrCmp(predicate, a, b));
     var ordered = earlyStop ? outerLatch : innerLatch;
+    if (bridge) {
+      var forwarding = fn.CreateBlock("ordered.bridge");
+      forwarding.Append(new IrBr(ordered));
+      ordered = forwarding;
+    }
     compare.Append(inverted ? new IrCondBr(condition, ordered, swap) : new IrCondBr(condition, swap, ordered));
     var originalLeft = reload ? swap.Append(new IrLoad(type, left)) : (IrValue)a;
     var originalRight = reload ? swap.Append(new IrLoad(type, right)) : (IrValue)b;

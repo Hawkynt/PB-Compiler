@@ -45,7 +45,8 @@ public static partial class StaticSearchRecognition {
         || loop.Counter.IncomingFrom(loop.Preheader) is not IrConstantInt { IsZero: true }
         || loop.Counter.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.Add } next
         || !ReferenceEquals(next.Lhs, loop.Counter) || next.Rhs is not IrConstantInt { Value: 1 }
-        || !HasSingleEntry(loop) || loop.Region.Any(function.AddressTakenBlocks().Contains))
+        || !HasSingleEntry(loop) || loop.Region.Any(function.AddressTakenBlocks().Contains)
+        || loop.Region.Any(block => block.IsSourceEmptyLoopHeader))
       return false;
 
     foreach (var block in loop.Region) {
@@ -59,18 +60,30 @@ public static partial class StaticSearchRecognition {
         continue;
 
       var equalMeansFound = comparison.Pred == IrCmpPred.Eq;
-      var found = equalMeansFound ? branch.IfTrue : branch.IfFalse;
-      var miss = equalMeansFound ? branch.IfFalse : branch.IfTrue;
-      if (!ReferenceEquals(((IrCondBr)loop.Header.Terminator!).IfTrue, block)
+      var bridges = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
+      if (!loop.TryFollowEmpty(loop.Header, ((IrCondBr)loop.Header.Terminator!).IfTrue, bridges, out var body, out _)
+          || !ReferenceEquals(body, block)
+          || !loop.TryFollowEmpty(block, equalMeansFound ? branch.IfTrue : branch.IfFalse,
+            bridges, out var found, out var hitPred)
+          || !loop.TryFollowEmpty(block, equalMeansFound ? branch.IfFalse : branch.IfTrue,
+            bridges, out var miss, out _)
           || !ReferenceEquals(miss, loop.Latch)
-          || loop.Region.Count != 4 || !loop.Region.Contains(found)
           || loop.Latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, loop.Header)
-          || !TryResultShape(function, loop, found, out var result)
-          || !HasCanonicalExits(loop, found, result.Phi))
+          || !TryResultShape(function, loop, found, hitPred, out var result)
+          || !HasCanonicalExits(loop, hitPred, result.Phi))
+        continue;
+
+      var required = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance) { loop.Header, block, loop.Latch };
+      if (!ReferenceEquals(found, loop.Exit))
+        required.Add(found);
+      if (required.Count != (ReferenceEquals(found, loop.Exit) ? 3 : 4) || required.Overlaps(bridges))
+        continue;
+      required.UnionWith(bridges);
+      if (!loop.Region.SetEquals(required))
         continue;
 
       var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) {
-        loop.Counter, loop.Test, next, gep, load, comparison, branch, found.Terminator!,
+        loop.Counter, loop.Test, next, gep, load, comparison, branch,
       };
       allowed.UnionWith(addressWork);
       foreach (var regionBlock in loop.Region)
@@ -89,8 +102,9 @@ public static partial class StaticSearchRecognition {
     return false;
   }
 
-  private static bool TryResultShape(IrFunction function, CountedLoop loop, IrBasicBlock found, out SearchResult result) {
-    if (found.Terminator is IrRet { HasValue: true, Value: { } returned }
+  private static bool TryResultShape(IrFunction function, CountedLoop loop, IrBasicBlock found,
+      IrBasicBlock hitPred, out SearchResult result) {
+    if (!ReferenceEquals(found, loop.Exit) && found.Terminator is IrRet { HasValue: true, Value: { } returned }
         && ReferenceEquals(returned, loop.Counter)
         && !loop.Exit.Phis.Any() && loop.Exit.Terminator is IrRet { HasValue: true }
         && function.ReturnType.SameStorage(loop.Counter.Type)) {
@@ -99,9 +113,9 @@ public static partial class StaticSearchRecognition {
     }
 
     var phis = loop.Exit.Phis.ToList();
-    if (found.Terminator is not IrBr foundBranch || !ReferenceEquals(foundBranch.Target, loop.Exit)
+    if (!ReferenceEquals(found, loop.Exit)
         || phis is not [var resultPhi] || !resultPhi.Type.SameStorage(loop.Counter.Type)
-        || !ReferenceEquals(resultPhi.IncomingFrom(found), loop.Counter)
+        || !ReferenceEquals(resultPhi.IncomingFrom(hitPred), loop.Counter)
         || resultPhi.IncomingFrom(loop.Header) is not { } failure
         || failure is IrInstruction { Parent: { } failureBlock } && loop.Region.Contains(failureBlock)) {
       result = null!;

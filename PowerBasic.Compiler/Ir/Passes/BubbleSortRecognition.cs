@@ -62,21 +62,25 @@ public static class BubbleSortRecognition {
     var first = ((IrCondBr)outer.Header.Terminator!).IfTrue;
     var preheader = first.Terminator is IrBr ? first : outer.Header;
     var header = first.Terminator is IrBr enter ? enter.Target : first;
+    var bridges = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
     if (header.Terminator is not IrCondBr { Condition: IrCmp test } branch
-        || !ReferenceEquals(branch.IfFalse, outer.Latch)
+        || !outer.TryFollowEmpty(header, branch.IfFalse, bridges, out var innerExit, out _)
+        || !ReferenceEquals(innerExit, outer.Latch)
         || test.Lhs is not IrPhi counter || !ReferenceEquals(counter.Parent, header)
         || !counter.Type.Equals(IrType.I16)
         || !MatchInnerBounds(outer, count, insertion, counter, preheader, test, out var limit))
       return false;
-    var compare = branch.IfTrue;
-    if (compare.Terminator is not IrCondBr decision)
+    if (!outer.TryFollowEmpty(header, branch.IfTrue, bridges, out var compare, out _)
+        || compare.Terminator is not IrCondBr decision
+        || !outer.TryFollowEmpty(compare, decision.IfTrue, bridges, out var trueTarget, out _)
+        || !outer.TryFollowEmpty(compare, decision.IfFalse, bridges, out var falseTarget, out _))
       return false;
-    var swapOnTrue = decision.IfTrue.Instructions.OfType<IrStore>().Any();
-    var swap = swapOnTrue ? decision.IfTrue : decision.IfFalse;
-    var ordered = swapOnTrue ? decision.IfFalse : decision.IfTrue;
-    if (swap.Terminator is not IrBr afterSwap)
+    var swapOnTrue = trueTarget.Instructions.OfType<IrStore>().Any();
+    var swap = swapOnTrue ? trueTarget : falseTarget;
+    var ordered = swapOnTrue ? falseTarget : trueTarget;
+    if (swap.Terminator is not IrBr afterSwap
+        || !outer.TryFollowEmpty(swap, afterSwap.Target, bridges, out var latch, out _))
       return false;
-    var latch = afterSwap.Target;
     if ((!ReferenceEquals(ordered, latch)
           && !(insertion && ReferenceEquals(ordered, outer.Latch)))
         || latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, header)
@@ -84,8 +88,16 @@ public static class BubbleSortRecognition {
         || !ReferenceEquals(next.Lhs, counter) || next.Rhs is not IrConstantInt step
         || step.Value != (insertion ? -1 : 1)
         || !ReferenceEquals(next.Parent, latch)
-        || !outer.Region.SetEquals([outer.Header, preheader, header, compare, swap, latch, outer.Latch])
-        || outer.Region.Count != (ReferenceEquals(preheader, outer.Header) ? 6 : 7))
+        || ReferenceEquals(swap, ordered))
+      return false;
+    var required = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance) {
+      outer.Header, preheader, header, compare, swap, latch, outer.Latch,
+    };
+    if (required.Count != (ReferenceEquals(preheader, outer.Header) ? 6 : 7)
+        || required.Overlaps(bridges))
+      return false;
+    required.UnionWith(bridges);
+    if (!outer.Region.SetEquals(required))
       return false;
     inner = new(counter, test, limit, next, compare, swap, insertion ? -1 : 0, insertion ? 0 : 1, swapOnTrue);
     return true;

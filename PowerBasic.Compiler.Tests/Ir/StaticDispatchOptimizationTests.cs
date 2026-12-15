@@ -39,10 +39,11 @@ public sealed class StaticDispatchOptimizationTests {
     });
   }
 
-  [Test]
-  public void SortedConstantSearch_GivenPromotedResultPhi_ThenDecisionTreePreservesStoredResultAndFailure() {
+  [TestCase(false)]
+  [TestCase(true)]
+  public void SortedConstantSearch_GivenPromotedResultPhi_ThenDecisionTreePreservesStoredResultAndFailure(bool directHit) {
     var module = new IrModule("test");
-    var (fn, result) = BuildPhiSearch(module, "stored", [1, 3, 5, 7, 9, 11, 13, 15], -7);
+    var (fn, result) = BuildPhiSearch(module, "stored", [1, 3, 5, 7, 9, 11, 13, 15], -7, directHit);
 
     Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
     var incoming = result.Operands.Cast<IrConstantInt>().Select(value => value.Value).ToArray();
@@ -203,7 +204,7 @@ public sealed class StaticDispatchOptimizationTests {
   }
 
   private static (IrFunction Function, IrPhi Result) BuildPhiSearch(IrModule module, string name, byte[] keys,
-      long failure) {
+      long failure, bool directHit) {
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", IrType.U8) {
       Bytes = keys,
       Count = keys.Length,
@@ -214,7 +215,7 @@ public sealed class StaticDispatchOptimizationTests {
     var pre = fn.AddBlock(new IrBasicBlock("pre"));
     var header = fn.AddBlock(new IrBasicBlock("header"));
     var body = fn.AddBlock(new IrBasicBlock("body"));
-    var found = fn.AddBlock(new IrBasicBlock("found"));
+    var found = directHit ? body : fn.AddBlock(new IrBasicBlock("found"));
     var latch = fn.AddBlock(new IrBasicBlock("latch"));
     var exit = fn.AddBlock(new IrBasicBlock("exit"));
 
@@ -225,8 +226,9 @@ public sealed class StaticDispatchOptimizationTests {
     var at = body.Append(new IrGep(table, counter, IrType.U8));
     var current = body.Append(new IrLoad(IrType.U8, at));
     var equal = body.Append(new IrCmp(IrCmpPred.Eq, current, key));
-    body.Append(new IrCondBr(equal, found, latch));
-    found.Append(new IrBr(exit));
+    body.Append(new IrCondBr(equal, directHit ? exit : found, latch));
+    if (!directHit)
+      found.Append(new IrBr(exit));
     var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
     latch.Append(new IrBr(header));
     counter.AddIncoming(new IrConstantInt(IrType.I16, 0), pre);
