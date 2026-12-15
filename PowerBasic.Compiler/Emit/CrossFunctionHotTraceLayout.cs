@@ -114,7 +114,7 @@ public static class CrossFunctionHotTraceLayout {
       // Do not hide malformed/split function metadata from the existing region validator.
       if (functions.Any(function => function.First().BlockId != 0
           || function.Count() != unit.Fragments.Count(fragment => fragment.Function == function.Key)
-          || function.Zip(function.Skip(1)).Any(pair =>
+          || Enumerable.Zip(function, function.Skip(1)).Any(pair =>
             (ulong)pair.First.Offset + pair.First.Length != pair.Second.Offset)))
         continue;
       var name = $"<hot-trace:{regionIndex}>";
