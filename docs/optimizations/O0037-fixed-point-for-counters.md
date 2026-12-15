@@ -20,8 +20,34 @@ The smallest `k ≤ 16` putting `from`, `to` and `step` exactly on the grid is
 chosen; if no such `k` exists, or any scaled value would leave 16 bits, the pass
 declines.
 
-Not implemented on the IR path; the syntax-level version was retired with the
-direct emitter. The sections below describe the retired transform.
+The IR pass matches a two-input IEEE SINGLE/DOUBLE SSA phi, a constant
+increment feeding its back edge, and an ordered header comparison whose
+successful edge dominates the increment. A counter modified in the body or
+whose address escapes cannot form this recurrence.
+
+### Acceptance criteria
+
+- **Must:** Given constant bounds and a nonzero step on a common binary grid,
+  when SPEED optimization is enabled, replace the recurrence and its guard
+  with signed i16 ADD and CMP. Prove that the first failing value also fits.
+- **Must:** Given a counter read in the body or after NEXT (including early
+  exit), reconstruct its original floating type exactly at the use. Given no
+  float observation, do not introduce a conversion.
+- **Must:** Given a non-grid constant, signed negative zero, zero step,
+  unproved control flow, non-IEEE type, overflow risk, or an armed error
+  handler/inline assembly, leave the original recurrence alone.
+- **Must:** Given optimization disabled or the non-SPEED objective, leave
+  fractional counters alone. Preserve observable results in every dialect.
+- **Should:** Handle both ascending and descending loops, empty trip ranges,
+  and non-aligned final bounds.
+- **Could:** Share materializations within a block.
+- **Won't:** General fixed-point arithmetic (O0075), runtime scale inference,
+  or changing the existing integral-only demotion (O0012).
+
+The proof uses the exact binary value of each typed constant, not its decimal
+spelling. Scale by powers of two only; see David Goldberg,
+[What Every Computer Scientist Should Know About Floating-Point Arithmetic](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html).
+No external implementation code is required.
 
 ## Sample
 
