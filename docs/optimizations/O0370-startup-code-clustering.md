@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ✅ Implemented for phase-profiled relocatable x86-16 function regions |
+| **Status** | ✅ Implemented for phase-profiled relocatable x86-16 blocks and adjacent functions |
 | **Stage** | Layout |
 | **Source** | `Emit/PostLinkLayout.cs` (`PostLinkPhase`, `PostLinkProfile`, `PostLinkSampleAttribution`, `PostLinkLayoutPlanner`) |
 | **Tests** | `PowerBasic.Compiler.Tests/Emit/PostLinkLayoutTests.cs` (phase attribution, layout, stale identity and executed branch equivalence) |
@@ -38,6 +38,13 @@ of the initialization itself.
   immediately after it within each relocatable function. Preserve relative order
   within each phase, using the existing weighted layout when it improves
   fall-through. Phase separation takes priority over that weighted objective.
+- **Must:** group adjacent, independently returning functions with positive
+  startup evidence and no steady-state evidence before other functions when
+  the same run contains steady-state evidence. Preserve the first function in
+  each run, opaque gaps, unit boundaries and the order inside each group.
+  A function without a provable return at its physical end is a barrier;
+  retained short relative transfers crossing function boundaries prevent
+  function placement in the affected run.
 - **Must:** require positive steady-state evidence in the same function before
   separating phases; blocks seen in both phases or neither are not startup-only.
   Zero counts are not evidence. Unmarked profiles retain existing behavior.
@@ -47,7 +54,8 @@ of the initialization itself.
   existing address attribution API, retaining aggregate block and edge counts.
 - **Could:** measure startup page/cache traffic on representative programs.
 - **Won't:** infer program phases from ordinary heat alone, split function regions
-  across the image, add a profiler or change the PBU format in this pass.
+  across opaque regions or unit boundaries, add a profiler or change the PBU
+  format in this pass.
   Sampling is evidence of observed behavior, not proof of execution frequency.
 
 ### Given / When / Then
@@ -55,6 +63,10 @@ of the initialization itself.
 - Given interleaved startup-only and steady-state fragments, when linking with
   phase observations, then startup-only fragments are contiguous after entry,
   terminal branches are regenerated and entry exports stay valid.
+- Given adjacent returning functions with interleaved phase evidence, when
+  linking, then startup functions are grouped and calls/exports to moved
+  functions still resolve. Given an opaque gap or crossing short transfer,
+  then no whole-function movement crosses that safety boundary.
 - Given shared, unobserved, zero-count or startup-only observations without a
   steady-state comparison, when planning, then no unsupported phase placement
   is introduced.
@@ -75,7 +87,8 @@ through the linker). The planner first selects the existing weighted order if
 it improves fall-through, then stably partitions it by phase. Without phase
 evidence the existing weighted-only behavior is unchanged.
 
-This is function-region-local, as O0360 requires each function's fragments to
-remain contiguous. It does not claim whole-image phase separation or a measured
-reduction in page faults; opaque and cross-function placement are outside the
-current rewriter's contract.
+Whole-function placement extends the same offset-map rewrite to adjacent
+relocatable regions while preserving each region's contiguity. The first
+function of each run is anchored (including entry at offset zero); opaque
+regions and separate units are not crossed. This does not claim globally
+optimal page packing or a measured reduction in page faults.
