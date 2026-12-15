@@ -30,14 +30,20 @@ public static partial class X86NativeCompiler {
   /// </summary>
   public sealed record Program(X86Assembler Assembler, X86Label Start, X86Label Export);
 
-  public static Program? TryCompile(IrModule module, X86Machine machine, out string? declined) {
+  public static Program? TryCompile(IrModule module, X86Machine machine, out string? declined)
+    => TryCompile(module, machine, new IrBackendOptions(), out declined);
+
+  public static Program? TryCompile(IrModule module, X86Machine machine, IrBackendOptions options,
+      out string? declined) {
     ArgumentNullException.ThrowIfNull(module);
+    ArgumentNullException.ThrowIfNull(options);
     if (IrExtendedTypes.Find(module) is { } extended) {
       declined = $"native x86: no lowering for extended IR type {extended}";
       return null;
     }
     try {
-      var program = new ModuleGenerator(module, machine).Generate();
+      var scatter = options.Optimize && options.OptimizeForSpeed && options.RuntimeTarget.HasAvx512;
+      var program = new ModuleGenerator(module, machine, scatter).Generate();
       declined = null;
       return program;
     } catch (DeclinedException exception) {

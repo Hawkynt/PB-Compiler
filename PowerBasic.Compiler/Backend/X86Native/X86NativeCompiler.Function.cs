@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Backend.X86Native;
 
@@ -261,6 +262,8 @@ public static partial class X86NativeCompiler {
           case IrRet ret: this.LowerReturn(ret); return;
           case IrBr branch:
             this.Edge(block, branch.Target);
+            if (module._scatter && ScatterLoopAnalysis.Match(function, block, branch.Target) is { } scatter)
+              this.EmitScatter(scatter);
             this.JumpUnlessNext(branch.Target);
             return;
           case IrCondBr branch: this.LowerConditionalBranch(block, branch); return;
@@ -1494,6 +1497,55 @@ public static partial class X86NativeCompiler {
         foreach (var (phi, source) in moves)
           if (source != phi)
             this.Copy(this.Of(source), module.SizeOf(phi.Type), this.Place(phi));
+      }
+
+      /// <summary>Version the original edge without changing IR: failed preflight and the tail both
+      /// enter the existing scalar header with the appropriate counter already in its frame slot.</summary>
+      private void EmitScatter(ScatterLoopAnalysis.Candidate loop) {
+        var scalar = this.Local("scatter.scalar");
+        this.EmitScatterPreflight(loop, scalar);
+
+        this.LoadScatterAddress(X86Reg.Si, loop.Indices, loop.Start * 4);
+        this.LoadScatterAddress(X86Reg.Di, loop.Source, loop.Start * 4);
+        this.LoadScatterAddress(X86Reg.Bx, loop.Destination, 0);
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Cx, loop.VectorTrips / 16);
+        var top = this.Local("scatter.vector");
+        this._asm.Bind(top);
+        this._asm.LoadZmmDwords(0, X86Reg.Si);
+        this._asm.LoadZmmDwords(1, X86Reg.Di);
+        this._asm.SetScatterMask(1);
+        this._asm.ScatterDwords512(X86Reg.Bx, 0, 1, 1);
+        this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Si, 64);
+        this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Di, 64);
+        this._asm.AluImmediate(X86Alu.Sub, X86Width.Dword, X86Reg.Cx, 1);
+        this._asm.Jump(X86Cond.NotEqual, top);
+
+        this._asm.MovImmediate(X86Width.Dword, this.Place(loop.Counter), loop.Start + loop.VectorTrips);
+        this._asm.Bind(scalar);
+      }
+
+      /// <summary>Read-only proof of disjoint, in-bounds addresses. Rejecting a valid permutation
+      /// is conservative; rejecting a duplicate must precede every vector write.</summary>
+      private void EmitScatterPreflight(ScatterLoopAnalysis.Candidate loop, X86Label scalar) {
+        this.LoadScatterAddress(X86Reg.Si, loop.Indices, loop.Start * 4);
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Cx, loop.Trips);
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Dx, -1);
+        var scan = this.Local("scatter.scan");
+        this._asm.Bind(scan);
+        this._asm.Mov(X86Width.Dword, X86Reg.Ax, X86Mem.At(X86Reg.Si));
+        this._asm.AluImmediate(X86Alu.Cmp, X86Width.Dword, X86Reg.Ax, loop.DestinationCount);
+        this._asm.Jump(X86Cond.AboveOrEqual, scalar); // unsigned comparison rejects negative indices too
+        this._asm.Alu(X86Alu.Cmp, X86Width.Dword, X86Reg.Ax, X86Reg.Dx);
+        this._asm.Jump(X86Cond.LessOrEqual, scalar);
+        this._asm.Mov(X86Width.Dword, X86Reg.Dx, X86Reg.Ax);
+        this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Si, 4);
+        this._asm.AluImmediate(X86Alu.Sub, X86Width.Dword, X86Reg.Cx, 1);
+        this._asm.Jump(X86Cond.NotEqual, scan);
+      }
+
+      private void LoadScatterAddress(X86Reg register, IrValue root, int offset) {
+        var address = (AddressOperand)this.Of(root); // analysis admits only direct static storage
+        this.Load(register, new AddressOperand(address.Place.Plus(offset)), this.Word);
       }
 
       private void JumpUnlessNext(IrBasicBlock target) {

@@ -7,6 +7,7 @@ using PowerBasic.Compiler.Backend.X86Native;
 using PowerBasic.Compiler.Emit.Elf;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Runtime;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -418,15 +419,20 @@ public static class Driver {
       return 1;
     if (!TryResolveOptimize(model, optimize, optimizeSpeed, stderr, out var effectiveOptimize, out var effectiveSpeed))
       return 1;
+    var cpu = model.MetaStatements.FirstOrDefault(meta => meta.Command.Equals("CPU", StringComparison.OrdinalIgnoreCase));
+    var runtimeTarget = cpu?.Arguments is [{ } first, ..]
+      ? RuntimeTarget.For(first.Text, cpu.Arguments.Skip(1).Select(a => a.Text))
+      : RuntimeTarget.Baseline;
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = machine == X86Machine.Amd64 ? IrBackendTarget.X64 : IrBackendTarget.X86_32,
+      RuntimeTarget = runtimeTarget,
       Optimize = effectiveOptimize,
       OptimizeForSpeed = effectiveSpeed,
       RecoverIntegerArithmetic = effectiveOptimize,
       PortableRuntimeHeapBytes = NativeHeapBytes,
       LinkedModules = linked,
     }, out var declined);
-    var program = compiled is null ? null : X86NativeCompiler.TryCompile(compiled.Module, machine, out declined);
+    var program = compiled is null ? null : X86NativeCompiler.TryCompile(compiled.Module, machine, compiled.Options, out declined);
     if (program is null) {
       stderr.WriteLine($"error: {name}: {declined ?? "unsupported construct"}");
       return 1;

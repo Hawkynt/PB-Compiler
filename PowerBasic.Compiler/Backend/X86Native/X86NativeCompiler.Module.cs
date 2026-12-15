@@ -5,9 +5,10 @@ namespace PowerBasic.Compiler.Backend.X86Native;
 public static partial class X86NativeCompiler {
 
   /// <summary>The whole-program half: sizes, frames, globals, constants and the entry point.</summary>
-  private sealed partial class ModuleGenerator(IrModule module, X86Machine machine) {
+  private sealed partial class ModuleGenerator(IrModule module, X86Machine machine, bool scatter) {
 
     private readonly X86Assembler _asm = new(machine);
+    private readonly bool _scatter = scatter;
     private readonly Dictionary<IrFunction, X86Label> _entries = [];
     private readonly Dictionary<IrFunction, Frame> _frames = [];
     private readonly Dictionary<IrGlobalVariable, X86Label> _globals = [];
