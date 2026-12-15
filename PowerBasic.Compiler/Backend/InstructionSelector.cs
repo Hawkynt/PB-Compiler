@@ -1774,9 +1774,54 @@ public sealed partial class InstructionSelector {
     return true;
   }
 
-  /// <summary>A signed 32-bit divide/remainder through the same pair-register ABI as the direct emitter.</summary>
-  private bool SelectWideDivide(IrBinary bin) => this.SelectWideRuntimeBinary(bin,
-    bin.Op == IrBinaryOp.SDiv ? "rt_ldiv" : "rt_lmod");
+  /// <summary>Inline a trap-free constant LONG divide on optimized 386+ targets.</summary>
+  private bool SelectWideDivide(IrBinary bin) {
+    if (this._target is { Cpu386OrLater: true, Optimize: true }
+        && bin.Rhs is IrConstantInt constant
+        && unchecked((int)constant.ZeroExtended) is var divisor && divisor is not (-1 or 0 or 1))
+      return this.SelectNativeWideDivide(bin, divisor);
+    return this.SelectWideRuntimeBinary(bin, bin.Op == IrBinaryOp.SDiv ? "rt_ldiv" : "rt_lmod");
+  }
+
+  private bool SelectNativeWideDivide(IrBinary bin, int divisor) {
+    if (!this.TryOperandPair(bin.Lhs, out var lhsLo, out var lhsHi))
+      return false;
+
+    // Bridge the word-pair ABI through a private dword cell, as for native wide shifts.
+    // The pinned registers overlap allocatable words; keep every live virtual out of them
+    // while the implicit dividend and result are being constructed.
+    var slot = this._function.StackSlots.Count;
+    this._function.StackSlots.Add(4);
+    var lowCell = new MOperand.StackSlot(slot, MRegSize.Word);
+    var highCell = new MOperand.StackSlot(slot, MRegSize.Word, 2);
+    var dword = new MOperand.StackSlot(slot, MRegSize.Dword);
+    this.StoreWord(lowCell, lhsLo);
+    this.StoreWord(highCell, lhsHi);
+
+    var eax = new MOperand.Register(MReg.Physical_(Reg.EAX, MRegSize.Dword));
+    var edx = new MOperand.Register(MReg.Physical_(Reg.EDX, MRegSize.Dword));
+    var ecx = new MOperand.Register(MReg.Physical_(Reg.ECX, MRegSize.Dword));
+    var immediate = new MOperand.Immediate(divisor);
+    Reg[] pinned = [Reg.AX, Reg.DX, Reg.CX];
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [eax, dword], MovEffect(eax, dword),
+      condition: null, clobbers: pinned));
+    this._current.Instructions.Add(new MInstr(MOpcode.Cdq, [], MInstrEffect.None,
+      condition: null, clobbers: pinned));
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [ecx, immediate], MovEffect(ecx, immediate),
+      condition: null, clobbers: pinned));
+    this._current.Instructions.Add(new MInstr(MOpcode.Idiv, [ecx],
+      new MInstrEffect([], [0], ReadsFlags: false, WritesFlags: true, ReadsMemory: false, WritesMemory: false),
+      condition: null, clobbers: pinned));
+
+    var result = bin.Op == IrBinaryOp.SDiv ? eax : edx;
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [dword, result],
+      new MInstrEffect([], [1], false, false, false, WritesMemory: true),
+      condition: null, clobbers: pinned));
+    var (destLo, destHi) = this.FreshPair(bin);
+    this.LoadWord(destLo, lowCell);
+    this.LoadWord(destHi, highCell);
+    return true;
+  }
 
   /// <summary>
   /// A 32-bit runtime binary operation. x86-16 has no native 32x32 arithmetic form for these
@@ -1817,7 +1862,7 @@ public sealed partial class InstructionSelector {
   }
 
   /// <summary>
-  /// A signed divide or remainder. The 32-bit form uses the direct emitter's runtime ABI; the 16-bit
+  /// A signed divide or remainder. The 32-bit form uses the runtime ABI or optimized 386 IDIV; the 16-bit
   /// form uses <c>IDIV</c>, fixed to <c>DX:AX</c>: <c>CWD</c> sign-extends the dividend, the quotient
   /// comes back in <c>AX</c>, and the remainder in <c>DX</c>.
   ///

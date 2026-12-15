@@ -239,6 +239,8 @@ public enum MOpcode {
   Neg, Not, Inc, Dec,
   /// <summary>Sign-extend AX into DX:AX - the dividend a 16-bit IDIV consumes.</summary>
   Cwd,
+  /// <summary>Sign-extend EAX into EDX:EAX for a 32-bit IDIV on 386+.</summary>
+  Cdq,
 
   /// <summary>Sign-extends AL into AX. The byte half of <see cref="Cwd"/>, and the one a signed BYTE
   /// result needs: the direct emitter writes exactly this after loading an SBYTE into AL.</summary>
