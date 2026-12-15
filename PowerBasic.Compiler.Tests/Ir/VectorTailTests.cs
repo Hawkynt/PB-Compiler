@@ -49,7 +49,7 @@ public sealed class VectorTailTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
     var call = function.AllInstructions.OfType<IrCall>().Single();
     Assert.That(call.Callee, Is.TypeOf<IrFunction>().With.Property("Name").EqualTo("rt_packed16_add"));
-    Assert.That(call.Args[3], Is.Not.TypeOf<IrConstantInt>(), "the count is computed at runtime");
+    Assert.That(call.Args.ElementAt(3), Is.Not.TypeOf<IrConstantInt>(), "the count is computed at runtime");
     Assert.That(function.Entry!.Terminator, Is.TypeOf<IrCondBr>());
     Assert.That(function.AllInstructions.OfType<IrStore>().Count(), Is.EqualTo(1), "scalar fallback survives");
     Assert.That(PackedLoopVectorization.Run(function, width), Is.Zero, "must not version the fallback again");
