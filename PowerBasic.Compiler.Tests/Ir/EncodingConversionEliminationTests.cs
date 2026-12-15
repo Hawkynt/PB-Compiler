@@ -1,5 +1,9 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -249,4 +253,49 @@ public sealed class EncodingConversionEliminationTests {
 
   private static IrFunction Declare(IrModule module, string name, IrType result, params IrType[] args)
     => module.AddFunction(new IrFunction(name, result, args.Select((type, i) => new IrArgument(type, i)).ToArray()));
+
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Execute_GivenConversionPairs_WhenOptimized_ThenOutputMatchesFaithful(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 1 TO 4
+      20 READ N%
+      30 PRINT ASC(CHR$(N%)); VAL(STR$(N%))
+      40 NEXT I%
+      50 PRINT CHR$(ASC("ABC"))
+      60 END
+      70 DATA 0, 65, 128, 255
+      """;
+    Assert.That(Execute(source, dialect, true), Is.EqualTo(Execute(source, dialect, false)));
+  }
+
+  [Test]
+  public void Execute_GivenAsciizSelfAssignment_WhenOptimized_ThenOutputMatchesFaithful() {
+    const string source = """
+      DIM z AS ASCIIZ * 6
+      z = "HelloWorld"
+      z = z
+      PRINT z; LEN(z)
+      z = "Hi"
+      z = z
+      PRINT z; LEN(z)
+      z = ""
+      z = z
+      PRINT LEN(z)
+      END
+      """;
+    Assert.That(Execute(source, Dialect.Pb36, true), Is.EqualTo(Execute(source, Dialect.Pb36, false)));
+  }
+
+  private static string Execute(string source, Dialect dialect, bool optimize) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    var result = Cpu8086.Run(image);
+    Assert.That(result.ExitCode, Is.Zero);
+    return result.Output;
+  }
 }
