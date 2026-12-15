@@ -7,6 +7,7 @@ using PowerBasic.Compiler.Backend.X86Native;
 using PowerBasic.Compiler.Emit.Elf;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -26,6 +27,7 @@ public static class Driver {
 
     string? source = null;
     string? output = null;
+    string? profilePath = null;
     var includePaths = new List<string>();
     var linkPaths = new List<string>();
     var dumpStage = "";
@@ -90,6 +92,14 @@ public static class Driver {
         case "--no-optimize":
           optimize = false; // the pb35-faithful escape hatch, even for pb36
           break;
+        case "--profile-use":
+          if (profilePath is not null || i + 1 >= args.Length || args[i + 1].StartsWith('-')
+              || string.IsNullOrWhiteSpace(args[i + 1])) {
+            stderr.WriteLine("pbc: --profile-use requires exactly one profile file");
+            return 1;
+          }
+          profilePath = args[++i];
+          break;
         case "--parallel-loops":
           parallelLoops = true;
           break;
@@ -127,6 +137,21 @@ public static class Driver {
     if (parallelLoops && dumpStage is not ("--emit-c" or "--emit-llvm")) {
       stderr.WriteLine("pbc: --parallel-loops is only available with --emit-c or --emit-llvm");
       return 1;
+    }
+
+    IrProfile? profile = null;
+    if (profilePath is not null) {
+      if (dumpStage is "--dump-tokens" or "--dump-ast" or "--dump-bind" or "--emit-basic") {
+        stderr.WriteLine("pbc: --profile-use requires IR compilation");
+        return 1;
+      }
+      try {
+        using var stream = File.OpenRead(profilePath);
+        profile = IrProfile.Load(stream);
+      } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+        stderr.WriteLine($"pbc: --profile-use '{profilePath}': {e.Message}");
+        return 1;
+      }
     }
 
     var sourceDir = Path.GetDirectoryName(Path.GetFullPath(source))!;
@@ -182,9 +207,16 @@ public static class Driver {
         return 0;
       }
 
+      if (profile is not null && platform != Platform.X86_16
+          && dumpStage is not ("--emit-llvm" or "--emit-c")
+          && (IsUnitCompile(model) || (platform == Platform.Mos6502 && dumpStage is "--emit-obj" or "--emit-lib"))) {
+        stderr.WriteLine("pbc: --profile-use is not supported for unoptimized IR unit output");
+        return 1;
+      }
+
       if (dumpStage is "--emit-llvm" or "--emit-c") {
         var emittedC = dumpStage == "--emit-c";
-        if (!TryEmitHostedSource(model, emittedC, optimize, optimizeSpeed, parallelLoops, dumpStage, stderr, out var text))
+        if (!TryEmitHostedSource(model, emittedC, optimize, optimizeSpeed, parallelLoops, profile, dumpStage, stderr, out var text))
           return 1;
         if (output != null) {
           File.WriteAllText(output, text);
@@ -197,11 +229,11 @@ public static class Driver {
 
       switch (platform) {
         case Platform.X86_32:
-          return BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimizeSpeed, [.. linkPaths, sourceDir], stdout, stderr);
+          return BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimizeSpeed, profile, [.. linkPaths, sourceDir], stdout, stderr);
         case Platform.X64:
-          return BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimizeSpeed, [.. linkPaths, sourceDir], stdout, stderr);
+          return BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimizeSpeed, profile, [.. linkPaths, sourceDir], stdout, stderr);
         case Platform.Mos6502:
-          return BuildC64(model, source, dumpStage, output, optimize, optimizeSpeed, [.. linkPaths, sourceDir], stdout, stderr);
+          return BuildC64(model, source, dumpStage, output, optimize, optimizeSpeed, profile, [.. linkPaths, sourceDir], stdout, stderr);
       }
 
       if (dumpStage == "--emit-lib") {
@@ -215,6 +247,7 @@ public static class Driver {
         CheckOverflow = checkOverflow,
         CheckStack = checkStack,
         OptimizeSpeed = optimizeSpeed,
+        Profile = profile,
       };
       if (optimize is { } opt)
         generator.Optimize = opt;
@@ -355,7 +388,7 @@ public static class Driver {
   /// honours it.
   /// </summary>
   private static bool TryEmitHostedSource(SemanticModel model, bool emitC, bool? optimize, bool optimizeSpeed,
-      bool parallelLoops, string label, TextWriter stderr, out string text) {
+      bool parallelLoops, IrProfile? profile, string label, TextWriter stderr, out string text) {
     text = "";
     if (!TryResolveOptimize(model, optimize, optimizeSpeed, stderr, out var effectiveOptimize, out var effectiveSpeed))
       return false;
@@ -366,6 +399,7 @@ public static class Driver {
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = emitC ? IrBackendTarget.C : IrBackendTarget.Llvm,
       Optimize = effectiveOptimize,
+      Profile = profile,
       OptimizeForSpeed = effectiveSpeed,
       EnableFpLookupTables = !emitC,
       RecoverIntegerArithmetic = effectiveOptimize,
@@ -406,7 +440,8 @@ public static class Driver {
   /// own container - a PSP and an entry at 0100h - and has no Linux form.
   /// </summary>
   private static int BuildNative(SemanticModel model, string source, X86Machine machine, string dumpStage,
-      string? output, bool? optimize, bool optimizeSpeed, IReadOnlyList<string> linkDirs, TextWriter stdout, TextWriter stderr) {
+      string? output, bool? optimize, bool optimizeSpeed, IrProfile? profile,
+      IReadOnlyList<string> linkDirs, TextWriter stdout, TextWriter stderr) {
     var name = machine == X86Machine.Amd64 ? "x64" : "x86-32";
     if (dumpStage == "--emit-com" || IsComCompile(model)) {
       stderr.WriteLine("error: a COM image is a DOS container; build it with --platform x86-16");
@@ -421,6 +456,7 @@ public static class Driver {
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = machine == X86Machine.Amd64 ? IrBackendTarget.X64 : IrBackendTarget.X86_32,
       Optimize = effectiveOptimize,
+      Profile = profile,
       OptimizeForSpeed = effectiveSpeed,
       RecoverIntegerArithmetic = effectiveOptimize,
       PortableRuntimeHeapBytes = NativeHeapBytes,
@@ -479,7 +515,7 @@ public static class Driver {
   /// container and has no C64 form.
   /// </summary>
   private static int BuildC64(SemanticModel model, string source, string dumpStage, string? output, bool? optimize,
-      bool optimizeSpeed, IReadOnlyList<string> linkDirs, TextWriter stdout, TextWriter stderr) {
+      bool optimizeSpeed, IrProfile? profile, IReadOnlyList<string> linkDirs, TextWriter stdout, TextWriter stderr) {
     if (dumpStage == "--emit-com" || IsComCompile(model)) {
       stderr.WriteLine("error: a COM image is a DOS container; the 6502 builds a C64 .PRG, and units, objects and libraries of IR");
       return 1;
@@ -495,9 +531,9 @@ public static class Driver {
     // a C64 has 46 KB for program and data: unless SPEED is asked for, optimize for size - and a
     // SPEED build that does not fit is built again for size, since a program that runs slower beats
     // one that does not load
-    var image = CompileC64(model, effectiveOptimize, effectiveSpeed, linked, out var declined);
+    var image = CompileC64(model, effectiveOptimize, effectiveSpeed, profile, linked, out var declined);
     if (image is null && effectiveSpeed && declined is { } tooLarge && IsC64SizeDecline(tooLarge)) {
-      image = CompileC64(model, effectiveOptimize, speed: false, linked, out declined);
+      image = CompileC64(model, effectiveOptimize, speed: false, profile, linked, out declined);
       if (image is not null)
         stderr.WriteLine($"warning: 6502: the $OPTIMIZE SPEED build does not fit a C64 ({tooLarge}); built for size instead");
     }
@@ -517,9 +553,9 @@ public static class Driver {
   /// the soft stack - again with the heap grown into it. The heap's size is only a constant the code
   /// compares against, so the second build is the first one's size with a longer heap behind it.
   /// </summary>
-  private static Mos6502Assembler.Image? CompileC64(SemanticModel model, bool optimize, bool speed,
+  private static Mos6502Assembler.Image? CompileC64(SemanticModel model, bool optimize, bool speed, IrProfile? profile,
       IReadOnlyList<IrModule> linked, out string? declined) {
-    var image = CompileC64(model, optimize, speed, linked, C64HeapBytes, out declined);
+    var image = CompileC64(model, optimize, speed, profile, linked, C64HeapBytes, out declined);
     if (image is null)
       return null;
     // a page kept back, in case a constant the larger heap needs encodes longer somewhere
@@ -530,25 +566,26 @@ public static class Driver {
       var smaller = C64HeapBytes + spare;
       if (smaller < C64HeapFloor)
         return Overflowed(image, out declined);
-      var tighter = CompileC64(model, optimize, speed, linked, smaller, out var tighterDeclined);
+      var tighter = CompileC64(model, optimize, speed, profile, linked, smaller, out var tighterDeclined);
       declined = tighterDeclined;
       return tighter is not null && tighter.End <= C64Prg.MemoryTop ? tighter : Overflowed(tighter ?? image, out declined);
     }
     if (spare < 1024)
       return image;
     // the runtime counts the heap in signed 16-bit indexes, so a block's end must stay below 32 KB
-    var roomier = CompileC64(model, optimize, speed, linked, Math.Min(C64HeapBytes + spare, C64HeapLimit), out var roomierDeclined);
+    var roomier = CompileC64(model, optimize, speed, profile, linked, Math.Min(C64HeapBytes + spare, C64HeapLimit), out var roomierDeclined);
     if (roomier is null)
       return image;
     declined = roomierDeclined;
     return roomier;
   }
 
-  private static Mos6502Assembler.Image? CompileC64(SemanticModel model, bool optimize, bool speed,
+  private static Mos6502Assembler.Image? CompileC64(SemanticModel model, bool optimize, bool speed, IrProfile? profile,
       IReadOnlyList<IrModule> linked, int heapBytes, out string? declined) {
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = IrBackendTarget.Mos6502,
       Optimize = optimize,
+      Profile = profile,
       OptimizeForSpeed = speed,
       OptimizeForSize = !speed,
       RecoverIntegerArithmetic = optimize,
@@ -814,6 +851,7 @@ public static class Driver {
     w.WriteLine("  -OZF           prefer SPEED; enables size-for-speed and relaxed-FP transforms when optimizing");
     w.WriteLine("  --optimize     enable the optimizer for any dialect");
     w.WriteLine("  --no-optimize  disable optimization even for pb36 / $OPTIMIZE SPEED");
+    w.WriteLine("  --profile-use <file> load PB IR execution counts before optimization");
     w.WriteLine("  --parallel-loops opt in to O0311 for hosted C/LLVM; link runtime/pbc_parallel.c with OpenMP");
     w.WriteLine("  --dump-tokens  stop after lexing/preprocessing and list tokens");
     w.WriteLine("  --dump-ast     stop after parsing");

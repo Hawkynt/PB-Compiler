@@ -4,6 +4,7 @@ using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.Targets;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax.Ast;
 
@@ -58,6 +59,9 @@ public sealed partial class CodeGenerator {
   // the IR module the routed functions came from - a back-end reference to a string literal names the
   // IR's global (".str0"), and the bytes behind it are what map it onto this codegen's literal pool
   private IrModule? _backendModule;
+
+  /// <summary>Optional execution counts attached to the lowered DOS module before optimization.</summary>
+  public IrProfile? Profile { get; init; }
 
   internal IrModule? BackendModuleForTesting => this._backendModule;
 
@@ -239,6 +243,7 @@ public sealed partial class CodeGenerator {
         this._backendDeclines.Add((proc.Name, "lowering: " + (moduleDeclinedBecause ?? "the module did not lower to IR")));
       return this._backendProcs;
     }
+    module.Profile = this.Profile;
     this._backendModule = module;
     // Whether the middle end may change a SOURCE procedure's ABI. It may only do so when every call
     // to that procedure is built from THIS module. A $COMPILE UNIT exports its procedures to callers
