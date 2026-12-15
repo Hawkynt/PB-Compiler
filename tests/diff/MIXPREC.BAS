@@ -1,0 +1,10 @@
+10 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+20 FOR I% = -2 TO 2
+30 D# = (I% + .5#) * 2#
+40 S! = D# / 2#
+50 PRINT #1, D#; S!
+60 D# = (16777216# + I%) - 16777216#
+70 PRINT #1, D#
+80 NEXT I%
+90 CLOSE #1
+100 END
