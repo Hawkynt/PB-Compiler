@@ -115,7 +115,7 @@ public sealed class PackedLoopVersioningTests {
     int[] arguments = [destination, 0x1020, 0x1040, cSegment, aSegment, bSegment, limit];
     Assert.That(Evaluate(branch.Condition, arguments), Is.EqualTo(expected ? 1L : 0L));
     if (expected) {
-      Assert.That(Evaluate(call.Args[3], arguments), Is.EqualTo(limit + 1));
+      Assert.That(Evaluate(call.Args.ElementAt(3), arguments), Is.EqualTo(limit + 1));
       Assert.That(Evaluate(exit.Phis.Single().IncomingFrom(branch.IfTrue)!, arguments), Is.EqualTo(limit + 1));
     }
   }
