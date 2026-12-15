@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -131,6 +132,54 @@ public sealed class RoutedUnitTests {
       Assert.That(routedNames, Does.Contain("main"),
         "a linked BASIC/PASCAL declaration has the same stack ABI as the routed call site");
       Assert.That(routed, Is.EqualTo("5 | 38 | 42 |HI UNIT!"));
+    });
+  }
+
+  [TestCase(false, false)]
+  [TestCase(false, true)]
+  [TestCase(true, false)]
+  [TestCase(true, true)]
+  public void EmitExecutable_GivenPersistedLeafBody_WhenLinked_ThenOnlyOptimizedCallerInlinesIt(
+      bool inLibrary, bool optimize) {
+    const string unitSource = """
+      $COMPILE UNIT
+      FUNCTION Twice%(BYVAL x%)
+        Twice% = x% + x%
+      END FUNCTION
+      """;
+    const string mainSource = """
+      DECLARE FUNCTION Twice%(BYVAL x%)
+      PRINT Twice%(21)
+      END
+      """;
+    var compiler = new CodeGenerator(Bind(unitSource, "LEAF.BAS")) { Optimize = false };
+    var unit = compiler.EmitUnit("LEAF");
+    Assert.That(compiler.Errors, Is.Empty);
+    using var stream = new MemoryStream();
+    if (inLibrary)
+      new PblFile { Units = { unit } }.Write(stream);
+    else
+      unit.Write(stream);
+    stream.Position = 0;
+    var read = inLibrary ? PblFile.Read(stream).Units.Single() : PbuFile.Read(stream);
+    Assert.That(IrUnitFile.IsIrUnit(read.LinkTimeIr), Is.True);
+
+    var generator = new CodeGenerator(Bind(mainSource, "MAIN.BAS")) { Optimize = optimize };
+    var exe = generator.EmitExecutable(inLibrary ? [] : [read],
+      inLibrary ? [new PblFile { Units = { read } }] : []);
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    var calls = generator.BackendModuleForTesting!.FindFunction("main")!.AllInstructions.OfType<IrCall>();
+    var hasNativeCall = calls.Any(call => call.Callee is IrFunction f
+      && f.Name.Equals("Twice", StringComparison.OrdinalIgnoreCase));
+    read.LinkTimeIr = [];
+    var baseline = new CodeGenerator(Bind(mainSource, "MAIN.BAS")) { Optimize = optimize };
+    var native = baseline.EmitExecutable(inLibrary ? [] : [read],
+      inLibrary ? [new PblFile { Units = { read } }] : []);
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.Multiple(() => {
+      Assert.That(hasNativeCall, Is.EqualTo(!optimize));
+      Assert.That(Cpu8086.Run(exe).Output, Is.EqualTo(Cpu8086.Run(native).Output));
+      Assert.That(Cpu8086.Run(exe).Output.Trim(), Is.EqualTo("42"));
     });
   }
 
