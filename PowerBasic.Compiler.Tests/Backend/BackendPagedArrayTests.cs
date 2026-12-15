@@ -64,9 +64,11 @@ public sealed class BackendPagedArrayTests {
     PRINT FRE(-11) - before&
     """;
 
-  private static SemanticModel Bind(string source) {
-    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
-    var model = Binder.Bind(unit, Dialect.Pb36);
+  private static SemanticModel Bind(string source) => Bind(source, Dialect.Pb36);
+
+  private static SemanticModel Bind(string source, Dialect dialect) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+    var model = Binder.Bind(unit, dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
   }
@@ -128,6 +130,24 @@ public sealed class BackendPagedArrayTests {
     Assert.That(routed.Errors, Is.Empty, string.Join("; ", routed.Errors));
     Assert.That(routed.BackendRoutedNames, Does.Contain("main"));
     Assert.That(image, Is.Not.Empty);
+  }
+
+  [Test]
+  public void Execute_GivenPb35VirtualArray_WhenPreserved_ThenValuesAndEmsOwnershipAreCorrect() {
+    const string source = """
+      before& = FRE(-11)
+      DIM VIRTUAL a(1 TO 3) AS INTEGER
+      a(3) = 37
+      REDIM PRESERVE a(1 TO 5)
+      PRINT a(3); a(5); LBOUND(a); UBOUND(a)
+      PRINT before& - FRE(-11)
+      ERASE a
+      PRINT before& - FRE(-11)
+      """;
+    var generator = new CodeGenerator(Bind(source, Dialect.Pb35)) { Optimize = false };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(" 37  0  1  5 | 32768 | 0 |"));
   }
 
   [TestCase("HUGE", false)]
