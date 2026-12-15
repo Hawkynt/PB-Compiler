@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 
@@ -17,6 +18,38 @@ public sealed class StaticDispatchOptimizationTests {
       Assert.That(fn.Blocks.Any(block => block.Label.StartsWith("bsearch.", StringComparison.Ordinal)), Is.True);
       Assert.That(fn.AllInstructions.OfType<IrLoad>(), Is.Empty);
       Assert.That(HasCycle(fn), Is.False, "the search loop should have become an acyclic decision tree");
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [TestCase(CpuTier.I8086, CostObjective.Speed, 0)]
+  [TestCase(CpuTier.P6, CostObjective.Speed, 1)]
+  [TestCase(CpuTier.P6, CostObjective.Size, 0)]
+  public void StaticSearch_GivenSmallDenseTable_ThenTargetCostSelectsLinearOrDispatch(
+      CpuTier tier, CostObjective objective, int expectedChanges) {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "dense", [1, 2, 3, 4, 5, 6]);
+
+    Assert.That(StaticSearchRecognition.Run(module, new TargetCost(tier, objective)), Is.EqualTo(expectedChanges));
+    Assert.Multiple(() => {
+      Assert.That(HasCycle(fn), Is.EqualTo(expectedChanges == 0));
+      Assert.That(fn.AllInstructions.OfType<IrSwitch>().Count(), Is.EqualTo(expectedChanges));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void StaticSearch_GivenSparseWordKeys_ThenDispatchRequiresAFeasibleHash(bool hashable) {
+    var module = new IrModule("test");
+    var keys = Enumerable.Range(0, 8).SelectMany(i => new byte[] { (byte)(hashable ? i : 0), (byte)i }).ToArray();
+    var fn = BuildSearch(module, "sparse", IrType.U16, IrType.U16, keys);
+
+    Assert.That(StaticSearchRecognition.Run(module, new TargetCost(CpuTier.P6, CostObjective.Speed)), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(fn.AllInstructions.OfType<IrSwitch>().Any(), Is.EqualTo(hashable));
+      Assert.That(fn.Blocks.Any(block => block.Label.StartsWith("bsearch.", StringComparison.Ordinal)),
+        Is.EqualTo(!hashable));
       Assert.That(IrVerifier.Verify(fn), Is.Empty);
     });
   }
@@ -206,9 +239,10 @@ public sealed class StaticDispatchOptimizationTests {
 
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys,
       bool invertedEquality = false, int start = 0, int step = 1, int? limit = null, bool byteAddressed = false) {
+    var count = keys.Length / (tableType.Bits / 8);
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,
-      Count = keys.Length,
+      Count = count,
       IsZeroInitialized = false,
     });
     var key = new IrArgument(keyType, 0, "key");
@@ -223,7 +257,7 @@ public sealed class StaticDispatchOptimizationTests {
     pre.Append(new IrBr(header));
     var counter = header.AppendPhi(new IrPhi(IrType.I16));
     var inRange = header.Append(new IrCmp(step < 0 ? IrCmpPred.Sgt : IrCmpPred.Slt, counter,
-      new IrConstantInt(IrType.I16, limit ?? keys.Length)));
+      new IrConstantInt(IrType.I16, limit ?? count)));
     header.Append(new IrCondBr(inRange, body, exit));
     var at = body.Append(byteAddressed ? new IrGep(table, counter) : new IrGep(table, counter, tableType));
     var current = body.Append(new IrLoad(tableType, at));
