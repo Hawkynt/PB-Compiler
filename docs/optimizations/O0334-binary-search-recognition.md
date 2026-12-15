@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — counted searches over sorted unique read-only 8/16-bit integer tables become balanced binary-search CFGs, including promoted stored-result forms |
+| **Status** | 🟡 Partial — counted searches over sorted unique read-only 8/16-bit integer tables become balanced binary-search CFGs, including promoted stored-result and constant-progression forms |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/StaticSearchRecognition.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
@@ -17,7 +17,7 @@ with a binary search is a pure algorithmic upgrade.
 
 ## Implemented
 
-`StaticSearchRecognition` matches a zero-based counted loop whose body loads one
+`StaticSearchRecognition` matches a counted loop with a constant non-wrapping induction progression whose body loads one
 element from a constant read-only integer table and compares it for equality
 with a loop-invariant key. Both the direct `EQ -> found` form and the canonical
 inverted `NE -> continue` form are accepted.
@@ -32,7 +32,8 @@ For sorted unique sets of at least eight keys the pass emits an acyclic balanced
 decision tree. The ordering predicate follows the table element's signedness,
 even when the search key uses a storage-compatible signed/unsigned IR type.
 Duplicate keys are rejected because first-match semantics would otherwise need
-extra handling.
+extra handling. Only visited indices participate; descending key order is reversed
+with its original indices intact. Byte-addressed byte tables are also accepted.
 
 The matcher also requires a single-entry loop region and rejects keys defined
 inside the region. Those are correctness conditions for deleting the original
@@ -62,6 +63,7 @@ phi or a direct return.
 - **Must:** preserve the actual matching counter value and failure path for a constant, non-wrapping progression (including a nonzero start, positive stride and descending traversal). All visited indices must lie within the initialized table. An unvisited element must never become a hit.
 - **Must:** prove that all deleted instructions have no surviving uses except the rewritten result phi, and that no other control-flow exit or table mutation is possible.
 - **Should:** accept byte-addressed byte tables and reuse the counted-loop progression proof rather than introducing a second loop matcher.
+- **Should:** recognize fixed-width raw record searches using the existing non-consuming `rt_mem_compare` contract. The initialized byte buffer must be a whole number of records; the index is multiplied by the record width without wrapping. The visited records must be strictly ordered by unsigned byte lexicographic comparison (ascending or descending); the key address must be loop invariant. Reuse the comparison result for the equality and ordering tests at each node.
 - **Could:** consider wider packed scalar keys and target-specific cost estimates when their representation and lowering are proven.
 - **Won't:** infer string-handle ordering or ignore runtime ownership effects from a raw pointer comparison.
 
