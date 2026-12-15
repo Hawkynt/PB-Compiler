@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 175 | 84 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **187** | **85** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
