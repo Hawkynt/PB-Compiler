@@ -2484,8 +2484,17 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   POINT returns -1. A direct SCREEN-13 IR load or store requires proof that
   both coordinates are in range, not just proof of the video mode. In-range
   operations retain the existing optimized paths.
-- **Should:** Implement viewport-relative coordinates, active/visual page
-  semantics, and remaining historical error behavior.
+- **Must:** `VIEW (x1,y1)-(x2,y2)` clips all pixel drawing and reads to the
+  inclusive rectangle and uses its upper-left corner as the coordinate origin.
+  `VIEW SCREEN` clips to the same rectangle but retains absolute coordinates.
+  The rectangle must be ordered and wholly on screen, otherwise raise Error 5
+  without changing the existing viewport. `VIEW` without arguments and `SCREEN`
+  reset the viewport. Optional fill and border colors draw the interior and a
+  one-pixel exterior outline respectively, clipped to the physical screen.
+  GET/PUT must fit entirely inside the viewport; PAINT must not cross its edges.
+  Disable direct packed/planar raster specialization while a viewport is active.
+- **Should:** Implement active/visual page semantics, viewport-sensitive CLS,
+  WINDOW mapping, and remaining historical error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
   independent hardware and original-compiler comparisons.
 - **Won't:** Introduce new dependencies or change the proven mode-12 image
