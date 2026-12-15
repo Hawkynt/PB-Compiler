@@ -14,6 +14,21 @@ public sealed partial class DosRuntime {
     ("rt_packed16_mul", 0xD5, asm => asm.Imul(Mem.Word(Reg.SI))),           // PMULLW; IMUL keeps the low word in AX
   ];
 
+  // Dword tails use two 16-bit halves so the baseline runtime-trimming probe needs no 386 opcodes.
+  private static readonly (string Suffix, byte ByteOpcode, byte DwordOpcode, Action<Assembler> ByteOp,
+    Action<Assembler> LowOp, Action<Assembler> HighOp)[] _widePackedKernels = [
+    ("add", 0xFC, 0xFE, a => a.Add(Reg.AL, Mem.Byte(Reg.SI)), a => a.Add(Reg.AX, Mem.Word(Reg.SI)),
+      a => a.Adc(Reg.DX, Mem.Word(Reg.SI, 2))),
+    ("sub", 0xF8, 0xFA, a => a.Sub(Reg.AL, Mem.Byte(Reg.SI)), a => a.Sub(Reg.AX, Mem.Word(Reg.SI)),
+      a => a.Sbb(Reg.DX, Mem.Word(Reg.SI, 2))),
+    ("and", 0xDB, 0xDB, a => a.And(Reg.AL, Mem.Byte(Reg.SI)), a => a.And(Reg.AX, Mem.Word(Reg.SI)),
+      a => a.And(Reg.DX, Mem.Word(Reg.SI, 2))),
+    ("or", 0xEB, 0xEB, a => a.Or(Reg.AL, Mem.Byte(Reg.SI)), a => a.Or(Reg.AX, Mem.Word(Reg.SI)),
+      a => a.Or(Reg.DX, Mem.Word(Reg.SI, 2))),
+    ("xor", 0xEF, 0xEF, a => a.Xor(Reg.AL, Mem.Byte(Reg.SI)), a => a.Xor(Reg.AX, Mem.Word(Reg.SI)),
+      a => a.Xor(Reg.DX, Mem.Word(Reg.SI, 2))),
+  ];
+
   /// <summary>
   /// R4 packed kernels, the target half of <c>Ir.Passes.PackedLoopVectorization</c>:
   /// <c>c(i) = a(i) OP b(i)</c> for CX 16-bit elements, DI -&gt; c, BX -&gt; a, SI -&gt; b, all in DS.
@@ -31,6 +46,10 @@ public sealed partial class DosRuntime {
   private void EmitPacked16(Assembler asm) {
     foreach (var (label, packed, scalar) in _packedKernels)
       this.EmitPackedKernel(asm, label, packed, scalar);
+    foreach (var (suffix, byteOpcode, dwordOpcode, byteOp, lowOp, highOp) in _widePackedKernels) {
+      this.EmitPackedKernel(asm, $"rt_packed8_{suffix}", byteOpcode, byteOp, 1);
+      this.EmitPackedKernel(asm, $"rt_packed32_{suffix}", dwordOpcode, lowOp, 4, highOp);
+    }
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }
@@ -73,7 +92,8 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar) {
+  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar,
+    int elementBytes = 2, Action<Assembler>? high = null) {
     asm.MarkLabel(label);
     var width = this.Target.PackedIntegerWidthBytes;
     if (width > 0) {
@@ -86,6 +106,7 @@ public sealed partial class DosRuntime {
       var tail = asm.DefineLabel();
       var top = asm.DefineLabel();
       asm.Push(Reg.CX);                            // the element count, for the tail
+      laneShift += elementBytes == 1 ? 1 : elementBytes == 4 ? -1 : 0;
       for (var k = 0; k < laneShift; ++k)
         asm.Shr(Reg.CX, 1);                         // whole vectors
       asm.Or(Reg.CX, Reg.CX);
@@ -104,7 +125,8 @@ public sealed partial class DosRuntime {
           break;
         case 16:
           asm.Movdqu(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+          asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+          asm.EmitPacked(packed, vector, Reg.XMM1);
           asm.MovdquStore(Mem.At(Reg.DI), vector);
           break;
         default:
@@ -121,7 +143,7 @@ public sealed partial class DosRuntime {
         asm.Emms();                                 // MMX aliases the x87 stack
       asm.MarkLabel(tail);
       asm.Pop(Reg.CX);
-      asm.And(Reg.CX, (width / 2) - 1);             // the elements no whole vector covered
+      asm.And(Reg.CX, (width / elementBytes) - 1);             // the elements no whole vector covered
     }
 
     var done = asm.DefineLabel();
@@ -129,12 +151,23 @@ public sealed partial class DosRuntime {
     asm.Or(Reg.CX, Reg.CX);
     asm.Jz(done);
     asm.MarkLabel(word);
-    asm.Mov(Reg.AX, Mem.Word(Reg.BX));
-    scalar(asm);
-    asm.Mov(Mem.Word(Reg.DI), Reg.AX);
-    asm.Add(Reg.BX, 2);
-    asm.Add(Reg.SI, 2);
-    asm.Add(Reg.DI, 2);
+    if (elementBytes == 1) {
+      asm.Mov(Reg.AL, Mem.Byte(Reg.BX));
+      scalar(asm);
+      asm.Mov(Mem.Byte(Reg.DI), Reg.AL);
+    } else {
+      asm.Mov(Reg.AX, Mem.Word(Reg.BX));
+      if (elementBytes == 4)
+        asm.Mov(Reg.DX, Mem.Word(Reg.BX, 2));
+      scalar(asm);
+      high?.Invoke(asm);
+      asm.Mov(Mem.Word(Reg.DI), Reg.AX);
+      if (elementBytes == 4)
+        asm.Mov(Mem.Word(Reg.DI, 2), Reg.DX);
+    }
+    asm.Add(Reg.BX, elementBytes);
+    asm.Add(Reg.SI, elementBytes);
+    asm.Add(Reg.DI, elementBytes);
     asm.Loop(word);
     asm.MarkLabel(done);
     asm.Ret();
