@@ -2,6 +2,17 @@ namespace PowerBasic.Compiler.Ir.Analysis;
 
 /// <summary>First-class cached analyses over a complete IR module.</summary>
 public static class IrModuleAnalyses {
+  /// <summary>Function facts for interprocedural queries, owned by the module analysis lifetime.
+  /// Invalidating this key discards all function caches, including facts derived from module summaries.</summary>
+  public static readonly IrModuleAnalysisKey<IReadOnlyDictionary<IrFunction, IrAnalysisManager>> FunctionAnalyses = new(
+    "function-analyses",
+    static (module, analyses) => {
+      var functions = new Dictionary<IrFunction, IrAnalysisManager>(ReferenceEqualityComparer.Instance);
+      foreach (var function in module.Functions)
+        functions.Add(function, new IrAnalysisManager(function, analyses));
+      return functions;
+    });
+
   public static readonly IrModuleAnalysisKey<IrCallGraph> CallGraph = new(
     "call-graph",
     static (module, _) => IrCallGraph.Build(module));

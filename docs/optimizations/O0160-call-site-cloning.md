@@ -90,7 +90,9 @@ remains a separate validation gate.
   Rebind only calls whose facts prove every specialization in their clone.
   Decline malformed signatures, opaque callers/bodies and unsupported
   address representations. Recursion must remain general.
-- Use the existing range, alignment, alias and cloning primitives. Integer
+- Use the existing range, alignment, alias and cloning primitives through the
+  shared analysis managers. Invalidate the module call graph and cached
+  function facts after each changed source before examining the next. Integer
   comparisons must be decided over the entire interval, not a sampled value.
   Alignment must be a proven power-of-two minimum, not a guessed property
   of an allocation. Alias decisions must include the complete access widths.

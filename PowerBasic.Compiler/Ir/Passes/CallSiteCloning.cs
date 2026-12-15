@@ -18,16 +18,22 @@ public static class CallSiteCloning {
   }
 
   /// <summary>Rebinds only proven call shapes; the general definition and ABI are retained.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module)
+    => Run(module, new IrModuleAnalysisManager(module)).Changes;
+
+  /// <summary>Uses the shared module graph and program-point facts for call specialization.</summary>
+  public static IrModulePassResult Run(IrModule module, IrModuleAnalysisManager analyses) {
     ArgumentNullException.ThrowIfNull(module);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(module, analyses.Module))
+      throw new ArgumentException("Module analysis manager belongs to a different module.", nameof(analyses));
     if (!module.OwnsProcedureAbi)
-      return 0;
+      return IrModulePassResult.Unchanged;
 
     var budget = _MAX_MODULE_GROWTH - module.Functions
       .Where(function => function.Name.Contains(_MARKER, StringComparison.Ordinal))
       .Sum(function => function.AllInstructions.Count());
     var changed = 0;
-    var graph = IrCallGraph.Build(module);
     foreach (var source in module.Functions.ToList()) {
       if (budget <= 0)
         break;
@@ -36,6 +42,7 @@ public static class CallSiteCloning {
       var size = source.AllInstructions.Count();
       if (size > budget)
         continue;
+      var graph = analyses.Get(IrModuleAnalyses.CallGraph);
       var calls = graph.DirectCallsTo(source);
       if (calls.Count == 0 || calls.Any(call => !IsExactCall(source, call)) || IsRecursive(graph, source))
         continue;
@@ -44,8 +51,10 @@ public static class CallSiteCloning {
       var reloads = FindReloads(source).ToArray();
       if (comparisons.Length + reloads.Length == 0)
         continue;
-      var loopParameters = FindLoopParameters(source, comparisons);
-      var shapes = FindShapes(source, calls, comparisons, reloads, loopParameters);
+      var functionAnalyses = analyses.Get(IrModuleAnalyses.FunctionAnalyses);
+      var loops = functionAnalyses[source].Get(IrAnalyses.Loops);
+      var loopParameters = FindLoopParameters(loops, comparisons);
+      var shapes = FindShapes(source, calls, comparisons, reloads, loopParameters, functionAnalyses);
       // Keep at least one group on the original. Static call frequency is a deliberately
       // conservative proxy: require the number of eliminated operations to pay for the body.
       var ranked = shapes.OrderByDescending(shape => (long)shape.Score * shape.Calls.Count).ToList();
@@ -61,15 +70,16 @@ public static class CallSiteCloning {
         ++changed;
       }
       if (clones < _MAX_CLONES && size <= budget
-          && TryCloneGuarded(module, source, calls, comparisons, reloads, size)) {
+          && TryCloneGuarded(module, source, calls, comparisons, reloads, size, loops, functionAnalyses)) {
         budget -= size;
         ++clones;
         ++changed;
       }
       if (clones > 0)
-        graph = IrCallGraph.Build(module);
+        // Rebinding or versioning a call changes module summaries and can change caller CFGs.
+        analyses.Invalidate(IrModulePreservedAnalyses.None);
     }
-    return changed;
+    return changed == 0 ? IrModulePassResult.Unchanged : IrModulePassResult.Changed(changed);
   }
 
   private static bool CanClone(IrModule module, IrFunction source)
@@ -119,9 +129,9 @@ public static class CallSiteCloning {
   }
 
   private static List<Shape> FindShapes(IrFunction source, IReadOnlyList<IrCall> calls,
-      IReadOnlyList<IrCmp> comparisons, IReadOnlyList<Reload> reloads, IReadOnlySet<int> loopParameters) {
+      IReadOnlyList<IrCmp> comparisons, IReadOnlyList<Reload> reloads, IReadOnlySet<int> loopParameters,
+      IReadOnlyDictionary<IrFunction, IrAnalysisManager> functionAnalyses) {
     var shapes = new Dictionary<string, Shape>(StringComparer.Ordinal);
-    var callerAnalyses = new Dictionary<IrFunction, IrAnalysisManager>(ReferenceEqualityComparer.Instance);
     foreach (var call in calls) {
       var outcomes = new bool?[comparisons.Count];
       var disjoint = new bool[reloads.Count];
@@ -129,8 +139,7 @@ public static class CallSiteCloning {
       if (call.Parent is { Parent: { } caller } block && !ReferenceEquals(caller, source)
           && !caller.HasErrorHandler && !caller.HasInlineAsm && caller.ClonedFrom is null
           && !ContextSensitiveCloning.IsGeneratedClone(caller)) {
-        if (!callerAnalyses.TryGetValue(caller, out var analyses))
-          callerAnalyses.Add(caller, analyses = new IrAnalysisManager(caller));
+        var analyses = functionAnalyses[caller];
         var facts = analyses.Get(IrAnalyses.Facts);
         foreach (var index in loopParameters) {
           var actual = call.GetOperand(index + 1);
@@ -157,8 +166,7 @@ public static class CallSiteCloning {
     return shapes.Values.ToList();
   }
 
-  private static HashSet<int> FindLoopParameters(IrFunction source, IReadOnlyList<IrCmp> comparisons) {
-    var loops = new IrAnalysisManager(source).Get(IrAnalyses.Loops);
+  private static HashSet<int> FindLoopParameters(IrLoopAnalysis loops, IReadOnlyList<IrCmp> comparisons) {
     return comparisons.Where(cmp => loops.Loops.Any(loop => loop.Blocks.Contains(cmp.Parent!)))
       .SelectMany(cmp => new[] { cmp.Lhs, cmp.Rhs })
       .OfType<IrArgument>()
@@ -227,15 +235,15 @@ public static class CallSiteCloning {
   }
 
   private static bool TryCloneGuarded(IrModule module, IrFunction source, IReadOnlyList<IrCall> calls,
-      IReadOnlyList<IrCmp> comparisons, IReadOnlyList<Reload> reloads, int size) {
+      IReadOnlyList<IrCmp> comparisons, IReadOnlyList<Reload> reloads, int size, IrLoopAnalysis loops,
+      IReadOnlyDictionary<IrFunction, IrAnalysisManager> functionAnalyses) {
     // A runtime guard is not worth a single straight-line reload. A natural loop gives a
     // static reuse opportunity; charge fourteen operations for the guard and one body copy.
-    var loops = new IrAnalysisManager(source).Get(IrAnalyses.Loops);
     for (var index = 0; index < reloads.Count; ++index) {
       var reload = reloads[index];
       if (!loops.Loops.Any(loop => loop.Blocks.Contains(reload.Last.Parent!)))
         continue;
-      var guarded = calls.Where(call => ReferenceEquals(call.Callee, source) && CanGuard(call, reload)).ToList();
+      var guarded = calls.Where(call => ReferenceEquals(call.Callee, source) && CanGuard(call, reload, functionAnalyses)).ToList();
       if (guarded.Count == 0 || 24L * guarded.Count < 14L * guarded.Count + size - 1)
         continue;
       var disjoint = new bool[reloads.Count];
@@ -272,7 +280,8 @@ public static class CallSiteCloning {
       || distance <= -widthB && distance >= widthA - 65536;
   }
 
-  private static bool CanGuard(IrCall call, Reload reload) {
+  private static bool CanGuard(IrCall call, Reload reload,
+      IReadOnlyDictionary<IrFunction, IrAnalysisManager> functionAnalyses) {
     if (call.Parent is not { Parent: { } caller, Terminator: not null }
         || ReferenceEquals(caller, call.Callee) || caller.HasErrorHandler || caller.HasInlineAsm
         || caller.ClonedFrom is not null || ContextSensitiveCloning.IsGeneratedClone(caller)
@@ -284,7 +293,7 @@ public static class CallSiteCloning {
         || IrAliasAnalysis.StorageBytes(reload.First.Type) is not (> 0 and <= 8)
         || IrAliasAnalysis.StorageBytes(reload.Store.Value.Type) is not (> 0 and <= 8))
       return false;
-    var identity = new IrPointerIdentityAnalysis();
+    var identity = functionAnalyses[caller].Get(IrAnalyses.PointerIdentity);
     // A 16-bit offset is not a full segmented address. Require a common known object root
     // (therefore one segment), and use a widened low-offset test even on flat targets.
     // On flat targets disjoint low-offset intervals are sufficient, not necessary.
