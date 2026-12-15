@@ -2,9 +2,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
 /// O0334/O0335 — recognizes a counted linear search over a read-only constant integer table. A
-/// strictly sorted unique table becomes a balanced binary-search CFG; any other unique fixed set
-/// becomes an <see cref="IrSwitch"/>, whose target-specific lowering already includes the perfect-hash
-/// dispatcher. The switch default is the mandatory verification/failure path.
+/// strictly sorted unique table becomes a balanced binary-search CFG; other unique sets use a verified
+/// data hash or an <see cref="IrSwitch"/>. Literal string comparison chains also use verified hashing.
 /// </summary>
 public static class StaticSearchRecognition {
 
@@ -56,9 +55,8 @@ public static class StaticSearchRecognition {
       var equalMeansFound = comparison.Pred == IrCmpPred.Eq;
       var found = equalMeansFound ? branch.IfTrue : branch.IfFalse;
       var miss = equalMeansFound ? branch.IfFalse : branch.IfTrue;
-      if (!ReferenceEquals(miss, loop.Latch)
-          || !TryResultShape(function, loop, found, out var result)
-          || !HasCanonicalExits(loop, found, result.Phi))
+      if (!TryResultShape(function, loop, found, out var result)
+          || !HasSearchPaths(loop, block, found, miss))
         continue;
 
       var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) {
@@ -133,19 +131,26 @@ public static class StaticSearchRecognition {
     return true;
   }
 
-  private static bool HasCanonicalExits(CountedLoop loop, IrBasicBlock found, IrPhi? resultPhi) {
-    foreach (var block in loop.Region)
-      foreach (var successor in block.Successors) {
-        if (ReferenceEquals(successor, loop.Exit)) {
-          if (!ReferenceEquals(block, loop.Header)
-              && !(resultPhi is not null && ReferenceEquals(block, found)))
-            return false;
-          continue;
-        }
-        if (!ReferenceEquals(successor, loop.Header) && !loop.Region.Contains(successor))
+  private static bool HasSearchPaths(CountedLoop loop, IrBasicBlock comparison, IrBasicBlock found,
+      IrBasicBlock miss) {
+    if (loop.Header.Terminator is not IrCondBr header
+        || loop.Latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, loop.Header)
+        || !loop.Region.Contains(found))
+      return false;
+
+    var visited = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance) { loop.Header, found };
+    return Follow(header.IfTrue, comparison) && Follow(miss, loop.Latch) && visited.SetEquals(loop.Region);
+
+    bool Follow(IrBasicBlock current, IrBasicBlock target) {
+      while (loop.Region.Contains(current) && visited.Add(current)) {
+        if (ReferenceEquals(current, target))
+          return true;
+        if (current.Terminator is not IrBr forward)
           return false;
+        current = forward.Target;
       }
-    return true;
+      return false;
+    }
   }
 
   private static bool TryLoadAndKey(IrCmp comparison, IrPhi counter, out IrGlobalVariable table,
