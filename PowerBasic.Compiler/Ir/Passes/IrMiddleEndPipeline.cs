@@ -253,6 +253,9 @@ public static class IrMiddleEndPipeline {
           Dce.Run(function);
         }
 
+    if (optimize && optimizeForSpeed && !optimizeForSize)
+      FormSuperblocks(module);
+
     // Whole-program dead code: a procedure nothing calls or takes the address of any more - inlined
     // into every caller, or only ever reached from code that is itself gone - is removed, and what it
     // alone kept alive with it. Only where the module owns every procedure's callers: a unit exports
@@ -342,9 +345,20 @@ public static class IrMiddleEndPipeline {
         SimplifyCfg.Run(function);
         Dce.Run(function);
       }
+    if (optimizeForSpeed)
+      FormSuperblocks(module);
     GlobalDce.Run(module);
     // The same final literal layout as native emission, not an emitter-local string optimization.
     LiteralPooling.Run(module);
+  }
+
+  // This is a one-shot growth budget, not a member of the ordinary fixed-point pipeline.
+  private static void FormSuperblocks(IrModule module) {
+    foreach (var function in module.Functions)
+      if (!function.IsDeclaration && SuperblockFormation.Run(function) > 0) {
+        SimplifyCfg.Run(function);
+        Dce.Run(function);
+      }
   }
 
   private static void CompleteSsaBoundary(IrModule module) {
