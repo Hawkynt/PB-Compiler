@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Whole-program + emitter |
+| **Status** | ✅ Implemented (owned word comparisons on pb36 native SPEED) |
+| **Stage** | Whole-program + x86 instruction selection |
+| **Source** | `Backend/ReturnedConditionPlan.cs`, `Backend/InstructionSelector.cs`, `CodeGen/CodeGenerator.Backend.cs` |
+| **Gate** | `--optimize` + `$OPTIMIZE SPEED`, `pb36` only |
+| **Verified by** | `ReturnedConditionTests` (selection and optimized/unoptimized execution; CI pending) |
 | **Related** | [O0031](O0031-branch-fusion.md), [O0088](O0088-boolean-materialization-sbb.md), [O0021](O0021-register-parameters.md) |
 
 ## The idea
@@ -26,7 +29,7 @@ END FUNCTION
 IF IsReady%(state%) THEN PRINT "go"
 ```
 
-## Today
+## Without the optimization
 
 ```asm
 IsReady:
@@ -45,7 +48,7 @@ Done:
     jz      Skip
 ```
 
-## Planned
+## With the optimization
 
 ```asm
 IsReady:
@@ -57,7 +60,7 @@ IsReady:
     jz      Skip
 ```
 
-## What it needs
+## Safety requirements
 
 - An **internal convention** that designates the flags as a result location, and
   the ownership proof that no external caller can see it
@@ -69,7 +72,7 @@ IsReady:
 
 ## Acceptance specification
 
-- **Must:** On the optimized native pb36 x86-16 path, a fully owned word
+- **Must:** On the optimized native pb36 x86-16 SPEED path, a fully owned word
   predicate returning PB's -1/0 may return the comparison flags instead.
   Every normal return must be an integer comparison (possibly sign-extended
   from i1), with the same predicate. No flag-changing instruction may

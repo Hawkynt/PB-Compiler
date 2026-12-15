@@ -236,7 +236,7 @@ Conventions used on every page:
 | ✅ | [O0166](O0166-dead-call-result-elimination.md) | Dead call results |
 | ⬜ | [O0167](O0167-tail-call-fact-propagation.md) | Tail-call fact propagation |
 | ⬜ | [O0168](O0168-recursive-argument-evolution.md) | Recursive argument evolution |
-| ⬜ | [O0169](O0169-returned-condition-propagation.md) | Returned conditions |
+| ✅ | [O0169](O0169-returned-condition-propagation.md) | Returned conditions |
 | ⬜ | [O0170](O0170-leaf-register-save-elision.md) | Leaf save/restore elision |
 | ⬜ | [O0171](O0171-alias-analysis.md) | Alias analysis |
 | ⬜ | [O0172](O0172-loop-dependence-analysis.md) | Loop dependence analysis |
