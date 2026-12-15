@@ -311,4 +311,25 @@ public sealed class PrivateByteStorePackingTests {
     Assert.That(generator.BackendDeclines, Is.Empty);
     Assert.That(Cpu8086.Run(image).Output.Trim(), Is.EqualTo("-2  12345"));
   }
+
+  [Test]
+  public void Select_GivenComputedHighWordAndZeroLowWord_ThenKeepsTheAccumulatorDependency() {
+    var fn = new IrFunction("f", IrType.Void, [new IrArgument(IrType.I16, 0)]);
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    var buffer = builder.Block!.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    builder.Store(new IrConstantInt(IrType.I16, 0), buffer);
+    builder.Store(fn.Parameters[0], builder.Gep(buffer, new IrConstantInt(IrType.I32, 2)));
+    builder.Ret();
+    Assert.That(PrivateByteStorePacking.Run(fn,
+      new TargetCost(CpuTier.I80386, CostObjective.Balanced)), Is.EqualTo(1));
+    var machine = InstructionSelector.TrySelect(fn, out var decline,
+      new SelectionTarget(Optimize: true, CpuLevel: 386));
+    Assert.That(machine, Is.Not.Null, decline);
+    var low = machine!.AllInstructions.Single(instr => instr.Opcode == MOpcode.Mov
+      && instr.Operands is [
+        MOperand.Register { Reg: { IsVirtual: false, Size: MRegSize.Word } },
+        MOperand.Immediate { Value: 0 }
+      ]);
+    Assert.That(low.Effect.ReadRegs, Does.Contain(0), "the low-half write preserves the high half");
+  }
 }
