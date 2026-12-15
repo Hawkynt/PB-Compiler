@@ -35,6 +35,29 @@ public sealed class IrAlignmentAnalysis {
       return 1;
 
     var alignment = StructuralAlignment(value, new HashSet<IrValue>(ReferenceEqualityComparer.Instance));
+    return Math.Max(alignment, this.GuardedAlignmentAt(value, block));
+  }
+
+  /// <summary>
+  /// Machine-access alignment from an explicit dominating low-bit guard, only when the target
+  /// guarantees that pointer-to-integer low bits are physical byte-address low bits.
+  /// Unlike a structural pointer fact, this contract does not rely on layout-dependent GEPs.
+  /// </summary>
+  public ulong AccessAlignmentAt(IrInstruction access, bool linearPointerAddresses) {
+    ArgumentNullException.ThrowIfNull(access);
+    var pointer = access switch {
+      IrLoad load => load.Pointer,
+      IrStore store => store.Pointer,
+      _ => throw new ArgumentException("expected a load or store", nameof(access)),
+    };
+    if (!linearPointerAddresses || access.Parent is not { Parent: { } function } block
+        || function.HasErrorHandler || function.HasInlineAsm || function.AddressTakenBlocks().Count != 0)
+      return 1;
+    return this.GuardedAlignmentAt(pointer, block);
+  }
+
+  private ulong GuardedAlignmentAt(IrValue value, IrBasicBlock block) {
+    var alignment = 1UL;
     if (this._dominators is not { } dom)
       return alignment;
 
