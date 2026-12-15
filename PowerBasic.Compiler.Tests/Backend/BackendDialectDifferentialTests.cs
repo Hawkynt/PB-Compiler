@@ -54,4 +54,38 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
   }
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenStringAliasesAcrossBranches_ThenBothOptimizerModesPreserveValueSemantics(Dialect dialect) {
+    const string program = """
+      10 FOR I% = 1 TO 2
+      20 A$ = "one"
+      30 B$ = A$
+      40 IF I% = 1 THEN 70
+      50 A$ = A$ + "!"
+      60 GOTO 80
+      70 B$ = B$ + "!"
+      80 PRINT A$; ":"; B$
+      90 NEXT I%
+      100 END
+      """;
+
+    var faithful = Execute(program, dialect, optimize: false);
+    var optimized = Execute(program, dialect, optimize: true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful), "optimization must preserve the exact output");
+      Assert.That(optimized.Replace("\r\n", "|"), Is.EqualTo("one:one!|one!:one|"));
+    });
+  }
+
+  private static string Execute(string source, Dialect dialect, bool optimize) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+    var result = Cpu8086.Run(image);
+    Assert.That(result.ExitCode, Is.Zero);
+    return result.Output;
+  }
 }
