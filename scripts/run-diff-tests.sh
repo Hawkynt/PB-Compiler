@@ -231,7 +231,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
   # to return to the DOS shell rather than stopping at the BASIC prompt.
   local traceFixture="$PWD/tests/oracles/trace-formation.bas"
   if [ -n "$interp" ]; then
-    sed 's/^100 END$/100 SYSTEM/' "$traceFixture" > "build/diff/$label/trace-formation.bas"
+    sed 's/^120 END$/120 SYSTEM/' "$traceFixture" > "build/diff/$label/trace-formation.bas"
     traceFixture="$PWD/build/diff/$label/trace-formation.bas"
   fi
   set -- "$@" "$traceFixture"

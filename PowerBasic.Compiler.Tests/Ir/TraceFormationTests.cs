@@ -130,12 +130,69 @@ public sealed class TraceFormationTests {
     var coldJoin = AddDiamond(cold, 1);
     var hotJoin = AddDiamond(hot, 100);
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
-    Assert.That(TraceFormation.Run(fn, 1, profile), Is.EqualTo(1));
+    var module = new IrModule("profiled") { Profile = profile };
+    module.AddFunction(fn);
+    Assert.That(TraceFormation.Run(fn, 1), Is.EqualTo(1));
     Assert.Multiple(() => {
       Assert.That(coldJoin.Parent, Is.SameAs(fn));
       Assert.That(hotJoin.Parent, Is.Null);
       Assert.That(IrVerifier.Verify(fn), Is.Empty);
     });
+  }
+
+  [Test]
+  public void Trace_GivenRepeatedWorkInEachArm_ThenGvnCanEliminateBothTailCopies() {
+    var c = new IrArgument(IrType.I1, 0, "c");
+    var x = new IrArgument(IrType.I16, 1, "x");
+    var fn = new IrFunction("f", IrType.I16, [c, x]);
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    entry.Append(new IrCondBr(c, left, right));
+    var l = left.Append(new IrBinary(IrBinaryOp.Mul, x, x));
+    left.Append(new IrBr(join));
+    var r = right.Append(new IrBinary(IrBinaryOp.Mul, x, x));
+    right.Append(new IrBr(join));
+    var phi = join.AppendPhi(new IrPhi(IrType.I16));
+    phi.AddIncoming(l, left);
+    phi.AddIncoming(r, right);
+    var duplicate = join.Append(new IrBinary(IrBinaryOp.Mul, x, x));
+    join.Append(new IrRet(join.Append(new IrBinary(IrBinaryOp.Add, phi, duplicate))));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(Gvn.Run(fn), Is.Zero, "neither arm dominates the join");
+    Assert.That(TraceFormation.Run(fn, 2), Is.EqualTo(1));
+    Assert.That(Gvn.Run(fn), Is.EqualTo(2), "each arm now dominates its own tail");
+    Assert.Multiple(() => {
+      Assert.That(left.Instructions.OfType<IrBinary>().Count(), Is.EqualTo(2));
+      Assert.That(right.Instructions.OfType<IrBinary>().Count(), Is.EqualTo(2));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void Join_GivenOnlyConditionalIncomingEdges_ThenNoJumpSavingIsPossible() {
+    var c = new IrArgument(IrType.I1, 0, "c");
+    var d = new IrArgument(IrType.I1, 1, "d");
+    var fn = new IrFunction("f", IrType.I16, [c, d]);
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    var bypass = fn.CreateBlock("bypass");
+    entry.Append(new IrCondBr(c, left, right));
+    left.Append(new IrCondBr(d, join, bypass));
+    right.Append(new IrCondBr(d, bypass, join));
+    var phi = join.AppendPhi(new IrPhi(IrType.I16));
+    phi.AddIncoming(new IrConstantInt(IrType.I16, 1), left);
+    phi.AddIncoming(new IrConstantInt(IrType.I16, 2), right);
+    join.Append(new IrRet(join.Append(new IrBinary(IrBinaryOp.Add, phi, new IrConstantInt(IrType.I16, 1)))));
+    bypass.Append(new IrRet(new IrConstantInt(IrType.I16, 0)));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(TraceFormation.Run(fn, 6), Is.Zero);
+    Assert.That(join.Parent, Is.SameAs(fn));
   }
 
   [Test]
