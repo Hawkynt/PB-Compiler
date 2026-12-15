@@ -55,6 +55,48 @@ public sealed class PerfectHashStaticSearchTests {
     });
   }
 
+  [Test]
+  public void StaticSearch_GivenHigherBitWindow_ThenDataHashVerifiesEveryBytePattern() {
+    byte[] keys = [0x50, 0x10, 0x70, 0x30, 0x20, 0x60, 0x40, 0x00];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "window", IrType.U8, IrType.U8, keys);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var table = module.Globals.Single(global => global.Name.StartsWith(".datahash.", StringComparison.Ordinal));
+    var pre = fn.Blocks.Single(block => block.Label == "pre");
+    var shift = pre.Instructions.OfType<IrBinary>().Single(binary => binary.Op == IrBinaryOp.LShr);
+    var mask = pre.Instructions.OfType<IrBinary>().Single(binary => binary.Op == IrBinaryOp.And);
+    var shiftCount = (int)((IrConstantInt)shift.Rhs).Value;
+    var maskValue = (int)((IrConstantInt)mask.Rhs).Value;
+    Assert.Multiple(() => {
+      Assert.That(fn.AllInstructions.OfType<IrSwitch>(), Is.Empty);
+      Assert.That(table.Bytes, Has.Length.EqualTo(8));
+      Assert.That(pre.Instructions.OfType<IrLoad>().Count(), Is.EqualTo(2));
+      Assert.That(((IrCondBr)pre.Terminator!).Condition, Is.TypeOf<IrCmp>());
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+
+    for (var input = 0; input < 256; ++input) {
+      var index = table.Bytes![(input >> shiftCount) & maskValue];
+      var actual = keys[index] == input ? index : -1;
+      Assert.That(actual, Is.EqualTo(Array.IndexOf(keys, (byte)input)), $"key {input}");
+    }
+  }
+
+  [Test]
+  public void StaticSearch_GivenNoCompactWindow_ThenExistingSwitchIsRetained() {
+    byte[] keys = [0x80, 0x01, 0x40, 0x02, 0x20, 0x04, 0x10, 0x08];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "sparse", IrType.U8, IrType.U8, keys);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(fn.AllInstructions.OfType<IrSwitch>().Count(), Is.EqualTo(1));
+      Assert.That(module.Globals.Count, Is.EqualTo(1));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys) {
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,
