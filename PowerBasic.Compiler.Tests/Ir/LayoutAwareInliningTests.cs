@@ -21,6 +21,22 @@ public sealed class LayoutAwareInliningTests {
   }
 
   [Test]
+  public void Run_GivenDifferentPlacementOffsets_ThenOnlyLineCrossingSpendsExtraBudget() {
+    var aligned = BuildCallee(out var alignedCallee, bodyInstructions: 4);
+    var alignedCall = AddCaller(aligned, alignedCallee, "main", 0);
+    var unaligned = BuildCallee(out var unalignedCallee, bodyInstructions: 4);
+    var unalignedCall = AddCaller(unaligned, unalignedCallee, "main", 0);
+
+    Assert.That(Inliner.Run(aligned, callEdgeCount: _ => 14UL, layout: new(4, 16, 4096)), Is.EqualTo(1));
+    Assert.That(alignedCall.Parent, Is.Null);
+    Assert.That(Inliner.Run(unaligned, callEdgeCount: _ => 14UL,
+      layout: new(4, 16, 4096, _ => 8UL)), Is.Zero);
+    Assert.That(unalignedCall.Parent, Is.Not.Null);
+    Assert.That(IrVerifier.Verify(aligned), Is.Empty);
+    Assert.That(IrVerifier.Verify(unaligned), Is.Empty);
+  }
+
+  [Test]
   public void Run_GivenHotEdge_ThenItCanAffordTheSamePageCrossing() {
     var (module, call) = BuildSingleCall(12);
 
@@ -36,6 +52,21 @@ public sealed class LayoutAwareInliningTests {
     var second = AddCaller(module, callee, "second", 0);
 
     Assert.That(Inliner.Run(module, callEdgeCount: _ => 48UL, layout: new(4, 16, 64)), Is.EqualTo(1));
+    Assert.That(first.Parent, Is.Null);
+    Assert.That(second.Parent, Is.Not.Null);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Run_GivenRepeatedSweeps_ThenTheSameGrowthLedgerDoesNotForgetAcceptedCopies() {
+    var module = BuildCallee(out var callee);
+    var first = AddCaller(module, callee, "first", 0);
+    var second = AddCaller(module, callee, "second", 0);
+    var ledger = new IrInlineGrowthLedger();
+    var layout = new IrInlineLayout(4, 16, 64);
+
+    Assert.That(Inliner.Run(module, callEdgeCount: _ => 48UL, layout: layout, growthLedger: ledger), Is.EqualTo(1));
+    Assert.That(Inliner.Run(module, callEdgeCount: _ => 48UL, layout: layout, growthLedger: ledger), Is.Zero);
     Assert.That(first.Parent, Is.Null);
     Assert.That(second.Parent, Is.Not.Null);
     Assert.That(IrVerifier.Verify(module), Is.Empty);
