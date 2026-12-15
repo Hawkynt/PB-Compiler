@@ -56,6 +56,40 @@ serialized metadata maps counters back to compiler regions, while optimization
 passes consume the resulting counts independently. GCC's `-fprofile-generate` /
 `-fprofile-use` split is the model for the eventual producer/consumer CLI.
 
+## Profile input contract (O0268)
+
+**Must:** accept `--profile-use <file>` on executable/object and hosted IR
+emission paths. Load the versioned profile exactly once per invocation and attach
+it before the middle end runs, including when optimization is disabled.
+A missing, unreadable or malformed file is a compile error, not a silently cold
+profile. Explicit profile input is rejected for token/AST/binder dumps and the
+AST-only BASIC writer, which cannot consume IR metadata.
+
+**Should:** reuse the same profile for each C64 heap-size retry and keep profile
+ownership independent of optimization policy.
+
+**Could:** add optional profile merging at the CLI in a separate change.
+
+**Won't:** introduce an LLVM or GCC profile file dependency. Stale source matching
+and optimization policy remain the responsibility of O0404 and the individual
+consumer passes.
+
+### Observable behavior
+
+- Given a valid profile, when a module is lowered, then the supplied profile is
+  available on the module before optimization, without rewriting the counters.
+- Given no profile or an empty profile, when compiling the same source, then
+  output is unchanged.
+- Given malformed input, a missing path, or a duplicate profile switch, when the
+  compiler is invoked, then it exits with a profile diagnostic.
+- Given an IR unit output that bypasses optimization, when profile input is
+  requested, then the compiler diagnoses the unsupported combination.
+
+The CLI separation follows [GCC instrumentation options](https://gcc.gnu.org/onlinedocs/gcc/Instrumentation-Options.html)
+and the metadata/consumer separation follows the
+[LLVM instrumentation profile format](https://llvm.org/docs/InstrProfileFormat.html).
+These are design references, not source or binary-format dependencies.
+
 ## Still planned
 
 - `--profile-generate` / `--profile-use` CLI plumbing and target-runtime counter
