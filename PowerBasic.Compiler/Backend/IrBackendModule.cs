@@ -55,11 +55,24 @@ public sealed class IrBackendModule {
       }
     }
 
+    if (options.Target != IrBackendTarget.Llvm
+        && !IrExtendedLegalization.TryRun(module, out declinedBecause))
+      return null;
     // The capacity proof is specific to the closed DOS runtime's separate heaps.
     // Other emitters and linked modules cannot inherit that resource contract.
     module.AllocationSinkingDenied |= options.Target != IrBackendTarget.X86_16
       || options.LinkedModules.Count != 0 || options.PortableRuntimeHeapBytes is not null;
     module.AsciiOnly = model.AsciiOnly;
+    // The flat native writer reserves each private data label from IrGlobalVariable.ValueType/Count.
+    // DOS uses a separate bound-source layout, and C/LLVM expose linkable global symbols. Claim
+    // ownership only for the closed native program, before runtime generation and ASM lifting can
+    // obscure source-level physical address observations.
+    module.OwnsGlobalStorageLayout = options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64
+      && options.PortableRuntimeHeapBytes is not null
+      && module.ProcedureLoweringDeclines.Count == 0
+      && module.Functions.All(function =>
+        (!function.IsDeclaration || StorageNarrowing.IsRuntimeName(function.Name))
+        && !StorageNarrowing.HasRawAddressObservation(function));
     // x86 inline assembly as IR, for every target that does not assemble x86 text itself: x86-16
     // assembles and emulates it, and the BASIC writer gives the text back as it was
     if (options.Target is not (IrBackendTarget.X86_16 or IrBackendTarget.PowerBasic35)
@@ -81,7 +94,8 @@ public sealed class IrBackendModule {
     else if (options.Target is IrBackendTarget.X86_16 or IrBackendTarget.Mos6502)
       IrMiddleEndPipeline.RunNativeModule(module, options.Optimize, options.OptimizeForSpeed,
         options.OptimizeForSize, minimumIntegerStorageBits: 16,
-        recoverIntegerArithmetic: options.RecoverIntegerArithmetic);
+        recoverIntegerArithmetic: options.RecoverIntegerArithmetic,
+        legalizeQwords: options.Target == IrBackendTarget.X86_16);
     else {
       declinedBecause = $"target '{options.Target}' has no emitter yet";
       return null;

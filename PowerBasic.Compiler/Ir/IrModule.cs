@@ -71,6 +71,13 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   public bool OwnsProcedureAbi { get; set; }
 
   /// <summary>
+  /// Explicit consumer contract: every non-runtime global's storage layout, linkage and references
+  /// are owned by this IR module. False for independently laid-out source data, externally visible
+  /// symbols, or hidden accesses. Separate from ownership of procedure calling conventions.
+  /// </summary>
+  public bool OwnsGlobalStorageLayout { get; set; }
+
+  /// <summary>
   /// A source-level heap query or an open compilation boundary prevents allocation sinking.
   /// The fact survives lowering and scalar folding, which can erase the query from the IR.
   /// </summary>
