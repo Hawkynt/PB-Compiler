@@ -18,7 +18,7 @@ public sealed class SoftwarePipeliningTests {
     var entry = fn.CreateBlock("entry");
     IrValue Storage(string name) => local
       ? entry.Append(new IrAlloca(IrType.I16) { Count = capacity })
-      : module.AddGlobal(new IrGlobalVariable(name, IrType.I16) { Count = capacity });
+      : module.AddGlobal(new IrGlobalVariable("g." + name, IrType.I16) { Count = capacity });
     var source = Storage("a");
     var destination = alias ? source : Storage("b");
     var head = fn.CreateBlock("head");
@@ -120,7 +120,11 @@ public sealed class SoftwarePipeliningTests {
     asm.MarkLabel(callee);
     MachineEmitter.EmitFunction(asm, machine!.Function, machine.Allocation,
       layout.ParameterOffsets, layout.ParameterBytes,
-      resolveData: name => name == "a" ? Mem.Word(source) : Mem.Word(destination));
+      resolveData: name => name switch {
+        "g.a" => Mem.Word(source),
+        "g.b" => Mem.Word(destination),
+        _ => throw new InvalidOperationException($"Unexpected global {name}"),
+      });
     Assert.That(Cpu8086.Run(asm.ToArray()).ExitCode, Is.Zero,
       "the filled, overlapped and drained iterations must each write exactly their own element");
   }
