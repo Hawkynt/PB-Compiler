@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for fragment-aware linked images |
+| **Source** | `Emit/ScenarioLayoutProfile.cs`, `Emit/ScenarioLayout.cs`, `Emit/Linker.cs`, `CodeGen/CodeGenerator.PostLinkProfile.cs` |
+| **Verified by** | `ScenarioLayoutTests` (weighted selection, per-workload regressions, tie retention, page coverage, persistence and invalid inputs) |
 | **Stage** | Layout |
 | **Related** | [O0373](O0373-phase-aware-layout.md), [O0268](O0268-profile-collection.md), [O0406](O0406-layout-assertion-battery.md) |
 
