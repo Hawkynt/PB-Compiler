@@ -2,6 +2,8 @@ using System.Numerics;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -279,5 +281,23 @@ public sealed class ExtendedIrTypesTests {
       Assert.That(staged, Has.Length.EqualTo(2));
       Assert.That(staged.Intersect(published), Is.Empty);
     });
+  }
+
+  [TestCase("INT128", 128, true)]
+  [TestCase("UINT256", 256, false)]
+  [TestCase("INT512", 512, true)]
+  public void Lowering_GivenWideBasicArithmetic_ThenUsesTypedInstructions(string spelling, int bits, bool signed) {
+    var source = $"DIM a AS {spelling}, b AS {spelling}\nREAD n&\na = n&\nb = a + 1\na = b * a\nb = a XOR b\nPRINT b\nDATA 7\n";
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty);
+    var module = IrLowering.TryLowerModule(model, out var declined);
+    Assert.That(module, Is.Not.Null, declined);
+    var type = IrType.Integer(bits, signed);
+    var ops = module!.Functions.SelectMany(f => f.AllInstructions).OfType<IrBinary>()
+      .Where(b => b.Type.Equals(type)).Select(b => b.Op).ToArray();
+    Assert.That(ops, Does.Contain(IrBinaryOp.Add).And.Contain(IrBinaryOp.Mul).And.Contain(IrBinaryOp.Xor));
+    Assert.That(IrExtendedLegalization.TryRun(module, out var error), Is.True, error);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    Assert.That(module.Functions.SelectMany(f => f.AllInstructions).Any(i => i.Type.Equals(type)), Is.False);
   }
 }
