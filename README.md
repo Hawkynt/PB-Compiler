@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 176 | 83 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **188** | **84** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -542,7 +542,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0092](docs/optimizations/O0092-encoding-selection.md) | Encoding selection | Choose encodings by bytes, micro-ops and decode width — per target, not universally. |
 | ✅ | [O0093](docs/optimizations/O0093-jump-threading.md) | Jump threading | A branch whose target is itself a jump goes straight to the final destination. |
 | ⬜ | [O0094](docs/optimizations/O0094-branch-inversion.md) | Branch inversion | Invert the condition and swap the arms where that removes the arm-closing `JMP`. |
-| ⬜ | [O0095](docs/optimizations/O0095-branch-tail-merging.md) | Branch-tail merging | Identical suffixes of `THEN`/`ELSE`/`CASE` arms are emitted once. |
+| ✅ | [O0095](docs/optimizations/O0095-branch-tail-merging.md) | Branch-tail merging | Identical suffixes of `THEN`/`ELSE`/`CASE` arms are emitted once. |
 | ✅ | [O0096](docs/optimizations/O0096-condition-combining.md) | Nested condition combining | `IF a THEN IF b THEN` becomes one branch chain with no intermediate block. |
 | ✅ | [O0097](docs/optimizations/O0097-repeated-comparison-elimination.md) | Repeated comparison elimination | The same unchanged condition is not tested twice along a path. |
 | 🟡 | [O0098](docs/optimizations/O0098-balanced-decision-tree.md) | Balanced decision tree | A sparse `SELECT CASE` dispatches in O(log n) compares instead of a linear chain. |
