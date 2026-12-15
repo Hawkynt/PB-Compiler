@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (bounded counted sliding windows) |
+| **Stage** | Native emitter preparation, before address induction |
+| **Source** | `Ir/Passes/OverlappingLoadCombining.cs`, `Ir/Analysis/IrLoopDependenceAnalysis.cs` |
+| **Tests** | `OverlappingLoadCombiningTests` (SSA shape, safety, and both optimizer modes across dialects) |
 | **Related** | [O0136](O0136-adjacent-access-merging.md), [O0137](O0137-load-widening.md), [O0047](O0047-ir-redundant-memory.md) |
 
 ## The idea
@@ -22,11 +24,11 @@ FOR i% = 1 TO 999
 NEXT
 ```
 
-## Today
+## Before
 
 Two loads per iteration, 1 998 loads for 1 000 elements.
 
-## Planned
+## After
 
 The previous element is already in a register from the last iteration — the
 loop carries it forward:
@@ -44,16 +46,21 @@ Top:
 
 One load per iteration instead of two.
 
-## What it needs
+## Implementation and safety
 
-- **Loop-carried value forwarding**: recognizing that a load's address in
-  iteration *n* equals another load's address in iteration *n−1*, which is an
-  induction-variable fact ([O0110](O0110-general-induction-variables.md)).
-- A register to carry the value, and the prologue that primes it before the
-  first iteration ([O0115](O0115-loop-peeling.md)).
-- Alias safety: nothing in the body may write the array between the two reads
-  ([O0060](O0060-memory-ssa.md)).
+The native optimized pipeline runs this pass before address induction. The
+existing counted-loop and affine-address analyses establish the distance-one
+relationship and exact initial byte displacement. The original previous load
+is replaced by a header phi, seeded in the unconditional preheader and fed by
+the surviving current load on the latch. No wider read is introduced.
 
+Both reads and every store must have bounded affine addresses within ordinary
+near storage. A same-object write must be disjoint from the entire window;
+distinct objects use the existing alias analysis. Calls, device reads/writes,
+unknown addresses and non-straight-line bodies are excluded. The initial read
+is not hoisted from zero-trip or single-trip loops. Dynamic-count loops,
+distance greater than one and partial-byte overlap without an exact matching
+load remain outside this transformation.
 
 ## Acceptance contract
 
