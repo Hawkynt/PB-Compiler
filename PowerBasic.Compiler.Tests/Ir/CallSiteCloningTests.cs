@@ -167,8 +167,9 @@ public sealed class CallSiteCloningTests {
     Assert.That(surviving.Callee, Is.SameAs(disjoint ? fastCall.Callee : callee));
   }
 
-  [Test]
-  public void Range_GivenDistinctConstantLoopBounds_ThenSpecializeEachAndKeepUnknownGeneral() {
+  [TestCase(2)]
+  [TestCase(5)]
+  public void Range_GivenDistinctConstantLoopBounds_ThenSpecializeEachAndKeepUnknownGeneral(int shapes) {
     var module = new IrModule("t") { OwnsProcedureAbi = true };
     var n = new IrArgument(IrType.I16, 0, "n");
     var callee = module.AddFunction(new IrFunction("count", IrType.I16, [n]));
@@ -189,10 +190,12 @@ public sealed class CallSiteCloningTests {
     var entry = caller.CreateBlock("entry");
     var small = entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.I16, 3)]));
     var big = entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.I16, 30000)]));
+    for (var index = 2; index < shapes; ++index)
+      entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.I16, index + 10)]));
     var general = entry.Append(new IrCall(IrType.I16, callee, [unknown]));
     entry.Append(new IrRet());
 
-    Assert.That(CallSiteCloning.Run(module), Is.EqualTo(2));
+    Assert.That(CallSiteCloning.Run(module), Is.EqualTo(Math.Min(shapes, 3)));
     Assert.That(general.Callee, Is.SameAs(callee));
     Assert.That(small.Callee, Is.Not.SameAs(big.Callee));
     Assert.That(small.Callee, Is.Not.SameAs(callee));
@@ -203,5 +206,29 @@ public sealed class CallSiteCloningTests {
     }
     foreach (var function in module.Functions)
       Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [Test]
+  public void Recursion_GivenDirectCycle_ThenDoNotSpecializeEvenProfitableCalls() {
+    var module = new IrModule("t") { OwnsProcedureAbi = true };
+    var n = new IrArgument(IrType.I16, 0, "n");
+    var callee = module.AddFunction(new IrFunction("recursive", IrType.I16, [n]));
+    var body = callee.CreateBlock("entry");
+    var comparison = body.Append(new IrCmp(IrCmpPred.Slt, n, new IrConstantInt(IrType.I16, 10)));
+    var recurse = callee.CreateBlock("recurse");
+    var done = callee.CreateBlock("done");
+    body.Append(new IrCondBr(comparison, done, recurse));
+    recurse.Append(new IrRet(recurse.Append(new IrCall(IrType.I16, callee, [n]))));
+    done.Append(new IrRet(n));
+
+    var caller = module.AddFunction(new IrFunction("main", IrType.Void));
+    var entry = caller.CreateBlock("entry");
+    for (var index = 0; index < 8; ++index)
+      entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.I16, 3)]));
+    entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.I16, 20)]));
+    entry.Append(new IrRet());
+
+    Assert.That(CallSiteCloning.Run(module), Is.Zero);
+    Assert.That(module.Functions, Has.Count.EqualTo(2));
   }
 }
