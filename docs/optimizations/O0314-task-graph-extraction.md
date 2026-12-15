@@ -17,10 +17,11 @@ in parallel.
 
 ## Applies to
 
-Adjacent parameterless SUB calls with proven disjoint writes, for example
-`CALL ProcessLeft` followed by `CALL ProcessRight` when their bodies use
-ordinary integer globals. BYREF slices and standalone loop regions remain
-future extensions.
+Adjacent direct SUB calls with proven disjoint writes, including calls with
+BYREF actuals that name statically known elements of ordinary integer globals.
+A callee may also access a constant offset from such an argument. For example,
+two calls operating on disjoint fixed ranges of one global array can be batched.
+Unknown/dynamic descriptors and standalone loop regions remain future extensions.
 
 ## What it needs
 
@@ -43,17 +44,20 @@ future extensions.
   pointers, external/indirect calls, recursion, error handlers and assembly
   are barriers, not evidence of independence.
 - **Must:** restrict the initial proof to terminating, straight-line,
-  parameterless void procedures and their equally proven direct callees.
+  void procedures and their equally proven direct callees. Pointer actuals
+  must resolve to in-bounds global elements; integer actuals must be constants.
+  Resolve formal pointer roots at the call site before checking dependencies.
   Accept only non-trapping integer operations and ordinary typed integer
   global accesses (including in-bounds constant element/byte offsets).
-  Reject unproven instructions, floating-point state and calls with arguments
-  or results. The caller's other instructions delimit task regions.
+  Reject unproven instructions, floating-point state and calls with results.
+  The caller's other instructions delimit task regions, except rematerializable
+  constant global address calculations. No caller-local SSA state is captured.
 - **Must:** retain sequential execution on every non-opted-in target; both
   hosted optimizer modes use the same legality check.
 - **Should:** preserve source order between batches and reuse O0311's
   existing `rt_parallel_for` ABI and implicit join. An ordinal selects one
   call in an outlined helper; no closure or additional runtime dependency.
-- **Could:** extend precise summaries to BYREF ranges, captures and loop regions.
+- **Could:** extend precise summaries to dynamic BYREF ranges, captures and loop regions.
 - **Won't (this slice):** speculate on unknown aliases, reorder observable
   I/O, introduce a general-purpose scheduler or parallelize native DOS.
 
@@ -71,6 +75,11 @@ future extensions.
   variadic runtime callback ABI is used; execution with and without OpenMP
   must preserve the sequential result.
 
-Reference: [OpenMP 5.2 worksharing-loop semantics](https://www.openmp.org/spec-html/5.2/openmpse66.html)
+- Given two calls to the same BYREF procedure at distinct known elements,
+  when extraction runs, then the helper reconstructs each original address;
+  equal addresses or an unknown/out-of-bounds actual keep source order.
+
+References: [LLVM Mod/Ref](https://llvm.org/docs/AliasAnalysis.html) (conservative
+call-site memory dependencies) and [OpenMP 5.2 worksharing-loop semantics](https://www.openmp.org/spec-html/5.2/openmpse66.html)
 (implicit barrier, once-per-iteration execution). Original implementation
 using the repository's IR and runtime; no external implementation copied.
