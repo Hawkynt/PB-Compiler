@@ -277,6 +277,8 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 - **From-end array index** — `arr(^1)` is the last element.
 
 **Procedures**
+- **`BYVAL` TYPE parameters** — internal BASIC/PASCAL procedures receive a private copy of a
+  record; member writes do not affect the caller. Foreign aggregate ABIs are not implied.
 - **Expression-bodied `FUNCTION`** — `FUNCTION F(...) AS T = expression`.
 - **`FUNCTION` returning a TYPE by value** — `FUNCTION MakeP(...) AS Point`; the result
   is written straight into the assignment target (struct return, no copy).
