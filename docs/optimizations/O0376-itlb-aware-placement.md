@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (386-era and later; meaningless in real mode) |
+| **Status** | ✅ Implemented (native i386/x64 executable SPEED placement) |
 | **Stage** | Layout |
+| **Source** | `Backend/X86Native/InstructionTlbPlacement.cs`, `X86NativeCompiler` (`GenerateWithInstructionTlbPlacement`), `CodeGen/TargetCost.cs`, `pbc/Driver.cs` |
+| **Gate** | optimized SPEED native ELF executables with known text offset |
+| **Verified by** | `InstructionTlbPlacementTests`, existing `NativeBatteryTests` and dialect oracle gates |
 | **Related** | [O0374](O0374-hot-page-packing.md), [O0377](O0377-icache-set-aware-placement.md), [O0174](O0174-target-cost-models.md) |
 
 ## The idea
