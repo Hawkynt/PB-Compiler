@@ -99,6 +99,9 @@ public static class IrProfileMetadata {
     return false;
   }
 
+  internal static bool IsLoopTripProfileConsumed(IrBasicBlock header)
+    => _loopTrips.TryGetValue(header, out var box) && box.Value is null;
+
   /// <summary>Consumes profile metadata after a transform so a fixpoint sweep does not apply it twice.</summary>
   internal static void RemoveLoopTripCounts(IrBasicBlock header) {
     lock (_gate) {

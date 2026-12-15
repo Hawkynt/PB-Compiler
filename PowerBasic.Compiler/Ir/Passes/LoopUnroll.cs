@@ -61,7 +61,8 @@ public static class LoopUnroll {
         ++unrolled;
         continue;
       }
-      if (!runtimeUnrolling || MatchRuntime(fn, header) is not { } runtime)
+      if (!runtimeUnrolling || IrProfileMetadata.IsLoopTripProfileConsumed(header)
+          || MatchRuntime(fn, header) is not { } runtime)
         continue;
       var size = runtime.Body.Sum(block => block.Instructions.Count);
       var factor = ProfileGuidedLoopOptimization.ChooseRuntimeUnrollFactor(header, _MAX_INSTRUCTIONS / size - 1);
