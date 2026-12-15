@@ -4,8 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented — shared conservative IR reference-capture analysis |
 | **Stage** | Analysis infrastructure |
-| **Source** | `Ir/Analysis/IrEscapeAnalysis.cs`, `IrPointerEscapeAnalysis.cs`, `IrModuleAnalyses.Escape`; verified by `EscapeAnalysisTests` |
-
+| **Source** | `Ir/Analysis/IrEscapeAnalysis.cs`, `IrPointerEscapeAnalysis.cs`, `IrModuleAnalyses.Escape`; covered by `EscapeAnalysisTests` |
 | **Related** | [O0059](O0059-scalar-replacement.md), [O0161](O0161-function-summaries.md), [O0286](O0286-allocation-elimination.md), [O0171](O0171-alias-analysis.md) |
 | **Split from** | [O0161](O0161-function-summaries.md) |
 
@@ -45,8 +44,9 @@ END SUB
 
 **Must:** provide a read-only, cached module analysis, `IrModuleAnalyses.Escape`,
 with `ParameterDoesNotEscape(function, index)` and `DoesNotEscape(value)`.
-The latter answers whether a procedure-local alloca or pointer-returning call result's explicit uses (or a formal parameter's uses)
-can expose its reference beyond the procedure; it does not establish unique
+The latter answers whether the explicit uses of a procedure-local alloca,
+pointer-returning call result or formal parameter can expose its reference
+beyond the procedure; it does not establish unique
 ownership, freshness, absence of aliases, or absence of reads/writes. This
 covers frame storage (including fixed arrays and TYPE fields) and pointer SSA
 handles (including strings and dynamic arrays).
