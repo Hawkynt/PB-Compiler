@@ -18,6 +18,8 @@ public sealed partial class CodeGenerator {
   // (the data area begins where the code ends). Pure reporting, never affects output.
   private int _listingCodeLength;
   private int _listingDataLength;
+  private IReadOnlyList<LinkedFragment> _listingLinkedFragments = [];
+  private IReadOnlyDictionary<string, uint>? _listingLinkedExports;
 
   /// <summary>One procedure entry in a <see cref="ListingInfo"/>.</summary>
   public readonly record struct ListingProcedure(string Name, bool IsFunction, string Signature, int CodeOffset, bool IsExternal);
@@ -47,7 +49,9 @@ public sealed partial class CodeGenerator {
     PbuCpuFlags CpuFlags,
     IReadOnlyList<ListingProcedure> Procedures,
     IReadOnlyList<ListingSymbol> RuntimeLabels,
-    IReadOnlyList<ListingSymbol> DataSlots);
+    IReadOnlyList<ListingSymbol> DataSlots) {
+    public IReadOnlyList<LinkedFragment> Fragments { get; init; } = [];
+  }
 
   /// <summary>
   /// Builds a <see cref="ListingInfo"/> from the just-emitted image. Call AFTER
@@ -64,7 +68,8 @@ public sealed partial class CodeGenerator {
         kv.Key.Name,
         kv.Key.IsFunction,
         SignatureOf(kv.Key),
-        kv.Value.IsBound ? kv.Value.Position : -1,
+        this._listingLinkedExports is { } exports && exports.TryGetValue(kv.Key.Alias ?? kv.Key.Name, out var offset)
+          ? checked((int)offset) : kv.Value.IsBound ? kv.Value.Position : -1,
         kv.Key.IsExternal))
       .OrderBy(p => p.IsExternal)        // defined first, then link-resolved
       .ThenBy(p => p.CodeOffset)
@@ -92,7 +97,8 @@ public sealed partial class CodeGenerator {
       : 0;
 
     var codeLength = this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length;
-    return new ListingInfo(codeLength, this._listingDataLength, bssSize, this.CpuRequirementFlags(), procedures, runtimeLabels, dataSlots);
+    return new ListingInfo(codeLength, this._listingDataLength, bssSize, this.CpuRequirementFlags(),
+      procedures, runtimeLabels, dataSlots) { Fragments = this._listingLinkedFragments };
   }
 
   /// <summary>The unit-style CPU/feature requirement flags derived from $CPU (listing/header reporting).</summary>
@@ -227,6 +233,8 @@ public sealed partial class CodeGenerator {
         return [];
       }
       this._linkedSegmentSites = linked.SegmentRelocationSites;
+      this._listingLinkedFragments = linked.Fragments;
+      this._listingLinkedExports = linked.ResolvedExports;
       return [.. linked.Code, .. linked.Data];
     } catch (LinkException e) {
       this.Errors.Add(new(default, $"link: {e.Message}"));
