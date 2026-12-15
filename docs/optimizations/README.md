@@ -206,7 +206,7 @@ Conventions used on every page:
 | ⬜ | [O0136](O0136-adjacent-access-merging.md) | Adjacent access merging |
 | ⬜ | [O0137](O0137-load-widening.md) | Load widening across iterations |
 | ⬜ | [O0138](O0138-overlapping-load-combining.md) | Overlapping loads combined |
-| ⬜ | [O0139](O0139-alignment-versioning.md) | Alignment peeling & versioning |
+| ✅ | [O0139](O0139-alignment-versioning.md) | Alignment peeling & versioning |
 | ⬜ | [O0140](O0140-load-store-motion.md) | Load hoisting & store sinking |
 | ⬜ | [O0141](O0141-access-clustering.md) | Access clustering |
 | ⬜ | [O0142](O0142-non-temporal-stores.md) | Non-temporal stores |

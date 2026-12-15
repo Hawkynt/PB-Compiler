@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for the existing near packed 16-bit kernels |
 | **Stage** | Emitter |
+| **Source** | `Runtime/DosRuntime.Packed.cs` — `EmitPackedKernel`, `EmitSegmentGuard`, `EmitAlignmentPeel`, `EmitWholeVectors` |
+| **Tests** | `CodeGen/AutoVectorizeTests.cs`, `Runtime/PackedAlignmentTests.cs` |
 | **Related** | [O0115](O0115-loop-peeling.md), [O0137](O0137-load-widening.md), [O0026](O0026-auto-vectorization.md) |
 | **Split into** | [O0251](O0251-misaligned-versioning.md), [O0252](O0252-safe-overread-versioning.md) |
 
@@ -35,28 +37,29 @@ FOR i% = 0 TO n%
 NEXT
 ```
 
-## Planned
+## Emitted strategy (MMX example)
 
 ```asm
-    ; peel until (a + i*2) is 8-byte aligned
+    ; after the segment-span and compatible-residue guards,
+    ; peel until the three near pointers are 8-byte aligned
 PeelTop:
-    test    si, 0007h
+    test    bx, 0007h
     jz      Aligned
-    ...                      ; one scalar element
+    ...                      ; check remaining count; one scalar element
     jmp     PeelTop
 Aligned:
     ...                      ; the aligned vector kernel
     ...                      ; scalar tail for the remainder
 ```
 
-## What it needs
+## Scope
 
-- Static alignment facts where they exist (a static array's base is known at
-  link time; a dynamic one's is not), and the runtime test where they do not.
-- The **congruence domain** from [O0016](O0016-value-fact-analysis.md) is
-  exactly the right tool for "this pointer is ≡ 0 (mod 8)".
-- A tail strategy ([O0146](O0146-vector-tail.md)), because peeling only fixes
-  the head.
+The emitter guards actual near addresses at runtime; already aligned pointers
+skip the scalar head. The existing constant-trip recognition and error
+preflight are unchanged. Static guard elimination using congruence facts and
+read-only padded tail elimination are separate follow-ups (O0251 and O0252).
+The current packed ABI deliberately carries no padding permission: the exact
+scalar tail is mandatory even if the storage happens to have spare bytes.
 
 ## Implementation contract
 
@@ -69,8 +72,8 @@ Aligned:
 - **Must:** when residues differ or are odd, use an unaligned kernel rather
   than peel indefinitely. For SSE2, the unaligned version loads both operands
   with MOVDQU and uses register-register arithmetic; the aligned version may
-  use MOVDQA and an arithmetic memory operand. AVX2/AVX-512 likewise choose aligned or unaligned moves using the
-  actual linear alignment test.
+  use MOVDQA and an arithmetic memory operand. AVX2/AVX-512 likewise choose
+  aligned or unaligned moves using the actual linear alignment test.
 - **Must:** before widening, reject a span whose last byte crosses the near
   segment boundary; execute the original scalar kernel instead. A zero count
   accesses nothing. Only complete vectors are loaded or stored; a scalar
