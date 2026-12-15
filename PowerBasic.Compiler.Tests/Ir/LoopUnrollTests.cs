@@ -355,4 +355,67 @@ public sealed class LoopUnrollTests {
 
     Assert.That(Unroll(module), Is.Zero);
   }
+
+  [TestCase("s + x", true)]
+  [TestCase("s * x", true)]
+  [TestCase("s + x", false)]
+  [TestCase("s * x", false)]
+  public void Unroll_GivenAnIndependentFloatReduction_ThenOnlyRelaxedHostedModeSplitsIt(
+      string expression, bool split) {
+    var source = $$"""
+      DECLARE SUB Emit(BYVAL n AS INTEGER, BYVAL x AS DOUBLE)
+      CALL Emit(0, 2)
+      CALL Emit(1, 2)
+      CALL Emit(2, 2)
+      CALL Emit(3, 2)
+      CALL Emit(4, 2)
+      CALL Emit(5, 2)
+      CALL Emit(10, 2)
+      CALL Emit(11, 2)
+      END
+      SUB Emit(BYVAL n AS INTEGER, BYVAL x AS DOUBLE)
+        DIM i AS INTEGER
+        DIM s AS DOUBLE
+        s = 3.5
+        FOR i = 1 TO n
+          s = {{expression}}
+        NEXT i
+        PRINT s
+      END SUB
+      """;
+    var expected = Run(source, optimize: false);
+    var module = Lowered(source);
+    var emit = module.Functions.Single(f => f.Name.Equals("Emit", StringComparison.OrdinalIgnoreCase));
+    Assert.That(LoopUnroll.Run(emit, fpReductionFlags: split ? IrFastMathFlags.Fast : IrFastMathFlags.None),
+      Is.EqualTo(1));
+    var main = emit.Blocks.Single(b => b.Label == "unroll4.main");
+    Assert.That(main.Phis.Count(p => p.Type.IsIeeeFloat), Is.EqualTo(split ? 2 : 1));
+    Assert.That(emit.Blocks.Any(b => b.Label == "unroll4.reduce"), Is.EqualTo(split));
+    Assert.That(IrVerifier.Verify(emit), Is.Empty);
+    Assert.That(Run(IrBasicWriter.Write(module), optimize: false), Is.EqualTo(expected));
+  }
+
+  [TestCase("PRINT s")]
+  [TestCase("x = s")]
+  public void Unroll_GivenAnObservedRunningFloatTotal_ThenItIsNotSplit(string observation) {
+    var module = Lowered($$"""
+      DECLARE SUB Emit(BYVAL n AS INTEGER, BYVAL x AS DOUBLE)
+      CALL Emit(10, 2)
+      END
+      SUB Emit(BYVAL n AS INTEGER, BYVAL x AS DOUBLE)
+        DIM i AS INTEGER
+        DIM s AS DOUBLE
+        s = 3.5
+        FOR i = 1 TO n
+          {{observation}}
+          s = s + x
+        NEXT i
+        PRINT s
+      END SUB
+      """);
+    var emit = module.Functions.Single(f => f.Name.Equals("Emit", StringComparison.OrdinalIgnoreCase));
+    LoopUnroll.Run(emit, fpReductionFlags: IrFastMathFlags.Fast);
+    Assert.That(emit.Blocks.Any(b => b.Label == "unroll4.reduce"), Is.False);
+    Assert.That(IrVerifier.Verify(emit), Is.Empty);
+  }
 }
