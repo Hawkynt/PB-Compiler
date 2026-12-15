@@ -5,6 +5,7 @@
 | **Status** | 🟡 Partial — `LoopTemporaryReuse` covers the fixed-size array-heap temporary in a counted loop, and `StringByteRead` removes the one-character substring temporary of `ASC(MID$(s$, i, 1))`; the general string case is not done |
 | **Stage** | IR middle end |
 | **Source** | `Ir/Passes/LoopTemporaryReuse.cs` (`looptemp-reuse`); `Ir/Passes/StringByteRead.cs` (`strbyte`) |
+| **Tests** | `PowerBasic.Compiler.Tests/Ir/O0290LoopTemporaryReuseTests.cs` |
 | **Related** | [O0068](O0068-array-zero-fill-elision.md), [O0286](O0286-allocation-elimination.md), [O0009](O0009-string-temp-economy.md), [O0329](O0329-array-contraction.md) |
 
 ## The idea
@@ -69,6 +70,35 @@ lengths therefore needs either a runtime/descriptor representation change or a
 specialized builder path; it cannot be implemented soundly by merely moving the
 existing `rt_str_*` calls. [O0353](O0353-string-capacity-hoisting.md) already
 covers one exact-trip append-builder shape without changing that ABI.
+
+## Extension requirements
+
+- **Must:** reuse an invariant, privately owned string temporary in an exact counted
+  loop with more than one trip when its only observations are non-consuming
+  string length or print-view calls and it has one explicit matching free.
+  Hoist construction and sink that free, keeping every observation in place.
+- **Must:** reject loop-variant constructor arguments, consuming or escaping
+  uses, additional heap operations, external entries, early exits and any
+  potentially trapping or observable instruction before the original construction.
+- **Should:** accept a straight-line chain of work blocks for numeric array
+  temporaries; require one entry and one exit, and carry the same current-trip
+  overwrite proof across block boundaries.
+- **Could:** extend the lifetime proof to branching regions in a future change.
+- **Won't:** change the string descriptor ABI or infer pointer element widths in
+  this extension.
+
+Given a private invariant string constructed before any observable work, when
+the loop runs multiple times, then the same handle serves its borrowed readers
+and is freed only after the final trip. Given a changing constructor argument
+or a consuming reader, when the pass runs, then the lifetime stays unchanged.
+Given an array written and read in consecutive blocks, when every trip visits
+both blocks, then one allocation suffices; if a read precedes its covering
+write or an external edge enters the lifetime, then it must not be moved.
+
+The transformation is an original implementation based on PB's existing runtime
+ownership contract and the loop-hoisting/alias-safety principles in the
+[MLIR buffer loop hoisting documentation](https://mlir.llvm.org/docs/Passes/#-buffer-loop-hoisting).
+No external implementation code is reused.
 
 ## What remains
 
