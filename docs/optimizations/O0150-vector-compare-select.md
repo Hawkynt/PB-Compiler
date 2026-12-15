@@ -56,3 +56,37 @@ Not vectorized — the body branches, so the recognizer rejects it.
 - Both arms must be side-effect-free and trap-free, since every lane is computed.
 - Signed/unsigned compare selection per element type, and the mask-extraction
   path (`PMOVMSKB`) for the counting shapes.
+
+## Acceptance contract
+
+- **Must:** preserve BASIC's word-wide truth representation (true = -1,
+  false = 0), signed ordering, and the original loop's final counter and tail.
+  Equality and signed greater-than masks for contiguous 16-bit arrays are the
+  initial kernel shape; other predicates must not be mistaken for these.
+- **Must:** only replace loops with proven independent lanes, no observable
+  side effects other than the destination store, and no skipped error checks.
+  Exact in-place aliasing is safe; shifted overlapping ranges are not.
+- **Must:** recognize conditional selection, min/max, wrapping absolute value,
+  and equality-count reduction before marking this umbrella entry complete.
+- **Should:** use the existing packed runtime ABI and target feature policy.
+- **Could:** use dedicated min/max and absolute instructions on capable targets.
+- **Won't:** speculate trapping expressions or widen the language's arithmetic.
+
+### Given / When / Then
+
+Given two observable word arrays including negative, equal and unequal values
+and a non-vector-sized trip count, when compiled for MMX with SPEED, then a
+packed compare produces the same output as the OFF build, including the tail.
+Given a target without packed support or an unsupported predicate, then the
+original scalar loop remains valid. Given an overlapping shifted destination,
+then the loop must not be replaced by an independent-lane kernel.
+
+### Reference material
+
+- [Intel instruction reference](https://intel.github.io/SDM/sdm.html):
+  PCMPEQW and PCMPGTW produce all-ones or all-zero word masks; PCMPGTW is signed.
+- [LLVM vectorizer documentation](https://llvm.org/docs/Vectorizers.html):
+  if-conversion and scalar epilogues describe the general transformation.
+
+The implementation is repository-native; no external implementation code or
+dependencies are required.
