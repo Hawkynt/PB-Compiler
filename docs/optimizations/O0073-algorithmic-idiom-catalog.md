@@ -127,7 +127,7 @@ one-based hit to the original zero-based index and keep the original failure
 edge/value. Decline dynamic/far storage, partial ranges, other observable loop
 state, address-taken blocks, and unchecked noncanonical control flow.
 
-### Bubble sort
+### Bubble and adjacent-swap insertion sort
 
 Given an ordinary static signed or unsigned word array of N elements, with
 nested zero-based unit-stride loops `i = 0 .. N-2` and
@@ -144,6 +144,12 @@ final position. The runtime insertion sort gives the same sorted sequence of
 raw integer words. Equal elements have identical bits; no TAGARRAY or other
 observable identity is being reordered. Existing ARRAY SORT supplies the
 implementation; no external sort code is imported.
+
+The insertion variant starts the outer counter at 1 and walks the inner
+counter from that position down to 1, comparing and swapping `a(j-1), a(j)`.
+The inner loop may stop on the first ordered pair or finish walking the
+sorted prefix. The same complete-storage, signedness and dead-counter proofs
+are required. The shift-and-insert variant is outside this exact matcher.
 
 ### Character fill
 
