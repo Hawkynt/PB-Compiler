@@ -863,6 +863,18 @@ public sealed partial class Cpu8086 {
   /// output with a behavioral oracle.
   /// </summary>
   private void StepDword(byte opcode, int repeat) {
+    if (opcode is >= 0x50 and <= 0x57 && repeat == 0) { // PUSH r32 with a 16-bit stack
+      var value = this.Reg32(opcode - 0x50);
+      this.Push((ushort)(value >> 16));
+      this.Push((ushort)value);
+      return;
+    }
+    if (opcode is >= 0x58 and <= 0x5F && repeat == 0) { // POP r32
+      var low = this.Pop();
+      var high = this.Pop();
+      this.SetReg32(opcode - 0x58, low | ((uint)high << 16));
+      return;
+    }
     if (opcode is >= 0xB8 and <= 0xBF && repeat == 0) { // MOV r32,imm32
       var low = this.FetchWord();
       var high = this.FetchWord();
