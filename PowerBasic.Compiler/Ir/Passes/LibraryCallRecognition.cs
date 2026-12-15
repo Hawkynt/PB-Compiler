@@ -10,6 +10,11 @@ public static class LibraryCallRecognition {
   private const string _MEMCPY = "llvm.memcpy.p0.p0.i32";
   private const string _MEMSET = "llvm.memset.p0.i32";
   private const string _MEM_COMPARE = "rt_mem_compare";
+  private const string _MEM_MOVE = "rt_mem_copy";
+
+  private readonly record struct Range(IrValue Root, long Start, long Length) {
+    public long End => this.Start + this.Length;
+  }
 
   /// <summary>Recognizes library idioms in the module; returns the number of loops replaced.</summary>
   public static int Run(IrModule module) {
@@ -63,14 +68,16 @@ public static class LibraryCallRecognition {
     if (!TryRange(store.Pointer, type, loop, initial, allowed, out var target))
       return false;
 
-    IrValue? source = null;
+    Range? source = null;
+    var intrinsic = _MEMSET;
     IrValue? fill = null;
     if (store.Value is IrLoad load && load.Parent is { } loadBlock && loop.Region.Contains(loadBlock)) {
       if (ReferenceEquals(loadBlock, loop.Header) || !dominators.Dominates(loadBlock, storeBlock)
           || load.IsDeviceRead || !TryRange(load.Pointer, type, loop, initial, allowed, out var copyBase)
-          || !ProvenDisjoint(target, copyBase))
+          || CopyRoutine(target, copyBase) is not { } routine)
         return false;
       source = copyBase;
+      intrinsic = routine;
       allowed.Add(load);
     } else if (DefinedInside(store.Value, loop.Region) || !TryFillByte(store.Value, out fill))
       return false;
@@ -78,12 +85,13 @@ public static class LibraryCallRecognition {
     if (!IsExactRegion(loop, allowed))
       return false;
 
-    var length = new IrConstantInt(IrType.I32, loop.Trips * (type.Bits / 8));
-    var offset = initial.Value * (type.Bits / 8);
-    var callee = MemoryIntrinsic(module, source is null ? _MEMSET : _MEMCPY);
-    var destination = Start(loop, target, offset);
-    IrValue[] args = [destination, source is null ? fill! : Start(loop, source, offset),
-      length, new IrConstantInt(IrType.I1, 0)];
+    var length = new IrConstantInt(IrType.I32, target.Length);
+    var callee = MemoryIntrinsic(module, intrinsic);
+    var destination = Start(loop, target.Root, target.Start);
+    var value = source is { } range ? Start(loop, range.Root, range.Start) : fill!;
+    IrValue[] args = intrinsic == _MEM_MOVE
+      ? [destination, value, length]
+      : [destination, value, length, new IrConstantInt(IrType.I1, 0)];
     loop.Preheader.InsertBefore(new IrCall(IrType.Void, callee, args), loop.Preheader.Terminator!);
     ReplaceRegion(function, loop);
     return true;
@@ -120,7 +128,7 @@ public static class LibraryCallRecognition {
     ]));
     var anchor = loop.Preheader.Terminator!;
     var call = loop.Preheader.InsertBefore(new IrCall(IrType.I32, callee,
-      [Start(loop, left, initial.Value), Start(loop, right, initial.Value),
+      [Start(loop, left.Root, left.Start), Start(loop, right.Root, right.Start),
         new IrConstantInt(IrType.I32, loop.Trips)]), anchor);
     var matches = loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Eq, call, new IrConstantInt(IrType.I32, 0)), anchor);
     result.ReplaceAllUsesWith(matches);
@@ -204,15 +212,27 @@ public static class LibraryCallRecognition {
   }
 
   private static bool TryRange(IrValue pointer, IrType type, CountedLoop loop, IrConstantInt initial,
-      HashSet<IrInstruction> allowed, out IrValue basePointer) {
-    basePointer = null!;
+      HashSet<IrInstruction> allowed, out Range range) {
+    range = default;
     if (!type.IsInteger || type.Bits is not (8 or 16 or 32 or 64)
         || pointer is not IrGep indexed || !DefinedInside(indexed, loop.Region)
         || DefinedInside(indexed.BasePtr, loop.Region))
       return false;
     var width = type.Bits / 8;
-    var end = (initial.Value + loop.Trips) * (decimal)width;
-    if (end > ushort.MaxValue || end > StorageBytes(indexed.BasePtr))
+    var relativeEnd = (initial.Value + loop.Trips) * (decimal)width;
+    var root = indexed.BasePtr;
+    decimal displacement = 0;
+    if (root is IrGep { ByteOffset: IrConstantInt offset } fixedOffset) {
+      var elementWidth = fixedOffset.ElementType is null ? 1
+        : fixedOffset.ElementType.IsInteger && fixedOffset.ElementType.Bits is 8 or 16 or 32 or 64
+          ? fixedOffset.ElementType.Bits / 8 : 0;
+      if (offset.Value < 0 || elementWidth == 0 || DefinedInside(fixedOffset.BasePtr, loop.Region))
+        return false;
+      displacement = (decimal)offset.Value * elementWidth;
+      root = fixedOffset.BasePtr;
+    }
+    var end = displacement + relativeEnd;
+    if (end > ushort.MaxValue || end > StorageBytes(root))
       return false;
 
     if (indexed.ElementType is { } element) {
@@ -226,13 +246,13 @@ public static class LibraryCallRecognition {
           || !ReferenceEquals(scale.Lhs, loop.Counter)
           || scale.Rhs is not IrConstantInt factor || factor.Value != width
           || !DefinedInside(scale, loop.Region)
-          || end - width > (loop.Counter.Type.Bits == 64
+          || relativeEnd - width > (loop.Counter.Type.Bits == 64
             ? long.MaxValue : (1L << (loop.Counter.Type.Bits - 1)) - 1))
         return false;
       allowed.Add(scale);
     }
     allowed.Add(indexed);
-    basePointer = indexed.BasePtr;
+    range = new Range(root, (long)(displacement + initial.Value * (decimal)width), loop.Trips * width);
     return true;
   }
 
@@ -263,20 +283,24 @@ public static class LibraryCallRecognition {
   private static bool DefinedInside(IrValue value, HashSet<IrBasicBlock> region)
     => value is IrInstruction { Parent: { } parent } && region.Contains(parent);
 
-  private static bool ProvenDisjoint(IrValue left, IrValue right) {
-    if (ReferenceEquals(left, right))
-      return false;
-    return (left, right) switch {
-      (IrAlloca, IrAlloca) => true,
-      (IrGlobalVariable, IrGlobalVariable) => true,
-      (IrAlloca, IrGlobalVariable) or (IrGlobalVariable, IrAlloca) => true,
-      _ => false,
-    };
+  private static string? CopyRoutine(Range target, Range source) {
+    // TryRange admits only compiler-owned allocations/globals. Distinct objects cannot overlap.
+    if (!ReferenceEquals(target.Root, source.Root))
+      return _MEMCPY;
+    if (target.End <= source.Start || source.End <= target.Start)
+      return _MEMCPY;
+    // A forward copy to a lower address never overwrites an unread source byte. The reverse
+    // direction may propagate a value across iterations; snapshot semantics would change it.
+    return target.Start < source.Start ? _MEM_MOVE : null;
   }
 
   private static IrFunction MemoryIntrinsic(IrModule module, string name) {
     if (module.FindFunction(name) is { } existing)
       return existing;
+    if (name == _MEM_MOVE)
+      return module.AddFunction(new IrFunction(name, IrType.Void, [
+        new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1), new IrArgument(IrType.I32, 2),
+      ]));
     return name == _MEMCPY
       ? module.AddFunction(new IrFunction(name, IrType.Void, [
         new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1),

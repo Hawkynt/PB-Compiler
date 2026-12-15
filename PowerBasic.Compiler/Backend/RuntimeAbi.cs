@@ -464,6 +464,10 @@ internal static class RuntimeAbi {
     // O0308: the same, after a read-only overflow scan -> AX = 0 done packed, 1 = run the checked loop
     ["rt_packed16_add_checked"] = PackedKernel("rt_packed16_add_checked") with { Result = Reg.AX },
     ["rt_packed16_sub_checked"] = PackedKernel("rt_packed16_sub_checked") with { Result = Reg.AX },
+    // O0330 emits this helper only when a forward traversal is snapshot-equivalent.
+    ["rt_mem_copy"] = new("rt_memcpy",
+      [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
+       new(ArgKind.Word, Reg.CX)], _callerSaved),
     ["llvm.memcpy.p0.p0.i32"] = new("rt_memcpy",
       [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
        new(ArgKind.Word, Reg.CX), new(ArgKind.VolatileFlag, default)],
