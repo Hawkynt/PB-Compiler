@@ -644,6 +644,8 @@ public sealed class BasicBlockVersioningTests {
       var phi = join.AppendPhi(new IrPhi(IrType.I32));
       phi.AddIncoming(new IrConstantInt(IrType.I32, 1 << 20), whenTrue);
       phi.AddIncoming(new IrConstantInt(IrType.I32, 10), whenFalse);
+      var truncated = join.InsertBefore(new IrCast(IrCastOp.Trunc, phi, IrType.I16), join.Terminator!);
+      fn.Blocks.Single(block => block.Label == "large").Terminator!.SetOperand(0, truncated);
     }
     var profile = new PowerBasic.Compiler.Ir.Profiling.IrProfile();
     var module = new IrModule("profiled") { Profile = profile };
