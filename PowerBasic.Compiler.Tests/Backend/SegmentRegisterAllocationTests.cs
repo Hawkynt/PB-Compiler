@@ -48,6 +48,8 @@ public sealed class SegmentRegisterAllocationTests {
     asm.Dw(0x2000);
     asm.MarkLabel("rt_strseg");
     asm.Dw(0x3000);
+    asm.MarkLabel("rt_defseg");
+    asm.Dw(0);
     return asm.ToArray();
   }
 
@@ -108,6 +110,17 @@ public sealed class SegmentRegisterAllocationTests {
     Assert.That(Count(code, 0x8E, 0x06), Is.EqualTo(4));
   }
 
+  [Test]
+  public void Emit_GivenDefSegOrExplicitSegmentWrite_ThenTheNextAccessReloadsEs() {
+    var segmentWrite = new MInstr(MOpcode.Mov, [R(Reg.ES), R(Reg.AX)],
+      new([0], [1], false, false, false, false));
+    var code = Emit(true, false, [
+      Load(Reg.AX, Far(0)), Store(new MOperand.DataCell("rt_defseg", 0, MRegSize.Word)),
+      Load(Reg.DX, Far(2)), segmentWrite, Load(Reg.AX, Far(4))
+    ]);
+    Assert.That(Count(code, 0x8E, 0xC3), Is.EqualTo(3));
+  }
+
   [TestCase(false, 2)]
   [TestCase(true, 1)]
   public void Runtime_GivenSelfAppendFastPaths_ThenHeapSegmentIsLoadedOnlyAsRequired(bool optimize, int expected) {
@@ -121,6 +134,27 @@ public sealed class SegmentRegisterAllocationTests {
       Assert.That(Loads(runtime.StrCatLit, runtime.StrCatVar), Is.EqualTo(expected), "literal append");
       Assert.That(Loads(runtime.StrCatVar, runtime.StrCatN), Is.EqualTo(expected), "variable append");
     });
+  }
+
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenPortableArrayAndStringStatements_ThenBothModesPrintTheSameValues(Dialect dialect) {
+    const string source = """
+      10 DIM N%(2)
+      20 N%(1) = 17
+      30 N%(2) = 25
+      40 PRINT N%(1) + N%(2)
+      50 A$ = "a"
+      60 B$ = "b"
+      70 A$ = A$ + "x"
+      80 A$ = A$ + B$
+      90 PRINT A$
+      100 END
+      """;
+    var plain = Run(source, dialect, false);
+    Assert.That(Run(source, dialect, true), Is.EqualTo(plain));
+    Assert.That(plain.Replace("\\r\\n", "|"), Is.EqualTo(" 42 |axb|"));
   }
 
   [Test]
@@ -143,19 +177,21 @@ public sealed class SegmentRegisterAllocationTests {
       PRINT a$
       END
       """;
-    string Run(bool optimize) {
-      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
-        "T.BAS", Dialect.Pb36), Dialect.Pb36);
-      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
-      var generator = new CodeGenerator(model) { Optimize = optimize };
-      var image = generator.EmitExecutable();
-      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
-      var result = Cpu8086.Run(image);
-      Assert.That(result.ExitCode, Is.Zero);
-      return result.Output;
-    }
-    var plain = Run(false);
-    Assert.That(Run(true), Is.EqualTo(plain));
+    var plain = Run(source, Dialect.Pb36, false);
+    Assert.That(Run(source, Dialect.Pb36, true), Is.EqualTo(plain));
     Assert.That(plain.Replace("\r\n", "|"), Is.EqualTo(" 42 |axb|"));
+  }
+
+  private static string Run(string source, Dialect dialect, bool optimize) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect),
+      "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+    var result = Cpu8086.Run(image);
+    Assert.That(result.ExitCode, Is.Zero);
+    return result.Output;
   }
 }
