@@ -8,7 +8,7 @@ internal static class StringPerfectHash {
   private const int _MAX_POSITION = 32;
 
   private sealed record Arm(IrBasicBlock Block, IrCondBr Branch, IrValue Handle, IrCall Copy,
-    byte[] Bytes, IrBasicBlock Hit, IrBasicBlock Miss);
+    byte[] Bytes, IrBasicBlock Hit, IrBasicBlock Miss, IrLoad? Reload, IrInstruction[] Suffix);
   private sealed record Feature(int Position, DataPerfectHash Hash, long[] Values);
 
   public static int Run(IrModule module) {
@@ -17,35 +17,22 @@ internal static class StringPerfectHash {
       if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
         continue;
       foreach (var first in function.Blocks.ToList())
-        if (TryChain(function, first, out var arms, out var predecessor)
+        if (TryChain(first, out var arms)
             && ChooseFeature(arms) is { } feature) {
-          Rewrite(module, function, arms, predecessor, feature);
+          Rewrite(module, function, arms, feature);
           ++changed;
         }
     }
     return changed;
   }
 
-  private static bool TryChain(IrFunction function, IrBasicBlock first, out List<Arm> arms,
-      out IrBasicBlock? predecessor) {
+  private static bool TryChain(IrBasicBlock first, out List<Arm> arms) {
     arms = [];
-    predecessor = null;
-    if (!ReferenceEquals(function.Entry, first)) {
-      if (first.Predecessors.ToArray() is not [var before] || before.Terminator is not IrBr)
-        return false;
-      predecessor = before;
-    }
-
     var current = first;
     var seen = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
-    while (arms.Count < _MAX_KEYS && seen.Add(current) && Match(current) is { } arm) {
-      if (arms.Count == 0) {
-        if (arm.Handle is not IrArgument && !(predecessor is not null
-            && arm.Handle is IrInstruction instruction && ReferenceEquals(instruction.Parent, predecessor)))
-          return false;
-      } else if (!ReferenceEquals(arm.Handle, arms[0].Handle))
+    while (arms.Count < _MAX_KEYS && seen.Add(current) && Match(current, arms.Count == 0) is { } arm) {
+      if (arms.Count > 0 && !SameSource(arms[0], arm))
         break;
-
       arms.Add(arm);
       if (arm.Miss.Predecessors.ToArray() is not [var previous] || !ReferenceEquals(previous, current))
         break;
@@ -59,15 +46,20 @@ internal static class StringPerfectHash {
       && arms.All(arm => arms.All(other => !ReferenceEquals(other.Block, arm.Hit)));
   }
 
-  private static Arm? Match(IrBasicBlock block) {
-    if (block.Instructions.Count != 5
+  private static bool SameSource(Arm first, Arm next)
+    => first.Reload is { } load
+      ? next.Reload is { } other && ReferenceEquals(load.Pointer, other.Pointer)
+      : next.Reload is null && ReferenceEquals(first.Handle, next.Handle);
+
+  private static Arm? Match(IrBasicBlock block, bool allowPrefix) {
+    if (block.Instructions.Count < 5
         || block.Terminator is not IrCondBr { Condition: IrCmp { Pred: IrCmpPred.Eq or IrCmpPred.Ne } test } branch)
       return null;
     var answerValue = test.Lhs is IrConstantInt { IsZero: true } ? test.Rhs
       : test.Rhs is IrConstantInt { IsZero: true } ? test.Lhs : null;
     if (answerValue is not IrCall { Callee: IrFunction { Name: "rt_str_compare" or "rt_str_compare_eq",
           IsDeclaration: true }, ArgCount: 2, Users.Count: 1 } answer
-        || !ReferenceEquals(answer.Parent, block) || test.Users.Count != 1)
+        || !ReferenceEquals(answer.Parent, block) || !ReferenceEquals(test.Parent, block) || test.Users.Count != 1)
       return null;
 
     for (var side = 1; side <= 2; ++side) {
@@ -82,12 +74,28 @@ internal static class StringPerfectHash {
             IsDeclaration: true }, ArgCount: 2 } call && ReferenceEquals(call.GetOperand(1), global)))
         continue;
 
+      var handle = copy.GetOperand(1);
+      var reload = handle is IrLoad { IsDeviceRead: false, Users.Count: 1 } load
+        && ReferenceEquals(load.Parent, block) && IsOrdinaryCell(load.Pointer) ? load : null;
+      IrInstruction[] suffix = reload is null
+        ? [copy, literal, answer, test, branch]
+        : [reload, copy, literal, answer, test, branch];
+      if (!block.Instructions.TakeLast(suffix.Length).ToHashSet(ReferenceEqualityComparer.Instance).SetEquals(suffix)
+          || !allowPrefix && block.Instructions.Count != suffix.Length)
+        continue;
+
       var hit = test.Pred == IrCmpPred.Eq ? branch.IfTrue : branch.IfFalse;
       var miss = test.Pred == IrCmpPred.Eq ? branch.IfFalse : branch.IfTrue;
-      return new(block, branch, copy.GetOperand(1), copy, bytes, hit, miss);
+      return new(block, branch, handle, copy, bytes, hit, miss, reload, suffix);
     }
     return null;
   }
+
+  private static bool IsOrdinaryCell(IrValue pointer) => pointer switch {
+    IrAlloca slot => slot.Allocated.IsPointer,
+    IrGlobalVariable global => global.ValueType.IsPointer,
+    _ => false,
+  };
 
   private static Feature? ChooseFeature(List<Arm> arms) {
     var lengths = arms.Select(arm => (long)arm.Bytes.Length).ToArray();
@@ -105,10 +113,19 @@ internal static class StringPerfectHash {
   }
 
   private static void Rewrite(IrModule module, IrFunction function, List<Arm> arms,
-      IrBasicBlock? predecessor, Feature feature) {
-    var block = predecessor ?? function.CreateEntryBlock($"strhash.{function.Blocks.Count}");
-    block.Terminator?.EraseFromParent();
-    var handle = arms[0].Handle;
+      Feature feature) {
+    var first = arms[0];
+    var block = first.Block;
+    var verification = function.CreateBlock($"strhash.verify.{function.Blocks.Count}");
+    foreach (var instruction in block.Instructions.TakeLast(first.Suffix.Length).ToArray()) {
+      block.Remove(instruction);
+      verification.Append(instruction);
+    }
+    foreach (var phi in first.Hit.Phis)
+      phi.RenameIncomingBlock(block, verification);
+    arms[0] = first with { Block = verification };
+    var handle = first.Reload is { } load
+      ? block.Append(new IrLoad(load.Type, load.Pointer)) : first.Handle;
     IrValue observed;
     if (feature.Position < 0) {
       var length = module.FindFunction("rt_str_len_borrow")
