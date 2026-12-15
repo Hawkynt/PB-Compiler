@@ -991,6 +991,10 @@ internal static class RuntimeAbi {
       [new(ArgKind.Word, Reg.DX), new(ArgKind.Pair, Reg.BX, Reg.CX)], _callerSaved),
     ["rt_ems_map2"] = new("rt_emsmap2",
       [new(ArgKind.Word, Reg.DX), new(ArgKind.Word, Reg.BX)], _callerSaved),
+    ["rt_huge_copy"] = new("rt_hugecopy",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX), new(ArgKind.Pair, Reg.BX, Reg.CX)], _callerSaved),
+    ["rt_ems_copy"] = new("rt_emscopy",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX), new(ArgKind.Pair, Reg.BX, Reg.CX)], _callerSaved),
     // FRE(-11): the free EMS byte count, a LONG, so the answer is the DX:AX pair
     ["rt_ems_fre"] = new("rt_emsfre", [], _callerSaved, Result: Reg.AX, Answer: ResultKind.Pair),
 

@@ -301,6 +301,7 @@ public sealed partial class DosRuntime {
     ("capture", this.EmitCaptureProcedures),
     ("quad", this.EmitQuadProcedures),
     ("ems", this.EmitEmsProcedures),
+    ("pagedcopy", this.EmitPagedCopyProcedures),
     ("fields", this.EmitFieldProcedures),
     ("chain", this.EmitChainProcedures),
   ];
