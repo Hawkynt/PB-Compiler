@@ -2,7 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
+| **Source** | `Ir/Analysis/IrRangeAnalysis.cs` — `WalkRelations`, `ProjectRelations`, `DecideRelation` |
+| **Gate** | `--optimize` |
+| **Verified by** | `RelationalRangePropagationTests`, `BackendDialectDifferentialTests`, `RELRANGE.BAS` |
 | **Stage** | SSA mid-end |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0097](O0097-repeated-comparison-elimination.md), [O0117](O0117-bounds-check-merging.md) |
 
