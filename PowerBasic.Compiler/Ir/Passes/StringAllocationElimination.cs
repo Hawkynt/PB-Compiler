@@ -87,7 +87,6 @@ public static class StringAllocationElimination {
     return rewritten;
   }
 
-
   // A local owner can have several scalar readers. The handle is unnecessary only if the
   // complete use graph (including every private copy and the final release) is accounted for.
   private static bool TryEliminateOwner(IrCall owner) {
@@ -138,12 +137,12 @@ public static class StringAllocationElimination {
        && ReferenceEquals(call.Parent, block) && ReferenceEquals(call.GetOperand(1), value) ? call : null;
 
   private static bool IsScalarConsumer(IrCall call, bool isCharacter)
-    => call.Callee is IrFunction callee && callee.Name switch {
+    => call.Callee is IrFunction callee && (callee.Name switch {
       _LEN => call.Type == IrType.I32,
       "rt_str_asc" => isCharacter && call.Type == IrType.I32,
       "rt_str_free" => call.Type == IrType.Void,
       _ => false,
-    };
+    });
 
   private static void ReplaceOwnerReaders(IrBasicBlock block, IrCall owner, FreshTree tree, List<IrCall> readers) {
     IrValue? length = null;
