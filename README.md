@@ -617,7 +617,7 @@ next free number rather than displacing anything.
 | ✅ | [O0159](docs/optimizations/O0159-return-value-propagation.md) | Return-value propagation | A callee's constant, range and known bits flow back into its callers. |
 | ⬜ | [O0160](docs/optimizations/O0160-call-site-cloning.md) | Call-site cloning | Specialize by range, alignment or aliasing instead of merging into a weak common fact. |
 | 🟡 | [O0161](docs/optimizations/O0161-function-summaries.md) | Function summaries | Purity, mod/ref, escape, return facts and termination recorded per procedure. |
-| ⬜ | [O0162](docs/optimizations/O0162-interprocedural-dead-store.md) | Interprocedural dead stores | A store every reachable callee overwrites before reading is dead. |
+| ✅ | [O0162](docs/optimizations/O0162-interprocedural-dead-store.md) | Interprocedural dead stores | A store every reachable callee overwrites before reading is dead. |
 | ⬜ | [O0163](docs/optimizations/O0163-dead-field-elimination.md) | Dead field elimination | An unread field of an internal TYPE loses its storage in every instance and every store to it. |
 | ⬜ | [O0164](docs/optimizations/O0164-partial-evaluation.md) | Partial evaluation | Specialize on the arguments that are known and pre-compute the static part of the body. |
 | ✅ | [O0165](docs/optimizations/O0165-readonly-global-propagation.md) | Read-only global propagation | A global with one constant initializer and no writes is a compile-time constant. |
