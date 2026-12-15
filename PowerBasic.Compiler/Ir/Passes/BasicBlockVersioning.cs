@@ -8,7 +8,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <para>
 /// A branch establishes facts on each outgoing edge. When control later reconverges, ordinary SSA
 /// must represent every incoming context in one region and those facts can disappear. This pass
-/// materializes useful contexts in the CFG: it clones a small single-entry forward region for an
+/// materializes useful contexts in the CFG: it clones a small acyclic single-entry region for an
 /// outcome that makes a later guard decidable, routes that edge to the specialized copy, and leaves
 /// the original region as the fully general fallback for every context that was not worth versioning.
 /// </para>
@@ -21,10 +21,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// yet, so O0305 only folds checks whose truth is proved.
 /// </para>
 /// <para>
-/// Cloning is SSA-complete for the bounded region shape accepted here. Successor phis gain one mapped
-/// incoming for each specialized exit. A value used directly after a versioned region is merged in
-/// the region's unique continuation when that continuation is the sole original exit; more general
-/// multi-exit SSA repair remains outside this local transform rather than being guessed.
+/// Successor phis gain mapped incoming values for each specialized exit. Directly escaping
+/// definitions are repaired with live-in, iterated dominance-frontier phi placement.
 /// </para>
 /// </summary>
 public static class BasicBlockVersioning {
@@ -32,7 +30,7 @@ public static class BasicBlockVersioning {
   /// <summary>Hard code-growth budget for the whole source region copied for one context.</summary>
   private const int _MAX_INSTRUCTIONS = 32;
 
-  /// <summary>Maximum number of blocks in one forward versioned region.</summary>
+  /// <summary>Maximum number of blocks in one acyclic versioned region.</summary>
   private const int _MAX_REGION_BLOCKS = 4;
 
   /// <summary>
@@ -83,11 +81,9 @@ public static class BasicBlockVersioning {
     IncomingEdge WhenFalse,
     IReadOnlyList<ComparisonFact> Comparisons,
     IReadOnlyList<IrInstruction> EscapingValues,
-    IrBasicBlock? MergeExit,
     bool VersionTrue,
     bool VersionFalse) {
     public IrBasicBlock Entry => this.Region[0];
-    public IrBasicBlock Tail => this.Region[^1];
   }
 
   private sealed record VersionCopy(
@@ -118,7 +114,8 @@ public static class BasicBlockVersioning {
         if (!predecessors.Any(p => ReferenceEquals(p, trueEdge.From))
             || !predecessors.Any(p => ReferenceEquals(p, falseEdge.From)))
           continue;
-        if (predecessors.Any(predecessor => dominators.Dominates(join, predecessor)))
+        if (predecessors.Any(predecessor => !dominators.IsReachable(predecessor)
+            || dominators.Dominates(join, predecessor)))
           continue;                                  // no loop-header/back-edge versioning in this slice
 
         foreach (var region in RegionPrefixes(join, addressed, dominators)) {
@@ -132,50 +129,48 @@ public static class BasicBlockVersioning {
             continue;                                // every copy must buy a concrete guard simplification
 
           var escaping = DirectEscapes(region);
-          IrBasicBlock? mergeExit = null;
-          if (escaping.Count > 0
-              && (mergeExit = FindMergeExit(region, escaping, dominators)) is null)
-            continue;                                // direct SSA users need one precise continuation to merge in
-
-          return new(region, trueEdge, falseEdge, comparisons, escaping, mergeExit, versionTrue, versionFalse);
+          return new(region, trueEdge, falseEdge, comparisons, escaping, versionTrue, versionFalse);
         }
       }
     return null;
   }
 
   /// <summary>
-  /// Enumerates increasingly long single-entry forward chains, shortest first. This preserves the
-  /// old one-block behaviour and spends extra code only when the profitable guard is farther away.
-  /// Every interior block has exactly one predecessor, so no unversioned context can enter the middle
-  /// of a clone and no region-local phi needs an external incoming beyond the entry's guarded edge.
+  /// Enumerates bounded single-entry DAGs in increasing block count. An added block must have
+  /// all predecessors already in the region, which permits diamonds but excludes loops and
+  /// external entries. Canonical membership keys avoid exploring the same diamond twice.
   /// </summary>
   private static IEnumerable<IReadOnlyList<IrBasicBlock>> RegionPrefixes(
       IrBasicBlock entry,
       IReadOnlySet<IrBasicBlock> addressed,
       IrDominators dominators) {
-    var region = new List<IrBasicBlock> { entry };
-    var instructions = entry.Instructions.Count;
-    if (instructions > _MAX_INSTRUCTIONS)
+    if (entry.Instructions.Count > _MAX_INSTRUCTIONS)
       yield break;
 
-    while (true) {
-      yield return region.ToList();
-      if (region.Count >= _MAX_REGION_BLOCKS || region[^1].Terminator is not IrBr bridge)
-        yield break;
+    var order = new Dictionary<IrBasicBlock, int>(ReferenceEqualityComparer.Instance);
+    foreach (var block in dominators.ReversePostorder)
+      order.Add(block, order.Count);
+    var pending = new Queue<IReadOnlyList<IrBasicBlock>>();
+    var seen = new HashSet<string>();
+    pending.Enqueue(new[] { entry });
 
-      var next = bridge.Target;
-      if (ReferenceEquals(next, entry) || addressed.Contains(next)
-          || dominators.Dominates(next, region[^1]))
-        yield break;                                 // address identity or a back edge ends the forward region
-
-      var predecessors = next.Predecessors.ToList();
-      if (predecessors.Count != 1 || !ReferenceEquals(predecessors[0], region[^1]))
-        yield break;                                 // an interior block must have no external entry
-
-      instructions += next.Instructions.Count;
-      if (instructions > _MAX_INSTRUCTIONS)
-        yield break;
-      region.Add(next);
+    while (pending.TryDequeue(out var region)) {
+      yield return region;
+      if (region.Count >= _MAX_REGION_BLOCKS)
+        continue;
+      var inside = BlockSet(region);
+      var instructions = region.Sum(block => block.Instructions.Count);
+      foreach (var next in region.Where(block => block.Terminator is IrBr or IrCondBr)
+          .SelectMany(block => block.Successors)) {
+        if (inside.Contains(next) || addressed.Contains(next) || !dominators.IsReachable(next)
+            || next.Successors.Any(inside.Contains) || !next.Predecessors.All(inside.Contains)
+            || instructions + next.Instructions.Count > _MAX_INSTRUCTIONS)
+          continue;
+        var extended = region.Append(next).ToArray();
+        var key = string.Join(",", extended.Select(block => order[block]).OrderBy(index => index));
+        if (seen.Add(key))
+          pending.Enqueue(extended);
+      }
     }
   }
 
@@ -221,45 +216,9 @@ public static class BasicBlockVersioning {
     if (user is not IrPhi phi || phi.Parent is null)
       return false;
     for (var i = 0; i < phi.IncomingBlocks.Count; ++i)
-      if (ReferenceEquals(phi.GetOperand(i), value) && region.Contains(phi.IncomingBlocks[i]))
-        return true;
-    return false;
-  }
-
-  /// <summary>
-  /// Direct users of a region definition can be repaired locally when every original path leaves
-  /// through one unconditional edge into a block that dominates those users. The exit originally has
-  /// exactly one predecessor; after versioning it therefore becomes the natural phi merge for the
-  /// fallback and specialized definitions.
-  /// </summary>
-  private static IrBasicBlock? FindMergeExit(
-      IReadOnlyList<IrBasicBlock> region,
-      IReadOnlyList<IrInstruction> escaping,
-      IrDominators dominators) {
-    var inside = BlockSet(region);
-    var tail = region[^1];
-    if (tail.Terminator is not IrBr branch || inside.Contains(branch.Target))
-      return null;
-    var exit = branch.Target;
-    var predecessors = exit.Predecessors.ToList();
-    if (predecessors.Count != 1 || !ReferenceEquals(predecessors[0], tail))
-      return null;
-
-    foreach (var value in escaping)
-      foreach (var user in value.Users) {
-        if (user.Parent is not { } block || inside.Contains(block) || IsBoundaryPhiUse(value, user, inside))
-          continue;
-        if (user is not IrPhi phi) {
-          if (!dominators.Dominates(exit, block))
-            return null;
-          continue;
-        }
-        for (var i = 0; i < phi.IncomingBlocks.Count; ++i)
-          if (ReferenceEquals(phi.GetOperand(i), value)
-              && !dominators.Dominates(exit, phi.IncomingBlocks[i]))
-            return null;                             // a phi operand is used on its predecessor edge
-      }
-    return exit;
+      if (ReferenceEquals(phi.GetOperand(i), value) && !region.Contains(phi.IncomingBlocks[i]))
+        return false;
+    return true;
   }
 
   private static bool HasParallelBoundaryEdges(IReadOnlyList<IrBasicBlock> region) {
@@ -427,13 +386,13 @@ public static class BasicBlockVersioning {
     }
 
     var keepOriginal = match.Entry.Predecessors.Any();
+    if (!keepOriginal)
+      RemoveOriginalBoundaryPhiInputs(match.Region);
     if (match.EscapingValues.Count > 0)
-      MergeEscapingValues(match, copies, keepOriginal);
+      MergeEscapingValues(fn, match, copies, keepOriginal);
 
     if (keepOriginal)
       return;
-
-    RemoveOriginalBoundaryPhiInputs(match.Region);
     for (var i = match.Region.Count - 1; i >= 0; --i)
       fn.RemoveBlock(match.Region[i]);
   }
@@ -492,30 +451,18 @@ public static class BasicBlockVersioning {
         }
   }
 
-  private static void MergeEscapingValues(Candidate match, IReadOnlyList<VersionCopy> copies, bool keepOriginal) {
-    var exit = match.MergeExit
-      ?? throw new InvalidOperationException("prechecked escaping SSA values have no merge exit");
+  private static void MergeEscapingValues(
+      IrFunction fn, Candidate match, IReadOnlyList<VersionCopy> copies, bool keepOriginal) {
+    var dominators = IrDominators.Build(fn)!;
     var inside = BlockSet(match.Region);
-
     foreach (var original in match.EscapingValues) {
-      var merge = exit.AppendPhi(new IrPhi(original.Type) {
-        Name = original.Name,
-        FastMathFlags = original.FastMathFlags,
-      });
+      var source = original.Parent!;
+      var definitions = new Dictionary<IrBasicBlock, IrValue>(ReferenceEqualityComparer.Instance);
       if (keepOriginal)
-        merge.AddIncoming(original, match.Tail);
-      foreach (var copy in copies) {
-        if (!copy.Values.TryGetValue(original, out var mapped))
-          throw new InvalidOperationException("cloned region did not map an escaping definition");
-        merge.AddIncoming(mapped, copy.Blocks[match.Tail]);
-      }
-
-      foreach (var user in original.Users.ToList()) {
-        if (ReferenceEquals(user, merge) || user.Parent is not { } block || inside.Contains(block)
-            || IsBoundaryPhiUse(original, user, inside))
-          continue;
-        user.ReplaceOperand(original, merge);
-      }
+        definitions.Add(source, original);
+      foreach (var copy in copies)
+        definitions.Add(copy.Blocks[source], copy.Values[original]);
+      IrSsaUpdater.Rewrite(original, definitions, inside, dominators);
     }
   }
 
