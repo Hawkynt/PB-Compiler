@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — proven unit-skew wavefronts for rectangular affine nests; wider dependence equations and vectorization remain |
+| **Status** | 🟡 Partial — dependence-selected wavefronts for rectangular affine nests; wider dependence equations and vectorization remain |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LoopSkewing.cs`, `Ir/Passes/LoopInterchange.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopSkewingTests.cs`, `tests/diff/SKEW125.BAS` (execution pending) |
@@ -39,8 +39,8 @@ live-out FOR counters. Only ordinary in-bounds loads and stores on compiler-owne
 objects are accepted. The proof is capped at 4096 outer iterations, 16 access
 sites and 16 bytes per access; unsupported shapes are left unchanged.
 
-The division-free recurrence `g%(i%, j%) = g%(i%-1,j%) + g%(i%,j%-1) + 1`
-is the first supported stencil. The division example above still declines.
+The pass accepts integer division by a proven positive constant; potentially
+trapping division or remainder is still rejected.
 
 ## What it needs
 
@@ -62,13 +62,15 @@ counted loops, normalize the coordinates to zero-based iteration numbers
 Use affine byte addresses (including access widths), distinct owned objects,
 and exact bounded distance vectors for equal-stride accesses. An unknown
 address, possible overflow, side effect, or unresolved dependence declines.
-For each lexicographically forward distance `(dx,dy)`, require
-`dx+dy > 0` before scheduling wavefronts; require at least one original
-inner-carried dependence to justify the rewrite.
+For each lexicographically forward distance `(dx,dy)`, choose the smallest positive integer `f` such that `f*dx+dy > 0` for
+all cross-iteration conflicts. Require at least one original inner-carried
+dependence to justify the rewrite. Decline if `f > M` (empty diagonals)
+or any generated counter or bound could overflow.
 
-Execute `s = 0 .. N+M-2` and
-`x = max(0,s-(M-1)) .. min(N-1,s)`; reconstruct the original
-counters from `x` and `y = s-x`. This visits each point exactly once
+Execute `s = 0 .. f*(N-1)+M-1` and
+`x = max(0,ceil((s-(M-1))/f)) .. min(N-1,floor(s/f))`;
+reconstruct the original counters from `x` and `y = s-f*x`.
+The final wave is `f*(N-1)+M-1`; the exclusive test uses one more. This visits each point exactly once
 and makes each wavefront independent. Preserve the final source counters
 and all same-iteration instruction order. Reject any unproved counter or
 address range, escaping body SSA value, or noncanonical control flow.
@@ -77,7 +79,7 @@ address range, escaping body SSA value, or noncanonical control flow.
 O0122; run in the middle-end loop optimization phase. Test both direct IR
 and lowered BASIC with live-out counters and observable output.
 
-**Could:** generalize the skew factor, non-unit strides, and unequal-stride
+**Could:** generalize non-unit strides and unequal-stride
 dependence equations as O0172 grows.
 
 **Won't:** promise SIMD generation for the transformed triangular loop or
@@ -88,7 +90,9 @@ speculate about unknown aliasing.
 - Given a rectangular in-place stencil with north/west dependences, when
   skewing runs, then the schedule is diagonal, the verifier accepts it, and
   output and final counters agree with the original.
-- Given a dependence within or backward across a proposed wavefront, when
+- Given mixed forward and backward inner distances, when skewing runs,
+  then it chooses a factor that puts every conflict on a later wave.
+- Given a factor or generated bound that cannot be represented, when
   skewing runs, then the original nest remains unchanged.
 - Given independent accesses, unknown effects, or arithmetic outside the
   supported range, when skewing runs, then it declines without mutation.
