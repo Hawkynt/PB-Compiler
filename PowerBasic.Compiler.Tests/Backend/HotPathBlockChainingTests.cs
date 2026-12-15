@@ -1,6 +1,8 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -83,27 +85,66 @@ public sealed class HotPathBlockChainingTests {
     Assert.That(function.Blocks, Is.EqualTo(new[] { entry, middle, last }));
   }
 
-  [TestCase(Dialect.Tb10)]
-  [TestCase(Dialect.Tb11)]
-  [TestCase(Dialect.Pb21)]
-  [TestCase(Dialect.Pb30)]
-  [TestCase(Dialect.Pb32)]
-  [TestCase(Dialect.Pb35)]
-  [TestCase(Dialect.Pb36)]
-  [TestCase(Dialect.Qb10)]
-  [TestCase(Dialect.Qb45)]
-  [TestCase(Dialect.Pds70)]
-  [TestCase(Dialect.Pds71)]
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Emitter_GivenCurrentIrProfile_WhenOptimizerIsEnabled_ThenHotTakenArmIsPlacedNext(bool optimize) {
+    var profile = new IrProfile();
+    var module = new IrModule("profile") { Profile = profile };
+    var condition = new IrArgument(IrType.I1, 0, "condition");
+    var source = module.AddFunction(new IrFunction("profile", IrType.Void, [condition]));
+    var irEntry = source.CreateBlock("entry");
+    var irCold = source.CreateBlock("cold");
+    var irHot = source.CreateBlock("hot");
+    irEntry.Append(new IrCondBr(condition, irHot, irCold));
+    irCold.Append(new IrRet());
+    irHot.Append(new IrRet());
+    profile.RecordEdge(irEntry, irCold, 0);
+    profile.RecordEdge(irEntry, irHot, ulong.MaxValue);
+
+    var function = new X86MachineFunction("profile");
+    var entry = Block("entry", ["hot", "cold"],
+      new MInstr(MOpcode.Jcc, [new MOperand.LabelRef("hot")],
+        new MInstrEffect([], [], true, false, false, false), Condition.Equal), Jump("cold"));
+    var cold = Block("cold", [], new MInstr(MOpcode.Ret, [], MInstrEffect.None));
+    var hot = Block("hot", [], new MInstr(MOpcode.Ret, [], MInstrEffect.None));
+    function.Blocks.AddRange([entry, cold, hot]);
+    if (optimize)
+      MachineOptimizationState.Mark(function);
+
+    MachineEmitter.EmitFunction(new Assembler(), function, new Dictionary<int, Reg>(), [], 0, source: source);
+
+    Assert.That(function.Blocks, Is.EqualTo(optimize
+      ? new[] { entry, hot, cold }
+      : new[] { entry, cold, hot }));
+    Assert.That(entry.Instructions[0].Condition, Is.EqualTo(optimize ? Condition.NotEqual : Condition.Equal));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Function_GivenIncompleteOrAllZeroProfile_WhenChained_ThenStaticEstimatesAreUsed(bool complete) {
+    var function = new X86MachineFunction("fallback");
+    var entry = Block("entry", ["hot"], Jump("hot"));
+    var cold = Block("cold", [], new MInstr(MOpcode.Ret, [], MInstrEffect.None));
+    var hot = Block("hot", ["cold"], Jump("cold"));
+    function.Blocks.AddRange([entry, cold, hot]);
+    var counts = new Dictionary<(string Source, string Target), ulong> { [("entry", "hot")] = 0 };
+    if (complete)
+      counts[("hot", "cold")] = 0;
+
+    Assert.That(HotPathBlockChaining.Run(function, counts), Is.GreaterThan(0));
+    Assert.That(function.Blocks, Is.EqualTo(new[] { entry, hot, cold }));
+  }
+
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
   public void Program_GivenLoopAndConditional_WhenOptimized_ThenOutputMatchesUnoptimizedOracle(Dialect dialect) {
     const string source = """
-      FOR I% = 1 TO 5
-        IF I% = 3 THEN
-          PRINT "cold"
-        ELSE
-          PRINT "hot"
-        END IF
-      NEXT I%
-      END
+      10 FOR I% = 1 TO 5
+      20 IF I% = 3 THEN PRINT "cold"
+      30 IF I% <> 3 THEN PRINT "hot"
+      40 NEXT I%
+      50 END
       """;
     string Execute(bool optimize) {
       var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
@@ -111,7 +152,10 @@ public sealed class HotPathBlockChainingTests {
       var generator = new CodeGenerator(model) { Optimize = optimize };
       var image = generator.EmitExecutable();
       Assert.That(generator.Errors, Is.Empty);
-      return Cpu8086.Run(image).Output;
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
     }
 
     var expected = Execute(false);
