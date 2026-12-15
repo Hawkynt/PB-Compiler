@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | 🟡 Partial — implementation and regressions added; full oracle verification pending |
 | **Source** | [`PackedLoopVectorization.MinMax.cs`](../../PowerBasic.Compiler/Ir/Passes/PackedLoopVectorization.MinMax.cs), [`DosRuntime.PackedMinMax.cs`](../../PowerBasic.Compiler/Runtime/DosRuntime.PackedMinMax.cs) |
-| **Tests** | [`PackedMinMaxTests.cs`](../../PowerBasic.Compiler.Tests/Ir/PackedMinMaxTests.cs), [`PackedMinMaxExecutionTests.cs`](../../PowerBasic.Compiler.Tests/CodeGen/PackedMinMaxExecutionTests.cs) |
+| **Tests** | [`PackedMinMaxTests.cs`](../../PowerBasic.Compiler.Tests/Ir/PackedMinMaxTests.cs), [`PackedMinMaxExecutionTests.cs`](../../PowerBasic.Compiler.Tests/CodeGen/PackedMinMaxExecutionTests.cs), [`PackedMinMaxKernelTests.cs`](../../PowerBasic.Compiler.Tests/CodeGen/PackedMinMaxKernelTests.cs) |
 | **Stage** | Emitter |
 | **Related** | [O0248](O0248-branchless-minmax.md), [O0145](O0145-vector-reduction.md), [O0119](O0119-reduction-recognition.md) |
 | **Split from** | [O0150](O0150-vector-compare-select.md) |
@@ -79,5 +79,8 @@ The implementation is original and uses the existing runtime and assembler.
 
 The IR regressions cover matching and conservative fallback; the PB 3.6
 execution fixtures compare optimized and unoptimized output under DOSBox-X and
-check SSE2 instruction selection. Full dialect-oracle and wider-vector hardware
-execution remain to be verified.
+check SSE2 instruction selection. Portable BASIC fixtures check exact known
+answers and byte-identical output in both modes across every advertised dialect.
+The runtime fixtures exercise all four lane types, seeds, tails, stack restoration,
+and legal SSE2/AVX2/AVX-512 encodings. Execution against original dialect binaries
+and wider-vector hardware remains to be verified.
