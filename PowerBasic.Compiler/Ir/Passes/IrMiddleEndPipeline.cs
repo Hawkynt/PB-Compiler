@@ -101,7 +101,11 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("licm", Licm.Run)
     .AddAnalyzed("reciprocal-reuse", (fn, analyses) => ReciprocalSequenceReuse.Run(fn, arithmeticCostModel, analyses))
     .AddAnalyzed("unswitch", (fn, _) => Conservative(() => LoopUnswitch.Run(fn)))
-    .AddAnalyzed("loopversion", (fn, _) => Conservative(() => LoopVersioning.Run(fn)))
+    .AddAnalyzed("loopversion", (fn, _) => Conservative(() => {
+      var versioned = LoopVersioning.Run(fn);
+      // Consume the freshly proved alias facts before later CFG simplification can invalidate their scope.
+      return versioned == 0 ? 0 : versioned + RedundantMemory.Run(fn);
+    }))
     .AddAnalyzed("dce", Dce.Run)
     .AddAnalyzed("allocsink", (fn, _) => Conservative(() => AllocationSinking.Run(fn)))
     .AddAnalyzed("closed-form", (fn, _) => Conservative(() => RecurrenceClosedForm.Run(fn)))
