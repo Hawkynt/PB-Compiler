@@ -241,6 +241,94 @@ public sealed class CBackendTests {
 
   [TestCase(false)]
   [TestCase(true)]
+  public void Emit_GivenVersionedPrefixScan_ThenBothPathsMatchEverySerialPrefix(bool openMp) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    const int trips = 1025;
+    var module = new IrModule("scan-parity");
+    var input = module.AddGlobal(new IrGlobalVariable("scan_input", IrType.U32) { Count = trips + 2 });
+    var output = module.AddGlobal(new IrGlobalVariable("scan_output", IrType.U32) { Count = trips + 2 });
+    var fn = module.AddFunction(new IrFunction("scan_prefix", IrType.Void));
+    var entry = fn.CreateBlock("entry");
+    var head = fn.CreateBlock("head");
+    var body = fn.CreateBlock("body");
+    var exit = fn.CreateBlock("exit");
+    entry.Append(new IrBr(head));
+    var counter = head.AppendPhi(new IrPhi(IrType.I32));
+    var test = head.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I32, trips + 1)));
+    head.Append(new IrCondBr(test, body, exit));
+    var builder = new IrBuilder(body);
+    var previousIndex = builder.Add(counter, new IrConstantInt(IrType.I32, -1));
+    var previous = builder.Load(IrType.U32, builder.Gep(output, previousIndex, IrType.U32));
+    var current = builder.Load(IrType.U32, builder.Gep(input, counter, IrType.U32));
+    builder.Store(builder.Add(previous, current), builder.Gep(output, counter, IrType.U32));
+    var next = builder.Add(counter, new IrConstantInt(IrType.I32, 1));
+    builder.Br(head);
+    new IrBuilder(exit).Ret();
+    counter.AddIncoming(new IrConstantInt(IrType.I32, 1), entry);
+    counter.AddIncoming(next, body);
+
+    Assert.That(ParallelPrefixScan.RunHosted(module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var work = Directory.CreateTempSubdirectory("pbc-emitted-scan-").FullName;
+    try {
+      var source = Path.Combine(work, "scan.c");
+      var executable = Path.Combine(work, "scan.exe");
+      var flags = openMp ? "-fopenmp" : "";
+      if (openMp) {
+        File.WriteAllText(source, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+        var probe = Run(_cc!, $"-std=c99 {flags} -o \"{executable}\" \"{source}\"", work, null);
+        Assume.That(probe.ExitCode, Is.Zero, "host C compiler lacks OpenMP: " + probe.Output);
+      }
+
+      File.WriteAllText(source, CEmitter.Emit(module) + """
+        
+        #ifdef _OPENMP
+        #include <omp.h>
+        #endif
+
+        static int check_scan(void) {
+          uint32_t expected = UINT32_MAX - 7;
+          scan_output[0] = expected;
+          scan_output[1026] = 123;
+          for (int i = 1; i <= 1025; ++i) {
+            scan_input[i] = UINT32_MAX - (uint32_t)i;
+            scan_output[i] = 0;
+          }
+          scan_prefix();
+          for (int i = 1; i <= 1025; ++i) {
+            expected += scan_input[i];
+            if (scan_output[i] != expected) return 1;
+          }
+          return scan_output[0] != UINT32_MAX - 7 || scan_output[1026] != 123;
+        }
+
+        int main(void) {
+        #ifdef _OPENMP
+          omp_set_dynamic(0);
+          omp_set_num_threads(1);
+        #endif
+          if (check_scan()) return 1;
+        #ifdef _OPENMP
+          omp_set_num_threads(3);
+          if (!rt_parallel_should_run(1025)) return 2;
+          if (check_scan()) return 3;
+        #endif
+          return 0;
+        }
+        """);
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var build = Run(_cc!, $"-std=c99 -O2 {flags} -I \"{runtime}\" -o \"{executable}\" \"{source}\" "
+        + $"\"{Path.Combine(runtime, "pbc_parallel.c")}\"", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(executable, "", work, null);
+      Assert.That(run.ExitCode, Is.Zero, run.Output);
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
   public void ParallelScan_GivenUnevenChunksAndNonzeroSeed_ThenEveryPrefixMatchesSerial(bool openMp) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
     var work = Directory.CreateTempSubdirectory("pbc-c-scan-").FullName;
