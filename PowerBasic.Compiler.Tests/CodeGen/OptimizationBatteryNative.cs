@@ -65,11 +65,10 @@ internal sealed class OptimizationBatteryNative {
       OptimizationBatteryNative? plain) {
     try {
       return verb switch {
-        "vectorized-loop" or "no-scalar-main-loop" when argument.Length == 0 => this._Vectorized(procedure),
-        "require" => this._Require(argument, procedure),
+        "vectorized-loop" or "no-scalar-main-loop" or "require" or "max-loads-per-iteration"
+          => OptimizationBatteryNativeMetrics.EvaluateLoop(verb, argument, this._profile, this._LoopMetrics(procedure)),
         "present" or "absent" => this._Presence(verb, argument, procedure),
         "present-call" or "absent-call" => this._CallPresence(verb, argument, procedure),
-        "max-loads-per-iteration" => this._Loads(argument, procedure),
         "estimated-throughput-better-than-unoptimized" when argument.Length == 0
           => this._Throughput(procedure, plain),
         "estimated-cycles<=" or "estimated-cycles-better-than-unoptimized"
@@ -79,22 +78,6 @@ internal sealed class OptimizationBatteryNative {
     } catch (InvalidOperationException exception) {
       return (false, exception.Message);
     }
-  }
-
-  private (bool Ok, string Detail) _Vectorized(string procedure) {
-    var metrics = this._LoopMetrics(procedure);
-    return (metrics.VectorBits > 0, $"observed vector arithmetic width: {metrics.VectorBits} bits");
-  }
-
-  private (bool Ok, string Detail) _Require(string argument, string procedure) {
-    var parts = argument.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-    if (parts.Length != 2 || parts[0] != "vector-width" || !int.TryParse(parts[1], out var bits)
-        || bits is not (128 or 256 or 512))
-      return (false, $"unknown native requirement '{argument}'");
-    if (bits > this._profile.VectorBits)
-      return (false, $"target budget {this._profile.VectorBits} bits cannot satisfy {bits} bits");
-    var actual = this._LoopMetrics(procedure).VectorBits;
-    return (actual == bits, $"required {bits}-bit arithmetic, observed {actual} bits");
   }
 
   private (bool Ok, string Detail) _Presence(string verb, string argument, string procedure) {
@@ -113,24 +96,11 @@ internal sealed class OptimizationBatteryNative {
     return (present == (verb == "present-call"), present ? $"calls {argument}" : $"does not call {argument}");
   }
 
-  private (bool Ok, string Detail) _Loads(string argument, string procedure) {
-    if (!double.TryParse(argument, NumberStyles.Float, CultureInfo.InvariantCulture, out var limit)
-        || !double.IsFinite(limit) || limit < 0)
-      return (false, $"'{argument}' is not a finite nonnegative load count");
-    var metrics = this._LoopMetrics(procedure);
-    return (metrics.LoadsPerElement <= limit,
-      FormattableString.Invariant($"{metrics.LoadsPerElement:G} loads per element (limit {limit:G})"));
-  }
-
   private (bool Ok, string Detail) _Throughput(string procedure, OptimizationBatteryNative? plain) {
     if (plain is null || !plain.Extents.ContainsKey(procedure))
       return (false, "unoptimized native procedure is unavailable");
-    var after = this._LoopMetrics(procedure);
-    var before = plain._LoopMetrics(procedure);
-    if (before.VectorBits != 0)
-      return (false, "expected a scalar unoptimized loop");
-    return (after.CyclesPerElement < before.CyclesPerElement,
-      FormattableString.Invariant($"{before.CyclesPerElement:G} -> {after.CyclesPerElement:G} estimated cycles/element"));
+    return OptimizationBatteryNativeMetrics.EvaluateLoop("estimated-throughput-better-than-unoptimized", "",
+      this._profile, this._LoopMetrics(procedure), plain._LoopMetrics(procedure));
   }
 
   private (bool Ok, string Detail) _Cycles(string verb, string argument, string procedure,
@@ -165,9 +135,17 @@ internal sealed class OptimizationBatteryNative {
     var (_, end) = this.Extents[procedure];
     var offsets = function.Blocks.Select(block => this._Label($"{function.Name}.{block.Label}")).Append(end).ToArray();
     var bytes = new List<byte>();
-    for (var index = 0; index < function.Blocks.Count; ++index)
-      if (loop.Contains(function.Blocks[index]))
-        bytes.AddRange(this.Code.AsSpan(offsets[index], offsets[index + 1] - offsets[index]).ToArray());
+    for (var index = 0; index < function.Blocks.Count; ++index) {
+      if (!loop.Contains(function.Blocks[index]))
+        continue;
+      var start = offsets[index];
+      var stop = offsets[index + 1];
+      // The backend can emit local control-flow inside one IR block (e.g. divide checks).
+      // Do not silently sum mutually exclusive paths or hidden machine loops.
+      if (this._labels.Values.Any(positions => positions.Any(offset => offset > start && offset < stop)))
+        throw new InvalidOperationException("machine control flow inside a loop block is not modelled");
+      bytes.AddRange(this.Code.AsSpan(start, stop - start).ToArray());
+    }
     if (bytes.Count == 0)
       throw new InvalidOperationException("loop emitted no instructions");
     return OptimizationBatteryNativeMetrics.Measure(bytes.ToArray(), this._profile);
