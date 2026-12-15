@@ -111,8 +111,9 @@ public sealed class MachineEmitter {
     foreach (var block in function.Blocks) {
       emitter.ForgetSegment();
       asm.MarkLabel(emitter._labels[block.Label]);
-      foreach (var instr in block.Instructions)
-        emitter.EmitInstruction(instr);
+      var stringRunEnd = -1;
+      for (var i = 0; i < block.Instructions.Count; ++i)
+        emitter.EmitBlockInstruction(block, i, ref stringRunEnd);
     }
   }
 
@@ -271,7 +272,9 @@ public sealed class MachineEmitter {
       if (loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
       asm.MarkLabel(emitter._labels[block.Label]);
-      foreach (var instr in block.Instructions)
+      var stringRunEnd = -1;
+      for (var i = 0; i < block.Instructions.Count; ++i) {
+        var instr = block.Instructions[i];
         if (instr.Opcode == MOpcode.Ret)
           if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
             emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
@@ -282,7 +285,8 @@ public sealed class MachineEmitter {
           else
             emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
         else
-          emitter.EmitInstruction(instr);
+          emitter.EmitBlockInstruction(block, i, ref stringRunEnd);
+      }
     }
   }
 
@@ -484,7 +488,63 @@ public sealed class MachineEmitter {
     }
   }
 
-  private void EmitInstruction(MInstr instr) {
+  private static bool IsResidentStringCall(MInstr instr) => instr.Opcode == MOpcode.Call
+    && instr.Operands is [MOperand.LabelRef { Name: "rt_stralloc" or "rt_strfree" or "rt_strmem"
+      or "rt_strdup" or "rt_strcat" or "rt_strcatlit" or "rt_strcatvar" or "rt_strcatn" }];
+
+  // Between two calls only staging moves and addresses of compiler-owned cells are safe:
+  // no arbitrary memory alias, segment change, SP observation, or implicit stack effect.
+  private bool IsStringRunStaging(MInstr instr) {
+    if (instr.Opcode is not (MOpcode.Mov or MOpcode.Lea)
+        || instr.Clobbers.Any(reg => reg.IsSegment() || reg is Asm.Reg.SP or Asm.Reg.ESP))
+      return false;
+    foreach (var operand in instr.Operands)
+      switch (operand) {
+        case MOperand.Register register when this.Resolve(register.Reg) is var physical
+            && (physical.IsSegment() && physical != Asm.Reg.DS && physical != Asm.Reg.SS
+                || physical is Asm.Reg.SP or Asm.Reg.ESP):
+          return false;
+        case MOperand.Memory:
+          return false;
+        case MOperand.DataCell cell when instr.Effect.WritesMemory
+            && !cell.Name.StartsWith("g.", StringComparison.Ordinal)
+            && !cell.Name.StartsWith("static.", StringComparison.Ordinal):
+          return false;
+      }
+    // A segment-register destination (including DS/SS) is never staging.
+    return instr.Effect.WrittenRegs.All(index => instr.Operands[index] is not MOperand.Register register
+      || !this.Resolve(register.Reg).IsSegment());
+  }
+
+  private void EmitBlockInstruction(MBlock block, int index, ref int stringRunEnd) {
+    var instr = block.Instructions[index];
+    var residentCall = IsResidentStringCall(instr);
+    if (this._retainSegment && this._asm.EnableStringSegmentResidency && residentCall
+        && index > stringRunEnd) {
+      var last = index;
+      for (var next = index + 1; next < block.Instructions.Count; ++next) {
+        var candidate = block.Instructions[next];
+        if (IsResidentStringCall(candidate))
+          last = next;
+        else if (!this.IsStringRunStaging(candidate))
+          break;
+      }
+      if (last > index) {
+        stringRunEnd = last;
+        this.ForgetSegment();
+        this._asm.Push(Asm.Reg.ES);
+        this._asm.Mov(Asm.Reg.ES, Asm.Mem.Word(this.ResolveData("rt_strseg").Label!));
+      }
+    }
+
+    this.EmitInstruction(instr, residentCall && index <= stringRunEnd);
+    if (index == stringRunEnd) {
+      this._asm.Pop(Asm.Reg.ES);
+      this.ForgetSegment();
+    }
+  }
+
+  private void EmitInstruction(MInstr instr, bool residentStringCall = false) {
     var asm = this._asm;
     var ops = instr.Operands;
     var transparent = this._retainSegment && this.CanTrackSegmentAcross(instr);
@@ -606,7 +666,7 @@ public sealed class MachineEmitter {
       case MOpcode.Call:
         switch (ops[0]) {
           case MOperand.LabelRef direct:
-            asm.Call(this.ResolveCallee(direct.Name));
+            asm.Call(this.ResolveCallee(residentStringCall ? direct.Name + "_resident" : direct.Name));
             break;
           case MOperand.Register indirect:
             asm.Call(this.Resolve(indirect.Reg));
