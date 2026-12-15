@@ -35,6 +35,10 @@ public static partial class Mos6502Compiler {
   /// <summary>Compiles <paramref name="module"/> for code starting at <paramref name="origin"/>.</summary>
   public static Mos6502Assembler.Image? TryCompile(IrModule module, int origin, int memoryTop, out string? declined) {
     ArgumentNullException.ThrowIfNull(module);
+    if (IrExtendedTypes.Find(module) is { } extended) {
+      declined = $"6502: no lowering for extended IR type {extended}";
+      return null;
+    }
     try {
       var image = new ModuleGenerator(module).Generate(origin);
       if (image.End > memoryTop) {
