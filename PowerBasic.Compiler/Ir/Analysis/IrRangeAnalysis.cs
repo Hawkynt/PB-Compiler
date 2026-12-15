@@ -146,6 +146,69 @@ public sealed class IrRangeAnalysis {
     return state.HasPhi && !state.IsExhausted ? DecideFrom(cmp.Pred, left, right) : null;
   }
 
+  /// <summary>
+  /// Decide a comparison without cloning when every bounded predecessor context agrees. A cut at
+  /// a loop/back edge or the depth budget uses the existing widened state at that boundary, never
+  /// a guessed iteration. Context overflow abandons the proof rather than dropping a feasible path.
+  /// </summary>
+  internal bool? DecideAcrossPaths(IrCmp cmp, IrBasicBlock block) {
+    if (!this._dom.IsReachable(block) || !DependsOnPhi(cmp))
+      return null;
+
+    const int maxContexts = 4;
+    const int maxDepth = 16;
+    var suffix = new List<IrBasicBlock>(maxDepth);
+    var contexts = 0;
+    bool? agreed = null;
+    return Visit(block) ? agreed : null;
+
+    bool Visit(IrBasicBlock current) {
+      var predecessors = current.Predecessors.Take(maxContexts + 1).ToList();
+      if (predecessors.Count > maxContexts)
+        return false;
+      if (suffix.Count == maxDepth || predecessors.Count == 0
+          || predecessors.Any(pred => !this._dom.IsForwardEdge(pred, current))) {
+        if (++contexts > maxContexts || suffix.Count == 0)
+          return false;
+        // The boundary itself is excluded: its phis use the ordinary widened global solution.
+        var region = suffix.AsEnumerable().Reverse().ToArray();
+        if (this.DecideOnPath(cmp, region, current) is not { } decision
+            || (agreed is { } previous && previous != decision))
+          return false;
+        agreed = decision;
+        return true;
+      }
+
+      suffix.Add(current);
+      foreach (var pred in predecessors)
+        if (!Visit(pred)) {
+          suffix.RemoveAt(suffix.Count - 1);
+          return false;
+        }
+      suffix.RemoveAt(suffix.Count - 1);
+      return true;
+    }
+  }
+
+  /// <summary>Cheap eligibility check: do not enumerate CFG contexts for unrelated comparisons.</summary>
+  private static bool DependsOnPhi(IrCmp cmp) {
+    var work = new Stack<IrValue>([cmp.Lhs, cmp.Rhs]);
+    var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    while (work.TryPop(out var value)) {
+      if (!seen.Add(value))
+        continue;
+      if (seen.Count > 32)
+        return false;
+      if (value is IrPhi)
+        return true;
+      if (value is IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul } binary) {
+        work.Push(binary.Lhs);
+        work.Push(binary.Rhs);
+      }
+    }
+    return false;
+  }
+
   /// <summary>One bounded partition; no path-local result is stored in the global lattice.</summary>
   private sealed class IncomingPathState(
       IrRangeAnalysis ranges, IReadOnlyList<IrBasicBlock> region, IrBasicBlock predecessor) {
