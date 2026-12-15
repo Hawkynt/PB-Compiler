@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (test infrastructure, not a compiler pass) |
+| **Status** | ✅ Implemented (test infrastructure, not a compiler pass) |
 | **Stage** | Test architecture |
+| **Source** | `Emit/ExecutableLayoutMetrics.cs`, `Emit/LinkedLayoutMap.cs`, `Emit/Listing.cs`, `CodeGen/CodeGenerator.Units.cs` |
+| **Verified by** | `ExecutableLayoutMetricsTests`, `ExecutableLayoutBatteryTests` and `tests/layout/LAYOUT.BAS` (execution oracle remains separate) |
 | **Related** | [O0177](O0177-cycle-estimate-battery.md), [O0374](O0374-hot-page-packing.md), [O0375](O0375-working-set-minimization.md) |
 
 ## Why it belongs in this list
@@ -128,3 +130,14 @@ half-open byte range is visited in increasing address order. Capacities
 are positive numbers of lines/pages. An omitted trace has unknown miss
 counts; an explicitly empty trace has zero misses. The estimates are a
 deterministic locality model, not claims about a specific processor.
+
+### Implementation scope
+
+The listing uses final linked offsets where available, and exposes mapped
+blocks for units and ordinary executables when their emitter metadata is
+complete. Opaque runtime bytes remain unmapped. Profiles cannot be replayed
+against stale CFG edges. Annotations can also supply `@trace FUNCTION BLOCK`
+in execution order for the deterministic cache model. The checked-in BASIC
+driver uses PB36's linked-unit path and runs in both optimizer modes;
+the existing broader dialect differential oracle is unchanged. Its complete
+matrix must still be run as the independent correctness gate.

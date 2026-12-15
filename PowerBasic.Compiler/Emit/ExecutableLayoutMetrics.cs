@@ -28,13 +28,16 @@ public static class ExecutableLayoutMetrics {
     var map = BuildMap(image);
     var hot = HotRanges(map, profile);
     var startupPages = startup == null ? (int?)null : CountGranules(HotRanges(map, startup), pageSize);
+    if (startup != null)
+      foreach (var (edge, count) in startup.EdgeCounts)
+        if (count > 0)
+          _ = ResolveEdge(map, edge);
     UInt128 total = 0, adjacent = 0, distance = 0, hotToCold = 0, fallthrough = 0;
     var hasCompleteTerminators = true;
     foreach (var (edge, count) in profile.EdgeCounts) {
       if (count == 0)
         continue;
-      var source = Resolve(map, edge.Source);
-      var target = Resolve(map, edge.Target);
+      var (source, target) = ResolveEdge(map, edge);
       var gap = Math.Abs((long)source.Offset + source.Length - target.Offset);
       total += count;
       if (gap == 0)
@@ -158,6 +161,15 @@ public static class ExecutableLayoutMetrics {
     => map.TryGetValue(id, out var fragment)
       ? fragment
       : throw new InvalidDataException($"profile references missing linked block {id}");
+
+  private static (LinkedFragment Source, LinkedFragment Target) ResolveEdge(
+      IReadOnlyDictionary<PostLinkBlockId, LinkedFragment> map, PostLinkEdgeId edge) {
+    var source = Resolve(map, edge.Source);
+    var target = Resolve(map, edge.Target);
+    if (edge.Source.Function != edge.Target.Function || !source.Successors.Contains(edge.Target.BlockId))
+      throw new InvalidDataException($"profile references missing CFG edge {edge.Source} -> {edge.Target}");
+    return (source, target);
+  }
 
   private static LinkedFragment[] HotRanges(IReadOnlyDictionary<PostLinkBlockId, LinkedFragment> map,
       PostLinkProfile profile)

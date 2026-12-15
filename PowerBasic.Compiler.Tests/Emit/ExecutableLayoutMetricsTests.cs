@@ -30,6 +30,7 @@ public sealed class ExecutableLayoutMetricsTests {
       Assert.That(metrics.HotCacheLines, Is.EqualTo(2));
       Assert.That(metrics.StartupPages, Is.EqualTo(1));
       Assert.That(metrics.WeightedAdjacencyRatio, Is.EqualTo(0.9m));
+      Assert.That(metrics.WeightedFallthroughRatio, Is.Null);
       Assert.That(metrics.WeightedBranchDistance, Is.EqualTo(1.4m));
       Assert.That(metrics.HotToColdTransfers, Is.EqualTo(1m));
     });
@@ -53,6 +54,16 @@ public sealed class ExecutableLayoutMetricsTests {
     profile.AddBlockCount(new("Missing", 0), 1);
 
     Assert.Throws<InvalidDataException>(() => ExecutableLayoutMetrics.Replay(Image(), profile));
+  }
+
+  [Test]
+  public void Replay_GivenKnownBlocksButStaleEdge_ThenRejectsProfile() {
+    var image = Image(new("MAIN", "A", 0, 0, 2, []), new("MAIN", "A", 1, 2, 2, []));
+    var profile = new PostLinkProfile();
+    profile.AddEdgeCount(new("A", 0), new("A", 1), 1);
+
+    Assert.Throws<InvalidDataException>(() => ExecutableLayoutMetrics.Replay(image, profile));
+    Assert.Throws<InvalidDataException>(() => ExecutableLayoutMetrics.Replay(image, new(), profile));
   }
 
   [Test]
