@@ -1,0 +1,92 @@
+using PowerBasic.Compiler.CodeGen;
+
+namespace PowerBasic.Compiler.Tests.CodeGen;
+
+[TestFixture]
+public sealed class OptimizationBatteryCycleTests {
+  [Test]
+  public void Estimate_GivenLargerShiftAddSequence_ThenItWinsOn8086ButNotP6() {
+    byte[] multiply = [0xF7, 0xEB]; // IMUL BX
+    byte[] shifts = [0xD1, 0xE0, 0x01, 0xD8, 0xD1, 0xE0, 0x01, 0xD8, 0xD1, 0xE0, 0x01, 0xD8];
+    var early = new TargetCost(CpuTier.I8086, CostObjective.Speed);
+    var late = new TargetCost(CpuTier.P6, CostObjective.Speed);
+    Assert.Multiple(() => {
+      Assert.That(shifts.Length, Is.GreaterThan(multiply.Length));
+      Assert.That(OptimizationBatteryCycles.Estimate(multiply, early), Is.EqualTo(early.Mul16Cycles));
+      Assert.That(OptimizationBatteryCycles.Estimate(shifts, early),
+        Is.EqualTo(3 * early.ShiftAddCycles));
+      Assert.That(OptimizationBatteryCycles.Estimate(shifts, early),
+        Is.LessThan(OptimizationBatteryCycles.Estimate(multiply, early)));
+      Assert.That(OptimizationBatteryCycles.Estimate(shifts, late),
+        Is.GreaterThan(OptimizationBatteryCycles.Estimate(multiply, late)));
+    });
+  }
+
+  [Test]
+  public void Estimate_GivenOpcodeBytesInImmediateAndDisplacement_ThenTheyAreNotInstructions() {
+    var cost = new TargetCost(CpuTier.I8086, CostObjective.Speed);
+    Assert.Multiple(() => {
+      Assert.That(OptimizationBatteryCycles.Estimate([0xB8, 0xF7, 0xEB], cost),
+        Is.EqualTo(OptimizationBatteryCycles.Estimate([0xB8, 0, 0], cost)));
+      Assert.That(OptimizationBatteryCycles.Estimate([0x8B, 0x86, 0xF7, 0xEB], cost),
+        Is.EqualTo(OptimizationBatteryCycles.Estimate([0x8B, 0x86, 0, 0], cost)));
+      Assert.That(OptimizationBatteryCycles.Estimate([0x03, 0x07], cost),
+        Is.GreaterThan(OptimizationBatteryCycles.Estimate([0x03, 0xC7], cost)));
+    });
+  }
+
+  [TestCase(new byte[] { 0xB8, 0x01 })]
+  [TestCase(new byte[] { 0x90, 0x0F })]
+  [TestCase(new byte[] { 0xFF, 0x27 })]
+  [TestCase(new byte[] { 0xD3, 0xE0 })]
+  public void Estimate_GivenIncompleteOrUnsupportedCode_ThenItDeclines(byte[] code) {
+    var cost = new TargetCost(CpuTier.I8086, CostObjective.Speed);
+    Assert.Throws<InvalidOperationException>(() => OptimizationBatteryCycles.Estimate(code, cost));
+  }
+
+  [Test]
+  public void Estimate_GivenTakenJump_ThenItIsNotPricedAsFallThrough() {
+    var cost = new TargetCost(CpuTier.I8086, CostObjective.Speed);
+    Assert.That(OptimizationBatteryCycles.Estimate([0xEB, 0], cost),
+      Is.GreaterThan(OptimizationBatteryCycles.Estimate([0x90, 0x90], cost)));
+  }
+
+  [TestCase("8086-speed", "8086", "SPEED", CpuTier.I8086)]
+  [TestCase("386-speed", "80386", "SPEED", CpuTier.I80386)]
+  [TestCase("pentium-speed", "80586", "SPEED", CpuTier.Pentium)]
+  [TestCase("p6-speed", "686", "SPEED", CpuTier.P6)]
+  [TestCase("generic-size", "8086", "SIZE", CpuTier.I8086)]
+  public void Target_GivenProfile_ThenSourceAndModelAgree(string name, string cpu, string objective, CpuTier tier) {
+    var target = OptimizationBatteryTarget.Parse(name);
+    var source = target.ConfigureSource("$CPU 8086\r\n$OPTIMIZE OFF\r\nPRINT 1");
+    Assert.Multiple(() => {
+      Assert.That(source, Does.StartWith($"$CPU {cpu}\n$OPTIMIZE {objective}\n"));
+      Assert.That(source, Does.Not.Contain("$OPTIMIZE OFF"));
+      Assert.That(source, Does.EndWith("PRINT 1"));
+      Assert.That(target.Cost.Tier, Is.EqualTo(tier));
+      Assert.That(target.Cost.Objective, Is.EqualTo(objective == "SIZE" ? CostObjective.Size : CostObjective.Speed));
+    });
+  }
+
+  [TestCase("unknown")]
+  [TestCase("x86-64-avx2")]
+  public void Target_GivenUnsupportedName_ThenItCannotPass(string name)
+    => Assert.Throws<InvalidOperationException>(() => OptimizationBatteryTarget.Parse(name));
+
+  [Test]
+  public void Assert_GivenCycleComparison_ThenEqualityAndSizeAreIndependent() {
+    var cost = new TargetCost(CpuTier.I8086, CostObjective.Speed);
+    byte[] multiply = [0xF7, 0xEB];
+    byte[] chain = [0xD1, 0xE0, 0x01, 0xD8];
+    Assert.Multiple(() => {
+      Assert.That(OptimizationBatteryCycles.Evaluate("estimated-cycles-better-than-unoptimized", "", chain,
+        multiply, cost).Ok, Is.True);
+      Assert.That(OptimizationBatteryCycles.Evaluate("estimated-cycles-better-than-unoptimized", "", chain,
+        chain, cost).Ok, Is.False);
+      Assert.That(OptimizationBatteryCycles.Evaluate("estimated-cycles<=", cost.ShiftAddCycles.ToString(),
+        chain, [], cost).Ok, Is.True);
+      Assert.That(OptimizationBatteryCycles.Evaluate("estimated-cycles<=", "-1", chain, [], cost).Ok, Is.False);
+      Assert.That(OptimizationBatteryCycles.Evaluate("estimated-cycles<=", "bad", chain, [], cost).Ok, Is.False);
+    });
+  }
+}
