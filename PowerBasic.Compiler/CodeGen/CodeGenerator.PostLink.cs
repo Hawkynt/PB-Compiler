@@ -176,7 +176,11 @@ public sealed partial class CodeGenerator {
       var condition = (byte)0;
       var bodyLength = end - start;
 
-      if (successors.Count == 1) {
+      if (block.Instructions.Any(instruction => instruction.Opcode == MOpcode.JmpIndexed)) {
+        // The indirect jump owns inline data, even when several entries share one or two arms.
+        // Preserve the entire fragment; the linker remaps its table-base and entry fixups.
+        control = PbuFragmentControlKind.Preserve;
+      } else if (successors.Count == 1) {
         control = PbuFragmentControlKind.Unconditional;
         primary = successors[0];
         var targetOffset = starts[primary];
@@ -214,8 +218,7 @@ public sealed partial class CodeGenerator {
         control = PbuFragmentControlKind.Conditional;
         bodyLength = controlTail[0].InstructionOffset - start;
       } else if (successors.Count > 2) {
-        // Indexed/switch dispatch keeps its terminal bytes. All absolute table entries are ordinary
-        // PBU fixups and get remapped by the linker; no fall-through has to be reconstructed.
+        // Other multi-target transfers likewise keep their terminal bytes.
         control = PbuFragmentControlKind.Preserve;
       }
 
