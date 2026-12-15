@@ -30,7 +30,7 @@ program actually has.
 ## Contract
 
 **Must:** accept a versioned collection of uniquely named scenarios with positive
-integer weights and stable O0268 block identities; preserve each scenario rather
+integer weights and O0276/O0405 post-link block identities; preserve each scenario rather
 than merging its counters. A nonzero block count means its complete emitted
 fragment is touched. Count distinct code pages (image-relative, default 4096
 bytes, configurable positive size), including every page crossed by a fragment.
@@ -67,9 +67,14 @@ explicit scenario input takes precedence over it.
 
 The container format is `pb-layout-scenarios` version 1, with a `scenarios`
 array of objects containing `name`, `weight` (unsigned 32-bit, nonzero), and
-`profile` (an embedded O0268 `pb-ir-profile` object). Scenario ordering is
-ordinal by name. The linker consumes block counts only; edge and call counters
-are retained for other consumers. The collection is supplied via the linker
+`profile` (an embedded O0268 `pb-ir-profile` object used as a serialization
+container for **post-link** block and edge identities). Call counters are not
+valid in this container. Scenario ordering is ordinal by name. The linker
+consumes block counts only; edge counts are retained for other consumers.
+The public scenario input accepts `PostLinkProfile` from O0405 sample attribution,
+not an `IrProfile` from a different identity space. Training and target images
+must have matching machine-block identities; structural stale-profile matching
+is a separate optimization (O0404). The collection is supplied via the linker
 and linked-image code generator APIs.
 
 Reference: [LLVM profile weighting](https://llvm.org/docs/CommandGuide/llvm-profdata.html)
