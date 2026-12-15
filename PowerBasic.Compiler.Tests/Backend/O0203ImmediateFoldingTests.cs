@@ -17,9 +17,9 @@ public sealed class O0203ImmediateFoldingTests {
   public void Select_GivenWideZeroEquality_ThenOrFeedsTheCondition(
       IrCmpPred predicate, bool zeroFirst, bool unsigned) {
     var type = unsigned ? IrType.U32 : IrType.I32;
-    var arg = new IrArgument(type, 0);
-    var zero = new IrConstantInt(type, 0);
     foreach (var branch in new[] { false, true }) {
+      var arg = new IrArgument(type, 0);
+      var zero = new IrConstantInt(type, 0);
       var fn = new IrFunction("Zero", branch ? IrType.I16 : IrType.I1, [arg]);
       var entry = fn.CreateBlock("entry");
       var cmp = entry.Append(new IrCmp(predicate, zeroFirst ? zero : arg, zeroFirst ? arg : zero));
@@ -66,10 +66,18 @@ public sealed class O0203ImmediateFoldingTests {
     Assert.That(machine.AllInstructions.Any(i => i.Opcode == MOpcode.Or), Is.False);
   }
 
-  [TestCase("LONG", "0, 1, 65536, -2147483648, -1")]
-  [TestCase("DWORD", "0, 1, 65536, 2147483648, 4294967295")]
+  private static IEnumerable<TestCaseData> WideDialects() {
+    foreach (var dialect in Enum.GetValues<Dialect>()) {
+      if (DialectFacts.IsAvailable(LanguageFeature.LongType, dialect))
+        yield return new TestCaseData(dialect, "LONG", "0, 1, 65536, -2147483648, -1");
+      if (DialectFacts.IsAvailable(LanguageFeature.UnsignedTypes, dialect))
+        yield return new TestCaseData(dialect, "DWORD", "0, 1, 65536, 2147483648, 4294967295");
+    }
+  }
+
+  [TestCaseSource(nameof(WideDialects))]
   public void Run_GivenBothHalvesOfARuntimeValue_ThenZeroTruthAndTheInputSurvive(
-      string type, string data) {
+      Dialect dialect, string type, string data) {
     var source = $"""
       DIM v AS {type}
       DIM i AS INTEGER
@@ -83,8 +91,8 @@ public sealed class O0203ImmediateFoldingTests {
       END
       """;
     string Run(bool optimize) {
-      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
-        "T.BAS", Dialect.Pb36), Dialect.Pb36);
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect),
+        "T.BAS", dialect), dialect);
       Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
       var cg = new CodeGenerator(model) { Optimize = optimize };
       var image = cg.EmitExecutable();
