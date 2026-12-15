@@ -40,7 +40,7 @@ public sealed class ReturnedConditionTests {
       block.Append(new IrRet(value));
     }
 
-    var target = new SelectionTarget(Optimize: optimize, ReturnedConditions: true);
+    var target = new SelectionTarget(Optimize: optimize, ReturnedConditions: ReturnedConditionPlan.Build(module));
     var calleeMachine = InstructionSelector.TrySelect(predicate, target)!;
     var callerMachine = InstructionSelector.TrySelect(caller, target)!;
     Assert.Multiple(() => {
