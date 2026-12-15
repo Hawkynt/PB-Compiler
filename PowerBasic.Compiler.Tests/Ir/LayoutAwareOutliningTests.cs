@@ -71,7 +71,7 @@ public sealed class LayoutAwareOutliningTests {
   public void Run_GivenTwoCandidates_WhenFirstIsExtracted_ThenSecondSeesUpdatedFunction() {
     var (module, function, cold, x) = CreateCandidate();
     var sink = module.FindFunction("sink")!;
-    var hot = function.Blocks.Single(block => block.Name == "hot");
+    var hot = function.Blocks.Single(block => block.Label == "hot");
     var second = function.CreateBlock("second.cold");
     var exit = function.CreateBlock("exit");
     hot.Terminator!.EraseFromParent();
