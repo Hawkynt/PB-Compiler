@@ -73,6 +73,7 @@ public sealed partial class InstructionSelector {
   private IrArgument? _privateResultParameter;
   private int _privateResultSlot;
   private IReadOnlyList<int>? _privateResultWords;
+  private readonly HashSet<IrAlloca> _privateAggregateBuffers = new(ReferenceEqualityComparer.Instance);
 
   /// <summary>The frame closure a delegate-returning CALL parked its four result registers in.</summary>
   private readonly Dictionary<IrValue, int> _closureResults = new(ReferenceEqualityComparer.Instance);
@@ -172,6 +173,10 @@ public sealed partial class InstructionSelector {
     };
     this._returnsClosure = fn.ReturnsClosure;
     this._privateResultWords = fn.PrivateResultWordOffsets;
+    foreach (var call in fn.AllInstructions.OfType<IrCall>())
+      if (call.Callee is IrFunction { PrivateResultWordOffsets: not null }
+          && call.GetOperand(call.ArgCount) is IrAlloca buffer)
+        this._privateAggregateBuffers.Add(buffer);
     this._needingZeroStart = this._target.Optimize ? IrSlotInitialization.NeedingZeroStart(fn) : null;
 
     if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators)
@@ -1927,6 +1932,10 @@ public sealed partial class InstructionSelector {
     if (this._needingZeroStart?.Contains(alloca) == true)
       for (var i = 0; i < count; ++i)
         this._function.ZeroStartSlots!.Add(slot + i);
+    // A private aggregate result buffer never crosses the call as an address. Its proven constant
+    // accesses name the frame directly, so no base register must survive a caller-clobber.
+    if (this._privateAggregateBuffers.Contains(alloca))
+      return true;
     // A closure environment half is written by the PROLOGUE out of BX or CX, not by anything in the
     // body, so the emitter has to be told which slot it became - see IrAlloca.EnvRole.
     if (alloca.EnvRole != Ir.ClosureEnvRole.None) {
@@ -2258,7 +2267,7 @@ public sealed partial class InstructionSelector {
   }
 
   private bool SelectGep(IrGep gep, MBlock block) {
-    if (this.PrivateResultOffset(gep) is not null)
+    if (this.PrivateResultOffset(gep) is not null || this.PrivateAggregateBufferCell(gep, MRegSize.Word) is not null)
       return true;
     var dest = this.FreshVreg(IrType.Ptr);
     this._vregs[gep] = dest;
@@ -5630,7 +5639,23 @@ public sealed partial class InstructionSelector {
     return null;
   }
 
+  private MOperand.StackSlot? PrivateAggregateBufferCell(IrValue pointer, MRegSize size) {
+    if (pointer is IrAlloca buffer && this._privateAggregateBuffers.Contains(buffer)
+        && this._slots.TryGetValue(buffer, out var slot))
+      return new MOperand.StackSlot(slot + buffer.Count - 1, size);
+    if (pointer is IrGep { ElementType: null, ByteOffset: IrConstantInt delta } gep
+        && this.PrivateAggregateBufferCell(gep.BasePtr, size) is { } basis
+        && delta.Value is >= int.MinValue and <= int.MaxValue) {
+      var offset = (long)basis.Disp + delta.Value;
+      if (offset is >= int.MinValue and <= int.MaxValue)
+        return basis with { Disp = (int)offset };
+    }
+    return null;
+  }
+
   private MOperand? PointerMemory(IrValue pointer, MRegSize size) {
+    if (this.PrivateAggregateBufferCell(pointer, size) is { } bufferCell)
+      return bufferCell;
     if (this.PrivateResultOffset(pointer) is { } offset)
       return new MOperand.StackSlot(this._privateResultSlot, size, offset);
     if (pointer is IrArgument arg && arg.Parent?.HasPrivateFarParameter(arg.Index) == true
