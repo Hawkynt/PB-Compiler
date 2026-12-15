@@ -94,3 +94,46 @@ Encoding reference: Intel 64 and IA-32 Architectures Software Developer's
 Manual, Vol. 2, chapter 2 (instruction format), and Intel 8086 Family
 User's Manual, instruction encoding tables. Only factual encodings are
 used; no third-party implementation or dependency is imported.
+
+
+## Native x64 scenario contract
+
+**Must:** the names `x86-64-sse2`, `x86-64-avx2`, and `x86-64-avx512`
+select the real hosted x64 backend, with an explicit feature floor and a
+128-, 256-, or 512-bit vector budget respectively. Both builds use the same
+source and target; only the optimizer gate changes. Do not silently route a
+native scenario through DOS. The hosted pipeline currently does not generate
+SIMD loops from BASIC; a roadmap expectation may therefore remain unmet.
+
+**Must:** given a single, non-nested natural loop, inspect its final emitted
+machine instructions at the backend's IR block labels. `vectorized-loop`
+requires a packed arithmetic operation inside that loop, not an instruction
+elsewhere in the image. `no-scalar-main-loop` additionally requires that no
+other natural loop survives in the procedure (the initial implementation is
+intentionally conservative about scalar tails). `@require vector-width N`
+requires both a compatible profile and observed packed arithmetic of width N.
+`present vpaddd` (or `paddd`, `vpaddw`, `paddw`) checks the actual decoded
+instruction, not raw byte substrings. Unknown requirements are errors.
+
+**Must:** for a simple loop body with unmasked packed operations all of one
+element size and width, `max-loads-per-iteration N` compares the number of
+memory-reading machine instructions (including folded memory operands) per
+logical scalar element, dividing the number in one vector body by its lane
+count. For `estimated-throughput-better-than-unoptimized`, compare static
+serial body cost per logical element against the one-loop unoptimized body.
+Use shared `TargetCost` prices, not wall-clock timing; report the normalized
+costs. This is a conservative throughput proxy, not a port or dependency model.
+Reject unsupported instructions, nested/ambiguous loops, predicated/broadcast
+vectors, and calls rather than reporting an invented estimate.
+
+**Must:** native golden execution uses the same native compilation product,
+where the x64 Linux host is available. The original DOS and all-dialect
+differential checks remain unchanged. Actual AVX/AVX-512 execution requires a
+suitable host; unsupported hardware is not a successful oracle check.
+
+Reference: Intel instruction reference for
+[PADDB/PADDW/PADDD/PADDQ](https://intel.github.io/SDM/instruction/PADDB-PADDW-PADDD-PADDQ.html),
+and Intel [optimization reference manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel64-and-ia32-architectures-optimization.html).
+An ISA feature floor is not a microarchitecture; the existing P6 scalar
+model is used as a deliberately coarse x64 proxy until the target-cost
+infrastructure grows distinct modern-core models.
