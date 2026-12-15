@@ -443,6 +443,73 @@ public sealed class O0290LoopTemporaryReuseTests {
     Assert.That(LoopTemporaryReuse.Run(function), Is.Zero);
   }
 
+  [TestCase(false, false, 1)]
+  [TestCase(true, false, 1)]
+  [TestCase(true, true, 0)]
+  public void Run_GivenLiteralPrefixAndIntegerStr_ThenOnlyPrivateResultsAreReused(
+      bool assigned, bool escapes, int expected) {
+    var module = new IrModule("test");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void));
+    var literal = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var make = module.AddFunction(new IrFunction("rt_str_from_i16", IrType.Ptr,
+      [new IrArgument(IrType.I16, 0)]));
+    var concat = module.AddFunction(new IrFunction("rt_str_concat", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1)]));
+    var duplicate = module.AddFunction(new IrFunction("rt_str_dup", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0)]));
+    var free = module.AddFunction(new IrFunction("rt_str_free", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0)]));
+    var print = module.AddFunction(new IrFunction("rt_print_strvar", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0)]));
+    var bytes = module.AddStringConstant([(byte)'r', (byte)'o', (byte)'w', (byte)' ']);
+    var preheader = function.CreateBlock("preheader");
+    var header = function.CreateBlock("header");
+    var body = function.CreateBlock("body");
+    var exit = function.CreateBlock("exit");
+    new IrBuilder(preheader).Br(header);
+    var bh = new IrBuilder(header);
+    var counter = header.AppendPhi(new IrPhi(IrType.I16));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, 8), preheader);
+    var previous = assigned ? header.AppendPhi(new IrPhi(IrType.Ptr)) : null;
+    previous?.AddIncoming(new IrNullPtr(), preheader);
+    bh.CondBr(bh.Cmp(IrCmpPred.Sle, counter, new IrConstantInt(IrType.I16, 12)), body, exit);
+    var bb = new IrBuilder(body);
+    var prefix = bb.Call(IrType.Ptr, literal, bytes, IrBuilder.ConstI32(4));
+    var number = bb.Call(IrType.Ptr, make, counter);
+    var result = bb.Call(IrType.Ptr, concat, prefix, number);
+    if (previous is not null) {
+      bb.Call(IrType.Void, free, previous);
+      previous.AddIncoming(result, body);
+      bb.Call(IrType.Void, print, bb.Call(IrType.Ptr, duplicate, result));
+    } else
+      bb.Call(IrType.Void, print, result);
+    var next = bb.Add(counter, new IrConstantInt(IrType.I16, 1));
+    bb.Br(header);
+    counter.AddIncoming(next, body);
+    var bx = new IrBuilder(exit);
+    if (previous is not null) {
+      if (escapes)
+        bx.Call(IrType.Void, print, bx.Call(IrType.Ptr, duplicate, previous));
+      bx.Call(IrType.Void, free, previous);
+    }
+    bx.Ret();
+
+    Assert.That(LoopTemporaryReuse.Run(function), Is.EqualTo(expected));
+    if (expected == 1) {
+      var calls = body.Instructions.OfType<IrCall>().ToList();
+      Assert.Multiple(() => {
+        Assert.That(calls.Select(call => ((IrFunction)call.Callee).Name),
+          Is.EqualTo(new[] { "rt_str_reuse_prefix_i32", "rt_str_len_borrow", "rt_print_strview" }));
+        Assert.That(calls[0].GetOperand(3), Is.SameAs(bytes));
+        Assert.That(exit.Instructions.OfType<IrCall>().Single().Callee, Is.SameAs(free));
+      });
+    } else
+      Assert.That(result.Parent, Is.SameAs(body));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    Assert.That(LoopTemporaryReuse.Run(function), Is.Zero);
+  }
+
   private static Fixture BuildLoop(bool readBeforeWrite, bool escape, int allocationBytes, IrType readType,
       IrType? storedType = null, bool splitLifetime = false) {
     storedType ??= readType;
