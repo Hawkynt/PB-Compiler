@@ -174,6 +174,47 @@ public sealed class ZeroLengthStringIntrinsicTests {
     });
   }
 
+  [TestCase(6, 7, true)]
+  [TestCase(5, 6, false)]
+  [TestCase(32767, 32768, false)]
+  public void Mid_GivenJoinedLengthAndStartRanges_ThenFoldsOnlyWhenDisjoint(int first, int second, bool folds) {
+    var module = new IrModule("test");
+    var flag = new IrArgument(IrType.I1, 0);
+    var main = module.AddFunction(new IrFunction("main", IrType.Ptr, [flag]));
+    var entry = main.CreateBlock("entry");
+    var left = main.CreateBlock("left");
+    var right = main.CreateBlock("right");
+    var join = main.CreateBlock("join");
+    entry.Append(new IrCondBr(flag, left, right));
+    var literal = LiteralEntry(module);
+    var a = left.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("abcde"u8.ToArray()), new IrConstantInt(IrType.I32, 5)]));
+    left.Append(new IrBr(join));
+    var b = right.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("abc"u8.ToArray()), new IrConstantInt(IrType.I32, 3)]));
+    right.Append(new IrBr(join));
+    var handle = join.Append(new IrPhi(IrType.Ptr));
+    handle.AddIncoming(a, left);
+    handle.AddIncoming(b, right);
+    var start = join.Append(new IrPhi(IrType.I32));
+    start.AddIncoming(new IrConstantInt(IrType.I32, first), left);
+    start.AddIncoming(new IrConstantInt(IrType.I32, second), right);
+    var mid = join.Append(new IrCall(IrType.Ptr, MidEntry(module), [handle, start]));
+    var ret = join.Append(new IrRet(mid));
+
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    StringConstantFold.Run(module);
+
+    Assert.Multiple(() => {
+      Assert.That(mid.Parent is null, Is.EqualTo(folds));
+      Assert.That(ret.Value is IrNullPtr, Is.EqualTo(folds));
+      Assert.That(join.Instructions.OfType<IrCall>().Count(c =>
+        c.Callee is IrFunction { Name: "rt_str_free" } && ReferenceEquals(c.GetOperand(1), handle)),
+        Is.EqualTo(folds ? 1 : 0));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+  }
+
   private static IrFunction MidEntry(IrModule module) => module.AddFunction(new IrFunction("rt_str_mid2", IrType.Ptr,
     [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
 
