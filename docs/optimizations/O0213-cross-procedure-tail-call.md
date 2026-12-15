@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | ✅ Implemented — proven near SUB tail calls reuse the caller boundary on x86-16 |
+| **Status** | ✅ Implemented — near callee-clean stack tail transfers on x86-16 |
 | **Stage** | IR middle end |
-| **Source** | `Backend/CrossProcedureTailCall.cs`, `Backend/InstructionSelector.cs`, `Backend/MachineEmitter.cs` |
+| **Source** | `Backend/InstructionSelector.TailTransfer.cs` — `FindTailTransfer`, `SelectTailTransfer`; `Backend/MachineEmitter.cs` — `EmitTailTransfer`; `Ir/Passes/TailRecursion.cs` — shared return/escape proof |
 | **Gate** | `--optimize` |
-| **Verified by** | `BackendCrossProcedureTailCallTests`, `BackendTailRecursionTests`, `tests/diff/DIFF88.BAS` |
-| **Split from** | [O0014](O0014-tail-call-optimization.md) (which is now the self-call form) |
+| **Verified by** | `tests/diff/DIFF88.BAS`, `BackendCrossProcedureTailCallTests` (selection gates, unequal frames, deep mutual recursion, result and SP/BP preservation) |
+| **Split from** | [O0014](O0014-tail-call-optimization.md) (self and cross-procedure forms) |
 
 ## What it is
 
@@ -21,13 +21,16 @@ The teardown accounts for A's and B's argument-byte counts **independently** —
 B's return-address slot lands at `[BP+2+(na-nb)]` — so the callee-cleans `RET n`
 discipline stays balanced even when A and B take different argument bytes.
 
-IR selection proves the call's tail position and non-escaping frame, then records
-its stack contract on the ordinary machine call. Final emission rechecks that
-only the return (and any matching ABI stack cleanup) follows it. Arguments
-already staged by ordinary call selection move to the reused boundary before
-the jump. Register arguments survive the copy. A caller-clean callee's stack
-arguments must fit within the original caller-owned argument area. Inlining
-and self-tail recursion remain independent alternatives.
+The IR path selects the same frame-reusing transfer after the middle end,
+using the normal ABI argument staging. The machine return terminator carries
+B's label and outgoing byte count. Emission retains BP even if ordinary
+frame elision would otherwise apply, saves BP and the return address, copies
+the staged words from high to low, and jumps to B's ordinary entry.
+
+Mutual recursion no longer depends on successful inlining: the execution
+fixture constructs separate functions and exercises both a larger and a
+smaller outgoing signature. Inlining followed by self-tail recursion is
+still an alternative.
 
 ## Sample
 
@@ -45,33 +48,10 @@ END SUB
 
 ## Why it is safe
 
-The inliner's gates of [O0006](O0006-inlining.md) and the self-call gates of
-[O0014](O0014-tail-call-optimization.md) apply: the call must be in tail
-position, no frame address may escape, and a procedure with an error handler or
-inline assembly is left alone.
-
-## Acceptance contract
-
-- Must: with optimization enabled, a direct near callee-clean SUB call in tail
-  position to another defined SUB uses a jump, not a call followed by return.
-  Follow empty unconditional return blocks; do not skip cleanup or other work.
-- Must: stage all outgoing argument words before moving them to their final
-  locations. Copy overlapping ranges from high to low, preserving the old BP
-  and return address before overwriting either. The final SP is
-  `BP + 2 + callerBytes - calleeBytes`, independently of local frame size.
-- Must: retain ordinary calls when optimization is disabled, the frame can
-  escape, an error/unwind handler or opaque assembly may observe it, a target
-  is external/indirect or NOINLINE, or the ABI cannot be proved compatible.
-- Should: retain existing inlining and self-tail recursion optimizations;
-  only the DOS x86-16 frame-reusing jump is specified here.
-- Could: support additional calling conventions when their stack and register
-  contracts permit it. Won't: change other target ABIs or source semantics.
-
-Given a tail call with fewer, equal or more outgoing argument bytes, when
-optimized, then the callee receives the original argument values and returns
-directly to the original caller with the same SP. Given post-call work or an
-ineligible frame, when optimized, then the ordinary call remains. Given the
-same program with optimization disabled, then the output is unchanged.
-
-References (behavior only, no external code): [LLVM call constraints](https://llvm.org/docs/LangRef.html#call-instruction)
-and [GCC sibling-call target constraints](https://gcc.gnu.org/onlinedocs/gccint/Tail-Calls.html).
+The [O0014 contract](O0014-tail-call-optimization.md#cross-procedure-contract-o0213)
+applies. The direct target must be defined in the same module; both signatures
+must have a modeled near callee-clean stack ABI (BASIC, PASCAL or STDCALL),
+and the result must be void or a directly forwarded 16-/32-bit integer.
+No frame address may escape; NOINLINE targets, opaque bodies, error handlers,
+non-local-jump callers, module entry and unsupported conventions retain
+ordinary calls. Other target architectures are unchanged.

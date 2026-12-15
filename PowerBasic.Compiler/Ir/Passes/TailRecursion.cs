@@ -149,10 +149,10 @@ public static class TailRecursion {
   }
 
   /// <summary>Whether the alloca's ADDRESS reaches anything but a load or a store through it.</summary>
-  private static bool Escapes(IrAlloca alloca)
+  internal static bool Escapes(IrAlloca alloca)
     => alloca.Users.Any(user => user switch {
       IrLoad load => !ReferenceEquals(load.Pointer, alloca),
-      IrStore store => !ReferenceEquals(store.Pointer, alloca),
+      IrStore store => !ReferenceEquals(store.Pointer, alloca) || ReferenceEquals(store.Value, alloca),
       _ => true,
     });
 }

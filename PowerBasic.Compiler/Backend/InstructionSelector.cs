@@ -66,7 +66,6 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private readonly Dictionary<IrValue, int> _qslots = new(ReferenceEqualityComparer.Instance);
   private X86MachineFunction _function = null!;
-  private IReadOnlyDictionary<IrCall, X86TailCallPlan> _tailCalls = new Dictionary<IrCall, X86TailCallPlan>();
 
   /// <summary>Whether this function's result is a pb36 closure - see <see cref="IrFunction.ReturnsClosure"/>.</summary>
   private bool _returnsClosure;
@@ -127,6 +126,19 @@ public sealed partial class InstructionSelector {
       declineReason = "declaration";
       return null;
     }
+    if (IrExtendedTypes.Find(fn) is { } extended) {
+      declineReason = $"x86-16: no lowering for extended IR {(extended.IsVector ? "vector" : "integer")} type {extended}";
+      return null;
+    }
+    static bool UnsupportedQword(IrType type) => type.IsInteger && type.Bits == 64 && type.IsUnsigned;
+    if (UnsupportedQword(fn.ReturnType) || fn.Parameters.Any(a => UnsupportedQword(a.Type))
+        || fn.AllInstructions.Any(i => UnsupportedQword(i.Type) || i.Operands.Any(o => UnsupportedQword(o.Type))
+          || i is IrPhi or IrSelect && IsQuad(i.Type)
+          || i is IrCmp c && IsQuad(c.Lhs.Type) && c.Pred is IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge
+          || i is IrBinary b && IsQuad(b.Type) && b.Op is IrBinaryOp.UDiv or IrBinaryOp.URem)) {
+      declineReason = "x86-16: 64-bit value requires word-buffer legalization";
+      return null;
+    }
     var selector = new InstructionSelector(target);
     var selected = selector.Run(fn);
     if (selected is null)
@@ -168,8 +180,6 @@ public sealed partial class InstructionSelector {
       ZeroStartSlots = this._target.Optimize ? [] : null,
     };
     this._returnsClosure = fn.ReturnsClosure;
-    if (this._target.Optimize)
-      this._tailCalls = CrossProcedureTailCall.Analyze(fn);
     this._needingZeroStart = this._target.Optimize ? IrSlotInitialization.NeedingZeroStart(fn) : null;
 
     if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators)
@@ -227,12 +237,19 @@ public sealed partial class InstructionSelector {
     this.CollectIdioms(fn);
 
     var mblocks = new Dictionary<string, MBlock>();
+    var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
     foreach (var block in SelectionOrder(fn)) {
       var mblock = new MBlock(block.Label);
       this._function.Blocks.Add(mblock);
       this._current = mblock;
       var folded = FoldedCompare(block);
+      var tail = canTailTransfer ? FindTailTransfer(fn, block) : null;
       foreach (var instr in block.Instructions) {
+        if (tail is not null && ReferenceEquals(instr, tail)) {
+          if (!this.SelectTailTransfer(tail))
+            return null;
+          break;
+        }
         if (instr is IrPhi)
           continue;                 // phis emit no instruction - their edge copies are inserted below
         if (ReferenceEquals(instr, block.Terminator)) {
@@ -261,6 +278,7 @@ public sealed partial class InstructionSelector {
       return null;
     }
 
+    this.RemoveUnusedAllocaAddresses();
     this._function.VirtualRegisterCount = this._nextVreg;
     if (this._target is { Optimize: true, OptimizeSpeed: true })
       MachineLoopRotation.Run(this._function);
@@ -1919,6 +1937,33 @@ public sealed partial class InstructionSelector {
     return true;
   }
 
+  /// <summary>
+  /// Direct single-slot accesses no longer consume the alloca's address register. Only remove its
+  /// LEA once the whole function (including phi edge copies) has been selected: an address can
+  /// still be passed, cast or used as a memory base, index or segment.
+  /// </summary>
+  private void RemoveUnusedAllocaAddresses() {
+    var unused = this._slots.Keys
+      .Where(alloca => alloca.Count == 1)
+      .Select(alloca => this._vregs[alloca].VirtualId)
+      .ToHashSet();
+    if (unused.Count == 0)
+      return;
+
+    foreach (var instruction in this._function.AllInstructions) {
+      var (reads, _) = LivenessAnalysis.RegistersOf(instruction);
+      unused.ExceptWith(reads);
+      if (unused.Count == 0)
+        return;
+    }
+
+    // Only the address definition goes away; the frame slot and its initialization still exist.
+    foreach (var block in this._function.Blocks)
+      block.Instructions.RemoveAll(instruction => instruction.Opcode == MOpcode.Lea
+        && instruction.Operands is [MOperand.Register { Reg: { IsVirtual: true } dest }, MOperand.StackSlot]
+        && unused.Contains(dest.VirtualId));
+  }
+
   private bool SelectLoad(IrLoad load, MBlock block) {
     if (load.Type.IsFloat)
       return this.Decline($"floating point: {load.Type} through the scalar path");
@@ -3401,11 +3446,9 @@ public sealed partial class InstructionSelector {
       if (this.ClosureCell(call.Callee) is not { } cell)
         return false;
       callTarget = cell;
-    } else if (callee is not null) {
-      var tail = this._tailCalls.TryGetValue(call, out var plan) && plan.CalleeStackBytes == stackBytes
-        ? plan : (X86TailCallPlan?)null;
-      callTarget = new MOperand.LabelRef(callee.Name) { TailCall = tail };
-    } else {
+    } else if (callee is not null)
+      callTarget = new MOperand.LabelRef(callee.Name);
+    else {
       // The IR's generic pointer type is a NEAR code offset here, not PB36's source-level fat closure
       // (ProcPtrType lowers through the legacy far-call path). Keep the computed target in a pinned
       // word register immediately across the CALL: `FF /2` accepts any r/m16 on the 8086. BX is the
@@ -5520,9 +5563,8 @@ public sealed partial class InstructionSelector {
   /// either: it requires an SI/DI-clean region, and a call is not clean.
   /// </summary>
   private MOperand? PointerMemory(IrValue pointer, MRegSize size) {
-    // A SINGLE-slot alloca is addressed as the slot itself rather than through the register its LEA
-    // put the address in. Nothing indexes it - only a multi-slot block needs a base to walk from - and
-    // the register costs real allocations: it is live wherever the variable is used, a value used as a
+    // A direct access to a SINGLE-slot alloca names the slot itself rather than its address register.
+    // Keeping the address live for ordinary loads and stores costs real allocations: a value used as a
     // memory BASE is the one thing the spiller cannot move, and any instruction clobbering the whole
     // register file in between then has nowhere to put it. Inline asm is exactly such an instruction.
     if (pointer is IrFarPtr far)
