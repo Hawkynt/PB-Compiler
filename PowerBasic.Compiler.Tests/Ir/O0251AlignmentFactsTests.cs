@@ -12,7 +12,7 @@ public sealed class O0251AlignmentFactsTests {
   [TestCase(32, 0, true, "rt_packed16_add")]
   public void GivenAlignmentFacts_WhenVectorizing_ThenSelectsLegalEntry(
       int width, int displacement, bool proven, string expected) {
-    var module = new IrModule();
+    var module = new IrModule("alignment");
     var fn = module.AddFunction(new IrFunction("work", IrType.Void));
     var entry = fn.CreateBlock("entry");
     var preheader = fn.CreateBlock("preheader");
