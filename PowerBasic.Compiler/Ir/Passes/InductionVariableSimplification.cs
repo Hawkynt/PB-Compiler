@@ -261,7 +261,8 @@ public static class InductionVariableSimplification {
             || counter.IncomingFrom(latch) is not IrBinary update || !ReferenceEquals(update.Parent, latch))
           continue;
         var subtract = update.Op == IrBinaryOp.Sub && ReferenceEquals(update.Lhs, counter);
-        if (!subtract && evolution.RecurrenceFor(counter) is null)
+        if (!subtract && (update.Op != IrBinaryOp.Add
+            || evolution.RecurrenceFor(counter)?.Update != update))
           continue;
         var step = ReferenceEquals(update.Lhs, counter) ? update.Rhs : update.Lhs;
         if (!Equals(step.Type, counter.Type) || !IsAvailable(step, loop, entry, dominators))
@@ -306,7 +307,7 @@ public static class InductionVariableSimplification {
       return new(true, 0, false);
     if (IsAvailable(value, loop, entry, dominators))
       return new(false, 0, false);
-    if (value is not IrBinary binary
+    if (value is not IrBinary { Parent: { } parent } binary || !loop.Contains(parent)
         || Classify(binary.Lhs, counter, loop, entry, dominators, depth - 1) is not { } left
         || Classify(binary.Rhs, counter, loop, entry, dominators, depth - 1) is not { } right)
       return null;
