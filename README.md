@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -655,7 +655,7 @@ next free number rather than displacing anything.
 | ✅ | [O0200](docs/optimizations/O0200-trivial-method-inlining.md) | Trivial TYPE method and property inlining | Any trivial method body — an auto-generated property accessor or a hand-written one-expression method. |
 | ✅ | [O0201](docs/optimizations/O0201-inlined-procedure-purge.md) | Fully-inlined procedure purge | A procedure inlined at every call site has no surviving real `CALL`, so its body is dead weight in the image. |
 | ✅ | [O0202](docs/optimizations/O0202-int16-immediate-folding.md) | 16-bit immediate operand folding | A compile-time-constant operand becomes an immediate instead of being materialized in a register: `ADD/SUB/AND/OR/XOR AX,imm` and `CMP AX,imm`. |
-| 🟡 | [O0203](docs/optimizations/O0203-int32-immediate-folding.md) | 32-bit immediate operand folding | The LONG/DWORD path folds a constant the same way as the 16-bit one, into immediate pair operations:. |
+| ✅ | [O0203](docs/optimizations/O0203-int32-immediate-folding.md) | 32-bit immediate operand folding | The LONG/DWORD path folds a constant the same way as the 16-bit one, into immediate pair operations:. |
 | ✅ | [O0204](docs/optimizations/O0204-inc-dec-idiom.md) | `INC`/`DEC` for ±1 | An add or subtract of exactly 1 — modular or checked — becomes `INC` or `DEC`: one byte instead of three. |
 | ✅ | [O0205](docs/optimizations/O0205-or-self-zero-test.md) | Zero test as `OR reg,reg` | A comparison against zero collapses to `OR AX,AX` — two bytes instead of three, with the same ZF and SF. |
 | ✅ | [O0206](docs/optimizations/O0206-memory-incr-in-place.md) | In-place memory `INCR`/`DECR` | `INCR n%` on a non-resident 2-byte integer whose address costs no code updates the cell directly instead of loading it, incrementing the accumulator and storing it back. |
