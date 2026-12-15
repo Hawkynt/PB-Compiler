@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — exact-size, non-escaping PRINT temporaries up to 64 bytes |
+| **Status** | 🟡 Partial — exact-size PRINT trees up to 64 bytes and signed INTEGER/LONG STR$ frame promotion; full dialect verification pending |
 | **Stage** | Mid-end |
-| **IR** | `Ir/Passes/StringStackPromotion.cs`, run by `IrMiddleEndPipeline` after the string canonicalizers and before O0339 | 
-| **Tests** | `O0287StackPromotionTests`, `BackendStringLifetimeTests` |
+| **IR** | `Ir/Passes/StringStackPromotion.cs`, run by `IrMiddleEndPipeline` after the string canonicalizers and before O0339 |
+| **Tests** | `O0287StackPromotionTests`, `BackendStringLifetimeTests`, `BackendDialectDifferentialTests`, `STRSTACK.BAS` in the differential batteries |
 | **Related** | [O0260](O0260-escape-analysis.md), [O0286](O0286-allocation-elimination.md), [O0182](O0182-small-array-scalar-replacement.md) |
 
 ## The idea
@@ -45,12 +45,12 @@ heap block, allocation or free is created.
 
 That staging copy is what makes the finished shape x86-16 specific rather than
 target-neutral, so the pass is not part of `IrPassManager.Standard()`. It runs
-from `CodeGenerator.Backend` alongside the other steps that want the final,
+from `IrMiddleEndPipeline` alongside the other steps that want the final,
 target-shaped IR - after every string canonicalizer, and before
 [O0339](O0339-memory-routine-by-size.md), which expands the two small
-copies the same way it expands any other constant-size transfer. A hosted target
-would pay for the staging copy and gain nothing, and the IR->BASIC writer has no
-way to name a frame object, so neither sees it: both keep the handle graph.
+copies the same way it expands any other constant-size transfer. The hosted portable-runtime path retains the existing exact-size rewrite,
+but does not enable the DOS-only numeric rewrite. The IR-to-BASIC writer
+keeps the handle graph.
 
 LLVM's `alloca` lifetime model is the reference for the frame object: storage is
 part of the current function's stack frame and is reclaimed on return. The pass's
@@ -109,13 +109,28 @@ Reference: [LLVM alloca](https://llvm.org/docs/LangRef.html#alloca-instruction)
 for frame lifetime; DOS formatting and ownership are defined by the existing
 repository runtime. No external implementation code is imported.
 
+## Numeric implementation and verification
+
+The DOS numeric formatter captures the existing signed decimal printer, removes
+its trailing PRINT space, and copies the actual bytes into a 12-byte frame
+slot at the original STR$ evaluation. The length is an SSA result. The frame
+printer uses the segmented address and the dynamic-string output path, without
+allocating a descriptor or freeing a handle. Private copies may be removed
+only when all their uses are PRINT and the owner is released in the same block.
+
+The `STRSTACK.BAS` fixtures exercise signed integer boundaries and direct and
+assigned strings against the configured historical dialect oracles. The harness
+explicitly runs the original source with optimization both disabled and enabled.
+The full oracle matrix remains to be verified; general bounded substring and
+variable-length concatenation promotion and cross-block lifetimes remain open.
+
 ## Correctness constraints
 
 - A promoted object must have a conservative size bound within the 64-byte frame
   budget.
 - No promoted byte pointer may be passed where a dynamic-string **handle** is
   expected.
-- An escaping or multiply-observed value must stay a handle.
+- An escaping value or one with an unsupported observation must stay a handle.
 - `ON ERROR` / `RESUME` functions are excluded; their hidden control flow and
   handle cleanup cannot observe a frame-backed pseudo-string.
 - The DS staging buffer is only used in the straight-line copy-then-print
