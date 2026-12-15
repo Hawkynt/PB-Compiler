@@ -57,9 +57,21 @@ when lowering produces the counted-search form, the table is materialized as
 read-only constant data, and the result assignment has either become a promoted
 phi or a direct return.
 
+## Requirements for extended recognition
+
+- **Must:** preserve the actual matching counter value and failure path for a constant, non-wrapping progression (including a nonzero start, positive stride and descending traversal). All visited indices must lie within the initialized table. An unvisited element must never become a hit.
+- **Must:** prove that all deleted instructions have no surviving uses except the rewritten result phi, and that no other control-flow exit or table mutation is possible.
+- **Should:** accept byte-addressed byte tables and reuse the counted-loop progression proof rather than introducing a second loop matcher.
+- **Could:** consider wider packed scalar keys and target-specific cost estimates when their representation and lowering are proven.
+- **Won't:** infer string-handle ordering or ignore runtime ownership effects from a raw pointer comparison.
+
+Given a sorted immutable table and a constant in-bounds progression, when SPEED recognition replaces the scan, then hits return the original index, misses retain the original failure value, and the replacement has no loop or table load. Given an out-of-bounds or wrapping progression, a mutable table, or an externally used deleted value, the original CFG must be retained.
+
+Reference: [NIST DADS, binary search](https://xlinux.nist.gov/dads/HTML/binarySearch.html). The implementation extends the existing repository decision tree; no external implementation code is imported.
+
 ## Still planned
 
-- More induction-variable shapes than zero-based unit-step counted loops.
+- More induction-variable shapes beyond constant, non-wrapping progressions.
 - String/fixed-record key searches.
 - Target-aware thresholds comparing linear scan, binary tree and hashed forms.
 - Shared analysis with readonly-global/range passes for more source shapes.
