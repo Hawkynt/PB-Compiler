@@ -85,9 +85,34 @@ the linker attributes the samples and applies its existing layout policy.
 These switches are mutually exclusive and require DOS MZ executable output.
 Without either switch, compilation retains its existing behavior.
 
-Should: collect samples with a bounded DOS timer hook and restore the old
-interrupt vector before exit. Could: improve global inference for loops and
-joins. Stale structural matching is tracked separately in O0404; exact-image
+Must: a separate DOS MZ launcher owns the INT 08h hook, runs the unchanged
+baseline with DOS EXEC, and restores the previous vector before writing
+samples or returning the child exit status. It chains every tick, including
+when the bounded 4096-observation buffer is full. No DOS service is called
+from the interrupt handler. The launcher passes its own PSP command tail
+through to the child. It recognizes the near code segment via CS=SS and
+the immediately preceding MZ PSP's signature and parent PSP field; it
+ignores other segments, including DOS/BIOS and descendants of the child.
+A run with no samples is a valid empty capture.
+
+With `--sample-map FILE --sample-launcher LAUNCH.EXE`, the compiler also
+writes the launcher. Place the baseline and launcher in the same DOS
+directory and run the launcher with the baseline's ordinary arguments.
+The target and capture names must be distinct DOS 8.3 names. The launcher
+replaces FILE (its basename in that directory) with a binary capture:
+
+- 8 bytes ASCII `PBCSMP2\0` (the final byte is NUL);
+- 32 raw SHA-256 fingerprint bytes;
+- little-endian 16-bit program load segment and sample byte count;
+- that many bytes of little-endian 16-bit sampled IPs (up to 8192 bytes).
+
+The load segment is zero when no target sample was captured. A short or
+overlong binary capture is rejected. `--sample-use FILE` accepts this
+format or the external text format above without changing the baseline.
+
+Should: improve global inference for loops and joins. DOS interrupt
+services and EXEC behavior follow the MS-DOS programmer's reference
+(https://www.pcjs.org/documents/books/mspl13/msdos/dosref40/). Stale structural matching is tracked separately in O0404; exact-image
 capture matching must fail closed until then.
 
 Reference: LLVM BOLT's documented build-ID checking and sample mapping
