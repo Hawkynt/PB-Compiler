@@ -152,10 +152,14 @@ public sealed class EncodingConversionEliminationTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
-  [TestCase(0)]
-  [TestCase(65)]
-  [TestCase(255)]
-  public void CharacterRoundTrip_GivenNonEmptyLiteral_WhenChrConsumesAsc_ThenFirstByteIsPreserved(int first) {
+  [TestCase(0, false)]
+  [TestCase(65, false)]
+  [TestCase(255, false)]
+  [TestCase(0, true)]
+  [TestCase(65, true)]
+  [TestCase(255, true)]
+  public void CharacterRoundTrip_GivenNonEmptyLiteral_WhenChrConsumesAsc_ThenFirstByteIsPreserved(int first,
+      bool throughWord) {
     var module = new IrModule("test");
     var function = module.AddFunction(new IrFunction("f", IrType.Ptr, []));
     var literal = Declare(module, "rt_str_const", IrType.Ptr, IrType.Ptr, IrType.I32);
@@ -164,9 +168,13 @@ public sealed class EncodingConversionEliminationTests {
     var builder = new IrBuilder(function.CreateBlock("entry"));
     var source = builder.Call(IrType.Ptr, literal, module.AddStringConstant([(byte)first, 66]),
       new IrConstantInt(IrType.I32, 2));
-    builder.Ret(builder.Call(IrType.Ptr, chr, builder.Call(IrType.I32, asc, source)));
+    IrValue code = builder.Call(IrType.I32, asc, source);
+    if (throughWord)
+      code = builder.SExt(builder.Trunc(code, IrType.I16), IrType.I32);
+    builder.Ret(builder.Call(IrType.Ptr, chr, code));
 
     Assert.That(StringConstantFold.Run(module), Is.EqualTo(1));
+    Assert.That(function.AllInstructions.OfType<IrCast>(), Is.Empty);
     var result = function.AllInstructions.OfType<IrCall>().Single();
     Assert.That(result.Callee, Is.SameAs(literal));
     Assert.That(((IrGlobalVariable)result.GetOperand(1)).Bytes, Is.EqualTo(new byte[] { (byte)first }));
