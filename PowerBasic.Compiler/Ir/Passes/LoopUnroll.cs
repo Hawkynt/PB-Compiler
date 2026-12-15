@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -155,7 +157,7 @@ public static class LoopUnroll {
           if (user.Parent is { } where && !bodyBlocks.Contains(where) && !ReferenceEquals(where, header))
             return null;
 
-    var trips = TripCount(init.Value, step.Value, limit.Value, test.Pred);
+    var trips = TripCount(counter.Type, init, step, limit, test.Pred);
     var size = bodyBlocks.Sum(b => b.Instructions.Count);
     if (trips is not { } count || count == 0 || (count + 1) * size > _MAX_INSTRUCTIONS)
       return null;
@@ -268,32 +270,24 @@ public static class LoopUnroll {
     _ => false,
   };
 
-  /// <summary>
-  /// How many times the loop runs, by simulating the counter - or null when that is not a small,
-  /// terminating, wrap-free number. Overflow is what makes the guard necessary rather than tidy: a
-  /// counter that wraps runs a completely different number of times.
-  /// </summary>
-  private static int? TripCount(long init, long step, long limit, IrCmpPred pred) {
-    var counter = init;
-    for (var trips = 0; trips <= _MAX_TRIPS; ++trips) {
-      if (!Holds(pred, counter, limit))
-        return trips;
-      counter += step;
-      if (counter is > short.MaxValue or < short.MinValue)
-        return null;                             // it would wrap; the real trip count is not this
-    }
-    return null;                                 // more iterations than are worth unrolling
-  }
+  /// <summary>Only unroll small, wrap-free counts: the cloned counter literals must remain exact.</summary>
+  private static int? TripCount(IrType type, IrConstantInt init, IrConstantInt step,
+      IrConstantInt limit, IrCmpPred pred) {
+    if (pred is not (IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge
+        or IrCmpPred.Eq or IrCmpPred.Ne)
+        || !Equals(init.Type, type) || !Equals(step.Type, type) || !Equals(limit.Type, type)
+        || IrTripCount.Calculate(type, init.Value, limit.Value, step.Value, pred) is not { } count
+        || count > _MAX_TRIPS)
+      return null;
 
-  private static bool Holds(IrCmpPred pred, long l, long r) => pred switch {
-    IrCmpPred.Slt => l < r,
-    IrCmpPred.Sle => l <= r,
-    IrCmpPred.Sgt => l > r,
-    IrCmpPred.Sge => l >= r,
-    IrCmpPred.Eq => l == r,
-    IrCmpPred.Ne => l != r,
-    _ => false,
-  };
+    // Keep the historical short-sized unroll budget, and additionally respect narrower counters.
+    var range = ValueRange.OfType(type.WithSign(true));
+    var last = (Int128)init.Value + (Int128)step.Value * count;
+    if (!range.Contains(init.Value) || !range.Contains(step.Value) || !range.Contains(limit.Value)
+        || last < Math.Max(range.Lo, short.MinValue) || last > Math.Min(range.Hi, short.MaxValue))
+      return null;
+    return (int)count;
+  }
 
   /// <summary>Points a block's terminator at <paramref name="target"/>, replacing whatever it was.</summary>
   private static void Retarget(IrBasicBlock block, IrBasicBlock target) {
