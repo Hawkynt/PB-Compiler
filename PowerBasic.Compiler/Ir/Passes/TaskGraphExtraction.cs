@@ -27,14 +27,13 @@ public static class TaskGraphExtraction {
         _FindBatches(module, block, summaries, batches);
     }
 
-    if (batches.Count == 0)
-      return 0;
-
-    var dispatch = ParallelLoopVersioning.GetOrCreateParallelFor(module);
     var ordinal = 0;
-    foreach (var batch in batches)
-      _Apply(module, dispatch, batch, ref ordinal);
-    return batches.Count;
+    if (batches.Count != 0) {
+      var dispatch = ParallelLoopVersioning.GetOrCreateParallelFor(module);
+      foreach (var batch in batches)
+        ApplyBatch(module, dispatch, batch, ref ordinal);
+    }
+    return batches.Count + TaskLoopRegions.Run(module, ref ordinal);
   }
 
   private static void _FindBatches(IrModule module, IrBasicBlock block, FunctionSummaries summaries,
@@ -130,7 +129,7 @@ public static class TaskGraphExtraction {
               return false;
             break;
           default:
-            if (!_IsSafeOperation(instruction))
+            if (!IsSafeIntegerOperation(instruction))
               return false;
             break;
         }
@@ -168,7 +167,7 @@ public static class TaskGraphExtraction {
     return true;
   }
 
-  private static bool _IsSafeOperation(IrInstruction instruction) => instruction switch {
+  internal static bool IsSafeIntegerOperation(IrInstruction instruction) => instruction switch {
     IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul
       or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor } binary => _IsInteger(binary.Type),
     IrCmp cmp => _IsInteger(cmp.Lhs.Type) && _IsInteger(cmp.Rhs.Type),
@@ -210,7 +209,7 @@ public static class TaskGraphExtraction {
     return true;
   }
 
-  private static void _Apply(IrModule module, IrFunction dispatch, IrCall[] batch, ref int ordinal) {
+  internal static void ApplyBatch(IrModule module, IrFunction dispatch, IrCall[] batch, ref int ordinal) {
     string name;
     do
       name = $"pb_parallel_tasks_{ordinal++}";
