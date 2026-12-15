@@ -61,14 +61,14 @@ public sealed class TraceFormationTests {
     var exit = fn.CreateBlock("exit");
     var one = new IrConstantInt(IrType.I16, 1);
     entry.Append(new IrCondBr(condition, left, right));
-    var l = left.Append(new IrBinary(IrBinOp.Add, x, one));
+    var l = left.Append(new IrBinary(IrBinaryOp.Add, x, one));
     left.Append(new IrBr(join));
-    var r = right.Append(new IrBinary(IrBinOp.Sub, x, one));
+    var r = right.Append(new IrBinary(IrBinaryOp.Sub, x, one));
     right.Append(new IrBr(join));
     var input = join.AppendPhi(new IrPhi(IrType.I16));
     input.AddIncoming(l, left);
     input.AddIncoming(r, right);
-    var result = join.Append(new IrBinary(IrBinOp.And, input, new IrConstantInt(IrType.I16, 32767)));
+    var result = join.Append(new IrBinary(IrBinaryOp.And, input, new IrConstantInt(IrType.I16, 32767)));
     join.Append(new IrBr(exit));
     if (continuationPhi) {
       var phi = exit.AppendPhi(new IrPhi(IrType.I16));
