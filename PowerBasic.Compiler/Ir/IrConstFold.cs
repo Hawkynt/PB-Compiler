@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace PowerBasic.Compiler.Ir;
 
 /// <summary>
@@ -40,7 +42,43 @@ public static class IrConstFold {
     _ => null,
   };
 
+  private static BigInteger Signed(BigInteger bits, int width)
+    => (bits & (BigInteger.One << (width - 1))) == 0 ? bits : bits - (BigInteger.One << width);
+
+  private static IrConstantWideInt? FoldWideBinary(IrBinary b, IrConstantWideInt l, IrConstantWideInt r) {
+    if (!b.Type.SameStorage(l.Type) || !b.Type.SameStorage(r.Type))
+      return null;
+    var a = l.BitPattern;
+    var c = r.BitPattern;
+    var width = b.Type.Bits;
+    var sa = Signed(a, width);
+    var sc = Signed(c, width);
+    // Keep the existing folder's refusal contract for undefined division and shifts.
+    var validSignedDivisor = !sc.IsZero && !(sa == -(BigInteger.One << (width - 1)) && sc == -1);
+    BigInteger? result = b.Op switch {
+      IrBinaryOp.Add => a + c,
+      IrBinaryOp.Sub => a - c,
+      IrBinaryOp.Mul => a * c,
+      IrBinaryOp.And => a & c,
+      IrBinaryOp.Or => a | c,
+      IrBinaryOp.Xor => a ^ c,
+      IrBinaryOp.UDiv when !c.IsZero => a / c,
+      IrBinaryOp.URem when !c.IsZero => a % c,
+      IrBinaryOp.SDiv when validSignedDivisor => sa / sc,
+      IrBinaryOp.SRem when validSignedDivisor => sa % sc,
+      IrBinaryOp.Shl when c < width => a << (int)c,
+      IrBinaryOp.LShr when c < width => a >> (int)c,
+      IrBinaryOp.AShr when c < width => sa >> (int)c,
+      _ => null,
+    };
+    return result is { } bits ? new IrConstantWideInt(b.Type, bits) : null;
+  }
+
   private static IrConstant? FoldBinary(IrBinary b) {
+    if (b.Lhs is IrConstantWideInt wideLeft && b.Rhs is IrConstantWideInt wideRight)
+      return FoldWideBinary(b, wideLeft, wideRight);
+    if (b.Type.IsVector || b.Type.IsInteger && b.Type.Bits > 64)
+      return null;
     if (b.Lhs is IrConstantFloat fl && b.Rhs is IrConstantFloat fr)
       return fl.TryGetDoubleExact(out var left) && fr.TryGetDoubleExact(out var right)
         ? FoldFloat(b, left, right)
@@ -158,6 +196,28 @@ public static class IrConstFold {
   }
 
   private static IrConstant? FoldCmp(IrCmp c) {
+    if (c.Lhs is IrConstantWideInt wl && c.Rhs is IrConstantWideInt wr && wl.Type.SameStorage(wr.Type)) {
+      var a = wl.BitPattern;
+      var b = wr.BitPattern;
+      var sa = Signed(a, wl.Type.Bits);
+      var sb = Signed(b, wr.Type.Bits);
+      bool? result = c.Pred switch {
+        IrCmpPred.Eq => a == b,
+        IrCmpPred.Ne => a != b,
+        IrCmpPred.Slt => sa < sb,
+        IrCmpPred.Sle => sa <= sb,
+        IrCmpPred.Sgt => sa > sb,
+        IrCmpPred.Sge => sa >= sb,
+        IrCmpPred.Ult => a < b,
+        IrCmpPred.Ule => a <= b,
+        IrCmpPred.Ugt => a > b,
+        IrCmpPred.Uge => a >= b,
+        _ => null,
+      };
+      return result is { } truth ? IrBuilder.ConstBool(truth) : null;
+    }
+    if (c.Lhs.Type.IsVector || c.Rhs.Type.IsVector || c.Lhs.Type.Bits > 80 || c.Rhs.Type.Bits > 80)
+      return null;
     if (c.Lhs is IrConstantInt li && c.Rhs is IrConstantInt ri) {
       long a = Wrap(li.Value, li.Type), bb = Wrap(ri.Value, ri.Type);
       ulong ua = li.ZeroExtended, ub = ri.ZeroExtended;
@@ -194,6 +254,11 @@ public static class IrConstFold {
 
   private static IrConstant? FoldCast(IrCast cast) {
     var to = cast.Type;
+    var from = cast.Value.Type;
+    if (from.IsVector || to.IsVector)
+      return null;
+    if (from.IsInteger && from.Bits > 64 || to.IsInteger && to.Bits > 64)
+      return FoldWideCast(cast);
     switch (cast.Op) {
       case IrCastOp.Trunc when cast.Value is IrConstantInt c:
         return new IrConstantInt(to, Wrap(c.Value, to));
@@ -238,6 +303,36 @@ public static class IrConstFold {
       default:
         return null;
     }
+  }
+
+  private static IrConstant? FoldWideCast(IrCast cast) {
+    var from = cast.Value.Type;
+    var to = cast.Type;
+    if (!from.IsInteger || !to.IsInteger || from.Bits <= 0 || to.Bits <= 0
+        || to.Bits > 64 && to.Bits is not (128 or 256 or 512))
+      return null;
+    BigInteger? bits = cast.Value switch {
+      IrConstantWideInt wide => wide.BitPattern,
+      IrConstantInt narrow when from.Bits <= 64 => new BigInteger(narrow.ZeroExtended),
+      _ => null,
+    };
+    if (bits is not { } value)
+      return null;
+    switch (cast.Op) {
+      case IrCastOp.SExt when from.Bits < to.Bits:
+        value = Signed(value, from.Bits);
+        break;
+      case IrCastOp.ZExt when from.Bits < to.Bits:
+      case IrCastOp.Trunc when from.Bits > to.Bits:
+      case IrCastOp.BitCast when from.Bits == to.Bits:
+        break;
+      default:
+        return null;
+    }
+    if (to.Bits > 64)
+      return new IrConstantWideInt(to, value);
+    var low = (ulong)(value & ((BigInteger.One << to.Bits) - 1));
+    return new IrConstantInt(to, Wrap(unchecked((long)low), to));
   }
 
   private static double NarrowFloat(double value, IrType type) => type.Bits == 32 ? (float)value : value;

@@ -14,6 +14,8 @@ public enum IrTypeKind {
   Float,
   /// <summary>An opaque pointer (<c>ptr</c>); the pointee type travels on the memory instruction, as in modern LLVM.</summary>
   Ptr,
+  /// <summary>A fixed number of equal-width scalar SIMD lanes.</summary>
+  Vector,
 }
 
 /// <summary>
@@ -132,6 +134,24 @@ public sealed record IrType(IrTypeKind Kind, int Bits, bool Signed = true,
     _ => new IrType(IrTypeKind.Float, bits, Format: format),
   };
 
+  /// <summary>Scalar element type of a fixed vector, otherwise null.</summary>
+  public IrType? LaneType { get; private init; }
+
+  /// <summary>Number of lanes of a fixed vector, otherwise zero.</summary>
+  public int LaneCount { get; private init; }
+
+  /// <summary>Creates a fixed-size packed vector without assuming a target instruction set.</summary>
+  public static IrType Vector(IrType laneType, int laneCount) {
+    ArgumentNullException.ThrowIfNull(laneType);
+    if (!(laneType.IsInteger && laneType.Bits is 8 or 16 or 32 or 64
+        || laneType.IsIeeeFloat && laneType.Bits is 32 or 64))
+      throw new ArgumentException("Expected an integer or IEEE SIMD lane type.", nameof(laneType));
+    if (laneCount <= 0 || laneCount > 512 / laneType.Bits || laneType.Bits * laneCount is not (64 or 128 or 256 or 512))
+      throw new ArgumentOutOfRangeException(nameof(laneCount), "Vector width must be 64, 128, 256 or 512 bits.");
+    return new IrType(IrTypeKind.Vector, laneType.Bits * laneCount) { LaneType = laneType, LaneCount = laneCount };
+  }
+
+  public bool IsVector => this.Kind == IrTypeKind.Vector;
   public bool IsVoid => this.Kind == IrTypeKind.Void;
   public bool IsInteger => this.Kind == IrTypeKind.Int;
   public bool IsFloat => this.Kind == IrTypeKind.Float;
@@ -171,12 +191,15 @@ public sealed record IrType(IrTypeKind Kind, int Bits, bool Signed = true,
   /// </para>
   /// </summary>
   public bool SameStorage(IrType other) =>
-    other is not null && this.Kind == other.Kind && this.Bits == other.Bits && this.Format == other.Format;
+    other is not null && this.Kind == other.Kind && this.Bits == other.Bits && this.Format == other.Format
+    && (!this.IsVector || this.LaneCount == other.LaneCount && this.LaneType is { } lane && other.LaneType is { } otherLane
+      && lane.SameStorage(otherLane));
 
   public override string ToString() => this.Kind switch {
     IrTypeKind.Void => "void",
     IrTypeKind.Int => (this.Signed || this.Bits == 1 ? "i" : "u") + this.Bits,
     IrTypeKind.Float => (this.Format == IrFloatFormat.Mbf ? "mbf" : "f") + this.Bits,
+    IrTypeKind.Vector => $"<{this.LaneCount} x {this.LaneType}>",
     IrTypeKind.Ptr => this.AddressSpace == 0 ? "ptr" : $"ptr addrspace({this.AddressSpace})",
     _ => "?",
   };
