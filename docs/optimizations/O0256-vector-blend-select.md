@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented (constant-trip near word loops, MMX/SSE2) |
 | **Stage** | Native IR + DOS runtime |
 | **Source** | `Ir/Passes/PackedSelectVectorization.cs`, `Runtime/DosRuntime.PackedSelect.cs`, `Backend/RuntimeAbi.cs` |
-| **Tests** | `CodeGen/AutoVectorizeTests.cs` — O0256 cases |
+| **Verified by** | `CodeGen/AutoVectorizeTests.cs`, `Ir/PackedSelectVectorizationTests.cs`, `tests/diff/VECSEL.BAS` |
 | **Related** | [O0150](O0150-vector-compare-select.md), [O0051](O0051-ir-if-conversion.md), [R0004](R0004-asm-intrinsics.md) |
 | **Split from** | [O0150](O0150-vector-compare-select.md) |
 
