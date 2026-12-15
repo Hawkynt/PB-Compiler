@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 IR basic-block layout consumer implemented; native/linker integration remains in O0268/O0360–O0406 |
+| **Status** | ✅ IR and native basic-block layout consumers implemented |
 | **Stage** | IR middle-end consumer → backend/linker layout integration |
+| **Source** | `Ir/Passes/ProfileGuidedCodeLayout.cs`, `Ir/Passes/IrMiddleEndPipeline.cs`, `Backend/InstructionSelector.cs`, `CodeGen/CodeGenerator.PostLinkProfile.cs`, `CodeGen/CodeGenerator.Backend.cs` |
+| **Tests** | `ProfileGuidedCodeLayoutTests`, `O0274ProfileGuidedCodeLayoutTests`, `PostLinkLayoutTests` |
 | **Related** | [O0104](O0104-block-placement.md), [O0268](O0268-profile-collection.md), [O0360](O0360-basic-block-fragments.md) |
 
 ## The idea
@@ -30,8 +32,9 @@ then changes only `IrFunction.Blocks` order:
 - unreachable blocks keep their original relative order;
 - duplicate edge samples are accumulated with saturating `ulong` arithmetic;
 - an empty or all-zero profile is a strict no-op;
-- profile edges that are foreign to the function or absent from its current CFG
-  are rejected rather than silently applying stale data;
+- explicit object-based profile edges that are foreign to the function or absent
+  from its current CFG are rejected; attached stable profiles are matched only
+  against surviving edges;
 - functions with `ON ERROR`/`RESUME` or inline assembly are left untouched because
   their visible CFG is incomplete or opaque.
 
@@ -40,20 +43,29 @@ semantics, but keeping every dominator before its descendants preserves the
 linear def-before-use property expected by simple IR consumers while still
 allowing hot joins to move in front of cold sibling arms.
 
-`LlvmEmitter` (and the other emitters that walk `IrFunction.Blocks`) therefore
-observes this physical order directly. The native x86-16 `InstructionSelector` is
-different: it currently processes and lays out IR blocks in reverse postorder so
-SSA definitions are guaranteed to be selected before their uses. This pass does
-**not** replace that correctness rule with profile order. Once O0268 supplies an
-actual `--profile-use` path, the native backend needs a separate post-selection
-machine-block placement step (or equivalent layout-aware realization) before the
-fall-through cleanup. Pretending the IR list alone already optimizes native DOS
-machine layout would be wrong.
+The optimized hosted middle end applies the attached module profile after its
+final transformations. Emitters walking `IrFunction.Blocks` see the resulting
+physical order directly.
 
-Verified by `ProfileGuidedCodeLayoutTests` for hot diamonds, hot loops, stable
+The native x86-16 `InstructionSelector` still selects in reverse postorder so
+SSA definitions precede their uses. After selection and phi copies, it moves
+complete machine-block groups (including synthetic internal blocks) in the
+planned profile order, provided the observed adjacent-edge weight strictly
+improves. The existing machine branch cleanup then realizes fall-throughs and
+conditional inversions without changing CFG semantics.
+
+Set `CodeGenerator.LayoutProfile` before compilation to supply an IR profile
+for standalone native output. Disabled optimization and missing or unusable
+profiles preserve the ordinary layout. For linked images the existing
+`PostLinkProfile` / `Linker.UsePostLinkProfile` path remains available, using
+the O0276 fragment planner and rewriter independently.
+
+Regression coverage in `ProfileGuidedCodeLayoutTests` for hot diamonds, hot loops, stable
 unreachable blocks, no-profile and zero-profile no-ops, opaque-control-flow
 no-ops, duplicate/saturating counts, stale/non-CFG edge rejection, IR verification,
-and emitted LLVM block order.
+and emitted LLVM block order. `O0274ProfileGuidedCodeLayoutTests` covers stable
+profile matching, native hot-path placement, synthetic block groups, and
+observable output across dialects with optimization enabled and disabled.
 
 ## Acceptance specification
 
@@ -66,29 +78,28 @@ and emitted LLVM block order.
   groups in the profile order only when the observed adjacent-edge weight
   improves over the normal machine order. A group includes all synthetic
   machine blocks emitted for that IR block, in their original relative order.
-  Keep the entry first, explicit transfers and all machine instructions intact.
+  Keep the entry first and preserve transfers and instructions during placement;
+  subsequent branch cleanup may remove redundant jumps or invert conditions.
 - **Must:** Given no usable profile, disabled optimization or opaque control
   flow, keep the normal native layout. Hosted optimized compilation may consume
   the same IR profile at its final IR layout boundary.
-- **Should:** Given the same counts, produce deterministic placement; preserve
+- **Must:** Given the same counts, produce deterministic placement; preserve
   observable results in both optimized and faithful compilation across dialects.
-- **Could:** Use the existing O0276 linker consumer for final branch rewriting
-  when a post-link profile is supplied.
+- **Should:** Retain the existing O0276 linker consumer for final branch
+  rewriting when a post-link profile is supplied.
 - **Won't:** Add another profile format, runtime collector, or whole-program
   call-graph clustering policy; those belong to O0268 and O0361 respectively.
 
 Reference: [LLVM MachineBlockPlacement](https://llvm.org/docs/doxygen/MachineBlockPlacement_8cpp.html)
-( Apache-2.0 with LLVM exception); conceptual comparison only. The existing
+(Apache-2.0 with LLVM exception); conceptual comparison only. The existing
 O0274 planner and repository-native machine groups are reused; no external
 implementation code or dependencies are imported.
 
 ## What remains outside this slice
 
 - [O0268](O0268-profile-collection.md): instrumentation/sampling, profile files and
-  stable block/edge identity matching. O0274 intentionally consumes resolved
-  counts instead of inventing a second profile representation.
-- Native x86-16 machine-block realization of the chosen layout after instruction
-  selection, so `MachineEmitter` and its fall-through cleanup can exploit it.
+  profile-use CLI and cross-build identity remapping. O0274 consumes the existing
+  stable identities instead of inventing a second profile representation.
 - [O0360](O0360-basic-block-fragments.md): relocatable machine-code fragments and
   stable post-codegen block identities.
 - Weighted whole-program call-graph placement

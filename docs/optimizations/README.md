@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -356,7 +356,7 @@ Conventions used on every page:
 | ⬜ | [O0271](O0271-indirect-call-promotion.md) | Indirect call promotion |
 | ⬜ | [O0272](O0272-profile-guided-loop-optimization.md) | Profile-guided loop optimization |
 | ⬜ | [O0273](O0273-profile-guided-register-allocation.md) | Profile-guided register allocation |
-| ⬜ | [O0274](O0274-profile-guided-code-layout.md) | Profile-guided code layout |
+| ✅ | [O0274](O0274-profile-guided-code-layout.md) | Profile-guided code layout |
 | ⬜ | [O0275](O0275-cold-code-outlining.md) | Cold-code outlining |
 | ⬜ | [O0276](O0276-post-link-optimization.md) | Post-link optimization |
 
