@@ -206,9 +206,16 @@ public sealed class BackendPagedArrayTests {
     Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(" 37  0  0 | 2  4  0 |"));
   }
 
-  [TestCase("HUGE")]
-  [TestCase("VIRTUAL")]
-  public void Execute_GivenLivePagedArray_WhenLowerBoundChanges_ThenErrorNineLeavesItIntact(string arrayClass) {
+  [TestCase("HUGE", false)]
+  [TestCase("HUGE", true)]
+  [TestCase("VIRTUAL", false)]
+  [TestCase("VIRTUAL", true)]
+  [TestCase("EMS", false)]
+  [TestCase("EMS", true)]
+  [TestCase("XMS", false)]
+  [TestCase("XMS", true)]
+  public void Execute_GivenLivePagedArray_WhenLowerBoundChanges_ThenErrorNineLeavesItIntact(
+      string arrayClass, bool optimize) {
     var source = $"""
       DIM {arrayClass} a(1 TO 5) AS INTEGER
       a(1) = 37
@@ -221,7 +228,7 @@ public sealed class BackendPagedArrayTests {
       PRINT ERR; LBOUND(a); UBOUND(a); a(1)
       END
       """;
-    var generator = new CodeGenerator(Bind(source)) { Optimize = true };
+    var generator = new CodeGenerator(Bind(source)) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(" 9  1  5  37 |"));

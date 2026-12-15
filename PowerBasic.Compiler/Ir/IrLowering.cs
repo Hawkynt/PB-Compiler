@@ -3508,6 +3508,14 @@ public sealed partial class IrLowering {
     if (!this._labels.TryGetValue(oe.Target, out var handler))
       throw new IrLoweringException($"ON ERROR GOTO unknown label {oe.Target}");
     this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(handler));
+
+    // Like TRY, expose the non-local landing to the verifier without actually branching to it.
+    // Otherwise a handler reached only by a fault has no dominator tree, and its own values cannot
+    // flow into successor blocks (for example an EMS page remap). The actual fault edge remains
+    // implicit, so HasErrorHandler must still keep CFG-based optimization disabled.
+    var next = this.NewBlock("onerr.next");
+    this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next);
+    this._b.Position(next);
   }
 
   /// <summary>
