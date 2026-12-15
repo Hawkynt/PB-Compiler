@@ -94,8 +94,8 @@ The proof is intentionally narrower than ordinary source-level field reasoning:
   escaping or otherwise unproven derived pointers decline;
 - target-width pointer fields decline for now because their storage width is not target-independent in
   `IrType`;
-- layouts with unobserved fields or unproven gaps still decline for comparisons and observable copies.
-  Small declared padding ranges can complete the layout using raw byte regions. Otherwise an incomplete
+- layouts with unproven gaps still decline for comparisons and observable copies.
+  Small declared padding ranges and independently laid-out numeric fields can complete the layout using raw byte regions. Otherwise an incomplete
   copy layout is accepted only when the destination does not escape and no exact whole-record reader
   can observe its untyped bytes before another whole-record overwrite;
 - whole-object operations with dynamic size, volatile copy, unknown storage, or non-equality users
@@ -203,7 +203,7 @@ scalarization runs, then the same region proof and copy-point liveness apply.
 - **Should:** represent at most 16 otherwise untyped padding bytes as independent unsigned
   byte regions, including trailing padding, so the existing scalar promotion can remove them.
   This bound avoids expanding large reserved buffers into hundreds of instructions.
-- **Won't:** fill unobserved fields, assume a layout for unknown local buffers, or scalarize
+- **Won't:** assume a layout for unknown local buffers or scalarize
   arbitrarily large padding regions. Do not recover nested gaps through overlapping fields or UNION
   alternatives. Expand fixed arrays of nested records only when their combined padding is at most
   16 bytes; merge adjacent proven gaps before checking coverage.
@@ -211,11 +211,29 @@ scalarization runs, then the same region proof and copy-point liveness apply.
 Given a PB36 aligned record, when all fields and small declared gaps cover the record,
 then copies and equality scalarize. Given a BYVAL aligned record with all fields overwritten
 before whole-record equality, then only its padding bytes are loaded at entry. Given an
-unobserved field or more than 16 untyped padding bytes, then the whole operation remains
+unproven field storage or more than 16 otherwise untyped bytes, then the whole operation remains
 when those bytes are observable. Given a packed outer record containing an aligned inner record,
 when its independent fields are observed, then the inner padding participates in the same exact
 byte partition (including adjacent outer padding). Given an overlapping outer layout, then no
 nested gap is assumed to be padding.
+
+## Unobserved numeric field requirements
+
+- **Must:** a whole-object reader observes numeric fields even when no typed instruction names
+  them. Preserve their actual storage bytes; never replace the unobserved field by a constant.
+- **Must:** use bound, non-overlapping scalar field ranges and declared padding as the proof.
+  Every local operand must independently cover each missing byte. Do not infer fields through
+  UNION or explicit overlays, or infer storage for pointers, strings or unknown buffers.
+- **Should:** use the existing bounded raw-byte regions, with one shared 16-byte budget for
+  all missing bytes; contiguous fixed numeric arrays may contribute their whole range.
+- **Won't:** infer typed reads or writes for unknown call effects or promote overlapping views.
+
+Given a BYVAL record with a numeric field never named in the function, when its other field
+is overwritten and the record compared, then the original unobserved bytes are loaded at
+entry and participate in equality. Given a local record with an unobserved numeric field,
+when a whole reader observes a copy, then that field is preserved rather than discarded.
+Given unproven string storage, an overlapping layout or missing metadata, the corresponding
+whole operation remains when the gap is observable.
 
 ## Wide and non-IEEE floating storage requirements
 
@@ -254,7 +272,7 @@ storage representation:
 - per-copy field liveness handles exact whole-object readers and writers but does not yet
   exploit partial effects of arbitrary calls or infeasible CFG paths;
 - escaping, dynamically indexed, and otherwise unproven derived aggregate addresses remain materialized;
-- larger padding regions, unobserved fields and nested gaps through overlapping layouts
+- larger padding regions, unproven field storage and nested gaps through overlapping layouts
   remain byte-backed when their bytes are observable.
 
 Those are optimization opportunities, not permission to weaken the language's existing byte and
