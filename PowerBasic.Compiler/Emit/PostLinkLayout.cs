@@ -278,8 +278,10 @@ public static class PostLinkLayoutRewriter {
   public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts)
     => Rewrite(source, layouts, new HashSet<PostLinkBlockId>());
 
-  internal static PbuFile RewriteProfiled(PbuFile source, PostLinkProfile profile) {
+  internal static PbuFile RewriteProfiled(PbuFile source, PostLinkProfile profile, bool allowSplit = true) {
     var layouts = PostLinkLayoutPlanner.Plan(source, profile);
+    if (!allowSplit)
+      return Rewrite(source, layouts);
     var coldBlocks = PostLinkLayoutPlanner.PlanColdBlocks(source, profile);
     if (coldBlocks.Count != 0)
       try {
@@ -310,9 +312,14 @@ public static class PostLinkLayoutRewriter {
     var requested = new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal);
     foreach (var region in functionGroups) {
       var original = region.Fragments.Select(fragment => fragment.BlockId).ToArray();
-      var order = layouts.GetValueOrDefault(region.Name, original);
+      var isSplit = original.Any(block => coldBlocks.Contains(new(region.Name, block)));
+      if (!layouts.TryGetValue(region.Name, out var order)) {
+        if (!isSplit)
+          continue;
+        order = original;
+      }
       ValidateOrder(region, order);
-      if (!order.SequenceEqual(original) || original.Any(block => coldBlocks.Contains(new(region.Name, block))))
+      if (isSplit || !order.SequenceEqual(original))
         requested.Add(region.Name, order);
     }
     if (requested.Count == 0)
@@ -370,8 +377,12 @@ public static class PostLinkLayoutRewriter {
     foreach (var fragment in source.Fragments) {
       if (rewrittenFragments.TryGetValue((fragment.Function, fragment.BlockId), out var rewritten))
         result.Fragments.Add(rewritten);
+      else if (requested.ContainsKey(fragment.Function))
+        throw new LinkException($"fragment {fragment.Function}#{fragment.BlockId} was lost during post-link rewriting");
       else
-        result.Fragments.Add(fragment with { Offset = map.Map(fragment.Offset, $"fragment {fragment.Function}#{fragment.BlockId}") });
+        result.Fragments.Add(fragment with {
+          Offset = map.Map(fragment.Offset, $"fragment {fragment.Function}#{fragment.BlockId}"),
+        });
     }
 
     return result;
@@ -438,7 +449,7 @@ public static class PostLinkLayoutRewriter {
     }
     ComputeStarts(builds, 0);
 
-    var bytes = new List<byte>();
+    var bytes = new List<byte>(source.Code.Length);
     var spans = new List<BodySpan>();
     var points = new List<BlockStartMap>();
     var fragments = new List<PbuFragment>();
@@ -511,7 +522,8 @@ public static class PostLinkLayoutRewriter {
 
   private static long AdjustedTarget(IReadOnlyList<FragmentBuild> builds,
       IReadOnlyDictionary<PostLinkBlockId, int> physicalIndex, int sourceIndex, int targetBlockId, int sourceLengthDelta) {
-    if (targetBlockId < 0 || !physicalIndex.TryGetValue(new(builds[sourceIndex].Fragment.Function, targetBlockId), out var targetIndex))
+    var targetId = new PostLinkBlockId(builds[sourceIndex].Fragment.Function, targetBlockId);
+    if (targetBlockId < 0 || !physicalIndex.TryGetValue(targetId, out var targetIndex))
       throw new LinkException($"fragment control references missing target block {targetBlockId}");
     var target = (long)builds[targetIndex].Start;
     if (targetIndex > sourceIndex)
