@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial — bounded SPEED-mode SSA diamonds; general/profile-guided traces pending |
 | **Stage** | Mid-end + layout |
+| **Source** | [`TraceFormation`](../../PowerBasic.Compiler/Ir/Passes/TraceFormation.cs), [`IrMiddleEndPipeline`](../../PowerBasic.Compiler/Ir/Passes/IrMiddleEndPipeline.cs), [`TargetCost`](../../PowerBasic.Compiler/CodeGen/TargetCost.cs) |
+| **Tests** | [`TraceFormationTests`](../../PowerBasic.Compiler.Tests/Ir/TraceFormationTests.cs), [`TraceFormationObservableTests`](../../PowerBasic.Compiler.Tests/Backend/TraceFormationObservableTests.cs) |
 | **Related** | [O0104](O0104-block-placement.md), [O0105](O0105-hot-cold-splitting.md), [O0038](O0038-instruction-scheduling.md) |
 
 ## The idea
@@ -28,7 +30,7 @@ FOR i% = 0 TO 99
 NEXT
 ```
 
-## Today
+## Before O0106
 
 The join (`s% = s% AND 32767`) ends both arms' scheduling windows and clears the
 CSE cache at the merge unless `RetainPastMerge` applies.
