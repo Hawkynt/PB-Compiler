@@ -1,4 +1,7 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
@@ -104,6 +107,51 @@ public sealed class PhaseAwareLayoutTests {
       Assert.That(actual.ExitCode, Is.EqualTo(expected.ExitCode));
       Assert.That(actual.Output, Is.EqualTo(expected.Output));
     });
+  }
+
+  private static IEnumerable<TestCaseData> DialectModes() {
+    foreach (var dialect in Enum.GetValues<Dialect>())
+      foreach (var optimize in new[] { false, true })
+        yield return new TestCaseData(dialect, optimize);
+  }
+
+  [TestCaseSource(nameof(DialectModes))]
+  public void Emit_GivenPhaseProfileInEveryDialectAndMode_ThenPortableOutputIsUnchanged(
+      Dialect dialect, bool optimize) {
+    var profile = new PostLinkProfile();
+    profile.AddPhase("startup", 3, [new("Work", 0), new("Work", 2)]);
+    profile.AddPhase("interactive", 2, [new("Work", 1), new("Work", 3)]);
+    profile.AddPhase("shutdown", 1, [new("Work", 4), new("Work", 5)]);
+
+    var baseline = Emit(dialect, optimize, null);
+    var optimized = Emit(dialect, optimize, profile);
+    Assert.That(optimized, Is.Not.EqualTo(baseline), "the linked unit must actually change");
+    var expected = Cpu8086.Run(baseline);
+    var actual = Cpu8086.Run(optimized);
+    Assert.Multiple(() => {
+      Assert.That(expected.ExitCode, Is.Zero);
+      Assert.That(expected.Output.Trim(), Is.EqualTo("42"));
+      Assert.That(actual.ExitCode, Is.EqualTo(expected.ExitCode));
+      Assert.That(actual.Output, Is.EqualTo(expected.Output));
+    });
+  }
+
+  private static byte[] Emit(Dialect dialect, bool optimize, PostLinkProfile? profile) {
+    const string source = """
+      10 A% = 6
+      20 PRINT A% * 7
+      30 END
+      """;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize, Container = DosContainer.Exe,
+      PostLinkProfile = profile };
+    // This exercises the same linked-unit placement for every frontend, independently of
+    // whether that dialect has source syntax for external declarations.
+    var image = generator.EmitExecutable([CreateUnit()], []);
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(image, Is.Not.Empty);
+    return image;
   }
 
   private static byte[] Executable(byte[] code) {
