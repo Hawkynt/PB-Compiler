@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — per-procedure selection includes words, BYREF near pointers, LONG and typed IEEE real register arguments; wider returns and far pointers remain planned |
+| **Status** | 🟡 Partial — per-procedure selection includes words, BYREF near pointers, LONG and typed IEEE real register arguments, transfer-cost selection and comparison flags; aggregate returns and far pointers remain planned |
 | **Stage** | Whole-module IR + x86 back end (emission) |
-| **Source** | `Ir/Passes/PrivateCallingConvention.cs`; `Backend/X86CallAbi.cs`; `Backend/MachineEmitter.cs` |
+| **Source** | `Ir/Passes/PrivateCallingConvention.cs`; `Backend/X86CallAbi.cs`; `Backend/MachineEmitter.cs`; `Ir/Passes/ReturnedConditionConvention.cs`; `Backend/InstructionSelector.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/PrivateCallingConventionTests.cs`, `CallingConventionTests.cs`, `PowerBasic.Compiler.Tests/Backend/X86DefinitionAbiTests.cs` |
 | **Gate** | Optimizer + `$OPTIMIZE SPEED`; self-contained program only |
 | **Related** | [O0021](O0021-register-parameters.md), [O0069](O0069-dead-parameter-elimination.md), [O0169](O0169-returned-condition-propagation.md), [O0070](O0070-leaf-frame-elision.md), [O0279](O0279-whole-program-devirtualization.md) |
@@ -38,7 +38,7 @@ for each procedure:
 
 - only in-module definitions with the BASIC convention are candidates; explicit
   source conventions are never replaced, and the module entry keeps its ABI;
-- every parameter must be a 16-bit integer, a near pointer (BYREF), a LONG, or an IEEE SINGLE/DOUBLE;
+- register argument candidates have only 16-bit integer, near pointer (BYREF), LONG or IEEE SINGLE/DOUBLE parameters; zero-argument procedures can still specialize their return;
 - a procedure must have at least one direct call site, otherwise changing its
   ABI cannot remove call traffic;
 - a procedure whose address is taken (a far entry for a delegate, or any use that
@@ -52,8 +52,8 @@ for each procedure:
 - units and separately linked programs retain the public stack ABI because
   outside callers are not visible (`IrModule.OwnsProcedureAbi`).
 
-The definition and every call site are respecified to `IrCallConvention.Watcall`
-together, and the back end reads both from the IR. At the definition,
+When the register candidate wins, the definition and every call site are respecified to
+`IrCallConvention.Watcall` together, and the back end reads both from the IR. At the definition,
 `MachineEmitter.EmitFunction` moves the register arguments straight into their
 allocated registers when nothing needs them in the frame, and otherwise spills
 them below BP and reads them back like stack parameters. No source-visible
@@ -61,25 +61,55 @@ declaration is rewritten.
 
 ## Requirements and acceptance
 
-- Must preserve source-declared/public ABI, argument evaluation, rounding and return channels.
+- Must preserve source-declared/public ABI, argument evaluation, rounding and observable results.
 - Must use the same register placement at both ends; a DOUBLE requires all four
   registers and a failed placement sends that argument and its suffix to the stack.
 - Must keep possible indirect targets and incomplete target sets safe; varargs,
   mismatching direct sites and non-owned signatures must not be specialized.
 - Should reuse the existing dead-parameter pipeline before choosing the final ABI.
-- Could compare complete machine instruction costs and add result channels once
-  their representation is available; these remain tracked below.
+- Must compare BASIC and the available private register convention using an explicit transfer-cost proxy.
+- Must use a flags result only for completely owned comparisons whose results are immediately branched on.
+- Could extend aggregate result channels once their source lowering is available.
 - Won't change the public foreign WATCALL declaration diagnostics or introduce
   external dependencies.
 
 Given a typed IEEE argument, when its private register placement is selected,
 then the caller rounds it at the same declared-width boundary as a stack call,
 moves the little-endian words into the designated registers and the callee spills
-them in reverse order into its ordinary parameter cell. Return values retain
-their existing ABI. Given an occupied register of the DOUBLE quartet, the DOUBLE
+them in reverse order into its ordinary parameter cell. Numeric and aggregate results
+retain their existing ABI unless a separately proven flags result is selected. Given an occupied register of the DOUBLE quartet, the DOUBLE
 and following arguments remain on the stack. Given a complete indirect target
 set, unrelated directly called procedures can specialize; given an unknown set,
 no procedure can specialize.
+
+## Transfer-cost policy
+
+Estimate stack transfer as two weighted units per word (stack write and read).
+Register transfer costs one unit for staging; add one per word when the
+register prefix must spill (any multiword value, or a suffix that needs the
+frame). Right-to-left caller cleanup adds one unit for a nonempty overflow
+suffix. Common computation and call/return instructions cancel out. Choose
+BASIC when its score is smaller; ties keep the existing private register
+preference. This is a deterministic static transfer-cost proxy, not measured
+CPU cycles or a guarantee of globally optimal allocation.
+
+## Returned-condition channel (O0169)
+
+Given a closed, non-error-handling procedure whose ordinary exits each return
+a single-use word comparison (possibly extended to a BASIC word) with the
+same integer predicate, and every direct call is followed immediately by
+its sole zero-test/conditional branch, then the native selector may return
+the predicate in the x86 flags. No AX truth value is materialized; the caller
+branches on the same predicate (reversed for equality to zero).
+Operand order at return is fixed even when a compare would ordinarily mirror
+its operands. RET explicitly reads flags in machine IR, and the frame epilogue
+is MOV/POP/RET only. Caller-clean stack overflow cannot use this channel
+because ADD SP overwrites flags; use the ordinary scalar result there.
+Unknown/escaping callers, numeric result uses, nonadjacent branches,
+incompatible predicates and hidden error control retain the scalar result.
+
+The return channel is final native ABI metadata, not a change to the portable
+SSA result type. It is not exposed to separately compiled callers.
 
 ## Applies to the implemented slice
 
@@ -115,11 +145,9 @@ q&, r& = DivMod(x&, y&)
 
 - Register assignment for far-pointer arguments (the current IR far heap represents
   offsets with an implicit segment, not arbitrary segment:offset values).
-- Comparing instruction cost for every candidate convention; selection still favors
-  reducing incoming stack argument words.
 - Multi-register / tuple returns coordinated with O0281.
-- Returned-condition / flags conventions coordinated with O0169.
-- Call-shape shrinking and dead parameters coordinated with O0069.
+- O0069 already removes dead parameters and clones call shapes before O0282;
+  the final selection uses the surviving signature and exact call shapes.
 - Arbitrary indirect pointer flows for which O0279 cannot prove a complete target set remain fenced.
 
 ## References and licensing
