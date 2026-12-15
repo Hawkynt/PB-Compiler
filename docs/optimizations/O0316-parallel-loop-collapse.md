@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned — hosted back ends only (see [O0311](O0311-parallel-loop-versioning.md)) |
-| **Stage** | Mid-end |
+| **Status** | ✅ Implemented — conservative two-level hosted slice, explicit O0311 opt-in |
+| **Stage** | Mid-end, alongside O0311 |
+| **Source** | `Ir/Passes/ParallelLoopVersioning.cs`, `Ir/Passes/LoopInterchange.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelLoopCollapseTests.cs` |
 | **Related** | [O0122](O0122-loop-interchange.md), [O0311](O0311-parallel-loop-versioning.md), [O0172](O0172-loop-dependence-analysis.md) |
 
 ## The idea
@@ -19,12 +21,12 @@ FOR y = 0 TO 3 : FOR x = 0 TO 3     ->     FOR k = 0 TO 15
 with `y = k \ 4` and `x = k MOD 4` — both cheap when the extent is a power of
 two ([O0004](O0004-strength-reduction.md)).
 
-## Applies to
+## Conceptual example (below the current profitability floor)
 
 ```basic
 FOR y% = 0 TO 3
   FOR x% = 0 TO 3
-    CALL ExpensiveWork(x%, y%)
+    a%(x%, y%) = x% + y%
   NEXT
 NEXT
 ```
