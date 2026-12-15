@@ -25,20 +25,52 @@ public static class SilentFixedPoint {
       return 0;
 
     var changes = 0;
-    foreach (var block in fn.Blocks) {
+    foreach (var block in fn.Blocks)
       changes += RecoverAccumulators(fn, block);
-      foreach (var root in block.Instructions.OfType<IrBinary>().Reverse().ToArray()) {
-        if (root.Parent is null || root.HasNoUsers || !root.IsFloatOp)
-          continue;
-        if (Infer(root, root, 0) is not { Ops: >= 2, Fractional: true } plan)
-          continue;
-        var numerator = Emit(plan, root);
-        root.ReplaceAllUsesWith(Observe(numerator, plan.Fact.Scale, root.Type, root));
-        EraseTree(plan);
-        ++changes;
-      }
+    return changes + RecoverChains(fn);
+  }
+
+  private static int RecoverChains(IrFunction fn) {
+    var inference = new Inference();
+    var roots = fn.AllInstructions.OfType<IrBinary>()
+      .Where(binary => binary.IsFloatOp && !binary.HasNoUsers)
+      .Select(binary => inference.Infer(binary, 0))
+      .OfType<Plan>().Where(plan => plan is { Ops: >= 2, Fractional: true }).ToArray();
+    if (roots.Length == 0)
+      return 0;
+
+    // Select the entire proved dependency component, including shared values. A value used outside
+    // the component retains its original floating representation at that boundary.
+    var selected = new HashSet<IrValue>();
+    var pending = new Stack<Plan>(roots);
+    while (pending.TryPop(out var plan)) {
+      if (!selected.Add(plan.Source))
+        continue;
+      if (plan.Left is { } left)
+        pending.Push(left);
+      if (plan.Right is { } right)
+        pending.Push(right);
     }
-    return changes;
+
+    var numerators = new Dictionary<IrValue, IrValue>();
+    foreach (var plan in inference.Order.Where(plan => selected.Contains(plan.Source))) {
+      var numerator = Emit(plan, numerators);
+      numerators.Add(plan.Source, numerator);
+      if (plan.Source is not IrInstruction instruction
+          || plan.Source is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP })
+        continue; // a shared integer-to-float leaf can keep its existing conversion
+      var external = instruction.Users.Where(user => !selected.Contains(user)).Distinct().ToArray();
+      if (external.Length == 0)
+        continue;
+      var observation = Observe(numerator, plan.Fact.Scale, instruction.Type, instruction);
+      foreach (var user in external)
+        user.ReplaceOperand(instruction, observation);
+    }
+
+    foreach (var plan in inference.Order.AsEnumerable().Reverse())
+      if (selected.Contains(plan.Source) && plan.Source is IrInstruction { HasNoUsers: true } instruction)
+        instruction.EraseFromParent();
+    return roots.Length;
   }
 
   private static Fact? Constant(IrValue value) {
@@ -57,37 +89,50 @@ public static class SilentFixedPoint {
     return null;
   }
 
-  private static Plan? Infer(IrValue value, IrBinary root, int depth) {
-    if (depth > 32 || !value.Type.IsIeeeFloat)
-      return null;
-    if (Constant(value) is { } literal)
-      return new(value, literal, Fractional: literal.Scale != 0);
+  private sealed class Inference {
+    private readonly Dictionary<IrValue, Plan?> _plans = [];
+    public List<Plan> Order { get; } = [];
 
-    if (value is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } widen) {
-      var bits = widen.Value.Type.Bits;
-      if (!widen.Value.Type.IsInteger || bits is < 2 or > 16)
+    public Plan? Infer(IrValue value, int depth) {
+      if (depth > 32 || !value.Type.IsIeeeFloat)
         return null;
-      var signed = widen.Op == IrCastOp.SIToFP;
-      var fact = signed ? new Fact(0, -(1L << (bits - 1)), (1L << (bits - 1)) - 1)
-        : new Fact(0, 0, (1L << bits) - 1);
-      return fact.Fits(value.Type) ? new(value, fact) : null;
+      if (this._plans.TryGetValue(value, out var previous))
+        return previous;
+      // The dependency graph is normally acyclic (phis are not expression nodes).
+      this._plans[value] = null;
+      var plan = this.InferCore(value, depth);
+      this._plans[value] = plan;
+      if (plan is not null)
+        this.Order.Add(plan);
+      return plan;
     }
 
-    // Only consume single-use arithmetic within the root's block; never duplicate a shared computation.
-    if (value is not IrInstruction instruction || instruction.Parent != root.Parent
-        || (!ReferenceEquals(value, root) && value.Users.Count != 1))
-      return null;
-    if (value is IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } precision
-        && Infer(precision.Value, root, depth + 1) is { } operand && operand.Fact.Fits(value.Type))
-      return new(value, operand.Fact, operand, Ops: operand.Ops, Fractional: operand.Fractional);
+    private Plan? InferCore(IrValue value, int depth) {
+      if (Constant(value) is { } literal)
+        return new(value, literal, Fractional: literal.Scale != 0);
 
-    if (value is not IrBinary { IsFloatOp: true } binary
-        || Infer(binary.Lhs, root, depth + 1) is not { } left
-        || Infer(binary.Rhs, root, depth + 1) is not { } right
-        || Combine(binary, left.Fact, right.Fact) is not { } result)
-      return null;
-    return new(value, result, left, right, left.Ops + right.Ops + 1,
-      left.Fractional || right.Fractional || result.Scale != 0);
+      if (value is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } widen) {
+        var bits = widen.Value.Type.Bits;
+        if (!widen.Value.Type.IsInteger || bits is < 2 or > 16)
+          return null;
+        var signed = widen.Op == IrCastOp.SIToFP;
+        var fact = signed ? new Fact(0, -(1L << (bits - 1)), (1L << (bits - 1)) - 1)
+          : new Fact(0, 0, (1L << bits) - 1);
+        return fact.Fits(value.Type) ? new(value, fact) : null;
+      }
+
+      if (value is IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } precision
+          && this.Infer(precision.Value, depth + 1) is { } operand && operand.Fact.Fits(value.Type))
+        return new(value, operand.Fact, operand, Ops: operand.Ops, Fractional: operand.Fractional);
+
+      if (value is not IrBinary { IsFloatOp: true } binary
+          || this.Infer(binary.Lhs, depth + 1) is not { } left
+          || this.Infer(binary.Rhs, depth + 1) is not { } right
+          || Combine(binary, left.Fact, right.Fact) is not { } result)
+        return null;
+      return new(value, result, left, right, Math.Min(2, left.Ops + right.Ops + 1),
+        left.Fractional || right.Fractional || result.Scale != 0);
+    }
   }
 
   private static Fact? Combine(IrBinary binary, Fact left, Fact right) {
@@ -126,25 +171,26 @@ public static class SilentFixedPoint {
 
   private static IrConstantInt Integer(long value) => new(IrType.I32, value);
 
-  private static IrValue Emit(Plan plan, IrInstruction at) {
-    var block = at.Parent!;
+  private static IrValue Emit(Plan plan, Dictionary<IrValue, IrValue> numerators) {
     if (plan.Source is IrConstantFloat)
       return Integer(plan.Fact.Lo);
-    if (plan.Source is IrCast cast) {
+    var at = (IrInstruction)plan.Source;
+    var block = at.Parent!;
+    if (at is IrCast cast) {
       if (plan.Left is { } operand)
-        return Emit(operand, at);
+        return numerators[operand.Source];
       return block.InsertBefore(new IrCast(cast.Op == IrCastOp.SIToFP ? IrCastOp.SExt : IrCastOp.ZExt,
         cast.Value, IrType.I32), at);
     }
 
-    var binary = (IrBinary)plan.Source;
-    var left = Emit(plan.Left!, at);
+    var binary = (IrBinary)at;
+    var left = numerators[plan.Left!.Source];
     if (binary.Op == IrBinaryOp.FDiv)
       return left; // dividing by a power of two only moves the binary point
-    var right = Emit(plan.Right!, at);
+    var right = numerators[plan.Right!.Source];
     if (binary.Op is IrBinaryOp.FAdd or IrBinaryOp.FSub) {
-      left = Align(left, plan.Fact.Scale - plan.Left!.Fact.Scale, at);
-      right = Align(right, plan.Fact.Scale - plan.Right!.Fact.Scale, at);
+      left = Align(left, plan.Fact.Scale - plan.Left.Fact.Scale, at);
+      right = Align(right, plan.Fact.Scale - plan.Right.Fact.Scale, at);
     }
     if (binary.Op == IrBinaryOp.FMul) {
       if (left is IrConstantInt { Value: 1 })
@@ -175,16 +221,6 @@ public static class SilentFixedPoint {
       new IrBinary(IrBinaryOp.FMul, widened, new IrConstantFloat(type, Math.ScaleB(1, -scale))), at);
   }
 
-  private static void EraseTree(Plan plan) {
-    if (plan.Source is not IrInstruction { Parent: not null, HasNoUsers: true } instruction)
-      return;
-    instruction.EraseFromParent();
-    if (plan.Left is { } left)
-      EraseTree(left);
-    if (plan.Right is { } right)
-      EraseTree(right);
-  }
-
   private static int RecoverAccumulators(IrFunction fn, IrBasicBlock header) {
     if (!header.Phis.Any(p => p.Type.IsIeeeFloat) || CountedLoop.Match(fn, header) is not { } loop
         || loop.Region.Count != 2 || !loop.Counter.Type.Signed || loop.Counter.Type.Bits is not (16 or 32)
@@ -204,7 +240,7 @@ public static class SilentFixedPoint {
         || phi.IncomingFrom(loop.Preheader) is not { } initial || Constant(initial) is not { } start
         || phi.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } step
         || step.Parent != loop.Latch || step.Lhs != phi || Constant(step.Rhs) is not { } stride
-        || step.Users.Count != 1 || step.Users[0] != phi
+        || step.Users.Any(user => user != phi && (user is IrPhi || user.Parent is null))
         || phi.Users.Any(user => user is IrPhi || user.Parent is null))
       return false;
 
@@ -216,6 +252,8 @@ public static class SilentFixedPoint {
     if (!start.Fits(phi.Type) || !stride.Fits(phi.Type))
       return false;
     var delta = step.Op == IrBinaryOp.FAdd ? stride.Lo : -stride.Lo;
+    if (delta is < int.MinValue or > int.MaxValue)
+      return false;
     var end = start.Lo + delta * loop.Trips;
     if (!new Fact(scale, Math.Min(start.Lo, end), Math.Max(start.Lo, end)).Fits(phi.Type))
       return false;
@@ -229,8 +267,14 @@ public static class SilentFixedPoint {
         continue;
       user.ReplaceOperand(phi, Observe(counter, scale, phi.Type, user));
     }
+    foreach (var user in step.Users.Distinct().ToArray()) {
+      if (user == phi)
+        continue;
+      user.ReplaceOperand(step, Observe(next, scale, step.Type, user));
+    }
     // Break the recurrence before erasing either instruction.
     phi.ReplaceAllUsesWith(counter);
+    step.ReplaceAllUsesWith(next);
     step.EraseFromParent();
     phi.EraseFromParent();
     return true;
