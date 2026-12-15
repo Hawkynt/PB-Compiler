@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (refines [O0232](O0232-procedure-entry-alignment.md), which aligns every procedure) |
+| **Status** | ✅ Implemented (refines [O0232](O0232-procedure-entry-alignment.md)) |
+| **Source** | `Ir/Passes/SelectiveFunctionAlignment.cs`; `CodeGen/CodeGenerator.FunctionAlignment.cs`; `CodeGen/TargetCost.cs` |
+| **Verified by** | `SelectiveFunctionAlignmentTests`; `BackendDialectDifferentialTests` |
 | **Stage** | Emitter / layout |
 | **Related** | [O0232](O0232-procedure-entry-alignment.md), [O0374](O0374-hot-page-packing.md), [O0174](O0174-target-cost-models.md) |
 
