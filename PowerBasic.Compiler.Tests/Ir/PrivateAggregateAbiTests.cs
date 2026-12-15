@@ -98,4 +98,44 @@ public sealed class PrivateAggregateAbiTests {
     Assert.That(PrivateAbiExecution.Run(module).ExitCode, Is.EqualTo(sparse ? 0xBC : 0xCC));
     Assert.That(PrivateAbiExecution.Run(module, optimize: true).ExitCode, Is.EqualTo(sparse ? 0xBC : 0xCC));
   }
+
+  [TestCase(true, true)]
+  [TestCase(true, false)]
+  [TestCase(false, true)]
+  [TestCase(false, false)]
+  public void Run_GivenMultipleReturns_ThenEveryTransportedWordMustBeWrittenOnEveryPath(
+      bool complete, bool takeFirst) {
+    var module = new IrModule("t") { OwnsProcedureAbi = true };
+    var choice = new IrArgument(IrType.I16, 0);
+    var result = new IrArgument(IrType.Ptr, 1, "$sret");
+    var function = module.AddFunction(new IrFunction("tuple", IrType.Void, [choice, result]));
+    var body = function.CreateBlock("entry");
+    var first = function.CreateBlock("first");
+    var second = function.CreateBlock("second");
+    var condition = body.Append(new IrCmp(IrCmpPred.Ne, choice, new IrConstantInt(IrType.I16, 0)));
+    body.Append(new IrCondBr(condition, first, second));
+    first.Append(new IrStore(new IrConstantInt(IrType.I16, 0x11), result));
+    first.Append(new IrRet());
+    if (complete)
+      second.Append(new IrStore(new IrConstantInt(IrType.I16, 0x22), result));
+    second.Append(new IrRet());
+
+    var main = module.AddFunction(new IrFunction("main", IrType.I16)).CreateBlock("entry");
+    var buffer = main.Append(new IrAlloca(IrType.I8) { Count = 2 });
+    main.Append(new IrStore(new IrConstantInt(IrType.I16, 0x55), buffer));
+    main.Append(new IrCall(IrType.Void, function,
+      [new IrConstantInt(IrType.I16, takeFirst ? 1 : 0), buffer]));
+    main.Append(new IrRet(main.Append(new IrLoad(IrType.I16, buffer))));
+
+    var expected = takeFirst ? 0x11 : complete ? 0x22 : 0x55;
+    Assert.That(PrivateAbiExecution.Run(module).ExitCode, Is.EqualTo(expected));
+    PrivateCallingConvention.Run(module);
+    if (complete)
+      Assert.That(function.PrivateResultWordOffsets, Is.EqualTo(new[] { 0 }));
+    else
+      Assert.That(function.PrivateResultWordOffsets, Is.Null, "a caller byte may remain unwritten");
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    Assert.That(PrivateAbiExecution.Run(module).ExitCode, Is.EqualTo(expected));
+    Assert.That(PrivateAbiExecution.Run(module, optimize: true).ExitCode, Is.EqualTo(expected));
+  }
 }
