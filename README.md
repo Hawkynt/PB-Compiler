@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 176 | 83 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **188** | **84** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -534,7 +534,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0084](docs/optimizations/O0084-cross-statement-register-caching.md) | Cross-statement register caching | A local read repeatedly across consecutive statements is loaded once into a register. |
 | ✅ | [O0085](docs/optimizations/O0085-copy-coalescing.md) | Register copy coalescing | `MOV BX,AX` disappears when producer and consumer can share one register. |
 | ⬜ | [O0086](docs/optimizations/O0086-spill-slot-reuse.md) | Spill-slot reuse | Temporaries with disjoint live ranges share one frame cell, shrinking the frame and its zero fill. |
-| ⬜ | [O0087](docs/optimizations/O0087-rematerialization.md) | Rematerialization | Recompute a cheap constant or address instead of spilling and reloading it. |
+| ✅ | [O0087](docs/optimizations/O0087-rematerialization.md) | Rematerialization | Recompute a cheap constant or address instead of spilling and reloading it. |
 | ✅ | [O0088](docs/optimizations/O0088-boolean-materialization-sbb.md) | Branchless truth values | A genuinely needed −1/0 comes from `SBB AX,AX` / `SETcc` instead of a branch pair. |
 | 🟡 | [O0089](docs/optimizations/O0089-extension-elimination.md) | Extension elimination | A `CBW`/`CWD`/zero-extend whose result the known bits already guarantee is dropped. |
 | 🟡 | [O0090](docs/optimizations/O0090-demanded-bits.md) | Demanded bits | Compute only the bits consumers observe; a truncation pushes into its producer. |

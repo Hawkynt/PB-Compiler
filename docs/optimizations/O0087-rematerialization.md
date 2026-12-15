@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Register allocation |
+| **Source** | [Spiller.cs](../../PowerBasic.Compiler/Backend/Spiller.cs), [LinearScanAllocator.cs](../../PowerBasic.Compiler/Backend/LinearScanAllocator.cs), [TargetCost.cs](../../PowerBasic.Compiler/CodeGen/TargetCost.cs) |
+| **Tests** | [O0087RematerializationTests.cs](../../PowerBasic.Compiler.Tests/Backend/O0087RematerializationTests.cs), [BackendSpillTests.cs](../../PowerBasic.Compiler.Tests/Backend/BackendSpillTests.cs), [BackendSpillTerminationTests.cs](../../PowerBasic.Compiler.Tests/Backend/BackendSpillTerminationTests.cs) |
 | **Related** | [O0058](O0058-386-register-allocation.md), [O0086](O0086-spill-slot-reuse.md), [O0001](O0001-constant-folding.md) |
 
 ## The idea
@@ -53,6 +55,16 @@ when O0174 provides more detailed prices.
 **Won't:** clone arbitrary arithmetic sequences, memory reads, trapping or
 flag-writing operations, or introduce a separate allocator.
 
+## Now
+
+The existing spiller rebuilds the original `MOV` or `LEA` at each use with a
+fresh virtual register, preserving FLAGS rather than substituting a flag-writing
+`XOR` for zero. The optimized coalesced attempt asks `TargetCost` first; the
+plain allocation fallback retains legal reconstruction for routing correctness.
+A direct spill is priced differently from a split because x86 can often fold
+the frame access into the original instruction. The byte estimate assumes a
+short frame displacement and is a static heuristic, not a cycle guarantee.
+
 ## Behaviour and verification
 
 - Given a constant or symbolic address live across a full register clobber,
@@ -69,6 +81,6 @@ flag-writing operations, or introduce a separate allocator.
   then observable output remains byte-identical in every dialect.
 
 Reference: Briggs, Cooper and Torczon, *Rematerialization*, PLDI 1992
-(https://doi.org/10.1145/143095.143143). The implementation extends the
+(https://doi.org/10.1145/143103.143143). The implementation extends the
 repository's existing spiller independently; no external implementation is
 copied.
