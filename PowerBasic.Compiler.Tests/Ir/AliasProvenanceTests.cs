@@ -149,7 +149,7 @@ public sealed class AliasProvenanceTests {
     var b = new IrBuilder(fn.CreateBlock("entry"));
     var first = Allocate(b, 4);
     var second = Allocate(b, 4);
-    var address = b.Gep(first, index, IrType.I16);
+    var address = b.Gep(first, b.ZExt(index, IrType.I32), IrType.I16);
     b.Ret();
 
     Assert.Multiple(() => {
@@ -171,6 +171,87 @@ public sealed class AliasProvenanceTests {
     b.Ret();
 
     Assert.That(IrAliasAnalysis.Alias(first, IrType.I16, second, IrType.I16),
+      Is.EqualTo(IrAliasResult.MayAlias));
+  }
+
+  [Test]
+  public void GivenBranchDependentDescriptor_WhenEveryReachingAllocationIsDisjoint_ThenNoAlias() {
+    var condition = new IrArgument(IrType.I1, 0);
+    var fn = new IrFunction("f", IrType.Void, [condition]);
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    var b = new IrBuilder(entry);
+    var descriptor = b.Alloca(IrType.FarPtr);
+    var unrelated = Allocate(b, 8);
+    b.CondBr(condition, left, right);
+    b.Position(left);
+    var a = Allocate(b, 8);
+    b.Store(a, descriptor);
+    b.Br(join);
+    b.Position(right);
+    b.Store(Allocate(b, 8), descriptor);
+    b.Br(join);
+    b.Position(join);
+    var choice = b.Load(IrType.FarPtr, descriptor);
+    b.Ret();
+
+    Assert.Multiple(() => {
+      Assert.That(IrAliasAnalysis.Alias(choice, IrType.I16, unrelated, IrType.I16),
+        Is.EqualTo(IrAliasResult.NoAlias));
+      Assert.That(IrAliasAnalysis.Alias(choice, IrType.I16, a, IrType.I16),
+        Is.EqualTo(IrAliasResult.MayAlias));
+    });
+  }
+
+  [Test]
+  public void GivenPointerCountAllocation_WhenMinimumExtentFits_ThenNoAlias() {
+    var fn = new IrFunction("f", IrType.Void);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var first = Allocate(b, 4, "rt_arr_alloc_ptr");
+    var second = Allocate(b, 8);
+    var address = b.Gep(first, IrBuilder.ConstI32(6));
+    b.Ret();
+
+    Assert.Multiple(() => {
+      Assert.That(IrAliasAnalysis.Alias(address, IrType.I16, second, IrType.I16),
+        Is.EqualTo(IrAliasResult.NoAlias));
+      Assert.That(IrAliasAnalysis.Alias(address, IrType.I32, second, IrType.I16),
+        Is.EqualTo(IrAliasResult.MayAlias));
+    });
+  }
+
+  [Test]
+  public void GivenKnownReallocation_WhenComparedWithUnrelatedLiveRoot_ThenNoAlias() {
+    var fn = new IrFunction("f", IrType.Void);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var first = Allocate(b, 8);
+    var unrelated = Allocate(b, 8);
+    var realloc = new IrFunction("rt_arr_realloc", IrType.FarPtr,
+      [new IrArgument(IrType.FarPtr, 0), new IrArgument(IrType.I32, 1), new IrArgument(IrType.I32, 2)]);
+    var resized = b.Call(IrType.FarPtr, realloc, first, IrBuilder.ConstI32(8), IrBuilder.ConstI32(16));
+    b.Ret();
+
+    Assert.Multiple(() => {
+      Assert.That(IrAliasAnalysis.Alias(resized, IrType.I16, unrelated, IrType.I16),
+        Is.EqualTo(IrAliasResult.NoAlias));
+      Assert.That(IrAliasAnalysis.Alias(first, IrType.I16, resized, IrType.I16),
+        Is.EqualTo(IrAliasResult.MayAlias), "a context-free query cannot prove a retired allocation live");
+    });
+  }
+
+  [Test]
+  public void GivenNarrowUnsignedIndex_WhenTargetInterpretationsDisagree_ThenMayAlias() {
+    var index = new IrArgument(IrType.U8, 0);
+    var fn = new IrFunction("f", IrType.Void, [index]);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var first = Allocate(b, 256);
+    var second = Allocate(b, 8);
+    var address = b.Gep(first, index);
+    b.Ret();
+
+    Assert.That(IrAliasAnalysis.Alias(address, IrType.I8, second, IrType.I8),
       Is.EqualTo(IrAliasResult.MayAlias));
   }
 }
