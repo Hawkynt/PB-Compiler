@@ -38,6 +38,24 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class BackendArrayElementTests {
 
+  [Test]
+  public void TrySelect_GivenATypedLookupTable_ThenTheDataSymbolIsAddressable() {
+    var module = new IrModule("test");
+    var table = module.AddGlobal(new IrGlobalVariable(".lut.words", IrType.U16) {
+      IntegerValues = [0x1234, 0xabcd], Count = 2, IsZeroInitialized = false,
+    });
+    var index = new IrArgument(IrType.I16, 0);
+    var fn = module.AddFunction(new IrFunction("F", IrType.U16, [index]));
+    var entry = fn.CreateBlock("entry");
+    var address = entry.Append(new IrGep(table, index, IrType.U16));
+    entry.Append(new IrRet(entry.Append(new IrLoad(IrType.U16, address))));
+
+    var selected = InstructionSelector.TrySelect(fn, out var reason);
+    Assert.That(selected, Is.Not.Null, reason);
+    Assert.That(selected!.AllInstructions.SelectMany(instruction => instruction.Operands)
+      .OfType<MOperand.DataOffset>().Any(offset => offset.Name == table.Name), Is.True);
+  }
+
   private static SemanticModel Bind(string source) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
