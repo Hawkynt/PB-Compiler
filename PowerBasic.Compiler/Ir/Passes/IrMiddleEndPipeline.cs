@@ -65,7 +65,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("sccp", (fn, _) => Conservative(() => Sccp.Run(fn)))
     .AddAnalyzed("correlate", CorrelatedValueProp.Run)
     .AddAnalyzed("bbversion", (fn, analyses) => BasicBlockVersioning.Run(fn, analyses,
-      optimizeForSize, dataLayoutTarget?.VectorBytes ?? 1, (callCostModel as TargetCost)?.BranchMispredictPenalty ?? 0))
+      optimizeForSize, dataLayoutTarget?.VectorBytes ?? 1, (callCostModel as TargetCost)?.BranchMispredictPenalty ?? 0,
+      narrowProvenWords, minimumIntegerStorageBits))
     .AddAnalyzed("ptrcheck", PointerCheckElim.Run)
     .AddAnalyzed("rangefold", RangeCheckElim.Run)
     .AddAnalyzedWhen(narrowProvenWords, "narrow-proven",
