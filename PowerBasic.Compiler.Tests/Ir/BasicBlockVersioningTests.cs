@@ -696,6 +696,39 @@ public sealed class BasicBlockVersioningTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(true, 1)]
+  [TestCase(false, 0)]
+  public void Branch_GivenHotNarrowableComparison_ThenTargetMustBenefitFromWordOperations(
+      bool narrowWords, int expected) {
+    var x = new IrArgument(IrType.U32, 0, "x");
+    var fn = new IrFunction("f", IrType.I16, [x]);
+    var entry = fn.CreateBlock("entry");
+    var whenTrue = fn.CreateBlock("when.true");
+    var whenFalse = fn.CreateBlock("when.false");
+    var join = fn.CreateBlock("join");
+    var guard = entry.Append(new IrCmp(IrCmpPred.Ule, x, new IrConstantInt(IrType.U32, 32767)));
+    entry.Append(new IrCondBr(guard, whenTrue, whenFalse));
+    whenTrue.Append(new IrBr(join));
+    whenFalse.Append(new IrBr(join));
+    for (var i = 0; i < 49; ++i)
+      join.Append(new IrBinary(IrBinaryOp.Add, new IrConstantInt(IrType.I16, i),
+        new IrConstantInt(IrType.I16, 1)));
+    var comparison = join.Append(new IrCmp(IrCmpPred.Ult, x, new IrConstantInt(IrType.U32, 1000)));
+    var value = join.Append(new IrSelect(comparison,
+      new IrConstantInt(IrType.I16, 10), new IrConstantInt(IrType.I16, 20)));
+    var selected = join.Append(new IrSelect(guard, value, new IrConstantInt(IrType.I16, 30)));
+    join.Append(new IrRet(selected));
+    var profile = new PowerBasic.Compiler.Ir.Profiling.IrProfile();
+    var module = new IrModule("profiled") { Profile = profile };
+    module.AddFunction(fn);
+    profile.RecordEdge(entry, whenTrue, 2048);
+    profile.RecordEdge(entry, whenFalse, 1);
+    var analyses = new PowerBasic.Compiler.Ir.Analysis.IrAnalysisManager(fn);
+
+    Assert.That(BasicBlockVersioning.Run(fn, analyses, false, 1, 0, narrowWords).Changes, Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [Test]
   public void Branch_GivenTheBlockExceedsTheGrowthBudget_ThenItIsNotVersioned() {
     var (fn, join, _, _) = VersionableDiamond(extraInstructions: 31);
