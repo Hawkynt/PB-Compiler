@@ -116,9 +116,8 @@ public sealed class PlanarGraphicsDosBoxTests {
     });
   }
 
-  private static int[] Run(string source, bool isOptimized) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36),
-      Dialect.Pb36);
+  private static int[] Run(string source, bool isOptimized, Dialect dialect = Dialect.Pb36) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = isOptimized, Container = DosContainer.Exe };
     var image = generator.EmitExecutable();
@@ -427,5 +426,53 @@ public sealed class PlanarGraphicsDosBoxTests {
       END
       """;
     Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 5, 123, 456, 5, 3, 5, 3 }));
+  }
+
+  [TestCase(13, false)]
+  [TestCase(12, true)]
+  [TestCase(7, true)]
+  public void Cls_GivenAGraphicsViewport_WhenCleared_ThenPreservesOutsideUntilClsZero(
+      int mode, bool isOptimized) {
+    var source = $"""
+      SCREEN {mode}
+      PSET (5,5),4
+      VIEW (10,10)-(20,20),3,5
+      CLS
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(0,0);POINT(10,10);POINT(-1,0)
+      PSET (3,3),7
+      CLS 1
+      PRINT #1,POINT(3,3)
+      CLS 0
+      PRINT #1,POINT(0,0);POINT(-1,0)
+      VIEW
+      PRINT #1,POINT(5,5);POINT(9,10)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 0, 0, -1, 0, 0, -1, 0, 0 }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void PCopy_GivenTwoGraphicsPagesAndAViewport_WhenCopied_ThenCopiesTheEntirePage(bool isOptimized) {
+    const string source = """
+      SCREEN 7,0,0,0
+      PSET (5,5),4
+      PSET (319,199),9
+      SCREEN 7,0,1,0
+      PSET (5,5),7
+      PSET (0,0),3
+      VIEW (10,10)-(20,20)
+      PCOPY 0,1
+      VIEW
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(5,5);POINT(319,199);POINT(0,0)
+      SCREEN 7,0,0,0
+      PRINT #1,POINT(5,5);POINT(319,199)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized, Dialect.Qb45), Is.EqualTo(new[] { 4, 9, 0, 4, 9 }));
   }
 }
