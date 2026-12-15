@@ -15,7 +15,7 @@ public sealed class SwarPackedArithmeticTests {
     Assert.That(PackedLoopVectorization.Run(function, 0, enableSwar: true), Is.EqualTo(1));
     var call = function.AllInstructions.OfType<IrCall>().Single();
     Assert.That(((IrFunction)call.Callee).Name, Is.EqualTo("rt_packed8_" + name));
-    Assert.That(((IrConstantInt)call.Args[3]).Value, Is.EqualTo(9));
+    Assert.That(((IrConstantInt)call.Args.ElementAt(3)).Value, Is.EqualTo(9));
     Assert.That(((IrConstantInt)function.Blocks.Last().Terminator!.Operands[0]).Value, Is.EqualTo(9));
     Assert.That(IrVerifier.Verify(function.Module!), Is.Empty);
   }
