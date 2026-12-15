@@ -154,8 +154,8 @@ public sealed class PostLinkLayoutTests {
     });
   }
 
-  [TestCase(0, 0)]
-  [TestCase(1, 1)]
+  [TestCase(0UL, 0UL)]
+  [TestCase(1UL, 1UL)]
   public void Plan_GivenNoPhaseDistinction_ThenOriginalLayoutRemains(ulong steady, ulong shared) {
     var profile = new PostLinkProfile();
     profile.AddPhaseBlockCount(new("Work", 2), PostLinkPhase.Startup, 1);
