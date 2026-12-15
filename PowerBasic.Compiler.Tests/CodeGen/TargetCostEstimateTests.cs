@@ -67,6 +67,26 @@ public sealed class TargetCostEstimateTests {
     });
   }
 
+  [TestCase(CpuTier.P6, 7, 1, true)]
+  [TestCase(CpuTier.P6, 8, 1, false)]
+  [TestCase(CpuTier.P6, 7, 2, false)]
+  [TestCase(CpuTier.Pentium, 2, 1, false)]
+  public void SimpleDecoder_GivenInstructionShape_WhenPriced_ThenRespectsSlotLimits(
+      CpuTier tier, int bytes, int microOps, bool expected) {
+    Assert.That(new TargetCost(tier, CostObjective.Speed).CanUseSimpleDecoder(bytes, microOps),
+      Is.EqualTo(expected));
+  }
+
+  [Test]
+  public void Multiply_GivenFourShiftAddPairs_WhenPriced_ThenOnlyEarlyCoreWins() {
+    var early = new TargetCost(CpuTier.I8086, CostObjective.Speed);
+    var late = new TargetCost(CpuTier.P6, CostObjective.Speed);
+    Assert.Multiple(() => {
+      Assert.That(4 * early.ShiftAddCycles, Is.LessThan(early.GetEncodingCost(X86Encoding.MultiplyRegister).Cycles));
+      Assert.That(4 * late.ShiftAddCycles, Is.GreaterThan(late.GetEncodingCost(X86Encoding.MultiplyRegister).Cycles));
+    });
+  }
+
   [TestCase(CpuTier.I8086, 1, 2, 4)]
   [TestCase(CpuTier.I80286, 1, 2, 4)]
   [TestCase(CpuTier.I80386, 1, 2, 0)]
@@ -93,6 +113,9 @@ public sealed class TargetCostEstimateTests {
     var cost = new TargetCost(CpuTier.I8086, CostObjective.Speed);
     Assert.Multiple(() => {
       Assert.Throws<ArgumentOutOfRangeException>(() => cost.GetEncodingCost((X86Encoding)int.MaxValue));
+      Assert.Throws<ArgumentOutOfRangeException>(() => cost.CanUseSimpleDecoder(0, 1));
+      Assert.Throws<ArgumentOutOfRangeException>(() => cost.CanUseSimpleDecoder(16, 1));
+      Assert.Throws<ArgumentOutOfRangeException>(() => cost.CanUseSimpleDecoder(2, 0));
       Assert.Throws<ArgumentOutOfRangeException>(() => cost.MemoryAccessPenaltyCycles(-1, 1));
       Assert.Throws<ArgumentOutOfRangeException>(() => cost.MemoryAccessPenaltyCycles(0, 0));
       Assert.Throws<ArgumentOutOfRangeException>(() => cost.MemoryAccessPenaltyCycles(0, 3));

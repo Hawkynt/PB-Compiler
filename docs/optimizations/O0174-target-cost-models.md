@@ -143,8 +143,10 @@ unchanged (notably the conservative 386 LOOP choice).
 `ComplexDecoderMicroOps` is 4 on P6, null otherwise;
 `SimpleDecoderMaxBytes` is 7 on P6 (conservative family limit), null otherwise.
 `InstructionFetchBlockBytes` is 16 on 486 and later, null on earlier cores
-(no cache-alignment policy). These are placement inputs, not a complete pairing
-or scheduling proof.
+(no cache-alignment policy). `CanUseSimpleDecoder(instructionBytes, microOps)` accepts lengths 1–15 and
+positive micro-op counts; only P6 instructions of at most seven bytes and one
+micro-op qualify for a simple slot. Earlier tiers return false (no such slot).
+These are placement inputs, not a complete pairing or scheduling proof.
 
 `DataCacheLineBytes` is 0 through 386 (no assumed on-chip cache), 16 on 486,
 32 on Pentium/P6. `MemoryAccessPenaltyCycles(address, widthBytes)` accepts

@@ -47,6 +47,14 @@ public sealed partial class TargetCost {
     _ => 32,
   };
 
+  /// <summary>Whether a P6 instruction fits a simple decode slot. Other tiers have no such slot.</summary>
+  public bool CanUseSimpleDecoder(int instructionBytes, int microOps) {
+    if (instructionBytes is < 1 or > 15)
+      throw new ArgumentOutOfRangeException(nameof(instructionBytes));
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(microOps);
+    return this.SimpleDecoderMaxBytes is { } limit && instructionBytes <= limit && microOps == 1;
+  }
+
   /// <summary>Price a legal candidate encoding. Instruction semantics and operand legality remain
   /// the caller's responsibility. The raw costs are independent of the optimization objective.</summary>
   /// <remarks>Intel timing and decoder references, scope and representative estimates are listed in
