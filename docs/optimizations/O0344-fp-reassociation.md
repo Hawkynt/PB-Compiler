@@ -44,11 +44,37 @@ Ordinary optimization therefore cannot perform this rewrite. `$OPTIMIZE SPEED`
 grants the full fast-math contract, including `reassoc` and `nsz`, and the LLVM
 backend emits those permissions explicitly.
 
-## Remaining scope
+## Loop reduction contract
 
-This pass balances expression trees that already exist. Turning a loop-carried
-floating reduction into several accumulators or a parallel reduction tree is a
-loop transform with target-cost, register-pressure, dependence and profitability
-questions. The current x86-16 target does not profit from blindly multiplying
-accumulators, so that work remains target-gated under [O0120](O0120-multiple-accumulators.md),
-[O0121](O0121-reduction-tree-balancing.md) and [O0312](O0312-parallel-reduction.md).
+Must: given an optimized SPEED function on a portable hosted machine target
+(x86-32 or x64), a canonical unit-stride loop accepted by O0063, and an IEEE
+SINGLE or DOUBLE accumulator updated only by one FAdd or FMul per iteration,
+split at most one reduction into two independent accumulators across the four
+existing body copies. The running accumulator must not be observed within
+the loop except by its own update, and the update must feed only its latch phi.
+The second operand must be independent of that accumulator. The original seed
+and remainder belong to the first lane; the second starts at +0 or +1.
+Combine once on the main-loop exit edge; the zero-trip guard bypasses the
+combine. No extra body copies, calls or memory accesses are introduced.
+
+Given a strict objective, an unsupported target, a non-IEEE type, a dependent
+or observed running total, or a function with inline assembly or an error
+handler, the split must not occur. Both Reassociate and NoSignedZeros are
+required; the production gate supplies the full SPEED contract.
+
+Should: use the existing bounded unroller and its SSA repair, with a single
+extra loop-carried value to bound register pressure. Small constant loops
+remain the responsibility of full unrolling and local tree balancing.
+Larger constant loops and other loop shapes may remain serial when the
+unroller cannot prove the required shape and trip behavior.
+
+Could: extend to other profitable targets or more lanes with target-specific
+cost evidence. Won't: introduce workers, rewrite strict floating-point
+reductions, or promise bit-identical results for arbitrary SPEED inputs.
+The oracle must match on exactly representable test data in both modes and
+on all strict inputs; relaxed reassociation can change rounding by design.
+
+Reference: [LLVM vectorizer reductions](https://llvm.org/docs/Vectorizers.html)
+and [fast-math flags](https://llvm.org/docs/LangRef.html#fast-math-flags).
+The transform is original repository code following the documented semantic
+contract; no external implementation or dependency is incorporated.
