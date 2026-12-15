@@ -104,8 +104,16 @@ internal static class CrossStatementRegisterCache {
   private static bool AreDistinctDataCells(string left, string right) =>
     ((left.StartsWith("g.", StringComparison.Ordinal) && right.StartsWith("g.", StringComparison.Ordinal))
       || (left.StartsWith("static.", StringComparison.Ordinal) && right.StartsWith("static.", StringComparison.Ordinal)))
-    && !string.Equals(BaseName(left), BaseName(right), StringComparison.OrdinalIgnoreCase);
+    && !MayShareBaseName(BaseName(left), BaseName(right));
+
+  private static bool MayShareBaseName(string left, string right) =>
+    string.Equals(left, right, StringComparison.OrdinalIgnoreCase)
+    // The binder also spells the extended-precision suffix E in its canonical key.
+    || string.Equals(left, right + "E", StringComparison.OrdinalIgnoreCase)
+    || string.Equals(right, left + "E", StringComparison.OrdinalIgnoreCase);
 
   private static string BaseName(string name) =>
-    name.TrimEnd('%', '&', '!', '#', '$', '@', '?');
+    name.TrimEnd('%', '&', '!', '#', '
+}
+, '@', '?');
 }
