@@ -3,6 +3,7 @@ using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -24,7 +25,8 @@ public sealed class DeadFieldEliminationTests {
       p(i%).debugId = i%
       p(i%).y = i% + 1
     NEXT
-    PRINT p(3).x; p(3).y
+    PRINT p(3).x
+    PRINT p(3).y
     """;
 
   private static SemanticModel Bind(string source, Dialect dialect) {
@@ -136,8 +138,10 @@ public sealed class DeadFieldEliminationTests {
       Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
       return image;
     }
-    var expected = DosBoxRunner.Normalize(DosBoxRunner.Run(Emit(false)));
-    Assert.That(expected.Trim(), Is.EqualTo("3  4"));
-    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(Emit(true))), Is.EqualTo(expected));
+    var expected = Cpu8086.Run(Emit(false), maxSteps: 4_000_000);
+    var actual = Cpu8086.Run(Emit(true), maxSteps: 4_000_000);
+    Assert.That(expected.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(new[] { "3", "4" }));
+    Assert.That(actual.Output, Is.EqualTo(expected.Output));
+    Assert.That(actual.ExitCode, Is.EqualTo(expected.ExitCode));
   }
 }
