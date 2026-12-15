@@ -12,7 +12,8 @@ public static class LibraryCallRecognition {
   private const string _MEMCPY = "llvm.memcpy.p0.p0.i32";
   private const string _MEMSET = "llvm.memset.p0.i32";
   private const string _MEM_COMPARE = "rt_mem_compare";
-  private const string _MEM_MOVE = "rt_mem_copy";
+  private const string _MEMMOVE_FORWARD = "rt_memmove_forward";
+  private const string _MEMMOVE_BACKWARD = "rt_memmove_backward";
   private const string _MEM_SCAN = "rt_mem_scan";
   private const string _MUL_POW = "pb_o0330_mul_pow";
 
@@ -38,16 +39,19 @@ public static class LibraryCallRecognition {
     return replaced;
   }
 
-  private static bool TryProgression(CountedLoop loop, out IrConstantInt initial, out IrBinary next) {
+  private static bool TryProgression(CountedLoop loop, bool allowDescending, out IrConstantInt initial,
+      out IrBinary next) {
     initial = null!;
     next = null!;
     if (loop.Preheader.Terminator is not IrBr branch || !ReferenceEquals(branch.Target, loop.Header)
-        || !loop.TryConstantProgression(out var start, out var step) || step.Value != 1
+        || !loop.TryConstantProgression(out var start, out var step)
+        || step.Value != 1 && (!allowDescending || step.Value != -1)
         || start.Value < 0 || loop.Trips <= 0 || loop.Trips > short.MaxValue
         || loop.Counter.Type.Bits is not (8 or 16 or 32 or 64))
       return false;
     var max = loop.Counter.Type.Bits == 64 ? long.MaxValue : (1L << (loop.Counter.Type.Bits - 1)) - 1;
-    if (start.Value > max - loop.Trips)
+    var min = -max - 1;
+    if (start.Value > max || (step.Value > 0 ? start.Value > max - loop.Trips : start.Value - loop.Trips < min))
       return false;
     initial = start;
     next = (IrBinary)loop.Counter.IncomingFrom(loop.Latch)!;
@@ -55,7 +59,7 @@ public static class LibraryCallRecognition {
   }
 
   private static bool TryReplace(IrModule module, IrFunction function, CountedLoop loop) {
-    if (!TryProgression(loop, out var initial, out var next) || loop.Exit.Phis.Any()
+    if (!TryProgression(loop, true, out var initial, out var next) || loop.Exit.Phis.Any()
         || !HasSingleIterationControlFlow(loop) || IrDominators.Build(function) is not { } dominators)
       return false;
 
@@ -79,7 +83,7 @@ public static class LibraryCallRecognition {
     if (store.Value is IrLoad load && load.Parent is { } loadBlock && loop.Region.Contains(loadBlock)) {
       if (ReferenceEquals(loadBlock, loop.Header) || !dominators.Dominates(loadBlock, storeBlock)
           || load.IsDeviceRead || !TryRange(load.Pointer, type, loop, initial, allowed, out var copyBase)
-          || CopyRoutine(target, copyBase) is not { } routine)
+          || CopyRoutine(target, copyBase, ((IrConstantInt)next.Rhs).Value > 0) is not { } routine)
         return false;
       source = copyBase;
       intrinsic = routine;
@@ -94,7 +98,7 @@ public static class LibraryCallRecognition {
     var callee = MemoryIntrinsic(module, intrinsic);
     var destination = Start(loop, target.Root, target.Start);
     var value = source is { } range ? Start(loop, range.Root, range.Start) : fill!;
-    IrValue[] args = intrinsic == _MEM_MOVE
+    IrValue[] args = intrinsic is _MEMMOVE_FORWARD or _MEMMOVE_BACKWARD
       ? [destination, value, length]
       : [destination, value, length, new IrConstantInt(IrType.I1, 0)];
     loop.Preheader.InsertBefore(new IrCall(IrType.Void, callee, args), loop.Preheader.Terminator!);
@@ -103,7 +107,7 @@ public static class LibraryCallRecognition {
   }
 
   private static bool TryCompare(IrModule module, IrFunction function, CountedLoop loop) {
-    if (!TryProgression(loop, out var initial, out var next)
+    if (!TryProgression(loop, false, out var initial, out var next)
         || loop.Region.Count != 3 || loop.Header.Terminator is not IrCondBr headerBranch
         || headerBranch.IfTrue is not { } body || ReferenceEquals(body, loop.Latch)
         || body.Terminator is not IrCondBr { Condition: IrCmp { Pred: IrCmpPred.Eq } equal } branch
@@ -143,7 +147,7 @@ public static class LibraryCallRecognition {
   }
 
   private static bool TryScan(IrModule module, IrFunction function, CountedLoop loop) {
-    if (!TryProgression(loop, out var initial, out var next)
+    if (!TryProgression(loop, false, out var initial, out var next)
         || loop.Trips > short.MaxValue || initial.Value + loop.Trips > short.MaxValue
         || loop.Region.Count != 3 || loop.Header.Terminator is not IrCondBr headerBranch
         || headerBranch.IfTrue is not { } body || ReferenceEquals(body, loop.Latch)
@@ -183,7 +187,7 @@ public static class LibraryCallRecognition {
   }
 
   private static bool TryPower(IrModule module, IrFunction function, CountedLoop loop) {
-    if (!TryProgression(loop, out _, out var next) || loop.Trips < 16
+    if (!TryProgression(loop, false, out _, out var next) || loop.Trips < 16
         || loop.Exit.Phis.Any() || !HasSingleIterationControlFlow(loop)
         || loop.Header.Phis.Where(phi => !ReferenceEquals(phi, loop.Counter)).ToList() is not [var accumulator]
         || !accumulator.Type.IsInteger || accumulator.Type.Bits is not (8 or 16 or 32)
@@ -321,46 +325,83 @@ public static class LibraryCallRecognition {
     range = default;
     if (!type.IsInteger || type.Bits is not (8 or 16 or 32 or 64)
         || pointer is not IrGep indexed || !DefinedInside(indexed, loop.Region)
-        || DefinedInside(indexed.BasePtr, loop.Region))
-      return false;
-    var width = type.Bits / 8;
-    var relativeEnd = (initial.Value + loop.Trips) * (decimal)width;
-    var root = indexed.BasePtr;
-    decimal displacement = 0;
-    if (root is IrGep { ByteOffset: IrConstantInt offset } fixedOffset) {
-      var elementWidth = fixedOffset.ElementType is null ? 1
-        : fixedOffset.ElementType.IsInteger && fixedOffset.ElementType.Bits is 8 or 16 or 32 or 64
-          ? fixedOffset.ElementType.Bits / 8 : 0;
-      if (!offset.Type.IsInteger || offset.Type.Bits is not (8 or 16 or 32 or 64)
-          || offset.Value < 0 || offset.ZeroExtended != (ulong)offset.Value
-          || offset.Type.Bits < 64 && offset.Value >= 1L << (offset.Type.Bits - 1)
-          || elementWidth == 0 || DefinedInside(fixedOffset.BasePtr, loop.Region))
-        return false;
-      displacement = (decimal)offset.Value * elementWidth;
-      root = fixedOffset.BasePtr;
-    }
-    var end = displacement + relativeEnd;
-    if (end > short.MaxValue || end > StorageBytes(root))
+        || DefinedInside(indexed.BasePtr, loop.Region)
+        || indexed.ElementType is { } element && !element.SameStorage(type))
       return false;
 
-    if (indexed.ElementType is { } element) {
-      if (!element.SameStorage(type) || !ReferenceEquals(indexed.ByteOffset, loop.Counter))
+    var width = type.Bits / 8;
+    var elementWidth = indexed.ElementType is null ? 1 : width;
+    var descending = ((IrConstantInt)((IrBinary)loop.Counter.IncomingFrom(loop.Latch)!).Rhs).Value < 0;
+    var low = descending ? initial.Value - (loop.Trips - 1) : initial.Value;
+    var high = descending ? initial.Value : initial.Value + loop.Trips - 1;
+    if (low < 0 || high > short.MaxValue
+        || !TryAffineIndex(indexed.ByteOffset, loop, low, high, allowed, 0, out var scale, out var offset)
+        || scale * elementWidth != width)
+      return false;
+
+    var root = indexed.BasePtr;
+    decimal displacement = 0;
+    if (root is IrGep { ByteOffset: IrConstantInt fixedIndex } fixedOffset) {
+      var fixedWidth = fixedOffset.ElementType is null ? 1
+        : fixedOffset.ElementType.IsInteger && fixedOffset.ElementType.Bits is 8 or 16 or 32 or 64
+          ? fixedOffset.ElementType.Bits / 8 : 0;
+      if (!IsSignedConstant(fixedIndex) || fixedIndex.Value < 0 || fixedWidth == 0
+          || DefinedInside(fixedOffset.BasePtr, loop.Region))
         return false;
-    } else if (width == 1) {
-      if (!ReferenceEquals(indexed.ByteOffset, loop.Counter))
-        return false;
-    } else {
-      if (indexed.ByteOffset is not IrBinary { Op: IrBinaryOp.Mul } scale
-          || !ReferenceEquals(scale.Lhs, loop.Counter)
-          || scale.Rhs is not IrConstantInt factor || factor.Value != width
-          || !DefinedInside(scale, loop.Region)
-          || relativeEnd - width > (loop.Counter.Type.Bits == 64
-            ? long.MaxValue : (1L << (loop.Counter.Type.Bits - 1)) - 1))
-        return false;
-      allowed.Add(scale);
+      displacement = (decimal)fixedIndex.Value * fixedWidth;
+      root = fixedOffset.BasePtr;
     }
+
+    var capacity = StorageBytes(root);
+    var first = displacement + (scale * low + offset) * elementWidth;
+    var end = first + loop.Trips * width;
+    if (displacement > capacity || first < 0 || end > short.MaxValue || end > capacity)
+      return false;
+
     allowed.Add(indexed);
-    range = new Range(root, (long)(displacement + initial.Value * (decimal)width), loop.Trips * width);
+    range = new Range(root, (long)first, loop.Trips * width);
+    return true;
+  }
+
+  private static bool IsSignedConstant(IrConstantInt constant)
+    => constant.Type.IsInteger && constant.Type.Bits is 8 or 16 or 32 or 64
+      && CountedLoop.Truncate(constant.Type, constant.Value) == constant.Value;
+
+  // Match a small affine expression and prove every intermediate result fits the signed GEP index.
+  // Constants and depth are bounded to keep the arithmetic itself exact and cheap.
+  private static bool TryAffineIndex(IrValue value, CountedLoop loop, long low, long high,
+      HashSet<IrInstruction> allowed, int depth, out decimal scale, out decimal offset) {
+    scale = 1;
+    offset = 0;
+    if (ReferenceEquals(value, loop.Counter))
+      return true;
+    if (depth >= 3 || value is not IrBinary binary || !DefinedInside(binary, loop.Region)
+        || !binary.Type.SameStorage(loop.Counter.Type)
+        || binary.Op is not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul))
+      return false;
+    var (variable, other) = (binary.Lhs, binary.Rhs);
+    if (other is not IrConstantInt && binary.Op is IrBinaryOp.Add or IrBinaryOp.Mul)
+      (variable, other) = (other, variable);
+    if (other is not IrConstantInt constant || !IsSignedConstant(constant)
+        || constant.Value is < short.MinValue or > short.MaxValue
+        || !constant.Type.SameStorage(binary.Type)
+        || !TryAffineIndex(variable, loop, low, high, allowed, depth + 1, out scale, out offset))
+      return false;
+
+    switch (binary.Op) {
+      case IrBinaryOp.Add: offset += constant.Value; break;
+      case IrBinaryOp.Sub: offset -= constant.Value; break;
+      case IrBinaryOp.Mul:
+        scale *= constant.Value;
+        offset *= constant.Value;
+        break;
+    }
+    var a = scale * low + offset;
+    var b = scale * high + offset;
+    var max = binary.Type.Bits == 64 ? long.MaxValue : (1L << (binary.Type.Bits - 1)) - 1;
+    if (Math.Min(a, b) < -max - 1 || Math.Max(a, b) > max)
+      return false;
+    allowed.Add(binary);
     return true;
   }
 
@@ -391,21 +432,23 @@ public static class LibraryCallRecognition {
   private static bool DefinedInside(IrValue value, HashSet<IrBasicBlock> region)
     => value is IrInstruction { Parent: { } parent } && region.Contains(parent);
 
-  private static string? CopyRoutine(Range target, Range source) {
+  private static string? CopyRoutine(Range target, Range source, bool forward) {
     // TryRange admits only compiler-owned allocations/globals. Distinct objects cannot overlap.
     if (!ReferenceEquals(target.Root, source.Root))
       return _MEMCPY;
     if (target.End <= source.Start || source.End <= target.Start)
       return _MEMCPY;
-    // A forward copy to a lower address never overwrites an unread source byte. The reverse
-    // direction may propagate a value across iterations; snapshot semantics would change it.
-    return target.Start < source.Start ? _MEM_MOVE : null;
+    // A traversal toward the unread side can propagate overwritten bytes. Only the direction
+    // moving away from the unread source is snapshot-equivalent.
+    if (forward && target.Start < source.Start)
+      return _MEMMOVE_FORWARD;
+    return !forward && target.Start > source.Start ? _MEMMOVE_BACKWARD : null;
   }
 
   private static IrFunction MemoryIntrinsic(IrModule module, string name) {
     if (module.FindFunction(name) is { } existing)
       return existing;
-    if (name == _MEM_MOVE)
+    if (name is _MEMMOVE_FORWARD or _MEMMOVE_BACKWARD)
       return module.AddFunction(new IrFunction(name, IrType.Void, [
         new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1), new IrArgument(IrType.I32, 2),
       ]));

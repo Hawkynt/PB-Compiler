@@ -864,6 +864,10 @@ void rt_arr_free_ptr(void *p, int32_t count) { (void)count; free(p); }
 
 void rt_mem_copy(void *dst, void *src, int32_t n) { memmove(dst, src, (size_t)(n < 0 ? 0 : n)); }
 
+/* The optimizer has already proved the traversal direction snapshot-equivalent. */
+void rt_memmove_forward(void *dst, void *src, int32_t n) { rt_mem_copy(dst, src, n); }
+void rt_memmove_backward(void *dst, void *src, int32_t n) { rt_mem_copy(dst, src, n); }
+
 int32_t rt_mem_scan(void *buffer, int8_t needle, int32_t n) {
   if (n <= 0) return 0;
   const unsigned char *start = buffer;
