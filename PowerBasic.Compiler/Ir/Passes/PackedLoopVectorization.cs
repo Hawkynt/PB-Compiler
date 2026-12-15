@@ -115,7 +115,7 @@ public static class PackedLoopVectorization {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
         || header.Instructions.Count != 3
         || header.Instructions[0] is not IrPhi counter || !ReferenceEquals(header.Instructions[1], compare)
-        || counter.Type is not { IsInteger: true, Bits: 16 }
+        || counter.Type is not { IsInteger: true, Signed: true, Bits: 16 }
         || !ReferenceEquals(compare.Lhs, counter) || compare.Rhs.Type != counter.Type
         || compare.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt))
       return null;
@@ -255,7 +255,7 @@ public static class PackedLoopVectorization {
       if (phi.IncomingFrom(header) is { } incoming)
         phi.AddIncoming(ReferenceEquals(incoming, loop.Counter) ? final : incoming, packed);
     var live = loop.Counter.Users.Where(user => !ReferenceEquals(user.Parent, header)
-      && !ReferenceEquals(user.Parent, loop.Body) && !oldPhis.Contains(user as IrPhi)).ToList();
+      && !ReferenceEquals(user.Parent, loop.Body) && !(user is IrPhi phi && oldPhis.Contains(phi))).ToList();
     if (live.Count > 0) {
       var merged = loop.Exit.AppendPhi(new IrPhi(type));
       merged.AddIncoming(loop.Counter, header);
