@@ -96,8 +96,8 @@ real optimization pipeline and a lean backend — that existing programs opt int
   addressing and bounded text scrolling. Explicit `CIRCLE` arcs cross angle zero, include their
   endpoints and draw radial lines for negative angles. Graphics `STEP` coordinates use the current
   logical reference, and `DRAW` preserves that reference under `WINDOW`. Microsoft BASIC `CIRCLE`
-  defaults to the mode's physical pixel aspect; tiled `PAINT` stops on unchanged spans except for
-  background slices. Irregular historical tile traversal, subpixel cursor precision, Borland-family
+  defaults to the mode's physical pixel aspect; invalid `CIRCLE` parameters raise Error 5 before
+  rasterization. Tiled `PAINT` stops on unchanged spans except for background slices. Irregular historical tile traversal, subpixel cursor precision, Borland-family
   default CIRCLE aspect and interactions with WINDOW, text attributes and complete error conformance remain open
 - Whole-function, private MOV-immediate inline ASM can become ordinary SSA stores after an explicit
   no-escape proof; unrecognized instructions and register/flag dependencies remain opaque
