@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Runtime;
 
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
@@ -95,13 +96,16 @@ public sealed class TargetCostTests {
     Assert.That(Cost(CpuTier.P6).SubRegisterPackingProfitable, Is.False);
   }
 
-  [Test]
-  public void MacroFusion_GivenTier_WhenAsked_ThenMattersOnlyFromPentium() {
-    // Keeping CMP adjacent to its branch: required on a Pentium, counterproductive on an 8086.
-    Assert.That(Cost(CpuTier.I8086).MacroFusionMatters, Is.False);
-    Assert.That(Cost(CpuTier.I80386).MacroFusionMatters, Is.False);
-    Assert.That(Cost(CpuTier.Pentium).MacroFusionMatters, Is.True);
-    Assert.That(Cost(CpuTier.P6).MacroFusionMatters, Is.True);
+  [TestCase("8086", false)]
+  [TestCase("80586", false)]
+  [TestCase("686", false)]
+  [TestCase("SSE2", false)]
+  [TestCase("SSSE3", true)]
+  [TestCase("SSE42", true)]
+  [TestCase("AVX", true)]
+  public void MacroFusion_GivenTargetFeatures_WhenAsked_ThenMattersOnlyForCoreEraProxy(string cpu, bool expected) {
+    Assert.That(TargetCost.For(RuntimeTarget.For(cpu), true, false).MacroFusionMatters, Is.EqualTo(expected));
+    Assert.That(Cost(CpuTier.P6).MacroFusionMatters, Is.False);
   }
 
   [Test]
