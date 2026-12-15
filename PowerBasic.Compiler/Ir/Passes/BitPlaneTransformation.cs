@@ -10,8 +10,8 @@ public static class BitPlaneTransformation {
   private const int _UNROLL_WORDS = 4;
 
   private sealed record Cell(IrValue Array, int Delta);
-  private sealed record Kernel(CountedLoop Loop, IrStore Store, IrLoad LeftLoad, IrLoad RightLoad,
-    Cell Destination, Cell Left, Cell Right, IrBinaryOp Operation, int First, int Last);
+  private sealed record Kernel(CountedLoop Loop, IrStore Store, Cell Destination,
+    IReadOnlyDictionary<IrLoad, Cell> Sources, int First, int Last);
   private sealed record ScalarAccess(IrInstruction Instruction, IrValue Array, IrValue Index);
   private sealed record Layout(List<ScalarAccess> Accesses, List<IrGep> Geps,
     List<(IrCall Call, IrValue Array)> ZeroFills);
@@ -20,7 +20,7 @@ public static class BitPlaneTransformation {
   /// Expose the freshly lowered FOR loop before unrolling or address induction obscures its cell
   /// indices. Only functions with an apparent Boolean array store need this preparation.
   /// </summary>
-  internal static int PrepareAndRun(IrModule module) {
+  internal static int PrepareAndRun(IrModule module, bool recoverIntegerArithmetic) {
     if (!CanChangeLayout(module))
       return 0;
 
@@ -36,6 +36,8 @@ public static class BitPlaneTransformation {
       // The source header's limit is a promoted slot, and constant bounds / offsets need folding.
       // Keep checks that the normal range proof cannot remove.
       for (var sweep = 0; sweep < 2; ++sweep) {
+        if (recoverIntegerArithmetic)
+          changes += IntegerRecovery.Run(function, new IrAnalysisManager(function)).Changes;
         changes += Sccp.Run(function);
         changes += InstCombine.Run(function);
         changes += RangeCheckElim.Run(function);
@@ -95,19 +97,44 @@ public static class BitPlaneTransformation {
     var last = first + (int)loop.Trips - 1;
     var body = loop.Latch;
     if (body.Instructions.OfType<IrStore>().ToList() is not
-          [{ Value: IrBinary { Op: IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor } operation } store]
-        || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
-        || store.Value.Type != IrType.I16 || left.Type != IrType.I16 || right.Type != IrType.I16
-        || operation.Parent != body || left.Parent != body || right.Parent != body
-        || left.IsDeviceRead || right.IsDeviceRead || store.IsPackedMode13Write || store.IsPackedPrivateWrite
+          [{ Value: IrBinary { Op: IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor } } store]
+        || store.Value.Type != IrType.I16 || store.IsPackedMode13Write || store.IsPackedPrivateWrite
         || ElementAt(store.Pointer, counter, first, last) is not { Delta: 0 } destination
-        || ElementAt(left.Pointer, counter, first, last) is not { } a
-        || ElementAt(right.Pointer, counter, first, last) is not { } b
-        || destination.Array == a.Array || destination.Array == b.Array
         || !IsClosedBody(loop, store))
       return null;
 
-    return new(loop, store, left, right, destination, a, b, operation.Op, first, last);
+    var sources = new Dictionary<IrLoad, Cell>();
+    var proved = new HashSet<IrValue>();
+    if (!MatchCircuit(store.Value, 32) || sources.Count == 0)
+      return null;
+
+    return new(loop, store, destination, sources, first, last);
+
+    // Every leaf is a private Boolean cell or an exact Boolean constant. A graph of bitwise
+    // operations on 0/-1 values is closed over those values and evaluates bitwise in packed form.
+    bool MatchCircuit(IrValue value, int depth) {
+      if (depth == 0 || value.Type != IrType.I16)
+        return false;
+      if (proved.Contains(value))
+        return true;
+      switch (value) {
+        case IrConstantInt literal when literal.ZeroExtended is 0 or 0xffff:
+          break;
+        case IrLoad load when load.Parent == body && !load.IsDeviceRead
+            && ElementAt(load.Pointer, counter, first, last) is { } cell
+            && cell.Array != destination.Array:
+          sources.Add(load, cell);
+          break;
+        case IrBinary { Op: IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor } binary
+            when binary.Parent == body && MatchCircuit(binary.Lhs, depth - 1)
+              && MatchCircuit(binary.Rhs, depth - 1):
+          break;
+        default:
+          return false;
+      }
+      proved.Add(value);
+      return true;
+    }
   }
 
   // Every discarded instruction must be part of the store, the induction update or the back edge.
@@ -223,11 +250,11 @@ public static class BitPlaneTransformation {
   }
 
   private static IEnumerable<IrValue> Arrays(Kernel kernel)
-    => new[] { kernel.Destination.Array, kernel.Left.Array, kernel.Right.Array }.Distinct();
+    => kernel.Sources.Values.Select(cell => cell.Array).Prepend(kernel.Destination.Array).Distinct();
 
   private static bool CollectAccess(Kernel kernel, Layout layout, Dictionary<IrFunction, IrRangeAnalysis?> ranges,
       IrValue array, IrValue pointer, IrInstruction access) {
-    if (access == kernel.Store || access == kernel.LeftLoad || access == kernel.RightLoad)
+    if (access == kernel.Store || access is IrLoad source && kernel.Sources.ContainsKey(source))
       return true;
     if (access.Parent?.Parent is not { } fn || access.Parent == kernel.Loop.Latch
         || array is IrAlloca slot && slot.Parent?.Parent != fn)
@@ -376,9 +403,22 @@ public static class BitPlaneTransformation {
 
   private static void EmitWord(IrBasicBlock block, IrInstruction anchor, Kernel kernel,
       Dictionary<IrValue, IrValue> packed, IrValue word, int mask) {
-    var left = ReadPlane(block, anchor, packed[kernel.Left.Array], word, kernel.Left.Delta);
-    var right = ReadPlane(block, anchor, packed[kernel.Right.Array], word, kernel.Right.Delta);
-    IrValue result = block.InsertBefore(new IrBinary(kernel.Operation, left, right), anchor);
+    var emitted = new Dictionary<IrValue, IrValue>();
+    var result = EmitCircuit(kernel.Store.Value);
+    IrValue EmitCircuit(IrValue value) {
+      if (emitted.TryGetValue(value, out var existing))
+        return existing;
+      var translated = value switch {
+        IrConstantInt literal => Constant((int)literal.ZeroExtended),
+        IrLoad load => ReadCell(kernel.Sources[load]),
+        IrBinary binary => block.InsertBefore(
+          new IrBinary(binary.Op, EmitCircuit(binary.Lhs), EmitCircuit(binary.Rhs)), anchor),
+        _ => throw new InvalidOperationException("unproved Boolean circuit"),
+      };
+      emitted.Add(value, translated);
+      return translated;
+    }
+    IrValue ReadCell(Cell cell) => ReadPlane(block, anchor, packed[cell.Array], word, cell.Delta);
     var target = Address(block, anchor, packed[kernel.Destination.Array], word);
     if (mask != 0xffff) {
       var old = block.InsertBefore(new IrLoad(IrType.I16, target), anchor);

@@ -6,27 +6,33 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class BitPlaneTransformationTests {
 
-  [TestCase(IrBinaryOp.Xor, false, 35)]
-  [TestCase(IrBinaryOp.And, false, 35)]
-  [TestCase(IrBinaryOp.Or, false, 35)]
-  [TestCase(IrBinaryOp.Xor, true, 35)]
-  [TestCase(IrBinaryOp.Xor, true, 1000)]
+  [TestCase(IrBinaryOp.Xor, false, 35, false)]
+  [TestCase(IrBinaryOp.And, false, 35, false)]
+  [TestCase(IrBinaryOp.Or, false, 35, false)]
+  [TestCase(IrBinaryOp.Xor, true, 35, false)]
+  [TestCase(IrBinaryOp.Xor, true, 1000, false)]
+  [TestCase(IrBinaryOp.And, true, 1000, true)]
+  [TestCase(IrBinaryOp.Xor, false, 35, true)]
   public void BooleanNeighbours_GivenPrivateArrays_ThenWordResultsMatchScalarCells(
-      IrBinaryOp operation, bool local, int count) {
-    var (module, fn) = Build(operation, local: local, count: count);
+      IrBinaryOp operation, bool local, int count, bool circuit) {
+    var (module, fn) = Build(operation, local: local, count: count, circuit: circuit);
     Assert.That(BitPlaneTransformation.Run(module), Is.EqualTo(1));
     Assert.That(IrVerifier.Verify(module), Is.Empty);
     var source = Enumerable.Range(0, count).Select(i => i % 3 == 0 || i % 7 == 0 ? -1 : 0).ToArray();
     var expected = new int[count];
     expected[0] = expected[^1] = -1;
-    for (var i = 1; i < count - 1; ++i)
-      expected[i] = Apply(operation, source[i - 1], source[i + 1]);
+    for (var i = 1; i < count - 1; ++i) {
+      var binary = Apply(operation, source[i - 1], source[i + 1]);
+      expected[i] = circuit ? binary ^ ~(i % 5 == 0 ? -1 : 0) : binary;
+    }
 
     // Execute the emitted integer IR, rather than a second copy of the word formula.
     var memory = Execute(fn, module, count - 1);
     var words = memory.Single(pair => pair.Key.Name == "destination").Value;
     Assert.That(words, Has.Length.EqualTo((count + 15) / 16));
     Assert.That(memory.Single(pair => pair.Key.Name == "source").Value, Has.Length.EqualTo(words.Length));
+    if (circuit)
+      Assert.That(memory.Single(pair => pair.Key.Name == "third").Value, Has.Length.EqualTo(words.Length));
     var actual = Enumerable.Range(0, count).Select(i => -(words[i / 16] >> (i % 16) & 1)).ToArray();
     Assert.That(actual, Is.EqualTo(expected));
     var usedBits = (count - 1) % 16 + 1;
@@ -51,7 +57,7 @@ public sealed class BitPlaneTransformationTests {
   }
 
   private static (IrModule Module, IrFunction Function) Build(IrBinaryOp operation, string? problem = null,
-      bool local = false, int count = 35) {
+      bool local = false, int count = 35, bool circuit = false) {
     var module = new IrModule("test") {
       OwnsGlobalStorageLayout = !local && problem != "ownership",
       OwnsFrameStorageLayout = local && problem != "ownership",
@@ -63,6 +69,7 @@ public sealed class BitPlaneTransformationTests {
       : module.AddGlobal(new IrGlobalVariable(name, IrType.I16) { Count = count });
     var source = Array("source");
     var destination = Array("destination");
+    var third = circuit ? Array("third") : null;
     var observed = module.AddGlobal(new IrGlobalVariable("observed", IrType.I16) { Count = 2 });
     var header = fn.CreateBlock("header");
     var body = fn.CreateBlock("body");
@@ -75,6 +82,9 @@ public sealed class BitPlaneTransformationTests {
     for (var i = 0; i < count; ++i)
       if (i % 3 == 0 || i % 7 == 0)
         Set(source, i, -1);
+    if (third is not null)
+      for (var i = 0; i < count; i += 5)
+        Set(third, i, -1);
     Set(destination, 0, -1);
     Set(destination, count - 1, -1);
     if (problem == "nonboolean")
@@ -99,7 +109,12 @@ public sealed class BitPlaneTransformationTests {
 
     var left = body.Append(new IrLoad(IrType.I16, At(source, -1)));
     var right = body.Append(new IrLoad(IrType.I16, At(source, 1)));
-    var value = body.Append(new IrBinary(operation, left, right));
+    IrValue value = body.Append(new IrBinary(operation, left, right));
+    if (third is not null) {
+      var thirdCell = body.Append(new IrLoad(IrType.I16, At(third, 0)));
+      var inverted = body.Append(new IrBinary(IrBinaryOp.Xor, thirdCell, new IrConstantInt(IrType.I16, -1)));
+      value = body.Append(new IrBinary(IrBinaryOp.Xor, value, inverted));
+    }
     body.Append(new IrStore(value, At(problem == "inplace" ? source : destination, 0)));
     var next = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
     counter.AddIncoming(next, body);

@@ -30,7 +30,8 @@ public static class IrMiddleEndPipeline {
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
-    .AddEarlyModuleConservativeWhen(includeModulePasses, "bit-plane-prepare", BitPlaneTransformation.PrepareAndRun)
+    .AddEarlyModuleConservativeWhen(includeModulePasses, "bit-plane-prepare",
+      module => BitPlaneTransformation.PrepareAndRun(module, recoverIntegerArithmetic))
     .InFunctionPhase(IrMiddleEndPhase.SsaPreparation)
     .AddAnalyzedWhen(recoverIntegerArithmetic, "integer-recovery", IntegerRecovery.Run)
     .AddAnalyzed("storagenarrow", (fn, analyses) => StorageNarrowing.Run(fn, minimumIntegerStorageBits, analyses))

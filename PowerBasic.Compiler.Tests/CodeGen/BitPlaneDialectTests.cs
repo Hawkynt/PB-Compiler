@@ -11,10 +11,7 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 
 [TestFixture]
 public sealed class BitPlaneDialectTests {
-  private static readonly Dialect[] _dialects = [
-    Dialect.Tb10, Dialect.Tb11, Dialect.Pb21, Dialect.Pb30, Dialect.Pb32, Dialect.Pb35, Dialect.Pb36,
-    Dialect.Qb10, Dialect.Qb45, Dialect.Pds70, Dialect.Pds71,
-  ];
+  private static readonly Dialect[] _dialects = Enum.GetValues<Dialect>();
 
   private const string Source = """
     DIM a%(0 TO 34), b%(0 TO 34)
@@ -105,14 +102,19 @@ public sealed class BitPlaneDialectTests {
   }
 
   [TestCaseSource(nameof(_dialects))]
-  public void BooleanNeighbours_GivenCompilingDialect_ThenBothModesMatchTheScalarOracle(Dialect dialect) {
+  public void BooleanNeighbours_GivenAnyDialect_ThenBothModesMatchTheScalarOracle(Dialect dialect) {
+    // Numbered statements and implicit zero lower bounds are portable to BASICA and GW-BASIC.
+    var source = string.Join("\n", Source.Replace("0 TO ", "").Split('\n')
+      .Select((line, index) => $"{(index + 1) * 10} {line.TrimStart()}"));
     string Run(bool optimize) {
-      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(Source, "TEST.BAS", dialect), "TEST.BAS", dialect), dialect);
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", dialect), "TEST.BAS", dialect), dialect);
       Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
       var generator = new CodeGenerator(model) { Optimize = optimize };
       var image = generator.EmitExecutable();
       Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
-      return Cpu8086.Run(image).Output;
+      var execution = Cpu8086.Run(image);
+      Assert.That(execution.ExitCode, Is.Zero);
+      return execution.Output;
     }
     var baseline = Run(false);
     AssertScalarOracle(baseline);

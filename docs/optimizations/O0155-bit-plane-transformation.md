@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — private Boolean globals and source frame arrays, counted 16-bit kernels |
+| **Status** | 🟡 Partial — private Boolean globals and source frame arrays, counted 16-bit Boolean circuits |
 | **Stage** | Mid-end + emitter |
 | **Source** | `Ir/Passes/BitPlaneTransformation.cs`, `Ir/Passes/BitsetSubstitution.cs` |
 | **Gate** | `--optimize`, owned native frame or global layout |
@@ -63,8 +63,9 @@ loop iteration to compute one bit of information.
   complete visible access set proves 0/-1 values and excludes escaping addresses.
   An unsupported access or a non-Boolean store keeps the original layout.
 - **Must:** recognize a straight-line counted unit-step loop with one destination
-  store and two Boolean source loads combined by AND, OR or XOR. The destination
-  must not alias either source. Support same-index and adjacent-cell reads.
+  store and a circuit of Boolean source loads or constants combined by AND, OR
+  or XOR (including XOR with -1 for NOT). The destination must not alias any
+  source. Support same-index and adjacent-cell reads.
 - **Must:** pack cells in increasing bit order, 16 cells per word; preserve
   destination bits outside the loop, carry neighbor bits across word boundaries,
   and never access a word beyond the allocated packed array. Scalar reads return
@@ -73,8 +74,7 @@ loop iteration to compute one bit of information.
   external storage) untouched and preserve the final FOR counter.
 - **Should:** run only in the optimizing middle end, using ordinary integer IR
   so no SIMD or new runtime dependency is needed.
-- **Could:** generalize to larger Boolean circuits, 32-bit words and multi-plane
-  integer representations.
+- **Could:** generalize to 32-bit words and multi-plane integer representations.
 - **Won't:** change externally observable array ABIs or assume arbitrary
   INTEGER values are Boolean.
 
@@ -101,13 +101,14 @@ merge carries from neighboring words. The existing scalar bitset pass supplies
 the individual cell boundary conversions.
 
 Recognition also runs before the ordinary loop unrolling and induction passes,
-after promoting scalar slots and folding proven checks in candidate functions.
+after promoting scalar slots, applying configured integer recovery and folding
+proven checks in candidate functions.
 The source-level activation fixture requires two 1000-cell arrays to shrink to
 63 words on x86-32, x64, and the routed 8086 backend.
 
 The source-level tests compare the scalar oracle with executable output in both
-optimizer modes across the compiling dialects and the two flat native targets.
+optimizer modes across every advertised dialect and the two flat native targets.
 Actual pass activation from BASIC source, complete dialect/oracle validation,
-general Boolean circuits, multi-plane values, and safe layout ownership on other
+multi-plane integer values and safe layout ownership on other
 targets remain to be established. Unsupported cases retain their original
 representation.
