@@ -129,7 +129,7 @@ public static class TailRecursion {
   /// stops the walk rather than being reasoned about: its value depends on which edge arrived, and
   /// that is a question about the whole CFG rather than about this path.
   /// </summary>
-  private static IrRet? ReturnAfter(IrBasicBlock block) {
+  internal static IrRet? ReturnAfter(IrBasicBlock block) {
     var current = block;
     for (var hops = 0; hops < 8; ++hops) {
       switch (current.Terminator) {
@@ -149,10 +149,10 @@ public static class TailRecursion {
   }
 
   /// <summary>Whether the alloca's ADDRESS reaches anything but a load or a store through it.</summary>
-  private static bool Escapes(IrAlloca alloca)
+  internal static bool Escapes(IrAlloca alloca)
     => alloca.Users.Any(user => user switch {
       IrLoad load => !ReferenceEquals(load.Pointer, alloca),
-      IrStore store => !ReferenceEquals(store.Pointer, alloca),
+      IrStore store => !ReferenceEquals(store.Pointer, alloca) || ReferenceEquals(store.Value, alloca),
       _ => true,
     });
 }
