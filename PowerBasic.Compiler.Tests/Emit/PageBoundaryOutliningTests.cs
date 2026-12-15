@@ -71,6 +71,20 @@ public sealed class PageBoundaryOutliningTests {
     Assert.That(linked.Code, Is.EqualTo(baseline.Code));
   }
 
+  [TestCase(0, true)]
+  [TestCase(61428, false)] // baseline code + data is exactly 65536 bytes
+  public void Link_GivenLongerBranch_ThenAcceptsOnlyWithImageHeadroom(int dataLength, bool shouldOutline) {
+    var baseline = Link(3960, true, null, hotLength: 130, dataLength: dataLength);
+    var linked = Link(3960, true, Profile(), hotLength: 130, dataLength: dataLength);
+
+    Assert.Multiple(() => {
+      Assert.That(Order(linked), Is.EqualTo(shouldOutline ? new[] { 0, 2, 1 } : new[] { 0, 1, 2 }));
+      Assert.That(linked.Code.Length + linked.Data.Length, Is.LessThanOrEqualTo(65536));
+      if (!shouldOutline)
+        Assert.That(linked.Code, Is.EqualTo(baseline.Code));
+    });
+  }
+
   [Test]
   public void Profile_GivenZeroBoundarySize_ThenRejectsIt() {
     Assert.Throws<ArgumentOutOfRangeException>(() => _ = new PostLinkProfile { CodePageSize = 0 });
@@ -88,8 +102,8 @@ public sealed class PageBoundaryOutliningTests {
   private static int[] Order(LinkedImage image)
     => image.Fragments.OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId).ToArray();
 
-  private static LinkedImage Link(int mainSize, bool hotPath, PostLinkProfile? profile, int hotLength = 4) {
-    var main = new PbuFile { Name = "MAIN", Code = new byte[mainSize] };
+  private static LinkedImage Link(int mainSize, bool hotPath, PostLinkProfile? profile, int hotLength = 4, int dataLength = 0) {
+    var main = new PbuFile { Name = "MAIN", Code = new byte[mainSize], Data = new byte[dataLength] };
     byte[] caller = [
       0xB8, (byte)(hotPath ? 0 : 1), 0x00, 0x09, 0xC0, // MOV AX, value; OR AX, AX
       0xE8, 0, 0, // CALL Work
