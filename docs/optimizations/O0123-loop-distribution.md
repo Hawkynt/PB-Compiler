@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
+| **Source** | [`LoopDistribution`](../../PowerBasic.Compiler/Ir/Passes/LoopDistribution.cs) |
+| **Tests** | [`LoopDistributionTests`](../../PowerBasic.Compiler.Tests/Ir/LoopDistributionTests.cs), [`IrPassObservableEquivalenceTests`](../../PowerBasic.Compiler.Tests/Emit/IrPassObservableEquivalenceTests.cs), [`BackendDialectDifferentialTests`](../../PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs), [`LOOPDIST.BAS`](../../tests/diff/LOOPDIST.BAS) |
 | **Stage** | Mid-end |
 | **Related** | [O0062](O0062-loop-restructuring.md) (fusion — the inverse), [O0026](O0026-auto-vectorization.md), [O0172](O0172-loop-dependence-analysis.md) |
 
@@ -27,19 +29,17 @@ FOR i% = 0 TO 999
 NEXT
 ```
 
-## Today
+## Original motivating example
 
-Neither statement is optimized: the call blocks vectorization, pointer stepping
-and register residency for the whole body.
-
-## Planned
+An unknown call still prevents distribution: its effects cannot be proven independent.
+With a sufficient effect contract, the desired shape would be:
 
 ```basic
 FOR i% = 0 TO 999 : c%(i%) = a%(i%) + b%(i%) : NEXT     ' now vectorizable
 FOR i% = 0 TO 999 : CALL Log(c%(i%)) : NEXT
 ```
 
-## What it needs
+## Legality and cost requirements
 
 - **Dependence analysis** ([O0172](O0172-loop-dependence-analysis.md)):
   distribution is legal only if no dependence cycle spans the two halves, and
@@ -59,7 +59,7 @@ FOR i% = 0 TO 999 : CALL Log(c%(i%)) : NEXT
   exit phi edges. Require a single-entry, straight-line, constant-trip integer
   loop with a counter-only header and no additional loop-carried SSA state.
 - **Must:** reject unknown calls, observable I/O, device memory, traps, additional
-  entries/exits, and unknown pointer provenance. In particular the illustrative
+  entries/exits, and unknown pointer provenance or unproven fixed-object bounds. In particular the illustrative
   `Log` call above is not legal without a sufficiently precise effect contract.
 - **Should:** split two or more stores when a resulting partition has the
   two-load, word-operation shape useful to the packed vectorizer, or when
