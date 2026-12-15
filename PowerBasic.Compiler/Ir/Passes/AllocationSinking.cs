@@ -14,7 +14,9 @@ public static class AllocationSinking {
   /// <summary>Sinks qualifying allocations; returns the number moved.</summary>
   public static int Run(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
-    if (fn.Entry is null || fn.HasErrorHandler || fn.HasInlineAsm || HasHeapObserver(fn))
+    if (fn.Entry is null || fn.HasErrorHandler || fn.HasInlineAsm
+        || !fn.AllInstructions.OfType<IrCall>().Any(call => ReleaseName(call) is not null)
+        || HasHeapObserver(fn))
       return 0;
 
     var dominators = IrDominators.Build(fn)!;
@@ -43,9 +45,12 @@ public static class AllocationSinking {
   private static bool TrySink(IrBasicBlock source, IrCall allocation, IrDominators dom,
       IrPostDominators postDom, HashSet<IrBasicBlock> addressTaken) {
     var releaseName = ReleaseName(allocation);
-    if (releaseName is null || allocation.Type != IrType.Ptr)
+    if (releaseName is null)
       return false;
     var isArray = releaseName != _FREE;
+    if (isArray ? allocation.Type != IrType.Ptr && allocation.Type != IrType.FarPtr
+                : allocation.Type != IrType.Ptr)
+      return false;
     IrValue? consumedInput = null;
     if (IsSubstring(allocation) && allocation.GetOperand(1) is not IrNullPtr) {
       consumedInput = allocation.GetOperand(1);
@@ -69,7 +74,7 @@ public static class AllocationSinking {
     var readers = new HashSet<IrInstruction>();
     if (!CollectReaders(allocation, free, isArray, readers) || readers.Count == 0)
       return false;
-    var useBlocks = readers.SelectMany(reader => UseBlocks(reader, allocation)).Distinct().ToArray();
+    var useBlocks = readers.Select(reader => reader.Parent).Distinct().ToArray();
     if (useBlocks.Length == 0 || useBlocks.Any(block => block is null || !region.Contains(block)
                                                        || ReferenceEquals(block, merge)))
       return false;
@@ -232,7 +237,7 @@ public static class AllocationSinking {
     => call.Callee is IrFunction { Name: "rt_str_left" or "rt_str_right" or "rt_str_mid" or "rt_str_mid2" };
 
   private static bool IsUniqueOwnedInput(IrValue value)
-    => value.Users.Count == 1
+    => value.Type == IrType.Ptr && value.Users.Count == 1
       && value is IrCall { Callee: IrFunction { IsDeclaration: true, Name:
         "rt_str_const" or "rt_str_dup" or "rt_str_chr" or "rt_str_space" or "rt_str_string" } };
 
@@ -275,16 +280,6 @@ public static class AllocationSinking {
         return false;
     }
     return true;
-  }
-
-  private static IEnumerable<IrBasicBlock?> UseBlocks(IrInstruction reader, IrValue allocation) {
-    if (reader is not IrPhi phi) {
-      yield return reader.Parent;
-      yield break;
-    }
-    for (var i = 0; i < phi.IncomingBlocks.Count; ++i)
-      if (ReferenceEquals(phi.GetOperand(i), allocation))
-        yield return phi.IncomingBlocks[i];
   }
 
   private static bool IsStringReader(IrInstruction user, IrValue value)
