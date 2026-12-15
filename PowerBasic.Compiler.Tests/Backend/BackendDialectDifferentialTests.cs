@@ -25,9 +25,11 @@ public sealed class BackendDialectDifferentialTests {
 
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
-  private static SemanticModel Bind(Dialect dialect) {
+  private static SemanticModel Bind(Dialect dialect) => Bind(dialect, _portableProgram);
+
+  private static SemanticModel Bind(Dialect dialect, string source) {
     var model = Binder.Bind(
-      Parser.Parse(Lexer.Tokenize(_portableProgram, "T.BAS", dialect), "T.BAS", dialect),
+      Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect),
       dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
@@ -52,6 +54,36 @@ public sealed class BackendDialectDifferentialTests {
     Assert.Multiple(() => {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenExactTripCountBoundaries_ThenBothOptimizerModesPrintIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 32760 TO 32765 STEP 3
+      20 PRINT I%
+      30 NEXT I%
+      40 PRINT I%
+      50 FOR J% = -32760 TO -32765 STEP -3
+      60 PRINT J%
+      70 NEXT J%
+      80 PRINT J%
+      90 FOR K% = 5 TO 1 STEP 2
+      100 PRINT K%
+      110 NEXT K%
+      120 PRINT K%
+      130 END
+      """;
+    var faithful = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var before = Cpu8086.Run(faithful.EmitExecutable());
+    var after = Cpu8086.Run(optimized.EmitExecutable());
+    Assert.Multiple(() => {
+      Assert.That(faithful.Errors, Is.Empty);
+      Assert.That(optimized.Errors, Is.Empty);
+      Assert.That(before.ExitCode, Is.Zero);
+      Assert.That(after.ExitCode, Is.Zero);
+      Assert.That(after.Output, Is.EqualTo(before.Output));
     });
   }
 }
