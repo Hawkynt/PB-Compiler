@@ -5,13 +5,14 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <summary>
 /// O0309 — speculative integer narrowing. A cheap loop-invariant scalar range guard versions a
 /// canonical loop into a narrow fast path and the untouched wide loop as its fallback.
+/// Indexed loads instead guard the already-read element at its multiply.
 /// </summary>
 public static class SpeculativeIntegerNarrowing {
 
   private const int _MAX_INSTRUCTIONS = 96;
   private const int _MAX_GUARDS = 2;
 
-  /// <summary>Versions at most one loop; the pass manager's fixpoint reaches further candidates.</summary>
+  /// <summary>Versions at most one loop or indexed multiply; the fixpoint reaches further candidates.</summary>
   public static int Run(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
     if (fn.Entry is null || fn.HasErrorHandler || fn.HasInlineAsm
@@ -420,6 +421,10 @@ public static class SpeculativeIntegerNarrowing {
 
   private static void GuardIndexedMultiply(
       IrFunction fn, IrBasicBlock block, IrBinary product, IrLoad load, IrRangeAnalysis ranges) {
+    var checks = new List<IrValue>();
+    AppendGuardChecks([load], block, product, ranges, checks);
+    var guard = CombineChecks(block, product, checks);
+
     var fast = fn.CreateBlock("narrow.element.fast");
     var slow = fn.CreateBlock("narrow.element.slow");
     var continuation = fn.CreateBlock("narrow.element.cont");
@@ -434,9 +439,6 @@ public static class SpeculativeIntegerNarrowing {
       foreach (var phi in successor.Phis)
         phi.RenameIncomingBlock(block, continuation);
 
-    var checks = new List<IrValue>();
-    AppendGuardChecks([load], block, product, ranges, checks);
-    var guard = CombineChecks(block, product, checks);
     block.Remove(product);
     block.Append(new IrCondBr(guard, fast, slow));
 
