@@ -132,4 +132,42 @@ public sealed class FactProvenRemainderTests {
 
     Assert.That(ret.Value, Is.TypeOf<IrConstantInt>().With.Property("Value").EqualTo(0L));
   }
+
+  [Test]
+  public void Fold_GivenSignExtendedTruthValue_ThenAmbiguousSignedResidueRemains() {
+    var type = IrType.I16;
+    var x = new IrArgument(IrType.I1, 0, "x");
+    var function = new IrFunction("f", type, [x]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var product = builder.Binary(IrBinaryOp.Mul, builder.SExt(x, type),
+      new IrConstantInt(type, 10));
+    var dividend = builder.Binary(IrBinaryOp.Add, product, new IrConstantInt(type, 2));
+    var remainder = builder.Binary(IrBinaryOp.SRem, dividend, new IrConstantInt(type, 5));
+    var ret = builder.Ret(remainder);
+
+    KnownBitsSimplify.Run(function);
+
+    // BASIC true is -1 after sign extension, so the two possible remainders are -3 and 2.
+    Assert.That(ret.Value, Is.SameAs(remainder));
+  }
+
+  [Test]
+  public void Fold_GivenAnObservableCallOperand_ThenDeadCodeEliminationKeepsTheCall() {
+    var type = IrType.I16;
+    var function = new IrFunction("f", type, []);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var observe = new IrFunction("observe", type, []);
+    var call = builder.Call(type, observe);
+    var bounded = builder.And(call, new IrConstantInt(type, 255));
+    var product = builder.Binary(IrBinaryOp.Mul, bounded, new IrConstantInt(type, 10));
+    var ret = builder.Ret(builder.Binary(IrBinaryOp.SRem, product, new IrConstantInt(type, 5)));
+
+    KnownBitsSimplify.Run(function);
+    Dce.Run(function);
+
+    Assert.Multiple(() => {
+      Assert.That(ret.Value, Is.TypeOf<IrConstantInt>().With.Property("Value").EqualTo(0L));
+      Assert.That(call.Parent, Is.Not.Null);
+    });
+  }
 }
