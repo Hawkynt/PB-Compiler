@@ -89,7 +89,7 @@ public static partial class PostLinkLayoutRewriter {
       foreach (var member in right)
         owners[member] = left;
     }
-    return owners.Values.Distinct(ReferenceEqualityComparer.Instance)
+    return owners.Values.Distinct()
       .OrderBy(chain => chain.Min()).SelectMany(chain => chain).ToArray();
   }
 
