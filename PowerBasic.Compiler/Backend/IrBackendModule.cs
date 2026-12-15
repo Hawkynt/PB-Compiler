@@ -92,7 +92,8 @@ public sealed class IrBackendModule {
       IrMiddleEndPipeline.RunNativeModule(module, options.Optimize, options.OptimizeForSpeed,
         options.OptimizeForSize, minimumIntegerStorageBits: 16,
         recoverIntegerArithmetic: options.RecoverIntegerArithmetic,
-        legalizeQwords: options.Target == IrBackendTarget.X86_16);
+        legalizeQwords: options.Target == IrBackendTarget.X86_16,
+        enableWordFill: options.Target == IrBackendTarget.X86_16);
     else {
       declinedBecause = $"target '{options.Target}' has no emitter yet";
       return null;

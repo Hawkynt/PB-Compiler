@@ -54,5 +54,28 @@ public sealed partial class DosRuntime {
     asm.Stosb();
     asm.Pop(Reg.ES);
     asm.Ret();
+
+    // BX:DI is the destination, AX the full word pattern, CX the word count.
+    asm.MarkLabel("rt_memfill16");
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Reg.BX);
+    asm.Cld();
+    if (this.Use32BitFastPath) {
+      var even = asm.DefineLabel();
+      asm.Mov(Reg.DX, Reg.AX);
+      asm.Shl(Reg.EAX, 16);
+      asm.Mov(Reg.AX, Reg.DX);
+      asm.Shr(Reg.CX, 1);
+      asm.Rep();
+      asm.Stosd();
+      asm.Jnc(even);
+      asm.Stosw();
+      asm.MarkLabel(even);
+    } else {
+      asm.Rep();
+      asm.Stosw();
+    }
+    asm.Pop(Reg.ES);
+    asm.Ret();
   }
 }

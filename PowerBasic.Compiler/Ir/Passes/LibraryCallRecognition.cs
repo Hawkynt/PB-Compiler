@@ -6,7 +6,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// byte per iteration, unit positive stride, no extra effects, and memcpy only when distinct storage
 /// objects prove non-overlap.
 /// </summary>
-public static class LibraryCallRecognition {
+public static partial class LibraryCallRecognition {
 
   private const string _MEMCPY = "llvm.memcpy.p0.p0.i32";
   private const string _MEMSET = "llvm.memset.p0.i32";
