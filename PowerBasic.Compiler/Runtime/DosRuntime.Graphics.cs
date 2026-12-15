@@ -183,6 +183,26 @@ public sealed partial class DosRuntime {
       asm.MarkLabel(begin);
     }
 
+    // Angles lie on a circle, not an ordered interval. Unwrap an end
+    // preceding the start for the nonnegative, bounded angle domain.
+    {
+      var ordered = asm.DefineLabel();
+      foreach (var cell in new[] { "rt_gastart", "rt_gaend" }) {
+        asm.Mov(Reg.AX, Mem.Word(asm.Lbl(cell), 6));
+        asm.Cmp(Reg.AX, (Imm)0x401A); // 6.5, includes single-precision 2*pi
+        asm.Jae(ordered);
+      }
+      asm.Fld(Mem.Qword(asm.Lbl("rt_gastart")));
+      asm.Fcomp(Mem.Qword(asm.Lbl("rt_gaend")));
+      asm.FstswAx();
+      asm.Sahf();
+      asm.Jbe(ordered);
+      asm.Fld(Mem.Qword(asm.Lbl("rt_gaend")));
+      asm.Fadd(Mem.Qword(asm.Lbl("rt_arc_turn")));
+      asm.Fstp(Mem.Qword(asm.Lbl("rt_gaend")));
+      asm.MarkLabel(ordered);
+    }
+
     // QuickBASIC's CIRCLE aspect ratio specifies y-radius/x-radius:
     // for aspect > 1 the supplied radius is the Y radius, not the X
     // radius. Preserve the existing x=r, y=r*aspect interpretation for
@@ -315,7 +335,18 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_gay")));
     asm.Call(plotArcPixel);
 
+    // Clamp the final step to the endpoint instead of skipping its pixel.
+    asm.Fcom(Mem.Qword(asm.Lbl("rt_gaend")));
+    asm.FstswAx();
+    asm.Sahf();
+    asm.Jae(done);
     asm.Fadd(Mem.Qword(asm.Lbl("rt_gastep")));
+    asm.Fcom(Mem.Qword(asm.Lbl("rt_gaend")));
+    asm.FstswAx();
+    asm.Sahf();
+    asm.Jbe(loop);
+    asm.Fstp(St.St0);
+    asm.Fld(Mem.Qword(asm.Lbl("rt_gaend")));
     asm.Jmp(loop);
 
     asm.MarkLabel(done);
@@ -349,6 +380,8 @@ public sealed partial class DosRuntime {
       asm.Db(0);
     }
 
+    asm.MarkLabel("rt_arc_turn");
+    asm.Dq(Math.PI * 2);
     asm.MarkLabel("rt_arc_tall");
     asm.Db(0);
     foreach (var cell in new[] { "rt_gax", "rt_gay" }) {
