@@ -60,7 +60,8 @@ public sealed partial class CodeGenerator {
        && !function.Name.Equals("main", StringComparison.OrdinalIgnoreCase)
        && !this.IsBackendSemanticMerge(function.Name)
        && !model.ProcedureList.Any(procedure =>
-         procedure.Name.Equals(function.Name, StringComparison.OrdinalIgnoreCase));
+         (!this._closedLto || !procedure.IsExternal)
+         && procedure.Name.Equals(function.Name, StringComparison.OrdinalIgnoreCase));
 
   /// <summary>
   /// Selects and allocates every generated definition before source-procedure call-graph pruning. They

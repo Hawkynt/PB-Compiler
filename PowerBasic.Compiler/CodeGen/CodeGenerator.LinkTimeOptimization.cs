@@ -14,17 +14,28 @@ public sealed partial class CodeGenerator {
   private void PrepareLinkTimeInputs(IReadOnlyList<PbuFile> units, IReadOnlyList<PblFile> libraries,
       IReadOnlyList<Emit.Omf.OmfLibrary> omfLibraries) {
     this._linkTimeUnits = [];
+    this._semanticLinker = null;
     this._linkTimeArchiveMembers.Clear();
     var candidates = units.Concat(libraries.SelectMany(library => library.Units)).ToArray();
     // The binary linker is the authority on mixed-language resolution (including decorated names).
-    if (!this.Optimize || omfLibraries.Count != 0 || candidates.Any(unit => unit.Foreign))
+    if (!this.Optimize || this.PostLinkProfile is not null || omfLibraries.Count != 0
+        || candidates.Any(unit => unit.Foreign))
       return;
     this._linkTimeUnits = candidates;
     this._linkTimeArchiveMembers = libraries.SelectMany(library => library.Units)
       .ToHashSet<PbuFile>(ReferenceEqualityComparer.Instance);
+    this.PrepareClosedLink(units, libraries);
   }
 
   private void CaptureLinkTimeIr(IrModule module) {
+    if (this.CanCaptureCompleteUnit(module)) {
+      try {
+        this._unitLinkTimeIr = IrUnitFile.Write(module);
+        return;
+      } catch (NotSupportedException) {
+        // A unit must still be usable natively when an instruction has no persistence encoding.
+      }
+    }
     var names = model.ProcedureList.Where(proc => !proc.IsExternal && IsSemanticLeafSignature(proc))
       .Select(IrLowering.IrNameOf);
     this._unitLinkTimeIr = IrLinkTimeInlining.Capture(module, names);
@@ -44,6 +55,13 @@ public sealed partial class CodeGenerator {
       if (summary is null || summary.EffectiveDialect != module.EffectiveDialect
           || summary.Dialect != module.Dialect)
         continue;
+      // Complete snapshots still contain memory-form locals; derive a leaf summary for mixed links.
+      if (summary.FindFunction("main") is not null) {
+        var bytes = IrLinkTimeInlining.Capture(summary, [declaration.Name]);
+        if (bytes.Length == 0)
+          continue;
+        summary = IrUnitFile.Read(bytes);
+      }
       var leaf = summary.Functions.FirstOrDefault(f => f.Name.Equals(declaration.Name,
         StringComparison.OrdinalIgnoreCase));
       if (leaf is not null && IrLinkTimeInlining.TryImport(declaration, leaf))

@@ -239,17 +239,23 @@ public sealed partial class CodeGenerator {
         this._backendDeclines.Add((proc.Name, "lowering: " + (moduleDeclinedBecause ?? "the module did not lower to IR")));
       return this._backendProcs;
     }
+    this._closedLto = false;
     if (this._isUnit)
       this.CaptureLinkTimeIr(module);
-    else if (this.Optimize)
-      this.ImportLinkTimeIr(module);
+    else if (this.Optimize) {
+      if (this.TryClosedLink(module) is { } linked) {
+        this._closedLto = true;
+        module = linked;
+      } else
+        this.ImportLinkTimeIr(module);
+    }
     this._backendModule = module;
     // Whether the middle end may change a SOURCE procedure's ABI. It may only do so when every call
     // to that procedure is built from THIS module. A $COMPILE UNIT exports its procedures to callers
     // that are not here at all, and a linked object may DECLARE one of ours. Either case means the IR
     // does not own the ABI.
     module.OwnsProcedureAbi = !this._backendAbiRewriteDenied
-      && !this._isUnit && !this._allowExternalCalls
+      && !this._isUnit && (!this._allowExternalCalls || this._closedLto)
       && model.ProcedureList.All(p => p.IsExternal || p.Body is null
         || module.FindFunction(Ir.IrLowering.IrNameOf(p)) is { IsDeclaration: false });
     // The routed path honours the optimizer flag like every other part of the compiler. Without this
@@ -1026,6 +1032,8 @@ public sealed partial class CodeGenerator {
   private static readonly Asm.Mem _ProbeCell = Asm.Mem.Word(0);
 
   private Asm.Mem? ResolveDataCell(string name, bool materialize) {
+    if (this.ResolveImportedCell(name, materialize) is { } imported)
+      return imported;
     if (name.StartsWith("g.", System.StringComparison.Ordinal)) {
       var sourceName = name[2..];
       if (model.ModuleVariables.TryGetValue(sourceName, out var exact))
