@@ -34,7 +34,7 @@ public static class StaticSearchRecognition {
       if (function.HasErrorHandler || function.HasInlineAsm)
         continue;
       foreach (var header in function.Blocks.ToList()) {
-        if (header.Parent is null || CountedLoop.Match(function, header) is not { } loop
+        if (header.Parent is null || CountedLoop.Match(function, header, allowNonnegativeUnsigned: true) is not { } loop
             || !TryMatch(function, loop, out var search))
           continue;
         var ordered = search.Record is not null || StrictlySorted(search.Keys);

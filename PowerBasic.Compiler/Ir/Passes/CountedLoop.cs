@@ -28,7 +28,11 @@ internal sealed record CountedLoop(
   private const int _MAX_SIMULATED = 1 << 20;
 
   /// <summary>Recognizes the loop headed by <paramref name="header"/>, or null when it is not one.</summary>
-  public static CountedLoop? Match(IrFunction fn, IrBasicBlock header) {
+  public static CountedLoop? Match(IrFunction fn, IrBasicBlock header)
+    => Match(fn, header, false);
+
+  /// <summary>Optionally admits unsigned predicates within a proven nonnegative signed range.</summary>
+  public static CountedLoop? Match(IrFunction fn, IrBasicBlock header, bool allowNonnegativeUnsigned) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp test } branch)
       return null;
 
@@ -44,7 +48,7 @@ internal sealed record CountedLoop(
     if (preheader is null)
       return null;
 
-    if (TripCount(header, test, preheader, latch) is not { } trips || trips == 0)
+    if (TripCount(header, test, preheader, latch, allowNonnegativeUnsigned) is not { } trips || trips == 0)
       return null;
 
     return new(header, preheader, latch, exit, region, test, (IrPhi)test.Lhs, trips);
@@ -193,7 +197,8 @@ internal sealed record CountedLoop(
   /// all have to agree, and a formula that is right for three of the four is a formula that produces
   /// a plausible wrong count.
   /// </summary>
-  private static long? TripCount(IrBasicBlock header, IrCmp test, IrBasicBlock preheader, IrBasicBlock latch) {
+  private static long? TripCount(IrBasicBlock header, IrCmp test, IrBasicBlock preheader,
+      IrBasicBlock latch, bool allowNonnegativeUnsigned) {
     if (test.Lhs is not IrPhi counter || !ReferenceEquals(counter.Parent, header))
       return null;
     if (test.Rhs is not IrConstantInt limit)
@@ -204,11 +209,30 @@ internal sealed record CountedLoop(
         || !ReferenceEquals(next.Lhs, counter) || next.Rhs is not IrConstantInt step || step.Value == 0)
       return null;
 
+    var predicate = test.Pred;
+    var unsigned = predicate is IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge;
+    if (unsigned) {
+      // Signed and unsigned ordering agree only while the sign bit is clear.
+      if (!allowNonnegativeUnsigned || init.Value < 0 || limit.Value < 0
+          || Truncate(counter.Type, init.Value) != init.Value
+          || Truncate(counter.Type, limit.Value) != limit.Value)
+        return null;
+      predicate = predicate switch {
+        IrCmpPred.Ult => IrCmpPred.Slt,
+        IrCmpPred.Ule => IrCmpPred.Sle,
+        IrCmpPred.Ugt => IrCmpPred.Sgt,
+        _ => IrCmpPred.Sge,
+      };
+    }
+
     var value = init.Value;
     for (long trips = 0; trips <= _MAX_SIMULATED; ++trips) {
-      if (!Holds(test.Pred, value, limit.Value))
+      if (!Holds(predicate, value, limit.Value))
         return trips;
-      var advanced = Truncate(counter.Type, unchecked(value + step.Value));
+      var exact = unchecked(value + step.Value);
+      var advanced = Truncate(counter.Type, exact);
+      if (unsigned && (advanced < 0 || advanced != exact))
+        return null;
       if (advanced == value)
         return null;                               // standing still: not a counted loop
       value = advanced;
