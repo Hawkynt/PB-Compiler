@@ -63,14 +63,14 @@ public sealed class RangeComparisonFoldingTests {
     AssertResult(ret, comparison, expected);
   }
 
-  [TestCase(24, 0)]
-  [TestCase(20, -1)]
+  [TestCase(14, 0)]
+  [TestCase(10, -1)]
   public void Fold_GivenASelectOfMultiples_WhenCompared_ThenTheCommonCongruenceSurvives(
       int candidate, int expected) {
     var condition = new IrArgument(IrType.I1, 0, "condition");
     var function = new IrFunction("f", IrType.I1, [condition]);
     var builder = new IrBuilder(function.CreateBlock("entry"));
-    var selected = builder.Select(condition, new IrConstantInt(IrType.I16, 20),
+    var selected = builder.Select(condition, new IrConstantInt(IrType.I16, 10),
       new IrConstantInt(IrType.I16, 30));
     var comparison = builder.Cmp(IrCmpPred.Eq, selected, new IrConstantInt(IrType.I16, candidate));
     var ret = builder.Ret(comparison);
@@ -91,6 +91,31 @@ public sealed class RangeComparisonFoldingTests {
     var product = builder.Mul(bounded, new IrConstantInt(IrType.I16, 10));
     var truncated = builder.Trunc(product, IrType.I8); // 26 * 10 wraps to 4.
     var comparison = builder.Cmp(IrCmpPred.Eq, truncated, new IrConstantInt(IrType.I8, candidate));
+    var ret = builder.Ret(comparison);
+
+    RangeCheckElim.Run(function);
+
+    AssertResult(ret, comparison, expected);
+  }
+
+  [TestCase(14, 0)]
+  [TestCase(10, -1)]
+  public void Fold_GivenPhiInputsWithACommonCongruence_WhenCompared_ThenTheCommonFactSurvives(
+      int candidate, int expected) {
+    var condition = new IrArgument(IrType.I1, 0, "condition");
+    var function = new IrFunction("f", IrType.I1, [condition]);
+    var entry = function.CreateBlock("entry");
+    var left = function.CreateBlock("left");
+    var right = function.CreateBlock("right");
+    var join = function.CreateBlock("join");
+    new IrBuilder(entry).CondBr(condition, left, right);
+    new IrBuilder(left).Br(join);
+    new IrBuilder(right).Br(join);
+    var builder = new IrBuilder(join);
+    var phi = builder.Phi(IrType.I16);
+    phi.AddIncoming(new IrConstantInt(IrType.I16, 10), left);
+    phi.AddIncoming(new IrConstantInt(IrType.I16, 30), right);
+    var comparison = builder.Cmp(IrCmpPred.Eq, phi, new IrConstantInt(IrType.I16, candidate));
     var ret = builder.Ret(comparison);
 
     RangeCheckElim.Run(function);
