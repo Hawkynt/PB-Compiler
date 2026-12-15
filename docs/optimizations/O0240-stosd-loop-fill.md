@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Verification pending |
+| **Status** | ✅ Implemented on the IR path |
 | **Stage** | IR middle end / DOS runtime |
 | **Source** | `Ir/Passes/LibraryCallRecognition.WordFill.cs`, `Backend/RuntimeAbi.cs`, `Runtime/DosRuntime.Memory.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80386` or later |
