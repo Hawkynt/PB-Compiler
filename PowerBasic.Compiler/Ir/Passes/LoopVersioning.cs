@@ -736,13 +736,11 @@ public static class LoopVersioning {
     foreach (var check in loop.OverflowChecks)
       SpecializeFalse(fastBlocks, check.Branch);
 
-    ApplyMemoryFacts(loop.Memory, fastValues);
-
     var anchor = loop.Preheader.Terminator!;
     var guard = BuildGuard(loop, anchor);
 
     loop.Preheader.Remove(anchor);
-    loop.Preheader.Append(new IrCondBr(guard, fastHeader, loop.Header));
+    var chooser = loop.Preheader.Append(new IrCondBr(guard, fastHeader, loop.Header));
 
     foreach (var phi in exitPhis) {
       var fallbackValue = phi.IncomingFrom(loop.Header)!;
@@ -762,6 +760,7 @@ public static class LoopVersioning {
           user.ReplaceOperand(value, joined);
     }
 
+    ApplyMemoryFacts(loop.Memory, fastValues, chooser, fastBlocks.Values);
     return true;
   }
 
@@ -775,16 +774,16 @@ public static class LoopVersioning {
 
   private static void ApplyMemoryFacts(
       MemoryPlan? plan,
-      IReadOnlyDictionary<IrValue, IrValue> fastValues) {
+      IReadOnlyDictionary<IrValue, IrValue> fastValues,
+      IrCondBr chooser,
+      IEnumerable<IrBasicBlock> blocks) {
     if (plan is null)
       return;
+    var scope = new LoopVersioningMemoryFacts.Scope(chooser, blocks);
     foreach (var root in plan.Roots)
       foreach (var access in root.Accesses)
-        if (fastValues.GetValueOrDefault(access.Instruction) is IrInstruction clone) {
-          LoopVersioningMemoryFacts.SetNoAliasGroup(clone, root.Group);
-          if (root.Alignment > 1)
-            LoopVersioningMemoryFacts.SetAlignment(clone, root.Alignment);
-        }
+        if (fastValues.GetValueOrDefault(access.Instruction) is IrInstruction clone)
+          LoopVersioningMemoryFacts.Set(clone, scope, root.Group, root.Alignment);
   }
 
   private static IEnumerable<WidthProof> WidthProofs(Loop loop) {
