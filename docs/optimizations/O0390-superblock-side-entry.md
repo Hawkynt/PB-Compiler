@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Layout + mid-end |
+| **Source** | `Ir/Passes/SuperblockFormation.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Gate** | Optimizing SPEED, final one-shot sweep |
+| **Verified by** | `SuperblockFormationTests`; existing dialect and oracle batteries (execution pending) |
 | **Related** | [O0106](O0106-trace-formation.md), [O0389](O0389-hot-trace-layout.md), [O0392](O0392-hot-code-duplication.md) |
 
 ## The idea
