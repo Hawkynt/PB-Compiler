@@ -89,7 +89,18 @@ destination must remain a loop because it may propagate previously stored bytes.
 Identical addresses remain unchanged. No general overlapping pointer contract is
 introduced for the DOS runtime.
 
-Should: recognize bounded length/search and exact math idioms; retain the original loops whenever
+Must: recognize a bounded byte scan that exits at the first matching byte or
+returns the end index on exhaustion. The result is the original induction
+index (including its initial offset), not a one-based position or a pointer.
+Zero as the needle is the bounded `strlen` (`strnlen`) case; any invariant byte
+is a linear search (`memchr`) case. The runtime accepts a proven range and
+returns the relative index or the supplied length. Require a limit within the
+signed 16-bit index range used by all targets, no other observable instructions,
+and no externally visible loop value other than the index. Empty scans remain
+unchanged, as do missing bounds proofs, side entrances and extra exits. The DOS
+kernel uses `REPNE SCASB`, C uses `memchr`, and portable targets share a byte loop.
+
+Should: recognize exact math idioms; retain the original loops whenever
 their runtime contracts or proofs are unavailable. Could: extend the affine
 address matcher to additional equivalent shapes. Won't: speculate about raw
 pointers, remove bounds checks, or approximate floating results.
