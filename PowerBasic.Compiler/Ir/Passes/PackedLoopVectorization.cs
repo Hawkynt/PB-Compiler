@@ -156,7 +156,7 @@ public static class PackedLoopVectorization {
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
     var stores = body.Instructions.OfType<IrStore>().ToList();
-    if (stores is not [var store] || MatchOperation(store.Value) is not { } operation
+    if (stores is not [var store] || store.IsPackedMode13Write || MatchOperation(store.Value) is not { } operation
         || operation.Left is not IrLoad left || left.IsDeviceRead
         || !ReferenceEquals(left.Parent, body)
         || body.Instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
@@ -165,7 +165,8 @@ public static class PackedLoopVectorization {
     foreach (var instruction in body.Instructions) {
       if (ReferenceEquals(instruction, store) || instruction is IrBr)
         continue;
-      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp or IrSelect))
+      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp or IrSelect)
+          || !IrEffects.ForInstruction(instruction).CanDiscard)
         return null;
       // nothing computed in the loop may be read after it
       if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, counter)))
@@ -196,7 +197,8 @@ public static class PackedLoopVectorization {
     } else {
       // An SSA value defined before the loop is stable even if the original variable is mutable.
       if (elementBytes != 2 || operation.IsSelection || operation.Right is not (IrConstantInt or IrArgument)
-          && !(operation.Right is IrInstruction invariant && ReferenceEquals(invariant.Parent, preheader)))
+          && !(operation.Right is IrInstruction { Parent: { } definition }
+            && !ReferenceEquals(definition, header) && !ReferenceEquals(definition, body)))
         return null;
       scalar = operation.Right;
       kernel += "_scalar";
@@ -352,6 +354,7 @@ public static class PackedLoopVectorization {
       if (instruction is IrBr)
         continue;
       if (instruction is not (IrLoad or IrBinary or IrCast or IrGep)
+          || !IrEffects.ForInstruction(instruction).CanDiscard
           || instruction is IrLoad && !ReferenceEquals(instruction, load)
           || instruction.Users.Any(user => !ReferenceEquals(user.Parent, body)
             && !ReferenceEquals(user, counter) && !ReferenceEquals(user, accumulator)))
@@ -447,7 +450,8 @@ public static class PackedLoopVectorization {
     foreach (var instruction in body.Instructions) {
       if (instruction is IrCondBr)
         continue;
-      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp))
+      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp)
+          || !IrEffects.ForInstruction(instruction).CanDiscard)
         return null;
       if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, store)
             && !ReferenceEquals(user.Parent, latch)))
