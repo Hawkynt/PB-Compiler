@@ -142,4 +142,42 @@ public sealed class CallSiteCloningTests {
       Assert.That(IrVerifier.Verify(function), Is.Empty);
     Assert.That(CallSiteCloning.Run(module), Is.Zero);
   }
+
+  [Test]
+  public void Range_GivenDistinctConstantLoopBounds_ThenSpecializeEachAndKeepUnknownGeneral() {
+    var module = new IrModule("t") { OwnsProcedureAbi = true };
+    var n = new IrArgument(IrType.I16, 0, "n");
+    var callee = module.AddFunction(new IrFunction("count", IrType.I16, [n]));
+    var start = callee.CreateBlock("entry");
+    var loop = callee.CreateBlock("loop");
+    var done = callee.CreateBlock("done");
+    start.Append(new IrBr(loop));
+    var i = loop.AppendPhi(new IrPhi(IrType.I16));
+    var next = loop.Append(new IrBinary(IrBinaryOp.Add, i, new IrConstantInt(IrType.I16, 1)));
+    var condition = loop.Append(new IrCmp(IrCmpPred.Slt, next, n));
+    loop.Append(new IrCondBr(condition, loop, done));
+    i.AddIncoming(new IrConstantInt(IrType.I16, 0), start);
+    i.AddIncoming(next, loop);
+    done.Append(new IrRet(next));
+
+    var unknown = new IrArgument(IrType.I16, 0, "unknown");
+    var caller = module.AddFunction(new IrFunction("main", IrType.Void, [unknown]));
+    var entry = caller.CreateBlock("entry");
+    var small = entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.I16, 3)]));
+    var big = entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.I16, 30000)]));
+    var general = entry.Append(new IrCall(IrType.I16, callee, [unknown]));
+    entry.Append(new IrRet());
+
+    Assert.That(CallSiteCloning.Run(module), Is.EqualTo(2));
+    Assert.That(general.Callee, Is.SameAs(callee));
+    Assert.That(small.Callee, Is.Not.SameAs(big.Callee));
+    Assert.That(small.Callee, Is.Not.SameAs(callee));
+    foreach (var call in new[] { small, big }) {
+      var clone = (IrFunction)call.Callee;
+      var comparison = clone.AllInstructions.OfType<IrCmp>().Single();
+      Assert.That(((IrConstantInt)comparison.Rhs).Value, Is.EqualTo(((IrConstantInt)call.Args.Single()).Value));
+    }
+    foreach (var function in module.Functions)
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
 }
