@@ -6,11 +6,22 @@ public static partial class PackedLoopVectorization {
     IrBasicBlock[] Bodies, IrPhi Counter, IrPhi Accumulator, IrValue Initial, Element A, long Key,
     long Trip, long ExitValue);
 
-  private sealed record CountShape(IrBasicBlock Latch, IrBasicBlock[] Bodies, IrCmp Condition, IrValue Update);
+  private sealed record CountPredicate(IrLoad Load, ushort Key);
 
-  /// <summary>A loop-carried word count incremented exactly once for each matching lane.</summary>
+  // The count update is an affine function of the incoming accumulator, modulo one word.
+  private readonly record struct CountDelta(ushort Scale, ushort Offset) {
+    public CountDelta Plus(CountDelta other, bool subtract) => new(
+      unchecked((ushort)(this.Scale + (subtract ? -other.Scale : other.Scale))),
+      unchecked((ushort)(this.Offset + (subtract ? -other.Offset : other.Offset))));
+  }
+
+  /// <summary>
+  /// A loop-carried word count incremented exactly once for each matching lane. Prove the update
+  /// for both outcomes of one equality, independently of whether scalar cleanup left a diamond,
+  /// forwarded a phi, or turned the conditional into arithmetic/selects.
+  /// </summary>
   private static CountLoop? MatchCount(IrFunction function, IrBasicBlock header) {
-    if (header.Terminator is not IrCondBr { Condition: IrCmp bound } branch
+    if (header.Terminator is not IrCondBr { Condition: IrCmp bound }
         || header.Phis.ToList() is not [var first, var second] || header.Instructions.Count != 4
         || !ReferenceEquals(header.Instructions[2], bound)
         || bound.Lhs is not IrPhi counter || counter.Type != IrType.I16
@@ -19,90 +30,149 @@ public static partial class PackedLoopVectorization {
         || !ReferenceEquals(counter, first) && !ReferenceEquals(counter, second))
       return null;
     var accumulator = ReferenceEquals(counter, first) ? second : first;
-    if (accumulator.Type != IrType.I16 || MatchCountBody(branch.IfTrue, header, accumulator) is not { } shape)
-      return null;
-    IrBasicBlock[] blocks = [header, .. shape.Bodies];
-    if (blocks.Distinct().Count() != blocks.Length || blocks.Contains(branch.IfFalse)
-        || blocks.Any(function.AddressTakenBlocks().Contains)
-        || branch.IfTrue.Predecessors.Count() != 1
-        || bound.Users.Any(user => !ReferenceEquals(user, branch)))
-      return null;
-    var predecessors = header.Predecessors.ToList();
-    if (predecessors.Count != 2 || !predecessors.Contains(shape.Latch)
-        || counter.IncomingBlocks.Count != 2 || accumulator.IncomingBlocks.Count != 2)
-      return null;
-    var preheader = predecessors.Single(p => !ReferenceEquals(p, shape.Latch));
-    if (blocks.Contains(preheader) || preheader.Terminator is not IrBr
-        || counter.IncomingFrom(preheader) is not IrConstantInt { Value: var start }
-        || accumulator.IncomingFrom(preheader) is not { } initial
-        || counter.IncomingFrom(shape.Latch) is not IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } next
-        || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(next.Parent, shape.Latch))
+    if (accumulator.Type != IrType.I16
+        || CountedLoop.Match(function, header) is not { } loop
+        || !loop.RunsItsFullCount(function)
+        || !loop.TryConstantProgression(out var start, out var step) || step.Value != 1
+        || loop.Preheader.Terminator is not IrBr
+        || accumulator.IncomingBlocks.Count != 2
+        || accumulator.IncomingFrom(loop.Preheader) is not { } initial
+        || accumulator.IncomingFrom(loop.Latch) is not { } update
+        || loop.Region.Any(function.AddressTakenBlocks().Contains)
+        || bound.Users.Any(user => !ReferenceEquals(user, header.Terminator)))
       return null;
 
     var last = bound.Pred == IrCmpPred.Sle ? limit : limit - 1;
-    var trip = last - start + 1;
-    if (start < short.MinValue || last >= short.MaxValue || trip <= 0 || trip > short.MaxValue)
+    var trip = loop.Trips;
+    if (start.Value < short.MinValue || last >= short.MaxValue || trip <= 0 || trip > short.MaxValue)
       return null;
-    if (shape.Condition.Pred != IrCmpPred.Eq)
+    var bodies = loop.Region.Where(block => !ReferenceEquals(block, header)).ToArray();
+    if (bodies.Any(block => block.Predecessors.Any(pred => !loop.Region.Contains(pred))))
       return null;
-    var load = shape.Condition.Lhs as IrLoad ?? shape.Condition.Rhs as IrLoad;
-    var key = shape.Condition.Lhs as IrConstantInt ?? shape.Condition.Rhs as IrConstantInt;
-    if (load is not { IsDeviceRead: false, Type: { IsInteger: true, Bits: 16 } }
-        || key is not { Type: { IsInteger: true, Bits: 16 } }
-        || ProvenElementAt(load.Pointer, counter, start, trip) is not { } a
-        || !IsPureCount(shape, counter, accumulator, load))
-      return null;
-    return new(preheader, header, branch.IfFalse, shape.Bodies, counter, accumulator, initial, a, key.Value,
-      trip, last + 1);
-  }
 
-  private static bool IsIncrement(IrValue value, IrPhi accumulator)
-    => value is IrBinary { Op: IrBinaryOp.Add } add
-       && (ReferenceEquals(add.Lhs, accumulator) && add.Rhs is IrConstantInt { Value: 1 }
-           || ReferenceEquals(add.Rhs, accumulator) && add.Lhs is IrConstantInt { Value: 1 });
-
-  private static CountShape? MatchCountBody(IrBasicBlock body, IrBasicBlock header, IrPhi accumulator) {
-    if (body.Terminator is IrBr jump && ReferenceEquals(jump.Target, header)) {
-      var update = accumulator.IncomingFrom(body);
-      if (update is IrSelect select && IsIncrement(select.IfTrue, accumulator)
-          && ReferenceEquals(select.IfFalse, accumulator) && SourceComparison(select.Condition) is { } selected)
-        return new(body, [body], selected, select);
-      if (update is IrBinary binary && ReferenceEquals(binary.Lhs, accumulator)
-          && binary.Rhs is IrCast cast && SourceComparison(cast.Value) is { } compared
-          && (binary.Op == IrBinaryOp.Add && cast.Op == IrCastOp.ZExt
-              || binary.Op == IrBinaryOp.Sub && cast.Op == IrCastOp.SExt))
-        return new(body, [body], compared, binary);
-      return null;
+    foreach (var comparison in bodies.SelectMany(block => block.Instructions).OfType<IrCmp>()) {
+      if (MatchCountPredicate(comparison) is not { } predicate
+          || ProvenElementAt(predicate.Load.Pointer, counter, start.Value, trip) is not { } a
+          || !IsPureCount(bodies, counter, accumulator, predicate.Load)
+          || TraceCount(loop, predicate, true) is not { } equalPath
+          || TraceCount(loop, predicate, false) is not { } otherPath
+          || bodies.Any(block => !equalPath.ContainsKey(block) && !otherPath.ContainsKey(block))
+          || EvaluateCount(update, accumulator, predicate, equalPath, true, 32) != new CountDelta(1, 1)
+          || EvaluateCount(update, accumulator, predicate, otherPath, false, 32) != new CountDelta(1, 0))
+        continue;
+      return new(loop.Preheader, header, loop.Exit, bodies, counter, accumulator, initial, a, predicate.Key,
+        trip, last + 1);
     }
-
-    if (body.Terminator is not IrCondBr choice || SourceComparison(choice.Condition) is not { } comparison
-        || choice.IfTrue.Terminator is not IrBr trueJump || choice.IfTrue.Predecessors.Count() != 1)
-      return null;
-    var latch = trueJump.Target;
-    var falseArm = ReferenceEquals(choice.IfFalse, latch) ? null : choice.IfFalse;
-    if (falseArm is not null && (falseArm.Instructions is not [IrBr falseJump]
-        || !ReferenceEquals(falseJump.Target, latch) || falseArm.Predecessors.Count() != 1))
-      return null;
-    if (latch.Predecessors.Count() != 2 || latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, header)
-        || latch.Phis.ToList() is not [var merge] || !ReferenceEquals(accumulator.IncomingFrom(latch), merge)
-        || merge.IncomingFrom(choice.IfTrue) is not { } increment || !IsIncrement(increment, accumulator)
-        || !ReferenceEquals(merge.IncomingFrom(falseArm ?? body), accumulator))
-      return null;
-    return new(latch, falseArm is null ? [body, choice.IfTrue, latch] : [body, choice.IfTrue, falseArm, latch],
-      comparison, merge);
+    return null;
   }
 
-  private static bool IsPureCount(CountShape shape, IrPhi counter, IrPhi accumulator, IrLoad load) {
-    foreach (var instruction in shape.Bodies.SelectMany(block => block.Instructions)) {
+  /// <summary>Recognize a word equality, including a losslessly widened comparison against a constant.</summary>
+  private static CountPredicate? MatchCountPredicate(IrCmp compare) {
+    if (compare.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne))
+      return null;
+    var (value, constant) = compare.Rhs is IrConstantInt right ? (compare.Lhs, right)
+      : compare.Lhs is IrConstantInt left ? (compare.Rhs, left) : (null, null);
+    if (value is null || constant is null || !value.Type.IsInteger
+        || !value.Type.SameStorage(constant.Type) || value.Type.Bits is < 16 or > 64)
+      return null;
+    var key = unchecked((ushort)constant.ZeroExtended);
+    if (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt } cast) {
+      // The complete widened bit pattern, not merely the low word, has to agree.
+      var expected = cast.Op == IrCastOp.SExt ? unchecked((ulong)(short)key) : key;
+      var mask = value.Type.Bits == 64 ? ulong.MaxValue : (1UL << value.Type.Bits) - 1;
+      if ((expected & mask) != constant.ZeroExtended)
+        return null;
+      value = cast.Value;
+    } else if (value.Type.Bits != 16)
+      return null;
+    return value is IrLoad { IsDeviceRead: false, Type: { IsInteger: true, Bits: 16 } } load
+      ? new(load, key) : null;
+  }
+
+  /// <summary>Follow one iteration for a fixed equality outcome, recording the phi edges taken.</summary>
+  private static Dictionary<IrBasicBlock, IrBasicBlock>? TraceCount(CountedLoop loop,
+      CountPredicate predicate, bool equal) {
+    var path = new Dictionary<IrBasicBlock, IrBasicBlock>();
+    var previous = loop.Header;
+    var block = ((IrCondBr)loop.Header.Terminator!).IfTrue;
+    while (!ReferenceEquals(block, loop.Header)) {
+      if (!loop.Region.Contains(block) || !path.TryAdd(block, previous))
+        return null;
+      var next = block.Terminator switch {
+        IrBr jump => jump.Target,
+        IrCondBr choice when CountTruth(choice.Condition, predicate, equal, 16) is { } truth
+          => truth ? choice.IfTrue : choice.IfFalse,
+        _ => null,
+      };
+      if (next is null)
+        return null;
+      previous = block;
+      block = next;
+    }
+    return ReferenceEquals(previous, loop.Latch) ? path : null;
+  }
+
+  private static bool? CountTruth(IrValue value, CountPredicate predicate, bool equal, int depth) {
+    if (depth <= 0 || !value.Type.IsBool)
+      return null;
+    if (value is IrConstantInt constant)
+      return !constant.IsZero;
+    if (value is IrCmp compare) {
+      if (MatchCountPredicate(compare) is { } found && found == predicate)
+        return (compare.Pred == IrCmpPred.Eq) == equal;
+      if (compare.Pred is IrCmpPred.Eq or IrCmpPred.Ne
+          && compare.Rhs is IrConstantInt { IsZero: true }
+          && compare.Lhs is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt } cast
+          && CountTruth(cast.Value, predicate, equal, depth - 1) is { } inner)
+        return (compare.Pred == IrCmpPred.Ne) == inner;
+    }
+    if (value is IrBinary { Op: IrBinaryOp.Xor, Rhs: IrConstantInt { Value: 1 } } xor
+        && CountTruth(xor.Lhs, predicate, equal, depth - 1) is { } truth)
+      return !truth;
+    return null;
+  }
+
+  /// <summary>Prove the low word of the back-edge value is accumulator + a fixed delta.</summary>
+  private static CountDelta? EvaluateCount(IrValue value, IrPhi accumulator, CountPredicate predicate,
+      Dictionary<IrBasicBlock, IrBasicBlock> path, bool equal, int depth) {
+    if (depth <= 0 || !value.Type.IsInteger || value.Type.Bits < 16)
+      return null;
+    if (ReferenceEquals(value, accumulator))
+      return new(1, 0);
+    if (value is IrConstantInt constant)
+      return new(0, unchecked((ushort)constant.ZeroExtended));
+    CountDelta? Eval(IrValue operand) => EvaluateCount(operand, accumulator, predicate, path, equal, depth - 1);
+    switch (value) {
+      case IrPhi phi when phi.Parent is { } block && path.TryGetValue(block, out var predecessor)
+          && phi.IncomingFrom(predecessor) is { } incoming:
+        return Eval(incoming);
+      case IrSelect select when CountTruth(select.Condition, predicate, equal, 16) is { } truth:
+        return Eval(truth ? select.IfTrue : select.IfFalse);
+      case IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt } cast when cast.Value.Type.IsBool
+          && CountTruth(cast.Value, predicate, equal, 16) is { } bit:
+        return new(0, !bit ? (ushort)0 : cast.Op == IrCastOp.SExt ? ushort.MaxValue : (ushort)1);
+      case IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast
+          when cast.Value.Type.Bits >= 16:
+        return Eval(cast.Value);
+      case IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub } binary
+          when Eval(binary.Lhs) is { } left && Eval(binary.Rhs) is { } right:
+        return left.Plus(right, binary.Op == IrBinaryOp.Sub);
+      default:
+        return null;
+    }
+  }
+
+  private static bool IsPureCount(IrBasicBlock[] bodies, IrPhi counter, IrPhi accumulator, IrLoad load) {
+    foreach (var instruction in bodies.SelectMany(block => block.Instructions)) {
       if (instruction is IrBr or IrCondBr)
         continue;
       if (instruction is IrLoad read && !ReferenceEquals(read, load))
         return false;
-      if (instruction is not (IrLoad or IrGep or IrCmp or IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc }
-          or IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl })
-          && !ReferenceEquals(instruction, shape.Update))
+      if (instruction is not (IrLoad or IrGep or IrCmp or IrPhi or IrSelect
+          or IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc }
+          or IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl or IrBinaryOp.Xor }))
         return false;
-      if (instruction.Users.Any(user => !shape.Bodies.Contains(user.Parent!)
+      if (instruction.Users.Any(user => !bodies.Contains(user.Parent!)
           && !ReferenceEquals(user, counter) && !ReferenceEquals(user, accumulator)))
         return false;
     }

@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -21,11 +22,13 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source) => Compile(source, out _);
+
+  private static byte[] Compile(string source, out CodeGenerator generator) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     return exe;
@@ -210,9 +213,11 @@ public sealed class AutoVectorizeTests {
       .Replace("FOR i% = 1 TO 103\n  IF", "s% = 7\nFOR i% = 1 TO 103\n  IF")
       .Replace("s% = (s% XOR c%(i%)) + i%", "s% = s%")
       .Replace("PRINT s%; c%(1); c%(103)", "PRINT s%; i%");
-    var packed = Compile(Source("SPEED"));
+    var packed = Compile(Source("SPEED"), out var generator);
     var scalar = Compile(Source("OFF"));
-    Assert.That(Count(packed, 0x0F, 0x75), Is.GreaterThan(0), "the equality count must vectorize");
+    Assert.That(Count(packed, 0x0F, 0x75), Is.GreaterThan(0),
+      "the equality count must vectorize\n" + string.Join("\n", generator.BackendDeclines)
+      + (generator.BackendModuleForTesting is { } module ? "\n" + IrPrinter.Print(module) : ""));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
