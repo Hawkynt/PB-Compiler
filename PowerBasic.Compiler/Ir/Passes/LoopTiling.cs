@@ -49,8 +49,8 @@ public static class LoopTiling {
     // against itself, including overlapping byte ranges.
     for (var i = 0; i < nest.Accesses.Count; ++i) {
       var access = nest.Accesses[i];
-      if (access.Writes && !LoopInterchange.SelfAccessIsDisjoint(
-          access.Address, outer.Trips, inner.Trips))
+      if (!access.Address.IsWithinObject || (access.Writes && !LoopInterchange.SelfAccessIsDisjoint(
+          access.Address, outer.Trips, inner.Trips)))
         return false;
       for (var j = i + 1; j < nest.Accesses.Count; ++j) {
         var other = nest.Accesses[j];
