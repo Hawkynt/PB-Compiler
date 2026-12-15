@@ -75,6 +75,37 @@ public sealed class CrossFunctionHotTraceLayoutTests {
       Throws.TypeOf<LinkException>().With.Message.Contains("stale post-link profile edge"));
   }
 
+  [Test]
+  public void Link_GivenRetainedShortJumpCannotReach_ThenDeclinesCrossFunctionMovement() {
+    var unit = new PbuFile { Name = "TRACE", Code = new byte[206] };
+    Array.Fill(unit.Code, (byte)0x90);
+    unit.Code[0] = 0xE8;
+    unit.Code[1] = 2;
+    unit.Code[2] = 0;
+    unit.Code[3] = 0xEB;
+    unit.Code[4] = 0;
+    unit.Code[205] = 0xC3;
+    unit.Exports.Add(new("A", PbuExportKind.Sub, 0, 0));
+    unit.Exports.Add(new("B", PbuExportKind.Sub, 0, 5));
+    unit.Fragments.Add(new("A", 0, 0, 3, 3, PbuFragmentControlKind.Unconditional, 1, -1, 0, [1]));
+    unit.Fragments.Add(new("A", 1, 3, 2, 2, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("B", 0, 5, 200, 200, PbuFragmentControlKind.Unconditional, 1, -1, 0, [1]));
+    unit.Fragments.Add(new("B", 1, 205, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.Add(new(0, 3, PbuRelativeFixupKind.Call, 0, 5));
+    unit.RelativeFixups.Add(new(3, 2, PbuRelativeFixupKind.Jump, 0, 5));
+
+    var linker = new Linker();
+    linker.AddUnit(unit);
+    linker.UsePostLinkProfile(HotProfile());
+    var image = linker.Link(new PbuFile { Name = "MAIN", Code = [0xC3] });
+    var start = (int)image.ResolvedExports["A"];
+
+    Assert.Multiple(() => {
+      Assert.That(image.ResolvedExports["B"], Is.EqualTo(start + 5));
+      Assert.That(image.Code[start..(start + unit.Code.Length)], Is.EqualTo(unit.Code));
+    });
+  }
+
   private static PostLinkProfile HotProfile() {
     var profile = new PostLinkProfile();
     profile.AddEdgeCount(new("A", 0), new("B", 0), 100);
