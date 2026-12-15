@@ -5,7 +5,7 @@
 | **Status** | ✅ Done — zero-count intrinsics and proven past-end two-argument MID$ fold |
 | **Stage** | IR middle end |
 | **Verified by** | `OptimizerTests.Emit_GivenZeroLengthLeftDollar_WhenPb36_ThenFoldedToEmptyNoCall`; `FlatTargetRuntimeTests` (`empty-string-identities`); `ZeroLengthStringIntrinsicTests` |
-| **Source** | `Ir/Passes/StringConstantFold.cs` — `FoldEmptySubstring`, `FoldPastEndSubstring`, `KnownLengthUpperBound` |
+| **Source** | `Ir/Passes/StringConstantFold.cs` — `FoldEmptySubstring`, `FoldPastEndSubstring`, `KnownLengthUpperBound`; `Ir/Analysis/IrStringFactAnalysis.cs` — `Mid` |
 | **Related** | [O0178](O0178-empty-string-simplification.md), [O0001](O0001-constant-folding.md), [O0016](O0016-value-fact-analysis.md), [O0180](O0180-string-length-caching.md), [O0181](O0181-empty-string-comparison.md) |
 | **Split from** | [O0178](O0178-empty-string-simplification.md) |
 
@@ -45,6 +45,10 @@ code is required.
   `SPACE$`/`STRING$` with a known nonnegative word count, and private copies
   of such proven handles; use the existing SSA interval analysis
   for nonconstant starts, including dominating guards.
+- **Must:** Given control-flow alternatives with different source lengths and
+  nonconstant start indices, fold when the shared string-length upper bound is
+  strictly below every possible start. Leave overlapping ranges and indices
+  outside the signed-word ABI alone.
 - **Could:** Extend the set of length proofs as additional string facts become
   available.
 - **Won't:** Speculate about mutable storage, introduce a new string lattice,
@@ -63,8 +67,9 @@ runtime handles, not ordinary SSA scalars. The existing constant folders alone
 cannot infer the meaning of a consuming runtime call; the replacement must
 account for its input handle even when the result is null.
 
-The length proof is deliberately limited to null, matching literal byte counts,
-constant nonnegative fill counts and duplicates of known handles whose owners
-have only non-mutating uses. No arbitrary loaded handle or unknown producer
-is assumed to have a length bound. The start interval is checked at the call's
-block, not at its definition, so a dominating guard can prove the fold.
+The early fold handles null, matching literal byte counts, constant nonnegative
+fill counts and duplicates of known handles whose owners have only non-mutating
+uses. The shared string-fact domain additionally proves a length upper bound
+across control-flow alternatives. Both use the start interval at the call's
+block, not at its definition, so a dominating guard can prove the fold. No
+arbitrary loaded handle or unknown producer is assumed to have a length bound.
