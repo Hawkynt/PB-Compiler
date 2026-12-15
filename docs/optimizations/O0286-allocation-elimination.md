@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — scalar replacement of fresh string producer trees and complete local owner-use graphs implemented; cross-block/procedure escape proofs and other heap object kinds remain open |
+| **Status** | 🟡 Partial — scalar replacement of fresh string producer trees and complete local owner-use graphs implemented; general CFG/procedure escape proofs and other heap object kinds remain open |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/StringAllocationElimination.cs`, `Ir/Passes/StringByteRead.cs`, `Ir/Passes/StringSliceView.cs` |
 | **Tests** | `O0286AllocationEliminationTests`, `O0286PipelineTests`, `O0286ScalarObservationTests`, `SelfDifferentialTests`, `tests/diff/**/O0286.BAS` |
@@ -55,7 +55,7 @@ reader of a local owner before removing its allocation and release.
 
 ## What it needs
 
-- [O0260](O0260-escape-analysis.md) for cross-block and interprocedural escape proofs.
+- [O0260](O0260-escape-analysis.md) for general CFG and interprocedural escape proofs.
   The local scalar use analysis below proves all supported consumers without a
   shared cross-procedure escape analysis; other heap object representations still
   need their own scalar-observation contracts.
@@ -85,10 +85,13 @@ non-consuming LEN or by private copies whose sole consumers are LEN, ASC of a
 proven CHR$, or free. Scalar values replace all these observations; no owner or
 copy needs a heap slot. The original owner must outlive every copy and reader.
 Reject an unknown producer or handle user (including a store, return, or unknown
-call), cross-block ownership, inline assembly, error handlers, or intervening
-instructions that can observe or change the heap. The complete graph and its
-final release must be in one block; only scalar casts, comparisons, selects,
-non-trapping integer arithmetic and recognized graph calls may intervene. No target-specific
+call), inline assembly, error handlers, or intervening instructions that can
+observe or change the heap. Producers must be in one block; readers and the
+final release may be in that block or along a unique acyclic chain of unconditional
+edges with no other predecessors. Reject forks, joins from outside, cycles and
+side exits. Emit the scalar length at the root producer so it dominates every
+reader. Only scalar casts, comparisons, selects, non-trapping integer arithmetic
+and recognized graph calls may intervene. No target-specific
 runtime entry, frame buffer or new allocation is introduced.
 
 **Should:** run at the existing optimized module pass point and simplify nested
@@ -104,7 +107,10 @@ Given a fresh CHR$, bounded fill, case-converted or concatenated expression,
 when LEN alone consumes it, then only its scalar length remains. Given an ASC
 of CHR$, when optimized, then the low byte remains. Given a sole immediate free,
 when optimized, then no allocation or release remains. Given a second supported scalar reader and a final release, when optimized,
-then both readers reuse scalar values. Given an escaping user or an intervening
+then both readers reuse scalar values. Given the same lifetime across a unique
+unconditional edge, when optimized, then the scalar value dominates the later
+consumer; an additional incoming or outgoing edge prevents the rewrite.
+Given an escaping user or an intervening
 observable operation, when optimized, then the tree stays.
 
 Reference: [LLVM transform passes (SROA)](https://llvm.org/docs/Passes.html#sroa-scalar-replacement-of-aggregates)
