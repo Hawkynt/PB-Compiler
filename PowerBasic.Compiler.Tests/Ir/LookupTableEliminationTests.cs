@@ -116,7 +116,7 @@ public sealed class LookupTableEliminationTests {
   [TestCase(255, false, 0, true)]
   public void InitializerLoop_GivenFullDominatingStores_ThenOnlySafeTableDisappears(
       int count, bool earlyRead, int expected, bool frame) {
-    var module = new IrModule("test");
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
     var index = new IrArgument(IrType.U8, 0, "index");
     var fn = module.AddFunction(new IrFunction("read", IrType.U8, [index]));
     var entry = fn.AddBlock(new IrBasicBlock("entry"));
