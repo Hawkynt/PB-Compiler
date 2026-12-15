@@ -62,3 +62,33 @@ ARRAY SORT a%(0)
 - Sorting is the sharpest case: `ARRAY SORT`'s ordering must match the
   hand-written comparison exactly, including for unsigned element types where
   the runtime widens through the x87.
+
+## Requirements and acceptance
+
+- **Must:** preserve values, side effects, errors, loop exit state and the SPEED gate.
+- **Must:** recognize exact integer power accumulation and affine geometric accumulation
+  (`t = t * k + b`, including `b = 0`) with known positive trip count. The update
+  must be unconditional, pure, and private to the recurrence; no intermediate
+  value may escape. The replacement is the affine map raised to the trip count
+  by composition modulo the integer width, not division by `k - 1`.
+- **Must:** decline checked arithmetic, floating point, early exits, nonconstant
+  coefficients, hidden control flow and ambiguous exit values.
+- **Should:** recognize the remaining scan, sort, search and string-fill idioms
+  only where their full observable state can be preserved.
+- **Could:** generalize to other element widths and equivalent loop shapes.
+- **Won't:** substitute an array primitive solely on syntactic similarity.
+
+### Observable scenarios
+
+Given a finite counted loop with a private wrapping INTEGER or LONG accumulator,
+when its only update multiplies by a constant or multiplies and adds a constant,
+then its final value equals repeated evaluation, including negative factors,
+zero, unity and overflow. Given a reader of an intermediate value, an early exit,
+or a potentially trapping update, when optimization runs, then the original
+recurrence remains. Given optimization disabled or SIZE, then the existing
+pipeline gate leaves the recurrence alone.
+
+The affine composition is derived independently from modular integer arithmetic.
+For background on the loop/reduction analysis model, see
+[LLVM loop terminology](https://llvm.org/docs/LoopTerminology.html) and
+[LLVM reductions](https://llvm.org/docs/Vectorizers.html); no external code is reused.
