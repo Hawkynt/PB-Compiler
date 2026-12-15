@@ -81,7 +81,7 @@ public sealed class O0243ByteRegisterPackingTests {
     instructions.Insert(9, new MInstr(MOpcode.Mov, [V(6, MRegSize.Word), new MOperand.Immediate(1234)],
       new MInstrEffect([0], [], false, false, false, false)));
     instructions.Insert(10, new MInstr(MOpcode.Cmp, [V(6, MRegSize.Word), new MOperand.Immediate(1234)],
-      new MInstrEffect([], [0], false, true, false, false)));
+      new MInstrEffect([], [0], false, true, false, false), clobbers: [Reg.AX, Reg.CX]));
     function.VirtualRegisterCount = 7;
 
     var allocation = LinearScanAllocator.Allocate(function, new SelectionTarget(Optimize: true), out var reason);
@@ -89,8 +89,23 @@ public sealed class O0243ByteRegisterPackingTests {
     Assert.That(allocation, Is.Not.Null, reason);
     Assert.Multiple(() => {
       Assert.That(allocation![4], Is.EqualTo(Reg.DH));
-      Assert.That(allocation[6], Is.Not.EqualTo(Reg.DX));
+      Assert.That(allocation[6], Is.AnyOf(Reg.SI, Reg.DI),
+        "AX/CX are clobbered and DX/BX still have a live high lane");
     });
+  }
+
+  [Test]
+  public void Allocate_GivenPinnedWriteAtLastUse_ThenHighLaneAvoidsTheNamedWord() {
+    var function = BytePressure(5);
+    function.Blocks[0].Instructions[^1] = new MInstr(MOpcode.Mov,
+      [new MOperand.Register(MReg.Physical_(Reg.DL, MRegSize.Byte)), V(4)],
+      new MInstrEffect([0], [1], false, false, false, false));
+
+    var allocation = LinearScanAllocator.Allocate(function, new SelectionTarget(Optimize: true), out var reason);
+
+    Assert.That(allocation, Is.Not.Null, reason);
+    Assert.That(allocation![2], Is.EqualTo(Reg.DX));
+    Assert.That(allocation[4], Is.EqualTo(Reg.BH), "the endpoint names DL and must not claim DX for packing");
   }
 
   [Test]
