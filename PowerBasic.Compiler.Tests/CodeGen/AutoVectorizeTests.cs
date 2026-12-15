@@ -149,4 +149,56 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+
+  private static string AbsLoop(string directives, int n = 103, string destination = "a%(i%)") => $"""
+    {directives}
+    DECLARE FUNCTION Opaque%(BYVAL v%)
+    DIM a%(0 TO {n + 1}), i%
+    FOR i% = 0 TO {n + 1}
+      a%(i%) = Opaque%(i% * 37 - 900)
+    NEXT
+    a%(1) = Opaque%(-32767 - 1)
+    a%(2) = Opaque%(0)
+    a%({n}) = Opaque%(-32767 - 1)
+    FOR i% = 1 TO {n}
+      IF a%(i%) < 0 THEN {destination} = -a%(i%)
+    NEXT
+    PRINT i%; a%(0); a%({n + 1})
+    FOR i% = 1 TO {n}
+      PRINT a%(i%);
+    NEXT
+    END
+    FUNCTION Opaque%(BYVAL v%) NOINLINE
+      ! nop
+      Opaque% = v%
+    END FUNCTION
+    """;
+
+  [TestCase("MMX", new byte[] { 0x0F, 0x71, 0xE1, 15 })]
+  [TestCase("SSE2", new byte[] { 0x66, 0x0F, 0x71, 0xE1, 15 })]
+  [TestCase("SSSE3", new byte[] { 0x66, 0x0F, 0x38, 0x1D })]
+  public void Compile_GivenPackedAbsLoop_ThenEmitsTargetInstruction(string cpu, byte[] encoding) {
+    var image = Compile(AbsLoop($"$CPU 80586 {cpu}\n$OPTIMIZE SPEED"));
+    Assert.That(Count(image, encoding), Is.GreaterThan(0));
+  }
+
+  [Test]
+  public void Execute_GivenPackedAbsWithTailAndMinValue_ThenMatchesScalar() {
+    var packed = Compile(AbsLoop("$CPU 80586 MMX\n$OPTIMIZE SPEED"));
+    var scalar = Compile(AbsLoop("$CPU 80586 MMX\n$OPTIMIZE OFF"));
+    Assert.That(Count(packed, 0x0F, 0x71, 0xE1, 15), Is.GreaterThan(0));
+    Assert.That(Count(packed, 0x0F, 0x77), Is.GreaterThan(0));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase("$CPU 80586\n$OPTIMIZE SPEED", 103, "a%(i%)")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF", 103, "a%(i%)")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", 4, "a%(i%)")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", 103, "a%(i% + 1)")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED\n$ERROR OVERFLOW ON", 103, "a%(i%)")]
+  public void Compile_GivenIneligibleAbsLoop_ThenStaysScalar(string directives, int n, string destination) {
+    var image = Compile(AbsLoop(directives, n, destination));
+    Assert.That(Count(image, 0x0F, 0x71, 0xE1, 15), Is.Zero);
+  }
 }
