@@ -93,7 +93,8 @@ public sealed class AutoVectorizeTests {
     // with SSE2 the vectoriser picks the 128-bit XMM width (8 lanes): 66-prefixed PADDW, no MMX/EMMS
     var image = Compile(Loop("$CPU 80586 SSE2\n$OPTIMIZE SPEED"));
     Assert.Multiple(() => {
-      Assert.That(Count(image, 0x66, 0x0F, 0xFD), Is.GreaterThan(0), "SSE2 emits the 128-bit XMM PADDW");
+      Assert.That(Count(image, 0x66, 0x0F, 0xFD, 0xC1), Is.GreaterThan(0), "SSE2 uses register PADDW");
+      Assert.That(Count(image, 0xF3, 0x0F, 0x6F, 0x0C), Is.GreaterThan(0), "unaligned second input uses MOVDQU");
       Assert.That(Count(image, 0x0F, 0x77), Is.EqualTo(0), "XMM does not alias x87, so no EMMS");
     });
   }
