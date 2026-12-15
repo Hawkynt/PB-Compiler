@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.X86Native;
+using PowerBasic.Compiler.Emit.Elf;
 using PowerBasic.Compiler.Ir;
 
 namespace PowerBasic.Compiler.Tests.Backend;
@@ -108,6 +110,44 @@ public sealed class FlatX86RegisterAllocationTests {
     var values = function.Blocks.SelectMany(block => block.Instructions)
       .Where(value => !value.Type.IsVoid && !value.HasNoUsers).ToArray();
     return FlatX86RegisterAllocator.Allocate(function, machine, ValueLiveRanges.Of(function, values));
+  }
+
+  [TestCase(X86Machine.I386)]
+  [TestCase(X86Machine.Amd64)]
+  public void Run_GivenNativeLoadsAndSpills_ThenExecutableReturnsTheExactResult(X86Machine machine) {
+    Assume.That(OperatingSystem.IsLinux(), "the executables are Linux programs");
+    var module = new IrModule("spill");
+    var main = module.AddFunction(new IrFunction("main", IrType.Void));
+    var exit = module.AddFunction(new IrFunction("sys_exit", IrType.Void, [new IrArgument(IrType.I32, 0)]));
+    var builder = new IrBuilder(main.CreateBlock("entry"));
+    var cell = builder.Alloca(IrType.I32);
+    builder.Store(IrBuilder.ConstI32(10), cell);
+    var a = builder.Load(IrType.I32, cell);
+    builder.Store(IrBuilder.ConstI32(20), cell);
+    var b = builder.Load(IrType.I32, cell);
+    builder.Store(IrBuilder.ConstI32(7), cell);
+    var c = builder.Load(IrType.I32, cell);
+    builder.Store(IrBuilder.ConstI32(3), cell);
+    var d = builder.Load(IrType.I32, cell);
+    var ab = builder.Add(a, b);
+    var cd = builder.Sub(c, d);
+    var sum = builder.Add(ab, cd);
+    builder.Call(IrType.Void, exit, sum);
+    builder.Ret();
+
+    var program = X86NativeCompiler.TryCompile(module, machine, out var declined);
+    Assert.That(program, Is.Not.Null, declined);
+    var work = Directory.CreateTempSubdirectory("pbc-register-spill-");
+    try {
+      var path = Path.Combine(work.FullName, "prog");
+      File.WriteAllBytes(path, ElfWriter.Executable(program!));
+      File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+      using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = false })!;
+      Assert.That(process.WaitForExit(TimeSpan.FromSeconds(10)), Is.True);
+      Assert.That(process.ExitCode, Is.EqualTo(34));
+    } finally {
+      work.Delete(recursive: true);
+    }
   }
 
   [TestCase("x86-32")]
