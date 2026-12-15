@@ -436,8 +436,7 @@ public sealed partial class IrLowering {
         if (p.Type is UdtType pudt) {
           if (p.ByVal) {                               // BYVAL record: copy the caller's record into a private local
             var local = this.SlotFor(p);
-            this._b.Call(IrType.Void, this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
-              local, fn.Parameters[argument], new IrConstantInt(IrType.I32, pudt.Size), IrBuilder.ConstBool(false));
+            this.CopyBlock(local, fn.Parameters[argument], pudt);
           } else
             this._addr[p] = fn.Parameters[argument];   // BYREF record: use the caller's storage
         } else if (p.Type is ProcPtrType) {
@@ -2258,7 +2257,7 @@ public sealed partial class IrLowering {
         if (arrTargetType.Element is UdtType pagedRecord) {
           var pagedSource = this.UdtAddress(a.Value);
           var (pagedInto, _) = this.ElementDataAddress(indexed);
-          this.CopyBlock(pagedInto, pagedSource, pagedRecord.Size);
+          this.CopyBlock(pagedInto, pagedSource, pagedRecord);
           return;
         }
         var pagedValue = this.Coerce(this.LowerExpr(a.Value), this._model.TypeOf(a.Value), arrTargetType.Element);
@@ -2277,8 +2276,7 @@ public sealed partial class IrLowering {
       // selector's staging overwrite one with the other, and grid(3) = grid(1) copied zeros. The
       // staging now reserves every destination it has filled, so both pointers survive.
       if (element is UdtType elementRecord) {
-        this._b.Call(IrType.Void, this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
-          address, this.UdtAddress(a.Value), new IrConstantInt(IrType.I32, elementRecord.Size), IrBuilder.ConstBool(false));
+        this.CopyBlock(address, this.UdtAddress(a.Value), elementRecord);
         return;
       }
       this._b.Store(this.Coerce(this.LowerExpr(a.Value), this._model.TypeOf(a.Value), element), address);
@@ -2286,8 +2284,7 @@ public sealed partial class IrLowering {
     }
     if (a.Target is NameExpr && this._model.VariableBindings.TryGetValue(a.Target, out var udtSym) && udtSym.Type is UdtType udt) {
       // whole-record copy via the LLVM intrinsic - llc inlines small fixed-size copies to plain load/store
-      this._b.Call(IrType.Void, this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
-        this.SlotFor(udtSym), this.UdtAddress(a.Value), new IrConstantInt(IrType.I32, udt.Size), IrBuilder.ConstBool(false));
+      this.CopyBlock(this.SlotFor(udtSym), this.UdtAddress(a.Value), udt);
       return;
     }
     if (a.Target is MemberExpr member) {
@@ -2321,7 +2318,7 @@ public sealed partial class IrLowering {
             this.FieldElementAddress(fieldElement, fixedElement), new IrConstantInt(IrType.I32, fixedElement.Length), this.LowerStringExpr(a.Value));
           return;
         case UdtType recordElement:
-          this.CopyBlock(this.FieldElementAddress(fieldElement, recordElement), this.UdtAddress(a.Value), recordElement.Size);
+          this.CopyBlock(this.FieldElementAddress(fieldElement, recordElement), this.UdtAddress(a.Value), recordElement);
           return;
       }
     }
@@ -2496,9 +2493,9 @@ public sealed partial class IrLowering {
       var right = this.UdtAddress(sw.Right);
       var temp = this._entry.InsertAt(this._entryAllocaCount++,
         new IrAlloca(IrType.I8) { Count = Math.Max(record.Size, 1), Name = "swap.tmp" });
-      this.CopyBlock(temp, left, record.Size);
-      this.CopyBlock(left, right, record.Size);
-      this.CopyBlock(right, temp, record.Size);
+      this.CopyBlock(temp, left, record);
+      this.CopyBlock(left, right, record);
+      this.CopyBlock(right, temp, record);
       return;
     }
     var (leftAddr, leftType) = this.SwapLValue(sw.Left);
@@ -2515,11 +2512,19 @@ public sealed partial class IrLowering {
     this._b.Store(leftVal, rightAddr);
   }
 
-  /// <summary>A fixed-size block copy, the one spelling every record-sized move in this lowering uses.</summary>
-  private void CopyBlock(IrValue destination, IrValue source, int bytes)
+  /// <summary>A fixed-size block copy, carrying the record's ownership exclusion into the IR.</summary>
+  private void CopyBlock(IrValue destination, IrValue source, UdtType record)
     => this._b.Call(IrType.Void,
       this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
-      destination, source, new IrConstantInt(IrType.I32, bytes), IrBuilder.ConstBool(false));
+      destination, source, new IrConstantInt(IrType.I32, record.Size), IrBuilder.ConstBool(false))
+      .PreserveSelfCopy = HasStringOwnership(record);
+
+  private static bool HasStringOwnership(PbType type) => type switch {
+    StringType or FlexType => true,
+    UdtType udt => udt.Fields.Any(field => HasStringOwnership(field.Type)),
+    ArrayType array => HasStringOwnership(array.Element),
+    _ => false,
+  };
 
   /// <summary>The storage address and type of a SWAP operand, including a dynamic-string handle cell.</summary>
   private (IrValue Address, PbType Type) SwapLValue(Expression target) {

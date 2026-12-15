@@ -26,7 +26,7 @@ namespace PowerBasic.Compiler.Ir;
 public static class IrUnitFile {
 
   private static ReadOnlySpan<byte> Magic => "PBIRUNIT"u8;
-  private const int Version = 4;
+  private const int Version = 5;
 
   private enum Ref : byte { Instruction, Argument, Global, Function, Int, Float, Null, BlockAddress, FarEntry, Undef, WideInt }
 
@@ -299,6 +299,7 @@ public static class IrUnitFile {
         case IrCall call:
           w.Write((byte)Op.Call);
           w.Write((byte)call.Convention);
+          w.Write(call.PreserveSelfCopy);
           break;
         case IrRet:
           w.Write((byte)Op.Ret);
@@ -600,7 +601,11 @@ public static class IrUnitFile {
           break;
         case Op.Call: {
           var convention = (IrCallConvention)r.ReadByte();
-          build = operands => new IrCall(type, operands[0], operands[1..], convention);
+          var preserveSelfCopy = version >= 5 && r.ReadBoolean();
+          build = operands => new IrCall(type, operands[0], operands[1..], convention) {
+            PreserveSelfCopy = preserveSelfCopy || (version < 5
+              && operands[0] is IrFunction { Name: "llvm.memcpy.p0.p0.i32" }),
+          };
           break;
         }
         case Op.Ret:

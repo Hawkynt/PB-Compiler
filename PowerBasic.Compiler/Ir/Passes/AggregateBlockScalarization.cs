@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Ir.Analysis;
 using static PowerBasic.Compiler.Ir.Analysis.AggregateRegionAnalysis;
 
 namespace PowerBasic.Compiler.Ir.Passes;
@@ -56,7 +57,7 @@ public static class AggregateBlockScalarization {
   }
 
   private static bool TryScalarizeCopy(IrCall call) {
-    if (call.Callee is not IrFunction { Name: _MEMCPY } || call.ArgCount != 4)
+    if (call.Callee is not IrFunction { Name: _MEMCPY, IsDeclaration: true } || call.ArgCount != 4)
       return false;
     var args = call.Args.ToArray();
     if (args[2] is not IrConstantInt { Value: > 0 and <= int.MaxValue } sizeConstant
@@ -66,14 +67,18 @@ public static class AggregateBlockScalarization {
     var bytes = (int)sizeConstant.Value;
     var destination = args[0];
     var source = args[1];
-    if (destination is not IrAlloca destinationAlloca
-        || destinationAlloca.Allocated != IrType.I8 || destinationAlloca.Count != bytes)
-      return false;                                  // only a whole local packed record can disappear
-
-    if (ReferenceEquals(destination, source)) {
-      call.EraseFromParent();                        // source-level self-assignment is a byte-for-byte no-op
+    // O0215: unlike scalar replacement, an identical-address copy needs no field layout.
+    // Keep ownership-sensitive copies and opaque/far addresses; a common base alone proves nothing.
+    if (SameStableAddress(destination, source)) {
+      if (call.PreserveSelfCopy)
+        return false;
+      call.EraseFromParent();
       return true;
     }
+
+    if (destination is not IrAlloca destinationAlloca
+        || destinationAlloca.Allocated != IrType.I8 || destinationAlloca.Count != bytes)
+      return false;                                  // only a whole local packed record can be scalarized
 
     if (source is not IrAlloca and not IrArgument)
       return false;                                  // keep address arithmetic / globals / unknown storage conservative
@@ -114,6 +119,17 @@ public static class AggregateBlockScalarization {
   /// A non-escaping destination exposes a copied region only if some CFG path reads the value before
   /// overwriting it. Exact whole-object readers expose every byte, including gaps in the typed layout.
   /// </summary>
+  private static bool SameStableAddress(IrValue destination, IrValue source) {
+    var identities = new IrPointerIdentityAnalysis();
+    if (identities.TryResolve(destination) is not { } target)
+      return false;
+    if (ReferenceEquals(destination, source))
+      return true;                                  // identical SSA address, even with a variable displacement
+    return identities.TryResolve(source) is { } origin
+      && ReferenceEquals(target.Root, origin.Root)
+      && target.ByteOffset is { } offset && origin.ByteOffset == offset;
+  }
+
   private static bool TryObservableDestinationLayout(
       IrAlloca destination, IrAlloca? source, IrCall copy, out List<Region> layout) {
     layout = [];
