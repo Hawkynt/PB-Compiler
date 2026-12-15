@@ -170,7 +170,8 @@ public static class IrMiddleEndPipeline {
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
       bool packVideoStores = true,
-      bool legalizeQwords = false) {
+      bool legalizeQwords = false,
+      bool enableSwar = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     // The target-neutral IR can carry operations wider than the scalar machine. The DOS target
@@ -221,9 +222,9 @@ public static class IrMiddleEndPipeline {
       ConstantNumericPrint.Run(module);
       ConstantInstrSpecialization.Run(module);
       // R4: the packed kernels are the DOS runtime's, sized to the target's SIMD, and a SPEED trade
-      if (optimizeForSpeed && packedVectorBytes > 0)
+      if (optimizeForSpeed && (packedVectorBytes > 0 || enableSwar))
         foreach (var function in module.Functions.ToList())   // a kernel declaration joins the list
-          if (!function.IsDeclaration && PackedLoopVectorization.Run(function, packedVectorBytes) > 0) {
+          if (!function.IsDeclaration && PackedLoopVectorization.Run(function, packedVectorBytes, enableSwar) > 0) {
             SimplifyCfg.Run(function);
             Dce.Run(function);
           }

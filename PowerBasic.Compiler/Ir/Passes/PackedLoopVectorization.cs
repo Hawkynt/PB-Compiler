@@ -62,7 +62,7 @@ public static partial class PackedLoopVectorization {
     var loop = lanes >= 4 ? Match(function, header) : null;
     if (loop is null && enableSwar)
       loop = Match(function, header, byteLanes: true);
-    if (loop is null || loop.Trip < Math.Max(MinimumTrip, loop.Kernel.StartsWith("rt_packed8_", StringComparison.Ordinal) ? 4 : lanes))
+    if (loop is null || loop.Trip < (loop.Kernel.StartsWith("rt_packed8_", StringComparison.Ordinal) ? MinimumTrip : Math.Max(MinimumTrip, lanes)))
       return false;
 
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
@@ -140,7 +140,7 @@ public static partial class PackedLoopVectorization {
       return null;
 
     if (byteLanes)
-      return MatchBytes(header, preheader, body, exit, counter, compare, branch, next, start, trip, last + 1);
+      return MatchBytes(preheader, body, exit, counter, compare, branch, next, start, trip, last + 1);
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
     var stores = body.Instructions.OfType<IrStore>().ToList();
