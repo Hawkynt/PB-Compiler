@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — unique static integer searches use verified switch or independent data-hash dispatch; scalar record fields are supported |
+| **Status** | 🟡 Partial — verified integer and literal-string hashes, scalar record fields, and forwarding paths; broader shapes remain unverified |
 | **Stage** | Mid-end + target dispatch |
-| **Source** | `Ir/Passes/StaticSearchRecognition.cs`, `Ir/Passes/DataPerfectHash.cs`, existing `IrSwitch` target dispatch |
+| **Source** | `Ir/Passes/StaticSearchRecognition.cs`, `Ir/Passes/DataPerfectHash.cs`, `Ir/Passes/StringPerfectHash.cs`, existing `IrSwitch` target dispatch |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
-| **Verified by** | `StaticDispatchOptimizationTests`, `PerfectHashStaticSearchTests` |
+| **Verified by** | `StaticDispatchOptimizationTests`, `PerfectHashStaticSearchTests`, `StringPerfectHashTests`, `PerfectHashDifferentialTests` |
 | **Related** | [O0100](O0100-perfect-hash-dispatch.md), [O0334](O0334-binary-search-recognition.md), [O0336](O0336-fsm-compilation.md) |
 
 ## The idea
@@ -72,12 +72,15 @@ side effects.
 
 **Must:** Recognize a chain of at least four equality comparisons against
 distinct non-empty string literals, all reading the same dominating borrowed
-handle through private `rt_str_dup` calls. Try a collision-free compact bit
+handle (or reloading the same ordinary pointer-valued local/global cell)
+through private `rt_str_dup` calls. Keep the first block's evaluation prefix
+in place; only its comparison suffix may move into a verification block. Try a collision-free compact bit
 window of the literal lengths first, then of a single common byte position
 (up to the first 32 bytes). Dispatch on the same window of the runtime length
 or character. Keep the candidate's original consuming comparison and route
 every failed verification to the original default. Do not change chains with
-other effects, shared comparison blocks or default phis. No new runtime ABI
+other effects after the first comparison starts, shared intermediate
+comparison blocks or default phis. No new runtime ABI
 is needed: use the existing borrowed length and consuming character read.
 
 Given a chain of distinct keywords with a separating character, when optimized,
