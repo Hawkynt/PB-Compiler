@@ -24,7 +24,9 @@ public sealed class LoopInterchangeTests {
       int outerTrips = 32,
       int innerTrips = 32,
       int sourceOffset = 0,
-      bool wideAccess = false) {
+      bool wideAccess = false,
+      bool splitBody = false,
+      bool addInnerCarriedPhi = false) {
     var sink = new IrArgument(IrType.Ptr, 0, "sink");
     var fn = new IrFunction("f", IrType.Void, [sink]);
     var entry = fn.CreateBlock("entry");
@@ -32,6 +34,7 @@ public sealed class LoopInterchangeTests {
     var innerPreheader = fn.CreateBlock("inner.pre");
     var innerHeader = fn.CreateBlock("inner.head");
     var innerBody = fn.CreateBlock("inner.body");
+    var innerLatch = splitBody ? fn.CreateBlock("inner.second") : innerBody;
     var outerLatch = fn.CreateBlock("outer.latch");
     var exit = fn.CreateBlock("exit");
 
@@ -54,6 +57,10 @@ public sealed class LoopInterchangeTests {
     var index = AffineIndex(body, i, j, outerCoefficient, innerCoefficient);
     var sourceIndex = sourceOffset == 0 ? index : body.Add(index, new IrConstantInt(IrType.I16, sourceOffset));
     var loaded = body.Load(wideAccess ? IrType.I16 : IrType.I8, body.Gep(source, sourceIndex));
+    if (splitBody) {
+      body.Br(innerLatch);
+      body = new IrBuilder(innerLatch);
+    }
     var store = body.Store(loaded, body.Gep(destination, index));
     var nextJ = body.Add(j, new IrConstantInt(IrType.I16, 1));
     body.Br(innerHeader);
@@ -65,7 +72,12 @@ public sealed class LoopInterchangeTests {
     i.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
     i.AddIncoming(nextI, outerLatch);
     j.AddIncoming(new IrConstantInt(IrType.I16, 0), innerPreheader);
-    j.AddIncoming(nextJ, innerBody);
+    j.AddIncoming(nextJ, innerLatch);
+    if (addInnerCarriedPhi) {
+      var carried = innerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "carried" });
+      carried.AddIncoming(new IrConstantInt(IrType.I16, 0), innerPreheader);
+      carried.AddIncoming(i, innerLatch);
+    }
 
     var exitBuilder = new IrBuilder(exit);
     if (addOuterExitUse)
@@ -109,6 +121,24 @@ public sealed class LoopInterchangeTests {
     Assert.That(fixture.InnerCounter.Parent, Is.Null);
     Assert.That(fixture.OuterHeader.Phis.Single().Name, Is.EqualTo("j"));
     Assert.That(fixture.InnerHeader.Phis.Single().Name, Is.EqualTo("i"));
+  }
+
+  [Test]
+  public void Nest_GivenTwoBodyBlocks_ThenInterchangePreservesTheCfg() {
+    var fixture = CreateNest(splitBody: true);
+    var blocks = fixture.Fn.Blocks.ToArray();
+
+    Assert.That(LoopInterchange.Run(fixture.Fn), Is.EqualTo(1));
+    Assert.That(fixture.Fn.Blocks, Is.EqualTo(blocks));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [Test]
+  public void Nest_GivenUnmodeledInnerHeaderPhi_ThenInterchangeDeclines() {
+    var fixture = CreateNest(addInnerCarriedPhi: true);
+
+    Assert.That(LoopInterchange.Run(fixture.Fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
   }
 
   [Test]
