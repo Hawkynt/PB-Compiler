@@ -456,7 +456,7 @@ Conventions used on every page:
 | ⬜ | [O0336](O0336-fsm-compilation.md) | Finite-state-machine compilation |
 | ⬜ | [O0337](O0337-polynomial-evaluation.md) | Horner / Estrin polynomial evaluation |
 | ⬜ | [O0338](O0338-reciprocal-sequence-reuse.md) | Reciprocal reuse across repeated divisions |
-| ⬜ | [O0339](O0339-memory-routine-by-size.md) | Memory routine specialization by size |
+| ✅ | [O0339](O0339-memory-routine-by-size.md) | Memory routine specialization by size |
 
 ### O — floating point
 

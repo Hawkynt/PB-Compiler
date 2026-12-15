@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — per-CPU scalar budgets and 386+ DWORD scalar lowering are implemented; larger/unknown transfers intentionally retain runtime/block-move selection |
+| **Status** | ✅ Implemented — scalar budgets, counted native-width REP kernels, late aggregate precedence and generic fallback |
 | **Stage** | Mid-end + x86 machine combine + emitter/runtime |
-| **Source** | `Ir/Passes/MemoryRoutineSpecialization.cs`, `CodeGen/TargetCost.cs`, `Backend/MachineCombiner.cs`, existing widened memory runtime |
-| **Gate** | `--optimize`; DWORD accesses additionally require `$CPU 80386` or later |
+| **Source** | `Ir/Passes/MemoryRoutineSpecialization.cs`, `CodeGen/TargetCost.cs`, `Backend/MachineCombiner.cs`, `Backend/InstructionSelector.cs`, `Runtime/DosRuntime.Memory.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Gate** | `--optimize`; counted REP requires SPEED; DWORD accesses additionally require `$CPU 80386` or later |
 | **Verified by** | `LibraryAndMemoryIdiomTests`, `O0339MemoryRoutineSpecializationTests`, `TargetCostTests`, `BackendRuntimeCallTests`, `OptimizerTests` |
 | **Related** | [O0330](O0330-library-call-recognition.md), [O0242](O0242-movsd-block-copy.md), [O0174](O0174-target-cost-models.md) |
 
@@ -79,12 +79,13 @@ machine combiner rejoins only matching repeated-word pairs into one DWORD
 immediate store, so DWORD **legality** follows `$CPU`, not the separate policy for
 keeping general LONG values resident in 32-bit registers.
 
-## v4 requirements (O0339)
+## Implemented v4 — counted medium transfers
 
 **Must:** preserve every observable byte and the existing scalar budgets; for SPEED
 on x86-16, select a counted native-width REP kernel for nonvolatile, known-size
 copies/fills of directly named stack or data objects when the byte count is an
-exact multiple of the native width and exceeds the existing scalar store budget.
+exact multiple of the native width, at most 128 bytes, and exceeds the existing
+scalar store budget.
 The selector divides the byte count at compile time. The specialized runtime
 entries receive a count of complete words (8086/286) or DWORDs (386+), not bytes.
 No run-time division or tail handling is needed in this form. Fill broadcasts the
@@ -133,7 +134,8 @@ on copied implementation code:
 - LLVM Language Reference, volatile memory accesses:
   <https://llvm.org/docs/LangRef.html#volatile-memory-accesses>
 - Intel 80386 Programmer's Reference Manual, `MOV` (`r32,r/m32` and `r/m32,r32`)
-  for the native DWORD forms.
+  for the native DWORD forms; §3.6.3 for counted string operations:
+  <https://www.ardent-tool.com/CPU/docs/Intel/386/manuals/prref386/s03_06.htm>.
 
 LLVM is Apache-2.0 WITH LLVM-exception. The Intel manual is used as the ISA
 specification. O0339 is independently implemented; no external implementation
@@ -153,11 +155,12 @@ b = a                        ' 4 bytes: straight-line scalar moves are eligible
 On `$CPU 80386` and later, a qualifying four-byte scalar transfer can become one
 native DWORD load/store pair; the same source on an 8086/286 remains word-based.
 
-## Still planned
+## Further tuning and verification
 
-- More measured target-specific tuning for medium known sizes versus REP/runtime
-  forms; the current budgets are intentionally bounded and monotonic.
-- Alignment-sensitive profitability if a future target makes unaligned scalar
-  access materially different. Real-mode x86 itself permits the current accesses.
-- Explicit profitability coordination with SROA and aggregate scalarization beyond
-  the existing ordering rule that gives scalar replacement the first opportunity.
+The 128-byte ceiling is a conservative static bound, not a measured crossover:
+large transfers retain the ordinary runtime and its optional vector prefix.
+Hardware timing and future alignment-sensitive target policies are follow-up
+work, not prerequisites for correctness on real-mode x86. The focused tests
+exercise machine-call counts and execute both word and DWORD kernels in the
+in-repository emulator with nonzero fill bytes, unaligned addresses and sentinel
+bytes. The dialect oracle matrix remains the independent behavioral gate.
