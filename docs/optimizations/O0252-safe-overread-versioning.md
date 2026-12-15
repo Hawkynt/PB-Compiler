@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Emitter / DOS runtime |
 | **Source** | `Runtime/DosRuntime.Strings.cs` — `EmitInstr`, `EmitScanChar`, `EmitVersionedCharScan` |
-| **Verified by** | `SafeOverReadVersioningTests` |
+| **Verified by** | `SafeOverReadVersioningTests`, `tests/diff/DIFF122.BAS` |
 | **Gate** | `--optimize` |
 | **Related** | [O0139](O0139-alignment-versioning.md), [O0137](O0137-load-widening.md), [O0154](O0154-swar-search.md) |
 | **Split from** | [O0139](O0139-alignment-versioning.md) |
@@ -30,7 +30,7 @@ FOR i% = 1 TO LEN(s$)        ' a 2- or 4-byte read of the last byte over-reads
 NEXT
 ```
 
-## What it needs
+## Safety prerequisites
 
 - Knowledge of each storage class's **padding guarantee**: a string descriptor's
   allocation granularity, a static array's trailing slack, the segment end.
@@ -74,6 +74,16 @@ may contain arbitrary stale data and is never part of the logical search.
 - Given empty, even, odd, first/last-hit, repeated-hit and explicit-start
   searches, when run in either optimization mode, then the result agrees
   with the bytewise reference in every dialect.
+
+## Implementation
+
+The optimized single-byte branch of `rt_instr` and the existing `rt_scanchar`
+entry share `EmitVersionedCharScan`. Complete words are scanned low lane first.
+The odd tail is included in the word loop only when the heap-top proof succeeds;
+otherwise it remains a byte comparison. A high-lane match is checked against
+the logical end before it can become a result. The faithful runtime and
+multi-byte searches are unchanged. Static arrays and other backing stores have
+no new over-read permission.
 
 ## Reference
 
