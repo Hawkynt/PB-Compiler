@@ -595,7 +595,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0145](docs/optimizations/O0145-vector-reduction.md) | Vector reduction | Packed accumulators plus one horizontal combine — the commonest loop shape there is. |
 | ⬜ | [O0146](docs/optimizations/O0146-vector-tail.md) | Vector tails | A runtime remainder, masked lanes, or an overlapping final vector. |
 | ⬜ | [O0147](docs/optimizations/O0147-vector-width-cost-model.md) | Vector width by cost model | Choose MMX/SSE/AVX width by trip count, transition cost and register pressure — not just by `$CPU`. |
-| ⬜ | [O0148](docs/optimizations/O0148-packed-width-selection.md) | Packed vs widening lanes | Stay in byte lanes when the ranges prove no lane can overflow. |
+| ✅ | [O0148](docs/optimizations/O0148-packed-width-selection.md) | Packed vs widening lanes | Stay in byte lanes when the ranges prove no lane can overflow. |
 | ⬜ | [O0149](docs/optimizations/O0149-saturating-pack.md) | Saturating pack recognition | Clamp-then-narrow becomes `PACKUSWB` / a saturating add. |
 | ⬜ | [O0150](docs/optimizations/O0150-vector-compare-select.md) | Vector compare & select | Per-lane conditionals become masks, packed min/max and blends. |
 | ⬜ | [O0151](docs/optimizations/O0151-gather-scatter.md) | Gather / scatter | Indirect indexing vectorizes where the target has the instruction and the cost model agrees. |
