@@ -50,6 +50,37 @@ public sealed class ReturnContinuationClusteringTests {
   }
 
   [Test]
+  public void Run_GivenDuplicateFragmentIdentity_ThenDeclinesAmbiguousLayout() {
+    var unit = SharedCallee();
+    unit.Fragments.Add(unit.Fragments[1] with { Offset = 6 });
+    var profile = new PostLinkProfile();
+    profile.AddReturnCount(new("Work", 0), new("Hot", 0), 0, 100);
+    Assert.That(ReturnContinuationClustering.Run(unit, profile), Is.SameAs(unit));
+  }
+
+  [Test]
+  public void Run_GivenStaleCallDisplacement_ThenDeclinesReturnSite() {
+    var unit = SharedCallee();
+    unit.Code[15] = 0xF1; // encoded CALL now points to Cold, not the recorded Work entry
+    var profile = new PostLinkProfile();
+    profile.AddReturnCount(new("Work", 0), new("Hot", 0), 0, 100);
+    Assert.That(ReturnContinuationClustering.Run(unit, profile), Is.SameAs(unit));
+  }
+
+  [Test]
+  public void AddReturnCount_GivenRepeatedObservations_ThenCountsSaturateAndOrdinalIsValidated() {
+    var profile = new PostLinkProfile();
+    var exit = new PostLinkBlockId("Work", 0);
+    var caller = new PostLinkBlockId("Hot", 0);
+    profile.AddReturnCount(exit, caller, 0, ulong.MaxValue - 1);
+    profile.AddReturnCount(exit, caller, 0, 2);
+    Assert.Multiple(() => {
+      Assert.That(profile.ReturnCounts[new(exit, caller, 0)], Is.EqualTo(ulong.MaxValue));
+      Assert.Throws<ArgumentOutOfRangeException>(() => profile.AddReturnCount(exit, caller, -1, 1));
+    });
+  }
+
+  [Test]
   public void Link_GivenReturnProfile_ThenFinalFragmentMapReflectsClustering() {
     var unit = SharedCallee();
     var profile = new PostLinkProfile();
