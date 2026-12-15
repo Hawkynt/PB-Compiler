@@ -213,17 +213,24 @@ public static class LookupTableGeneration {
     IrCast cast => SupportedInteger(cast.Type) && SupportedInteger(cast.Value.Type)
       && cast.Op is IrCastOp.Trunc or IrCastOp.ZExt or IrCastOp.SExt,
     IrSelect select => SupportedInteger(select.Type) && SupportedInteger(select.Condition.Type),
-    IrCall { Callee: IrFunction callee } call => SupportedInteger(call.Type)
-      && call.Type.SameStorage(callee.ReturnType) && call.Convention == callee.Convention
-      && call.ArgCount == callee.Parameters.Count
-      && call.Args.Zip(callee.Parameters).All(pair => SupportedInteger(pair.First.Type)
-        && pair.First.Type.SameStorage(pair.Second.Type)),
+    IrCall { Callee: IrFunction callee } call => SupportedCall(call, callee),
     IrBr => true,
     IrCondBr branch => SupportedInteger(branch.Condition.Type),
     IrSwitch @switch => SupportedInteger(@switch.Condition.Type),
     IrRet { HasValue: true } ret => SupportedInteger(ret.Value!.Type),
     _ => false,
   };
+
+  private static bool SupportedCall(IrCall call, IrFunction callee) {
+    if (!SupportedInteger(call.Type) || !call.Type.SameStorage(callee.ReturnType)
+        || call.Convention != callee.Convention || call.ArgCount != callee.Parameters.Count)
+      return false;
+    var index = 0;
+    foreach (var argument in call.Args)
+      if (!SupportedInteger(argument.Type) || !argument.Type.SameStorage(callee.Parameters[index++].Type))
+        return false;
+    return true;
+  }
 
   private static bool SupportedInteger(IrType type) => type.IsInteger && type.Bits is >= 1 and <= 64;
 
