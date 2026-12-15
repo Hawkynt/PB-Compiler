@@ -188,4 +188,26 @@ public sealed class MachineSchedulerTests {
     Assert.That(middle.Instructions[3].Opcode, Is.EqualTo(MOpcode.Add));
     Assert.That(LivenessAnalysis.Analyze(fn).LiveAt.Max(live => live.Count), Is.LessThanOrEqualTo(6));
   }
+
+  [Test]
+  public void Schedule_GivenLiveInArguments_ThenCountsThemBeforeTheirFirstUse() {
+    var accumulator = MReg.Virtual(0);
+    var instructions = new List<MInstr> { LoadVirtual(accumulator, 0) };
+    for (var step = 1; step <= 3; ++step) {
+      instructions.Add(LoadVirtual(MReg.Virtual(step), 2 * step));
+      instructions.Add(AccumulateVirtual(accumulator, MReg.Virtual(step)));
+    }
+    for (var id = 4; id < 7; ++id)
+      instructions.Add(AccumulateVirtual(MReg.Virtual(4), MReg.Virtual(id)));
+    var fn = OneBlock([.. instructions]);
+    fn.VirtualRegisterCount = 7;
+    for (var id = 4; id < 7; ++id)
+      fn.ArgumentLoads.Add((id, id - 4, 0));
+
+    MachineScheduler.Schedule(fn, new SelectionTarget(Optimize: true, OptimizeSpeed: true, CpuLevel: 386));
+
+    Assert.That(fn.Blocks[0].Instructions.Take(3).Select(i => i.Opcode), Is.All.EqualTo(MOpcode.Mov));
+    Assert.That(fn.Blocks[0].Instructions[3].Opcode, Is.EqualTo(MOpcode.Add));
+    Assert.That(LivenessAnalysis.Analyze(fn).LiveAt.Max(live => live.Count), Is.LessThanOrEqualTo(6));
+  }
 }
