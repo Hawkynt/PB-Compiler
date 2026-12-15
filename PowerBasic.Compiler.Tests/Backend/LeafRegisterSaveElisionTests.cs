@@ -47,6 +47,44 @@ public sealed class LeafRegisterSaveElisionTests {
       Assert.That(bytes, Does.Not.Contain((byte)0x5D), "no POP BP");
   }
 
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Emit_GivenTwoResultRegisters_ThenOnlyOptimizedLeafOmitsBp(bool optimize) {
+    var source = new IrFunction("wideLeaf", IrType.I32, []);
+    var entry = source.CreateBlock("entry");
+    entry.Append(new IrAlloca(IrType.I16));
+    entry.Append(new IrRet(new IrConstantInt(IrType.I32, 0x12345678)));
+    Assert.That(FrameElision.IsCandidate(source), Is.False);
+    Assert.That(IrMachinePipeline.TryLowerFunction(source, new SelectionTarget(Optimize: optimize),
+      out var product, out var error), Is.True, error);
+    var ret = product!.Function.AllInstructions.Single(i => i.Opcode == MOpcode.Ret);
+    Assert.That(ret.Operands, Has.Count.EqualTo(2), "DX:AX are liveness operands, not a tail transfer");
+    var asm = new Assembler();
+
+    Emit(asm, product, [], 0);
+
+    var bytes = asm.ToArray();
+    Assert.That(bytes[0] == 0x55, Is.EqualTo(!optimize));
+    Assert.That(bytes[^1], Is.EqualTo(0xC3));
+  }
+
+  [Test]
+  public void Emit_GivenTailTransferWithoutStackArguments_ThenKeepsBp() {
+    var product = Lower(true);
+    var instructions = product.Function.Blocks[0].Instructions;
+    Assert.That(instructions[^1].Opcode, Is.EqualTo(MOpcode.Ret));
+    instructions[^1] = new MInstr(MOpcode.Ret,
+      [new MOperand.LabelRef("callee"), new MOperand.Immediate(0)], MInstrEffect.None);
+    var asm = new Assembler();
+    var callee = asm.DefineLabel("callee");
+
+    Emit(asm, product, [], 0, _ => callee);
+    asm.MarkLabel(callee);
+    asm.Ret();
+
+    Assert.That(asm.ToArray()[0], Is.EqualTo(0x55));
+  }
+
   [TestCase(true, false, false)]
   [TestCase(false, false, false)]
   [TestCase(true, true, false)]

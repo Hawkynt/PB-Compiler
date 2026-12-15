@@ -31,7 +31,9 @@ change any calling convention or the hosted/native export wrappers.
   resolved operands, including address base/index/segment registers. Any
   surviving stack/parameter cell, opaque assembly, call, tail transfer,
   indirect jump, x87 operation (which may lower to a software-runtime call),
-  or explicit stack manipulation defeats this additional proof. Procedures
+  or explicit stack manipulation defeats this additional proof. Ordinary RET
+  operands that describe live result registers are not tail transfers; they
+  are checked like any other register dependency. Procedures
   with source error-handler or inline-assembly state and module exit paths
   are excluded from the additional proof.
 - **Must:** stack arguments that still need loading into registers use the

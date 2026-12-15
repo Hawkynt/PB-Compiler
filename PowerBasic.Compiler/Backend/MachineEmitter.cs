@@ -382,8 +382,10 @@ public sealed class MachineEmitter {
           || instruction.Clobbers.Any(IsStackRegister))
         return false;
       if (instruction.Opcode == MOpcode.Ret) {
-        if (instruction.Operands.Count != 0)
-          return false; // a tail transfer needs the original saved BP and return address
+        // Ordinary returns carry result-register liveness operands (AX, DX:AX, etc.).
+        // Tail transfers instead carry a target label and staged byte count.
+        if (instruction.Operands.Any(operand => operand is not MOperand.Register))
+          return false;
         hasReturn = true;
       }
       foreach (var operand in instruction.Operands)
