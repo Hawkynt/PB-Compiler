@@ -266,6 +266,19 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// unroller is speed-gated), so it is never a size regression.</summary>
   public int MaxFullUnrollTrips => this.Tier >= CpuTier.I80486 ? 8 : 4;
 
+  /// <summary>O0124 square tile edge for the combined byte width of one iteration's accesses.
+  /// Reserve at most a quarter of representative L1 capacity for the tile, leaving room
+  /// for other data, code and cache conflicts. Earlier targets and non-speed objectives decline.</summary>
+  public int LoopTileSize(int bytesPerPoint) {
+    if (this.Tier < CpuTier.I80486 || this.Objective != CostObjective.Speed || bytesPerPoint <= 0)
+      return 0;
+    var budget = this.Tier >= CpuTier.P6 ? 4096 : 2048;
+    var edge = 1;
+    while ((long)edge * edge * 4 * bytesPerPoint <= budget)
+      edge *= 2;
+    return edge >= 2 ? edge : 0;
+  }
+
   /// <summary>
   /// The loop-unroll factor O0129 should apply to a body of <paramref name="bodyInstrBytes"/> bytes with the
   /// given <paramref name="tripCount"/> (0 = unknown at compile time). A size objective never unrolls; a
