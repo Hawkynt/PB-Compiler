@@ -149,7 +149,7 @@ public sealed record UdtType(string Name, IReadOnlyList<UdtField> Fields, bool I
     : this.Fields.Max(f => f.Offset + f.TotalSize);
 
   /// <summary>Whether the complete inline layout contains a dynamic string handle.</summary>
-  public bool HasDynamicStringHandles => this.Fields.Any(field => HasStringHandle(field.Type));
+  public bool HasDynamicStringHandles => this.Fields.Any(member => HasStringHandle(member.Type));
 
   private static bool HasStringHandle(PbType type) => type switch {
     StringType or FlexType => true,
