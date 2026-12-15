@@ -118,8 +118,7 @@ public sealed class Linker {
     if (this._postLinkProfile is { } profile) {
       var rewritten = new List<PbuFile>(participating.Count);
       foreach (var unit in participating) {
-        var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
-        rewritten.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
+        rewritten.Add(CrossFunctionHotTraceLayout.Rewrite(unit, profile));
       }
       participating = rewritten;
       bySensitive.Clear();
