@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (no effect on a cacheless 8086; relevant from the 486 onward) |
+| **Status** | ✅ Implemented (independent rectangular affine nests) |
 | **Stage** | Mid-end |
+| **Source** | `Ir/Passes/LoopTiling.cs`, `Ir/Passes/LoopInterchange.cs`, `CodeGen/TargetCost.cs` |
+| **Verified by** | `LoopInterchangeTests.Tiling_*`, `LoopInterchangeLoweringTests.LoweredForNest_GivenTransposeWithPartialTiles_ThenBlocksAndPreservesSsa`, `tests/diff/TILING.BAS` |
+| **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80486` or later |
 | **Related** | [O0122](O0122-loop-interchange.md), [O0172](O0172-loop-dependence-analysis.md), [O0174](O0174-target-cost-models.md) |
 
 ## The idea
@@ -66,11 +69,43 @@ and [MLIR affine tiling](https://mlir.llvm.org/docs/Passes/#-affine-loop-tile).
 The transformation is independently implemented for PB-Compiler SSA;
 no external implementation code is reused.
 
-## What it needs
+## Implementation
+
+The pass reuses O0122's counted-loop and affine address matcher rather than
+assuming a source-level array layout. The byte range of each access must fit
+inside a known allocation or global; each write is injective over the
+rectangle, and distinct access sites involving writes must refer to proven
+distinct objects. No dependence is inferred from a same-iteration alias
+query. A pair of opposing stride preferences triggers blocking; otherwise
+interchange remains cheaper.
+
+The target model reserves 2048 bytes on a 486/Pentium and 4096 on P6, a
+conservative fraction of representative L1 capacity. A square power-of-two
+tile fits the sum of accessed element widths into that budget. Both dimensions
+must span more than one tile. For two INTEGER accesses on a 486, the edge
+is 16. The figures are a heuristic, not measured cycle estimates.
+
+The tile-space headers each carry the current tile's start and calculate an
+exclusive end. To avoid signed overflow at the last tile, clamp the start
+against `final - edge * step` before adding the step. The point loops retain
+their original body and increments and use those tile bounds. Positive and
+negative constant steps are supported, including non-unit steps and
+non-divisible dimensions. The original loop counters' final SSA values and
+the inner counter's exit carrier are preserved; exit phis name the new
+predecessor. Because point loops now have runtime tile bounds, the same
+matcher cannot re-tile them. Run before induction simplification so affine
+subscripts have not yet become additional loop-carried recurrences.
+
+The implementation is deliberately conservative about side effects, unknown
+object sizes, irregular nests, dynamic bounds, aliased accesses, escaping body
+values, and wrapping address arithmetic. General nested direction vectors
+remain part of O0172, not this pass.
+
+## Historical motivation
 
 - **A cache to tile for.** The 8086 and 286 have none; the 486 has 8 KB unified,
   the Pentium 8 KB + 8 KB. So the tile size is a per-target parameter and the
-  transform must be off entirely for the earlier targets
+  transform is off entirely for the earlier targets
   ([O0174](O0174-target-cost-models.md)).
 - Dependence analysis ([O0172](O0172-loop-dependence-analysis.md)) to prove the
   reordering legal, and the same post-loop counter-value obligation every loop
