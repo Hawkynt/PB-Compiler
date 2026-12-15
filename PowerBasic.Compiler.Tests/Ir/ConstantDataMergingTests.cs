@@ -146,6 +146,20 @@ public sealed class ConstantDataMergingTests {
     });
   }
 
+  [Test]
+  public void LookupData_GivenAnIdenticalUnaddressableBlob_ThenTheirStorageContractsStaySeparate() {
+    var module = new IrModule("test");
+    var table = Blob(module, ".lut.words", [1, 2, 3]);
+    var other = Blob(module, ".blob", [1, 2, 3]);
+    var access = Read(module, table, "read_lut");
+    _ = Read(module, other, "read_blob");
+
+    Assert.That(ConstantDataMerging.Run(module), Is.Zero);
+    Assert.That(access.BasePtr, Is.SameAs(table));
+    Assert.That(table.HasLookupTableInitializer, Is.True);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrModule BuildDeterminismCase(bool reverse) {
     var module = new IrModule("test");
     var specs = new (string Name, byte[] Bytes)[] {
