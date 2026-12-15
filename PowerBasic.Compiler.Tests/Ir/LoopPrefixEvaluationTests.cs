@@ -12,7 +12,7 @@ namespace PowerBasic.Compiler.Tests.Ir;
 public sealed class LoopPrefixEvaluationTests {
 
   private static (IrFunction Function, IrPhi Counter, IrPhi Accumulator) Build(
-      int start = 1, int step = 1, bool unknown = false, bool sideEffect = false) {
+      int start = 1, int step = 1, bool unknown = false, bool sideEffect = false, bool lateUnknown = false) {
     var bound = new IrArgument(IrType.I16, 0, "bound");
     var fn = new IrFunction("work", IrType.I16, [bound]);
     var entry = fn.CreateBlock("entry");
@@ -25,6 +25,11 @@ public sealed class LoopPrefixEvaluationTests {
     var test = header.Append(new IrCmp(step > 0 ? IrCmpPred.Sle : IrCmpPred.Sge, counter, bound));
     header.Append(new IrCondBr(test, body, exit));
     var product = body.Append(new IrBinary(IrBinaryOp.Mul, acc, unknown ? bound : counter));
+    IrValue carried = product;
+    if (lateUnknown) {
+      var early = body.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, 3)));
+      carried = body.Append(new IrSelect(early, product, bound));
+    }
     if (sideEffect)
       body.Append(new IrCall(IrType.Void, new IrFunction("observe", IrType.Void), []));
     var next = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, step)));
@@ -32,7 +37,7 @@ public sealed class LoopPrefixEvaluationTests {
     counter.AddIncoming(new IrConstantInt(IrType.I16, start), entry);
     counter.AddIncoming(next, body);
     acc.AddIncoming(new IrConstantInt(IrType.I16, 1), entry);
-    acc.AddIncoming(product, body);
+    acc.AddIncoming(carried, body);
     exit.Append(new IrRet(acc));
     return (fn, counter, acc);
   }
@@ -66,6 +71,18 @@ public sealed class LoopPrefixEvaluationTests {
     var join = fn.Blocks.Single(b => b.Label.StartsWith("prefix.join", StringComparison.Ordinal));
     Assert.That(join.Phis.First().Operands.Cast<IrConstantInt>().Select(c => c.Value),
       Is.EqualTo(new long[] { 32766, 32767, -32768, -32767, -32766 }));
+  }
+
+  [Test]
+  public void GivenLaterUnknownState_WhenEvaluated_ThenOnlyCompleteKnownIterationsAreRemoved() {
+    var (fn, _, _) = Build(lateUnknown: true);
+    Assert.That(LoopUnroll.RunPrefixEvaluation(fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    var join = fn.Blocks.Single(b => b.Label.StartsWith("prefix.join", StringComparison.Ordinal));
+    Assert.That(join.Phis.First().Operands.Cast<IrConstantInt>().Select(c => c.Value),
+      Is.EqualTo(new long[] { 1, 2, 3 }));
+    Assert.That(join.Phis.Last().Operands.Cast<IrConstantInt>().Select(c => c.Value),
+      Is.EqualTo(new long[] { 1, 1, 2 }));
   }
 
   [TestCase(true, false)]
