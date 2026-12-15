@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — independent local fields, proven whole-record copy/raw-equality decomposition, per-copy dead-field scalarization with whole-record readers, nested constant address analysis, and small declared-padding scalarization implemented |
+| **Status** | 🟡 Partial — independent local fields, proven whole-record copy/raw-equality decomposition, per-copy dead-field scalarization with whole-record readers, nested constant address analysis, nested/declared padding, unobserved numeric fields, and partial promotion around overlapping views implemented |
 | **Stage** | Mid-end, IR byte-region analysis |
 | **Source** | `Ir/Analysis/AggregateRegionAnalysis.cs`, `Ir/Passes/AggregateBlockScalarization.cs`, `Ir/Passes/ScalarReplaceAggregates.cs`, `Ir/IrLowering.cs` (declared padding), followed by `Mem2Reg` |
 | **Gate** | Standard optimized IR pipeline |
@@ -48,7 +48,7 @@ That gives O0059 these implemented cases:
 - **No aggregate runtime representation** — the optimization introduces no descriptors, tags, boxing,
   dictionaries, or dispatch machinery;
 - **Conservative union handling** — distinct overlapping regions keep their shared backing storage,
-  preserving `UNION` aliasing/type-punning semantics.
+  preserving `UNION` aliasing/type-punning semantics; disjoint fields can still be promoted.
 
 ## Applies to
 
@@ -100,7 +100,9 @@ The proof is intentionally narrower than ordinary source-level field reasoning:
   can observe its untyped bytes before another whole-record overwrite;
 - whole-object operations with dynamic size, volatile copy, unknown storage, or non-equality users
   decline;
-- two distinct accessed regions that overlap decline. This is the rule that keeps `UNION` correct;
+- two distinct accessed regions that overlap cannot be separated from each other. Whole-record
+  decomposition still requires a non-overlapping layout; later scalar replacement can extract
+  disjoint fields even when an overlapping region remains. This keeps `UNION` correct;
 - floating equality is never lowered to IEEE `fcmp`. Numeric equality would make `+0` equal `-0` and
   would interpret NaNs rather than compare their stored payload bits. Binary32/binary64 regions instead
   use same-width raw-bit casts followed by integer equality. EXTENDED (80 bits) and MBF (32 or 64
@@ -110,7 +112,7 @@ Whole-record copy decomposition uses byte loads and stores for EXTENDED and MBF 
 those storage representations through floating registers or conversions. The bytes are captured at the
 original copy point before any destination store. The scalarization of these block operations does not
 by itself make overlapping typed and raw byte views independent: the later region proof retains their
-backing storage. Binary32/binary64 continue to use the existing typed scalar and bitcast path.
+backing storage, but independent fields can still become scalar slots. Binary32/binary64 continue to use the existing typed scalar and bitcast path.
 
 There is a separate `ScalarReplaceArrays` pass for homogeneous small arrays. It additionally proves
 that every access has the array element's storage type. This matters because packed UDT backing also
@@ -253,6 +255,26 @@ comparisons cover offsets 0 through 9 with no floating load or cast. Given MBF s
 equality is scalarized, then every storage byte is compared without converting its format.
 Given an EXTENDED copy into a local destination, then the ten byte loads precede the ten byte stores.
 
+## Partial promotion requirements
+
+- **Must:** prove every use of a local allocation is a bounded constant address or a typed
+  load/store before promoting any region. Escapes, unknown calls and dynamic offsets reject
+  the entire allocation.
+- **Must:** form connected components of intersecting byte intervals, including transitive
+  overlaps. A component containing different overlapping views retains its original byte-backed
+  storage and offsets; an independent region becomes a typed slot.
+- **Must:** leave whole-record decomposition's non-overlap proof unchanged. Remove only addresses
+  with no remaining users, and keep the original backing if any overlapping component remains.
+- **Should:** promote disjoint numeric fields next to EXTENDED/MBF byte views or UNION overlays.
+- **Won't:** reinterpret overlapping values or shrink the remaining byte-backed allocation.
+
+Given a record containing a long view overlapping two short views and a separate INTEGER,
+when scalar replacement runs, then the INTEGER moves to a scalar slot while all three overlapping
+views retain their original common backing. Given a remaining whole-object call or an escaping
+derived address, then none of the fields move. Given a second invocation without new information,
+then no additional split occurs. This is an original interval-component proof; the LLVM SROA
+partitioning concept is documented in [LLVM SROA](https://llvm.org/doxygen/SROA_8cpp.html).
+
 ## Validation
 
 The structural tests exercise both aggregate passes and verify the resulting IR. The x86-16
@@ -267,7 +289,7 @@ O0059 remains partial rather than complete because useful cases still require st
 storage representation:
 
 - EXTENDED and MBF block operations can expand into raw byte operations, but overlapping typed
-  and byte views still prevent full scalar-slot promotion;
+  and byte views still prevent promotion of the overlapping component itself; disjoint fields can promote;
 - pointer-containing aggregates need target-aware storage widths/address-space rules;
 - per-copy field liveness handles exact whole-object readers and writers but does not yet
   exploit partial effects of arbitrary calls or infeasible CFG paths;
