@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the recognizer and all four encodings exist; the pattern set is narrow) |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (full dialect oracle and wider execution validation pending) |
+| **Stage** | Native SSA, DOS runtime |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Ir/Analysis/IrLoopDependenceAnalysis.cs`, `Runtime/DosRuntime.Packed.cs`, `Backend/RuntimeAbi.cs` |
+| **Tests** | `AutoVectorizeTests`, `PackedLoopVectorizationTests`, `AssemblerSimdTests` |
 | **Related** | [O0026](O0026-auto-vectorization.md), [R0004](R0004-asm-intrinsics.md), [C0001](C0001-386-codegen.md) |
 
 ## Acceptance specification
@@ -37,52 +39,39 @@ Reference: [Intel instruction set reference](https://intel.github.io/SDM/instruc
 for packed wrap semantics; [LLVM vectorization overview](https://llvm.org/docs/Vectorizers.html)
 for legality and scalar epilogues. No upstream implementation code is reused.
 
-## The idea
+## Supported shapes
 
-[O0026](O0026-auto-vectorization.md) vectorizes exactly one shape:
-`c(i) = a(i) OP b(i)` over rank-1 static 2-byte arrays with a constant trip
-count. The infrastructure — MMX/SSE2/AVX/AVX-512 encoders, the `$CPU` feature
-gate, the scalar tail, the wrap-correctness argument — carries much more:
+The existing [O0026](O0026-auto-vectorization.md) pass selects the widest
+declared MMX, SSE2, AVX2 or AVX-512 integer vector. The runtime processes
+complete vectors and then the remaining elements in scalar order.
 
-- **reductions** — `s = s + a(i)` becomes a packed accumulate plus a horizontal
-  add at the end;
-- **scalar operand** — `c(i) = a(i) * k` with `k` broadcast into every lane;
-- **4-byte elements** (`LONG`/`DWORD`) via `PADDD`/`PSUBD`;
-- **byte elements** via `PADDB`/`PSUBB` for graphics masks;
-- **variable trip counts**, with the tail computed at run time instead of
-  unrolled at compile time;
-- **compare/select shapes** — `IF a(i) > b(i) THEN c(i) = …` via
-  `PCMPGTW` + `PAND`/`PANDN`.
+| Loop shape | Lane width | Operations |
+|---|---|---|
+| `c(i) = a(i) OP b(i)` | 8, 16, 32 bits | Add, subtract, AND, OR, XOR; multiply at 16 bits |
+| `c(i) = a(i) OP k` | 16 bits | Same word operations, invariant right operand |
+| `s = s OP a(i)` | 16 bits | Add, AND, OR, XOR |
+| `c(i) = min/max(a(i), b(i))` | Signed 16 bits | Compare/select of the two operands |
+| Runtime-bound elementwise loop | Supported elementwise shapes | Same operations, with scalar fallback |
 
-## Applies to
+The word reduction starts with the first vector, folds the partial lanes
+into the original seed, then processes the remainder. This works even for
+AND, where zero is not the identity. MMX min/max uses compare and bitwise
+selection; newer targets use packed signed-word min/max instructions.
 
-```basic
-$CPU 80586 MMX
-$OPTIMIZE SPEED
-DIM a%(0 TO 999), i%, s%
-FOR i% = 0 TO 999
-  s% = s% + a%(i%)          ' a reduction: not vectorized today
-NEXT
-```
+For a runtime bound, the pass proves the stride and the declared storage
+extent, guards the count against that extent and the profitability threshold,
+and leaves the original scalar loop intact on the other branch. The final
+counter is merged with the original exit value. Shifted overlapping slices,
+nonaffine offsets, far pointers, device reads and unproven extents stay scalar.
+The existing checked-word preflight of O0308 remains available; new shapes
+do not remove checks. Floating-point reductions, variable-count reductions,
+wider scalar broadcasts and general arbitrary compare/select arms are outside
+this conservative recognizer.
 
-## Planned
+## Verification
 
-```asm
-    pxor    mm1, mm1              ; four partial sums
-Top:
-    movq    mm0, [si]
-    paddw   mm1, mm0
-    add     si, 8
-    loop    Top
-    ; horizontal add of the four lanes, then the scalar tail
-```
-
-## What it needs
-
-- **Reduction legality**: the partial sums wrap per lane exactly as the scalar
-  accumulator would only because addition is associative modulo 2¹⁶ — true for
-  `+`, `XOR`, `AND`, `OR`, but *not* for a saturating or float operation.
-- A run-time tail for variable trip counts (the current tail is fully unrolled,
-  which needs a constant remainder).
-- The same gates as today: off under `$ERROR` checking, off when SI/DI are
-  register-resident, scalar below 8 trips.
+IR tests check the exact selected kernel, SSA validity, runtime guard and
+unsafe overlap/extent rejection. Source-level tests compare observable MMX
+output against scalar execution and inspect wider instruction encodings.
+The full dialect corpus and actual SSE2/AVX2/AVX-512 execution remain to be
+verified; instruction-byte assertions alone are not hardware execution.
