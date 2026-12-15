@@ -1,4 +1,10 @@
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 using PowerBasic.Compiler.Ir.Profiling;
 
 namespace PowerBasic.Compiler.Tests.Ir;
@@ -71,5 +77,48 @@ public sealed class IrLoopTripCollectorTests {
     Assert.That(profile.TryGetLoopTrips(header, out var histogram), Is.True);
     Assert.That(histogram.TotalSamples, Is.EqualTo(1));
     Assert.That(histogram.Histogram[0], Is.EqualTo(1));
+  }
+
+  [TestCase(0)]
+  [TestCase(1)]
+  [TestCase(7)]
+  public void Instrumentation_GivenAnExecutedLoop_ThenTheSinkReceivesTheActualCount(int bound) {
+    var source = $$"""
+      DIM i AS INTEGER
+      DIM s AS INTEGER
+      FOR i = 1 TO {{bound}}
+        s = s + i
+      NEXT i
+      PRINT s
+      END
+      SUB RecordTrip(BYVAL functionId AS LONG, BYVAL headerId AS LONG, BYVAL trips AS LONG)
+        PRINT "TRIP"; trips
+      END SUB
+      """;
+    SemanticModel Bind(string program) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(program, "T.BAS", Dialect.Pb36),
+        "T.BAS", Dialect.Pb36), Dialect.Pb36);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      return model;
+    }
+    var module = IrLowering.TryLowerModule(Bind(source), out var why);
+    Assert.That(module, Is.Not.Null, why);
+    var main = module!.FindFunction("main")!;
+    var observer = module.Functions.Single(function => function.Name.Equals("RecordTrip", StringComparison.OrdinalIgnoreCase));
+    Mem2Reg.Run(main);
+
+    Assert.That(IrLoopTripInstrumentation.Insert(main, observer, 0, IrType.I32), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var codegen = new CodeGenerator(Bind(IrBasicWriter.Write(module))) { Optimize = false };
+    var image = codegen.EmitExecutable();
+    Assert.That(codegen.Errors, Is.Empty, string.Join("; ", codegen.Errors));
+    var result = Cpu8086.Run(image);
+    Assert.That(result.ExitCode, Is.Zero);
+    var lines = result.Output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()).ToArray();
+    Assert.That(lines, Has.Length.EqualTo(2));
+    Assert.That(lines[0].StartsWith("TRIP", StringComparison.Ordinal), Is.True);
+    Assert.That(long.Parse(lines[0][4..], System.Globalization.CultureInfo.InvariantCulture), Is.EqualTo(bound));
+    Assert.That(int.Parse(lines[1], System.Globalization.CultureInfo.InvariantCulture), Is.EqualTo(bound * (bound + 1) / 2));
   }
 }
