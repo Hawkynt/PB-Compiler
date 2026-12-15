@@ -433,6 +433,40 @@ public sealed class LookupTableGenerationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase("equivalent", true)]
+  [TestCase("different", false)]
+  [TestCase("independent", false)]
+  public void FloatingInput_GivenBoundedExpressions_ThenOnlyEquivalentDomainsShareATable(string kind, bool expected) {
+    var module = new IrModule("test");
+    var x = new IrArgument(IrType.F64, 0, "x");
+    var fn = module.AddFunction(new IrFunction("affine", IrType.F64, [x]));
+    var body = fn.CreateBlock("entry");
+    IrValue v = x;
+    for (var i = 0; i < 6; ++i)
+      v = body.Append(new IrBinary(IrBinaryOp.FAdd, v, new IrConstantFloat(IrType.F64, 1)));
+    body.Append(new IrRet(v));
+    var input = new IrArgument(IrType.U8, 0, "input");
+    var other = new IrArgument(IrType.U8, 1, "other");
+    var caller = module.AddFunction(new IrFunction("caller", IrType.F64, [input, other]));
+    var entry = caller.CreateBlock("entry");
+    var cast = entry.Append(new IrCast(IrCastOp.UIToFP, input, IrType.F64));
+    var scaled = entry.Append(new IrBinary(IrBinaryOp.FMul, cast, new IrConstantFloat(IrType.F64, 0.5)));
+    var left = entry.Append(new IrBinary(IrBinaryOp.FAdd, scaled, new IrConstantFloat(IrType.F64, 1)));
+    var right = entry.Append(new IrBinary(IrBinaryOp.FAdd,
+      kind == "independent" ? entry.Append(new IrCast(IrCastOp.UIToFP, other, IrType.F64)) : scaled,
+      kind == "independent" ? scaled : new IrConstantFloat(IrType.F64, kind == "different" ? 2 : 1)));
+    var first = entry.Append(new IrCall(IrType.F64, fn, [left]));
+    var second = entry.Append(new IrCall(IrType.F64, fn, [right]));
+    entry.Append(new IrRet(entry.Append(new IrBinary(IrBinaryOp.FAdd, first, second))));
+
+    Assert.That(LookupTableGeneration.Run(module, null, true, true), Is.EqualTo(expected ? 1 : 0));
+    if (expected)
+      Assert.That(module.Globals.Single(g => g.Name.StartsWith(".lut.affine", StringComparison.Ordinal)).FloatingValues,
+        Is.EqualTo(Enumerable.Range(0, 256).Select(i => i * 0.5 + 7)));
+    Assert.That(caller.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(expected ? 0 : 2));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction AddByteTransform(IrModule module, string name) {
     var x = new IrArgument(IrType.U8, 0, "x");
     var transform = module.AddFunction(new IrFunction(name, IrType.U8, [x]));
