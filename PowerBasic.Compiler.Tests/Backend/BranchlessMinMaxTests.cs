@@ -217,6 +217,13 @@ public sealed class BranchlessMinMaxTests {
       if (instruction.Opcode == MOpcode.Ret)
         return registers[MReg.Physical_(Reg.AX)];
       var dest = ((MOperand.Register)instruction.Operands[0]).Reg;
+      // The selector's peephole turns MOV r,0 into XOR r,r. A zero idiom does not require the
+      // previous register value; the virtual may not have been defined at all yet.
+      if (instruction.Opcode == MOpcode.Xor && instruction.Operands[0].Equals(instruction.Operands[1])) {
+        registers[dest] = 0;
+        comparison = null;
+        continue;
+      }
       var source = Read(instruction.Operands[1]);
       switch (instruction.Opcode) {
         case MOpcode.Cmp:
