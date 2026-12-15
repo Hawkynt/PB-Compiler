@@ -223,6 +223,65 @@ public sealed class O0287StackPromotionTests {
     });
   }
 
+  [TestCase("diamond", true)]
+  [TestCase("loop", true)]
+  [TestCase("missing-release", false)]
+  [TestCase("live-backedge", false)]
+  [TestCase("released-read", false)]
+  public void Run_GivenNumericLifetimeAcrossBlocks_WhenOwnershipIsProven_ThenPromotes(
+      string shape, bool expected) {
+    var module = new IrModule("test");
+    var format = Declare(module, "rt_str_from_i32", IrType.Ptr, IrType.I32);
+    var duplicate = Declare(module, "rt_str_dup", IrType.Ptr, IrType.Ptr);
+    var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
+    var print = Declare(module, "rt_print_strvar", IrType.Void, IrType.Ptr);
+    var value = new IrArgument(IrType.I32, 0, "value");
+    var condition = new IrArgument(IrType.I1, 1, "condition");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void, [value, condition]));
+    var entry = function.CreateBlock("entry");
+    var produce = function.CreateBlock("produce");
+    var left = function.CreateBlock("left");
+    var right = function.CreateBlock("right");
+    entry.Append(new IrBr(produce));
+    var text = produce.Append(new IrCall(IrType.Ptr, format, [value]));
+    produce.Append(new IrCondBr(condition, left, right));
+
+    void PrintCopy(IrBasicBlock block) {
+      var copy = block.Append(new IrCall(IrType.Ptr, duplicate, [text]));
+      block.Append(new IrCall(IrType.Void, print, [copy]));
+    }
+
+    if (shape == "released-read")
+      left.Append(new IrCall(IrType.Void, free, [text]));
+    PrintCopy(left);
+    switch (shape) {
+      case "loop":
+        left.Append(new IrCondBr(condition, left, right));
+        break;
+      case "live-backedge":
+        left.Append(new IrBr(produce));
+        break;
+      default:
+        if (shape != "released-read")
+          left.Append(new IrCall(IrType.Void, free, [text]));
+        left.Append(new IrRet());
+        break;
+    }
+    if (shape != "missing-release")
+      right.Append(new IrCall(IrType.Void, free, [text]));
+    right.Append(new IrRet());
+
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+    Assert.That(StringStackPromotion.Run(module), Is.EqualTo(expected ? 1 : 0));
+    Assert.Multiple(() => {
+      Assert.That(entry.Instructions.OfType<IrAlloca>().Count(), Is.EqualTo(expected ? 1 : 0));
+      Assert.That(Callees(function).Contains("rt_str_from_i32"), Is.EqualTo(!expected));
+      Assert.That(Callees(function).Contains("rt_str_free"), Is.EqualTo(!expected));
+      Assert.That(Callees(function).Contains("rt_print_frame_str"), Is.EqualTo(expected));
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
   private static IReadOnlyList<string> Callees(IrFunction function)
     => function.AllInstructions.OfType<IrCall>()
       .Select(call => (call.Callee as IrFunction)?.Name ?? string.Empty)
