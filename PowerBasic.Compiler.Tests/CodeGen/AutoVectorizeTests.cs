@@ -161,4 +161,17 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+  [TestCase(">")]
+  [TestCase("<")]
+  public void Execute_GivenConditionalMinMax_ThenUsesMaskAndPreservesTail(string op) {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, op, 103,
+      "IF a%(i%) {0} b%(i%) THEN c%(i%) = a%(i%) ELSE c%(i%) = b%(i%)")
+      .Replace("i% * 101 + 7", "i% * 37 - 900 + (i% MOD 3 - 1) * 100");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x65), Is.GreaterThan(0), "the compare must vectorize");
+    Assert.That(Count(packed, 0x0F, 0xDF), Is.GreaterThan(0), "MMX selects with PANDN");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
 }
