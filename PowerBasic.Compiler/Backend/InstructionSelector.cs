@@ -246,6 +246,7 @@ public sealed partial class InstructionSelector {
         if (ReferenceEquals(instr, block.Terminator)) {
           if (countdown is not null) {
             this.EmitJump(countdown.Body.Label);
+            AddSuccessor(this._current, countdown.Body.Label);
             break;
           }
           if (!this.SelectTerminator(block.Terminator, folded, mblock)) {
