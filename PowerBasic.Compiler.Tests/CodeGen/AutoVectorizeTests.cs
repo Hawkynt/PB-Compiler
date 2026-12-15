@@ -170,6 +170,29 @@ public sealed class AutoVectorizeTests {
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
 
+  [TestCase(">", 0xEE)]
+  [TestCase("<", 0xEA)]
+  public void Compile_GivenSignedWordSelection_ThenEmitsPackedMinMax(string comparison, byte opcode) {
+    var source = Selection("$CPU 80586 SSE2\n$OPTIMIZE SPEED", comparison);
+    Assert.That(Count(Compile(source), 0x66, 0x0F, opcode), Is.GreaterThan(0));
+  }
+
+  [TestCase(">")]
+  [TestCase("<")]
+  public void Execute_GivenSignedWordSelectionWithTail_ThenMatchesScalar(string comparison) {
+    var packed = Compile(Selection("$CPU 80586 MMX\n$OPTIMIZE SPEED", comparison));
+    var scalar = Compile(Selection("$CPU 80586 MMX\n$OPTIMIZE OFF", comparison));
+    Assert.That(Count(packed, 0x0F, 0x65), Is.GreaterThan(0), "PCMPGTW");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  private static string Selection(string directives, string comparison) {
+    var body = $"x% = a%(i%)\n  y% = b%(i%)\n  IF x% {comparison} y% THEN\n"
+      + "    t% = x%\n  ELSE\n    t% = y%\n  END IF\n  c%(i%) = t%";
+    return Loop(directives, n: 103, body: body).Replace("DIM i%, s%", "DIM i%, s%, x%, y%, t%");
+  }
+
   private static string Reduction(string directives, string op, int n = 103) => $"""
     {directives}
     DECLARE FUNCTION Opaque%(BYVAL v%)
