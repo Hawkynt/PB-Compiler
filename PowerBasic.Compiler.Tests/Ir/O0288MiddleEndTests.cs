@@ -181,6 +181,31 @@ public sealed class O0288MiddleEndTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
+  [TestCase("FRE")]
+  [TestCase("FRE(0)")]
+  public void AllocationSinking_GivenSourceFreeSpaceQuery_WhenLowered_ThenOtherBodiesCannotSink(string query) {
+    var source = $"""
+      PRINT {{query}}
+      SUB RareMessage(BYVAL err%)
+        DIM msg$
+        msg$ = "operation failed: code "
+        IF err% THEN PRINT msg$; err%
+      END SUB
+      """;
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35);
+    var model = Binder.Bind(unit, Dialect.Pb35);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var module = IrLowering.TryLowerModule(model, out var why);
+    Assert.That(module, Is.Not.Null, "lowering declined: " + why);
+    Assert.That(module!.AllocationSinkingDenied, Is.True);
+    var function = module.Functions.Single(fn =>
+      fn.Name.Equals("RareMessage", StringComparison.OrdinalIgnoreCase));
+    Mem2Reg.Run(function);
+
+    Assert.That(AllocationSinking.Run(function), Is.Zero, IrPrinter.Print(function));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
   private static IrFunction StringAllocator() => new("rt_str_const", IrType.Ptr, [
     new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1),
   ]);
