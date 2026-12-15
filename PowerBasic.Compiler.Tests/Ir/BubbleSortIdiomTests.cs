@@ -27,6 +27,17 @@ public sealed class BubbleSortIdiomTests {
     });
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Sort_GivenAdjacentSwapInsertionLoop_ThenCallsArraySort(bool earlyStop) {
+    var (module, fn, _) = Build(false, false, false, false, insertion: true, earlyStop: earlyStop);
+
+    Assert.That(BubbleSortRecognition.Run(module), Is.EqualTo(1));
+    Assert.That(fn.AllInstructions.OfType<IrCall>().Select(call => call.Callee.Name),
+      Does.Contain("rt_array_sort_num"));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [TestCase(true, false)]
   [TestCase(false, true)]
   public void Sort_GivenObservedCounterOrWrongOrdering_ThenDeclines(bool observed, bool wrongSignedness) {
@@ -38,7 +49,7 @@ public sealed class BubbleSortIdiomTests {
   }
 
   private static (IrModule Module, IrFunction Function, IrStore Store) Build(
-      bool unsigned, bool descend, bool observed, bool wrongSignedness) {
+      bool unsigned, bool descend, bool observed, bool wrongSignedness, bool insertion = false, bool earlyStop = false) {
     const int count = 20;
     var type = unsigned ? IrType.U16 : IrType.I16;
     var module = new IrModule("sort");
@@ -56,14 +67,14 @@ public sealed class BubbleSortIdiomTests {
     IrConstantInt Word(int value) => new(IrType.I16, value);
     entry.Append(new IrBr(outer));
     var i = outer.AppendPhi(new IrPhi(IrType.I16));
-    outer.Append(new IrCondBr(outer.Append(new IrCmp(IrCmpPred.Sle, i, Word(count - 2))), innerPre, exit));
-    var limit = innerPre.Append(new IrBinary(IrBinaryOp.Sub, Word(count - 2), i));
+    outer.Append(new IrCondBr(outer.Append(new IrCmp(IrCmpPred.Sle, i, Word(insertion ? count - 1 : count - 2))), innerPre, exit));
+    IrValue limit = insertion ? Word(1) : innerPre.Append(new IrBinary(IrBinaryOp.Sub, Word(count - 2), i));
     innerPre.Append(new IrBr(inner));
     var j = inner.AppendPhi(new IrPhi(IrType.I16));
-    inner.Append(new IrCondBr(inner.Append(new IrCmp(IrCmpPred.Sle, j, limit)), compare, outerLatch));
-    var nextIndex = compare.Append(new IrBinary(IrBinaryOp.Add, j, Word(1)));
-    var left = compare.Append(new IrGep(data, j, type));
-    var right = compare.Append(new IrGep(data, nextIndex, type));
+    inner.Append(new IrCondBr(inner.Append(new IrCmp(insertion ? IrCmpPred.Sge : IrCmpPred.Sle, j, limit)), compare, outerLatch));
+    var nextIndex = compare.Append(new IrBinary(insertion ? IrBinaryOp.Sub : IrBinaryOp.Add, j, Word(1)));
+    var left = compare.Append(new IrGep(data, insertion ? nextIndex : j, type));
+    var right = compare.Append(new IrGep(data, insertion ? j : nextIndex, type));
     var a = compare.Append(new IrLoad(type, left));
     var b = compare.Append(new IrLoad(type, right));
     var predicate = (unsigned ^ wrongSignedness, descend) switch {
@@ -72,17 +83,17 @@ public sealed class BubbleSortIdiomTests {
       (false, true) => IrCmpPred.Slt,
       _ => IrCmpPred.Sgt,
     };
-    compare.Append(new IrCondBr(compare.Append(new IrCmp(predicate, a, b)), swap, innerLatch));
+    compare.Append(new IrCondBr(compare.Append(new IrCmp(predicate, a, b)), swap, earlyStop ? outerLatch : innerLatch));
     var store = swap.Append(new IrStore(b, left));
     swap.Append(new IrStore(a, right));
     swap.Append(new IrBr(innerLatch));
-    var nextJ = innerLatch.Append(new IrBinary(IrBinaryOp.Add, j, Word(1)));
+    var nextJ = innerLatch.Append(new IrBinary(IrBinaryOp.Add, j, Word(insertion ? -1 : 1)));
     innerLatch.Append(new IrBr(inner));
     var nextI = outerLatch.Append(new IrBinary(IrBinaryOp.Add, i, Word(1)));
     outerLatch.Append(new IrBr(outer));
-    i.AddIncoming(Word(0), entry);
+    i.AddIncoming(Word(insertion ? 1 : 0), entry);
     i.AddIncoming(nextI, outerLatch);
-    j.AddIncoming(Word(0), innerPre);
+    j.AddIncoming(insertion ? i : Word(0), innerPre);
     j.AddIncoming(nextJ, innerLatch);
     exit.Append(new IrRet(observed ? i : Word(0)));
     return (module, fn, store);
