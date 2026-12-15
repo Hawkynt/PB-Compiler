@@ -255,7 +255,11 @@ public static class PostLinkLayoutPlanner {
 /// </summary>
 public static class PostLinkLayoutRewriter {
 
-  public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts) {
+  public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts)
+    => Rewrite(source, layouts, new Dictionary<PostLinkBlockId, int>());
+
+  internal static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
+      IReadOnlyDictionary<PostLinkBlockId, int> tailMerges) {
     ArgumentNullException.ThrowIfNull(source);
     ArgumentNullException.ThrowIfNull(layouts);
     if (layouts.Count == 0 || source.Fragments.Count == 0)
@@ -275,7 +279,8 @@ public static class PostLinkLayoutRewriter {
       if (!layouts.TryGetValue(region.Name, out var order))
         continue;
       ValidateOrder(region, order);
-      if (!order.SequenceEqual(region.Fragments.Select(fragment => fragment.BlockId)))
+      if (!order.SequenceEqual(region.Fragments.Select(fragment => fragment.BlockId))
+          || region.Fragments.Any(fragment => tailMerges.ContainsKey(new(fragment.Function, fragment.BlockId))))
         requested.Add(region.Name, order);
     }
     if (requested.Count == 0)
@@ -300,7 +305,7 @@ public static class PostLinkLayoutRewriter {
             Offset = checked(newStart + fragment.Offset - region.Start),
           });
       } else {
-        var built = BuildFunction(source, region, order, checked((uint)output.Count));
+        var built = BuildFunction(source, region, order, checked((uint)output.Count), tailMerges);
         output.AddRange(built.Bytes);
         foreach (var span in built.BodySpans)
           map.AddSpan(span.OldStart, span.Length, span.NewStart);
@@ -317,6 +322,11 @@ public static class PostLinkLayoutRewriter {
       CopyOpaque(source.Code, oldCursor, checked((uint)source.Code.Length - oldCursor), output, map);
     map.SetNewEnd(checked((uint)output.Count));
 
+    var removedTails = source.Fragments
+      .Where(fragment => tailMerges.ContainsKey(new(fragment.Function, fragment.BlockId))).ToArray();
+    bool IsRemovedTail(uint offset) => removedTails.Any(fragment =>
+      offset >= fragment.Offset && offset - fragment.Offset < fragment.Length);
+
     var result = CloneShell(source, output.ToArray());
     foreach (var export in source.Exports)
       result.Exports.Add(export with { CodeOffset = map.Map(export.CodeOffset, $"export {export.Name}") });
@@ -332,6 +342,8 @@ public static class PostLinkLayoutRewriter {
         continue;
       }
 
+      if (IsRemovedTail(fixup.Offset))
+        continue;
       var newOffset = map.Map(fixup.Offset, $"fixup site {fixup.Offset:X4}");
       result.Fixups.Add(fixup with { Offset = newOffset });
       if (fixup.Kind == PbuFixupKind.NearCode) {
@@ -342,7 +354,8 @@ public static class PostLinkLayoutRewriter {
     }
 
     foreach (var relative in source.RelativeFixups) {
-      if (IsReplacedTerminal(relative.InstructionOffset, source.Fragments, rewrittenRegions))
+      if (IsRemovedTail(relative.InstructionOffset)
+          || IsReplacedTerminal(relative.InstructionOffset, source.Fragments, rewrittenRegions))
         continue;
       var instruction = map.Map(relative.InstructionOffset,
         $"relative instruction {relative.InstructionOffset:X4}");
@@ -364,9 +377,21 @@ public static class PostLinkLayoutRewriter {
   }
 
   private static FunctionBuild BuildFunction(PbuFile source, FunctionRegion region,
-      IReadOnlyList<int> order, uint newRegionStart) {
+      IReadOnlyList<int> order, uint newRegionStart, IReadOnlyDictionary<PostLinkBlockId, int> tailMerges) {
     var byId = region.Fragments.ToDictionary(fragment => fragment.BlockId);
-    var builds = order.Select(blockId => new FragmentBuild(byId[blockId])).ToArray();
+    var builds = order.Select(blockId => {
+      var fragment = byId[blockId];
+      if (tailMerges.TryGetValue(new(fragment.Function, blockId), out var survivor))
+        fragment = fragment with {
+          BodyLength = 0,
+          Control = PbuFragmentControlKind.Unconditional,
+          PrimaryTargetBlockId = survivor,
+          SecondaryTargetBlockId = -1,
+          Condition = 0,
+          Successors = [survivor],
+        };
+      return new FragmentBuild(fragment);
+    }).ToArray();
     var physicalIndex = builds
       .Select((build, index) => (build.Fragment.BlockId, Index: index))
       .ToDictionary(item => item.BlockId, item => item.Index);
