@@ -1077,6 +1077,8 @@ public sealed partial class DosRuntime {
     var found = asm.DefineLabel();
 
     asm.Cld();
+    asm.Cmp(Reg.DI, Reg.SI);
+    asm.Jb(scalar);                                 // start address wrapped before reaching this scan
     asm.Mov(Reg.AX, Reg.DI);
     asm.Add(Reg.AX, Reg.CX);
     asm.Jc(scalar);                                 // unproven or wrapping range: no wide load
