@@ -284,6 +284,17 @@ public static class PackedLoopVectorization {
           Value: IrBinary wide } truncation && KernelFor(wide.Op, 8) is { } narrowKernel
         && ByteLoad(wide.Lhs) is { } narrowLeft && ByteLoad(wide.Rhs) is { } narrowRight)
       return new(narrowLeft, narrowRight, truncation.Type, narrowKernel);
+    // PB unchecked BYTE +/- is normally lowered through the x87, not an integer
+    // promotion. IntegerRecovery intentionally only handles signed conversions.
+    // Two unsigned bytes have an exact integral sum/difference in [-255, 510],
+    // so the rounding store (a signed word followed by its low byte on x86)
+    // has precisely the packed operation's modular result, including underflow.
+    if (value is IrCast { Op: IrCastOp.FPToUIRound, Type: { IsInteger: true, Signed: false, Bits: 8 },
+          Value: IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub, Type.IsIeeeFloat: true } floating } rounded
+        && UnsignedByteFloatLoad(floating.Lhs) is { } floatLeft
+        && UnsignedByteFloatLoad(floating.Rhs) is { } floatRight)
+      return new(floatLeft, floatRight, rounded.Type,
+        floating.Op == IrBinaryOp.FAdd ? "rt_packed8_add" : "rt_packed8_sub");
     if (value is not IrSelect { Type: { IsInteger: true, Signed: true, Bits: 16 },
           Condition: IrCmp compare } select
         || compare.Pred is not (IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle)
@@ -301,6 +312,14 @@ public static class PackedLoopVectorization {
     IrLoad { Type: { IsInteger: true, Bits: 8 } } load => load,
     IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt,
       Value: IrLoad { Type: { IsInteger: true, Bits: 8 } } load } => load,
+    _ => null,
+  };
+
+  private static IrLoad? UnsignedByteFloatLoad(IrValue value) => value switch {
+    IrCast { Op: IrCastOp.UIToFP, Type.IsIeeeFloat: true,
+      Value: IrLoad { Type: { IsInteger: true, Signed: false, Bits: 8 } } load } => load,
+    IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc, Type.IsIeeeFloat: true } precision
+      => UnsignedByteFloatLoad(precision.Value),
     _ => null,
   };
 
