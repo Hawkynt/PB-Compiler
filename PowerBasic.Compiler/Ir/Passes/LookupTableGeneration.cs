@@ -45,7 +45,7 @@ public static class LookupTableGeneration {
     var calls = module.Functions
       .Where(caller => !caller.IsDeclaration && !caller.HasErrorHandler && !caller.HasInlineAsm)
       .SelectMany(caller => caller.AllInstructions.OfType<IrCall>()
-        .Where(call => ReferenceEquals(call.Callee, function) && call.ArgCount == 1)
+        .Where(call => ReferenceEquals(call.Callee, function) && SupportedCall(call, function))
         .Select(call => new CallSite(caller, call)))
       .ToList();
     var dynamicCalls = calls.Where(site => site.Call.Args.Single() is not IrConstantInt).ToList();

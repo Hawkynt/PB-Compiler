@@ -667,6 +667,7 @@ public sealed partial class CodeGenerator {
   private Asm.Label? _irDataPool;
   private Asm.Label? _irDataCursor;
   private byte[]? _irDataBytes;
+  private readonly Dictionary<string, (Asm.Label Label, byte[] Bytes)> _irLookupTables = new(StringComparer.Ordinal);
 
   /// <summary>O0287's DS staging block, minted on demand together with the byte count it asked for.</summary>
   private Asm.Label? _irPrintBuf;
@@ -698,6 +699,11 @@ public sealed partial class CodeGenerator {
       asm.Align(2);
       asm.MarkLabel(pool);
       asm.Db(this._irDataBytes ?? []);
+    }
+    foreach (var (_, table) in this._irLookupTables.OrderBy(item => item.Key, StringComparer.Ordinal)) {
+      asm.Align(2);
+      asm.MarkLabel(table.Label);
+      asm.Db(table.Bytes);
     }
     // O0287 copies a finished frame object here and prints it in the same breath, so nothing reads
     // the block before it is written; zeroed only because BSS has to be some byte.
@@ -1101,6 +1107,20 @@ public sealed partial class CodeGenerator {
       this._irPrintBuf ??= this._asm.DefineLabel("ir_o0287_printbuf");
       this._irPrintBufBytes = System.Math.Max(this._irPrintBufBytes, staging.Count);
       return Asm.Mem.Word(this._irPrintBuf);
+    }
+    // Compiler-generated immutable lookup data has no corresponding source variable.
+    if (name.StartsWith(".lut.", StringComparison.Ordinal)
+        && this._backendModule?.FindGlobal(name) is { } lut
+        && lut.ValueType.IsInteger && lut.HasValidIntegerInitializer
+        && (lut.IntegerValues is not null || lut.ValueType.Bits == 8 && lut.Bytes is not null)) {
+      if (!materialize)
+        return _ProbeCell;
+      if (!this._irLookupTables.TryGetValue(name, out var table)) {
+        table = (this._asm.DefineLabel($"ir_lut_{this._irLookupTables.Count}"),
+          lut.IntegerValues is not null ? lut.GetIntegerInitializerLittleEndian() : lut.Bytes!);
+        this._irLookupTables.Add(name, table);
+      }
+      return Asm.Mem.Word(table.Label);
     }
     // a string constant the IR interned (".str0"): its bytes go through this codegen's own literal
     // pool, so the routed PRINT and a directly-emitted one share the identical pooled bytes

@@ -616,7 +616,7 @@ public sealed class CEmitter {
     // global is a plain object whose address has to be taken
     // a global's IR value is its ADDRESS: an array (byte blob or element array) decays, a
     // single object needs its address taken
-    IrGlobalVariable g => (!g.HasConstantInitializer && g.Count <= 1 ? "(void *)&" : "(void *)") + Sanitize(g.Name),
+    IrGlobalVariable g => (g.Bytes is null && g.IntegerValues is null && g.Count <= 1 ? "(void *)&" : "(void *)") + Sanitize(g.Name),
     IrFunction f => FuncName(f),
     _ => this.Name(v),
   };
