@@ -36,20 +36,23 @@ public sealed class IrLoopTripCollector {
       this.Register(loop);
   }
 
-  private void Register(IrLoopAnalysis.Loop loop) {
-    if (loop.EnteringBlocks.Count == 0 || loop.Latches.Count == 0
-        || loop.ExitingBlocks.Count != 1 || !ReferenceEquals(loop.ExitingBlocks[0], loop.Header)
-        || loop.Header.Terminator is not IrCondBr branch
-        || loop.Contains(branch.IfTrue) == loop.Contains(branch.IfFalse))
-      return;
+  internal static IrBasicBlock? NormalExit(IrLoopAnalysis.Loop loop)
+    => loop.EnteringBlocks.Count == 0 || loop.Latches.Count == 0
+       || loop.ExitingBlocks.Count != 1 || !ReferenceEquals(loop.ExitingBlocks[0], loop.Header)
+       || loop.Header.Terminator is not IrCondBr branch
+       || loop.Contains(branch.IfTrue) == loop.Contains(branch.IfFalse)
+      ? null
+      : loop.Contains(branch.IfTrue) ? branch.IfFalse : branch.IfTrue;
 
+  private void Register(IrLoopAnalysis.Loop loop) {
+    if (NormalExit(loop) is not { } exit)
+      return;
     var invocation = new Invocation(loop.Header);
     this._invocations.Add(invocation);
     foreach (var entering in loop.EnteringBlocks)
       this.AddEvent(entering, loop.Header, invocation, EventKind.Enter);
     foreach (var latch in loop.Latches)
       this.AddEvent(latch, loop.Header, invocation, EventKind.Latch);
-    var exit = loop.Contains(branch.IfTrue) ? branch.IfFalse : branch.IfTrue;
     this.AddEvent(loop.Header, exit, invocation, EventKind.Exit);
   }
 
