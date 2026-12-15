@@ -51,10 +51,28 @@ region, or pull it in, according to what makes the hot region fit.
 
 ### Should
 
-- Connect native placement and size prediction to the decision, and validate
-  the resulting placement after selection, allocation and branch relaxation.
-  If final fit cannot be established, undo the speculative extraction.
-- Keep the ordinary SPEED pipeline independent of unavailable layout facts.
+- For standalone DOS SPEED builds targeting 486 or later, defer static O0275
+  extraction and use bounded trial compilation at the native SSA/machine
+  boundary. Compare the emitted caller's final start and end labels after
+  allocation, frame emission, scheduling and branch relaxation. Count the
+  entire caller, including the cold call stub; the separate helper is outside
+  that span. Do not retain a trial with missing labels, a discarded helper,
+  diagnostics, or a zero-length artifact.
+- The 486 has a 16-byte cache line; Pentium/P6 has a 32-byte line. The DOS load
+  segment is only paragraph-aligned, so require a crossing before and fit after
+  for every possible 16-byte load phase. Do not model paging in real mode.
+- Start with a complete ordinary unoutlined artifact for eligible builds.
+  Visit eligible terminal cold candidates deterministically, compiling one
+  trial at a time. After each accepted trial, use its actual layout as the
+  next baseline; reject a trial that invalidates an earlier accepted fit.
+  Keep a bounded trial budget. If the unoutlined baseline cannot be compiled,
+  retry the established O0275 path. No speculative state or diagnostic may
+  escape a discarded trial.
+- Keep linked units, hosted targets, CPUs without a modeled instruction
+  cache and optimizer-off/SIZE builds on their established pipeline.
+- Retain the winning generator alongside its bytes so diagnostics and listings
+  describe the artifact actually emitted. Each trial uses a fresh generator
+  and a freshly bound semantic model.
 
 ### Could
 
@@ -79,7 +97,7 @@ region, or pull it in, according to what makes the hot region fit.
 - Given multiple candidates, when an extraction succeeds, then the next
   prediction sees the updated function rather than stale size data.
 
-Reference: [LLVM Machine Function Splitter RFC](https://lists.llvm.org/pipermail/llvm-dev/2020-August/144012.html)
+Reference: [Intel, Optimizations for Intel's 32-Bit Processors, 242816-000](https://kib.kiev.ua/x86docs/Intel/Intel-OptimGuide/242816-000.pdf), cache line sizes and alignment, and [LLVM Machine Function Splitter RFC](https://lists.llvm.org/pipermail/llvm-dev/2020-August/144012.html)
 describes the instruction-cache motivation for moving cold blocks out of hot
 functions. The PB implementation uses its existing extraction mechanism;
 no LLVM implementation code is reused.
