@@ -33,13 +33,22 @@ public sealed class IrGlobalVariable(string name, IrType valueType) : IrGlobalVa
   /// </summary>
   public double[]? FloatingValues { get; init; }
 
+  /// <summary>Exact architectural binary80 initializer values, one per element.</summary>
+  public IrFloat80[]? ExtendedValues { get; init; }
+
+  /// <summary>Whether the extended initializer has a valid, exclusive storage shape.</summary>
+  public bool HasValidExtendedInitializer => this.ExtendedValues is not { } values
+    || this.ValueType.Equals(IrType.F80) && this.Count > 0 && values.Length == this.Count
+       && this.Bytes is null && this.FloatingValues is null && this.IntegerValues is null
+       && !this.IsZeroInitialized && values.All(value => value.IsCanonical);
+
   /// <summary>Target-independent integer initializer bit patterns, one per element.</summary>
   public long[]? IntegerValues { get; init; }
 
   /// <summary>Whether the integer initializer agrees with the global's storage shape.</summary>
   public bool HasValidIntegerInitializer => this.IntegerValues is not { } values
     || this.ValueType.IsInteger && this.ValueType.Bits is 8 or 16 or 32 or 64
-       && this.Count > 0 && values.Length == this.Count && this.Bytes is null && this.FloatingValues is null
+       && this.Count > 0 && values.Length == this.Count && this.Bytes is null && this.FloatingValues is null && this.ExtendedValues is null
        && !this.IsZeroInitialized;
 
   /// <summary>Serializes typed integer data for a little-endian machine backend, not for hosted IR.</summary>
@@ -58,5 +67,5 @@ public sealed class IrGlobalVariable(string name, IrType valueType) : IrGlobalVa
   public int Count { get; init; } = 1;
 
   /// <summary>Whether this global carries an explicit constant initializer rather than BSS storage.</summary>
-  public bool HasConstantInitializer => this.Bytes is not null || this.FloatingValues is not null || this.IntegerValues is not null;
+  public bool HasConstantInitializer => this.Bytes is not null || this.FloatingValues is not null || this.IntegerValues is not null || this.ExtendedValues is not null;
 }

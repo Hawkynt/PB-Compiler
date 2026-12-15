@@ -73,18 +73,26 @@ internal static partial class IrCompileTimeEvaluator {
 
   internal static bool SupportedInteger(IrType type) => type.IsInteger && type.Bits is >= 1 and <= 64;
 
-  internal static bool TryEvaluate(IrFunction function, long[] arguments, ref int steps, int depth, int maxDepth, out long result, bool roundedIeee = false) {
+  internal static bool TryEvaluate(IrFunction function, long[] arguments, ref int steps, int depth, int maxDepth, out long result) {
+    var wide = arguments.Select(value => (Int128)value).ToArray();
+    var success = TryEvaluateWide(function, wide, ref steps, depth, maxDepth, out var answer, false);
+    result = unchecked((long)answer);
+    return success;
+  }
+
+  internal static bool TryEvaluateWide(IrFunction function, Int128[] arguments, ref int steps, int depth, int maxDepth,
+      out Int128 result, bool roundedIeee) {
     result = 0;
     if (function.Entry is not { } block || depth >= maxDepth || arguments.Length != function.Parameters.Count)
       return false;
 
-    var values = new Dictionary<IrValue, long>(ReferenceEqualityComparer.Instance);
+    var values = new Dictionary<IrValue, Int128>(ReferenceEqualityComparer.Instance);
     for (var i = 0; i < arguments.Length; ++i)
       values[function.Parameters[i]] = Wrap(function.Parameters[i].Type, arguments[i]);
     IrBasicBlock? predecessor = null;
 
     while (steps > 0) {
-      var incoming = new List<(IrPhi Phi, long Value)>();
+      var incoming = new List<(IrPhi Phi, Int128 Value)>();
       foreach (var phi in block.Instructions.OfType<IrPhi>()) {
         if (predecessor is null || phi.IncomingFrom(predecessor) is not { } value
             || !ValueOf(value, values, out var phiValue))
@@ -106,7 +114,7 @@ internal static partial class IrCompileTimeEvaluator {
             values[binary] = binaryValue;
             break;
           case IrFNeg neg when ValueOf(neg.Value, values, out var operand)
-                              && TryEncodeFloat(neg.Type, -BitConverter.Int64BitsToDouble(operand), out var negated):
+                              && TryNegateFloat(neg.Type, operand, out var negated):
             values[neg] = negated;
             break;
           case IrCmp compare when TryCompare(compare, values, out var comparison):
@@ -130,7 +138,7 @@ internal static partial class IrCompileTimeEvaluator {
             next = condition != 0 ? branch.IfTrue : branch.IfFalse;
             break;
           case IrSwitch @switch when ValueOf(@switch.Condition, values, out var condition):
-            next = @switch.TargetFor(condition);
+            next = @switch.TargetFor(unchecked((long)condition));
             break;
           case IrRet { HasValue: true } ret when ValueOf(ret.Value!, values, out var returned):
             result = Wrap(function.ReturnType, returned);
@@ -151,25 +159,28 @@ internal static partial class IrCompileTimeEvaluator {
     return false;
   }
 
-  private static bool TryEvaluateCall(IrCall call, IrFunction callee, Dictionary<IrValue, long> values,
-      ref int steps, int depth, int maxDepth, out long result, bool roundedIeee) {
+  private static bool TryEvaluateCall(IrCall call, IrFunction callee, Dictionary<IrValue, Int128> values,
+      ref int steps, int depth, int maxDepth, out Int128 result, bool roundedIeee) {
     result = 0;
-    var arguments = new long[call.ArgCount];
+    var arguments = new Int128[call.ArgCount];
     var index = 0;
     foreach (var argument in call.Args)
       if (!ValueOf(argument, values, out arguments[index++]))
         return false;
-    return TryEvaluate(callee, arguments, ref steps, depth + 1, maxDepth, out result, roundedIeee);
+    return TryEvaluateWide(callee, arguments, ref steps, depth + 1, maxDepth, out result, roundedIeee);
   }
 
-  private static bool TryBinary(IrBinary binary, Dictionary<IrValue, long> values, out long result, bool roundedIeee) {
-    result = 0;
-    if (!ValueOf(binary.Lhs, values, out var left) || !ValueOf(binary.Rhs, values, out var right))
+  private static bool TryBinary(IrBinary binary, Dictionary<IrValue, Int128> values, out Int128 answer, bool roundedIeee) {
+    answer = 0;
+    if (!ValueOf(binary.Lhs, values, out var wideLeft) || !ValueOf(binary.Rhs, values, out var wideRight))
       return false;
     if (SupportedFloat(binary.Type))
-      return TryFloatBinary(binary, left, right, out result, roundedIeee);
+      return TryFloatBinary(binary, wideLeft, wideRight, out answer, roundedIeee);
     if (!SupportedInteger(binary.Type))
       return false;
+    var left = unchecked((long)wideLeft);
+    var right = unchecked((long)wideRight);
+    long result;
 
     var bits = binary.Type.Bits;
     var shift = Unsigned(binary.Rhs.Type.Bits, right);
@@ -223,18 +234,20 @@ internal static partial class IrCompileTimeEvaluator {
         return false;
     }
 
-    result = Wrap(binary.Type, result);
+    answer = Wrap(binary.Type, result);
     return true;
   }
 
-  private static bool TryCompare(IrCmp compare, Dictionary<IrValue, long> values, out long result) {
+  private static bool TryCompare(IrCmp compare, Dictionary<IrValue, Int128> values, out Int128 result) {
     result = 0;
-    if (!ValueOf(compare.Lhs, values, out var left) || !ValueOf(compare.Rhs, values, out var right))
+    if (!ValueOf(compare.Lhs, values, out var wideLeft) || !ValueOf(compare.Rhs, values, out var wideRight))
       return false;
     if (SupportedFloat(compare.Lhs.Type) && SupportedFloat(compare.Rhs.Type))
-      return TryFloatCompare(compare.Pred, left, right, out result);
+      return TryFloatCompare(compare, wideLeft, wideRight, out result);
     if (!SupportedInteger(compare.Lhs.Type) || !SupportedInteger(compare.Rhs.Type))
       return false;
+    var left = unchecked((long)wideLeft);
+    var right = unchecked((long)wideRight);
     var bits = compare.Lhs.Type.Bits;
     var unsignedLeft = Unsigned(bits, left);
     var unsignedRight = Unsigned(bits, right);
@@ -256,7 +269,7 @@ internal static partial class IrCompileTimeEvaluator {
     return result >= 0;
   }
 
-  private static bool TryCast(IrCast cast, Dictionary<IrValue, long> values, out long result) {
+  private static bool TryCast(IrCast cast, Dictionary<IrValue, Int128> values, out Int128 result) {
     result = 0;
     if (!ValueOf(cast.Value, values, out var value))
       return false;
@@ -266,26 +279,27 @@ internal static partial class IrCompileTimeEvaluator {
       return false;
     result = cast.Op switch {
       IrCastOp.Trunc or IrCastOp.ZExt => Wrap(cast.Type, value),
-      IrCastOp.SExt => Wrap(cast.Type, Signed(cast.Value.Type.Bits, value)),
+      IrCastOp.SExt => Wrap(cast.Type, Signed(cast.Value.Type.Bits, unchecked((long)value))),
       _ => long.MinValue,
     };
     return cast.Op is IrCastOp.Trunc or IrCastOp.ZExt or IrCastOp.SExt;
   }
 
-  private static bool ValueOf(IrValue value, Dictionary<IrValue, long> values, out long result) {
+  private static bool ValueOf(IrValue value, Dictionary<IrValue, Int128> values, out Int128 result) {
     if (value is IrConstantInt constant) {
       result = Wrap(constant.Type, constant.Value);
       return true;
     }
     if (value is IrConstantFloat floating) {
       result = 0;
-      return floating.TryGetDoubleExact(out var number) && TryEncodeFloat(floating.Type, number, out result);
+      return TryEncodeConstant(floating, out result);
     }
     return values.TryGetValue(value, out result);
   }
 
-  private static long Wrap(IrType type, long value)
-    => type.IsFloat || type.Bits >= 64 ? value : unchecked((long)(unchecked((ulong)value) & ((1UL << type.Bits) - 1)));
+  private static Int128 Wrap(IrType type, Int128 value)
+    => type.IsFloat ? value : type.Bits >= 64 ? unchecked((long)value)
+      : unchecked((long)(unchecked((ulong)value) & ((1UL << type.Bits) - 1)));
 
   internal static ulong Unsigned(int bits, long value)
     => bits >= 64 ? unchecked((ulong)value) : unchecked((ulong)value) & ((1UL << bits) - 1);

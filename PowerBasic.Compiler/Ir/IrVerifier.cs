@@ -27,8 +27,8 @@ public sealed class IrVerifier {
   public static IReadOnlyList<string> Verify(IrModule module) {
     var errors = new List<string>();
     foreach (var global in module.Globals)
-      if (!global.HasValidIntegerInitializer)
-        errors.Add($"global '{global.Name}' has an invalid typed integer initializer");
+      if (!global.HasValidIntegerInitializer || !global.HasValidExtendedInitializer)
+        errors.Add($"global '{global.Name}' has an invalid typed initializer");
     foreach (var fn in module.Functions)
       errors.AddRange(Verify(fn));
     return errors;

@@ -234,6 +234,8 @@ public static partial class Mos6502Compiler {
         for (var i = 0; i < floats.Length; ++i)
           (global.ValueType.Bits == 32 ? BitConverter.GetBytes((float)floats[i]) : BitConverter.GetBytes(floats[i]))
             .CopyTo(bytes, i * SizeOf(global.ValueType));
+      } else if (global.ExtendedValues is not null) {
+        throw Decline($"global '{global.Name}' has an unsupported extended initializer");
       } else if (global.IntegerValues is not null) {
         global.GetIntegerInitializerLittleEndian().CopyTo(bytes, 0);
       } else {

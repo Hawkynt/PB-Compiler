@@ -118,6 +118,8 @@ public sealed class CEmitter {
         EmitIntegerGlobal(sb, g, integers);
       else if (g.FloatingValues is { } floats)
         EmitFloatingGlobal(sb, g, floats);
+      else if (g.ExtendedValues is not null)
+        throw new EmitDeclinedException($"C emission: exact binary80 array '{g.Name}' has no portable C99 storage contract");
       else
         sb.Append("static ").Append(Ty(g.ValueType)).Append(' ').Append(Sanitize(g.Name))
           .Append(g.Count > 1 ? $"[{g.Count}] = {{0}}" : " = 0").Append(";\n");

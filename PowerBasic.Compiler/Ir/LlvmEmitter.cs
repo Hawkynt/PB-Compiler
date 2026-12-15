@@ -61,6 +61,8 @@ public sealed class LlvmEmitter {
         EmitIntegerGlobal(sb, g, integers);
       else if (g.FloatingValues is { } values)
         EmitFloatingGlobal(sb, g, values);
+      else if (g.ExtendedValues is { } extended)
+        EmitExtendedGlobal(sb, g, extended);
       else
         sb.Append('@').Append(g.Name).Append(" = global ")
           .Append(g.Count > 1 ? $"[{g.Count} x {Ty(g.ValueType)}]" : Ty(g.ValueType))
@@ -73,6 +75,19 @@ public sealed class LlvmEmitter {
       sb.Append(new LlvmEmitter().EmitFunction(module.Functions[i]));
     }
     return sb.ToString();
+  }
+
+  private static void EmitExtendedGlobal(StringBuilder sb, IrGlobalVariable global, IrFloat80[] values) {
+    if (!global.HasValidExtendedInitializer)
+      throw new EmitDeclinedException($"LLVM emission: invalid extended initializer for '{global.Name}'");
+    sb.Append('@').Append(global.Name).Append(" = private constant [").Append(values.Length)
+      .Append(" x x86_fp80] [");
+    for (var i = 0; i < values.Length; ++i) {
+      if (i > 0)
+        sb.Append(", ");
+      sb.Append("x86_fp80 ").Append(values[i].ToLlvmHexString());
+    }
+    sb.Append("]\n");
   }
 
   private static void EmitIntegerGlobal(StringBuilder sb, IrGlobalVariable global, long[] values) {

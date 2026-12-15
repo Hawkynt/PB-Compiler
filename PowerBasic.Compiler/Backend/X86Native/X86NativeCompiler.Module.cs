@@ -107,6 +107,8 @@ public static partial class X86NativeCompiler {
             FloatBytes(global.ValueType, floats[i]).CopyTo(bytes, i * this.SizeOf(global.ValueType));
         else if (global.IntegerValues is not null)
           global.GetIntegerInitializerLittleEndian().CopyTo(bytes, 0);
+        else if (global.ExtendedValues is not null)
+          throw Decline($"global '{global.Name}' has an unsupported extended initializer");
         else
           global.Bytes!.CopyTo(bytes, 0);
         this._asm.DataBytes(label, bytes, 16);

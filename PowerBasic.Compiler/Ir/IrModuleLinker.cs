@@ -108,6 +108,7 @@ public static class IrModuleLinker {
           Bytes = global.Bytes is { } bytes ? [.. bytes] : null,
           FloatingValues = global.FloatingValues is { } values ? [.. values] : null,
           IntegerValues = global.IntegerValues is { } integers ? [.. integers] : null,
+          ExtendedValues = global.ExtendedValues is { } extended ? [.. extended] : null,
           Count = global.Count,
         });
         valueMap[global] = linked;

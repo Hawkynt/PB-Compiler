@@ -61,6 +61,12 @@ public readonly struct Extended80 : IEquatable<Extended80> {
     this._significand = significand;
   }
 
+  /// <summary>Constructs the architectural fields without conversion or byte-order dependence.</summary>
+  public static Extended80 FromBits(ushort signExponent, ulong significand) => new(signExponent, significand);
+
+  /// <summary>Returns the architectural fields without rounding.</summary>
+  public (ushort SignExponent, ulong Significand) GetBits() => (this._signExponent, this._significand);
+
   #region shape
 
   /// <summary>True when the sign bit is set - of a NaN and of negative zero as much as of a number.</summary>

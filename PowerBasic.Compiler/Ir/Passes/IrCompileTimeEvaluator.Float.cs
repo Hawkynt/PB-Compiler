@@ -16,40 +16,76 @@ internal static partial class IrCompileTimeEvaluator {
     _ => false,
   };
 
-  // Floating SSA values carry the binary64 pattern, never a rounded approximation of F80.
-  // Exclude denormals and negative zero to avoid target FP environment and signed-zero differences.
-  private static bool TryEncodeFloat(IrType type, double number, out long result) {
+  // Binary32/64 values keep their exactly widened binary64 pattern. Binary80 uses the full
+  // architectural fields, packed into an Int128 independently of the compiler host's byte order.
+  internal static IrFloat80 ExtendedBits(Int128 value)
+    => new(unchecked((ushort)(value >> 64)), unchecked((ulong)value));
+
+  private static Extended80 DecodeFloat(IrType type, Int128 value) {
+    if (type.Bits != 80)
+      return Extended80.FromDouble(BitConverter.Int64BitsToDouble(unchecked((long)value)));
+    var bits = ExtendedBits(value);
+    return Extended80.FromBits(bits.SignExponent, bits.Significand);
+  }
+
+  private static bool TryEncodeFloat(IrType type, double number, out Int128 result) {
     result = BitConverter.DoubleToInt64Bits(number);
-    if (!SupportedFloat(type) || !double.IsFinite(number) || result == long.MinValue
+    if (!SupportedFloat(type) || type.Bits == 80 || !double.IsFinite(number) || result == long.MinValue
         || number != 0 && !double.IsNormal(number))
       return false;
     return type.Bits != 32 || (double)(float)number == number && (number == 0 || float.IsNormal((float)number));
   }
 
-  // Directed rounding bounds the exact result. The exact-only policy requires equal bounds;
-  // the LLVM policy additionally accepts bounds that round to the same declared-width pattern.
-  private static bool TryFloatBinary(IrBinary binary, long left, long right, out long result, bool roundedIeee) {
+  private static bool TryEncodeExtended(Extended80 value, out Int128 result) {
+    var (signExponent, significand) = value.GetBits();
+    var bits = new IrFloat80(signExponent, significand);
+    result = ((Int128)signExponent << 64) | significand;
+    return bits.IsFinite && (bits.Exponent != 0 || bits.IsZero && !bits.Sign);
+  }
+
+  private static bool TryEncodeConstant(IrConstantFloat constant, out Int128 result) {
+    if (constant.Type.Bits == 80 && constant.Type.IsIeeeFloat) {
+      var bits = constant.Float80;
+      return TryEncodeExtended(Extended80.FromBits(bits.SignExponent, bits.Significand), out result);
+    }
     result = 0;
-    var l = Extended80.FromDouble(BitConverter.Int64BitsToDouble(left));
-    var r = Extended80.FromDouble(BitConverter.Int64BitsToDouble(right));
+    return constant.TryGetDoubleExact(out var number) && TryEncodeFloat(constant.Type, number, out result);
+  }
+
+  private static bool TryEncodeExact(IrType type, Extended80 value, out Int128 result) {
+    if (type.Bits == 80)
+      return TryEncodeExtended(value, out result);
+    result = 0;
+    var number = value.ToDouble();
+    return value.Equals(Extended80.FromDouble(number)) && TryEncodeFloat(type, number, out result);
+  }
+
+  private static bool TryNegateFloat(IrType type, Int128 operand, out Int128 result)
+    => TryEncodeExact(type, Extended80.Negate(DecodeFloat(type, operand)), out result);
+
+  private static bool TryFloatBinary(IrBinary binary, Int128 left, Int128 right, out Int128 result, bool roundedIeee) {
+    result = 0;
+    var l = DecodeFloat(binary.Lhs.Type, left);
+    var r = DecodeFloat(binary.Rhs.Type, right);
     if (binary.Op == IrBinaryOp.FDiv && r.IsZero)
       return false;
+    if (roundedIeee && binary.Type.Bits == 80) {
+      var rounded = EvaluateFloat(binary.Op, l, r, FloatRounding.ToNearestEven);
+      return rounded.IsFinite && !rounded.IsZero && TryEncodeExtended(rounded, out result);
+    }
     var low = EvaluateFloat(binary.Op, l, r, FloatRounding.Down);
     var high = EvaluateFloat(binary.Op, l, r, FloatRounding.Up);
     if (!low.IsFinite || !high.IsFinite || low.IsZero || high.IsZero)
       return false;
     if (roundedIeee && binary.Type.Bits is 32 or 64) {
-      // The exact result lies between the directed bounds. Nearest-even rounding is monotone;
-      // agreement at the destination width proves the answer without a double-rounding assumption.
+      // Nearest-even rounding is monotone. Equal rounded bounds prove correct rounding at the
+      // declared width without assuming double rounding through binary80 is harmless.
       var lower = binary.Type.Bits == 32 ? (double)low.ToSingle() : low.ToDouble();
       var upper = binary.Type.Bits == 32 ? (double)high.ToSingle() : high.ToDouble();
       return BitConverter.DoubleToInt64Bits(lower) == BitConverter.DoubleToInt64Bits(upper)
         && TryEncodeFloat(binary.Type, lower, out result);
     }
-    if (!low.Equals(high))
-      return false;
-    var number = low.ToDouble();
-    return low.Equals(Extended80.FromDouble(number)) && TryEncodeFloat(binary.Type, number, out result);
+    return low.Equals(high) && TryEncodeExact(binary.Type, low, out result);
   }
 
   private static Extended80 EvaluateFloat(IrBinaryOp op, Extended80 left, Extended80 right, FloatRounding mode)
@@ -61,48 +97,72 @@ internal static partial class IrCompileTimeEvaluator {
       _ => Extended80.NaN,
     };
 
-  private static bool TryFloatCompare(IrCmpPred predicate, long left, long right, out long result) {
-    var l = BitConverter.Int64BitsToDouble(left);
-    var r = BitConverter.Int64BitsToDouble(right);
-    result = predicate switch {
-      IrCmpPred.Foeq => l == r ? 1 : 0,
-      IrCmpPred.Fone => l != r ? 1 : 0,
-      IrCmpPred.Folt => l < r ? 1 : 0,
-      IrCmpPred.Fole => l <= r ? 1 : 0,
-      IrCmpPred.Fogt => l > r ? 1 : 0,
-      IrCmpPred.Foge => l >= r ? 1 : 0,
+  private static bool TryFloatCompare(IrCmp compare, Int128 left, Int128 right, out Int128 result) {
+    result = 0;
+    if (Extended80.Compare(DecodeFloat(compare.Lhs.Type, left), DecodeFloat(compare.Rhs.Type, right)) is not { } order)
+      return false;
+    result = compare.Pred switch {
+      IrCmpPred.Foeq => order == 0 ? 1 : 0,
+      IrCmpPred.Fone => order != 0 ? 1 : 0,
+      IrCmpPred.Folt => order < 0 ? 1 : 0,
+      IrCmpPred.Fole => order <= 0 ? 1 : 0,
+      IrCmpPred.Fogt => order > 0 ? 1 : 0,
+      IrCmpPred.Foge => order >= 0 ? 1 : 0,
       _ => -1,
     };
     return result >= 0;
   }
 
-  internal static bool TryFloatCast(IrCastOp op, IrType from, IrType to, long value, out long result) {
+  internal static bool TryFloatCast(IrCastOp op, IrType from, IrType to, Int128 value, out Int128 result) {
     result = 0;
     if (op is IrCastOp.SIToFP or IrCastOp.UIToFP) {
       if (!SupportedInteger(from) || !SupportedFloat(to))
         return false;
-      var integer = op == IrCastOp.SIToFP ? new BigInteger(Signed(from.Bits, value))
-        : new BigInteger(Unsigned(from.Bits, value));
-      var number = (double)integer;
-      return new BigInteger(number) == integer && TryEncodeFloat(to, number, out result);
+      var integer = unchecked((long)value);
+      var signed = op == IrCastOp.SIToFP;
+      Extended80 exact;
+      if (signed)
+        exact = Extended80.FromInt64(Signed(from.Bits, integer));
+      else {
+        var magnitude = Unsigned(from.Bits, integer);
+        if (magnitude == 0)
+          exact = Extended80.Zero;
+        else {
+          var shift = BitOperations.LeadingZeroCount(magnitude);
+          exact = Extended80.FromBits((ushort)(16383 + 63 - shift), magnitude << shift);
+        }
+      }
+      return TryEncodeExact(to, exact, out result);
     }
 
     if (!SupportedFloat(from))
       return false;
-    var source = BitConverter.Int64BitsToDouble(value);
+    var source = DecodeFloat(from, value);
     if (op is IrCastOp.FPExt or IrCastOp.FPTrunc)
-      return TryEncodeFloat(to, source, out result);
+      return TryEncodeExact(to, source, out result);
 
-    if (!SupportedInteger(to) || !double.IsFinite(source) || source != Math.Truncate(source)
+    if (!SupportedInteger(to)
         || op is not (IrCastOp.FPToSI or IrCastOp.FPToSIRound or IrCastOp.FPToUI or IrCastOp.FPToUIRound))
       return false;
-    var signed = op is IrCastOp.FPToSI or IrCastOp.FPToSIRound;
-    var bits = signed ? to.Bits - 1 : to.Bits;
-    var limit = BigInteger.One << bits;
-    var exact = new BigInteger(source);
-    if (exact < (signed ? -limit : BigInteger.Zero) || exact >= limit)
+    var (signExponent, significand) = source.GetBits();
+    var exponent = signExponent & 0x7fff;
+    var scale = exponent - 16383 - 63;
+    BigInteger integerValue = significand;
+    if (scale >= 0)
+      integerValue <<= scale;
+    else {
+      var shifted = integerValue >> -scale;
+      if ((shifted << -scale) != integerValue)
+        return false;
+      integerValue = shifted;
+    }
+    if ((signExponent & 0x8000) != 0)
+      integerValue = -integerValue;
+    var signedResult = op is IrCastOp.FPToSI or IrCastOp.FPToSIRound;
+    var limit = BigInteger.One << (signedResult ? to.Bits - 1 : to.Bits);
+    if (integerValue < (signedResult ? -limit : BigInteger.Zero) || integerValue >= limit)
       return false;
-    result = exact.Sign < 0 ? Wrap(to, (long)exact) : Wrap(to, unchecked((long)(ulong)exact));
+    result = Wrap(to, integerValue.Sign < 0 ? (long)integerValue : unchecked((long)(ulong)integerValue));
     return true;
   }
 }

@@ -39,7 +39,7 @@ public static class LookupTableGeneration {
 
   private static bool TryGenerate(IrModule module, IrFunction function, IIrCallCostModel costModel, bool allowFloating, bool roundedIeee) {
     if (function.Parameters.Count != 1
-        || !IsSupportedResult(function.ReturnType, allowFloating)
+        || !IsSupportedResult(function.ReturnType, allowFloating, roundedIeee)
         || !IrCompileTimeEvaluator.IsPureGraph(module, function, allowFloating))
       return false;
 
@@ -56,21 +56,25 @@ public static class LookupTableGeneration {
           domain.Count * (function.ReturnType.Bits / 8)))
       return false;
 
-    var results = new long[domain.Count];
+    var results = new Int128[domain.Count];
     for (var index = 0; index < domain.Count; ++index) {
-      var input = domain.RawBytePatterns ? index : domain.Lo + index;
+      Int128 input = domain.RawBytePatterns ? index : domain.Lo + index;
       if (dynamicCalls[0].InputCast is { } cast
           && !IrCompileTimeEvaluator.TryFloatCast(cast, sourceType, parameterType, input, out input))
         return false;
       var steps = _MAX_EVAL_STEPS;
-      if (!IrCompileTimeEvaluator.TryEvaluate(function, [input], ref steps, 0, _MAX_EVAL_DEPTH, out var result, roundedIeee))
+      if (!IrCompileTimeEvaluator.TryEvaluateWide(function, [input], ref steps, 0, _MAX_EVAL_DEPTH, out var result, roundedIeee))
         return false;                                // includes a path that traps, loops too long, or leaves the pure subset
       results[index] = result;
     }
 
     var bytes = function.ReturnType.Bits == 8 ? results.Select(value => unchecked((byte)value)).ToArray() : null;
-    var floats = function.ReturnType.IsFloat ? results.Select(BitConverter.Int64BitsToDouble).ToArray() : null;
-    var integers = bytes is null && floats is null ? results : null;
+    var extended = function.ReturnType.IsFloat && function.ReturnType.Bits == 80
+      ? results.Select(IrCompileTimeEvaluator.ExtendedBits).ToArray() : null;
+    var floats = function.ReturnType.IsFloat && extended is null
+      ? results.Select(value => BitConverter.Int64BitsToDouble(unchecked((long)value))).ToArray() : null;
+    var integers = bytes is null && floats is null && extended is null
+      ? results.Select(value => unchecked((long)value)).ToArray() : null;
     var name = TableName(function, sourceType, dynamicCalls[0].InputCast, domain);
     var table = module.FindGlobal(name);
     if (table is null) {
@@ -78,11 +82,12 @@ public static class LookupTableGeneration {
         Bytes = bytes,
         IntegerValues = integers,
         FloatingValues = floats,
+        ExtendedValues = extended,
         Count = domain.Count,
         IsZeroInitialized = false,
       });
     } else if (!table.ValueType.SameStorage(function.ReturnType) || table.Count != domain.Count
-               || table.IsZeroInitialized || !SameInitializer(table, bytes, integers, floats))
+               || table.IsZeroInitialized || !SameInitializer(table, bytes, integers, floats, extended))
       return false;                                  // never silently reuse a same-named object with a different layout/value
 
     foreach (var site in dynamicCalls) {
@@ -99,15 +104,16 @@ public static class LookupTableGeneration {
     return true;
   }
 
-  private static bool IsSupportedResult(IrType type, bool allowFloating)
+  private static bool IsSupportedResult(IrType type, bool allowFloating, bool roundedIeee)
     => type.IsInteger && type.Bits is 8 or 16 or 32 or 64
-       || allowFloating && type.IsIeeeFloat && type.Bits is 32 or 64;
+       || allowFloating && type.IsIeeeFloat && (type.Bits is 32 or 64 || roundedIeee && type.Bits == 80);
 
-  private static bool SameInitializer(IrGlobalVariable table, byte[]? bytes, long[]? integers, double[]? floats) {
-    if ((table.Bytes is null) != (bytes is null) || (table.IntegerValues is null) != (integers is null)
+  private static bool SameInitializer(IrGlobalVariable table, byte[]? bytes, long[]? integers, double[]? floats, IrFloat80[]? extended) {
+    if ((table.ExtendedValues is null) != (extended is null) || (table.Bytes is null) != (bytes is null) || (table.IntegerValues is null) != (integers is null)
         || (table.FloatingValues is null) != (floats is null))
       return false;
-    return (bytes is null || table.Bytes!.SequenceEqual(bytes))
+    return (extended is null || table.ExtendedValues!.SequenceEqual(extended))
+      && (bytes is null || table.Bytes!.SequenceEqual(bytes))
       && (integers is null || table.IntegerValues!.SequenceEqual(integers))
       && (floats is null || table.FloatingValues!.Select(BitConverter.DoubleToInt64Bits)
         .SequenceEqual(floats.Select(BitConverter.DoubleToInt64Bits)));
