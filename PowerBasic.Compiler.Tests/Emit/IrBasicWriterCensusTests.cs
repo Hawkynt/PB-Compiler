@@ -258,6 +258,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/HELLO.BAS",
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
+    "pb36/LOOPDEP.BAS", // O0172 affine-dependence oracle fixture renders and re-binds
     "pb36/NARROW.BAS",
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
