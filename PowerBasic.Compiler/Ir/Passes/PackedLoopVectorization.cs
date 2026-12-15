@@ -208,8 +208,10 @@ public static class PackedLoopVectorization {
 
     var instructions = body.SelectMany(block => block.Instructions).ToList();
     if (instructions.Any(instruction => instruction is IrCall)
-        || instructions.OfType<IrStore>().ToList() is not [{ Value.Type: { IsInteger: true, Bits: 16 } } store]
-        || instructions.OfType<IrLoad>().ToList() is not [var left, var right]
+        || instructions.OfType<IrStore>().ToList() is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 16 } } operation } store]
+        || KernelFor(operation.Op) is null
+        || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
+        || instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
         || left.Type is not { IsInteger: true, Bits: 16 } || right.Type is not { IsInteger: true, Bits: 16 }
         || ElementAt(store.Pointer, counter, start, true) is not { } c
         || ElementAt(left.Pointer, counter, start, true) is not { } a

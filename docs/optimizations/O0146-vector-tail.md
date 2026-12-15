@@ -78,12 +78,16 @@ the existing PB kernels; no upstream implementation code is reused.
 
 The existing native pass recognizes a constant start, unit increment and an
 invariant limit. For dynamic limits it proves the byte offsets are affine,
-with stride two and no narrowing or intermediate wrap. It bounds the count
+with stride two and no loss of information in casts or intermediate wrap. It bounds the count
 by all three static storage sizes and rejects shifted in-place accesses.
 The signed limit guard selects the packed call or the original scalar loop.
 The packed path rejoins the original header with the final counter, preserving
 its SSA uses without a separate exit-counter rewrite. The existing packed
 kernel divides the runtime count into whole vectors and scalar words.
+
+The native SIMD pipeline reserves matching loops before scalar runtime
+unrolling (`LoopUnroll`); unsupported operations retain the normal unrolling
+path.
 
 Loops with runtime steps, checked arithmetic or bounds checks in the body,
 unknown storage sizes, or non-affine addresses remain scalar. The native
