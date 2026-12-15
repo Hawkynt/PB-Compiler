@@ -120,4 +120,103 @@ public sealed class PathSensitivePropagationTests {
     Assert.That(BasicBlockVersioning.Run(fn), Is.Zero);
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
+
+  [TestCase(2, false, true)]
+  [TestCase(2, true, false)]
+  [TestCase(3, false, false)]
+  public void RangeFold_GivenSuccessiveMerges_ThenEveryContextMustAgree(
+      int merges, bool unknown, bool folded) {
+    var a = new IrArgument(IrType.I1, 0, "a");
+    var b = new IrArgument(IrType.I1, 1, "b");
+    var c = new IrArgument(IrType.I1, 2, "c");
+    var input = new IrArgument(IrType.I16, 3, "input");
+    IrArgument[] choices = [a, b, c];
+    var fn = new IrFunction("f", IrType.I16, [a, b, c, input]);
+    var tail = fn.CreateBlock("entry");
+    IrValue x = I16(1);
+    IrValue y = I16(0);
+    for (var i = 0; i < merges; ++i) {
+      var left = fn.CreateBlock("left" + i);
+      var right = fn.CreateBlock("right" + i);
+      var join = fn.CreateBlock("join" + i);
+      tail.Append(new IrCondBr(choices[i], left, right));
+      var lx = left.Append(new IrBinary(IrBinaryOp.Add, x, I16(10)));
+      var ly = left.Append(new IrBinary(IrBinaryOp.Add, y, I16(10)));
+      left.Append(new IrBr(join));
+      var rx = right.Append(new IrBinary(IrBinaryOp.Add, x, I16(20)));
+      var ry = right.Append(new IrBinary(IrBinaryOp.Add, y, I16(20)));
+      right.Append(new IrBr(join));
+      var px = join.AppendPhi(new IrPhi(IrType.I16));
+      px.AddIncoming(lx, left);
+      px.AddIncoming(rx, right);
+      var py = join.AppendPhi(new IrPhi(IrType.I16));
+      py.AddIncoming(ly, left);
+      py.AddIncoming(unknown && i == merges - 1 ? input : ry, right);
+      x = px;
+      y = py;
+      tail = join;
+    }
+    var difference = tail.Append(new IrBinary(IrBinaryOp.Sub, x, y));
+    var cmp = tail.Append(new IrCmp(IrCmpPred.Eq, difference, I16(1)));
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    var branch = tail.Append(new IrCondBr(cmp, yes, no));
+    yes.Append(new IrRet(I16(11)));
+    no.Append(new IrRet(I16(22)));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(RangeCheckElim.Run(fn), Is.EqualTo(folded ? 1 : 0));
+    if (folded)
+      Assert.That(branch.Condition, Is.TypeOf<IrConstantInt>());
+    else
+      Assert.That(branch.Condition, Is.SameAs(cmp));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(false, true)]
+  [TestCase(true, false)]
+  public void RangeFold_GivenLocalDiamondInLoop_ThenLoopCarriedStateIsNotAssumedConstant(
+      bool dependsOnCounter, bool folded) {
+    var choose = new IrArgument(IrType.I1, 0, "choose");
+    var repeat = new IrArgument(IrType.I1, 1, "repeat");
+    var fn = new IrFunction("f", IrType.I16, [choose, repeat]);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("header");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    var latch = fn.CreateBlock("latch");
+    var exit = fn.CreateBlock("exit");
+    entry.Append(new IrBr(header));
+    var counter = header.AppendPhi(new IrPhi(IrType.I16));
+    counter.AddIncoming(I16(0), entry);
+    header.Append(new IrCondBr(choose, left, right));
+    left.Append(new IrBr(join));
+    right.Append(new IrBr(join));
+    var x = join.AppendPhi(new IrPhi(IrType.I16));
+    x.AddIncoming(I16(5), left);
+    x.AddIncoming(I16(100), right);
+    var y = join.AppendPhi(new IrPhi(IrType.I16));
+    y.AddIncoming(I16(4), left);
+    y.AddIncoming(I16(99), right);
+    var difference = join.Append(new IrBinary(IrBinaryOp.Sub, x, y));
+    var cmp = join.Append(new IrCmp(IrCmpPred.Eq, difference, dependsOnCounter ? counter : I16(1)));
+    var branch = join.Append(new IrCondBr(cmp, yes, no));
+    yes.Append(new IrBr(latch));
+    no.Append(new IrBr(latch));
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, I16(1)));
+    counter.AddIncoming(next, latch);
+    latch.Append(new IrCondBr(repeat, header, exit));
+    exit.Append(new IrRet(counter));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(RangeCheckElim.Run(fn), Is.EqualTo(folded ? 1 : 0));
+    if (folded)
+      Assert.That(branch.Condition, Is.TypeOf<IrConstantInt>());
+    else
+      Assert.That(branch.Condition, Is.SameAs(cmp));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
 }
