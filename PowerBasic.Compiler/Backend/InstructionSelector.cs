@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Backend;
@@ -229,6 +230,8 @@ public sealed partial class InstructionSelector {
       this._function.Blocks.Add(mblock);
       this._current = mblock;
       var folded = FoldedCompare(block);
+      var returned = fn.PrivateReturnCondition is not null && block.Terminator is IrRet ret
+        ? ReturnedConditionConvention.ComparisonOf(ret) : null;
       foreach (var instr in block.Instructions) {
         if (instr is IrPhi)
           continue;                 // phis emit no instruction - their edge copies are inserted below
@@ -239,6 +242,9 @@ public sealed partial class InstructionSelector {
           }
           break;
         }
+        if (returned is not null && (ReferenceEquals(instr, returned)
+            || block.Terminator is IrRet result && ReferenceEquals(instr, result.Value)))
+          continue;
         if (ReferenceEquals(instr, folded))
           continue;                 // the compare is folded into the conditional branch below
         if (this._consumed.Contains(instr))
@@ -513,7 +519,7 @@ public sealed partial class InstructionSelector {
   /// branches on them rather than on a materialized truth value. Returns the condition code to jump
   /// on, which follows the operands if they had to swap, or null when an operand is unavailable.
   /// </summary>
-  private Condition? EmitCompareForFlags(IrCmp cmp, IrCmpPred predicate) {
+  private Condition? EmitCompareForFlags(IrCmp cmp, IrCmpPred predicate, bool allowMirror = true) {
     if (MapPredicate(predicate) is not { } cc
         || !this.TryOperand(cmp.Lhs, out var lhs) || !this.TryOperand(cmp.Rhs, out var rhs))
       return null;
@@ -521,7 +527,7 @@ public sealed partial class InstructionSelector {
       // CMP wants a register on the left, and a constant there is not a dead end: comparing the
       // other way round asks the same question with the predicate mirrored - `5 > x` is `x < 5` -
       // so the operands swap and the condition follows them. Equality mirrors to itself.
-      if (rhs is MOperand.Register) {
+      if (allowMirror && rhs is MOperand.Register) {
         (lhs, rhs) = (rhs, lhs);
         cc = MapPredicate(Mirrored(predicate))!.Value;
       } else {
@@ -548,6 +554,18 @@ public sealed partial class InstructionSelector {
       case IrBr br:
         this._current.Instructions.Add(new MInstr(MOpcode.Jmp, [new MOperand.LabelRef(br.Target.Label)], MInstrEffect.None));
         this._current.Successors.Add(br.Target.Label);
+        return true;
+      case IrCondBr cond when ReturnedConditionConvention.BranchCall(cond) is { } use
+          && use.Call.Callee is IrFunction { PrivateReturnCondition: { } predicate }:
+        if (MapPredicate(predicate) is not { } returnedCondition)
+          return this.Decline("branch: unsupported private returned predicate");
+        var trueTarget = use.Invert ? cond.IfFalse : cond.IfTrue;
+        var falseTarget = use.Invert ? cond.IfTrue : cond.IfFalse;
+        this.EmitBranch(returnedCondition, trueTarget.Label);
+        this._current.Instructions.Add(new MInstr(MOpcode.Jmp, [new MOperand.LabelRef(falseTarget.Label)],
+          MInstrEffect.None));
+        this._current.Successors.Add(trueTarget.Label);
+        this._current.Successors.Add(falseTarget.Label);
         return true;
       case IrCondBr cond when folded is { } cmp:
         // a float compare branches on the x87 status it moved into the flags, exactly as an integer
@@ -3446,6 +3464,11 @@ public sealed partial class InstructionSelector {
         condition: null, clobbers: [Reg.SP]));
     }
 
+    if (callee?.PrivateReturnCondition is not null) {
+      if (abi.StackCleanup == X86StackCleanup.Caller && stackBytes > 0)
+        return this.Decline("call: caller stack cleanup clobbers the returned flags");
+      return true;
+    }
     if (call.Type.IsVoid)
       return true;
 
@@ -5256,6 +5279,14 @@ public sealed partial class InstructionSelector {
   private static readonly Reg[] _callClobbers = [Reg.AX, Reg.BX, Reg.CX, Reg.DX, Reg.SI, Reg.DI];
 
   private bool SelectRet(IrRet ret, MBlock block) {
+    if (ret.Parent?.Parent?.PrivateReturnCondition is { } predicate) {
+      if (ReturnedConditionConvention.ComparisonOf(ret) is not { } comparison
+          || this.EmitCompareForFlags(comparison, predicate, allowMirror: false) is null)
+        return this.Decline("return: private comparison has no flags representation");
+      this._current.Instructions.Add(new MInstr(MOpcode.Ret, [],
+        new MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, WritesMemory: false)));
+      return true;
+    }
     // A DELEGATE result: the value is the ADDRESS of the closure the body assembled, and the ABI wants
     // its four words - the far code pointer in AX:DX, the far environment pointer in BX:CX, which is
     // where the direct emitter's epilogue puts them. Naming the cell rather than walking a pointer

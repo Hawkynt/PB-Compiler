@@ -533,7 +533,8 @@ public sealed partial class CodeGenerator {
     if (this._backendModule is null || this._backendProcs is null)
       return true;
     if (!model.ProcedureList.Any(proc => !proc.IsExternal && proc.Body is not null
-        && this._backendModule.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { IsDeclaration: false, SignatureRewritten: true }))
+        && this._backendModule.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { IsDeclaration: false } function
+        && (function.SignatureRewritten || function.PrivateReturnCondition is not null)))
       return true;
     return this._backendMain is not null
       && model.ProcedureList.All(proc => proc.IsExternal || proc.Body is null

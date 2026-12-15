@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Ir.Passes;
@@ -54,9 +55,15 @@ public static class PrivateCallingConvention {
       var sites = graph.DirectCallsTo(function);
       if (sites.Count == 0 || sites.Any(site => !SignatureMatches(function, site)))
         continue;
-      function.SpecializeConvention(IrCallConvention.Watcall);
+      var convention = SelectArgumentConvention(function);
+      var predicate = function.HasErrorHandler || HasCallerCleanupOverflow(function, convention)
+        ? null : ReturnedConditionConvention.Analyze(function, sites);
+      if (convention == IrCallConvention.Basic && predicate is null)
+        continue;
+      function.SpecializeConvention(convention);
+      function.PrivateReturnCondition = predicate;
       foreach (var site in sites)
-        site.SpecializeConvention(IrCallConvention.Watcall);
+        site.SpecializeConvention(convention);
       ++changed;
     }
     return changed;
@@ -66,8 +73,33 @@ public static class PrivateCallingConvention {
     => function.Convention == IrCallConvention.Basic
        && !GlobalDce.IsEntry(function)
        && !function.IsVarArgs
-       && function.Parameters.Count > 0
+       && function.PrivateReturnCondition is null
        && function.Parameters.All(parameter => IsWatcallValue(parameter.Type));
+
+  // Compare the two supported private argument channels using weighted transfer operations.
+  // Common computation, call/return, and parameter reads cancel; the estimate does not depend
+  // on the eventual physical allocation. Keep the existing register preference on a tie.
+  private static IrCallConvention SelectArgumentConvention(IrFunction function) {
+    var widths = function.Parameters.Select(parameter => X86CallAbi.WatcallWordCount(parameter.Type)).ToArray();
+    var plan = X86CallAbi.PlanWatcallArguments(widths);
+    var words = widths.Sum(width => width ?? 0);
+    var registerWords = plan.RegisterArguments.Sum(argument => argument.WordRegisters.Count);
+    if (registerWords == 0)
+      return IrCallConvention.Basic;
+
+    var stackCost = words * 2;
+    var spills = plan.RegisterArguments.Any(argument => argument.WordRegisters.Count > 1)
+      || function.HasErrorHandler || function.AllInstructions.Any(instruction => instruction is IrAlloca);
+    var registerCost = (words - registerWords) * 2 + registerWords
+      + (spills ? registerWords : 0) + (words > registerWords ? 1 : 0);
+    return registerCost <= stackCost ? IrCallConvention.Watcall : IrCallConvention.Basic;
+  }
+
+  private static bool HasCallerCleanupOverflow(IrFunction function, IrCallConvention convention)
+    => convention == IrCallConvention.Watcall
+      && X86CallAbi.PlanWatcallArguments(function.Parameters
+        .Select(parameter => X86CallAbi.WatcallWordCount(parameter.Type)).ToArray()).FirstStackArgument
+        < function.Parameters.Count;
 
   private static bool IsWatcallValue(IrType type)
     => type is { IsInteger: true, Bits: 16 or 32 }

@@ -123,6 +123,9 @@ public sealed class IrFunction : IrGlobalValue {
   /// </summary>
   public bool SignatureRewritten { get; internal set; }
 
+  /// <summary>The comparison predicate carried by flags at an owned native procedure's return.</summary>
+  public IrCmpPred? PrivateReturnCondition { get; internal set; }
+
   /// <summary>
   /// The name of the body this one was COPIED from, when a pass cloned it, or null for an original.
   ///

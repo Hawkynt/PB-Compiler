@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial — per-procedure selection includes words, BYREF near pointers, LONG and typed IEEE real register arguments, transfer-cost selection and comparison flags; aggregate returns and far pointers remain planned |
 | **Stage** | Whole-module IR + x86 back end (emission) |
 | **Source** | `Ir/Passes/PrivateCallingConvention.cs`; `Backend/X86CallAbi.cs`; `Backend/MachineEmitter.cs`; `Ir/Passes/ReturnedConditionConvention.cs`; `Backend/InstructionSelector.cs` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/PrivateCallingConventionTests.cs`, `CallingConventionTests.cs`, `PowerBasic.Compiler.Tests/Backend/X86DefinitionAbiTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/PrivateCallingConventionTests.cs`, `CallingConventionTests.cs`, `PowerBasic.Compiler.Tests/Backend/X86DefinitionAbiTests.cs`, `PowerBasic.Compiler.Tests/Ir/PrivateResultConventionTests.cs` |
 | **Gate** | Optimizer + `$OPTIMIZE SPEED`; self-contained program only |
 | **Related** | [O0021](O0021-register-parameters.md), [O0069](O0069-dead-parameter-elimination.md), [O0169](O0169-returned-condition-propagation.md), [O0070](O0070-leaf-frame-elision.md), [O0279](O0279-whole-program-devirtualization.md) |
 
@@ -86,8 +86,7 @@ no procedure can specialize.
 
 Estimate stack transfer as two weighted units per word (stack write and read).
 Register transfer costs one unit for staging; add one per word when the
-register prefix must spill (any multiword value, or a suffix that needs the
-frame). Right-to-left caller cleanup adds one unit for a nonempty overflow
+register prefix must spill (any multiword register value, an error handler or local allocation). Right-to-left caller cleanup adds one unit for a nonempty overflow
 suffix. Common computation and call/return instructions cancel out. Choose
 BASIC when its score is smaller; ties keep the existing private register
 preference. This is a deterministic static transfer-cost proxy, not measured
