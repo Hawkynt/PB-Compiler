@@ -127,6 +127,83 @@ public sealed class PostLinkLayoutTests {
       PostLinkSampleAttribution.Attribute(image, [new((uint)image.Code.Length, 1)]));
   }
 
+
+  [Test]
+  public void Link_GivenInterleavedStartupAndSteadyState_ThenStartupBlocksAreAdjacentToEntry() {
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("Work", 0), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Work", 2), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Work", 1), PostLinkPhase.SteadyState, 100);
+    profile.AddPhaseBlockCount(new("Work", 3), PostLinkPhase.SteadyState, 100);
+
+    var linker = new Linker();
+    linker.AddUnit(DiamondUnit());
+    linker.UsePostLinkProfile(profile);
+    var linked = linker.Link(new PbuFile { Name = "MAIN", Code = [0xC3] });
+
+    Assert.Multiple(() => {
+      Assert.That(linked.Fragments.Where(fragment => fragment.Function == "Work")
+          .OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId),
+        Is.EqualTo(new[] { 0, 2, 1, 3 }));
+      Assert.That(linked.ResolvedExports["Work"], Is.EqualTo(2));
+      Assert.That(linked.Code[2..10],
+        Is.EqualTo(new byte[] { 0x90, 0x75, 0x03, 0x92, 0xEB, 0x01, 0x91, 0xC3 }));
+    });
+  }
+
+  [TestCase(0, 0)]
+  [TestCase(1, 1)]
+  public void Plan_GivenNoPhaseDistinction_ThenOriginalLayoutRemains(ulong steady, ulong shared) {
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("Work", 2), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Work", 1), PostLinkPhase.SteadyState, steady);
+    profile.AddPhaseBlockCount(new("Work", 2), PostLinkPhase.SteadyState, shared);
+
+    Assert.That(PostLinkLayoutPlanner.Plan(DiamondUnit(), profile), Is.Empty);
+  }
+
+  [Test]
+  public void Plan_GivenUnknownBlocksAndSharedEntry_ThenOnlyObservedStartupBlocksMove() {
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("Work", 0), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Work", 0), PostLinkPhase.SteadyState, 10);
+    profile.AddPhaseBlockCount(new("Work", 2), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Work", 3), PostLinkPhase.Startup, 0);
+
+    Assert.That(PostLinkLayoutPlanner.Plan(DiamondUnit(), profile)["Work"],
+      Is.EqualTo(new[] { 0, 2, 1, 3 }));
+  }
+
+  [Test]
+  public void Attribute_GivenPhaseSeparatedSamples_ThenPhaseAndAggregateCountsAreRetained() {
+    var linker = new Linker();
+    linker.AddUnit(DiamondUnit());
+    var image = linker.Link(new PbuFile { Name = "MAIN", Code = [0xC3] });
+    var blocks = image.Fragments.ToDictionary(fragment => fragment.BlockId);
+    var profile = PostLinkSampleAttribution.AttributePhases(image,
+      [new(blocks[0].Offset, 1), new(blocks[2].Offset, 1)],
+      [new(blocks[0].Offset, 100), new(blocks[1].Offset, 100), new(blocks[3].Offset, 100)]);
+
+    Assert.Multiple(() => {
+      Assert.That(profile.StartupBlockCounts[new("Work", 2)], Is.EqualTo(1));
+      Assert.That(profile.SteadyStateBlockCounts[new("Work", 1)], Is.EqualTo(100));
+      Assert.That(profile.BlockCounts[new("Work", 0)], Is.EqualTo(101));
+      Assert.That(profile.EdgeCounts[new(new("Work", 0), new("Work", 2))], Is.EqualTo(1));
+      Assert.That(PostLinkLayoutPlanner.Plan(DiamondUnit(), profile)["Work"].Take(2),
+        Is.EqualTo(new[] { 0, 2 }));
+      Assert.Throws<ArgumentOutOfRangeException>(() => PostLinkSampleAttribution.AttributePhases(
+        image, [], [new((uint)image.Code.Length)]));
+    });
+  }
+
+  [Test]
+  public void Plan_GivenStalePhaseBlock_ThenRejectsTheProfile() {
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("Work", 99), PostLinkPhase.Startup, 1);
+    Assert.That(() => PostLinkLayoutPlanner.Plan(DiamondUnit(), profile),
+      Throws.TypeOf<LinkException>().With.Message.Contains("stale post-link phase block"));
+  }
+
   private static PbuFile DiamondUnit() {
     var unit = new PbuFile { Name = "DIAMOND" };
     unit.Code = [0x90, 0x74, 0x03, 0x91, 0xEB, 0x01, 0x92, 0xC3];
