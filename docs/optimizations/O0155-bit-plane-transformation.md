@@ -99,6 +99,11 @@ a counted word loop with masked leading and trailing words. Adjacent-cell reads
 merge carries from neighboring words. The existing scalar bitset pass supplies
 the individual cell boundary conversions.
 
+Recognition also runs before the ordinary loop unrolling and induction passes,
+after promoting scalar slots and folding proven checks in candidate functions.
+The source-level activation fixture requires two 1000-cell arrays to shrink to
+63 words on both supported native targets.
+
 The source-level tests compare the scalar oracle with executable output in both
 optimizer modes across the compiling dialects and the two flat native targets.
 Actual pass activation from BASIC source, complete dialect/oracle validation,

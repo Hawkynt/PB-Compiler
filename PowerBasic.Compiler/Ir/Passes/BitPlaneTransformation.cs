@@ -16,11 +16,44 @@ public static class BitPlaneTransformation {
   private sealed record Layout(List<ScalarAccess> Accesses, List<IrGep> Geps,
     List<(IrCall Call, IrValue Array)> ZeroFills);
 
+  /// <summary>
+  /// Expose the freshly lowered FOR loop before unrolling or address induction obscures its cell
+  /// indices. Only functions with an apparent Boolean array store need this preparation.
+  /// </summary>
+  internal static int PrepareAndRun(IrModule module) {
+    if (!CanChangeLayout(module))
+      return 0;
+
+    var changes = 0;
+    foreach (var function in module.Functions) {
+      if (StorageNarrowing.HasRawAddressObservation(function)
+          || !function.AllInstructions.OfType<IrStore>().Any(store =>
+            store.Pointer is IrGep { BasePtr: var array } && Eligible(array, function)
+            && store.Value is IrBinary { Op: IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor }))
+        continue;
+
+      changes += Mem2Reg.RunForFaithfulSelection(function);
+      // The source header's limit is a promoted slot, and constant bounds / offsets need folding.
+      // Keep checks that the normal range proof cannot remove.
+      for (var sweep = 0; sweep < 2; ++sweep) {
+        changes += Sccp.Run(function);
+        changes += InstCombine.Run(function);
+        changes += RangeCheckElim.Run(function);
+        changes += Dce.Run(function);
+        changes += SimplifyCfg.Run(function);
+      }
+    }
+    return changes + Run(module);
+  }
+
+  private static bool CanChangeLayout(IrModule module)
+    => module.OwnsGlobalStorageLayout && module.ProcedureLoweringDeclines.Count == 0
+       && !module.Functions.Any(fn => fn.HasErrorHandler || fn.HasInlineAsm);
+
   /// <summary>Transforms qualifying loops; the returned count is the number of loops replaced.</summary>
   public static int Run(IrModule module) {
     ArgumentNullException.ThrowIfNull(module);
-    if (!module.OwnsGlobalStorageLayout || module.ProcedureLoweringDeclines.Count != 0
-        || module.Functions.Any(fn => fn.HasErrorHandler || fn.HasInlineAsm))
+    if (!CanChangeLayout(module))
       return 0;
 
     var changed = 0;
