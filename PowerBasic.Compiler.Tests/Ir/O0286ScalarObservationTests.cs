@@ -26,10 +26,14 @@ public sealed class O0286ScalarObservationTests {
     Assert.That(StringAllocationElimination.Run(module), Is.EqualTo(1));
     Assert.That(fn.AllInstructions.OfType<IrCall>(), Is.Empty);
     if (observer == "rt_str_len")
-      Assert.That(((IrRet)fn.Entry!.Terminator!).Value, Is.EqualTo(IrBuilder.ConstI32(1)));
+      Assert.That(((IrRet)fn.Entry!.Terminator!).Value, Is.TypeOf<IrConstantInt>());
+    if (observer == "rt_str_len")
+      Assert.That(((IrConstantInt)((IrRet)fn.Entry!.Terminator!).Value!).Value, Is.EqualTo(1));
     if (observer == "rt_str_asc") {
       var mask = (IrBinary)((IrRet)fn.Entry!.Terminator!).Value!;
       Assert.That(mask.Op, Is.EqualTo(IrBinaryOp.And));
+      Assert.That(mask.GetOperand(0), Is.SameAs(code));
+      Assert.That(((IrConstantInt)mask.GetOperand(1)).Value, Is.EqualTo(255));
     }
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
@@ -58,7 +62,7 @@ public sealed class O0286ScalarObservationTests {
     Assert.That(StringAllocationElimination.Run(module), Is.EqualTo(eliminates ? 1 : 0));
     Assert.That(fn.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(eliminates ? 0 : 5));
     if (eliminates)
-      Assert.That(((IrRet)fn.Entry!.Terminator!).Value, Is.EqualTo(IrBuilder.ConstI32(count + 1)));
+      Assert.That(((IrConstantInt)((IrRet)fn.Entry!.Terminator!).Value!).Value, Is.EqualTo(count + 1));
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
@@ -83,6 +87,22 @@ public sealed class O0286ScalarObservationTests {
 
     Assert.That(StringAllocationElimination.Run(module), Is.Zero);
     Assert.That(fn.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(3));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void StandardPipeline_GivenDynamicCharacterObservation_WhenRun_ThenHeapCallsDisappear() {
+    var module = new IrModule("test");
+    var chr = Runtime(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var asc = Runtime(module, "rt_str_asc", IrType.I32, IrType.Ptr);
+    var code = new IrArgument(IrType.I32, 0);
+    var fn = module.AddFunction(new IrFunction("f", IrType.I32, [code]));
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    builder.Ret(builder.Call(IrType.I32, asc, builder.Call(IrType.Ptr, chr, code)));
+
+    IrMiddleEndPipeline.Standard().RunOnModule(module);
+
+    Assert.That(fn.AllInstructions.OfType<IrCall>(), Is.Empty);
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
