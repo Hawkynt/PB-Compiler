@@ -7,7 +7,7 @@
 | **Gate** | Optimizer + `$OPTIMIZE SPEED` / `-OZF` |
 | **IR** | `FpFastMath`: canonical rsqrt gives `sqrt` `contract+afn` and its `FDiv` `arcp+contract+afn`; LLVM receives the complete pattern-specific permission set |
 | **Source** | `PowerBasic.Compiler/Ir/Passes/FpFastMath.cs`, `PowerBasic.Compiler/Ir/LlvmEmitter.cs` |
-| **Tests** | `PowerBasic.Compiler.Tests/Ir/FpRsqrtOptimizationTests.cs`, `ReciprocalApproximationTests.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Ir/FpRsqrtOptimizationTests.cs`, `ReciprocalApproximationTests.cs`, `BackendDialectDifferentialTests.cs`, `tests/diff/**/RSQRT.BAS` |
 | **Related** | [O0341](O0341-reciprocal-approximation.md), [O0343](O0343-transcendental-specialization.md) |
 
 ## What is implemented
@@ -62,7 +62,10 @@ of that precision.
   no square-root estimate request is introduced by that expression.
 - **Must:** Given a function with both eligible precisions, then emit one
   attribute with all applicable kinds, without duplicates.
-- **Should:** Preserve ordinary optimized and unoptimized BASIC oracle output.
+- **Must:** Preserve ordinary optimized and unoptimized BASIC output byte for byte.
+  The dialect execution fixture checks both modes against exact values; the
+  differential batteries compare the same program against the available genuine
+  dialect oracles, including the optimized PB35 round-trip lane.
 - **Could:** Verify selected machine instructions on supported hosted targets.
 - **Won't:** Introduce a software approximation on x87 or force a fixed
   Newton-Raphson step count.
