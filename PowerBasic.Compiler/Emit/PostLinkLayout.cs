@@ -154,6 +154,7 @@ public static class PostLinkLayoutPlanner {
     ArgumentNullException.ThrowIfNull(profile);
 
     var result = new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal);
+    var islandWeights = new Dictionary<string, Dictionary<(int From, int To), ulong>>(StringComparer.Ordinal);
     foreach (var function in unit.Fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
       var fragments = function.OrderBy(fragment => fragment.Offset).ToArray();
       if (fragments.Length < 2)
@@ -225,10 +226,70 @@ public static class PostLinkLayoutPlanner {
         candidate.AddRange(chain.Blocks);
 
       var candidateWeight = FallthroughWeight(candidate, weights);
-      if (candidateWeight > originalWeight && !candidate.SequenceEqual(original))
+      if (candidateWeight > originalWeight && !candidate.SequenceEqual(original)) {
         result.Add(function.Key, candidate);
+        islandWeights.Add(function.Key, weights);
+      }
     }
+
+    if (!unit.CpuFlags.HasFlag(PbuCpuFlags.Needs386))
+      foreach (var (function, weights) in islandWeights)
+        MinimizeIslands(unit, function, result, weights);
     return result;
+  }
+
+  private static void MinimizeIslands(PbuFile unit, string function,
+      Dictionary<string, IReadOnlyList<int>> layouts, IReadOnlyDictionary<(int From, int To), ulong> weights) {
+    var fragments = unit.Fragments.Where(fragment => fragment.Function == function).ToArray();
+    var order = layouts[function];
+    var weight = FallthroughWeight(order, weights);
+    var score = PostLinkLayoutRewriter.MeasureBranchIslands(fragments, order);
+    var remaining = 64;
+    while (score.Count != 0 && remaining > 0) {
+      var improved = false;
+      foreach (var candidate in IslandMoves(order, score.Blocks)) {
+        if (remaining-- == 0)
+          break;
+        if (FallthroughWeight(candidate, weights) < weight)
+          continue;
+        var measured = PostLinkLayoutRewriter.MeasureBranchIslands(fragments, candidate);
+        if (measured.Count >= score.Count || measured.Length > score.Length)
+          continue;
+
+        // Validate against every currently selected function order, including retained relative fixups.
+        layouts[function] = candidate;
+        try {
+          PostLinkLayoutRewriter.Rewrite(unit, layouts);
+        } catch (LinkException) {
+          layouts[function] = order;
+          continue;
+        }
+        order = candidate;
+        score = measured;
+        weight = FallthroughWeight(order, weights);
+        improved = true;
+        break;
+      }
+      if (!improved)
+        break;
+    }
+  }
+
+  private static IEnumerable<int[]> IslandMoves(IReadOnlyList<int> order, IReadOnlyList<int> blocks) {
+    foreach (var block in blocks) {
+      if (block == 0)
+        continue;
+      var rest = order.Where(id => id != block).ToArray();
+      for (var index = 1; index < order.Count; ++index) {
+        if (order[index] == block)
+          continue;
+        var candidate = new int[order.Count];
+        Array.Copy(rest, 0, candidate, 0, index);
+        candidate[index] = block;
+        Array.Copy(rest, index, candidate, index + 1, rest.Length - index);
+        yield return candidate;
+      }
+    }
   }
 
   private static ulong FallthroughWeight(IReadOnlyList<int> order,
@@ -365,27 +426,8 @@ public static class PostLinkLayoutRewriter {
 
   private static FunctionBuild BuildFunction(PbuFile source, FunctionRegion region,
       IReadOnlyList<int> order, uint newRegionStart) {
-    var byId = region.Fragments.ToDictionary(fragment => fragment.BlockId);
-    var builds = order.Select(blockId => new FragmentBuild(byId[blockId])).ToArray();
-    var physicalIndex = builds
-      .Select((build, index) => (build.Fragment.BlockId, Index: index))
-      .ToDictionary(item => item.BlockId, item => item.Index);
-    var allow386 = source.CpuFlags.HasFlag(PbuCpuFlags.Needs386);
-
-    for (var index = 0; index < builds.Length; ++index) {
-      var next = index + 1 < builds.Length ? builds[index + 1].Fragment.BlockId : -1;
-      builds[index].Control = ControlState.Create(builds[index].Fragment, next, allow386);
-    }
-
-    for (;;) {
-      ComputeStarts(builds, newRegionStart);
-      var changed = false;
-      for (var index = 0; index < builds.Length; ++index)
-        changed |= TryRelax(builds, index, physicalIndex);
-      if (!changed)
-        break;
-    }
-    ComputeStarts(builds, newRegionStart);
+    var (builds, physicalIndex) = RelaxFunction(region.Fragments, order, newRegionStart,
+      source.CpuFlags.HasFlag(PbuCpuFlags.Needs386));
 
     var bytes = new List<byte>();
     var spans = new List<BodySpan>();
@@ -412,6 +454,41 @@ public static class PostLinkLayoutRewriter {
     }
 
     return new(bytes.ToArray(), spans, points, fragments, relativeFixups);
+  }
+
+  internal static (int Count, long Length, int[] Blocks) MeasureBranchIslands(
+      IReadOnlyList<PbuFragment> fragments, IReadOnlyList<int> order) {
+    var (builds, _) = RelaxFunction(fragments, order, 0, false);
+    var islands = builds.Where(build => build.Control.ConditionalLength == 5).ToArray();
+    return (islands.Length, builds.Sum(build => (long)build.Fragment.BodyLength + build.Control.TotalLength),
+      islands.SelectMany(build => new[] { build.Control.ConditionalTarget, build.Fragment.BlockId })
+        .Distinct().ToArray());
+  }
+
+  private static (FragmentBuild[] Builds, Dictionary<int, int> PhysicalIndex) RelaxFunction(
+      IReadOnlyList<PbuFragment> fragments, IReadOnlyList<int> order, uint newRegionStart, bool allow386) {
+    var byId = fragments.ToDictionary(fragment => fragment.BlockId);
+    var builds = order.Select(blockId => new FragmentBuild(byId[blockId])).ToArray();
+    var physicalIndex = builds
+      .Select((build, index) => (build.Fragment.BlockId, Index: index))
+      .ToDictionary(item => item.BlockId, item => item.Index);
+
+    for (var index = 0; index < builds.Length; ++index) {
+      var next = index + 1 < builds.Length ? builds[index + 1].Fragment.BlockId : -1;
+      builds[index].Control = ControlState.Create(builds[index].Fragment, next, allow386);
+    }
+
+    for (;;) {
+      ComputeStarts(builds, newRegionStart);
+      var changed = false;
+      for (var index = 0; index < builds.Length; ++index)
+        changed |= TryRelax(builds, index, physicalIndex);
+      if (!changed)
+        break;
+    }
+    ComputeStarts(builds, newRegionStart);
+
+    return (builds, physicalIndex);
   }
 
   private static void ComputeStarts(IReadOnlyList<FragmentBuild> builds, uint start) {
