@@ -174,6 +174,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb30/QUIRK30.BAS",
     "pb36/ARITH.BAS",
     "pb36/CTRL.BAS",
+    "pb36/COUNTDOWN.BAS",
     "pb36/DIFF01.BAS",
     "pb36/DIFF03.BAS",
     "pb36/DIFF04.BAS",
