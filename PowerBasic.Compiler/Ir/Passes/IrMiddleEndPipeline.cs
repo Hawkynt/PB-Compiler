@@ -26,7 +26,8 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
+      bool narrowProvenWords = false,
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -121,10 +122,10 @@ public static class IrMiddleEndPipeline {
     .AddModuleAnalyzedWhen(includeModulePasses, "argstruct", ArgumentStructureReduction.Run)
     .AddModuleAnalyzedWhen(includeModulePasses && optimizeForSpeed, "spec-devirt", SpeculativeDevirtualization.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-speed",
-      module => Inliner.Run(module, optimizeForSpeed: true))
+      module => Inliner.Run(module, optimizeForSpeed: true, callEdgeCount: callEdgeCount, layout: inlineLayout))
     .AddModuleAnalyzedWhen(includeModulePasses && optimizeForSpeed, "ctxclone", ContextSensitiveCloning.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-context",
-      module => Inliner.Run(module, optimizeForSpeed: true))
+      module => Inliner.Run(module, optimizeForSpeed: true, callEdgeCount: callEdgeCount, layout: inlineLayout))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses, "bitsets", BitsetSubstitution.Run)
@@ -170,7 +171,8 @@ public static class IrMiddleEndPipeline {
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
       bool packVideoStores = true,
-      bool legalizeQwords = false) {
+      bool legalizeQwords = false,
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null) {
     ArgumentNullException.ThrowIfNull(module);
 
     // The target-neutral IR can carry operations wider than the scalar machine. The DOS target
@@ -196,7 +198,8 @@ public static class IrMiddleEndPipeline {
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
-          narrowProvenWords: minimumIntegerStorageBits <= 16)
+          narrowProvenWords: minimumIntegerStorageBits <= 16,
+          callEdgeCount: callEdgeCount, inlineLayout: inlineLayout)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);
@@ -209,7 +212,7 @@ public static class IrMiddleEndPipeline {
     CompleteSsaBoundary(module);
     pipeline().RunOnModule(module);
 
-    if (optimize && Inliner.Run(module, optimizeForSize: optimizeForSize) > 0) {
+    if (optimize && Inliner.Run(module, callEdgeCount: callEdgeCount, optimizeForSize: optimizeForSize, layout: inlineLayout) > 0) {
       pipeline().RunOnModule(module);
       pipeline().RunOnModule(module);
     }
@@ -294,7 +297,8 @@ public static class IrMiddleEndPipeline {
       bool enableFpLookupTables = false,
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
-      bool portableRuntime = false) {
+      bool portableRuntime = false,
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (IrExtendedTypes.Find(module) is not null) {
@@ -305,7 +309,7 @@ public static class IrMiddleEndPipeline {
 
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
-          recoverIntegerArithmetic: recoverIntegerArithmetic)
+          recoverIntegerArithmetic: recoverIntegerArithmetic, callEdgeCount: callEdgeCount, inlineLayout: inlineLayout)
       : Legalize();
 
     if (parallelLoops) {
@@ -321,7 +325,7 @@ public static class IrMiddleEndPipeline {
       return;
 
     pipeline.RunOnModule(module);
-    Inliner.Run(module);
+    Inliner.Run(module, callEdgeCount: callEdgeCount, layout: inlineLayout);
     pipeline.RunOnModule(module);
     pipeline.RunOnModule(module);
 
