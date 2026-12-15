@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 175 | 84 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **187** | **85** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -548,7 +548,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0098](docs/optimizations/O0098-balanced-decision-tree.md) | Balanced decision tree | A sparse `SELECT CASE` dispatches in O(log n) compares instead of a linear chain. |
 | 🟡 | [O0099](docs/optimizations/O0099-bit-test-dispatch.md) | Bit-test dispatch | Membership in a small constant set becomes a mask shift and a bit test. |
 | 🟡 | [O0100](docs/optimizations/O0100-perfect-hash-dispatch.md) | Perfect-hash dispatch | A sparse case set maps through a collision-free arithmetic hash plus one verifying compare. |
-| 🟡 | [O0101](docs/optimizations/O0101-jump-table-compression.md) | Jump-table sharing & compression | Nested dispatches share a range check; tables use byte offsets where the span allows. |
+| ✅ | [O0101](docs/optimizations/O0101-jump-table-compression.md) | Jump-table sharing & compression | Nested dispatches share a range check; tables use byte offsets where the span allows. |
 | 🟡 | [O0102](docs/optimizations/O0102-return-value-forwarding.md) | Return-value forwarding | The final expression computes straight into the return register, with no result slot. |
 | ⬜ | [O0103](docs/optimizations/O0103-shared-epilogue.md) | Shared epilogue | Several exits route through one teardown — without a jump from the block already adjacent to it. |
 | ⬜ | [O0104](docs/optimizations/O0104-block-placement.md) | Block placement | Infer edge probabilities and lay the common path out as one fall-through run. |
@@ -708,7 +708,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0244](docs/optimizations/O0244-microop-selection.md) | Micro-op count selection | On a decoded core, the unit of cost is the micro-op, not the instruction. |
 | ⬜ | [O0245](docs/optimizations/O0245-decode-width-scheduling.md) | Decode-width-aware scheduling | A superscalar front end decodes a limited number of instructions per cycle, and only in certain length and complexity combinations. |
 | ⬜ | [O0246](docs/optimizations/O0246-move-elimination-aware.md) | Move-elimination-aware allocation | Some cores resolve register-to-register moves in the rename stage, at zero execution cost. |
-| ⬜ | [O0247](docs/optimizations/O0247-jump-table-entry-compression.md) | Jump-table entry compression | A word per target is the general case. |
+| ✅ | [O0247](docs/optimizations/O0247-jump-table-entry-compression.md) | Jump-table entry compression | A word per target is the general case. |
 | 🟡 | [O0248](docs/optimizations/O0248-branchless-minmax.md) | Branchless min/max | `IF a > b THEN m = a ELSE m = b` is a min/max, and every target has a cheaper form than a branch. |
 | ✅ | [O0249](docs/optimizations/O0249-branchless-abs.md) | Branchless absolute value | `IF x < 0 THEN x = -x` — and the `ABS()` intrinsic — lower to the classic three-instruction sequence with no branch at all:. |
 | ⬜ | [O0250](docs/optimizations/O0250-adjacent-store-merging.md) | Adjacent store merging | Consecutive stores to adjacent cells combine into one wider store. |
