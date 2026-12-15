@@ -301,13 +301,13 @@ public sealed class CBackendTests {
       static void body(int64_t counter) {
         int64_t i = (100000 - counter) / 3;
         values[i + 1] += (uint32_t)(i + 1);
-#ifdef _OPENMP
+      #ifdef _OPENMP
         owners[i] = omp_get_thread_num();
-#endif
+      #endif
       }
       int main(void) {
         rt_parallel_for_numa(100000, -3, TRIPS, values + 1, sizeof(values[0]), body);
-#if defined(__linux__) && defined(_OPENMP) && _OPENMP >= 201307
+      #if defined(__linux__) && defined(_OPENMP) && _OPENMP >= 201307
         long page = sysconf(_SC_PAGESIZE);
         if (page > 0 && omp_get_num_places() > 1 && omp_get_proc_bind() != omp_proc_bind_false) {
           for (int i = 1; i < TRIPS; ++i)
@@ -318,7 +318,7 @@ public sealed class CBackendTests {
         if (pbc_numa_owner(0, 8, 4, nodes, 4) != 1) return 4;
         if (pbc_numa_owner(7, 8, 2, nodes, 4) != 0) return 5;
         if (pbc_numa_owner(4, 8, -1, nodes, 4) != 2) return 6;
-#endif
+      #endif
         rt_parallel_for_numa(100000, -3, TRIPS, values + 1, sizeof(values[0]), body);
         for (int i = 0; i < TRIPS; ++i)
           if (values[i + 1] != (uint32_t)(2 * (i + 1))) return 1;
