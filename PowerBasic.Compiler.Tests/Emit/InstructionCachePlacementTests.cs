@@ -73,6 +73,62 @@ public sealed class InstructionCachePlacementTests {
     Assert.That(linker.Link(unit).Code, Is.EqualTo(new Linker().Link(unit).Code));
   }
 
+  [TestCase(0, 4100, 8196, 8228)]
+  [TestCase(0, 4, 4096, 4096)]
+  [TestCase(0, 4096, 8212, 8212)]
+  public void Link_GivenDifferentLinePositions_ThenCountsDistinctLinesAcrossLoadPhases(
+      int first, int second, int third, int expected) {
+    var unit = MakeEntries([first, second, third]);
+    var actual = Link(unit, CpuTier.Pentium, CostObjective.Speed);
+    Assert.That(actual.ResolvedExports["P2"], Is.EqualTo(expected));
+  }
+
+  [Test]
+  public void Link_GivenOccupiedDestinationSet_ThenDoesNotPad() {
+    var unit = MakeEntries([0, 36, 4096, 4132, 8192]);
+    var actual = Link(unit, CpuTier.Pentium, CostObjective.Speed, 5);
+    Assert.That(actual.ResolvedExports["P4"], Is.EqualTo(8192));
+  }
+
+  [TestCase(CpuTier.I80486, 16)]
+  [TestCase(CpuTier.P6, 32)]
+  public void Link_GivenFiveCongruentEntriesOnFourWayCache_ThenMovesFifth(CpuTier tier, int lineSize) {
+    var unit = MakeEntries([0, 2048, 4096, 6144, 8192]);
+    var actual = Link(unit, tier, CostObjective.Speed, 5);
+    Assert.That(actual.ResolvedExports["P4"], Is.EqualTo(8192 + lineSize));
+  }
+
+  [Test]
+  public void Link_GivenConflictAcrossUnits_ThenMovesThirdEntry() {
+    var main = MakeEntries([0, 4096]);
+    main.Code = [..main.Code, ..new byte[4095]];
+    var third = new PbuFile { Name = "THIRD", Code = [0xC3] };
+    third.Exports.Add(new("P2", PbuExportKind.Sub, 0, 0));
+    third.Fragments.Add(new("P2", 0, 0, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    var profile = new PostLinkProfile();
+    for (var index = 0; index < 3; ++index)
+      profile.AddBlockCount(new($"P{index}", 0), 100);
+    var linker = new Linker();
+    linker.AddUnit(third);
+    linker.UsePostLinkProfile(profile);
+    linker.UseInstructionCachePlacement(new(CpuTier.Pentium, CostObjective.Speed));
+    var actual = linker.Link(main);
+    Assert.That(actual.ResolvedExports["P2"], Is.EqualTo(8224));
+  }
+
+  private static PbuFile MakeEntries(int[] offsets) {
+    var unit = new PbuFile { Name = "MAIN", Code = new byte[offsets[^1] + 1] };
+    Array.Fill(unit.Code, (byte)0x90);
+    for (var index = 0; index < offsets.Length; ++index) {
+      var offset = (uint)offsets[index];
+      var name = $"P{index}";
+      unit.Code[offset] = 0xC3;
+      unit.Exports.Add(new(name, PbuExportKind.Sub, 0, offset));
+      unit.Fragments.Add(new(name, 0, offset, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    }
+    return unit;
+  }
+
   private static LinkedImage Link(PbuFile unit, CpuTier tier, CostObjective objective, int hotCount = 3) {
     var profile = new PostLinkProfile();
     for (var index = 0; index < hotCount; ++index)
