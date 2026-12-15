@@ -176,6 +176,53 @@ public sealed class ArgumentStructureReductionExtensionTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(0, 0)]
+  [TestCase(32, 1)]
+  [TestCase(64, 1)]
+  public void Aggregate_GivenFlatDescriptor_WhenRun_ThenKnownLayoutDeterminesFieldOffset(int bits, int expected) {
+    var module = new IrModule("test") { OwnsProcedureAbi = true, FlatArrayDescriptors = true };
+    var parameter = new IrArgument(IrType.Ptr, 0, "desc");
+    var reader = module.AddFunction(new IrFunction("Read", IrType.I32, [parameter]));
+    var body = reader.CreateBlock("entry");
+    var header = body.Append(new IrGep(parameter, new IrConstantInt(IrType.I32, 1), IrType.Ptr));
+    var field = body.Append(new IrGep(header, new IrConstantInt(IrType.I32, 2), IrType.I32));
+    body.Append(new IrRet(body.Append(new IrLoad(IrType.I32, field))));
+    var main = module.AddFunction(new IrFunction("main", IrType.I32));
+    var entry = main.CreateBlock("entry");
+    var descriptor = entry.Append(new IrAlloca(IrType.Ptr) { Count = 9 });
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I32, reader, [descriptor]))));
+
+    var result = ArgumentStructureReduction.Run(module, new IrModuleAnalysisManager(module), null,
+      bits == 0 ? null : new IrDataLayoutTarget(bits));
+    Assert.That(result.Changes, Is.EqualTo(expected));
+    if (expected != 0) {
+      var load = (IrLoad)main.AllInstructions.OfType<IrCall>().Single().Args.Single();
+      Assert.That(((IrConstantInt)((IrGep)load.Pointer).ByteOffset).Value, Is.EqualTo(bits / 8 + 8));
+    }
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(false, 1)]
+  [TestCase(true, 0)]
+  public void Aggregate_GivenCrossBlockReload_WhenRun_ThenClobberMustBeAWholePointerStore(bool clobber, int expected) {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var reader = CreateReader(module);
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
+    var entry = main.CreateBlock("entry");
+    var next = main.CreateBlock("next");
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    var cell = entry.Append(new IrAlloca(IrType.Ptr));
+    var scratch = entry.Append(new IrAlloca(IrType.I16));
+    entry.Append(new IrStore(record, cell));
+    entry.Append(new IrBr(next));
+    next.Append(new IrStore(new IrConstantInt(IrType.I16, 0), clobber ? cell : scratch));
+    var address = next.Append(new IrLoad(IrType.Ptr, cell));
+    next.Append(new IrRet(next.Append(new IrCall(IrType.I16, reader, [address]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction CreateReader(IrModule module) {
     var parameter = new IrArgument(IrType.Ptr, 0, "r");
     var reader = module.AddFunction(new IrFunction("Read", IrType.I16, [parameter]));
