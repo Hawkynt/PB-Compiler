@@ -269,6 +269,37 @@ public sealed class ArgumentStructureReductionExtensionTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [Test]
+  public void Aggregate_GivenUnsignedIndexWithSignBit_WhenRun_ThenAmbiguousDisplacementDeclines() {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var reader = CreateReader(module);
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = 65536 });
+    var address = entry.Append(new IrGep(record, new IrConstantInt(IrType.U16, 32768)));
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [address]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.Zero);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Aggregate_GivenTypedExtendedFloatGep_WhenRun_ThenUnspecifiedStrideDeclines() {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var parameter = new IrArgument(IrType.Ptr, 0, "r");
+    var reader = module.AddFunction(new IrFunction("Read", IrType.F80, [parameter]));
+    var body = reader.CreateBlock("entry");
+    var address = body.Append(new IrGep(parameter, new IrConstantInt(IrType.I32, 1), IrType.F80));
+    body.Append(new IrRet(body.Append(new IrLoad(IrType.F80, address))));
+    var main = module.AddFunction(new IrFunction("main", IrType.F80));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.F80) { Count = 2 });
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.F80, reader, [record]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.Zero);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction CreateReader(IrModule module) {
     var parameter = new IrArgument(IrType.Ptr, 0, "r");
     var reader = module.AddFunction(new IrFunction("Read", IrType.I16, [parameter]));
