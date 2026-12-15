@@ -199,7 +199,7 @@ public sealed class IrRecursiveArgumentEvolution {
         pred = Negate(pred);
       var limit = Number(constant);
       var signed = parameter.Type.Signed;
-      var constraint = pred switch {
+      ValueRange constraint = pred switch {
         IrCmpPred.Eq => ValueRange.Of(limit),
         IrCmpPred.Sgt when signed => new(limit + 1, long.MaxValue),
         IrCmpPred.Sge when signed => new(limit, long.MaxValue),
