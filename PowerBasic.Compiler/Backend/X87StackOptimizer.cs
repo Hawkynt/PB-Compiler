@@ -79,6 +79,7 @@ public static class X87StackOptimizer {
 
     var graph = FlowGraph.Build(function);
     var made = 0;
+    var uses = SlotUses(function);
     foreach (var accesses in SlotReferences(function).Values) {
       if (accesses.Any(a => a.Slot is not { Size: MRegSize.Tbyte, Disp: 0 }
           || !IsStoreOf(a.Instruction, a.Slot) && !IsLoadOf(a.Instruction, a.Slot)))
@@ -102,6 +103,9 @@ public static class X87StackOptimizer {
           block.Instructions.Clear();
           block.Instructions.AddRange(instructions);
         }
+        // Adjacent private TBYTE pairs cannot increase the already proved peak depth.
+        foreach (var block in loop)
+          made += RemoveImmediateReloads(block, uses);
         occupied.UnionWith(blocks);
         ++made;
         break;
@@ -149,10 +153,10 @@ public static class X87StackOptimizer {
     if (graph.Successors[block].Count == 0
         || graph.Successors[block].Count != block.Successors.Distinct(StringComparer.Ordinal).Count())
       return false;
-    var branching = false;
+    var targets = new HashSet<string>(StringComparer.Ordinal);
     foreach (var instruction in block.Instructions) {
       if (!instruction.IsTerminator) {
-        if (branching)
+        if (targets.Count != 0)
           return false;
         continue;
       }
@@ -160,9 +164,9 @@ public static class X87StackOptimizer {
           || instruction.Operands is not [MOperand.LabelRef target]
           || !block.Successors.Contains(target.Name))
         return false;
-      branching = true;
+      targets.Add(target.Name);
     }
-    return branching;
+    return block.Instructions is [.., { Opcode: MOpcode.Jmp }] && targets.SetEquals(block.Successors);
   }
 
   private static bool TryPlanLoop(MBlock entry, MInstr initial, MInstr update, MOperand.StackSlot slot,
@@ -177,7 +181,7 @@ public static class X87StackOptimizer {
       plan.Add(block, instructions);
     }
     foreach (var exit in exits)
-      plan.Add(exit, [initial, .. exit.Instructions]);
+      plan.Add(exit, [new MInstr(MOpcode.Fstp, [slot], initial.Effect), .. exit.Instructions]);
     return true;
   }
 
