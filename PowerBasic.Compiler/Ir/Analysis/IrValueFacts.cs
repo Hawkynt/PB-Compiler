@@ -2,22 +2,25 @@ namespace PowerBasic.Compiler.Ir.Analysis;
 
 /// <summary>
 /// Common query facade over independently cached abstract domains. This object owns no lattice of its
-/// own: range, known bits, nullness and alignment retain separate solvers/invalidation, while consumers get one
+/// own: range, known bits, congruence, nullness and alignment retain separate solvers/invalidation, while consumers get one
 /// program-point-oriented vocabulary.
 /// </summary>
 public sealed class IrValueFacts {
   private readonly IrRangeAnalysis? _ranges;
   private readonly IrKnownBitsAnalysis _knownBits;
+  private readonly IrCongruenceAnalysis _congruences;
   private readonly IrNullnessAnalysis _nullness;
   private readonly IrAlignmentAnalysis _alignment;
 
   internal IrValueFacts(
       IrRangeAnalysis? ranges,
       IrKnownBitsAnalysis knownBits,
+      IrCongruenceAnalysis congruences,
       IrNullnessAnalysis nullness,
       IrAlignmentAnalysis alignment) {
     this._ranges = ranges;
     this._knownBits = knownBits;
+    this._congruences = congruences;
     this._nullness = nullness;
     this._alignment = alignment;
   }
@@ -49,6 +52,17 @@ public sealed class IrValueFacts {
       IrBasicBlock block)
     => this._alignment.DecideUnder(comparison, assumption, assumptionOutcome, block);
 
+  /// <summary>Decides an integer comparison using any of the independent integer domains.</summary>
+  public bool? DecideInteger(IrCmp comparison, IrBasicBlock block) {
+    ArgumentNullException.ThrowIfNull(comparison);
+    ArgumentNullException.ThrowIfNull(block);
+    if (!comparison.Lhs.Type.IsInteger || !comparison.Rhs.Type.IsInteger)
+      return null;
+    return this._ranges?.Decide(comparison, block)
+      ?? this._knownBits.Decide(comparison)
+      ?? this._congruences.Decide(comparison);
+  }
+
   /// <summary>
   /// Decides a comparison when one of the shared domains proves its result at <paramref name="block"/>.
   /// Unknown means exactly that: consumers must leave the comparison intact.
@@ -57,8 +71,7 @@ public sealed class IrValueFacts {
     ArgumentNullException.ThrowIfNull(comparison);
     ArgumentNullException.ThrowIfNull(block);
 
-    if (comparison.Lhs.Type.IsInteger && comparison.Rhs.Type.IsInteger
-        && this._ranges?.Decide(comparison, block) is { } integerDecision)
+    if (this.DecideInteger(comparison, block) is { } integerDecision)
       return integerDecision;
 
     if (this._alignment.Decide(comparison, block) is { } alignmentDecision)

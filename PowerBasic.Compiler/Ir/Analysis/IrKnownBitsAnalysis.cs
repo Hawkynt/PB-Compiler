@@ -46,6 +46,21 @@ public sealed class IrKnownBitsAnalysis {
     return this.Compute(value, _MAX_DEPTH);
   }
 
+  /// <summary>Decides equality or inequality when a known bit contradicts a constant.</summary>
+  public bool? Decide(IrCmp comparison) {
+    ArgumentNullException.ThrowIfNull(comparison);
+    if (comparison.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne) || !comparison.Lhs.Type.IsInteger)
+      return null;
+    var (value, constant) = comparison.Rhs is IrConstantInt r ? (comparison.Lhs, r)
+      : comparison.Lhs is IrConstantInt l ? (comparison.Rhs, l) : (null, null);
+    if (value is null || constant is null || value is IrConstantInt || !value.Type.SameStorage(constant.Type))
+      return null;
+    var bits = this.For(value);
+    var pattern = constant.ZeroExtended;
+    var contradicted = (bits.Zero & pattern) != 0 || (bits.One & ~pattern & Mask(bits.Width)) != 0;
+    return contradicted ? comparison.Pred == IrCmpPred.Ne : null;
+  }
+
   private KnownBits Compute(IrValue value, int depth) {
     if (this._cache.TryGetValue(value, out var cached))
       return cached;

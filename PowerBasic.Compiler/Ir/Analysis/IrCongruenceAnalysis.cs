@@ -101,7 +101,8 @@ public sealed class IrCongruenceAnalysis {
       return result;
     // Mathematical congruences with odd factors survive only when the operation cannot wrap.
     // Reducing by gcd with 2^width is sound even when the interval is unknown.
-    return this.CannotWrap(binary) ? result : result.Wrap(binary.Type);
+    return result.Modulus <= (BigInteger.One << binary.Type.Bits) && this.CannotWrap(binary)
+      ? result : result.Wrap(binary.Type);
   }
 
   private bool CannotWrap(IrBinary binary) {
@@ -132,6 +133,7 @@ public sealed class IrCongruenceAnalysis {
       IrCastOp.ZExt when (source.IsUnsigned || source.IsBool) && cast.Type.Bits > source.Bits
         => fact,
       IrCastOp.Trunc when cast.Type.Bits < source.Bits => this.Truncate(cast, fact),
+      IrCastOp.BitCast when source == cast.Type => fact,
       IrCastOp.BitCast when source.SameStorage(cast.Type) => fact.Wrap(cast.Type),
       _ => Congruence.Unknown,
     };

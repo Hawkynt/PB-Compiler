@@ -29,7 +29,7 @@ public static class KnownBitsSimplify {
       if (instruction.Parent is null || instruction.HasNoUsers)
         continue;
       IrValue? replacement = instruction switch {
-        IrCmp compare => DecideCompare(compare, known),
+        IrCmp compare when known.Decide(compare) is { } outcome => IrBuilder.ConstBool(outcome),
         IrBinary { Op: IrBinaryOp.And } and => SimplifyAnd(and, known),
         IrBinary { Op: IrBinaryOp.SRem } rem => SignClearRemainder(rem, known),
         _ => null,
@@ -45,20 +45,6 @@ public static class KnownBitsSimplify {
     return changes == 0
       ? IrPassResult.Unchanged
       : IrPassResult.ChangedPreservingSets(changes, IrAnalysisSets.Cfg);
-  }
-
-  /// <summary><c>x = C</c> is false, and <c>x &lt;&gt; C</c> true, when some bit of <c>x</c> is known to differ from <c>C</c>'s.</summary>
-  private static IrValue? DecideCompare(IrCmp compare, IrKnownBitsAnalysis known) {
-    if (compare.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne) || !compare.Lhs.Type.IsInteger)
-      return null;
-    var (value, constant) = compare.Rhs is IrConstantInt c ? (compare.Lhs, c)
-      : compare.Lhs is IrConstantInt l ? (compare.Rhs, l) : (null, null);
-    if (value is null || constant is null || value is IrConstantInt)
-      return null;
-    var bits = known.For(value);
-    var pattern = constant.ZeroExtended;
-    var contradicted = (bits.Zero & pattern) != 0 || (bits.One & ~pattern & Mask(bits.Width)) != 0;
-    return contradicted ? IrBuilder.ConstBool(compare.Pred == IrCmpPred.Ne) : null;
   }
 
   /// <summary><c>x AND M</c>: 0 when M selects only known-zero bits of x, x when M keeps every bit x could have set.</summary>
