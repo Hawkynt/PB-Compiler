@@ -60,6 +60,12 @@ internal static partial class IrCompileTimeEvaluator {
     return value.Equals(Extended80.FromDouble(number)) && TryEncodeFloat(type, number, out result);
   }
 
+  private static bool TryEncodeConversion(IrType type, Extended80 value, out Int128 result, bool roundedIeee) {
+    if (!roundedIeee || type.Bits == 80)
+      return TryEncodeExact(type, value, out result);
+    return TryEncodeFloat(type, type.Bits == 32 ? (double)value.ToSingle() : value.ToDouble(), out result);
+  }
+
   private static bool TryNegateFloat(IrType type, Int128 operand, out Int128 result)
     => TryEncodeExact(type, Extended80.Negate(DecodeFloat(type, operand)), out result);
 
@@ -113,7 +119,7 @@ internal static partial class IrCompileTimeEvaluator {
     return result >= 0;
   }
 
-  internal static bool TryFloatCast(IrCastOp op, IrType from, IrType to, Int128 value, out Int128 result) {
+  internal static bool TryFloatCast(IrCastOp op, IrType from, IrType to, Int128 value, out Int128 result, bool roundedIeee = false) {
     result = 0;
     if (op is IrCastOp.SIToFP or IrCastOp.UIToFP) {
       if (!SupportedInteger(from) || !SupportedFloat(to))
@@ -132,14 +138,14 @@ internal static partial class IrCompileTimeEvaluator {
           exact = Extended80.FromBits((ushort)(16383 + 63 - shift), magnitude << shift);
         }
       }
-      return TryEncodeExact(to, exact, out result);
+      return TryEncodeConversion(to, exact, out result, roundedIeee);
     }
 
     if (!SupportedFloat(from))
       return false;
     var source = DecodeFloat(from, value);
     if (op is IrCastOp.FPExt or IrCastOp.FPTrunc)
-      return TryEncodeExact(to, source, out result);
+      return TryEncodeConversion(to, source, out result, roundedIeee);
 
     if (!SupportedInteger(to)
         || op is not (IrCastOp.FPToSI or IrCastOp.FPToSIRound or IrCastOp.FPToUI or IrCastOp.FPToUIRound))
@@ -152,8 +158,16 @@ internal static partial class IrCompileTimeEvaluator {
       integerValue <<= scale;
     else {
       var shifted = integerValue >> -scale;
-      if ((shifted << -scale) != integerValue)
-        return false;
+      var remainder = integerValue - (shifted << -scale);
+      if (!remainder.IsZero) {
+        if (!roundedIeee)
+          return false;
+        if (op is IrCastOp.FPToSIRound or IrCastOp.FPToUIRound) {
+          var half = BigInteger.One << (-scale - 1);
+          if (remainder > half || remainder == half && !shifted.IsEven)
+            ++shifted;
+        }
+      }
       integerValue = shifted;
     }
     if ((signExponent & 0x8000) != 0)

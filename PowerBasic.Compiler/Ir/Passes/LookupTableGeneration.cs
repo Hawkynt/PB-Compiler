@@ -60,7 +60,7 @@ public static class LookupTableGeneration {
     for (var index = 0; index < domain.Count; ++index) {
       Int128 input = domain.RawBytePatterns ? index : domain.Lo + index;
       if (dynamicCalls[0].InputCast is { } cast
-          && !IrCompileTimeEvaluator.TryFloatCast(cast, sourceType, parameterType, input, out input))
+          && !IrCompileTimeEvaluator.TryFloatCast(cast, sourceType, parameterType, input, out input, roundedIeee))
         return false;
       var steps = _MAX_EVAL_STEPS;
       if (!IrCompileTimeEvaluator.TryEvaluateWide(function, [input], ref steps, 0, _MAX_EVAL_DEPTH, out var result, roundedIeee))

@@ -120,7 +120,7 @@ internal static partial class IrCompileTimeEvaluator {
           case IrCmp compare when TryCompare(compare, values, out var comparison):
             values[compare] = comparison;
             break;
-          case IrCast cast when TryCast(cast, values, out var castValue):
+          case IrCast cast when TryCast(cast, values, out var castValue, roundedIeee):
             values[cast] = castValue;
             break;
           case IrSelect select when ValueOf(select.Condition, values, out var condition)
@@ -269,12 +269,12 @@ internal static partial class IrCompileTimeEvaluator {
     return result >= 0;
   }
 
-  private static bool TryCast(IrCast cast, Dictionary<IrValue, Int128> values, out Int128 result) {
+  private static bool TryCast(IrCast cast, Dictionary<IrValue, Int128> values, out Int128 result, bool roundedIeee) {
     result = 0;
     if (!ValueOf(cast.Value, values, out var value))
       return false;
     if (cast.Type.IsFloat || cast.Value.Type.IsFloat)
-      return TryFloatCast(cast.Op, cast.Value.Type, cast.Type, value, out result);
+      return TryFloatCast(cast.Op, cast.Value.Type, cast.Type, value, out result, roundedIeee);
     if (!SupportedInteger(cast.Type) || !SupportedInteger(cast.Value.Type))
       return false;
     result = cast.Op switch {
