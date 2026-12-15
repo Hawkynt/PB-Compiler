@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 176 | 83 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **188** | **84** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -591,7 +591,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0141](docs/optimizations/O0141-access-clustering.md) | Access clustering | Order memory operations by address for bus, cache-line and merge behavior. |
 | ⬜ | [O0142](docs/optimizations/O0142-non-temporal-stores.md) | Non-temporal stores | Large streaming writes bypass the cache on targets that have one. |
 | ⬜ | [O0143](docs/optimizations/O0143-slp-vectorization.md) | SLP vectorization | Pack isomorphic straight-line statements, including after unrolling. |
-| ⬜ | [O0144](docs/optimizations/O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization | De-interleave RGB-style data with the unpack family, operate, re-interleave. |
+| ✅ | [O0144](docs/optimizations/O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization | De-interleave RGB-style data with the unpack family, operate, re-interleave. |
 | ⬜ | [O0145](docs/optimizations/O0145-vector-reduction.md) | Vector reduction | Packed accumulators plus one horizontal combine — the commonest loop shape there is. |
 | ⬜ | [O0146](docs/optimizations/O0146-vector-tail.md) | Vector tails | A runtime remainder, masked lanes, or an overlapping final vector. |
 | ⬜ | [O0147](docs/optimizations/O0147-vector-width-cost-model.md) | Vector width by cost model | Choose MMX/SSE/AVX width by trip count, transition cost and register pressure — not just by `$CPU`. |
