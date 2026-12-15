@@ -65,3 +65,39 @@ Top:
   same way. This does **not** hold for a float reduction.
 - A scalar tail ([O0146](O0146-vector-tail.md)) and the `$ERROR`-off gate the
   existing vectorizer uses.
+
+
+## Acceptance specification
+
+- **Must:** with native SPEED optimization and a declared packed integer width,
+  replace a straight-line, constant-trip, unit-stride 16-bit integer sum of
+  contiguous near array elements with a packed accumulator and a single final
+  horizontal combine. The initial scalar value participates exactly once.
+  Preserve the final FOR counter and every exit use.
+- **Must:** use only whole vectors, then add remaining words in scalar order.
+  No read past the final element; no reassociation of observable intermediate
+  sums, floating-point operations or surviving bounds/overflow checks.
+  Decline uncertain addressing, other side effects and nonterminating loops.
+- **Should:** use the available MMX/SSE2/AVX2/AVX-512 width, unaligned-safe
+  loads, and release MMX state before returning.
+- **Could:** split the vector accumulator into independent chains once a
+  target cost model justifies it (O0120).
+- **Won't:** generalize to other reduction operators or dynamic trip counts
+  as part of this sum-specific pass.
+
+### Given / When / Then
+
+- Given a sufficiently long word sum with a nonzero seed, negative inputs
+  and wraparound, when optimized for speed, then a packed sum is emitted and
+  the final sum and FOR counter agree with the scalar build.
+- Given exact-vector and remainder lengths, when lowered, then only complete
+  vectors are read and all remaining elements contribute exactly once.
+- Given a short loop, a non-unit address stride, an observed running total,
+  or a loop carrying a surviving trap, when optimized, then it stays scalar.
+- Given no SIMD feature or no SPEED optimization, when compiled, then the
+  packed reduction kernel is not selected.
+
+References: [LLVM loop vectorizer reductions](https://llvm.org/docs/Vectorizers.html)
+and [Intel packed integer addition](https://intel.github.io/SDM/instruction/PADDB-PADDW-PADDD-PADDQ.html).
+Implementation is original and reuses the repository's IR and assembler;
+no external source code or dependency is imported.
