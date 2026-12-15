@@ -49,3 +49,42 @@ short-versus-long branch count · padding bytes inside the hot region.
   [O0177](O0177-cycle-estimate-battery.md): these metrics judge **quality**; the
   differential oracle judges **correctness**, and neither substitutes for the
   other.
+
+## Assertion contract
+
+**Must:** replay the same stable block/edge counts against the final linked
+ranges of both layouts, not pre-link offsets or optimizer estimates. Missing
+positive-count identities, duplicate identities and invalid/overlapping ranges
+are errors, not zero-cost results. Zero-count entries do not contribute.
+Use explicit positive page and cache-line sizes (default 4096 and 64 bytes).
+Offsets are relative to the linked code image; ranges are half-open.
+
+- Given positive block counts, when replayed, then hot pages and cache lines
+  are the union of every granule intersected by a hot range, including ranges
+  crossing boundaries. Startup pages use a separate startup profile.
+- Given positive edge counts, when replayed, then weighted adjacency is the
+  fraction of edge executions whose source ends exactly at the target start;
+  weighted branch distance is the count-weighted absolute byte distance from
+  source end to target start. An empty edge profile has no ratio or distance.
+  Adjacency is a placement proxy, not proof of an encoded fall-through.
+- Given two final images and identical profile input, when comparing quality,
+  then a strict improvement must be strictly better, not merely equal.
+- Given named procedures with complete fragment maps, when checking adjacency,
+  then their physical ranges must be contiguous and noninterleaved.
+- Given a temperature derived from explicit counts, a zero-count block is
+  cold only if it was explicitly profiled; missing counts are unknown.
+  Hot-to-cold transfers count only known hot sources and known cold targets.
+
+**Should:** expose the final block map and profile temperature in listings;
+support a standalone layout scenario battery using the same profile replay.
+
+**Could:** report deterministic cache/TLB estimates for a specified ordered
+trace and cache geometry, and branch encoding/padding metrics when metadata
+distinguishes real instructions and padding from opaque bytes.
+
+**Won't:** treat layout quality as a correctness oracle, infer cache misses
+from unordered counts, or silently classify unknown code as cold.
+
+Reference material: LLVM's [CodeLayout model](https://llvm.org/doxygen/CodeLayout_8cpp.html)
+motivates weighted physical adjacency and locality. The definitions above are
+specific to this battery; no external implementation is imported.
