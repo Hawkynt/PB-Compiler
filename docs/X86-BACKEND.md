@@ -2444,3 +2444,45 @@ The three roundings stay observably distinct, which is the point of the fix, and
 which is why it was right while `FIX` was wrong. `CINT` is a different opcode — `FPToSIRound`, taken
 by `SelectFloatToInt` — and it wants precisely the nearest-with-ties-to-even that `FISTP` gives, so
 it is the one conversion here still allowed to store through one.
+
+
+### Graphics fidelity contract (S1)
+
+For VGA-compatible adapters, the physical graphics surface is selected by the
+current BIOS video mode, not by the dimensions of the last accelerated path.
+
+| BASIC SCREEN | BIOS mode | Width | Height |
+| --- | --- | ---: | ---: |
+| 1 | 04h | 320 | 200 |
+| 2 | 06h | 640 | 200 |
+| 7 | 0Dh | 320 | 200 |
+| 8 | 0Eh | 640 | 200 |
+| 9 | 10h | 640 | 350 |
+| 11 | 11h | 640 | 480 |
+| 12 | 12h | 640 | 480 |
+| 13 | 13h | 320 | 200 |
+
+- **Must:** Given a four-plane VGA mode (7, 8, 9 or 12), when GET captures
+  a rectangle and PUT consumes it, preserve the existing mode-12 image
+  contract (pixel width, pixel height, four low-to-high plane streams per
+  scanline, MSB first, zero-filled word-aligned plane rows). All five verbs
+  operate on the four-bit palette index. Reject rectangles outside the
+  physical surface with Error 5 before transferring pixels.
+- **Must:** Given a supported graphics mode, when solid PAINT reaches the
+  physical edge, terminate the scan there, not at a fixed mode-13 boundary.
+  Existing mode-12 and mode-13 acceleration remains restricted to its
+  certified hardware configuration.
+- **Should:** Implement graphics clipping, viewport-relative coordinates,
+  active/visual page semantics, and remaining historical error behavior.
+- **Could:** Extend direct-memory acceleration to additional modes after
+  independent hardware and original-compiler comparisons.
+- **Won't:** Introduce new dependencies or change the proven mode-12 image
+  representation as part of extending its fallback to other four-plane modes.
+
+Reference material: [Microsoft QuickBASIC 4.5 Language Reference](https://www.pcjs.org/documents/books/mspl13/basic/qblang/)
+(GET/PUT, SCREEN, VIEW and PAINT); use its documented mode geometry and
+logical operations as behavioral reference, not as implementation code.
+The precise existing word-padded image layout is a repository compatibility
+contract; original-compiler byte-for-byte comparison in additional modes
+remains necessary. The VGA 16-color assumption for SCREEN 9 does not
+establish support for reduced-memory EGA configurations.
