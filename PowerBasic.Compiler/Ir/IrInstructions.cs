@@ -385,6 +385,10 @@ public sealed class IrCall : IrInstruction {
   }
 
   public IrCallConvention Convention { get; private set; }
+
+  /// <summary>Lowering proved that the whole-record comparison has no string-bearing fields.</summary>
+  internal bool IsStringFreeUdtComparison { get; set; }
+
   public IrValue Callee => this.GetOperand(0);
 
   /// <summary>The call-site half of <see cref="IrFunction.SpecializeConvention"/>.</summary>
