@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter |
+| **Status** | 🟡 Implemented; verification pending |
+| **Stage** | IR middle end and DOS runtime |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Backend/RuntimeAbi.cs`, `Runtime/DosRuntime.Packed.cs` |
+| **Gate** | `$OPTIMIZE SPEED`, declared SIMD target, proven in-place word-array loop |
+| **Verified by** | `AutoVectorizeTests`, `BackendDialectDifferentialTests`, `tests/diff/PACKABS.BAS` (CI and full genuine-oracle verification pending) |
 | **Related** | [O0249](O0249-branchless-abs.md), [O0150](O0150-vector-compare-select.md) |
 | **Split from** | [O0150](O0150-vector-compare-select.md) |
 
