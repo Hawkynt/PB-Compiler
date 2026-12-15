@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (SSA snapshots and immediate limits ship; native LONG snapshots from scalar memory are being completed) |
+| **Status** | ✅ Done (SSA snapshots, immediate limits and native scalar LONG/DWORD loop inputs; spills remain legal) |
 | **Stage** | SSA preparation and x86-16 back end |
+| **Source** | `Ir/IrLowering.cs`, `Ir/Passes/Mem2Reg.cs`, `Backend/InstructionSelector.cs`, `Backend/LinearScanAllocator.cs` |
+| **Verified by** | `O0113LoopBoundsTests`, `OptimizerTests.Emit_GivenConstantForLimit*`, `RuntimeStepForTests` |
 | **Related** | [O0028](O0028-loop-invariant-code-motion.md), [O0005](O0005-register-residency.md), [O0058](O0058-386-register-allocation.md), [O0112](O0112-countdown-loop.md), [O0131](O0131-exact-trip-count.md) |
 
 ## Specification
@@ -70,7 +72,7 @@ step as SSA. `Mem2Reg` promotes the private limit to the value computed at entry
 `Licm` can move safe invariant computations. This is the current equivalent
 of the old direct emitter's immediate-limit and SI/DI-residency paths.
 
-For 386 SPEED, selection should recognize direct, typed scalar loads that
+For 386 SPEED, selection recognizes direct, typed scalar loads that
 dominate a natural loop and feed a native induction phi, its bound comparison,
 or its recurrence. Only ordinary frame or named scalar data cells qualify;
 arbitrary pointer/device reads retain their existing representation. Allocation
