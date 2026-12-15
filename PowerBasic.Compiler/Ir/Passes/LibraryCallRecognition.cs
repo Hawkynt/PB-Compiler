@@ -1,15 +1,15 @@
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// O0330 — recognizes canonical counted byte fill/copy loops and replaces them with the existing LLVM
-/// memory intrinsics. The matcher is deliberately narrower than a general loop-idiom pass: one
-/// byte per iteration, unit positive stride, no extra effects, and memcpy only when distinct storage
-/// objects prove non-overlap.
+/// O0330 — recognizes canonical counted contiguous fill/copy and byte equality loops and replaces them with the existing LLVM
+/// memory intrinsics. The matcher is deliberately narrower than a general loop-idiom pass: unit positive stride, proven in-bounds storage, no extra effects,
+/// and memcpy only when distinct storage objects prove non-overlap.
 /// </summary>
 public static class LibraryCallRecognition {
 
   private const string _MEMCPY = "llvm.memcpy.p0.p0.i32";
   private const string _MEMSET = "llvm.memset.p0.i32";
+  private const string _MEM_COMPARE = "rt_mem_compare";
 
   /// <summary>Recognizes library idioms in the module; returns the number of loops replaced.</summary>
   public static int Run(IrModule module) {
@@ -21,21 +21,32 @@ public static class LibraryCallRecognition {
       foreach (var header in function.Blocks.ToList()) {
         if (header.Parent is null || CountedLoop.Match(function, header) is not { } loop)
           continue;
-        if (TryReplace(module, function, loop))
+        if (TryReplace(module, function, loop) || TryCompare(module, function, loop))
           ++replaced;
       }
     }
     return replaced;
   }
 
-  private static bool TryReplace(IrModule module, IrFunction function, CountedLoop loop) {
-    if (loop.Preheader.Terminator is not IrBr preBranch || !ReferenceEquals(preBranch.Target, loop.Header)
-        || loop.Exit.Phis.Any() || loop.Counter.IncomingFrom(loop.Preheader) is not IrConstantInt initial
-        || loop.Counter.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.Add } next
-        || !ReferenceEquals(next.Lhs, loop.Counter) || next.Rhs is not IrConstantInt { Value: 1 })
+  private static bool TryProgression(CountedLoop loop, out IrConstantInt initial, out IrBinary next) {
+    initial = null!;
+    next = null!;
+    if (loop.Preheader.Terminator is not IrBr branch || !ReferenceEquals(branch.Target, loop.Header)
+        || !loop.TryConstantProgression(out var start, out var step) || step.Value != 1
+        || start.Value < 0 || loop.Trips <= 0 || loop.Trips > ushort.MaxValue
+        || loop.Counter.Type.Bits is not (8 or 16 or 32 or 64))
       return false;
+    var max = loop.Counter.Type.Bits == 64 ? long.MaxValue : (1L << (loop.Counter.Type.Bits - 1)) - 1;
+    if (start.Value > max - loop.Trips)
+      return false;
+    initial = start;
+    next = (IrBinary)loop.Counter.IncomingFrom(loop.Latch)!;
+    return ReferenceEquals(next.Parent, loop.Latch);
+  }
 
-    if (!HasSingleIterationControlFlow(loop) || IrDominators.Build(function) is not { } dominators)
+  private static bool TryReplace(IrModule module, IrFunction function, CountedLoop loop) {
+    if (!TryProgression(loop, out var initial, out var next) || loop.Exit.Phis.Any()
+        || !HasSingleIterationControlFlow(loop) || IrDominators.Build(function) is not { } dominators)
       return false;
 
     var stores = loop.Region.SelectMany(block => block.Instructions).OfType<IrStore>().ToList();
@@ -43,48 +54,98 @@ public static class LibraryCallRecognition {
       return false;
     var store = stores[0];
     if (store.Parent is not { } storeBlock || ReferenceEquals(storeBlock, loop.Header)
-        || !dominators.Dominates(storeBlock, loop.Latch)
-        || !TryIndexedByte(store.Pointer, loop.Counter, out var targetBase, out var targetGep)
-        || DefinedInside(targetBase, loop.Region))
+        || !dominators.Dominates(storeBlock, loop.Latch))
       return false;
 
-    var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) {
-      loop.Counter, loop.Test, next, store, targetGep,
-    };
+    var allowed = LoopInstructions(loop, next);
+    allowed.Add(store);
+    var type = store.Value.Type;
+    if (!TryRange(store.Pointer, type, loop, initial, allowed, out var target))
+      return false;
+
+    IrValue? source = null;
+    IrValue? fill = null;
+    if (store.Value is IrLoad load && load.Parent is { } loadBlock && loop.Region.Contains(loadBlock)) {
+      if (ReferenceEquals(loadBlock, loop.Header) || !dominators.Dominates(loadBlock, storeBlock)
+          || load.IsDeviceRead || !TryRange(load.Pointer, type, loop, initial, allowed, out var copyBase)
+          || !ProvenDisjoint(target, copyBase))
+        return false;
+      source = copyBase;
+      allowed.Add(load);
+    } else if (DefinedInside(store.Value, loop.Region) || !TryFillByte(store.Value, out fill))
+      return false;
+
+    if (!IsExactRegion(loop, allowed))
+      return false;
+
+    var length = new IrConstantInt(IrType.I32, loop.Trips * (type.Bits / 8));
+    var offset = initial.Value * (type.Bits / 8);
+    var callee = MemoryIntrinsic(module, source is null ? _MEMSET : _MEMCPY);
+    var destination = Start(loop, target, offset);
+    IrValue[] args = [destination, source is null ? fill! : Start(loop, source, offset),
+      length, new IrConstantInt(IrType.I1, 0)];
+    loop.Preheader.InsertBefore(new IrCall(IrType.Void, callee, args), loop.Preheader.Terminator!);
+    ReplaceRegion(function, loop);
+    return true;
+  }
+
+  private static bool TryCompare(IrModule module, IrFunction function, CountedLoop loop) {
+    if (!TryProgression(loop, out var initial, out var next)
+        || loop.Region.Count != 3 || loop.Header.Terminator is not IrCondBr headerBranch
+        || headerBranch.IfTrue is not { } body || ReferenceEquals(body, loop.Latch)
+        || body.Terminator is not IrCondBr { Condition: IrCmp { Pred: IrCmpPred.Eq } equal } branch
+        || !ReferenceEquals(branch.IfTrue, loop.Latch) || !ReferenceEquals(branch.IfFalse, loop.Exit)
+        || loop.Latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, loop.Header)
+        || body.Predecessors.Count() != 1 || loop.Latch.Predecessors.Count() != 1
+        || loop.Exit.Predecessors.Count() != 2 || loop.Exit.Phis.ToList() is not [var result]
+        || !result.Type.Equals(IrType.I1) || result.IncomingBlocks.Count != 2
+        || result.IncomingFrom(loop.Header) is not IrConstantInt { Value: 1 }
+        || result.IncomingFrom(body) is not IrConstantInt { Value: 0 })
+      return false;
+
+    if (equal.Lhs is not IrLoad a || equal.Rhs is not IrLoad b || a.IsDeviceRead || b.IsDeviceRead
+        || !ReferenceEquals(a.Parent, body) || !ReferenceEquals(b.Parent, body)
+        || !a.Type.SameStorage(IrType.I8) || !b.Type.SameStorage(IrType.I8))
+      return false;
+
+    var allowed = LoopInstructions(loop, next);
+    allowed.UnionWith([a, b, equal]);
+    if (!TryRange(a.Pointer, a.Type, loop, initial, allowed, out var left)
+        || !TryRange(b.Pointer, b.Type, loop, initial, allowed, out var right)
+        || !IsExactRegion(loop, allowed))
+      return false;
+
+    var callee = module.FindFunction(_MEM_COMPARE) ?? module.AddFunction(new IrFunction(_MEM_COMPARE, IrType.I32, [
+      new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1), new IrArgument(IrType.I32, 2),
+    ]));
+    var anchor = loop.Preheader.Terminator!;
+    var call = loop.Preheader.InsertBefore(new IrCall(IrType.I32, callee,
+      [Start(loop, left, initial.Value), Start(loop, right, initial.Value),
+        new IrConstantInt(IrType.I32, loop.Trips)]), anchor);
+    var matches = loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Eq, call, new IrConstantInt(IrType.I32, 0)), anchor);
+    result.ReplaceAllUsesWith(matches);
+    result.EraseFromParent();
+    ReplaceRegion(function, loop);
+    return true;
+  }
+
+  private static HashSet<IrInstruction> LoopInstructions(CountedLoop loop, IrBinary next) {
+    var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) { loop.Counter, loop.Test, next };
     foreach (var block in loop.Region)
       if (block.Terminator is { } terminator)
         allowed.Add(terminator);
+    return allowed;
+  }
 
-    var isCopy = false;
-    IrValue? sourceBase = null;
-    if (store.Value is IrLoad load && load.Parent is { } loadBlock && loop.Region.Contains(loadBlock)
-        && !ReferenceEquals(loadBlock, loop.Header) && dominators.Dominates(loadBlock, storeBlock)
-        && TryIndexedByte(load.Pointer, loop.Counter, out var copyBase, out var sourceGep)
-        && load.Type.IsInteger && load.Type.Bits == 8 && load.Users.Count == 1 && ReferenceEquals(load.Users[0], store)
-        && !DefinedInside(copyBase, loop.Region) && ProvenDisjoint(targetBase, copyBase)) {
-      isCopy = true;
-      sourceBase = copyBase;
-      allowed.Add(load);
-      allowed.Add(sourceGep);
-    } else if (!store.Value.Type.IsInteger || store.Value.Type.Bits != 8 || DefinedInside(store.Value, loop.Region))
-      return false;
+  private static bool IsExactRegion(CountedLoop loop, HashSet<IrInstruction> allowed)
+    => loop.Region.All(block => block.Instructions.All(allowed.Contains))
+      && allowed.All(instruction => instruction.Type.IsVoid || instruction.Users.All(user =>
+        user.Parent is null || loop.Region.Contains(user.Parent)));
 
-    if (loop.Region.SelectMany(block => block.Instructions).Any(instruction => !allowed.Contains(instruction)))
-      return false;
-    foreach (var instruction in allowed)
-      if (!instruction.Type.IsVoid && instruction.Users.Any(user => user.Parent is not null && !loop.Region.Contains(user.Parent)))
-        return false;
-
-    var callee = MemoryIntrinsic(module, isCopy ? _MEMCPY : _MEMSET);
-    var target = Start(loop, targetBase, initial);
-    IrValue[] args = isCopy
-      ? [target, Start(loop, sourceBase!, initial), new IrConstantInt(IrType.I32, loop.Trips), new IrConstantInt(IrType.I1, 0)]
-      : [target, store.Value, new IrConstantInt(IrType.I32, loop.Trips), new IrConstantInt(IrType.I1, 0)];
-    loop.Preheader.InsertBefore(new IrCall(IrType.Void, callee, args), preBranch);
-    preBranch.Target = loop.Exit;
+  private static void ReplaceRegion(IrFunction function, CountedLoop loop) {
+    ((IrBr)loop.Preheader.Terminator!).Target = loop.Exit;
     foreach (var block in loop.Region.ToList())
       function.RemoveBlock(block);
-    return true;
   }
 
   /// <summary>
@@ -135,23 +196,68 @@ public static class LibraryCallRecognition {
     return visited == loop.Region.Count;
   }
 
-  private static IrValue Start(CountedLoop loop, IrValue basePointer, IrConstantInt initial) {
-    if (initial.IsZero)
+  private static IrValue Start(CountedLoop loop, IrValue basePointer, long offset) {
+    if (offset == 0)
       return basePointer;
     return loop.Preheader.InsertBefore(new IrGep(basePointer,
-      new IrConstantInt(loop.Counter.Type, initial.Value), IrType.I8), loop.Preheader.Terminator!);
+      new IrConstantInt(IrType.I32, offset)), loop.Preheader.Terminator!);
   }
 
-  private static bool TryIndexedByte(IrValue pointer, IrPhi counter, out IrValue basePointer, out IrGep gep) {
-    if (pointer is IrGep indexed && ReferenceEquals(indexed.ByteOffset, counter)
-        && (indexed.ElementType is null || indexed.ElementType.SameStorage(IrType.I8))) {
-      basePointer = indexed.BasePtr;
-      gep = indexed;
-      return true;
-    }
+  private static bool TryRange(IrValue pointer, IrType type, CountedLoop loop, IrConstantInt initial,
+      HashSet<IrInstruction> allowed, out IrValue basePointer) {
     basePointer = null!;
-    gep = null!;
-    return false;
+    if (!type.IsInteger || type.Bits is not (8 or 16 or 32 or 64)
+        || pointer is not IrGep indexed || !DefinedInside(indexed, loop.Region)
+        || DefinedInside(indexed.BasePtr, loop.Region))
+      return false;
+    var width = type.Bits / 8;
+    var end = (initial.Value + loop.Trips) * (decimal)width;
+    if (end > ushort.MaxValue || end > StorageBytes(indexed.BasePtr))
+      return false;
+
+    if (indexed.ElementType is { } element) {
+      if (!element.SameStorage(type) || !ReferenceEquals(indexed.ByteOffset, loop.Counter))
+        return false;
+    } else if (width == 1) {
+      if (!ReferenceEquals(indexed.ByteOffset, loop.Counter))
+        return false;
+    } else {
+      if (indexed.ByteOffset is not IrBinary { Op: IrBinaryOp.Mul } scale
+          || !ReferenceEquals(scale.Lhs, loop.Counter)
+          || scale.Rhs is not IrConstantInt factor || factor.Value != width
+          || !DefinedInside(scale, loop.Region)
+          || end - width > (loop.Counter.Type.Bits == 64
+            ? long.MaxValue : (1L << (loop.Counter.Type.Bits - 1)) - 1))
+        return false;
+      allowed.Add(scale);
+    }
+    allowed.Add(indexed);
+    basePointer = indexed.BasePtr;
+    return true;
+  }
+
+  private static long StorageBytes(IrValue value) => value switch {
+    IrAlloca { Allocated.IsInteger: true } local when local.Allocated.Bits is 8 or 16 or 32 or 64
+      => (long)local.Count * (local.Allocated.Bits / 8),
+    IrGlobalVariable { ValueType.IsInteger: true, Bytes: null } global
+      when global.ValueType.Bits is 8 or 16 or 32 or 64
+      => (long)global.Count * (global.ValueType.Bits / 8),
+    _ => 0,
+  };
+
+  private static bool TryFillByte(IrValue value, out IrValue? fill) {
+    fill = value;
+    if (value.Type.Bits == 8)
+      return true;
+    if (value is not IrConstantInt constant)
+      return false;
+    var bytes = constant.ZeroExtended;
+    var low = bytes & 255;
+    for (var shift = 8; shift < value.Type.Bits; shift += 8)
+      if ((bytes >> shift & 255) != low)
+        return false;
+    fill = new IrConstantInt(IrType.I8, (long)low);
+    return true;
   }
 
   private static bool DefinedInside(IrValue value, HashSet<IrBasicBlock> region)
