@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Basic and shared Mod/Ref/Memory SSA infrastructure implemented; conservative provenance extension specified |
+| **Status** | 🟡 Width-aware, typed-storage, array and owned-handle provenance implemented; full dialect-oracle validation outstanding |
 | **Stage** | Analysis infrastructure |
-| **Source** | `Ir/Analysis/IrAliasAnalysis.cs`, `Ir/Analysis/IrPointerIdentityAnalysis.cs`, `Ir/Analysis/IrAliasProvenance.cs` (provenance extension) |
-| **Verified by** | `AliasAnalysisTests`, `AliasProvenanceTests`, `MemorySsaTests`, `GvnTests` |
+| **Source** | `Ir/Analysis/IrAliasAnalysis.cs`, `Ir/Analysis/IrPointerIdentityAnalysis.cs`, `Ir/Analysis/IrAliasProvenance.cs`, `Ir/Analysis/IrAliasProvenance.Handles.cs` |
+| **Verified by** | `AliasAnalysisTests`, `AliasProvenanceTests`, `MemorySsaTests`, `GvnTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0060](O0060-memory-ssa.md), [O0140](O0140-load-store-motion.md), [O0152](O0152-vector-alias-versioning.md), [O0161](O0161-function-summaries.md), [O0172](O0172-loop-dependence-analysis.md) |
 | **Split into** | [O0262](O0262-type-based-alias.md), [O0263](O0263-allocation-site-alias.md) |
 
@@ -90,7 +90,8 @@ or shared descriptors.
 
 **Won't** treat DOS string handles as byte addresses: the runtime represents
 them as indices into a compacting descriptor table, including the shared empty
-handle. A separate owned-handle/lifetime proof is needed for string data.
+handle. Use the separate allocation-handle query for identity; it must never be
+converted into byte-range alias facts for string data or an EMS page frame.
 
 ### Observable behavior
 
@@ -119,9 +120,8 @@ and [MemorySSA model](https://llvm.org/docs/MemorySSA.html) supply the conceptua
 reference (documentation only). PB's runtime ABI and the existing IR are the
 authoritative storage contracts; implementation is independent managed C#.
 
-Full completion also requires conservative provenance for escaped/shared
-or repeated allocations, string data and other heap objects, plus dialect-oracle validation
-in both optimizer modes. The existing Mod/Ref and Memory SSA infrastructure is
+Unknown, escaped/shared, or repeated allocations remain conservative.
+External dialect-oracle validation in both optimizer modes remains outstanding. The existing Mod/Ref and Memory SSA infrastructure is
 already present on main.
 
 The lifetime proof accepts only allocation blocks that cannot execute twice in
@@ -130,3 +130,24 @@ with unrelated live roots, but any root passed to a lifetime-ending operation
 remains unknown to the context-free query. Pointer-count allocators use the
 minimum two-byte element size across the supported targets. Unknown calls,
 raw addressing and malformed lifetime operands remain barriers.
+
+### Allocation handles
+
+The same oracle exposes `AliasAllocationHandles` for explicitly identified
+allocation domains (string, HUGE, EMS). Unlike the byte query it compares
+live allocation identities, not dereferenceable addresses. Distinct nonempty
+string literals and known nonempty duplicates, separately allocated HUGE
+segments and EMS handles are distinct while their uses are confined. Follow
+private descriptor copies and finite SSA alternatives. Empty strings,
+unknown producers, releases, pointer/integer escape, raw address operations
+and ambiguous reaching definitions cannot supply a new disjointness fact.
+
+Given two independently allocated nonempty strings, when their handles are
+queried before any possible retirement, then they are NoAlias in the string
+handle domain, while their raw-byte query remains MayAlias. Given independent
+HUGE or EMS allocations, when queried in their respective handle domain,
+then they are NoAlias; this does not disambiguate arbitrary segment:offset
+or EMS frame accesses. Given an empty or released handle, then no new NoAlias
+fact is inferred. The context-free proof deliberately rejects a function
+containing unmodeled release or raw memory operations, including cases where
+more precise program-point lifetime analysis could recover a proof.
