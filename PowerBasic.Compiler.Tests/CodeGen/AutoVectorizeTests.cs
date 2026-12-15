@@ -34,7 +34,7 @@ public sealed class AutoVectorizeTests {
       Assert.That(main, Is.Not.Null, "the native SSA module must be selected");
       Assert.That(main!.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>()
         .Select(call => (call.Callee as IrFunction)?.Name), Does.Contain(expectedKernel),
-        "the shared runtime section's instruction bytes alone do not prove which kernel was called");
+        "the shared runtime section's instruction bytes alone do not prove which kernel was called\n" + IrPrinter.Print(main!));
     }
     return exe;
   }
@@ -213,11 +213,22 @@ public sealed class AutoVectorizeTests {
   [TestCase("*")]
   public void Execute_GivenWordBroadcastWithTail_ThenMatchesScalar(string op) {
     const string body = "c%(i%) = a%(i%) {0} 123";
-    var vectorized = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op, 103, body), "rt_packed16_" + Suffix(op) + "_scalar");
+    var vectorized = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op, 103, body),
+      "rt_packed16_" + (op == "-" ? "add" : Suffix(op)) + "_scalar");
     var scalar = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE OFF", op, 103, body));
     Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [Test]
+  public void Compile_GivenNonconstantInvariantSubtrahend_ThenCallsSubtractBroadcastKernel() {
+    var source = Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", "-", 103, "c%(i%) = a%(i%) {0} k%")
+      .Replace("\r\n", "\n")
+      .Replace("DIM i%, s%", "DIM i%, s%, k%")
+      .Replace("FOR i% = 1 TO 103\n  c%", "k% = Opaque%(123)\nFOR i% = 1 TO 103\n  c%");
+    Assert.That(source, Does.Contain("k% = Opaque%(123)"));
+    Compile(source, "rt_packed16_sub_scalar");
   }
 
   [TestCase(0)]
