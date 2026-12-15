@@ -3,6 +3,10 @@ using System.Runtime.Intrinsics.X86;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.X86Native;
 using PowerBasic.Compiler.Cli;
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 using PowerBasic.Compiler.Emit.Elf;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
@@ -149,8 +153,8 @@ public sealed class ScatterStoresTests {
     try {
       var input = Path.Combine(work.FullName, "scatter.bas");
       var output = Path.Combine(work.FullName, "scatter");
-      byte[] Build(string cpu, string optimization) {
-        File.WriteAllText(input, $"$CPU 80586 {cpu}\n$OPTIMIZE {optimization}\n$ERROR BOUNDS OFF\n" + source);
+      byte[] Build(string cpu, string optimization, string bounds = "OFF") {
+        File.WriteAllText(input, $"$CPU 80586 {cpu}\n$OPTIMIZE {optimization}\n$ERROR BOUNDS {bounds}\n" + source);
         using var errors = new StringWriter();
         Assert.That(Driver.Run(["--dialect", "pb36", "--platform", machine, "-O", output, input],
           TextWriter.Null, errors), Is.Zero, errors.ToString());
@@ -160,9 +164,42 @@ public sealed class ScatterStoresTests {
       Assert.That(Build("AVX512", "SPEED").AsSpan().IndexOf(opcode), Is.GreaterThanOrEqualTo(0));
       Assert.That(Build("AVX2", "SPEED").AsSpan().IndexOf(opcode), Is.EqualTo(-1));
       Assert.That(Build("AVX512", "OFF").AsSpan().IndexOf(opcode), Is.EqualTo(-1));
+      Assert.That(Build("AVX512", "SPEED", "ON").AsSpan().IndexOf(opcode), Is.EqualTo(-1));
     } finally {
       work.Delete(recursive: true);
     }
+  }
+
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenPortableIntegerScatter_ThenBothOptimizationModesRetainScalarOrdering(Dialect dialect) {
+    const string source = """
+      10 DIM I%(34), S%(34), D%(69)
+      20 FOR J% = 1 TO 34
+      30 I%(J%) = J% * 2
+      40 S%(J%) = J% + 100
+      50 NEXT J%
+      60 I%(16) = I%(15)
+      70 FOR J% = 1 TO 34
+      80 D%(I%(J%)) = S%(J%)
+      90 NEXT J%
+      100 PRINT D%(30) + D%(32) + D%(68) + J%
+      110 END
+      """;
+    string RunMode(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var result = Cpu8086.Run(image);
+      Assert.That(result.ExitCode, Is.Zero);
+      return result.Output;
+    }
+    var scalar = RunMode(false);
+    Assert.That(scalar.Trim(), Is.EqualTo("285")); // 116 + 0 + 134 + 35
+    Assert.That(RunMode(true), Is.EqualTo(scalar));
   }
 
   private static byte[] Run(X86NativeCompiler.Program program) {
