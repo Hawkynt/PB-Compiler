@@ -2516,8 +2516,23 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   viewport (the whole graphics page if no viewport is defined); CLS 0 clears
   the entire active graphics page while preserving viewport geometry. Preserve
   the separate visual page. Use the existing text clearing path in text mode.
+- **Must:** Numeric PAINT accepts only palette attributes available in the
+  supported mode; invalid fill or border values raise Error 5 before painting.
+  An off-viewport seed remains a no-op.
+- **Must:** For a string PAINT tile, repeat rows aligned to physical screen
+  coordinates. SCREEN 1 has four two-bit pixels per byte; SCREEN 2/11 eight
+  one-bit pixels; SCREEN 7/8/9/12 eight pixels in four low-to-high plane
+  bytes per row; SCREEN 13 one eight-bit pixel per byte. Require 1–64
+  complete rows, and a one-byte explicit background. Reject invalid lengths
+  and three consecutive complete rows matching the background byte with
+  Error 5. Use foreground as the default border for a tile. A separate
+  temporary visited bitmap lets the existing bounded span flood traverse
+  pixels already matching the tile without looping; respect border color,
+  active page and viewport. Release temporary DOS memory and strings before
+  raising an error. Historical early termination on pre-existing matching
+  runs needs an original-compiler oracle.
 - **Should:** Implement active-page text output, CLS 2 text viewport behavior,
-  WINDOW mapping, string-tile/background PAINT and remaining historical error behavior.
+  WINDOW mapping and remaining historical error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
   independent hardware and original-compiler comparisons.
 - **Won't:** Introduce new dependencies or change the proven mode-12 image
