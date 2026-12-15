@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 
@@ -36,6 +37,28 @@ public sealed class TraceFormationTests {
     Assert.That(TraceFormation.Run(fn, budget), Is.Zero);
     Assert.That(join.Parent, Is.SameAs(fn));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(CpuTier.I8086, 2)]
+  [TestCase(CpuTier.I80386, 4)]
+  [TestCase(CpuTier.P6, 6)]
+  public void Cost_GivenATarget_ThenOnlySpeedAllowsBoundedGrowth(CpuTier tier, int budget) {
+    Assert.Multiple(() => {
+      Assert.That(new TargetCost(tier, CostObjective.Speed).MaxTraceDuplicationInstructions, Is.EqualTo(budget));
+      Assert.That(new TargetCost(tier, CostObjective.Size).MaxTraceDuplicationInstructions, Is.Zero);
+      Assert.That(new TargetCost(tier, CostObjective.Balanced).MaxTraceDuplicationInstructions, Is.Zero);
+    });
+  }
+
+  [Test]
+  public void Diamond_GivenAnErrorHandlerOrSourceEmptyJoin_ThenUnchanged() {
+    var (fn, _, _, join, _) = Diamond(false);
+    fn.HasErrorHandler = true;
+    Assert.That(TraceFormation.Run(fn, 4), Is.Zero);
+    fn.HasErrorHandler = false;
+    join.IsSourceEmptyLoopHeader = true;
+    Assert.That(TraceFormation.Run(fn, 4), Is.Zero);
+    Assert.That(join.Parent, Is.SameAs(fn));
   }
 
   [Test]
