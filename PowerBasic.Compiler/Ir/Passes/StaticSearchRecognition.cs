@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.CodeGen;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -12,12 +14,17 @@ public static class StaticSearchRecognition {
 
   private sealed record SearchPayload(IrGlobalVariable Table, IrGep Address, IrLoad Load, long[] Values);
   private sealed record SearchResult(IrBasicBlock Exit, IrType Type, IrPhi? Phi, IrValue? FailureValue,
-    SearchPayload? Payload, IrBasicBlock? PreservedHit = null, IrPhi? IndexPhi = null);
+    SearchPayload? Payload, IrBasicBlock? PreservedHit = null, IrPhi? IndexPhi = null,
+    HashSet<IrBasicBlock>? HitRegion = null, IReadOnlyList<(IrPhi Phi, IrValue Failure)>? ExitPhis = null);
   private sealed record Search(IrValue Key, IrGlobalVariable Table, long[] Keys, bool Unsigned, SearchResult Result);
 
   /// <summary>Rewrites recognized searches; returns the number replaced.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, null);
+
+  /// <summary>Rewrites searches using the actual target's data-hash cost estimate.</summary>
+  public static int Run(IrModule module, TargetCost? targetCost) {
     ArgumentNullException.ThrowIfNull(module);
+    var cost = targetCost ?? new TargetCost(CpuTier.I8086, CostObjective.Speed);
     var rewritten = 0;
     foreach (var function in module.Functions.Where(function => !function.IsDeclaration).ToList()) {
       if (function.HasErrorHandler || function.HasInlineAsm)
@@ -26,7 +33,7 @@ public static class StaticSearchRecognition {
         if (header.Parent is null || CountedLoop.Match(function, header) is not { } loop
             || !TryMatch(function, loop, out var search))
           continue;
-        Rewrite(module, function, loop, search);
+        Rewrite(module, function, loop, search, cost);
         ++rewritten;
       }
     }
@@ -39,7 +46,7 @@ public static class StaticSearchRecognition {
         || loop.Counter.IncomingFrom(loop.Preheader) is not IrConstantInt { IsZero: true }
         || loop.Counter.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.Add } next
         || !ReferenceEquals(next.Lhs, loop.Counter) || next.Rhs is not IrConstantInt { Value: 1 }
-        || !HasSingleEntry(loop))
+        || !HasSingleEntry(loop) || loop.Region.Overlaps(function.AddressTakenBlocks()))
       return false;
 
     foreach (var block in loop.Region) {
@@ -56,7 +63,7 @@ public static class StaticSearchRecognition {
       var found = equalMeansFound ? branch.IfTrue : branch.IfFalse;
       var miss = equalMeansFound ? branch.IfFalse : branch.IfTrue;
       if ((!TryResultShape(function, loop, found, out var result)
-          && !TryPreservedResult(loop, found, out result)) || !HasSearchPaths(loop, block, found, miss))
+          && !TryPreservedResult(loop, found, out result)) || !HasSearchPaths(loop, block, found, miss, result.HitRegion))
         continue;
 
       var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) {
@@ -69,15 +76,15 @@ public static class StaticSearchRecognition {
         allowed.Add(payload.Address);
         allowed.Add(payload.Load);
       }
-      if (result.PreservedHit is not null)
-        allowed.UnionWith(result.PreservedHit.Instructions);
+      if (result.HitRegion is { } hitRegion)
+        allowed.UnionWith(hitRegion.SelectMany(hit => hit.Instructions));
       if (loop.Region.SelectMany(regionBlock => regionBlock.Instructions).Any(instruction => !allowed.Contains(instruction)))
         continue;
-      if (loop.Region.Where(regionBlock => !ReferenceEquals(regionBlock, result.PreservedHit))
+      if (loop.Region.Where(regionBlock => result.HitRegion?.Contains(regionBlock) != true)
           .SelectMany(regionBlock => regionBlock.Instructions).Any(instruction =>
             instruction.Users.Any(user => user.Parent is not null
               && (!loop.Region.Contains(user.Parent) && !ReferenceEquals(user, result.Phi)
-                || result.PreservedHit is not null && ReferenceEquals(user.Parent, result.PreservedHit)
+                || result.HitRegion?.Contains(user.Parent) == true
                   && !ReferenceEquals(instruction, loop.Counter)))))
         continue;
 
@@ -112,14 +119,37 @@ public static class StaticSearchRecognition {
 
   private static bool TryPreservedResult(CountedLoop loop, IrBasicBlock found, out SearchResult result) {
     result = null!;
-    if (found.Phis.Any() || loop.Exit.Phis.Any()
-        || found.Terminator is not IrRet
-          && !(found.Terminator is IrBr branch && ReferenceEquals(branch.Target, loop.Exit))
-        || !found.Instructions.OfType<IrGep>().Any()
-        || !found.Instructions.OfType<IrBinary>().Any(binary => binary.Operands.Contains(loop.Counter)))
+    if (found.Phis.Any() || found.Predecessors.Count() != 1)
       return false;
 
-    result = new(loop.Exit, loop.Counter.Type, null, null, null, found);
+    // A hit may perform arbitrary record operations. Keep its single-entry CFG rather than
+    // duplicating those operations per key. A path back into the search is not a continuation.
+    var region = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
+    var pending = new Stack<IrBasicBlock>([found]);
+    while (pending.TryPop(out var block)) {
+      if (ReferenceEquals(block, loop.Exit) || !region.Add(block))
+        continue;
+      if (!loop.Region.Contains(block) || ReferenceEquals(block, loop.Header)
+          || ReferenceEquals(block, loop.Latch) || block.Terminator is not (IrRet or IrBr or IrCondBr or IrSwitch))
+        return false;
+      foreach (var successor in block.Successors)
+        pending.Push(successor);
+    }
+
+    var instructions = region.SelectMany(block => block.Instructions).ToArray();
+    if (!instructions.OfType<IrGep>().Any()
+        || !instructions.OfType<IrBinary>().Any(binary => binary.Operands.Contains(loop.Counter)))
+      return false;
+
+    var exitPhis = new List<(IrPhi Phi, IrValue Failure)>();
+    foreach (var phi in loop.Exit.Phis) {
+      if (phi.IncomingFrom(loop.Header) is not { } failure
+          || failure is IrInstruction { Parent: { } definition } && loop.Region.Contains(definition))
+        return false;
+      exitPhis.Add((phi, failure));
+    }
+
+    result = new(loop.Exit, loop.Counter.Type, null, null, null, found, HitRegion: region, ExitPhis: exitPhis);
     return true;
   }
 
@@ -150,13 +180,15 @@ public static class StaticSearchRecognition {
   }
 
   private static bool HasSearchPaths(CountedLoop loop, IrBasicBlock comparison, IrBasicBlock found,
-      IrBasicBlock miss) {
+      IrBasicBlock miss, HashSet<IrBasicBlock>? hitRegion) {
     if (loop.Header.Terminator is not IrCondBr header
         || loop.Latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, loop.Header)
         || !loop.Region.Contains(found))
       return false;
 
     var visited = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance) { loop.Header, found };
+    if (hitRegion is not null)
+      visited.UnionWith(hitRegion);
     return Follow(header.IfTrue, comparison) && Follow(miss, loop.Latch) && visited.SetEquals(loop.Region);
 
     bool Follow(IrBasicBlock current, IrBasicBlock target) {
@@ -211,7 +243,7 @@ public static class StaticSearchRecognition {
       if (user is not IrGep gep || !ReferenceEquals(gep.BasePtr, table))
         return false;
       foreach (var indexed in gep.Users)
-        if (indexed is not IrLoad load || !ReferenceEquals(load.Pointer, gep))
+        if (indexed is not IrLoad { IsDeviceRead: false } load || !ReferenceEquals(load.Pointer, gep))
           return false;
     }
     return true;
@@ -233,10 +265,10 @@ public static class StaticSearchRecognition {
     return true;
   }
 
-  private static void Rewrite(IrModule module, IrFunction function, CountedLoop loop, Search search) {
+  private static void Rewrite(IrModule module, IrFunction function, CountedLoop loop, Search search, TargetCost cost) {
     if (search.Result.PreservedHit is { } preserved) {
       var phi = preserved.AppendPhi(new IrPhi(loop.Counter.Type));
-      foreach (var user in loop.Counter.Users.Where(user => ReferenceEquals(user.Parent, preserved)).ToArray())
+      foreach (var user in loop.Counter.Users.Where(user => user.Parent is not null && search.Result.HitRegion!.Contains(user.Parent)).ToArray())
         user.ReplaceOperand(loop.Counter, phi);
       search = search with { Result = search.Result with { IndexPhi = phi } };
     }
@@ -244,7 +276,8 @@ public static class StaticSearchRecognition {
     if (StrictlySorted(search.Keys) && search.Keys.Length >= _MIN_BINARY_KEYS) {
       var root = BuildBinary(function, failure, search, 0, search.Keys.Length - 1);
       ((IrBr)loop.Preheader.Terminator!).Target = root;
-    } else if (loop.Counter.Type.Bits == 16 && DataPerfectHash.TryCreate(search.Keys, search.Key.Type.Bits) is { } plan) {
+    } else if (loop.Counter.Type.Bits == 16 && DataPerfectHash.TryCreate(search.Keys, search.Key.Type.Bits) is { } plan
+        && cost.PreferDataPerfectHash(search.Keys.Length, plan.Indices.Length, plan.Shift)) {
       BuildDataHash(module, function, loop.Preheader, failure, search, loop.Counter.Type, plan);
     } else {
       var dispatchKey = DispatchKey(loop.Preheader, search);
@@ -258,8 +291,11 @@ public static class StaticSearchRecognition {
     if (search.Result.Phi is { } resultPhi)
       foreach (var block in loop.Region)
         resultPhi.RemoveIncoming(block);
+    if (search.Result.ExitPhis is { } exitPhis)
+      foreach (var (phi, _) in exitPhis)
+        phi.RemoveIncoming(loop.Header);
     foreach (var block in loop.Region.ToList())
-      if (!ReferenceEquals(block, search.Result.PreservedHit))
+      if (search.Result.HitRegion?.Contains(block) != true)
         function.RemoveBlock(block);
   }
 
@@ -319,11 +355,14 @@ public static class StaticSearchRecognition {
   }
 
   private static IrBasicBlock Failure(IrFunction function, SearchResult result) {
-    if (result.Phi is null)
+    if (result.Phi is null && result.ExitPhis is not { Count: > 0 })
       return result.Exit;
     var block = function.CreateBlock($"search.fail.{function.Blocks.Count}");
     block.Append(new IrBr(result.Exit));
-    result.Phi.AddIncoming(result.FailureValue!, block);
+    result.Phi?.AddIncoming(result.FailureValue!, block);
+    if (result.ExitPhis is { } exitPhis)
+      foreach (var (phi, value) in exitPhis)
+        phi.AddIncoming(value, block);
     return block;
   }
 
