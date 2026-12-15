@@ -6,10 +6,12 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class StringPerfectHashTests {
 
-  [TestCase(false, false)]
-  [TestCase(true, false)]
-  [TestCase(false, true)]
-  public void StaticKeywords_GivenDistinctCharacters_ThenOnlyTheVerifiedArmCanMatch(bool duplicate, bool reload) {
+  [TestCase(false, false, false)]
+  [TestCase(true, false, false)]
+  [TestCase(false, true, false)]
+  [TestCase(false, false, true)]
+  public void StaticKeywords_GivenDistinctCharacters_ThenOnlyTheVerifiedArmCanMatch(bool duplicate, bool reload,
+      bool twoFeatures) {
     var module = new IrModule("keywords");
     var dup = module.AddFunction(new IrFunction("rt_str_dup", IrType.Ptr, [new IrArgument(IrType.Ptr, 0)]));
     var literal = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
@@ -18,7 +20,9 @@ public sealed class StringPerfectHashTests {
       [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1)]));
     var handle = new IrArgument(IrType.Ptr, 0);
     var fn = module.AddFunction(new IrFunction("lookup", IrType.I16, [handle]));
-    string[] words = ["end", "for", "get", duplicate ? "end" : "hex"];
+    string[] words = twoFeatures
+      ? ["aa", "ab", "ac", "ad", "ba", "bb", "bc", "bd"]
+      : ["end", "for", "get", duplicate ? "end" : "hex"];
     var tests = words.Select((_, i) => fn.CreateBlock($"test.{i}")).ToArray();
     var hits = words.Select((_, i) => fn.CreateBlock($"hit.{i}")).ToArray();
     var miss = fn.CreateBlock("miss");
@@ -57,8 +61,8 @@ public sealed class StringPerfectHashTests {
       Assert.That(dispatch.Cases.Count, Is.EqualTo(words.Length));
       if (reload)
         Assert.That(cell!.Parent, Is.SameAs(fn.Entry), "the evaluation prefix stays at the dispatch");
-      Assert.That(fn.Entry!.Instructions.OfType<IrCall>().Any(call =>
-        call.Callee is IrFunction { Name: "rt_str_char_at" }), Is.True);
+      Assert.That(fn.Entry!.Instructions.OfType<IrCall>().Count(call =>
+        call.Callee is IrFunction { Name: "rt_str_char_at" }), Is.EqualTo(twoFeatures ? 2 : 1));
       for (var i = 0; i < words.Length; ++i) {
         var candidate = dispatch.Cases.Select(arm => arm.Target)
           .Single(block => ((IrCondBr)block.Terminator!).IfTrue == hits[i]);
