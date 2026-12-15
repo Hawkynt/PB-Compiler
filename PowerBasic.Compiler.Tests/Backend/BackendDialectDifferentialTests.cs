@@ -54,4 +54,33 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenAChangingFloatAccumulator_ThenBothOptimizerModesPrintIdenticalBytes(Dialect dialect) {
+    const string source = """
+      10 READ N%
+      20 A# = 10
+      30 FOR I% = 1 TO N%
+      40 A# = A# - 0.5
+      50 NEXT I%
+      60 PRINT A#
+      70 END
+      80 DATA 5
+      """;
+
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var baseline = Run(false);
+    Assert.That(baseline.Trim(), Is.EqualTo("7.5"));
+    Assert.That(Run(true), Is.EqualTo(baseline));
+  }
 }
