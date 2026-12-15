@@ -48,3 +48,44 @@ Not vectorized: the arrays arrive `BYREF` and nothing proves they are distinct.
   that are not.
 - The same versioning machinery [O0130](O0130-trip-count-versioning.md) needs,
   so the two should share one implementation.
+
+## Acceptance specification
+
+**Must:** For a profitable O0026 counted 16-bit elementwise loop, prove the
+write/read ranges independent statically or emit a runtime versioning guard.
+Use half-open byte ranges covering the complete trip, not just the first
+element or one vector. A possible address wrap or overlap selects the
+unchanged scalar loop. Read/read overlap does not matter. Exact same-index
+access to a proven object remains legal for the existing unchecked kernel.
+Preserve the final induction value and exit SSA operands on both paths.
+
+**Should:** Share range-disjointness predicates with O0306 and avoid redundant
+checks for statically distinct storage. Only the existing SPEED/SIMD gate
+may introduce a packed version; keep the constant-trip profitability threshold
+and at most one extra packed block.
+
+**Could:** Extend the same guard to descriptor-backed segmented arrays once
+their segment and complete affine addresses can be represented safely.
+
+**Won't:** Invent a flat address for a DOS far pointer, speculate through
+bounds/error checks, or implement O0130's unknown-trip-count vectorization
+as part of the near-memory slice.
+
+### Observable scenarios
+
+- Given three invariant near bases and a profitable constant trip, when the
+  destination's range is disjoint from both sources, then execute the packed
+  kernel; touching endpoints count as disjoint.
+- Given a destination overlapping either source (including a shifted overlap),
+  or a range crossing the 64 KiB segment boundary, when entering the loop,
+  then execute the original scalar loop in its original element order.
+- Given disjoint statically identified objects, when compiling the loop,
+  then emit the existing unguarded packed call.
+- Given an unsupported address form or too few elements, when compiling,
+  then retain the scalar loop.
+- Given a live induction value or exit phi, when either version completes,
+  then the joined SSA value equals the original loop's result.
+
+Reference: [LLVM vectorizer — runtime checks of pointers](https://llvm.org/docs/Vectorizers.html#runtime-checks-of-pointers).
+The documentation (Apache-2.0 with LLVM exception) describes the observable
+algorithm; no LLVM source is copied or translated.
