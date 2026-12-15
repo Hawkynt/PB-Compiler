@@ -28,7 +28,8 @@ binaries you can run on actual DOS or in DOSBox:
 
 - **`.EXE`** — DOS MZ executables for 8086+ real mode,
 - **`.COM`** — flat tiny-model DOS executables (`$COMPILE COM` / `--emit-com`),
-- **`.PBU`** — documented PB-Compiler compiled units (`$COMPILE UNIT`) - 8086 code on DOS,
+- **`.PBU`** — documented PB-Compiler compiled units (`$COMPILE UNIT`) - 8086 code on DOS
+  (with optional integer leaf IR for link-time inlining),
   IR for x86-32, x64 and the 6502, where `$LINK` joins them to the program before optimization,
 - **`.PBL`** — PB-Compiler unit libraries (linkable via `$LINK`), on every platform,
 - **`.OBJ` / `.LIB`** — DOS Intel OMF objects/libraries for period-compatible linkers,

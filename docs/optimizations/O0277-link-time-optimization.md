@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — `Ir/IrModuleLinker.cs` thin-links separately lowered modules so the whole-program passes work across former unit boundaries; persisting the IR in `.PBU`/`.PBL` and feeding it from `$LINK` is still open |
+| **Status** | 🟡 Partial — flat targets link persisted IR; DOS PBU3/PBL support semantic leaf inlining, with whole-program ownership of DOS unit code and storage still open |
 | **Stage** | Linker |
-| **IR** | ✅ `Ir/IrModuleLinker.cs` — thin-links separately lowered `IrModule`s before the middle-end: BASIC declarations/definitions resolve to one symbol, module-private globals remain distinct, bodies are deep-cloned through `IrCloner`, and signature/duplicate-definition/runtime-dialect conflicts are rejected. The resulting module is an ordinary whole-program IR, so the existing IPCP, inliner, read-only/global localization and `GlobalDce` passes work across former unit boundaries. `IrModuleLinkerTests` covers cross-module constant propagation + dead-code removal, global isolation and malformed links. Persisting the IR/summary in `.PBU`/`.PBL` and feeding it from `$LINK` is still the linker-format half of O0277. |
+| **IR** | ✅ `Ir/IrModuleLinker.cs` — thin-links separately lowered `IrModule`s before the middle-end: BASIC declarations/definitions resolve to one symbol, module-private globals remain distinct, bodies are deep-cloned through `IrCloner`, and signature/duplicate-definition/runtime-dialect conflicts are rejected. The resulting module is an ordinary whole-program IR, so the existing IPCP, inliner, read-only/global localization and `GlobalDce` passes work across former unit boundaries. `IrModuleLinkerTests` covers cross-module constant propagation + dead-code removal, global isolation and malformed links. Flat targets already persist their IR through `IrUnitFile`. DOS uses `IrLinkTimeInlining`, `PbuFile` and `CodeGenerator.LinkTimeOptimization.cs` for independent integer leaves; `PbuPblTests` and `RoutedUnitTests` cover the container and native/optimized links. |
 | **Related** | [O0022](O0022-dead-procedure-elimination.md), [O0023](O0023-dead-global-elimination.md), [O0018](O0018-interprocedural-constant-propagation.md), [docs/LINKER.md](../LINKER.md) |
 
 ## The idea
@@ -25,9 +25,10 @@ lowered modules are available in memory, `IrModuleLinker` resolves their functio
 symbols into one canonical graph and clones the bodies/globals into a fresh,
 verified `IrModule`. No optimization is duplicated in the linker — the normal
 module passes simply see a whole program and become inter-module automatically.
-The remaining work is persistence/plumbing: a `.PBU`/`.PBL` still carries only
-native code, data, fixups and symbols, so a normal `$LINK` compile cannot yet
-reconstruct those IR modules from disk.
+DOS units now also carry an optional pre-optimization integer leaf summary.
+A normal `$LINK` compile can inline these bodies without changing the original
+native entry points. Reconstructing the full graph and giving the DOS emitter
+ownership of all participating units' private storage remains open.
 
 ## Applies to
 
@@ -39,7 +40,8 @@ END FUNCTION
 
 ' MAIN.BAS
 $LINK "UNIT.PBU"
-PRINT Scale%(3, 4)           ' constant-foldable, but not across the unit boundary
+DECLARE FUNCTION Scale%(BYVAL v%, BYVAL k%)
+PRINT Scale%(3, 4)           ' eligible for semantic leaf inlining
 ```
 
 ## What it needs
@@ -55,7 +57,8 @@ PRINT Scale%(3, 4)           ' constant-foldable, but not across the unit bounda
 
 - **Must:** preserve native code, data, exports, imports and fixups for binary and
   foreign consumers; retain the ability to read PBU versions 1 and 2. Version 3
-  appends a length-prefixed optional pre-optimization `IrUnitFile` payload.
+  appends a length-prefixed optional pre-optimization `IrUnitFile` summary
+  of supported leaves (after private scalar slot promotion).
   PBL's existing member framing carries the payload without a library version change.
 - **Must:** optimization off, opaque inputs and unsupported semantic imports retain
   native linking; no ABI changes or duplicate storage between native and IR bodies.
