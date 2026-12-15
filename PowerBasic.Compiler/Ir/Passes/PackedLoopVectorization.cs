@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -62,7 +64,17 @@ public static class PackedLoopVectorization {
     if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
       return false;
 
-    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
+    // A real-mode segment base is a multiple of 16, not necessarily 32 or 64.
+    // Use existing congruence facts only where offset alignment proves linear alignment.
+    var kernelName = loop.Kernel;
+    if (lanes == 8) {
+      var alignment = new IrAnalysisManager(function).Get(IrAnalyses.Alignment);
+      bool IsAligned(Element element) => element.Offset % 16 == 0
+        && alignment.MinimumAt(element.Base, loop.Preheader) >= 16;
+      if (IsAligned(loop.C) && IsAligned(loop.A) && IsAligned(loop.B))
+        kernelName += "_aligned";
+    }
+    var kernel = module.FindFunction(kernelName) ?? module.AddFunction(new IrFunction(kernelName, IrType.Void,
       [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
        new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
     var preheader = loop.Preheader;
