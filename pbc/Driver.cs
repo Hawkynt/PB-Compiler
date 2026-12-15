@@ -225,7 +225,7 @@ public static class Driver {
       var generator = CreateGenerator(model);
       byte[] EmitStandalone(bool emitCom) {
         var result = CodeGenerator.CompileLayoutAwareDos(generator,
-          () => CreateGenerator(Binder.Bind(unit, dialect)), emitCom);
+          () => CreateGenerator(Binder.Bind(Parser.Parse(tokens, source, dialect), dialect)), emitCom);
         generator = result.Generator;
         return result.Image;
       }

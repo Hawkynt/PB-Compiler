@@ -1239,6 +1239,7 @@ public sealed partial class CodeGenerator {
     var paramBytes = this.LayoutFrame(proc);       // assigns each parameter its [BP+offset]
     if (this.Optimize && this.Cpu486)
       asm.AlignCode(16);
+    this.EmitLayoutEntryPadding(IrLowering.IrNameOf(proc));
     var entryLabel = this.ProcLabelOf(proc);
     asm.MarkLabel(entryLabel);
     var paramOffsets = proc.Parameters.Select(p => p.Offset).ToArray();

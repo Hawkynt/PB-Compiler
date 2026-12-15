@@ -17,6 +17,7 @@ public sealed partial class CodeGenerator {
   private bool _layoutOutliningTrial;
   private bool _layoutOutliningActive;
   private HashSet<LayoutCandidate> _layoutRequested = [];
+  private IReadOnlyDictionary<string, int> _layoutEntryPadding = new Dictionary<string, int>();
   private readonly List<LayoutCandidate> _layoutCandidates = [];
   private readonly Dictionary<LayoutCandidate, IrFunction> _layoutHelpers = [];
   private readonly Dictionary<string, (Label Start, Label End)> _layoutCallerLabels =
@@ -63,15 +64,27 @@ public sealed partial class CodeGenerator {
         break;
 
       attempted.Add(candidate);
-      ++trials;
-      var trial = createTrial();
-      trial._layoutOutliningTrial = true;
-      trial._layoutRequested = [.. accepted, candidate];
-      var alternative = (Generator: trial, Image: Emit(trial));
-      if (!IsValid(alternative) || !trial.IsAcceptableLayout(current.Generator, candidate, accepted, boundary))
+      var padding = current.Generator._layoutEntryPadding;
+      var alternative = Trial(candidate, padding);
+      if (alternative is not { } measured)
         continue;
 
-      current = alternative;
+      if (!measured.Generator.IsAcceptableLayout(current.Generator, candidate, accepted, boundary)) {
+        // Relaxation can slide a short caller away from its original aligned entry. Spend one
+        // bounded placement retry, but only when alignment alone could not have fit the original.
+        var extra = measured.Generator.GetPlacementRetry(current.Generator, candidate, boundary);
+        if (extra == 0 || trials >= _MAX_OUTLINING_TRIALS)
+          continue;
+        var adjusted = new Dictionary<string, int>(padding, StringComparer.OrdinalIgnoreCase) {
+          [candidate.Function] = extra,
+        };
+        if (Trial(candidate, adjusted) is not { } placed
+            || !placed.Generator.IsAcceptableLayout(current.Generator, candidate, accepted, boundary))
+          continue;
+        measured = placed;
+      }
+
+      current = measured;
       accepted.Add(candidate);
       attempted.Clear(); // a different placement can make an earlier rejected candidate profitable
     }
@@ -83,6 +96,35 @@ public sealed partial class CodeGenerator {
 
     static bool IsValid((CodeGenerator Generator, byte[] Image) result)
       => result.Image.Length != 0 && result.Generator.Errors.Count == 0;
+
+    (CodeGenerator Generator, byte[] Image)? Trial(LayoutCandidate candidate,
+        IReadOnlyDictionary<string, int> padding) {
+      ++trials;
+      var generator = createTrial();
+      generator._layoutOutliningTrial = true;
+      generator._layoutRequested = [.. accepted, candidate];
+      generator._layoutEntryPadding = padding;
+      // The baseline has already compiled. A failed speculative native routing/emission must not
+      // turn an otherwise valid source program into a compile failure.
+      try {
+        var result = (Generator: generator, Image: Emit(generator));
+        return IsValid(result) ? result : null;
+      } catch (InvalidOperationException) {
+        return null;
+      }
+    }
+  }
+
+  private int GetPlacementRetry(CodeGenerator previous, LayoutCandidate candidate, int boundary) {
+    if (candidate.Function.Equals("main", StringComparison.OrdinalIgnoreCase)
+        || !this.IsEmittedLayoutHelper(candidate)
+        || previous.GetLayoutSpan(candidate.Function) is not { } before
+        || this.GetLayoutSpan(candidate.Function) is not { } after
+        || before.Length <= (ulong)boundary || after.Length >= before.Length
+        || after.Length > _DOS_LOAD_ALIGNMENT || after.FitsEveryPhase(_DOS_LOAD_ALIGNMENT))
+      return 0;
+
+    return _DOS_LOAD_ALIGNMENT - (int)(after.Start % _DOS_LOAD_ALIGNMENT);
   }
 
   private bool IsAcceptableLayout(CodeGenerator previous, LayoutCandidate candidate,
@@ -129,6 +171,16 @@ public sealed partial class CodeGenerator {
       if (entry.Instructions is [IrCall { Callee: IrFunction helper }, IrRet])
         this._layoutHelpers.Add(candidate, helper);
   }
+
+  private void EmitLayoutEntryPadding(string function) {
+    if (!this._layoutOutliningActive || !this._layoutEntryPadding.TryGetValue(function, out var bytes))
+      return;
+
+    for (var i = 0; i < bytes; ++i)
+      this._asm.Nop();
+  }
+
+  internal IrCodeSpan? GetLayoutSpanForTesting(string function) => this.GetLayoutSpan(function);
 
   private Label? BeginLayoutCaller() {
     if (!this._layoutOutliningActive)
