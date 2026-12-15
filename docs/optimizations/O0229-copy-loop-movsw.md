@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Not implemented on the IR path |
-| **Stage** | IR middle end (planned) |
-| **Source** | None. The nearest current code is `Ir/Passes/LibraryCallRecognition.cs` ([O0330](O0330-library-call-recognition.md)), which handles byte-element copy loops only |
+| **Status** | ✅ Implemented for proven disjoint static word arrays |
+| **Stage** | IR middle end + DOS runtime |
+| **Source** | `Ir/Passes/LibraryCallRecognition.cs`; `Runtime/DosRuntime.Memory.cs` — `rt_memcpy` |
+| **Verified by** | `LibraryAndMemoryIdiomTests.WordCopy_GivenCountedRanges_ThenOnlySafeCopiesBecomeMemcpy`; `BackendDialectDifferentialTests.Run_GivenWordArrayCopy_ThenBothModesPreserveContentsAndCounter` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
 | **Split from** | [O0020](O0020-idiom-replacement.md) |
 
@@ -65,7 +66,7 @@ NEXT
 
 ## Why it is safe
 
-The arrays must be **distinct** — a self-copy or an overlapping range would
-depend on the element order that `REP MOVSW` fixes — and the index expressions
-must be the bare counter, so the mapping is element-for-element. Under `$CPU
+The arrays must be **distinct**, with in-bounds contiguous ranges. The affine
+index must advance exactly one word per iteration, with no wrap. Unknown
+storage identity, noncontiguous ranges and extra effects decline recognition. Under `$CPU
 80386` the move widens to `REP MOVSD` with a byte tail.
