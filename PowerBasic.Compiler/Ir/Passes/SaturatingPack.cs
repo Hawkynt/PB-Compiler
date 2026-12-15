@@ -58,7 +58,7 @@ internal static class SaturatingPack {
     foreach (var raw in instructions.Prepend(load).Distinct()) {
       if (Addend(raw, load) is not { } addend
           || SelectKernel(load.Type, signed, addend) is not { } kernel
-          || !ProvesClamp(branch.IfTrue, latch, header, narrow.Value, raw, instructions, lower, upper))
+          || !ProvesClamp(branch.IfTrue, latch, header, narrow.Value, raw, instructions, lower, upper, load.Type, addend))
         continue;
       Rewrite(module, function, header, blocks, preheader, jump, exit, counter, last + 1,
         source, destination, trip, kernel.Name, kernel.Bias);
@@ -147,7 +147,20 @@ internal static class SaturatingPack {
   // predicate is constant and the result is either the input or a constant. Checking both ends
   // of each such interval therefore proves the entire signed-word domain, not a random sample.
   private static bool ProvesClamp(IrBasicBlock entry, IrBasicBlock latch, IrBasicBlock header,
-      IrValue result, IrValue raw, IrInstruction[] instructions, int lower, int upper) {
+      IrValue result, IrValue raw, IrInstruction[] instructions, int lower, int upper,
+      IrType sourceType, short addend) {
+    // A widened byte plus a representable bias cannot wrap the word. The earlier range
+    // passes may already have removed one clamp arm, so only reachable words matter.
+    // Exhaustively check the 256 possible input bytes, including both endpoints.
+    if (sourceType.Bits == 8) {
+      var minimum = (sourceType.Signed ? -128 : 0) + addend;
+      var maximum = minimum + 255;
+      for (var input = minimum; input <= maximum; ++input)
+        if (EvaluateIteration(entry, latch, header, result, raw, input) != Math.Clamp(input, lower, upper))
+          return false;
+      return true;
+    }
+
     var points = new HashSet<int> { short.MinValue, short.MaxValue, -1, 0, 1 };
     foreach (var threshold in instructions.SelectMany(instruction => instruction.Operands)
         .OfType<IrConstantInt>().Select(SignedConstant).Concat([lower, upper])) {

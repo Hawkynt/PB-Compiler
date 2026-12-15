@@ -143,6 +143,10 @@ public sealed partial class DosRuntime {
   /// <summary>Word pack or byte saturation, followed by a byte-exact scalar tail.</summary>
   private void EmitSaturatingPack(Assembler asm, string label, bool signed, int sourceBytes = 2,
       byte byteOperation = 0, bool subtract = false) {
+    // These kernels are only referenced by the optimizing native pipeline. Leave faithful
+    // untrimmed runtime images unchanged; the trimmer's probe enables optimizations.
+    if (!this.EnableTargetOptimizations)
+      return;
     asm.MarkLabel(label);
     // Wider VPACK forms operate in independent 128-bit lanes, not in source-array order.
     // Use the contiguous SSE2 form on those targets too, until a wider permutation is costed.

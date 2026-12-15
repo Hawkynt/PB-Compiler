@@ -33,7 +33,7 @@ public sealed class SaturatingPackTests {
     NEXT
     PRINT i%;
     FOR i% = 0 TO {n + 1}
-      PRINT dst(i%);
+      PRINT CINT(dst(i%));
     NEXT
     PRINT
     END
@@ -47,18 +47,22 @@ public sealed class SaturatingPackTests {
   private const string _IFS = "IF v% > 255 THEN v% = 255\nIF v% < 0 THEN v% = 0";
   private const string _SELECT = "SELECT CASE v%\nCASE > 255\n  v% = 255\nCASE < 0\n  v% = 0\nEND SELECT";
 
-  private static byte[] Compile(string source, string? expectedKernel = null) {
+  private static byte[] Compile(string source, string? expectedKernel = null, bool forbidKernel = false) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model);
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
-    if (expectedKernel is not null) {
+    if (expectedKernel is not null || forbidKernel) {
       var main = generator.BackendModuleForTesting?.FindFunction("main");
       Assert.That(main, Is.Not.Null);
-      Assert.That(main!.AllInstructions.OfType<IrCall>().Select(call => call.Callee.Name),
-        Does.Contain(expectedKernel), IrPrinter.Print(main));
+      var calls = main!.AllInstructions.OfType<IrCall>().Select(call => call.Callee.Name).ToArray();
+      if (forbidKernel)
+        Assert.That(calls.Any(name => name.StartsWith("rt_packed16_pack_", StringComparison.Ordinal)
+          || name.StartsWith("rt_packed8_", StringComparison.Ordinal)), Is.False, IrPrinter.Print(main));
+      else
+        Assert.That(calls, Does.Contain(expectedKernel), IrPrinter.Print(main));
     }
     return image;
   }
@@ -125,7 +129,7 @@ public sealed class SaturatingPackTests {
       NEXT
       PRINT i%;
       FOR i% = 0 TO 104
-        PRINT dst(i%);
+        PRINT CINT(dst(i%));
       NEXT
       PRINT
       END
@@ -145,7 +149,7 @@ public sealed class SaturatingPackTests {
   [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF", _MINMAX)]
   [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", "v% = MIN%(254, MAX%(0, v%))")]
   public void GivenIneligibleClamp_WhenCompiled_ThenDoesNotPack(string directives, string clamp) {
-    var image = Compile(Program(directives, clamp));
+    var image = Compile(Program(directives, clamp), forbidKernel: true);
     Assert.That(Contains(image, 0x0F, 0x67, 0xC1), Is.False);
   }
 }

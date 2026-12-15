@@ -62,8 +62,33 @@ public sealed class SaturatingPackRecognitionTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
+  [TestCase(false, 40, true, false)]
+  [TestCase(false, -40, false, true)]
+  [TestCase(true, 40, true, false)]
+  [TestCase(true, -40, false, true)]
+  public void GivenUnreachableClampArm_WhenRemoved_ThenStillSelectsSaturation(
+      bool signed, int addend, bool omitLower, bool omitUpper) {
+    var function = Loop(signed, signed ? -128 : 0, signed ? 127 : 255, byteSource: true,
+      addend: addend, omitLower: omitLower, omitUpper: omitUpper);
+    Assert.That(PackedLoopVectorization.Run(function, 8), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [TestCase(false, 40, false, true)]
+  [TestCase(false, -40, true, false)]
+  [TestCase(true, 40, false, true)]
+  [TestCase(true, -40, true, false)]
+  public void GivenReachableClampArm_WhenMissing_ThenKeepsLoop(
+      bool signed, int addend, bool omitLower, bool omitUpper) {
+    var function = Loop(signed, signed ? -128 : 0, signed ? 127 : 255, byteSource: true,
+      addend: addend, omitLower: omitLower, omitUpper: omitUpper);
+    Assert.That(PackedLoopVectorization.Run(function, 8), Is.Zero);
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
   private static IrFunction Loop(bool signed, int lower, int upper, int stride = 1,
-      int capacity = 19, bool extraStore = false, bool byteSource = false, int addend = 40) {
+      int capacity = 19, bool extraStore = false, bool byteSource = false, int addend = 40,
+      bool omitLower = false, bool omitUpper = false) {
     var module = new IrModule("test");
     var function = module.AddFunction(new IrFunction("f", IrType.I16));
     var entry = function.CreateBlock("entry");
@@ -85,8 +110,8 @@ public sealed class SaturatingPackRecognitionTests {
     var load = b.Load(sourceType, b.Gep(source, b.Mul(offset, IrBuilder.ConstI32(byteSource ? 1 : 2))));
     IrValue widened = byteSource ? b.Cast(signed ? IrCastOp.SExt : IrCastOp.ZExt, load, IrType.I16) : load;
     var raw = b.Add(widened, Word(addend));
-    var low = b.Select(b.Cmp(IrCmpPred.Slt, raw, Word(lower)), Word(lower), raw);
-    var high = b.Select(b.Cmp(IrCmpPred.Sgt, low, Word(upper)), Word(upper), low);
+    IrValue low = omitLower ? raw : b.Select(b.Cmp(IrCmpPred.Slt, raw, Word(lower)), Word(lower), raw);
+    IrValue high = omitUpper ? low : b.Select(b.Cmp(IrCmpPred.Sgt, low, Word(upper)), Word(upper), low);
     var destinationPointer = b.Gep(destination, b.Mul(offset, IrBuilder.ConstI32(stride)));
     b.Store(b.Trunc(high, byteType), destinationPointer);
     if (extraStore)

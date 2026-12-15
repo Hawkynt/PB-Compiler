@@ -82,13 +82,17 @@ the original trip count.
 supported pack width, with no MMX state live across the return. Reject
 unprofitable loops and any uncertain address, alias, side effect, overflow
 check, non-exact bounds or escaping intermediate. Without SPEED and a
-supported SIMD target retain scalar behavior.
+supported SIMD target retain scalar behavior; do not emit unused saturation
+kernels in a faithful unoptimized runtime.
 
 **Must also:** recognize the same exact clamp after adding or subtracting a
 constant from a same-signedness byte source widened to a word. Select
 `PADDUSB`/`PSUBUSB` for unsigned lanes or `PADDSB`/`PSUBSB` for signed lanes
 when the constant is representable in the instruction's byte operand and
-word arithmetic cannot wrap. Otherwise keep the scalar loop.
+word arithmetic cannot wrap. A clamp arm that cannot be reached may already
+have been removed by the preceding range passes; prove equivalence over all
+256 possible input bytes rather than demanding unreachable clamp arms.
+Otherwise keep the scalar loop.
 
 **Could:** extend the proven idiom to variable addends or wider operands.
 
