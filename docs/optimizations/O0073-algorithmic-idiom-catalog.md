@@ -144,3 +144,16 @@ final position. The runtime insertion sort gives the same sorted sequence of
 raw integer words. Equal elements have identical bits; no TAGARRAY or other
 observable identity is being reordered. Existing ARRAY SORT supplies the
 implementation; no external sort code is imported.
+
+### Character fill
+
+Given a counted straight-line string recurrence beginning with the null/empty
+handle, appending `CHR$(x)` with a loop-invariant integer code, when the
+accumulator has no other in-loop reader and no other work can trap or observe
+it, then construct the final string once using the existing `STRING$` runtime.
+Both DOS entries fill the low byte of the same integer code; the count must
+fit the positive signed word accepted by the DOS runtime. Keep the loop's
+counter and all externally observable non-string state as before. Decline
+nonempty initial values, variant codes, ambiguous ownership, source-empty
+delays, hidden control flow and all other effects. As with O0353, allocation
+pressure changes; equivalence under resource exhaustion is not established.
