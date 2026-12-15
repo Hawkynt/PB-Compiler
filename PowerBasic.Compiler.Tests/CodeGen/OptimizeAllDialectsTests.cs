@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
@@ -43,6 +44,48 @@ public sealed class OptimizeAllDialectsTests {
     Assert.Multiple(() => {
       Assert.That(generator.Errors, Is.Empty, $"{dialect} optimized codegen: " + string.Join("; ", generator.Errors));
       Assert.That(exe, Is.Not.Empty, $"{dialect} produced an empty EXE under the optimizer");
+    });
+  }
+
+  [TestCaseSource(nameof(_compilingDialects))]
+  public void Execute_GivenDenseSelectWithAHole_WhenSizeAndFaithful_ThenSameOutput(Dialect dialect) {
+    const string source = """
+      FOR i% = 1 TO 8
+        READ x%
+        SELECT CASE x%
+          CASE 0
+            PRINT "a";
+          CASE 1
+            PRINT "b";
+          CASE 2
+            PRINT "c";
+          CASE 4
+            PRINT "d";
+          CASE 5
+            PRINT "e";
+          CASE ELSE
+            PRINT "z";
+        END SELECT
+      NEXT i%
+      DATA -1, 0, 1, 2, 3, 4, 5, 6
+      END
+      """;
+
+    string Run(bool optimize) {
+      var unit = Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", dialect), "TEST.BAS", dialect);
+      var model = Binder.Bind(unit, dialect);
+      Assert.That(model.Errors, Is.Empty, $"{dialect} bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, $"{dialect} codegen: " + string.Join("; ", generator.Errors));
+      return Cpu8086.Run(image).Output;
+    }
+
+    var faithful = Run(false);
+    var size = Run(true);
+    Assert.Multiple(() => {
+      Assert.That(faithful.Trim(), Is.EqualTo("zabczdez"));
+      Assert.That(size, Is.EqualTo(faithful), "SIZE must preserve every arm, hole and out-of-range value");
     });
   }
 }
