@@ -2496,8 +2496,9 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
 - **Must:** `VIEW (x1,y1)-(x2,y2)` clips all pixel drawing and reads to the
   inclusive rectangle and uses its upper-left corner as the coordinate origin.
   `VIEW SCREEN` clips to the same rectangle but retains absolute coordinates.
-  The rectangle must be ordered and wholly on screen, otherwise raise Error 5
-  without changing the existing viewport. `VIEW` without arguments and `SCREEN`
+  Normalize either ordering of rectangle corners. The rectangle must be wholly
+  on screen and supplied fill/border attributes valid for the mode; otherwise
+  raise Error 5 without changing the existing viewport. `VIEW` without arguments and `SCREEN`
   reset the viewport. Optional fill and border colors draw the interior and a
   one-pixel exterior outline respectively, clipped to the physical screen.
   GET/PUT must fit entirely inside the viewport; PAINT must not cross its edges.
