@@ -216,6 +216,39 @@ The pass still declines:
 These are not semantic limitations of BBV; they are the boundary of the current
 local region and SSA rewrite.
 
+## Requirements for the next implementation slice
+
+- **Must:** preserve SSA when a copied definition reaches direct users through multiple exits,
+  including downstream reconvergence, loop-carried paths outside the region, and phi operands
+  whose use point is their incoming predecessor.
+- **Must:** admit bounded acyclic single-entry regions with internal branches and reconvergence;
+  no interior predecessor may come from outside the region. Try smaller regions first.
+- **Must:** preserve the generic context, existing code-growth limits, boundary-phi mappings,
+  and address-taken/back-edge exclusions. Every specialized copy must still prove a guard.
+- **Should:** share the SSA repair with future region-cloning passes using the existing dominance
+  frontier infrastructure, placing phis only where the logical value is live.
+- **Could:** use target/profile evidence to increase the budget, and consume further proven facts.
+- **Won't in this slice:** infer machine access alignment from pointer facts, invent alias or
+  non-null guarantees, or alter the target cost model. Those requirements remain open below.
+
+### Observable acceptance criteria
+
+- Given a repeated guard and a definition used directly on both outgoing edges, when
+  versioning runs, then each exit receives the reaching definition from its actual predecessors.
+- Given exits that later reconverge, when the definition is used there, then the iterated
+  dominance frontier supplies a valid merge, without adding phis to paths where it is dead.
+- Given a bounded diamond inside the single-entry region, when a guard at its reconvergence
+  can be proved, then the copies retain the diamond's internal phi and specialize the guard.
+- Given an external entry into an interior block, when no smaller region is profitable, then
+  versioning leaves the original CFG unchanged.
+- Given one undecided outcome, when the other is specialized, then the generic definition
+  remains available on the fallback path and all phi operands are edge-correct.
+
+The SSA update is based on the public contract of
+[LLVM SSAUpdater](https://llvm.org/doxygen/classllvm_1_1SSAUpdater.html)
+(Apache-2.0 WITH LLVM-exception), and the repository's existing Cytron-style
+dominance frontiers. Implement independently against the IR API; no external code is needed.
+
 ## Still planned
 
 - General multi-exit SSA repair, ideally as a reusable SSA updater driven by the
