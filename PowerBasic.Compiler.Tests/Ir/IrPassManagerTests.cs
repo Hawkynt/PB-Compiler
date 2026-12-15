@@ -199,7 +199,7 @@ public sealed class IrPassManagerTests {
       "integer-recovery", "storagenarrow", "mem2reg", "storagenarrow-ssa",
       "structpack", "fieldreorder", "hotcold", "aos2soa", "transpose", "arrayfusion",
       "arraycontract", "prefixscan", "ptrcompress", "cachepad", "arraypad", "arrayalign",
-      "looptemp-reuse", "overflow-version", "ownershipbatch", "unroll",
+      "looptemp-reuse", "overflow-version", "ownershipbatch", "prefix-dce", "loop-prefix", "unroll",
       "instcombine", "knownbits", "demandedbits", "sccp", "correlate", "bbversion", "ptrcheck",
       "rangefold", "specnarrow", "conversion-rangefold", "overflow-coalesce", "sroa",
       "aggregate-sroa", "storagenarrow2", "mem2reg2", "storagenarrow-ssa2", "strcow",
