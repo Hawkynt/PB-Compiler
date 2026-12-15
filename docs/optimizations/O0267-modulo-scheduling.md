@@ -57,10 +57,18 @@ including self-recurrences, and bound compile-time work.
 **Could:** improve the search heuristic and refine target resource tables using
 measurements.
 
-**Won't (O0128):** construct dependence graphs from arbitrary machine loops,
-prove memory/trap legality, allocate rotating registers, or emit the prologue,
-kernel and epilogue. The scheduling core alone does not change compiled output;
-these are separate requirements before enabling loop rewriting.
+**Must (production slice):** under native SPEED on a Pentium or later target,
+reuse O0063's guarded four-copy runtime unroll. For straight-line, pure word
+integer arithmetic, extract same-iteration SSA edges and distance-one phi edges,
+then order the four copies by absolute scheduled cycle. Keep their distinct SSA
+values (finite modulo variable expansion), original remainder/zero-trip guard,
+and post-group phi values. Decline if the order does not overlap iterations,
+violates a cloned SSA dependency, or exceeds six simultaneously live word
+values within the group. No speculative execution beyond a guarded group.
+
+**Won't (O0128):** arbitrary memory and trapping operations, rotating registers,
+or a continuously overlapped kernel across group boundaries. Those require
+additional legality proofs and general prologue/kernel/epilogue generation.
 
 ### Observable behaviour
 
@@ -96,6 +104,6 @@ number of search nodes; larger graphs decline. It does not claim optimality
 when the search budget is exhausted. Data edge latency must cover the producer's
 result latency; effect edges can instead express only ordering constraints.
 
-The tests verify the scheduling constraints on constructed graphs. Production
-loop recognition, legality proofs, register allocation and emission are not
-wired in: no emitted-code improvement or all-dialect oracle run is claimed.
+The graph tests verify scheduling constraints. Integration tests exercise the
+existing runtime unroller with a target model and verify SSA validity, guards,
+iteration order overlap, and decline for effectful bodies.
