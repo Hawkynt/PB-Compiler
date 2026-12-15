@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — weighted distance tie-break in profile-guided post-link placement |
 | **Stage** | Layout |
+| **Source** | `Emit/PostLinkLayout.cs` (`PostLinkLayoutPlanner`) |
+| **Tests** | `PowerBasic.Compiler.Tests/Emit/BranchDistanceTests.cs` |
 | **Related** | [O0035](O0035-jump-relaxation.md), [O0382](O0382-post-layout-branch-relaxation.md), [O0365](O0365-maximum-weighted-fallthrough.md) |
 
 ## The idea
@@ -38,7 +40,8 @@ wins.
 - **Should:** consider both the original and greedy chained order, then
   try a deterministic adjacent-block sweep (excluding entry) for functions
   of at most 128 blocks. Accept only strict lexicographic improvements.
-- **Could:** expose the same metric over final linked fragments to O0406.
+- **Could:** expose the same metric over final linked fragments to O0406
+  (available as `PostLinkLayoutPlanner.MeasureWeightedBranchDistance`).
 - **Won't:** solve the global combinatorial optimum, move blocks across
   functions, or introduce a new branch encoder or profile format.
 
