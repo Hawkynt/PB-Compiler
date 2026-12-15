@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Implementation and verification in progress |
+| **Status** | 🟡 Implemented for integer recurrences; execution verification pending |
 | **Stage** | Mid-end analysis |
 | **Source** | [IrTripCount.cs](../../PowerBasic.Compiler/Ir/Analysis/IrTripCount.cs), [IrScalarEvolution.cs](../../PowerBasic.Compiler/Ir/Analysis/IrScalarEvolution.cs) |
-| **Tests** | [IrTripCountTests.cs](../../PowerBasic.Compiler.Tests/Ir/IrTripCountTests.cs), [IrScalarEvolutionTests.cs](../../PowerBasic.Compiler.Tests/Ir/IrScalarEvolutionTests.cs), [LoopUnrollTests.cs](../../PowerBasic.Compiler.Tests/Ir/LoopUnrollTests.cs) |
+| **Verified by (pending CI)** | [IrTripCountTests.cs](../../PowerBasic.Compiler.Tests/Ir/IrTripCountTests.cs), [IrScalarEvolutionTests.cs](../../PowerBasic.Compiler.Tests/Ir/IrScalarEvolutionTests.cs), [LoopUnrollTests.cs](../../PowerBasic.Compiler.Tests/Ir/LoopUnrollTests.cs), [BackendDialectDifferentialTests.cs](../../PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs) |
 | **Related** | [O0007](O0007-loop-unrolling.md), [O0112](O0112-countdown-loop.md), [O0129](O0129-unroll-factor-cost-model.md), [O0016](O0016-value-fact-analysis.md) |
 
 ## Contract
@@ -32,17 +32,17 @@ the actual body count must exclude other exits.
   allowing binary search. Widen all arithmetic before subtraction or division.
 - **Must:** reuse the scalar-evolution recurrence and O0016 intervals.
   Return a symbolic expression for an invariant start/bound/step when the
-  interval proves a nonzero, correctly directed step and the final increment
+  8/16/32-bit interval proves a nonzero, correctly directed step and the final increment
   cannot wrap. For ascending inclusive bounds the expression is
   max(0, floor((bound-start)/step)+1); reverse distance and step for descending.
   Strict bounds use ceiling instead. Unknown is not zero.
-- **Must:** unrolling and counted-loop consumers share the constant query;
+- **Must:** unrolling, packed vectorization and counted-loop consumers share the constant query;
   their existing legality, budget, and early-exit guards remain independent.
 - **Should:** preserve the existing scalar-evolution constant query as a
   compatibility facade.
 - **Could:** use the symbolic expression in subsequent profitability decisions.
 - **Won't:** speculate on floating-point exactness, checked increments,
-  noncanonical or multi-exit shapes, or dynamic steps whose direction is not
+  noncanonical or multi-exit shapes, symbolic 64-bit bounds, or dynamic steps whose direction is not
   proven. No new runtime transformation is required.
 
 ## Observable behavior
@@ -53,7 +53,8 @@ increment/test oracle. Given a cycle with no failing test, then the answer is
 unknown. Given a long terminating progression, then the result does not depend
 on a simulation budget. Given proven invariant ranges, then the symbolic
 expression evaluates to the same count for each permitted input; otherwise
-the query declines. Given a BASIC program compiled with either optimizer mode,
+the query declines. The fast dialect test compares unnormalized emulator output
+in both optimizer modes. Given a BASIC program compiled with either optimizer mode,
 then its observable output remains identical to the existing dialect oracle.
 
 ## References
