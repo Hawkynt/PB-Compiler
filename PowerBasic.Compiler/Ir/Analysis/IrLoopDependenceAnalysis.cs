@@ -179,20 +179,21 @@ public static class IrLoopDependenceAnalysis {
   private static bool TryFusionAddresses(IrFunction fn, CountedLoop loop,
       out List<(IrLoopMemoryAccess Access, AffineAddress Address)> addresses) {
     addresses = [];
-    if (!TryInduction(loop, out var start, out var step))
+    if (!TryInduction(loop, out var induction))
       return false;
+    Induction[] domain = [induction];
     foreach (var access in CollectAccesses(fn, loop)) {
       if (access.Instruction is IrLoad { IsDeviceRead: true }
           || access.Instruction is IrStore { IsPackedMode13Write: true }
-          || !TryAddress(loop, access, start, step, out var address)
-          || !IsWithinStorage(fn, address, loop.Trips))
+          || !TryAddress(loop, access, domain, out var address)
+          || !IsWithinStorage(fn, address, domain))
         return false;
       addresses.Add((access, address));
     }
     return true;
   }
 
-  private static bool IsWithinStorage(IrFunction fn, AffineAddress address, long trips) {
+  private static bool IsWithinStorage(IrFunction fn, AffineAddress address, IReadOnlyList<Induction> domain) {
     var (type, count) = address.Root switch {
       IrAlloca slot when ReferenceEquals(slot.Parent, fn.Entry) => (slot.Allocated, slot.Count),
       IrGlobalVariable { HasConstantInitializer: false } global => (global.ValueType, global.Count),
@@ -201,7 +202,7 @@ public static class IrLoopDependenceAnalysis {
     if (IrAliasAnalysis.StorageBytes(type) is not { } elementBytes || count <= 0)
       return false;
     var size = (long)elementBytes * count;
-    if (!TryRange(new(address.Stride, address.Constant), trips, out var lo, out var hi))
+    if (!TryRange(new(address.Strides, address.Constant), domain, out var lo, out var hi))
       return false;
     return lo >= 0 && address.Bytes <= size && hi <= size - address.Bytes;
   }
@@ -210,17 +211,20 @@ public static class IrLoopDependenceAnalysis {
       long firstTrips, long secondTrips, long firstOffset, long secondOffset) {
     // At fused ordinal t, both bodies keep their source order. Only pairs with firstOffset+i >
     // secondOffset+j were reordered. For equal strides, solve for d=j-i directly.
+    // Fusion addresses come from single-level domains, so each has exactly one stride.
+    var firstStride = first.Strides[0];
+    var secondStride = second.Strides[0];
     var distanceLimit = firstOffset - secondOffset;
     if (firstTrips - 1 + distanceLimit <= 0)
       return false;
-    if (first.Stride == second.Stride) {
-      if (first.Stride == 0)
+    if (firstStride == secondStride) {
+      if (firstStride == 0)
         return RangesOverlap(first.Constant, first.Bytes, second.Constant, second.Bytes);
       for (var delta = 1 - first.Bytes; delta < second.Bytes; ++delta) {
         var difference = (Int128)first.Constant - second.Constant - delta;
-        if (difference % first.Stride != 0)
+        if (difference % firstStride != 0)
           continue;
-        var distance = difference / first.Stride;
+        var distance = difference / firstStride;
         if (distance >= 1 - firstTrips && distance < secondTrips && distance < distanceLimit)
           return true;
       }
@@ -236,16 +240,16 @@ public static class IrLoopDependenceAnalysis {
       var minimum = Math.Max(0, j - distanceLimit + 1);
       if (minimum >= firstTrips)
         continue;
-      var secondStart = (Int128)second.Constant + (Int128)second.Stride * j;
+      var secondStart = (Int128)second.Constant + (Int128)secondStride * j;
       for (var delta = 1 - first.Bytes; delta < second.Bytes; ++delta) {
         var difference = secondStart + delta - first.Constant;
-        if (first.Stride == 0) {
+        if (firstStride == 0) {
           if (difference == 0)
             return true;
           continue;
         }
-        if (difference % first.Stride == 0 && difference / first.Stride >= minimum
-            && difference / first.Stride < firstTrips)
+        if (difference % firstStride == 0 && difference / firstStride >= minimum
+            && difference / firstStride < firstTrips)
           return true;
       }
     }
