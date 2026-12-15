@@ -1,0 +1,162 @@
+using PowerBasic.Compiler.Ir.Analysis;
+using PowerBasic.Compiler.Semantics;
+
+namespace PowerBasic.Compiler.Ir.Passes;
+
+/// <summary>O0163 — removes unread components of a private record type from every fixed instance.</summary>
+public static class DeadFieldElimination {
+
+  private sealed record Access(IrInstruction Instruction, int Field);
+  private sealed record FieldAddress(IrGep Address, int Field);
+  private sealed record Stride(IrGep Address, IrBinary Offset);
+  private sealed record Instance(IrAlloca Slot, bool IsArray) {
+    public List<Access> Accesses { get; } = [];
+    public List<FieldAddress> Fields { get; } = [];
+    public List<Stride> Strides { get; } = [];
+  }
+
+  /// <summary>Compacts complete non-escaping type groups; returns the number of types changed.</summary>
+  public static int Run(IrModule module) {
+    ArgumentNullException.ThrowIfNull(module);
+    if (!(module.OwnsProcedureAbi || module.OwnsGlobalStorageLayout)
+        || module.ProcedureLoweringDeclines.Count != 0
+        || module.Functions.Any(f => f.HasInlineAsm || f.HasErrorHandler))
+      return 0;
+
+    var changed = 0;
+    foreach (var group in module.RecordStorage.GroupBy(p => p.Value.Layout).ToArray()) {
+      var layout = group.Key;
+      if (layout.Size <= 0 || !IsPacked(layout))
+        continue;
+      var instances = group.Select(p => new Instance(p.Key, p.Value.IsArray)).ToArray();
+      // Preflight every instance before modifying any instruction or allocation.
+      if (instances.Any(i => !Describe(i, layout)))
+        continue;
+
+      var live = new bool[layout.Fields.Count];
+      foreach (var access in instances.SelectMany(i => i.Accesses))
+        if (access.Instruction is IrLoad)
+          live[access.Field] = true;
+      if (live.All(x => x))
+        continue;
+
+      var offsets = new int[live.Length];
+      var size = 0;
+      for (var i = 0; i < live.Length; ++i) {
+        offsets[i] = size;
+        if (live[i])
+          size += layout.Fields[i].TotalSize;
+      }
+      foreach (var instance in instances)
+        Rewrite(instance, layout, live, offsets, size);
+      ++changed;
+    }
+    // Provenance is valid only for the original MIR representation.
+    module.RecordStorage.Clear();
+    return changed;
+  }
+
+  private static bool IsPacked(UdtType layout) {
+    if (layout.IsUnion || layout.ExplicitTotalSize != 0)
+      return false;
+    var offset = 0;
+    foreach (var field in layout.Fields) {
+      if (field.Offset != offset || field.Type is not ScalarType || field.ElementCount != 1
+          || field.Bounds is not null || field.TotalSize <= 0)
+        return false;
+      offset += field.TotalSize;
+    }
+    return offset == layout.Size;
+  }
+
+  private static bool Describe(Instance instance, UdtType layout) {
+    var slot = instance.Slot;
+    if (slot.Parent is null || slot.Allocated != IrType.I8 || slot.Count <= 0
+        || slot.Count % layout.Size != 0 || !instance.IsArray && slot.Count != layout.Size)
+      return false;
+    if (!instance.IsArray)
+      return DescribeRecord(instance, layout, slot);
+
+    foreach (var user in slot.Users) {
+      // This is the exact static array element address produced by ElementAddress, before
+      // address canonicalization. The flattened index remains intact, including its checks.
+      if (user is not IrGep { ElementType: null, ByteOffset: IrBinary {
+            Op: IrBinaryOp.Mul, Rhs: IrConstantInt factor } offset } gep
+          || !ReferenceEquals(gep.BasePtr, slot) || offset.Type != IrType.I32
+          || factor.Value != layout.Size || !DescribeRecord(instance, layout, gep))
+        return false;
+      instance.Strides.Add(new(gep, offset));
+    }
+    return true;
+  }
+
+  private static bool DescribeRecord(Instance instance, UdtType layout, IrValue record) {
+    foreach (var user in record.Users) {
+      if (user is IrGep { ElementType: null, ByteOffset: IrConstantInt displacement } field
+          && ReferenceEquals(field.BasePtr, record)) {
+        var index = -1;
+        for (var i = 0; i < layout.Fields.Count; ++i)
+          if (layout.Fields[i].Offset == displacement.Value) {
+            index = i;
+            break;
+          }
+        if (index < 0 || field.Users.Any(u => !DescribeAccess(instance, layout, field, u, index)))
+          return false;
+        instance.Fields.Add(new(field, index));
+      } else if (!DescribeAccess(instance, layout, record, user, 0))
+        return false;
+    }
+    return true;
+  }
+
+  private static bool DescribeAccess(Instance instance, UdtType layout, IrValue pointer,
+      IrInstruction instruction, int field) {
+    var type = instruction switch {
+      IrLoad load when ReferenceEquals(load.Pointer, pointer) && !load.IsDeviceRead => load.Type,
+      IrStore store when ReferenceEquals(store.Pointer, pointer) && !ReferenceEquals(store.Value, pointer)
+        => store.Value.Type,
+      _ => null,
+    };
+    if (type is null || IrAliasAnalysis.StorageBytes(type) != layout.Fields[field].TotalSize)
+      return false;
+    instance.Accesses.Add(new(instruction, field));
+    return true;
+  }
+
+  private static void Rewrite(Instance instance, UdtType layout, bool[] live, int[] offsets, int size) {
+    foreach (var access in instance.Accesses)
+      if (!live[access.Field])
+        access.Instruction.EraseFromParent(); // Only stores: keep value and subscript evaluation for DCE.
+
+    foreach (var field in instance.Fields)
+      if (field.Address.HasNoUsers)
+        field.Address.EraseFromParent();
+      else
+        field.Address.SetOperand(1, new IrConstantInt(field.Address.ByteOffset.Type, offsets[field.Field]));
+
+    foreach (var stride in instance.Strides) {
+      var address = stride.Address;
+      if (address.HasNoUsers) {
+        address.EraseFromParent();
+        continue;
+      }
+      var scaled = address.Parent!.InsertBefore(new IrBinary(IrBinaryOp.Mul, stride.Offset.Lhs,
+        new IrConstantInt(stride.Offset.Rhs.Type, size)), address);
+      address.SetOperand(1, scaled);
+    }
+
+    var slot = instance.Slot;
+    if (!slot.HasNoUsers) {
+      var replacement = slot.Parent!.InsertBefore(new IrAlloca(IrType.I8) {
+        Name = slot.Name,
+        Count = slot.Count / layout.Size * size,
+        IsSourceVariable = slot.IsSourceVariable,
+        AggregateScalarBytes = instance.IsArray ? [] : [.. layout.Fields
+          .Select((f, i) => (Field: f, Index: i)).Where(p => live[p.Index])
+          .Select(p => (offsets[p.Index], offsets[p.Index] + p.Field.TotalSize))],
+      }, slot);
+      slot.ReplaceAllUsesWith(replacement);
+    }
+    slot.EraseFromParent();
+  }
+}

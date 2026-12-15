@@ -186,6 +186,7 @@ public sealed partial class IrLowering {
     // block's contents visible through it, which prints a stale number rather than faulting.
     foreach (var symbol in ArraysPassedToProcedures(model))
       escapes.Add(symbol);
+    PrepareRecordLayouts(model, module, escapes);
     var main = new IrFunction("main", IrType.Void);
     module.AddFunction(main);
     try {
@@ -963,6 +964,7 @@ public sealed partial class IrLowering {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(MapType(symbol.Type)) { Name = symbol.Name });
     }
     alloca.IsSourceVariable = true;
+    this.RegisterRecordStorage(symbol, alloca);
     this._addr[symbol] = alloca;
     return alloca;
   }
