@@ -366,4 +366,35 @@ public sealed class PlanarGraphicsDosBoxTests {
       """;
     Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 4, 0, lastPage, 7, 7, 6, 0, 5, 7 }));
   }
+
+  [TestCase(1, 2, 3, 10, 0x6C, false)]
+  [TestCase(1, 2, 3, 10, 0x6C, true)]
+  [TestCase(2, 1, 1, 5, 0xA8, false)]
+  [TestCase(11, 1, 1, 5, 0xA8, true)]
+  public void GetPut_GivenASinglePlaneSprite_WhenTransferred_ThenPacksPixelsAndMasksPreset(
+      int mode, int bits, int mask, int widthInBits, int firstByte, bool isOptimized) {
+    var second = bits == 2 ? 2 : 0;
+    var source = $"""
+      SCREEN {mode}
+      DIM s%(100)
+      PSET (5,5),1
+      PSET (6,5),{second}
+      PSET (7,5),{mask}
+      PSET (9,5),1
+      PSET (5,6),{mask}
+      GET (5,5)-(9,6),s%(0)
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,s%(0);s%(1);s%(2)
+      PUT (20,20),s%(0),PSET
+      PRINT #1,POINT(20,20);POINT(21,20);POINT(22,20);POINT(24,20);POINT(20,21)
+      PUT (30,20),s%(0),PRESET
+      PRINT #1,POINT(30,20);POINT(31,20);POINT(32,20)
+      CLOSE #1
+      END
+      """;
+    var word = bits == 2 ? firstByte | 0x4000 : firstByte | 0x8000;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] {
+      widthInBits, 2, unchecked((short)word), 1, second, mask, 1, mask, mask ^ 1, mask ^ second, 0,
+    }));
+  }
 }
