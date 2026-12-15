@@ -137,7 +137,8 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses, "draw-string-specialization", DrawStringSpecialization.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strchain", StringConcatChain.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strappend", StringAppendInPlace.Run)
-    .AddModuleConservativeWhen(includeModulePasses, "strcapacity", StringCapacityHoisting.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "strcapacity",
+      module => StringCapacityHoisting.Run(module, includeCharacterFill: optimizeForSpeed))
     .AddModuleConservativeWhen(includeModulePasses, "strcmpeq", StringCompareEquality.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strempty", StringEmptinessTest.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strslice", StringSliceLength.Run)
