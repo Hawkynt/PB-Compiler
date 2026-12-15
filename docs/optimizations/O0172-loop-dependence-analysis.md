@@ -7,6 +7,41 @@
 | **Source** | `Ir/Analysis/IrLoopDependenceAnalysis.cs` |
 | **Related** | [O0171](O0171-alias-analysis.md), [O0122](O0122-loop-interchange.md), [O0123](O0123-loop-distribution.md), [O0026](O0026-auto-vectorization.md) |
 
+## Completion specification
+
+**Must:** Solve bounded single-index equations for unequal, zero and negative
+strides, retaining the existing byte-width and distance contract. Provide a
+direction-vector query for rectangular counted nests (outermost to innermost),
+including multiple independent induction variables and mixed coefficients.
+A result is complete only when all relevant memory pairs and directions have
+been decided; unsupported control, unknown roots, arithmetic wrap or exhausted
+work/output budgets must never imply independence.
+
+**Should:** Reuse the counted-loop matcher, natural-loop forest, alias and
+affine-range checks. Use interval and GCD disproval before bounded integer
+search. Use exact integer arithmetic for the solver itself.
+
+**Could:** Improve precision for very large nests through further pruning.
+
+**Won't:** Change the loop transformations, analyze triangular/variable-trip
+nests or introduce runtime alias checks in this analysis-only change.
+
+### Observable behavior
+
+- Given unequal affine strides with a bounded integer solution, when a loop
+  is analyzed, then the actual signed iteration distances and memory-order
+  kinds are reported; when there is no bounded solution, the result is complete
+  and independent.
+- Given a rectangular nest with accesses in its innermost body, when analyzed,
+  then each feasible conflict direction is oriented in original lexicographic
+  execution order, including vectors such as `(<, >)`.
+- Given overlapping multi-byte accesses, descending counters or zero
+  coefficients, when analyzed, then directions are based on iteration ordinals
+  and byte intervals, not numeric counter order or element starts.
+- Given unproved affine arithmetic, ambiguous same-iteration order, unsupported
+  nesting or exhausted analysis budget, when queried, then the analysis must
+  remain incomplete rather than report a false independence proof.
+
 ## The idea
 
 Whether two array accesses from **different iterations** can touch the same
