@@ -17,7 +17,7 @@ every input and emitted as a table. The call becomes an indexed load.
 ## Implemented integer path
 
 `LookupTableGeneration` handles one integer parameter up to 16 bits and one
-8-bit integer result. It uses `IrRangeAnalysis` at every dynamic call site and
+8-, 16-, 32- or 64-bit integer result. It uses `IrRangeAnalysis` at every dynamic call site and
 forms one contiguous union domain; the table is emitted only when that proven
 domain contains at most 256 values. An unconstrained 8-bit parameter retains the
 complete 256-pattern fallback used by the original implementation.
@@ -122,10 +122,18 @@ and index stride are preserved. Given malformed typed data, reject it at verific
 Reference: [LLVM Language Reference — array constants and GEP](https://llvm.org/docs/LangRef.html).
 Only the public IR specification is used; no implementation code is imported.
 
+## Shared compile-time interpreter
+
+**Must:** given a constant-argument call (O0025) or one of the enumerated domain
+members (O0332), when the same supported integer program executes, then use one
+interpreter with identical fixed-width arithmetic, branch, switch, phi, cast and
+callee semantics. O0025 keeps its existing 200000-step/256-frame budget; O0332
+keeps its smaller per-domain-member budget. Both fail closed for a division fault
+at the operand width, including narrow signed minimum divided by minus one.
+O0025 produces the canonical signed spelling of the integer bit pattern.
+
 ## Still planned
 
-- Wider integer result types once the IR has a target-independent typed integer
-  constant-array initializer rather than only byte blobs.
 - Floating-point tables once the evaluator can reproduce the runtime's exact FP
   semantics for arbitrary user functions; O0343 already owns its narrower
   proven-domain FP specialization path.
