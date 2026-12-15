@@ -110,6 +110,13 @@ public sealed class IrAlloca(IrType allocated) : IrInstruction(IrType.Ptr) {
   /// <summary>True when this slot represents a BASIC variable rather than lowering scaffolding.</summary>
   public bool IsSourceVariable { get; set; }
 
+  /// <summary>Half-open byte ranges of declared UDT padding (including proven nested gaps), known at lowering time.
+  /// An empty list conveys no information about gaps in arbitrary byte-backed allocations.</summary>
+  internal IReadOnlyList<(int Start, int End)> AggregatePadding { get; init; } = [];
+
+  /// <summary>Half-open ranges of independently laid-out numeric fields, including fixed arrays.
+  /// These ranges prove raw storage coverage, not the presence of any typed memory access.</summary>
+  internal IReadOnlyList<(int Start, int End)> AggregateScalarBytes { get; init; } = [];
   /// <summary>Source numeric array storage, eligible for the early O0068 coverage proof.</summary>
   internal bool IsNumericArray { get; set; }
 
