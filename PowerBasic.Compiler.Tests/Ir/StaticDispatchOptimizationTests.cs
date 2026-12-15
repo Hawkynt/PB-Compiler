@@ -100,12 +100,20 @@ public sealed class StaticDispatchOptimizationTests {
   }
 
   [Test]
-  public void StaticSearch_GivenDuplicateKeys_ThenFirstMatchSemanticsPreventRewriting() {
+  public void StaticSearch_GivenDuplicateKeys_ThenDispatchKeepsFirstMatch() {
     var module = new IrModule("test");
     var fn = BuildSearch(module, "duplicates", [1, 4, 4, 7, 9, 12, 20, 30]);
 
-    Assert.That(StaticSearchRecognition.Run(module), Is.Zero);
-    Assert.That(HasCycle(fn), Is.True, "the declined linear search must retain its counted loop");
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var dispatch = fn.AllInstructions.OfType<IrSwitch>().Single();
+    Assert.Multiple(() => {
+      Assert.That(dispatch.Cases.Count, Is.EqualTo(7));
+      Assert.That(((IrConstantInt)((IrRet)dispatch.TargetFor(4).Terminator!).Value!).Value, Is.EqualTo(1));
+      Assert.That(((IrConstantInt)((IrRet)dispatch.TargetFor(7).Terminator!).Value!).Value, Is.EqualTo(3));
+      Assert.That(((IrConstantInt)((IrRet)dispatch.TargetFor(99).Terminator!).Value!).Value, Is.EqualTo(-1));
+      Assert.That(HasCycle(fn), Is.False);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
   }
 
   [Test]
