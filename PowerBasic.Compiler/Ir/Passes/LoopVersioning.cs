@@ -66,13 +66,22 @@ public static class LoopVersioning {
   /// <summary>Versions at most one loop; the pass manager reaches further loops on its next sweep.</summary>
   public static int Run(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
+    return IrFunctionPassPipeline.RunStandalone(fn, "loopversion", Run);
+  }
+
+  /// <summary>Versions a loop using the analysis cache owned by the function pipeline.</summary>
+  public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
+    ArgumentNullException.ThrowIfNull(fn);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(fn, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
     if (fn.HasErrorHandler || fn.HasInlineAsm)
-      return 0;
+      return IrPassResult.Unchanged;
 
     foreach (var header in fn.Blocks.ToList())
-      if (Match(fn, header) is { } loop && Version(fn, loop))
-        return 1;
-    return 0;
+      if (Match(fn, header) is { } loop && Version(fn, loop, analyses))
+        return IrPassResult.Changed(1);
+    return IrPassResult.Unchanged;
   }
 
   private static Loop? Match(IrFunction fn, IrBasicBlock header) {
@@ -770,7 +779,7 @@ public static class LoopVersioning {
     return unchecked((long)((value ^ sign) - sign));
   }
 
-  private static bool Version(IrFunction fn, Loop loop) {
+  private static bool Version(IrFunction fn, Loop loop, IrAnalysisManager analyses) {
     var escaping = loop.Region
       .SelectMany(block => block.Instructions)
       .Where(value => value.Users.Any(user =>
@@ -818,8 +827,11 @@ public static class LoopVersioning {
     }
 
     ApplyMemoryFacts(loop.Memory, fastValues, chooser, fastBlocks.Values);
-    if (loop.Memory is not null)
-      SpecializeAlignment(fn, fastBlocks.Values);
+    if (loop.Memory is not null) {
+      // The chooser and cloned CFG did not exist in any previously cached analysis.
+      analyses.Invalidate(IrPreservedAnalyses.None);
+      SpecializeAlignment(analyses.Get(IrAnalyses.Alignment), fastBlocks.Values);
+    }
     return true;
   }
 
@@ -845,8 +857,7 @@ public static class LoopVersioning {
           LoopVersioningMemoryFacts.Set(clone, scope, root.Group, root.Alignment);
   }
 
-  private static void SpecializeAlignment(IrFunction fn, IEnumerable<IrBasicBlock> blocks) {
-    var alignment = new IrAnalysisManager(fn).Get(IrAnalyses.Alignment);
+  private static void SpecializeAlignment(IrAlignmentAnalysis alignment, IEnumerable<IrBasicBlock> blocks) {
     var decided = new List<(IrCmp Comparison, bool Outcome)>();
     foreach (var block in blocks)
       foreach (var comparison in block.Instructions.OfType<IrCmp>())

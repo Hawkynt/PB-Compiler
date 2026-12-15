@@ -566,4 +566,23 @@ public sealed class LoopVersioningTests {
     Assert.That(EvaluateGuard(chooser.Condition, arguments).IsZero, Is.True);
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
+  [Test]
+  public void FastMemory_GivenPreviouslyCachedDominators_ThenAlignmentUsesTheVersionedCfg() {
+    var (fn, originalLoad, _) = RuntimeAliasingLoop(checkAlignment: true);
+    var analyses = new IrAnalysisManager(fn);
+    var originalDominators = analyses.Get(IrAnalyses.Dominators);
+    var originalAlignment = analyses.Get(IrAnalyses.Alignment);
+    Assert.That(originalAlignment.MinimumAt(originalLoad.Pointer, originalLoad.Parent!), Is.EqualTo(1));
+
+    var result = LoopVersioning.Run(fn, analyses);
+    Assert.That(result.Changes, Is.EqualTo(1));
+    Assert.That(result.PreservedAnalyses.IsPreserved(IrAnalyses.Dominators), Is.False);
+    Assert.That(analyses.Get(IrAnalyses.Dominators), Is.Not.SameAs(originalDominators));
+    Assert.That(analyses.Get(IrAnalyses.Alignment), Is.Not.SameAs(originalAlignment));
+
+    var fastBody = fn.Blocks.Single(block => block.Label == "ver.fast.loop.body");
+    Assert.That(((IrCondBr)fastBody.Terminator!).Condition, Is.TypeOf<IrConstantInt>());
+    Assert.That(((IrCondBr)originalLoad.Parent!.Terminator!).Condition, Is.TypeOf<IrCmp>());
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
 }
