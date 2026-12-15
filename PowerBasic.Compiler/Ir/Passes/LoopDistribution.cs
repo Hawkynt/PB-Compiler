@@ -30,8 +30,8 @@ public static class LoopDistribution {
         || loop.Trips < _MIN_TRIPS || !loop.RunsItsFullCount(fn)
         || header.Instructions.Count != 3 || !ReferenceEquals(header.Instructions[0], loop.Counter)
         || !ReferenceEquals(header.Instructions[1], loop.Test)
-        || header.Terminator is not IrCondBr branch || !ReferenceEquals(branch.IfTrue, loop.Latch)
-        || loop.Region.Count != 2 || loop.Latch.Predecessors.Count() != 1
+        || header.Terminator is not IrCondBr branch || !HasStraightBody(loop, branch.IfTrue)
+        || loop.Latch.Predecessors.Count() != 1
         || loop.Latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, header)
         || loop.Preheader.Terminator is not IrBr || loop.Counter.IncomingBlocks.Count != 2
         || !loop.TryConstantProgression(out var start, out var step)
@@ -55,9 +55,21 @@ public static class LoopDistribution {
     return loop;
   }
 
+  private static bool HasStraightBody(CountedLoop loop, IrBasicBlock body) {
+    if (ReferenceEquals(body, loop.Latch))
+      return loop.Region.SetEquals([loop.Header, body]);
+
+    return loop.Region.SetEquals([loop.Header, body, loop.Latch])
+      && body.Predecessors.Count() == 1
+      && body.Terminator is IrBr jump && ReferenceEquals(jump.Target, loop.Latch)
+      && loop.Latch.Instructions.Count == 2;
+  }
+
+  private static IrBasicBlock BodyOf(CountedLoop loop) => ((IrCondBr)loop.Header.Terminator!).IfTrue;
+
   private static Partition? FindPartition(IrFunction fn, CountedLoop loop) {
     var next = loop.Counter.IncomingFrom(loop.Latch);
-    var body = loop.Latch.Instructions.Where(i => !i.IsTerminator && !ReferenceEquals(i, next)).ToArray();
+    var body = BodyOf(loop).Instructions.Where(i => !i.IsTerminator && !ReferenceEquals(i, next)).ToArray();
     if (body.Any(i => !IsSupported(i) || i.Users.Any(user => !body.Contains(user))))
       return null;
 
@@ -144,7 +156,10 @@ public static class LoopDistribution {
   private static void Apply(IrFunction fn, CountedLoop loop, Partition partition) {
     var next = (IrInstruction)loop.Counter.IncomingFrom(loop.Latch)!;
     var bridge = fn.CreateBlock($"distribution.{loop.Header.ProfileId}.pre");
-    var clones = IrCloner.Clone(fn, [loop.Header, loop.Latch], [],
+    var sourceBody = BodyOf(loop);
+    IrBasicBlock[] blocks = ReferenceEquals(sourceBody, loop.Latch)
+      ? [loop.Header, loop.Latch] : [loop.Header, sourceBody, loop.Latch];
+    var clones = IrCloner.Clone(fn, blocks, [],
       $"distribution.{loop.Header.ProfileId}.", out var values);
     var header = clones[loop.Header];
 
@@ -156,7 +171,7 @@ public static class LoopDistribution {
     foreach (var phi in loop.Exit.Phis)
       phi.RenameIncomingBlock(loop.Header, header);
 
-    var instructions = loop.Latch.Instructions.ToArray();
+    var instructions = sourceBody.Instructions.ToArray();
     foreach (var instruction in instructions.Reverse()) {
       if (instruction.IsTerminator || ReferenceEquals(instruction, next))
         continue;
