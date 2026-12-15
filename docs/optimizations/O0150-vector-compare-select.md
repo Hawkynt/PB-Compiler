@@ -57,7 +57,11 @@ bounds and independent lanes before replacing the loop with a DOS runtime call.
 - Two-array min/max and independent array-arm blends, zero-arm selections and
   signed wrapping absolute value, including conditional in-place negation.
 - Equality count against a constant word, with a wrapping word accumulator and
-  the original initial count. Horizontal accumulation avoids requiring POPCNT.
+  the original initial count. Lossless promotion of a word to IEEE floating point
+  for comparison against an exact, representable integer constant also qualifies
+  (for example PowerBASIC's lowering of a negative literal). Fractional,
+  non-finite and out-of-range keys are not rounded or truncated into word keys.
+  Horizontal accumulation avoids requiring POPCNT.
 - MMX/SSE2 masks and scalar remainders; supported direct operations also use
   AVX2/AVX-512. Operations needing a word mask rather than AVX-512's mask registers
   use a narrower supported encoding.

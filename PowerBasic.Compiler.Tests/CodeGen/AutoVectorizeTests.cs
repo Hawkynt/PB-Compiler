@@ -205,14 +205,19 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
-  [Test]
-  public void Execute_GivenEqualityCount_ThenReducesMasksAndPreservesInitialCountAndTail() {
-    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103,
-      body: "IF a%(i%) = -1 THEN s% = s% + 1")
-      .Replace("i% * 37 - 900", "i% MOD 3 - 1")
-      .Replace("FOR i% = 1 TO 103\n  IF", "s% = 7\nFOR i% = 1 TO 103\n  IF")
-      .Replace("s% = (s% XOR c%(i%)) + i%", "s% = s%")
-      .Replace("PRINT s%; c%(1); c%(103)", "PRINT s%; i%");
+  private static string CountSource(string optimize, string key) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize,
+    n: 103, body: $"IF a%(i%) = {key} THEN s% = s% + 1")
+    .Replace("i% * 37 - 900", "i% MOD 3 - 1")
+    .Replace("FOR i% = 1 TO 103\n  IF", "s% = 7\nFOR i% = 1 TO 103\n  IF")
+    .Replace("FOR i% = 1 TO 103\n  s% = (s% XOR c%(i%)) + i%\nNEXT\n", "")
+    .Replace("PRINT s%; c%(1); c%(103)", "PRINT s%; i%");
+
+  [TestCase("-1")]
+  [TestCase("0")]
+  [TestCase("1")]
+  [TestCase("-32768")]
+  public void Execute_GivenEqualityCount_ThenReducesMasksAndPreservesInitialCountAndTail(string key) {
+    string Source(string optimize) => CountSource(optimize, key);
     var packed = Compile(Source("SPEED"), out var generator);
     var scalar = Compile(Source("OFF"));
     Assert.That(Count(packed, 0x0F, 0x75), Is.GreaterThan(0),
@@ -221,6 +226,15 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+  [TestCase("0.5")]
+  [TestCase("32768")]
+  [TestCase("-32769")]
+  public void Compile_GivenNonWordEqualityKey_ThenDoesNotTruncateItToPackedWord(string key) {
+    Compile(CountSource("SPEED", key), out var generator);
+    Assert.That(generator.BackendModuleForTesting?.FindFunction("rt_packed16_count_eq"), Is.Null,
+      "a fractional or out-of-range key must not be rounded or truncated to a word");
+  }
+
   [TestCase("IF a%(i%) > 0 THEN c%(i%) = b%(i%) ELSE c%(i%) = 0")]
   [TestCase("IF a%(i%) < 0 THEN c%(i%) = 0 ELSE c%(i%) = b%(i%)")]
   [TestCase("IF a%(i%) = 0 THEN c%(i%) = b%(i%) ELSE c%(i%) = 0")]

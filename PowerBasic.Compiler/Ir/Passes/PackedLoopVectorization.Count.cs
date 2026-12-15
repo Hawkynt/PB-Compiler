@@ -68,6 +68,11 @@ public static partial class PackedLoopVectorization {
 
   /// <summary>Recognize a word equality, including a losslessly widened comparison against a constant.</summary>
   private static CountPredicate? MatchCountPredicate(IrCmp compare) {
+    // PB can type a negative literal as floating point, even when the array element is
+    // INTEGER. Every signed/unsigned word is exactly representable in binary32 and wider.
+    // Accept only an exact, in-range integral key; no rounding, NaNs or fractional keys.
+    if (compare.Pred is IrCmpPred.Foeq or IrCmpPred.Fone)
+      return MatchPromotedCountPredicate(compare);
     if (compare.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne))
       return null;
     var (value, constant) = compare.Rhs is IrConstantInt right ? (compare.Lhs, right)
@@ -87,6 +92,24 @@ public static partial class PackedLoopVectorization {
       return null;
     return value is IrLoad { IsDeviceRead: false, Type: { IsInteger: true, Bits: 16 } } load
       ? new(load, key) : null;
+  }
+
+  private static CountPredicate? MatchPromotedCountPredicate(IrCmp compare) {
+    var (value, constant) = compare.Rhs is IrConstantFloat right ? (compare.Lhs, right)
+      : compare.Lhs is IrConstantFloat left ? (compare.Rhs, left) : (null, null);
+    if (value is not IrCast {
+          Op: IrCastOp.SIToFP or IrCastOp.UIToFP,
+          Type: { IsIeeeFloat: true, Bits: >= 32 },
+          Value: IrLoad { IsDeviceRead: false, Type: { IsInteger: true, Bits: 16 } } load,
+        } cast
+        || constant is null || !value.Type.SameStorage(constant.Type)
+        || !constant.TryGetDoubleExact(out var key) || !double.IsFinite(key)
+        || key != Math.Truncate(key))
+      return null;
+    if (cast.Op == IrCastOp.SIToFP ? key < short.MinValue || key > short.MaxValue
+        : key < ushort.MinValue || key > ushort.MaxValue)
+      return null;
+    return new(load, unchecked((ushort)(int)key));
   }
 
   /// <summary>Follow one iteration for a fixed equality outcome, recording the phi edges taken.</summary>
@@ -119,7 +142,7 @@ public static partial class PackedLoopVectorization {
       return !constant.IsZero;
     if (value is IrCmp compare) {
       if (MatchCountPredicate(compare) is { } found && found == predicate)
-        return (compare.Pred == IrCmpPred.Eq) == equal;
+        return (compare.Pred is IrCmpPred.Eq or IrCmpPred.Foeq) == equal;
       if (compare.Pred is IrCmpPred.Eq or IrCmpPred.Ne
           && compare.Rhs is IrConstantInt { IsZero: true }
           && compare.Lhs is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt } cast
@@ -170,7 +193,9 @@ public static partial class PackedLoopVectorization {
         return false;
       if (instruction is not (IrLoad or IrGep or IrCmp or IrPhi or IrSelect
           or IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc }
-          or IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl or IrBinaryOp.Xor }))
+          or IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl or IrBinaryOp.Xor })
+          && !(instruction is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP,
+              Type: { IsIeeeFloat: true, Bits: >= 32 } } promotion && ReferenceEquals(promotion.Value, load)))
         return false;
       if (instruction.Users.Any(user => !bodies.Contains(user.Parent!)
           && !ReferenceEquals(user, counter) && !ReferenceEquals(user, accumulator)))
