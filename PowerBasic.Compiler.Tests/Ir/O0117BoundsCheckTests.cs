@@ -1,5 +1,9 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -102,6 +106,49 @@ public sealed class O0117BoundsCheckTests {
     Assert.That(BoundsCheckMotion.Run(fn), Is.EqualTo(expected ? 1 : 0));
     Assert.That(entry.Terminator, expected ? Is.TypeOf<IrCondBr>() : Is.TypeOf<IrBr>());
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void GivenCheckedBasicLoop_WhenOptimized_ThenOutputAndErrorOrderMatchFaithful(bool printBefore) {
+    var source = """
+      $ERROR BOUNDS ON
+      DECLARE SUB Walk(BYVAL x%, BYVAL n%)
+      Walk 2, 2
+      Walk 99, 0
+      PRINT "empty complete"
+      Walk 99, 2
+      PRINT "unreachable"
+      END
+      SUB Walk(BYVAL x%, BYVAL n%) NOINLINE
+        DIM a%(0 TO 9)
+        FOR i% = 1 TO n%
+          {BEFORE}
+          PRINT a%(x%) + a%(x%)
+        NEXT i%
+      END SUB
+      """.Replace("{BEFORE}", printBefore ? "PRINT \"before access\"" : "");
+
+    string Execute(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
+        "T.BAS", Dialect.Pb36), Dialect.Pb36);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var cpu = Cpu8086.Run(image, new Dictionary<string, byte[]>(), out var fault);
+      Assert.That(fault, Is.Null, "execution fault: " + fault);
+      return cpu.Output;
+    }
+
+    var faithful = Execute(false);
+    var optimized = Execute(true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful));
+      Assert.That(optimized, Does.Contain("empty complete"));
+      Assert.That(optimized, Does.Contain("RUNTIME ERROR"));
+      Assert.That(optimized, Does.Not.Contain("unreachable"));
+    });
   }
 
   private static void Guard(IrFunction fn, IrBasicBlock block, IrBasicBlock next, IrValue index) {
