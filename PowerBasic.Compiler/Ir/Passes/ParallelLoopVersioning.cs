@@ -31,7 +31,7 @@ public static class ParallelLoopVersioning {
   /// <summary>Below this many iterations the sequential loop always wins the static profitability gate.</summary>
   public const int MinimumTrips = 1024;
 
-  private sealed record Candidate(
+  internal sealed record Candidate(
     CountedLoop Loop,
     IrBasicBlock Body,
     IrBinary Next,
@@ -64,7 +64,7 @@ public static class ParallelLoopVersioning {
         shouldRun ??= GetOrCreateShouldRun(module);
         parallelFor ??= GetOrCreateParallelFor(module);
         var helper = OutlineIteration(module, candidate, ref helperOrdinal);
-        Apply(candidate, helper, shouldRun, parallelFor);
+        Apply(candidate, shouldRun, parallelFor, helper);
         ++changed;
       }
     }
@@ -72,7 +72,7 @@ public static class ParallelLoopVersioning {
     return changed;
   }
 
-  private static Candidate? TryMatch(IrFunction fn, IrBasicBlock header) {
+  internal static Candidate? TryMatch(IrFunction fn, IrBasicBlock header) {
     if (CountedLoop.Match(fn, header) is not { } loop
         || !loop.Counter.Type.IsInteger
         || !loop.Counter.Type.Signed
@@ -177,11 +177,11 @@ public static class ParallelLoopVersioning {
     return helper;
   }
 
-  private static void Apply(
+  internal static void Apply(
       Candidate candidate,
-      IrFunction helper,
       IrFunction shouldRun,
-      IrFunction parallelFor) {
+      IrFunction parallelFor,
+      params IrFunction[] helpers) {
     var loop = candidate.Loop;
     var preheader = loop.Preheader;
     preheader.Terminator!.EraseFromParent();
@@ -196,12 +196,12 @@ public static class ParallelLoopVersioning {
       new IrConstantInt(IrType.I64, Signed(candidate.Start)),
       new IrConstantInt(IrType.I64, Signed(candidate.Step)),
       trips,
-      helper,
+      .. helpers,
     ]));
     parallel.Append(new IrBr(loop.Exit));
   }
 
-  private static IrFunction GetOrCreateShouldRun(IrModule module)
+  internal static IrFunction GetOrCreateShouldRun(IrModule module)
     => module.FindFunction("rt_parallel_should_run") ?? module.AddFunction(new IrFunction(
       "rt_parallel_should_run",
       IrType.I32,
