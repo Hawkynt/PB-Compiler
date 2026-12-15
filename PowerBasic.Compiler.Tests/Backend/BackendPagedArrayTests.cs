@@ -138,7 +138,7 @@ public sealed class BackendPagedArrayTests {
   public void Execute_GivenRankTwoMemoryArray_WhenCrossingPagesAndSegments_ThenValuesAndBoundsSurvive(
       string storage, bool optimize) {
     var source = $"""
-      DIM {{storage}} a(1 TO 4096, 4 TO 8) AS LONG
+      DIM {storage} a(1 TO 4096, 4 TO 8) AS LONG
       a(1, 4) = 11
       a(4096, 4) = 22
       a(1, 5) = 33
@@ -181,26 +181,26 @@ public sealed class BackendPagedArrayTests {
   [TestCase(false)]
   [TestCase(true)]
   public void Execute_GivenMultidimensionalRecordField_WhenIndexed_ThenAdjacentFieldsStayIntact(bool paged) {
-    var declaration = paged ? "DIM EMS records(1 TO 2000) AS Box" : "DIM record AS Box";
-    var record = paged ? "records(1500)" : "record";
+    var declaration = paged ? "DIM EMS records(1 TO 2000) AS Box" : "DIM item AS Box";
+    var record = paged ? "records(1500)" : "item";
     var source = $"""
       TYPE Box
         Head AS INTEGER
         Cells(-1 TO 1, 4 TO 5) AS INTEGER
         Tail AS INTEGER
       END TYPE
-      {{declaration}}
-      {{record}}.Head = 11
-      {{record}}.Tail = 22
-      {{record}}.Cells(-1, 4) = 33
-      {{record}}.Cells(1, 4) = 44
-      {{record}}.Cells(-1, 5) = 55
+      {declaration}
+      {record}.Head = 11
+      {record}.Tail = 22
+      {record}.Cells(-1, 4) = 33
+      {record}.Cells(1, 4) = 44
+      {record}.Cells(-1, 5) = 55
       i% = 1
       j% = 5
-      {{record}}.Cells(i%, j%) = 66
-      PRINT {{record}}.Head; {{record}}.Tail
-      PRINT {{record}}.Cells(-1, 4); {{record}}.Cells(1, 4); {{record}}.Cells(-1, 5)
-      PRINT {{record}}.Cells(i%, j%); {{record}}.Cells(0, 5)
+      {record}.Cells(i%, j%) = 66
+      PRINT {record}.Head; {record}.Tail
+      PRINT {record}.Cells(-1, 4); {record}.Cells(1, 4); {record}.Cells(-1, 5)
+      PRINT {record}.Cells(i%, j%); {record}.Cells(0, 5)
       """;
     var generator = new CodeGenerator(Bind(source)) { Optimize = true };
     var image = generator.EmitExecutable();
