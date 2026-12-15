@@ -54,4 +54,50 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
   }
+
+  private static readonly Dialect[] _longDialects = _allDialects
+    .Where(dialect => DialectFacts.IsAvailable(LanguageFeature.LongType, dialect)).ToArray();
+
+  private const string _narrowingProgram = """
+    10 DIM A&(63)
+    20 A&(0) = -32769
+    30 A&(1) = -32768
+    40 A&(2) = -1
+    50 A&(3) = 0
+    60 A&(4) = 1
+    70 A&(5) = 32767
+    80 A&(6) = 32768
+    90 A&(7) = 65536
+    100 FOR I% = 0 TO 63
+    110 P& = A&(I%) * 101
+    120 PRINT P&
+    130 NEXT I%
+    140 END
+    """;
+
+  [TestCaseSource(nameof(_longDialects))]
+  public void Run_GivenWideArrayElements_ThenSpeedAndGenericProductsAgree(Dialect dialect) {
+    string Execute(bool optimize, bool speed) {
+      var model = Binder.Bind(
+        Parser.Parse(Lexer.Tokenize(_narrowingProgram, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = speed };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, "emit: " + string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var baseline = Execute(false, false);
+    Assert.That(Execute(true, false), Is.EqualTo(baseline));
+    Assert.That(Execute(true, true), Is.EqualTo(baseline));
+
+    long[] input = [-32769, -32768, -1, 0, 1, 32767, 32768, 65536];
+    var expected = input.Select(value => value * 101).Concat(Enumerable.Repeat(0L, 56));
+    var values = baseline.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+      .Select(value => long.Parse(value, System.Globalization.CultureInfo.InvariantCulture));
+    Assert.That(values, Is.EqualTo(expected));
+  }
 }
