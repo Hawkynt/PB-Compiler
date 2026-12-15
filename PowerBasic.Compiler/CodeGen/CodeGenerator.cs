@@ -28,6 +28,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   private readonly List<(Label Slot, IrFloat80 Value)> _float80Constants = [];
   private Label _scratch = null!;
   private List<Action>? _shutdownFragments;
+  private HashSet<string>? _shutdownFunctions;
   private Action<Action>? ShutdownFragmentSink => this._shutdownFragments is { } fragments ? fragments.Add : null;
 
   // current frame (main or procedure)
@@ -193,6 +194,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // back end could be asked anything.
     var standalone = this.Optimize && !this._allowExternalCalls && !this._isUnit;
     this._shutdownFragments = standalone && this._softwareX87Engine is null ? [] : null;
+    this._shutdownFunctions = this._shutdownFragments is null ? null : this.PlanShutdownFunctions();
     asm.EnableSchedule = standalone && this.OptimizeSpeed;
     asm.EnablePeephole = standalone && !asm.EnableSchedule;
     // jump threading composes with either pass: a pure fixup rewrite over the final stream,
@@ -327,6 +329,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         // Emit only the runtime reachable before entering shutdown. The exit itself remains cold.
         var emitted = trimmedSections.Where(name => name != "exit").ToHashSet(StringComparer.OrdinalIgnoreCase);
         this._rt.EmitProcedures(asm, emitted.Contains);
+        // A whole shutdown helper uses ordinary function emission inside the shutdown region.
+        // Do not recursively enqueue its blocks or its own definition while draining this list.
+        this._shutdownFragments = null;
+        this._shutdownFunctions = null;
         foreach (var emit in fragments)
           emit();
         fragments.Clear();

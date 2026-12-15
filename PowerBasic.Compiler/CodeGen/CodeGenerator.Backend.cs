@@ -4,6 +4,7 @@ using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.Targets;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax.Ast;
 
@@ -1226,9 +1227,39 @@ public sealed partial class CodeGenerator {
     }
   }
 
+  private HashSet<string> PlanShutdownFunctions() {
+    if (this._backendModule is not { OwnsProcedureAbi: true } module || this._backendMain is null)
+      return [];
+    var products = new List<IrMachineFunction> { this._backendMain };
+    products.AddRange(this.BackendProcs().Values.Select(item => item.Machine));
+    if (this._backendGenerated is { } generated)
+      products.AddRange(generated.Values.Select(item => item.MachineProduct));
+    if (this._backendSemanticMerges is { } helpers)
+      products.AddRange(helpers.Values.Select(item => item.MachineProduct));
+    if (products.Any(product => product.Source.HasInlineAsm || product.Source.HasErrorHandler
+          || product.Source.AddressTakenBlocks().Count != 0))
+      return [];
+
+    var graph = IrCallGraph.Build(module);
+    if (products.Any(product => graph.HasIndirectCallsFrom(product.Source)))
+      return [];
+    var visible = products.Where(product => graph.IsFullyVisible(product.Source))
+      .Select(product => product.Function.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    return ShutdownCodeIsolation.PlanFunctions(products.Select(product => product.Function).ToArray(), visible);
+  }
+
+  private bool TryDeferShutdownFunction(string name, Action emit) {
+    if (this._shutdownFragments is not { } fragments || this._shutdownFunctions?.Contains(name) != true)
+      return false;
+    fragments.Add(emit);
+    return true;
+  }
+
   /// <summary>Emits a back-end-compiled function, eliding its BP frame only when O0070's IR and final-machine proofs both hold.</summary>
   private void EmitBackendFunction(ProcedureSymbol proc) {
     var (machine, elideFrame) = this.BackendProcs()[proc];
+    if (this.TryDeferShutdownFunction(machine.Function.Name, () => this.EmitBackendFunction(proc)))
+      return;
     var asm = this._asm;
     var paramBytes = this.LayoutFrame(proc);       // assigns each parameter its [BP+offset]
     if (this.Optimize && this.Cpu486)

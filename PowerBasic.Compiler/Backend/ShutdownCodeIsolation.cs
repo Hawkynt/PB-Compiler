@@ -90,6 +90,67 @@ internal static class ShutdownCodeIsolation {
     return cold;
   }
 
+  /// <summary>
+  /// A helper is cold only if a shutdown call reaches it and no ordinary call (or unknown root)
+  /// reaches it. Once a whole helper is cold, all of its outgoing calls are shutdown calls too.
+  /// </summary>
+  internal static HashSet<string> PlanFunctions(IReadOnlyList<X86MachineFunction> functions,
+      IReadOnlySet<string> visible) {
+    var cold = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var byName = functions.ToDictionary(function => function.Name, StringComparer.OrdinalIgnoreCase);
+    if (!byName.ContainsKey("main"))
+      return cold;
+
+    var edges = new Dictionary<string, List<(string Target, bool IsCold)>>(StringComparer.OrdinalIgnoreCase);
+    var incoming = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var opaque = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var function in functions) {
+      var localCold = PlanMachine(function, function.Name.Equals("main", StringComparison.OrdinalIgnoreCase));
+      var outgoing = new List<(string Target, bool IsCold)>();
+      edges.Add(function.Name, outgoing);
+      foreach (var block in function.Blocks)
+        foreach (var instruction in block.Instructions) {
+          if (instruction.Opcode == MOpcode.CallFar || instruction.Opcode == MOpcode.InlineAsm
+              || instruction.Opcode == MOpcode.Call && instruction.Operands.FirstOrDefault() is not MOperand.LabelRef)
+            return cold;
+          if (instruction.Opcode is MOpcode.Jmp or MOpcode.Jcc or MOpcode.JmpIndexed)
+            continue;
+          foreach (var operand in instruction.Operands.OfType<MOperand.LabelRef>()) {
+            if (operand.Name.StartsWith("thk_", StringComparison.Ordinal))
+              return cold;
+            if (!byName.ContainsKey(operand.Name))
+              continue;
+            if (instruction.Opcode == MOpcode.Call && ReferenceEquals(instruction.Operands[0], operand)
+                || instruction.Opcode == MOpcode.Ret && instruction.Operands is [MOperand.LabelRef, MOperand.Immediate]) {
+              outgoing.Add((operand.Name, localCold.Contains(block)));
+              incoming.Add(operand.Name);
+            } else
+              opaque.Add(operand.Name);
+          }
+        }
+    }
+
+    var warm = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var pending = new Stack<string>(functions.Select(function => function.Name)
+      .Where(name => name.Equals("main", StringComparison.OrdinalIgnoreCase)
+        || !visible.Contains(name) || !incoming.Contains(name) || opaque.Contains(name)));
+    while (pending.TryPop(out var name))
+      if (warm.Add(name))
+        foreach (var edge in edges[name])
+          if (!edge.IsCold)
+            pending.Push(edge.Target);
+
+    foreach (var name in warm)
+      foreach (var edge in edges[name])
+        if (edge.IsCold)
+          pending.Push(edge.Target);
+    while (pending.TryPop(out var name))
+      if (!warm.Contains(name) && visible.Contains(name) && cold.Add(name))
+        foreach (var edge in edges[name])
+          pending.Push(edge.Target);
+    return cold;
+  }
+
   private static bool IsMachineExit(MBlock block, bool isMain)
     => block.Instructions is [.., { Opcode: MOpcode.Ret, Operands: [] }]
        && (isMain || block.Instructions.Any(instruction => instruction is
