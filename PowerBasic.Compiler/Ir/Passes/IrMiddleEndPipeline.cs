@@ -289,9 +289,14 @@ public static class IrMiddleEndPipeline {
       : Legalize();
 
     if (parallelLoops) {
-      foreach (var function in module.Functions)
-        if (!function.IsDeclaration)
-          Mem2Reg.Run(function);
+      foreach (var function in module.Functions) {
+        if (function.IsDeclaration)
+          continue;
+        Mem2Reg.Run(function);
+        // FOR lowering separates the iteration body and the increment. The hosted
+        // dependence consumers require the canonical straight-line latch.
+        SimplifyCfg.Run(function);
+      }
       ParallelPrefixScan.RunHosted(module);
       ParallelLoopVersioning.Run(module);
     }
