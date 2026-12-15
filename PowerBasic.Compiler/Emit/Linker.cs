@@ -117,9 +117,14 @@ public sealed class Linker {
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
     if (this._postLinkProfile is { } profile) {
       var rewritten = new List<PbuFile>(participating.Count);
+      var nextCodeBase = 0u;
       foreach (var unit in participating) {
+        nextCodeBase = checked((nextCodeBase + 1) & ~1u);
         var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
-        rewritten.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
+        var placed = layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts);
+        placed = PageBoundaryOutlining.Run(placed, profile, nextCodeBase);
+        rewritten.Add(placed);
+        nextCodeBase = checked(nextCodeBase + (uint)placed.Code.Length);
       }
       participating = rewritten;
       bySensitive.Clear();

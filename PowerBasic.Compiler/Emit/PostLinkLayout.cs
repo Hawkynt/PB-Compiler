@@ -32,6 +32,18 @@ public sealed class PostLinkProfile {
   private readonly Dictionary<PostLinkBlockId, ulong> _blocks = [];
   private readonly Dictionary<PostLinkEdgeId, ulong> _edges = [];
 
+  /// <summary>
+  /// Image-relative boundary size for O0400. DOS uses a 64 KiB segment, not virtual-memory pages;
+  /// a paged, page-aligned host may explicitly supply its code-page size instead.
+  /// </summary>
+  public uint CodePageSize {
+    get;
+    init {
+      ArgumentOutOfRangeException.ThrowIfZero(value);
+      field = value;
+    }
+  } = 65536;
+
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;
 
