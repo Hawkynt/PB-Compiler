@@ -105,7 +105,11 @@ public static class LoopInterchange {
         || !LatchIsControlOnly(outer.Latch, outerNext)
         || !ReferenceEquals(innerNext.Parent, inner.Latch)
         || inner.Latch.Terminator is not IrBr innerBack
-        || !ReferenceEquals(innerBack.Target, inner.Header))
+        || !ReferenceEquals(innerBack.Target, inner.Header)
+        || outer.Test.Users.Any(user => !ReferenceEquals(user, outerBranch))
+        || inner.Test.Users.Any(user => !ReferenceEquals(user, innerBranch))
+        || outerNext.Users.Any(user => !ReferenceEquals(user, outer.Counter))
+        || innerNext.Users.Any(user => !ReferenceEquals(user, inner.Counter)))
       return null;
 
     if (!TryClassifyCarriedValues(outer, inner, out var carriers))
@@ -217,23 +221,39 @@ public static class LoopInterchange {
         carriers.Add(phi);
         continue;
       }
-      if (!TryClosedReduction(phi, outer, inner, out var accumulator) || !recognizedInner.Add(accumulator))
+      if (!TryClosedCarriedValue(phi, outer, inner, out var accumulator) || !recognizedInner.Add(accumulator))
         return false;
     }
     return recognizedInner.SetEquals(inner.Header.Phis);
   }
 
-  private static bool TryClosedReduction(
+  private static bool TryClosedCarriedValue(
       IrPhi outerPhi, CountedLoop outer, CountedLoop inner, out IrPhi innerPhi) {
     innerPhi = null!;
-    if (!outerPhi.Type.IsInteger || outerPhi.IncomingBlocks.Count != 2
+    if (outerPhi.IncomingBlocks.Count != 2
         || outerPhi.IncomingFrom(outer.Latch) is not IrPhi accumulator
         || ReferenceEquals(accumulator, inner.Counter)
         || !ReferenceEquals(accumulator.Parent, inner.Header)
         || !Equals(accumulator.Type, outerPhi.Type)
         || accumulator.IncomingBlocks.Count != 2
         || !ReferenceEquals(accumulator.IncomingFrom(inner.Preheader), outerPhi)
-        || accumulator.IncomingFrom(inner.Latch) is not IrBinary update
+        || accumulator.IncomingFrom(inner.Latch) is not { } value
+        || outerPhi.Users.Any(user => !ReferenceEquals(user, accumulator)
+          && (user.Parent is not { } parent || outer.Region.Contains(parent))))
+      return false;
+
+    // A last-value carrier is overwritten each iteration and only its completed value is used.
+    // Both traversals end at the same tuple of a nonempty rectangular iteration space.
+    if (!accumulator.Users.All(user => ReferenceEquals(user, outerPhi))
+        && !IsClosedReduction(accumulator, outerPhi, inner, value))
+      return false;
+
+    innerPhi = accumulator;
+    return true;
+  }
+
+  private static bool IsClosedReduction(IrPhi accumulator, IrPhi outerPhi, CountedLoop inner, IrValue value) {
+    if (!accumulator.Type.IsInteger || value is not IrBinary update
         || update.Op is not (IrBinaryOp.Add or IrBinaryOp.Mul or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor)
         || !Equals(update.Type, accumulator.Type)
         || ReferenceEquals(update.Lhs, accumulator) == ReferenceEquals(update.Rhs, accumulator)
@@ -242,14 +262,8 @@ public static class LoopInterchange {
 
     // No intermediate accumulator may influence the set of terms, addresses, branch conditions,
     // or an observable result. The enclosing phi alone denotes the completed reduction.
-    if (outerPhi.Users.Any(user => !ReferenceEquals(user, accumulator)
-          && (user.Parent is not { } parent || outer.Region.Contains(parent)))
-        || accumulator.Users.Any(user => !ReferenceEquals(user, update) && !ReferenceEquals(user, outerPhi))
-        || update.Users.Any(user => !ReferenceEquals(user, accumulator)))
-      return false;
-
-    innerPhi = accumulator;
-    return true;
+    return accumulator.Users.All(user => ReferenceEquals(user, update) || ReferenceEquals(user, outerPhi))
+      && update.Users.All(user => ReferenceEquals(user, accumulator));
   }
 
   private static bool IsInnerExitCarrier(IrPhi phi, CountedLoop outer, CountedLoop inner) {
