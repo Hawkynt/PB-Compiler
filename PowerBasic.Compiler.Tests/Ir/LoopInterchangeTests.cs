@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 
@@ -182,6 +183,24 @@ public sealed class LoopInterchangeTests {
     Assert.That(LoopInterchange.Run(fixture.Fn), Is.EqualTo(1));
     Assert.That(result.Value, Is.SameAs(accumulator));
     Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [Test]
+  public void Nest_GivenBothStridesConsumeACacheLine_ThenTargetCostDeclinesTheSwap() {
+    var targetless = CreateNest(outerCoefficient: 64, innerCoefficient: 128, outerTrips: 2, innerTrips: 2);
+    var cached = CreateNest(outerCoefficient: 64, innerCoefficient: 128, outerTrips: 2, innerTrips: 2);
+    var target = new TargetCost(CpuTier.P6, CostObjective.Speed);
+
+    Assert.That(LoopInterchange.Run(targetless.Fn), Is.EqualTo(1));
+    Assert.That(LoopInterchange.Run(cached.Fn, target), Is.Zero);
+    Assert.That(IrVerifier.Verify(cached.Fn), Is.Empty);
+  }
+
+  [Test]
+  public void TargetCost_GivenPackedWidth_ThenContiguousAccessGetsTheLaneDiscount() {
+    var target = new TargetCost(CpuTier.P6, CostObjective.Speed);
+    Assert.That(target.LoopAccessCost(2, 2, 16), Is.LessThan(target.LoopAccessCost(2, 2, 0)));
+    Assert.That(target.LoopAccessCost(4, 2, 16), Is.EqualTo(target.LoopAccessCost(4, 2, 0)));
   }
 
   [Test]
