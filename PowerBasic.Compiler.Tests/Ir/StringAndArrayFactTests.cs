@@ -254,6 +254,46 @@ public sealed class StringAndArrayFactTests {
     });
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Element_GivenErasedStaticArray_ThenOnlyCoveredBytesAreZero(bool partial) {
+    var module = new IrModule("test");
+    var memset = module.AddFunction(new IrFunction("llvm.memset.p0.i32", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I8, 1),
+        new IrArgument(IrType.I32, 2), new IrArgument(IrType.I1, 3)]));
+    var function = module.AddFunction(new IrFunction("main", IrType.I32));
+    var entry = function.CreateBlock("entry");
+    var array = entry.Append(new IrAlloca(IrType.I32) { Count = 4 });
+    var element = entry.Append(new IrGep(array, new IrConstantInt(IrType.I32, 2), IrType.I32));
+    entry.Append(new IrCall(IrType.Void, memset, [array, new IrConstantInt(IrType.I8, 0),
+      new IrConstantInt(IrType.I32, partial ? 9 : 16), new IrConstantInt(IrType.I1, 0)]));
+    var load = entry.Append(new IrLoad(IrType.I32, element));
+    entry.Append(new IrRet(load));
+
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Arrays);
+    Assert.That(facts.ElementRange(load), Is.EqualTo(partial ? ValueRange.OfType(IrType.I32) : ValueRange.Of(0)));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Bounds_GivenAllocationAfterDescriptorStores_ThenPrivateBoundsSurviveAllocation() {
+    var module = new IrModule("test");
+    var allocator = module.AddFunction(new IrFunction("rt_arr_alloc", IrType.FarPtr, [new IrArgument(IrType.I32, 0)]));
+    var function = module.AddFunction(new IrFunction("main", IrType.Void));
+    var entry = function.CreateBlock("entry");
+    var lower = entry.Append(new IrAlloca(IrType.I32));
+    var extent = entry.Append(new IrAlloca(IrType.I32));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I32, -2), lower));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I32, 5), extent));
+    entry.Append(new IrCall(IrType.FarPtr, allocator, [new IrConstantInt(IrType.I32, 20)]));
+    var lo = entry.Append(new IrLoad(IrType.I32, lower));
+    var size = entry.Append(new IrLoad(IrType.I32, extent));
+    entry.Append(new IrRet());
+
+    Assert.That(new IrAnalysisManager(function).Get(IrAnalyses.Arrays).DimensionBounds(lo, size),
+      Is.EqualTo(new ValueRange(-2, 2)));
+  }
+
   [TestCase("rt_arr_alloc", true)]
   [TestCase("rt_arr_alloc_nz", false)]
   public void Element_GivenFreshAllocation_ThenOnlyZeroingAllocatorProvesZero(string name, bool zeroed) {
