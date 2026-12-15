@@ -97,7 +97,7 @@ public static partial class X86NativeCompiler {
 
       foreach (var (global, label) in this._globals) {
         var size = this.SizeOf(global.ValueType) * global.Count;
-        if (global.Bytes is null && global.FloatingValues is null) {
+        if (!global.HasConstantInitializer) {
           this._asm.Reserve(label, Math.Max(size, 1), 16);
           continue;
         }
@@ -105,6 +105,8 @@ public static partial class X86NativeCompiler {
         if (global.FloatingValues is { } floats)
           for (var i = 0; i < floats.Length; ++i)
             FloatBytes(global.ValueType, floats[i]).CopyTo(bytes, i * this.SizeOf(global.ValueType));
+        else if (global.IntegerValues is not null)
+          global.GetIntegerInitializerLittleEndian().CopyTo(bytes, 0);
         else
           global.Bytes!.CopyTo(bytes, 0);
         this._asm.DataBytes(label, bytes, 16);

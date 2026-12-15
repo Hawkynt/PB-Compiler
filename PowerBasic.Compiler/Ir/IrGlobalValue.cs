@@ -33,9 +33,30 @@ public sealed class IrGlobalVariable(string name, IrType valueType) : IrGlobalVa
   /// </summary>
   public double[]? FloatingValues { get; init; }
 
+  /// <summary>Target-independent integer initializer bit patterns, one per element.</summary>
+  public long[]? IntegerValues { get; init; }
+
+  /// <summary>Whether the integer initializer agrees with the global's storage shape.</summary>
+  public bool HasValidIntegerInitializer => this.IntegerValues is not { } values
+    || this.ValueType.IsInteger && this.ValueType.Bits is 8 or 16 or 32 or 64
+       && this.Count > 0 && values.Length == this.Count && this.Bytes is null && this.FloatingValues is null
+       && !this.IsZeroInitialized;
+
+  /// <summary>Serializes typed integer data for a little-endian machine backend, not for hosted IR.</summary>
+  public byte[] GetIntegerInitializerLittleEndian() {
+    if (this.IntegerValues is not { } values || !this.HasValidIntegerInitializer)
+      throw new InvalidOperationException($"global '{this.Name}' has no valid integer initializer");
+    var width = this.ValueType.Bits / 8;
+    var bytes = new byte[checked(values.Length * width)];
+    for (var i = 0; i < values.Length; ++i)
+      for (var j = 0; j < width; ++j)
+        bytes[i * width + j] = unchecked((byte)((ulong)values[i] >> (j * 8)));
+    return bytes;
+  }
+
   /// <summary>Element count: greater than one for an array global (a module-level <c>DIM</c>).</summary>
   public int Count { get; init; } = 1;
 
   /// <summary>Whether this global carries an explicit constant initializer rather than BSS storage.</summary>
-  public bool HasConstantInitializer => this.Bytes is not null || this.FloatingValues is not null;
+  public bool HasConstantInitializer => this.Bytes is not null || this.FloatingValues is not null || this.IntegerValues is not null;
 }

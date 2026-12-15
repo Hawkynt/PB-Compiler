@@ -223,7 +223,7 @@ public static partial class Mos6502Compiler {
         + this._globals.Keys.Where(IsUninitialized).Sum(global => SizeOf(global.ValueType) * global.Count)
         + this._stagingBytes;
 
-    private static bool IsUninitialized(IrGlobalVariable global) => global.Bytes is null && global.FloatingValues is null;
+    private static bool IsUninitialized(IrGlobalVariable global) => !global.HasConstantInitializer;
 
     private static byte[] InitialBytes(IrGlobalVariable global) {
       var size = SizeOf(global.ValueType) * global.Count;
@@ -234,6 +234,8 @@ public static partial class Mos6502Compiler {
         for (var i = 0; i < floats.Length; ++i)
           (global.ValueType.Bits == 32 ? BitConverter.GetBytes((float)floats[i]) : BitConverter.GetBytes(floats[i]))
             .CopyTo(bytes, i * SizeOf(global.ValueType));
+      } else if (global.IntegerValues is not null) {
+        global.GetIntegerInitializerLittleEndian().CopyTo(bytes, 0);
       } else {
         global.Bytes!.CopyTo(bytes, 0);
       }

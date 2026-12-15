@@ -18,7 +18,7 @@ public sealed class IrPrinter {
     var sb = new StringBuilder();
     foreach (var g in module.Globals)
       sb.Append('@').Append(g.Name)
-        .Append(g.Bytes is { } bytes ? $" = constant [{bytes.Length} x i8]" : $" = global {g.ValueType}{(g.IsZeroInitialized ? " zeroinitializer" : "")}")
+        .Append(g.Bytes is { } bytes ? $" = constant [{bytes.Length} x i8]" : g.IntegerValues is not null ? $" = constant [{g.Count} x {g.ValueType}]" : $" = global {g.ValueType}{(g.IsZeroInitialized ? " zeroinitializer" : "")}")
         .Append('\n');
     if (module.Globals.Count > 0)
       sb.Append('\n');

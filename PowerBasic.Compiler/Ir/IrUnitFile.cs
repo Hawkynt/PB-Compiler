@@ -25,7 +25,7 @@ namespace PowerBasic.Compiler.Ir;
 public static class IrUnitFile {
 
   private static ReadOnlySpan<byte> Magic => "PBIRUNIT"u8;
-  private const int Version = 3;
+  private const int Version = 4;
 
   private enum Ref : byte { Instruction, Argument, Global, Function, Int, Float, Null, BlockAddress, FarEntry, Undef }
 
@@ -165,6 +165,14 @@ public static class IrUnitFile {
           w.Write(values.Length);
           foreach (var value in values)
             w.Write(value);
+        }
+        if (!global.HasValidIntegerInitializer)
+          throw new InvalidDataException($"global '{global.Name}' has an invalid integer initializer");
+        w.Write(global.IntegerValues is not null);
+        if (global.IntegerValues is { } integers) {
+          w.Write(integers.Length);
+          foreach (var integer in integers)
+            w.Write(integer);
         }
       }
 
@@ -397,8 +405,19 @@ public static class IrUnitFile {
           for (var j = 0; j < values.Length; ++j)
             values[j] = r.ReadDouble();
         }
+        long[]? integers = null;
+        if (version >= 4 && r.ReadBoolean()) {
+          var length = r.ReadInt32();
+          if (length <= 0 || length != count || !type.IsInteger || type.Bits is not (8 or 16 or 32 or 64)
+              || zero || bytes is not null || values is not null
+              || (long)length * sizeof(long) > r.BaseStream.Length - r.BaseStream.Position)
+            throw new InvalidDataException($"global '{globalName}' has an invalid integer initializer");
+          integers = new long[length];
+          for (var j = 0; j < length; ++j)
+            integers[j] = r.ReadInt64();
+        }
         this._globals.Add(module.AddGlobal(new IrGlobalVariable(globalName, type) {
-          IsZeroInitialized = zero, Count = count, Bytes = bytes, FloatingValues = values,
+          IsZeroInitialized = zero, Count = count, Bytes = bytes, FloatingValues = values, IntegerValues = integers,
         }));
       }
 
