@@ -50,6 +50,117 @@ public sealed class JumpTableCompressionTests {
     });
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Select_GivenAdjacentSwitches_WhenCasesRejoin_ThenDefaultMustNotReachSecondDispatch(bool defaultRejoins) {
+    var subject = new IrArgument(IrType.I16, 0, "subject");
+    var fn = new IrFunction("AdjacentDispatch", IrType.Void, [subject]);
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var fallback = fn.CreateBlock("fallback");
+    var second = fn.CreateBlock("second");
+    var done = fn.CreateBlock("done");
+    new IrBuilder(left).Br(second);
+    new IrBuilder(right).Br(second);
+    if (defaultRejoins)
+      new IrBuilder(fallback).Br(second);
+    else
+      new IrBuilder(fallback).Ret();
+    new IrBuilder(done).Ret();
+
+    var outer = new IrSwitch(subject, fallback);
+    var inner = new IrSwitch(subject, done);
+    for (var value = -4; value <= 3; ++value) {
+      outer.AddCase(value, value < 0 ? left : right);
+      var arm = fn.CreateBlock($"arm{value + 4}");
+      inner.AddCase(value, arm);
+      new IrBuilder(arm).Ret();
+    }
+    entry.Append(outer);
+    second.Append(inner);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+
+    var machine = InstructionSelector.TrySelect(fn, new SelectionTarget(Optimize: true, OptimizeSpeed: true));
+    Assert.That(machine, Is.Not.Null);
+    var instructions = machine!.Blocks.Single(block => block.Label == second.Label).Instructions;
+    Assert.Multiple(() => {
+      Assert.That(instructions.Any(i => i.Opcode == MOpcode.JmpIndexed), Is.True);
+      Assert.That(instructions.Count(i => i.Opcode == MOpcode.Cmp), Is.EqualTo(defaultRejoins ? 1 : 0));
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Select_GivenUnsignedHighBitCases_WhenNested_ThenSignedTableCoordinatesAreProven(bool wide) {
+    var type = wide ? IrType.U32 : IrType.U16;
+    var subject = new IrArgument(type, 0, "subject");
+    var fn = new IrFunction("UnsignedDispatch", IrType.Void, [subject]);
+    var entry = fn.CreateBlock("entry");
+    var nested = fn.CreateBlock("nested");
+    var fallback = fn.CreateBlock("fallback");
+    new IrBuilder(fallback).Ret();
+    var outer = new IrSwitch(subject, fallback);
+    var inner = new IrSwitch(subject, fallback);
+    var limit = 1L << type.Bits;
+    for (var value = limit - 4; value < limit; ++value) {
+      outer.AddCase(value, nested);
+      var arm = fn.CreateBlock($"arm{value}");
+      inner.AddCase(value, arm);
+      new IrBuilder(arm).Ret();
+    }
+    entry.Append(outer);
+    nested.Append(inner);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+
+    var machine = InstructionSelector.TrySelect(fn, new SelectionTarget(Optimize: true, OptimizeSpeed: true));
+    Assert.That(machine, Is.Not.Null);
+    var instructions = machine!.Blocks.Single(block => block.Label == nested.Label).Instructions;
+    Assert.Multiple(() => {
+      Assert.That(instructions.Any(i => i.Opcode == MOpcode.JmpIndexed), Is.True);
+      Assert.That(instructions.Any(i => i.Opcode is MOpcode.Cmp or MOpcode.Test), Is.False);
+    });
+  }
+
+  [Test]
+  public void Assemble_GivenTableBetweenArms_WhenOwnShrinkMakesOffsetsFit_ThenCompresses() {
+    var asm = new Assembler { EnableJumpTableCompression = true };
+    var first = asm.DefineLabel();
+    var last = asm.DefineLabel();
+    asm.MarkLabel(first);
+    asm.Db(new byte[237]);
+    asm.EmitDenseJumpTable([first, last, first, last, first, last, first, last], null);
+    asm.MarkLabel(last);
+    asm.Ret();
+
+    var image = asm.ToArray();
+    Assert.Multiple(() => {
+      Assert.That(last.Position, Is.EqualTo(255));
+      Assert.That(image[247..255], Is.EqualTo(new byte[] { 0, 255, 0, 255, 0, 255, 0, 255 }));
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Assemble_GivenByteIndexTable_WhenFinalOrPostLink_ThenOnlyFinalImageUsesOffsets(bool postLink) {
+    var asm = new Assembler { EnableJumpTableCompression = true };
+    var first = asm.DefineLabel();
+    var last = asm.DefineLabel();
+    asm.EmitDenseJumpTable([first, last], [0, 1, 0, 1, 0, 1, 0, 1]);
+    asm.MarkLabel(first);
+    asm.Nop();
+    asm.MarkLabel(last);
+    asm.Ret();
+
+    var image = postLink ? asm.ToPostLinkRelocatable() : asm.ToRelocatable();
+    Assert.Multiple(() => {
+      Assert.That(first.Position, Is.EqualTo(postLink ? 22 : 18));
+      Assert.That(image.Relocations.Count(r => r.Kind == AsmRelocationKind.Absolute), Is.EqualTo(postLink ? 4 : 2));
+      if (!postLink)
+        Assert.That(image.Image[10..18], Is.EqualTo(new byte[] { 0, 1, 0, 1, 0, 1, 0, 1 }));
+    });
+  }
+
   [TestCase(255, true)]
   [TestCase(256, false)]
   public void Assemble_GivenTargetDistance_WhenRelaxing_ThenOffsetsFitExactlyOneByte(int distance, bool compressed) {
