@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -305,7 +305,7 @@ Conventions used on every page:
 | ✅ | [O0230](O0230-jump-to-next-removal.md) | Jump-to-next removal |
 | ✅ | [O0231](O0231-loop-top-alignment.md) | Hot loop-top alignment |
 | ✅ | [O0232](O0232-procedure-entry-alignment.md) | Procedure entry alignment |
-| 🟡 | [O0233](O0233-hardware-constant-divide.md) | Hardware divide for constant divisors |
+| ✅ | [O0233](O0233-hardware-constant-divide.md) | Hardware divide for constant divisors |
 | ✅ | [O0234](O0234-quad-bitwise-inline.md) | Inline 64-bit bitwise operations |
 | ✅ | [O0235](O0235-shld-shrd-shifts.md) | `SHLD`/`SHRD` 64-bit shifts |
 | ✅ | [O0236](O0236-long-shift-rotate-collapse.md) | 32-bit shift/rotate collapse |

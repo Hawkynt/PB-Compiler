@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -685,7 +685,7 @@ next free number rather than displacing anything.
 | ✅ | [O0230](docs/optimizations/O0230-jump-to-next-removal.md) | Jump-to-next removal | A `JMP` whose target is the immediately following instruction does nothing. |
 | ✅ | [O0231](docs/optimizations/O0231-loop-top-alignment.md) | Hot loop-top alignment | Loop tops are NOP-padded to a 16-byte boundary on every loop emitter — the general `FOR`/`DO`, the int16 fast `FOR`, and every register-resident. |
 | ✅ | [O0232](docs/optimizations/O0232-procedure-entry-alignment.md) | Procedure entry alignment | Procedure entry points are aligned to a 16-byte boundary. |
-| 🟡 | [O0233](docs/optimizations/O0233-hardware-constant-divide.md) | Hardware divide for constant divisors | A `LONG` divide or modulo by a compile-time-constant divisor of magnitude ≥ 2 uses the hardware `IDIV`/`DIV` instead of the `rt_ldiv`/`rt_lmod` runtime routines. |
+| ✅ | [O0233](docs/optimizations/O0233-hardware-constant-divide.md) | Hardware divide for constant divisors | A `LONG` divide or modulo by a compile-time-constant divisor of magnitude ≥ 2 uses the hardware `IDIV`/`DIV` instead of the `rt_ldiv`/`rt_lmod` runtime routines. |
 | ✅ | [O0234](docs/optimizations/O0234-quad-bitwise-inline.md) | Inline 64-bit bitwise operations | `QUAD`/`QWORD` `AND`, `OR`, `XOR`, `EQV` and `IMP` run inline as two 32-bit halves in EAX, instead of calling the `QuadAnd`-family runtime routines. |
 | ✅ | [O0235](docs/optimizations/O0235-shld-shrd-shifts.md) | `SHLD`/`SHRD` 64-bit shifts | A 64-bit `SHIFT LEFT`/`SHIFT RIGHT` by a compile-time-constant count of 1..31 collapses the per-bit loop into `SHLD`/`SHRD` across the dword halves (EAX/EDX only). |
 | ✅ | [O0236](docs/optimizations/O0236-long-shift-rotate-collapse.md) | 32-bit shift/rotate collapse | A `LONG` `SHIFT`/`ROTATE` statement with a constant count of 1..31 becomes a single `SHL`/`SHR`/`ROL`/`ROR dword [cell], imm8`. |
