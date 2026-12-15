@@ -134,6 +134,9 @@ public sealed class IrLoad : IrInstruction {
 
   /// <summary>Native-only device observation created after general optimization, never inferred from an address.</summary>
   internal bool IsDeviceRead { get; set; }
+
+  /// <summary>Late native packet of ordinary private RAM, kept in a 386 dword register.</summary>
+  internal bool IsPackedPrivateRead { get; set; }
 }
 
 /// <summary>Stores a value through a pointer: <c>store value, ptr</c> (yields void).</summary>

@@ -227,6 +227,8 @@ public static class IrMiddleEndPipeline {
           // optimizers have established constant values and pointer identities.
           // This pass only touches non-escaping stack buffers, never DIM AT.
           PrivateByteStorePacking.Run(function, cost);
+          if (optimizeForSpeed)
+            UnrolledLoadWidening.Run(function, cost);
         }
     }
 
