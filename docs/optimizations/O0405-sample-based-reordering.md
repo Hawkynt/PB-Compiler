@@ -43,28 +43,33 @@ link of the same fragment identities.
 A point sample gives block heat directly, not the exact traversed CFG edge.
 Must: retain every observed block weight and the source-side flow total.
 A block with one distinct successor contributes its entire observed count
-to that edge. Initially distribute branching counts in proportion to sampled
-successor heat (equally when all successor counts are absent).
+to that edge. For branches, first distribute their observed counts in
+proportion to successor heat, evenly when no successor was observed.
 
-For each function, compute the incoming estimates and compare them to the
-observed target counts. A residual network transfers flow from observed
-surplus targets to observed deficit targets through ambiguous branch nodes.
-Each transfer preserves the source total, changes only existing CFG edges,
-and reduces the incoming discrepancies. A function entry can receive calls
-from outside the CFG, so an entry deficit is not a demand. Unsampled targets
-are not assumed cold. If no further transfer is possible, retain the remaining
-estimates. Integer rounding is deterministic and sums use widened arithmetic.
+For each function, compare the initial incoming edge totals against
+observed block heat. Treat excess incoming flow as supply and deficient
+incoming flow as demand; an unsampled block has unknown heat, and the
+entry block can receive incoming flow from outside the CFG. Build a
+residual network of target and branch nodes and augment paths from
+surplus to deficit, moving flow only between successors of the same
+branch. Known single-successor edges remain fixed. A path can cross
+multiple branches and balanced intermediate targets, including loops,
+without changing any sampled source total. If the observations are
+inconsistent, leave the irreconcilable estimates in place. All outgoing
+inferred edges sum to their sampled source count, and only valid CFG
+edges are emitted. Integer rounding is deterministic and widened
+arithmetic prevents count overflow.
 
-Given a known predecessor of a shared join, ambiguous incoming flow can be
-reassigned to another target with an unmet observation. Given a loop with a
-back-edge, the same residual network can reconcile incoming observations
-without requiring an acyclic CFG. Given inconsistent observations, outgoing
-source totals remain conserved. These are estimates, not actual execution
-frequencies or reconstructed branch history. Hardware branch records can
-later populate `PostLinkProfile` directly without changing O0276.
+Given two branches sharing a join, when its incoming estimate exceeds
+observed heat and another target has unmet demand, then reassign flow
+along a residual path if one exists. Given a loop with a known incoming
+edge, retain that edge while reconciling ambiguous back-edges. Given
+insufficient observations, preserve the source totals without claiming
+that point samples recover actual branch history. Hardware branch
+records can populate `PostLinkProfile` directly without changing O0276.
 
-Reference: LLVM's sample profile flow inference (behavioral reference only,
-https://llvm.org/docs/doxygen/SampleProfileInference_8cpp_source.html).
+Reference: LLVM's documented sample profile flow inference (behavioral
+reference only, https://llvm.org/docs/doxygen/SampleProfileInference_8cpp_source.html).
 The residual network here is an independent implementation.
 
 `PostLinkLayoutPlanner` validates every sampled edge against the PBU2 CFG and
