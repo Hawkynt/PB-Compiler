@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — stable IR identities, block/edge/direct-call counts, merge and versioned persistence are implemented; profile input is wired; runtime collection and generation remain |
+| **Status** | 🟡 Partial — stable IR identities, block/edge/direct-call counts, merge and versioned persistence are implemented; profile input and Linux x86 instrumentation are implemented; DOS/C64 collection and sampling remain |
 | **Stage** | Compiler + runtime infrastructure |
 | **IR** | ✅ `Ir/Profiling/IrProfile.cs`; blocks receive monotonic function-local `ProfileId`s when attached to an `IrFunction`, and `IrModule.Profile` is the shared consumer hook |
-| **Verified by** | `IrProfileTests` — identity stability, object-based block/edge/call lookup, deterministic round-trip persistence, saturating merge, malformed-version rejection; `ProfileInputTests` — CLI loading, diagnostics, module attachment and empty-profile parity |
+| **Verified by** | `IrProfileTests` — identity stability, object-based block/edge/call lookup, deterministic round-trip persistence, saturating merge, malformed-version rejection; `ProfileInputTests` — CLI loading, diagnostics, module attachment and empty-profile parity; `NativeProfileTests` — Linux executable training, profile loading and output parity |
 | **Related** | [O0269](O0269-profile-guided-inlining.md), [O0274](O0274-profile-guided-code-layout.md), [O0404](O0404-stale-profile-matching.md) |
 
 ## The idea
@@ -54,7 +54,7 @@ attached.
 The design follows the same separation used by LLVM instrumentation profiles:
 serialized metadata maps counters back to compiler regions, while optimization
 passes consume the resulting counts independently. GCC's `-fprofile-generate` /
-`-fprofile-use` split is the model for the eventual producer/consumer CLI.
+`-fprofile-use` split is the model for the producer/consumer CLI.
 
 ## Profile input contract (O0268)
 
@@ -95,7 +95,7 @@ These are design references, not source or binary-format dependencies.
 **Must:** `--profile-generate <file>` builds a training executable for x86-32
 or x64. Training disables discretionary optimization, captures site identities
 before runtime definition and legalization, and instruments only surviving
-original sites. Both process exit paths flush a separate profile file;
+original sites. Both Linux process exit paths flush a separate profile file;
 BASIC stdout and the exit code are unchanged. Generation and use are mutually
 exclusive, and generation is rejected for other targets and non-executables
 until their runtime collectors exist.
@@ -124,7 +124,7 @@ available through the existing IR representation.
 
 ## Still planned
 
-- `--profile-generate` CLI plumbing and target-runtime counter emission/flush for native images;
+- target-runtime counter emission/flush for DOS and C64 images;
 - sampled collection (DOS timer/PIT hook) and address-to-block mapping;
 - stale-profile structural matching after source changes
   ([O0404](O0404-stale-profile-matching.md));
