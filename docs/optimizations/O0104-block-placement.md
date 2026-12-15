@@ -13,11 +13,12 @@
 
 **Must:** Infer relative probabilities for distinct conditional CFG edges without
 changing the IR. Prefer a natural-loop continuation over an exit, and prefer
-ordinary continuation over a non-returning error/END arm or an early return.
+ordinary continuation over a non-returning error/END arm, an early return,
+or a branch that prints an explicit error diagnostic.
 Unconditional edges are certain; ambiguous conditional edges are equiprobable.
 A constant-bound loop comparison is covered by the natural-loop rule, independent
 of comparison polarity. The weights (90/10 for loop continuation, 80/20 for early
-return, 99/1 for non-returning paths) are estimates, not measured profile counts.
+return or a literal error diagnostic, 99/1 for non-returning paths) are estimates, not measured profile counts.
 
 **Must:** Under the x86 SPEED objective only, place a preferred successor
 immediately after its branch if it has not already been placed, then extend the
@@ -41,7 +42,7 @@ use the existing target cost model to express the SPEED tradeoff. This helps the
 **Could:** Use measured edge counts in a subsequent layout decision
 ([O0274](O0274-profile-guided-code-layout.md)).
 
-**Won't:** Relocate assembled byte ranges, guess from arbitrary PRINT text,
+**Won't:** Relocate assembled byte ranges, guess from arbitrary PRINT text beyond the explicit error marker,
 split sections, duplicate blocks, or alter control flow.
 
 ## Observable behaviour
@@ -69,9 +70,12 @@ END SUB
 ```
 
 A structured IF arm that returns while the other arm is the IF continuation is
-an early-exit hint even when the continuation itself eventually returns. A PRINT
-alone is not evidence that a path is cold; a diagnostic followed by an exit is.
-The inference is independent of the actual string contents.
+an early-exit hint even when the continuation itself eventually returns. A general PRINT alone is not evidence that a path is cold. For the explicit
+error-arm heuristic, a console print of a literal `error` or `error:` followed
+by a message (case-insensitive) counts as a weak diagnostic hint. The literal
+must be directly passed to `rt_print_str` with its exact byte length; unrelated
+output, computed strings and file output are not classified. Non-returning and
+loop evidence take precedence over diagnostic text.
 
 ## Reference
 
