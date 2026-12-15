@@ -79,12 +79,17 @@ must free. Gate conservatively, exactly as the 8086 tier does.
 - **Must:** Baseline, optimization-off and non-SPEED selection retain word
   pairs. Pair-only ABI consumers and phi edges preserve both halves; any
   conversion on a phi edge executes in its predecessor before the copies.
+- **Must:** On optimized 386/486 SPEED, when the four byte-addressable
+  slots are exhausted, two exclusively byte-width live ranges may occupy
+  DL/DH or BL/BH. A mixed word/byte view, a dword, an argument loaded by
+  the word-sized prologue or a physical-register reservation may not share
+  a slot. The ordinary pool remains the first choice.
 - **Should:** Prefer register residency over spills where the live set fits;
   reuse the existing clobber, spill and coalescing machinery.
 - **Could:** Extend native leaves to other independently proven RAM reads.
 - **Won't:** Change the calling convention, widen arbitrary device accesses,
-  or introduce a second allocator. High/low byte packing is tracked separately
-  by [O0243](O0243-byte-register-packing.md).
+  or introduce a second allocator. Packing on older CPUs and later CPUs
+  with different partial-register costs is outside this tier.
 
 ### Observable behavior
 
@@ -96,6 +101,11 @@ must free. Gate conservatively, exactly as the 8086 tier does.
 - Given a native value entering a word-pair phi, when the edge is lowered,
   then its bridge and both copies occur before the predecessor terminator.
 - Given an unknown or device address, then no new native load is introduced.
+- Given six simultaneously live byte-only locals, when allocating for 386/486
+  SPEED, then the four ordinary byte slots and DH/BH can hold all six without
+  spills. Given a word/dword occupying a parent slot or a pinned write in a
+  live range, then its high byte is unavailable. Outside the CPU/objective gate,
+  no high-byte packing is introduced.
 
 Architecture reference: Intel 80386 Programmer's Reference Manual (1986),
 [section 2.5](https://casys-kaist.github.io/jos/ref/i386/s02_05.htm)
