@@ -4,8 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented for ordered packed multiply-add chains |
 | **Stage** | Register allocation (packed runtime) |
-| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Backend/RuntimeAbi.cs`, `Runtime/DosRuntime.Packed.cs` |
-| **Tests** | `CodeGen/O0265VectorLaneCoalescingTests.cs` |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Backend/PackedLaneAllocator.cs`, `Backend/RuntimeAbi.cs`, `Runtime/DosRuntime.Packed.cs` |
+| **Tests** | `CodeGen/O0265VectorLaneCoalescingTests.cs`, `Backend/PackedLaneAllocatorTests.cs` |
 | **Related** | [O0176](O0176-register-pressure-scheduling.md), [O0143](O0143-slp-vectorization.md), [O0144](O0144-interleaved-access-vectorization.md) |
 | **Split from** | [O0176](O0176-register-pressure-scheduling.md) |
 
@@ -29,7 +29,7 @@ NEXT
 Here the multiply's destination and the add's first operand want to be the same
 register, or a `MOVDQA` appears between them.
 
-## Specification (first consumer)
+## Specification
 
 The DOS packed-loop path currently selects whole 16-bit vectors in the
 runtime, not in the scalar machine allocator. For the multiply-add chain
@@ -68,9 +68,22 @@ Reference: Intel instruction-set reference,
 Original implementation using the existing assembler and packed-loop ABI;
 no external implementation code is reused.
 
-## Remaining generalization requirements
+## Allocation contract
 
-- Lane-position tracking in the allocator, not just register identity —
-  which is a genuinely different allocation problem from the scalar one.
-- Awareness of the two-operand MMX/SSE forms (`dest = dest OP src`) versus the
-  three-operand VEX forms, where the constraint disappears entirely.
+The packed allocator records the logical lane at each physical lane position.
+Operands and the required result must agree position by position; unequal
+layouts decline the copy-free plan, rather than silently mixing lanes. A
+register can become the result only at its last use. For two-address forms,
+prefer the dead first operand, then a dead second operand if the operation is
+commutative. If both survive, a free register requires a copy of the first
+operand. Three-address forms can instead write a free register directly,
+without a copy; they can also reuse the dead second operand without swapping.
+If no legal register is available, decline. Memory operands cannot be reused
+as registers. Register candidates must be of the same vector width/class.
+
+Given mismatched lane positions or an unavailable destination, allocation
+must decline; given a surviving first input and a free destination, legacy
+forms require a copy and three-address forms do not. Given compatible dead
+inputs, allocation must prefer reuse. The runtime consumes this plan for
+its current ordered full-width packed arithmetic; arbitrary permutations,
+spill insertion, and cross-block vector IR are not currently emitted.
