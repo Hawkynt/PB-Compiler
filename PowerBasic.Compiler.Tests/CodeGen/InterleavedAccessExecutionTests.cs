@@ -1,0 +1,65 @@
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+
+namespace PowerBasic.Compiler.Tests.CodeGen;
+
+[TestFixture]
+public sealed class InterleavedAccessExecutionTests {
+
+  [TestCase("MMX", 35)]
+  [TestCase("SSE2", 67)]
+  public void GivenRgbRecords_WhenSpeedOptimized_ThenNativeCodeUsesGroupedInversion(string cpu, int n) {
+    var (_, generator) = Compile(Program(cpu, "SPEED", n));
+    var calls = generator.BackendModuleForTesting!.Functions.SelectMany(fn => fn.Blocks)
+      .SelectMany(block => block.Instructions).OfType<IrCall>();
+    Assert.That(calls.Any(call => call.Callee is IrFunction { Name: "rt_interleaved8_invert3" }), Is.True);
+  }
+
+  [Test]
+  public void GivenRgbRecordsWithTail_WhenExecuted_ThenEveryChannelMatchesScalar() {
+    var (packed, _) = Compile(Program("MMX", "SPEED", 35));
+    var (scalar, _) = Compile(Program("MMX", "OFF", 35));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  private static (byte[] Image, CodeGenerator Generator) Compile(string source) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model);
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    return (image, generator);
+  }
+
+  private static string Program(string cpu, string mode, int n) => $"""
+    $CPU 80586 {cpu}
+    $OPTIMIZE {mode}
+    TYPE Rgb
+      r AS BYTE
+      g AS BYTE
+      b AS BYTE
+    END TYPE
+    DIM img(0 TO {n - 1}) AS Rgb, i%
+    FOR i% = 0 TO {n - 1}
+      img(i%).r = Opaque%(i% * 7)
+      img(i%).g = Opaque%(255 - i%)
+      img(i%).b = Opaque%(i% * 3)
+    NEXT
+    FOR i% = 0 TO {n - 1}
+      img(i%).r = 255 - img(i%).r
+    NEXT
+    PRINT i%
+    FOR i% = 0 TO {n - 1}
+      PRINT img(i%).r; img(i%).g; img(i%).b
+    NEXT
+    END
+    FUNCTION Opaque%(BYVAL v%) NOINLINE
+      ! nop
+      Opaque% = v%
+    END FUNCTION
+    """;
+}
