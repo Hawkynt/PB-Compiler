@@ -74,7 +74,10 @@ value to the exact unsigned byte range (0..255) or signed byte range
 the clamp, including wrapping addition; never replace it with saturating
 arithmetic unless the two are proved equivalent. Recognize compare/select
 and equivalent side-effect-free conditional control flow from IF, MIN/MAX
-and SELECT CASE. Preserve the final FOR counter, element order, and all
+and SELECT CASE. A negative literal may make MIN%/MAX% compare through
+SINGLE: allow only exact signed-word conversions and ordered comparisons
+against integral signed-word constants; no general floating arithmetic,
+rounding of fractions, NaNs or overflow. Preserve the final FOR counter, element order, and all
 observable stores. Use a scalar remainder without reading or writing beyond
 the original trip count.
 

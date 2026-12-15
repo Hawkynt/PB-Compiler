@@ -86,9 +86,27 @@ public sealed class SaturatingPackRecognitionTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
+  [TestCase(false, "rt_packed16_pack_signed")]
+  [TestCase(true, "rt_packed8_subsat_signed")]
+  public void GivenExactSingleClamp_WhenVectorized_ThenUsesSignedKernel(bool byteSource, string kernel) {
+    var function = Loop(true, -128, 127, byteSource: byteSource, addend: -40, floatLower: -128);
+    Assert.That(PackedLoopVectorization.Run(function, 8), Is.EqualTo(1));
+    Assert.That(function.AllInstructions.OfType<IrCall>().Single().Callee.Name, Is.EqualTo(kernel));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [TestCase(-127.5)]
+  [TestCase(-32769.0)]
+  [TestCase(double.NaN)]
+  public void GivenInexactSingleClamp_WhenVectorized_ThenKeepsLoop(double bound) {
+    var function = Loop(true, -128, 127, floatLower: bound);
+    Assert.That(PackedLoopVectorization.Run(function, 8), Is.Zero);
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
   private static IrFunction Loop(bool signed, int lower, int upper, int stride = 1,
       int capacity = 19, bool extraStore = false, bool byteSource = false, int addend = 40,
-      bool omitLower = false, bool omitUpper = false) {
+      bool omitLower = false, bool omitUpper = false, double? floatLower = null) {
     var module = new IrModule("test");
     var function = module.AddFunction(new IrFunction("f", IrType.I16));
     var entry = function.CreateBlock("entry");
@@ -110,7 +128,15 @@ public sealed class SaturatingPackRecognitionTests {
     var load = b.Load(sourceType, b.Gep(source, b.Mul(offset, IrBuilder.ConstI32(byteSource ? 1 : 2))));
     IrValue widened = byteSource ? b.Cast(signed ? IrCastOp.SExt : IrCastOp.ZExt, load, IrType.I16) : load;
     var raw = b.Add(widened, Word(addend));
-    IrValue low = omitLower ? raw : b.Select(b.Cmp(IrCmpPred.Slt, raw, Word(lower)), Word(lower), raw);
+    IrValue low = omitLower || floatLower.HasValue ? raw : b.Select(b.Cmp(IrCmpPred.Slt, raw, Word(lower)), Word(lower), raw);
+    if (floatLower is { } bound) {
+      // The BASIC negative-literal MIN%/MAX% lowering goes through SINGLE.
+      // Build the exact SSA form without leaving the unused integer clamp behind.
+      var floating = b.Cast(IrCastOp.SIToFP, raw, IrType.F32);
+      var constant = new IrConstantFloat(IrType.F32, bound);
+      low = b.Cast(IrCastOp.FPToSIRound,
+        b.Select(b.Cmp(IrCmpPred.Fole, floating, constant), constant, floating), IrType.I16);
+    }
     IrValue high = omitUpper ? low : b.Select(b.Cmp(IrCmpPred.Sgt, low, Word(upper)), Word(upper), low);
     var destinationPointer = b.Gep(destination, b.Mul(offset, IrBuilder.ConstI32(stride)));
     b.Store(b.Trunc(high, byteType), destinationPointer);

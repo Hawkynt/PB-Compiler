@@ -95,12 +95,35 @@ internal static class SaturatingPack {
 
   private static bool IsPureBodyInstruction(IrInstruction instruction, IrStore store, IrLoad load)
     => ReferenceEquals(instruction, store) || ReferenceEquals(instruction, load)
-      || instruction is IrBr or IrCondBr or IrPhi or IrCmp or IrSelect or IrGep
+      || instruction is IrBr or IrCondBr or IrGep
+      || instruction is IrPhi phi && !phi.Type.IsFloat
+      || instruction is IrCmp cmp && (!cmp.Lhs.Type.IsFloat && !cmp.Rhs.Type.IsFloat
+        || IsExactFloatWord(cmp.Lhs) && IsExactFloatWord(cmp.Rhs))
+      || instruction is IrSelect select && (!select.Type.IsFloat || IsExactFloatWord(select))
+      || instruction is IrCast { Op: IrCastOp.SIToFP } toFloat && IsExactFloatWord(toFloat)
+      || instruction is IrCast { Op: IrCastOp.FPToSIRound, Type: var integer } toWord
+        && integer == IrType.I16 && IsExactFloatWord(toWord.Value)
       || instruction is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc or IrCastOp.BitCast }
       || instruction is IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul
         or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor }
       || instruction is IrBinary { Op: IrBinaryOp.Shl, Rhs: IrConstantInt shift } binary
         && shift.Value >= 0 && shift.Value < binary.Type.Bits;
+
+  // A negative literal in BASIC's MIN%/MAX% can cause an intermediate SINGLE
+  // comparison, even though its operands and final result are integers. Binary32
+  // represents every signed word exactly. Only admit that closed decision language:
+  // no floating arithmetic, NaNs, fractions, out-of-range values or float phis.
+  private static bool IsExactFloatWord(IrValue value) => value.Type == IrType.F32 && value switch {
+    IrConstantFloat constant => ExactFloatWord(constant) is not null,
+    IrCast { Op: IrCastOp.SIToFP, Value.Type: var integer } => integer == IrType.I16,
+    IrSelect select => IsExactFloatWord(select.IfTrue) && IsExactFloatWord(select.IfFalse),
+    _ => false,
+  };
+
+  private static long? ExactFloatWord(IrConstantFloat constant)
+    => constant.Type == IrType.F32 && constant.TryGetDoubleExact(out var value)
+      && value is >= short.MinValue and <= short.MaxValue && value == Math.Truncate(value)
+      ? (long)value : null;
 
   // A wrapping word addition can be moved before the pack; a widened mathematical sum cannot.
   private static short? Addend(IrValue value, IrLoad load) {
@@ -163,7 +186,11 @@ internal static class SaturatingPack {
 
     var points = new HashSet<int> { short.MinValue, short.MaxValue, -1, 0, 1 };
     foreach (var threshold in instructions.SelectMany(instruction => instruction.Operands)
-        .OfType<IrConstantInt>().Select(SignedConstant).Concat([lower, upper])) {
+        .Select(value => value switch {
+          IrConstantInt integer => (long?)SignedConstant(integer),
+          IrConstantFloat floating => ExactFloatWord(floating),
+          _ => null,
+        }).OfType<long>().Concat([(long)lower, upper])) {
       if (threshold is >= short.MinValue and <= short.MaxValue)
         for (var delta = -1; delta <= 1; ++delta)
           if (threshold + delta is >= short.MinValue and <= short.MaxValue)
@@ -191,6 +218,10 @@ internal static class SaturatingPack {
         return input;
       return value switch {
         IrConstantInt constant when constant.Type.Bits is 1 or 16 or 32 => SignedConstant(constant),
+        IrConstantFloat constant => ExactFloatWord(constant),
+        IrCast { Op: IrCastOp.SIToFP } cast when IsExactFloatWord(cast) => Evaluate(cast.Value),
+        IrCast { Op: IrCastOp.FPToSIRound, Type: var integer } cast
+          when integer == IrType.I16 && IsExactFloatWord(cast.Value) => Evaluate(cast.Value),
         IrPhi phi when phi.Parent is { } parent && incoming.TryGetValue(parent, out var from)
           && phi.IncomingFrom(from) is { } selected => Evaluate(selected),
         IrSelect select when Evaluate(select.Condition) is { } condition
@@ -225,12 +256,12 @@ internal static class SaturatingPack {
   }
 
   private static long? Compare(IrCmpPred predicate, long left, long right) => predicate switch {
-    IrCmpPred.Eq => left == right ? 1 : 0,
-    IrCmpPred.Ne => left != right ? 1 : 0,
-    IrCmpPred.Slt => left < right ? 1 : 0,
-    IrCmpPred.Sle => left <= right ? 1 : 0,
-    IrCmpPred.Sgt => left > right ? 1 : 0,
-    IrCmpPred.Sge => left >= right ? 1 : 0,
+    IrCmpPred.Eq or IrCmpPred.Foeq => left == right ? 1 : 0,
+    IrCmpPred.Ne or IrCmpPred.Fone => left != right ? 1 : 0,
+    IrCmpPred.Slt or IrCmpPred.Folt => left < right ? 1 : 0,
+    IrCmpPred.Sle or IrCmpPred.Fole => left <= right ? 1 : 0,
+    IrCmpPred.Sgt or IrCmpPred.Fogt => left > right ? 1 : 0,
+    IrCmpPred.Sge or IrCmpPred.Foge => left >= right ? 1 : 0,
     _ => null,
   };
 
