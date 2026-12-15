@@ -48,7 +48,7 @@ public static class PackedLoopVectorization {
       return 0;
     var made = 0;
     foreach (var header in function.Blocks.ToList())
-      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes / 2))
+      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes))
         ++made;
     return made;
   }
@@ -56,10 +56,10 @@ public static class PackedLoopVectorization {
   /// <summary>The preflight scan is a second walk over the arrays; below this many elements it does not pay.</summary>
   private const int MinimumCheckedTrip = 32;
 
-  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
+  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int vectorBytes) {
     if (MatchChecked(function, header) is { } checkedLoop)
-      return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
-    if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
+      return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, vectorBytes) && RewriteChecked(module, checkedLoop);
+    if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, vectorBytes / loop.ElementBytes))
       return false;
 
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
@@ -100,7 +100,7 @@ public static class PackedLoopVectorization {
   private sealed record Element(IrValue Base, long Offset);
 
   private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
-    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B);
+    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B, int ElementBytes);
 
   private static Loop? Match(IrFunction function, IrBasicBlock header) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
@@ -138,8 +138,8 @@ public static class PackedLoopVectorization {
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
     var stores = body.Instructions.OfType<IrStore>().ToList();
-    if (stores is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 16 } } operation } store]
-        || KernelFor(operation.Op) is not { } kernel
+    if (stores is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 8 or 16 or 32 } } operation } store]
+        || KernelFor(operation.Op, operation.Type.Bits) is not { } kernel
         || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
         || body.Instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
       return null;
@@ -153,17 +153,19 @@ public static class PackedLoopVectorization {
         return null;
     }
     if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
-        || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 })
+        || left.Type != operation.Type || right.Type != operation.Type)
       return null;
-    if (ElementAt(store.Pointer, counter, start) is not { } c
-        || ElementAt(left.Pointer, counter, start) is not { } a
-        || ElementAt(right.Pointer, counter, start) is not { } b)
+    var elementBytes = operation.Type.Bits / 8;
+    if (ElementAt(store.Pointer, counter, start, elementBytes) is not { } c
+        || ElementAt(left.Pointer, counter, start, elementBytes) is not { } a
+        || ElementAt(right.Pointer, counter, start, elementBytes) is not { } b
+        || !Independent(c, a, trip * elementBytes) || !Independent(c, b, trip * elementBytes))
       return null;
     // the counter itself may be read after the loop, and nothing else from the header
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
 
-    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b);
+    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, elementBytes);
   }
 
   private sealed record CheckedLoop(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Exit,
@@ -283,28 +285,36 @@ public static class PackedLoopVectorization {
     return true;
   }
 
-  private static string? KernelFor(IrBinaryOp op) => op switch {
-    IrBinaryOp.Add => "rt_packed16_add",
-    IrBinaryOp.Sub => "rt_packed16_sub",
-    IrBinaryOp.And => "rt_packed16_and",
-    IrBinaryOp.Or => "rt_packed16_or",
-    IrBinaryOp.Xor => "rt_packed16_xor",
-    IrBinaryOp.Mul => "rt_packed16_mul",
-    _ => null,
-  };
+  private static string? KernelFor(IrBinaryOp op, int bits) {
+    var suffix = op switch {
+      IrBinaryOp.Add => "add",
+      IrBinaryOp.Sub => "sub",
+      IrBinaryOp.And => "and",
+      IrBinaryOp.Or => "or",
+      IrBinaryOp.Xor => "xor",
+      IrBinaryOp.Mul when bits == 16 => "mul",
+      _ => null,
+    };
+    return suffix is null ? null : $"rt_packed{bits}_{suffix}";
+  }
+
+  // Shifted overlapping slices have a loop-carried dependency; exactly in-place lanes do not.
+  private static bool Independent(Element destination, Element source, long length)
+    => !ReferenceEquals(destination.Base, source.Base) || destination.Offset == source.Offset
+       || destination.Offset + length <= source.Offset || source.Offset + length <= destination.Offset;
 
   /// <summary>
   /// The base and first byte offset of an element address that steps two bytes per iteration: a
   /// byte-offset GEP off an alloca or a global whose offset is an affine function of the counter.
   /// </summary>
-  private static Element? ElementAt(IrValue pointer, IrPhi counter, long start) {
+  private static Element? ElementAt(IrValue pointer, IrPhi counter, long start, int elementBytes = 2) {
     if (pointer is not IrGep { ElementType: null } gep || gep.BasePtr is not (IrAlloca or IrGlobalVariable)
         || gep.BasePtr.Type.IsFarPointer)
       return null;
     if (Evaluate(gep.ByteOffset, counter, start) is not { } first
         || Evaluate(gep.ByteOffset, counter, start + 1) is not { } second
         || Evaluate(gep.ByteOffset, counter, start + 2) is not { } third
-        || second - first != 2 || third - second != 2)
+        || second - first != elementBytes || third - second != elementBytes)
       return null;
     return new(gep.BasePtr, first);
   }
