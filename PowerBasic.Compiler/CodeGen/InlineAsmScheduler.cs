@@ -165,7 +165,10 @@ public static class InlineAsmScheduler {
   private static (int Port, long Issue) EarliestPort(int mask, long[] portReady, long start) {
     var port = -1;
     var issue = long.MaxValue;
-    for (var i = 0; i < portReady.Length; ++i) {
+    // Prefer the secondary integer port on a tie: the primary is also needed by
+    // restricted operations (Pentium memory work, multiply). Fixed-port classes
+    // have only one candidate, so the preference cannot affect them.
+    for (var i = portReady.Length - 1; i >= 0; --i) {
       if ((mask & (1 << i)) == 0)
         continue;
       var candidate = Math.Max(start, portReady[i]);
