@@ -49,7 +49,8 @@ public static class LoopUnroll {
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
-  public static int Run(IrFunction fn, bool runtimeUnrolling = true) {
+  public static int Run(IrFunction fn, bool runtimeUnrolling = true,
+      Func<IrBasicBlock, bool>? preserveRuntimeLoop = null) {
     if (fn.HasErrorHandler)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
 
@@ -64,7 +65,7 @@ public static class LoopUnroll {
         ++unrolled;
         continue;
       }
-      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
+      if (runtimeUnrolling && preserveRuntimeLoop?.Invoke(header) != true && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
         ++unrolled;
     }
     return unrolled;
