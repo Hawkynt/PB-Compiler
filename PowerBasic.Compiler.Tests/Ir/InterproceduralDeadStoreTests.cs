@@ -148,4 +148,34 @@ public sealed class InterproceduralDeadStoreTests {
     Assert.That(old.Parent, Is.Null);
     Assert.That(producer.Parent, Is.Not.Null);
   }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Store_GivenCallsOnSuccessorPaths_ThenEveryPathMustKill(bool bothKill) {
+    var module = new IrModule("t");
+    var global = module.AddGlobal(new IrGlobalVariable("g", IrType.I16));
+    var reset = module.AddFunction(new IrFunction("reset", IrType.Void));
+    var b = new IrBuilder(reset.CreateBlock("entry"));
+    b.Store(new IrConstantInt(IrType.I16, 0), global);
+    b.Ret();
+
+    var flag = new IrArgument(IrType.I1, 0);
+    var main = module.AddFunction(new IrFunction("main", IrType.Void, [flag]));
+    b = new IrBuilder(main.CreateBlock("entry"));
+    var left = main.CreateBlock("left");
+    var right = main.CreateBlock("right");
+    var old = b.Store(new IrConstantInt(IrType.I16, 42), global);
+    b.CondBr(flag, left, right);
+    b.Position(left);
+    b.Call(IrType.Void, reset);
+    b.Ret();
+    b.Position(right);
+    if (bothKill)
+      b.Call(IrType.Void, reset);
+    b.Ret();
+
+    Assert.That(InterproceduralDeadStoreElim.Run(module), Is.EqualTo(bothKill ? 1 : 0));
+    Assert.That(old.Parent is null, Is.EqualTo(bothKill));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
 }
