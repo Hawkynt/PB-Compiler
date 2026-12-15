@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -132,6 +134,9 @@ public static class StringConstantFold {
           continue;
         case "rt_str_mid" when call.ArgCount == 3:
           folded += FoldEmptySubstring(module, call, call.GetOperand(3)) ? 1 : 0;
+          continue;
+        case "rt_str_mid2" when call.ArgCount == 2:
+          folded += FoldPastEndSubstring(module, function, call) ? 1 : 0;
           continue;
         case _LEN when call.ArgCount == 1:
           folded += FoldLength(module, call) ? 1 : 0;
@@ -309,6 +314,68 @@ public static class StringConstantFold {
     call.ReplaceAllUsesWith(new IrNullPtr());
     call.EraseFromParent();
     return true;
+  }
+
+  /// <summary>
+  /// O0266: a two-argument MID$ has no characters to copy if its entire start range is beyond
+  /// the source length. The count ABI is a signed word even though the IR parameter is i32.
+  /// </summary>
+  private static bool FoldPastEndSubstring(IrModule module, IrFunction function, IrCall call) {
+    var handle = call.GetOperand(1);
+    if (handle is not IrNullPtr && handle.Users.Count != 1)
+      return false;
+    if (KnownLengthUpperBound(handle, 8) is not { } upperBound)
+      return false;
+
+    var start = call.GetOperand(2);
+    if (!start.Type.Equals(IrType.I32))
+      return false;
+    var range = start is IrConstantInt constant
+      ? ValueRange.Of(constant.Value).Fit(start.Type)
+      : IrRangeAnalysis.Build(function)?.RangeAt(start, call.Parent!) ?? ValueRange.OfType(start.Type);
+    if (range.IsEmpty || range.Lo <= upperBound || range.Hi > short.MaxValue)
+      return false;
+
+    // A literal private to MID$ need never be allocated. Other sources keep their evaluation;
+    // Release cancels an owned copy or consumes the handle at the original call site.
+    var literal = LiteralOperand(call, 1);
+    if (literal is null)
+      Release(module, call, handle);
+    call.ReplaceAllUsesWith(new IrNullPtr());
+    call.EraseFromParent();
+    literal?.Call.EraseFromParent();
+    return true;
+  }
+
+  /// <summary>
+  /// A bound on the byte count of the owned value, not of mutable storage. Follow duplicates only
+  /// through owners whose visible uses cannot mutate the bytes or let the handle escape.
+  /// </summary>
+  private static int? KnownLengthUpperBound(IrValue handle, int depth) {
+    if (handle is IrNullPtr)
+      return 0;
+    if (depth == 0 || handle is not IrCall { Callee: IrFunction callee } producer)
+      return null;
+
+    switch (callee.Name) {
+      case _CONST when producer.ArgCount == 2
+          && producer.GetOperand(1) is IrGlobalVariable { Bytes: { } bytes }
+          && producer.GetOperand(2) is IrConstantInt count && count.Value == bytes.Length:
+        return bytes.Length;
+      case "rt_str_space" when producer.ArgCount == 1:
+      case "rt_str_string" when producer.ArgCount == 2:
+        return producer.GetOperand(1) is IrConstantInt { Value: >= 0 and <= short.MaxValue } length
+          ? (int)length.Value : null;
+      case _DUP when producer.ArgCount == 1:
+        var owner = producer.GetOperand(1);
+        if (owner is not IrNullPtr && !owner.Users.All(user => user is IrCall {
+              Callee: IrFunction { Name: _DUP or _FREE or _LEN_BORROW }, ArgCount: 1
+            } use && ReferenceEquals(use.GetOperand(1), owner)))
+          return null;
+        return KnownLengthUpperBound(owner, depth - 1);
+      default:
+        return null;
+    }
   }
 
   /// <summary>
