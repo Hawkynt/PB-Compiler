@@ -850,11 +850,11 @@ public static class LoopVersioning {
       }
   }
 
-  /// <summary>Two valid half-open ranges may touch but must not overlap (O0306/O0152).</summary>
+  /// <summary>Two valid ranges must not overlap (O0306/O0152); native word ends may be inclusive.</summary>
   internal static IrValue BuildDisjointRangeGuard(IrBasicBlock block, IrInstruction anchor,
       (IrValue Start, IrValue End, IrValue Valid) left,
-      (IrValue Start, IrValue End, IrValue Valid) right) {
-    var predicate = left.Start.Type.IsUnsigned ? IrCmpPred.Ule : IrCmpPred.Sle;
+      (IrValue Start, IrValue End, IrValue Valid) right, bool inclusiveWordEnd = false) {
+    var predicate = inclusiveWordEnd ? IrCmpPred.Ult : left.Start.Type.IsUnsigned ? IrCmpPred.Ule : IrCmpPred.Sle;
     var leftBefore = block.InsertBefore(new IrCmp(predicate, left.End, right.Start), anchor);
     var rightBefore = block.InsertBefore(new IrCmp(predicate, right.End, left.Start), anchor);
     var disjoint = block.InsertBefore(new IrBinary(IrBinaryOp.Or, leftBefore, rightBefore), anchor);

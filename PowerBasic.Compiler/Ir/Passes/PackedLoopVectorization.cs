@@ -137,7 +137,7 @@ public static class PackedLoopVectorization {
     var a = Start(loop.A);
     var b = Start(loop.B);
     var (trip, exitValue, tripGuard) = BuildTrip(loop, jump, minimumTrip);
-    var guard = BuildDependenceGuard(loop, jump, c, a, b, trip, tripGuard);
+    var guard = BuildDependenceGuard(module, loop, jump, c, a, b, trip, tripGuard);
     var packed = function.CreateBlock("packed.fast." + header.Label);
     var kernel = segmented ? DeclareSegmentKernel(module, loop.Kernel) : DeclareKernel(module, loop.Kernel);
     IrValue[] args = segmented ? [c, a, b, trip, loop.C.Segment!] : [c, a, b, trip];
@@ -177,39 +177,54 @@ public static class PackedLoopVectorization {
     return (trip, exit, block.InsertBefore(new IrBinary(IrBinaryOp.And, enough, fits), anchor));
   }
 
-  private static IrValue BuildDependenceGuard(Loop loop, IrInstruction anchor, IrValue c, IrValue a, IrValue b,
+  private static IrValue BuildDependenceGuard(IrModule module, Loop loop, IrInstruction anchor, IrValue c, IrValue a, IrValue b,
       IrValue trip, IrValue guard) {
     var block = loop.Preheader;
     var segmented = loop.C.Segment is not null;
-    IrValue bytes;
+    // An inclusive last byte fits in a word for every valid nonempty trip. Unsigned end >= start
+    // excludes wrap, including the odd starting offset whose final word would cross the boundary.
+    IrValue lastByte;
     if (trip is IrConstantInt constant)
-      bytes = new IrConstantInt(IrType.U32, 2 * constant.Value);
+      lastByte = new IrConstantInt(IrType.I16, unchecked((short)(2 * constant.Value - 1)));
     else {
-      var count = block.InsertBefore(new IrCast(IrCastOp.ZExt, trip, IrType.U32), anchor);
-      bytes = block.InsertBefore(new IrBinary(IrBinaryOp.Add, count, count), anchor);
+      var twice = block.InsertBefore(new IrBinary(IrBinaryOp.Add, trip, trip), anchor);
+      lastByte = block.InsertBefore(new IrBinary(IrBinaryOp.Sub, twice, new IrConstantInt(IrType.I16, 1)), anchor);
     }
     (IrValue Start, IrValue End, IrValue Valid) Range(IrValue pointer) {
       IrValue offset = segmented ? pointer
         : block.InsertBefore(new IrCast(IrCastOp.PtrToInt, pointer, IrType.U16), anchor);
-      var start = block.InsertBefore(new IrCast(IrCastOp.ZExt, offset, IrType.U32), anchor);
-      var end = block.InsertBefore(new IrBinary(IrBinaryOp.Add, start, bytes), anchor);
-      var valid = block.InsertBefore(new IrCmp(IrCmpPred.Ule, end, new IrConstantInt(IrType.U32, 65536)), anchor);
-      return (start, end, valid);
+      var end = block.InsertBefore(new IrBinary(IrBinaryOp.Add, offset, lastByte), anchor);
+      var valid = block.InsertBefore(new IrCmp(IrCmpPred.Ule, offset, end), anchor);
+      return (offset, end, valid);
     }
 
     var destination = Range(c);
     void And(IrValue condition)
       => guard = block.InsertBefore(new IrBinary(IrBinaryOp.And, guard, condition), anchor);
+    if (loop.C.Segment is { } segment)
+      And(BuildRamSegmentGuard(module, block, anchor, segment));
     void Check(Element source, IrValue address) {
       if (loop.RuntimeLimit is null && StaticallySafe(loop.C, source, loop.Trip))
         return;
       if (segmented)
         And(block.InsertBefore(new IrCmp(IrCmpPred.Eq, loop.C.Segment!, source.Segment!), anchor));
-      And(LoopVersioning.BuildDisjointRangeGuard(block, anchor, destination, Range(address)));
+      And(LoopVersioning.BuildDisjointRangeGuard(block, anchor, destination, Range(address), inclusiveWordEnd: true));
     }
     Check(loop.A, a);
     Check(loop.B, b);
     return guard;
+  }
+
+  // DIM AT can address hardware. Only the program's own data and array heap segments are ordinary RAM.
+  private static IrValue BuildRamSegmentGuard(IrModule module, IrBasicBlock block, IrInstruction anchor,
+      IrValue segment) {
+    var varseg = module.FindFunction("rt_varseg") ?? module.AddFunction(new IrFunction("rt_varseg", IrType.I16));
+    var heap = module.FindGlobal("rt_arrseg") ?? module.AddGlobal(new IrGlobalVariable("rt_arrseg", IrType.I16));
+    var dataSegment = block.InsertBefore(new IrCall(IrType.I16, varseg, []), anchor);
+    var heapSegment = block.InsertBefore(new IrLoad(IrType.I16, heap), anchor);
+    var inData = block.InsertBefore(new IrCmp(IrCmpPred.Eq, segment, dataSegment), anchor);
+    var inHeap = block.InsertBefore(new IrCmp(IrCmpPred.Eq, segment, heapSegment), anchor);
+    return block.InsertBefore(new IrBinary(IrBinaryOp.Or, inData, inHeap), anchor);
   }
 
   private static void JoinExit(Loop loop, IrBasicBlock header, IrBasicBlock packed, IrValue exitValue) {
@@ -322,7 +337,8 @@ public static class PackedLoopVectorization {
         return null;
     }
     if (instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
-        || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 })
+        || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 }
+        || left.IsDeviceRead || right.IsDeviceRead || store.IsPackedMode13Write)
       return null;
     Element? Address(IrValue pointer) {
       if (pointer is IrFarPtr far && Available(far.Segment) && far.Offset.Type.SameStorage(IrType.I16)
