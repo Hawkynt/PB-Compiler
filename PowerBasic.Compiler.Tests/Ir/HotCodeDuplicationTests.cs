@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Ir.Profiling;
+using PowerBasic.Compiler.Syntax;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -87,12 +88,55 @@ public sealed class HotCodeDuplicationTests {
   }
 
   [Test]
-  public void Module_GivenSpeedAndProfile_ThenTheLatePolicyDuplicates() {
-    var (function, _, _, tail, profile) = Diamond();
-    var module = new IrModule("test") { Profile = profile };
+  public void Module_GivenSpeedAndProfile_ThenTheLatePolicyDuplicates([Values] Dialect dialect) {
+    var (function, left, right, tail, profile) = Diamond();
+    var module = new IrModule("test", dialect) { Profile = profile };
     module.AddFunction(function);
     Assert.That(HotCodeDuplication.Run(module, true, false), Is.EqualTo(1));
+    Assert.That(EvaluateReturn(left), Is.EqualTo(12));
+    Assert.That(EvaluateReturn(right), Is.EqualTo(22));
     Assert.That(function.Blocks, Does.Not.Contain(tail));
+  }
+
+  [Test]
+  public void Continuation_GivenNoWeightedTransferSaving_ThenTheTailStaysShared() {
+    var (function, _, _, tail, profile) = Diamond();
+    var value = ((IrRet)tail.Terminator!).Value!;
+    tail.Terminator!.EraseFromParent();
+    var continuation = function.CreateBlock("continuation");
+    tail.Append(new IrBr(continuation));
+    var phi = continuation.AppendPhi(new IrPhi(IrType.I16));
+    phi.AddIncoming(value, tail);
+    continuation.Append(new IrRet(phi));
+
+    Assert.That(HotCodeDuplication.Run(function, profile), Is.Zero);
+    Assert.That(function.Blocks, Does.Contain(tail));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [Test]
+  public void Continuation_GivenADirectEscapingDefinition_ThenTheTailStaysShared() {
+    var (function, _, _, tail, profile) = Diamond();
+    var value = ((IrRet)tail.Terminator!).Value!;
+    tail.Terminator!.EraseFromParent();
+    var dead = function.CreateBlock("dead");
+    dead.Append(new IrRet(new IrConstantInt(IrType.I16, 0)));
+    var continuation = function.CreateBlock("continuation");
+    tail.Append(new IrBr(continuation));
+    continuation.Append(new IrRet(value));
+
+    Assert.That(HotCodeDuplication.Run(function, profile), Is.Zero);
+    Assert.That(function.Blocks, Does.Contain(tail));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [Test]
+  public void Module_GivenNoProfile_ThenTheTailStaysShared() {
+    var (function, _, _, tail, _) = Diamond();
+    var module = new IrModule("test");
+    module.AddFunction(function);
+    Assert.That(HotCodeDuplication.Run(module, true, false), Is.Zero);
+    Assert.That(function.Blocks, Does.Contain(tail));
   }
 
   private static long EvaluateReturn(IrBasicBlock block) {
