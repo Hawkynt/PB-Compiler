@@ -1019,8 +1019,13 @@ public sealed partial class DosRuntime {
 
     // fill the run before scanning the neighbours, so their fillable tests see it as done
     asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_px1")));
+    var solidRun = asm.DefineLabel();
     asm.Cmp(Mem.Word(asm.Lbl("rt_pt_segment")), (Imm)0);
-    asm.Jne(fillRun);
+    asm.Je(solidRun);
+    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_py")));
+    asm.Call(asm.Lbl("rt_pt_begin_run"));
+    asm.Jmp(fillRun);
+    asm.MarkLabel(solidRun);
     if (packedFill is not null) {
       // The scanline search normally proves this region is on-screen. Check
       // again here because a batchable A000h store must never wrap 64 KiB.
@@ -1142,6 +1147,15 @@ public sealed partial class DosRuntime {
       // the very same VGA byte, the old color-comparison mask is stale.
       asm.Mov(Mem.Byte(asm.Lbl("rt_paint_mask_valid")), (Imm)0);
     }
+
+    // Patterned PAINT stops at an unchanged span, but the explicit/default
+    // background slice is traversable even when every pixel matched.
+    var scanNeighbours = asm.DefineLabel();
+    asm.Cmp(Mem.Word(asm.Lbl("rt_pt_segment")), (Imm)0);
+    asm.Je(scanNeighbours);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_pt_run_continue")), (Imm)0);
+    asm.Je(popLoop);
+    asm.MarkLabel(scanNeighbours);
 
     // the row above, then the row below
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_py")));

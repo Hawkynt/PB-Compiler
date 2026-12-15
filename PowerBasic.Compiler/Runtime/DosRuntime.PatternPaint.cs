@@ -63,6 +63,44 @@ public sealed partial class DosRuntime {
     asm.MarkLabel("rt_pt_mark");
     EmitPaintTileVisit(asm, mark: true);
 
+    // A span that is already the requested tile is a boundary, except
+    // when its entire tile row matches the background slice.
+    asm.MarkLabel("rt_pt_begin_run"); // BX = logical y
+    asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DX);
+    var rowPhysical = asm.DefineLabel();
+    var compareRow = asm.DefineLabel();
+    var rowDone = asm.DefineLabel();
+    asm.Mov(Mem.Byte(asm.Lbl("rt_pt_run_continue")), (Imm)0);
+    asm.Mov(Reg.AX, Reg.BX);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Je(rowPhysical);
+    asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_view_y")));
+    asm.MarkLabel(rowPhysical);
+    asm.Xor(Reg.DX, Reg.DX);
+    asm.Div(Mem.Word(asm.Lbl("rt_pt_rows")));
+    asm.Mov(Reg.BX, Reg.DX);
+    asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_pt_row_bytes")));
+    asm.Mov(Reg.AX, Reg.BX);
+    asm.Mul(Reg.CX);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Mov(Reg.AL, Mem.Byte(asm.Lbl("rt_pt_bg_byte")));
+    asm.MarkLabel(compareRow);
+    asm.Cmp(Mem.Byte(Reg.BX, asm.Lbl("rt_pt_bytes")), Reg.AL);
+    asm.Jne(rowDone);
+    asm.Inc(Reg.BX);
+    asm.Dec(Reg.CX);
+    asm.Jnz(compareRow);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_pt_run_continue")), (Imm)1);
+    asm.MarkLabel(rowDone);
+    asm.Pop(Reg.DX);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
+    asm.Pop(Reg.AX);
+    asm.Ret();
+
     // Mark independently of the color we draw: zero bits, and colors
     // equal to existing pixels, must not create an endless flood.
     asm.MarkLabel("rt_pt_plot");
@@ -131,8 +169,20 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
     asm.Push(Reg.DX);
+    var write = asm.DefineLabel();
+    var unchanged = asm.DefineLabel();
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_pt_run_continue")), (Imm)0);
+    asm.Jne(write);
+    asm.Push(Reg.AX);
+    asm.Call(this.Point);
+    asm.Cmp(Reg.AL, Mem.Byte(asm.Lbl("rt_pt_ink")));
+    asm.Pop(Reg.AX);
+    asm.Je(unchanged);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_pt_run_continue")), (Imm)1);
+    asm.MarkLabel(write);
     asm.Mov(Reg.DL, Mem.Byte(asm.Lbl("rt_pt_ink")));
     asm.Call(this.Pset);
+    asm.MarkLabel(unchanged);
     asm.Pop(Reg.DX);
     asm.Ret();
 
@@ -141,6 +191,8 @@ public sealed partial class DosRuntime {
       asm.Dw(0);
     }
     asm.MarkLabel("rt_pt_ink");
+    asm.Db(0);
+    asm.MarkLabel("rt_pt_run_continue");
     asm.Db(0);
     asm.MarkLabel("rt_pt_bytes");
     for (var i = 0; i < 256; ++i)
