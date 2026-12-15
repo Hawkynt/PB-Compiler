@@ -72,12 +72,12 @@ public sealed class SafeOverReadVersioningTests {
     asm.MarkLabel("rt_strseg");
     asm.Dw(0);
     asm.MarkLabel("rt_strtop");
-    asm.Dw(top);
+    asm.Dw((ushort)top);
     asm.MarkLabel("rt_strtab");
     asm.Dw(0);
     asm.Dw(0);
-    asm.Dw(offset);
-    asm.Dw(payload.Length);
+    asm.Dw((ushort)offset);
+    asm.Dw((ushort)payload.Length);
     return new MzExeWriter(asm.ToArray()) { StackPointer = 0xFFFE, MinExtraParagraphs = 0x2000 }.ToArray();
   }
 
