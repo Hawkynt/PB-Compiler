@@ -77,6 +77,16 @@ unit test. It is recorded here rather than attempted because it is a task of its
 The routed path is correct on both programs: it computes in integers after `IntegerRecovery` and spills
 to the frame, so it has no eight-value ceiling.
 
+### REDIM PRESERVE for memory-model arrays
+
+**Implemented (#597).** Rank-one HUGE, VIRTUAL, EMS and XMS arrays preserve the
+common byte prefix, zero-fill new storage and release the old allocation. The
+DOS runtime copies HUGE blocks in 32 KiB chunks and EMS blocks by mapping one
+page from each handle into separate physical windows. The descriptor is updated
+only after copying; lower-bound changes raise Error 9. Regression coverage is
+in `BackendPagedArrayTests`; see [PB36.md](PB36.md) for the contract and the
+historical VIRTUAL compatibility distinction.
+
 ## A. Foreign-object interop / ABI (the active frontier)
 
 Extends the OMF reader/linker + calling-convention work already landed.
@@ -197,7 +207,6 @@ Straight from the `Unsupported(...)` survey.
   `IndexRangeOf`/`TryFoldSubscripts` is the smaller path.
 - Multi-dimensional arrays (rank > 1) for the memory array classes (EMS/XMS/...)
   and multi-dimensional UDT field arrays.
-- `REDIM PRESERVE` on more array classes.
 - Non-literal / multi-value `PRINT USING` formats.
 - UDT compare/copy edge cases; `ABSOLUTE` arrays without an `AT` segment.
 
