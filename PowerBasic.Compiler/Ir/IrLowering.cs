@@ -1822,8 +1822,9 @@ public sealed partial class IrLowering {
       // graphics statement leaves that pair behind, and without it `PSET (10,10) : LINE -(20,20)`
       // draws from wherever the previous statement finished.
       case PsetStmt pset: {
-        var px = this.GraphicsCoordinate(pset.Point.X, 0);
-        var py = this.GraphicsCoordinate(pset.Point.Y, 1);
+        var px = this.GraphicsCoordinate(pset.Point.X, 0, pset.IsStep);
+        var py = this.GraphicsCoordinate(pset.Point.Y, 1, pset.IsStep);
+        this.GraphicsForgetDrawCursor();
         this._b.Call(IrType.Void,
           this.RuntimeFn("rt_pset", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
           px, py, pset.Color is { } psetColour ? this.GraphicsWord(psetColour)
@@ -1837,12 +1838,25 @@ public sealed partial class IrLowering {
       // because those cells are the graphics cursor - omitting the start point means "carry on from
       // there", so the arguments and the cursor cannot be two separate things.
       case LineStmt line: {
+        IrValue? logicalX = null, logicalY = null;
         if (line.From is { } lineFrom) {
-          this._b.Store(this.GraphicsCoordinate(lineFrom.X, 0), this.RuntimeCell("rt_gx1", IrType.I16));
-          this._b.Store(this.GraphicsCoordinate(lineFrom.Y, 1), this.RuntimeCell("rt_gy1", IrType.I16));
-        }
-        this._b.Store(this.GraphicsCoordinate(line.To.X, 0), this.RuntimeCell("rt_gx2", IrType.I16));
-        this._b.Store(this.GraphicsCoordinate(line.To.Y, 1), this.RuntimeCell("rt_gy2", IrType.I16));
+          IrValue fromX, fromY;
+          if (line.IsToStep) {
+            logicalX = this.GraphicsLogicalCoordinate(lineFrom.X, 0, line.IsFromStep);
+            logicalY = this.GraphicsLogicalCoordinate(lineFrom.Y, 1, line.IsFromStep);
+            fromX = this.MapGraphicsCoordinate(logicalX, 0);
+            fromY = this.MapGraphicsCoordinate(logicalY, 1);
+          } else {
+            fromX = this.GraphicsCoordinate(lineFrom.X, 0, line.IsFromStep);
+            fromY = this.GraphicsCoordinate(lineFrom.Y, 1, line.IsFromStep);
+          }
+          this._b.Store(fromX, this.RuntimeCell("rt_gx1", IrType.I16));
+          this._b.Store(fromY, this.RuntimeCell("rt_gy1", IrType.I16));
+          this.GraphicsForgetDrawCursor();
+        } else
+          this.GraphicsResumeLogicalCursor();
+        this._b.Store(this.GraphicsCoordinate(line.To.X, 0, line.IsToStep, logicalX), this.RuntimeCell("rt_gx2", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(line.To.Y, 1, line.IsToStep, logicalY), this.RuntimeCell("rt_gy2", IrType.I16));
         this._b.Store(line.Color is { } lineColour ? this.GraphicsWord(lineColour)
             : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16)),
           this.RuntimeCell("rt_gcolor", IrType.I16));
@@ -1860,8 +1874,9 @@ public sealed partial class IrLowering {
       // left out - a whole turn, and a ratio of one - which together make the arc walk draw exactly
       // the circle the integer midpoint walk would, so the two forms agree where they overlap.
       case CircleStmt circle: {
-        this._b.Store(this.GraphicsCoordinate(circle.Center.X, 0), this.RuntimeCell("rt_gcx", IrType.I16));
-        this._b.Store(this.GraphicsCoordinate(circle.Center.Y, 1), this.RuntimeCell("rt_gcy", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(circle.Center.X, 0, circle.IsStep), this.RuntimeCell("rt_gcx", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(circle.Center.Y, 1, circle.IsStep), this.RuntimeCell("rt_gcy", IrType.I16));
+        this.GraphicsForgetDrawCursor();
         this._b.Store(this.GraphicsCoordinate(circle.Radius, 2), this.RuntimeCell("rt_gr", IrType.I16));
         this._b.Store(circle.Color is { } circleColour ? this.GraphicsWord(circleColour)
             : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16)),
@@ -1879,7 +1894,9 @@ public sealed partial class IrLowering {
       // Both literal and computed DRAW operands are owned strings. Runtime interpretation and static
       // specialization share the same command state, rather than assuming that literals start fresh.
       case CommandStmt { Keyword: "DRAW", Arguments: [{ } picture] }: {
-        this._b.Call(IrType.Void, this.RuntimeFn("rt_draw", IrType.Void, IrType.Ptr), this.LowerStringExpr(picture));
+        var drawPicture = this.LowerStringExpr(picture);
+        this.GraphicsSnapshotDrawCursor();
+        this._b.Call(IrType.Void, this.RuntimeFn("rt_draw", IrType.Void, IrType.Ptr), drawPicture);
         break;
       }
       // GET (x1,y1)-(x2,y2), a%() captures a rectangle of the screen into an array; PUT (x,y), a%()
@@ -1899,11 +1916,23 @@ public sealed partial class IrLowering {
         if (graphics.IsGet && graphics.To is null)
           throw new IrLoweringException("GET without both corners of the rectangle");
 
-        this._b.Store(this.GraphicsCoordinate(graphics.From.X, 0), this.RuntimeCell("rt_gx1", IrType.I16));
-        this._b.Store(this.GraphicsCoordinate(graphics.From.Y, 1), this.RuntimeCell("rt_gy1", IrType.I16));
+        IrValue? logicalX = null, logicalY = null;
+        IrValue fromX, fromY;
+        if (graphics.IsToStep) {
+          logicalX = this.GraphicsLogicalCoordinate(graphics.From.X, 0, graphics.IsFromStep);
+          logicalY = this.GraphicsLogicalCoordinate(graphics.From.Y, 1, graphics.IsFromStep);
+          fromX = this.MapGraphicsCoordinate(logicalX, 0);
+          fromY = this.MapGraphicsCoordinate(logicalY, 1);
+        } else {
+          fromX = this.GraphicsCoordinate(graphics.From.X, 0, graphics.IsFromStep);
+          fromY = this.GraphicsCoordinate(graphics.From.Y, 1, graphics.IsFromStep);
+        }
+        this._b.Store(fromX, this.RuntimeCell("rt_gx1", IrType.I16));
+        this._b.Store(fromY, this.RuntimeCell("rt_gy1", IrType.I16));
+        this.GraphicsForgetDrawCursor();
         if (graphics.To is { } far) {
-          this._b.Store(this.GraphicsCoordinate(far.X, 0), this.RuntimeCell("rt_gx2", IrType.I16));
-          this._b.Store(this.GraphicsCoordinate(far.Y, 1), this.RuntimeCell("rt_gy2", IrType.I16));
+          this._b.Store(this.GraphicsCoordinate(far.X, 0, graphics.IsToStep, logicalX), this.RuntimeCell("rt_gx2", IrType.I16));
+          this._b.Store(this.GraphicsCoordinate(far.Y, 1, graphics.IsToStep, logicalY), this.RuntimeCell("rt_gy2", IrType.I16));
         }
         this.LowerGraphicsBuffer(graphics.Array);
         if (graphics.IsGet) {
@@ -1929,8 +1958,11 @@ public sealed partial class IrLowering {
       // what the direct emitter expresses by leaving AX alone and storing it twice.
       case CommandStmt { Keyword: "PAINT", Arguments: [{ } tileX, { } tileY, { } tile, ..] } tileCmd
           when tileCmd.Arguments.Count <= 5 && this._model.TypeOf(tile) is StringType or FixedStringType or FlexType or AsciizType: {
-        this._b.Store(this.GraphicsCoordinate(tileX, 0), this.RuntimeCell("rt_gx1", IrType.I16));
-        this._b.Store(this.GraphicsCoordinate(tileY, 1), this.RuntimeCell("rt_gy1", IrType.I16));
+        var seedX = this.GraphicsCoordinate(tileX, 0, tileCmd.IsGraphicsStep);
+        var seedY = this.GraphicsCoordinate(tileY, 1, tileCmd.IsGraphicsStep);
+        this._b.Store(seedX, this.RuntimeCell("rt_gx1", IrType.I16));
+        this._b.Store(seedY, this.RuntimeCell("rt_gy1", IrType.I16));
+        this.GraphicsForgetDrawCursor();
         var pattern = this.LowerStringExpr(tile);
         var border = tileCmd.Arguments.Count > 3 && tileCmd.Arguments[3] is { } tileBorder
           ? this.GraphicsWord(tileBorder)
@@ -1943,8 +1975,11 @@ public sealed partial class IrLowering {
       }
       case CommandStmt { Keyword: "PAINT", Arguments: [{ } paintX, { } paintY, ..] } paintCmd
           when paintCmd.Arguments.Count <= 4: {
-        this._b.Store(this.GraphicsCoordinate(paintX, 0), this.RuntimeCell("rt_gx1", IrType.I16));
-        this._b.Store(this.GraphicsCoordinate(paintY, 1), this.RuntimeCell("rt_gy1", IrType.I16));
+        var seedX = this.GraphicsCoordinate(paintX, 0, paintCmd.IsGraphicsStep);
+        var seedY = this.GraphicsCoordinate(paintY, 1, paintCmd.IsGraphicsStep);
+        this._b.Store(seedX, this.RuntimeCell("rt_gx1", IrType.I16));
+        this._b.Store(seedY, this.RuntimeCell("rt_gy1", IrType.I16));
+        this.GraphicsForgetDrawCursor();
         var paintInk = paintCmd.Arguments.Count >= 3 && paintCmd.Arguments[2] is { } paintColour
           ? this.GraphicsWord(paintColour)
           : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16));
@@ -5613,10 +5648,60 @@ public sealed partial class IrLowering {
 
   // The raster ABI uses viewport-pixel words. Only modules that use WINDOW
   // need the real-coordinate transform; leave ordinary pixel proofs intact.
-  private IrValue GraphicsCoordinate(Expression e, int axis)
-    => !this._usesGraphicsWindow ? this.GraphicsWord(e)
-      : this._b.Call(IrType.I16, this.RuntimeFn("rt_window_map", IrType.I16, IrType.F64, IrType.I16),
-        this.Coerce(this.LowerExpr(e), this._model.TypeOf(e), PbType.Double), new IrConstantInt(IrType.I16, axis));
+  private IrValue GraphicsCoordinate(Expression e, int axis, bool isStep = false, IrValue? origin = null)
+    => !this._usesGraphicsWindow && !isStep ? this.GraphicsWord(e)
+      : this.MapGraphicsCoordinate(this.GraphicsLogicalCoordinate(e, axis, isStep, origin), axis);
+
+  private IrValue GraphicsLogicalCoordinate(Expression e, int axis, bool isStep, IrValue? origin = null) {
+    var offset = this.Coerce(this.LowerExpr(e), this._model.TypeOf(e), PbType.Double);
+    if (!isStep)
+      return offset;
+    origin ??= this._b.Call(IrType.F64, this.RuntimeFn("rt_point_cursor", IrType.F64, IrType.I16),
+      new IrConstantInt(IrType.I16, axis + 2));
+    return this._b.Binary(IrBinaryOp.FAdd, origin, offset);
+  }
+
+  private IrValue MapGraphicsCoordinate(IrValue value, int axis)
+    => this._b.Call(IrType.I16, this.RuntimeFn("rt_window_map", IrType.I16, IrType.F64, IrType.I16),
+      value, new IrConstantInt(IrType.I16, axis));
+
+  private void GraphicsForgetDrawCursor() {
+    if (this._usesGraphicsWindow)
+      this._b.Store(new IrConstantInt(IrType.I16, 0), this.RuntimeCell("rt_window_draw_pending", IrType.I16));
+  }
+
+  private void GraphicsSnapshotDrawCursor() {
+    if (!this._usesGraphicsWindow)
+      return;
+    var pending = this.RuntimeCell("rt_window_draw_pending", IrType.I16);
+    var first = this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I16, pending), new IrConstantInt(IrType.I16, 0));
+    foreach (var (cursor, saved) in new[] {
+      ("rt_gx1", "rt_window_draw_x"), ("rt_gy1", "rt_window_draw_y"),
+    }) {
+      var cell = this.RuntimeCell(saved, IrType.I16);
+      this._b.Store(this._b.Select(first, this._b.Load(IrType.I16, this.RuntimeCell(cursor, IrType.I16)),
+        this._b.Load(IrType.I16, cell)), cell);
+    }
+    this._b.Store(new IrConstantInt(IrType.I16, 1), pending);
+  }
+
+  private void GraphicsResumeLogicalCursor() {
+    if (!this._usesGraphicsWindow)
+      return;
+    var pending = this.RuntimeCell("rt_window_draw_pending", IrType.I16);
+    var hasDraw = this._b.Cmp(IrCmpPred.Ne, this._b.Load(IrType.I16, pending), new IrConstantInt(IrType.I16, 0));
+    var hasWindow = this._b.Cmp(IrCmpPred.Ne, this._b.Load(IrType.I8, this.RuntimeCell("rt_window_active", IrType.I8)),
+      new IrConstantInt(IrType.I8, 0));
+    var restore = this._b.And(hasDraw, hasWindow);
+    foreach (var (cursor, saved) in new[] {
+      ("rt_gx1", "rt_window_draw_x"), ("rt_gy1", "rt_window_draw_y"),
+    }) {
+      var cell = this.RuntimeCell(cursor, IrType.I16);
+      this._b.Store(this._b.Select(restore, this._b.Load(IrType.I16, this.RuntimeCell(saved, IrType.I16)),
+        this._b.Load(IrType.I16, cell)), cell);
+    }
+    this.GraphicsForgetDrawCursor();
+  }
 
   /// <summary>One of CIRCLE's optional angles as a double, or the default that makes the arc a whole circle.</summary>
   private void GraphicsAngle(Expression? value, string cell, double fallback)

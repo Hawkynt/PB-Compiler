@@ -595,6 +595,7 @@ public sealed partial class DosRuntime {
 
       asm.MarkLabel(done);
       asm.Mov(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+      asm.Mov(Mem.Word(asm.Lbl("rt_window_draw_pending")), (Imm)0);
       asm.Pop(Reg.SI);
       asm.Pop(Reg.DX);
       asm.Pop(Reg.BX);

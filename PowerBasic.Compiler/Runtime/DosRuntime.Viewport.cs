@@ -84,12 +84,14 @@ public sealed partial class DosRuntime {
     asm.Jmp(ready);
     asm.MarkLabel(reset);
     asm.Mov(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Mov(Mem.Word(asm.Lbl("rt_window_draw_pending")), (Imm)0);
     asm.Jmp(done);
     asm.MarkLabel(invalid);
     asm.Mov(Reg.AX, (Imm)5);
     asm.Call(this.Raise);
     asm.Jmp(done);
     asm.MarkLabel(ready);
+    asm.Mov(Mem.Word(asm.Lbl("rt_window_draw_pending")), (Imm)0);
     // Start the graphics cursor at the centre of the new logical viewport.
     foreach (var (lo, hi, cursor) in new[] {
       ("rt_view_left", "rt_view_right", "rt_gx1"), ("rt_view_top", "rt_view_bottom", "rt_gy1"),

@@ -58,9 +58,11 @@ public sealed partial class DosRuntime {
     asm.MarkLabel(ready);
     asm.Mov(Reg.AX, Reg.SI);
     asm.Mov(Mem.Byte(asm.Lbl("rt_window_active")), Reg.AL);
+    asm.Mov(Mem.Word(asm.Lbl("rt_window_draw_pending")), (Imm)0);
     asm.Jmp(done);
     asm.MarkLabel(reset);
     asm.Mov(Mem.Byte(asm.Lbl("rt_window_active")), (Imm)0);
+    asm.Mov(Mem.Word(asm.Lbl("rt_window_draw_pending")), (Imm)0);
     asm.Jmp(done);
     asm.MarkLabel(invalid);
     asm.Mov(Reg.AX, 5);
@@ -171,6 +173,11 @@ public sealed partial class DosRuntime {
 
     this.EmitCoordinateQueries(asm);
 
+    foreach (var cell in new[] { "rt_window_draw_pending", "rt_window_draw_x", "rt_window_draw_y" }) {
+      asm.MarkLabel(cell);
+      asm.Dw(0);
+    }
+
     foreach (var cell in new[] {
       "rt_window_px1", "rt_window_py1", "rt_window_px2", "rt_window_py2",
       "rt_window_xbase", "rt_window_xdelta", "rt_window_ybase", "rt_window_ydelta",
@@ -218,6 +225,22 @@ public sealed partial class DosRuntime {
     var cursorInvalid = asm.DefineLabel();
     asm.Cmp(Reg.AX, (Imm)3);
     asm.Ja(cursorInvalid);
+    var current = asm.DefineLabel();
+    var savedY = asm.DefineLabel();
+    asm.Cmp(Reg.AX, (Imm)2);
+    asm.Jb(current);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_window_active")), (Imm)0);
+    asm.Je(current);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_window_draw_pending")), (Imm)0);
+    asm.Je(current);
+    asm.Test(Reg.AX, (Imm)1);
+    asm.Jnz(savedY);
+    asm.Fild(Mem.Word(asm.Lbl("rt_window_draw_x")));
+    asm.Jmp(cursorReady);
+    asm.MarkLabel(savedY);
+    asm.Fild(Mem.Word(asm.Lbl("rt_window_draw_y")));
+    asm.Jmp(cursorReady);
+    asm.MarkLabel(current);
     asm.Test(Reg.AX, (Imm)1);
     asm.Jnz(cursorY);
     asm.Fild(Mem.Word(asm.Lbl("rt_gx1")));

@@ -303,9 +303,10 @@ public sealed partial class Parser {
 
   private Statement ParsePset(bool isPreset) {
     var pos = this.Advance().Position;
+    var isStep = this.TryMatchKeyword("STEP");
     var point = this.ParsePoint();
     var color = this.Match(TokenKind.Comma) ? this.ParseExpression() : null;
-    return new PsetStmt(pos, isPreset, point, color);
+    return new PsetStmt(pos, isPreset, point, color) { IsStep = isStep };
   }
 
   /// <summary>Graphics LINE (the LINE INPUT form is routed away in <see cref="ParseLine"/>).</summary>
@@ -319,9 +320,11 @@ public sealed partial class Parser {
 
     var pos = this.Advance().Position;
     (Expression X, Expression Y)? from = null;
-    if (this.Current.Kind == TokenKind.LParen)
+    var isFromStep = this.TryMatchKeyword("STEP");
+    if (isFromStep || this.Current.Kind == TokenKind.LParen)
       from = this.ParsePoint();
     this.Expect(TokenKind.Minus, "'-'");
+    var isToStep = this.TryMatchKeyword("STEP");
     var to = this.ParsePoint();
 
     Expression? color = null;
@@ -343,11 +346,12 @@ public sealed partial class Parser {
           style = this.ParseExpression();
       }
     }
-    return new LineStmt(pos, from, to, color, box, fill, style);
+    return new LineStmt(pos, from, to, color, box, fill, style) { IsFromStep = isFromStep, IsToStep = isToStep };
   }
 
   private Statement ParseCircle() {
     var pos = this.Advance().Position;
+    var isStep = this.TryMatchKeyword("STEP");
     var center = this.ParsePoint();
     this.Expect(TokenKind.Comma, "','");
     var radius = this.ParseExpression();
@@ -356,21 +360,27 @@ public sealed partial class Parser {
     for (var i = 0; i < options.Length && this.Match(TokenKind.Comma); ++i)
       if (this.Current.Kind != TokenKind.Comma && !this.IsStatementEnd())
         options[i] = this.ParseExpression();
-    return new CircleStmt(pos, center, radius, options[0], options[1], options[2], options[3]);
+    return new CircleStmt(pos, center, radius, options[0], options[1], options[2], options[3]) { IsStep = isStep };
   }
 
   private Statement ParseGetPutGraphics(bool isGet) {
     var pos = this.Advance().Position;
+    var isFromStep = this.TryMatchKeyword("STEP");
     var first = this.ParsePoint();
     (Expression X, Expression Y)? to = null;
-    if (this.Match(TokenKind.Minus))
+    var isToStep = false;
+    if (this.Match(TokenKind.Minus)) {
+      isToStep = this.TryMatchKeyword("STEP");
       to = this.ParsePoint();
+    }
     this.Expect(TokenKind.Comma, "','");
     var array = this.ParseExpression();
     string? verb = null;
     if (this.Match(TokenKind.Comma))
       verb = this.Expect(TokenKind.Identifier, "action verb").Text.ToUpperInvariant();
-    return new GetPutGraphicsStmt(pos, isGet, first, to, array, verb);
+    return new GetPutGraphicsStmt(pos, isGet, first, to, array, verb) {
+      IsFromStep = isFromStep, IsToStep = isToStep,
+    };
   }
 
   #endregion
@@ -432,6 +442,9 @@ public sealed partial class Parser {
     if (this.IsStatementEnd())
       return new CommandStmt(pos, keyword, arguments);
 
+    var isGraphicsStep = keyword == "PAINT" && this.TryMatchKeyword("STEP");
+    if (isGraphicsStep && !this.IsPointAhead())
+      throw this.Error("expected coordinate pair after STEP");
     for (;;) {
       if (this.Current.Kind == TokenKind.Comma || this.IsStatementEnd())
         arguments.Add(null);
@@ -453,7 +466,7 @@ public sealed partial class Parser {
       // everywhere else, and treating it as one generally would swallow those.
       if (keyword == "VIEW PRINT" && this.TryMatchKeyword("TO"))
         continue;
-      return new CommandStmt(pos, keyword, arguments);
+      return new CommandStmt(pos, keyword, arguments) { IsGraphicsStep = isGraphicsStep };
     }
   }
 }
