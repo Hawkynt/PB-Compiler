@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -775,7 +775,7 @@ next free number rather than displacing anything.
 
 | | # | Optimization | What it does |
 |---|---|---|---|
-| 🟡 | [O0294](docs/optimizations/O0294-string-builder-recognition.md) | String-builder recognition | Repeated concatenation in a loop is quadratic when each step reallocates and recopies. |
+| ✅ | [O0294](docs/optimizations/O0294-string-builder-recognition.md) | String-builder recognition | Repeated concatenation in a loop is quadratic when each step reallocates and recopies. |
 | ✅ | [O0295](docs/optimizations/O0295-string-result-buffer-forwarding.md) | String result-buffer forwarding | A string-returning `FUNCTION` builds its result in a fresh allocation, returns the handle, and the caller assigns it — freeing whatever was there. |
 | ✅ | [O0296](docs/optimizations/O0296-string-move-instead-of-copy.md) | String move instead of copy | When the source of an assignment is a temporary about to be destroyed, the copy is pure waste: transfer the handle instead. |
 | 🟡 | [O0297](docs/optimizations/O0297-substring-view.md) | Substring as a view | `LEFT$`, `RIGHT$` and `MID$` allocate a copy. |

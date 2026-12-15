@@ -8,7 +8,7 @@ namespace PowerBasic.Compiler.Runtime;
 /// an index into the descriptor table <c>rt_strtab</c> in DS (512 entries of
 /// [offset word][length word]); the character data lives in the far string
 /// heap segment (CS+0x1000). Handle 0 is the empty string; a descriptor with
-/// length 0 is free. Heap blocks carry a 4-byte header [handle][capacity] so the
+/// length 0 is free. Heap blocks carry a 4-byte header [handle][capacity] while descriptors keep the logical length, so the
 /// compacting collector (bump allocator + compaction on exhaustion) can walk
 /// and relocate live blocks.
 ///
@@ -492,7 +492,7 @@ public sealed partial class DosRuntime {
 
   /// <summary>
   /// O9 in-place self-append of a string LITERAL. AX = target handle, DS:SI = literal bytes,
-  /// CX = literal length -> AX = result handle. When the target is the topmost heap block and
+  /// CX = literal length -> AX = result handle. When the target has spare capacity or is topmost and
   /// there is room (and the $STRING length cap is not exceeded) the literal bytes are appended
   /// straight after the target's data: the block grows in place keeping the SAME handle, so an
   /// O(n) `s$ = s$ + "..."` build loop stays O(n) instead of recopying the whole string each
@@ -556,7 +556,7 @@ public sealed partial class DosRuntime {
 
   /// <summary>
   /// O9 in-place self-append of a string VARIABLE. AX = target handle, DX = source handle ->
-  /// AX = result handle. When the target is the topmost heap block (with room, under the
+  /// AX = result handle. When the target has spare capacity or is topmost (with room, under the
   /// $STRING cap) the source's bytes are copied straight after the target's data (a heap->heap
   /// move) and the block grows in place, keeping the SAME handle - the source is NOT freed (a
   /// variable owns it). This also covers the self-double `s$ = s$ + s$` (source == target): the

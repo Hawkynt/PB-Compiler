@@ -323,7 +323,7 @@ internal static class RuntimeAbi {
       [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX)], _callerSaved, Result: Reg.AX),
 
     // "StrCatVar: AX=target handle, DX=source handle -> AX". It grows the TARGET in place when the
-    // target is the topmost heap block and copies the source's bytes into it - so it consumes the
+    // target has spare capacity or is the topmost heap block and copies the source's bytes into it - so it consumes the
     // target and BORROWS the source, which is what makes Ir.Passes.StringAppendInPlace drop the copy
     // the lowering made of the source.
     ["rt_str_append_var"] = new("rt_strcatvar",

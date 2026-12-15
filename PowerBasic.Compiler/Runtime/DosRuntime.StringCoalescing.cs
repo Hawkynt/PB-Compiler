@@ -5,7 +5,7 @@ namespace PowerBasic.Compiler.Runtime;
 /// <summary>
 /// O0289's DOS runtime half: one worst-case heap preflight followed by cheap carving of ordinary
 /// string blocks. The representation deliberately does not change — every result still has the same
-/// descriptor and <c>[handle,length]</c> heap header as a normal <see cref="StrAlloc"/> result — so
+/// descriptor and <c>[handle,capacity]</c> heap header (capacity initially equals length) as a normal <see cref="StrAlloc"/> result — so
 /// every existing consumer, <see cref="StrFree"/> and the compacting collector remain valid.
 /// </summary>
 public sealed partial class DosRuntime {
