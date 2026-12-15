@@ -143,7 +143,18 @@ public sealed partial class IrLowering {
     }
     var model = hir.BoundModel;
     var hirProcedures = hir.Functions.Where(function => !function.IsEntryPoint).ToArray();
-    var module = new IrModule(model.FileName, model.Dialect, model.CompatDialect) { FlatArrayDescriptors = flatArrayDescriptors };
+    // FRE may lower to an advisory constant, but it is a heap query in the source contract.
+    // Keep this fact even if its body or result is subsequently folded away.
+    static bool ContainsFre(IReadOnlyList<Statement> body) => AstWalker.DescendantNodes(body).Any(node => node switch {
+      NameExpr name => name.Name.Equals("FRE", StringComparison.OrdinalIgnoreCase),
+      CallOrIndexExpr call => call.Name.Equals("FRE", StringComparison.OrdinalIgnoreCase),
+      _ => false,
+    });
+    var module = new IrModule(model.FileName, model.Dialect, model.CompatDialect) {
+      FlatArrayDescriptors = flatArrayDescriptors,
+      AllocationSinkingDenied = ContainsFre(model.MainBody)
+        || model.ProcedureList.Any(proc => proc.Body is { } body && ContainsFre(body)),
+    };
     var procMap = new Dictionary<ProcedureSymbol, IrFunction>(ReferenceEqualityComparer.Instance);
 
     // An EXTERNAL procedure is included too, as a signature with no body - which is exactly what

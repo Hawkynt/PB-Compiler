@@ -39,6 +39,8 @@ public static class AllocationSinking {
       }
     } while (progress);
 
+    if (changed != 0 && fn.Module is { } module)
+      module.HasSunkAllocations = true;
     return changed;
   }
 
@@ -377,7 +379,7 @@ public static class AllocationSinking {
   /// conservatively prevent sinking even when they are outside the immediate lifetime.
   /// </summary>
   private static bool HasHeapObserver(IrFunction fn) {
-    if (fn.Module is { ProcedureLoweringDeclines.Count: > 0 })
+    if (fn.Module is { AllocationSinkingDenied: true } or { ProcedureLoweringDeclines.Count: > 0 })
       return true;
     var functions = fn.Module?.Functions ?? [fn];
     foreach (var function in functions) {
