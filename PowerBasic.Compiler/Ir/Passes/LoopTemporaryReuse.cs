@@ -114,20 +114,16 @@ public static class LoopTemporaryReuse {
     if (allocationIndex >= freeIndex
         || !PrivateWithinLifetime(allocation, free, positions, allocationIndex, freeIndex))
       return false;
-    var conditional = branching is not null && ReferenceEquals(allocation.Parent, free.Parent)
-      && !ReferenceEquals(allocation.Parent, branching[0]);
-    if (conditional) {
-      if (!ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size, pointerElements))
+    var beforeAllocation = body.Take(allocationIndex);
+    var safeToHoist = beforeAllocation.All(instruction =>
+      IsSafeBeforeFill(instruction) || TryConstantInteger(instruction, out _));
+    var conditional = branching is not null &&
+      (!ReferenceEquals(allocation.Parent, branching[0]) || !ReferenceEquals(free.Parent, branching[^1]) || !safeToHoist);
+    if (branching is null) {
+      if (!safeToHoist || !ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size, pointerElements))
         return false;
-    } else {
-      if (body.Take(allocationIndex).Any(instruction => !ReferenceEquals(instruction.Parent, allocation.Parent)
-            && instruction is not (IrPhi or IrBr)))
-        return false;
-      if (branching is null
-          ? !ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size, pointerElements)
-          : !BranchReadsSeeCurrentWrites(allocation, free, branching, size, pointerElements))
-        return false;
-    }
+    } else if (!BranchReadsSeeCurrentWrites(allocation, free, branching, size, pointerElements))
+      return false;
 
     // Resolve every insertion point before mutating either block. Apart from being tidier, this means
     // malformed hand-built IR is declined atomically rather than being left half-hoisted.
@@ -260,32 +256,48 @@ public static class LoopTemporaryReuse {
     return ReferenceEquals(ordered[^1], loop.Latch);
   }
 
+  private sealed record LifetimeState(bool Live, List<(long Start, long End)> Written);
+
+  /// <summary>Proves balanced lifetimes and definite writes on the acyclic iteration graph.</summary>
   private static bool BranchReadsSeeCurrentWrites(IrCall allocation, IrCall free,
       List<IrBasicBlock> blocks, long size, bool pointerElements) {
-    if (!ReferenceEquals(allocation.Parent, blocks[0]) || !ReferenceEquals(free.Parent, blocks[^1])
-        || blocks[0].Instructions.TakeWhile(i => !ReferenceEquals(i, allocation))
-          .Any(i => !IsSafeBeforeFill(i) && !TryConstantInteger(i, out _)))
-      return false;
-
-    var outgoing = new Dictionary<IrBasicBlock, List<(long Start, long End)>>(ReferenceEqualityComparer.Instance);
+    var outgoing = new Dictionary<IrBasicBlock, LifetimeState>(ReferenceEqualityComparer.Instance);
     foreach (var block in blocks) {
+      var live = false;
       List<(long Start, long End)> written = [];
       if (!ReferenceEquals(block, blocks[0])) {
         var incoming = block.Predecessors.Select(predecessor => outgoing[predecessor]).ToList();
-        written = [.. incoming[0]];
-        foreach (var predecessor in incoming.Skip(1))
-          written = IntersectCoverage(written, predecessor);
-      }
-      var instructions = block.Instructions;
-      var start = ReferenceEquals(block, allocation.Parent)
-        ? instructions.ToList().IndexOf(allocation) + 1 : 0;
-      var end = ReferenceEquals(block, free.Parent) ? instructions.ToList().IndexOf(free) : instructions.Count;
-      for (var i = start; i < end; ++i)
-        if (!TrackCoverage(allocation, instructions[i], size, written, pointerElements))
+        live = incoming[0].Live;
+        // A live/dead join means a path bypasses either allocation or release.
+        if (incoming.Any(state => state.Live != live))
           return false;
-      outgoing[block] = written;
+        if (live) {
+          written = [.. incoming[0].Written];
+          foreach (var predecessor in incoming.Skip(1))
+            written = IntersectCoverage(written, predecessor.Written);
+        }
+      }
+      foreach (var instruction in block.Instructions) {
+        if (ReferenceEquals(instruction, allocation)) {
+          if (live)
+            return false;
+          live = true;
+          written.Clear();
+        } else if (ReferenceEquals(instruction, free)) {
+          if (!live)
+            return false;
+          live = false;
+          written.Clear();
+        } else if (live) {
+          if (!TrackCoverage(allocation, instruction, size, written, pointerElements))
+            return false;
+        } else if (instruction is IrLoad load && DerivedFrom(load.Pointer, allocation)
+            || instruction is IrStore store && DerivedFrom(store.Pointer, allocation))
+          return false;
+      }
+      outgoing[block] = new(live, written);
     }
-    return true;
+    return !outgoing[blocks[^1]].Live;
   }
 
   private static List<(long Start, long End)> IntersectCoverage(
