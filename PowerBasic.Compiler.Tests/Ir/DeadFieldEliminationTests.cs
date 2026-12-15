@@ -1,0 +1,143 @@
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+
+namespace PowerBasic.Compiler.Tests.Ir;
+
+[TestFixture]
+public sealed class DeadFieldEliminationTests {
+
+  private const string _RECORD = """
+    TYPE Particle
+      x AS INTEGER
+      debugId AS LONG
+      y AS INTEGER
+    END TYPE
+    """;
+
+  private const string _ARRAY = """
+    DIM p(1 TO 10) AS Particle, i%
+    FOR i% = 1 TO 10
+      p(i%).x = i%
+      p(i%).debugId = i%
+      p(i%).y = i% + 1
+    NEXT
+    PRINT p(3).x; p(3).y
+    """;
+
+  private static SemanticModel Bind(string source, Dialect dialect) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+    var model = Binder.Bind(unit, dialect);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    return model;
+  }
+
+  private static IrModule Lower(string source) {
+    var module = IrLowering.TryLowerModule(Bind(source, Dialect.Pb36), out var why);
+    Assert.That(module, Is.Not.Null, why);
+    Assert.That(module!.ProcedureLoweringDeclines, Is.Empty);
+    module.OwnsProcedureAbi = true;
+    return module;
+  }
+
+  private static IrAlloca Slot(IrModule module, string name)
+    => module.Functions.SelectMany(f => f.AllInstructions).OfType<IrAlloca>()
+      .Single(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
+
+  [Test]
+  public void GivenFixedRecordArray_WhenFieldIsNeverRead_ThenStorageAndStrideShrink() {
+    var module = Lower(_RECORD + "\n" + _ARRAY);
+    Assert.That(Slot(module, "p").Count, Is.EqualTo(80));
+
+    Assert.That(DeadFieldElimination.Run(module), Is.EqualTo(1));
+    Assert.That(Slot(module, "p").Count, Is.EqualTo(40));
+    Assert.That(module.Functions.SelectMany(f => f.AllInstructions).OfType<IrStore>()
+      .Any(s => s.Value.Type == IrType.I32), Is.False);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    Assert.That(DeadFieldElimination.Run(module), Is.Zero);
+  }
+
+  [Test]
+  public void GivenMultipleInstances_WhenOneReadsAField_ThenAllInstancesRetainIt() {
+    var module = Lower(_RECORD + "\n" + """
+      DIM a AS Particle, b AS Particle
+      a.x = 1
+      a.debugId = 4
+      b.y = 2
+      b.debugId = 5
+      PRINT a.x; b.y
+      """);
+
+    Assert.That(DeadFieldElimination.Run(module), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(Slot(module, "a").Count, Is.EqualTo(4));
+      Assert.That(Slot(module, "b").Count, Is.EqualTo(4));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void GivenAddressTakenInstance_WhenAnotherIsPrivate_ThenNeitherLayoutChanges() {
+    var module = Lower(_RECORD + "\n" + """
+      DIM a AS Particle, b AS Particle
+      a.x = 1
+      b.debugId = 5
+      PRINT a.x; VARPTR(b)
+      """);
+
+    Assert.That(DeadFieldElimination.Run(module), Is.Zero);
+    Assert.That(Slot(module, "a").Count, Is.EqualTo(8));
+  }
+
+  [TestCase("PACKED")]
+  [TestCase("ALIGN 4")]
+  [TestCase("SIZE 8")]
+  public void GivenExplicitLayout_WhenAFieldIsUnread_ThenLayoutIsRetained(string layout) {
+    var module = Lower(_RECORD.Replace("TYPE Particle", "TYPE Particle " + layout) + "\n" + _ARRAY);
+    var count = Slot(module, "p").Count;
+    Assert.That(DeadFieldElimination.Run(module), Is.Zero);
+    Assert.That(Slot(module, "p").Count, Is.EqualTo(count));
+  }
+
+  [Test]
+  public void GivenEffectfulDeadStore_WhenEliminated_ThenTheCallIsRetained() {
+    var module = Lower(_RECORD + "\n" + """
+      DECLARE FUNCTION Side%()
+      DIM p AS Particle
+      p.x = 3
+      p.debugId = Side%()
+      PRINT p.x
+      FUNCTION Side%()
+        PRINT 7
+        Side% = 9
+      END FUNCTION
+      """);
+
+    Assert.That(DeadFieldElimination.Run(module), Is.EqualTo(1));
+    Assert.That(Slot(module, "p").Count, Is.EqualTo(2));
+    Assert.That(module.FindFunction("Side"), Is.Not.Null);
+    Assert.That(module.Functions.SelectMany(f => f.AllInstructions).OfType<IrCall>()
+      .Any(c => ReferenceEquals(c.Callee, module.FindFunction("Side"))), Is.True);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(Dialect.Pb30)]
+  [TestCase(Dialect.Pb31)]
+  [TestCase(Dialect.Pb32)]
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  public void GivenRecordArray_WhenBothOptimizerModesExecute_ThenOutputIsIdentical(Dialect dialect) {
+    var source = _RECORD + "\n" + _ARRAY;
+    byte[] Emit(bool optimize) {
+      var generator = new CodeGenerator(Bind(source, dialect)) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      return image;
+    }
+    var expected = DosBoxRunner.Normalize(DosBoxRunner.Run(Emit(false)));
+    Assert.That(expected.Trim(), Is.EqualTo("3  4"));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(Emit(true))), Is.EqualTo(expected));
+  }
+}
