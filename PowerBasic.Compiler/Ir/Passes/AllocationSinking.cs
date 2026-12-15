@@ -19,12 +19,12 @@ public static class AllocationSinking {
         || HasHeapObserver(fn))
       return 0;
 
-    var dominators = IrDominators.Build(fn)!;
-    var postDominators = IrPostDominators.Build(fn)!;
-    var addressTaken = fn.AddressTakenBlocks();
     var changed = 0;
     bool progress;
     do {
+      var dominators = IrDominators.Build(fn)!;
+      var postDominators = IrPostDominators.Build(fn)!;
+      var addressTaken = fn.AddressTakenBlocks();
       progress = false;
       foreach (var source in dominators.ReversePostorder) {
         foreach (var allocation in source.Instructions.OfType<IrCall>().Reverse().ToArray()) {
@@ -35,7 +35,7 @@ public static class AllocationSinking {
           break;
         }
         if (progress)
-          break; // ownership and placement changed, but the CFG did not
+          break; // ownership, placement and possibly the CFG changed
       }
     } while (progress);
 
@@ -74,7 +74,10 @@ public static class AllocationSinking {
     var readers = new HashSet<IrInstruction>();
     if (!CollectReaders(allocation, free, isArray, readers) || readers.Count == 0)
       return false;
-    var useBlocks = readers.Select(reader => reader.Parent).Distinct().ToArray();
+    // Phi operands are read on incoming edges, not at the phi's position. All of
+    // those edges must remain inside the allocating region as well as its readers.
+    var useBlocks = readers.Select(reader => reader.Parent)
+      .Concat(readers.OfType<IrPhi>().SelectMany(phi => phi.IncomingBlocks)).Distinct().ToArray();
     if (useBlocks.Length == 0 || useBlocks.Any(block => block is null || !region.Contains(block)
                                                        || ReferenceEquals(block, merge)))
       return false;
@@ -89,10 +92,12 @@ public static class AllocationSinking {
       if (!CanMove(region, source, merge, destination, dom, isArray, readers))
         continue;
 
+      if (isArray) {
+        MoveArray(source, allocation, free, destination, merge, region, dom);
+        return true;
+      }
       var exits = FindCleanupExits(region, destination, merge, dom);
-      if (isArray && exits.Length == 0)
-        continue; // DOS array release is not a null-handle no-op
-      var cleanupBlocks = isArray || (consumedInput is null && exits.Length == 1) ? exits : [];
+      var cleanupBlocks = consumedInput is null && exits.Length == 1 ? exits : [];
       Move(source, allocation, free, destination, merge, cleanupBlocks, region, consumedInput);
       return true;
     }
@@ -172,6 +177,68 @@ public static class AllocationSinking {
                                                  || !dom.Dominates(destination, next))).ToArray();
     return exits.All(exit => exit.Terminator is IrBr branch && ReferenceEquals(branch.Target, merge))
       ? exits : [];
+  }
+
+  // Array releases cannot receive null. The shared suffix is transparent, so release on the
+  // boundary of the dominated region instead of carrying a nullable pointer through that suffix.
+  private static void MoveArray(IrBasicBlock source, IrCall allocation, IrCall free, IrBasicBlock destination,
+      IrBasicBlock merge, List<IrBasicBlock> region, IrDominators dom) {
+    var boundary = region.Where(block => !ReferenceEquals(block, merge) && dom.Dominates(destination, block))
+      .Select(block => (Block: block, Targets: block.Successors.Distinct()
+        .Where(next => ReferenceEquals(next, merge) || !dom.Dominates(destination, next)).ToArray()))
+      .Where(edge => edge.Targets.Length != 0).ToArray();
+    source.Remove(allocation);
+    destination.InsertAt(destination.Phis.Count(), allocation);
+
+    var freeArgs = free.Args.ToArray();
+    var callee = free.Callee;
+    free.Parent!.Remove(free);
+    var firstRelease = true;
+    IrCall Release() {
+      if (!firstRelease)
+        return new IrCall(free.Type, callee, freeArgs, free.Convention);
+      firstRelease = false;
+      return free;
+    }
+    var fn = source.Parent!;
+    foreach (var (block, targets) in boundary) {
+      if (block.Successors.Distinct().Count() == targets.Length) {
+        block.InsertBefore(Release(), block.Terminator!);
+        continue;
+      }
+
+      // Some successors still need the array. Split only the leaving edges, retaining
+      // the original incoming values in all existing successor phis.
+      var replacements = new Dictionary<IrBasicBlock, IrBasicBlock>();
+      foreach (var target in targets) {
+        var index = fn.Blocks.Count;
+        string label;
+        do {
+          label = $"allocsink.cleanup.{index++}";
+        } while (fn.Blocks.Any(candidate => candidate.Label == label));
+        var split = fn.CreateBlock(label);
+        split.Append(Release());
+        split.Append(new IrBr(target));
+        foreach (var phi in target.Phis)
+          phi.RenameIncomingBlock(block, split);
+        replacements.Add(target, split);
+      }
+
+      IrBasicBlock Retarget(IrBasicBlock target) => replacements.GetValueOrDefault(target, target);
+      switch (block.Terminator) {
+        case IrCondBr branch:
+          branch.IfTrue = Retarget(branch.IfTrue);
+          branch.IfFalse = Retarget(branch.IfFalse);
+          break;
+        case IrSwitch sw:
+          var replacement = new IrSwitch(sw.Condition, Retarget(sw.DefaultTarget));
+          foreach (var (value, target) in sw.Cases)
+            replacement.AddCase(value, Retarget(target));
+          sw.EraseFromParent();
+          block.Append(replacement);
+          break;
+      }
+    }
   }
 
   private static void Move(IrBasicBlock source, IrCall allocation, IrCall free, IrBasicBlock destination,
@@ -257,7 +324,8 @@ public static class AllocationSinking {
         && a.Type == b.Type && a.Value == b.Value;
   }
 
-  private static bool CollectReaders(IrValue value, IrCall free, bool isArray, HashSet<IrInstruction> readers) {
+  private static bool CollectReaders(IrValue value, IrCall free, bool isArray, HashSet<IrInstruction> readers,
+      bool borrowedOnly = false) {
     foreach (var user in value.Users.Distinct()) {
       if (ReferenceEquals(user, free))
         continue;
@@ -277,7 +345,12 @@ public static class AllocationSinking {
           default:
             return false; // address identity, capture or an unmodelled use
         }
-      } else if (IsStringReader(user, value)) {
+      } else if (user is IrPhi phi && phi.Type == IrType.Ptr) {
+        if (readers.Add(phi) && !CollectReaders(phi, free, false, readers, borrowedOnly: true))
+          return false;
+      } else if (IsStringReader(user, value)
+                 && (!borrowedOnly || user is IrCall { Callee: IrFunction { Name:
+                   "rt_str_len_borrow" or "rt_str_char_at_borrow" } })) {
         readers.Add(user);
       } else
         return false;
