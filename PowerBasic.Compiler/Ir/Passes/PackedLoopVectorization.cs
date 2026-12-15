@@ -35,7 +35,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// at least 32 elements and two whole vectors.
 /// </para>
 /// </summary>
-public static class PackedLoopVectorization {
+public static partial class PackedLoopVectorization {
 
   /// <summary>Loops shorter than this stay scalar, as they did in the direct emitter.</summary>
   private const int MinimumTrip = 8;
@@ -62,6 +62,10 @@ public static class PackedLoopVectorization {
     if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
       return false;
 
+    return Rewrite(module, function, header, loop);
+  }
+
+  private static bool Rewrite(IrModule module, IrFunction function, IrBasicBlock header, Loop loop) {
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
       [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
        new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
