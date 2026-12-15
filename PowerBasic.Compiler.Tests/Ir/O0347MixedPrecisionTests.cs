@@ -108,8 +108,9 @@ public sealed class O0347MixedPrecisionTests {
   public void Narrow_GivenExactDyadicTree_ThenEachOperationUsesNarrowPrecision(int wideBits, int narrowBits) {
     var wide = IrType.Floating(wideBits);
     var narrow = IrType.Floating(narrowBits);
-    var a = new IrArgument(IrType.I16, 0, "a");
-    var b = new IrArgument(IrType.I16, 1, "b");
+    var integer = narrowBits == 32 ? IrType.I16 : IrType.I32;
+    var a = new IrArgument(integer, 0, "a");
+    var b = new IrArgument(integer, 1, "b");
     var function = Function(wide, a, b);
     var block = function.Entry!;
     var af = block.Append(new IrCast(IrCastOp.SIToFP, a, wide));
@@ -175,6 +176,52 @@ public sealed class O0347MixedPrecisionTests {
 
     Assert.That(FpSimplify.Run(function), Is.EqualTo(1));
     Assert.That(function.AllInstructions.OfType<IrBinary>().Single().Type, Is.EqualTo(IrType.Floating(narrowBits)));
+  }
+
+  [TestCase(64, 32, -149)]
+  [TestCase(80, 64, -1074)]
+  public void Narrow_GivenSmallestSubnormalQuantum_ThenRejectsFurtherHalving(int wideBits, int narrowBits,
+      int minExponent) {
+    var wide = IrType.Floating(wideBits);
+    var function = Function(wide);
+    var block = function.Entry!;
+    var value = new IrConstantFloat(wide, Math.ScaleB(1.0, minExponent));
+    var half = new IrConstantFloat(wide, 0.5);
+    var product = block.Append(new IrBinary(IrBinaryOp.FMul, value, half));
+    block.Append(new IrRet(product));
+
+    Assert.That(FpSimplify.Run(function), Is.Zero);
+    Assert.That(product.Type, Is.Not.EqualTo(IrType.Floating(narrowBits)));
+  }
+
+  [TestCase(64, 127)]
+  [TestCase(80, 1023)]
+  public void Narrow_GivenOverflowInNarrowFormat_ThenKeepsWideResult(int bits, int maxExponent) {
+    var wide = IrType.Floating(bits);
+    var function = Function(wide);
+    var block = function.Entry!;
+    var value = new IrConstantFloat(wide, Math.ScaleB(1.0, maxExponent));
+    var sum = block.Append(new IrBinary(IrBinaryOp.FAdd, value, value));
+    block.Append(new IrRet(sum));
+
+    Assert.That(FpSimplify.Run(function), Is.Zero);
+    Assert.That(sum.Parent, Is.SameAs(block));
+  }
+
+  [TestCase(64, 32)]
+  [TestCase(80, 64)]
+  public void Narrow_GivenNegativeZeroOperand_ThenPreservesItsBitPattern(int wideBits, int narrowBits) {
+    var wide = IrType.Floating(wideBits);
+    var narrow = IrType.Floating(narrowBits);
+    var function = Function(wide);
+    var block = function.Entry!;
+    var product = block.Append(new IrBinary(IrBinaryOp.FMul, new IrConstantFloat(wide, -0.0),
+      new IrConstantFloat(wide, 2.0)));
+    block.Append(new IrRet(product));
+
+    Assert.That(FpSimplify.Run(function), Is.EqualTo(1));
+    var operand = (IrConstantFloat)function.AllInstructions.OfType<IrBinary>().Single().Lhs;
+    Assert.That(operand.SameBits(new IrConstantFloat(narrow, -0.0)), Is.True);
   }
 
   private static IrFunction Function(IrType result, params IrArgument[] arguments) {
