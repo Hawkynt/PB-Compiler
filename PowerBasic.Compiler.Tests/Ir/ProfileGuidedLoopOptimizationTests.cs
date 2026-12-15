@@ -229,4 +229,52 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     Assert.That(LoopUnroll.Run(main, runtimeUnrolling: false), Is.Zero);
     Assert.That(IrVerifier.Verify(main), Is.Empty);
   }
+
+  [TestCase(0, 100, 0)]
+  [TestCase(7, 100, 0)]
+  [TestCase(8, 100, 16)]
+  [TestCase(16, 100, 32)]
+  [TestCase(32, 100, 64)]
+  [TestCase(8, 31, 64)]
+  public void VectorPolicy_GivenTripObservations_ThenWidthMatchesPopulation(int trips, int samples, int width) {
+    var module = Lowered(RuntimeBoundProgram(12));
+    var header = LoopHeader(module.FindFunction("main")!);
+    Attach(header, (trips, (ulong)samples));
+    Assert.That(ProfileGuidedLoopOptimization.ChooseVectorWidth(header, 64, 100, false), Is.EqualTo(width));
+  }
+
+  [Test]
+  public void Vectorizer_GivenAProfileFavoringNarrowerVectors_ThenCallsTheNarrowKernel() {
+    var module = new IrModule("test");
+    var fn = module.AddFunction(new IrFunction("main", IrType.Void));
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("header");
+    var body = fn.CreateBlock("body");
+    var exit = fn.CreateBlock("exit");
+    var a = entry.Append(new IrAlloca(IrType.I16) { Count = 100 });
+    var b = entry.Append(new IrAlloca(IrType.I16) { Count = 100 });
+    var c = entry.Append(new IrAlloca(IrType.I16) { Count = 100 });
+    entry.Append(new IrBr(header));
+    var counter = header.AppendPhi(new IrPhi(IrType.I16));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
+    var test = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, 100)));
+    header.Append(new IrCondBr(test, body, exit));
+    var offset = body.Append(new IrBinary(IrBinaryOp.Mul, counter, new IrConstantInt(IrType.I16, 2)));
+    var pa = body.Append(new IrGep(a, offset));
+    var pb = body.Append(new IrGep(b, offset));
+    var pc = body.Append(new IrGep(c, offset));
+    var left = body.Append(new IrLoad(IrType.I16, pa));
+    var right = body.Append(new IrLoad(IrType.I16, pb));
+    var sum = body.Append(new IrBinary(IrBinaryOp.Add, left, right));
+    body.Append(new IrStore(sum, pc));
+    var next = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    body.Append(new IrBr(header));
+    counter.AddIncoming(next, body);
+    exit.Append(new IrRet());
+    Attach(header, (8, 95), (100, 5));
+
+    Assert.That(PackedLoopVectorization.Run(fn, 64), Is.EqualTo(1));
+    Assert.That(module.FindFunction("rt_packed16_add_w16"), Is.Not.Null);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
 }
