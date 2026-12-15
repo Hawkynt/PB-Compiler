@@ -591,13 +591,17 @@ internal static class Spiller {
         if (LivenessAnalysis.RegistersOf(instr).Writes.Contains(virtualId))
           continue;
 
+        // The census identifies uses by instruction identity. Find the preparation point before
+        // replacing that instruction, so the placement agrees with the liveness proof.
+        var at = PreparationStart(census, block, i, virtualId);
         var fresh = MReg.Virtual(function.VirtualRegisterCount++, target.Size);
         function.MovedValues.Add(fresh.VirtualId);
         block.Instructions[i] = ReplaceMentions(instr, virtualId, fresh);
         var operands = definition.Operands.ToArray();
         operands[0] = new MOperand.Register(fresh);
-        i = InsertPreparation(census, block, i, virtualId, at => new MInstr(definition.Opcode, operands,
+        block.Instructions.Insert(at, new MInstr(definition.Opcode, operands,
           definition.Effect, definition.Condition, WithPendingStaging(block, at, definition.Clobbers)));
+        i = at;
       }
 
     foreach (var block in function.Blocks)
