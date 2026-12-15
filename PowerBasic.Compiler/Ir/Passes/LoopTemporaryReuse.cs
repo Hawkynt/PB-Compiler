@@ -74,7 +74,8 @@ public static class LoopTemporaryReuse {
 
     if (TryWorkPath(loop, branch, out var body)) {
       var calls = body.OfType<IrCall>().ToList();
-      if (TryReuseFilledString(loop, body, calls, preBranch) || TryReuseString(loop, body, calls, preBranch))
+      if (TryReuseLiteralPrefix(loop, body, calls) || TryReuseFilledString(loop, body, calls, preBranch)
+          || TryReuseString(loop, body, calls, preBranch))
         return true;
       return !stringsOnly && TryReuseArray(loop, body, calls, preBranch, branching: null);
     }
@@ -376,6 +377,83 @@ public static class LoopTemporaryReuse {
           ? !IsCall(call, "rt_fprint_nl", 1) || !SameFile(call.GetOperand(1), print.GetOperand(1))
           : !IsCall(call, "rt_print_nl", 0)))
         return false;
+    }
+    return true;
+  }
+
+  /// <summary>Fuse a literal prefix and STR$ without materializing either operand or an assignment copy.</summary>
+  private static bool TryReuseLiteralPrefix(CountedLoop loop, List<IrInstruction> body, List<IrCall> calls) {
+    if (loop.Header.Parent?.Module is not { } module || calls.Count < 4)
+      return false;
+    var (prefix, number, concat) = (calls[0], calls[1], calls[2]);
+    if (!IsCall(prefix, "rt_str_const", 2) || !IsIntegerFormatter(number, out var signed)
+        || !IsCall(concat, "rt_str_concat", 2)
+        || prefix.GetOperand(1) is not IrGlobalVariable { Bytes: { } bytes }
+        || prefix.GetOperand(2) is not IrConstantInt { Value: > 0 and <= 48 } count
+        || count.Value > bytes.Length
+        || !ReferenceEquals(concat.GetOperand(1), prefix) || !ReferenceEquals(concat.GetOperand(2), number)
+        || prefix.Users.Count != 1 || number.Users.Count != 1
+        || body.TakeWhile(i => !ReferenceEquals(i, concat))
+          .Any(i => !ReferenceEquals(i, prefix) && !ReferenceEquals(i, number) && !IsSafeBeforeFill(i)))
+      return false;
+
+    IrPhi? previous = null;
+    IrCall? oldFree = null, finalFree = null, duplicate = null;
+    var consumer = concat;
+    var tail = calls.Skip(2).ToList();
+    if (calls.Count >= 6 && IsCall(calls[3], "rt_str_free", 1)
+        && IsCall(calls[4], "rt_str_dup", 1) && ReferenceEquals(calls[4].GetOperand(1), concat)
+        && calls[3].GetOperand(1) is IrPhi phi && ReferenceEquals(phi.Parent, loop.Header)) {
+      previous = phi;
+      oldFree = calls[3];
+      duplicate = calls[4];
+      if (!PrivateAssignment(loop, concat, previous, oldFree, duplicate, out finalFree))
+        return false;
+      consumer = duplicate;
+      tail = calls.Skip(4).ToList();
+    }
+    if (!TryPrintConsumer(consumer, tail, false, out var print, out var file)
+        || loop.Exit.Instructions.FirstOrDefault(i => i is not IrPhi) is not { } exitAnchor)
+      return false;
+
+    var reuse = Declare(module, "rt_str_reuse_prefix_i32", IrType.Ptr,
+      IrType.Ptr, IrType.I32, IrType.Ptr, IrType.I32);
+    var len = Declare(module, "rt_str_len_borrow", IrType.I32, IrType.Ptr);
+    var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
+    var value = number.GetOperand(1);
+    if (value.Type.Bits < 32)
+      value = concat.Parent!.InsertBefore(new IrCast(signed ? IrCastOp.SExt : IrCastOp.ZExt, value, IrType.I32), concat);
+    var capacity = loop.Header.AppendPhi(new IrPhi(IrType.Ptr));
+    capacity.AddIncoming(new IrNullPtr(), loop.Preheader);
+    var result = CarryCapacity(loop, null, capacity, concat, reuse, [value, prefix.GetOperand(1), count]);
+    var length = print.Parent!.InsertBefore(new IrCall(IrType.I32, len, [result]), print);
+    ReplacePrintWithView(module, print, result, length, file);
+    loop.Exit.InsertBefore(new IrCall(IrType.Void, free, [capacity]), exitAnchor);
+
+    duplicate?.EraseFromParent();
+    oldFree?.EraseFromParent();
+    finalFree?.EraseFromParent();
+    previous?.EraseFromParent();
+    concat.EraseFromParent();
+    number.EraseFromParent();
+    prefix.EraseFromParent();
+    return true;
+  }
+
+  private static bool PrivateAssignment(CountedLoop loop, IrCall concat, IrPhi previous,
+      IrCall oldFree, IrCall duplicate, out IrCall? finalFree) {
+    finalFree = null;
+    if (previous.IncomingFrom(loop.Preheader) is not IrNullPtr
+        || !ReferenceEquals(previous.IncomingFrom(loop.Latch), concat)
+        || concat.Users.Count != 2 || !concat.Users.Contains(previous) || !concat.Users.Contains(duplicate))
+      return false;
+    foreach (var user in previous.Users) {
+      if (ReferenceEquals(user, oldFree))
+        continue;
+      if (finalFree is not null || user is not IrCall release || !IsCall(release, "rt_str_free", 1)
+          || !ReferenceEquals(release.Parent, loop.Exit) || !ReferenceEquals(release.GetOperand(1), previous))
+        return false;
+      finalFree = release;
     }
     return true;
   }
