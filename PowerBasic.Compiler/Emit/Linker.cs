@@ -128,12 +128,17 @@ public sealed class Linker {
         Index(unit);
     }
 
+    // O0396 may move whole code regions after resolution, leaving the data order untouched.
+    var codeOrder = this._postLinkProfile is { } callProfile
+      ? ImportCallLayout.Plan(participating, callProfile, Resolve)
+      : participating;
+
     // 3. layout: code blocks back to back, then data blocks; BSS accumulates.
     // Blocks are kept word-aligned so the units' internal Align(2) data holds.
     var codeBase = new Dictionary<PbuFile, uint>(ReferenceEqualityComparer.Instance);
     var dataBase = new Dictionary<PbuFile, uint>(ReferenceEqualityComparer.Instance);
     var codeSize = 0u;
-    foreach (var unit in participating) {
+    foreach (var unit in codeOrder) {
       codeSize = (codeSize + 1) & ~1u;
       codeBase[unit] = codeSize;
       codeSize += (uint)unit.Code.Length;
