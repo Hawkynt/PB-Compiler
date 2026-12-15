@@ -27,6 +27,7 @@ public sealed class SelfDifferentialTests {
         10 FOR n% = 0 TO 255
         20 PRINT LEN(CHR$(n%)); ASC(CHR$(n%))
         30 PRINT LEN(CHR$(n%) + SPACE$(2)); LEN(STRING$(3, n%))
+        35 PRINT (CHR$(n%) = CHR$(255 - n%)); (CHR$(n%) < CHR$(255 - n%))
         40 NEXT n%
         50 END
         """) { TestName = $"SelfDiff_O0286_ScalarStringObservations_{dialect}" };

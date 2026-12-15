@@ -2,6 +2,7 @@
 20 FOR N% = 0 TO 255
 30 PRINT #1, LEN(CHR$(N%)); ASC(CHR$(N%))
 40 PRINT #1, LEN(CHR$(N%) + SPACE$(2)); LEN(STRING$(3, N%))
+45 PRINT #1, (CHR$(N%) = CHR$(255 - N%)); (CHR$(N%) < CHR$(255 - N%))
 50 NEXT N%
 60 CLOSE #1
 70 END

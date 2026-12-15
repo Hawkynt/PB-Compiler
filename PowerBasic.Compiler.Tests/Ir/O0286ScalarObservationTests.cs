@@ -279,6 +279,39 @@ public sealed class O0286ScalarObservationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Owner_GivenExclusiveConsumingArms_WhenOptimized_ThenBothMustBeScalar(bool observe) {
+    var module = new IrModule("test");
+    var chr = Runtime(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var asc = Runtime(module, "rt_str_asc", IrType.I32, IrType.Ptr);
+    var len = Runtime(module, "rt_str_len", IrType.I32, IrType.Ptr);
+    var opaque = Runtime(module, "observe", IrType.Void);
+    var code = new IrArgument(IrType.I32, 0);
+    var flag = new IrArgument(IrType.I1, 1);
+    var fn = module.AddFunction(new IrFunction("f", IrType.I32, [code, flag]));
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var builder = new IrBuilder(entry);
+    var value = builder.Call(IrType.Ptr, chr, code);
+    builder.CondBr(flag, left, right);
+    var l = new IrBuilder(left);
+    l.Ret(l.Call(IrType.I32, len, value));
+    var r = new IrBuilder(right);
+    if (observe)
+      r.Call(IrType.Void, opaque);
+    r.Ret(r.Call(IrType.I32, asc, value));
+
+    Assert.That(StringAllocationElimination.Run(module), Is.EqualTo(observe ? 0 : 1));
+    Assert.That(fn.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(observe ? 4 : 0));
+    if (!observe) {
+      Assert.That(((IrConstantInt)((IrRet)left.Terminator!).Value!).Value, Is.EqualTo(1));
+      Assert.That(((IrBinary)((IrRet)right.Terminator!).Value!).Parent, Is.SameAs(entry));
+    }
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction Runtime(IrModule module, string name, IrType result, params IrType[] parameters)
     => module.AddFunction(new IrFunction(name, result,
       parameters.Select((type, index) => new IrArgument(type, index)).ToArray()));

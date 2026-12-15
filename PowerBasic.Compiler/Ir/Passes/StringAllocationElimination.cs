@@ -96,6 +96,9 @@ public static class StringAllocationElimination {
     if (!tree.TryDescribe(owner, 0, out _, isOwner: true))
       return false;
 
+    if (TryEliminateConditionalOwner(block, owner, tree))
+      return true;
+
     IrCall? release = null;
     var readers = new List<IrCall>();
     var copies = new List<IrCall>();
@@ -127,6 +130,36 @@ public static class StringAllocationElimination {
     release.EraseFromParent();
     foreach (var copy in copies)
       copy.EraseFromParent();
+    for (var i = tree.Producers.Count - 1; i >= 0; --i)
+      tree.Producers[i].EraseFromParent();
+    return true;
+  }
+
+  // Two exclusive consumers need no common free: each arm takes ownership exactly once.
+  private static bool TryEliminateConditionalOwner(IrBasicBlock block, IrCall owner, FreshTree tree) {
+    if (owner.Users.Count != 2 || block.Terminator is not IrCondBr branch
+        || ReferenceEquals(branch.IfTrue, branch.IfFalse))
+      return false;
+    var readers = new List<IrCall>();
+    var isCharacter = owner.Callee is IrFunction { Name: "rt_str_chr" };
+    foreach (var arm in new[] { branch.IfTrue, branch.IfFalse }) {
+      if (ReferenceEquals(arm, block) || ReferenceEquals(arm, arm.Parent?.Entry)
+          || arm.Predecessors.Count() != 1)
+        return false;
+      var reader = owner.Users.OfType<IrCall>().FirstOrDefault(user => ReferenceEquals(user.Parent, arm));
+      if (reader is null || UnaryUse(reader, owner, block) is null || !IsScalarConsumer(reader, isCharacter))
+        return false;
+      readers.Add(reader);
+    }
+
+    var remaining = new HashSet<IrCall>(tree.Producers, ReferenceEqualityComparer.Instance);
+    if (!ScanLifetimeBlock(block, readers[0], remaining, false) || remaining.Count != 0)
+      return false;
+    foreach (var reader in readers)
+      if (!ScanLifetimeBlock(reader.Parent!, reader, remaining, true))
+        return false;
+
+    ReplaceOwnerReaders(block, owner, tree, readers);
     for (var i = tree.Producers.Count - 1; i >= 0; --i)
       tree.Producers[i].EraseFromParent();
     return true;

@@ -85,6 +85,9 @@ one proof; another is a local owner with exactly one final release, read only by
 non-consuming LEN or by private copies whose sole consumers are LEN, ASC of a
 proven CHR$, or free. Scalar values replace all these observations; no owner or
 copy needs a heap slot. The original owner must outlive every copy and reader.
+Alternatively, a conditional may consume the fresh owner once in each of two
+exclusive single-entry arms. Both arms must have supported scalar consumers
+before any heap observation, with no other users.
 Reject an unknown producer or handle user (including a store, return, or unknown
 call), inline assembly, error handlers, or intervening instructions that can
 observe or change the heap. Producers must be in one block; readers and the
@@ -113,7 +116,9 @@ unconditional edge, when optimized, then the scalar value dominates the later
 consumer. Given a pure diamond where both arms reach the same consumer, when
 optimized, then the allocation is eliminated. A side exit, cycle or external
 entry prevents the rewrite. Given two fresh CHR$ operands, when compared,
-then the unsigned bytes determine the exact scalar result.
+then the unsigned bytes determine the exact scalar result. Given an IF whose
+two arms each consume the same fresh owner once, when both arms are transparent
+up to their consumers, then the owner disappears and both arms reuse scalars.
 Given an escaping user or an intervening
 observable operation, when optimized, then the tree stays.
 
