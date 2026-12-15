@@ -6,16 +6,20 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class GeneralInductionVariableTests {
 
-  [TestCase(false, false)]
-  [TestCase(true, false)]
-  [TestCase(false, true)]
-  public void Run_GivenRuntimeAffineLoop_ThenCarriesValueAndPreservesCounter(bool subtract, bool earlyExit) {
+  [TestCase(false, false, false)]
+  [TestCase(true, false, false)]
+  [TestCase(false, true, false)]
+  [TestCase(false, false, true)]
+  [TestCase(true, false, true)]
+  public void Run_GivenRuntimeAffineLoop_ThenCarriesValueAndPreservesCounter(
+      bool subtract, bool earlyExit, bool runtimeStep) {
     var start = new IrArgument(IrType.I16, 0, "start");
     var bound = new IrArgument(IrType.I16, 1, "bound");
     var basis = new IrArgument(IrType.I16, 2, "basis");
     var stride = new IrArgument(IrType.I16, 3, "stride");
     var sink = new IrArgument(IrType.Ptr, 4, "sink");
-    var fn = new IrFunction("f", IrType.I16, [start, bound, basis, stride, sink]);
+    var step = new IrArgument(IrType.I16, 5, "step");
+    var fn = new IrFunction("f", IrType.I16, [start, bound, basis, stride, sink, step]);
     var entry = fn.CreateBlock("entry");
     var header = fn.CreateBlock("header");
     var body = fn.CreateBlock("body");
@@ -35,8 +39,8 @@ public sealed class GeneralInductionVariableTests {
     } else {
       body.Append(new IrBr(latch));
     }
-    var next = latch.Append(new IrBinary(subtract ? IrBinaryOp.Sub : IrBinaryOp.Add,
-      counter, new IrConstantInt(IrType.I16, 3)));
+    IrValue increment = runtimeStep ? step : new IrConstantInt(IrType.I16, 3);
+    var next = latch.Append(new IrBinary(subtract ? IrBinaryOp.Sub : IrBinaryOp.Add, counter, increment));
     latch.Append(new IrBr(header));
     var ret = exit.Append(new IrRet(counter));
     counter.AddIncoming(start, entry);
@@ -52,6 +56,7 @@ public sealed class GeneralInductionVariableTests {
     Assert.That(counter.IncomingFrom(entry), Is.SameAs(start));
     Assert.That(counter.IncomingFrom(latch), Is.SameAs(next));
     Assert.That(exit.Terminator, Is.SameAs(ret));
+    Assert.That(ret.Value, Is.SameAs(counter));
     Assert.That(header.Terminator, Is.TypeOf<IrCondBr>());
     var advance = (IrBinary)iv.IncomingFrom(latch)!;
     Assert.That(advance.Op, Is.EqualTo(IrBinaryOp.Add));
@@ -59,16 +64,19 @@ public sealed class GeneralInductionVariableTests {
 
     // Independently compare the recurrence with the original expression, including overflow and
     // negative runtime coefficients. The bound is immaterial to the value on any reached iteration.
-    foreach (var (initial, offset, scale) in new (short, short, short)[] {
-      (0, 7, 6), (32766, 30000, 13), (-32767, -30000, -17), (8, 7, 0),
+    foreach (var (initial, offset, scale, runtimeIncrement) in new (short, short, short, short)[] {
+      (0, 7, 6, 3), (32766, 30000, 13, 17), (-32767, -30000, -17, -9), (8, 7, 0, 0),
     }) {
-      var inputs = new Dictionary<IrValue, short> { [start] = initial, [basis] = offset, [stride] = scale };
+      var inputs = new Dictionary<IrValue, short> {
+        [start] = initial, [basis] = offset, [stride] = scale, [step] = runtimeIncrement,
+      };
+      var amount = runtimeStep ? runtimeIncrement : 3;
       var value = Evaluate(iv.IncomingFrom(entry)!, inputs);
       var delta = Evaluate(advance.Rhs, inputs);
       var i = initial;
       for (var n = 0; n < 20; ++n) {
         Assert.That(value, Is.EqualTo(unchecked((short)(offset + i * scale))));
-        i = unchecked((short)(i + (subtract ? -3 : 3)));
+        i = unchecked((short)(i + (subtract ? -amount : amount)));
         value = unchecked((short)(value + delta));
       }
     }
