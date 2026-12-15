@@ -1,0 +1,105 @@
+using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Emit;
+
+namespace PowerBasic.Compiler.Tests.Emit;
+
+[TestFixture]
+public sealed class ProfileWeightedTailMergingTests {
+
+  [Test]
+  public void Link_GivenCongruentColdTails_WhenProfiled_ThenLaterTailForwardsToEarlier() {
+    var unit = ReturnTails();
+    var profile = Profile(1, 0);
+    var baseline = new Linker().Link(unit);
+    var linked = Link(unit, profile);
+    var repeated = Link(unit, profile);
+    Assert.Multiple(() => {
+      Assert.That(linked.Code, Is.EqualTo(new byte[] {
+        0x74, 0x06, 0xB8, 7, 0, 0x90, 0x90, 0xC3, 0xEB, 0xF8,
+      }));
+      Assert.That(linked.Code.Length, Is.LessThan(baseline.Code.Length));
+      Assert.That(linked.Fragments.Single(f => f.BlockId == 2).Successors, Is.EqualTo(new[] { 1 }));
+      Assert.That(repeated.Code, Is.EqualTo(linked.Code));
+      Assert.That(unit.Code.Length, Is.EqualTo(14));
+      Assert.That(unit.Fragments.Single(f => f.BlockId == 2).Successors, Is.Empty);
+    });
+  }
+
+  [TestCase(2, 1)]
+  [TestCase(1, 2)]
+  [TestCase(100, 100)]
+  [TestCase(null, 0)]
+  [TestCase(0, null)]
+  public void Link_GivenHotOrUnknownTail_WhenProfiled_ThenCopiesStaySeparate(int? left, int? right) {
+    var unit = ReturnTails();
+    Assert.That(Link(unit, Profile(left, right)).Code, Is.EqualTo(new Linker().Link(unit).Code));
+  }
+
+  [Test]
+  public void Link_GivenAllZeroProfile_WhenLinked_ThenCopiesStaySeparate() {
+    var unit = ReturnTails();
+    var profile = new PostLinkProfile();
+    for (var id = 0; id < 3; ++id)
+      profile.AddBlockCount(new("Work", id), 0);
+    Assert.That(Link(unit, profile).Code, Is.EqualTo(new Linker().Link(unit).Code));
+  }
+
+  [Test]
+  public void Link_GivenDifferentRelocations_WhenProfiled_ThenCopiesStaySeparate() {
+    var unit = ReturnTails();
+    unit.Fixups.Add(new(3, PbuFixupKind.DataOffset, 0));
+    Assert.That(Link(unit, Profile(1, 1)).Code, Is.EqualTo(new Linker().Link(unit).Code));
+  }
+
+  [Test]
+  public void Link_GivenExportIntoDuplicateInterior_WhenProfiled_ThenCopiesStaySeparate() {
+    var unit = ReturnTails();
+    unit.Exports.Add(new("Interior", PbuExportKind.Sub, 0, 11));
+    Assert.That(Link(unit, Profile(1, 1)).Code, Is.EqualTo(new Linker().Link(unit).Code));
+  }
+
+  [Test]
+  public void Link_GivenCongruentRelativeCalls_WhenProfiled_ThenCallsShareOneTail() {
+    var unit = ReturnTails();
+    unit.Code = [0x74, 0x06, 0xE8, 9, 0, 0x90, 0x90, 0xC3,
+      0xE8, 3, 0, 0x90, 0x90, 0xC3, 0xC3];
+    unit.RelativeFixups.Add(new(2, 3, PbuRelativeFixupKind.Call, 0, 14));
+    unit.RelativeFixups.Add(new(8, 3, PbuRelativeFixupKind.Call, 0, 14));
+
+    var linked = Link(unit, Profile(1, 1));
+    Assert.That(linked.Code, Is.EqualTo(new byte[] {
+      0x74, 0x06, 0xE8, 5, 0, 0x90, 0x90, 0xC3, 0xEB, 0xF8, 0xC3, 0,
+    }));
+  }
+
+  private static LinkedImage Link(PbuFile unit, PostLinkProfile profile) {
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+    return linker.Link(unit);
+  }
+
+  private static PostLinkProfile Profile(int? left, int? right) {
+    var profile = new PostLinkProfile();
+    profile.AddBlockCount(new("Work", 0), 100);
+    if (left is { } first)
+      profile.AddBlockCount(new("Work", 1), (ulong)first);
+    if (right is { } second)
+      profile.AddBlockCount(new("Work", 2), (ulong)second);
+    return profile;
+  }
+
+  private static PbuFile ReturnTails() {
+    var unit = new PbuFile {
+      Name = "MAIN",
+      Code = [0x74, 0x06, 0xB8, 7, 0, 0x90, 0x90, 0xC3,
+        0xB8, 7, 0, 0x90, 0x90, 0xC3],
+    };
+    unit.Exports.Add(new("Work", PbuExportKind.Sub, 0, 0));
+    unit.Fragments.Add(new("Work", 0, 0, 2, 0, PbuFragmentControlKind.Conditional,
+      2, 1, (byte)Condition.Equal, [1, 2]));
+    unit.Fragments.Add(new("Work", 1, 2, 6, 6, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Work", 2, 8, 6, 6, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.Add(new(0, 2, PbuRelativeFixupKind.Conditional, (byte)Condition.Equal, 8));
+    return unit;
+  }
+}
