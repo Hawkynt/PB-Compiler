@@ -4,6 +4,8 @@ namespace PowerBasic.Compiler.Emit;
 public sealed record LinkedImage(byte[] Code, byte[] Data, uint BssSize, IReadOnlyList<int> SegmentRelocationSites, IReadOnlyDictionary<string, uint> ResolvedExports) {
   /// <summary>Final address map for every fragment-aware machine block in <see cref="Code"/>.</summary>
   public IReadOnlyList<LinkedFragment> Fragments { get; init; } = [];
+  /// <summary>Per-workload page counts when O0403 is enabled.</summary>
+  public ScenarioLayoutReport? ScenarioLayout { get; init; }
 }
 
 /// <summary>Raised when symbol resolution fails or signatures mismatch.</summary>
@@ -21,6 +23,8 @@ public sealed class Linker {
   private readonly List<PblFile> _libraries = [];
   private readonly List<Omf.OmfLibrary> _omfLibraries = [];
   private PostLinkProfile? _postLinkProfile;
+  private ScenarioLayoutProfile? _scenarioLayoutProfile;
+  private uint _scenarioPageSize;
   private bool _crtSupportPulled;
 
   public void AddUnit(PbuFile unit) => this._mandatoryUnits.Add(unit);
@@ -35,6 +39,15 @@ public sealed class Linker {
   /// </summary>
   public void UsePostLinkProfile(PostLinkProfile profile)
     => this._postLinkProfile = profile ?? throw new ArgumentNullException(nameof(profile));
+
+  /// <summary>Enables weighted working-set layout, taking precedence over a single post-link profile.</summary>
+  public void UseScenarioLayout(ScenarioLayoutProfile profile, uint pageSize = 4096) {
+    ArgumentNullException.ThrowIfNull(profile);
+    if (pageSize == 0)
+      throw new ArgumentOutOfRangeException(nameof(pageSize));
+    this._scenarioLayoutProfile = profile;
+    this._scenarioPageSize = pageSize;
+  }
 
   /// <summary>
   /// Links <paramref name="main"/> (a unit-shaped image whose exports are the
@@ -115,7 +128,14 @@ public sealed class Linker {
     // O0276 runs only after library extraction has fixed the program's actual unit set. Rewriting
     // changes code offsets but never symbol names/signatures/imports, so selection above remains valid;
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
-    if (this._postLinkProfile is { } profile) {
+    ScenarioLayoutReport? scenarioReport = null;
+    if (this._scenarioLayoutProfile is { } scenarios) {
+      scenarioReport = ScenarioLayout.Optimize(participating, scenarios, this._scenarioPageSize);
+      bySensitive.Clear();
+      byInsensitive.Clear();
+      foreach (var unit in participating)
+        Index(unit);
+    } else if (this._postLinkProfile is { } profile) {
       var rewritten = new List<PbuFile>(participating.Count);
       foreach (var unit in participating) {
         var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
@@ -213,7 +233,7 @@ public sealed class Linker {
         fragment.Successors)))
       .OrderBy(fragment => fragment.Offset)
       .ToArray();
-    return new(code, data, bssSize, segmentSites, resolved) { Fragments = fragments };
+    return new(code, data, bssSize, segmentSites, resolved) { Fragments = fragments, ScenarioLayout = scenarioReport };
   }
 
   private static ushort Read16(byte[] image, int site) => (ushort)(image[site] | (image[site + 1] << 8));
