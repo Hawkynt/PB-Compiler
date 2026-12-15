@@ -787,6 +787,8 @@ internal static class RuntimeAbi {
     // so the two paths cannot disagree about where the cursor ends up.
     ["rt_cls"] = new("rt_cls", [], _callerSaved),
     ["rt_cls_mode"] = new("rt_cls_mode", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_text_view"] = new("rt_text_view", [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX),
+      new(ArgKind.Word, Reg.CX)], _callerSaved),
 
     // The graphics statements. PSET takes its point in registers - AX = x, BX = y, DX = colour - and
     // preserves both coordinate registers, which is what lets the caller record the last point

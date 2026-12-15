@@ -175,7 +175,7 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_st0")), Reg.AX);
       asm.Mov(Mem.Word(asm.Lbl("rt_st1")), Reg.CX);
       asm.Mov(Reg.AH, (Imm)3);
-      asm.Xor(Reg.BH, Reg.BH);
+      asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
       asm.Int(0x10);                       // DH=row, DL=column (current)
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));
       asm.Test(Reg.AX, Reg.AX);
@@ -191,7 +191,7 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_col")), Reg.AX);  // POS(0) follows the LOCATE column (0-based)
       asm.MarkLabel(keepCol);
       asm.Mov(Reg.AH, (Imm)2);
-      asm.Xor(Reg.BH, Reg.BH);
+      asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
       asm.Int(0x10);
       asm.Pop(Reg.DX);
       asm.Pop(Reg.CX);
@@ -203,6 +203,13 @@ public sealed partial class DosRuntime {
     this.Cls = asm.MarkLabel("rt_cls");
     asm.Push(Reg.AX);
     asm.Mov(Reg.AX, 1);
+    var defaultClear = asm.DefineLabel();
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Jne(defaultClear);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
+    asm.Je(defaultClear);
+    asm.Mov(Reg.AX, 2);
+    asm.MarkLabel(defaultClear);
     asm.Call(asm.Lbl("rt_cls_mode"));
     asm.Pop(Reg.AX);
     asm.Ret();
@@ -235,16 +242,8 @@ public sealed partial class DosRuntime {
       asm.Call(this.Raise);
       asm.Jmp(done);
       asm.MarkLabel(text);
-      asm.Mov(Reg.AX, 0x0600);             // scroll the whole window blank
-      asm.Mov(Reg.BH, (Imm)7);
-      asm.Xor(Reg.CX, Reg.CX);
-      asm.Mov(Reg.DX, 0x184F);
-      asm.Int(0x10);
-      asm.Mov(Reg.AH, (Imm)2);             // cursor home
-      asm.Xor(Reg.BH, Reg.BH);
-      asm.Xor(Reg.DX, Reg.DX);
-      asm.Int(0x10);
-      asm.Mov(Mem.Word(asm.Lbl("rt_col")), (Imm)0);
+      asm.Mov(Reg.AX, Reg.CX);
+      asm.Call(asm.Lbl("rt_console_clear"));
       asm.MarkLabel(done);
       asm.Pop(Reg.DX);
       asm.Pop(Reg.CX);
@@ -559,6 +558,8 @@ public sealed partial class DosRuntime {
       asm.Xor(Reg.AH, Reg.AH);
       asm.Int(0x10);
       asm.Mov(Mem.Byte(asm.Lbl("rt_graphics_page")), (Imm)0);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_page_explicit")), (Imm)0);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
       asm.Mov(Mem.Byte(asm.Lbl("rt_window_active")), (Imm)0);
 
       // QuickBASIC establishes a mode-specific default foreground whenever SCREEN changes mode.

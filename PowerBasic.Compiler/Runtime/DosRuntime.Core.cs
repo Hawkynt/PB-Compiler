@@ -252,6 +252,7 @@ public sealed partial class DosRuntime {
     ("exit", this.EmitExit),
     ("errors", this.EmitErrors),
     ("print_str", this.EmitPrintStr),
+    ("console_pages", this.EmitPagedConsole),
     ("print_nl", this.EmitPrintNewLine),
     ("print_zone", this.EmitPrintZone),
     ("print_i16", this.EmitPrintInt16),

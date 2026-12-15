@@ -60,6 +60,7 @@ public sealed partial class DosRuntime {
     asm.Cmp(Reg.DX, Reg.CX);
     asm.Ja(invalid);
     asm.MarkLabel(visualValid);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_page_explicit")), (Imm)1);
     asm.Test(Reg.SI, (Imm)1);
     asm.Jz(keepActive);
     asm.Mov(Mem.Byte(asm.Lbl("rt_graphics_page")), Reg.AL);
@@ -70,6 +71,12 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.AH, (Imm)5);
     asm.Int(0x10);
     asm.MarkLabel(keepVisual);
+    asm.Mov(Reg.AH, (Imm)3);
+    asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
+    asm.Int(0x10);
+    asm.Xor(Reg.AX, Reg.AX);
+    asm.Mov(Reg.AL, Reg.DL);
+    asm.Mov(Mem.Word(asm.Lbl("rt_col")), Reg.AX);
     asm.Mov(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
     asm.Jmp(done);
     asm.MarkLabel(invalid);
@@ -82,7 +89,5 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
     asm.Ret();
-    asm.MarkLabel("rt_graphics_page");
-    asm.Db(0);
   }
 }

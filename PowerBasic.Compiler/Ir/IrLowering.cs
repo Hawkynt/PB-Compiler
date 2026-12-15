@@ -1741,6 +1741,17 @@ public sealed partial class IrLowering {
         }
         break;
       }
+      case CommandStmt { Keyword: "VIEW PRINT" or "VIEW TEXT" } textView: {
+        if (textView.Arguments.Count == 0) {
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_text_view", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
+            new IrConstantInt(IrType.I16, 0), new IrConstantInt(IrType.I16, 0), new IrConstantInt(IrType.I16, 0));
+        } else if (textView.Arguments is [{ } top, { } bottom]) {
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_text_view", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
+            this.GraphicsWord(top), this.GraphicsWord(bottom), new IrConstantInt(IrType.I16, 1));
+        } else
+          throw new IrLoweringException("VIEW PRINT requires both row bounds");
+        break;
+      }
       case CommandStmt { Keyword: "WINDOW" or "WINDOW SCREEN" } window: {
         var flag = window.Arguments.Count == 0 ? 0 : window.Keyword == "WINDOW SCREEN" ? 2 : 1;
         if (flag != 0) {
@@ -5826,6 +5837,9 @@ public sealed partial class IrLowering {
           new IrConstantInt(IrType.I16, 160)),
         this._b.Binary(IrBinaryOp.Mul, this._b.Binary(IrBinaryOp.Sub, col, new IrConstantInt(IrType.I16, 1)),
           new IrConstantInt(IrType.I16, 2)));
+      var page = this._b.ZExt(this._b.Load(IrType.I8, this.RuntimeCell("rt_graphics_page", IrType.I8)), IrType.I16);
+      offset = this._b.Binary(IrBinaryOp.Add, offset,
+        this._b.Binary(IrBinaryOp.Mul, page, new IrConstantInt(IrType.I16, 4096)));
       // the attribute sits in the byte AFTER the character. Only a constant selects it, which is what
       // the direct emitter accepts too - it folds the argument and adds one when it is not zero.
       if (call.Arguments.Count == 3) {

@@ -83,7 +83,7 @@ public sealed partial class DosRuntime {
       asm.Push(Reg.CX);
       asm.Push(Reg.DX);
       asm.Mov(Reg.AH, (Imm)3);
-      asm.Xor(Reg.BH, Reg.BH);
+      asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
       asm.Int(0x10);
       asm.Mov(Reg.AL, Reg.DH);          // DH = row, 0-based
       asm.Xor(Reg.AH, Reg.AH);
@@ -420,6 +420,15 @@ public sealed partial class DosRuntime {
     asm.Db(0);
     asm.MarkLabel("rt_gprint_page");
     asm.Db(0);
+    // Shared with the console, pixel and SCREEN routines. Keep these
+    // state bytes in common data rather than importing graphics code
+    // into an otherwise text-only trimmed executable.
+    foreach (var cell in new[] {
+      "rt_graphics_page", "rt_page_explicit", "rt_text_view_active", "rt_text_view_top", "rt_text_view_bottom",
+    }) {
+      asm.MarkLabel(cell);
+      asm.Db(0);
+    }
 
     // LINE parameter block (DosRuntime.Graphics.cs). rt_gx1/rt_gy1 is also PB's "last point
     // referenced", which is what makes LINE -(x, y) mean anything - with no start point the segment

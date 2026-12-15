@@ -30,6 +30,10 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.DX);
     asm.Mov(Reg.AH, (Imm)0x0F);
     asm.Int(0x10);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_page_explicit")), (Imm)0);
+    asm.Jne(graphicsFound);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
+    asm.Jne(graphicsFound);
     asm.Cmp(Reg.AL, (Imm)0x12);
     asm.Je(graphicsFound);
     asm.Cmp(Reg.AL, (Imm)0x13);
@@ -154,6 +158,16 @@ public sealed partial class DosRuntime {
     // Any ordinary/non-graphics path that reaches here remains the byte-exact DOS handle path.
     asm.Jmp(dos);
     asm.MarkLabel(graphicsReady);
+    var standardGraphics = asm.DefineLabel();
+    var pagedConsole = asm.DefineLabel();
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_page_explicit")), (Imm)0);
+    asm.Jne(pagedConsole);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
+    asm.Je(standardGraphics);
+    asm.MarkLabel(pagedConsole);
+    asm.Call(asm.Lbl("rt_console_paged_print"));
+    asm.Jmp(done); // The page-aware writer records the actual cursor column.
+    asm.MarkLabel(standardGraphics);
 
     // Record the original run once. The BIOS fallback and the direct kernel both preserve SI/CX.
     asm.Mov(Mem.Word(asm.Lbl("rt_gprint_src")), Reg.SI);
