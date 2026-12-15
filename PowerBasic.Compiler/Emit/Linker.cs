@@ -31,7 +31,7 @@ public sealed class Linker {
 
   /// <summary>
   /// Supplies stable block/edge counts from a previous linked image. Once the participating unit set
-  /// is known, O0276 plans and applies fragment layout before final bases/fixups are assigned.
+  /// is known, O0276/O0375 plan and apply fragment layout before final bases/fixups are assigned.
   /// </summary>
   public void UsePostLinkProfile(PostLinkProfile profile)
     => this._postLinkProfile = profile ?? throw new ArgumentNullException(nameof(profile));
@@ -116,12 +116,7 @@ public sealed class Linker {
     // changes code offsets but never symbol names/signatures/imports, so selection above remains valid;
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
     if (this._postLinkProfile is { } profile) {
-      var rewritten = new List<PbuFile>(participating.Count);
-      foreach (var unit in participating) {
-        var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
-        rewritten.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
-      }
-      participating = rewritten;
+      participating = PostLinkWorkingSet.Minimize(participating, profile);
       bySensitive.Clear();
       byInsensitive.Clear();
       foreach (var unit in participating)
