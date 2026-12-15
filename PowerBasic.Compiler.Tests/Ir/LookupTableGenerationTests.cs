@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 
@@ -177,6 +178,28 @@ public sealed class LookupTableGenerationTests {
       Assert.That(table, Is.Null);
     Assert.Multiple(() => {
       Assert.That(caller.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(isPure ? 0 : 2));
+      Assert.That(IrVerifier.Verify(caller), Is.Empty);
+    });
+  }
+
+  [TestCase(CpuTier.I8086, CostObjective.Speed, false)]
+  [TestCase(CpuTier.P6, CostObjective.Speed, true)]
+  [TestCase(CpuTier.P6, CostObjective.Size, false)]
+  public void ByteFunction_GivenTargetCostPolicy_ThenOnlyProfitableTablesAreEmitted(
+      CpuTier tier, CostObjective objective, bool expected) {
+    var module = new IrModule("test");
+    var transform = AddByteTransform(module, "transform");
+    var input = new IrArgument(IrType.U8, 0, "input");
+    var caller = module.AddFunction(new IrFunction("caller", IrType.U8, [input]));
+    var entry = caller.AddBlock(new IrBasicBlock("entry"));
+    var first = entry.Append(new IrCall(IrType.U8, transform, [input]));
+    var second = entry.Append(new IrCall(IrType.U8, transform, [input]));
+    entry.Append(new IrRet(entry.Append(new IrBinary(IrBinaryOp.Add, first, second))));
+
+    Assert.That(LookupTableGeneration.Run(module, new TargetCost(tier, objective)), Is.EqualTo(expected ? 1 : 0));
+    Assert.Multiple(() => {
+      Assert.That(module.FindGlobal(".lut.transform") is not null, Is.EqualTo(expected));
+      Assert.That(caller.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(expected ? 0 : 2));
       Assert.That(IrVerifier.Verify(caller), Is.Empty);
     });
   }
