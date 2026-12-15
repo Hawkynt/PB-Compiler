@@ -91,7 +91,7 @@ public static class LibraryCallRecognition {
 
   private static bool TryReplaceWordCopy(IrModule module, IrFunction function, CountedLoop loop,
       IrConstantInt initial, IrBinary next, IrStore store, IrBasicBlock storeBlock, IrDominators dominators) {
-    if (loop.Test.Pred is not (IrCmpPred.Slt or IrCmpPred.Sle)
+    if (loop.Counter.Type.IsUnsigned || loop.Test.Pred is not (IrCmpPred.Slt or IrCmpPred.Sle)
         || loop.Trips > ushort.MaxValue / 2 || !Fits(loop.Counter.Type, initial.Value + loop.Trips)
         || store.Value is not IrLoad { IsDeviceRead: false } load || load.Parent is not { } loadBlock
         || !loop.Region.Contains(loadBlock) || ReferenceEquals(loadBlock, loop.Header)
@@ -179,7 +179,9 @@ public static class LibraryCallRecognition {
       return Fits(value.Type, first) && Fits(value.Type, last);
     if (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast) {
       if (!TryAffine(cast.Value, counter, start, end, allowed, out first, out last)
-          || cast.Op == IrCastOp.ZExt && Math.Min(first, last) < 0)
+          || cast.Op == IrCastOp.ZExt && Math.Min(first, last) < 0
+          || cast.Op == IrCastOp.SExt && cast.Value.Type.IsUnsigned
+            && Math.Max(first, last) >= (1L << (cast.Value.Type.Bits - 1)))
         return false;
     } else if (value is IrBinary binary) {
       var variable = binary.Lhs;
