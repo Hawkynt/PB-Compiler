@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
@@ -276,5 +277,24 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     Assert.That(PackedLoopVectorization.Run(fn, 64), Is.EqualTo(1));
     Assert.That(module.FindFunction("rt_packed16_add_w16"), Is.Not.Null);
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(0, 100, true)]
+  [TestCase(1, 100, true)]
+  [TestCase(2, 100, false)]
+  [TestCase(0, 31, false)]
+  public void Alignment_GivenTripProfile_ThenMachineSelectionCarriesColdLoopHint(
+      int trips, int samples, bool suppress) {
+    var module = Lowered(RuntimeBoundProgram(12));
+    var fn = module.FindFunction("main")!;
+    var header = LoopHeader(fn);
+    Attach(header, (trips, (ulong)samples));
+
+    var machine = InstructionSelector.TrySelect(fn);
+    Assert.That(machine, Is.Not.Null);
+    var selected = machine!.Blocks.Single(block => block.Label == header.Label);
+    Assert.That(selected.SuppressLoopAlignment, Is.EqualTo(suppress));
+    Assert.That(machine.Clone().Blocks.Single(block => block.Label == header.Label).SuppressLoopAlignment,
+      Is.EqualTo(suppress));
   }
 }
