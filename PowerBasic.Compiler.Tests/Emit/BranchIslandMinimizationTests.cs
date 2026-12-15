@@ -48,6 +48,26 @@ public sealed class BranchIslandMinimizationTests {
     });
   }
 
+  [Test]
+  public void Plan_GivenRetainedShortJumpAtNegativeBoundary_ThenRejectsUnsafeVeneerRemoval() {
+    var unit = CreateUnit(1, 127, false);
+    unit.Code[^2] = 0xEB;
+    unit.Code[^1] = 0x80;
+    unit.RelativeFixups.Add(new((uint)(unit.Code.Length - 2), 2, PbuRelativeFixupKind.Jump, 0, 4));
+
+    var plan = PostLinkLayoutPlanner.Plan(unit, CreateProfile());
+    var rewritten = PostLinkLayoutRewriter.Rewrite(unit, plan);
+    var retained = rewritten.RelativeFixups.Single(fixup => fixup.Kind == PbuRelativeFixupKind.Jump);
+
+    Assert.Multiple(() => {
+      Assert.That(plan["Work"], Is.EqualTo(new[] { 0, 2, 3, 1 }));
+      Assert.That(rewritten.RelativeFixups.Single(fixup => fixup.Kind == PbuRelativeFixupKind.Conditional)
+        .EncodedLength, Is.EqualTo(5));
+      Assert.That(retained.TargetOffset, Is.EqualTo(rewritten.Fragments.Single(fragment => fragment.BlockId == 2).Offset));
+      Assert.That(rewritten.Code[checked((int)retained.InstructionOffset + 1)], Is.EqualTo(0x80));
+    });
+  }
+
   private static PostLinkProfile CreateProfile() {
     var profile = new PostLinkProfile();
     profile.AddEdgeCount(new("Work", 0), new("Work", 2), 100);
