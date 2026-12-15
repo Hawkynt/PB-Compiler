@@ -54,6 +54,39 @@ public sealed class StaticDispatchOptimizationTests {
     });
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void StaticSearch_GivenScaledByteAddressedWordTable_ThenTheOriginalIndexIsReturned(bool widenIndex) {
+    var module = new IrModule("test");
+    var keys = Enumerable.Range(0, 8).SelectMany(i => new byte[] { (byte)i, (byte)i }).ToArray();
+    var fn = BuildSearch(module, "scaled", IrType.U16, IrType.U16, keys,
+      byteAddressed: true, widenIndex: widenIndex);
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+      Assert.That(HasCycle(fn), Is.False);
+      for (var key = 0; key < 2048; ++key)
+        Assert.That(EvaluateTree(fn, key), Is.EqualTo(key % 257 == 0 ? key / 257 : -1));
+    });
+  }
+
+  [Test]
+  public void StaticSearch_GivenAStoreThroughAnotherGlobalUse_ThenTheLoopRemains() {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "mutable", [1, 3, 5, 7, 9, 11, 13, 15]);
+    var writer = module.AddFunction(new IrFunction("write", IrType.Void, []));
+    var block = writer.CreateBlock("entry");
+    var address = block.Append(new IrGep(module.Globals.Single(), new IrConstantInt(IrType.I16, 0)));
+    block.Append(new IrStore(new IrConstantInt(IrType.U8, 42), address));
+    block.Append(new IrRet());
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.Zero);
+    Assert.That(HasCycle(fn), Is.True);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   [TestCase(1, 2, 18, false)]
   [TestCase(17, -2, 0, false)]
   [TestCase(2, 1, 17, true)]
@@ -238,7 +271,8 @@ public sealed class StaticDispatchOptimizationTests {
     => BuildSearch(module, name, IrType.U8, IrType.U8, keys);
 
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys,
-      bool invertedEquality = false, int start = 0, int step = 1, int? limit = null, bool byteAddressed = false) {
+      bool invertedEquality = false, int start = 0, int step = 1, int? limit = null, bool byteAddressed = false,
+      bool widenIndex = false) {
     var count = keys.Length / (tableType.Bits / 8);
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,
@@ -259,7 +293,12 @@ public sealed class StaticDispatchOptimizationTests {
     var inRange = header.Append(new IrCmp(step < 0 ? IrCmpPred.Sgt : IrCmpPred.Slt, counter,
       new IrConstantInt(IrType.I16, limit ?? count)));
     header.Append(new IrCondBr(inRange, body, exit));
-    var at = body.Append(byteAddressed ? new IrGep(table, counter) : new IrGep(table, counter, tableType));
+    IrValue index = counter;
+    if (widenIndex)
+      index = body.Append(new IrCast(IrCastOp.ZExt, counter, IrType.I32));
+    if (byteAddressed && tableType.Bits == 16)
+      index = body.Append(new IrBinary(IrBinaryOp.Shl, index, new IrConstantInt(index.Type, 1)));
+    var at = body.Append(byteAddressed ? new IrGep(table, index) : new IrGep(table, index, tableType));
     var current = body.Append(new IrLoad(tableType, at));
     var comparison = body.Append(new IrCmp(invertedEquality ? IrCmpPred.Ne : IrCmpPred.Eq, current, key));
     body.Append(invertedEquality ? new IrCondBr(comparison, latch, found) : new IrCondBr(comparison, found, latch));
