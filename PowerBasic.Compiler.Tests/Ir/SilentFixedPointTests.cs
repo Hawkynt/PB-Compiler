@@ -1,11 +1,45 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Ir.Analysis;
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
 [TestFixture]
 public sealed class SilentFixedPointTests {
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Program_GivenAnyDialect_ThenOptimizerModesPrintTheSameBytes(Dialect dialect) {
+    const string source = """
+      10 X! = 0
+      20 FOR I% = 1 TO 20
+      30 X! = X! + 0.25
+      40 PRINT X!; STR$(X!)
+      50 PRINT (I% * 0.25 + 0.5) / 2
+      60 NEXT I%
+      70 PRINT X!
+      80 END
+      """;
+
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var execution = Cpu8086.Run(image);
+      Assert.That(execution.ExitCode, Is.Zero);
+      Assert.That(execution.Output, Is.Not.Empty);
+      return execution.Output;
+    }
+
+    Assert.That(Run(true), Is.EqualTo(Run(false)));
+  }
+
   [TestCase(0.25, true)]
   [TestCase(0.01, false)]
   [TestCase(1024.25, false)]
