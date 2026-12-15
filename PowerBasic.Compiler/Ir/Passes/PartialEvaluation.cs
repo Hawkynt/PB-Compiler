@@ -24,6 +24,8 @@ public static class PartialEvaluation {
     var count = 0;
     var graph = IrCallGraph.Build(module);
     foreach (var source in module.Functions.ToArray()) {
+      if (remaining <= 0)
+        break;
       if (!CanSpecialize(source) || module.Functions.Any(f => IsResidual(f) && f.ClonedFrom == source.Name))
         continue;
 
@@ -90,7 +92,14 @@ public static class PartialEvaluation {
   };
 
   private static IEnumerable<CallGroup> FindGroups(IrFunction source, IReadOnlyList<IrCall> calls) {
+    var shared = new bool[source.Parameters.Count];
+    for (var index = 0; index < shared.Length; ++index) {
+      var first = calls[0].GetOperand(index + 1);
+      shared[index] = IsStatic(first) && calls.All(call => SameBits(first, call.GetOperand(index + 1)));
+    }
+
     var groups = new Dictionary<string, CallGroup>(StringComparer.Ordinal);
+    var ordered = new List<CallGroup>();
     foreach (var call in calls) {
       // Calls made by the original itself (or by generated bodies) remain generic. No unfolding
       // or cascading specialization is necessary to reduce static expressions within this body.
@@ -106,16 +115,19 @@ public static class PartialEvaluation {
         continue;
 
       // If every site agrees, ordinary IPCP can substitute the fact without copying a body.
-      if (!bindings.Any(binding => !source.Parameters[binding.Index].HasNoUsers
-          && calls.Any(other => !SameBits(binding.Value, other.GetOperand(binding.Index + 1)))))
+      if (!bindings.Any(binding => !source.Parameters[binding.Index].HasNoUsers && !shared[binding.Index]))
         continue;
 
       var key = string.Join(";", bindings.Select(BindingKey));
-      if (!groups.TryGetValue(key, out var group))
+      if (!groups.TryGetValue(key, out var group)) {
+        if (ordered.Count >= _MAX_CLONES_PER_SOURCE)
+          continue;
         groups.Add(key, group = new CallGroup(bindings, []));
+        ordered.Add(group);
+      }
       group.Calls.Add(call);
     }
-    return groups.Values;
+    return ordered;
   }
 
   private static void CreateResidual(IrModule module, IrFunction source, CallGroup group) {

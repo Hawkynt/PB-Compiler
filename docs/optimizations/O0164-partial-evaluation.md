@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | Whole-program transformation |
 | **IR** | [`PartialEvaluation`](../../PowerBasic.Compiler/Ir/Passes/PartialEvaluation.cs) — standard optimized pipeline. |
-| **Tests** | [`PartialEvaluationTests`](../../PowerBasic.Compiler.Tests/Ir/PartialEvaluationTests.cs), [`PartialEvaluationObservableTests`](../../PowerBasic.Compiler.Tests/Emit/PartialEvaluationObservableTests.cs) |
+| **Tests** | [`PartialEvaluationTests`](../../PowerBasic.Compiler.Tests/Ir/PartialEvaluationTests.cs), [`PartialEvaluationObservableTests`](../../PowerBasic.Compiler.Tests/Emit/PartialEvaluationObservableTests.cs), [`PARTIAL.BAS`](../../tests/diff/PARTIAL.BAS) |
 | **Related** | [O0025](O0025-pure-function-folding.md), [O0018](O0018-interprocedural-constant-propagation.md), [O0160](O0160-call-site-cloning.md), [O0132](O0132-compile-time-loop-evaluation.md) |
 
 ## The idea
@@ -67,8 +67,9 @@ END FUNCTION
 - Require owned procedure ABIs, visible direct calls and exact signatures.
   Decline declarations, varargs, NOINLINE, closure returns, opaque control
   flow, escaped addresses and unsupported cloning shapes.
-- Bound specialization to three clones per original and 1024 instructions per module, charging existing residual bodies and the
-  pre-simplification size of new clones; do not recursively specialize generated bodies.
+- Bound specialization to three clones per original and 1024 instructions per
+  module, charging existing residual bodies and the pre-simplification size
+  of new clones; do not recursively specialize generated bodies.
   Use deterministic call order; decline rather than exceed the budget.
 
 ### Should
@@ -94,6 +95,8 @@ END FUNCTION
   then calls remain unchanged.
 - Given a program with mixed static/dynamic inputs and observable output,
   then the residual program produces the same output in both optimizer modes.
+- The vintage PowerBASIC differential battery compares `PARTIAL.BAS` against
+  the genuine compiler's `RESULT.TXT` output.
 
 ## Reference / licensing
 
