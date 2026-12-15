@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Profiling;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -63,6 +64,78 @@ public sealed class TraceFormationTests {
         Assert.That(((IrConstantInt)exit.Phis.Single().IncomingFrom(arms[i])!).Value, Is.EqualTo(i));
     }
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Join_GivenAConditionalIncomingEdge_ThenOnlyThatEdgeExecutesItsCopy() {
+    var c = new IrArgument(IrType.I1, 0, "c");
+    var d = new IrArgument(IrType.I1, 1, "d");
+    var fn = new IrFunction("f", IrType.I16, [c, d]);
+    var entry = fn.CreateBlock("entry");
+    var direct = fn.CreateBlock("direct");
+    var conditional = fn.CreateBlock("conditional");
+    var join = fn.CreateBlock("join");
+    var bypass = fn.CreateBlock("bypass");
+    entry.Append(new IrCondBr(c, direct, conditional));
+    direct.Append(new IrBr(join));
+    conditional.Append(new IrCondBr(d, join, bypass));
+    var input = join.AppendPhi(new IrPhi(IrType.I16));
+    input.AddIncoming(new IrConstantInt(IrType.I16, 10), direct);
+    input.AddIncoming(new IrConstantInt(IrType.I16, 20), conditional);
+    var result = join.Append(new IrBinary(IrBinaryOp.Add, input, new IrConstantInt(IrType.I16, 1)));
+    join.Append(new IrRet(result));
+    bypass.Append(new IrRet(new IrConstantInt(IrType.I16, 30)));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(TraceFormation.Run(fn, 1), Is.EqualTo(1));
+    var branch = (IrCondBr)conditional.Terminator!;
+    Assert.Multiple(() => {
+      Assert.That(join.Parent, Is.Null);
+      Assert.That(branch.IfFalse, Is.SameAs(bypass));
+      Assert.That(branch.IfTrue.Predecessors, Is.EqualTo(new[] { conditional }));
+      Assert.That(((IrConstantInt)branch.IfTrue.Instructions.OfType<IrBinary>().Single().Lhs).Value,
+        Is.EqualTo(20));
+      Assert.That(((IrConstantInt)direct.Instructions.OfType<IrBinary>().Single().Lhs).Value, Is.EqualTo(10));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void Selection_GivenMeasuredIncomingEdges_ThenTheHotterJoinIsDuplicatedFirst() {
+    var c = new IrArgument(IrType.I1, 0, "c");
+    var fn = new IrFunction("f", IrType.I16, [c]);
+    var entry = fn.CreateBlock("entry");
+    var cold = fn.CreateBlock("cold");
+    var hot = fn.CreateBlock("hot");
+    entry.Append(new IrCondBr(c, cold, hot));
+    var profile = new IrProfile();
+
+    IrBasicBlock AddDiamond(IrBasicBlock guard, ulong count) {
+      var left = fn.CreateBlock(guard.Label + ".left");
+      var right = fn.CreateBlock(guard.Label + ".right");
+      var join = fn.CreateBlock(guard.Label + ".join");
+      guard.Append(new IrCondBr(c, left, right));
+      left.Append(new IrBr(join));
+      right.Append(new IrBr(join));
+      var phi = join.AppendPhi(new IrPhi(IrType.I16));
+      phi.AddIncoming(new IrConstantInt(IrType.I16, 1), left);
+      phi.AddIncoming(new IrConstantInt(IrType.I16, 2), right);
+      var result = join.Append(new IrBinary(IrBinaryOp.Add, phi, new IrConstantInt(IrType.I16, 3)));
+      join.Append(new IrRet(result));
+      profile.RecordEdge(left, join, count);
+      profile.RecordEdge(right, join, count);
+      return join;
+    }
+
+    var coldJoin = AddDiamond(cold, 1);
+    var hotJoin = AddDiamond(hot, 100);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(TraceFormation.Run(fn, 1, profile), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(coldJoin.Parent, Is.SameAs(fn));
+      Assert.That(hotJoin.Parent, Is.Null);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
   }
 
   [Test]
