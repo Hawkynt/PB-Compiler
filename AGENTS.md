@@ -26,6 +26,13 @@ optional. The full house spec lives in the `Hawkynt/project-template` repo
 
 - **Before committing**: tests green locally, docs (`README.md` and whatever
   else the change touches) updated to reflect latest changes/usage/issues.
+- **Optimization status is generated, never hand-edited.** Change the
+  `**Status**` row of the page under `docs/optimizations/`; do **not** touch the
+  status icon column or the "Where it stands" tally in `README.md`.
+  `scripts/gen-optimization-status.py` regenerates both on `main` after every
+  merge-train landing. Every pull request editing the same tally line made any
+  two of them conflict. Names and descriptions in the README catalogue are still
+  edited by hand.
 - **Group changes semantically/logically** — one concern per commit; never one
   big "did stuff" commit. Refactorings separate from behavior changes.
 - **Every subject line starts with a prefix** (the changelog generator buckets
