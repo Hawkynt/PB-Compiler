@@ -28,3 +28,47 @@ CALL ProcessRight(data%())   ' touches only the right half
   `SOUND` and error handling all impose an order the program can observe, so the
   independence test is stricter than memory disjointness alone.
 - A host runtime, and the same opt-in caution as the rest of this family.
+
+## Requirements and acceptance (hosted first slice)
+
+- **Must:** under the existing explicit `--parallel-loops` opt-in, extract
+  adjacent direct SUB calls in a basic block into independent task batches.
+  Every batch executes exactly once and joins before subsequent instructions.
+  Without OpenMP, execute the same calls sequentially in source order.
+- **Must:** use O0161's mod/ref summary and refine it to typed accesses; add
+  a dependency for any possibly aliasing pair with at least one write.
+  Read/read overlap is not a dependency. Unknown effects, escaping/unknown
+  pointers, external/indirect calls, recursion, error handlers and assembly
+  are barriers, not evidence of independence.
+- **Must:** restrict the initial proof to terminating, straight-line,
+  parameterless void procedures and their equally proven direct callees.
+  Accept only non-trapping integer operations and ordinary typed integer
+  global accesses (including in-bounds constant element/byte offsets).
+  Reject unproven instructions, floating-point state and calls with arguments
+  or results. The caller's other instructions delimit task regions.
+- **Must:** retain sequential execution on every non-opted-in target; both
+  hosted optimizer modes use the same legality check.
+- **Should:** preserve source order between batches and reuse O0311's
+  existing `rt_parallel_for` ABI and implicit join. An ordinal selects one
+  call in an outlined helper; no closure or additional runtime dependency.
+- **Could:** extend precise summaries to BYREF ranges, captures and loop regions.
+- **Won't (this slice):** speculate on unknown aliases, reorder observable
+  I/O, introduce a general-purpose scheduler or parallelize native DOS.
+
+### Observable behavior
+
+- Given two or more adjacent calls whose proven accesses do not conflict,
+  when extraction runs, then one joined runtime dispatch replaces the calls,
+  each call remains represented exactly once in the helper, and IR verifies.
+- Given a flow, anti- or output dependence, unknown callee, or intervening
+  instruction, when extraction runs, then that dependency/barrier remains
+  in source order; no batch crosses it.
+- Given the same eligible module with opt-in disabled, when the hosted
+  pipeline runs, then no task dispatch is emitted.
+- Given an eligible batch, when emitted to C/LLVM, then the existing
+  variadic runtime callback ABI is used; execution with and without OpenMP
+  must preserve the sequential result.
+
+Reference: [OpenMP 5.2 worksharing-loop semantics](https://www.openmp.org/spec-html/5.2/openmpse66.html)
+(implicit barrier, once-per-iteration execution). Original implementation
+using the repository's IR and runtime; no external implementation copied.
