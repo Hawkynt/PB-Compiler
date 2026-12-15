@@ -15,6 +15,7 @@ public static class SpeculativeLoadHoisting {
     if (!ReferenceEquals(fn, analyses.Function))
       throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
     if (fn.HasErrorHandler || fn.HasInlineAsm || fn.AddressTakenBlocks().Count != 0
+        || !fn.Blocks.Any(block => block.Terminator is IrCondBr)
         || !fn.AllInstructions.Any(i => i is IrLoad)
         || analyses.Get(IrAnalyses.Dominators) is not { } dom)
       return IrPassResult.Unchanged;
@@ -62,7 +63,7 @@ public static class SpeculativeLoadHoisting {
           if (!TryProveAddress(fn, load.Pointer, load.Type, destination, dom, ranges, gep, scale, out var root))
             return false;
           if (root is IrAlloca slot && (!escape.DoesNotEscape(slot)
-              || !HasInitialStore(load, destination, identities)))
+              || !HasInitialStore(load, destination)))
             return false;
           foreach (var earlier in stores)
             if (!TryProveAddress(fn, earlier.Pointer, earlier.Value.Type, destination, dom, ranges,
@@ -110,7 +111,8 @@ public static class SpeculativeLoadHoisting {
     if (gep.ElementType is not null)
       return false;
     if (offset is IrConstantInt constant)
-      return constant.Value >= 0 && constant.Value % width == 0 && constant.Value / width < count;
+      return IsCanonicalIndex(constant) && constant.Value >= 0
+        && constant.Value % width == 0 && constant.Value / width < count;
     if (width == 1 && movingScale is null)
       return IsBoundedIndex(offset, count, destination, dom, ranges);
 
@@ -127,21 +129,25 @@ public static class SpeculativeLoadHoisting {
   private static bool IsBoundedIndex(IrValue index, int count, IrBasicBlock destination,
       IrDominators dom, IrRangeAnalysis? ranges) {
     if (!index.Type.IsInteger || index.Type.Bits is not (8 or 16 or 32)
-        || !AvailableAt(index, destination, dom))
+        || !AvailableAt(index, destination, dom)
+        || index is IrConstantInt constant && !IsCanonicalIndex(constant))
       return false;
     var range = ranges?.RangeAt(index, destination) ?? ValueRange.Top;
     return !range.IsEmpty && range.Lo >= 0 && range.Hi < count;
   }
 
+  private static bool IsCanonicalIndex(IrConstantInt constant)
+    => constant.Type.IsInteger && constant.Type.Bits is 8 or 16 or 32
+       && ValueRange.OfType(constant.Type).Contains(constant.Value);
+
   private static bool AvailableAt(IrValue value, IrBasicBlock destination, IrDominators dom)
     => value is not IrInstruction instruction
       || instruction.Parent is { } parent && dom.Dominates(parent, destination);
 
-  private static bool HasInitialStore(IrLoad load, IrBasicBlock destination, IrPointerIdentityAnalysis identities)
+  private static bool HasInitialStore(IrLoad load, IrBasicBlock destination)
     => destination.Instructions.OfType<IrStore>().Any(store =>
-      store.Value.Type == load.Type
-      && IrAliasAnalysis.Alias(store.Pointer, store.Value.Type, load.Pointer, load.Type, identities)
-        == IrAliasResult.MustAlias);
+      !store.IsPackedMode13Write && !store.IsPackedPrivateWrite
+      && store.Value.Type == load.Type && ReferenceEquals(store.Pointer, load.Pointer));
 
   private static void Move(IrInstruction instruction, IrBasicBlock from, IrBasicBlock to, IrInstruction anchor) {
     from.Remove(instruction);
