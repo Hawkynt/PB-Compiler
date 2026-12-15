@@ -120,6 +120,117 @@ public sealed class StringAndArrayFactTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Length_GivenDominatingBorrowedGuard_ThenOnlyUnclobberedSliceHasExactLength(bool clobber) {
+    var module = new IrModule("test");
+    var len = module.AddFunction(new IrFunction("rt_str_len_borrow", IrType.I32,
+      [new IrArgument(IrType.Ptr, 0)]));
+    var dup = module.AddFunction(new IrFunction("rt_str_dup", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0)]));
+    var left = module.AddFunction(new IrFunction("rt_str_left", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var opaque = module.AddFunction(new IrFunction("opaque", IrType.Void));
+    var handle = new IrArgument(IrType.Ptr, 0);
+    var function = module.AddFunction(new IrFunction("main", IrType.Ptr, [handle]));
+    var entry = function.CreateBlock("entry");
+    var yes = function.CreateBlock("yes");
+    var no = function.CreateBlock("no");
+    var measured = entry.Append(new IrCall(IrType.I32, len, [handle]));
+    var condition = entry.Append(new IrCmp(IrCmpPred.Sge, measured, new IrConstantInt(IrType.I32, 3)));
+    entry.Append(new IrCondBr(condition, yes, no));
+    if (clobber)
+      yes.Append(new IrCall(IrType.Void, opaque, []));
+    var copy = yes.Append(new IrCall(IrType.Ptr, dup, [handle]));
+    var slice = yes.Append(new IrCall(IrType.Ptr, left, [copy, new IrConstantInt(IrType.I32, 3)]));
+    yes.Append(new IrRet(slice));
+    no.Append(new IrRet(new IrNullPtr()));
+
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Strings);
+    Assert.That(facts.For(slice).ExactLength, Is.EqualTo(clobber ? (long?)null : 3L));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(0, "")]
+  [TestCase(1, "A")]
+  [TestCase(3, "Axx")]
+  public void MidAssignment_GivenKnownTargetAndReplacement_ThenClipsWithoutGrowing(int size, string expected) {
+    var module = new IrModule("test");
+    var space = module.AddFunction(new IrFunction("rt_str_string", IrType.Ptr,
+      [new IrArgument(IrType.I32, 0), new IrArgument(IrType.I32, 1)]));
+    var literal = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var assign = module.AddFunction(new IrFunction("rt_str_mid_assign", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1), new IrArgument(IrType.I32, 2),
+        new IrArgument(IrType.Ptr, 3)]));
+    var function = module.AddFunction(new IrFunction("main", IrType.Ptr));
+    var entry = function.CreateBlock("entry");
+    var target = entry.Append(new IrCall(IrType.Ptr, space,
+      [new IrConstantInt(IrType.I32, size), new IrConstantInt(IrType.I32, 'x')]));
+    var source = entry.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("AB"u8.ToArray()), new IrConstantInt(IrType.I32, 2)]));
+    var edited = entry.Append(new IrCall(IrType.Ptr, assign,
+      [target, new IrConstantInt(IrType.I32, 1), new IrConstantInt(IrType.I32, 1), source]));
+    entry.Append(new IrRet(edited));
+
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Strings).For(edited);
+    Assert.That(facts.ExactLength, Is.EqualTo(size));
+    Assert.That(facts.ExactBytes, Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Element_GivenAlternativeStores_ThenJoinsOnlyProvenValues(bool clobber) {
+    var module = new IrModule("test");
+    var flag = new IrArgument(IrType.I1, 0);
+    var function = module.AddFunction(new IrFunction("main", IrType.I32, [flag]));
+    var opaque = module.AddFunction(new IrFunction("opaque", IrType.Void));
+    var entry = function.CreateBlock("entry");
+    var left = function.CreateBlock("left");
+    var right = function.CreateBlock("right");
+    var join = function.CreateBlock("join");
+    var array = entry.Append(new IrAlloca(IrType.I32) { Count = 4 });
+    var element = entry.Append(new IrGep(array, new IrConstantInt(IrType.I32, 1), IrType.I32));
+    entry.Append(new IrCondBr(flag, left, right));
+    left.Append(new IrStore(new IrConstantInt(IrType.I32, 5), element));
+    left.Append(new IrBr(join));
+    right.Append(new IrStore(new IrConstantInt(IrType.I32, 9), element));
+    if (clobber)
+      right.Append(new IrCall(IrType.Void, opaque, []));
+    right.Append(new IrBr(join));
+    var load = join.Append(new IrLoad(IrType.I32, element));
+    join.Append(new IrRet(load));
+
+    var analyses = new IrAnalysisManager(function);
+    var expected = clobber ? ValueRange.OfType(IrType.I32) : new ValueRange(5, 9);
+    Assert.That(analyses.Get(IrAnalyses.Arrays).ElementRange(load), Is.EqualTo(expected));
+    Assert.That(analyses.Get(IrAnalyses.Ranges)!.RangeOf(load), Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Search_GivenKnownNeedleFromFill_ThenSelectsExistingSpecialisedSearch() {
+    var module = new IrModule("test");
+    var space = module.AddFunction(new IrFunction("rt_str_space", IrType.Ptr,
+      [new IrArgument(IrType.I32, 0)]));
+    var instr = module.AddFunction(new IrFunction("rt_str_instr", IrType.I32,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1)]));
+    var haystack = new IrArgument(IrType.Ptr, 0);
+    var function = module.AddFunction(new IrFunction("main", IrType.I32, [haystack]));
+    var entry = function.CreateBlock("entry");
+    var needle = entry.Append(new IrCall(IrType.Ptr, space, [new IrConstantInt(IrType.I32, 5)]));
+    var search = entry.Append(new IrCall(IrType.I32, instr, [haystack, needle]));
+    entry.Append(new IrRet(search));
+
+    Assert.That(ConstantInstrSpecialization.Run(module), Is.EqualTo(1));
+    Assert.That(((IrRet)entry.Terminator!).Value is IrCall { Callee: IrFunction { Name: "rt_instr_horspool" } },
+      Is.True);
+    Assert.That(entry.Instructions.OfType<IrCall>().Any(c =>
+      c.Callee is IrFunction { Name: "rt_str_free" } && ReferenceEquals(c.GetOperand(1), needle)), Is.True);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   [Test]
   public void Bounds_GivenRedimensionedDescriptor_ThenReportsLatestBounds() {
     var function = new IrFunction("test", IrType.Void);
