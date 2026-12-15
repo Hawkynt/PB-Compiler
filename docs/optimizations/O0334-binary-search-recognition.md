@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — counted searches over sorted unique read-only 8/16-bit integer tables become balanced binary-search CFGs, including promoted stored-result and constant-progression forms |
+| **Status** | 🟡 Partial — constant-progression searches over immutable 8/16-bit integer tables and raw fixed-width records; native target-aware dispatch selection |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/StaticSearchRecognition.cs` |
+| **Source** | `Ir/Passes/StaticSearchRecognition.cs`, `Ir/Passes/ReadOnlyGlobals.cs`, `CodeGen/TargetCost.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
-| **Verified by** | `StaticDispatchOptimizationTests` |
+| **Verified by** | `StaticDispatchOptimizationTests`, `FixedRecordSearchRecognitionTests`, `PerfectHashStaticSearchTests` (CI verification pending) |
 | **Related** | [O0073](O0073-algorithmic-idiom-catalog.md), [O0098](O0098-balanced-decision-tree.md), [O0335](O0335-perfect-hash-data.md) |
 
 ## The idea
@@ -17,8 +17,8 @@ with a binary search is a pure algorithmic upgrade.
 
 ## Implemented
 
-`StaticSearchRecognition` matches a counted loop with a constant non-wrapping induction progression whose body loads one
-element from a constant read-only integer table and compares it for equality
+`StaticSearchRecognition` matches a counted loop with a constant non-wrapping induction progression
+whose body loads one element from a constant read-only integer table and compares it for equality
 with a loop-invariant key. Both the direct `EQ -> found` form and the canonical
 inverted `NE -> continue` form are accepted.
 
@@ -28,12 +28,25 @@ single result phi produced when an assigned result variable has been promoted by
 predecessors for that phi, so the original failure value and any continuation
 after the search are preserved while the loop blocks disappear.
 
-For sorted unique sets of at least eight keys the pass emits an acyclic balanced
+Without a native cost model, for sorted unique sets of at least eight keys the pass emits an acyclic balanced
 decision tree. The ordering predicate follows the table element's signedness,
 even when the search key uses a storage-compatible signed/unsigned IR type.
 Duplicate keys are rejected because first-match semantics would otherwise need
 extra handling. Only visited indices participate; descending key order is reversed
-with its original indices intact. Byte-addressed byte tables are also accepted.
+with its original indices intact. Element-indexed and scaled byte-addressed
+integer tables, including losslessly widened counters, are accepted.
+
+Fixed-width raw records use the existing non-consuming `rt_mem_compare` ABI;
+the tree compares the invariant key against constant record addresses using
+unsigned lexicographic byte ordering and preserves the original record index.
+Each tree node calls the comparator only once and reuses its signed result.
+
+When native target costs are available, small loops can be kept, dense or
+collision-free word sets can use the existing switch selector, and remaining
+ordered searches use a tree. The target model uses the same dense-table and
+low-bit hash feasibility queries as the backend. Its thresholds are heuristics,
+not measured cycle timings. The shared O0165 read-only proof rejects escaping
+addresses, stores, device reads and opaque users.
 
 The matcher also requires a single-entry loop region and rejects keys defined
 inside the region. Those are correctness conditions for deleting the original
@@ -68,13 +81,12 @@ phi or a direct return.
 - **Could:** consider wider packed scalar keys when their representation and lowering are proven.
 - **Won't:** infer string-handle ordering or ignore runtime ownership effects from a raw pointer comparison.
 
-Given a sorted immutable table and a constant in-bounds progression, when SPEED recognition replaces the scan, then hits return the original index, misses retain the original failure value, and the replacement has no loop or table load. Given an out-of-bounds or wrapping progression, a mutable table, or an externally used deleted value, the original CFG must be retained.
+Given a sorted immutable table and a constant in-bounds progression, when SPEED recognition replaces the scan, then hits return the original index, misses retain the original failure value, and the replacement has no search loop (integer keys need no table load; raw records use bounded comparisons). Given an out-of-bounds or wrapping progression, a mutable table, or an externally used deleted value, the original CFG must be retained.
 
 Reference: [NIST DADS, binary search](https://xlinux.nist.gov/dads/HTML/binarySearch.html). The implementation extends the existing repository decision tree; no external implementation code is imported.
 
 ## Still planned
 
-- More induction-variable shapes beyond constant, non-wrapping progressions.
-- String/fixed-record key searches.
-- Target-aware thresholds comparing linear scan, binary tree and hashed forms.
-- Shared analysis with readonly-global/range passes for more source shapes.
+- Dynamic string-handle searches. The existing string compare consumes its operands; eliminating or moving those calls requires a separate lifetime and allocation/error proof. Raw fixed-record equality is supported only when lowered to the non-consuming memory comparator.
+- Additional non-constant or unsigned induction predicates and runtime-initialized tables not covered by the exact counted-loop proof.
+- Execution/oracle parity across all dialects and both optimizer modes; the constructed IR tests cover recognized shapes and hit/miss behavior but do not establish corpus-wide equivalence.
