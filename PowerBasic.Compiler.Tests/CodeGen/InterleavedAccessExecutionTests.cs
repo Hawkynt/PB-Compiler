@@ -25,6 +25,26 @@ public sealed class InterleavedAccessExecutionTests {
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
 
+  [TestCase(0, "+", "add")]
+  [TestCase(1, "-", "sub")]
+  [TestCase(0, "XOR", "xor")]
+  public void GivenBytePairs_WhenExecuted_ThenPackedShuffleMatchesScalar(int channel, string op, string suffix) {
+    var destination = channel == 0 ? "r" : "g";
+    var other = channel == 0 ? "g" : "r";
+    string PairProgram(string mode) => Program("MMX", mode, 35)
+      .Replace("  b AS BYTE\n", "")
+      .Replace("  img(i%).b = Opaque%(i% * 3)\n", "")
+      .Replace("; img(i%).b", "")
+      .Replace("img(i%).r = 255 - img(i%).r", $"img(i%).{destination} = img(i%).{destination} {op} img(i%).{other}");
+    var (packed, generator) = Compile(PairProgram("SPEED"));
+    var (scalar, _) = Compile(PairProgram("OFF"));
+    var calls = generator.BackendModuleForTesting!.Functions.SelectMany(fn => fn.Blocks)
+      .SelectMany(block => block.Instructions).OfType<IrCall>();
+    Assert.That(calls.Any(call => call.Callee is IrFunction f && f.Name == $"rt_interleaved8_pair{channel}_{suffix}"), Is.True);
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
   private static (byte[] Image, CodeGenerator Generator) Compile(string source) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
@@ -38,6 +58,7 @@ public sealed class InterleavedAccessExecutionTests {
   private static string Program(string cpu, string mode, int n) => $"""
     $CPU 80586 {cpu}
     $OPTIMIZE {mode}
+    DECLARE FUNCTION Opaque%(BYVAL v%)
     TYPE Rgb
       r AS BYTE
       g AS BYTE
