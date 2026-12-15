@@ -229,7 +229,7 @@ public sealed partial class LinearScanAllocator {
         reason = null;
         return assignment;
       }
-      if (!AdvanceSpiller(function, ref progress, target)) {
+      if (!AdvanceSpiller(function, ref progress, SelectionTarget.Baseline)) {
         // nothing left to move, so the choice is no longer between a better allocation and a worse one
         // but between an allocation and none. The reservations the asm text NAMED still stand; the ones
         // merely inferred from a statement nobody could read are given up, because the alternative is
