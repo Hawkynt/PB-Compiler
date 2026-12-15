@@ -11,7 +11,7 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class PerfectHashDispatchCostTests {
 
-  private static MFunction Select(int[] keys, int cpuLevel, bool wide = false, bool speed = true,
+  private static X86MachineFunction Select(int[] keys, int cpuLevel, bool wide = false, bool speed = true,
       bool optimize = true) {
     var selector = new IrArgument(wide ? IrType.I32 : IrType.I16, 0, "selector");
     var fn = new IrFunction("Dispatch", IrType.Void, [selector]);
@@ -33,7 +33,7 @@ public sealed class PerfectHashDispatchCostTests {
     return machine!;
   }
 
-  private static MOperand.BlockAddressTable? Table(MFunction machine)
+  private static MOperand.BlockAddressTable? Table(X86MachineFunction machine)
     => machine.AllInstructions.SelectMany(instruction => instruction.Operands)
       .OfType<MOperand.BlockAddressTable>().SingleOrDefault();
 
@@ -92,10 +92,16 @@ public sealed class PerfectHashDispatchCostTests {
     return Cpu8086.Run(image).Output;
   }
 
-  [TestCase(Dialect.Pb36)]
-  [TestCase(Dialect.Pb35)]
-  [TestCase(Dialect.Qb45)]
+  [TestCase(Dialect.Tb10)]
   [TestCase(Dialect.Tb11)]
+  [TestCase(Dialect.Pb21)]
+  [TestCase(Dialect.Pb30)]
+  [TestCase(Dialect.Pb32)]
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  [TestCase(Dialect.Qb10)]
+  [TestCase(Dialect.Qb45)]
+  [TestCase(Dialect.Pds70)]
   [TestCase(Dialect.Pds71)]
   public void Execute_GivenMembersAndHashAliases_ThenBothModesAgree(Dialect dialect) {
     const string source = """
