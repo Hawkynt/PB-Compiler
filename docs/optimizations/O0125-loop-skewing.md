@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial — proven unit-skew wavefronts for rectangular affine nests; wider dependence equations and vectorization remain |
 | **Stage** | Mid-end |
+| **Source** | `Ir/Passes/LoopSkewing.cs`, `Ir/Passes/LoopInterchange.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopSkewingTests.cs`, `tests/diff/SKEW125.BAS` (execution pending) |
 | **Related** | [O0122](O0122-loop-interchange.md), [O0124](O0124-loop-tiling.md), [O0172](O0172-loop-dependence-analysis.md) |
 
 ## The idea
@@ -28,15 +30,17 @@ FOR i% = 1 TO 198
 NEXT
 ```
 
-## Today
+## Implemented slice
 
-The inner loop carries a dependence on `g%(i%, j%-1)`, so nothing vectorizes and
-no pointer stepping applies to the write.
+The IR pass recognizes two-level unit-step rectangular nests and computes exact
+bounded distance vectors for equal-stride accesses. It clips each diagonal to
+the original rectangle, reconstructs the original coordinates and preserves
+live-out FOR counters. Only ordinary in-bounds loads and stores on compiler-owned
+objects are accepted. The proof is capped at 4096 outer iterations, 16 access
+sites and 16 bytes per access; unsupported shapes are left unchanged.
 
-## Planned
-
-The iteration space is skewed so that each inner iteration is independent of its
-neighbours, exposing a vectorizable wavefront.
+The division-free recurrence `g%(i%, j%) = g%(i%-1,j%) + g%(i%,j%-1) + 1`
+is the first supported stencil. The division example above still declines.
 
 ## What it needs
 

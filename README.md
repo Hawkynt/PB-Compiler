@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 175 | 84 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **187** | **85** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -572,7 +572,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0122](docs/optimizations/O0122-loop-interchange.md) | Loop interchange | Swap the nesting so the inner loop walks contiguous memory. |
 | ⬜ | [O0123](docs/optimizations/O0123-loop-distribution.md) | Loop distribution / fission | Split a loop to enable vectorization or to relieve register pressure. |
 | ⬜ | [O0124](docs/optimizations/O0124-loop-tiling.md) | Loop tiling | Process multidimensional arrays in cache-sized blocks (386+ only — an 8086 has no cache). |
-| ⬜ | [O0125](docs/optimizations/O0125-loop-skewing.md) | Loop skewing | Reshape the iteration space so a diagonal dependence stops blocking the inner loop. |
+| 🟡 | [O0125](docs/optimizations/O0125-loop-skewing.md) | Loop skewing | Reshape the iteration space so a diagonal dependence stops blocking the inner loop. |
 | ⬜ | [O0126](docs/optimizations/O0126-unroll-and-jam.md) | Unroll and jam | Unroll the outer loop and fuse the inner copies, so outer-loop values are reused. |
 | ⬜ | [O0127](docs/optimizations/O0127-loop-interleaving.md) | Loop interleaving | Separate each load from its consumer across unrolled copies to hide latency. |
 | ⬜ | [O0128](docs/optimizations/O0128-software-pipelining.md) | Software pipelining | Prologue/kernel/epilogue so different iterations occupy different pipeline stages; modulo scheduling. |

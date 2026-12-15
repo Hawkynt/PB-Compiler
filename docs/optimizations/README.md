@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 175 | 84 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **187** | **85** | **152** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -192,7 +192,7 @@ Conventions used on every page:
 | ⬜ | [O0122](O0122-loop-interchange.md) | Loop interchange |
 | ⬜ | [O0123](O0123-loop-distribution.md) | Loop distribution / fission |
 | ⬜ | [O0124](O0124-loop-tiling.md) | Loop tiling |
-| ⬜ | [O0125](O0125-loop-skewing.md) | Loop skewing |
+| 🟡 | [O0125](O0125-loop-skewing.md) | Loop skewing |
 | ⬜ | [O0126](O0126-unroll-and-jam.md) | Unroll and jam |
 | ⬜ | [O0127](O0127-loop-interleaving.md) | Loop interleaving |
 | ⬜ | [O0128](O0128-software-pipelining.md) | Software pipelining |
