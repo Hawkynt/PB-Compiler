@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 
@@ -96,8 +97,67 @@ public sealed class ParallelReductionTests {
     Assert.That(() => ParallelReduction.Analyze(null!), Throws.ArgumentNullException);
   }
 
+  [TestCase(IrBinaryOp.Add, 0L)]
+  [TestCase(IrBinaryOp.Mul, 1L)]
+  [TestCase(IrBinaryOp.And, -1L)]
+  [TestCase(IrBinaryOp.Or, 0L)]
+  [TestCase(IrBinaryOp.Xor, 0L)]
+  public void Split_GivenAnExactIntegerReduction_WhenPentiumSpeed_ThenFourIndependentLanes(
+      IrBinaryOp op, long identity) {
+    var fixture = Build(op, initial: 13);
+    var cost = new TargetCost(CpuTier.Pentium, CostObjective.Speed);
+
+    Assert.That(MultipleAccumulators.Run(fixture.Fn, cost), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+    var header = fixture.Accumulator.Parent!;
+    var lanes = header.Phis.Skip(1).ToArray();
+    Assert.That(lanes, Has.Length.EqualTo(4));
+    var entry = header.Predecessors.Single(block => block.Label == "entry");
+    var latch = header.Predecessors.Single(block => block.Label == "body");
+    Assert.That(lanes.Select(phi => ((IrConstantInt)phi.IncomingFrom(entry)!).Value),
+      Is.EqualTo(new[] { 13L, identity, identity, identity }));
+    foreach (var lane in lanes) {
+      var update = (IrBinary)lane.IncomingFrom(latch)!;
+      Assert.That(update.Op, Is.EqualTo(op));
+      Assert.That(update.Operands, Does.Contain(lane));
+      Assert.That(update.Operands.OfType<IrPhi>().Intersect(lanes), Is.EqualTo(new[] { lane }));
+    }
+    Assert.That(MultipleAccumulators.Run(fixture.Fn, cost), Is.Zero);
+  }
+
+  [TestCase(CpuTier.I8086, CostObjective.Speed)]
+  [TestCase(CpuTier.I80486, CostObjective.Speed)]
+  [TestCase(CpuTier.Pentium, CostObjective.Balanced)]
+  [TestCase(CpuTier.P6, CostObjective.Size)]
+  public void Split_GivenAnUnprofitableTarget_ThenTheLoopStaysSerial(CpuTier tier, CostObjective objective) {
+    var fixture = Build(IrBinaryOp.Add);
+
+    Assert.That(MultipleAccumulators.Run(fixture.Fn, new TargetCost(tier, objective)), Is.Zero);
+    Assert.That(fixture.Accumulator.Parent!.Phis.Count(), Is.EqualTo(2));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [TestCase(4)]
+  [TestCase(63)]
+  [TestCase(0)]
+  public void Split_GivenAnUnsupportedTripCount_ThenTheLoopStaysSerial(int trips) {
+    var fixture = Build(IrBinaryOp.Add, trips: trips);
+
+    Assert.That(MultipleAccumulators.Run(fixture.Fn, new TargetCost(CpuTier.Pentium, CostObjective.Speed)),
+      Is.Zero);
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [Test]
+  public void Split_GivenAnObservableRunningTotalOrFloat_ThenTheLoopStaysSerial() {
+    var cost = new TargetCost(CpuTier.Pentium, CostObjective.Speed);
+
+    Assert.That(MultipleAccumulators.Run(Build(IrBinaryOp.Add, observeAccumulator: true).Fn, cost), Is.Zero);
+    Assert.That(MultipleAccumulators.Run(Build(IrBinaryOp.FAdd, type: IrType.F64).Fn, cost), Is.Zero);
+  }
+
   private static Fixture Build(IrBinaryOp op, IrType? type = null, bool commute = false,
-      bool observeAccumulator = false, bool inputDependsOnAccumulator = false) {
+      bool observeAccumulator = false, bool inputDependsOnAccumulator = false, int trips = 64, long initial = 0) {
     type ??= IrType.I16;
     var fn = new IrFunction("reduction", type);
     var entry = fn.AddBlock(new IrBasicBlock("entry"));
@@ -108,7 +168,7 @@ public sealed class ParallelReductionTests {
 
     var counter = header.AppendPhi(new IrPhi(IrType.I16) { Name = "i" });
     var accumulator = header.AppendPhi(new IrPhi(type) { Name = "acc" });
-    var test = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, 64)));
+    var test = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, trips)));
     header.Append(new IrCondBr(test, body, exit));
 
     var nextCounter = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
@@ -129,7 +189,7 @@ public sealed class ParallelReductionTests {
 
     counter.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
     counter.AddIncoming(nextCounter, body);
-    accumulator.AddIncoming(type.IsFloat ? new IrConstantFloat(type, 0) : new IrConstantInt(type, 0), entry);
+    accumulator.AddIncoming(type.IsFloat ? new IrConstantFloat(type, 0) : new IrConstantInt(type, initial), entry);
     accumulator.AddIncoming(update, body);
 
     return new(fn, accumulator, update, input);
