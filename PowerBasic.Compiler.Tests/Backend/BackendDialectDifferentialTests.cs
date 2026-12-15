@@ -77,7 +77,7 @@ public sealed class BackendDialectDifferentialTests {
       var model = Binder.Bind(
         Parser.Parse(Lexer.Tokenize(_distributionProgram, "T.BAS", dialect), "T.BAS", dialect), dialect);
       Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = optimize };
       var image = generator.EmitExecutable();
       Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
       var run = Cpu8086.Run(image);
