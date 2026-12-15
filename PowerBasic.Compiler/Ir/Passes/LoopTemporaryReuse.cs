@@ -1,7 +1,7 @@
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// O0290 — reuses a non-escaping fixed-size array-heap temporary across counted-loop iterations.
+/// O0290 — reuses non-escaping array-heap and invariant string temporaries across counted-loop iterations.
 ///
 /// <para>
 /// The runtime array allocator returns zero-filled storage. Keeping one block live across iterations is
@@ -12,8 +12,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </para>
 ///
 /// <para>
-/// This first slice is deliberately strict: one canonical counted work block (plus PB lowering's
-/// optional dedicated increment block), one <c>rt_arr_alloc</c>/<c>rt_arr_free</c> pair, a constant byte
+/// The array proof is deliberately strict: one straight-line counted work path, one <c>rt_arr_alloc</c>/<c>rt_arr_free</c> pair, a constant byte
 /// size, no other calls, and no pointer escape. Those restrictions do two jobs. They make the
 /// allocation execute on every iteration, and they keep the array block topmost in PB's bump allocator,
 /// so hoisting the allocation and sinking the free changes neither the address-space lifetime nor the
@@ -44,7 +43,7 @@ public static class LoopTemporaryReuse {
   private static bool TryReuse(CountedLoop loop) {
     if (loop.Preheader.Terminator is not IrBr preBranch || !ReferenceEquals(preBranch.Target, loop.Header)
         || loop.Header.Terminator is not IrCondBr branch || !ReferenceEquals(branch.IfFalse, loop.Exit)
-        || !TryWorkBlock(loop, branch, out var body))
+        || !TryWorkPath(loop, branch, out var body))
       return false;
 
     var exitPredecessors = loop.Exit.Predecessors.ToList();
@@ -58,7 +57,9 @@ public static class LoopTemporaryReuse {
           && !ReferenceEquals(instruction, loop.Test) && instruction is not IrCondBr))
       return false;
 
-    var calls = body.Instructions.OfType<IrCall>().ToList();
+    var calls = body.OfType<IrCall>().ToList();
+    if (TryReuseString(loop, body, calls, preBranch))
+      return true;
     var allocations = calls.Where(call => IsCall(call, _ALLOC, 1)).ToList();
     var frees = calls.Where(call => IsCall(call, _FREE, 2)).ToList();
     if (calls.Count != 2 || allocations.Count != 1 || frees.Count != 1)
@@ -75,11 +76,11 @@ public static class LoopTemporaryReuse {
     // Keyed by identity: two structurally equal instructions are still two different positions in
     // the block, which is the whole point of an ordering index.
     var positions = new Dictionary<IrInstruction, int>(ReferenceEqualityComparer.Instance);
-    for (var i = 0; i < body.Instructions.Count; ++i)
-      positions[body.Instructions[i]] = i;
+    for (var i = 0; i < body.Count; ++i)
+      positions[body[i]] = i;
     var allocationIndex = positions[allocation];
     var freeIndex = positions[free];
-    if (allocationIndex >= freeIndex || !PrivateWithinLifetime(allocation, free, body, positions, allocationIndex, freeIndex)
+    if (allocationIndex >= freeIndex || !PrivateWithinLifetime(allocation, free, positions, allocationIndex, freeIndex)
         || !ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size))
       return false;
 
@@ -95,44 +96,103 @@ public static class LoopTemporaryReuse {
     allocation.SetOperand(1, new IrConstantInt(allocation.GetOperand(1).Type, size));
     free.SetOperand(2, new IrConstantInt(free.GetOperand(2).Type, size));
 
-    body.Remove(allocation);
+    allocation.Parent!.Remove(allocation);
     loop.Preheader.InsertBefore(allocation, preBranch);
-    body.Remove(free);
+    free.Parent!.Remove(free);
     loop.Exit.InsertBefore(free, exitAnchor);
     return true;
   }
 
   /// <summary>
-  /// Finds the one block that owns the temporary lifetime. Hand-built canonical loops commonly use
-  /// that block as the latch itself; source FOR lowering uses a separate <c>for.inc</c> latch. In the
-  /// latter case the latch may contain only the induction update and its branch, so extending the heap
-  /// lifetime across it cannot hide another allocation or observable effect.
+  /// Flattens a single-entry straight-line iteration. Every block must be reached exactly once
+  /// per trip; external entries, early exits and internal cycles are not lifetime proofs.
   /// </summary>
-  private static bool TryWorkBlock(CountedLoop loop, IrCondBr branch, out IrBasicBlock body) {
-    body = null!;
-    var nonHeader = loop.Region.Where(block => !ReferenceEquals(block, loop.Header)).ToList();
-    if (nonHeader.Count == 1) {
-      body = nonHeader[0];
-      return ReferenceEquals(body, loop.Latch) && ReferenceEquals(branch.IfTrue, body)
-        && body.Terminator is IrBr back && ReferenceEquals(back.Target, loop.Header);
+  private static bool TryWorkPath(CountedLoop loop, IrCondBr branch, out List<IrInstruction> body) {
+    body = [];
+    var visited = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance) { loop.Header };
+    var previous = loop.Header;
+    var current = branch.IfTrue;
+    while (!ReferenceEquals(current, loop.Header)) {
+      if (!loop.Region.Contains(current) || !visited.Add(current)
+          || current.Terminator is not IrBr next
+          || current.Predecessors.ToList() is not [var predecessor]
+          || !ReferenceEquals(predecessor, previous))
+        return false;
+      body.AddRange(current.Instructions);
+      previous = current;
+      current = next.Target;
     }
-
-    if (nonHeader.Count != 2)
-      return false;
-    body = nonHeader.SingleOrDefault(block => !ReferenceEquals(block, loop.Latch))!;
-    if (body is null || !ReferenceEquals(branch.IfTrue, body)
-        || body.Terminator is not IrBr toLatch || !ReferenceEquals(toLatch.Target, loop.Latch)
-        || loop.Latch.Terminator is not IrBr backToHeader || !ReferenceEquals(backToHeader.Target, loop.Header))
-      return false;
-
-    var next = loop.Counter.IncomingFrom(loop.Latch);
-    return next is IrBinary { Op: IrBinaryOp.Add } increment
-      && ReferenceEquals(increment.Lhs, loop.Counter)
-      && loop.Latch.Instructions.All(instruction => ReferenceEquals(instruction, increment) || instruction is IrBr);
+    return ReferenceEquals(previous, loop.Latch) && visited.SetEquals(loop.Region);
   }
 
+  /// <summary>Retains one immutable owned handle while all readers continue to borrow it in place.</summary>
+  private static bool TryReuseString(CountedLoop loop, List<IrInstruction> body, List<IrCall> calls,
+      IrBr preBranch) {
+    var allocation = body.FirstOrDefault(instruction => instruction is not (IrPhi or IrBr)) as IrCall;
+    if (allocation is null || !IsInvariantStringConstructor(allocation, loop, body))
+      return false;
+    var frees = calls.Where(call => IsCall(call, "rt_str_free", 1)).ToList();
+    if (frees is not [var free] || !ReferenceEquals(free.GetOperand(1), allocation))
+      return false;
+
+    var live = false;
+    foreach (var instruction in body) {
+      if (ReferenceEquals(instruction, allocation)) {
+        live = true;
+        continue;
+      }
+      if (ReferenceEquals(instruction, free)) {
+        live = false;
+        continue;
+      }
+      if (instruction is IrCall call && (!live || !IsStringBorrow(call, allocation)))
+        return false;
+    }
+    if (allocation.Users.Any(user => !ReferenceEquals(user, free)
+          && (user is not IrCall call || !calls.Contains(call) || !IsStringBorrow(call, allocation))))
+      return false;
+
+    var exitAnchor = loop.Exit.Instructions.FirstOrDefault(instruction => instruction is not IrPhi);
+    if (exitAnchor is null)
+      return false;
+    allocation.Parent!.Remove(allocation);
+    loop.Preheader.InsertBefore(allocation, preBranch);
+    free.Parent!.Remove(free);
+    loop.Exit.InsertBefore(free, exitAnchor);
+    return true;
+  }
+
+  private static bool IsInvariantStringConstructor(IrCall call, CountedLoop loop,
+      List<IrInstruction> body) {
+    if (!Equals(call.Type, IrType.Ptr) || call.Callee is not IrFunction { IsDeclaration: true } callee)
+      return false;
+    bool Invariant(IrValue value) => value is not IrInstruction instruction
+      || instruction.Parent is { } block && !loop.Region.Contains(block);
+
+    return callee.Name switch {
+      "rt_str_chr" or "rt_str_space" when call.ArgCount == 1
+        => call.GetOperand(1).Type.IsInteger && Invariant(call.GetOperand(1)),
+      "rt_str_string" when call.ArgCount == 2
+        => call.GetOperand(1).Type.IsInteger && call.GetOperand(2).Type.IsInteger
+          && Invariant(call.GetOperand(1)) && Invariant(call.GetOperand(2)),
+      "rt_str_dup" when call.ArgCount == 1
+        => Invariant(call.GetOperand(1)) && !body.Any(instruction => instruction is IrStore),
+      "rt_str_const" when call.ArgCount == 2
+        => call.GetOperand(1) is IrGlobalVariable { Bytes: { } bytes }
+          && call.GetOperand(2) is IrConstantInt length && length.Value >= 0 && length.Value <= bytes.Length
+          && !body.Any(instruction => instruction is IrStore),
+      _ => false,
+    };
+  }
+
+  private static bool IsStringBorrow(IrCall call, IrCall allocation)
+    => (IsCall(call, "rt_str_len_borrow", 1) || IsCall(call, "rt_print_strview", 3))
+      && ReferenceEquals(call.GetOperand(1), allocation)
+      && (call.ArgCount == 1 || (!ReferenceEquals(call.GetOperand(2), allocation)
+        && !ReferenceEquals(call.GetOperand(3), allocation)));
+
   private static bool IsCall(IrCall call, string name, int arguments)
-    => call.Callee is IrFunction callee && callee.Name == name && call.ArgCount == arguments;
+    => call.Callee is IrFunction { IsDeclaration: true } callee && callee.Name == name && call.ArgCount == arguments;
 
   /// <summary>
   /// Resolves the small pure integer expression family REDIM lowering uses for constant bounds and
@@ -181,7 +241,7 @@ public static class LoopTemporaryReuse {
   /// matching free. Keeping every such user between allocation and free also rejects use-after-free
   /// shapes rather than turning an already-invalid lifetime into a different one.
   /// </summary>
-  private static bool PrivateWithinLifetime(IrCall allocation, IrCall free, IrBasicBlock body,
+  private static bool PrivateWithinLifetime(IrCall allocation, IrCall free,
       Dictionary<IrInstruction, int> positions, int allocationIndex, int freeIndex) {
     var queue = new Queue<IrValue>([allocation]);
     var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
@@ -197,7 +257,7 @@ public static class LoopTemporaryReuse {
             return false;
           continue;
         }
-        if (!ReferenceEquals(user.Parent, body) || !positions.TryGetValue(user, out var at)
+        if (!positions.TryGetValue(user, out var at)
             || at <= allocationIndex || at >= freeIndex)
           return false;
 
@@ -222,12 +282,12 @@ public static class LoopTemporaryReuse {
   /// earlier in the SAME iteration. Stores whose address cannot be resolved are harmless by themselves
   /// but cannot establish coverage for a later read.
   /// </summary>
-  private static bool ReadsSeeCurrentIterationWrites(IrCall allocation, IrBasicBlock body,
+  private static bool ReadsSeeCurrentIterationWrites(IrCall allocation, List<IrInstruction> body,
       int allocationIndex, int freeIndex, long allocationBytes) {
     var written = new List<(long Start, long End)>();
 
     for (var i = allocationIndex + 1; i < freeIndex; ++i) {
-      switch (body.Instructions[i]) {
+      switch (body[i]) {
         case IrStore store when DerivedFrom(store.Pointer, allocation):
           if (TryRange(store.Pointer, store.Value.Type, allocation, allocationBytes, out var stored))
             AddCoverage(written, stored);
