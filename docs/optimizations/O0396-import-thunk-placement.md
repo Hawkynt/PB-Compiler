@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for the current direct-import, single-segment linker; exact call instrumentation and multi-segment placement remain separate |
 | **Stage** | Linker layout |
 | **Source** | `Emit/ImportCallLayout.cs`, `Emit/Linker.cs` |
 | **Verified by** | `ImportCallLayoutTests` |
@@ -30,7 +30,7 @@ an extra JMP merely to create a thunk.
   Keep data order, BSS size, library selection and symbol resolution unchanged.
 - **Must:** accept only strictly lower weighted sums of absolute distances
   from the end of each relative operand to the resolved entry, accounting
-  for padding. Use deterministic adjacent swaps, retaining ties. Ignore
+  for padding. Use one deterministic insertion pass of adjacent swaps, retaining ties. Ignore
   address-only imports, same-unit edges and data-site fixups in the objective.
   Apply all fixups using the final bases, including address-taken imports,
   internal offsets and segment relocation sites.
