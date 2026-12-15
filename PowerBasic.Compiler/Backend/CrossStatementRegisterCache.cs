@@ -113,7 +113,5 @@ internal static class CrossStatementRegisterCache {
     || string.Equals(right, left + "E", StringComparison.OrdinalIgnoreCase);
 
   private static string BaseName(string name) =>
-    name.TrimEnd('%', '&', '!', '#', '
-}
-, '@', '?');
+    name.TrimEnd('%', '&', '!', '#', '$', '@', '?');
 }
