@@ -84,12 +84,27 @@ work entry and free in the unique latch. Every other work block must have only
 in-region predecessors and successors; the latch is the sole back edge.
 Current-trip byte coverage is a forward definite-write analysis: a join keeps
 only the intersection of its predecessors' covered ranges. Any read lacking
-coverage on even one incoming path rejects the transformation. Conditional
-allocations that are not executed on every trip remain unchanged.
+coverage on even one incoming path rejects the transformation. Conditional array allocations that are not executed on every trip remain unchanged.
+Pointer-element allocations use the same coverage algorithm in element units:
+only complete pointer loads/stores and constant pointer-indexed GEPs (or
+zero byte displacement) qualify. No target pointer width is guessed.
 
 Given a scratch array written on both sides of a branch, when the paths join
 and read the array, then its allocation may be moved around the loop. Given a
 path without a covering write, then the original fresh-zero allocation stays.
+
+For fill strings in an acyclic branching iteration, a producer and its sole
+PRINT consumer may occupy the same conditional block. The incoming private
+capacity is carried through the CFG using SSA phis at joins; an unvisited
+producer path leaves capacity unchanged. Even fixed positive lengths allocate
+lazily in this case, preserving zero executions and allocation failure order.
+At the sole normal exit the capacity is freed once (null is a no-op).
+Other calls, escaping handles and unknown lengths remain excluded.
+
+Given a branch that skips the fill, when it reaches the next trip, then the
+previous capacity is retained unchanged. Given an always-skipped producer,
+then no allocation occurs. Given a pointer array, then whole-element
+overwrite coverage is required; partial byte stores cannot establish it.
 
 ## Applies to
 
@@ -121,7 +136,7 @@ covers one exact-trip append-builder shape without changing that ABI.
 - **Should:** accept straight-line and acyclic branching array lifetimes with
   current-trip overwrite coverage.
 - **Could:** support conditional allocation and arbitrary string producers.
-- **Won't:** infer pointer widths without target data-layout information.
+- **Won't:** infer pointer widths; mixed byte and pointer indexing is declined.
 
 Given an invariant private string, when the counted loop runs multiple times,
 then its borrowed readers share one handle. Given changing constructor operands or consuming users outside the explicit
@@ -137,11 +152,8 @@ tests additionally verify the transformation and both optimization modes.
 
 ## What remains
 
-- Support conditional allocation sites that need not execute on every trip,
-  without changing allocation failure order or cleanup behavior.
 - Extend the private capacity contract beyond direct fill/PRINT to arbitrary
   string producers (including STR$ and concatenation), and to other consumers
   whose ownership and logical-length semantics can be proven.
-- Consider pointer-element arrays once the pass has target data-layout facts; the
-  current implementation deliberately refuses pointer-width coverage proofs in
-  target-neutral IR.
+- Extend conditional reuse to array allocation sites; the current lazy path
+  covers fill-string temporaries only.
