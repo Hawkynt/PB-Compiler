@@ -16,8 +16,9 @@ value preserved.
 
 Not implemented on the IR path; the syntax-level version was retired with the
 direct emitter. `LibraryCallRecognition` turns a counted copy loop into an
-`llvm.memcpy` (`rt_memcpy`, which runs `REP MOVSB`, or `REP MOVSD` plus a byte
-tail on an optimized 386+ target) only when each element is one byte and the
+`llvm.memcpy` (`rt_memcpy`, which runs `REP MOVSB` without optimization,
+`REP MOVSW` on optimized pre-386 targets, or `REP MOVSD` on optimized 386+
+targets, with a byte tail) only when each element is one byte and the
 index steps the byte offset by one, so a 16-bit array copy stays a loop.
 
 ## Sample

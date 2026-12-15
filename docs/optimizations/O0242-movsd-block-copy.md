@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — whole-`TYPE` copies run DWORD-wide on an optimized 386+ target; the 8086 word-wide form is not implemented |
+| **Status** | ✅ Implemented |
 | **Stage** | IR middle end + runtime |
-| **Source** | `Ir/IrLowering.cs` (record copies as `llvm.memcpy`); `Ir/Passes/MemoryRoutineSpecialization.cs` (small constant sizes inline); `Runtime/DosRuntime.Memory.cs` — `rt_memcpy`; `Runtime/DosRuntime.Core.cs` — `EmitRepMovsbWidened` |
+| **Source** | `Ir/IrLowering.cs` (record copies as `llvm.memcpy`); `Ir/Passes/MemoryRoutineSpecialization.cs` (small constant sizes inline); `Runtime/DosRuntime.Memory.cs` — `rt_memcpy`; `Runtime/DosRuntime.Core.cs` — `EmitRepMovsbWidened`; `Runtime/DosRuntime.Strings.cs` — `EmitStoreFixed`; `Runtime/DosRuntime.Strings2.cs` — `EmitJustify` |
 | **Gate** | `--optimize` (word-wide, 8086-safe) + `$CPU 80386` (dword-wide) |
-| **Verified by** | `tests/diff/DIFF23.BAS` |
+| **Verified by** | `O0242BlockCopyTests`, `BackendRuntimeCallTests`, `BackendFieldTests`; `tests/diff/DIFF23.BAS`, `DIFF14.BAS`, `DIFF20.BAS` |
 | **Split from** | [R0003](R0003-string-engine.md) / [O0015](O0015-udt-zero-cost.md) |
 
 ## What it is
@@ -18,10 +18,14 @@ Whole-`TYPE` copies, `LSET` and BCD block moves run **word-wide** (`REP MOVSW`,
 On the IR path a whole-record assignment lowers to `llvm.memcpy`.
 `MemoryRoutineSpecialization` expands a small constant-size copy into scalar
 loads and stores at the target's width; anything larger becomes a call to
-`rt_memcpy`, whose `EmitRepMovsbWidened` body runs `REP MOVSD` plus a `REP MOVSB`
-tail when the optimizer is on and the target has 32-bit registers, and plain
-`REP MOVSB` otherwise. The 8086 `REP MOVSW` form described here is not
-implemented.
+`rt_memcpy`. With optimization enabled, `EmitRepMovsbWidened` uses `REP MOVSW`
+with at most one byte remaining on pre-386 CPUs or `REP MOVSD` with at most
+three bytes remaining on 386+ CPUs, after any existing vector prefix. Without
+optimization the kernel stays byte-wide. Fixed-string LSET uses the same copy
+emitter after clamping the length and before blank padding. Dynamic LSET/RSET
+uses it after establishing the two heap offsets, restoring DS before releasing
+the source handle. BCD fields in a record are copied as raw storage; scalar
+BCD arithmetic and conversions are unchanged.
 
 ## Acceptance criteria (MoSCoW)
 
@@ -61,7 +65,10 @@ b = a
     mov     cx, 0100h        ; without: 256 byte moves
     rep     movsb
 
-    mov     ecx, 00000040h   ; with: 64 dword moves
+    mov     cx, 0080h        ; optimized 8086: 128 word moves
+    rep     movsw
+
+    mov     cx, 0040h        ; optimized 386: 64 dword moves
     rep     movsd
 ```
 

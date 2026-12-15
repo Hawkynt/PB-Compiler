@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -694,7 +694,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0239](docs/optimizations/O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill | `ERASE` on a static array — and the zero-fill an array allocation performs — moves DWORDs instead of words, with the odd tail handled explicitly. |
 | ⬜ | [O0240](docs/optimizations/O0240-stosd-loop-fill.md) | `REP STOSD` constant loop fill | The constant `FOR`-loop array fill that O0227 lowers to `REP STOSW` widens further to `REP STOSD` under `$CPU 80386`. |
 | ✅ | [O0241](docs/optimizations/O0241-dword-string-copy.md) | DWORD-wide string copy | The string runtime's literal and concat copy moves DWORDs plus a ≤ 3-byte tail instead of `REP MOVSB` — roughly 4× on long strings. |
-| 🟡 | [O0242](docs/optimizations/O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` | Whole-`TYPE` copies, `LSET` and BCD block moves run word-wide (`REP MOVSW`, 8086-safe) under the optimizer and DWORD-wide (`REP MOVSD`) under `$CPU 80386`. |
+| ✅ | [O0242](docs/optimizations/O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` | Whole-`TYPE` copies, `LSET` and BCD block moves run word-wide (`REP MOVSW`, 8086-safe) under the optimizer and DWORD-wide (`REP MOVSD`) under `$CPU 80386`. |
 
 | ✅ | [O0407](docs/optimizations/O0407-dead-loop-elimination.md) | Dead loop elimination | Removes unobserved computation loops under SPEED; source-empty waits are tagged before optimization and preserved. |
 | ✅ | [O0408](docs/optimizations/O0408-6502-frame-slot-sharing.md) | Frame slot sharing (6502, x86-32, x64) | SSA values whose lives never meet share a frame cell on the flat back ends; on the 6502 more frames then fit the page-zero window. |

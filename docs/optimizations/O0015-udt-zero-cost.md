@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — small constant-size copies become word/dword moves and larger ones go through the runtime's copy (`REP MOVSD` on an optimized 386+ target); the `REP MOVSW` form is not implemented on the IR path |
+| **Status** | 🟡 Partial — block copies are implemented; compare widening is tracked separately in O0214 |
 | **Stage** | IR lowering + IR middle end + runtime |
 | **Source** | `Ir/IrLowering.cs` (whole-record assignment as `llvm.memcpy`); `Ir/Passes/MemoryRoutineSpecialization.cs` — `TryMemcpy`; `Ir/Passes/AggregateBlockScalarization.cs`; `Runtime/DosRuntime.Memory.cs` — `rt_memcpy`; `Runtime/DosRuntime.Core.cs` — `EmitRepMovsbWidened` |
 | **Gate** | `--optimize`; DWORD-wide moves additionally need `$CPU 80386` |
@@ -18,14 +18,14 @@ whole-UDT assignment as an `llvm.memcpy` of the record's size. When optimizing,
 load/store scalars — words on an 8086/286, dwords on a 386+, a byte for an odd
 tail — as long as it needs no more stores than the target's budget
 (`TargetCost.MaxStoresPerMemcpy`: 3 on an 8086, 4 on a 286/386, more on later
-cores). A larger copy calls `rt_memcpy`, which is `REP MOVSB` on an 8086 and,
-on an optimized 386+ target, `REP MOVSD` followed by a `REP MOVSB` tail.
+cores). A larger copy calls `rt_memcpy`, which uses `REP MOVSB` without
+optimization, `REP MOVSW` on optimized pre-386 targets, and `REP MOVSD` on
+optimized 386+ targets, with the remaining bytes copied by `REP MOVSB`.
 `AggregateBlockScalarization` goes further where the record's field accesses
 prove a complete byte partition, splitting the copy into those fields.
 
-A `REP MOVSW` form for 8086 targets is not implemented on the IR path; the
-syntax-level version was retired with the direct emitter. The listing below
-shows that retired form.
+The listing below illustrates the effect of widening; actual small constant
+copies may be specialized into scalar moves instead.
 
 Field access was already zero-cost: a direct constant-offset memory access.
 
