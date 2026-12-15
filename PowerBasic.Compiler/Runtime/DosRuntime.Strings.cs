@@ -525,22 +525,30 @@ public sealed partial class DosRuntime {
     asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strmaxlen")));
     asm.Ja(fallback);
 
+    // O0071: save ES below the temporary words, so restoring those words does not
+    // require giving up the heap segment before the block-header write.
+    if (this.EnableTargetOptimizations)
+      asm.Push(Reg.ES);
     asm.Push(Reg.AX);                                 // newlen (= targetlen + litlen)
     asm.Push(Reg.DI);                                 // target data ptr
-    asm.Push(Reg.ES);
+    if (!this.EnableTargetOptimizations)
+      asm.Push(Reg.ES);
     asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_strtop")));  // dest = old top = end of target data
     asm.Rep();
     asm.Movsb();                                      // DS:SI -> ES:DI (CX bytes); DI -> new top
     asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DI);  // bump top
-    asm.Pop(Reg.ES);
+    if (!this.EnableTargetOptimizations)
+      asm.Pop(Reg.ES);
     asm.Pop(Reg.DI);                                  // di = target data ptr
     asm.Pop(Reg.AX);                                  // ax = newlen
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_st0")));
     asm.Shl(Reg.BX, 2);
     asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);      // descriptor length = newlen
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!this.EnableTargetOptimizations) {
+      asm.Push(Reg.ES);
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    }
     asm.Mov(Mem.Word(Reg.DI, -2).Es(), Reg.AX);       // block header length word = newlen
     asm.Pop(Reg.ES);
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // return the (unchanged) target handle
@@ -618,9 +626,13 @@ public sealed partial class DosRuntime {
     asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strmaxlen")));
     asm.Ja(fallback);
 
+    // The heap-to-heap copy borrows DS as well; restore DS while ES remains pinned.
+    if (this.EnableTargetOptimizations)
+      asm.Push(Reg.ES);
     asm.Push(Reg.AX);                                 // newlen
     asm.Push(Reg.DS);
-    asm.Push(Reg.ES);
+    if (!this.EnableTargetOptimizations)
+      asm.Push(Reg.ES);
     asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_strtop")));  // dst (read while DS = program seg)
     asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));     // src = source data ptr
@@ -628,7 +640,8 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DS, Reg.AX);                          // DS = ES = strseg for the heap->heap copy
     asm.Rep();
     asm.Movsb();                                      // ES:DI <- DS:SI (CX bytes); DI -> new end
-    asm.Pop(Reg.ES);
+    if (!this.EnableTargetOptimizations)
+      asm.Pop(Reg.ES);
     asm.Pop(Reg.DS);                                  // DS = program seg again
     asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DI);  // bump top
     asm.Pop(Reg.AX);                                  // newlen
@@ -636,8 +649,10 @@ public sealed partial class DosRuntime {
     asm.Shl(Reg.BX, 2);
     asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);      // descriptor length = newlen
     asm.Mov(Reg.SI, this.Descriptor(Reg.BX));         // target data ptr
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!this.EnableTargetOptimizations) {
+      asm.Push(Reg.ES);
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    }
     asm.Mov(Mem.Word(Reg.SI, -2).Es(), Reg.AX);       // block header length word = newlen
     asm.Pop(Reg.ES);
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // return the (unchanged) target handle
