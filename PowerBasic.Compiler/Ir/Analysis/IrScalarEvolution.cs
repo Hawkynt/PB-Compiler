@@ -30,7 +30,7 @@ public sealed class IrScalarEvolution {
     ArgumentNullException.ThrowIfNull(loops);
 
     foreach (var loop in loops.Loops) {
-      var recurrences = this.FindRecurrences(loop);
+      var recurrences = FindRecurrences(loop);
       this._byLoop[loop] = recurrences;
       foreach (var recurrence in recurrences)
         this._byPhi[recurrence.Phi] = recurrence;
@@ -70,7 +70,14 @@ public sealed class IrScalarEvolution {
     return value is not IrInstruction { Parent: { } block } || !loop.Contains(block);
   }
 
-  private List<AddRecurrence> FindRecurrences(IrLoopAnalysis.Loop loop) {
+  /// <summary>
+  /// Tests a short-trip profitability cutoff without computing expensive full counts for long or wrapping loops.
+  /// A false answer includes unknown counts.
+  /// </summary>
+  internal static bool HasTripCountAtMost(IrLoopAnalysis.Loop loop, int maximumTrips)
+    => ExactTripCount(loop, FindRecurrences(loop), maximumTrips) is not null;
+
+  private static List<AddRecurrence> FindRecurrences(IrLoopAnalysis.Loop loop) {
     var result = new List<AddRecurrence>();
     if (loop.UniqueEnteringBlock is not { } preheader || loop.Latches.Count != 1)
       return result;
@@ -98,7 +105,8 @@ public sealed class IrScalarEvolution {
     return result;
   }
 
-  private static long? ExactTripCount(IrLoopAnalysis.Loop loop, IReadOnlyList<AddRecurrence> recurrences) {
+  private static long? ExactTripCount(IrLoopAnalysis.Loop loop, IReadOnlyList<AddRecurrence> recurrences,
+      int maximumTrips = _MAX_SIMULATED_TRIPS) {
     if (loop.Header.Terminator is not IrCondBr { Condition: IrCmp comparison } branch)
       return null;
 
@@ -139,7 +147,7 @@ public sealed class IrScalarEvolution {
     var value = Wrap(recurrence.Phi.Type, start.Value);
     var bound = Wrap(recurrence.Phi.Type, limit.Value);
     var delta = Wrap(recurrence.Phi.Type, step.Value);
-    for (long trips = 0; trips <= _MAX_SIMULATED_TRIPS; ++trips) {
+    for (long trips = 0; trips <= maximumTrips; ++trips) {
       if (!Holds(predicate.Value, recurrence.Phi.Type, value, bound))
         return trips;
       var advanced = Wrap(recurrence.Phi.Type, unchecked(value + delta));

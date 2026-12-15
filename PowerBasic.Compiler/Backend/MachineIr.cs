@@ -384,8 +384,12 @@ public sealed class MBlock(string label) {
   /// </summary>
   public ulong? ExecutionCount { get; set; }
 
-  /// <summary>O0379: a known short loop does not amortize loop-top padding.</summary>
-  public bool SkipLoopAlignment { get; set; }
+  /// <summary>O0379: false for a known short loop, true for other natural loops, null when unclassified.</summary>
+  public bool? LoopAlignmentPreference { get; set; }
+
+  /// <summary>When loop entries coalesce, keep alignment if either loop may amortize the padding.</summary>
+  internal void MergeLoopAlignmentPreference(bool preferAlignment)
+    => this.LoopAlignmentPreference = this.LoopAlignmentPreference == true || preferAlignment;
 
   /// <summary>
   /// Every label control can leave this block for: its CFG successors PLUS the BASIC labels an
@@ -492,7 +496,7 @@ public sealed class X86MachineFunction(string name) {
     copy.MovedValues.UnionWith(this.MovedValues);
     foreach (var block in this.Blocks) {
       var cloned = new MBlock(block.Label) {
-        ExecutionCount = block.ExecutionCount, SkipLoopAlignment = block.SkipLoopAlignment,
+        ExecutionCount = block.ExecutionCount, LoopAlignmentPreference = block.LoopAlignmentPreference,
       };
       cloned.Instructions.AddRange(block.Instructions);
       cloned.Successors.AddRange(block.Successors);

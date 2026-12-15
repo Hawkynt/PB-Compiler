@@ -31,6 +31,17 @@ public sealed class IrScalarEvolutionTests {
     });
   }
 
+  [TestCase(0, true)]
+  [TestCase(7, true)]
+  [TestCase(8, false)]
+  [TestCase(1000, false)]
+  public void Analyze_GivenTripBudget_ThenOnlyCountsWithinBudgetQualify(int limit, bool expected) {
+    var function = BuildLoop("bounded", 0, 1, IrCmpPred.Slt, limit, true);
+    var loop = new IrAnalysisManager(function).Get(IrAnalyses.Loops).Loops.Single();
+
+    Assert.That(IrScalarEvolution.HasTripCountAtMost(loop, 7), Is.EqualTo(expected));
+  }
+
   [Test]
   public void Analyze_GivenDescendingLoop_ThenModelsNegativeStepAtMachineWidth() {
     var function = BuildLoop(

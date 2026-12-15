@@ -262,7 +262,7 @@ public sealed class MachineEmitter {
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
     foreach (var block in function.Blocks) {
-      if (!block.SkipLoopAlignment && loopHeaders?.Contains(block.Label) == true)
+      if (block.LoopAlignmentPreference != false && loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
       asm.MarkLabel(emitter._labels[block.Label]);
       foreach (var instr in block.Instructions)

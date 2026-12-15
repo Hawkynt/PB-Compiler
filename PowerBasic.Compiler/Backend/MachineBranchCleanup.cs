@@ -90,8 +90,9 @@ public static class MachineBranchCleanup {
       }
 
       // A threaded loop entry still carries the original alignment profitability decision.
-      if (detour.SkipLoopAlignment && function.Blocks.Find(block => block.Label == target) is { } destination)
-        destination.SkipLoopAlignment = true;
+      if (detour.LoopAlignmentPreference is { } preferAlignment
+          && function.Blocks.Find(block => block.Label == target) is { } destination)
+        destination.MergeLoopAlignmentPreference(preferAlignment);
       var previous = function.Blocks[b - 1];
       if (FallsThrough(previous))
         previous.Instructions.Add(jump);

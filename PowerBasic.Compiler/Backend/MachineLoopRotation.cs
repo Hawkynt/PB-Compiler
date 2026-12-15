@@ -39,9 +39,9 @@ public static class MachineLoopRotation {
         continue;
 
       // The repeated target moves from the original guard to the body entry.
-      if (header.SkipLoopAlignment) {
+      if (header.LoopAlignmentPreference is { } preferAlignment) {
         var body = targets.Single(target => Reaches(blocks, target, latch.Label, header.Label));
-        blocks[body].SkipLoopAlignment = true;
+        blocks[body].MergeLoopAlignmentPreference(preferAlignment);
       }
       DuplicateGuard(function, header, latch, guard);
       ++changed;
