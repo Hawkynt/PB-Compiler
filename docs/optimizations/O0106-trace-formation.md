@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded SPEED-mode SSA joins; conditional incoming edges and profile ranking pending |
+| **Status** | 🟡 Partial — bounded SPEED-mode SSA joins; extended trace selection in progress |
 | **Stage** | Mid-end + layout |
 | **Source** | [`TraceFormation`](../../PowerBasic.Compiler/Ir/Passes/TraceFormation.cs), [`IrMiddleEndPipeline`](../../PowerBasic.Compiler/Ir/Passes/IrMiddleEndPipeline.cs), [`TargetCost`](../../PowerBasic.Compiler/CodeGen/TargetCost.cs) |
 | **Tests** | [`TraceFormationTests`](../../PowerBasic.Compiler.Tests/Ir/TraceFormationTests.cs), [`TraceFormationObservableTests`](../../PowerBasic.Compiler.Tests/Backend/TraceFormationObservableTests.cs) |
@@ -39,13 +39,22 @@ CSE cache at the merge unless `RetainPastMerge` applies.
 
 ### Must
 
-- In the SPEED optimizing SSA pipeline, form a single-entry trace starting at each predecessor of a reachable
-  small join with at least two distinct unconditional incoming edges. Each
-  incoming edge has probability 1; without O0104 probabilities there is no
-  preference between the incoming traces. Every predecessor receives the tail.
+- In the SPEED optimizing SSA pipeline, form a trace through small reachable
+  joins with at least two distinct direct incoming edges. Extend unconditional
+  predecessors in place; split conditional incoming edges so the cloned tail
+  executes only on the edge that originally reached it. Require at least one
+  unconditional incoming edge (a removable jump). Reject parallel edges,
+  indirect predecessors and natural-loop headers.
+- Rank eligible joins by observed incoming edge counts when an IR profile is
+  supplied, otherwise by the estimated incoming edge likelihoods. An
+  unconditional edge has probability one; a conditional edge leading away
+  from an immediate return/unreachable alternative is favored, and otherwise
+  the two outcomes have equal weight. Break ties in original block order.
+  This conservative local policy works without the pending O0104 pass.
 - Resolve each join phi using its own incoming predecessor; clone instructions
   in their original order, including the terminator, into the arms, eliminating
-  the join and all jumps to it. Return, unconditional and two-way conditional
+  the join and all jumps to it from unconditional predecessors. Conditional
+  predecessors keep their other edge and branch directly to an edge-local copy. Return, unconditional and two-way conditional
   tails are supported. Do not execute anything speculatively.
 - Repair successor phi edges and, for a sole unconditional continuation with
   no other predecessor, merge escaping definitions there. Decline other
@@ -53,28 +62,32 @@ CSE cache at the merge unless `RetainPastMerge` applies.
   loops, opaque control flow, allocations and unsupported instructions.
 - Price each candidate with a target-dependent cap on extra non-phi IR
   instructions (a code-size proxy, not an encoded-byte guarantee); multiply the body cost by the number of additional copies and count
-  continuation merge phis conservatively. Never duplicate under SIZE, in the
+  extra terminators and continuation merge phis conservatively. Never duplicate under SIZE, in the
   faithful pipeline, or when the budget is zero.
 - Leave valid SSA, including exact use lists; invalidate CFG/value analyses
   after changes and run before GVN so both extended arms are visible to CSE.
 
 ### Should
 
-- Choose deterministically in function block order; remove one join per
-  accepted candidate, so duplication cannot create an endless sequence of
-  new blocks. Use the existing IR cloning and verification infrastructure.
+- Choose deterministically in function block order; remove one join per accepted candidate. Do not select a join with only
+  conditional predecessors: splitting it would remove no unconditional jump. Use the existing IR cloning and verification infrastructure.
 - Preserve output bytes in every dialect and both optimizer modes.
 
 ### Could / won't
 
-Profile-ranked traces, conditional incoming edges and general multi-exit SSA repair
-are outside this bounded implementation; O0104 remains the source of future
-edge estimates. No speculative instruction motion or new scheduler is needed.
+Arbitrary region cloning, indirect edges, all-conditional joins and general
+multi-exit SSA repair are outside this bounded implementation. O0104 can
+supply richer static estimates when available. No speculative instruction motion or new scheduler is needed.
 
 ## Behaviour (Given / When / Then)
 
 - Given a small diamond with distinct phi inputs, when the trace pass runs,
   then both arms contain their own tail and use their respective input.
+- Given a conditional incoming edge and an unconditional incoming edge, when
+  the join is duplicated, then the conditional edge receives its own copy
+  without executing it on the bypass path.
+- Given two eligible joins and a profile preferring the later join, when one
+  transform runs, then the hotter join is selected first.
 - Given multiple unconditional predecessors, when the join is duplicated,
   then each predecessor receives its own tail within the aggregate budget.
 - Given a successor phi or a sole continuation reading the join result, when
