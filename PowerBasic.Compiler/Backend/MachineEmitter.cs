@@ -30,6 +30,7 @@ public sealed class MachineEmitter {
     PostRegisterAllocationPeepholes.Run(function, allocation);
     LateLoadStoreOptimization.Run(function, allocation);
     PostRegisterAllocationPeepholes.Run(function, allocation);
+    SpillSlotReuse.Run(function);
     this._asm = asm;
     this._allocation = allocation;
     this._resolveCallee = resolveCallee;
