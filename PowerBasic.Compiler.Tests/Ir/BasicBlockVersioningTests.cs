@@ -471,6 +471,71 @@ public sealed class BasicBlockVersioningTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+
+  [Test]
+  public void Branch_GivenOppositeNullTests_ThenEachVersionKnowsItsNullness() {
+    var p = new IrArgument(IrType.Ptr, 0, "p");
+    var fn = new IrFunction("f", IrType.I16, [p]);
+    var entry = fn.CreateBlock("entry");
+    var whenTrue = fn.CreateBlock("when.true");
+    var whenFalse = fn.CreateBlock("when.false");
+    var join = fn.CreateBlock("join");
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    var guard = entry.Append(new IrCmp(IrCmpPred.Ne, p, new IrNullPtr(IrType.Ptr)));
+    entry.Append(new IrCondBr(guard, whenTrue, whenFalse));
+    whenTrue.Append(new IrBr(join));
+    whenFalse.Append(new IrBr(join));
+    var repeated = join.Append(new IrCmp(IrCmpPred.Eq, new IrNullPtr(IrType.Ptr), p));
+    join.Append(new IrCondBr(repeated, yes, no));
+    yes.Append(new IrRet(new IrConstantInt(IrType.I16, 1)));
+    no.Append(new IrRet(new IrConstantInt(IrType.I16, 0)));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(BasicBlockVersioning.Run(fn), Is.EqualTo(1));
+    var trueVersion = fn.Blocks.Single(block => block.Label == "bbv.t.join");
+    var falseVersion = fn.Blocks.Single(block => block.Label == "bbv.f.join");
+    Assert.Multiple(() => {
+      Assert.That(((IrConstantInt)((IrCondBr)trueVersion.Terminator!).Condition).IsZero, Is.True);
+      Assert.That(((IrConstantInt)((IrCondBr)falseVersion.Terminator!).Condition).Value, Is.EqualTo(1));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [TestCase(IrBinaryOp.And, true)]
+  [TestCase(IrBinaryOp.Or, false)]
+  public void Branch_GivenCompoundGuard_ThenOnlyTheConclusiveOutcomeIsVersioned(
+      IrBinaryOp op, bool outcome) {
+    var x = new IrArgument(IrType.I16, 0, "x");
+    var choose = new IrArgument(IrType.I1, 1, "choose");
+    var fn = new IrFunction("f", IrType.I16, [x, choose]);
+    var entry = fn.CreateBlock("entry");
+    var whenTrue = fn.CreateBlock("when.true");
+    var whenFalse = fn.CreateBlock("when.false");
+    var join = fn.CreateBlock("join");
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    var cmp = entry.Append(new IrCmp(IrCmpPred.Slt, x, new IrConstantInt(IrType.I16, 256)));
+    var guard = entry.Append(new IrBinary(op, cmp, choose));
+    entry.Append(new IrCondBr(guard, whenTrue, whenFalse));
+    whenTrue.Append(new IrBr(join));
+    whenFalse.Append(new IrBr(join));
+    var repeated = join.Append(new IrCmp(IrCmpPred.Slt, x, new IrConstantInt(IrType.I16, 256)));
+    join.Append(new IrCondBr(repeated, yes, no));
+    yes.Append(new IrRet(new IrConstantInt(IrType.I16, 1)));
+    no.Append(new IrRet(new IrConstantInt(IrType.I16, 0)));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(BasicBlockVersioning.Run(fn), Is.EqualTo(1));
+    var version = fn.Blocks.Single(block => block.Label == (outcome ? "bbv.t.join" : "bbv.f.join"));
+    Assert.Multiple(() => {
+      Assert.That(join.Parent, Is.SameAs(fn));
+      Assert.That(fn.Blocks.Count(block => block.Label.StartsWith("bbv.")), Is.EqualTo(1));
+      Assert.That(((IrConstantInt)((IrCondBr)version.Terminator!).Condition).IsZero, Is.EqualTo(!outcome));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
   [Test]
   public void Branch_GivenTheBlockExceedsTheGrowthBudget_ThenItIsNotVersioned() {
     var (fn, join, _, _) = VersionableDiamond(extraInstructions: 31);
