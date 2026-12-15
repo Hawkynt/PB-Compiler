@@ -117,6 +117,79 @@ public sealed class O0287StackPromotionTests {
     });
   }
 
+  [TestCase(false, false)]
+  [TestCase(false, true)]
+  [TestCase(true, false)]
+  [TestCase(true, true)]
+  public void Run_GivenBoundedSignedStr_WhenPrinted_ThenItUsesTheFrameAndActualLength(bool local, bool file) {
+    var module = new IrModule("test");
+    var format = Declare(module, "rt_str_from_i32", IrType.Ptr, IrType.I32);
+    var duplicate = Declare(module, "rt_str_dup", IrType.Ptr, IrType.Ptr);
+    var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
+    var print = file
+      ? Declare(module, "rt_fprint_strvar", IrType.Void, IrType.I32, IrType.Ptr)
+      : Declare(module, "rt_print_strvar", IrType.Void, IrType.Ptr);
+    var value = new IrArgument(IrType.I32, 0, "value");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void, [value]));
+    var entry = function.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var text = builder.Call(IrType.Ptr, format, value);
+    var observed = local ? builder.Call(IrType.Ptr, duplicate, text) : text;
+    if (file)
+      builder.Call(IrType.Void, print, IrBuilder.ConstI32(1), observed);
+    else
+      builder.Call(IrType.Void, print, observed);
+    if (local)
+      builder.Call(IrType.Void, free, text);
+    builder.Ret();
+
+    Assert.That(StringStackPromotion.Run(module), Is.EqualTo(1));
+    var frame = entry.Instructions.OfType<IrAlloca>().Single();
+    var calls = entry.Instructions.OfType<IrCall>().ToList();
+    var formatted = calls.Single(call => call.Callee is IrFunction { Name: "rt_str_i32_frame" });
+    var raw = calls.Single(call => call.Callee is IrFunction fn
+      && fn.Name == (file ? "rt_fprint_frame_str" : "rt_print_frame_str"));
+    Assert.Multiple(() => {
+      Assert.That(frame.Count, Is.EqualTo(12));
+      Assert.That(formatted.GetOperand(1), Is.SameAs(value));
+      Assert.That(formatted.GetOperand(2), Is.SameAs(frame));
+      Assert.That(raw.GetOperand(file ? 2 : 1), Is.SameAs(frame));
+      Assert.That(raw.GetOperand(file ? 3 : 2), Is.SameAs(formatted));
+      if (file)
+        Assert.That(((IrConstantInt)raw.GetOperand(1)).Value, Is.EqualTo(1));
+      Assert.That(Callees(function), Does.Not.Contain("rt_str_from_i32"));
+      Assert.That(Callees(function), Does.Not.Contain("rt_str_dup"));
+      Assert.That(Callees(function), Does.Not.Contain("rt_str_free"));
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+      Assert.That(StringStackPromotion.Run(module), Is.Zero, "idempotent");
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenAnEscapingOrUnsupportedTargetStr_WhenRun_ThenTheHandleRemains(bool portable) {
+    var module = new IrModule("test");
+    var format = Declare(module, "rt_str_from_i16", IrType.Ptr, IrType.I16);
+    var print = Declare(module, "rt_print_strvar", IrType.Void, IrType.Ptr);
+    var unknown = Declare(module, "observe", IrType.Void, IrType.Ptr);
+    var value = new IrArgument(IrType.I16, 0, "value");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void, [value]));
+    var entry = function.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var text = builder.Call(IrType.Ptr, format, value);
+    if (!portable)
+      builder.Call(IrType.Void, unknown, text);
+    builder.Call(IrType.Void, print, text);
+    builder.Ret();
+
+    Assert.That(StringStackPromotion.Run(module, allowNumeric: !portable), Is.Zero);
+    Assert.Multiple(() => {
+      Assert.That(Callees(function), Does.Contain("rt_str_from_i16"));
+      Assert.That(entry.Instructions.OfType<IrAlloca>(), Is.Empty);
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
   private static IReadOnlyList<string> Callees(IrFunction function)
     => function.AllInstructions.OfType<IrCall>()
       .Select(call => (call.Callee as IrFunction)?.Name ?? string.Empty)
