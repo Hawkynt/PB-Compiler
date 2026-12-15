@@ -48,10 +48,14 @@ public sealed class CountdownLoopTests {
     return machine!;
   }
 
-  private static bool HasCountdown(X86MachineFunction machine)
-    => machine.Blocks.Any(block => block.Instructions.Zip(block.Instructions.Skip(1))
-      .Any(pair => pair.First.Opcode == MOpcode.Dec && pair.Second.Opcode == MOpcode.Jcc
-        && pair.Second.Condition == Condition.NotZero));
+  private static bool HasCountdown(X86MachineFunction machine) {
+    foreach (var block in machine.Blocks)
+      for (var i = 1; i < block.Instructions.Count; ++i)
+        if (block.Instructions[i - 1].Opcode == MOpcode.Dec
+            && block.Instructions[i] is { Opcode: MOpcode.Jcc, Condition: Condition.NotZero })
+          return true;
+    return false;
+  }
 
   [TestCase(1, 100, 1, 100, 101)]
   [TestCase(8, 2, -3, 3, -1)]
