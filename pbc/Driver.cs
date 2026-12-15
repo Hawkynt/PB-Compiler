@@ -148,7 +148,7 @@ public static class Driver {
       try {
         using var stream = File.OpenRead(profilePath);
         profile = IrProfile.Load(stream);
-      } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+      } catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
         stderr.WriteLine($"pbc: --profile-use '{profilePath}': {e.Message}");
         return 1;
       }
