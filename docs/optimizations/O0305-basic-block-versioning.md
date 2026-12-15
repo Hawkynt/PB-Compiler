@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded acyclic single-entry regions, multi-context fallback, range/alignment/nullness/compound guard specialization, and pruned multi-exit SSA repair are implemented; target memory contracts and cost-driven versioning remain planned |
+| **Status** | 🟡 Partial — bounded acyclic single-entry regions, multi-context fallback, range/alignment/nullness/compound guard specialization, and pruned multi-exit SSA repair are implemented; target-gated access alignment and bounded profile-driven budgets are implemented; alias/dependence coverage is being extended |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/BasicBlockVersioning.cs`, `Ir/IrSsaUpdater.cs` |
 | **Gate** | `--optimize` |
@@ -37,7 +37,8 @@ regions, including forward chains and internal diamonds. Each interior block
 must have all of its predecessors inside the region. Back edges, address-taken
 blocks and additional external entries are excluded. Candidates are enumerated
 in increasing block count; the shortest profitable region wins, with at most
-four blocks and 32 source instructions per copy. The original fallback retains
+four blocks and 32 source instructions per copy by default (see profitability policy).
+The original fallback retains
 all unversioned incoming contexts. Internal phis are mapped by `IrCloner`.
 
 ### Known-value facts
@@ -60,6 +61,26 @@ For I1 conjunctions, the true outcome proves both operands; for I1 disjunctions,
 the false outcome proves both operands false. Nested conclusive expressions are
 traversed to find comparison facts. The opposite outcomes remain generic unless
 another independent fact establishes a specialization.
+
+### Alias and dependence contexts
+
+A pointer equality or inequality guard can be repeated in either operand order
+and with the complementary predicate. This is a fact about the compared SSA
+pointer values, not a blanket no-alias promise.
+
+For a target explicitly declaring linear byte addresses, a dominating equality
+guard on the exact pair establishes the same start address. A dominating
+inequality guard proves disjointness only for two single-byte accesses;
+larger accesses may overlap even at unequal starts. Unknown targets,
+non-default address spaces, hidden control flow and unrelated pointers
+do not acquire a contextual alias guarantee. The intra-block memory pass
+may preserve a cached byte load/store value across a store proven disjoint
+by this context. It still invalidates overlapping and unknown accesses.
+
+Given a versioned pointer-inequality guard and two byte accesses, when the
+linear-address contract is present, then the store to the other pointer does
+not invalidate the cached value on the distinct-pointer version. The equality
+version, wide accesses, and targets lacking the contract remain conservative.
 
 ### Integer range facts
 
@@ -86,7 +107,7 @@ dominating alignment guard on the exact access pointer. A target must opt in
 to linear integral pointer addresses; otherwise the result is one. LLVM
 emission with an explicit flat x86 target triple may use this result as its
 load/store alignment, while unspecified or other triples remain at `align 1`.
-Hidden or address-taken control flow is not eligible. Recompute the query after
+Non-default address spaces and hidden or address-taken control flow are not eligible. Recompute the query after
 CFG or operand changes rather than retaining stale annotations.
 
 Given a guarded load or store on the aligned version, when emitting for a
@@ -196,7 +217,7 @@ The pass still declines:
 - an interior region block with any external predecessor;
 - parallel boundary edges to one successor, because this IR's phis are indexed
   by predecessor block rather than individual CFG edge;
-- regions above four blocks or the hard 32-instruction code-growth budget.
+- regions above the applicable block/instruction budget.
 
 These are not semantic limitations of BBV; they are the boundary of the current
 bounded region rewrite.
@@ -216,7 +237,9 @@ bounded region rewrite.
 - **Must:** only infer nullness from explicit pointer null tests, and decompose true conjunctions
   and false disjunctions of I1 comparisons. Other outcomes do not establish both operands.
 - **Must:** expose machine alignment only for a compatible target and a currently dominating guard.
-- **Won't in this slice:** invent alias guarantees or treat profile evidence as semantic proof.
+- **Must:** preserve width-aware alias/dependence semantics; only prove disjointness from unequal
+  starts for single-byte accesses on an explicitly compatible target.
+- **Won't:** invent alias guarantees or treat profile evidence as semantic proof.
 
 ### Profitability and profile policy
 
@@ -254,12 +277,9 @@ dominance frontiers. Implement independently against the IR API; no external cod
 
 ## Still planned
 
-- Alias/dependence and richer compound fact contexts where existing analyses
-  can prove them.
-- Profitability tied to target costs, profile information, vectorization and
-  operation/storage narrowing.
-- A larger context/version budget when target or profile evidence justifies the
-  code growth.
+- More general disjoint-range/alias and compound facts, including dynamic offsets.
+- Profitability from actual vectorization and operation/storage narrowing savings,
+  beyond target vector width and branch cost evidence.
 
 ## References
 
