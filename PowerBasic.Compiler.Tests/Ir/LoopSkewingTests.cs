@@ -11,7 +11,8 @@ namespace PowerBasic.Compiler.Tests.Ir;
 public sealed class LoopSkewingTests {
 
   private static (IrFunction Fn, IrBasicBlock Outer, IrBasicBlock Inner, IrBasicBlock Exit) CreateNest(
-      int readOffset, bool independent = false, int? secondReadOffset = null) {
+      int readOffset, bool independent = false, int? secondReadOffset = null,
+      bool unequalStride = false, int innerStart = 1, int innerLimit = 6, int innerStep = 1) {
     var fn = new IrFunction("f", IrType.Void, []);
     var entry = fn.CreateBlock("entry");
     var outer = fn.CreateBlock("outer");
@@ -31,7 +32,7 @@ public sealed class LoopSkewingTests {
     outer.Append(new IrCondBr(testI, pre, exit));
     pre.Append(new IrBr(inner));
     var j = inner.AppendPhi(new IrPhi(IrType.I16));
-    var testJ = inner.Append(new IrCmp(IrCmpPred.Slt, j, new IrConstantInt(IrType.I16, 6)));
+    var testJ = inner.Append(new IrCmp(innerStep > 0 ? IrCmpPred.Slt : IrCmpPred.Sgt, j, new IrConstantInt(IrType.I16, innerLimit)));
     inner.Append(new IrCondBr(testJ, bodyBlock, latch));
 
     var body = new IrBuilder(bodyBlock);
@@ -40,11 +41,12 @@ public sealed class LoopSkewingTests {
     var value = body.Load(IrType.I8, body.Gep(source, previous));
     IrValue stored = value;
     if (secondReadOffset is { } offset) {
-      var other = body.Add(index, new IrConstantInt(IrType.I16, offset));
+      var other = body.Add(unequalStride ? body.Add(index, i) : index,
+        new IrConstantInt(IrType.I16, offset));
       stored = body.Add(value, body.Load(IrType.I8, body.Gep(source, other)));
     }
     body.Store(stored, body.Gep(array, index));
-    var nextJ = body.Add(j, new IrConstantInt(IrType.I16, 1));
+    var nextJ = body.Add(j, new IrConstantInt(IrType.I16, innerStep));
     body.Br(inner);
     var advance = new IrBuilder(latch);
     var nextI = advance.Add(i, new IrConstantInt(IrType.I16, 1));
@@ -52,7 +54,7 @@ public sealed class LoopSkewingTests {
 
     i.AddIncoming(new IrConstantInt(IrType.I16, 1), entry);
     i.AddIncoming(nextI, latch);
-    j.AddIncoming(new IrConstantInt(IrType.I16, 1), pre);
+    j.AddIncoming(new IrConstantInt(IrType.I16, innerStart), pre);
     j.AddIncoming(nextJ, bodyBlock);
     jExit.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
     jExit.AddIncoming(j, latch);
@@ -95,6 +97,28 @@ public sealed class LoopSkewingTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
     var test = (IrCmp)((IrCondBr)outer.Terminator!).Condition;
     Assert.That(((IrConstantInt)test.Rhs).Value, Is.EqualTo(11));
+  }
+
+  [Test]
+  public void Nest_GivenUnequalAffineStrides_ThenExactConflictsDetermineFactor() {
+    var (fn, outer, _, _) = CreateNest(-8, secondReadOffset: -8, unequalStride: true);
+    Assert.That(LoopSkewing.Run(fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    var test = (IrCmp)((IrCondBr)outer.Terminator!).Condition;
+    Assert.That(((IrConstantInt)test.Rhs).Value, Is.EqualTo(11));
+  }
+
+  [TestCase(2, 7, 2, -16, 8)]
+  [TestCase(5, 0, -2, 16, -1)]
+  public void Nest_GivenNonUnitSignedStep_ThenNormalizedSchedulePreservesExit(
+      int start, int limit, int step, int offset, int final) {
+    var (fn, outer, _, exit) = CreateNest(offset, innerStart: start, innerLimit: limit, innerStep: step);
+    Assert.That(LoopSkewing.Run(fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    var test = (IrCmp)((IrCondBr)outer.Terminator!).Condition;
+    Assert.That(((IrConstantInt)test.Rhs).Value, Is.EqualTo(6));
+    Assert.That(exit.Instructions.OfType<IrStore>().Select(s => ((IrConstantInt)s.Value).Value),
+      Is.EqualTo(new long[] { 5, final }));
   }
 
   [Test]
