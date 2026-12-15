@@ -8,16 +8,16 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// A DOS dynamic string is a HANDLE into the runtime descriptor table, not a pointer to its bytes.
 /// Consequently an <see cref="IrAlloca"/> can never replace an arbitrary string value. This pass
 /// only crosses that representation boundary when the complete value is compiler-controlled: an
-/// exact-size producer tree whose sole final user is a raw-byte consumer. The producer calls then
+/// exact-size producer tree or a bounded numeric value whose final users are raw-byte consumers. The producer calls then
 /// disappear together and the consumer receives the exact bytes rather than a fabricated handle.
 /// </para>
 ///
 /// <para>
 /// The escape proof is deliberately structural while O0260's shared escape analysis remains
-/// pending. Every producer must have exactly one user, every producer must be in the consumer's
+/// pending. In the exact-size path every producer must have exactly one user and be in the consumer's
 /// basic block, and the root must be consumed by one of the approved PRINT entries. A store, return,
 /// phi, BYREF pass, unknown call, second read, or any handle-visible use therefore makes the
-/// candidate fail closed.
+/// candidate fail closed in that path. The numeric path additionally permits private copies.
 /// </para>
 ///
 /// <para>
@@ -29,7 +29,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </para>
 ///
 /// <para>
-/// The vintage raw-print ABI takes a DS-relative byte address while frame storage is SS-relative.
+/// For exact-size trees, the vintage raw-print ABI takes a DS-relative byte address while frame storage is SS-relative.
 /// The finished stack object is therefore copied to one compiler-owned 64-byte DS staging buffer
 /// immediately before <c>rt_print_str</c>/<c>rt_fprint_str</c>. The staging copy is representation
 /// plumbing only: no string descriptor, heap block, allocation, or free is created.
@@ -43,6 +43,8 @@ public static class StringStackPromotion {
   /// </summary>
   public const int MaxStackBytes = 64;
 
+  // Signed INTEGER/LONG formatting has a variable length but a fixed upper bound.
+  private const int _NUMBER_BYTES = 12;
   private const string _CHR = "rt_str_chr";
   private const string _CONST = "rt_str_const";
   private const string _CONCAT = "rt_str_concat";
@@ -60,7 +62,10 @@ public static class StringStackPromotion {
   private sealed record BytePiece(IrValue Value) : Piece(1);
 
   /// <summary>Promotes all qualifying string-temporary roots in <paramref name="module"/>.</summary>
-  public static int Run(IrModule module, bool allowNumeric = true) {
+  public static int Run(IrModule module) => Run(module, allowNumeric: true);
+
+  /// <summary>Promotes qualifying roots; enable the numeric path only for the DOS runtime.</summary>
+  public static int Run(IrModule module, bool allowNumeric) {
     ArgumentNullException.ThrowIfNull(module);
 
     var changed = 0;
@@ -75,15 +80,11 @@ public static class StringStackPromotion {
     return changed;
   }
 
-  // Signed INTEGER/LONG formatting has a variable length but a fixed upper bound, including the
-  // leading space or minus sign. Keep the actual count as SSA, never print the unused frame tail.
-  private const int _NUMBER_BYTES = 12;
-
   private static bool TryPromoteNumeric(IrModule module, IrFunction function, IrCall producer) {
     if (producer.Parent is not { } block
         || producer.Callee is not IrFunction { IsDeclaration: true } callee
         || callee.Name is not ("rt_str_from_i16" or "rt_str_from_i32")
-        || producer.ArgCount != 1 || function.Entry is not { } entry)
+        || !producer.Type.IsPointer || producer.ArgCount != 1 || function.Entry is not { } entry)
       return false;
     var argument = producer.GetOperand(1);
     var narrow = callee.Name == "rt_str_from_i16";
@@ -101,12 +102,12 @@ public static class StringStackPromotion {
         if (producer.Users.Count != 1)
           return false;
         reads.Add(call);
-      } else if (call.Callee is IrFunction { Name: "rt_str_dup" } && call.ArgCount == 1
+      } else if (call.Callee is IrFunction { Name: "rt_str_dup", IsDeclaration: true } && call.ArgCount == 1
           && ReferenceEquals(call.GetOperand(1), producer) && call.Users.Count == 1
           && call.Users[0] is IrCall read && ReferenceEquals(read.Parent, block) && IsPrintOf(read, call)) {
         copies.Add(call);
         reads.Add(read);
-      } else if (call.Callee is IrFunction { Name: "rt_str_free" } && call.ArgCount == 1
+      } else if (call.Callee is IrFunction { Name: "rt_str_free", IsDeclaration: true } && call.ArgCount == 1
           && ReferenceEquals(call.GetOperand(1), producer) && release is null) {
         release = call;
       } else {
@@ -142,7 +143,7 @@ public static class StringStackPromotion {
   }
 
   private static bool IsPrintOf(IrCall call, IrValue value)
-    => call.Callee is IrFunction callee && call.Users.Count == 0
+    => call.Callee is IrFunction { IsDeclaration: true } callee && call.Users.Count == 0
        && ((callee.Name == _PRINT_VAR && call.ArgCount == 1 && ReferenceEquals(call.GetOperand(1), value))
            || (callee.Name == _FPRINT_VAR && call.ArgCount == 2 && ReferenceEquals(call.GetOperand(2), value)
                && !ReferenceEquals(call.GetOperand(1), value)));

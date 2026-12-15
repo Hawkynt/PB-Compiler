@@ -197,7 +197,8 @@ public sealed class O0287StackPromotionTests {
   public void NativePipeline_GivenPrivateLocalStr_WhenCompiled_ThenOnlyOptimizedIrUsesAFrame(bool optimize) {
     var unit = Parser.Parse(Lexer.Tokenize("""
       DECLARE SUB FormatValue(BYVAL n&)
-      CALL FormatValue(42)
+      INPUT v&
+      CALL FormatValue(v&)
       END
       SUB FormatValue(BYVAL n&) NOINLINE
         LOCAL t$
