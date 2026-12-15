@@ -159,9 +159,37 @@ code, with its profile on the virtual disk.
 Reference: [DOS INT 21h file functions](https://dosasm.github.io/docs/references/list_Interrupt.en).
 Only the public ABI is used; no reference implementation code is imported.
 
-## Still planned
+## DOS timer sampling contract
 
-- sampled collection (DOS timer/PIT hook) and address-to-block mapping;
+**Must:** accept `--profile-sample <file>` for standalone DOS COM/EXE programs,
+mutually exclusive with generation/use. Use the same unoptimized training mode.
+Capture original IR identities before legalization. Record exact half-open
+machine-block address ranges after selection, preserving only blocks whose
+original identity survives; ignore runtime, prologue and generated blocks.
+Resolve the final ranges with assembler labels, so branch relaxation and COM
+origin do not invalidate the map.
+
+Hook BIOS IRQ0 (INT 08h) at the existing PIT rate, approximately 18.2 Hz.
+The interrupt handler reads the interrupted CS:IP, ignores other segments,
+increments a saturating block sample counter for the matching address, and
+chains the original handler. It does not call DOS or acknowledge the PIC itself.
+Restore the original vector before flushing on common exit. Guards for DOS
+INT 23h and INT 24h disable the timer hook before chaining their previous
+handlers, so a DOS abort cannot leave the timer pointing into freed program
+memory. A recoverable guard invocation ends collection early. No edge or call
+execution counts are inferred from point samples. As with all profilers, a
+short program may produce zero samples; direct interrupt-vector manipulation
+or terminating outside DOS/runtime services is outside the training contract.
+
+Given deterministic IRQ0 delivery in the emulator, when a sampled program runs
+and exits, then its output, exit code and vector state agree with the baseline
+and its snapshot contains block samples but no edge or call counters.
+
+Reference: [Ralf Brown's Interrupt List, IRQ0](https://fd.lod.bz/rbil/interrup/hardware/08.html)
+and [DOS vector services](https://fd.lod.bz/rbil/interrup/dos_kernel/index.html).
+Public ABI facts only; no external implementation code.
+
+## Separate work items
 - stale-profile structural matching after source changes
   ([O0404](O0404-stale-profile-matching.md));
 - downstream policies such as profile-guided inlining and layout — those consume
