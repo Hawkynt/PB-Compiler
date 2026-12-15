@@ -573,6 +573,60 @@ public sealed class PlanarGraphicsDosBoxTests {
 
   [TestCase(13, false)]
   [TestCase(12, true)]
+  public void Step_GivenWindowAndDraw_WhenUsingRelativePoints_ThenUsesLogicalCursor(int mode, bool optimize) {
+    var source = $"""
+      SCREEN {mode}
+      VIEW (20,30)-(40,50)
+      WINDOW (0,0)-(20,20)
+      PSET (5,5),4
+      DRAW "BM12,12"
+      DRAW "C9 R2"
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(0);POINT(1);POINT(2);POINT(3)
+      PSET STEP(2,3),5
+      PRINT #1,POINT(7,8);POINT(2);POINT(3)
+      CIRCLE STEP(0,0),2,7,,,1
+      PRINT #1,POINT(9,8);POINT(2);POINT(3)
+      LINE STEP(1,1)-STEP(2,0),6
+      PRINT #1,POINT(9,9);POINT(2);POINT(3)
+      DRAW "BM1,1"
+      LINE -(12,9),8
+      PRINT #1,POINT(11,9);POINT(2);POINT(3)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize),
+      Is.EqualTo(new[] { 14, 12, 5, 5, 5, 7, 8, 7, 7, 8, 6, 10, 9, 8, 12, 9 }));
+  }
+
+  [TestCase(13, true)]
+  [TestCase(12, false)]
+  public void Step_GivenSpriteAndFill_WhenUsingRelativePoints_ThenMapsBothCornersAndSeed(int mode, bool optimize) {
+    var source = $"""
+      SCREEN {mode}
+      VIEW (20,30)-(40,50)
+      WINDOW (0,0)-(20,20)
+      DIM s%(100)
+      LINE (8,9)-(10,9),6
+      PSET (7,8),1
+      GET STEP(1,1)-STEP(2,0),s%(0)
+      PSET (2,2),1
+      PUT STEP(3,1),s%(0),PSET
+      LINE (14,14)-(18,18),3,B
+      PSET (15,15),0
+      PAINT STEP(1,1),4,3
+      PSET (1,1),5
+      PRESET STEP(0,0),0
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(5,3);POINT(7,3);POINT(8,3);POINT(16,16);POINT(14,14);POINT(1,1)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize), Is.EqualTo(new[] { 6, 6, 0, 4, 3, 0 }));
+  }
+
+  [TestCase(13, false)]
+  [TestCase(12, true)]
   public void Window_GivenRealCoordinates_WhenMapping_ThenUsesViewportAndAxisDirection(int mode, bool isOptimized) {
     var source = $"""
       SCREEN {mode}
