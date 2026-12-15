@@ -304,6 +304,53 @@ public sealed class LookupTableGenerationTests {
     });
   }
 
+  [TestCase(32, false, false)]
+  [TestCase(32, true, false)]
+  [TestCase(64, false, false)]
+  [TestCase(64, true, false)]
+  [TestCase(64, true, true)]
+  public void FloatingFunction_GivenRoundedIeeePolicy_ThenEveryStoredBitMatchesDeclaredWidth(
+      int bits, bool rounded, bool fault) {
+    var module = new IrModule("test");
+    var type = bits == 32 ? IrType.F32 : IrType.F64;
+    var x = new IrArgument(IrType.U8, 0, "x");
+    var fn = module.AddFunction(new IrFunction("rounded", type, [x]));
+    var body = fn.CreateBlock("entry");
+    IrValue v = body.Append(new IrCast(IrCastOp.UIToFP, x, type));
+    v = body.Append(new IrBinary(IrBinaryOp.FAdd, v, new IrConstantFloat(type, 1)));
+    v = body.Append(new IrBinary(IrBinaryOp.FDiv, v, new IrConstantFloat(type, fault ? 0 : 3)));
+    for (var i = 0; i < 4; ++i)
+      v = body.Append(new IrBinary(IrBinaryOp.FAdd, v, new IrConstantFloat(type, 0.125)));
+    body.Append(new IrRet(v));
+    var input = new IrArgument(IrType.U8, 0, "input");
+    var caller = module.AddFunction(new IrFunction("caller", type, [input]));
+    var entry = caller.CreateBlock("entry");
+    var first = entry.Append(new IrCall(type, fn, [input]));
+    var second = entry.Append(new IrCall(type, fn, [input]));
+    entry.Append(new IrRet(entry.Append(new IrBinary(IrBinaryOp.FAdd, first, second))));
+
+    var expected = rounded && !fault;
+    Assert.That(LookupTableGeneration.Run(module, null, true, rounded), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var table = module.FindGlobal(".lut.rounded")!;
+      var oracle = Enumerable.Range(0, 256).Select(i => {
+        if (bits == 32) {
+          var single = (i + 1f) / 3f;
+          for (var j = 0; j < 4; ++j)
+            single += 0.125f;
+          return BitConverter.DoubleToInt64Bits(single);
+        }
+        var number = (i + 1d) / 3d;
+        for (var j = 0; j < 4; ++j)
+          number += 0.125d;
+        return BitConverter.DoubleToInt64Bits(number);
+      });
+      Assert.That(table.FloatingValues!.Select(BitConverter.DoubleToInt64Bits), Is.EqualTo(oracle));
+    }
+    Assert.That(caller.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(expected ? 0 : 2));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction AddByteTransform(IrModule module, string name) {
     var x = new IrArgument(IrType.U8, 0, "x");
     var transform = module.AddFunction(new IrFunction(name, IrType.U8, [x]));
