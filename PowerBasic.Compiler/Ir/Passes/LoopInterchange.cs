@@ -21,11 +21,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// remain conservative.
 /// </para>
 /// <para>
-/// Profitability is target-independent and layout-independent: sum the absolute byte displacement of
-/// every memory access when the current inner counter advances and compare it with the displacement
-/// the current outer counter would have after interchange. The pass fires only when the latter is
-/// strictly smaller. It therefore follows the address arithmetic actually present in IR rather than
-/// baking a row/column-major policy into the middle end.
+/// Profitability follows the actual byte strides, using the target's locality cost when available.
+/// The proposed inner direction must be strictly cheaper, independent of source array layout.
 /// </para>
 /// </summary>
 public static class LoopInterchange {
@@ -71,14 +68,18 @@ public static class LoopInterchange {
   }
 
   /// <summary>Interchanges all profitable canonical nests in <paramref name="fn"/>; returns the number changed.</summary>
-  public static int Run(IrFunction fn) {
+  public static int Run(IrFunction fn) => Run(fn, null);
+
+  /// <summary>Interchanges profitable nests using the available target locality model.</summary>
+  public static int Run(IrFunction fn, IIrLoopCostModel? costModel, int vectorBytes = 0) {
     ArgumentNullException.ThrowIfNull(fn);
+    ArgumentOutOfRangeException.ThrowIfNegative(vectorBytes);
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;
 
     var changed = 0;
     foreach (var header in fn.Blocks.ToList())
-      if (header.Parent is not null && TryMatch(fn, header) is { } nest && IsLegal(nest) && IsProfitable(nest)) {
+      if (header.Parent is not null && TryMatch(fn, header) is { } nest && IsLegal(nest) && IsProfitable(nest, costModel, vectorBytes)) {
         Apply(nest);
         ++changed;
       }
@@ -501,14 +502,17 @@ public static class LoopInterchange {
     return true;
   }
 
-  private static bool IsProfitable(Nest nest) {
+  private static bool IsProfitable(Nest nest, IIrLoopCostModel? costModel, int vectorBytes) {
     ulong current = 0;
     ulong interchanged = 0;
     foreach (var access in nest.Accesses) {
-      current = SaturatingAdd(current, Magnitude(access.Address.InnerStride));
-      interchanged = SaturatingAdd(interchanged, Magnitude(access.Address.OuterStride));
+      var inner = Magnitude(access.Address.InnerStride);
+      var outer = Magnitude(access.Address.OuterStride);
+      current = SaturatingAdd(current, costModel?.LoopAccessCost(inner, access.Address.Bytes, vectorBytes) ?? inner);
+      interchanged = SaturatingAdd(interchanged,
+        costModel?.LoopAccessCost(outer, access.Address.Bytes, vectorBytes) ?? outer);
     }
-    return current > 0 && interchanged < current;
+    return interchanged < current;
   }
 
   private static void Apply(Nest nest) {

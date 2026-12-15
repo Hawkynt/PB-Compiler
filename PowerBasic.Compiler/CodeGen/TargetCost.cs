@@ -42,13 +42,40 @@ public enum CostObjective {
 /// <c>Optimize</c>-gated. Cycle figures are representative period numbers for the named core (Intel timing
 /// tables): exactness is not the point, the ordering of the trade-offs across tiers is.
 /// </remarks>
-public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
+public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLoopCostModel {
   public CpuTier Tier { get; }
   public CostObjective Objective { get; }
 
   public TargetCost(CpuTier tier, CostObjective objective) {
     this.Tier = tier;
     this.Objective = objective;
+  }
+
+  /// <summary>
+  /// Representative L1 data-cache line width for locality costing; zero denotes no modeled cache.
+  /// The 486 has a 16-byte line, the Pentium and P6 have 32-byte lines.
+  /// </summary>
+  public int LoopCacheLineBytes => this.Tier switch {
+    <= CpuTier.I80386 => 0,
+    CpuTier.I80486 => 16,
+    _ => 32,
+  };
+
+  /// <summary>
+  /// O0122 locality score in fractional bytes per access. A cache-line-sized stride saturates
+  /// at one line; consecutive elements receive a lane discount when packed execution is available.
+  /// This ranks alternatives, not cycle counts or guaranteed vectorization.
+  /// </summary>
+  public ulong LoopAccessCost(ulong stride, int accessBytes, int vectorBytes) {
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(accessBytes);
+    ArgumentOutOfRangeException.ThrowIfNegative(vectorBytes);
+
+    var line = this.LoopCacheLineBytes;
+    var bytes = line > 0 ? Math.Min(stride, (ulong)line) : stride;
+    var score = bytes > ulong.MaxValue / 256 ? ulong.MaxValue : bytes * 256;
+    return stride == (ulong)accessBytes && vectorBytes > accessBytes
+      ? Math.Max(1UL, score / (ulong)(vectorBytes / accessBytes))
+      : score;
   }
 
   /// <summary>True while the machine has no dynamic branch predictor - every conditional branch resolves the
