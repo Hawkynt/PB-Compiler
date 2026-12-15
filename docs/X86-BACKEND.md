@@ -2550,9 +2550,18 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   returns its corresponding logical coordinate. Invalid selectors raise Error 5.
   Queries do not change the graphics cursor. A one-pixel viewport axis maps
   its only pixel to the logical origin rather than dividing by zero.
+- **Must:** Console PRINT, LOCATE, CSRLIN and text-mode SCREEN(row,column)
+  address the selected active page, independently of the visible page.
+  File/redirection output retains the ordinary DOS handle path. VIEW PRINT
+  (or VIEW TEXT where supported) sets an inclusive scrolling row range;
+  invalid rows raise Error 5 without replacing it. CLS 2 clears just that
+  range, or all but the last text row by default. CLS 0 clears the whole
+  page. Ordinary printing outside the text viewport remains permitted.
+  Explicit-page glyph writes use BIOS page addressing; scrolling temporarily
+  selects the active page and restores the previous visible page.
 - **Should:** Implement full CIRCLE aspect and DRAW/STEP window semantics,
-  active-page text output, CLS 2 text viewport behavior and remaining
-  historical error behavior.
+  exact historical text attribute/key-line behavior and remaining historical
+  error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
   independent hardware and original-compiler comparisons.
 - **Won't:** Introduce new dependencies or change the proven mode-12 image
