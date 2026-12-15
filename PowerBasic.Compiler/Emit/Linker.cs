@@ -116,9 +116,11 @@ public sealed class Linker {
     // changes code offsets but never symbol names/signatures/imports, so selection above remains valid;
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
     if (this._postLinkProfile is { } profile) {
-      var rewritten = new List<PbuFile>(participating.Count);
-      foreach (var unit in participating)
-        rewritten.Add(PostLinkLayoutRewriter.RewriteProfiled(unit, profile));
+      var rewritten = participating.Select(unit => PostLinkLayoutRewriter.RewriteProfiled(unit, profile)).ToList();
+      // The single-segment image budget includes alignment and every participating unit's data.
+      // A speculative split must not turn a previously linkable program into an oversized image.
+      if (rewritten.Sum(unit => ((unit.Code.Length + 1L) & ~1L) + ((unit.Data.Length + 1L) & ~1L)) > 0x10000)
+        rewritten = participating.Select(unit => PostLinkLayoutRewriter.RewriteProfiled(unit, profile, false)).ToList();
       participating = rewritten;
       bySensitive.Clear();
       byInsensitive.Clear();
