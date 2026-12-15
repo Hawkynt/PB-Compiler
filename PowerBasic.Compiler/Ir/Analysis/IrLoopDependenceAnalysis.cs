@@ -167,6 +167,32 @@ public static class IrLoopDependenceAnalysis {
     return true;
   }
 
+  /// <summary>
+  /// O0318: every iteration accesses the corresponding whole element of one ordinary global array.
+  /// Use the same wrap-free byte-address and storage proof as loop fusion.
+  /// </summary>
+  internal static (IrGlobalVariable Global, int ElementBytes)? FindNumaArray(IrFunction fn, CountedLoop loop) {
+    if (!TryFusionAddresses(fn, loop, out var addresses) || addresses.Count == 0
+        || !addresses.Any(pair => pair.Access.Writes)
+        || addresses[0].Address.Root is not IrGlobalVariable {
+          IsZeroInitialized: true, HasConstantInitializer: false
+        } global
+        || global.Count != loop.Trips
+        || !(global.ValueType.IsInteger && global.ValueType.Bits is 8 or 16 or 32 or 64
+          || global.ValueType.IsIeeeFloat && global.ValueType.Bits is 32 or 64)
+        || IrAliasAnalysis.StorageBytes(global.ValueType) is not { } bytes
+        || (long)bytes * global.Count < 65536)
+      return null;
+
+    foreach (var (access, address) in addresses)
+      if (!ReferenceEquals(address.Root, global)
+          || !Equals(access.AccessType, global.ValueType)
+          || address.Constant != 0 || address.Stride != bytes || address.Bytes != bytes)
+        return null;
+
+    return (global, bytes);
+  }
+
   private static bool TryFusionAddresses(IrFunction fn, CountedLoop loop,
       out List<(IrLoopMemoryAccess Access, AffineAddress Address)> addresses) {
     addresses = [];
