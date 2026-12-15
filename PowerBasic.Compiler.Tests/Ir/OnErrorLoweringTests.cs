@@ -81,8 +81,8 @@ public sealed class OnErrorLoweringTests {
   }
 
   [Test]
-  public void Lower_GivenAHandlerBlock_ThenItSurvivesEvenWithNoVisiblePredecessor() {
-    // the handler is reached ONLY by a fault here - nothing branches or falls into it
+  public void Lower_GivenAFaultOnlyHandler_ThenItsStructuralEdgeSurvivesOptimization() {
+    // the handler is reached at run time ONLY by a fault - the structural edge is never taken
     var module = Lower("""
       ON ERROR GOTO Trap
       ERROR 6
@@ -97,6 +97,8 @@ public sealed class OnErrorLoweringTests {
     var handler = ((IrBlockAddress)arm.Args.Single()).Block;
     Assert.That(MainOf(module).Blocks, Does.Contain(handler), "a block only a fault reaches is still live");
     Assert.That(handler.Instructions, Is.Not.Empty);
+    Assert.That(IrDominators.Build(MainOf(module))!.IsReachable(handler), Is.True,
+      "the handler needs a dominator tree so its values can flow into its own successors");
   }
 
   [Test]
