@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented on the IR path |
 | **Stage** | Analysis infrastructure |
 | **Source** | `Ir/Analysis/IrTerminationAnalysis.cs`, `Ir/Passes/FunctionSummaries.cs` |
 | **Verified by** | `TerminationAnalysisTests`, `FunctionSummariesTests` |
