@@ -59,7 +59,8 @@ public static class PackedLoopVectorization {
   private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
     if (MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
-    if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
+    if ((Match(function, header) ?? MatchConditional(function, header)) is not { } loop
+        || loop.Trip < Math.Max(MinimumTrip, lanes))
       return false;
 
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
@@ -86,20 +87,21 @@ public static class PackedLoopVectorization {
         phi.AddIncoming(ReferenceEquals(incoming, loop.Counter) ? exitValue : incoming, preheader);
       }
     foreach (var user in loop.Counter.Users.ToList())
-      if (!ReferenceEquals(user.Parent, header) && !ReferenceEquals(user.Parent, loop.Body))
+      if (!ReferenceEquals(user.Parent, header) && !loop.Bodies.Contains(user.Parent!))
         for (var i = 0; i < user.Operands.Count; ++i)
           if (ReferenceEquals(user.Operands[i], loop.Counter))
             user.SetOperand(i, exitValue);
     ((IrBr)jump).Target = loop.Exit;
 
-    function.RemoveBlock(loop.Body);
+    foreach (var body in loop.Bodies)
+      function.RemoveBlock(body);
     function.RemoveBlock(header);
     return true;
   }
 
   private sealed record Element(IrValue Base, long Offset);
 
-  private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
+  private sealed record Loop(IrBasicBlock Preheader, IReadOnlyList<IrBasicBlock> Bodies, IrBasicBlock Exit, IrPhi Counter,
     long Trip, long ExitValue, string Kernel, Element C, Element A, Element B);
 
   private static Loop? Match(IrFunction function, IrBasicBlock header) {
@@ -155,9 +157,12 @@ public static class PackedLoopVectorization {
     if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
         || left.Type is not { IsInteger: true, Bits: 16 } || right.Type is not { IsInteger: true, Bits: 16 })
       return null;
-    if (ElementAt(store.Pointer, counter, start) is not { } c
-        || ElementAt(left.Pointer, counter, start) is not { } a
-        || ElementAt(right.Pointer, counter, start) is not { } b)
+    Element? Address(IrValue pointer) => packed.IsComparison
+      ? ProvenElementAt(pointer, counter, start, trip) : ElementAt(pointer, counter, start);
+    if (Address(store.Pointer) is not { } c
+        || Address(left.Pointer) is not { } a
+        || Address(right.Pointer) is not { } b
+        || packed.IsComparison && (left.IsDeviceRead || right.IsDeviceRead))
       return null;
     // the counter itself may be read after the loop, and nothing else from the header
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
@@ -167,7 +172,97 @@ public static class PackedLoopVectorization {
     if (packed.IsComparison && (OverlapsShifted(c, a, trip) || OverlapsShifted(c, b, trip)))
       return null;
 
-    return new(preheader, body, exit, counter, trip, last + 1, packed.Kernel, c, a, b);
+    return new(preheader, [body], exit, counter, trip, last + 1, packed.Kernel, c, a, b);
+  }
+
+  /// <summary>Recognizes a signed-word min/max diamond whose arms only store the compared lanes.</summary>
+  private static Loop? MatchConditional(IrFunction function, IrBasicBlock header) {
+    if (header.Terminator is not IrCondBr { Condition: IrCmp bound } branch
+        || header.Instructions is not [IrPhi counter, IrCmp, IrCondBr]
+        || !ReferenceEquals(header.Instructions[1], bound)
+        || counter.Type != IrType.I16 || !ReferenceEquals(bound.Lhs, counter)
+        || bound.Rhs is not IrConstantInt { Value: var limit }
+        || bound.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt))
+      return null;
+    var body = branch.IfTrue;
+    if (body.Terminator is not IrCondBr { Condition: IrCmp comparison } choice
+        || comparison.Pred is not (IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle)
+        || comparison.Lhs is not IrLoad { Type: { IsInteger: true, Bits: 16 } } left
+        || comparison.Rhs is not IrLoad { Type: { IsInteger: true, Bits: 16 } } right
+        || choice.IfTrue.Terminator is not IrBr trueJump
+        || choice.IfFalse.Terminator is not IrBr falseJump
+        || !ReferenceEquals(trueJump.Target, falseJump.Target))
+      return null;
+
+    var latch = trueJump.Target;
+    var bodies = new[] { body, choice.IfTrue, choice.IfFalse, latch };
+    var blocks = new[] { header, body, choice.IfTrue, choice.IfFalse, latch };
+    if (blocks.Distinct().Count() != blocks.Length || blocks.Contains(branch.IfFalse)
+        || blocks.Any(function.AddressTakenBlocks().Contains)
+        || body.Predecessors.Count() != 1 || choice.IfTrue.Predecessors.Count() != 1
+        || choice.IfFalse.Predecessors.Count() != 1 || latch.Predecessors.Count() != 2
+        || latch.Instructions is not [IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } next,
+          IrBr back] || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(back.Target, header))
+      return null;
+    var predecessors = header.Predecessors.ToList();
+    if (predecessors.Count != 2 || !predecessors.Contains(latch) || counter.IncomingBlocks.Count != 2)
+      return null;
+    var preheader = predecessors.Single(p => !ReferenceEquals(p, latch));
+    if (blocks.Contains(preheader) || preheader.Terminator is not IrBr
+        || counter.IncomingFrom(preheader) is not IrConstantInt { Value: var start }
+        || !ReferenceEquals(counter.IncomingFrom(latch), next))
+      return null;
+    var last = bound.Pred == IrCmpPred.Sle ? limit : limit - 1;
+    var trip = last - start + 1;
+    if (start < short.MinValue || last >= short.MaxValue || trip <= 0 || trip > short.MaxValue)
+      return null;
+
+    if (!ConditionalElements(bodies, counter, start, trip, comparison, left, right, out var elements))
+      return null;
+    var (kernel, c, a, b) = elements;
+    if (bound.Users.Any(user => !ReferenceEquals(user, branch)))
+      return null;
+    return new(preheader, bodies, branch.IfFalse, counter, trip, last + 1, kernel, c, a, b);
+  }
+
+  private static bool ConditionalElements(IrBasicBlock[] bodies, IrPhi counter, long start, long trip,
+      IrCmp comparison, IrLoad left, IrLoad right, out (string Kernel, Element C, Element A, Element B) elements) {
+    elements = default;
+    if (bodies[1].Instructions.OfType<IrStore>().ToList() is not [var onTrue]
+        || bodies[2].Instructions.OfType<IrStore>().ToList() is not [var onFalse]
+        || onTrue.Value is not IrLoad trueValue || onFalse.Value is not IrLoad falseValue)
+      return false;
+    Element? At(IrValue pointer) => ProvenElementAt(pointer, counter, start, trip);
+    if (At(left.Pointer) is not { } a || At(right.Pointer) is not { } b
+        || At(onTrue.Pointer) is not { } c || At(onFalse.Pointer) != c
+        || At(trueValue.Pointer) is not { } t || At(falseValue.Pointer) is not { } f
+        || !(t == a && f == b || t == b && f == a)
+        || OverlapsShifted(c, a, trip) || OverlapsShifted(c, b, trip))
+      return false;
+
+    foreach (var instruction in bodies.SelectMany(block => block.Instructions)) {
+      if (instruction is IrBr or IrCondBr)
+        continue;
+      if (instruction is IrStore store) {
+        if (!ReferenceEquals(store, onTrue) && !ReferenceEquals(store, onFalse))
+          return false;
+        continue;
+      }
+      if (instruction is IrLoad load) {
+        if (load.IsDeviceRead || load.Type is not { IsInteger: true, Bits: 16 }
+            || At(load.Pointer) is not { } location || location != a && location != b)
+          return false;
+      } else if (instruction is not (IrGep or IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc }
+          or IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl })
+          && !ReferenceEquals(instruction, comparison))
+        return false;
+      if (instruction.Users.Any(user => !bodies.Contains(user.Parent!) && !ReferenceEquals(user, counter)))
+        return false;
+    }
+
+    var greater = comparison.Pred is IrCmpPred.Sgt or IrCmpPred.Sge;
+    elements = (greater == (t == a) ? "rt_packed16_max" : "rt_packed16_min", c, a, b);
+    return true;
   }
 
   private sealed record CheckedLoop(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Exit,
@@ -301,6 +396,69 @@ public static class PackedLoopVectorization {
       IrCmpPred.Slt => new("rt_packed16_gt", compare.Rhs, compare.Lhs, true),
       _ => null,
     };
+  }
+
+  // Unlike the historical arithmetic matcher, these speculative loads require a full affine
+  // proof and must remain inside a single allocated word array.
+  private static Element? ProvenElementAt(IrValue pointer, IrPhi counter, long start, long trip) {
+    if (pointer is not IrGep { ElementType: null } gep || gep.BasePtr.Type.IsFarPointer)
+      return null;
+    var count = gep.BasePtr switch {
+      IrAlloca { Allocated: { IsInteger: true, Bits: 16 } } local => local.Count,
+      IrGlobalVariable { ValueType: { IsInteger: true, Bits: 16 } } global => global.Count,
+      _ => 0,
+    };
+    if (count <= 0 || trip <= 0 || start < short.MinValue || start + trip - 1 > short.MaxValue)
+      return null;
+    try {
+      if (Affine(gep.ByteOffset, counter, start, trip, 16) is not { Step: 2 } offset
+          || offset.First < 0 || offset.First + trip * 2 > Math.Min(count * 2L, 65536L))
+        return null;
+      return new(gep.BasePtr, offset.First);
+    } catch (OverflowException) {
+      return null;
+    }
+  }
+
+  private readonly record struct Linear(long First, long Step);
+
+  private static Linear? Affine(IrValue value, IrPhi counter, long start, long trip, int depth) {
+    if (depth <= 0 || !value.Type.IsInteger)
+      return null;
+    if (ReferenceEquals(value, counter))
+      return new(start, 1);
+    if (value is IrConstantInt constant)
+      return new(constant.Value, 0);
+    Linear? result = null;
+    if (value is IrCast cast && Affine(cast.Value, counter, start, trip, depth - 1) is { } source) {
+      var last = checked(source.First + source.Step * (trip - 1));
+      if (cast.Op == IrCastOp.Trunc
+          || cast.Op == IrCastOp.ZExt && Math.Min(source.First, last) >= 0
+          || cast.Op == IrCastOp.SExt && Fits(source, trip, cast.Value.Type.Bits, true))
+        result = source;
+    } else if (value is IrBinary binary
+        && Affine(binary.Lhs, counter, start, trip, depth - 1) is { } l
+        && Affine(binary.Rhs, counter, start, trip, depth - 1) is { } r) {
+      result = checked(binary.Op switch {
+        IrBinaryOp.Add => new Linear(l.First + r.First, l.Step + r.Step),
+        IrBinaryOp.Sub => new Linear(l.First - r.First, l.Step - r.Step),
+        IrBinaryOp.Mul when r.Step == 0 => new Linear(l.First * r.First, l.Step * r.First),
+        IrBinaryOp.Mul when l.Step == 0 => new Linear(r.First * l.First, r.Step * l.First),
+        IrBinaryOp.Shl when r.Step == 0 && r.First is >= 0 and < 32
+          => new Linear(l.First * (1L << (int)r.First), l.Step * (1L << (int)r.First)),
+        _ => (Linear?)null,
+      });
+    }
+    return result is { } linear && Fits(linear, trip, value.Type.Bits, value.Type.Signed) ? linear : null;
+  }
+
+  private static bool Fits(Linear value, long trip, int bits, bool signed) {
+    if (bits is <= 0 or > 32)
+      return false;
+    var last = checked(value.First + value.Step * (trip - 1));
+    var minimum = signed ? -(1L << (bits - 1)) : 0;
+    var maximum = (1L << (signed ? bits - 1 : bits)) - 1;
+    return Math.Min(value.First, last) >= minimum && Math.Max(value.First, last) <= maximum;
   }
 
   private static bool OverlapsShifted(Element destination, Element source, long trip)

@@ -44,6 +44,35 @@ public sealed partial class DosRuntime {
     this.EmitPackedKernel(asm, "rt_packed16_gt", 0x65, a => EmitScalarComparison(a, false), width);
   }
 
+  private void EmitPacked16MinMax(Assembler asm) {
+    var width = this.Target.PackedIntegerWidthBytes;
+    this.EmitPackedKernel(asm, "rt_packed16_min", 0xEA, a => EmitScalarMinMax(a, false), width);
+    this.EmitPackedKernel(asm, "rt_packed16_max", 0xEE, a => EmitScalarMinMax(a, true), width);
+  }
+
+  private static void EmitScalarMinMax(Assembler asm, bool maximum) {
+    var done = asm.DefineLabel();
+    asm.Cmp(Reg.AX, Mem.Word(Reg.SI));
+    if (maximum)
+      asm.Jge(done);
+    else
+      asm.Jle(done);
+    asm.Mov(Reg.AX, Mem.Word(Reg.SI));
+    asm.MarkLabel(done);
+  }
+
+  private static void EmitMmxMinMax(Assembler asm, bool maximum) {
+    // PMINSW/PMAXSW require SSE even in their MMX encodings. Plain MMX instead selects with a mask.
+    asm.Movq(Reg.MM1, Mem.At(maximum ? Reg.BX : Reg.SI));
+    if (maximum)
+      asm.EmitPacked(0x65, Reg.MM1, Mem.At(Reg.SI));
+    else
+      asm.EmitPacked(0x65, Reg.MM1, Reg.MM0);
+    asm.EmitPacked(0xDB, Reg.MM0, Reg.MM1);        // a & mask
+    asm.EmitPacked(0xDF, Reg.MM1, Mem.At(Reg.SI)); // b & ~mask
+    asm.EmitPacked(0xEB, Reg.MM0, Reg.MM1);
+  }
+
   private static void EmitScalarComparison(Assembler asm, bool equality) {
     var done = asm.DefineLabel();
     asm.Cmp(Reg.AX, Mem.Word(Reg.SI));
@@ -124,7 +153,7 @@ public sealed partial class DosRuntime {
           break;
         case 16:
           asm.Movdqu(vector, Mem.At(Reg.BX));
-          if (packed is 0x75 or 0x65) {
+          if (packed is 0x75 or 0x65 or 0xEA or 0xEE) {
             // Legacy SSE2 arithmetic memory operands require alignment; BASIC arrays need not be aligned.
             asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
             asm.EmitPacked(packed, vector, Reg.XMM1);
@@ -134,7 +163,10 @@ public sealed partial class DosRuntime {
           break;
         default:
           asm.Movq(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+          if (packed is 0xEA or 0xEE)
+            EmitMmxMinMax(asm, packed == 0xEE);
+          else
+            asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
           asm.MovqStore(Mem.At(Reg.DI), vector);
           break;
       }
