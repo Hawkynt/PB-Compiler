@@ -11,7 +11,7 @@ namespace PowerBasic.Compiler.Tests.Ir;
 public sealed class LoopSkewingTests {
 
   private static (IrFunction Fn, IrBasicBlock Outer, IrBasicBlock Inner, IrBasicBlock Exit) CreateNest(
-      int readOffset, bool independent = false) {
+      int readOffset, bool independent = false, int? secondReadOffset = null) {
     var fn = new IrFunction("f", IrType.Void, []);
     var entry = fn.CreateBlock("entry");
     var outer = fn.CreateBlock("outer");
@@ -38,7 +38,12 @@ public sealed class LoopSkewingTests {
     var index = body.Add(i, body.Mul(j, new IrConstantInt(IrType.I16, 8)));
     var previous = body.Add(index, new IrConstantInt(IrType.I16, readOffset));
     var value = body.Load(IrType.I8, body.Gep(source, previous));
-    body.Store(value, body.Gep(array, index));
+    IrValue stored = value;
+    if (secondReadOffset is { } offset) {
+      var other = body.Add(index, new IrConstantInt(IrType.I16, offset));
+      stored = body.Add(value, body.Load(IrType.I8, body.Gep(source, other)));
+    }
+    body.Store(stored, body.Gep(array, index));
     var nextJ = body.Add(j, new IrConstantInt(IrType.I16, 1));
     body.Br(inner);
     var advance = new IrBuilder(latch);
@@ -72,7 +77,7 @@ public sealed class LoopSkewingTests {
     Assert.That(LoopSkewing.Run(fn), Is.Zero);
   }
 
-  [TestCase(7, false)] // (1,-1) is within the proposed wavefront.
+  [TestCase(7, false)] // No original inner-carried dependence.
   [TestCase(-8, true)] // Independent objects require no skew.
   public void Nest_GivenNoLegalProfitableWavefront_ThenItIsUnchanged(int offset, bool independent) {
     var (fn, outer, inner, _) = CreateNest(offset, independent);
@@ -81,6 +86,15 @@ public sealed class LoopSkewingTests {
     Assert.That(outer.Phis.First(), Is.SameAs(original));
     Assert.That(inner.Phis.Count(), Is.EqualTo(1));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Nest_GivenMixedDirections_ThenFactorTwoSeparatesTheWavefronts() {
+    var (fn, outer, _, _) = CreateNest(-8, secondReadOffset: 7);
+    Assert.That(LoopSkewing.Run(fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    var test = (IrCmp)((IrCondBr)outer.Terminator!).Condition;
+    Assert.That(((IrConstantInt)test.Rhs).Value, Is.EqualTo(11));
   }
 
   [Test]
