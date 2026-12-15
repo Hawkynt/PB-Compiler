@@ -59,6 +59,14 @@ and compare the complete key before returning the candidate index. A mismatch
 takes the original failure path, including any result phi. No unverified index
 may escape. The generated index table must have a unique symbol.
 
+**Must:** In SPEED mode, consult the existing target cost model for the
+independent integer data-hash plan. Compare a conservative half-table scan
+estimate with a mask, any shift, two dependent indexed loads and verification.
+Model an 8086 multi-bit shift as a per-bit cost and later barrel shifters as
+constant cost. Keep the existing switch when it already handles a small
+low-bit set or when the independent hash does not pay for itself. This is a
+representative profitability heuristic, not a measured benchmark.
+
 **Should:** Support both signed and unsigned 8/16-bit keys and original
 16-bit index results; retain a verified switch or binary search when the
 bounded search fails or the result representation is unsupported.
@@ -70,8 +78,11 @@ full-key verification. The existing switch and binary fallback may materialize
 constant field values. Decline mismatched lengths and mutable payloads for this constant-field fold.
 For a hit block that computes a strided record address, retain the original
 block, supply a verified index through a phi, and execute its original record
-loads and other operations only on a hit. Accept a return or a branch to a
-phi-free common exit; decline dependencies on other removed loop values.
+loads and other operations only on a hit. Accept a single-entry continuation of one or more blocks ending in a return
+or a branch to the common exit. Preserve the continuation CFG and its internal
+phis. Where the common exit has phis, preserve hit inputs and reproduce the
+original header's failure inputs on the new failure edge. Decline dependencies
+on other removed loop values, extra entries or address-taken removed blocks.
 
 **Must:** Recognize a chain of at least four equality comparisons against
 distinct non-empty string literals, all reading the same dominating borrowed
@@ -131,6 +142,6 @@ The ordinary CRLF normalization of the harness remains unchanged.
 ## Still planned
 
 - Dynamic string-array searches and literal sets with no compact bounded feature hash.
-- Record continuations spanning multiple basic blocks or carrying unrelated loop values.
-- Target-specific cycle-cost calibration of the independent data hash.
+- Record continuations with external entries or carrying unrelated loop values.
+- Measured target-specific cycle calibration beyond the representative cost model.
 - More general verification/fallback shapes and non-canonical search loops.
