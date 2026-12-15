@@ -52,3 +52,36 @@ NEXT
 - It is also the enabling transform for **alignment peeling**
   ([O0139](O0139-alignment-versioning.md)), where the peeled iterations exist to
   bring a pointer to a vector boundary.
+
+## Implementation contract
+
+- **Must:** peel exactly one iteration of a canonical integer counted loop when
+  scalar evolution proves at least one body entry and a counter comparison has
+  one outcome at entry and the opposite outcome on every remaining iteration.
+  Preserve the original loop test for the residual loop, the order of effects,
+  every loop-carried SSA value, and the final counter value.
+- **Must:** decline unknown or zero trip counts, wrapping progressions, alternate
+  entries/exits, hidden control flow, and regions whose header has work other
+  than phis and the count test. No speculative execution.
+- **Should:** bound duplication to 96 body instructions and simplify both
+  branches using their proven outcomes, leaving ordinary CFG cleanup to remove
+  unreachable arms. Reuse shared loop/scalar-evolution facts and IR cloning.
+- **Could:** generalize the range proof to further affine predicates.
+- **Won't:** implement alignment peeling (O0139) or runtime trip-count guards here.
+
+### Observable scenarios
+
+- Given a nonempty ascending or descending counted loop with a first-value
+  equality (or its negation), when optimized, then the first arm executes once,
+  the opposite arm executes for the remaining iterations, and printed output
+  and live-out values equal the original.
+- Given a singleton loop, when peeled, then the residual header immediately
+  exits and the first arm executes exactly once.
+- Given a zero-trip loop, a dynamic bound, or a comparison which changes later
+  than the first iteration, when considered, then the pass leaves it untouched.
+- Given an additional entry, exit, nested loop or opaque control flow, when
+  considered, then the pass declines rather than guessing.
+
+Reference: [LLVM loop terminology](https://llvm.org/docs/LoopTerminology.html)
+for canonical preheaders and header/body distinction; independent implementation
+using this repository's SSA primitives, no external code incorporated.
