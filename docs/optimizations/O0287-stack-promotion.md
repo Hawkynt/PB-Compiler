@@ -109,8 +109,17 @@ The existing exact-size tree rules and 64-byte cap remain unchanged.
 conversion algorithm. The segmented destination is explicitly SS-relative;
 the raw consumer receives a pointer and a length, never a fake handle.
 
-**Could:** extend the proof to bounded substrings, concatenations of
-variable-length pieces and other numeric types.
+**Must:** given a single-use, same-block tree of bounded literal, CHR$, signed
+STR$, concatenation or substring producers, promote the complete tree when
+its conservative capacity is at most 64 bytes. Track actual lengths separately
+from capacities. A concatenation copies exactly the produced bytes into a
+separate frame slot; a substring of a bounded frame value is a pointer/length
+view. LEFT$, RIGHT$ and MID$ clamp signed-word counts and 1-based starts,
+including empty results. Decline counts or starts not proven representable
+in the DOS word ABI, and leave unknown/escaping producers unchanged.
+
+**Could:** extend the proof to arbitrary heap-source substrings, additional
+numeric types and additional consuming operations.
 
 **Won't:** invent a general representation for escaping dynamic strings or
 implement O0260 in this pass. Unsupported graphs remain on the heap.
@@ -133,8 +142,8 @@ including backedges; the byte slot remains fixed in the entry frame.
 The `STRSTACK.BAS` fixtures exercise signed integer boundaries and direct and
 assigned strings against the configured historical dialect oracles. The harness
 explicitly runs the original source with optimization both disabled and enabled.
-The full oracle matrix remains to be verified; general bounded substring and
-variable-length concatenation promotion remain open.
+The full oracle matrix remains to be verified. Arbitrary heap-source slices
+and other handle-visible uses remain outside the bounded-tree proof.
 
 ## Correctness constraints
 
