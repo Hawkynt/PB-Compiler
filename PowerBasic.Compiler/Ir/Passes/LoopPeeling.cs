@@ -9,11 +9,7 @@ public static class LoopPeeling {
 
   public static int Run(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
-    if (fn.HasErrorHandler || fn.HasInlineAsm)
-      return 0;
-
-    var analyses = new IrAnalysisManager(fn);
-    return RunCore(fn, analyses);
+    return IrFunctionPassPipeline.RunStandalone(fn, "loop-peel", Run);
   }
 
   public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
