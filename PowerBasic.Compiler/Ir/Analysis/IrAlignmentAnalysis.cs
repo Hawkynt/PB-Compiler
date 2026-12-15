@@ -129,6 +129,10 @@ public sealed class IrAlignmentAnalysis {
     return !candidate.IsZero;
   }
 
+  internal static ulong GuardedMinimumUnder(IrValue pointer, IrCmp assumption, bool outcome)
+    => pointer.Type.AddressSpace == 0 && TryAlignmentTest(assumption, out var test)
+       && ReferenceEquals(test.Pointer, pointer) && test.IsZero == outcome ? test.Alignment : 1;
+
   private static ulong StructuralAlignment(IrValue value, HashSet<IrValue> active) {
     if (!active.Add(value))
       return 1;
