@@ -62,9 +62,9 @@ public static class IrExtendedLegalization {
     if (instruction.Operands.Any(o => IrExtendedTypes.IsExtended(o.Type) && !IsSupportedValue(o)))
       return false;
     return instruction switch {
-      IrLoad load => !load.IsDeviceRead,
-      IrStore store => !store.IsPackedMode13Write && !store.IsPackedPrivateWrite,
-      IrBinary => true,
+      IrLoad load => !load.IsDeviceRead && load.Pointer.Type.AddressSpace == 0,
+      IrStore store => !store.IsPackedMode13Write && !store.IsPackedPrivateWrite && store.Pointer.Type.AddressSpace == 0,
+      IrBinary binary => Enum.IsDefined(binary.Op),
       IrCmp cmp => cmp.Lhs.Type.IsInteger && cmp.Pred < IrCmpPred.Foeq,
       _ => false,
     };
@@ -124,7 +124,7 @@ public static class IrExtendedLegalization {
         return this._cells[value];
       var cell = this.NewCell(value.Type.Bits / 16);
       for (var i = 0; i < value.Type.Bits / 16; ++i)
-        Write(before, Word((int)((constant.BitPattern >> (16 * i)) & 0xFFFF)), cell, i * 2);
+        Write(before, Word(unchecked((short)(int)((constant.BitPattern >> (16 * i)) & 0xFFFF))), cell, i * 2);
       return cell;
     }
 
