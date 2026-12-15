@@ -362,7 +362,7 @@ public sealed partial class LinearScanAllocator {
     var addressVregs = AddressRegisters(function);   // vregs that ever form a memory address -> need BX/SI/DI
     var byteRegisters = ByteRegisters(function);     // byte values need AL/CL/DL/BL, which SI/DI do not have
     var packable = target is { Optimize: true, OptimizeSpeed: true, CpuLevel: >= 386 and < 586 }
-        && function.HasArgumentPlan
+        && function.HasArgumentPlan && !function.HasOpaqueControlFlow
       ? PackableByteRegisters(function, byteRegisters)
       : [];
     var clobbersAt = ClobbersByIndex(function);       // global instruction index -> registers a CALL there destroys

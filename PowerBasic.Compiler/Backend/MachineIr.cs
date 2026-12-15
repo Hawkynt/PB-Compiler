@@ -451,6 +451,9 @@ public sealed class X86MachineFunction(string name) {
   /// </summary>
   public bool HasArgumentPlan { get; set; }
 
+  /// <summary>Source control flow that is not completely represented by the machine CFG.</summary>
+  public bool HasOpaqueControlFlow { get; set; }
+
   /// <summary>
   /// Every virtual register the spiller has already MOVED - the subject of a rematerialization, a
   /// direct spill, a reload or a live-range split, and every fresh id those moves minted.
@@ -479,6 +482,7 @@ public sealed class X86MachineFunction(string name) {
     var copy = new X86MachineFunction(this.Name) {
       VirtualRegisterCount = this.VirtualRegisterCount,
       HasArgumentPlan = this.HasArgumentPlan,
+      HasOpaqueControlFlow = this.HasOpaqueControlFlow,
       TargetFamily = this.TargetFamily,
       ZeroStartSlots = this.ZeroStartSlots is null ? null : [.. this.ZeroStartSlots],
     };
@@ -501,6 +505,7 @@ public sealed class X86MachineFunction(string name) {
     ArgumentNullException.ThrowIfNull(other);
     this.VirtualRegisterCount = other.VirtualRegisterCount;
     this.HasArgumentPlan = other.HasArgumentPlan;
+    this.HasOpaqueControlFlow = other.HasOpaqueControlFlow;
     this.TargetFamily = other.TargetFamily;
     this.ZeroStartSlots = other.ZeroStartSlots is null ? null : [.. other.ZeroStartSlots];
     this.StackSlots.Clear();

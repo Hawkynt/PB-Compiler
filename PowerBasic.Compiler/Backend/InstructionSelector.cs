@@ -101,7 +101,8 @@ public sealed partial class InstructionSelector {
   private CodeGen.TargetCost? _cost => this._target.Cost;
 
   private bool UsesNativeDwordRegisters
-    => this._target is { Cpu386OrLater: true, Optimize: true, OptimizeSpeed: true };
+    => !this._function.HasOpaqueControlFlow
+      && this._target is { Cpu386OrLater: true, Optimize: true, OptimizeSpeed: true };
 
   private InstructionSelector(SelectionTarget target) => this._target = target;
 
@@ -165,6 +166,7 @@ public sealed partial class InstructionSelector {
   private X86MachineFunction? Run(IrFunction fn) {
     this._function = new X86MachineFunction(fn.Name) {
       HasArgumentPlan = true,
+      HasOpaqueControlFlow = fn.HasErrorHandler || fn.HasInlineAsm,
       ZeroStartSlots = this._target.Optimize ? [] : null,
     };
     this._returnsClosure = fn.ReturnsClosure;
