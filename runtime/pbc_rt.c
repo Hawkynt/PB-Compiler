@@ -107,6 +107,7 @@ void *rt_str_append_lit(void *target, void *bytes, int32_t len) {
 }
 
 int32_t rt_str_len(void *s) { return rt_of(s)->len; }
+int32_t rt_str_len_borrow(void *s) { return rt_of(s)->len; }
 
 int32_t rt_str_compare(void *a, void *b) {
   pb_str *x = rt_of(a), *y = rt_of(b);
@@ -268,6 +269,13 @@ int32_t rt_rnd_range(int32_t lower, int32_t upper) {
   if (span <= 0.0)
     return lower;
   return lower + (int32_t)(rt_rnd_next() * span);
+}
+
+void rt_str_refill(void *s, int32_t code) {
+  if (s) {
+    pb_str *x = rt_of(s);
+    memset(x->data, (unsigned char)code, (size_t)x->len);
+  }
 }
 
 void *rt_str_chr(int32_t code) {
@@ -500,6 +508,14 @@ static void rt_out_int(long long v) {
 
 void rt_print_str(void *bytes, int32_t len) { rt_out((const char *)bytes, len); }
 void rt_print_strvar(void *s) { pb_str *x = rt_of(s); rt_out(x->data, x->len); }
+void rt_print_strview(void *s, int32_t start, int32_t length) {
+  pb_str *x = rt_of(s);
+  if (start < 1) start = 1;
+  if (start > x->len || length <= 0) return;
+  int32_t remaining = x->len - start + 1;
+  if (length > remaining) length = remaining;
+  rt_out(x->data + start - 1, length);
+}
 void rt_print_nl(void) { rt_out("\n", 1); }
 
 void rt_print_i8(int8_t v) { rt_out_int(v); }

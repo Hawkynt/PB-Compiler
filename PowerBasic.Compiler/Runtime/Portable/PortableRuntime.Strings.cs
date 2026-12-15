@@ -205,6 +205,12 @@ public static partial class PortableRuntime {
         var result = w.B.Call(w.Index, w.Function.Name == "rt_str_compare_eq" ? this.CompareEqual : this.CompareOrder, a, b);
         this.ReturnConsuming(w, result, a, b);
       },
+      "rt_str_refill" => w => {
+        var handle = w.Function.Parameters[0];
+        var character = w.B.Trunc(w.Function.Parameters[1], IrType.I8);
+        this.Refill(w, handle, character);
+        w.B.Ret();
+      },
       "rt_str_chr" => w => {
         var buffer = w.Buffer(1);
         w.B.Store(w.B.Trunc(w.Function.Parameters[0], IrType.I8), buffer);
@@ -319,13 +325,17 @@ public static partial class PortableRuntime {
 
     private IrValue Filled(IrWriter w, IrValue count, IrValue character) {
       var handle = w.B.Call(IrType.Ptr, this.NewString, count);
-      var length = w.B.Load(w.Index, handle);
+      this.Refill(w, handle, character);
+      return handle;
+    }
+
+    private void Refill(IrWriter w, IrValue handle, IrValue character) {
+      var length = this.Length(w, handle);
       var i = w.Variable(w.Index, w.Ix(0));
       w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), length), () => {
         w.SetByte(Bytes(w, handle), i.Get(), character);
         i.Set(w.B.Add(i.Get(), w.Ix(1)));
       });
-      return handle;
     }
 
     private void Repeat(IrWriter w) {

@@ -146,7 +146,7 @@ public sealed class IrPassManager {
     return;
 
     void RunFunctions() {
-      foreach (var fn in module.Functions)
+      foreach (var fn in module.Functions.ToList())
         if (!fn.IsDeclaration)
           this._functionPasses.RunToFixpoint(fn, moduleAnalyses, this.FunctionFixpointIterationBudget);
     }

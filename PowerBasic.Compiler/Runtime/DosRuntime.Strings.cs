@@ -1372,6 +1372,29 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Ret();
 
+    asm.MarkLabel("rt_str_refill");
+    var refillDone = asm.DefineLabel();
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(refillDone);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DI);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.Mov(Reg.CX, this.Descriptor(Reg.BX, 2));
+    asm.Mov(Reg.AL, Reg.DL);
+    asm.Rep();
+    asm.Stosb();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
+    asm.MarkLabel(refillDone);
+    asm.Ret();
+
     this.Chr = asm.MarkLabel("rt_chr");
     asm.Push(Reg.CX);
     asm.Mov(Reg.CX, 1);

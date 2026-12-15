@@ -595,6 +595,10 @@ internal static class RuntimeAbi {
 
     // "Chr: DL=char -> AX". The IR types the code point i32; only the low byte is read, so the word
     // narrowing that puts it in DX puts it in DL
+    // Refill a private string without changing its descriptor or its allocation.
+    ["rt_str_refill"] = new("rt_str_refill",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX)], _callerSaved),
+
     ["rt_str_chr"] = new("rt_chr", [new(ArgKind.Word, Reg.DX)], _callerSaved, Result: Reg.AX),
 
     // "StrFill: CX=count, DL=char -> AX" - SPACE$ is StrFill with a blank, which is exactly what the
