@@ -89,7 +89,8 @@ public sealed record PbuRelativeFixup(
 public sealed class PbuFile {
 
   private static readonly byte[] _magic = "PBU1"u8.ToArray();
-  private const ushort _version = 2;
+  private const ushort _version = 3;
+  private const int _MAX_IR_BYTES = 64 * 1024 * 1024;
   private const ushort _oldestSupportedVersion = 1;
 
   public required string Name { get; init; }
@@ -105,6 +106,8 @@ public sealed class PbuFile {
   public List<PbuFixup> Fixups { get; } = [];
   public List<PbuFragment> Fragments { get; } = [];
   public List<PbuRelativeFixup> RelativeFixups { get; } = [];
+  /// <summary>Optional pre-optimization IR for semantic linking; native code remains authoritative.</summary>
+  public byte[] LinkTimeIr { get; set; } = [];
 
   /// <summary>FNV-1a-32 over the canonical signature string; the linker rejects mismatches.</summary>
   public static uint HashSignature(string canonicalSignature) {
@@ -119,7 +122,9 @@ public sealed class PbuFile {
   public void Write(Stream stream) {
     using var w = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
     w.Write(_magic);
-    w.Write(_version);
+    if (this.LinkTimeIr.Length > _MAX_IR_BYTES)
+      throw new InvalidDataException("link-time IR payload exceeds 64 MiB");
+    w.Write(this.LinkTimeIr.Length == 0 ? (ushort)2 : _version);
     w.Write((ushort)this.CpuFlags);
     WriteString(w, this.Name);
 
@@ -180,6 +185,11 @@ public sealed class PbuFile {
       w.Write(fixup.Condition);
       w.Write(fixup.TargetOffset);
     }
+
+    if (this.LinkTimeIr.Length != 0) {
+      w.Write((uint)this.LinkTimeIr.Length);
+      w.Write(this.LinkTimeIr);
+    }
   }
 
   public static PbuFile Read(Stream stream) {
@@ -232,6 +242,15 @@ public sealed class PbuFile {
     for (var n = 0u; n < relativeCount; ++n)
       unit.RelativeFixups.Add(new(r.ReadUInt32(), r.ReadByte(),
         (PbuRelativeFixupKind)r.ReadByte(), r.ReadByte(), r.ReadUInt32()));
+
+    if (version >= 3) {
+      var length = r.ReadUInt32();
+      if (length > _MAX_IR_BYTES || (stream.CanSeek && length > stream.Length - stream.Position))
+        throw new InvalidDataException("invalid link-time IR payload length");
+      unit.LinkTimeIr = r.ReadBytes((int)length);
+      if (unit.LinkTimeIr.Length != length)
+        throw new InvalidDataException("truncated link-time IR payload");
+    }
 
     return unit;
   }
