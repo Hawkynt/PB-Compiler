@@ -216,4 +216,35 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+  [TestCase("IF a%(i%) > 0 THEN c%(i%) = b%(i%) ELSE c%(i%) = 0")]
+  [TestCase("IF a%(i%) < 0 THEN c%(i%) = 0 ELSE c%(i%) = b%(i%)")]
+  [TestCase("IF a%(i%) = 0 THEN c%(i%) = b%(i%) ELSE c%(i%) = 0")]
+  public void Execute_GivenZeroArmSelection_ThenUsesPackedMask(string body) {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103, body: body)
+      .Replace("i% * 37 - 900", "i% - 51");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x77), Is.GreaterThan(0), "the selection must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase("<>", false)]
+  [TestCase("<=", false)]
+  [TestCase(">=", false)]
+  [TestCase(">", true)]
+  [TestCase("<=", true)]
+  public void Execute_GivenComparisonPredicate_ThenPreservesWordMask(string op, bool unsigned) {
+    string Source(string optimize) {
+      var source = Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, op, 103,
+        "c%(i%) = (a%(i%) {0} b%(i%))")
+        .Replace("i% * 101 + 7", "i% * 37 - 900 + (i% MOD 3 - 1) * 100");
+      return unsigned ? source.Replace("a%", "a??").Replace("b%", "b??") : source;
+    }
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x77), Is.GreaterThan(0), "the predicate must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
 }
