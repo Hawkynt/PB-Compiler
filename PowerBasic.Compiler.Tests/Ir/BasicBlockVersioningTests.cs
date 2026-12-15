@@ -536,6 +536,24 @@ public sealed class BasicBlockVersioningTests {
     });
   }
 
+  [TestCase(0, 0, 0)]
+  [TestCase(100, 1, 0)]
+  [TestCase(1024, 1024, 0)]
+  [TestCase(2048, 1, 0)]
+  [TestCase(1, 2048, 1)]
+  public void Branch_GivenOversizedJoin_ThenOnlyAHotProfitableContextExpandsBudget(
+      int trueCount, int falseCount, int expected) {
+    var (fn, join, whenTrue, whenFalse) = VersionableDiamond(repeatedLimit: 128, extraInstructions: 35);
+    var module = new IrModule("profiled") { Profile = new PowerBasic.Compiler.Ir.Profiling.IrProfile() };
+    module.AddFunction(fn);
+    module.Profile.RecordEdge(fn.Entry!, whenTrue, (ulong)trueCount);
+    module.Profile.RecordEdge(fn.Entry!, whenFalse, (ulong)falseCount);
+
+    Assert.That(BasicBlockVersioning.Run(fn), Is.EqualTo(expected));
+    Assert.That(join.Parent, Is.SameAs(fn), "the generic path is retained");
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [Test]
   public void Branch_GivenTheBlockExceedsTheGrowthBudget_ThenItIsNotVersioned() {
     var (fn, join, _, _) = VersionableDiamond(extraInstructions: 31);
