@@ -44,6 +44,28 @@ public sealed class OptimizationBatteryNativeTests {
   }
 
   [Test]
+  public void Assert_GivenPackedLoopAndScalarBaseline_ThenTheAssertionsObserveActualMetrics() {
+    var profile = OptimizationBatteryTarget.Parse("x86-64-avx2");
+    var packed = OptimizationBatteryNativeMetrics.Measure(
+      [0xC5, 0xFE, 0x6F, 0x03, 0xC5, 0xFD, 0xFE, 0x06, 0xC5, 0xFE, 0x7F, 0x07], profile);
+    var scalar = OptimizationBatteryNativeMetrics.Measure([0x8B, 0x03, 0x03, 0x06, 0x89, 0x07], profile);
+    Assert.Multiple(() => {
+      Assert.That(OptimizationBatteryNativeMetrics.EvaluateLoop("vectorized-loop", "", profile, packed).Ok, Is.True);
+      Assert.That(OptimizationBatteryNativeMetrics.EvaluateLoop("no-scalar-main-loop", "", profile, packed).Ok, Is.True);
+      Assert.That(OptimizationBatteryNativeMetrics.EvaluateLoop("require", "vector-width 256", profile, packed).Ok, Is.True);
+      Assert.That(OptimizationBatteryNativeMetrics.EvaluateLoop("require", "vector-width 128", profile, packed).Ok, Is.False);
+      Assert.That(OptimizationBatteryNativeMetrics.EvaluateLoop("max-loads-per-iteration", "0.25", profile, packed).Ok, Is.True);
+      Assert.That(OptimizationBatteryNativeMetrics.EvaluateLoop("max-loads-per-iteration", "0.24", profile, packed).Ok, Is.False);
+      Assert.That(OptimizationBatteryNativeMetrics.EvaluateLoop("max-loads-per-iteration", "NaN", profile, packed).Ok, Is.False);
+      Assert.That(OptimizationBatteryNativeMetrics.EvaluateLoop("estimated-throughput-better-than-unoptimized", "",
+        profile, packed, scalar).Ok, Is.True);
+      Assert.That(OptimizationBatteryNativeMetrics.EvaluateLoop("estimated-throughput-better-than-unoptimized", "",
+        profile, scalar, scalar).Ok, Is.False);
+      Assert.That(OptimizationBatteryNativeMetrics.EvaluateLoop("vectorized-loop", "", profile, scalar).Ok, Is.False);
+    });
+  }
+
+  [Test]
   public void Measure_GivenPackedOpcodeInImmediate_ThenItDoesNotCountAsVectorized() {
     var profile = OptimizationBatteryTarget.Parse("x86-64-avx2");
     var result = OptimizationBatteryNativeMetrics.Measure([0xB8, 0xC5, 0xFD, 0xFE, 0xC1], profile);
