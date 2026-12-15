@@ -96,11 +96,17 @@ public static class LookupTableElimination {
       return false;
 
     var geps = storage.Users.OfType<IrGep>().ToList();
-    foreach (var access in accesses) {
-      var replacement = Build(access.Load, access.Index, formula);
-      access.Load.ReplaceAllUsesWith(replacement);
-      access.Load.EraseFromParent();
+    // Build before removing any load: one table lookup can index another.
+    var replacements = accesses.ToDictionary(access => access.Load,
+      access => Build(access.Load, access.Index, formula));
+    foreach (var (load, replacement) in replacements) {
+      var resolved = replacement;
+      while (resolved is IrLoad previous && replacements.TryGetValue(previous, out var next))
+        resolved = next;
+      load.ReplaceAllUsesWith(resolved);
     }
+    foreach (var load in replacements.Keys)
+      load.EraseFromParent();
     foreach (var store in stores)
       store.EraseFromParent();
     foreach (var gep in geps)
@@ -270,7 +276,10 @@ public static class LookupTableElimination {
   private static bool TryInitializer(IrType type, int count, List<Access> accesses, List<IrStore> stores,
       out long[] values) {
     values = [];
-    if (stores.Count != 1 || stores[0] is not { Parent: { Parent: { } function } body } store
+    if (stores.Count != 1)
+      return false;
+    var store = stores[0];
+    if (store.Parent?.Parent is not { } function || store.Parent is not { } body
         || store.Pointer is not IrGep address || !TryElementIndex(address, type, out var offset)
         || StripWidening(offset) is not IrPhi counter
         || counter.Parent is not { } header || header.Terminator is not IrCondBr branch
