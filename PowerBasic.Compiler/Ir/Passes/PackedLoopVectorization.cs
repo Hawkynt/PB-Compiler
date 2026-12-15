@@ -213,12 +213,6 @@ public static class PackedLoopVectorization {
       start, runtimeLimit, inclusive);
   }
 
-  // Preserve only runtime loops that already qualify; other loops keep the ordinary unroll policy.
-  internal static bool IsRuntimeCandidate(IrFunction function, IrBasicBlock header, int vectorBytes)
-    => !function.HasInlineAsm && !function.HasErrorHandler
-       && Match(function, header) is { Limit: not null } loop
-       && loop.Trip >= Math.Max(MinimumTrip, vectorBytes / loop.ElementBytes);
-
   private static bool RewriteRuntime(IrModule module, IrFunction function, IrBasicBlock header, Loop loop,
       int minimumTrip) {
     var limit = loop.Limit!;
