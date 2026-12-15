@@ -79,8 +79,12 @@ handle (or reloading the same ordinary pointer-valued local/global cell)
 through private `rt_str_dup` calls. Keep the first block's evaluation prefix
 in place; only its comparison suffix may move into a verification block. Try a collision-free compact bit
 window of the literal lengths first, then of a single common byte position
-(up to the first 32 bytes). Dispatch on the same window of the runtime length
-or character. Keep the candidate's original consuming comparison and route
+(up to the first 32 bytes). If neither works, combine length with one of the
+first eight common bytes, or (for eight or more keys) combine two of those
+bytes. Try XOR with the second feature shifted left by 1–7 bits, using a
+16-bit intermediate and the same compact-window budget. Prefer single-feature
+plans; the bounded two-feature search never adds an unbounded compiler cost.
+Dispatch on the same runtime features and bit window. Keep the candidate's original consuming comparison and route
 every failed verification to the original default. Do not change chains with
 other effects after the first comparison starts, shared intermediate
 comparison blocks or default phis. No new runtime ABI
@@ -89,8 +93,9 @@ is needed: use the existing borrowed length and consuming character read.
 Given a chain of distinct keywords with a separating character, when optimized,
 then a matching input reaches its original arm, a non-member sharing that
 character still fails its full comparison, and an unmapped hash goes to the
-default. Given duplicate discriminators without another compact window,
-leave the original chain intact.
+default. Given a set requiring two character positions, use their verified combined
+hash when the set is large enough to justify two reads. Given duplicate
+discriminators without another compact window, leave the original chain intact.
 
 **Should:** Accept unconditional forwarding blocks between the loop header,
 comparison and latch; reject conditional bypasses and extra return paths.
@@ -110,7 +115,7 @@ or dependency reused.
 
 ## Still planned
 
-- Dynamic string-array searches and literal sets with no compact single-feature hash.
+- Dynamic string-array searches and literal sets with no compact bounded feature hash.
 - Record continuations spanning multiple basic blocks or carrying unrelated loop values.
 - Target-specific cycle-cost calibration of the independent data hash.
 - More general verification/fallback shapes and non-canonical search loops.
