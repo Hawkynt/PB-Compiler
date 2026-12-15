@@ -149,8 +149,14 @@ public static class Driver {
     }
 
     if (profileOutput is not null && (profilePath is not null || optimize == true || optimizeSpeed
-        || platform is not (Platform.X86_32 or Platform.X64) || dumpStage != "")) {
-      stderr.WriteLine("pbc: --profile-generate requires a Linux native executable without optimization or profile input");
+        || platform is not (Platform.X86_32 or Platform.X64 or Platform.Mos6502) || dumpStage != "")) {
+      stderr.WriteLine("pbc: --profile-generate requires a native Linux or C64 executable without optimization or profile input");
+      return 1;
+    }
+
+    if (profileOutput is not null && platform == Platform.Mos6502
+        && !Mos6502Compiler.IsProfileFileName(profileOutput)) {
+      stderr.WriteLine("pbc: --profile-generate expects a 1–16 character C64 disk file name");
       return 1;
     }
 
@@ -253,7 +259,7 @@ public static class Driver {
         case Platform.X64:
           return BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimizeSpeed, profile, profileOutput, [.. linkPaths, sourceDir], stdout, stderr);
         case Platform.Mos6502:
-          return BuildC64(model, source, dumpStage, output, optimize, optimizeSpeed, profile, [.. linkPaths, sourceDir], stdout, stderr);
+          return BuildC64(model, source, dumpStage, output, optimize, optimizeSpeed, profile, profileOutput, [.. linkPaths, sourceDir], stdout, stderr);
       }
 
       if (dumpStage == "--emit-lib") {
@@ -538,7 +544,8 @@ public static class Driver {
   /// container and has no C64 form.
   /// </summary>
   private static int BuildC64(SemanticModel model, string source, string dumpStage, string? output, bool? optimize,
-      bool optimizeSpeed, IrProfile? profile, IReadOnlyList<string> linkDirs, TextWriter stdout, TextWriter stderr) {
+      bool optimizeSpeed, IrProfile? profile, string? profileOutput,
+      IReadOnlyList<string> linkDirs, TextWriter stdout, TextWriter stderr) {
     if (dumpStage == "--emit-com" || IsComCompile(model)) {
       stderr.WriteLine("error: a COM image is a DOS container; the 6502 builds a C64 .PRG, and units, objects and libraries of IR");
       return 1;
@@ -554,9 +561,11 @@ public static class Driver {
     // a C64 has 46 KB for program and data: unless SPEED is asked for, optimize for size - and a
     // SPEED build that does not fit is built again for size, since a program that runs slower beats
     // one that does not load
-    var image = CompileC64(model, effectiveOptimize, effectiveSpeed, profile, linked, out var declined);
+    effectiveOptimize &= profileOutput is null;
+    effectiveSpeed &= profileOutput is null;
+    var image = CompileC64(model, effectiveOptimize, effectiveSpeed, profile, profileOutput, linked, out var declined);
     if (image is null && effectiveSpeed && declined is { } tooLarge && IsC64SizeDecline(tooLarge)) {
-      image = CompileC64(model, effectiveOptimize, speed: false, profile, linked, out declined);
+      image = CompileC64(model, effectiveOptimize, speed: false, profile, profileOutput, linked, out declined);
       if (image is not null)
         stderr.WriteLine($"warning: 6502: the $OPTIMIZE SPEED build does not fit a C64 ({tooLarge}); built for size instead");
     }
@@ -576,9 +585,9 @@ public static class Driver {
   /// the soft stack - again with the heap grown into it. The heap's size is only a constant the code
   /// compares against, so the second build is the first one's size with a longer heap behind it.
   /// </summary>
-  private static Mos6502Assembler.Image? CompileC64(SemanticModel model, bool optimize, bool speed, IrProfile? profile,
+  private static Mos6502Assembler.Image? CompileC64(SemanticModel model, bool optimize, bool speed, IrProfile? profile, string? profileOutput,
       IReadOnlyList<IrModule> linked, out string? declined) {
-    var image = CompileC64(model, optimize, speed, profile, linked, C64HeapBytes, out declined);
+    var image = CompileC64(model, optimize, speed, profile, profileOutput, linked, C64HeapBytes, out declined);
     if (image is null)
       return null;
     // a page kept back, in case a constant the larger heap needs encodes longer somewhere
@@ -589,26 +598,27 @@ public static class Driver {
       var smaller = C64HeapBytes + spare;
       if (smaller < C64HeapFloor)
         return Overflowed(image, out declined);
-      var tighter = CompileC64(model, optimize, speed, profile, linked, smaller, out var tighterDeclined);
+      var tighter = CompileC64(model, optimize, speed, profile, profileOutput, linked, smaller, out var tighterDeclined);
       declined = tighterDeclined;
       return tighter is not null && tighter.End <= C64Prg.MemoryTop ? tighter : Overflowed(tighter ?? image, out declined);
     }
     if (spare < 1024)
       return image;
     // the runtime counts the heap in signed 16-bit indexes, so a block's end must stay below 32 KB
-    var roomier = CompileC64(model, optimize, speed, profile, linked, Math.Min(C64HeapBytes + spare, C64HeapLimit), out var roomierDeclined);
+    var roomier = CompileC64(model, optimize, speed, profile, profileOutput, linked, Math.Min(C64HeapBytes + spare, C64HeapLimit), out var roomierDeclined);
     if (roomier is null)
       return image;
     declined = roomierDeclined;
     return roomier;
   }
 
-  private static Mos6502Assembler.Image? CompileC64(SemanticModel model, bool optimize, bool speed, IrProfile? profile,
+  private static Mos6502Assembler.Image? CompileC64(SemanticModel model, bool optimize, bool speed, IrProfile? profile, string? profileOutput,
       IReadOnlyList<IrModule> linked, int heapBytes, out string? declined) {
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = IrBackendTarget.Mos6502,
       Optimize = optimize,
       Profile = profile,
+      CollectProfile = profileOutput is not null,
       OptimizeForSpeed = speed,
       OptimizeForSize = !speed,
       RecoverIntegerArithmetic = optimize,
@@ -618,8 +628,9 @@ public static class Driver {
       LinkedModules = linked,
     }, out declined);
     // laid out against the whole address space, so a program too big is measured rather than refused
-    return compiled is null ? null
-      : Mos6502Compiler.TryCompile(compiled.Module, C64Prg.CodeOrigin, 0x10000, out declined);
+    return compiled is null ? null : profileOutput is null
+      ? Mos6502Compiler.TryCompile(compiled.Module, C64Prg.CodeOrigin, 0x10000, out declined)
+      : Mos6502Compiler.TryCompile(compiled, C64Prg.CodeOrigin, 0x10000, profileOutput, out declined);
   }
 
   /// <summary>The decline for an image past <see cref="C64Prg.MemoryTop"/>, saying how far past.</summary>
@@ -875,7 +886,7 @@ public static class Driver {
     w.WriteLine("  --optimize     enable the optimizer for any dialect");
     w.WriteLine("  --no-optimize  disable optimization even for pb36 / $OPTIMIZE SPEED");
     w.WriteLine("  --profile-use <file> load PB IR execution counts before optimization");
-    w.WriteLine("  --profile-generate <file> build an unoptimized Linux x86 training executable");
+    w.WriteLine("  --profile-generate <file> build an unoptimized Linux x86 or C64 training executable");
     w.WriteLine("  --parallel-loops opt in to O0311 for hosted C/LLVM; link runtime/pbc_parallel.c with OpenMP");
     w.WriteLine("  --dump-tokens  stop after lexing/preprocessing and list tokens");
     w.WriteLine("  --dump-ast     stop after parsing");

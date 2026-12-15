@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Profiling;
 using static PowerBasic.Compiler.Backend.Mos6502.M6502Op;
 using Zp = PowerBasic.Compiler.Backend.Mos6502.Mos6502ZeroPage;
 
@@ -35,8 +36,31 @@ public static partial class Mos6502Compiler {
   /// <summary>Compiles <paramref name="module"/> for code starting at <paramref name="origin"/>.</summary>
   public static Mos6502Assembler.Image? TryCompile(IrModule module, int origin, int memoryTop, out string? declined) {
     ArgumentNullException.ThrowIfNull(module);
+    return TryCompile(module, origin, memoryTop, null, null, out declined);
+  }
+
+  /// <summary>Emit a C64 training image collecting its original IR sites on device 8.</summary>
+  public static Mos6502Assembler.Image? TryCompile(IrBackendModule compilation, int origin, int memoryTop,
+      string profileName, out string? declined) {
+    ArgumentNullException.ThrowIfNull(compilation);
+    ArgumentNullException.ThrowIfNull(profileName);
+    if (!IsProfileFileName(profileName))
+      throw new ArgumentException("expected a 1–16 character C64 profile file name", nameof(profileName));
+    if (compilation.ProfileSites is not { } sites)
+      throw new ArgumentException("compilation did not capture profile sites", nameof(compilation));
+    return TryCompile(compilation.Module, origin, memoryTop, sites, profileName, out declined);
+  }
+
+  public static bool IsProfileFileName(string name)
+    => name is { Length: >= 1 and <= 16 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_');
+
+  private static Mos6502Assembler.Image? TryCompile(IrModule module, int origin, int memoryTop,
+      IrProfileSites? sites, string? profileName, out string? declined) {
     try {
-      var image = new ModuleGenerator(module).Generate(origin);
+      var generator = new ModuleGenerator(module);
+      if (sites is not null)
+        generator.ConfigureProfile(sites, profileName!);
+      var image = generator.Generate(origin);
       if (image.End > memoryTop) {
         declined = $"the program needs memory up to ${image.End:X4}, past the ${memoryTop:X4} available";
         return null;

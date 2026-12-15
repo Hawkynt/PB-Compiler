@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — stable IR identities, block/edge/direct-call counts, merge and versioned persistence are implemented; profile input and Linux x86 instrumentation are implemented; DOS/C64 collection and sampling remain |
+| **Status** | 🟡 Partial — stable IR identities, block/edge/direct-call counts, merge and versioned persistence are implemented; profile input and Linux x86 and C64 instrumentation are implemented; DOS collection and sampling remain |
 | **Stage** | Compiler + runtime infrastructure |
 | **IR** | ✅ `Ir/Profiling/IrProfile.cs`; blocks receive monotonic function-local `ProfileId`s when attached to an `IrFunction`, and `IrModule.Profile` is the shared consumer hook |
 | **Verified by** | `IrProfileTests` — identity stability, object-based block/edge/call lookup, deterministic round-trip persistence, saturating merge, malformed-version rejection; `ProfileInputTests` — CLI loading, diagnostics, module attachment and empty-profile parity; `NativeProfileTests` — Linux executable training, profile loading and output parity |
@@ -93,7 +93,7 @@ These are design references, not source or binary-format dependencies.
 ## Linux native instrumentation contract
 
 **Must:** `--profile-generate <file>` builds a training executable for x86-32
-or x64. Training disables discretionary optimization, captures site identities
+or x64 (C64 support is described below). Training disables discretionary optimization, captures site identities
 before runtime definition and legalization, and instruments only surviving
 original sites. Both Linux process exit paths flush a separate profile file;
 BASIC stdout and the exit code are unchanged. Generation and use are mutually
@@ -142,7 +142,7 @@ The existing runtime owns the ABI; no external implementation is imported.
 
 ## Still planned
 
-- target-runtime counter emission/flush for DOS and C64 images;
+- target-runtime counter emission/flush for DOS images;
 - sampled collection (DOS timer/PIT hook) and address-to-block mapping;
 - stale-profile structural matching after source changes
   ([O0404](O0404-stale-profile-matching.md));
