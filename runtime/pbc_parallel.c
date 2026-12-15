@@ -1,5 +1,5 @@
 /* ==========================================================================
- * pbc_parallel.c - opt-in hosted parallel-loop runtime for O0311.
+ * pbc_parallel.c - opt-in hosted parallel-loop runtime for O0311 and O0318.
  *
  * Build this file with OpenMP enabled and link it beside pbc_rt.c when code was
  * emitted with --parallel-loops, for example:
@@ -129,7 +129,7 @@ static int pbc_numa_run(int64_t first, int64_t step, int64_t trips, void *array,
   int64_t firstCount = (pageSize - (long)(base % (uintptr_t)pageSize)) / width;
   if (trips <= firstCount)
     return 0;
-  int64_t pages = 1 + (trips - firstCount - 1) / perPage + 1;
+  int64_t pages = 2 + (trips - firstCount - 1) / perPage;
   int capacity = omp_get_max_threads();
   if (pages > PBC_NUMA_MAX_PAGES || capacity <= 1 || (size_t)capacity > SIZE_MAX / sizeof(int))
     return 0;
@@ -150,8 +150,10 @@ static int pbc_numa_run(int64_t first, int64_t step, int64_t trips, void *array,
     nodes[worker] = pbc_numa_node();
 #pragma omp barrier
 #pragma omp single
-    for (int page = 0; page < pages; ++page)
-      owners[page] = pbc_numa_owner(page, (int)pages, owners[page], nodes, workers);
+    {
+      for (int page = 0; page < pages; ++page)
+        owners[page] = pbc_numa_owner(page, (int)pages, owners[page], nodes, workers);
+    }
 
     for (int page = 0; page < pages; ++page) {
       if (owners[page] != worker)
