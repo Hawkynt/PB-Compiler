@@ -540,6 +540,22 @@ public sealed class PlanarGraphicsDosBoxTests {
 
   [TestCase(13, false)]
   [TestCase(12, true)]
+  public void Circle_GivenAnArcCrossingAngleZero_WhenDrawn_ThenIncludesBothEndsAndRightHalf(
+    int mode, bool optimize) {
+    var source = $"""
+      SCREEN {mode}
+      CIRCLE (60,60),20,9,4.712389,1.5707963,.5
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(60,70);POINT(80,60);POINT(60,50);POINT(40,60);POINT(60,60)
+      PRINT #1,POINT(0);POINT(1)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize), Is.EqualTo(new[] { 9, 9, 9, 0, 0, 60, 60 }));
+  }
+
+  [TestCase(13, false)]
+  [TestCase(12, true)]
   public void Window_GivenRealCoordinates_WhenMapping_ThenUsesViewportAndAxisDirection(int mode, bool isOptimized) {
     var source = $"""
       SCREEN {mode}
