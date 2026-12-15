@@ -8,6 +8,8 @@
 # DOSBox. The programs write all observable results to RESULT.TXT (PB's PRINT
 # goes straight to video memory, so stdout capture is useless with the real
 # compiler); the two RESULT.TXT files must match byte for byte (CRLF aside).
+# A fixture containing the BASIC comment ' diff: both-optimizer-modes opts
+# into explicit optimized/unoptimized comparisons of the raw result bytes.
 #
 # Dialect batteries: tests/diff/<dialect>/*.BAS (e.g. tests/diff/pb30/) are
 # compiled with `pbc --dialect <dialect>` on our side and with the matching
@@ -268,12 +270,14 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     fi
 
     # --- our compiler: compile on host, run inside DOSBox -------------------
-    cp "$t" "build/diff/$label/ours/T.BAS"
-    rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
-    local flags=()
+    local od="build/diff/$label/ours"
+    cp "$t" "$od/T.BAS"
+    local flags=() modes=(default) mode mode_flags lane
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
-    if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
-      echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
+    # Opt-in fixtures require exact original-dialect output in BOTH optimizer
+    # modes. Keep the existing default lane for the rest of the battery.
+    if grep -Fq "' diff: both-optimizer-modes" "$t"; then
+      modes=(--no-optimize --optimize)
     fi
     {
       echo "[sdl]"
@@ -288,21 +292,49 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "echo ok > DONE.TXT"
       echo "exit"
     } > "build/diff/$label/ours.conf"
-    if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
-      echo "FAIL  $label/$name (our EXE produced no RESULT.TXT)"
-      diff_capture_failure "$diagnosticsRoot/$label/$name/direct" \
-        "build/diff/$label/ours" "build/diff/$label/ours.conf"
-      fail=1; continue
-    fi
+    for mode in "${modes[@]}"; do
+      mode_flags=()
+      lane=direct
+      if [ "$mode" != default ]; then
+        mode_flags=("$mode")
+        lane="direct-${mode#--}"
+      fi
+      rm -f "$od/RESULT.TXT" "$od/T.EXE"
+      if ! $PBC_OURS "${flags[@]}" "${mode_flags[@]}" "$od/T.BAS" -O "$od/T.EXE" > "$od/pbcout.txt" 2>&1; then
+        echo "FAIL  $label/$name ($lane compile)"
+        sed 's/^/      /' "$od/pbcout.txt"
+        fail=1
+        [ "$mode" = default ] && continue 2
+        continue
+      fi
+      if ! run_dosbox "build/diff/$label/ours.conf" "$od" || [ ! -f "$od/RESULT.TXT" ]; then
+        echo "FAIL  $label/$name ($lane EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$label/$name/$lane" "$od" "build/diff/$label/ours.conf"
+        fail=1
+        [ "$mode" = default ] && continue 2
+        continue
+      fi
 
-    # --- compare -------------------------------------------------------------
-    if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
-      echo "PASS  $label/$name (identical to genuine $label)"
-    else
-      echo "FAIL  $label/$name (output differs from genuine $label)"
-      { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
-      fail=1
-    fi
+      # The opt-in lane compares raw bytes, including CRLF and end-of-file
+      # markers. The historical default lane keeps its CR normalization.
+      if { [ "$mode" != default ] && cmp -s "build/diff/$label/real/RESULT.TXT" "$od/RESULT.TXT"; } \
+        || { [ "$mode" = default ] && diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") >/dev/null; }; then
+        if [ "$mode" = default ]; then
+          echo "PASS  $label/$name (identical to genuine $label)"
+        else
+          echo "PASS  $label/$name ($lane identical to genuine $label)"
+        fi
+      else
+        echo "FAIL  $label/$name ($lane output differs from genuine $label)"
+        if [ "$mode" = default ]; then
+          { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") || true; } | head -20 | sed 's/^/      /' || true
+        else
+          { cmp -l "build/diff/$label/real/RESULT.TXT" "$od/RESULT.TXT" || true; } | head -20 | sed 's/^/      /' || true
+        fi
+        [ "$mode" = default ] || diff_capture_failure "$diagnosticsRoot/$label/$name/$lane" "$od" "build/diff/$label/ours.conf"
+        fail=1
+      fi
+    done
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the

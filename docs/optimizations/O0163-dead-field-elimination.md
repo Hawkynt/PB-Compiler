@@ -45,9 +45,12 @@ fixed arrays of such records when the complete type group has proven accesses.
 It preserves source-level type metadata and declines unproven layouts rather
 than changing a shared or external ABI. Array indices must be protected by the
 original bounds checks or proven in range by scalar SSA range analysis; an
-unchecked out-of-range index may alias other storage and must not be rescaled. Dynamic arrays, nested or managed
+unchecked out-of-range index may alias other storage and must not be rescaled.
+Dynamic arrays, nested or managed
 fields, separately laid-out globals and record parameters remain conservative
-limitations. Independent vintage-oracle comparisons are still required.
+limitations. The `O0163.BAS` vintage differential fixtures opt into raw byte comparisons
+with both optimizer modes in the original dialect. Their execution against
+available vintage toolchains remains required.
 
 ## What it needs
 

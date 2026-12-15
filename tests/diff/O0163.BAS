@@ -1,3 +1,4 @@
+' diff: both-optimizer-modes
 ' O0163: removing the middle field must preserve element stride and live offsets.
 TYPE Particle
   x AS INTEGER
