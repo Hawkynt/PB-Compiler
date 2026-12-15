@@ -197,9 +197,9 @@ internal static class RuntimeAbi {
   // inspection establish balanced saves for the excluded registers.
   private static readonly Reg[] _callerSaved = [Reg.AX, Reg.BX, Reg.CX, Reg.DX, Reg.SI, Reg.DI];
 
-  private static Routine PackedKernel(string label) => new(label,
+  private static Routine PackedKernel(string label, bool broadcast = false) => new(label,
     [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
-     new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX)],
+     new(broadcast ? ArgKind.Word : ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX)],
     _callerSaved);
 
   // These three numeric-print entries have balanced SI/DI saves in their runtime bodies. Keeping the
@@ -465,6 +465,12 @@ internal static class RuntimeAbi {
     ["rt_packed32_and"] = PackedKernel("rt_packed32_and"),
     ["rt_packed32_or"] = PackedKernel("rt_packed32_or"),
     ["rt_packed32_xor"] = PackedKernel("rt_packed32_xor"),
+    ["rt_packed16_add_scalar"] = PackedKernel("rt_packed16_add_scalar", broadcast: true),
+    ["rt_packed16_sub_scalar"] = PackedKernel("rt_packed16_sub_scalar", broadcast: true),
+    ["rt_packed16_and_scalar"] = PackedKernel("rt_packed16_and_scalar", broadcast: true),
+    ["rt_packed16_or_scalar"] = PackedKernel("rt_packed16_or_scalar", broadcast: true),
+    ["rt_packed16_xor_scalar"] = PackedKernel("rt_packed16_xor_scalar", broadcast: true),
+    ["rt_packed16_mul_scalar"] = PackedKernel("rt_packed16_mul_scalar", broadcast: true),
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
     ["rt_packed16_and"] = PackedKernel("rt_packed16_and"),
