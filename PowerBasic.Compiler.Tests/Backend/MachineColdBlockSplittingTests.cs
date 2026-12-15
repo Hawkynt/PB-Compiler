@@ -1,5 +1,8 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Backend;
@@ -158,6 +161,43 @@ public sealed class MachineColdBlockSplittingTests {
       Assert.That(branch.EncodedLength, Is.EqualTo(padding == 0 ? 2 : allow386 ? 4 : 5));
       Assert.That(branch.Condition, Is.EqualTo((byte)Condition.Less));
       Assert.That(Cpu8086.Run(image.Image).ExitCode, Is.EqualTo(expected));
+    });
+  }
+
+  [Test]
+  public void Execute_GivenDiagnosticLoopExit_ThenAllObjectivesPreserveOutput([Values] Dialect dialect) {
+    // Line-numbered common subset, including the interpreter dialects.
+    const string source = """
+      10 S%=0
+      20 FOR I%=1 TO 4
+      30 IF I%=3 THEN GOTO 70
+      40 S%=S%+I%
+      50 GOTO 90
+      70 PRINT "COLD"
+      80 GOTO 100
+      90 NEXT I%
+      100 PRINT S%
+      110 END
+      """;
+
+    (string Output, int ExitCode) Observe(bool optimize, bool speed, bool size) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, $"{dialect} bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = speed, OptimizeSize = size };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, $"{dialect} codegen: " + string.Join("; ", generator.Errors));
+      var cpu = Cpu8086.Run(image);
+      return (cpu.Output, cpu.ExitCode);
+    }
+
+    var baseline = Observe(false, false, false);
+    Assert.Multiple(() => {
+      Assert.That(baseline.ExitCode, Is.Zero);
+      Assert.That(baseline.Output.Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "COLD", "3" }));
+      Assert.That(Observe(true, false, false), Is.EqualTo(baseline));
+      Assert.That(Observe(true, true, false), Is.EqualTo(baseline));
+      Assert.That(Observe(true, false, true), Is.EqualTo(baseline));
     });
   }
 }
