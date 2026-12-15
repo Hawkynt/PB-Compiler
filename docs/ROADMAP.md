@@ -34,11 +34,19 @@ before any back end saw it, visible in the emitted LLVM as `float 0x4050AAAAA000
 With it modelled, `rt_print_ext` / `rt_fprint_ext` are in the runtime ABI table and DIFF24.BAS agrees.
 Differential: 102 compilations, 100 agreeing, 0 disagreeing.
 
-One consequence is recorded rather than fixed. The IR-to-BASIC writer materializes every SSA value
-into a declared BASIC variable, and BASIC source cannot separate "format as SINGLE" from "the value is
-SINGLE" - giving the temporary a SINGLE type rounds it, giving it an EXT type changes the digit count.
-Only rendering the arithmetic inline, so PB types the expression from its operands as the original
-does, would be faithful. `pb36/DIFF35.BAS` is a known writer gap for that reason.
+The IR-to-BASIC writer follows the same contract (issue #612):
+
+- **Must:** Given a SINGLE or DOUBLE expression computed at f80 width, when it is printed to the
+  console or a file, render its arithmetic inline with operands of the appropriate BASIC type so
+  the formatter's digit count is preserved without rounding the intermediate value.
+- **Must:** Given a widening conversion of a stored SINGLE or DOUBLE, when the value is printed,
+  preserve the original display precision; given an explicit narrowing conversion or typed store,
+  keep that rounding boundary.
+- **Must:** Given a nested expression, preserve grouping and evaluation order. Do not duplicate
+  potentially trapping arithmetic or move it across control-flow or effectful statements.
+- **Should:** Given the fixed-point and non-dyadic FOR loops in `pb36/DIFF35.BAS`, the rendered
+  program writes the same file as the original, including the final counters and accumulated sums.
+- **Won't:** Change the IR's floating-point semantics, runtime formatters, or other back ends.
 
 ### The direct emitter holds an integral operand on the x87 stack across a CALL — eight deep and it is silently wrong
 
