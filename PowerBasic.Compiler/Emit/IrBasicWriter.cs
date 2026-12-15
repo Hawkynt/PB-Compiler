@@ -894,8 +894,21 @@ public sealed class IrBasicWriter {
       // bookkeeping around calls that are individually spelled already.
       if (callee.Name is "rt_str_free" or "rt_str_coalesce_begin" or "rt_str_coalesce_end")
         return;
-      if (this.TryStringExpression(call, callee))
+      if (callee.Name == "rt_str_refill" && call.ArgCount == 2) {
+        var target = this.Ref(call.GetOperand(1));
+        this.Line($"  {target} = STRING$(LEN({target}), ({this.Ref(call.GetOperand(2))} AND 255))");
         return;
+      }
+      if (this.TryStringExpression(call, callee)) {
+        // A refilled handle needs a real BASIC variable rather than an inlined constructor expression.
+        if (call.Users.Any(user => user is IrCall { Callee: IrFunction { Name: "rt_str_refill" } })) {
+          var expression = this.Ref(call);
+          var slot = this.Temp(IrType.Ptr);
+          this.Line($"  {slot} = {expression}");
+          this._names[call] = slot;
+        }
+        return;
+      }
       // ERROR n: the statement that raises, spelled as itself
       if (callee.Name == "rt_error") {
         this.Line($"  ERROR {this.Ref(call.Args.First())}");

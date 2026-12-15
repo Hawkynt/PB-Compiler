@@ -132,13 +132,15 @@ public static class LoopTemporaryReuse {
   private static bool TryReuseFilledString(CountedLoop loop, List<IrInstruction> body,
       List<IrCall> calls, IrBr preBranch) {
     if (loop.Header.Parent?.Module is not { } module
-        || body.FirstOrDefault(instruction => instruction is not (IrPhi or IrBr)) is not IrCall allocation
-        || !Equals(allocation.Type, IrType.Ptr))
+        || calls.FirstOrDefault() is not { } allocation
+        || !Equals(allocation.Type, IrType.Ptr)
+        || body.TakeWhile(instruction => !ReferenceEquals(instruction, allocation))
+          .Any(instruction => !IsSafeBeforeFill(instruction)))
       return false;
     var length = IsCall(allocation, "rt_str_chr", 1) ? 1
       : IsCall(allocation, "rt_str_string", 2)
-        && allocation.GetOperand(1) is IrConstantInt { Value: > 0 and <= 32750 } count
-        ? (int)count.Value : 0;
+        && TryConstantInteger(allocation.GetOperand(1), out var count) && count is > 0 and <= 32750
+        ? (int)count : 0;
     if (length == 0)
       return false;
     var characterIndex = allocation.ArgCount;
@@ -172,6 +174,8 @@ public static class LoopTemporaryReuse {
     var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
     allocation.Parent!.InsertBefore(new IrCall(IrType.Void, refill, [allocation, character]), allocation);
     allocation.SetOperand(characterIndex, IrBuilder.ConstI32(0));
+    if (allocation.ArgCount == 2)
+      allocation.SetOperand(1, IrBuilder.ConstI32(length));
     allocation.Parent!.Remove(allocation);
     loop.Preheader.InsertBefore(allocation, preBranch);
     print.Parent!.InsertBefore(new IrCall(IrType.Void, view,
@@ -180,6 +184,12 @@ public static class LoopTemporaryReuse {
     loop.Exit.InsertBefore(new IrCall(IrType.Void, free, [allocation]), exitAnchor);
     return true;
   }
+
+  private static bool IsSafeBeforeFill(IrInstruction instruction)
+    => instruction is IrPhi or IrBr
+      or IrCast { Type.IsInteger: true, Value.Type.IsInteger: true }
+      or IrBinary { Type.IsInteger: true, Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.And
+        or IrBinaryOp.Or or IrBinaryOp.Xor };
 
   private static IrFunction Declare(IrModule module, string name, IrType result, params IrType[] parameters)
     => module.FindFunction(name) ?? module.AddFunction(new IrFunction(name, result,
