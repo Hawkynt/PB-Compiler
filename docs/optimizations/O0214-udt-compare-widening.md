@@ -6,7 +6,7 @@
 | **Stage** | IR lowering + x86-16 instruction selection + DOS runtime |
 | **Source** | `Ir/IrLowering.cs` — `LowerUdtComparison`; `Semantics/PbType.cs` — `UdtType.HasDynamicStringHandles`; `Backend/InstructionSelector.cs` — `SelectRuntimeCall`; `Backend/RuntimeAbi.cs` — `WordMemoryCompare`; `Runtime/DosRuntime.Memory.cs` — `rt_memcmp_words` |
 | **Gate** | `--optimize` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Backend/BackendRuntimeCallTests.cs` — `Select_GivenRecordLayoutAndOptimization_ThenUsesTheEligibleCompareKernel`, `Select_GivenNestedHandleArray_ThenKeepsTheByteKernel`, `Execute_GivenEvenRecords_WhenFirstOrLastByteDiffers_ThenEqualityAndInequalityAgree`; `tests/diff/DIFF23.BAS` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Backend/BackendRuntimeCallTests.cs` — `Select_GivenRecordLayoutAndOptimization_ThenUsesTheEligibleCompareKernel`, `Select_GivenNestedHandleArray_ThenKeepsTheByteKernel`, `Execute_GivenEvenRecords_WhenFirstOrLastByteDiffers_ThenEqualityAndInequalityAgree`, `Runtime_GivenWordCountAndSegmentedRecords_ThenPreservesByteOrderAndSegments`; `tests/diff/DIFF23.BAS` |
 | **Split from** | [O0015](O0015-udt-zero-cost.md) (which is now the block copy) |
 
 ## What it is
