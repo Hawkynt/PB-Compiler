@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — fixed-size numeric array lifetimes and invariant borrowed string temporaries in straight-line counted loops; changing-length strings remain open |
-| **Stage** | IR middle end |
+| **Status** | 🟡 Partial — fixed-size numeric arrays in straight-line and acyclic branching counted loops; invariant and bounded fill-string temporaries reuse storage; arbitrary string producers remain open |
+| **Stage** | IR middle end and runtime |
 | **Source** | `Ir/Passes/LoopTemporaryReuse.cs` (`looptemp-reuse`); `Ir/Passes/StringByteRead.cs` (`strbyte`) |
-| **Tests** | `PowerBasic.Compiler.Tests/Ir/O0290LoopTemporaryReuseTests.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Ir/O0290LoopTemporaryReuseTests.cs`; `PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs` |
 | **Related** | [O0068](O0068-array-zero-fill-elision.md), [O0286](O0286-allocation-elimination.md), [O0009](O0009-string-temp-economy.md), [O0329](O0329-array-contraction.md) |
 
 ## The idea
@@ -28,10 +28,11 @@ following are proven:
   than once; explicit REDIM extent arithmetic is evaluated with the shared IR
   constant-folding semantics even though O0290 runs before ordinary InstCombine;
 - the iteration follows a single-entry straight-line work path (including PB's
-  separate `for.inc` latch when present); allocation and free may occupy different blocks;
+  separate `for.inc` latch when present) or an acyclic branching region with
+  allocation at the work entry and release at the latch;
 - the allocation address and all derived GEPs stay inside the allocation/free
   lifetime and are used only for direct loads/stores;
-- the work block contains no other calls, so no other allocation can get above
+- the work region contains no other calls, so no other allocation can get above
   this block in PB's topmost-only bump allocator and no callee can observe its address;
 - every load from the buffer is covered by stores from the **current** iteration.
   This last proof preserves `rt_arr_alloc`'s zero-fill semantics: bytes left by a
@@ -56,11 +57,10 @@ For fixed-size strings with changing content, numeric
 STRING$(constantPositiveLength, code) may reuse an owned handle even when code
 varies on every iteration. Allocate the exact length once before the counted
 loop; refill all bytes at the original construction point using a non-consuming
-runtime entry; leave borrowed observations in place and release at the exit.
-A single consuming PRINT may instead borrow the full known-length view, provided
-no other consumer or escape exists. Other calls are rejected except the
-non-allocating PRINT newline after the observation. Unproven fixed lengths are not candidates for preallocation; the existing
-allocator still enforces the length cap.
+runtime entry. Replace the single consuming PRINT with a borrowed full-length
+view and release at the exit, provided no other consumer or escape exists. Other calls are rejected except the
+non-allocating PRINT newline after the observation. Unproven fixed lengths are not candidates for preallocation;
+the existing allocator still enforces the length cap.
 
 Given a changing byte code and a stable positive length, when the loop prints
 the temporary, then each trip prints its own byte pattern without allocating
@@ -69,10 +69,12 @@ the header phi instead. For numeric STRING$ and SPACE$ printed directly, the
 logical length is the signed-word request clamped to zero, while the descriptor
 retains the capacity. The runtime allocates lazily and grows only when the
 request exceeds capacity, releasing the previous block before growth. Each
-PRINT borrows exactly the logical prefix, never stale trailing bytes; zero requests print no bytes; potentially negative requests are declined. The single final free releases the carried
-handle. A proven nonnegative signed-word induction request is required on all targets.
-Direct PRINT CHR$ is left to O0287's allocation-free stack promotion. This avoids
-early allocation failures and preserves the existing cap check on growth.
+PRINT borrows exactly the logical prefix, never stale trailing bytes; zero requests print no bytes; potentially negative
+requests are declined. The single final free releases the carried handle. A proven nonnegative signed-word induction request is required on all targets.
+Lazy allocation avoids early allocation failures and preserves the existing
+cap check on growth. Direct PRINT CHR$ is left to O0287's allocation-free
+stack promotion. The DOS, portable IR and hosted C runtimes implement the
+private refill and capacity helpers without changing the general string ABI.
 
 Reference: [MLIR buffer loop hoisting](https://mlir.llvm.org/docs/Passes/#-buffer-loop-hoisting);
 the implementation is original and uses PB's existing runtime ownership model.
@@ -116,9 +118,9 @@ covers one exact-trip append-builder shape without changing that ABI.
 
 - **Must:** preserve each observation in place and reject escaping uses, additional
   heap operations, external entries, early exits and unsafe motion.
-- **Should:** accept straight-line multi-block array lifetimes with current-trip
-  overwrite coverage.
-- **Could:** extend the proof to branching regions.
+- **Should:** accept straight-line and acyclic branching array lifetimes with
+  current-trip overwrite coverage.
+- **Could:** support conditional allocation and arbitrary string producers.
 - **Won't:** infer pointer widths without target data-layout information.
 
 Given an invariant private string, when the counted loop runs multiple times,
@@ -129,10 +131,11 @@ every read is covered by writes from that trip.
 
 ## What remains
 
-- Extend the matcher to conditional or branching temporary lifetimes while proving
-  allocation dominance and deallocation post-dominance over every iteration.
-- Support bounded/grow-on-demand string temporaries once their representation can
-  retain capacity independently of logical length.
+- Support conditional allocation sites that need not execute on every trip,
+  without changing allocation failure order or cleanup behavior.
+- Extend the private capacity contract beyond direct fill/PRINT to arbitrary
+  string producers (including STR$ and concatenation), and to other consumers
+  whose ownership and logical-length semantics can be proven.
 - Consider pointer-element arrays once the pass has target data-layout facts; the
   current implementation deliberately refuses pointer-width coverage proofs in
   target-neutral IR.
