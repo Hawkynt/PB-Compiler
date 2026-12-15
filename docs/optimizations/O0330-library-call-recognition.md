@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — canonical byte fill/copy loops become `memset`/`memcpy`; the wider library catalog remains planned |
+| **Status** | 🟡 Partial — bounded contiguous integer fill/copy and byte equality loops become `memset`/`memcpy`/`rt_mem_compare`; the wider library catalog remains planned |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LibraryCallRecognition.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
@@ -61,7 +61,7 @@ LOOP                         ' this is strlen
 The example above is intentionally still future work; v1 covers the byte
 fill/copy members of the catalog rather than `strlen`.
 
-## Extension contract — counted contiguous memory
+## Implemented extension — counted contiguous memory
 
 Must: given a positive, wrap-free constant counted loop, with a single
 unconditional integer load/store pair (8, 16, 32 or 64 bits), or an invariant
@@ -93,9 +93,9 @@ repository IR/runtime; no external implementation code is reused.
 
 ## Still planned
 
-- `memcmp`, `strlen`, search and math idioms.
+- Wider `memcmp` idioms (ordering and other result shapes), `strlen`, search and math idioms.
 - Overlap-aware `memmove` recognition.
-- Wider element widths/strides and less canonical loop shapes when dependence
+- Other strides and less canonical loop shapes when dependence
   and bounds proofs are available.
 - The exactness proof for each additional primitive, including empty input,
   overlap and `$ERROR BOUNDS` behaviour.
