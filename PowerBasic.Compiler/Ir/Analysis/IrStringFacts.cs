@@ -8,15 +8,19 @@ public readonly record struct IrStringFacts {
   public static readonly IrStringFacts Unknown = new(new(0, long.MaxValue), "", "");
   public static readonly IrStringFacts Empty = new(ValueRange.Of(0), "", "");
 
+  private readonly ValueRange _length;
+  private readonly string? _prefix;
+  private readonly string? _suffix;
+
   internal IrStringFacts(ValueRange length, string prefix, string suffix) {
-    this.Length = length;
-    this.KnownPrefix = prefix;
-    this.KnownSuffix = suffix;
+    this._length = length;
+    this._prefix = prefix;
+    this._suffix = suffix;
   }
 
-  public ValueRange Length { get; }
-  public string KnownPrefix { get; }
-  public string KnownSuffix { get; }
+  public ValueRange Length => this._prefix is null ? new(0, long.MaxValue) : this._length;
+  public string KnownPrefix => this._prefix ?? "";
+  public string KnownSuffix => this._suffix ?? "";
   public bool IsEmpty => this.Length.Hi == 0;
   public bool IsNonEmpty => this.Length.Lo > 0;
   public long? ExactLength => this.Length.Lo == this.Length.Hi ? this.Length.Lo : null;

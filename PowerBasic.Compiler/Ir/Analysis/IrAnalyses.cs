@@ -35,12 +35,18 @@ public static class IrAnalyses {
     new("ranges", static (function, analyses) =>
       IrRangeAnalysis.Build(function, analyses.Get(Dominators),
         function.AllInstructions.Any(static instruction => instruction is IrLoad { Type.IsInteger: true })
-          && !function.HasErrorHandler && !function.HasInlineAsm ? analyses.Get(Arrays) : null));
+          && !function.HasErrorHandler && !function.HasInlineAsm ? analyses.Get(Arrays) : null,
+        analyses.Get(StringDefinitions)));
 
   /// <summary>Reaching array element and descriptor definitions, shared with integer ranges.</summary>
   public static IrAnalysisKey<IrArrayFactAnalysis> Arrays { get; } =
     new("array-facts", static (function, analyses) => new IrArrayFactAnalysis(function,
       analyses.Get(MemorySsa), analyses.Get(PointerIdentity), analyses.Get(Dominators)));
+
+  // Range solving may consume definition-only string facts, but not the range-refined version
+  // below: that version in turn depends on the completed integer range solution.
+  internal static IrAnalysisKey<IrStringFactAnalysis> StringDefinitions { get; } =
+    new("string-definitions", static (function, _) => new IrStringFactAnalysis(function, ranges: null));
 
   /// <summary>Length and known-byte facts for owned string SSA handles.</summary>
   public static IrAnalysisKey<IrStringFactAnalysis> Strings { get; } =

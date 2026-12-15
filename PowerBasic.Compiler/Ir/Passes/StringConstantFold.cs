@@ -119,8 +119,8 @@ public static class StringConstantFold {
       var handle = facts.For(call.GetOperand(1));
       long? value = callee.Name == "rt_str_asc" ? handle.KnownByteAt(0) : handle.ExactLength;
       // ASC("") differs between runtime targets; without a known first byte do not fold it.
-      if (value is { } known && ValueRange.OfType(call.Type).Contains(known))
-        scalar.Add((call, known));
+      if (value is >= 0 and <= short.MaxValue && ValueRange.OfType(call.Type).Contains(value.Value))
+        scalar.Add((call, value.Value));
     }
     foreach (var (call, value) in scalar) {
       if (((IrFunction)call.Callee).Name != "rt_str_len_borrow")

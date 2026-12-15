@@ -61,6 +61,7 @@ public sealed class IrRangeAnalysis {
 
   private readonly IrDominators _dom;
   private readonly IrArrayFactAnalysis? _arrays;
+  private readonly IrStringFactAnalysis _strings;
   private readonly Dictionary<IrValue, ValueRange> _global = new(ReferenceEqualityComparer.Instance);
   /// <summary>Every branch fact, by the value it constrains, with the block where it starts to hold.</summary>
   private readonly Dictionary<IrValue, List<(IrBasicBlock From, IrCmpPred Pred, IrValue Against)>> _facts =
@@ -70,9 +71,10 @@ public sealed class IrRangeAnalysis {
   private readonly Dictionary<IrBasicBlock, (int Enter, int Exit)> _treeOrder = new(ReferenceEqualityComparer.Instance);
   private bool _solved;
 
-  private IrRangeAnalysis(IrDominators dom, IrArrayFactAnalysis? arrays) {
+  private IrRangeAnalysis(IrDominators dom, IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings) {
     this._dom = dom;
     this._arrays = arrays;
+    this._strings = strings;
     this.CollectFacts();
     this.Solve();
     this._solved = true;
@@ -85,9 +87,10 @@ public sealed class IrRangeAnalysis {
   }
 
   /// <summary>Builds the analysis while reusing an already computed dominator result.</summary>
-  internal static IrRangeAnalysis? Build(IrFunction fn, IrDominators? dominators, IrArrayFactAnalysis? arrays) {
+  internal static IrRangeAnalysis? Build(IrFunction fn, IrDominators? dominators,
+      IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings) {
     ArgumentNullException.ThrowIfNull(fn);
-    return fn.Entry is null || dominators is null ? null : new IrRangeAnalysis(dominators, arrays);
+    return fn.Entry is null || dominators is null ? null : new IrRangeAnalysis(dominators, arrays, strings);
   }
 
   /// <summary>The dominator tree the refinements were derived from, so a consumer need not rebuild it.</summary>
@@ -257,6 +260,8 @@ public sealed class IrRangeAnalysis {
     IrCmp => new ValueRange(0, 1),
     IrCast cast => this.EvaluateCast(cast),
     IrBinary bin => this.EvaluateBinary(bin, this.Global(bin.Lhs), this.Global(bin.Rhs)),
+    IrCall { Callee: IrFunction { IsDeclaration: true, Name: var stringName }, ArgCount: 1 } call
+      when this.StringResult(call, stringName) is { } result => result,
     IrCall { Callee: IrFunction { IsDeclaration: true, Name: var name } } when RuntimeResult(name) is { } bounded
       => bounded.Meet(ValueRange.OfType(instruction.Type)),
     // an unknown load, a call, a select over unknowns: nothing beyond the type
@@ -269,6 +274,19 @@ public sealed class IrRangeAnalysis {
   /// a truth value. Each bound is a fact about PowerBASIC's definition of the routine, so it holds for
   /// every runtime that implements it.
   /// </summary>
+  private ValueRange? StringResult(IrCall call, string name) {
+    if (name is not ("rt_str_len" or "rt_str_len_borrow" or "rt_str_asc"))
+      return null;
+    var facts = this._strings.For(call.GetOperand(1));
+    if (name == "rt_str_asc") {
+      if (facts.KnownByteAt(0) is { } first)
+        return ValueRange.Of(first);
+      return facts.IsNonEmpty ? new ValueRange(0, byte.MaxValue) : null;
+    }
+    // Both the DOS word result and the flat runtime must agree on the interval.
+    return facts.Length.Hi <= short.MaxValue ? facts.Length : null;
+  }
+
   private static ValueRange? RuntimeResult(string name) => name switch {
     "rt_inp" or "rt_freefile" or "rt_csrlin" => new ValueRange(0, byte.MaxValue),
     "rt_str_asc" => new ValueRange(-1, byte.MaxValue),

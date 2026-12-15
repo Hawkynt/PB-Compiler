@@ -41,7 +41,7 @@ public sealed class IrArrayFactAnalysis {
     if (this.Constant(lower) is not { } lo || this.Constant(extent) is not { } size
         || size <= 0 || lo > long.MaxValue - (size - 1))
       return null;
-    return new(lo, lo + size - 1);
+    return new(lo, lo + (size - 1));
   }
 
   /// <summary>Known integer element contents at the load, or the entire type range if unknown.</summary>
