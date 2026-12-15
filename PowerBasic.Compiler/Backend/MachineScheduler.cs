@@ -34,13 +34,15 @@ public static class MachineScheduler {
       MachineCombiner.Run(function, target);
       SuperoptimizedPeepholes.Run(function);
     }
-    var frameSlots = target.Optimize && target.OptimizeSpeed && MachineOptimizationState.IsMarked(function)
-      && HasBoundedFrame(function.StackSlots) ? function.StackSlots : null;
+    var independent = target.Optimize && target.OptimizeSpeed && MachineOptimizationState.IsMarked(function);
+    var frameSlots = independent && HasBoundedFrame(function.StackSlots) ? function.StackSlots : null;
+    var wordCells = independent ? target.IndependentWordCells : null;
     foreach (var block in function.Blocks)
-      ScheduleBlock(block, frameSlots);
+      ScheduleBlock(block, frameSlots, wordCells);
   }
 
-  private static void ScheduleBlock(MBlock block, IReadOnlyList<int>? frameSlots) {
+  private static void ScheduleBlock(MBlock block, IReadOnlyList<int>? frameSlots,
+      IReadOnlyDictionary<string, int>? wordCells) {
     var instrs = block.Instructions;
     var n = instrs.Count;
     while (n > 0 && instrs[n - 1].IsTerminator)
@@ -52,15 +54,15 @@ public static class MachineScheduler {
     for (var i = 0; i < n; ++i)
       keys[i] = RegisterKeys(instrs[i]);
     var ordering = WithCopyPartners(instrs, keys, n);
-    // A direct frame access implicitly reads BP. Opaque assembly or explicit frame changes
-    // invalidate the stable-frame assumption for this block.
-    var frameAccesses = frameSlots is not null && !instrs.Any(ChangesFrame)
-      ? instrs.Take(n).Select(i => FrameAccess.TryOf(i, frameSlots)).ToArray()
+    // Direct accesses implicitly read BP/SS or DS. Opaque assembly and explicit base
+    // changes invalidate the corresponding storage identities for this block.
+    var accesses = (frameSlots is not null || wordCells is not null) && !instrs.Any(ChangesMemoryBase)
+      ? instrs.Take(n).Select(i => DirectAccess.TryOf(i, frameSlots, wordCells)).ToArray()
       : null;
 
     var order = InlineAsmScheduler.ScheduleByDependency(n,
       (a, b) => Conflicts(instrs[a], ordering[a], instrs[b], ordering[b],
-        frameAccesses?[a], frameAccesses?[b]),
+        accesses?[a], accesses?[b]),
       i => instrs[i].Effect.ReadsMemory || instrs[i].Effect.WritesMemory);
     if (order == null)
       return;
@@ -181,7 +183,7 @@ public static class MachineScheduler {
   // a < b in program order: does b depend on a (so their order must be preserved)?
   private static bool Conflicts(MInstr a, (HashSet<int> Reads, HashSet<int> Writes) ka,
                                 MInstr b, (HashSet<int> Reads, HashSet<int> Writes) kb,
-                                FrameAccess? frameA, FrameAccess? frameB) {
+                                DirectAccess? accessA, DirectAccess? accessB) {
     // A CALL is a barrier. Nothing is gained by moving work across one on this target - there is no
     // renaming to hide a latency behind - and something is lost: hoisting a value's definition above a
     // call stretches its live range across the whole caller-saved file, which is precisely what the
@@ -204,12 +206,12 @@ public static class MachineScheduler {
     if ((a.Effect.WritesFlags && (b.Effect.ReadsFlags || b.Effect.WritesFlags))
         || a.Effect.ReadsFlags && b.Effect.WritesFlags)
       return true;
-    // Memory writes order every other access unless both are proven disjoint direct frame cells.
+    // Memory writes order every other access unless both are proven disjoint direct cells.
     var aMem = a.Effect.ReadsMemory || a.Effect.WritesMemory;
     var bMem = b.Effect.ReadsMemory || b.Effect.WritesMemory;
     if (!(a.Effect.WritesMemory && bMem) && !(aMem && b.Effect.WritesMemory))
       return false;
-    return frameA is not { } left || frameB is not { } right || left.Overlaps(right);
+    return accessA is not { } left || accessB is not { } right || left.MayAlias(right);
   }
 
   // A 16-bit frame must not wrap; each declared slot is rounded up to a word at emission.
@@ -225,28 +227,33 @@ public static class MachineScheduler {
     return true;
   }
 
-  private static bool ChangesFrame(MInstr instruction) {
+  private static bool ChangesMemoryBase(MInstr instruction) {
     if (instruction.Opcode == MOpcode.InlineAsm)
       return true;
     return instruction.Effect.WrittenRegs.Any(i => instruction.Operands[i] is MOperand.Register {
-      Reg: { IsVirtual: false, Physical: Asm.Reg.BP or Asm.Reg.SP or Asm.Reg.EBP or Asm.Reg.ESP or Asm.Reg.SS }
-    }) || instruction.Clobbers.Any(r => r is Asm.Reg.BP or Asm.Reg.SP or Asm.Reg.EBP or Asm.Reg.ESP or Asm.Reg.SS);
+      Reg: { IsVirtual: false, Physical: Asm.Reg.BP or Asm.Reg.SP or Asm.Reg.EBP or Asm.Reg.ESP or Asm.Reg.SS or Asm.Reg.DS }
+    }) || instruction.Clobbers.Any(r => r is Asm.Reg.BP or Asm.Reg.SP or Asm.Reg.EBP or Asm.Reg.ESP or Asm.Reg.SS or Asm.Reg.DS);
   }
 
-  /// <summary>A bounded, direct frame access; unknown or multi-slot accesses retain memory ordering.</summary>
-  private readonly record struct FrameAccess(int Slot, int Start, int End) {
-    public static FrameAccess? TryOf(MInstr instruction, IReadOnlyList<int> slots) {
-      // Only a plain MOV between a virtual register and a stack slot has no hidden memory access.
+  /// <summary>A bounded direct access backed by frame layout or codegen-proven global identity.</summary>
+  private readonly record struct DirectAccess(bool IsFrame, int Identity, int Start, int End) {
+    public static DirectAccess? TryOf(MInstr instruction, IReadOnlyList<int>? slots,
+        IReadOnlyDictionary<string, int>? wordCells) {
+      // Only a plain MOV between a virtual register and a direct cell has no hidden memory access.
       if (instruction.Opcode != MOpcode.Mov || instruction.Clobbers.Count != 0)
         return null;
-      var slot = instruction.Operands switch {
-        [MOperand.Register { Reg.IsVirtual: true }, MOperand.StackSlot source]
+      var operand = instruction.Operands switch {
+        [MOperand.Register { Reg.IsVirtual: true }, var source]
           when instruction.Effect.ReadsMemory && !instruction.Effect.WritesMemory => source,
-        [MOperand.StackSlot destination, MOperand.Register { Reg.IsVirtual: true }]
+        [var destination, MOperand.Register { Reg.IsVirtual: true }]
           when instruction.Effect.WritesMemory && !instruction.Effect.ReadsMemory => destination,
         _ => null
       };
-      if (slot is null || slot.Index < 0 || slot.Index >= slots.Count || slot.Disp < 0)
+      if (operand is MOperand.DataCell { Size: MRegSize.Word, Disp: 0 } cell
+          && wordCells is not null && wordCells.TryGetValue(cell.Name, out var identity))
+        return new(false, identity, 0, 2);
+      if (operand is not MOperand.StackSlot slot || slots is null
+          || slot.Index < 0 || slot.Index >= slots.Count || slot.Disp < 0)
         return null;
       var bytes = slot.Size switch {
         MRegSize.Byte => 1,
@@ -256,11 +263,13 @@ public static class MachineScheduler {
       };
       if (bytes == 0 || slot.Disp > slots[slot.Index] - bytes)
         return null;
-      return new(slot.Index, slot.Disp, slot.Disp + bytes);
+      return new(true, slot.Index, slot.Disp, slot.Disp + bytes);
     }
 
-    public bool Overlaps(FrameAccess other)
-      => this.Slot == other.Slot && this.Start < other.End && other.Start < this.End;
+    // Frame and data identities belong to different layout domains; do not infer cross-domain aliasing.
+    public bool MayAlias(DirectAccess other)
+      => this.IsFrame != other.IsFrame
+        || this.Identity == other.Identity && this.Start < other.End && other.Start < this.End;
   }
 
   private static bool UsesX87(MInstr instruction) {

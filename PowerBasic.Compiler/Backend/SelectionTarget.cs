@@ -18,6 +18,10 @@ public readonly record struct SelectionTarget(
   int CpuLevel = 86,
   MachineTargetFamily TargetFamily = MachineTargetFamily.X86_16) {
 
+  /// <summary>Codegen-proven ordinary word cells, keyed by IR name and sharing an identity when
+  /// names resolve to the same storage. Null means no global alias proof is available.</summary>
+  public IReadOnlyDictionary<string, int>? IndependentWordCells { get; init; }
+
   /// <summary>Whether 80186 instructions may be selected.</summary>
   public bool Cpu186OrLater => this.CpuLevel >= 186;
 
