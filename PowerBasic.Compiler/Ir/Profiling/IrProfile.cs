@@ -19,7 +19,7 @@ public readonly record struct IrProfileCallKey(string CallerName, int BlockId, i
 /// policy-free: it records what ran, while inlining, layout, register allocation and other consumers
 /// decide independently what a given count is worth.
 /// </summary>
-public sealed class IrProfile {
+public sealed partial class IrProfile {
 
   public const string FormatName = "pb-ir-profile";
   public const int CurrentVersion = 1;
@@ -114,6 +114,8 @@ public sealed class IrProfile {
   /// <summary>Merges another training run into this one, saturating counters on overflow.</summary>
   public void Merge(IrProfile other) {
     ArgumentNullException.ThrowIfNull(other);
+    if (!SameStructure(this._structure, other._structure))
+      throw new ArgumentException("profiles must have identical structural manifests to merge", nameof(other));
     foreach (var (key, count) in other._blockCounts)
       this.AddBlockCount(key.FunctionName, key.BlockId, count);
     foreach (var (key, count) in other._edgeCounts)
@@ -132,6 +134,16 @@ public sealed class IrProfile {
     writer.WriteStartObject();
     writer.WriteString("format", FormatName);
     writer.WriteNumber("version", CurrentVersion);
+    if (this._structure is { } structure) {
+      writer.WriteStartArray("structure");
+      foreach (var (function, fingerprint) in structure.OrderBy(entry => entry.Key, StringComparer.Ordinal)) {
+        writer.WriteStartObject();
+        writer.WriteString("function", function);
+        writer.WriteString("fingerprint", fingerprint);
+        writer.WriteEndObject();
+      }
+      writer.WriteEndArray();
+    }
 
     writer.WriteStartArray("blocks");
     foreach (var (key, count) in this._blockCounts
@@ -203,6 +215,16 @@ public sealed class IrProfile {
         throw new InvalidDataException($"unsupported PB IR profile version {version}");
 
       var profile = new IrProfile();
+      if (root.TryGetProperty("structure", out _)) {
+        profile._structure = new(StringComparer.Ordinal);
+        foreach (var entry in ReadArray(root, "structure")) {
+          var name = ReadString(entry, "function");
+          var fingerprint = ReadString(entry, "fingerprint");
+          if (fingerprint.Length != 64 || !fingerprint.All(char.IsAsciiHexDigit)
+              || !profile._structure.TryAdd(name, fingerprint))
+            throw new InvalidDataException("invalid or duplicate profile structure entry");
+        }
+      }
       foreach (var entry in ReadArray(root, "blocks")) {
         var key = new IrProfileBlockKey(ReadString(entry, "function"), ReadNonNegativeInt32(entry, "id"));
         var count = ReadUInt64(entry, "count");
