@@ -165,4 +165,101 @@ public sealed class AllocationSiteAliasTests {
       Assert.That(sites.AreDistinctObjects(first, second), Is.False);
     });
   }
+
+  [Test]
+  public void ArrayFacts_SkipStoreToSeparateLiveAllocation() {
+    var function = new IrFunction("f", IrType.Void);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var other = Allocate(builder);
+    var target = Allocate(builder);
+    builder.Store(new IrConstantInt(IrType.I16, 42), other);
+    var load = builder.Load(IrType.I16, target);
+    builder.Ret();
+
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Arrays);
+
+    Assert.That(facts.ElementRange(load), Is.EqualTo(ValueRange.Of(0)));
+  }
+
+  [Test]
+  public void UnknownIndexAndPointerElementWidths_RequireBoundsInTheRightUnits() {
+    var index = new IrArgument(IrType.I32, 0, "index");
+    var function = new IrFunction("f", IrType.Void, [index]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var allocator = new IrFunction("rt_arr_alloc_ptr", IrType.FarPtr,
+      [new IrArgument(IrType.I32, 0, "count")]);
+    var first = builder.Call(IrType.FarPtr, allocator, IrBuilder.ConstI32(4));
+    var second = builder.Call(IrType.FarPtr, allocator, IrBuilder.ConstI32(4));
+    var last = builder.Gep(first, IrBuilder.ConstI32(3), IrType.Ptr);
+    var pastEnd = builder.Gep(first, IrBuilder.ConstI32(4), IrType.Ptr);
+    var dynamic = builder.Gep(first, index, IrType.Ptr);
+    var byteOffset = builder.Gep(first, IrBuilder.ConstI32(1));
+    builder.Ret();
+
+    var sites = Analyze(function);
+    Assert.Multiple(() => {
+      Assert.That(sites.AreDisjointAccesses(last, IrType.Ptr, second, IrType.Ptr), Is.True);
+      Assert.That(sites.AreDisjointAccesses(pastEnd, IrType.Ptr, second, IrType.Ptr), Is.False);
+      Assert.That(sites.AreDisjointAccesses(dynamic, IrType.Ptr, second, IrType.Ptr), Is.False);
+      Assert.That(sites.AreDisjointAccesses(byteOffset, IrType.Ptr, second, IrType.Ptr), Is.False);
+      Assert.That(sites.AreDisjointAccesses(last, IrType.I16, second, IrType.I16), Is.False);
+    });
+  }
+
+  [Test]
+  public void FreedAndReallocatedSites_CannotProveDisjointnessFromStaleCopies() {
+    var function = new IrFunction("f", IrType.Void);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var first = Allocate(builder);
+    var free = new IrFunction("rt_arr_free", IrType.Void,
+      [new IrArgument(IrType.FarPtr, 0, "array"), new IrArgument(IrType.I32, 1, "bytes")]);
+    builder.Call(IrType.Void, free, first, IrBuilder.ConstI32(16));
+    var second = Allocate(builder);
+    var third = Allocate(builder);
+    builder.Ret();
+
+    var sites = Analyze(function);
+    Assert.Multiple(() => {
+      Assert.That(sites.AreDistinctObjects(first, second), Is.False);
+      Assert.That(sites.AreDistinctObjects(second, third), Is.True);
+    });
+  }
+
+  [Test]
+  public void StringDupOfNonemptyHandle_IsFreshButEmptyLiteralIsNot() {
+    var function = new IrFunction("f", IrType.Void);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var first = String(builder);
+    var duplicate = builder.Call(IrType.Ptr, new IrFunction("rt_str_dup", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0, "source")]), first);
+    var empty = builder.Call(IrType.Ptr, new IrFunction("rt_str_space", IrType.Ptr,
+      [new IrArgument(IrType.I32, 0, "count")]), IrBuilder.ConstI32(0));
+    builder.Ret();
+
+    var sites = Analyze(function);
+    Assert.Multiple(() => {
+      Assert.That(sites.AreDistinctObjects(first, duplicate), Is.True);
+      Assert.That(sites.AreDistinctObjects(empty, duplicate), Is.False);
+    });
+  }
+
+  [Test]
+  public void RawPointerWriteAndForgedAllocatorSignature_AreNotFreshnessProofs() {
+    var address = new IrArgument(IrType.Ptr, 0, "address");
+    var function = new IrFunction("f", IrType.Void, [address]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var first = Allocate(builder);
+    var second = Allocate(builder);
+    builder.Store(new IrConstantInt(IrType.I16, 42), address);
+    builder.Ret();
+    Assert.That(Analyze(function).AreDistinctObjects(first, second), Is.False);
+
+    var invalid = new IrFunction("g", IrType.Void);
+    var ib = new IrBuilder(invalid.CreateBlock("entry"));
+    var forged = ib.Call(IrType.FarPtr, new IrFunction("rt_arr_alloc", IrType.FarPtr,
+      [new IrArgument(IrType.I16, 0, "bytes")]), new IrConstantInt(IrType.I16, 16));
+    var real = Allocate(ib);
+    ib.Ret();
+    Assert.That(Analyze(invalid).AreDistinctObjects(forged, real), Is.False);
+  }
 }
