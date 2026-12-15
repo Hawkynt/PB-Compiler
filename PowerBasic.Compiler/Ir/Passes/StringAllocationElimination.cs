@@ -123,7 +123,8 @@ public static class StringAllocationElimination {
     length = 0;
     // Bound recursion even for adversarially deep expression trees.
     if (depth >= 64 || value is not IrCall { Callee: IrFunction { IsDeclaration: true } callee } call
-        || !ReferenceEquals(call.Parent, block) || !call.Type.IsPointer || call.Users.Count != 1)
+        || !ReferenceEquals(call.Parent, block) || !call.Type.IsPointer || call.Users.Count != 1
+        || producers.Contains(call))
       return false;
 
     switch (callee.Name) {
@@ -147,7 +148,7 @@ public static class StringAllocationElimination {
           return false;
         break;
       case "rt_str_concat_n" when call.ArgCount >= 3
-        && call.GetOperand(1) is IrConstantInt count && count.Value == call.ArgCount - 1:
+        && call.GetOperand(1) is IrConstantInt arity && arity.Value == call.ArgCount - 1:
         if (!TryAddPieces(call, block, producers, depth, 2, out length))
           return false;
         break;
