@@ -50,8 +50,9 @@ public sealed class StringLoweringTests {
   }
 
   [Test]
-  public void StringComparison_LowersToRuntimeCompare() {
-    var module = LowerOptimized("a$ = \"x\"\nIF a$ = \"x\" THEN\n PRINT \"yes\"\nEND IF\nEND");
+  public void StringComparison_GivenUnknownContents_LowersToRuntimeCompare() {
+    // INP is a device observation: the character is not statically known even if its length is.
+    var module = LowerOptimized("a$ = CHR$(INP(&H60))\nIF a$ = \"x\" THEN\n PRINT \"yes\"\nEND IF\nEND");
 
     Assert.That(module, Is.Not.Null);
     Assert.That(IrVerifier.Verify(module!), Is.Empty);
@@ -61,6 +62,21 @@ public sealed class StringLoweringTests {
     // reading a byte. An ordering comparison keeps rt_str_compare (SelectLoweringTests pins that).
     Assert.That(text, Does.Contain("call i32 @rt_str_compare_eq(ptr"));
     Assert.That(text, Does.Contain("icmp eq i32"));
+  }
+
+  [Test]
+  public void StringComparison_GivenKnownEqualContents_FoldsToTrueBranch() {
+    var module = LowerOptimized("a$ = \"x\"\nIF a$ = \"x\" THEN\n PRINT \"yes\"\nEND IF\nEND");
+
+    Assert.That(module, Is.Not.Null);
+    Assert.That(IrVerifier.Verify(module!), Is.Empty);
+    var text = LlvmEmitter.Emit(module!);
+    Assert.Multiple(() => {
+      Assert.That(text, Does.Not.Contain("call i32 @rt_str_compare"));
+      Assert.That(text, Does.Not.Contain("br i1"));
+      Assert.That(text, Does.Contain("call void @rt_print_str("));
+      Assert.That(text, Does.Contain("c\"yes\""));
+    });
   }
 
   [Test]
