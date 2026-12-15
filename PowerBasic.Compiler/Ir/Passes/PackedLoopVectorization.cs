@@ -65,9 +65,16 @@ public static partial class PackedLoopVectorization {
         || loop.Trip < Math.Max(MinimumTrip, lanes))
       return false;
 
+    var parameters = new List<IrArgument> {
+      new(IrType.Ptr, 0, "c"), new(IrType.Ptr, 1, "a"), new(IrType.Ptr, 2, "b"),
+    };
+    if (loop.Arms is not null) {
+      parameters.Add(new(IrType.Ptr, 3, "t"));
+      parameters.Add(new(IrType.Ptr, 4, "f"));
+    }
+    parameters.Add(new(IrType.I16, parameters.Count, "n"));
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
-      [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
-       new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
+      parameters.ToArray()));
     var preheader = loop.Preheader;
     var jump = preheader.Terminator!;
     IrValue Start(IrValue basePtr, long offset) {
@@ -78,8 +85,13 @@ public static partial class PackedLoopVectorization {
     var destination = Start(loop.C.Base, loop.C.Offset);
     var left = Start(loop.A.Base, loop.A.Offset);
     var right = Start(loop.B.Base, loop.B.Offset);
-    preheader.InsertBefore(new IrCall(IrType.Void, kernel,
-      [destination, left, right, new IrConstantInt(IrType.I16, loop.Trip)]), jump);
+    var arguments = new List<IrValue> { destination, left, right };
+    if (loop.Arms is { } arms) {
+      arguments.Add(Start(arms.True.Base, arms.True.Offset));
+      arguments.Add(Start(arms.False.Base, arms.False.Offset));
+    }
+    arguments.Add(new IrConstantInt(IrType.I16, loop.Trip));
+    preheader.InsertBefore(new IrCall(IrType.Void, kernel, arguments.ToArray()), jump);
 
     // leave by the exit, carrying the counter's final value to anyone who reads it after the loop
     var exitValue = new IrConstantInt(loop.Counter.Type, loop.ExitValue);
@@ -103,8 +115,10 @@ public static partial class PackedLoopVectorization {
 
   private sealed record Element(IrValue Base, long Offset);
 
+  private sealed record BlendArms(Element True, Element False);
+
   private sealed record Loop(IrBasicBlock Preheader, IReadOnlyList<IrBasicBlock> Bodies, IrBasicBlock Exit, IrPhi Counter,
-    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B);
+    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B, BlendArms? Arms = null);
 
   private static Loop? Match(IrFunction function, IrBasicBlock header) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
@@ -161,7 +175,8 @@ public static partial class PackedLoopVectorization {
       if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, counter)))
         return null;
     }
-    if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
+    if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right)
+          && !ReferenceEquals(load, packed.IfTrue) && !ReferenceEquals(load, packed.IfFalse))
         || left.Type is not { IsInteger: true, Bits: 16 } || right.Type is not { IsInteger: true, Bits: 16 })
       return null;
     Element? Address(IrValue pointer) => packed.RequiresProof
@@ -179,7 +194,16 @@ public static partial class PackedLoopVectorization {
     if (packed.RequiresProof && (OverlapsShifted(c, a, trip) || OverlapsShifted(c, b, trip)))
       return null;
 
-    return new(preheader, [body], exit, counter, trip, last + 1, packed.Kernel, c, a, b);
+    BlendArms? arms = null;
+    if (packed.IfTrue is not null) {
+      if (packed.IfTrue is not IrLoad { IsDeviceRead: false, Type: { IsInteger: true, Bits: 16 } } t
+          || packed.IfFalse is not IrLoad { IsDeviceRead: false, Type: { IsInteger: true, Bits: 16 } } f
+          || Address(t.Pointer) is not { } trueElement || Address(f.Pointer) is not { } falseElement
+          || OverlapsShifted(c, trueElement, trip) || OverlapsShifted(c, falseElement, trip))
+        return null;
+      arms = new(trueElement, falseElement);
+    }
+    return new(preheader, [body], exit, counter, trip, last + 1, packed.Kernel, c, a, b, arms);
   }
 
   /// <summary>Recognizes a signed-word min/max or in-place absolute-value diamond.</summary>
@@ -228,8 +252,8 @@ public static partial class PackedLoopVectorization {
     if (ConditionalElements(bodies, counter, start, trip, choice, comparison, falseArm) is not { } elements
         || bound.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
-    var (kernel, c, a, b) = elements;
-    return new(preheader, bodies, branch.IfFalse, counter, trip, last + 1, kernel, c, a, b);
+    var (kernel, c, a, b, arms) = elements;
+    return new(preheader, bodies, branch.IfFalse, counter, trip, last + 1, kernel, c, a, b, arms);
   }
 
   private static IrCmp? SourceComparison(IrValue value) => value switch {
@@ -239,7 +263,7 @@ public static partial class PackedLoopVectorization {
     _ => null,
   };
 
-  private sealed record ConditionalOperation(string Kernel, Element C, Element A, Element B);
+  private sealed record ConditionalOperation(string Kernel, Element C, Element A, Element B, BlendArms? Arms = null);
 
   private static ConditionalOperation? ConditionalElements(IrBasicBlock[] bodies, IrPhi counter, long start, long trip,
       IrCondBr choice, IrCmp comparison, IrBasicBlock? falseArm) {
@@ -263,11 +287,14 @@ public static partial class PackedLoopVectorization {
     else if (onFalse is not null && comparison.Rhs is IrLoad right
         && At(right.Pointer) is { } b && At(onFalse.Pointer) == c
         && onTrue.Value is IrLoad trueValue && onFalse.Value is IrLoad falseValue
-        && At(trueValue.Pointer) is { } t && At(falseValue.Pointer) is { } f
-        && (t == a && f == b || t == b && f == a)
-        && MinMaxKernel(comparison.Pred, t == a) is { } minMax)
-      operation = new(minMax, c, a, b);
-    if (operation is null || OverlapsShifted(c, a, trip) || OverlapsShifted(c, operation.B, trip))
+        && At(trueValue.Pointer) is { } t && At(falseValue.Pointer) is { } f) {
+      if ((t == a && f == b || t == b && f == a) && MinMaxKernel(comparison.Pred, t == a) is { } minMax)
+        operation = new(minMax, c, a, b);
+      else if (BlendKernel(comparison.Pred) is { } blend)
+        operation = new(blend, c, a, b, new(t, f));
+    }
+    if (operation is null || OverlapsShifted(c, a, trip) || OverlapsShifted(c, operation.B, trip)
+        || operation.Arms is { } arms && (OverlapsShifted(c, arms.True, trip) || OverlapsShifted(c, arms.False, trip)))
       return null;
     return IsPureConditional(bodies, counter, choice, comparison, onTrue, onFalse, operation, At) ? operation : null;
   }
@@ -285,7 +312,8 @@ public static partial class PackedLoopVectorization {
       }
       if (instruction is IrLoad load) {
         if (load.IsDeviceRead || load.Type is not { IsInteger: true, Bits: 16 }
-            || at(load.Pointer) is not { } location || location != operation.A && location != operation.B)
+            || at(load.Pointer) is not { } location || location != operation.A && location != operation.B
+              && location != operation.Arms?.True && location != operation.Arms?.False)
           return false;
       } else if (instruction is not (IrGep or IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc }
           or IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl })
@@ -414,7 +442,8 @@ public static partial class PackedLoopVectorization {
     return true;
   }
 
-  private sealed record PackedOperation(string Kernel, IrValue Left, IrValue Right, bool RequiresProof);
+  private sealed record PackedOperation(string Kernel, IrValue Left, IrValue Right, bool RequiresProof,
+    IrValue? IfTrue = null, IrValue? IfFalse = null);
 
   private static PackedOperation? MatchOperation(IrValue value) {
     if (value is IrBinary { Op: IrBinaryOp.Sub, Lhs: IrBinary { Op: IrBinaryOp.Xor } inverted,
@@ -429,6 +458,8 @@ public static partial class PackedLoopVectorization {
           || ReferenceEquals(select.IfTrue, condition.Rhs) && ReferenceEquals(select.IfFalse, condition.Lhs))
           && MinMaxKernel(condition.Pred, ReferenceEquals(select.IfTrue, condition.Lhs)) is { } minMax)
         return new(minMax, condition.Lhs, condition.Rhs, true);
+      if (BlendKernel(condition.Pred) is { } blend && select.IfTrue is IrLoad && select.IfFalse is IrLoad)
+        return new(blend, condition.Lhs, condition.Rhs, true, select.IfTrue, select.IfFalse);
     }
     if (value is IrBinary binary && KernelFor(binary.Op) is { } arithmetic)
       return new(arithmetic, binary.Lhs, binary.Rhs, false);
@@ -449,6 +480,20 @@ public static partial class PackedLoopVectorization {
       _ => null,
     };
   }
+
+  private static string? BlendKernel(IrCmpPred predicate) => predicate switch {
+    IrCmpPred.Eq => "rt_packed16_blend_eq",
+    IrCmpPred.Ne => "rt_packed16_blend_ne",
+    IrCmpPred.Sgt => "rt_packed16_blend_gt",
+    IrCmpPred.Sge => "rt_packed16_blend_ge",
+    IrCmpPred.Slt => "rt_packed16_blend_lt",
+    IrCmpPred.Sle => "rt_packed16_blend_le",
+    IrCmpPred.Ugt => "rt_packed16_blend_ugt",
+    IrCmpPred.Uge => "rt_packed16_blend_uge",
+    IrCmpPred.Ult => "rt_packed16_blend_ult",
+    IrCmpPred.Ule => "rt_packed16_blend_ule",
+    _ => null,
+  };
 
   private static string? MinMaxKernel(IrCmpPred predicate, bool trueIsLeft) {
     var signed = predicate is IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle;

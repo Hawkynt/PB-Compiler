@@ -202,6 +202,11 @@ internal static class RuntimeAbi {
      new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX)],
     _callerSaved);
 
+  private static Routine PackedBlendKernel(string label) => new(label,
+    [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX), new(ArgKind.NearPointer, Reg.SI),
+     new(ArgKind.NearPointer, Reg.AX), new(ArgKind.NearPointer, Reg.DX), new(ArgKind.Word, Reg.CX)],
+    _callerSaved);
+
   // These three numeric-print entries have balanced SI/DI saves in their runtime bodies. Keeping the
   // arithmetic registers conservative while exposing that verified index-register preservation is
   // what lets an optimized 386 loop retain an ESI counter and EDI accumulator across PRINT.
@@ -466,6 +471,16 @@ internal static class RuntimeAbi {
     ["rt_packed16_min"] = PackedKernel("rt_packed16_min"),
     ["rt_packed16_max"] = PackedKernel("rt_packed16_max"),
     ["rt_packed16_abs"] = PackedKernel("rt_packed16_abs"),
+    ["rt_packed16_blend_eq"] = PackedBlendKernel("rt_packed16_blend_eq"),
+    ["rt_packed16_blend_ne"] = PackedBlendKernel("rt_packed16_blend_ne"),
+    ["rt_packed16_blend_gt"] = PackedBlendKernel("rt_packed16_blend_gt"),
+    ["rt_packed16_blend_ge"] = PackedBlendKernel("rt_packed16_blend_ge"),
+    ["rt_packed16_blend_lt"] = PackedBlendKernel("rt_packed16_blend_lt"),
+    ["rt_packed16_blend_le"] = PackedBlendKernel("rt_packed16_blend_le"),
+    ["rt_packed16_blend_ugt"] = PackedBlendKernel("rt_packed16_blend_ugt"),
+    ["rt_packed16_blend_uge"] = PackedBlendKernel("rt_packed16_blend_uge"),
+    ["rt_packed16_blend_ult"] = PackedBlendKernel("rt_packed16_blend_ult"),
+    ["rt_packed16_blend_ule"] = PackedBlendKernel("rt_packed16_blend_ule"),
     ["rt_packed16_ne"] = PackedKernel("rt_packed16_ne"),
     ["rt_packed16_le"] = PackedKernel("rt_packed16_le"),
     ["rt_packed16_ge"] = PackedKernel("rt_packed16_ge"),
