@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — guarded bounds-check versioning for canonical signed unit-step loops |
+| **Status** | 🟡 Partial — combined guarded specialization; full consumer/oracle validation pending |
 | **Stage** | Mid-end |
 | **IR** | ✅ `Ir/Passes/LoopVersioning.cs`, in `IrPassManager.Standard()` after LICM/unswitch and before DCE |
 | **Verified by** | `LoopVersioningTests`, `IrPassObservableEquivalenceTests` |
@@ -21,40 +21,24 @@ loop, specialize the clone, and branch to one version or the other — while GCC
 vectorizer documentation describes runtime alignment/dependence tests selecting
 optimized and unoptimized loop versions.
 
-## Implemented IR slice
+## Requirements and implementation
 
-The first O0306 slice versions `$ERROR BOUNDS ON` checks emitted by
-`IrLowering.RaiseWhen` for a narrow shape that can be proved exactly:
+- **Must:** preserve the original loop and all its checks as the fallback; select a clone with a single combined guard.
+- **Must:** prove generated Error 9 and Error 6 predicates over the entire induction interval, including the original signed width of every intermediate affine operation. Treat invariant SSA values as already evaluated, not as mathematical expressions to recompute.
+- **Must:** accept only the exact generated signed overflow predicate, not a source Error 6 condition or a predicate which merely depends on arithmetic.
+- **Must:** require nonzero step and a conservative no-wrap termination bound; preserve SSA exit values and observable errors.
+- **Must:** use half-open disjoint byte ranges and alignment predicates for supported near-pointer accesses. Only the fast clone receives memory facts.
+- **Should:** accept affine subscripts and non-unit or runtime signed strides when their guard is representable.
+- **Could:** refine conservative endpoint or duplication budgets in a later optimization.
+- **Won't:** speculate through error handlers, inline assembly, unsupported types or CFGs, or unproved checks.
 
-- signed integer `FOR` loops with inclusive `<=` / `>=` tests,
-- unit steps (`+1` or `-1`),
-- one structural loop exit and no external entry into the body,
-- bounds checks whose subscript is the induction variable itself or a direct signed
-  widening of it,
-- invariant lower/upper bounds,
-- a bounded duplication budget.
+## Observable behavior
 
-For every qualifying Error 9 check, the pass derives the endpoint that represents the
-minimum or maximum subscript over the whole loop. All endpoint predicates are combined
-into one preheader guard. An additional no-wrap predicate excludes inclusive loops that
-would have to increment past the signed maximum/minimum before terminating.
-
-The original loop body and its Error 9 checks remain the fallback. `IrCloner` creates a
-second loop, and only the cloned bounds branches are specialized to false. Existing exit
-phis receive the cloned incoming values, while direct SSA values escaping the loop are
-joined in the exit so the rewrite remains valid SSA.
-
-The pass composes with the earlier range fold rather than requiring pristine lowering:
-an Error 9 guard already proven false is ignored as pending CFG-cleanup residue while
-other dynamic guards in the same loop can still be versioned. Conversely, if literal
-endpoints prove that the combined fast-path guard can never succeed, the pass declines
-before cloning; otherwise `simplifycfg` could remove the dead clone and expose the same
-fallback loop for pointless re-versioning on every fixpoint sweep.
-
-The pass runs after LICM so invariant operands are exposed. It runs after loop unswitching
-so the fast clone's deliberately constant-false bounds branches are not mistaken for
-loop-invariant branches worth splitting. Later CFG simplification removes the now-dead
-trap side of the fast loop.
+- Given an affine subscript with an intermediate operation that wraps, when the widened endpoint expression appears in bounds, then the guard must reject that unsafe fast path.
+- Given a source Error 6 condition depending on signed arithmetic, when the loop is inspected, then the source condition must remain intact.
+- Given safe signed affine arithmetic, when the single preheader guard succeeds, then the generated checks may be removed from the clone and the original loop remains checked.
+- Given overlapping or misaligned near-pointer ranges, when the preheader guard fails, then execution uses the original loop without fast-path memory facts.
+- Given unsupported or statically impossible guards, when the pass runs, then it declines without cloning.
 
 ## Example
 
@@ -84,31 +68,13 @@ provably false from literals is not versioned at all.
 
 ## Safety boundaries
 
-The matcher deliberately declines rather than extrapolates when it sees:
+The pass recognizes canonical signed inclusive loops with a single structural exit, no external body entry and a bounded duplication budget. Guard arithmetic uses signed i64 for affine expressions over signed values up to 32 bits. Runtime zero steps, unsupported expressions, multi-exit loops, armed error handlers and inline assembly are not speculated. Unrecognized checks stay in the clone. The fallback retains all checks.
 
-- affine subscripts such as `a(i + 1)`,
-- non-unit or runtime steps,
-- unsigned or floating induction variables,
-- multiple exits / `EXIT FOR`, external body entries, or unsupported CFG shapes,
-- a generated Error 9 guard it cannot express as endpoint bounds,
-- armed error handlers or inline assembly.
-
-A source `IF ... THEN ERROR 9` is not treated as a compiler bounds check: the matcher
-requires the exact `RaiseWhen` trap shape and rejects source-condition comparisons.
+The existing memory plan supports two or three ambiguous near-pointer roots with at least one store. Alignment is a power-of-two property of all offsets in a root group; range guards also reject offsets outside the 16-bit segment. Facts are attached to cloned instructions, not to the fallback.
 
 ## Remaining O0306 scope
 
-The broader optimization is intentionally still partial. Future slices can add:
-
-- alias/versioning predicates ([O0152](O0152-vector-alias-versioning.md)),
-- alignment predicates,
-- speculative overflow predicates using [O0219](O0219-overflow-check-elimination.md),
-- affine subscript endpoint proofs,
-- non-unit and runtime-step induction analysis,
-- cost modelling for larger/multiple versions.
-
-Those should feed the same combined guard rather than creating independent nested
-versionings.
+The implementation has progressed beyond the original unit-step slice. Full consumer integration of alias/alignment facts, additional overflow forms, and all-dialect oracle validation remain to be verified before marking the optimization complete.
 
 ## References and licensing
 
