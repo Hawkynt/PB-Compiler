@@ -195,6 +195,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // jump threading composes with either pass: a pure fixup rewrite over the final stream,
     // collapsing ITERATE -> loop-end -> loop-head and GOTO -> GOTO cascades to one hop
     asm.EnableJumpThreading = standalone;
+    // Byte offsets survive a common image rebase but not independent post-link block movement.
+    // Only the standalone SIZE image has its final target layout here.
+    asm.EnableJumpTableCompression = standalone && this.OptimizeSize;
     // a reload of a frame cell the register still holds is dead; composes with either pass
     // (it runs first, on records the scheduler's permutation would otherwise invalidate)
     asm.EnableLoadForwarding = standalone;

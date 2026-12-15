@@ -18,9 +18,9 @@ public sealed partial class Assembler {
   /// bytes backwards, which is not safe - `add ax,0370h` is 05 70 03 and `mov bx,0371h` is BB 71 03,
   /// so either one before a near JMP would look exactly like the pair's first two bytes.
   /// </summary>
-  private enum FixupKind { Rel8, Rel16, Abs16, Rel16Pair }
+  private enum FixupKind { Rel8, Rel16, Abs16, Rel16Pair, Offset8 }
 
-  private readonly record struct Fixup(int Position, FixupKind Kind, Label Target, int Addend);
+  private readonly record struct Fixup(int Position, FixupKind Kind, Label Target, int Addend, Label? Base = null);
 
   private readonly List<byte> _buffer = [];
   private readonly List<Fixup> _fixups = [];
@@ -97,6 +97,7 @@ public sealed partial class Assembler {
     if (position < 0 || position > this._buffer.Count)
       throw new ArgumentOutOfRangeException(nameof(position));
 
+    this._jumpTableCandidates.RemoveAll(table => table.Start.Position + table.Length > position);
     this._buffer.RemoveRange(position, this._buffer.Count - position);
     this._fixups.RemoveAll(fixup => fixup.Position >= position);
     this._segmentRelocations.RemoveAll(offset => offset >= position);
@@ -114,6 +115,7 @@ public sealed partial class Assembler {
     this.RunJumpThreading();
     this.RunTailMerge();
     this.RunJumpRelaxation();
+    this.RunJumpTableCompression();
     var result = this._buffer.ToArray();
     foreach (var fixup in this._fixups) {
       if (!fixup.Target.IsBound)
@@ -138,6 +140,7 @@ public sealed partial class Assembler {
     this.RunJumpThreading();
     this.RunTailMerge();
     this.RunJumpRelaxation();
+    this.RunJumpTableCompression();
     var result = this._buffer.ToArray();
     var relocations = new List<AsmRelocation>();
     var registered = new HashSet<Label>(this._namedLabels.Values, ReferenceEqualityComparer.Instance);
@@ -420,6 +423,14 @@ public sealed partial class Assembler {
         var rel = target - (fixup.Position + 2);
         result[fixup.Position] = (byte)rel;
         result[fixup.Position + 1] = (byte)(rel >> 8);
+        break;
+      }
+      case FixupKind.Offset8: {
+        var offset = target - fixup.Base!.Position;
+        if (offset is < 0 or > byte.MaxValue)
+          throw new InvalidOperationException($"Jump-table offset to {fixup.Target} is out of range ({offset}).");
+
+        result[fixup.Position] = (byte)offset;
         break;
       }
       case FixupKind.Abs16: {
