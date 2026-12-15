@@ -280,8 +280,13 @@ void rt_str_refill(void *s, int32_t code) {
 void *rt_str_reuse_fill(void *s, int32_t n, int32_t code) {
   if (n <= 0) return s;
   if (!s || rt_of(s)->len < n) {
+    /* The private handle never aliases other strings: keep descriptor and bytes in one allocation. */
     rt_str_free(s);
-    return rt_str_string(n, code);
+    pb_str *fresh = (pb_str *)rt_xalloc(sizeof *fresh + (size_t)n + 1);
+    fresh->len = n;
+    fresh->data = (char *)(fresh + 1);
+    fresh->data[n] = '\0';
+    s = fresh;
   }
   memset(rt_of(s)->data, (unsigned char)code, (size_t)n);
   return s;
@@ -446,21 +451,18 @@ static void *rt_str_int(long long v) {
 }
 
 /* Private capacity-bearing STR$ handle; pb_str remains its initial member. */
-typedef struct { pb_str value; int32_t capacity; } rt_reuse_number;
+typedef struct { pb_str value; int32_t capacity; char bytes[]; } rt_reuse_number;
 
 void *rt_str_reuse_prefix_i32(void *old, int32_t v, void *prefix, int32_t length) {
   char text[32];
   int32_t digits = (int32_t)snprintf(text, sizeof text, "% lld", (long long)v);
   int32_t n = length + digits;
   rt_reuse_number *s = (rt_reuse_number *)old;
-  if (!s) {
-    s = (rt_reuse_number *)rt_xalloc(sizeof *s);
-    s->capacity = 0;
-    s->value.data = NULL;
-  }
-  if (n > s->capacity) {
-    free(s->value.data);
-    s->value.data = (char *)rt_xalloc((size_t)n + 1);
+  if (!s || n > s->capacity) {
+    /* rt_str_free releases the descriptor allocation; inline storage releases its bytes too. */
+    free(s);
+    s = (rt_reuse_number *)rt_xalloc(sizeof *s + (size_t)n + 1);
+    s->value.data = s->bytes;
     s->capacity = n;
   }
   s->value.len = n;
