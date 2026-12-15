@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (standalone SIZE byte offsets and existing byte indices) |
+| **Stage** | Emitter / assembler |
+| **Source** | `Backend/InstructionSelector.Dispatch.cs`, `Backend/MachineEmitter.cs`, `Asm/Assembler.JumpTable.cs` |
+| **Gate** | `--optimize` + `$OPTIMIZE SIZE`; offsets require standalone layout |
+| **Verified by** | `JumpTableRelaxationTests`, `BackendSwitchDispatchTests`, `SelectJumpTableTests` |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0101](O0101-jump-table-compression.md), [P0006](P0006-header-squeeze.md) |
 | **Split from** | [O0101](O0101-jump-table-compression.md) |
 
