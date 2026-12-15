@@ -1872,9 +1872,7 @@ public sealed partial class IrLowering {
           this._b.Store(this.GraphicsWord(far.X), this.RuntimeCell("rt_gx2", IrType.I16));
           this._b.Store(this.GraphicsWord(far.Y), this.RuntimeCell("rt_gy2", IrType.I16));
         }
-        this._b.Store(this._b.Cast(IrCastOp.PtrToInt, this.AddressOfStorage(graphics.Array), IrType.I16),
-          this.RuntimeCell("rt_gbufofs", IrType.I16));
-        this._b.Store(this.SegmentOfStorage(graphics.Array), this.RuntimeCell("rt_gbufseg", IrType.I16));
+        this.LowerGraphicsBuffer(graphics.Array);
         if (graphics.IsGet) {
           this._b.Call(IrType.Void, this.RuntimeFn("rt_gget", IrType.Void));
           break;
@@ -2684,6 +2682,62 @@ public sealed partial class IrLowering {
   /// a record field or the place another pointer already points at. Anything else has no address to
   /// take.
   /// </summary>
+  private void LowerGraphicsBuffer(Expression expression) {
+    if (!this._model.VariableBindings.TryGetValue(expression, out var symbol)
+        || symbol.Type is not ArrayType array
+        || array.Element is not (ScalarType or MbfType or WideIntType or BcdType)
+        || symbol.ArrayClass == ArrayClass.Absolute || this.IsPaged(symbol.ArrayClass))
+      throw new IrLoweringException("GET/PUT requires an ordinary contiguous numeric array");
+
+    var isDescriptor = array.IsDynamic || symbol.Storage == VariableStorage.Parameter;
+    var subscripts = expression is CallOrIndexExpr indexed ? indexed.Arguments : [];
+    if (subscripts.Count != 0 && subscripts.Count != array.Rank)
+      throw new IrLoweringException($"GET/PUT array rank mismatch for {symbol.Name}");
+    var descriptor = isDescriptor ? this.DynDescriptor(symbol, array.Rank) : default;
+    var indices = subscripts.Select(subscript =>
+      this.Coerce(this.LowerExpr(subscript), this._model.TypeOf(subscript), PbType.Long)).ToArray();
+    IrValue count = new IrConstantInt(IrType.I32, 1);
+    IrValue flat = new IrConstantInt(IrType.I32, 0);
+    for (var k = 0; k < array.Rank; ++k) {
+      IrValue lo;
+      IrValue extent;
+      if (isDescriptor) {
+        lo = this._b.Load(IrType.I32, descriptor.Lo[k]);
+        extent = this._b.Load(IrType.I32, descriptor.Size[k]);
+      } else {
+        var bound = array.StaticBounds![k];
+        lo = new IrConstantInt(IrType.I32, bound.Lower);
+        extent = new IrConstantInt(IrType.I32, bound.Upper - bound.Lower + 1);
+      }
+      if (indices.Length != 0) {
+        var index = indices[k];
+        this.EmitBoundsCheck(index, lo, this._b.Sub(this._b.Add(lo, extent), new IrConstantInt(IrType.I32, 1)));
+        flat = this._b.Add(flat, this._b.Mul(this._b.Sub(index, lo), count));
+      }
+      count = this._b.Mul(count, extent);
+    }
+
+    var capacity = this.ArrayBytes(this._b.Sub(count, flat), array);
+    var displacement = this._b.Trunc(this.ArrayBytes(flat, array), IrType.I16);
+    IrValue baseOffset;
+    IrValue segment;
+    if (isDescriptor) {
+      if (descriptor.Segment is { } segmentCell) {
+        baseOffset = this._b.Load(IrType.I16, descriptor.Data);
+        segment = this._b.Load(IrType.I16, segmentCell);
+      } else {
+        baseOffset = this._b.Cast(IrCastOp.PtrToInt, this._b.Load(IrType.FarPtr, descriptor.Data), IrType.I16);
+        segment = this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16));
+      }
+    } else {
+      baseOffset = this._b.Cast(IrCastOp.PtrToInt, this.SlotFor(symbol), IrType.I16);
+      segment = this._b.Call(IrType.I16, this.RuntimeFn("rt_varseg", IrType.I16));
+    }
+    this._b.Store(this._b.Add(baseOffset, displacement), this.RuntimeCell("rt_gbufofs", IrType.I16));
+    this._b.Store(segment, this.RuntimeCell("rt_gbufseg", IrType.I16));
+    this._b.Store(capacity, this.RuntimeCell("rt_gbufcap", IrType.I32));
+  }
+
   private IrValue AddressOfStorage(Expression e) {
     if (e is NameExpr && this._model.VariableBindings.TryGetValue(e, out var symbol))
       return this.SlotFor(symbol);

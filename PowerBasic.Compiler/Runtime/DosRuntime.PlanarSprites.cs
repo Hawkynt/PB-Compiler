@@ -3,6 +3,42 @@ using PowerBasic.Compiler.Asm;
 namespace PowerBasic.Compiler.Runtime;
 
 public sealed partial class DosRuntime {
+  // DX:AX is the required byte count, including the header. Check both the
+  // selected array extent and the segment boundary before any transfer.
+  private static void EmitValidateSpriteBufferBytes(Assembler asm, Label invalid) {
+    var enough = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.Cmp(Reg.DX, Mem.Word(asm.Lbl("rt_gbufcap"), 2));
+    asm.Ja(invalid);
+    asm.Jb(enough);
+    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_gbufcap")));
+    asm.Ja(invalid);
+    asm.MarkLabel(enough);
+    asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gbufofs")));
+    asm.Adc(Reg.DX, (Imm)0);
+    asm.Test(Reg.DX, Reg.DX);
+    asm.Jz(done);
+    asm.Cmp(Reg.DX, (Imm)1);
+    asm.Jne(invalid);
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jnz(invalid);
+    asm.MarkLabel(done);
+  }
+
+  private static void EmitValidateSpriteRows(Assembler asm, Label invalid) {
+    // AX is row bytes, height has already passed physical bounds checks.
+    asm.Mul(Mem.Word(asm.Lbl("rt_gph")));
+    asm.Add(Reg.AX, (Imm)4);
+    asm.Adc(Reg.DX, (Imm)0);
+    EmitValidateSpriteBufferBytes(asm, invalid);
+  }
+
+  private static void EmitValidateSpriteHeader(Assembler asm, Label invalid) {
+    asm.Mov(Reg.AX, 4);
+    asm.Xor(Reg.DX, Reg.DX);
+    EmitValidateSpriteBufferBytes(asm, invalid);
+  }
+
   // The format differs by mode, but neither sprite operation may clip.
   private static void EmitValidateGetBounds(Assembler asm, Label invalid) {
     EmitGraphicsDimensions(asm);
@@ -121,7 +157,6 @@ public sealed partial class DosRuntime {
     asm.Sub(Reg.AX, Mem.Word(asm.Lbl("rt_gbx1")));
     asm.Inc(Reg.AX);
     asm.Mov(Mem.Word(asm.Lbl("rt_gpw")), Reg.AX);
-    asm.Stosw(); // Width is stored in pixels.
     asm.Add(Reg.AX, (Imm)7);
     asm.Shr(Reg.AX, 3);
     asm.Mov(Mem.Word(asm.Lbl("rt_pg_data_bytes")), Reg.AX);
@@ -132,6 +167,12 @@ public sealed partial class DosRuntime {
     asm.Sub(Reg.AX, Mem.Word(asm.Lbl("rt_gby1")));
     asm.Inc(Reg.AX);
     asm.Mov(Mem.Word(asm.Lbl("rt_gph")), Reg.AX);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_pg_stride")));
+    asm.Shl(Reg.AX, 2);
+    EmitValidateSpriteRows(asm, invalid);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gpw")));
+    asm.Stosw();
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gph")));
     asm.Stosw();
 
     if (fastAligned is not null) {
@@ -364,6 +405,7 @@ public sealed partial class DosRuntime {
 
     asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_gbufseg")));
     asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_gbufofs")));
+    EmitValidateSpriteHeader(asm, invalid);
     asm.Mov(Reg.AX, Mem.Word(Reg.DI).Seg(Reg.ES));
     asm.Mov(Mem.Word(asm.Lbl("rt_gpw")), Reg.AX);
     asm.Add(Reg.AX, (Imm)7);
@@ -383,6 +425,8 @@ public sealed partial class DosRuntime {
     // PUT does not clip either. Reject malformed dimensions and any placement
     // that would make even one source pixel land outside the physical surface.
     EmitValidatePutBounds(asm, invalid);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_pp_rowbytes")));
+    EmitValidateSpriteRows(asm, invalid);
     asm.Jmp(valid);
     asm.MarkLabel(invalid);
     asm.Mov(Reg.AX, (Imm)5);

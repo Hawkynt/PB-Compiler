@@ -501,10 +501,18 @@ public sealed partial class DosRuntime {
       asm.Inc(Reg.AX);
       asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_gp_shift")));
       asm.Shl(Reg.AX, Reg.CL);                          // width in bits
-      asm.Stosw();
+      asm.Mov(Mem.Word(asm.Lbl("rt_gp_width_bits")), Reg.AX);
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gby2")));
       asm.Sub(Reg.AX, Mem.Word(asm.Lbl("rt_gby1")));
       asm.Inc(Reg.AX);
+      asm.Mov(Mem.Word(asm.Lbl("rt_gph")), Reg.AX);
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gp_width_bits")));
+      asm.Add(Reg.AX, (Imm)7);
+      asm.Shr(Reg.AX, 3);
+      EmitValidateSpriteRows(asm, invalid);
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gp_width_bits")));
+      asm.Stosw();
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gph")));
       asm.Stosw();
 
       asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_gby1")));
@@ -592,7 +600,9 @@ public sealed partial class DosRuntime {
       EmitSinglePlaneSpriteLayout(asm, invalid);
       asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_gbufseg")));
       asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_gbufofs")));
+      EmitValidateSpriteHeader(asm, invalid);
       asm.Mov(Reg.AX, Mem.Word(Reg.DI).Seg(Reg.ES));
+      asm.Mov(Mem.Word(asm.Lbl("rt_gp_width_bits")), Reg.AX);
       asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_gp_bpp")));
       asm.Dec(Reg.CX);
       asm.Test(Reg.AX, Reg.CX);
@@ -603,6 +613,10 @@ public sealed partial class DosRuntime {
       asm.Mov(Reg.AX, Mem.Word(Reg.DI, 2).Seg(Reg.ES));
       asm.Mov(Mem.Word(asm.Lbl("rt_gph")), Reg.AX);
       EmitValidatePutBounds(asm, invalid);
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gp_width_bits")));
+      asm.Add(Reg.AX, (Imm)7);
+      asm.Shr(Reg.AX, 3);
+      EmitValidateSpriteRows(asm, invalid);
       asm.Add(Reg.DI, (Imm)4);
 
       asm.Xor(Reg.SI, Reg.SI);                          // SI = row within the sprite
@@ -699,10 +713,13 @@ public sealed partial class DosRuntime {
 
     foreach (var cell in new[] {
       "rt_gbufseg", "rt_gbufofs", "rt_gverb", "rt_gpw", "rt_gph", "rt_gp_bpp", "rt_gp_shift", "rt_gp_bits",
+      "rt_gp_width_bits",
     }) {
       asm.MarkLabel(cell);
       asm.Dw(0);
     }
+    asm.MarkLabel("rt_gbufcap");
+    asm.Dd(0u);
     asm.MarkLabel("rt_gp_mask");
     asm.Db(0);
     asm.MarkLabel("rt_gp_acc");
