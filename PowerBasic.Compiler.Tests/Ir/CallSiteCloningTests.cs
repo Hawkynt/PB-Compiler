@@ -99,4 +99,47 @@ public sealed class CallSiteCloningTests {
     foreach (var function in module.Functions)
       Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
+
+  [Test]
+  public void Alias_GivenUnknownOffsetsIntoOneObject_ThenGuardedLoopCloneRetainsFallback() {
+    var module = new IrModule("t") { OwnsProcedureAbi = true };
+    var p = new IrArgument(IrType.Ptr, 0, "p");
+    var q = new IrArgument(IrType.Ptr, 1, "q");
+    var callee = module.AddFunction(new IrFunction("reloadLoop", IrType.I16, [p, q]));
+    var start = callee.CreateBlock("entry");
+    var loop = callee.CreateBlock("loop");
+    var done = callee.CreateBlock("done");
+    start.Append(new IrBr(loop));
+    var first = loop.Append(new IrLoad(IrType.I16, p));
+    loop.Append(new IrStore(new IrConstantInt(IrType.I16, 7), q));
+    var last = loop.Append(new IrLoad(IrType.I16, p));
+    var sum = loop.Append(new IrBinary(IrBinaryOp.Add, first, last));
+    var repeat = loop.Append(new IrCmp(IrCmpPred.Ne, sum, new IrConstantInt(IrType.I16, 0)));
+    loop.Append(new IrCondBr(repeat, loop, done));
+    done.Append(new IrRet(sum));
+
+    var i = new IrArgument(IrType.I32, 0, "i");
+    var j = new IrArgument(IrType.I32, 1, "j");
+    var caller = module.AddFunction(new IrFunction("main", IrType.I16, [i, j]));
+    var entry = caller.CreateBlock("entry");
+    var storage = entry.Append(new IrAlloca(IrType.I16) { Count = 8 });
+    var a = entry.Append(new IrGep(storage, i));
+    var b = entry.Append(new IrGep(storage, j));
+    var call = entry.Append(new IrCall(IrType.I16, callee, [a, b]));
+    entry.Append(new IrRet(call));
+
+    Assert.That(CallSiteCloning.Run(module), Is.EqualTo(1));
+    Assert.That(entry.Terminator, Is.TypeOf<IrCondBr>());
+    var dispatch = (IrCondBr)entry.Terminator!;
+    Assert.That(dispatch.IfFalse.Instructions.OfType<IrCall>().Single(), Is.SameAs(call));
+    Assert.That(call.Callee, Is.SameAs(callee));
+    var fastCall = dispatch.IfTrue.Instructions.OfType<IrCall>().Single();
+    Assert.That(fastCall.Callee, Is.Not.SameAs(callee));
+    Assert.That(fastCall.Args, Is.EqualTo(new IrValue[] { a, b }));
+    Assert.That(((IrFunction)fastCall.Callee).AllInstructions.OfType<IrLoad>().Count(), Is.EqualTo(1));
+    Assert.That(caller.AllInstructions.OfType<IrPhi>().Count(), Is.EqualTo(1));
+    foreach (var function in module.Functions)
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    Assert.That(CallSiteCloning.Run(module), Is.Zero);
+  }
 }
