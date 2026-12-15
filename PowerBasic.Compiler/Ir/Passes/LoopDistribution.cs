@@ -47,7 +47,7 @@ public static class LoopDistribution {
     try {
       var final = checked(start.Value + checked(step.Value * loop.Trips));
       var range = ValueRange.OfType(loop.Counter.Type);
-      if (!range.Contains(start.Value) || !range.Contains(final))
+      if (!range.Contains(start.Value) || !range.Contains(step.Value) || !range.Contains(final))
         return null;
     } catch (OverflowException) {
       return null;
@@ -63,7 +63,7 @@ public static class LoopDistribution {
 
     var stores = body.OfType<IrStore>().ToArray();
     if (stores.Length < 2 || IrLoopDependenceAnalysis.Analyze(fn, loop.Header) is not { IsComplete: true } facts
-        || facts.Accesses.Any(access => !IsOrdinaryObject(access.Pointer)))
+        || !IrLoopDependenceAnalysis.AreWithinFixedObjects(loop, facts.Accesses))
       return null;
 
     for (var split = 1; split < stores.Length; ++split) {
@@ -91,12 +91,6 @@ public static class LoopDistribution {
         => IrEffects.ForInstruction(instruction).CanSpeculate,
       _ => false,
     };
-  }
-
-  private static bool IsOrdinaryObject(IrValue pointer) {
-    while (pointer is IrGep gep)
-      pointer = gep.BasePtr;
-    return pointer is IrAlloca or IrGlobalVariable;
   }
 
   private static HashSet<IrInstruction> Collect(IrInstruction[] body, IEnumerable<IrStore> roots) {
@@ -153,7 +147,6 @@ public static class LoopDistribution {
     var clones = IrCloner.Clone(fn, [loop.Header, loop.Latch], [],
       $"distribution.{loop.Header.ProfileId}.", out var values);
     var header = clones[loop.Header];
-    var body = clones[loop.Latch];
 
     // The first loop's counter already dominates all original exit uses and has the same final
     // value. Only the exit edge changes; the second loop restarts from the original initial value.
