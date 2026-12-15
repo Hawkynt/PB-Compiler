@@ -94,6 +94,49 @@ public sealed class SpeculativeLoadHoistingTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(2, true)]
+  [TestCase(3, false)]
+  public void Run_GivenScaledByteOffset_ThenRequiresTheElementStride(int stride, bool expected) {
+    var (fn, entry, arm, _, result) = BuildDiamond();
+    var index = fn.AddParameter(new IrArgument(IrType.I32, 1, "i"));
+    var bounded = entry.InsertBefore(new IrBinary(IrBinaryOp.And, index, IrBuilder.ConstI32(3)), entry.Terminator!);
+    var offset = arm.InsertBefore(new IrBinary(IrBinaryOp.Mul, bounded, IrBuilder.ConstI32(stride)), arm.Terminator!);
+    var array = new IrGlobalVariable("a", IrType.I16) { Count = 4 };
+    var address = arm.InsertBefore(new IrGep(array, offset), arm.Terminator!);
+    var load = arm.InsertBefore(new IrLoad(IrType.I16, address), arm.Terminator!);
+    result.AddIncoming(load, arm);
+
+    Assert.That(SpeculativeLoadHoisting.Run(fn), Is.EqualTo(expected ? 1 : 0));
+    Assert.That(offset.Parent, Is.SameAs(expected ? entry : arm));
+    Assert.That(address.Parent, Is.SameAs(expected ? entry : arm));
+    Assert.That(load.Parent, Is.SameAs(expected ? entry : arm));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Run_GivenADeviceReadThroughAnOtherwiseSafeAddress_ThenLeavesItConditional() {
+    var (fn, _, arm, _, result) = BuildDiamond();
+    var array = new IrGlobalVariable("a", IrType.I16);
+    var load = arm.InsertBefore(new IrLoad(IrType.I16, array) { IsDeviceRead = true }, arm.Terminator!);
+    result.AddIncoming(load, arm);
+
+    Assert.That(SpeculativeLoadHoisting.Run(fn), Is.Zero);
+    Assert.That(load.Parent, Is.SameAs(arm));
+  }
+
+  [Test]
+  public void Run_GivenAnOpaqueCallBeforeTheLoad_ThenLeavesTheLoadConditional() {
+    var (fn, _, arm, _, result) = BuildDiamond();
+    var callee = new IrFunction("opaque", IrType.Void);
+    var array = new IrGlobalVariable("a", IrType.I16);
+    arm.InsertBefore(new IrCall(IrType.Void, callee, []), arm.Terminator!);
+    var load = arm.InsertBefore(new IrLoad(IrType.I16, array), arm.Terminator!);
+    result.AddIncoming(load, arm);
+
+    Assert.That(SpeculativeLoadHoisting.Run(fn), Is.Zero);
+    Assert.That(load.Parent, Is.SameAs(arm));
+  }
+
   private static (IrFunction Fn, IrBasicBlock Entry, IrBasicBlock Arm, IrBasicBlock Other, IrPhi Result)
       BuildDiamond() {
     var condition = new IrArgument(IrType.I1, 0, "c");
