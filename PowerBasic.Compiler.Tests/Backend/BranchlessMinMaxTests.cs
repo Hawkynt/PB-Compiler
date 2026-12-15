@@ -6,6 +6,7 @@ using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.CodeGen;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Backend;
 
@@ -255,5 +256,64 @@ public sealed class BranchlessMinMaxTests {
       }
     }
     throw new InvalidOperationException("missing return");
+  }
+
+  // Numbered statements and INTEGER suffixes are shared by every advertised dialect, including
+  // interpreters and the first QuickBASIC generations. READ keeps the operands runtime values.
+  private const string _portableMinMax = """
+    10 FOR I% = 1 TO 5
+    20 READ A%, B%
+    30 IF A% > B% THEN M% = A% ELSE M% = B%
+    40 IF A% < B% THEN N% = A% ELSE N% = B%
+    50 PRINT N%; M%
+    60 NEXT I%
+    70 DATA -32768,32767,32767,-32768,-1,0,0,-1,-1,-1
+    80 END
+    """;
+
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenPortableMinMax_ThenEveryDialectAgreesInBothOptimizerModes(Dialect dialect) {
+    var faithful = ExecuteMinMax(_portableMinMax, dialect, optimize: false);
+    var optimized = ExecuteMinMax(_portableMinMax, dialect, optimize: true);
+    Assert.That(optimized, Is.EqualTo(faithful));
+    Assert.That(optimized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "-32768", "32767", "-32768", "32767", "-1", "0", "-1", "0", "-1", "-1" }));
+  }
+
+  [TestCase("INTEGER", "MIN%", "MAX%", "-32768,32767,32767,-32768,-1,0,0,-1,-1,-1",
+    "-32768 32767 -32768 32767 -1 0 -1 0 -1 -1")]
+  [TestCase("LONG", "MIN", "MAX", "-2147483648,2147483647,2147483647,-2147483648,65535,65536,65536,65535,-1,-1",
+    "-2147483648 2147483647 -2147483648 2147483647 65535 65536 65535 65536 -1 -1")]
+  public void Run_Given486MinMax_ThenEmittedExecutableMatchesTheReference(
+      string type, string min, string max, string data, string expected) {
+    var source = $"""
+      $CPU 80486
+      DIM a AS {type}, b AS {type}, i AS INTEGER
+      FOR i = 1 TO 5
+        READ a, b
+        PRINT {min}(a, b); {max}(a, b)
+      NEXT i
+      DATA {data}
+      END
+      """;
+    var faithful = ExecuteMinMax(source, Dialect.Pb36, optimize: false);
+    var optimized = ExecuteMinMax(source, Dialect.Pb36, optimize: true);
+    Assert.That(optimized, Is.EqualTo(faithful));
+    Assert.That(optimized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(expected.Split(' ')));
+  }
+
+  private static string ExecuteMinMax(string source, Dialect dialect, bool optimize) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+    var execution = Cpu8086.Run(image);
+    Assert.That(execution.ExitCode, Is.Zero);
+    return execution.Output;
   }
 }

@@ -73,7 +73,7 @@ and off) in the battery.
 
 ## Still planned
 
-- Execute the source-level SELECT CASE and ternary tests and the signed-boundary DOSBox differential tests; complete the oracle comparison across dialects and optimization modes.
+- Complete the genuine vintage-compiler oracle comparison across dialects and optimization modes; run the signed-boundary DOSBox tests.
 - Packed PMAXSW/PMINSW reduction lowering is tracked separately in [O0257](O0257-vector-minmax.md).
 - Native P6 execution is not covered by the DOSBox oracle.
 
@@ -121,4 +121,4 @@ PowerBASIC spells a relational case `CASE > b`; QuickBASIC also accepts `CASE IS
 The recognizer must preserve the dialect's parser semantics: in PowerBASIC `IS`
 is an identifier, not part of a relational case.
 
-The regression fixture covers target/optimization gates, INTEGER/LONG and SINGLE/DOUBLE selection, exact P6 encodings, intrinsic/IF/SELECT CASE/ternary spellings, and signed boundary pairs under DOSBox with both optimizer modes. Draft CI has skipped the Smoke jobs; the new tests have not yet been executed.
+The regression fixture covers target/optimization gates, INTEGER/LONG and SINGLE/DOUBLE selection, exact P6 encodings, intrinsic/IF/SELECT CASE/ternary spellings, and signed boundary pairs under DOSBox with both optimizer modes. The in-memory CPU executes the numbered INTEGER diamond in every advertised dialect and INTEGER/LONG intrinsic folds on a 486, comparing raw output between optimizer modes and checking independently calculated expected values. This fast-tier execution is distinct from the genuine vintage-compiler oracle; native P6 execution is not claimed.
