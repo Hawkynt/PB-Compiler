@@ -121,7 +121,7 @@ public static class BoundsCheckMotion {
       IrBasicBlock preheader, bool allowInitialPhi, int depth) {
     if (Available(value, loop, dom, preheader))
       return true;
-    if (depth > 8)
+    if (depth > 8 || value is not IrInstruction { Parent: { } parent } || !loop.Contains(parent))
       return false;
     return value switch {
       IrPhi phi when allowInitialPhi && ReferenceEquals(phi.Parent, loop.Header)
@@ -143,15 +143,15 @@ public static class BoundsCheckMotion {
     if (value is not IrInstruction { Parent: { } parent } || !loop.Contains(parent))
       return value;
     IrValue Copy(IrValue operand) => Materialize(operand, loop, preheader, endpoint);
+    if (value is IrPhi phi)
+      return endpoint ?? phi.IncomingFrom(preheader)!;
     IrInstruction clone = value switch {
       IrCmp cmp => new IrCmp(cmp.Pred, Copy(cmp.Lhs), Copy(cmp.Rhs)),
       IrBinary binary => new IrBinary(binary.Op, Copy(binary.Lhs), Copy(binary.Rhs)),
       IrCast cast => new IrCast(cast.Op, Copy(cast.Value), cast.Type),
-      IrPhi => null!,
       _ => throw new InvalidOperationException("Unproven bounds operand"),
     };
-    return value is IrPhi phi ? endpoint ?? phi.IncomingFrom(preheader)!
-      : preheader.InsertBefore(clone, preheader.Terminator!);
+    return preheader.InsertBefore(clone, preheader.Terminator!);
   }
 
   private static void Hoist(IrCondBr guard, IrBasicBlock preheader, IrValue failure, IrValue? enters) {
