@@ -22,6 +22,8 @@ public static class SoftwarePipelining {
         Rewrite(function, loop);
         ++changed;
       }
+    if (changed > 0)
+      Dce.Run(function);                         // the old destination computation no longer has a consumer
     return changed;
   }
 
@@ -63,7 +65,7 @@ public static class SoftwarePipelining {
         || stage.Any(instruction => !IsSafe(instruction)
           || instruction.Users.Any(user => !ReferenceEquals(user.Parent, body))))
       return null;
-    if (!IrLoopDependenceAnalysis.HasIndependentInBoundsGlobalAccesses(function, loop))
+    if (!IrLoopDependenceAnalysis.HasIndependentInBoundsWordAccesses(function, loop))
       return null;
     return new(loop, start, next, store);
   }
@@ -102,12 +104,23 @@ public static class SoftwarePipelining {
     pendingValue.AddIncoming(currentValue, body);
     var pendingPointer = loop.Header.AppendPhi(new IrPhi(currentPointer.Type));
     pendingPointer.AddIncoming(values.GetValueOrDefault(currentPointer, currentPointer), fill);
-    pendingPointer.AddIncoming(currentPointer, body);
+    // The legality proof establishes a two-byte positive stride. Advance the carried
+    // destination directly rather than keeping a second, current-iteration address live.
+    var nextPointer = body.InsertBefore(new IrGep(pendingPointer, new IrConstantInt(IrType.I16, 2)), next);
+    pendingPointer.AddIncoming(nextPointer, body);
 
-    // Every kernel iteration prepares the next element before committing the previous one.
-    // The original counter and comparison still terminate at precisely the scalar exit value.
+    // The previous iteration's store is independent of every current load. Place it
+    // between the last load and the current computation to expose actual latency hiding.
     store.SetOperand(0, pendingValue);
     store.SetOperand(1, pendingPointer);
+    var lastLoad = body.Instructions.OfType<IrLoad>().Last();
+    var afterLoad = body.Instructions.SkipWhile(i => !ReferenceEquals(i, lastLoad)).Skip(1).First();
+    if (!ReferenceEquals(afterLoad, store)) {
+      body.Remove(store);
+      body.InsertBefore(store, afterLoad);
+    }
+
+    // The original counter and comparison still terminate at precisely the scalar exit value.
     var drain = function.CreateBlock("pipeline.drain." + loop.Header.Label);
     drain.Append(new IrStore(pendingValue, pendingPointer));
     drain.Append(new IrBr(loop.Exit));

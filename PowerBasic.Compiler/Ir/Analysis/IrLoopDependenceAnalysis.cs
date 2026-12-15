@@ -147,10 +147,10 @@ public static class IrLoopDependenceAnalysis {
 
   /// <summary>
   /// A software pipeline may move a read ahead of an earlier iteration's write only for
-  /// independent, in-bounds ordinary global storage. The affine proof also prevents wrapped
+  /// independent, in-bounds ordinary near storage. The affine proof also prevents wrapped
   /// offsets from treating a distinct source object as disjoint when its access escapes it.
   /// </summary>
-  internal static bool HasIndependentInBoundsGlobalAccesses(IrFunction fn, CountedLoop loop) {
+  internal static bool HasIndependentInBoundsWordAccesses(IrFunction fn, CountedLoop loop) {
     if (Analyze(fn, loop.Header) is not { IsComplete: true, HasLoopCarriedDependence: false } info
         || !TryInduction(loop, out var start, out var step))
       return false;
@@ -158,22 +158,30 @@ public static class IrLoopDependenceAnalysis {
     var sources = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
     foreach (var access in info.Accesses) {
       if (!TryAddress(loop, access, start, step, out var address)
-          || address.Root is not IrGlobalVariable { HasConstantInitializer: false } global
-          || global.ValueType is not { IsInteger: true, Bits: 16 }
+          || WordCapacity(address.Root, fn) is not > 0
+          || address.Root.Type.IsFarPointer
           || address.Stride != address.Bytes
           || !TryRange(new Affine(address.Stride, address.Constant), loop.Trips, out var lo, out var hi)
-          || lo < 0 || !TryAdd(hi, address.Bytes, out var end) || end > 2L * global.Count
+          || lo < 0 || !TryAdd(hi, address.Bytes, out var end) || end > 2L * WordCapacity(address.Root, fn)
           || end > ushort.MaxValue + 1L)
         return false;
       if (access.Writes) {
         if (destination is not null)
           return false;
-        destination = global;
+        destination = address.Root;
       } else
-        sources.Add(global);
+        sources.Add(address.Root);
     }
     return destination is not null && sources.Count > 0 && !sources.Contains(destination);
   }
+
+  private static int WordCapacity(IrValue root, IrFunction fn) => root switch {
+    IrGlobalVariable { HasConstantInitializer: false, ValueType: { IsInteger: true, Bits: 16 } } global
+      => global.Count,
+    IrAlloca { Allocated: { IsInteger: true, Bits: 16 } } local
+      when ReferenceEquals(local.Parent, fn.Entry) => local.Count,
+    _ => 0,
+  };
 
   private static List<IrLoopMemoryAccess> CollectAccesses(IrFunction fn, CountedLoop loop) {
     var result = new List<IrLoopMemoryAccess>();

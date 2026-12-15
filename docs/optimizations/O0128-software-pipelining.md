@@ -55,19 +55,19 @@ epilogue:   mul 999 ; store c(998) ; store c(999)
 
 Must: form a two-stage software pipeline for a straight-line, constant-trip,
 ascending unit-stride signed INTEGER loop on a Pentium-or-later native SPEED
-target. The first stage computes the element value and its destination address;
-the second commits the store. A prologue computes iteration zero, the kernel
-computes iteration n and commits n-1, and an epilogue commits the last result.
+target. The first stage reads and computes the element value;
+the second commits the store through a carried, two-byte-stride destination pointer. A prologue computes iteration zero, the kernel
+reads iteration n, commits n-1, then computes iteration n, and an epilogue commits the last result.
 The counter still exits at precisely the scalar loop's final value. Only a
 single ordinary word store and one or two ordinary word loads are admitted;
-all addresses must be affine, within compiler-owned near global storage, with
+all addresses must be affine, within compiler-owned near global or entry-allocated stack storage, with
 no loop-carried memory dependence. Distinct source/destination objects are
 required. Unknown trip counts, zero/short trips, possible wrap, side effects,
 error handlers, inline assembly, escaping body values, and other shapes keep
 their original loop. This is a fixed two-stage schedule, not a general
 resource reservation algorithm: general modulo scheduling remains O0267.
 
-Should: leave size, balanced and pre-Pentium targets unchanged; allow the
+Should: leave size, balanced and pre-Pentium targets unchanged; keep only one carried destination address and allow the
 existing scheduler and allocator to lower the new SSA values. Could: extend
 to more stages or runtime trip counts once their legality and pressure can
 be proved. Won't: introduce speculative loads, a new runtime or dependency,

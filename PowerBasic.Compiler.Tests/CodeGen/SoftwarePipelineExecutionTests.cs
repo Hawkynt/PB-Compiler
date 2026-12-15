@@ -42,7 +42,7 @@ public sealed class SoftwarePipelineExecutionTests {
 
   [Test]
   public void Execute_GivenPentiumSpeedWordLoop_ThenOutputIsIdenticalToScalar() {
-    var source = "$CPU 80586\n$OPTIMIZE SPEED\nDIM SHARED a%(0 TO 31), b%(0 TO 31)\nDIM i%\n" + _BODY;
+    var source = "$CPU 80586\n$OPTIMIZE SPEED\nDIM a%(0 TO 31), b%(0 TO 31)\nDIM i%\n" + _BODY;
     Assert.That(Run(source, Dialect.Pb36, true), Is.EqualTo(Run(source, Dialect.Pb36, false)));
   }
 }

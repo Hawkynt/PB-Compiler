@@ -12,12 +12,15 @@ public sealed class SoftwarePipeliningTests {
 
   private static TargetCost Speed => new(CpuTier.Pentium, CostObjective.Speed);
 
-  private static IrFunction MakeLoop(int trips, bool alias = false, int capacity = 32) {
+  private static IrFunction MakeLoop(int trips, bool alias = false, int capacity = 32, bool local = false) {
     var module = new IrModule("pipeline");
     var fn = module.AddFunction(new IrFunction("f", IrType.I16));
-    var source = module.AddGlobal(new IrGlobalVariable("a", IrType.I16) { Count = capacity });
-    var destination = alias ? source : module.AddGlobal(new IrGlobalVariable("b", IrType.I16) { Count = capacity });
     var entry = fn.CreateBlock("entry");
+    IrValue Storage(string name) => local
+      ? entry.Append(new IrAlloca(IrType.I16) { Count = capacity })
+      : module.AddGlobal(new IrGlobalVariable(name, IrType.I16) { Count = capacity });
+    var source = Storage("a");
+    var destination = alias ? source : Storage("b");
     var head = fn.CreateBlock("head");
     var body = fn.CreateBlock("body");
     var exit = fn.CreateBlock("exit");
@@ -39,10 +42,11 @@ public sealed class SoftwarePipeliningTests {
     return fn;
   }
 
-  [TestCase(8)]
-  [TestCase(31)]
-  public void Run_GivenIndependentWordLoop_ThenFillKernelDrainAndCounterArePreserved(int trips) {
-    var fn = MakeLoop(trips);
+  [TestCase(8, false)]
+  [TestCase(31, false)]
+  [TestCase(31, true)]
+  public void Run_GivenIndependentWordLoop_ThenFillKernelDrainAndCounterArePreserved(int trips, bool local) {
+    var fn = MakeLoop(trips, local: local);
     var head = fn.Blocks.Single(b => b.Label == "head");
     var body = fn.Blocks.Single(b => b.Label == "body");
     var counter = head.Phis.Single();
@@ -57,6 +61,11 @@ public sealed class SoftwarePipeliningTests {
     var store = body.Instructions.OfType<IrStore>().Single();
     Assert.That(store.Value, Is.InstanceOf<IrPhi>());
     Assert.That(store.Pointer, Is.InstanceOf<IrPhi>());
+    var operations = body.Instructions.ToList();
+    Assert.That(operations.IndexOf(store), Is.GreaterThan(operations.IndexOf(operations.OfType<IrLoad>().Last())));
+    Assert.That(operations.IndexOf(store), Is.LessThan(operations.IndexOf(operations.OfType<IrBinary>()
+      .Single(i => i.Op == IrBinaryOp.Mul && i.Lhs is IrLoad))),
+      "the previous store must separate the current load from its consumer");
     Assert.That(drain.Instructions.OfType<IrStore>().Single().Value, Is.SameAs(store.Value));
     Assert.That(drain.Instructions.OfType<IrLoad>(), Is.Empty);
     Assert.That(fn.Blocks.Single(b => b.Label == "exit").Terminator!.Operands.Single(), Is.SameAs(counter));
