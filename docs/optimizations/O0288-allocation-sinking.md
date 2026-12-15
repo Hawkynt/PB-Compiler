@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — acyclic conditional regions, cleanup phis, selected string and array lifetimes; complete heap/failure semantics remain planned |
+| **Status** | 🟡 Partial — acyclic conditional regions, cleanup phis, bounded string/array demand and whole-program observer barriers; oracle verification pending |
 | **Stage** | Mid-end |
 | **IR** | 🟡 `Ir/Passes/AllocationSinking.cs` — registered as `allocsink` in `IrPassManager.Standard()` |
 | **Regression tests** | `O0288MiddleEndTests`, `O0288RegionTests` |
@@ -31,8 +31,8 @@ exception). It either moves the cleanup to the unique allocating exit or
 threads the handle through SSA phis with null on paths that bypass allocation.
 
 The runtime entries accepted are literal/duplicate/CHR$/SPACE$/numeric
-STRING$ construction; LEFT$/RIGHT$/MID$ with a unique, freshly allocated owned
-input; and the conventional array allocators with matching release and
+STRING$ construction; LEFT$/RIGHT$/MID$/bounded REPEAT$ with a unique,
+freshly allocated owned input; and the conventional array allocators with matching release and
 byte/element counts. Array addresses must remain confined to explicit memory
 accesses in the allocating region, without another heap operation (the DOS
 array heap is a bump allocator). Release on every boundary edge leaving the
@@ -54,7 +54,7 @@ with sinking disabled. An array release never receives null.
 ## Still planned
 
 - Escaping/consuming phi-carried handle uses and cyclic regions.
-- Length-growing consuming string producers and other array families, after
+- Other consuming string producers and array families, after
   their ownership, release and failure contracts can be proven.
 - More precise heap-demand proofs for allocating loops, recursion, dynamic sizes,
   custom `$STRING` limits and non-DOS heaps.
@@ -70,69 +70,7 @@ cycles, recursion, unbounded sizes and unmodeled allocation effects. The
 ordinary DOS limits are 32750 bytes per string, 511 non-null descriptors, and
 65520 bytes per heap; each string has a four-byte header. Custom `$STRING`
 limits and non-DOS/linked heap configurations decline this proof. A bounded
-`REPEAT# O0288 — Allocation sinking
-
-| | |
-|---|---|
-| **Status** | 🟡 Partial — acyclic conditional regions, cleanup phis, selected string and array lifetimes; complete heap/failure semantics remain planned |
-| **Stage** | Mid-end |
-| **IR** | 🟡 `Ir/Passes/AllocationSinking.cs` — registered as `allocsink` in `IrPassManager.Standard()` |
-| **Regression tests** | `O0288MiddleEndTests`, `O0288RegionTests` |
-| **Related** | [O0253](O0253-store-sinking.md), [O0286](O0286-allocation-elimination.md), [O0105](O0105-hot-cold-splitting.md) |
-
-## The idea
-
-An allocation performed unconditionally but used only on a rare path should
-happen **on that path**. The common execution then pays nothing.
-
-## Applies to
-
-```basic
-DIM msg$, err%
-msg$ = "operation failed: code "     ' allocated every call
-IF err% THEN PRINT msg$; err%        ' used almost never
-```
-
-## Implemented slice
-
-The pass recognizes single-entry, acyclic regions between the allocation and
-its matching cleanup. It chooses the deepest conditional destination dominating
-the allocation's non-cleanup readers, provided bypass and crossed paths
-contain only non-trapping scalar work (including the explicit null-free
-exception). It either moves the cleanup to the unique allocating exit or
-threads the handle through SSA phis with null on paths that bypass allocation.
-
-The runtime entries accepted are literal/duplicate/CHR$/SPACE$/numeric
-STRING$ construction; LEFT$/RIGHT$/MID$ with a unique, freshly allocated owned
-input; and the conventional array allocators with matching release and
-byte/element counts. Array addresses must remain confined to explicit memory
-accesses in the allocating region, without another heap operation (the DOS
-array heap is a bump allocator). Release on every boundary edge leaving the
-allocating region, splitting mixed-successor edges and renaming successor phi
-predecessors as necessary. The shared suffix up to original cleanup must be
-transparent. Borrowed string handles may pass through mixed joins when each incoming
-edge carrying the original handle is dominated by the new allocation. All
-transitive readers must remain before the original cleanup; only non-consuming
-length/character queries may read an alias outside the allocating region.
-
-The whole program is screened for source-level `FRE` references before
-lowering can replace them with advisory constants, opaque calls and bodies,
-explicit `rt_ems_fre` queries, and current or potential in-place growth/heap
-reservation operations. A DOS compilation unit or externally linked program
-cannot claim a closed heap; it disables sinking. If the DOS selector later
-leaves any source body to the direct emitter after sinking, re-run routing
-with sinking disabled. An array release never receives null.
-
-## Still planned
-
-- Escaping/consuming phi-carried handle uses and cyclic regions.
-- Length-growing consuming string producers and other array families, after
-  their ownership, release and failure contracts can be proven.
-- More precise heap-demand proofs for allocating loops, recursion, dynamic sizes,
-  custom `$STRING` limits and non-DOS heaps.
-- Verification against the oracle for every dialect and both optimizer modes.
-
- may consume a fresh uniquely used input with the same bypass
+`REPEAT$` may consume a fresh uniquely used input with the same bypass
 compensation as a substring, using its actual count-first runtime ABI.
 
 ## Extended CFG contract
@@ -167,8 +105,9 @@ compensation as a substring, using its actual count-first runtime ABI.
 - **Should:** sink the consuming substring producers when the consumed argument
   is a fresh, uniquely used owned handle. On bypass paths release that handle
   at the original cleanup; on allocating paths the producer consumes it as before.
-- **Could:** extend compensation to length-growing producers once their
-  allocation failure semantics are proven.
+- **Should:** compensate bounded count-first REPEAT$ just as for substrings.
+- **Must:** reject allocation movement unless cumulative heap and descriptor
+  demand is positively bounded below the runtime limits.
 - **Won't:** speculate allocation across a loop, arbitrary call, hidden control
   transfer, or a potentially observable heap operation.
 
@@ -208,6 +147,6 @@ The implementation is independent; no external source is copied. PB's heap
 and ownership contracts are specified by its own runtime and `IrEffects`.
 
 Resource exhaustion requires a positive bounded-demand proof; unknown or
-unbounded demand is not assumed to be safe. Do not mark the optimization complete
-until those limits and the remaining consuming-argument ownership cases have been resolved and the
-dialect oracle matrix has been verified.
+unbounded demand is not assumed to be safe. The optimization is intentionally
+conservative in unmodeled cases. Do not mark it complete until the dialect
+oracle matrix has been verified.
