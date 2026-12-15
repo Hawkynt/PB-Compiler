@@ -106,6 +106,53 @@ public sealed class O0286ScalarObservationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(127, true)]
+  [TestCase(255, false)]
+  public void Fill_GivenRangeBoundedDynamicCount_WhenOptimized_ThenSumIsScalar(int mask, bool eliminates) {
+    var module = new IrModule("test");
+    var chr = Runtime(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var space = Runtime(module, "rt_str_space", IrType.Ptr, IrType.I32);
+    var concat = Runtime(module, "rt_str_concat", IrType.Ptr, IrType.Ptr, IrType.Ptr);
+    var len = Runtime(module, "rt_str_len", IrType.I32, IrType.Ptr);
+    var code = new IrArgument(IrType.I32, 0);
+    var fn = module.AddFunction(new IrFunction("f", IrType.I32, [code]));
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    var count = builder.And(code, IrBuilder.ConstI32(mask));
+    var character = builder.Call(IrType.Ptr, chr, code);
+    var spaces = builder.Call(IrType.Ptr, space, count);
+    builder.Ret(builder.Call(IrType.I32, len, builder.Call(IrType.Ptr, concat, character, spaces)));
+
+    Assert.That(StringAllocationElimination.Run(module), Is.EqualTo(eliminates ? 1 : 0));
+    Assert.That(fn.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(eliminates ? 0 : 4));
+    if (eliminates) {
+      var sum = (IrBinary)((IrRet)fn.Entry!.Terminator!).Value!;
+      Assert.That(sum.Op, Is.EqualTo(IrBinaryOp.Add));
+      Assert.That(sum.Lhs, Is.SameAs(count));
+      Assert.That(((IrConstantInt)sum.Rhs).Value, Is.EqualTo(1));
+    }
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void CanonicalAppend_GivenFreshCharacterAndLiteral_WhenOptimized_ThenLengthIsThree() {
+    var module = new IrModule("test");
+    var chr = Runtime(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var append = Runtime(module, "rt_str_append_lit", IrType.Ptr, IrType.Ptr, IrType.Ptr, IrType.I32);
+    var len = Runtime(module, "rt_str_len", IrType.I32, IrType.Ptr);
+    var literal = module.AddStringConstant(new byte[] { 65, 66 });
+    var code = new IrArgument(IrType.I32, 0);
+    var fn = module.AddFunction(new IrFunction("f", IrType.I32, [code]));
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    var character = builder.Call(IrType.Ptr, chr, code);
+    var joined = builder.Call(IrType.Ptr, append, character, literal, IrBuilder.ConstI32(2));
+    builder.Ret(builder.Call(IrType.I32, len, joined));
+
+    Assert.That(StringAllocationElimination.Run(module), Is.EqualTo(1));
+    Assert.That(fn.AllInstructions.OfType<IrCall>(), Is.Empty);
+    Assert.That(((IrConstantInt)((IrRet)fn.Entry!.Terminator!).Value!).Value, Is.EqualTo(3));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction Runtime(IrModule module, string name, IrType result, params IrType[] parameters)
     => module.AddFunction(new IrFunction(name, result,
       parameters.Select((type, index) => new IrArgument(type, index)).ToArray()));
