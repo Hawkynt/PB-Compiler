@@ -21,8 +21,10 @@ with direct-cell / `[BP+disp]` stack / unknown-indexed aliasing. The scheduler
 finds maximal contiguous **fixup-free, label-free windows** — any *unrecorded*
 instruction (a jump, a `CALL`, the implicit-AX `MUL`/`DIV`, an FPU/SIMD op) is a
 byte gap that ends the window — builds the dependency partial order, and rewrites
-the window's instruction byte-blocks in a topological order that issues loads
-first (latency hiding) and clusters memory and ALU work.
+the window's instruction byte-blocks in a topological order. Targetless callers
+retain the historical load-first, same-class policy illustrated below; SPEED
+compilations supply the [O0175](O0175-critical-path-scheduling.md) target model
+for latency-weighted paths and execution-resource availability.
 
 Recorded instruction set: `MOV`, the ALU group, `INC`/`DEC`, `NEG`/`NOT`, the
 shift family, `LEA`, `TEST` and two-operand `IMUL` — so a shift, an increment or

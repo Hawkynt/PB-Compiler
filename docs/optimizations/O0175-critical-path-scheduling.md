@@ -22,6 +22,8 @@ DAG. O0175 changes the selection among ready instructions, not that DAG.
   resource availability. Choose the earliest feasible candidate, then the
   longest remaining path, then original instruction index. Reserve the
   selected resource and address-generation capacity before selecting again.
+  When alternative execution resources are equally available, prefer the
+  secondary integer resource so the primary remains free for constrained work.
 - **Must:** supply representative per-tier latencies and execution resources
   from `TargetCost`: early single integer execution and memory bus, Pentium
   U/V-style integer resources, and P6 integer and memory resources. Charge

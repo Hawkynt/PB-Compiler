@@ -57,6 +57,11 @@ doc opens with:
   is owned by `IIrCallCostModel`/`TargetCost`. Targetless callers use
   `IrDefaultCallCostModel`, which deliberately preserves that same threshold.
 
+The [O0175](O0175-critical-path-scheduling.md) scheduler also consumes
+`GetScheduleCost`, which prices latency, execution-resource occupancy and
+address-generation pressure for already legal instructions. It is an estimate,
+not an exact hardware simulation, and does not change dependency legality.
+
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
 `PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties
