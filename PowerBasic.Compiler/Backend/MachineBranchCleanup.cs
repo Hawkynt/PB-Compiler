@@ -12,10 +12,10 @@ public static class MachineBranchCleanup {
   /// <summary>Threads jump-only blocks, then straightens what that exposes. Answers the rewrites made.</summary>
   public static int Run(X86MachineFunction function) {
     ArgumentNullException.ThrowIfNull(function);
-    var made = ThreadJumpOnlyBlocks(function);
-    made += SplitColdBlocks(function);
+    var made = SplitColdBlocksCore(function, function.LayoutEdgeProbabilities);
+    made += ThreadJumpOnlyBlocks(function);
     made += PlaceJumpTargets(function);
-    made += SplitColdBlocks(function);
+    made += SplitColdBlocksCore(function, function.LayoutEdgeProbabilities);
     made += StraightenBranches(function);
     return made;
   }
@@ -126,7 +126,8 @@ public static class MachineBranchCleanup {
       var end = at;
       while (end < function.Blocks.Count - 1 && FallsThrough(function.Blocks[end]))
         ++end;
-      if (FallsThrough(function.Blocks[end]) || (b >= at && b <= end))
+      if (FallsThrough(function.Blocks[end]) || (b >= at && b <= end)
+          || function.Blocks.Skip(at).Take(end - at + 1).Any(block => block.IsCold != from.IsCold))
         continue;                                // the run ends by falling off the function, or holds the jump itself
       var run = function.Blocks.GetRange(at, end - at + 1);
       function.Blocks.RemoveRange(at, run.Count);
@@ -163,14 +164,13 @@ public static class MachineBranchCleanup {
 
     var blocks = function.Blocks;
     var byLabel = blocks.ToDictionary(block => block.Label, StringComparer.Ordinal);
-    var incoming = blocks.SelectMany(block => block.Successors.Distinct())
-      .GroupBy(label => label, StringComparer.Ordinal)
-      .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+    var incoming = blocks.SelectMany(block => block.Successors.Distinct().Select(label => (label, block)))
+      .ToLookup(edge => edge.label, edge => edge.block, StringComparer.Ordinal);
     var positions = blocks.Select((block, index) => (block, index)).ToDictionary(x => x.block, x => x.index);
     var heads = new Dictionary<MBlock, (MBlock Guard, MBlock Hot)>();
-    var coldBlocks = new HashSet<MBlock>();
+    var coldBlocks = blocks.Where(block => block.IsCold).ToHashSet();
     foreach (var guard in blocks) {
-      if (guard.Successors is not [var first, var second] || first == second
+      if (coldBlocks.Contains(guard) || guard.Successors is not [var first, var second] || first == second
           || !byLabel.TryGetValue(first, out var a) || !byLabel.TryGetValue(second, out var b))
         continue;
       var armA = CollectArm(function, guard, a, b, byLabel, incoming, positions);
@@ -192,33 +192,55 @@ public static class MachineBranchCleanup {
 
     var lastHot = blocks.FindLastIndex(block => !coldBlocks.Contains(block));
     var moved = blocks.Take(lastHot + 1).Count(coldBlocks.Contains);
-    if (moved == 0)
+    if (coldBlocks.Count == 0)
       return 0;
     List<MBlock> order = [.. blocks.Where(block => !coldBlocks.Contains(block)), .. blocks.Where(coldBlocks.Contains)];
-    if (!TryPreserveFallthroughs(blocks, order, heads))
+    if (!TryPreserveFallthroughs(blocks, order, heads, coldBlocks))
       return 0;
-    blocks.Clear();
-    blocks.AddRange(order);
+    foreach (var block in coldBlocks)
+      block.IsCold = true;
+    if (moved != 0) {
+      blocks.Clear();
+      blocks.AddRange(order);
+    }
     return moved;
   }
 
   private static List<MBlock> CollectArm(X86MachineFunction function, MBlock guard, MBlock start, MBlock other,
-    Dictionary<string, MBlock> byLabel, Dictionary<string, int> incoming, Dictionary<MBlock, int> positions) {
-    var region = new List<MBlock>();
-    var current = start;
-    var previous = guard;
-    while (!ReferenceEquals(current, other) && positions[current] > positions[previous]
-        && incoming.GetValueOrDefault(current.Label) == 1 && !FallsThrough(current)
-        && !NamedOutsideBranches(function, current.Label)) {
-      if (current.Successors.Contains(guard.Label))
-        return [];
-      region.Add(current);
-      if (current.Successors is not [var successor] || !byLabel.TryGetValue(successor, out var next))
-        break;
-      previous = current;
-      current = next;
+    Dictionary<string, MBlock> byLabel, ILookup<string, MBlock> incoming, Dictionary<MBlock, int> positions) {
+    var hot = Reachable(other, guard, byLabel);
+    var region = Reachable(start, guard, byLabel);
+    region.ExceptWith(hot);
+    region.RemoveWhere(block => positions[block] <= positions[guard]
+      || NamedOutsideBranches(function, block.Label)
+      || (FallsThrough(block) && (positions[block] + 1 >= function.Blocks.Count
+        || !block.Successors.Contains(function.Blocks[positions[block] + 1].Label))));
+
+    // Remove shared or externally entered islands to a fixpoint. Internal joins are allowed,
+    // but no edge from outside the region may enter except guard -> start.
+    for (var changed = true; changed;)
+      changed = region.RemoveWhere(block => incoming[block.Label].Any(pred =>
+        !region.Contains(pred) && !(ReferenceEquals(block, start) && ReferenceEquals(pred, guard)))) != 0;
+
+    if (!region.Contains(start) || region.Any(block => block.Successors.Contains(guard.Label)))
+      return [];
+    var connected = Reachable(start, guard, byLabel, region);
+    return function.Blocks.Where(connected.Contains).ToList();
+  }
+
+  private static HashSet<MBlock> Reachable(MBlock start, MBlock stop,
+    Dictionary<string, MBlock> byLabel, HashSet<MBlock>? allowed = null) {
+    var reached = new HashSet<MBlock>();
+    var pending = new Stack<MBlock>();
+    pending.Push(start);
+    while (pending.TryPop(out var block)) {
+      if (ReferenceEquals(block, stop) || (allowed is not null && !allowed.Contains(block)) || !reached.Add(block))
+        continue;
+      foreach (var successor in block.Successors)
+        if (byLabel.TryGetValue(successor, out var next))
+          pending.Push(next);
     }
-    return region;
+    return reached;
   }
 
   private static (bool, bool) EstimateColdEdges(
@@ -252,9 +274,10 @@ public static class MachineBranchCleanup {
   }
 
   private static bool TryPreserveFallthroughs(List<MBlock> blocks, List<MBlock> order,
-    Dictionary<MBlock, (MBlock Guard, MBlock Hot)> heads) {
+    Dictionary<MBlock, (MBlock Guard, MBlock Hot)> heads, HashSet<MBlock> coldBlocks) {
     var positions = order.Select((block, index) => (block, index)).ToDictionary(x => x.block, x => x.index);
     var rewrites = new List<(MBlock Block, MInstr Branch)>();
+    var coldJumps = new List<(MBlock Block, MInstr Branch)>();
     for (var i = 0; i < blocks.Count; ++i) {
       var block = blocks[i];
       if (!FallsThrough(block))
@@ -264,6 +287,10 @@ public static class MachineBranchCleanup {
       var newNext = nextIndex < order.Count ? order[nextIndex] : null;
       if (ReferenceEquals(oldNext, newNext))
         continue;
+      if (coldBlocks.Contains(block) && oldNext is not null && block.Successors.Contains(oldNext.Label)) {
+        coldJumps.Add((block, new MInstr(MOpcode.Jmp, [new MOperand.LabelRef(oldNext.Label)], MInstrEffect.None)));
+        continue;
+      }
       // Only invert a guard whose formerly cold fallthrough is replaced by its taken hot edge.
       // Delay all mutations until every fallthrough has been checked.
       if (oldNext is null || newNext is null || !heads.TryGetValue(oldNext, out var head)
@@ -276,6 +303,8 @@ public static class MachineBranchCleanup {
     }
     foreach (var (block, branch) in rewrites)
       block.Instructions[^1] = branch;
+    foreach (var (block, branch) in coldJumps)
+      block.Instructions.Add(branch);
     return true;
   }
 
