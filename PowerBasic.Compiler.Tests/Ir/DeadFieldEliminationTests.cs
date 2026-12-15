@@ -55,8 +55,9 @@ public sealed class DeadFieldEliminationTests {
 
     Assert.That(DeadFieldElimination.Run(module), Is.EqualTo(1));
     Assert.That(Slot(module, "p").Count, Is.EqualTo(40));
-    Assert.That(module.Functions.SelectMany(f => f.AllInstructions).OfType<IrStore>()
-      .Any(s => s.Value.Type == IrType.I32), Is.False);
+    Assert.That(Slot(module, "p").Users.OfType<IrGep>(), Is.Not.Empty);
+    Assert.That(Slot(module, "p").Users.OfType<IrGep>().All(g =>
+      g.ByteOffset is IrBinary { Op: IrBinaryOp.Mul, Rhs: IrConstantInt { Value: 4 } }), Is.True);
     Assert.That(IrVerifier.Verify(module), Is.Empty);
     Assert.That(DeadFieldElimination.Run(module), Is.Zero);
   }
@@ -119,9 +120,9 @@ public sealed class DeadFieldEliminationTests {
 
     Assert.That(DeadFieldElimination.Run(module), Is.EqualTo(1));
     Assert.That(Slot(module, "p").Count, Is.EqualTo(2));
-    Assert.That(module.FindFunction("Side"), Is.Not.Null);
+    var side = module.Functions.Single(f => f.Name.Equals("Side", StringComparison.OrdinalIgnoreCase));
     Assert.That(module.Functions.SelectMany(f => f.AllInstructions).OfType<IrCall>()
-      .Any(c => ReferenceEquals(c.Callee, module.FindFunction("Side"))), Is.True);
+      .Any(c => ReferenceEquals(c.Callee, side)), Is.True);
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
@@ -130,6 +131,11 @@ public sealed class DeadFieldEliminationTests {
   [TestCase(Dialect.Pb32)]
   [TestCase(Dialect.Pb35)]
   [TestCase(Dialect.Pb36)]
+  [TestCase(Dialect.Qb40)]
+  [TestCase(Dialect.Qb45)]
+  [TestCase(Dialect.Qbasic)]
+  [TestCase(Dialect.Pds70)]
+  [TestCase(Dialect.Pds71)]
   public void GivenRecordArray_WhenBothOptimizerModesExecute_ThenOutputIsIdentical(Dialect dialect) {
     var source = _RECORD + "\n" + _ARRAY;
     byte[] Emit(bool optimize) {

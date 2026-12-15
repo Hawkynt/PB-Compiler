@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial |
+| **Source** | [`DeadFieldElimination`](../../PowerBasic.Compiler/Ir/Passes/DeadFieldElimination.cs), [`IrLowering.RecordLayouts`](../../PowerBasic.Compiler/Ir/IrLowering.RecordLayouts.cs) |
+| **Tests** | [`DeadFieldEliminationTests`](../../PowerBasic.Compiler.Tests/Ir/DeadFieldEliminationTests.cs) |
 | **Stage** | Whole-program analysis |
 | **Related** | [O0023](O0023-dead-global-elimination.md), [O0059](O0059-scalar-replacement.md), [P0003](P0003-bss.md) |
 
@@ -29,14 +31,21 @@ FOR i% = 0 TO 9999
 NEXT
 ```
 
-## Today
+## Without optimization
 
 40 000 bytes of storage and 10 000 stores for a field nothing reads.
 
-## Planned
+## With optimization
 
 The field is removed from the layout, the stores disappear, and the record
 shrinks from 8 bytes to 4 — which also halves the array's memory traffic.
+
+The early IR middle end implements this for private fixed numeric records and
+fixed arrays of such records when the complete type group has proven accesses.
+It preserves source-level type metadata and declines unproven layouts rather
+than changing a shared or external ABI. Dynamic arrays, nested or managed
+fields, separately laid-out globals and record parameters remain conservative
+limitations. Independent vintage-oracle comparisons are still required.
 
 ## What it needs
 
