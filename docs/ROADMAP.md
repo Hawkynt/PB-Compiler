@@ -438,7 +438,15 @@ spiller cannot move, so any instruction clobbering the whole register file in be
 to go. Inline asm is exactly such an instruction; the register file it clobbers is why the function
 selected and never allocated.
 
-The `LEA` is still emitted and is now dead for scalars, which is worth cleaning up but costs only size.
+**Dead single-slot alloca addresses — implemented (#614).** Given a single-slot alloca whose
+address register has no machine-level reader after phi lowering, selection must omit its defining
+`LEA`, including with optimization disabled. Direct stack-slot accesses, frame layout and zero-start
+requirements remain unchanged. Given an address that is read as a value, a memory base/index/segment,
+or on a phi edge, the defining instruction must remain. Multi-slot allocas retain their existing
+last-slot address convention. This is a selection cleanup, not general dead-code elimination.
+
+`LEA` computes an effective address without reading memory or modifying flags (Intel instruction
+reference, [LEA](https://intel.github.io/SDM/instruction/LEA.html)).
 
 ### Float comparison as a value - implemented, and the precision gap it exposed is closed
 
