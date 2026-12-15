@@ -151,7 +151,7 @@ public sealed class SegmentRegisterAllocationTests {
     block.Instructions.Add(Call("rt_strcatlit"));
     function.Blocks.Add(block);
     MachineOptimizationState.Mark(function);
-    var asm = new Assembler { EnableStringSegmentResidency = enabled };
+    var asm = new Assembler { EnableSegmentCallResidency = enabled };
     MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0,
       resolveData: name => Mem.Word(asm.Lbl(name)), allowFrameElision: true);
     var names = asm.LabelReferences().Select(reference => reference.Target.Name).ToArray();
@@ -160,6 +160,43 @@ public sealed class SegmentRegisterAllocationTests {
       Assert.That(names.Count(name => name?.EndsWith("_resident", StringComparison.Ordinal) == true),
         Is.EqualTo(expectedCalls));
     });
+  }
+
+  [Test]
+  public void Emit_GivenTwoProvenVideoAccesses_ThenTheyShareThePackedSegment() {
+    var function = new X86MachineFunction("video_run");
+    var block = new MBlock("entry");
+    MInstr Call(string name) => new(MOpcode.Call, [new MOperand.LabelRef(name)], MInstrEffect.None);
+    block.Instructions.Add(Call("rt_pset_mode13_offset"));
+    block.Instructions.Add(Set(Reg.CX));
+    block.Instructions.Add(Call("rt_peek_vga"));
+    function.Blocks.Add(block);
+    MachineOptimizationState.Mark(function);
+    var asm = new Assembler { EnableSegmentCallResidency = true };
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0,
+      resolveData: name => Mem.Word(asm.Lbl(name)), allowFrameElision: true);
+    var names = asm.LabelReferences().Select(reference => reference.Target.Name).ToArray();
+    Assert.Multiple(() => {
+      Assert.That(names, Does.Contain("rt_pset_mode13_offset_resident"));
+      Assert.That(names, Does.Contain("rt_peek_vga_resident"));
+      Assert.That(names, Does.Not.Contain("rt_strseg"));
+    });
+  }
+
+  [Test]
+  public void Run_GivenDefSegVideoReadsAndWrites_ThenBothModesAgree() {
+    const string source = """
+      DEF SEG = &HA000
+      POKE 100, &H34
+      POKE 101, &H12
+      PRINT PEEKI(100)
+      PRINT PEEK(100); PEEK(101)
+      DEF SEG
+      END
+      """;
+    var plain = Run(source, Dialect.Pb36, false);
+    Assert.That(Run(source, Dialect.Pb36, true), Is.EqualTo(plain));
+    Assert.That(plain.Trim().Replace("\r\n", "|"), Is.EqualTo("4660 | 52  18"));
   }
 
   [Test]
