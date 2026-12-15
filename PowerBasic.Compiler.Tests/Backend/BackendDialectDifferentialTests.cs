@@ -23,6 +23,15 @@ public sealed class BackendDialectDifferentialTests {
     70 END
     """;
 
+  private const string _reductionProgram = """
+    10 A% = 13
+    20 FOR I% = 1 TO 64
+    30 A% = A% + (I% XOR 7)
+    40 NEXT I%
+    50 PRINT A%; I%
+    60 END
+    """;
+
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   private static SemanticModel Bind(Dialect dialect) {
@@ -53,5 +62,36 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenAnIntegerReduction_WhenOptimizerModesDiffer_ThenOutputIsByteIdentical(Dialect dialect) {
+    var plain = RunReduction(dialect, _reductionProgram, optimize: false);
+    var optimized = RunReduction(dialect, _reductionProgram, optimize: true);
+
+    Assert.That(optimized, Is.EqualTo(plain));
+    Assert.That(plain.Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "2093", "65" }));
+  }
+
+  [Test]
+  public void Run_GivenPentiumSpeed_WhenReductionIsOptimized_ThenOutputMatchesTheSerialProgram() {
+    var plain = RunReduction(Dialect.Pb36, _reductionProgram, optimize: false);
+    var optimized = RunReduction(Dialect.Pb36,
+      "$CPU 80586\n$OPTIMIZE SPEED\n" + _reductionProgram, optimize: true);
+
+    Assert.That(optimized, Is.EqualTo(plain));
+  }
+
+  private static string RunReduction(Dialect dialect, string source, bool optimize) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+    var result = Cpu8086.Run(image);
+    Assert.That(result.ExitCode, Is.Zero);
+    return result.Output;
   }
 }
