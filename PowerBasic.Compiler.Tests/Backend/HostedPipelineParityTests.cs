@@ -1,5 +1,7 @@
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
+using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -44,8 +46,27 @@ public sealed class HostedPipelineParityTests {
     var sequential = Compile(source, target, optimize);
     var parallel = Compile(source, target, optimize, parallelLoops: true);
     Assert.That(Callees(sequential, "main"), Has.None.EqualTo("rt_parallel_scan"));
-    Assert.That(Callees(parallel, "main"), Has.Some.EqualTo("rt_parallel_scan"));
+    Assert.That(Callees(parallel, "main"), Has.Some.EqualTo("rt_parallel_scan"),
+      () => DescribeScanInput(source) + "\nFinal IR:\n" + IrPrinter.Print(parallel));
     Assert.That(IrVerifier.Verify(parallel), Is.Empty);
+  }
+
+  private static string DescribeScanInput(string source) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
+      "T.BAS", Dialect.Pb36), Dialect.Pb36);
+    var module = IrLowering.TryLowerModule(model, flatArrayDescriptors: true, out var declined);
+    if (module is null)
+      return declined ?? "Lowering declined";
+    var function = module.FindFunction("main")!;
+    Mem2Reg.Run(function);
+    InstCombine.RunForFaithfulSelection(function);
+    Dce.Run(function);
+    SimplifyCfg.Run(function);
+    var facts = function.Blocks.Select(block => IrLoopDependenceAnalysis.Analyze(function, block))
+      .OfType<IrLoopDependenceInfo>()
+      .Select(info => $"{info.Header.Label}: trips={info.Trips}, complete={info.IsComplete}, "
+        + $"accesses={info.Accesses.Count}, dependences={info.Dependences.Count}");
+    return "Prepared IR:\n" + IrPrinter.Print(function) + "\nDependences:\n" + string.Join("\n", facts);
   }
 
   private static IEnumerable<string> Callees(IrModule module, string function)
