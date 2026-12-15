@@ -82,7 +82,13 @@ populations.
   Use the original entry comparison and unsigned runtime distance to select the
   scalar loop for counts below the factor, otherwise the existing remainder
   prologue and grouped loop. Both paths merge all loop-carried values.
-- **Should:** feed trip distributions into vector-width and loop alignment decisions.
+- **Must:** for an otherwise legal packed 16-bit kernel, choose the widest
+  supported vector width reached by at least 90% of invocations and the proven
+  static count. Respect existing eight-element and checked-preflight minimums.
+  Consider 64, 32 and 16 bytes on SSE2-or-later targets, and 8 only on MMX-only
+  targets; no profile preserves the original widest-target decision. A smaller
+  width selects a real width-specific DOS kernel with the same ABI and scalar tail.
+- **Should:** feed trip distributions into loop alignment decisions.
 - **Could:** refine thresholds using target cost measurements.
 - **Won't (in this slice):** invent a native runtime profile producer or a new SIMD
   kernel ABI; these depend on O0268 and the target vector-tail infrastructure.
@@ -105,6 +111,8 @@ a histogram whose total cannot fit in 64 bits is ignored by policy.
 - Given separated short and long populations, then runtime dispatch selects a scalar
   or grouped version; stale profiles still preserve the source result.
 - Given missing observations or fewer than 32 samples, then static policy remains.
+- Given a SIMD-capable target and medium-trip observations, then the packed
+  policy chooses a narrower supported kernel without changing its scalar tail.
 
 ## Remaining work
 
