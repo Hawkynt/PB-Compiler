@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -185,7 +185,7 @@ Conventions used on every page:
 | ⬜ | [O0115](O0115-loop-peeling.md) | Loop peeling |
 | ✅ | [O0116](O0116-loop-guard-hoisting.md) | Loop guard hoisting |
 | ⬜ | [O0117](O0117-bounds-check-merging.md) | Bounds-check merging & hoisting |
-| ⬜ | [O0118](O0118-loop-dead-store-elimination.md) | Loop dead stores |
+| ✅ | [O0118](O0118-loop-dead-store-elimination.md) | Loop dead stores |
 | ⬜ | [O0119](O0119-reduction-recognition.md) | Reduction recognition |
 | ⬜ | [O0120](O0120-multiple-accumulators.md) | Multiple accumulators |
 | ⬜ | [O0121](O0121-reduction-tree-balancing.md) | Reduction tree balancing |
