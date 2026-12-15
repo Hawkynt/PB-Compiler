@@ -84,7 +84,13 @@ work entry and free in the unique latch. Every other work block must have only
 in-region predecessors and successors; the latch is the sole back edge.
 Current-trip byte coverage is a forward definite-write analysis: a join keeps
 only the intersection of its predecessors' covered ranges. Any read lacking
-coverage on even one incoming path rejects the transformation. Conditional array allocations that are not executed on every trip remain unchanged.
+coverage on even one incoming path rejects the transformation. A conditional array allocation and matching release in the same work block
+may instead be retained lazily. Use a separate initialized flag because the
+DOS array heap can return offset zero for a live allocation. Initialize the
+flag once on loop entry, allocate only on the first visited producer path,
+and conditionally free on the sole exit. The current-trip definite-write
+proof still applies. No other allocation or call may intervene, and the
+private address must remain unobservable.
 Pointer-element allocations use the same coverage algorithm in element units:
 only complete pointer loads/stores and constant pointer-indexed GEPs (or
 zero byte displacement) qualify. No target pointer width is guessed.
@@ -168,5 +174,4 @@ tests additionally verify the transformation and both optimization modes.
 - Extend the private capacity contract beyond direct fill/PRINT to arbitrary
   string producers (including floating-point STR$ and concatenation), and to other consumers
   whose ownership and logical-length semantics can be proven.
-- Extend conditional reuse to array allocation sites; the current lazy path
-  covers fill-string and integer STR$ temporaries.
+- Extend conditional array lifetimes beyond a single allocation/release block.
