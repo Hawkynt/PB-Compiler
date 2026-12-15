@@ -149,4 +149,34 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+
+  [Test]
+  public void Compile_GivenSse2PackedLoop_ThenEmitsAlignedAndSafeUnalignedVersions() {
+    var image = Compile(Loop("$CPU 80586 SSE2\n$OPTIMIZE SPEED", n: 103));
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0x66, 0x0F, 0x6F, 0x07), Is.GreaterThan(0), "MOVDQA XMM0,[BX]");
+      Assert.That(Count(image, 0x66, 0x0F, 0x7F, 0x05), Is.GreaterThan(0), "MOVDQA [DI],XMM0");
+      Assert.That(Count(image, 0xF3, 0x0F, 0x6F, 0x0C), Is.GreaterThan(0), "MOVDQU XMM1,[SI]");
+      Assert.That(Count(image, 0x66, 0x0F, 0xFD, 0xC1), Is.GreaterThan(0), "PADDW XMM0,XMM1");
+    });
+  }
+
+  [TestCase(9, false)]
+  [TestCase(16, false)]
+  [TestCase(17, false)]
+  [TestCase(104, false)]
+  [TestCase(104, true)]
+  public void Execute_GivenShiftedPackedLoop_ThenHeadAndTailMatchScalar(int n, bool shiftSource) {
+    var body = shiftSource ? "c%(i%) = a%(i% - 1) + b%(i%)" : "c%(i%) = a%(i%) + b%(i%)";
+    string Program(string mode) {
+      var source = Loop("$CPU 80586 MMX\n$OPTIMIZE " + mode, n: n, body: body);
+      return source.Replace($"FOR i% = 1 TO {n}\n  {body}", $"FOR i% = 2 TO {n}\n  {body}");
+    }
+
+    var vectorized = Compile(Program("SPEED"));
+    var scalar = Compile(Program("OFF"));
+    Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "the shifted loop must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
 }
