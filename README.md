@@ -831,7 +831,7 @@ next free number rather than displacing anything.
 
 | | # | Optimization | What it does |
 |---|---|---|---|
-| 🟡 | [O0330](docs/optimizations/O0330-library-call-recognition.md) | Library call recognition | Hand-written loops that reimplement a runtime primitive are replaced by the primitive: `memcpy`, `memset`, `memcmp`, `strlen`, a search, a math routine. |
+| ✅ | [O0330](docs/optimizations/O0330-library-call-recognition.md) | Library call recognition | Hand-written loops that reimplement a runtime primitive are replaced by the primitive: `memcpy`, `memset`, `memcmp`, `strlen`, a search, a math routine. |
 | 🟡 | [O0331](docs/optimizations/O0331-bitset-substitution.md) | Bitset substitution | An array of Booleans (or of a very small domain) stored one element per `INTEGER` wastes 15 bits out of 16. |
 | 🟡 | [O0332](docs/optimizations/O0332-lookup-table-generation.md) | Lookup-table generation | A pure function over a small domain can be evaluated at compile time for every input and emitted as a table. |
 | 🟡 | [O0333](docs/optimizations/O0333-lookup-table-elimination.md) | Lookup-table elimination | The reverse trade. |
