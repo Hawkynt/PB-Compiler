@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | ✅ Implemented for adjacent sampled PBU2 procedures within one unit |
-| **Source** | `Emit/PostLinkLayout.cs`, `Emit/Linker.cs` |
+| **Source** | `Emit/PostLinkLayout.cs`, `Emit/Linker.cs`, `CodeGen/CodeGenerator.Units.cs`, `Emit/Listing.cs` |
 | **Tests** | `PowerBasic.Compiler.Tests/Emit/InterproceduralBlockPlacementTests.cs` |
 | **Stage** | Linker layout |
 | **Related** | [O0360](O0360-basic-block-fragments.md), [O0366](O0366-hot-cold-function-splitting.md), [O0386](O0386-caller-callee-colocation.md) |
@@ -39,7 +39,8 @@ which is a substantially smaller thing.
   (O0276) order, and regenerate all terminal branches using only successors
   of the same procedure. Calls remain calls, never cross-procedure fallthrough.
 - **Must:** remap exports, internal relative transfers, absolute code targets,
-  ordinary fixups and the final linked fragment map. If a candidate cannot
+  ordinary fixups and the final linked fragment map. The listing must display
+  each physical block range with its unit, procedure and block ID. If a candidate cannot
   be encoded safely, retain the preceding intraprocedural layout.
 - **Should:** produce the same order deterministically for equal counts and
   preserve the original layout without a usable profile.
@@ -61,6 +62,12 @@ which is a substantially smaller thing.
   linked, then the safe preceding layout is retained.
 - Given a relocated fragment map, when sampled again, then its original block
   identities are recovered independently of physical procedure contiguity.
+- Given a noncontiguous procedure, when the final linked image is described,
+  then the listing reports each physical block range separately.
+- Given either optimizer mode and any dialect, when a program is linked with
+  and without a profile, then the executed output agrees with the unprofiled
+  executable (the interpreter-only dialects without procedures exercise the
+  linked-image path with their portable main).
 
 Reference: Shen et al., *Propeller: A Profile Guided, Relinking Optimizer for
 Warehouse-Scale Applications* (ASPLOS 2023), section 4.7; the hot/cold
