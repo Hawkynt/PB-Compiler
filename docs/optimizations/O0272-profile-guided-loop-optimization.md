@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — persisted IR histograms, guarded peeling, adaptive runtime unrolling and bimodal scalar/grouped versioning and packed-kernel width policy implemented; native collection, runtime packed-loop legality and alignment remain |
+| **Status** | 🟡 Partial — loop trip collection from ordered IR edge traces, persistence, guarded peeling, adaptive unrolling, scalar/grouped versioning, guarded packed kernels and cold-loop alignment implemented; native training integration and full oracle verification remain |
 | **Stage** | Mid-end policy |
-| **IR** | ✅ `Ir/IrProfileMetadata.cs`, `Ir/Profiling/IrProfile.cs`, `Ir/Passes/ProfileGuidedLoopOptimization.cs`, `Ir/Passes/LoopUnroll.cs`, `Ir/Passes/PackedLoopVectorization.cs`, `Runtime/DosRuntime.Packed.cs` — persisted distributions, guarded peeling, adaptive runtime unrolling/versioning and width selection |
+| **Source** | `Ir/IrProfileMetadata.cs`, `Ir/Profiling/IrProfile.cs`, `Ir/Profiling/IrLoopTripCollector.cs`, `Ir/Passes/ProfileGuidedLoopOptimization.cs`, `Ir/Passes/LoopUnroll.cs`, `Ir/Passes/PackedLoopVectorization.cs`, `Runtime/DosRuntime.Packed.cs`, `Backend/MachineEmitter.cs` — collection, persistence and optimization policy |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/ProfileGuidedLoopOptimizationTests.cs`, `PowerBasic.Compiler.Tests/Ir/IrProfileTests.cs` |
 | **Related** | [O0129](O0129-unroll-factor-cost-model.md), [O0130](O0130-trip-count-versioning.md), [O0268](O0268-profile-collection.md) |
 
@@ -26,8 +26,8 @@ answers them properly:
 `IrLoopTripCountProfile` carries the observed histogram itself rather than an
 average. `IrProfileMetadata` attaches it to a loop header as side metadata: the
 profile affects profitability, never SSA semantics, and clones do not inherit it.
-This representation is intentionally independent of O0268's future instrumentation
-and profile-file format.
+The shared profile format can persist the histogram; native producer transport is
+independent of these decisions.
 
 For a canonical SSA loop, O0272 currently acts when:
 
@@ -60,6 +60,7 @@ populations.
 
 ## Requirements (MoSCoW)
 
+- **Must:** collect completed invocations of pre-tested natural loops from ordered CFG edge traces. A collector is scoped to one function activation; its caller provides the actual edges in order, and recursive/concurrent activations use separate instances. Entering edges start a count at zero, a completed latch edge increments it, and the normal header exit records it. Discard incomplete, overflowing or interrupted invocations rather than invent counts. Multiple nested loops are independent. The collector does not infer a histogram from aggregate edge counts.
 - **Must:** persist measured trip-count buckets by stable function/header identity in
   the shared IR profile. Preserve zero-trip observations, deterministic serialization,
   merging and compatibility with existing version-1 files without loop observations.
@@ -104,8 +105,9 @@ populations.
   this profitability hint through machine selection, rotation and cloning;
   never override the target's CPU and SPEED requirements.
 - **Could:** refine thresholds using target cost measurements.
-- **Won't (in this slice):** invent a native runtime profile producer or a new SIMD
-  kernel ABI; these depend on O0268 and the target vector-tail infrastructure.
+- **Won't (in this slice):** duplicate O0268's target-native instrumentation and
+  profile-input transport, which are a separate change. The collector operates
+  on ordered edge observations or direct completed-invocation observations.
 
 The histogram records completed invocations, not total back-edge traversals; an
 aggregate edge count cannot reconstruct a distribution. The optional JSON
@@ -116,6 +118,8 @@ a histogram whose total cannot fit in 64 bits is ignored by policy.
 
 ## Behaviour to verify
 
+- Given ordered CFG observations from two completed invocations and an interrupted
+  one, then the histogram contains only the completed counts (including zero).
 - Given a persisted histogram, when loaded on the matching module and the early
   loop pass runs, then the same peeling decision is made as for object metadata.
 - Given a large distribution, when runtime unrolling is enabled, then the
@@ -130,7 +134,11 @@ a histogram whose total cannot fit in 64 bits is ignored by policy.
 
 ## Remaining work
 
-- Produce completed-invocation histograms with target-runtime instrumentation and CLI profile loading ([O0268](O0268-profile-collection.md)); the IR recording and persistence API already accepts them.
+- Integrate completed-invocation observations with target-runtime training and CLI
+  loading ([O0268](O0268-profile-collection.md), tracked separately in #388).
+  Its aggregate counters alone cannot reconstruct trip distributions.
+- Verify exact output against the full dialect/oracle matrix and real target
+  execution of the profiled packed kernels.
 
 
 ## Reference behaviour
