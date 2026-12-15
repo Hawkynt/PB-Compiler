@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial — profiled whole-block tails |
 | **Stage** | Layout |
 | **Source** | [`ProfileWeightedTailMerging`](../../PowerBasic.Compiler/Emit/ProfileWeightedTailMerging.cs), [`PostLinkLayoutRewriter`](../../PowerBasic.Compiler/Emit/PostLinkLayout.cs) |
 | **Tests** | [`ProfileWeightedTailMergingTests`](../../PowerBasic.Compiler.Tests/Emit/ProfileWeightedTailMergingTests.cs) |
@@ -21,7 +21,7 @@ bytes of a duplicate. Whether that is a win depends entirely on temperature:
 
 One policy, driven by weight, instead of one global switch.
 
-## What it needs
+## Background and dependencies
 
 - Block temperatures ([O0268](O0268-profile-collection.md)), or the structural
   approximation that error and exit tails are cold.
@@ -68,3 +68,11 @@ and [machine block placement](https://llvm.org/docs/doxygen/MachineBlockPlacemen
 describe the general size/frequency trade-off (Apache-2.0 with LLVM exceptions).
 The PB-specific policy and implementation use the existing linker metadata;
 no upstream implementation code is imported.
+
+## Implementation status
+
+The linker now applies the policy to complete congruent cold machine-block
+tails after profile-guided placement. It preserves hot copies and keeps
+unknown temperatures unchanged. Sub-block suffix discovery and cross-dialect
+oracle verification remain outstanding; the general O0095 suffix machinery
+is not yet available.
