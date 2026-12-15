@@ -14,15 +14,19 @@ Procedure entry points are aligned to a 16-byte boundary. Because an entry is
 reached only by `CALL`, the pad in front of it **never executes** — it is pure
 layout, with no run-time cost at all.
 
-Each routed source procedure, middle-end generated helper and O0284 merge helper
-is preceded by `AlignCode(16)` when the optimizer is on and the CPU level is 486
-or higher.
+Each hot routed source procedure, middle-end generated helper and O0284 merge
+helper is preceded by `AlignCode(16)` when the optimizer is on, the CPU level is
+486 or higher and the objective is not SIZE. O0380 owns the selection policy.
 
 ## Sample
 
 ```basic
 $CPU 80486
-SUB Work
+DECLARE SUB Work()
+CALL Work
+CALL Work
+END
+SUB Work() NOINLINE
   PRINT "x"
 END SUB
 ```
@@ -41,6 +45,5 @@ the label is bound after the pad, so every `CALL` targets the aligned address.
 
 ## Limits
 
-Aligning *every* procedure is a size cost with no benefit for cold ones —
-choosing by profile weight is
-[O0380](O0380-selective-function-alignment.md).
+[O0380](O0380-selective-function-alignment.md) avoids the size cost for cold entries;
+unknown indirect calls alone do not justify alignment.
