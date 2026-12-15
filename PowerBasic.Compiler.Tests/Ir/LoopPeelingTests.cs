@@ -14,6 +14,8 @@ public sealed class LoopPeelingTests {
   [TestCase(0, 40, 1, IrCmpPred.Slt, IrCmpPred.Eq)]
   [TestCase(40, 0, -2, IrCmpPred.Sgt, IrCmpPred.Ne)]
   [TestCase(0, 1, 1, IrCmpPred.Slt, IrCmpPred.Eq)]
+  [TestCase(0, 40, 1, IrCmpPred.Slt, IrCmpPred.Sle)]
+  [TestCase(40, 0, -2, IrCmpPred.Sgt, IrCmpPred.Sge)]
   public void Loop_GivenFirstIterationSpecialCase_ThenBothCopiesAreSpecialized(
       int start, int limit, int step, IrCmpPred test, IrCmpPred special) {
     var fn = Build(start, limit, step, test, special, start);
@@ -40,6 +42,17 @@ public sealed class LoopPeelingTests {
     var count = fn.Blocks.Count;
     Assert.That(LoopPeeling.Run(fn), Is.Zero);
     Assert.That(fn.Blocks.Count, Is.EqualTo(count));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Loop_GivenDynamicLimit_ThenItIsUnchanged() {
+    var fn = Build(0, 40, 1, IrCmpPred.Slt, IrCmpPred.Eq, 0);
+    var header = fn.Blocks.Single(b => b.Label == "header");
+    var test = (IrCmp)((IrCondBr)header.Terminator!).Condition;
+    // The accumulator is a header phi, not an invariant literal limit.
+    test.SetOperand(1, header.Phis.Last());
+    Assert.That(LoopPeeling.Run(fn), Is.Zero);
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
