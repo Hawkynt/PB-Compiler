@@ -209,9 +209,13 @@ public static class IrMiddleEndPipeline {
       // R4: the packed kernels are the DOS runtime's, sized to the target's SIMD, and a SPEED trade
       if (optimizeForSpeed && packedVectorBytes > 0)
         foreach (var function in module.Functions.ToList())   // a kernel declaration joins the list
-          if (!function.IsDeclaration && PackedLoopVectorization.Run(function, packedVectorBytes) > 0) {
-            SimplifyCfg.Run(function);
-            Dce.Run(function);
+          if (!function.IsDeclaration) {
+            if (PackedLoopVectorization.Run(function, packedVectorBytes) > 0) {
+              SimplifyCfg.Run(function);
+              Dce.Run(function);
+            }
+            if (PackedSlpVectorization.Run(function, packedVectorBytes) > 0)
+              Dce.Run(function);
           }
       // stepped addresses are what this target's addressing modes want; after R4, which matches the
       // counter-indexed loop they replace
