@@ -1,7 +1,11 @@
 using PowerBasic.Compiler.Backend;
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Ir.Profiling;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Backend;
 
@@ -81,11 +85,12 @@ public sealed class UnlikelyCaseArmOutliningTests {
 
   [Test]
   public void Classify_GivenColdArmSharedWithAnotherCase_ThenLeavesItInPlace() {
-    var (function, dispatch, cold, _) = Build(terminal: true);
+    var (function, dispatch, cold, join) = Build(terminal: true);
     var other = dispatch.Cases[0].Target;
     other.Terminator!.EraseFromParent();
-    other.Append(new IrBr(cold));
+    other.Append(new IrCondBr(new IrConstantInt(IrType.I1, 1), cold, join));
 
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
     Assert.That(UnlikelyCaseArmOutlining.FindColdBlocks(function), Does.Not.Contain(cold));
   }
 
@@ -98,6 +103,99 @@ public sealed class UnlikelyCaseArmOutliningTests {
     tail.Append(new IrRet(new IrConstantInt(IrType.I16, 99)));
 
     Assert.That(UnlikelyCaseArmOutlining.FindColdBlocks(function), Is.EquivalentTo(new[] { cold, tail }));
+  }
+
+  [TestCase(false, false)]
+  [TestCase(true, true)]
+  public void Select_GivenTerminalArm_WhenNotSpeed_ThenKeepsOriginalOrder(bool optimize, bool size) {
+    var (function, _, cold, join) = Build(terminal: true);
+    var machine = InstructionSelector.TrySelect(function, out var reason,
+      new SelectionTarget(Optimize: optimize, OptimizeSize: size));
+
+    Assert.That(machine, Is.Not.Null, reason);
+    Assert.That(machine!.Blocks.FindIndex(block => block.Label == cold.Label),
+      Is.LessThan(machine.Blocks.FindIndex(block => block.Label == join.Label)));
+  }
+
+  [TestCase(0UL, true)]
+  [TestCase(100UL, false)]
+  public void Classify_GivenTerminalArm_WhenProfileIsAllZeroOrHot_ThenUsesCorrectEvidence(
+      ulong count, bool expected) {
+    var (function, dispatch, cold, _) = Build(terminal: true);
+    var profile = new IrProfile();
+    foreach (var target in dispatch.Successors.Distinct())
+      profile.RecordEdge(function.Entry!, target, count);
+
+    Assert.That(UnlikelyCaseArmOutlining.FindColdBlocks(function, profile).Contains(cold),
+      Is.EqualTo(expected));
+  }
+
+  [Test]
+  public void PlaceJumpTargets_GivenColdArmAndSharedHotContinuation_ThenKeepsPartitions() {
+    var function = new X86MachineFunction("dispatch");
+    var entry = new MBlock("entry");
+    var join = new MBlock("join");
+    var hot = new MBlock("hot");
+    var cold = new MBlock("cold") { IsColdCaseArm = true };
+    entry.Instructions.Add(new MInstr(MOpcode.Jmp, [new MOperand.LabelRef("cold")], MInstrEffect.None));
+    entry.Successors.Add("cold");
+    cold.Instructions.Add(new MInstr(MOpcode.Jmp, [new MOperand.LabelRef("join")], MInstrEffect.None));
+    cold.Successors.Add("join");
+    join.Instructions.Add(new MInstr(MOpcode.Ret, [], MInstrEffect.None));
+    hot.Instructions.Add(new MInstr(MOpcode.Ret, [], MInstrEffect.None));
+    function.Blocks.AddRange([entry, join, hot, cold]);
+
+    Assert.That(MachineBranchCleanup.PlaceJumpTargets(function), Is.Zero);
+    Assert.That(function.Blocks, Is.EqualTo(new[] { entry, join, hot, cold }));
+  }
+
+  private static IEnumerable<Dialect> _SelectDialects => Enum.GetValues<Dialect>()
+    .Where(dialect => DialectFacts.IsAvailable(LanguageFeature.SelectCase, dialect));
+
+  [TestCaseSource(nameof(_SelectDialects))]
+  public void Execute_GivenEarlyEndInCase_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      FOR i% = 1 TO 6
+        READ key%
+        SELECT CASE key%
+        CASE 1
+          PRINT "one"
+        CASE 2
+          PRINT "two"
+        CASE 3
+          PRINT "three"
+        CASE 4
+          PRINT "four"
+        CASE 5
+          PRINT "cold"
+          END
+        CASE ELSE
+          PRINT "default"
+        END SELECT
+        PRINT "continue"
+      NEXT i%
+      PRINT "unreached"
+      DATA 0, 1, 2, 3, 4, 5
+      END
+      """;
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty);
+      var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty);
+      var result = Cpu8086.Run(image);
+      Assert.That(result.ExitCode, Is.Zero);
+      return result.Output;
+    }
+
+    var baseline = Run(false);
+    var speed = Run(true);
+    Assert.Multiple(() => {
+      Assert.That(speed, Is.EqualTo(baseline));
+      Assert.That(speed.Trim().Replace("\r\n", "|"), Is.EqualTo(
+        "default|continue|one|continue|two|continue|three|continue|four|continue|cold"));
+    });
   }
 
   private static (IrFunction Function, IrSwitch Dispatch, IrBasicBlock Cold, IrBasicBlock Join)
