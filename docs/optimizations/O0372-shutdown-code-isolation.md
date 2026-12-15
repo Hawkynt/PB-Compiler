@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial — structural x86-16 shutdown placement, with whole-image separation for standalone native DOS images |
 | **Stage** | Layout |
 | **Source** | `Backend/ShutdownCodeIsolation.cs`, `Backend/InstructionSelector.cs`, `Backend/MachineEmitter.cs`, `Backend/Targets/X86ProductionEmitter.cs`, `Runtime/DosRuntime.Core.cs`, `CodeGen/CodeGenerator.cs` |
-| **Tests** | `ShutdownCodeIsolationTests` |
+| **Tests** | `ShutdownCodeIsolationTests`; `tests/diff/**/SHUTDOWN.BAS` in `scripts/run-diff-tests.sh` |
 | **Related** | [O0370](O0370-startup-code-clustering.md), [O0367](O0367-exception-handler-outlining.md), [P0001](P0001-runtime-trimming.md) |
 
 ## The idea
@@ -43,10 +43,8 @@ runtime's own teardown with the program's, which is the natural pairing.
 - **Could:** use temporal profiles to prove larger shutdown-only regions.
 - **Won't (this increment):** infer shutdown from an arbitrary CLOSE, FREE or
   SCREEN call, move opaque runtime sub-blocks or force page alignment/padding.
-  Shared cleanup may run during steady state. Whole-image grouping of
-  shutdown-only procedures and runtime sub-blocks needs additional phase
-  information and relocatable runtime fragments; this is not yet a full
-  implementation of the roadmap.
+  Shared cleanup may run during steady state; the whole-image contract below
+  uses conservative phase proof and complete existing section boundaries.
 
 ## Whole-image placement contract
 
@@ -57,6 +55,12 @@ runtime's own teardown with the program's, which is the natural pairing.
 - **Must:** keep a predecessor with a known cleanup call in the same region
   only when every successor is already proved shutdown and it has no other
   calls; never infer shutdown from CLOSE, SCREEN or FREE alone.
+- **Must:** in a closed direct-call module, place a helper wholly in shutdown
+  when it is reachable through a shutdown call but not through any ordinary
+  call or external/address-taken root. Traverse the actual final machine call
+  graph, including tail transfers; retain recursive groups only when the
+  whole group is shutdown-exclusive. Decline this refinement for unknown
+  call edges, opaque functions or far entry thunks.
 - **Must:** emit ordinary runtime sections before deferred user blocks, then
   recompute the runtime closure from actual assembler references and emit
   shutdown-only runtime sections, with exit last. Preserve shared runtime
@@ -68,8 +72,8 @@ runtime's own teardown with the program's, which is the natural pairing.
 - **Should:** run a numbered early-END scenario in both optimizer modes for
   every dialect; test physical separation and cross-region fallthrough.
 - **Won't:** force alignment padding on 16-bit images or split opaque
-  runtime sections into arbitrary instruction ranges. Full phase-profile
-  classification of other user routines remains a separate refinement.
+  runtime sections into arbitrary instruction ranges. Runtime sections shared
+  across phases stay ordinary. Temporal-profile classification is future work.
 
 ## Acceptance scenarios
 
@@ -89,6 +93,13 @@ runtime's own teardown with the program's, which is the natural pairing.
 - Given runtime sections needed exclusively by deferred code, when the
   ordinary runtime is emitted first, then those sections are emitted only
   once, after the deferred code, while shared sections remain ordinary.
+
+- Given a direct helper called exclusively from shutdown, when the final
+  call graph is closed, then its entry and complete body are placed in the
+  shutdown region. If an ordinary path calls that helper too, it stays warm.
+- Given a staged vintage compiler or interpreter, when its shutdown fixture
+  and both native optimizer modes run, then RESULT.TXT is byte-identical
+  (no newline normalization).
 
 Reference: LLVM's [BasicBlockSections](https://llvm.org/docs/doxygen/BasicBlockSections_8cpp_source.html)
 documents the general cold-block placement principle. The implementation here
