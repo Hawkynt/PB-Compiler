@@ -826,19 +826,17 @@ routed procedure WITH stack parameters still needs BP to address them, because t
 loads and frame cells are written against it, and a frame-pointer-free addressing mode off SP is a
 separate piece of work.
 
-### Wider integers and SIMD as IR operations - not started
+### Wider integers and SIMD as IR operations - partial
 
-The IR has no integer tier above the dialects' own widths and no vector type; `MRegSize` reads
-`Byte, Word, Dword, Qword, Tbyte`, which is a 16-bit machine's operand set. Making 64/128/256/512-bit
-integers and MMX/SSE/AVX-shaped operations IR nodes would let each back end choose how to realise
-them - a loop on an 8086, register pairs on a 386, one instruction on an MMX or SSE target - without
-the front end knowing which. That is the difference between one emitter per target and one emitter
-with a target parameter.
+The IR already has signed and unsigned 64/128/256/512-bit integer types. Fixed 64/128/256/512-bit
+vector shapes and full-width integer constants now have a representation in the IR and unit format.
+LLVM emission retains these types; portable legalization can lower memory-backed arithmetic to word
+helpers or scalar lanes, and the DOS target can select its existing packed word kernels when available.
+Unsigned 32-bit divide/remainder and a target-parameterized selector already exist.
 
-Ordering note: the existing back end is x86-**16** and now implements signed 32-bit arithmetic with
-word pairs and runtime helpers, but unsigned divide/remainder and general 64-bit values still lack a
-machine representation. Widening that integer tier and parameterizing the selector comes before
-vectors.
+Still open: general 64-bit machine values on x86-16, first-class wide source lowering, extended
+calling conventions and phi legalization, and execution coverage across scalar and SIMD targets.
+See [IR.md](IR.md) for the extended type contract.
 
 ### Facts about strings and arrays, not only numbers - not started
 
