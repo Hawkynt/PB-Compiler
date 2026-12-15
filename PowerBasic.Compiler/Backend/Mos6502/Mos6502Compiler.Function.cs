@@ -18,6 +18,9 @@ public static partial class Mos6502Compiler {
       private readonly Dictionary<IrBasicBlock, M6502Label> _blocks = [];
       private IrBasicBlock? _next;
       private int _local;
+      private enum Residency { Frame, A, X }
+      private IrBinary? _resident;
+      private Residency _residency;
 
       /// <summary>Divisions whose answer an earlier divide already stored (<see cref="IrDivRem"/>).</summary>
       private readonly HashSet<IrInstruction> _paired = new(ReferenceEqualityComparer.Instance);
@@ -40,9 +43,39 @@ public static partial class Mos6502Compiler {
                 && instructions[j + 1] is IrCondBr branch && branch.Condition == compare
                 && compare.Users.Count == 1)
               continue;
+            if (j + 1 < instructions.Count && instruction is IrBinary producer
+                && instructions[j + 1] is IrBinary consumer && this.TryKeep(producer, consumer)) {
+              ++j;
+              continue;
+            }
             this.Lower(block, instruction);
           }
         }
+      }
+
+      private static bool IsByteAlu(IrBinary binary)
+        => binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor
+          && binary.Type.IsInteger && SizeOf(binary.Type) == 1;
+
+      /// <summary>One straight-line use can consume the producer without going through its frame.</summary>
+      private bool TryKeep(IrBinary producer, IrBinary consumer) {
+        if (function.HasErrorHandler || !IsByteAlu(producer) || producer.Users.Count != 1
+            || producer.Users[0] != consumer || !this.Stored(consumer))
+          return false;
+        var residency = IsByteAlu(consumer) && consumer.Lhs == producer && consumer.Rhs != producer
+          ? Residency.A
+          : consumer.Op is IrBinaryOp.Shl or IrBinaryOp.LShr or IrBinaryOp.AShr
+            && consumer.Rhs == producer && consumer.Lhs != producer ? Residency.X : Residency.Frame;
+        if (residency == Residency.Frame)
+          return false;
+
+        this.LowerBinary(producer, residency);
+        this._resident = producer;
+        this._residency = residency;
+        this.LowerBinary(consumer);
+        this._resident = null;
+        this._residency = Residency.Frame;
+        return true;
       }
 
       private M6502Label Local(string what) => this._asm.NewLabel($"{function.Name}.{what}{this._local++}");
@@ -98,6 +131,8 @@ public static partial class Mos6502Compiler {
       // --- operands --------------------------------------------------------------------------
 
       private Operand Of(IrValue value) {
+        if (value == this._resident)
+          return new RegisterOperand(this._residency);
         switch (value) {
           case IrConstantInt constant:
             // an i1 is 0 or 1 in a register whatever sign its constant was written with: `true` as -1
@@ -143,6 +178,12 @@ public static partial class Mos6502Compiler {
       /// <summary><c>op</c> with byte <paramref name="k"/> of an operand <paramref name="size"/> bytes wide.</summary>
       private void WithByte(M6502Op op, Operand operand, int k, int size) {
         switch (operand) {
+          case RegisterOperand register when op == Lda && k == 0:
+            if (register.Location == Residency.X)
+              this._asm.Emit(Txa);
+            break;
+          case RegisterOperand:
+            throw new InvalidOperationException("the resident byte must be consumed through A");
           case ConstantOperand constant:
             this._asm.Immediate(op, k < 8 ? (int)((constant.Value >> (8 * k)) & 0xFF) : 0);
             break;
@@ -243,7 +284,18 @@ public static partial class Mos6502Compiler {
         }
       }
 
-      private void LowerBinary(IrBinary binary) {
+      private sealed record RegisterOperand(Residency Location) : Operand;
+
+      private void StoreBinaryByte(M6502Address destination, Residency residency) {
+        if (residency == Residency.Frame)
+          this._asm.Memory(Sta, destination);
+        else if (residency == Residency.X)
+          this._asm.Emit(Tax);
+      }
+
+      private void LowerBinary(IrBinary binary) => this.LowerBinary(binary, Residency.Frame);
+
+      private void LowerBinary(IrBinary binary, Residency residency) {
         if (binary.IsFloatOp) {
           this.Unpack(binary.Lhs, intoB: false);
           this.Unpack(binary.Rhs, intoB: true);
@@ -266,7 +318,7 @@ public static partial class Mos6502Compiler {
             for (var k = 0; k < size; ++k) {
               this.WithByte(Lda, lhs, k, size);
               this.WithByte(binary.Op == IrBinaryOp.Add ? Adc : Sbc, rhs, k, size);
-              this._asm.Memory(Sta, destination.Plus(k));
+              this.StoreBinaryByte(destination.Plus(k), residency);
             }
             return;
           case IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor:
@@ -274,7 +326,7 @@ public static partial class Mos6502Compiler {
             for (var k = 0; k < size; ++k) {
               this.WithByte(Lda, lhs, k, size);
               this.WithByte(op, rhs, k, size);
-              this._asm.Memory(Sta, destination.Plus(k));
+              this.StoreBinaryByte(destination.Plus(k), residency);
             }
             return;
           case IrBinaryOp.Mul:
@@ -344,13 +396,14 @@ public static partial class Mos6502Compiler {
             this.ShiftOnce(op, destination, size);
           return;
         }
-        if (count is not (MemoryOperand or ConstantOperand))
+        if (count is not (MemoryOperand or ConstantOperand or RegisterOperand))
           throw Decline("a shift by an address has no meaning");
         this.Copy(value, size, destination, size);
         var loop = this.Local("shift");
         var done = this.Local("shifted");
         this.WithByte(Lda, count, 0, countSize);
-        this._asm.Emit(Tax);
+        if (count is not RegisterOperand { Location: Residency.X })
+          this._asm.Emit(Tax);
         this._asm.Branch(Beq, done);
         this._asm.Bind(loop);
         this.ShiftOnce(op, destination, size);
