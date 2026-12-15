@@ -126,3 +126,21 @@ existing numeric ARRAY SCAN parameter block and runtime entry. Convert its
 one-based hit to the original zero-based index and keep the original failure
 edge/value. Decline dynamic/far storage, partial ranges, other observable loop
 state, address-taken blocks, and unchecked noncanonical control flow.
+
+### Bubble sort
+
+Given an ordinary static signed or unsigned word array of N elements, with
+nested zero-based unit-stride loops `i = 0 .. N-2` and
+`j = 0 .. N-2-i`, when the inner body compares adjacent elements and
+conditionally swaps precisely those two, then lower to the numeric ARRAY SORT
+runtime in the matching direction. Both counters and all swap temporaries
+must be unobserved after the loops. Every instruction in the region must
+belong to the proven shape; checked arithmetic, side entrances, unrelated
+effects, escaping values, and mismatched element signedness decline.
+
+The proof is the ordinary bubble-sort invariant: after each full pass, the
+largest (or smallest for descending order) remaining element occupies its
+final position. The runtime insertion sort gives the same sorted sequence of
+raw integer words. Equal elements have identical bits; no TAGARRAY or other
+observable identity is being reordered. Existing ARRAY SORT supplies the
+implementation; no external sort code is imported.
