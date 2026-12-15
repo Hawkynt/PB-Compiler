@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Layout |
+| **Status** | ✅ Implemented for profiled PBU2 fragments |
+| **Stage** | Layout, after O0276 placement |
+| **Source** | `Emit/PageBoundaryOutlining.cs`, `Emit/PostLinkLayout.cs`, `Emit/Linker.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Emit/PageBoundaryOutliningTests.cs` |
 | **Related** | [O0374](O0374-hot-page-packing.md), [O0402](O0402-layout-aware-outlining.md), [O0366](O0366-hot-cold-function-splitting.md) |
 
 ## The idea
