@@ -28,7 +28,7 @@ internal static class FsmTransitionCompilation {
     var stateCount = outer.Cases.Count;
     if (!outer.Condition.Type.IsInteger || outer.Condition.Type.Bits is not (8 or 16)
         || stateCount is < 2 or > _MAX_STATES
-        || !outer.Cases.Select(item => outer.PatternOf(item.Value)).Order()
+        || !outer.Cases.Select(item => outer.PatternOf(item.Value)).OrderBy(value => value)
           .SequenceEqual(Enumerable.Range(0, stateCount).Select(value => (ulong)value)))
       return null;
 
@@ -39,14 +39,15 @@ internal static class FsmTransitionCompilation {
     IrValue? input = null;
     var named = 0;
     foreach (var row in rows.Distinct()) {
-      if (row.Instructions is not [IrSwitch dispatch]) {
+      if (row.Terminator is not IrSwitch dispatch) {
         leaves.Add(row);
         continue;
       }
       if (!CanRemove(fn, head, row, addressed) || row.Predecessors.Any(pred => !ReferenceEquals(pred, head))
+          || row.Instructions.Any(instruction => !IsDiscardableRowInstruction(instruction, dispatch, row))
           || !dispatch.Condition.Type.IsInteger || dispatch.Condition.Type.Bits != 8
           || ReferenceEquals(dispatch.Condition, outer.Condition)
-          || dispatch.Condition is not IrArgument && dispatch.Condition is not IrInstruction { Parent: var owner }
+          || dispatch.Condition is not (IrArgument or IrInstruction)
           || dispatch.Condition is IrInstruction instruction && !ReferenceEquals(instruction.Parent, head))
         return null;
       input ??= dispatch.Condition;
@@ -102,6 +103,12 @@ internal static class FsmTransitionCompilation {
     switches.UnionWith(leaves);
     return new Machine(input, resultType, join, phi, switches, bytes);
   }
+
+  private static bool IsDiscardableRowInstruction(IrInstruction instruction, IrSwitch dispatch, IrBasicBlock row)
+    => ReferenceEquals(instruction, dispatch) || (instruction is IrCmp { Lhs.Type.IsInteger: true, Rhs.Type.IsInteger: true }
+      or IrCast { Op: IrCastOp.ZExt or IrCastOp.SExt, Value.Type.IsInteger: true, Type.IsInteger: true }
+      or IrBinary { Op: IrBinaryOp.And or IrBinaryOp.Or, Type.IsInteger: true })
+      && instruction.Users.All(user => ReferenceEquals(user.Parent, row));
 
   private static bool CanRemove(IrFunction fn, IrBasicBlock head, IrBasicBlock block,
       HashSet<IrBasicBlock> addressed)
