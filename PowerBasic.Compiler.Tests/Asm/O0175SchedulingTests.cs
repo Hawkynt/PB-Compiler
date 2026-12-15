@@ -53,6 +53,21 @@ public sealed class O0175SchedulingTests {
   }
 
   [Test]
+  public void Schedule_GivenFlexibleIntegerWork_ThenLeavesTheConstrainedPentiumPortAvailable() {
+    var actual = Emit(Speed(CpuTier.Pentium), true, LoadAx, AddBx, AddBx, AddBx, AddBx, AddBx);
+    Assert.That(actual, Is.EqualTo(Written(AddBx, LoadAx, AddBx, AddBx, AddBx, AddBx)),
+      "the first ADD can use the second integer resource, leaving the first available for the load");
+  }
+
+  [Test]
+  public void Schedule_GivenAddressCalculationAndTwoLoads_ThenAccountsForSharedAddressCapacity() {
+    static void Address(Assembler asm) => asm.Lea(Reg.SI, Mem.Word(Reg.BP, 6));
+    var actual = Emit(Speed(CpuTier.P6), true, LoadAx, Address, LoadDx, MoveDi);
+    Assert.That(actual, Is.EqualTo(Written(LoadAx, MoveDi, LoadDx, Address)),
+      "LEA is not a memory dependency, but competes for the modeled address resource");
+  }
+
+  [Test]
   public void Schedule_GivenOverlappingStoreAndLoad_ThenNeverSpeculatesAcrossTheStore() {
     static void Store(Assembler asm) => asm.Mov(Mem.Word(Reg.BP, 2), Reg.BX);
     var actual = Emit(Speed(CpuTier.P6), true, Store, LoadAx, AddBx);
