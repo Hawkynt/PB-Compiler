@@ -287,7 +287,7 @@ public static class PackedLoopVectorization {
     return true;
   }
 
-  private static string? KernelFor(IrBinaryOp op) => op switch {
+  internal static string? KernelFor(IrBinaryOp op) => op switch {
     IrBinaryOp.Add => "rt_packed16_add",
     IrBinaryOp.Sub => "rt_packed16_sub",
     IrBinaryOp.And => "rt_packed16_and",
