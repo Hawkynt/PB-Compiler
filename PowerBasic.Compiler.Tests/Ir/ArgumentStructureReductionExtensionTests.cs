@@ -95,6 +95,31 @@ public sealed class ArgumentStructureReductionExtensionTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(2, 1)]
+  [TestCase(1, 0)]
+  public void Aggregate_GivenRuntimeCopy_WhenRun_ThenOnlyDisjointWritesPass(int offset, int expected) {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var copy = module.AddFunction(new IrFunction("rt_mem_copy", IrType.Void, [
+      new IrArgument(IrType.Ptr, 0, "dst"), new IrArgument(IrType.Ptr, 1, "src"),
+      new IrArgument(IrType.I32, 2, "length"),
+    ]));
+    var parameter = new IrArgument(IrType.Ptr, 0, "r");
+    var other = new IrArgument(IrType.Ptr, 1, "dst");
+    var reader = module.AddFunction(new IrFunction("Read", IrType.I16, [parameter, other]));
+    var body = reader.CreateBlock("entry");
+    var scratch = body.Append(new IrAlloca(IrType.I8) { Count = 2 });
+    body.Append(new IrCall(IrType.Void, copy, [other, scratch, new IrConstantInt(IrType.I32, 2)]));
+    body.Append(new IrRet(body.Append(new IrLoad(IrType.I16, parameter))));
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    var destination = entry.Append(new IrGep(record, new IrConstantInt(IrType.I32, offset)));
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [record, destination]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   [TestCase(64, 1)]
   [TestCase(8, 0)]
   public void Aggregate_GivenPointerIntegerRoundTrip_WhenRun_ThenOnlyLosslessCastsPass(int bits, int expected) {
