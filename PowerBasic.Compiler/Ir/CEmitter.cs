@@ -205,6 +205,8 @@ public sealed class CEmitter {
   private static string Ty(IrType t) => t.Kind switch {
     IrTypeKind.Void => "void",
     IrTypeKind.Ptr => "void *",
+    IrTypeKind.Vector => throw new EmitDeclinedException($"C emission: no lowering for vector type {t}"),
+    IrTypeKind.Int when t.Bits > 64 => throw new EmitDeclinedException($"C emission: no lowering for integer type {t}"),
     IrTypeKind.Float when t.IsMbf => throw new EmitDeclinedException(
       $"C emission: a value in Microsoft Binary Format ({t}), which has no C type "
       + "- it has to be converted to IEEE with MbfToFP before emission"),

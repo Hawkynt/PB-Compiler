@@ -108,8 +108,8 @@ and price the actual stored bytes. Keep the existing byte-table representation f
 
 Typed integer initializers are mutually exclusive with byte and floating initializers,
 have a positive matching element count, and are not zero-initialized storage.
-IR unit format version 4 serializes them as fixed-width 64-bit patterns; versions 2
-and 3 remain readable. Linking clones the initializer. LLVM and C emit typed arrays;
+IR unit format version 5 serializes them as fixed-width 64-bit patterns; versions 2
+to 4 remain readable. Linking clones the initializer. LLVM and C emit typed arrays;
 little-endian machine backends serialize each element at its actual storage width.
 The BASIC verification writer must explicitly decline an initializer it cannot render,
 rather than silently emitting zero-filled storage.
@@ -195,8 +195,8 @@ oracle. Given an out-of-range conversion, emit no table.
 **Must:** given an eligible LLVM function with a binary80 intermediate or result,
 when evaluation succeeds, preserve its full architectural sign/exponent word and
 64-bit significand without conversion through binary64. Store binary80 table
-results in a typed array of IrFloat80, serialize in IR unit version 5 (versions
-2–4 remain readable), clone on linking, and emit LLVM x86_fp80 hexadecimal
+results in a typed array of IrFloat80, serialize in IR unit version 6 (versions
+2–5 remain readable), clone on linking, and emit LLVM x86_fp80 hexadecimal
 constants. Reject noncanonical, nonfinite, subnormal and negative-zero values
 in this optimization. Backends without an exact binary80 array contract must
 decline such storage rather than silently zero-fill or narrow it.

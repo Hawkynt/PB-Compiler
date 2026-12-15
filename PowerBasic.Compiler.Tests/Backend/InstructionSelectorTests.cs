@@ -56,17 +56,56 @@ public sealed class InstructionSelectorTests {
 
     Assert.That(m, Is.Not.Null);
     var ops = m!.AllInstructions.Select(i => i.Opcode).ToArray();
-    // LEA slot-addr ; MOV [p],7 ; MOV x,[p] ; MOV AX,x ; RET - the LEA is still emitted, and is now
-    // dead: a single-slot alloca is addressed AS its slot, so nothing reads the register
-    Assert.That(ops, Is.EqualTo(new[] { MOpcode.Lea, MOpcode.Mov, MOpcode.Mov, MOpcode.Mov, MOpcode.Ret }));
-    Assert.That(m.StackSlots, Has.Count.EqualTo(1));
-
-    var lea = m.AllInstructions.First(i => i.Opcode == MOpcode.Lea);
-    Assert.That(lea.Operands[1], Is.InstanceOf<MOperand.StackSlot>());
-    var store = m.Blocks[0].Instructions[1];
+    Assert.That(ops, Is.EqualTo(new[] { MOpcode.Mov, MOpcode.Mov, MOpcode.Mov, MOpcode.Ret }));
+    Assert.That(m.StackSlots, Is.EqualTo(new[] { 2 }));
+    var store = m.Blocks[0].Instructions[0];
     Assert.That(store.Operands[0], Is.InstanceOf<MOperand.StackSlot>(),
       "a scalar local is its slot, not [base] - which is what keeps its address out of a register");
     Assert.That(store.Effect.WritesMemory, Is.True);
+    Assert.That(m.Blocks[0].Instructions[1].Operands[1], Is.EqualTo(store.Operands[0]));
+  }
+
+  [TestCase(1)]
+  [TestCase(2)]
+  public void TrySelect_GivenIndexedAlloca_ThenAddressRemains(int count) {
+    var fn = new IrFunction("Indexed", IrType.I16);
+    var entry = fn.CreateBlock("entry");
+    var p = entry.Append(new IrAlloca(IrType.I16) { Count = count });
+    var element = entry.Append(new IrGep(p, new IrConstantInt(IrType.I16, (count - 1) * 2)));
+    var x = entry.Append(new IrLoad(IrType.I16, element));
+    entry.Append(new IrRet(x));
+
+    var m = InstructionSelector.TrySelect(fn);
+
+    Assert.That(m, Is.Not.Null);
+    Assert.That(m!.StackSlots, Has.Count.EqualTo(count));
+    var lea = m.AllInstructions.First();
+    Assert.That(lea.Opcode, Is.EqualTo(MOpcode.Lea));
+    Assert.That(lea.Operands[1], Is.EqualTo(new MOperand.StackSlot(count - 1, MRegSize.Word)));
+    var address = ((MOperand.Register)lea.Operands[0]).Reg.VirtualId;
+    Assert.That(m.AllInstructions.Skip(1).Any(i => LivenessAnalysis.RegistersOf(i).Reads.Contains(address)),
+      Is.True);
+  }
+
+  [Test]
+  public void TrySelect_GivenAllocaAddressOnPhiEdge_ThenAddressRemains() {
+    var fn = new IrFunction("Address", IrType.Ptr);
+    var entry = fn.CreateBlock("entry");
+    var tail = fn.CreateBlock("tail");
+    var p = entry.Append(new IrAlloca(IrType.I16));
+    entry.Append(new IrBr(tail));
+    var phi = tail.Append(new IrPhi(IrType.Ptr));
+    phi.AddIncoming(p, entry);
+    tail.Append(new IrRet(phi));
+
+    var m = InstructionSelector.TrySelect(fn);
+
+    Assert.That(m, Is.Not.Null);
+    var lea = m!.AllInstructions.First();
+    Assert.That(lea.Opcode, Is.EqualTo(MOpcode.Lea));
+    var address = ((MOperand.Register)lea.Operands[0]).Reg.VirtualId;
+    Assert.That(m.AllInstructions.Skip(1).Any(i => LivenessAnalysis.RegistersOf(i).Reads.Contains(address)),
+      Is.True);
   }
 
   [Test]

@@ -325,6 +325,7 @@ public sealed class LlvmEmitter {
   }
 
   private string Ref(IrValue value) => value switch {
+    IrConstantWideInt wide => wide.BitPattern.ToString(CultureInfo.InvariantCulture),
     IrConstantInt ci => ci.Value.ToString(CultureInfo.InvariantCulture),
     IrConstantFloat { Type: { Bits: 80, Format: IrFloatFormat.Ieee } } cf => cf.Float80.ToLlvmHexString(),
     IrConstantFloat cf => FormatFloat(cf.Value),
@@ -369,6 +370,7 @@ public sealed class LlvmEmitter {
       $"LLVM emission: a value in Microsoft Binary Format ({t}), which has no LLVM type "
       + "- it has to be converted to IEEE with MbfToFP before emission"),
     IrTypeKind.Float => t.Bits switch { 32 => "float", 64 => "double", 80 => "x86_fp80", _ => "fp" + t.Bits },
+    IrTypeKind.Vector => $"<{t.LaneCount} x {Ty(t.LaneType!)}>",
     IrTypeKind.Ptr => "ptr",
     _ => "void",
   };

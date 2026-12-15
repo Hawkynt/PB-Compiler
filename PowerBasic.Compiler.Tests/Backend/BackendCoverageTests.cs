@@ -520,10 +520,14 @@ public sealed class BackendCoverageTests {
     // By NAME, like the module bodies below and for the same reason: a count cannot tell a program
     // that stopped lowering from a program that was added and never did. Both move the number by one
     // and only one of them is a regression.
-    Assert.That(census.ProgramsLowered, Is.EquivalentTo(_loweredToIr),
+    // So the pinned set is a floor, not an equality: a pinned program that stops lowering fails, a
+    // program added to the corpus does not. Requiring every addition in this shared list made any
+    // two pull requests that each added a program conflict, and a Slow test the smoke tier never
+    // runs failed every merge-train run that carried one.
+    Assert.That(census.ProgramsLowered, Is.SupersetOf(_loweredToIr),
       // spelled out rather than left to NUnit's elision: the set is the thing being re-pinned, and
       // "..." after ten entries cannot be pasted back into the list below
-      "the set of corpus programs reaching the IR has changed:\nlowered: " +
+      "a pinned corpus program no longer reaches the IR:\nlowered: " +
       string.Join(", ", census.ProgramsLowered) + "\n" + report);
 
     // selection is not routing: the whole-program codegen also schedules and allocates, and a value
@@ -546,9 +550,10 @@ public sealed class BackendCoverageTests {
     // 64 at 802ca90, which added an optimization-battery scenario to tests/optimize/CODEGEN.BAS -
     // the file that accumulates every scenario there is, and so the first to stop lowering whenever
     // one uses something the IR does not model yet. No back-end code changed. A set names the
-    // program that stopped; a new program the back end cannot own leaves it alone.
-    Assert.That(census.MainBodies, Is.EquivalentTo(_ownedMainBodies),
-      "the set of whole module bodies the back end can compile has changed:\nactual: " +
+    // program that stopped; a new program the back end cannot own leaves it alone. A floor, like
+    // the lowered set above: only a pinned body that stops being owned fails.
+    Assert.That(census.MainBodies, Is.SupersetOf(_ownedMainBodies),
+      "a pinned module body is no longer compiled by the back end:\nactual: " +
       string.Join(", ", census.MainBodies) + "\n" + report);
   }
 
@@ -557,7 +562,8 @@ public sealed class BackendCoverageTests {
   /// to end. Zero until main became routable at all; 65 before an optimization-battery scenario using
   /// MIN%/MAX% stopped CODEGEN.BAS from lowering, which is why this is a set rather than a floor.
   ///
-  /// Add a name when a program becomes ownable. Removing one is a regression and needs a reason.
+  /// Add a name when a program becomes ownable, to protect it; the census does not force it. Removing
+  /// one is a regression and needs a reason.
   /// </summary>
   /// <summary>
   /// Every corpus program the IR lowering takes whole. Pinned by name for the reason the module
@@ -754,6 +760,7 @@ public sealed class BackendCoverageTests {
     "INCRLV.BAS",   // INCR / DECR of an array element, a record field and a float
     "INSTRC.BAS",   // INSTR of compile-time needles, short and Horspool
     "NARROW.BAS",   // LONG divide / MOD / compare over values proven to fit sixteen bits
+    "SROA.BAS",     // copies and nested addresses of a private aggregate become scalars
     "ZEROLOC.BAS",  // a local read before it is written still starts at zero
     "DIFF01.BAS",
     "DIFF01.BAS",
@@ -979,6 +986,7 @@ public sealed class BackendCoverageTests {
     "INCRLV.BAS",
     "INSTRC.BAS",
     "NARROW.BAS",
+    "SROA.BAS",
     "ZEROLOC.BAS",
     "DIFF01.BAS",
     "DIFF01.BAS",
