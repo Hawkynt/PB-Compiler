@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — two-level affine direction analysis and acyclic multi-block bodies; deeper nests and general reductions remain |
+| **Status** | 🟡 Partial — two-level affine direction analysis, acyclic multi-block bodies and closed integer reductions; deeper nests remain |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LoopInterchange.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopInterchangeTests.cs` |
@@ -51,7 +51,8 @@ when the dependence facts permit it.
 - no calls, inline assembly, integer/floating division/remainder, or other
   instruction whose ordering may expose a trap or side effect outside the
   memory model;
-- body-produced SSA values do not escape the nest.
+- body-produced SSA values do not escape the nest, except through a proven
+  closed reduction.
 
 The CFG does **not** need to be cloned. A perfect canonical nest already has the
 same block topology after interchange. The pass keeps the blocks and body in
@@ -127,8 +128,20 @@ observable state:
   outer loop is recognized, replaced by the inner counter's proven final
   constant, and removed.
 
-If a more complicated carried value participates in the loop, this slice
-backs off.
+A closed integer reduction may also survive interchange. The outer accumulator
+phi must feed the inner accumulator phi; the latter must be updated once per
+iteration by integer ADD, MUL, AND, OR or XOR with an independent term, and
+its exit value must feed the outer accumulator. Neither intermediate
+accumulator nor the update may have any other users inside the nest. Only the
+outer accumulator may escape. The operation must have wrapping integer
+semantics, for which these operations are associative and commutative.
+
+The accumulator phis stay in their control positions when the counters swap:
+they still fold exactly the same set of terms. Floating-point reductions,
+subtraction, observable intermediate values, and other carried SSA state
+decline. Given a closed integer sum alongside a profitable memory walk,
+interchange preserves the reduction's final SSA result and rewires its term
+to the swapped counter; given an order-sensitive recurrence it declines.
 
 ## Array layout contract
 
@@ -147,8 +160,8 @@ contain storage not originating from a BASIC array.
 
 - Extend O0172 beyond two dimensions and refine unequal-stride direction bounds.
 - Support deeper perfect nests and selected imperfect nests.
-- Preserve general LCSSA/reduction values rather than declining when a body
-  result escapes.
+- Preserve general LCSSA values and other proven reductions beyond the closed
+  wrapping integer pattern.
 - Combine the legality result with [O0174](O0174-target-cost-models.md) for
   cache-line/vector-width-aware profitability rather than byte stride alone.
 
