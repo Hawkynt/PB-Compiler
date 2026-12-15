@@ -251,7 +251,8 @@ public sealed partial class DosRuntime {
       asm.Pop(Reg.CX);
       asm.Pop(Reg.BX);
       asm.Pop(Reg.AX);
-      EmitCertifiedPlanarBranch(asm, graphicsDirect);
+      // Text output is in physical screen coordinates, not the graphics viewport.
+      EmitCertifiedPlanarBranch(asm, graphicsDirect, isPhysical: true);
       asm.Jmp(graphicsBios);
 
       asm.MarkLabel(graphicsDirectFail);

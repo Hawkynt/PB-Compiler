@@ -138,11 +138,13 @@ public sealed partial class DosRuntime {
   /// Restore both index selectors on every exit without changing any
   /// controller data register. All scratch registers are preserved.
   /// </summary>
-  private static void EmitCertifiedPlanarBranch(Assembler asm, Label planar) {
+  private static void EmitCertifiedPlanarBranch(Assembler asm, Label planar, bool isPhysical = false) {
     var noPlanar = asm.DefineLabel();
     var skip = asm.DefineLabel();
-    asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
-    asm.Jne(skip);
+    if (!isPhysical) {
+      asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+      asm.Jne(skip);
+    }
 
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
