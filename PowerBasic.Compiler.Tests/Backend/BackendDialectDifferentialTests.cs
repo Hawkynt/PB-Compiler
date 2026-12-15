@@ -48,7 +48,11 @@ public sealed class BackendDialectDifferentialTests {
       180 PRINT STR$(I%);
       190 NEXT I%
       200 PRINT "|"
-      210 END
+      210 FOR I% = 8 TO 11
+      220 S$ = "row " + STR$(I%)
+      230 PRINT S$
+      240 NEXT I%
+      250 END
       """;
     foreach (var optimize in new[] { false, true }) {
       var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
@@ -59,7 +63,7 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
       var run = Cpu8086.Run(image);
       Assert.That(run.ExitCode, Is.Zero);
-      Assert.That(run.Output.Replace("\r\n", "\n"), Is.EqualTo("AABBCCDD|\nXXXXXXXXXX|\nYYYYYYYYYY|\n-11-10-9|\n 8 9 10 11|\n"));
+      Assert.That(run.Output.Replace("\r\n", "\n"), Is.EqualTo("AABBCCDD|\nXXXXXXXXXX|\nYYYYYYYYYY|\n-11-10-9|\n 8 9 10 11|\nrow  8\nrow  9\nrow  10\nrow  11\n"));
     }
   }
 

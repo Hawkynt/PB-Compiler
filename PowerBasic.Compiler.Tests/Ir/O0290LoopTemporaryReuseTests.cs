@@ -510,6 +510,27 @@ public sealed class O0290LoopTemporaryReuseTests {
     Assert.That(LoopTemporaryReuse.Run(function), Is.Zero);
   }
 
+  [Test]
+  public void Run_GivenLoweredLiteralPrefixAssignment_ThenReusesTheRealForLoop() {
+    const string source = """
+      DIM i%, line$
+      FOR i% = 8 TO 12
+        line$ = "row " + STR$(i%)
+        PRINT line$
+      NEXT i%
+      END
+      """;
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35);
+    var module = IrLowering.TryLowerModule(Binder.Bind(unit, Dialect.Pb35));
+    Assert.That(module, Is.Not.Null);
+    var function = module!.Functions.Single(fn => fn.Name == "main");
+    Mem2Reg.Run(function);
+    Assert.That(LoopTemporaryReuse.Run(function), Is.EqualTo(1));
+    Assert.That(function.AllInstructions.OfType<IrCall>().Any(call =>
+      call.Callee is IrFunction { Name: "rt_str_reuse_prefix_i32" }), Is.True);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static Fixture BuildLoop(bool readBeforeWrite, bool escape, int allocationBytes, IrType readType,
       IrType? storedType = null, bool splitLifetime = false) {
     storedType ??= readType;
