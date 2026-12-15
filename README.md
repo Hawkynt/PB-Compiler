@@ -432,7 +432,7 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 176 | 82 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
 | **all** | **187** | **84** | **153** | **424** |
@@ -850,7 +850,7 @@ next free number rather than displacing anything.
 | ✅ | [O0341](docs/optimizations/O0341-reciprocal-approximation.md) | Reciprocal approximation with refinement | Replace a division with an approximate reciprocal plus one or two Newton-Raphson refinement steps. |
 | 🟡 | [O0342](docs/optimizations/O0342-rsqrt-approximation.md) | Reciprocal square-root approximation | `1 / SQR(x)` — the normalization step of every vector length computation. |
 | ✅ | [O0343](docs/optimizations/O0343-transcendental-specialization.md) | Transcendental function specialization | `SIN`, `COS`, `EXP`, `LOG` and `ATN` are computed to full precision by the x87 or by a runtime routine. |
-| 🟡 | [O0344](docs/optimizations/O0344-fp-reassociation.md) | Floating-point reassociation | Rebalancing a float reduction into a tree, or splitting it into several accumulators, exposes the parallelism that O0120 and O0145 need. |
+| ✅ | [O0344](docs/optimizations/O0344-fp-reassociation.md) | Floating-point reassociation | Rebalancing a float reduction into a tree, or splitting it into several accumulators, exposes the parallelism that O0120 and O0145 need. |
 | ✅ | [O0345](docs/optimizations/O0345-common-denominator-factoring.md) | Common-denominator factoring | Several divisions by the same expression become one division and several multiplications:. |
 | ✅ | [O0346](docs/optimizations/O0346-fp-classification-simplification.md) | Floating-point classification simplification | Float code carries defensive cases — NaN checks, sign tests, zero comparisons — that value facts can often decide. |
 | 🟡 | [O0347](docs/optimizations/O0347-mixed-precision.md) | Mixed-precision computation | Compute parts of an expression at narrower precision where error analysis proves it acceptable: `SINGLE` instead of `DOUBLE`, or `DOUBLE` instead of `EXT`. |
