@@ -6534,6 +6534,7 @@ public sealed partial class IrLowering {
     };
     var cmp = this._b.Call(IrType.I32, this.RuntimeFn("rt_mem_compare", IrType.I32, IrType.Ptr, IrType.Ptr, IrType.I32),
       this.UdtAddress(expr.Left), this.UdtAddress(expr.Right), new IrConstantInt(IrType.I32, udt.Size));
+    cmp.IsWholeUdtWordCompareCandidate = !udt.HasDynamicStringHandles;
     return this._b.SExt(this._b.Cmp(pred, cmp, new IrConstantInt(IrType.I32, 0)), MapType(resultPb));
   }
 

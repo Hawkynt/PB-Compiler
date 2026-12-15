@@ -1192,5 +1192,9 @@ internal static class RuntimeAbi {
   /// (<c>CodeGenerator.UnboundRuntimeCallees</c>).
   /// </summary>
   internal static IEnumerable<string> Labels =>
-    _routines.Values.Select(r => r.Label).Append(FileSelectLabel).Distinct(StringComparer.OrdinalIgnoreCase);
+    _routines.Values.Select(r => r.Label).Append(FileSelectLabel).Append(WordMemoryCompare.Label)
+      .Distinct(StringComparer.OrdinalIgnoreCase);
+
+  // The same segmented ABI and result as memcmp, except CX counts words rather than bytes.
+  internal static Routine WordMemoryCompare => _routines["rt_mem_compare"] with { Label = "rt_memcmp_words" };
 }

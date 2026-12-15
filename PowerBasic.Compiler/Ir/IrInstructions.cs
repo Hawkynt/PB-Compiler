@@ -385,6 +385,13 @@ public sealed class IrCall : IrInstruction {
   }
 
   public IrCallConvention Convention { get; private set; }
+
+  /// <summary>
+  /// The source layout of a whole-record memory comparison has no dynamic string handles.
+  /// This optional selection hint does not change the portable three-way memcmp semantics.
+  /// </summary>
+  public bool IsWholeUdtWordCompareCandidate { get; internal set; }
+
   public IrValue Callee => this.GetOperand(0);
 
   /// <summary>The call-site half of <see cref="IrFunction.SpecializeConvention"/>.</summary>

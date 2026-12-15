@@ -3830,6 +3830,14 @@ public sealed partial class InstructionSelector {
     if (args.Count != routine.Args.Length)
       return this.Decline($"call: {callee.Name} arity disagrees with the runtime ABI table");
 
+    // O0214: the source layout excludes dynamic string handles, and the exact extent fits CX.
+    // Keep the portable call and scalarization unchanged; only the DOS staging counts words.
+    if (this._target.Optimize && callee.Name == "rt_mem_compare" && call.IsWholeUdtWordCompareCandidate
+        && args[2] is IrConstantInt { Value: > 0 and <= ushort.MaxValue } size && (size.Value & 1) == 0) {
+      routine = RuntimeAbi.WordMemoryCompare;
+      args[2] = new IrConstantInt(IrType.I32, size.Value / 2);
+    }
+
     // PRINT #n: route the console routines at the file first. The select destroys the caller-saved
     // file, so it goes BEFORE the remaining arguments are moved into place
     var first = 0;
