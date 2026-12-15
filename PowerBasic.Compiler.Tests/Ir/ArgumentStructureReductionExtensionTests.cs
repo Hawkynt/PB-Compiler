@@ -1,4 +1,6 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Tests.Ir;
@@ -89,6 +91,29 @@ public sealed class ArgumentStructureReductionExtensionTests {
     entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [record, destination]))));
 
     Assert.That(ArgumentStructureReduction.Run(module), Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(CpuTier.I8086, CostObjective.Size, 0)]
+  [TestCase(CpuTier.I80386, CostObjective.Speed, 1)]
+  public void Aggregate_GivenTargetBudget_WhenRun_ThenExpansionRespectsMachineSlots(
+      CpuTier tier, CostObjective objective, int expected) {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var parameter = new IrArgument(IrType.Ptr, 0, "r");
+    var reader = module.AddFunction(new IrFunction("Read", IrType.I32, [parameter]));
+    var body = reader.CreateBlock("entry");
+    var first = body.Append(new IrLoad(IrType.I32, parameter));
+    var second = body.Append(new IrLoad(IrType.I32,
+      body.Append(new IrGep(parameter, new IrConstantInt(IrType.I32, 4)))));
+    body.Append(new IrRet(body.Append(new IrBinary(IrBinaryOp.Add, first, second))));
+    var main = module.AddFunction(new IrFunction("main", IrType.I32));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = 8 });
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I32, reader, [record]))));
+
+    var result = ArgumentStructureReduction.Run(module, new IrModuleAnalysisManager(module),
+      new TargetCost(tier, objective));
+    Assert.That(result.Changes, Is.EqualTo(expected));
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
