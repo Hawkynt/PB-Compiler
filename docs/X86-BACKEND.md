@@ -2542,9 +2542,17 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   mapping. Preserve the existing direct-pixel optimization in modules
   that never declare WINDOW. In Cartesian mode PUT's position denotes
   the lower-left image corner.
-- **Should:** Implement PMAP, POINT cursor queries, full CIRCLE aspect and
-  DRAW/STEP window semantics, active-page text output, CLS 2 text viewport
-  behavior and remaining historical error behavior.
+- **Must:** PMAP(value,0/1) maps logical x/y to rounded viewport pixel
+  coordinates using the same transform as raster statements. PMAP(value,2/3)
+  performs the inverse transform with a real result. Without WINDOW the
+  transform is the identity (forward selectors round to pixels). POINT(0/1)
+  returns the graphics cursor in viewport pixel coordinates; POINT(2/3)
+  returns its corresponding logical coordinate. Invalid selectors raise Error 5.
+  Queries do not change the graphics cursor. A one-pixel viewport axis maps
+  its only pixel to the logical origin rather than dividing by zero.
+- **Should:** Implement full CIRCLE aspect and DRAW/STEP window semantics,
+  active-page text output, CLS 2 text viewport behavior and remaining
+  historical error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
   independent hardware and original-compiler comparisons.
 - **Won't:** Introduce new dependencies or change the proven mode-12 image
