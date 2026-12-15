@@ -3,6 +3,7 @@
 DECLARE SUB Sum(BYVAL n%)
 DECLARE SUB Twice(n&)
 DECLARE SUB Gauss(BYVAL n&, BYVAL acc&)
+DECLARE SUB Walk(BYVAL i%, BYVAL last%)
 OPEN "RESULT.TXT" FOR OUTPUT AS #1
 total% = 0
 Sum 25
@@ -11,6 +12,9 @@ m& = 3
 Twice m&
 PRINT #1, m&
 Gauss 50, 0
+Walk 1, 10
+Walk 3, 5
+Walk 11, 10
 CLOSE #1
 END
 SUB Sum(BYVAL n%)
@@ -31,4 +35,9 @@ SUB Gauss(BYVAL n&, BYVAL acc&)
   ELSE
     Gauss n& - 1, acc& + n&
   END IF
+END SUB
+SUB Walk(BYVAL i%, BYVAL last%)
+  IF i% > last% THEN EXIT SUB
+  PRINT #1, i%; i% AND 3; last%
+  CALL Walk(i% + 1, last%)
 END SUB
