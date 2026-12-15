@@ -290,6 +290,7 @@ public static partial class Mos6502Compiler {
           if (source is IrInstruction held)
             ranges[held] = (Math.Min(ranges[held].Start, ranges[cast].Start), Math.Max(ranges[held].End, ranges[cast].End));
         }
+      this.CoalescePhiCells(values, ranges, aliases);
       var floor = frame.Size;
       var active = new List<(int End, int Offset, int Bytes)>();
       foreach (var value in values.Where(value => !aliases.ContainsKey(value)).OrderBy(value => ranges[value].Start)) {
@@ -309,6 +310,26 @@ public static partial class Mos6502Compiler {
       foreach (var (cast, source) in aliases)
         frame.AddAt(cast, frame.Slots[source].Offset, SizeOf(cast.Type));
       return frame;
+    }
+
+
+    /// <summary>Coalesces the edge copy only where two conservative intervals touch, never overlap.</summary>
+    private void CoalescePhiCells(List<IrInstruction> values,
+      Dictionary<IrInstruction, (int Start, int End)> ranges, Dictionary<IrInstruction, IrValue> aliases) {
+      foreach (var phi in values.OfType<IrPhi>()) {
+        for (var k = 0; k < phi.Operands.Count; ++k) {
+          // A single phi use cannot also feed another parallel copy. Exclude address-valued
+          // producers and cast aliases, whose frame slot need not be their actual operand.
+          if (phi.Operands[k] is not IrInstruction source || source is not (IrBinary or IrLoad)
+              || source.Parent != phi.IncomingBlocks[k] || source.Users.Count != 1
+              || aliases.ContainsKey(source) || !ranges.TryGetValue(source, out var life)
+              || SizeOf(source.Type) != SizeOf(phi.Type) || life.End != ranges[phi].Start)
+            continue;
+          aliases[phi] = source;
+          ranges[source] = (life.Start, ranges[phi].End);
+          break;
+        }
+      }
     }
 
     /// <summary>Tarjan's strongly connected components over the direct-call graph.</summary>
