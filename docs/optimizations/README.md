@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 174 | 84 | 152 | 410 |
+| O — optimization passes | 176 | 82 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **186** | **85** | **153** | **424** |
+| **all** | **188** | **83** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -81,7 +81,7 @@ Conventions used on every page:
 | 🟡 | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
 | 🟡 | [O0012](O0012-float-demotion.md) | Float demotion |
 | ✅ | [O0013](O0013-promotion-lowering.md) | Promotion lowering |
-| 🟡 | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
+| ✅ | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
 | 🟡 | [O0015](O0015-udt-zero-cost.md) | UDT zero-cost copy/compare |
 | 🟡 | [O0016](O0016-value-fact-analysis.md) | Value-fact analysis |
 | ✅ | [O0017](O0017-sccp.md) | SCCP / branch folding |
@@ -285,7 +285,7 @@ Conventions used on every page:
 | ✅ | [O0210](O0210-concat-chain-temp-reuse.md) | Concat-chain dead-temp reuse |
 | ✅ | [O0211](O0211-console-setter-elimination.md) | Redundant console-setter elimination |
 | ✅ | [O0212](O0212-promotion-lowering-32.md) | 32-bit promotion lowering |
-| 🟡 | [O0213](O0213-cross-procedure-tail-call.md) | Cross-procedure tail call |
+| ✅ | [O0213](O0213-cross-procedure-tail-call.md) | Cross-procedure tail call |
 | ⬜ | [O0214](O0214-udt-compare-widening.md) | Whole-UDT compare widening |
 | ⬜ | [O0215](O0215-udt-self-copy-elision.md) | UDT self-copy elision |
 | ⬜ | [O0216](O0216-udt-self-compare-fold.md) | UDT self-compare folding |
