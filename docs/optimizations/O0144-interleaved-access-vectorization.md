@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (byte-channel inversion and adjacent byte-pair arithmetic) |
 | **Stage** | Native IR middle end + DOS runtime |
+| **Source** | `Ir/Passes/PackedLoopVectorization.Interleaved.cs`, `Runtime/DosRuntime.Interleaved.cs`, `Backend/RuntimeAbi.cs` |
+| **Tests** | `Ir/InterleavedAccessVectorizationTests.cs`, `CodeGen/InterleavedAccessExecutionTests.cs` |
 | **Related** | [O0143](O0143-slp-vectorization.md), [O0026](O0026-auto-vectorization.md), [R0004](R0004-asm-intrinsics.md) |
 
 ## Specification
