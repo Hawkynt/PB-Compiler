@@ -123,6 +123,7 @@ public sealed class O0339MemoryRoutineSpecializationTests {
 
   [TestCase(16, true, CostObjective.Speed, false)]
   [TestCase(17, true, CostObjective.Speed, false)]
+  [TestCase(132, true, CostObjective.Speed, false)]
   [TestCase(20, false, CostObjective.Speed, false)]
   [TestCase(20, true, CostObjective.Size, false)]
   [TestCase(20, true, CostObjective.Speed, true)]
@@ -192,7 +193,7 @@ public sealed class O0339MemoryRoutineSpecializationTests {
     asm.Mov(Reg.AX, (Imm)0x4c01);
     asm.Int(0x21);
 
-    runtime.EmitProcedures(asm, section => section == "memory");
+    runtime.EmitProcedures(asm, section => section == "memory_units");
     var execution = Cpu8086.Run(asm.ToArray());
     Assert.Multiple(() => {
       Assert.That(execution.ExitCode, Is.Zero, "both segment registers must survive");
