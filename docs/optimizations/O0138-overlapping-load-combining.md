@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented (bounded counted sliding windows) |
 | **Stage** | Native emitter preparation, before address induction |
 | **Source** | `Ir/Passes/OverlappingLoadCombining.cs`, `Ir/Analysis/IrLoopDependenceAnalysis.cs` |
-| **Tests** | `OverlappingLoadCombiningTests` (SSA shape, safety, and both optimizer modes across dialects) |
+| **Tests** | `OverlappingLoadCombiningTests` (SSA shape, safety, and both optimizer modes across dialects); `tests/diff/**/SLIDEWIN.BAS` (vintage oracle batteries) |
 | **Related** | [O0136](O0136-adjacent-access-merging.md), [O0137](O0137-load-widening.md), [O0047](O0047-ir-redundant-memory.md) |
 
 ## The idea
