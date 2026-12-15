@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -21,14 +22,26 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source) => Compile(source, out _);
+
+  private static byte[] Compile(string source, out CodeGenerator generator) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     return exe;
+  }
+
+  // A raw byte pattern is not an instruction decoder: immediates and data can contain 0F FD.
+  private static IrCall[] PackedCalls(CodeGenerator generator) {
+    var main = generator.BackendModuleForTesting?.FindFunction("main");
+    Assert.That(main, Is.Not.Null, "the native backend must have lowered the program");
+    return main!.AllInstructions.OfType<IrCall>()
+      .Where(call => call.Callee is IrFunction function
+        && function.Name.StartsWith("rt_packed16_", StringComparison.Ordinal))
+      .ToArray();
   }
 
   private static int Count(byte[] image, params byte[] pattern) {
@@ -159,15 +172,21 @@ public sealed class AutoVectorizeTests {
   [TestCase(103)]
   public void Execute_GivenRuntimeTripCount_ThenEachVersionMatchesScalar(int count) {
     string Source(string objective) => Loop($"$CPU 80586 MMX\n$OPTIMIZE {objective}", n: 103)
+      .Replace("\r\n", "\n", StringComparison.Ordinal)
       .Replace("DIM i%, s%", "DIM i%, s%, n%", StringComparison.Ordinal)
       .Replace("FOR i% = 1 TO 103\n  c%(i%) = a%(i%) + b%(i%)",
         $"n% = Opaque%({count})\nFOR i% = 1 TO n%\n  c%(i%) = a%(i%) + b%(i%)", StringComparison.Ordinal)
       .Replace("NEXT\nFOR i% = 1 TO 103\n  s%", "NEXT\nPRINT i%\nFOR i% = 1 TO 103\n  s%",
         StringComparison.Ordinal);
-    var optimized = Compile(Source("SPEED"));
-    var scalar = Compile(Source("OFF"));
-    Assert.That(Count(optimized, 0x0F, 0xFD), Is.GreaterThan(0), "the runtime bound must still admit a packed version");
-    Assert.That(Count(scalar, 0x0F, 0xFD), Is.Zero);
+    Assert.That(Source("SPEED"), Does.Contain("FOR i% = 1 TO n%"), "the runtime-bound fixture must be substituted");
+    var optimized = Compile(Source("SPEED"), out var optimizedGenerator);
+    var scalar = Compile(Source("OFF"), out var scalarGenerator);
+    var calls = PackedCalls(optimizedGenerator);
+    Assert.That(calls, Has.Length.EqualTo(1), "the runtime bound must still admit a packed version");
+    Assert.That(calls[0].Callee, Is.TypeOf<IrFunction>());
+    Assert.That(((IrFunction)calls[0].Callee).Name, Is.EqualTo("rt_packed16_add"));
+    Assert.That(calls[0].Args[3], Is.Not.InstanceOf<IrConstantInt>(), "the count must be computed at run time");
+    Assert.That(PackedCalls(scalarGenerator), Is.Empty, "optimization OFF must keep the original scalar loop");
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(optimized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
@@ -176,13 +195,15 @@ public sealed class AutoVectorizeTests {
   public void Compile_GivenRuntimeShiftedAlias_ThenNoPackedVersionIsEmitted() {
     var source = Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", n: 103,
         body: "a%(i% + 1) = a%(i%) + b%(i%)")
+      .Replace("\r\n", "\n", StringComparison.Ordinal)
       .Replace("DIM i%, s%", "DIM i%, s%, n%", StringComparison.Ordinal)
       .Replace("FOR i% = 1 TO 103\n  a%(i% + 1) =",
         "n% = Opaque%(102)\nFOR i% = 1 TO n%\n  a%(i% + 1) =", StringComparison.Ordinal)
       .Replace("PRINT s%; c%(1); c%(103)", "PRINT s%; a%(1); a%(103)", StringComparison.Ordinal);
-    var optimized = Compile(source);
+    Assert.That(source, Does.Contain("FOR i% = 1 TO n%"), "the runtime-bound fixture must be substituted");
+    var optimized = Compile(source, out var optimizedGenerator);
     var scalar = Compile(source.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF", StringComparison.Ordinal));
-    Assert.That(Count(optimized, 0x0F, 0xFD), Is.Zero, "a shifted destination observes previous stores");
+    Assert.That(PackedCalls(optimizedGenerator), Is.Empty, "a shifted destination observes previous stores");
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(optimized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
