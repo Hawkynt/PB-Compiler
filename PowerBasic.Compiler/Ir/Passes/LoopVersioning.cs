@@ -57,13 +57,18 @@ public static class LoopVersioning {
   private sealed record LoopTest(IrPhi Counter, IrValue Limit, IrValue? Step, Direction Direction);
 
   /// <summary>Versions at most one loop; the pass manager reaches further loops on its next sweep.</summary>
-  public static int Run(IrFunction fn) {
+  public static int Run(IrFunction fn) => Run(fn, 0);
+
+  internal static int Run(IrFunction fn, int packedVectorBytes) {
     ArgumentNullException.ThrowIfNull(fn);
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;
 
     foreach (var header in fn.Blocks.ToList())
-      if (Match(fn, header) is { } loop && Version(fn, loop))
+      if (Match(fn, header) is { } loop
+          && !(loop.BoundsChecks.Count == 0 && loop.OverflowChecks.Count == 0
+            && PackedLoopVectorization.CanVersion(fn, header, packedVectorBytes))
+          && Version(fn, loop))
         return 1;
     return 0;
   }

@@ -59,6 +59,13 @@ public static class PackedLoopVectorization {
   /// <summary>The preflight scan is a second walk over the arrays; below this many elements it does not pay.</summary>
   private const int MinimumCheckedTrip = 32;
 
+  // Reserve only loops that this target-specific pass can actually version.
+  internal static bool CanVersion(IrFunction function, IrBasicBlock header, int vectorBytes)
+    => vectorBytes >= 8 && function.Module is not null && !function.HasInlineAsm && !function.HasErrorHandler
+      && Match(function, header) is { } loop && loop.Trip >= Math.Max(MinimumTrip, vectorBytes / 2)
+      && loop.Exit.Predecessors.Count() == 1
+      && (!StaticallySafe(loop.C, loop.A, loop.Trip) || !StaticallySafe(loop.C, loop.B, loop.Trip));
+
   private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
     if (MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes)
@@ -193,7 +200,7 @@ public static class PackedLoopVectorization {
       IrGlobalVariable global => (long?)IrAliasAnalysis.StorageBytes(global.ValueType) * global.Count,
       _ => null,
     };
-    return extent is { } size && element.Offset >= 0 && element.Offset + bytes <= size;
+    return extent is { } size && element.Offset >= 0 && element.Offset + bytes <= Math.Min(size, 65536);
   }
 
   private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
