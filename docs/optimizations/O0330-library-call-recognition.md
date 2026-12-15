@@ -71,7 +71,7 @@ byte offset equal to the counter multiplied by the element width. Both endpoints
 must fit their allocation and the byte count must fit the DOS runtime's
 16-bit unsigned count. An empty loop, an out-of-range access, an extra
 instruction (including a bounds check), a noncontiguous stride, or a possibly
-overlapping copy must be left untouched. A wide fill with nonuniform bytes
+overlapping copy without a direction proof must be left untouched. A wide fill with nonuniform bytes
 must not become memset. A dynamic byte fill remains supported.
 
 Given a bounded byte equality loop whose only side exit reports inequality
@@ -80,8 +80,16 @@ test of the existing `rt_mem_compare` routine. Require known ordinary storage,
 a positive exact bound, no extra effects and no other loop live-outs. Do not
 substitute a comparison of signed or floating values for raw byte equality.
 
-Should: recognize direction-compatible overlapping ranges as memmove and
-bounded length/search and exact math idioms; retain the original loops whenever
+Must: recognize a forward copy between constant-offset ranges of the same
+allocation when the destination begins below the source. If the ranges overlap,
+use the existing `rt_mem_copy` (memmove on the hosted C runtime, forward copy on
+portable and DOS targets). The proof makes forward copying equivalent to a
+snapshot; disjoint ranges may use memcpy. A forward copy to a higher overlapping
+destination must remain a loop because it may propagate previously stored bytes.
+Identical addresses remain unchanged. No general overlapping pointer contract is
+introduced for the DOS runtime.
+
+Should: recognize bounded length/search and exact math idioms; retain the original loops whenever
 their runtime contracts or proofs are unavailable. Could: extend the affine
 address matcher to additional equivalent shapes. Won't: speculate about raw
 pointers, remove bounds checks, or approximate floating results.
