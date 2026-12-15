@@ -200,15 +200,26 @@ public sealed class FunctionSummariesTests {
     Assert.That(FunctionSummaries.RemoveDeadPureCalls(module), Is.Zero);
   }
 
-  [TestCase(false, 1)]
-  [TestCase(true, 2)]
-  public void MemoryForwarding_GivenAnInternalCall_ThenOnlyWritingCallsInvalidate(bool writes, int loads) {
+  [TestCase("pure", 1)]
+  [TestCase("writes", 2)]
+  [TestCase("unknown", 2)]
+  [TestCase("noinline", 2)]
+  [TestCase("wrapper", 2)]
+  public void MemoryForwarding_GivenACall_ThenOnlyProvenHarmlessCallsPreserveMemory(string kind, int loads) {
     var module = new IrModule("t");
     var global = module.AddGlobal(new IrGlobalVariable("g.x", IrType.I16));
-    var callee = Add(module, "Work", (entry, _) => {
-      if (writes)
-        entry.Append(new IrStore(new IrConstantInt(IrType.I16, 5), global));
+    var work = module.AddFunction(new IrFunction("Work", IrType.I16) {
+      NoInline = kind is "noinline" or "wrapper",
     });
+    if (kind != "unknown") {
+      var entry = work.CreateBlock("entry");
+      if (kind == "writes")
+        entry.Append(new IrStore(new IrConstantInt(IrType.I16, 5), global));
+      entry.Append(new IrRet(new IrConstantInt(IrType.I16, 0)));
+    }
+    var callee = kind == "wrapper"
+      ? Add(module, "Wrapper", (entry, _) => entry.Append(new IrCall(IrType.I16, work, [])))
+      : work;
     var main = module.AddFunction(new IrFunction("main", IrType.I16));
     var block = main.AddBlock(new IrBasicBlock("entry"));
     var first = block.Append(new IrLoad(IrType.I16, global));
@@ -264,5 +275,32 @@ public sealed class FunctionSummariesTests {
     Add(module, "main", (entry, _) => entry.Append(new IrCall(IrType.I16, wrapper, [])));
 
     Assert.That(FunctionSummaries.RemoveDeadPureCalls(module), Is.Zero);
+  }
+
+  [Test]
+  public void Summary_GivenMultipleCallsToReturningCallee_ThenTheWrapperReturns() {
+    var module = new IrModule("t");
+    var leaf = Add(module, "Leaf", (_, _) => { });
+    var wrapper = Add(module, "Wrapper", (entry, _) => {
+      entry.Append(new IrCall(IrType.I16, leaf, []));
+      entry.Append(new IrCall(IrType.I16, leaf, []));
+    });
+
+    var summary = FunctionSummaries.Compute(module).For(wrapper);
+    Assert.That(summary.AlwaysReturns, Is.True);
+    Assert.That(summary.CanDiscard, Is.True);
+  }
+
+  [Test]
+  public void Parameter_GivenAStoreThroughThePointer_ThenOnlyWriteIsSet() {
+    var module = new IrModule("t");
+    var pointer = new IrArgument(IrType.Ptr, 0);
+    var fn = module.AddFunction(new IrFunction("Write", IrType.Void, [pointer]));
+    var entry = fn.CreateBlock("entry");
+    entry.Append(new IrStore(new IrConstantInt(IrType.I16, 3), pointer));
+    entry.Append(new IrRet());
+
+    var summary = FunctionSummaries.Compute(module).ForParameter(fn, 0);
+    Assert.That(summary, Is.EqualTo(new FunctionSummaries.ParameterSummary(false, true, false)));
   }
 }
