@@ -70,6 +70,9 @@ public sealed partial class InstructionSelector {
 
   /// <summary>Whether this function's result is a pb36 closure - see <see cref="IrFunction.ReturnsClosure"/>.</summary>
   private bool _returnsClosure;
+  private IrArgument? _privateResultParameter;
+  private int _privateResultSlot;
+  private IReadOnlyList<int>? _privateResultWords;
 
   /// <summary>The frame closure a delegate-returning CALL parked its four result registers in.</summary>
   private readonly Dictionary<IrValue, int> _closureResults = new(ReferenceEqualityComparer.Instance);
@@ -168,6 +171,7 @@ public sealed partial class InstructionSelector {
       ZeroStartSlots = this._target.Optimize ? [] : null,
     };
     this._returnsClosure = fn.ReturnsClosure;
+    this._privateResultWords = fn.PrivateResultWordOffsets;
     this._needingZeroStart = this._target.Optimize ? IrSlotInitialization.NeedingZeroStart(fn) : null;
 
     if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators)
@@ -177,6 +181,18 @@ public sealed partial class InstructionSelector {
     // prologue relies on to load argument i into allocation[i]); they are function live-ins
     for (var index = 0; index < fn.Parameters.Count; ++index) {
       var arg = fn.Parameters[index];
+      if (this._privateResultWords is { } resultWords && index == fn.Parameters.Count - 1) {
+        this._privateResultParameter = arg;
+        this._privateResultSlot = this._function.StackSlots.Count;
+        this._function.StackSlots.Add(resultWords[^1] + 2);
+        continue;
+      }
+      if (fn.HasPrivateFarParameter(index)) {
+        var (offset, segment) = this.FreshPair(arg);
+        this._function.ArgumentLoads.Add((offset.Reg.VirtualId, index, 0));
+        this._function.ArgumentLoads.Add((segment.Reg.VirtualId, index, 2));
+        continue;
+      }
       if (IsQuad(arg.Type)) {
         this._qwordParams[arg] = new MOperand.ParamCell(index, 0, MRegSize.Qword);
         continue;
@@ -2242,6 +2258,8 @@ public sealed partial class InstructionSelector {
   }
 
   private bool SelectGep(IrGep gep, MBlock block) {
+    if (this.PrivateResultOffset(gep) is not null)
+      return true;
     var dest = this.FreshVreg(IrType.Ptr);
     this._vregs[gep] = dest;
     var destOp = new MOperand.Register(dest);
@@ -3373,11 +3391,14 @@ public sealed partial class InstructionSelector {
     if (abi.Distance != X86CallDistance.Near && !closureCall)
       return this.Decline($"call: {calleeName} uses a far return address");
     var callArguments = call.Args.ToList();
+    if (callee?.PrivateResultWordOffsets is not null)
+      callArguments.RemoveAt(callArguments.Count - 1);
 
     X86RegisterArgumentLayout registerLayout;
     if (call.Convention == IrCallConvention.Watcall) {
       registerLayout = X86CallAbi.PlanWatcallArguments(
-        callArguments.Select(argument => X86CallAbi.WatcallWordCount(argument.Type)).ToArray());
+        callArguments.Select((argument, index) => callee?.HasPrivateFarParameter(index) == true
+          ? 2 : X86CallAbi.WatcallWordCount(argument.Type)).ToArray());
       if (registerLayout.UnsupportedRegisterArgumentIndex is { } unsupportedIndex)
         return this.Decline($"call: {calleeName} uses {call.Convention} register arguments "
           + $"(unsupported argument shape {callArguments[unsupportedIndex].Type})");
@@ -3395,13 +3416,15 @@ public sealed partial class InstructionSelector {
         .ToArray();
       registerLayout = new(placements, registerArgumentCount);
     }
-    var stackArguments = callArguments.Skip(registerLayout.FirstStackArgument);
+    var stackArguments = Enumerable.Range(registerLayout.FirstStackArgument,
+      callArguments.Count - registerLayout.FirstStackArgument);
     var arguments = abi.StackArgumentOrder == X86StackArgumentOrder.RightToLeft
       ? stackArguments.Reverse()
       : stackArguments;
     var stackBytes = 0;
-    foreach (var arg in arguments) {
-      if (!this.PushStackCallArgument(arg, calleeName, out var argumentBytes))
+    foreach (var index in arguments) {
+      if (!this.PushStackCallArgument(callArguments[index], calleeName, out var argumentBytes,
+            callee?.HasPrivateFarParameter(index) == true))
         return false;
       stackBytes += argumentBytes;
     }
@@ -3441,7 +3464,7 @@ public sealed partial class InstructionSelector {
       callTarget = target;
     }
 
-    if (!this.TryStageRegisterCallArguments(callArguments, calleeName, registerLayout,
+    if (!this.TryStageRegisterCallArguments(callArguments, calleeName, callee, registerLayout,
           out var registerOperands))
       return false;
     var callOperands = new List<MOperand> { callTarget };
@@ -3464,6 +3487,8 @@ public sealed partial class InstructionSelector {
         condition: null, clobbers: [Reg.SP]));
     }
 
+    if (callee?.PrivateResultWordOffsets is { } resultWords)
+      return this.CapturePrivateAggregateResult(call, resultWords);
     if (callee?.PrivateReturnCondition is not null) {
       if (abi.StackCleanup == X86StackCleanup.Caller && stackBytes > 0)
         return this.Decline("call: caller stack cleanup clobbers the returned flags");
@@ -3535,13 +3560,17 @@ public sealed partial class InstructionSelector {
   }
 
   private bool TryStageRegisterCallArguments(IReadOnlyList<IrValue> arguments, string calleeName,
-      X86RegisterArgumentLayout layout, out List<MOperand.Register> registerOperands) {
+      IrFunction? callee, X86RegisterArgumentLayout layout, out List<MOperand.Register> registerOperands) {
     registerOperands = new(layout.RegisterArguments.Sum(argument => argument.WordRegisters.Count));
     var filledRegisters = new List<Reg>();
     foreach (var placement in layout.RegisterArguments) {
       var argument = arguments[placement.ArgumentIndex];
       MOperand[] sources;
-      if (argument.Type.IsIeeeFloat) {
+      if (callee?.HasPrivateFarParameter(placement.ArgumentIndex) == true) {
+        if (argument is not IrFarPtr || !this.TryRuntimePointer(argument, calleeName, out var offset, out var segment))
+          return this.Decline($"call: {calleeName} requires an explicit far argument");
+        sources = [offset, segment];
+      } else if (argument.Type.IsIeeeFloat) {
         // Use the same rounding boundary as the stack ABI before moving the raw little-endian words.
         if (!this.TryStageFloatCallArgument(argument, out var slot, out var bytes))
           return false;
@@ -3592,8 +3621,16 @@ public sealed partial class InstructionSelector {
     return true;
   }
 
-  private bool PushStackCallArgument(IrValue argument, string calleeName, out int bytes) {
+  private bool PushStackCallArgument(IrValue argument, string calleeName, out int bytes, bool privateFar = false) {
     bytes = 0;
+    if (privateFar) {
+      if (argument is not IrFarPtr || !this.TryRuntimePointer(argument, calleeName, out var offset, out var segment))
+        return this.Decline($"call: {calleeName} requires an explicit far argument");
+      this._current.Instructions.Add(PushOf(segment));
+      this._current.Instructions.Add(PushOf(offset));
+      bytes = 4;
+      return true;
+    }
     if (argument.Type.IsIeeeFloat) {
       if (!this.TryStageFloatCallArgument(argument, out var staged, out bytes))
         return false;
@@ -5278,7 +5315,35 @@ public sealed partial class InstructionSelector {
   /// <summary>Every allocatable register a CALL destroys under this ABI - the callee saves none of them.</summary>
   private static readonly Reg[] _callClobbers = [Reg.AX, Reg.BX, Reg.CX, Reg.DX, Reg.SI, Reg.DI];
 
+  private static MOperand.Register[] PrivateResultChannel(int words) {
+    Reg[] registers = [Reg.AX, Reg.DX, Reg.BX, Reg.CX];
+    return [.. registers.Take(words).Select(register => new MOperand.Register(MReg.Physical_(register, MRegSize.Word)))];
+  }
+
+  private bool CapturePrivateAggregateResult(IrCall call, IReadOnlyList<int> offsets) {
+    if (call.GetOperand(call.ArgCount) is not IrAlloca buffer || !this._slots.TryGetValue(buffer, out var slot))
+      return this.Decline("call: private aggregate result has no local result buffer");
+    var channel = PrivateResultChannel(offsets.Count);
+    var baseSlot = slot + buffer.Count - 1;
+    for (var word = 0; word < offsets.Count; ++word) {
+      var destination = new MOperand.StackSlot(baseSlot, MRegSize.Word, offsets[word]);
+      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destination, channel[word]],
+        new MInstrEffect([], [1], ReadsFlags: false, WritesFlags: false, ReadsMemory: false, WritesMemory: true)));
+    }
+    return true;
+  }
+
   private bool SelectRet(IrRet ret, MBlock block) {
+    if (this._privateResultWords is { } offsets) {
+      var channel = PrivateResultChannel(offsets.Count);
+      for (var word = 0; word < offsets.Count; ++word) {
+        var source = new MOperand.StackSlot(this._privateResultSlot, MRegSize.Word, offsets[word]);
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [channel[word], source],
+          MovEffect(channel[word], source)));
+      }
+      this._current.Instructions.Add(ReturningIn(channel));
+      return true;
+    }
     if (ret.Parent?.Parent?.PrivateReturnCondition is { } predicate) {
       if (ReturnedConditionConvention.ComparisonOf(ret) is not { } comparison
           || this.EmitCompareForFlags(comparison, predicate, allowMirror: false) is null)
@@ -5551,7 +5616,26 @@ public sealed partial class InstructionSelector {
   /// store to it is ever elided and no read is ever folded away. Register residency cannot strand a value there
   /// either: it requires an SI/DI-clean region, and a call is not clean.
   /// </summary>
+  private int? PrivateResultOffset(IrValue pointer) {
+    if (this._privateResultParameter is null)
+      return null;
+    if (ReferenceEquals(pointer, this._privateResultParameter))
+      return 0;
+    if (pointer is IrGep { ElementType: null, ByteOffset: IrConstantInt delta } gep
+        && this.PrivateResultOffset(gep.BasePtr) is { } basis
+        && delta.Value is >= int.MinValue and <= int.MaxValue) {
+      var offset = (long)basis + delta.Value;
+      return offset is >= int.MinValue and <= int.MaxValue ? (int)offset : null;
+    }
+    return null;
+  }
+
   private MOperand? PointerMemory(IrValue pointer, MRegSize size) {
+    if (this.PrivateResultOffset(pointer) is { } offset)
+      return new MOperand.StackSlot(this._privateResultSlot, size, offset);
+    if (pointer is IrArgument arg && arg.Parent?.HasPrivateFarParameter(arg.Index) == true
+        && this._vregs.TryGetValue(arg, out var farOffset) && this._hiVregs.TryGetValue(arg, out var farSegment))
+      return new MOperand.Memory(farOffset, null, 1, 0, size, farSegment);
     // A SINGLE-slot alloca is addressed as the slot itself rather than through the register its LEA
     // put the address in. Nothing indexes it - only a multi-slot block needs a base to walk from - and
     // the register costs real allocations: it is live wherever the variable is used, a value used as a
