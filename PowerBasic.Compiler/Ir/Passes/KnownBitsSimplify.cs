@@ -3,12 +3,10 @@ using PowerBasic.Compiler.Ir.Analysis;
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// Folds what an operand's known bits settle (O0222, O0223, the bit half of O0218): a comparison
-/// with a constant that a known bit contradicts, an AND whose mask selects only known-zero bits
-/// (<c>(n * 4) AND 3</c> is 0) or every bit that could be one (<c>(n AND 7) AND 15</c> is
-/// <c>n AND 7</c>), and a signed remainder by a power of two of a value whose sign bit is known clear,
-/// which is the AND it equals there. The facts come from <see cref="IrKnownBitsAnalysis"/>; the range
-/// half of the same questions is <see cref="RangeCheckElim"/>'s.
+/// Folds comparisons contradicted by known bits and integer identities proven by known bits or
+/// ranges (O0222, O0223, the bit half of O0218). A non-negative signed remainder by a power of two
+/// also becomes an AND when it cannot be removed outright. Operand evaluation remains explicit in
+/// SSA; <see cref="Dce"/> alone decides which unused producers may be discarded.
 /// </summary>
 public static class KnownBitsSimplify {
 
@@ -24,27 +22,48 @@ public static class KnownBitsSimplify {
       throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
 
     var known = analyses.Get(IrAnalyses.KnownBits);
-    var changes = 0;
-    foreach (var instruction in function.AllInstructions.ToList()) {
+    var ranges = analyses.Get(IrAnalyses.Ranges);
+    var decided = new List<(IrInstruction Instruction, IrValue Replacement)>();
+    // Query the original graph: range facts include dominating comparisons and must not be
+    // queried after a comparison or any of its operands has been rewritten.
+    foreach (var instruction in function.AllInstructions) {
       if (instruction.Parent is null || instruction.HasNoUsers)
         continue;
       IrValue? replacement = instruction switch {
         IrCmp compare => DecideCompare(compare, known),
-        IrBinary { Op: IrBinaryOp.And } and => SimplifyAnd(and, known),
-        IrBinary { Op: IrBinaryOp.SRem } rem => SignClearRemainder(rem, known),
+        IrBinary { Op: IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor } binary
+          => SimplifyBitwise(binary, known),
+        IrBinary { Op: IrBinaryOp.SRem or IrBinaryOp.URem } rem
+          => RemainderIdentity(rem, ranges, known)
+            ?? (rem.Op == IrBinaryOp.SRem ? SignClearRemainder(rem, known) : null),
         _ => null,
       };
-      if (replacement is null)
-        continue;
+      if (replacement is not null)
+        decided.Add((instruction, replacement));
+    }
+
+    var replaced = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
+    foreach (var (instruction, candidate) in decided) {
+      var replacement = candidate;
+      // A surviving operand may itself have been replaced earlier in this batch.
+      while (replaced.TryGetValue(replacement, out var next))
+        replacement = next;
+      var block = instruction.Parent!;
       if (replacement is IrInstruction { Parent: null } fresh)
-        instruction.Parent.InsertBefore(fresh, instruction);
+        block.InsertBefore(fresh, instruction);
+      if (replacement.Type != instruction.Type) {
+        var cast = new IrCast(IrCastOp.BitCast, replacement, instruction.Type);
+        block.InsertBefore(cast, instruction);
+        replacement = cast;
+      }
       instruction.ReplaceAllUsesWith(replacement);
       instruction.EraseFromParent();
-      ++changes;
+      replaced.Add(instruction, replacement);
     }
-    return changes == 0
+
+    return decided.Count == 0
       ? IrPassResult.Unchanged
-      : IrPassResult.ChangedPreservingSets(changes, IrAnalysisSets.Cfg);
+      : IrPassResult.ChangedPreservingSets(decided.Count, IrAnalysisSets.Cfg);
   }
 
   /// <summary><c>x = C</c> is false, and <c>x &lt;&gt; C</c> true, when some bit of <c>x</c> is known to differ from <c>C</c>'s.</summary>
@@ -61,21 +80,65 @@ public static class KnownBitsSimplify {
     return contradicted ? IrBuilder.ConstBool(compare.Pred == IrCmpPred.Ne) : null;
   }
 
-  /// <summary><c>x AND M</c>: 0 when M selects only known-zero bits of x, x when M keeps every bit x could have set.</summary>
-  private static IrValue? SimplifyAnd(IrBinary and, IrKnownBitsAnalysis known) {
-    var (value, mask) = and.Rhs is IrConstantInt m ? (and.Lhs, m)
-      : and.Lhs is IrConstantInt n ? (and.Rhs, n) : (null, null);
-    if (value is null || mask is null || value is IrConstantInt)
+  /// <summary>Bitwise identities need only independent facts about the two SSA operands.</summary>
+  private static IrValue? SimplifyBitwise(IrBinary binary, IrKnownBitsAnalysis known) {
+    var left = known.For(binary.Lhs);
+    var right = known.For(binary.Rhs);
+    if (left.Width == 0 || left.Width != right.Width)
       return null;
+
+    var width = Mask(left.Width);
+    // An AND of disjoint possible-one sets is zero, even when neither operand is a literal.
+    if (binary.Op == IrBinaryOp.And && (width & ~left.Zero & ~right.Zero) == 0)
+      return new IrConstantInt(binary.Type, 0);
+    if (IsIdentity(binary.Op, left, right))
+      return binary.Lhs;
+    return IsIdentity(binary.Op, right, left) ? binary.Rhs : null;
+  }
+
+  private static bool IsIdentity(
+      IrBinaryOp op, IrKnownBitsAnalysis.KnownBits value, IrKnownBitsAnalysis.KnownBits other) {
+    var width = Mask(value.Width);
+    return op switch {
+      IrBinaryOp.And => (width & ~value.Zero & ~other.One) == 0,
+      IrBinaryOp.Or => (width & ~other.Zero & ~value.One) == 0,
+      IrBinaryOp.Xor => other.AreZero(width),
+      _ => false,
+    };
+  }
+
+  /// <summary>A remainder is its dividend when every possible dividend lies in [0, divisor).</summary>
+  private static IrValue? RemainderIdentity(
+      IrBinary rem, IrRangeAnalysis? ranges, IrKnownBitsAnalysis known) {
+    if (!rem.Type.IsInteger || rem.Type.Bits is <= 1 or > 64 || rem.Parent is not { } block)
+      return null;
+
+    var dividend = NonNegativeRange(rem.Lhs, block, ranges, known);
+    var divisor = NonNegativeRange(rem.Rhs, block, ranges, known);
+    if (dividend.IsEmpty || divisor.IsEmpty || dividend.Lo < 0 || divisor.Lo <= dividend.Hi)
+      return null;
+
+    // The opcode, not the operand type, specifies signed interpretation.
+    if (rem.Op == IrBinaryOp.SRem) {
+      var signedMax = (long)Mask(rem.Type.Bits - 1);
+      if (dividend.Hi > signedMax || divisor.Hi > signedMax)
+        return null;
+    }
+    return rem.Lhs;
+  }
+
+  private static ValueRange NonNegativeRange(
+      IrValue value, IrBasicBlock block, IrRangeAnalysis? ranges, IrKnownBitsAnalysis known) {
+    var range = ranges?.RangeAt(value, block) ?? ValueRange.OfType(value.Type);
     var bits = known.For(value);
-    var width = Mask(bits.Width);
-    var selected = mask.ZeroExtended & width;
-    if (bits.Width == 0)
-      return null;
-    if ((selected & ~bits.Zero) == 0)
-      return new IrConstantInt(and.Type, 0);
-    var possiblyOne = width & ~bits.Zero;
-    return (possiblyOne & ~selected) == 0 ? value : null;
+    if (bits.Width <= 0)
+      return range;
+    var high = Mask(bits.Width) & ~bits.Zero;
+    // The interval lattice uses long endpoints. Only intersect with a bit-derived interval
+    // when the sign bit is clear (signed values) and both endpoints are representable.
+    if (high > long.MaxValue || (value.Type.Signed && (high & (1UL << (bits.Width - 1))) != 0))
+      return range;
+    return range.Meet(new ValueRange((long)bits.One, (long)high));
   }
 
   /// <summary>
