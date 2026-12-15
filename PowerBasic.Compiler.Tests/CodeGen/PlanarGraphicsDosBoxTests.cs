@@ -595,6 +595,44 @@ public sealed class PlanarGraphicsDosBoxTests {
     Assert.That(Run(source, optimize, Dialect.Qb45), Is.EqualTo(new[] { 1, 1, 1, 1, 0, 0, 1, 1 }));
   }
 
+  [TestCase(13, 256, false)]
+  [TestCase(12, 16, true)]
+  public void Circle_GivenInvalidParameters_ThenRaisesBeforeDrawingAndPreservesCursor(
+    int mode, int invalidColor, bool optimize) {
+    var source = $"""
+      SCREEN {mode}
+      PSET (7,8),1
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      ON ERROR RESUME NEXT
+      CIRCLE (60,60),-10,2
+      PRINT #1,ERR;POINT(0);POINT(1)
+      ERRCLEAR
+      CIRCLE (60,60),10,{invalidColor}
+      PRINT #1,ERR;POINT(0);POINT(1)
+      ERRCLEAR
+      CIRCLE (60,60),10,2,0,7
+      PRINT #1,ERR;POINT(0);POINT(1)
+      ERRCLEAR
+      CIRCLE (60,60),10,2,-7,1
+      PRINT #1,ERR;POINT(0);POINT(1)
+      ERRCLEAR
+      CIRCLE (60,60),10,2,,,0
+      PRINT #1,ERR;POINT(0);POINT(1)
+      ERRCLEAR
+      CIRCLE (60,60),10,2,,,-1
+      PRINT #1,ERR;POINT(0);POINT(1)
+      ERRCLEAR
+      PRINT #1,POINT(70,60);POINT(60,50);POINT(7,8)
+      CIRCLE (60,60),10,3,,,1
+      PRINT #1,ERR;POINT(70,60);POINT(60,50)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize), Is.EqualTo(new[] {
+      5, 7, 8, 5, 7, 8, 5, 7, 8, 5, 7, 8, 5, 7, 8, 5, 7, 8, 0, 0, 1, 0, 3, 3,
+    }));
+  }
+
   [TestCase(13, false)]
   [TestCase(12, true)]
   public void Circle_GivenAnArcCrossingAngleZero_WhenDrawn_ThenIncludesBothEndsAndRightHalf(
