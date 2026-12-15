@@ -136,6 +136,9 @@ public sealed class AutoVectorizeTests {
     var source = Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED", n: 64)
       .Replace("FOR i% = 1 TO 64\n  c%(i%) = a%(i%) + b%(i%)\nNEXT",
         "FOR i% = 1 TO 64\n  c%(i%) = a%(i%) + b%(i%)\nNEXT\n"
+        // The call between the loops keeps O0062 loop fusion from merging the 1..20 loop into
+        // the 1..64 loop, so each loop is vectorised at its own width.
+        + "PRINT c%(1)\n"
         + "FOR i% = 1 TO 20\n  c%(i%) = c%(i%) + b%(i%)\nNEXT");
     Assert.That(source, Does.Contain("FOR i% = 1 TO 20"));
     var image = Compile(source);
