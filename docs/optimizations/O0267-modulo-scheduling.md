@@ -31,3 +31,52 @@ elementwise array computation with a multiply or a memory latency to hide.
 - Registers for the values in flight across stages
   ([O0058](O0058-386-register-allocation.md)), and modulo variable expansion
   where a value's lifetime exceeds II.
+
+## Scheduling contract
+
+**Must:** given a single-iteration dependence graph, with producer, consumer, minimum
+latency and iteration distance on each edge, find a periodic schedule satisfying
+`time[consumer] - time[producer] >= latency - distance * II`. Each operation
+reserves one issue slot and its execution resource for its occupancy duration;
+reservations wrap around the II, including those from previous iterations.
+Resource demand / capacity (rounded up), issue width, and recurrence feasibility
+bound the candidate II. Try increasing IIs up to the caller's limit. An impossible
+or excessively expensive search returns no plan rather than an illegal schedule.
+
+**Must:** use target-specific representative issue, execution and latency costs;
+keep the algorithm independent of instruction selection and CFG mutation. Return
+cycle offsets and the number of distinct versions of each produced value needed
+for its overlapping uses (conservatively including coincident read/write cycles).
+A dependency that only orders effects does not imply a live value.
+
+**Should:** be deterministic, accept distance-zero and loop-carried edges,
+including self-recurrences, and bound compile-time work.
+
+**Could:** improve the search heuristic and refine target resource tables using
+measurements.
+
+**Won't (O0128):** construct dependence graphs from arbitrary machine loops,
+prove memory/trap legality, allocate rotating registers, or emit the prologue,
+kernel and epilogue. The scheduling core alone does not change compiled output;
+these are separate requirements before enabling loop rewriting.
+
+### Observable behaviour
+
+- Given independent pipelined resources and a long-latency chain, when scheduling,
+  then its operations overlap across iterations at the resource-bound II.
+- Given a loop-carried recurrence, then its latency and distance constrain II,
+  including a recurrence made of several edges.
+- Given a non-pipelined resource, then reservations never overlap beyond capacity,
+  including across the modulo boundary.
+- Given an impossible recurrence or a resource conflict within the caller's II
+  limit, then no schedule is returned.
+- Given a producer with uses spanning several iterations, then the plan reports
+  enough distinct versions; ordering-only dependencies require none.
+
+Reference: B. R. Rau, *Iterative Modulo Scheduling: An Algorithm for Software
+Pipelining Loops*, MICRO-27 (1994),
+[paper](https://web.eecs.umich.edu/~mahlke/courses/583f12/reading/rau_micro94.pdf).
+LLVM's Apache-2.0-with-LLVM-exceptions MachinePipeliner is a reference for the
+separation between scheduling and expansion. The small bounded constraint
+solver here is independently derived from the mathematical constraints; no
+upstream implementation code is reused.
