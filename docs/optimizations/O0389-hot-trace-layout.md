@@ -57,6 +57,9 @@ longer straight line, this forms them to give the *fetch unit* one.
   call site and the callee, when a measured call edge dominates local edges,
   then the callee's hot trace follows the call site in the linked image and the
   original CALL and its continuation still resolve correctly.
+- Given nested direct calls spanning three procedures, when the measured call
+  edges form one hot chain, then both CALL displacements and both caller
+  continuations remain valid after interleaving their blocks.
 - Given no cross-procedure evidence, or an opaque gap, when linking with a
   profile, then only ordinary per-procedure layout is allowed.
 - Given overlapping IDs in different procedures or a nonexistent cross edge,
