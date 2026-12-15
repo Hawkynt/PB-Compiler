@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -343,7 +343,7 @@ Conventions used on every page:
 | ⬜ | [O0263](O0263-allocation-site-alias.md) | Allocation-site alias analysis |
 | ⬜ | [O0264](O0264-live-range-splitting.md) | Live-range splitting around calls |
 | ⬜ | [O0265](O0265-vector-lane-coalescing.md) | Vector lane register coalescing |
-| 🟡 | [O0266](O0266-zero-length-intrinsic-folding.md) | Zero-length string intrinsic folding |
+| ✅ | [O0266](O0266-zero-length-intrinsic-folding.md) | Zero-length string intrinsic folding |
 | ⬜ | [O0267](O0267-modulo-scheduling.md) | Modulo scheduling |
 
 ### O — profile-guided optimization
