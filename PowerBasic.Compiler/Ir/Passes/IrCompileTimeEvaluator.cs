@@ -5,7 +5,7 @@ internal static partial class IrCompileTimeEvaluator {
 
   // Validate the entire reachable graph, not just paths that happen to execute during evaluation.
   // Visiting each definition once also makes recursive graphs finite to inspect.
-  internal static bool IsPureGraph(IrModule module, IrFunction root, bool allowFloating = false) {
+  internal static bool IsPureGraph(IrModule module, IrFunction root, bool allowFloating = false, bool nativeX87 = false) {
     var pending = new Stack<IrFunction>();
     var visited = new HashSet<IrFunction>(ReferenceEqualityComparer.Instance);
     pending.Push(root);
@@ -19,16 +19,25 @@ internal static partial class IrCompileTimeEvaluator {
           || function.Blocks.Any(block => block.IsSourceEmptyLoopHeader))
         return false;
       foreach (var instruction in function.AllInstructions) {
-        if (!Supported(instruction, allowFloating))
+        if (!Supported(instruction, allowFloating, nativeX87))
           return false;
-        if (instruction is IrCall { Callee: IrFunction callee })
+        if (instruction is IrCall { Callee: IrFunction callee } call
+            && !(nativeX87 && IsMbfNarrow(call, callee)))
           pending.Push(callee);
       }
     }
     return true;
   }
 
-  private static bool Supported(IrInstruction instruction, bool allowFloating) => instruction switch {
+  private static bool Supported(IrInstruction instruction, bool allowFloating, bool nativeX87) => instruction switch {
+    IrAlloca slot when nativeX87 => IsPrivateScratch(slot) && ScratchUsers(slot),
+    IrGep gep when nativeX87 => ScratchAddress(gep, out _, out _) && ScratchUsers(gep),
+    IrLoad load when nativeX87 => !load.IsDeviceRead && ScratchAccess(load.Pointer, load.Type, out _, out _, out _),
+    IrStore store when nativeX87 => ScratchAccess(store.Pointer, store.Value.Type, out _, out _, out _),
+    IrCast cast when nativeX87 && cast.Op is IrCastOp.FPToMbf or IrCastOp.MbfToFP
+      => cast.Op == IrCastOp.FPToMbf
+        ? SupportedFloat(cast.Value.Type) && cast.Type.IsMbf && cast.Type.Bits is 32 or 64
+        : cast.Value.Type.IsMbf && cast.Value.Type.Bits is 32 or 64 && SupportedFloat(cast.Type),
     IrBinary binary when allowFloating && SupportedFloat(binary.Type) => binary.IsFloatOp,
     IrCmp compare when allowFloating && SupportedFloat(compare.Lhs.Type) && SupportedFloat(compare.Rhs.Type)
       => compare.Pred is IrCmpPred.Foeq or IrCmpPred.Fone or IrCmpPred.Folt or IrCmpPred.Fole
@@ -87,6 +96,7 @@ internal static partial class IrCompileTimeEvaluator {
       return false;
 
     var values = new Dictionary<IrValue, Int128>(ReferenceEqualityComparer.Instance);
+    var scratch = new Dictionary<IrAlloca, ScratchValue>(ReferenceEqualityComparer.Instance);
     for (var i = 0; i < arguments.Length; ++i)
       values[function.Parameters[i]] = Wrap(function.Parameters[i].Type, arguments[i]);
     IrBasicBlock? predecessor = null;
@@ -110,6 +120,17 @@ internal static partial class IrCompileTimeEvaluator {
           return false;
 
         switch (instruction) {
+          case IrAlloca slot when nativeX87 && IsPrivateScratch(slot):
+            scratch[slot] = default;
+            break;
+          case IrGep gep when nativeX87 && ScratchAddress(gep, out _, out _):
+            break;
+          case IrStore store when nativeX87 && ValueOf(store.Value, values, out var stored)
+                                  && WriteScratch(store, stored, scratch):
+            break;
+          case IrLoad load when nativeX87 && ReadScratch(load, scratch, out var loaded):
+            values[load] = loaded;
+            break;
           case IrBinary binary when TryBinary(binary, values, out var binaryValue, roundedIeee, nativeX87):
             values[binary] = binaryValue;
             break;
@@ -167,6 +188,8 @@ internal static partial class IrCompileTimeEvaluator {
     foreach (var argument in call.Args)
       if (!ValueOf(argument, values, out arguments[index++]))
         return false;
+    if (nativeX87 && IsMbfNarrow(call, callee))
+      return TryMbfNarrow(arguments[0], out result);
     return TryEvaluateWide(callee, arguments, ref steps, depth + 1, maxDepth, out result, roundedIeee, nativeX87);
   }
 

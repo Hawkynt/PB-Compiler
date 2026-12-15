@@ -51,7 +51,7 @@ public static class LookupTableGeneration {
   private static bool TryGenerate(IrModule module, IrFunction function, IIrCallCostModel costModel, bool allowFloating, bool roundedIeee, bool nativeX87) {
     if (function.Parameters.Count != 1
         || !IsSupportedResult(function.ReturnType, allowFloating, roundedIeee || nativeX87)
-        || !IrCompileTimeEvaluator.IsPureGraph(module, function, allowFloating))
+        || !IrCompileTimeEvaluator.IsPureGraph(module, function, allowFloating, nativeX87))
       return false;
 
     var parameterType = function.Parameters[0].Type;

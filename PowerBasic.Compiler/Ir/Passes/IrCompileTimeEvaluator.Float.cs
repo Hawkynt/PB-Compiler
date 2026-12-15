@@ -190,6 +190,8 @@ internal static partial class IrCompileTimeEvaluator {
 
   internal static bool TryFloatCast(IrCastOp op, IrType from, IrType to, Int128 value, out Int128 result, bool roundedIeee = false, bool nativeX87 = false) {
     result = 0;
+    if (nativeX87 && op is IrCastOp.FPToMbf or IrCastOp.MbfToFP)
+      return TryMbfCast(op, from, to, value, out result);
     if (op is IrCastOp.SIToFP or IrCastOp.UIToFP) {
       if (!SupportedInteger(from) || !SupportedFloat(to))
         return false;
