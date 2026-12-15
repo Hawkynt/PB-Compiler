@@ -66,11 +66,15 @@ public sealed class BackendUdtEdgeCaseTests {
       PRINT b.Tail
       same% = b.Part = a
       PRINT same%
-      b.Part.B = 4568
+      different% = b.Part <> a
+      PRINT different%
+      b.Part.B = 4823
+      same% = a = b.Part
+      PRINT same%
       different% = a <> b.Part
       PRINT different%
       PRINT a.B
-      """, ["111", "123", "4567", "222", "-1", "-1", "4567"], optimize);
+      """, ["111", "123", "4567", "222", "-1", "0", "0", "-1", "4567"], optimize);
 
   [TestCase(false)]
   [TestCase(true)]
@@ -94,7 +98,11 @@ public sealed class BackendUdtEdgeCaseTests {
       a = b.Slots(2)
       same% = b.Slots(1) = b.Slots(2)
       PRINT same%
-      b.Slots(2).B = 4568
+      different% = a <> b.Slots(2)
+      PRINT different%
+      b.Slots(2).B = 4823
+      same% = b.Slots(2) = a
+      PRINT same%
       different% = a <> b.Slots(2)
       PRINT different%
       PRINT a.A
@@ -103,7 +111,7 @@ public sealed class BackendUdtEdgeCaseTests {
       PRINT b.Slots(1).B
       PRINT b.Head
       PRINT b.Tail
-      """, ["-1", "-1", "123", "4567", "987", "4567", "111", "222"], optimize);
+      """, ["-1", "0", "0", "-1", "123", "4567", "987", "4567", "111", "222"], optimize);
 
   [TestCase(false)]
   [TestCase(true)]
@@ -121,7 +129,11 @@ public sealed class BackendUdtEdgeCaseTests {
       @p[1] = b
       same% = @p = @p[1]
       PRINT same%
-      records(2).B = 4568
+      different% = b <> @p[1]
+      PRINT different%
+      records(2).B = 4823
+      same% = @p = @p[1]
+      PRINT same%
       different% = b <> @p[1]
       PRINT different%
       PRINT records(1).A
@@ -129,7 +141,7 @@ public sealed class BackendUdtEdgeCaseTests {
       PRINT records(2).A
       PRINT records(2).B
       PRINT records(3).B
-      """, ["-1", "-1", "123", "4567", "123", "4568", "987"], optimize);
+      """, ["-1", "0", "0", "-1", "123", "4567", "123", "4823", "987"], optimize);
 
   [TestCase("DIM ABSOLUTE a%(0 TO 7)")]
   [TestCase("SUB Probe\n  DIM ABSOLUTE a%(0 TO 7)\nEND SUB")]
