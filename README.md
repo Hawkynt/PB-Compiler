@@ -205,6 +205,18 @@ Useful options: `-O <file>` (output name), `-I <dir>` (`$INCLUDE` search path),
 (bounds/numeric/overflow/stack), and `-OZF` (`$OPTIMIZE SPEED`). The full list is
 `pbc --help`, shown [at the top of this page](#pb-compiler).
 
+For DOS sample-guided layout, build a baseline and its separate sampling launcher:
+
+```bash
+pbc --optimize --sample-map APP.SMP --sample-launcher TRAIN.EXE APP.BAS -o APP.EXE
+# Run TRAIN.EXE under DOS with the desired workload; it writes APP.SMP.
+pbc --optimize --sample-use APP.SMP APP.BAS -o APP.EXE
+```
+
+Keep the baseline and launcher in the same DOS directory during training. Use the same
+source and build options for the final link; mismatched baseline fingerprints are rejected.
+See [O0405](docs/optimizations/O0405-sample-based-reordering.md) for capture formats and limits.
+
 ## 🚀 Quick start
 
 ```bash
@@ -926,7 +938,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0402](docs/optimizations/O0402-layout-aware-outlining.md) | Layout-aware outlining | Outline code specifically so that the remaining hot region fits into one cache line, one page, or one segment. |
 | ⬜ | [O0403](docs/optimizations/O0403-scenario-weighted-layout.md) | Scenario-weighted layout | Optimizing for one profiling run produces a layout that is excellent for that run and arbitrary for everything else. |
 | ⬜ | [O0404](docs/optimizations/O0404-stale-profile-matching.md) | Stale profile matching | A profile is collected from one build and used by the next. |
-| 🟡 | [O0405](docs/optimizations/O0405-sample-based-reordering.md) | Sample-based binary reordering | Consume sampled execution data — a timer interrupt recording the instruction pointer, or hardware branch history where it exists. |
+| ✅ | [O0405](docs/optimizations/O0405-sample-based-reordering.md) | Sample-based binary reordering | Consume sampled execution data — a timer interrupt recording the instruction pointer, or hardware branch history where it exists. |
 | ⬜ | [O0406](docs/optimizations/O0406-layout-assertion-battery.md) | Executable-layout assertion battery | ## What it needs. |
 
 ### P — lean output: pay only for what you use
