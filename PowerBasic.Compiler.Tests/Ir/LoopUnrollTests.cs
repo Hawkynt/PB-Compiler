@@ -418,4 +418,31 @@ public sealed class LoopUnrollTests {
     Assert.That(emit.Blocks.Any(b => b.Label == "unroll4.reduce"), Is.False);
     Assert.That(IrVerifier.Verify(emit), Is.Empty);
   }
+
+  [TestCase(19, true)]
+  [TestCase(20, true)]
+  [TestCase(20, false)]
+  public void Unroll_GivenALongConstantFloatReduction_ThenOnlyRelaxedHostedModeSplitsIt(int trips, bool split) {
+    var source = $$"""
+      DECLARE SUB Emit(BYVAL x AS DOUBLE)
+      CALL Emit(2)
+      END
+      SUB Emit(BYVAL x AS DOUBLE)
+        DIM i AS INTEGER
+        DIM s AS DOUBLE
+        s = 3.5
+        FOR i = 1 TO {{trips}}
+          s = s + x
+        NEXT i
+        PRINT s
+      END SUB
+      """;
+    var module = Lowered(source);
+    var emit = module.Functions.Single(f => f.Name.Equals("Emit", StringComparison.OrdinalIgnoreCase));
+    Assert.That(LoopUnroll.Run(emit, fpReductionFlags: split ? IrFastMathFlags.Fast : IrFastMathFlags.None),
+      Is.EqualTo(split ? 1 : 0));
+    Assert.That(emit.Blocks.Any(b => b.Label == "unroll4.reduce"), Is.EqualTo(split));
+    Assert.That(IrVerifier.Verify(emit), Is.Empty);
+    Assert.That(Run(IrBasicWriter.Write(module), optimize: false), Is.EqualTo(Run(source, optimize: false)));
+  }
 }
