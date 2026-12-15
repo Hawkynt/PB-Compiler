@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Not implemented on the IR path |
-| **Stage** | — |
-| **Source** | None. A whole-UDT compare lowers to `rt_mem_compare` (`Ir/IrLowering.cs` — `LowerUdtComparison`), which nothing folds when both addresses are the same |
+| **Status** | ✅ Implemented |
+| **Stage** | IR middle end |
+| **Source** | `Ir/IrLowering.cs` — `LowerUdtComparison`; `Ir/Passes/AggregateBlockScalarization.cs` — `TryFoldSelfEquality` (via `ScalarReplaceAggregates`); `InstCombine` |
 | **Gate** | `--optimize` |
-| **Verified by** | `tests/diff/DIFF34.BAS` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/UdtSelfCompareFoldingTests.cs`, `tests/diff/DIFF34.BAS` |
 | **Split from** | [O0015](O0015-udt-zero-cost.md) |
 
 ## What it is
@@ -25,7 +25,8 @@ with zero, which the existing integer simplifier turns into BASIC truth.
 - **Must:** Given a string-free record and identical proven IR addresses,
   when optimized, then `=` yields `-1`, `<>` yields `0`, and no memory compare remains.
 - **Must:** Given distinct or unproven addresses, a string-bearing record
-  (including nested fields), or optimization disabled, retain the normal comparison.
+  (including nested fields), or optimization disabled, do not apply this fold (other optimizations may
+  still scalarize the comparison).
 - **Must:** Preserve operand evaluation, including calls and bounds checks;
   never infer identity merely from matching source text.
 - **Should:** Recognize the same base with matching constant byte offsets,
@@ -60,5 +61,8 @@ IF r = r THEN PRINT "always"
 
 Unlike a floating-point self-comparison, this is **NaN-immune**: the UDT compare
 is a byte comparison, not a numeric one, so identical storage always compares
-equal regardless of the bit patterns it holds. Structural lvalue identity
-(`SameLValue`) is required, and string-bearing types are excluded.
+equal regardless of the bit patterns it holds. The bound type must be string-free, recursively, and the IR addresses must
+be identical SSA values or matching constant-offset GEPs rooted at the same
+storage. Separate evaluations of an index are not assumed equal. Far and
+externally mapped storage, inline assembly and functions with error handlers
+remain conservative. The unoptimized pipeline does not run the fold.
