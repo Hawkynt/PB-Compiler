@@ -204,13 +204,29 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     Assert.That(Run(IrBasicWriter.Write(module)), Is.EqualTo(Run(source)));
   }
 
-  [Test]
-  public void RuntimeUnroll_GivenBimodalZeroAndLargeTrips_ThenItDoesNotUnrollTheAverage() {
-    var module = Lowered(RuntimeBoundProgram(12));
+  [TestCase(0)]
+  [TestCase(1)]
+  [TestCase(7)]
+  [TestCase(8)]
+  [TestCase(33)]
+  public void RuntimeUnroll_GivenBimodalZeroAndLargeTrips_ThenItVersionsWithExactFallback(int actualBound) {
+    var source = RuntimeBoundProgram(actualBound);
+    var module = Lowered(source);
     var main = module.FindFunction("main")!;
     Attach(LoopHeader(main), (0, 50), (32, 50));
 
-    Assert.That(LoopUnroll.Run(main), Is.Zero);
+    Assert.That(LoopUnroll.Run(main), Is.EqualTo(1));
+    Assert.That(main.Blocks.Any(block => block.Label.StartsWith("unroll8.scalar.", StringComparison.Ordinal)), Is.True);
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+    Assert.That(Run(IrBasicWriter.Write(module)), Is.EqualTo(Run(source)));
+  }
+
+  [Test]
+  public void RuntimeUnroll_GivenBimodalProfileInBalancedMode_ThenItDoesNotVersion() {
+    var module = Lowered(RuntimeBoundProgram(12));
+    var main = module.FindFunction("main")!;
+    Attach(LoopHeader(main), (0, 50), (32, 50));
+    Assert.That(LoopUnroll.Run(main, runtimeUnrolling: false), Is.Zero);
     Assert.That(IrVerifier.Verify(main), Is.Empty);
   }
 }
