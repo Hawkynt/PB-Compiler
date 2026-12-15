@@ -18,6 +18,6 @@ public sealed class IrInlineGrowthLedger {
 
   internal void Record(IrFunction callee, UInt128 bytes) {
     if (bytes != 0)
-      this._accepted.GetOrCreateValue(callee).Bytes += bytes;
+      this._accepted.GetValue(callee, static _ => new Growth()).Bytes += bytes;
   }
 }

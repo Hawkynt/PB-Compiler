@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented (IR footprint estimate) |
 | **Stage** | Whole-program |
-| **Source** | `Ir/Passes/Inliner.cs`, `Ir/Passes/IrInlineLayout.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Source** | `Ir/Passes/Inliner.cs`, `Ir/Passes/IrInlineLayout.cs`, `Ir/Passes/IrInlineGrowthLedger.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/LayoutAwareInliningTests.cs`; existing differential coverage `tests/diff/DIFF30.BAS` |
 | **Related** | [O0269](O0269-profile-guided-inlining.md), [O0006](O0006-inlining.md), [O0375](O0375-working-set-minimization.md) |
 
@@ -67,6 +67,7 @@ instruction count. Accept only if the total fits the existing inline budget.
 A non-growing candidate pays no layout surcharge. Recompute the caller estimate
 on each decision; the cumulative duplication ledger is shared across the middle-end's repeated sweeps.
 A standalone inliner invocation owns a fresh ledger unless its pipeline supplies one.
+The ledger is conservative: later cleanup does not refund estimated growth.
 An incomplete duplicated unit costs nothing unless the caller crosses a unit boundary.
 Use wide arithmetic so large estimates and extreme profile counts cannot wrap.
 Capture eligible call counts before splitting a caller's blocks so its later calls
