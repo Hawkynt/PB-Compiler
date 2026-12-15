@@ -9,7 +9,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <para>
 /// This first slice intentionally recognizes a small canonical shape: both loops are
 /// <see cref="CountedLoop"/>s with constant start/limit/step, the inner loop is the only body of the
-/// outer loop, and the innermost body is one basic block. The CFG topology itself is already the
+/// outer loop, and the innermost body is an acyclic single-entry region. The CFG topology itself is already the
 /// topology an interchanged nest needs, so the transform keeps every block and swaps only the loop
 /// control SSA: the old inner counter becomes the outer counter and vice versa. Body instructions stay
 /// in place and their counter operands are rewired.
@@ -93,7 +93,7 @@ public static class LoopInterchange {
         || CountedLoop.Match(fn, innerEntry.Target) is not { } inner
         || !ReferenceEquals(inner.Preheader, outerBranch.IfTrue)
         || inner.Header.Terminator is not IrCondBr innerBranch
-        || !TryPerfectBody(outer, inner, innerBranch, out var bodyBlock, out var bodySharesLatch))
+        || !TryPerfectBody(fn, outer, inner))
       return null;
 
     if (!TryCounter(outer, out var outerCounter, out var outerNext)
@@ -102,11 +102,11 @@ public static class LoopInterchange {
 
     if (!HeaderIsControlOnly(outer)
         || !HeaderIsControlOnly(inner)
+        || inner.Header.Phis.Count() != 1
         || !LatchIsControlOnly(outer.Latch, outerNext)
         || !ReferenceEquals(innerNext.Parent, inner.Latch)
         || inner.Latch.Terminator is not IrBr innerBack
-        || !ReferenceEquals(innerBack.Target, inner.Header)
-        || (!bodySharesLatch && !LatchIsControlOnly(inner.Latch, innerNext)))
+        || !ReferenceEquals(innerBack.Target, inner.Header))
       return null;
 
     var carriers = outer.Header.Phis
@@ -115,7 +115,8 @@ public static class LoopInterchange {
     if (carriers.Any(phi => !IsInnerExitCarrier(phi, outer, inner)))
       return null;
 
-    var body = bodyBlock.Instructions
+    var body = fn.Blocks.Where(block => inner.Region.Contains(block) && !ReferenceEquals(block, inner.Header))
+      .SelectMany(block => block.Instructions)
       .Where(instruction => !instruction.IsTerminator && !ReferenceEquals(instruction, innerNext))
       .ToList();
     if (body.Any(instruction => !IsReorderableBodyInstruction(instruction)))
@@ -134,40 +135,67 @@ public static class LoopInterchange {
       outerCounter, innerCounter, carriers, accesses);
   }
 
-  /// <summary>
-  /// Matches either the compact hand-built test form where the inner body is also its latch, or the
-  /// shape <see cref="IrLowering"/> actually emits: preheader -> header -> body -> increment/latch,
-  /// with the inner exit forwarding to the outer increment block. Keeping both forms makes the
-  /// legality tests small without accidentally testing a CFG the front end never produces.
-  /// </summary>
-  private static bool TryPerfectBody(CountedLoop outer, CountedLoop inner, IrCondBr innerBranch,
-      out IrBasicBlock body, out bool bodySharesLatch) {
-    body = innerBranch.IfTrue;
-    bodySharesLatch = ReferenceEquals(body, inner.Latch);
-
-    if (ReferenceEquals(inner.Exit, outer.Latch)) {
-      return bodySharesLatch
-        && inner.Region.Count == 2
-        && inner.Region.SetEquals([inner.Header, inner.Latch])
-        && outer.Region.Count == 5
-        && outer.Region.SetEquals([outer.Header, inner.Preheader, inner.Header, inner.Latch, outer.Latch]);
+  /// <summary>Recognizes a perfect nest with an acyclic inner body and no alternate entries or exits.</summary>
+  private static bool TryPerfectBody(IrFunction fn, CountedLoop outer, CountedLoop inner) {
+    var expected = new HashSet<IrBasicBlock>(inner.Region, ReferenceEqualityComparer.Instance) {
+      outer.Header, inner.Preheader, outer.Latch,
+    };
+    if (!ReferenceEquals(inner.Exit, outer.Latch)) {
+      if (inner.Exit.Instructions.Count != 1 || inner.Exit.Terminator is not IrBr forwarding
+          || !ReferenceEquals(forwarding.Target, outer.Latch))
+        return false;
+      expected.Add(inner.Exit);
     }
 
-    if (bodySharesLatch
-        || inner.Region.Count != 3
-        || !inner.Region.SetEquals([inner.Header, body, inner.Latch])
-        || body.Terminator is not IrBr bodyToLatch
-        || !ReferenceEquals(bodyToLatch.Target, inner.Latch)
-        || inner.Exit.Instructions.Count != 1
-        || inner.Exit.Instructions[0] is not IrBr exitToOuterLatch
-        || !ReferenceEquals(exitToOuterLatch.Target, outer.Latch)
-        || outer.Region.Count != 7
-        || !outer.Region.SetEquals([
-          outer.Header, inner.Preheader, inner.Header, body, inner.Latch, inner.Exit, outer.Latch,
-        ]))
+    if (!outer.Region.SetEquals(expected)
+        || inner.Region.Contains(outer.Header) || inner.Region.Contains(outer.Latch)
+        || inner.Region.Contains(inner.Preheader)
+        || outer.Latch.Terminator is not IrBr outerBack || !ReferenceEquals(outerBack.Target, outer.Header))
       return false;
 
-    return true;
+    foreach (var block in fn.Blocks) {
+      if (outer.Region.Contains(block) || block.Terminator is not { } terminator)
+        continue;
+      if (terminator.Successors.Any(successor => outer.Region.Contains(successor)
+          && !(ReferenceEquals(block, outer.Preheader) && ReferenceEquals(successor, outer.Header))))
+        return false;
+    }
+
+    return IsAcyclicBody(inner);
+  }
+
+  private static bool IsAcyclicBody(CountedLoop inner) {
+    var incoming = new Dictionary<IrBasicBlock, int>(ReferenceEqualityComparer.Instance);
+    foreach (var block in inner.Region)
+      if (!ReferenceEquals(block, inner.Header))
+        incoming.Add(block, 0);
+
+    if (incoming.Count == 0)
+      return false;
+    foreach (var block in incoming.Keys.ToArray()) {
+      if (block.Terminator is not (IrBr or IrCondBr))
+        return false;
+      foreach (var successor in block.Terminator.Successors) {
+        if (ReferenceEquals(block, inner.Latch) && ReferenceEquals(successor, inner.Header))
+          continue;
+        if (!incoming.TryGetValue(successor, out var count))
+          return false;
+        incoming[successor] = count + 1;
+      }
+    }
+
+    var ready = new Queue<IrBasicBlock>(incoming.Where(pair => pair.Value == 0).Select(pair => pair.Key));
+    if (inner.Header.Terminator is not IrCondBr header || ready.Count != 1
+        || !ReferenceEquals(ready.Peek(), header.IfTrue))
+      return false;
+    var visited = 0;
+    while (ready.TryDequeue(out var block)) {
+      ++visited;
+      foreach (var successor in block.Terminator!.Successors)
+        if (!ReferenceEquals(successor, inner.Header) && --incoming[successor] == 0)
+          ready.Enqueue(successor);
+    }
+    return visited == incoming.Count;
   }
 
   private static bool HeaderIsControlOnly(CountedLoop loop) {
@@ -235,6 +263,7 @@ public static class LoopInterchange {
 
   private static bool IsReorderableBodyInstruction(IrInstruction instruction) => instruction switch {
     IrBinary { Op: not (IrBinaryOp.SDiv or IrBinaryOp.UDiv or IrBinaryOp.SRem or IrBinaryOp.URem or IrBinaryOp.FDiv) } => true,
+    IrPhi => true,
     IrCmp => true,
     IrCast { Op: IrCastOp.Trunc or IrCastOp.ZExt or IrCastOp.SExt or IrCastOp.FPTrunc or IrCastOp.FPExt or IrCastOp.BitCast } => true,
     IrGep => true,
