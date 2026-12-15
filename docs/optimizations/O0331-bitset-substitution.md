@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — non-escaping zero-initialized `INTEGER` Boolean globals are bit-packed when every access preserves Boolean semantics |
+| **Status** | ✅ Implemented — private fixed-size INTEGER arrays with proven sub-byte domains |
 | **Stage** | Whole-program data layout |
 | **Source** | `Ir/Passes/BitsetSubstitution.cs` |
 | **Gate** | `--optimize` |
@@ -11,51 +11,59 @@
 
 ## The idea
 
-An array of Booleans (or of a very small domain) stored one element per
-`INTEGER` wastes 15 bits out of 16. Packing it to one bit per element cuts the
-storage by 16× — which on a 64 KiB-segment machine can be the difference between
-fitting and not — and makes whole-array operations single bitwise instructions.
+An array of Booleans stored one element per INTEGER wastes 15 bits out of 16.
+Pack a proven small value domain into byte-addressable fields without changing
+the logical INTEGER values observed by the program.
 
-## Implemented
+## Requirements
 
-`BitsetSubstitution` rewrites a zero-initialized global `INTEGER` array to byte
-storage with one bit per logical element when all uses are visible to the module
-pass and every store is known to preserve PowerBASIC's `0`/`-1` Boolean domain.
-Literal stores are recognized directly; computed stores use the existing SSA
-integer range analysis and qualify only when the complete proven interval is
-contained in `[-1, 0]`.
+- **Must:** preserve every original 16-bit value, including initial zero,
+  signed Boolean -1, and all values in the proven store interval. Preserve
+  neighboring elements, including across byte boundaries.
+- **Must:** select the smallest signed or unsigned field among 1, 2 and 4 bits
+  that contains the complete domain. Use the existing SSA range proof for
+  computed stores; decline unknown or wider domains.
+- **Must:** cover zero-initialized globals and private entry-block allocations
+  whose first accesses are dominated by an exact whole-array initialization.
+  Keep the original layout for escaping addresses, opaque functions, unknown
+  initialization, incompatible access widths and unaligned byte offsets.
+- **Must:** preserve exact non-volatile full-array byte fills of 0 or 255
+  (logical 0 or -1); decline partial, volatile or other byte fills and unknown
+  bulk operations. Padding bits are not observable.
+- **Should:** decline packing when estimated access overhead outweighs saved
+  bytes; give repeated loop accesses and speed optimization greater weight.
+- **Could:** support more storage classes when their lifetime, initialization
+  and address-use contracts can be established.
+- **Won't:** change externally observable layouts, dynamic/escaping arrays,
+  or introduce new runtime dependencies.
 
-Each read becomes byte-index calculation, mask/test, and reconstruction of PB's
-`0`/`-1` Boolean value. A literal write uses the cheaper set/clear form. A
-range-proven computed Boolean is truncated to its low byte and masked into the
-selected bit after clearing the previous bit, so both `0` and `-1` retain their
-exact meaning without introducing control flow.
+## Representation and behavior
 
-An exact non-volatile full-array zero `llvm.memset.p0.i32` is also preserved:
-the call is retargeted to the packed global and its byte count is reduced to the
-new representation size. This covers the IR form used for whole-array `ERASE`.
-Partial fills, non-zero fills, differently typed direct accesses, address
-escapes, error-handler/inline-asm functions, and stores whose Boolean domain
-cannot be proved make the pass decline.
+For field width w, a byte holds 8/w elements. Element i occupies bits
+(w * (i mod (8/w))) through the next w-1 bits in byte floor(i / (8/w)).
+The encoded value is the low w bits of the original word. Reads extract and
+zero- or sign-extend the field to the original word; writes clear only that
+field and merge its new bits. Signed one-bit fields retain the existing
+branch-free Boolean reconstruction. Storage is ceil(count / (8/w)) bytes.
+Aligned raw byte GEPs and typed INTEGER element GEPs denote the same indices.
 
-## Applies to
+Given a private zero-initialized array with bounded stores, when optimized,
+then its storage shrinks and reads return the original words. Given a local
+with an explicit dominating initialization, the same rules apply independently
+on every invocation. Given an unknown store, partial or volatile fill, escaped
+address, or unprofitable access pattern, then no part of its layout changes.
+Given a whole-array fill of all ones, then every logical element becomes -1
+and the fill byte count shrinks with the allocation.
 
-```basic
-DIM seen%(0 TO 65535)        ' 128 KB: does not fit a segment at all
-seen%(k%) = (value% > 0)
-IF seen%(k%) THEN ...
-```
+The cost model compares saved storage bytes against a conservative static
+access charge (constant accesses cheaper than dynamic ones, stores more
+expensive than reads); loop accesses are weighted and speed mode doubles the
+charge. It is an estimate, not a measured cycle model.
 
-packs to 8 KB; ordinary element access uses shift/mask operations instead of a
-16-bit array load/store. The computed comparison store is eligible because its
-result is provably exactly `0` or `-1`.
+## References
 
-## Still planned
-
-- Small domains wider than one bit.
-- Packing locals and other storage classes where whole-program observability is
-  not required.
-- Cost-model decisions for cases where per-element access dominates storage
-  pressure.
-- Additional whole-array operations beyond exact zeroing when their semantics
-  can be preserved on the packed representation.
+The implementation extends the existing IR pass independently using the
+[LLVM language reference](https://llvm.org/docs/LangRef.html) for shift and
+memset semantics and the [Arrow format](https://arrow.apache.org/docs/format/Columnar.html)
+for the general byte-rounded bit-packed storage concept. No external
+implementation code is reused.
