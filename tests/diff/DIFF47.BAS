@@ -33,5 +33,15 @@ PRINT #1, c& = 0; p& = 0; h& = 0; c& <> 0; p& <> 0
 PRINT #1, h& = -1; p& = 123456; p& <> 123456; h& = 123456
 PRINT #1, 0 = c&; 123456 = p&; -1 <> h&
 
+' Runtime values keep the comparison in the backend instead of constant folding.
+' Exercise zero, each half alone, and both halves; print the original again.
+DATA 0, 1, 65536, -65536, -1
+FOR i% = 1 TO 5
+  READ p&
+  PRINT #1, p& = 0; 0 <> p&; 0 = p&; p& <> 0
+  IF p& = 0 THEN PRINT #1, "zero" ELSE PRINT #1, "nonzero"
+  PRINT #1, p&
+NEXT i%
+
 CLOSE #1
 END
