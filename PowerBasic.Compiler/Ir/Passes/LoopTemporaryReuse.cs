@@ -58,7 +58,7 @@ public static class LoopTemporaryReuse {
       return false;
 
     var calls = body.OfType<IrCall>().ToList();
-    if (TryReuseString(loop, body, calls, preBranch))
+    if (TryReuseFilledString(loop, body, calls, preBranch) || TryReuseString(loop, body, calls, preBranch))
       return true;
     var allocations = calls.Where(call => IsCall(call, _ALLOC, 1)).ToList();
     var frees = calls.Where(call => IsCall(call, _FREE, 2)).ToList();
@@ -127,6 +127,63 @@ public static class LoopTemporaryReuse {
     }
     return ReferenceEquals(previous, loop.Latch) && visited.SetEquals(loop.Region);
   }
+
+  /// <summary>Refills a private, exact-length string at the original allocation point.</summary>
+  private static bool TryReuseFilledString(CountedLoop loop, List<IrInstruction> body,
+      List<IrCall> calls, IrBr preBranch) {
+    if (loop.Header.Parent?.Module is not { } module
+        || body.FirstOrDefault(instruction => instruction is not (IrPhi or IrBr)) is not IrCall allocation
+        || !Equals(allocation.Type, IrType.Ptr))
+      return false;
+    var length = IsCall(allocation, "rt_str_chr", 1) ? 1
+      : IsCall(allocation, "rt_str_string", 2)
+        && allocation.GetOperand(1) is IrConstantInt { Value: > 0 and <= 32750 } count
+        ? (int)count.Value : 0;
+    if (length == 0)
+      return false;
+    var characterIndex = allocation.ArgCount;
+    var character = allocation.GetOperand(characterIndex);
+    if (!Equals(character.Type, IrType.I32))
+      return false;
+
+    // The usual source-level PRINT consumes the result. Its full-range view is equivalent
+    // because this producer's exact length is known and every byte is freshly overwritten.
+    if (allocation.Users.ToList() is not [IrCall print] || !IsCall(print, "rt_print_strvar", 1)
+        || !ReferenceEquals(print.GetOperand(1), allocation)
+        || !calls.Any(call => ReferenceEquals(call, print)))
+      return false;
+    var printed = false;
+    foreach (var call in calls) {
+      if (ReferenceEquals(call, allocation))
+        continue;
+      if (ReferenceEquals(call, print)) {
+        printed = true;
+        continue;
+      }
+      if (!printed || !IsCall(call, "rt_print_nl", 0))
+        return false;
+    }
+    var exitAnchor = loop.Exit.Instructions.FirstOrDefault(instruction => instruction is not IrPhi);
+    if (exitAnchor is null)
+      return false;
+
+    var refill = Declare(module, "rt_str_refill", IrType.Void, IrType.Ptr, IrType.I32);
+    var view = Declare(module, "rt_print_strview", IrType.Void, IrType.Ptr, IrType.I32, IrType.I32);
+    var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
+    allocation.Parent!.InsertBefore(new IrCall(IrType.Void, refill, [allocation, character]), allocation);
+    allocation.SetOperand(characterIndex, IrBuilder.ConstI32(0));
+    allocation.Parent!.Remove(allocation);
+    loop.Preheader.InsertBefore(allocation, preBranch);
+    print.Parent!.InsertBefore(new IrCall(IrType.Void, view,
+      [allocation, IrBuilder.ConstI32(1), IrBuilder.ConstI32(length)]), print);
+    print.EraseFromParent();
+    loop.Exit.InsertBefore(new IrCall(IrType.Void, free, [allocation]), exitAnchor);
+    return true;
+  }
+
+  private static IrFunction Declare(IrModule module, string name, IrType result, params IrType[] parameters)
+    => module.FindFunction(name) ?? module.AddFunction(new IrFunction(name, result,
+      parameters.Select((type, index) => new IrArgument(type, index))));
 
   /// <summary>Retains one immutable owned handle while all readers continue to borrow it in place.</summary>
   private static bool TryReuseString(CountedLoop loop, List<IrInstruction> body, List<IrCall> calls,
