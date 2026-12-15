@@ -280,7 +280,7 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     Assert.That(module.FindFunction("rt_packed16_add_w16"), Is.Not.Null);
     Assert.That(fn.Blocks.Contains(header), Is.EqualTo(runtime), "runtime counts need the original scalar fallback");
     if (runtime) {
-      Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>().Single().Args[3],
+      Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>().Single().Args.ElementAt(3),
         Is.Not.InstanceOf<IrConstantInt>(), "the kernel must receive the actual trip count");
       Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCmp>().Any(cmp =>
         cmp.Pred == IrCmpPred.Sge && cmp.Rhs is IrConstantInt { Value: 8 }), Is.True);
@@ -297,9 +297,13 @@ public sealed class ProfileGuidedLoopOptimizationTests {
   [TestCase(0, 31, false)]
   public void Alignment_GivenTripProfile_ThenMachineSelectionCarriesColdLoopHint(
       int trips, int samples, bool suppress) {
-    var module = Lowered(RuntimeBoundProgram(12));
-    var fn = module.FindFunction("main")!;
-    var header = LoopHeader(fn);
+    var fn = new IrFunction("alignment", IrType.Void);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("header");
+    var exit = fn.CreateBlock("exit");
+    entry.Append(new IrBr(header));
+    header.Append(new IrBr(exit));
+    exit.Append(new IrRet());
     Attach(header, (trips, (ulong)samples));
 
     var machine = InstructionSelector.TrySelect(fn);

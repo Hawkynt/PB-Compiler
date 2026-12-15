@@ -135,7 +135,8 @@ public static class PackedLoopVectorization {
     IrCmp Compare, long Start, string Kernel, IrValue C, IrValue A, IrValue B);
 
   private static Loop? Match(IrFunction function, IrBasicBlock header) {
-    if (MatchShape(function, header) is not { } shape || shape.Compare.Rhs is not IrConstantInt { Value: var limit })
+    if (header.Terminator is not IrCondBr { Condition: IrCmp { Rhs: IrConstantInt { Value: var limit } } }
+        || MatchShape(function, header) is not { } shape)
       return null;
     var last = shape.Compare.Pred == IrCmpPred.Sle ? limit : limit - 1;
     if (last >= short.MaxValue)
@@ -208,6 +209,7 @@ public static class PackedLoopVectorization {
         || shape.Compare.Rhs is IrConstant || shape.Counter.Type != IrType.I16
         || shape.Compare.Rhs.Type != IrType.I16 || shape.Start is < 0 or >= short.MaxValue
         || shape.Exit.Predecessors.Count() != 1
+        || !IsRuntimeBodyPure(shape)
         || function.AddressTakenBlocks().Contains(shape.Preheader)
         || shape.Compare.Rhs is IrInstruction { Parent: { } limitBlock }
           && (ReferenceEquals(limitBlock, header) || ReferenceEquals(limitBlock, shape.Body)))
@@ -230,6 +232,22 @@ public static class PackedLoopVectorization {
     RewriteRuntime(module, function, header, new(shape, c, a, b, width, minimum, maximum), vectorBytes);
     IrProfileMetadata.RemoveLoopTripCounts(header);
     return true;
+  }
+
+  // Every instruction must contribute to the two loads, one store or unit increment. Reject
+  // extra computations (including potentially trapping division) rather than silently erase them.
+  private static bool IsRuntimeBodyPure(Shape shape) {
+    var required = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance);
+    var pending = new Stack<IrValue>(shape.Body.Instructions.Where(i => i is IrStore));
+    pending.Push(shape.Counter.IncomingFrom(shape.Body)!);
+    while (pending.TryPop(out var value)) {
+      if (value is not IrInstruction instruction || !ReferenceEquals(instruction.Parent, shape.Body)
+          || !required.Add(instruction))
+        continue;
+      foreach (var operand in instruction.Operands)
+        pending.Push(operand);
+    }
+    return shape.Body.Instructions.All(i => i is IrBr || required.Contains(i));
   }
 
   private static void RewriteRuntime(IrModule module, IrFunction function, IrBasicBlock header,
@@ -295,14 +313,15 @@ public static class PackedLoopVectorization {
     if (bytes <= 0 || bytes > ushort.MaxValue
         || AffineAt(gep.ByteOffset, counter, start, start) is not { Slope: 2 } affine)
       return null;
-    var offset = affine.Constant + 2 * start;
+    var offset = (Int128)affine.Constant + 2 * start;
     if (offset < 0 || offset > bytes - 2 || (offset & 1) != 0)
       return null;
-    maximum = Math.Min(maximum, (bytes - offset) / 2);
+    var firstOffset = (long)offset;
+    maximum = Math.Min(maximum, (bytes - firstOffset) / 2);
     // A conservative smaller range is still useful if an intermediate narrow expression would wrap.
     while (maximum > 0 && AffineAt(gep.ByteOffset, counter, start, start + maximum - 1) is null)
       maximum /= 2;
-    return maximum > 0 ? new(gep.BasePtr, offset) : null;
+    return maximum > 0 ? new(gep.BasePtr, firstOffset) : null;
   }
 
   private readonly record struct Affine(long Slope, long Constant);

@@ -28,14 +28,16 @@ public sealed partial class DosRuntime {
   /// probe, which emits the runtime for the baseline CPU.
   /// </para>
   /// </summary>
-  private void EmitPacked16(Assembler asm) {
-    var maximum = this.Target.PackedIntegerWidthBytes;
-    EmitWidthKernels(asm, "", maximum);
-    // Keep the labels available even for the baseline runtime-trimming probe. The vectorizer
-    // selects a narrow variant only on a supporting target.
-    EmitWidthKernels(asm, "_w16", maximum >= 16 ? 16 : 0);
-    EmitWidthKernels(asm, "_w32", maximum >= 32 ? 32 : 0);
-  }
+  private void EmitPacked16(Assembler asm)
+    => EmitWidthKernels(asm, "", this.Target.PackedIntegerWidthBytes);
+
+  // Separate sections allow the runtime trimmer to keep ordinary, unprofiled binaries unchanged.
+  // Emit labels even during its baseline probe; the optimizer only selects supported widths.
+  private void EmitPacked16Width16(Assembler asm)
+    => EmitWidthKernels(asm, "_w16", this.Target.PackedIntegerWidthBytes >= 16 ? 16 : 0);
+
+  private void EmitPacked16Width32(Assembler asm)
+    => EmitWidthKernels(asm, "_w32", this.Target.PackedIntegerWidthBytes >= 32 ? 32 : 0);
 
   private static void EmitWidthKernels(Assembler asm, string suffix, int width) {
     foreach (var (label, packed, scalar) in _packedKernels)
