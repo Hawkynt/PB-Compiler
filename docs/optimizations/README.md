@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -172,7 +172,7 @@ Conventions used on every page:
 | 🟡 | [O0102](O0102-return-value-forwarding.md) | Return-value forwarding |
 | ⬜ | [O0103](O0103-shared-epilogue.md) | Shared epilogue |
 | ⬜ | [O0104](O0104-block-placement.md) | Block placement |
-| 🟡 | [O0105](O0105-hot-cold-splitting.md) | Hot/cold splitting |
+| ✅ | [O0105](O0105-hot-cold-splitting.md) | Hot/cold splitting |
 | ⬜ | [O0106](O0106-trace-formation.md) | Trace formation |
 | ⬜ | [O0107](O0107-branch-folding-through-phi.md) | Branch folding through phi |
 | 🟡 | [O0108](O0108-branchless-select.md) | Branchless select / min / max / abs |
