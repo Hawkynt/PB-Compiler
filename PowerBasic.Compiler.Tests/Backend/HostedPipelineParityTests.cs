@@ -14,16 +14,38 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class HostedPipelineParityTests {
 
-  private static IrModule Compile(string source, IrBackendTarget target) {
+  private static IrModule Compile(string source, IrBackendTarget target, bool optimize = true, bool parallelLoops = false) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = target,
-      Optimize = true,
+      Optimize = optimize,
+      PrepareParallelLoops = parallelLoops,
       PortableRuntimeHeapBytes = target is IrBackendTarget.X86_32 or IrBackendTarget.X64 ? 1 << 16 : null,
     }, out var declined);
     Assert.That(compiled, Is.Not.Null, declined);
     return compiled!.Module;
+  }
+
+  [TestCase(IrBackendTarget.C, false)]
+  [TestCase(IrBackendTarget.C, true)]
+  [TestCase(IrBackendTarget.Llvm, false)]
+  [TestCase(IrBackendTarget.Llvm, true)]
+  public void Compile_GivenContiguousPrefixScan_ThenHostedOptInVersionsTheForLoop(
+      IrBackendTarget target, bool optimize) {
+    const string source = """
+      DIM i&, a&(0 TO 1025), t&(0 TO 1025)
+      t&(0) = 7
+      FOR i& = 1 TO 1025
+        t&(i&) = t&(i& - 1) + a&(i&)
+      NEXT
+      PRINT t&(1025)
+      """;
+    var sequential = Compile(source, target, optimize);
+    var parallel = Compile(source, target, optimize, parallelLoops: true);
+    Assert.That(Callees(sequential, "main"), Has.None.EqualTo("rt_parallel_scan"));
+    Assert.That(Callees(parallel, "main"), Has.Some.EqualTo("rt_parallel_scan"));
+    Assert.That(IrVerifier.Verify(parallel), Is.Empty);
   }
 
   private static IEnumerable<string> Callees(IrModule module, string function)
