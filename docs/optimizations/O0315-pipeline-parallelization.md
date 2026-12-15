@@ -32,3 +32,46 @@ NEXT
   large and the memory traffic dominates.
 - The ordering constraint: PB's I/O statements are observably ordered, so a
   pipeline may only reorder work that is not itself observable.
+
+## Requirements and acceptance
+
+- **Must:** On hosted C/LLVM with explicit parallel-loop opt-in, recognize a
+  large, straight-line counted loop with one ordinary global-array load,
+  a non-trapping integer transform and one ordinary global-array store.
+  Require O0172 complete, no carried memory dependence, and in-bounds
+  accesses to owned storage. Preserve the original loop as the fallback.
+- **Must:** Outline producer, transformer and consumer callbacks. Transfer
+  integer values through bounded runtime-owned buffers; process successive
+  chunks in overlapping stages, without observing partially produced values.
+  Every ordinal is processed exactly once, including a partial final chunk.
+- **Must:** Never reorder observable I/O, calls, device access, uncertain
+  aliasing, escaping SSA values or potentially trapping operations. Native
+  targets do not select this runtime. Without OpenMP or enough work/workers,
+  execute the original loop.
+- **Should:** Reuse O0311's versioning shape and profitability threshold
+  (1024 iterations). Use fixed 64-element chunks and three slots (at most
+  192 signed 64-bit tokens), with a synchronization boundary between waves.
+- **Could:** Extend stage extraction to multiple live values and more complex
+  pure transforms after proving their effects and cost.
+- **Won't:** Speculate about arbitrary calls, ordered I/O, floating-point
+  exceptions, dynamic storage or loop-carried dependencies.
+
+### Observable behavior
+
+Given a large independent load/transform/store loop, when hosted parallel
+versioning is enabled, then the original loop remains reachable and the
+parallel branch calls three distinct stages. Given short or unsafe loops,
+when the pipeline matcher runs, then it does not rewrite them. Given a
+non-multiple of the chunk size, when the runtime drains the pipeline, then
+the result is identical to sequential execution, including the final item.
+Given native output or disabled parallel opt-in, then no pipeline runtime
+call is introduced.
+
+### References
+
+- [OpenMP 5.2 tasking and synchronization](https://www.openmp.org/spec-html/5.2/openmpse97.html)
+- [oneTBB pipeline semantics](https://uxlfoundation.github.io/oneTBB/main/specification/source/algorithms/functions/parallel_pipeline_func.html)
+  (bounded live tokens and ordered filters).
+
+Original implementation based on these public semantics; no external source
+code or third-party dependency is incorporated.
