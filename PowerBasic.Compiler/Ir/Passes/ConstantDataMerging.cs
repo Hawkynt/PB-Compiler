@@ -87,6 +87,12 @@ public static class ConstantDataMerging {
   }
 
   private static bool TryPlan(IrGlobalVariable first, IrGlobalVariable second, out MergePlan plan) {
+    // The DOS data resolver materializes generated LUTs by their storage contract. Redirecting
+    // one into an unrelated blob can make a previously addressable reference unselectable.
+    if (first.HasLookupTableInitializer != second.HasLookupTableInitializer) {
+      plan = null!;
+      return false;
+    }
     var a = first.Bytes!;
     var b = second.Bytes!;
     var bInA = a.AsSpan().IndexOf(b);
