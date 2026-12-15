@@ -114,8 +114,8 @@ public sealed class ParallelReductionTests {
     Assert.That(branch.IfFalse, Is.SameAs(fixture.Accumulator.Parent));
     var call = branch.IfTrue.Instructions.OfType<IrCall>().Single();
     Assert.That(call.Callee, Is.SameAs(module.FindFunction("rt_parallel_reduce_" + suffix)));
-    Assert.That(call.Args[3].Type, Is.EqualTo(IrType.U64));
-    var helper = (IrFunction)call.Args[4];
+    Assert.That(call.Args.ElementAt(3).Type, Is.EqualTo(IrType.U64));
+    var helper = (IrFunction)call.Args.ElementAt(4);
     Assert.That(helper.ReturnType, Is.EqualTo(IrType.U64));
     var exit = ((IrBr)branch.IfTrue.Terminator!).Target;
     var merge = exit.Phis.Single();
