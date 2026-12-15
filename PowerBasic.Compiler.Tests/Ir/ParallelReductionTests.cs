@@ -141,6 +141,12 @@ public sealed class ParallelReductionTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  internal static IrModule BuildHostedReduction(IrBinaryOp op, IrType type) {
+    var module = new IrModule("parallel-reduction");
+    module.AddFunction(Build(op, type, trips: 2048, initial: -13).Fn);
+    return module;
+  }
+
   private static Fixture Build(IrBinaryOp op, IrType? type = null, bool commute = false,
       bool observeAccumulator = false, bool inputDependsOnAccumulator = false, int trips = 64, long initial = 0) {
     type ??= IrType.I16;
@@ -157,9 +163,13 @@ public sealed class ParallelReductionTests {
     header.Append(new IrCondBr(test, body, exit));
 
     var nextCounter = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    IrValue index = counter;
+    if (type.IsInteger && type.Bits != counter.Type.Bits)
+      index = body.Append(new IrCast(type.Bits < counter.Type.Bits ? IrCastOp.Trunc : IrCastOp.ZExt, counter, type));
     IrValue input = type.IsFloat
       ? new IrConstantFloat(type, 1.25)
-      : body.Append(new IrBinary(IrBinaryOp.Xor, counter, new IrConstantInt(type, 7)));
+      : body.Append(new IrBinary(op == IrBinaryOp.Mul ? IrBinaryOp.Or : IrBinaryOp.Xor,
+        index, new IrConstantInt(type, op == IrBinaryOp.Mul ? 1 : 7)));
     if (inputDependsOnAccumulator)
       input = body.Append(new IrBinary(type.IsFloat ? IrBinaryOp.FAdd : IrBinaryOp.Add, accumulator, input));
     if (observeAccumulator)
