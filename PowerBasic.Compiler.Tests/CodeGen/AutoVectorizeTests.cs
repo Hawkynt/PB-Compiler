@@ -170,6 +170,22 @@ public sealed class AutoVectorizeTests {
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
 
+  [TestCase(0)]
+  [TestCase(7)]
+  [TestCase(8)]
+  [TestCase(103)]
+  public void Execute_GivenRuntimeTripCount_ThenGuardAndTailMatchScalar(int count) {
+    string Source(string directives) => Loop(directives, n: 103)
+      .Replace("DIM i%, s%", "DIM i%, s%, n%")
+      .Replace("FOR i% = 1 TO 103\n  c%", $"n% = Opaque%({count})\nFOR i% = 1 TO n%\n  c%")
+      .Replace("NEXT\nFOR i% = 1 TO 103\n  s%", "NEXT\nPRINT i%\nFOR i% = 1 TO 103\n  s%");
+    var packed = Compile(Source("$CPU 80586 MMX\n$OPTIMIZE SPEED"));
+    var scalar = Compile(Source("$CPU 80586 MMX\n$OPTIMIZE OFF"));
+    Assert.That(Count(packed, 0x0F, 0xFD), Is.GreaterThan(0));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
   [TestCase(">", 0xEE)]
   [TestCase("<", 0xEA)]
   public void Compile_GivenSignedWordSelection_ThenEmitsPackedMinMax(string comparison, byte opcode) {
