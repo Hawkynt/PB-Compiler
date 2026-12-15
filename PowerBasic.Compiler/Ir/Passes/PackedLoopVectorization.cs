@@ -57,6 +57,8 @@ public static class PackedLoopVectorization {
   private const int MinimumCheckedTrip = 32;
 
   private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int vectorBytes) {
+    if (MatchReduction(function, header) is { } reduction)
+      return reduction.Trip >= Math.Max(MinimumTrip, vectorBytes / 2) && RewriteReduction(module, reduction);
     if (MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, vectorBytes) && RewriteChecked(module, checkedLoop);
     if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, vectorBytes / loop.ElementBytes))
@@ -75,7 +77,7 @@ public static class PackedLoopVectorization {
     }
     var destination = Start(loop.C.Base, loop.C.Offset);
     var left = Start(loop.A.Base, loop.A.Offset);
-    var right = loop.Scalar ?? Start(loop.B!.Base, loop.B.Offset);
+    var right = loop.Scalar ?? Start(loop.B!.Base, loop.B!.Offset);
     preheader.InsertBefore(new IrCall(IrType.Void, kernel,
       [destination, left, right, new IrConstantInt(IrType.I16, loop.Trip)]), jump);
 
@@ -183,6 +185,93 @@ public static class PackedLoopVectorization {
       return null;
 
     return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, elementBytes, scalar);
+  }
+
+  private sealed record Reduction(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Body,
+    IrBasicBlock Exit, IrPhi Counter, IrPhi Accumulator, IrValue Seed, long Trip, long ExitValue,
+    string Kernel, Element Source);
+
+  private static Reduction? MatchReduction(IrFunction function, IrBasicBlock header) {
+    if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
+        || header.Instructions.Count != 4 || header.Phis.Count() != 2
+        || compare.Lhs is not IrPhi { Type: { IsInteger: true, Bits: 16 } } counter
+        || !ReferenceEquals(counter.Parent, header)
+        || compare.Rhs is not IrConstantInt { Value: var limit }
+        || compare.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt)
+        || compare.Users.Any(user => !ReferenceEquals(user, branch)))
+      return null;
+    var accumulator = header.Phis.Single(phi => !ReferenceEquals(phi, counter));
+    var body = branch.IfTrue;
+    var exit = branch.IfFalse;
+    if (accumulator.Type is not { IsInteger: true, Bits: 16 }
+        || ReferenceEquals(body, header) || ReferenceEquals(exit, header) || ReferenceEquals(body, exit)
+        || body.Terminator is not IrBr { Target: var back } || !ReferenceEquals(back, header)
+        || body.Predecessors.Count() != 1 || function.AddressTakenBlocks().Contains(body)
+        || function.AddressTakenBlocks().Contains(header))
+      return null;
+    var predecessors = header.Predecessors.ToList();
+    if (predecessors.Count != 2 || !predecessors.Contains(body)
+        || counter.IncomingBlocks.Count != 2 || accumulator.IncomingBlocks.Count != 2)
+      return null;
+    var preheader = predecessors.Single(p => !ReferenceEquals(p, body));
+    if (preheader.Terminator is not IrBr
+        || counter.IncomingFrom(preheader) is not IrConstantInt { Value: var start }
+        || counter.IncomingFrom(body) is not IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } next
+        || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(next.Parent, body)
+        || accumulator.IncomingFrom(preheader) is not { } seed
+        || accumulator.IncomingFrom(body) is not IrBinary operation || !ReferenceEquals(operation.Parent, body)
+        || operation.Op is not (IrBinaryOp.Add or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor))
+      return null;
+    var last = compare.Pred == IrCmpPred.Sle ? limit : limit - 1;
+    var trip = last - start + 1;
+    if (last >= short.MaxValue || trip <= 0 || trip > short.MaxValue)
+      return null;
+
+    var other = ReferenceEquals(operation.Lhs, accumulator) ? operation.Rhs
+      : ReferenceEquals(operation.Rhs, accumulator) ? operation.Lhs : null;
+    if (other is not IrLoad load || load.IsDeviceRead || !ReferenceEquals(load.Parent, body)
+        || load.Type != accumulator.Type || operation.Type != accumulator.Type
+        || ElementAt(load.Pointer, counter, start) is not { } source)
+      return null;
+    foreach (var instruction in body.Instructions) {
+      if (instruction is IrBr)
+        continue;
+      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep)
+          || instruction is IrLoad && !ReferenceEquals(instruction, load)
+          || instruction.Users.Any(user => !ReferenceEquals(user.Parent, body)
+            && !ReferenceEquals(user, counter) && !ReferenceEquals(user, accumulator)))
+        return null;
+    }
+    if (accumulator.Users.Any(user => ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, operation)
+        || ReferenceEquals(user.Parent, header)))
+      return null;
+    return new(preheader, header, body, exit, counter, accumulator, seed, trip, last + 1,
+      KernelFor(operation.Op, 16)! + "_reduce", source);
+  }
+
+  private static bool RewriteReduction(IrModule module, Reduction loop) {
+    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, loop.Accumulator.Type,
+      [new IrArgument(IrType.Ptr, 0, "a"), new IrArgument(loop.Accumulator.Type, 1, "seed"),
+       new IrArgument(IrType.I16, 2, "n")]));
+    var preheader = loop.Preheader;
+    var jump = preheader.Terminator!;
+    var source = preheader.InsertBefore(new IrGep(loop.Source.Base,
+      new IrConstantInt(IrType.I32, loop.Source.Offset)), jump);
+    var result = preheader.InsertBefore(new IrCall(loop.Accumulator.Type, kernel,
+      [source, loop.Seed, new IrConstantInt(IrType.I16, loop.Trip)]), jump);
+    var exitValue = new IrConstantInt(loop.Counter.Type, loop.ExitValue);
+    foreach (var phi in loop.Exit.Phis.ToList())
+      if (phi.IncomingFrom(loop.Header) is { } incoming) {
+        phi.RemoveIncoming(loop.Header);
+        phi.AddIncoming(ReferenceEquals(incoming, loop.Counter) ? exitValue
+          : ReferenceEquals(incoming, loop.Accumulator) ? result : incoming, preheader);
+      }
+    loop.Counter.ReplaceAllUsesWith(exitValue);
+    loop.Accumulator.ReplaceAllUsesWith(result);
+    ((IrBr)jump).Target = loop.Exit;
+    loop.Header.Parent!.RemoveBlock(loop.Body);
+    loop.Header.Parent!.RemoveBlock(loop.Header);
+    return true;
   }
 
   private sealed record CheckedLoop(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Exit,
