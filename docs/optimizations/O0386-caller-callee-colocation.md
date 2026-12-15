@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — same-unit contiguous fragments with explicit direct-call counts; oracle validation pending |
+| **Status** | ✅ Implemented for relocatable same-unit O0360 fragments with explicit direct-call counts; collection and cross-unit metadata remain separate infrastructure |
 | **Source** | `Emit/CallerCalleePlacement.cs`, `Emit/PostLinkLayout.cs`, `Emit/Linker.cs` |
-| **Verified by** | `CallerCalleeColocationTests` (weighted adjacency, call and return relocation, stale/zero counts, opaque barriers, CFG competition, saturating counts and execution output against the unprofiled image) |
+| **Verified by** | `CallerCalleeColocationTests` (weighted adjacency, call and return relocation, stale/zero counts, opaque barriers, CFG competition, saturating counts, out-of-range retained transfers and execution output against the unprofiled image) |
 | **Stage** | Layout |
 | **Related** | [O0361](O0361-weighted-call-graph-clustering.md), [O0363](O0363-interprocedural-block-placement.md), [O0387](O0387-return-continuation-clustering.md) |
 
@@ -56,3 +56,25 @@ The weighted-chain approach follows the algorithmic description in Pettis and
 Hansen, [Profile Guided Code Positioning](https://doi.org/10.1145/989393.989433)
 (PLDI 1990), extended to fragment call edges. Original implementation using
 the existing linker rewriter; no external implementation code or dependencies.
+
+
+## Usage and safety
+
+Supply a `PostLinkProfile` to `Linker.UsePostLinkProfile` (or the existing
+`CodeGenerator.PostLinkProfile` on its linker path) and add observations with
+`AddCallCount(new("Caller", blockId), new("Callee", 0), count)`. IDs are the
+function-local identities from O0360, not physical block indices in the
+reordered image. The linker first applies its existing intraprocedural plan,
+then scores the candidate interprocedural order against that layout.
+
+Call acquisition is independent of placement: O0268/O0405 still own runtime
+collection and CLI integration. Opaque bytes and imported calls without
+fragment-level fixup metadata cannot participate. The call stays a CALL;
+if its former continuation no longer follows it, the terminal branch is
+regenerated. An unrepresentable retained transfer causes the candidate to be
+discarded, not the original image to fail.
+
+The regression executes a hand-assembled image through the existing 8086
+emulator before and after placement, checking identical output and exit
+status. Genuine all-dialect oracle comparisons remain part of the full
+compiler validation gate, not a result of that constructed fixture.
