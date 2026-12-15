@@ -1,4 +1,6 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Tests.Exec;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
@@ -103,5 +105,39 @@ public sealed class LoopSkewingTests {
     Dce.Run(fn);
     Assert.That(LoopSkewing.Run(fn), Is.EqualTo(1));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Program_GivenAnyDialect_ThenBothOptimizerModesPrintTheSameWavefront(Dialect dialect) {
+    const string source = """
+      10 DIM G%(7, 7)
+      20 FOR I% = 1 TO 5
+      30 FOR J% = 1 TO 6
+      40 G%(I%, J%) = G%(I% - 1, J%) + G%(I%, J% - 1) + 1
+      50 NEXT J%
+      60 NEXT I%
+      70 PRINT I%
+      80 PRINT J%
+      90 PRINT G%(5, 6)
+      100 END
+      """;
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect),
+        "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      var result = Cpu8086.Run(image);
+      Assert.That(result.ExitCode, Is.Zero);
+      return result.Output;
+    }
+
+    var baseline = Run(false);
+    Assert.That(Run(true), Is.EqualTo(baseline));
+    Assert.That(baseline.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "6", "7", "461" }));
   }
 }
