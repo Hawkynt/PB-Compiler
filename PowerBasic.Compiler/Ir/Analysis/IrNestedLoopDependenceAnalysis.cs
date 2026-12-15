@@ -3,85 +3,125 @@ using System.Numerics;
 namespace PowerBasic.Compiler.Ir.Analysis;
 
 /// <summary>A byte address relative to a common invariant root, expressed in iteration ordinals.</summary>
-internal readonly record struct IrNestedAffineAddress(long OuterStride, long InnerStride, long Constant, int Bytes);
+internal readonly record struct IrNestedAffineAddress(long[] Strides, long Constant, int Bytes);
 
-/// <summary>Conservative direction vectors for two rectangular counted-loop dimensions.</summary>
+/// <summary>Conservative direction-vector queries for rectangular counted-loop nests of any rank.</summary>
 internal static class IrNestedLoopDependenceAnalysis {
   private const int _MAX_EXACT_STEPS = 4096;
 
-  /// <summary>Whether this direction can contain overlapping byte ranges. False is a proof of disjointness.</summary>
-  public static bool MayOverlap(
-      IrNestedAffineAddress first, IrNestedAffineAddress second, long outerTrips, long innerTrips,
-      IrDependenceDirection outerDirection, IrDependenceDirection innerDirection) {
-    var outer = DeltaBounds(outerTrips, outerDirection);
-    var inner = DeltaBounds(innerTrips, innerDirection);
-    if (outer.Min > outer.Max || inner.Min > inner.Max)
-      return false;
+  /// <summary>Whether interchanging adjacent dimensions may reverse any conflicting iteration pair.</summary>
+  public static bool MayReverseAdjacent(
+      IrNestedAffineAddress first, IrNestedAffineAddress second, long[] trips, int axis) {
+    var directions = new IrDependenceDirection?[trips.Length];
+    for (var i = 0; i < axis; ++i)
+      directions[i] = IrDependenceDirection.Equal;
+    directions[axis] = IrDependenceDirection.Less;
+    directions[axis + 1] = IrDependenceDirection.Greater;
+    if (MayOverlap(first, second, trips, directions))
+      return true;
+    directions[axis] = IrDependenceDirection.Greater;
+    directions[axis + 1] = IrDependenceDirection.Less;
+    return MayOverlap(first, second, trips, directions);
+  }
 
+  /// <summary>
+  /// Whether this vector can contain overlapping byte ranges. Null components are unrestricted;
+  /// false proves disjointness. True can denote either a solution or an unresolved equation.
+  /// </summary>
+  public static bool MayOverlap(
+      IrNestedAffineAddress first, IrNestedAffineAddress second, long[] trips,
+      IrDependenceDirection?[] directions) {
     // A - B must be in [1 - width(A), width(B) - 1] for the half-open byte ranges to overlap.
     var constant = (BigInteger)first.Constant - second.Constant;
     var low = 1 - (BigInteger)first.Bytes - constant;
     var high = (BigInteger)second.Bytes - 1 - constant;
-
-    var outerRange = AxisBounds(first.OuterStride, second.OuterStride, outerTrips, outerDirection);
-    var innerRange = AxisBounds(first.InnerStride, second.InnerStride, innerTrips, innerDirection);
-    if (outerRange.Min + innerRange.Min > high || outerRange.Max + innerRange.Max < low)
+    var deltas = new (long Min, long Max)[trips.Length];
+    BigInteger minimum = 0, maximum = 0, gcd = 0;
+    for (var i = 0; i < trips.Length; ++i) {
+      deltas[i] = DeltaBounds(trips[i], directions[i]);
+      if (deltas[i].Min > deltas[i].Max)
+        return false;
+      var range = AxisBounds(first.Strides[i], second.Strides[i], trips[i], directions[i]);
+      minimum += range.Min;
+      maximum += range.Max;
+      gcd = directions[i] == IrDependenceDirection.Equal
+        ? BigInteger.GreatestCommonDivisor(gcd, (BigInteger)first.Strides[i] - second.Strides[i])
+        : BigInteger.GreatestCommonDivisor(BigInteger.GreatestCommonDivisor(gcd, first.Strides[i]), second.Strides[i]);
+    }
+    if (minimum > high || maximum < low || !ContainsMultiple(low, high, gcd))
       return false;
-
-    if (first.OuterStride != second.OuterStride || first.InnerStride != second.InnerStride)
+    if (!first.Strides.AsSpan().SequenceEqual(second.Strides))
       return true;
 
-    // With equal coefficients the two iteration ordinals reduce to their difference. Every
-    // integer delta in the direction-constrained rectangle is attainable.
-    return MayOverlapEqualStrides(- (BigInteger)first.OuterStride, outer,
-      - (BigInteger)first.InnerStride, inner, low, high);
+    // Equal coefficients reduce the two iteration ordinals to their difference in every dimension.
+    // Every integer delta in the direction-constrained box is attainable.
+    return MayOverlapEqualStrides(first.Strides, deltas, low, high);
   }
 
-  private static (long Min, long Max) DeltaBounds(long trips, IrDependenceDirection direction) => direction switch {
+  private static (long Min, long Max) DeltaBounds(long trips, IrDependenceDirection? direction) => direction switch {
     IrDependenceDirection.Less => (1, trips - 1),
     IrDependenceDirection.Greater => (1 - trips, -1),
-    _ => (0, 0),
+    IrDependenceDirection.Equal => (0, 0),
+    _ => (1 - trips, trips - 1),
   };
 
   private static (BigInteger Min, BigInteger Max) AxisBounds(
-      long firstStride, long secondStride, long trips, IrDependenceDirection direction) {
+      long firstStride, long secondStride, long trips, IrDependenceDirection? direction) {
     BigInteger a = firstStride, b = secondStride, last = trips - 1;
+    if (direction is null) {
+      var x = a * last;
+      var y = -b * last;
+      return (BigInteger.Min(0, x) + BigInteger.Min(0, y), BigInteger.Max(0, x) + BigInteger.Max(0, y));
+    }
+
     // A linear function over the ordered pair of ordinals reaches its extrema at the
     // vertices of the triangle (or the diagonal for equality).
     if (direction == IrDependenceDirection.Equal) {
       var end = (a - b) * last;
       return (BigInteger.Min(0, end), BigInteger.Max(0, end));
     }
-
-    if (direction == IrDependenceDirection.Greater) {
+    if (direction == IrDependenceDirection.Greater)
       (a, b) = (-b, -a);
-    }
-    var x = -b;
-    var y = -b * last;
-    var z = a * (last - 1) - b * last;
-    return (BigInteger.Min(x, BigInteger.Min(y, z)), BigInteger.Max(x, BigInteger.Max(y, z)));
+    var first = -b;
+    var second = -b * last;
+    var third = a * (last - 1) - b * last;
+    return (BigInteger.Min(first, BigInteger.Min(second, third)),
+      BigInteger.Max(first, BigInteger.Max(second, third)));
   }
 
   private static bool MayOverlapEqualStrides(
-      BigInteger a, (long Min, long Max) outer, BigInteger b, (long Min, long Max) inner,
-      BigInteger low, BigInteger high) {
-    if (outer.Max - outer.Min > inner.Max - inner.Min) {
-      (outer, inner) = (inner, outer);
-      (a, b) = (b, a);
+      long[] strides, (long Min, long Max)[] deltas, BigInteger low, BigInteger high) {
+    // Solve the widest delta dimension arithmetically, enumerate the others only within a fixed budget.
+    var solved = 0;
+    for (var i = 1; i < deltas.Length; ++i)
+      if (deltas[i].Max - deltas[i].Min > deltas[solved].Max - deltas[solved].Min)
+        solved = i;
+    long combinations = 1;
+    for (var i = 0; i < deltas.Length; ++i) {
+      if (i == solved)
+        continue;
+      var count = deltas[i].Max - deltas[i].Min + 1;
+      if (count > _MAX_EXACT_STEPS / combinations)
+        return true;
+      combinations *= count;
     }
 
-    var gcd = BigInteger.GreatestCommonDivisor(a, b);
-    if (!ContainsMultiple(low, high, gcd))
-      return false;
-    if (outer.Max - outer.Min >= _MAX_EXACT_STEPS)
-      return true; // bounded compile-time work; an unresolved direction remains possible
-
-    var min = BigInteger.Min(b * inner.Min, b * inner.Max);
-    var max = BigInteger.Max(b * inner.Min, b * inner.Max);
-    for (var delta = outer.Min; delta <= outer.Max; ++delta) {
-      var offset = a * delta;
+    var coefficient = -(BigInteger)strides[solved];
+    var min = BigInteger.Min(coefficient * deltas[solved].Min, coefficient * deltas[solved].Max);
+    var max = BigInteger.Max(coefficient * deltas[solved].Min, coefficient * deltas[solved].Max);
+    for (long combination = 0; combination < combinations; ++combination) {
+      var ordinal = combination;
+      BigInteger offset = 0;
+      for (var i = 0; i < deltas.Length; ++i) {
+        if (i == solved)
+          continue;
+        var count = deltas[i].Max - deltas[i].Min + 1;
+        var delta = deltas[i].Min + ordinal % count;
+        ordinal /= count;
+        offset -= (BigInteger)strides[i] * delta;
+      }
       if (ContainsMultiple(BigInteger.Max(min, low - offset), BigInteger.Min(max, high - offset),
-          BigInteger.Abs(b)))
+          BigInteger.Abs(coefficient)))
         return true;
     }
     return false;
