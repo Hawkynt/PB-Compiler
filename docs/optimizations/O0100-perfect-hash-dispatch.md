@@ -2,18 +2,17 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (the low-bit `AND`-mask perfect hash is emitted, for `INTEGER` and `LONG`/`DWORD` subjects; the multiply/shift and modulus families in the hash search are not) |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (low-bit AND-mask family, cost-selected) |
+| **Stage** | x86-16 instruction selection |
+| **Source** | `Backend/InstructionSelector.Dispatch.cs`, `CodeGen/TargetCost.cs`, `Backend/MachineEmitter.cs` |
+| **Tests** | `BackendSwitchTests`, `BackendSwitchDispatchTests`, `LongSubjectPerfectHashTests`, `PerfectHashDispatchCostTests` |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0098](O0098-balanced-decision-tree.md), [O0099](O0099-bit-test-dispatch.md) |
 
 ## The idea
 
-For a sparse but fixed set of case values, a small collision-free arithmetic
-mapping — `(k * a) >> s AND m`, or `k MOD p` for a suitable prime — indexes a
-compact table directly, giving constant-time dispatch where the value span is
-far too wide for [O0029](O0029-select-jump-table.md)'s dense table and a
-decision tree ([O0098](O0098-balanced-decision-tree.md)) would cost log n
-compares.
+For a fixed set of case values with distinct low bits, an AND-mask indexes a
+key-verified address table in constant time. The selector prices it against
+an eligible dense table (O0029) and the balanced tree (O0098).
 
 ## Applies to
 
@@ -32,7 +31,7 @@ END SELECT
 Six values spread over 71..80 — dense enough today, but the same shape with
 extended keys (`&H4700`, `&H4B00`, …) is not.
 
-## Planned
+## Shape
 
 ```asm
     mov     ax, [scancode]
@@ -45,43 +44,51 @@ extended keys (`&H4700`, `&H4B00`, …) is not.
     jmp     word ptr [JumpTable+si]
 ```
 
-## Now
+## Specification
 
-`TryEmitSelectPerfectHash` (`CodeGenerator.cs`) fires when the dense jump table
-declined, the subject is `INTEGER`, every arm is a single-constant point case, and
-there are ≥ 8 distinct values. It searches for the smallest table width `k ≤ 8`
-whose low `k` bits (`value AND (2^k − 1)`) are **distinct across all values** — a
-collision-free hash into a `2^k`-entry table. The subject is masked (`AND AX, m`),
-scaled, and used to index a **key table** and a parallel **jump table**; the key is
-verified (`CMP CX, [KeyTable+BX]` — the hash is perfect only on the case values, so
-every other input must be rejected) and the indexed jump taken. Empty slots point
-their jump entry at the default, so a non-member that collides into one is routed
-correctly regardless of the verify. It is tried **before** the balanced tree
-([O0098](O0098-balanced-decision-tree.md)) because it is O(1) where the tree is
-O(log n); if no mask within 8 bits separates the values it declines and the tree
-takes over. The dispatch keeps to `AX`/`BX`/`CX` so a resident `SI`/`DI` loop
-counter or accumulator survives. Gated on `$OPTIMIZE SPEED`; the same arm runs as
-the compare chain — verified by a self-differential DOSBox run over the whole
-subject range (all 8 members, low-bit-**colliding** non-members that exercise the
-verify, and plain non-members) identical to `$OPTIMIZE OFF`, plus a regression test
-pinning the `AND AX, 7` masked-table shape. Golden gate 250/250.
+**Must:** under SPEED only, consider the smallest collision-free low-bit mask
+from 3 through 8 bits for at least eight distinct normalized keys. A dense table
+remains eligible under its existing span and density limits. Compare estimated
+worst-path dispatch cycles and static footprint, using `TargetCost` for the CPU
+tier. Prefer the existing alternative on ties. Range and membership-mask
+selection retain priority; SIZE and optimization OFF do not select a hash.
 
-A `LONG`/`DWORD` subject now hashes through the same 16-bit table — every key
-must fit an int16 to survive the fold, so the table serves both. The subject is
-first proven to BE its own int16 low half (`CWD` against the real high word,
-parked in `BX`, which is free until the slot index is computed).
+The cost is estimated cycles plus a static footprint surcharge (one score unit
+per started 16 bytes on prefetch-bound tiers, 32 on later tiers). The tree costs
+one compare/branch per level, including the deepest level, plus a representative
+half mispredict penalty per level on predicting cores. Estimate ten bytes per
+tree node. The dense table has a bounds check and one indexed jump, with two
+bytes per slot; the hash has a mask, key verification and indexed jump, with
+four bytes per slot. The two tables have fixed dispatch-code estimates of 16
+and 24 bytes respectively. These are heuristic scores, not measured timings.
+When no eligible hash wins, preserve the existing table/tree/chain selection.
 
-Here that guard buys **correctness**, not merely a skipped table read, and it is
-worth being explicit about why. The slot verify compares the subject against the
-key stored at its slot — but it compares the TRUNCATED low word. So 0001_03E8h
-hashes to 1000's slot, matches the key 1000 sitting there, and takes that arm.
-The verify cannot reject what it never sees; only checking the high word first
-does. The tree ([O0098](O0098-balanced-decision-tree.md)) and the per-arm mask
-([O0099](O0099-bit-test-dispatch.md)) use the same guard for the same reason.
+**Must:** verify the complete key before jumping; empty slots target the default,
+and a colliding non-member must not match. For a 32-bit subject, only keys equal
+to the sign extension of their low word are eligible. Compare the actual high
+word to the sign extension before the 16-bit hash; otherwise go to the default.
+The guard adds to the estimated hash cost. A sparse wide switch without a winning
+hash retains the existing high/low equality dispatch. Keep live registers safe.
 
-## Still planned
+**Should:** cover shape and execution with deterministic tests, including all
+members, non-members, empty slots, wide aliases, both optimizer modes and all
+executable dialects. **Could:** refine estimates with measurements in future.
+**Won't:** introduce new hash families or alter SIZE's existing table compression.
 
-- A cost-model decision against the tree and the table where more than one applies.
+### Observable behavior
+
+- Given eight sparse keys separable by three low bits, when SPEED selects a
+  compact hash, then the correct arm is selected and colliding non-members miss.
+- Given eight sparse keys requiring an oversized 256-slot hash, when the tree is
+  cheaper, then the tree is emitted instead and answers identically.
+- Given an eligible dense table and hash, when the dense table is cheaper, then
+  retain the dense table; a sufficiently compact hash may win on footprint.
+- Given a LONG/DWORD subject whose low word aliases a key, when its high word
+  does not match sign extension, then the default is taken.
+- Given SIZE or optimization OFF, when compiling the same set, then no perfect
+  hash is emitted and observable output is unchanged.
+
+## Declined alternatives
 
 **The other hash families are declined, not pending.** The search covers the
 `AND`-mask family only, and the obvious extensions — multiply-shift
@@ -111,3 +118,8 @@ What makes the `AND`-mask family pay is precisely that it is not a multiply — 
 `AND` and a `SHL`, then the table. A hash is only worth a multiply where branches
 cost more than arithmetic, and none of these targets is that machine. Revisit this
 only alongside a target where a mispredict outweighs a `MUL`.
+
+## References
+
+- [LLVM switch lowering cost discussion](https://lists.llvm.org/pipermail/llvm-commits/Week-of-Mon-20251027/1763930.html) — conceptual comparison of tree and table costs; no upstream code reused.
+- [8086 flow-control timing notes](https://sercankulcu.github.io/files/microprocessors/notes/Chapter_07_Flow_Control_Lecture_Notes.html) — relative cost of branches and indexed indirect jumps; the estimates here are deliberately approximate.
