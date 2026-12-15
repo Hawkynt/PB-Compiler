@@ -5,7 +5,11 @@ internal static class PageBoundaryOutlining {
 
   private const ulong _COLD_DIVISOR = 16;
 
-  public static PbuFile Run(PbuFile unit, PostLinkProfile profile, uint unitBase) {
+  internal static PbuFile Run(PbuFile unit, PostLinkProfile profile, uint unitBase, long maxLength) {
+    if (unit.Code.Length == 0 || unitBase / profile.CodePageSize ==
+        ((ulong)unitBase + (uint)unit.Code.Length - 1) / profile.CodePageSize)
+      return unit;
+
     var functions = unit.Fragments
       .GroupBy(fragment => fragment.Function, StringComparer.Ordinal)
       .OrderBy(group => group.Min(fragment => fragment.Offset))
@@ -14,11 +18,12 @@ internal static class PageBoundaryOutlining {
 
     // Each accepted rewrite changes the address map for the following functions.
     foreach (var function in functions)
-      unit = TryOutline(unit, profile, unitBase, function);
+      unit = TryOutline(unit, profile, unitBase, maxLength, function);
     return unit;
   }
 
-  private static PbuFile TryOutline(PbuFile unit, PostLinkProfile profile, uint unitBase, string function) {
+  private static PbuFile TryOutline(PbuFile unit, PostLinkProfile profile, uint unitBase, long maxLength,
+      string function) {
     var fragments = unit.Fragments.Where(fragment => fragment.Function == function)
       .OrderBy(fragment => fragment.Offset).ToArray();
     if (fragments.Length < 3 || fragments[0].BlockId != 0 || fragments.Any(fragment => fragment.Length == 0))
@@ -55,8 +60,7 @@ internal static class PageBoundaryOutlining {
 
     var growth = (long)candidate.Code.Length - unit.Code.Length;
     var removedBytes = removed.Sum(fragment => (long)fragment.Length);
-    if (growth > removedBytes || growth >= profile.CodePageSize
-        || (ulong)unitBase + (uint)candidate.Code.Length > 65536)
+    if (growth > removedBytes || growth >= profile.CodePageSize || candidate.Code.Length > maxLength)
       return unit;
 
     var placedHot = candidate.Fragments.Where(fragment => fragment.Function == function && IsHot(fragment))
