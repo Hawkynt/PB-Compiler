@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Profiling;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>O0106: removes small reconvergences from single-entry traces without speculation.</summary>
@@ -6,8 +8,13 @@ public static class TraceFormation {
   private sealed record Candidate(IrBasicBlock Join, IReadOnlyList<IrBasicBlock> Predecessors,
     IReadOnlyList<IrBasicBlock> Exits, IReadOnlyList<IrInstruction> Escaping);
 
+  private sealed record TailCopy(IrBasicBlock Block, IReadOnlyDictionary<IrValue, IrValue> Values);
+
   /// <summary>Duplicates one eligible join, or returns zero without changing the function.</summary>
-  public static int Run(IrFunction fn, int duplicationBudget) {
+  public static int Run(IrFunction fn, int duplicationBudget) => Run(fn, duplicationBudget, null);
+
+  /// <summary>Ranks eligible trace joins by observed edge counts, falling back to static likelihoods.</summary>
+  public static int Run(IrFunction fn, int duplicationBudget, IrProfile? profile) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentOutOfRangeException.ThrowIfNegative(duplicationBudget);
     if (duplicationBudget == 0 || fn.HasErrorHandler || fn.HasInlineAsm || fn.Entry is null)
@@ -15,25 +22,47 @@ public static class TraceFormation {
 
     var dominators = IrDominators.Build(fn)!;
     var addressed = fn.AddressTakenBlocks();
-    foreach (var join in fn.Blocks.ToArray()) {
+    Candidate? best = null;
+    var bestObserved = 0d;
+    var bestLikelihood = 0d;
+    foreach (var join in fn.Blocks) {
       if (!dominators.IsReachable(join) || join.IsSourceEmptyLoopHeader || addressed.Contains(join))
         continue;
       if (Match(join, dominators, addressed, duplicationBudget) is not { } candidate)
         continue;
-      Duplicate(fn, candidate);
-      return 1;
+      var observed = profile is null ? 0d : candidate.Predecessors.Sum(p => (double)profile.GetEdgeCount(p, join));
+      var likelihood = candidate.Predecessors.Sum(p => EdgeLikelihood(p, join));
+      if (best is not null && (observed < bestObserved
+          || observed == bestObserved && likelihood <= bestLikelihood))
+        continue;
+      best = candidate;
+      bestObserved = observed;
+      bestLikelihood = likelihood;
     }
-    return 0;
+
+    if (best is null)
+      return 0;
+    Duplicate(fn, best);
+    return 1;
+  }
+
+  private static double EdgeLikelihood(IrBasicBlock source, IrBasicBlock target) {
+    if (source.Terminator is not IrCondBr branch)
+      return 1;
+    var other = ReferenceEquals(branch.IfTrue, target) ? branch.IfFalse : branch.IfTrue;
+    if (other.Terminator is IrRet or IrUnreachable)
+      return 0.8;
+    return target.Terminator is IrRet or IrUnreachable ? 0.2 : 0.5;
   }
 
   private static Candidate? Match(IrBasicBlock join, IrDominators dominators,
       IReadOnlySet<IrBasicBlock> addressed, int budget) {
     var predecessors = join.Predecessors.ToArray();
-    // An unconditional edge has probability one. Starting each trace at its predecessor gives
-    // it one entry, irrespective of how many paths can reach that predecessor.
-    if (predecessors.Length < 2 || predecessors.Any(p => p.Terminator is not IrBr
-        || !dominators.IsReachable(p) || dominators.Dominates(join, p)
-        || p.IsSourceEmptyLoopHeader || addressed.Contains(p)))
+    // At least one direct jump must disappear. Conditional edges can receive a separate tail
+    // but cloning a join reached exclusively by conditional branches removes no such jump.
+    if (predecessors.Length < 2 || !predecessors.Any(p => p.Terminator is IrBr)
+        || predecessors.Any(p => !IsIncomingEdge(p, join) || !dominators.IsReachable(p)
+          || dominators.Dominates(join, p) || p.IsSourceEmptyLoopHeader || addressed.Contains(p)))
       return null;
     if (join.Terminator is not (IrBr or IrRet or IrCondBr))
       return null;
@@ -44,24 +73,49 @@ public static class TraceFormation {
 
     var body = join.Instructions.Where(i => i is not IrPhi && !i.IsTerminator).ToArray();
     var extraCopies = predecessors.Length - 1;
+    var extraTerminators = Math.Max(0, predecessors.Count(p => p.Terminator is IrCondBr) - 1);
     // Calls, allocas, indirect control flow and future instruction kinds require their own
     // cloning/profitability contract. No instruction is hoisted above an incoming edge.
-    if (body.Length == 0 || body.Length > budget / extraCopies || body.Any(i => !IsSupported(i)))
+    if (body.Length == 0 || extraTerminators > budget
+        || body.Length > (budget - extraTerminators) / extraCopies || body.Any(i => !IsSupported(i)))
       return null;
 
     var escaping = join.Instructions.Where(i => !i.Type.IsVoid && i.Users.Any(user =>
       !ReferenceEquals(user.Parent, join) && !IsBoundaryPhiUse(i, user, join, exits))).ToArray();
     if (escaping.Length > 0 && (exits.Length != 1 || addressed.Contains(exits[0])
-        || exits[0].Predecessors.Count() != 1 || dominators.Dominates(exits[0], join)))
+        || exits[0].Predecessors.Count() != 1 || dominators.Dominates(exits[0], join)
+        || !CanMergeEscapes(escaping, join, exits, dominators)))
       return null;
-    if (escaping.Length > budget - body.Length * extraCopies)
+    if (escaping.Length > budget - extraTerminators - body.Length * extraCopies)
       return null;
 
     return new(join, predecessors, exits, escaping);
   }
 
+  private static bool IsIncomingEdge(IrBasicBlock source, IrBasicBlock target)
+    => source.Terminator is IrBr
+      || source.Terminator is IrCondBr branch
+        && (ReferenceEquals(branch.IfTrue, target) != ReferenceEquals(branch.IfFalse, target));
+
   private static bool IsSupported(IrInstruction instruction)
     => instruction is IrBinary or IrCmp or IrCast or IrSelect or IrLoad or IrStore or IrGep or IrFarPtr or IrFNeg;
+
+  private static bool CanMergeEscapes(IEnumerable<IrInstruction> values, IrBasicBlock join,
+      IReadOnlyList<IrBasicBlock> exits, IrDominators dominators) {
+    var exit = exits[0];
+    foreach (var value in values)
+      foreach (var user in value.Users) {
+        if (ReferenceEquals(user.Parent, join) || IsBoundaryPhiUse(value, user, join, exits))
+          continue;
+        if (user is IrPhi phi) {
+          for (var i = 0; i < phi.IncomingBlocks.Count; ++i)
+            if (ReferenceEquals(phi.GetOperand(i), value) && !dominators.Dominates(exit, phi.IncomingBlocks[i]))
+              return false;
+        } else if (user.Parent is not { } parent || !dominators.Dominates(exit, parent))
+          return false;
+      }
+    return true;
+  }
 
   private static bool IsBoundaryPhiUse(IrValue value, IrInstruction user, IrBasicBlock join,
       IReadOnlyList<IrBasicBlock> exits) {
@@ -81,24 +135,28 @@ public static class TraceFormation {
       foreach (var phi in exit.Phis.ToArray()) {
         var incoming = phi.IncomingFrom(join)!;
         phi.RemoveIncoming(join);
-        for (var i = 0; i < copies.Length; ++i)
-          phi.AddIncoming(copies[i].GetValueOrDefault(incoming, incoming), candidate.Predecessors[i]);
+        foreach (var copy in copies)
+          phi.AddIncoming(copy.Values.GetValueOrDefault(incoming, incoming), copy.Block);
       }
 
     // A sole continuation dominates every ordinary external use of the original definition.
     // Merge there rather than letting an arm-local value escape its dominance region.
     foreach (var value in candidate.Escaping) {
       var phi = candidate.Exits[0].AppendPhi(new IrPhi(value.Type));
-      for (var i = 0; i < copies.Length; ++i)
-        phi.AddIncoming(copies[i][value], candidate.Predecessors[i]);
+      foreach (var copy in copies)
+        phi.AddIncoming(copy.Values[value], copy.Block);
       value.ReplaceAllUsesWith(phi);
     }
     fn.RemoveBlock(join);
+    PlaceEdgeCopies(fn, candidate.Predecessors, copies);
   }
 
-  private static Dictionary<IrValue, IrValue> CopyInto(IrFunction fn, IrBasicBlock join, IrBasicBlock predecessor) {
+  private static TailCopy CopyInto(IrFunction fn, IrBasicBlock join, IrBasicBlock predecessor) {
     var values = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
-    var clone = IrCloner.Clone(fn, [join], values, "trace.")[join];
+    var prefix = $"trace.{predecessor.ProfileId}.";
+    while (fn.Blocks.Any(block => block.Label == prefix + join.Label))
+      prefix += ".";
+    var clone = IrCloner.Clone(fn, [join], values, prefix)[join];
 
     // IrCloner preserves all phi edges by default. This copy has exactly one incoming context.
     foreach (var phi in join.Phis) {
@@ -109,12 +167,39 @@ public static class TraceFormation {
       values[phi] = incoming;
     }
 
+    if (predecessor.Terminator is IrCondBr branch) {
+      if (ReferenceEquals(branch.IfTrue, join))
+        branch.IfTrue = clone;
+      else
+        branch.IfFalse = clone;
+      return new(clone, values);
+    }
+
     predecessor.Terminator!.EraseFromParent();
     foreach (var instruction in clone.Instructions.ToArray()) {
       clone.Remove(instruction);
       predecessor.Append(instruction);
     }
     fn.RemoveBlock(clone);
-    return values;
+    return new(predecessor, values);
+  }
+
+  private static void PlaceEdgeCopies(IrFunction fn, IReadOnlyList<IrBasicBlock> predecessors, TailCopy[] copies) {
+    var after = new Dictionary<IrBasicBlock, IrBasicBlock>(ReferenceEqualityComparer.Instance);
+    for (var i = 0; i < copies.Length; ++i)
+      if (!ReferenceEquals(predecessors[i], copies[i].Block))
+        after.Add(predecessors[i], copies[i].Block);
+    if (after.Count == 0)
+      return;
+    var split = new HashSet<IrBasicBlock>(after.Values, ReferenceEqualityComparer.Instance);
+    var order = new List<IrBasicBlock>(fn.Blocks.Count);
+    foreach (var block in fn.Blocks) {
+      if (split.Contains(block))
+        continue;
+      order.Add(block);
+      if (after.TryGetValue(block, out var copy))
+        order.Add(copy);
+    }
+    fn.ReorderBlocks(order);
   }
 }
