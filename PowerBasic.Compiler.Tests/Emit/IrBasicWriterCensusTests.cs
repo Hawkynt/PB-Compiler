@@ -259,6 +259,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
     "pb36/NARROW.BAS",
+    "pb36/O0107.BAS",
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
     "pb36/SHAREDG.BAS",
