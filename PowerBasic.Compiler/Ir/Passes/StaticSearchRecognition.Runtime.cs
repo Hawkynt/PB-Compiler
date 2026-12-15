@@ -35,28 +35,11 @@ public static partial class StaticSearchRecognition {
   }
 
   private static IrValue EmitScan(IrModule module, IrBuilder builder, SearchShape shape, int count) {
-    var descriptor = builder.Call(IrType.I16,
-      DeclareRuntime(module, "rt_arr_desc", IrType.I16, IrType.Ptr, IrType.I16, IrType.I16, IrType.I16),
-      shape.Storage, Word(0), Word(2), Word(count));
-    StoreRuntime(module, builder, "rt_arpb", descriptor, IrType.I16);
-    StoreRuntime(module, builder, "rt_arpb_start", Word(0), IrType.I16);
-    StoreRuntime(module, builder, "rt_arpb_count", Word(count), IrType.I16);
-    StoreRuntime(module, builder, "rt_num_tagdesc", Word(0), IrType.I16);
-    StoreRuntime(module, builder, "rt_num_kind", Byte(0), IrType.I8);
-    StoreRuntime(module, builder, "rt_num_size", Byte(2), IrType.I8);
-    StoreRuntime(module, builder, "rt_num_load", Byte(shape.Element.IsUnsigned ? 4 : 2), IrType.I8);
-    StoreRuntime(module, builder, "rt_num_relop", Byte(0), IrType.I8);
-    StoreRuntime(module, builder, "rt_num_match", shape.Key, IrType.F80);
-    return builder.Call(IrType.I16, DeclareRuntime(module, "rt_array_scan_num", IrType.I16));
+    NumericArrayIdiomRuntime.EmitHeader(module, builder, shape.Storage, shape.Element, count);
+    NumericArrayIdiomRuntime.Store(module, builder, "rt_num_relop", new IrConstantInt(IrType.I8, 0), IrType.I8);
+    NumericArrayIdiomRuntime.Store(module, builder, "rt_num_match", shape.Key, IrType.F80);
+    return builder.Call(IrType.I16, NumericArrayIdiomRuntime.Declare(module, "rt_array_scan_num", IrType.I16));
   }
 
   private static IrConstantInt Word(int value) => new(IrType.I16, value);
-  private static IrConstantInt Byte(int value) => new(IrType.I8, value);
-
-  private static IrFunction DeclareRuntime(IrModule module, string name, IrType result, params IrType[] parameters)
-    => module.FindFunction(name) ?? module.AddFunction(new IrFunction(name, result,
-      parameters.Select((type, index) => new IrArgument(type, index))));
-
-  private static void StoreRuntime(IrModule module, IrBuilder builder, string name, IrValue value, IrType cellType)
-    => builder.Store(value, module.FindGlobal(name) ?? module.AddGlobal(new IrGlobalVariable(name, cellType)));
 }
