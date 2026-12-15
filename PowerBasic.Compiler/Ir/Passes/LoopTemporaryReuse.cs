@@ -42,8 +42,7 @@ public static class LoopTemporaryReuse {
 
   private static bool TryReuse(CountedLoop loop) {
     if (loop.Preheader.Terminator is not IrBr preBranch || !ReferenceEquals(preBranch.Target, loop.Header)
-        || loop.Header.Terminator is not IrCondBr branch || !ReferenceEquals(branch.IfFalse, loop.Exit)
-        || !TryWorkPath(loop, branch, out var body))
+        || loop.Header.Terminator is not IrCondBr branch || !ReferenceEquals(branch.IfFalse, loop.Exit))
       return false;
 
     var exitPredecessors = loop.Exit.Predecessors.ToList();
@@ -57,9 +56,21 @@ public static class LoopTemporaryReuse {
           && !ReferenceEquals(instruction, loop.Test) && instruction is not IrCondBr))
       return false;
 
-    var calls = body.OfType<IrCall>().ToList();
-    if (TryReuseFilledString(loop, body, calls, preBranch) || TryReuseString(loop, body, calls, preBranch))
-      return true;
+    if (TryWorkPath(loop, branch, out var body)) {
+      var calls = body.OfType<IrCall>().ToList();
+      if (TryReuseFilledString(loop, body, calls, preBranch) || TryReuseString(loop, body, calls, preBranch))
+        return true;
+      return TryReuseArray(loop, body, calls, preBranch, branching: null);
+    }
+
+    if (!TryBranchRegion(loop, branch, out var branching))
+      return false;
+    body = branching.SelectMany(block => block.Instructions).ToList();
+    return TryReuseArray(loop, body, body.OfType<IrCall>().ToList(), preBranch, branching);
+  }
+
+  private static bool TryReuseArray(CountedLoop loop, List<IrInstruction> body, List<IrCall> calls,
+      IrBr preBranch, List<IrBasicBlock>? branching) {
     var allocations = calls.Where(call => IsCall(call, _ALLOC, 1)).ToList();
     var frees = calls.Where(call => IsCall(call, _FREE, 2)).ToList();
     if (calls.Count != 2 || allocations.Count != 1 || frees.Count != 1)
@@ -83,8 +94,11 @@ public static class LoopTemporaryReuse {
     if (allocationIndex >= freeIndex
         || body.Take(allocationIndex).Any(instruction => !ReferenceEquals(instruction.Parent, allocation.Parent)
           && instruction is not (IrPhi or IrBr))
-        || !PrivateWithinLifetime(allocation, free, positions, allocationIndex, freeIndex)
-        || !ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size))
+        || !PrivateWithinLifetime(allocation, free, positions, allocationIndex, freeIndex))
+      return false;
+    if (branching is null
+        ? !ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size)
+        : !BranchReadsSeeCurrentWrites(allocation, free, branching, size))
       return false;
 
     // Resolve every insertion point before mutating either block. Apart from being tidier, this means
@@ -126,6 +140,83 @@ public static class LoopTemporaryReuse {
       current = next.Target;
     }
     return ReferenceEquals(previous, loop.Latch) && visited.SetEquals(loop.Region);
+  }
+
+  /// <summary>Accepts an acyclic single-entry iteration whose only exit is its back edge.</summary>
+  private static bool TryBranchRegion(CountedLoop loop, IrCondBr branch, out List<IrBasicBlock> ordered) {
+    ordered = [];
+    var entry = branch.IfTrue;
+    if (ReferenceEquals(entry, loop.Header) || !loop.Region.Contains(entry))
+      return false;
+    var remaining = new HashSet<IrBasicBlock>(loop.Region, ReferenceEqualityComparer.Instance);
+    remaining.Remove(loop.Header);
+    foreach (var block in remaining) {
+      if (ReferenceEquals(block, entry)) {
+        if (block.Predecessors.ToList() is not [var predecessor] || !ReferenceEquals(predecessor, loop.Header))
+          return false;
+      } else if (block.Predecessors.Any(predecessor => !remaining.Contains(predecessor)))
+        return false;
+      if (ReferenceEquals(block, loop.Latch)) {
+        if (block.Terminator is not IrBr back || !ReferenceEquals(back.Target, loop.Header))
+          return false;
+      } else if (block.Terminator is not (IrBr or IrCondBr)
+          || block.Successors.Any(successor => !remaining.Contains(successor)))
+        return false;
+    }
+
+    // Topological order establishes that every path visits the entry and eventually the latch.
+    // No internal cycle, early exit, unreachable predecessor or second back edge is accepted.
+    ordered.Add(entry);
+    remaining.Remove(entry);
+    while (remaining.Count > 0) {
+      var ready = remaining.FirstOrDefault(block => block.Predecessors.All(p => !remaining.Contains(p)));
+      if (ready is null)
+        return false;
+      ordered.Add(ready);
+      remaining.Remove(ready);
+    }
+    return ReferenceEquals(ordered[^1], loop.Latch);
+  }
+
+  private static bool BranchReadsSeeCurrentWrites(IrCall allocation, IrCall free,
+      List<IrBasicBlock> blocks, long size) {
+    if (!ReferenceEquals(allocation.Parent, blocks[0]) || !ReferenceEquals(free.Parent, blocks[^1])
+        || blocks[0].Instructions.TakeWhile(i => !ReferenceEquals(i, allocation))
+          .Any(i => !IsSafeBeforeFill(i) && !TryConstantInteger(i, out _)))
+      return false;
+
+    var outgoing = new Dictionary<IrBasicBlock, List<(long Start, long End)>>(ReferenceEqualityComparer.Instance);
+    foreach (var block in blocks) {
+      List<(long Start, long End)> written = [];
+      if (!ReferenceEquals(block, blocks[0])) {
+        var incoming = block.Predecessors.Select(predecessor => outgoing[predecessor]).ToList();
+        written = [.. incoming[0]];
+        foreach (var predecessor in incoming.Skip(1))
+          written = IntersectCoverage(written, predecessor);
+      }
+      var instructions = block.Instructions;
+      var start = ReferenceEquals(block, allocation.Parent)
+        ? instructions.ToList().IndexOf(allocation) + 1 : 0;
+      var end = ReferenceEquals(block, free.Parent) ? instructions.ToList().IndexOf(free) : instructions.Count;
+      for (var i = start; i < end; ++i)
+        if (!TrackCoverage(allocation, instructions[i], size, written))
+          return false;
+      outgoing[block] = written;
+    }
+    return true;
+  }
+
+  private static List<(long Start, long End)> IntersectCoverage(
+      List<(long Start, long End)> left, List<(long Start, long End)> right) {
+    var result = new List<(long Start, long End)>();
+    foreach (var a in left)
+      foreach (var b in right) {
+        var start = Math.Max(a.Start, b.Start);
+        var end = Math.Min(a.End, b.End);
+        if (start < end)
+          AddCoverage(result, (start, end));
+      }
+    return result;
   }
 
   /// <summary>Refills a private, exact-length string at the original allocation point.</summary>
@@ -221,8 +312,8 @@ public static class LoopTemporaryReuse {
     // A progression entirely within the signed-word range cannot wrap at the counter's width.
     try {
       var last = checked(start.Value + checked(step.Value * (loop.Trips - 1)));
-      return start.Value is >= 0 and <= short.MaxValue
-        && last is >= 0 and <= short.MaxValue;
+      var max = (1L << (Math.Min(loop.Counter.Type.Bits, 16) - 1)) - 1;
+      return start.Value >= 0 && start.Value <= max && last >= 0 && last <= max;
     } catch (OverflowException) {
       return false;
     }
@@ -400,19 +491,23 @@ public static class LoopTemporaryReuse {
       int allocationIndex, int freeIndex, long allocationBytes) {
     var written = new List<(long Start, long End)>();
 
-    for (var i = allocationIndex + 1; i < freeIndex; ++i) {
-      switch (body[i]) {
-        case IrStore store when DerivedFrom(store.Pointer, allocation):
-          if (TryRange(store.Pointer, store.Value.Type, allocation, allocationBytes, out var stored))
-            AddCoverage(written, stored);
-          break;
+    for (var i = allocationIndex + 1; i < freeIndex; ++i)
+      if (!TrackCoverage(allocation, body[i], allocationBytes, written))
+        return false;
+    return true;
+  }
 
-        case IrLoad load when DerivedFrom(load.Pointer, allocation):
-          if (!TryRange(load.Pointer, load.Type, allocation, allocationBytes, out var read)
-              || !Covered(written, read))
-            return false;
-          break;
-      }
+  private static bool TrackCoverage(IrCall allocation, IrInstruction instruction, long allocationBytes,
+      List<(long Start, long End)> written) {
+    switch (instruction) {
+      case IrStore store when DerivedFrom(store.Pointer, allocation):
+        if (TryRange(store.Pointer, store.Value.Type, allocation, allocationBytes, out var stored))
+          AddCoverage(written, stored);
+        break;
+      case IrLoad load when DerivedFrom(load.Pointer, allocation):
+        if (!TryRange(load.Pointer, load.Type, allocation, allocationBytes, out var read) || !Covered(written, read))
+          return false;
+        break;
     }
     return true;
   }
