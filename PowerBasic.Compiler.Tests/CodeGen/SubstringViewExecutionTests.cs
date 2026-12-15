@@ -18,6 +18,8 @@ public sealed class SubstringViewExecutionTests {
     IF LEFT$(s$, n%) < RIGHT$(s$, n%) THEN PRINT "ordered"
     IF RIGHT$(s$, n%) > LEFT$(s$, n%) THEN PRINT "reverse"
     IF LEFT$(s$, n%) > LEFT$(s$, 2) THEN PRINT "prefix"
+    IF MID$(s$, 99, n%) = e$ THEN PRINT "empty"
+    IF LEFT$(s$, n%) <> RIGHT$(s$, 2) THEN PRINT "length"
     PRINT "|"; MID$(s$, 0, n%); "|"; MID$(s$, 99, n%); "|"; RIGHT$(s$, -1); "|"; LEFT$(s$, 99); "|"
     PRINT "|"; LEFT$(e$, n%); "|"; MID$(s$, i%, 0); "|"
     PRINT s$; t$
@@ -25,7 +27,7 @@ public sealed class SubstringViewExecutionTests {
     END
     """;
 
-  private const string _EXPECTED = "abc|def|bcd|cdef\nequal\ndifferent\nordered\nreverse\nprefix\n|abc|||abcdef|\n|||\nabcdefbcd";
+  private const string _EXPECTED = "abc|def|bcd|cdef\nequal\ndifferent\nordered\nreverse\nprefix\nempty\nlength\n|abc|||abcdef|\n|||\nabcdefbcd";
 
   private static IEnumerable<Dialect> CompilingDialects()
     => Enum.GetValues<Dialect>().Where(dialect => dialect is not (Dialect.Basica or Dialect.Gw or Dialect.Qbasic));
@@ -55,4 +57,27 @@ public sealed class SubstringViewExecutionTests {
     Assert.That(optimized, Is.EqualTo(faithful));
     Assert.That(Vice.Normalize(optimized), Is.EqualTo(_EXPECTED));
   }
+
+  [TestCaseSource(typeof(FlatTargets), nameof(FlatTargets.Platforms))]
+  public void GivenSlices_WhenPrintedToAFile_ThenBothModesPreserveTheBytesAndBase(string platform) {
+    const string source = """
+      READ s$, n%
+      OPEN "T.TXT" FOR OUTPUT AS #1
+      PRINT #1, LEFT$(s$, n%); RIGHT$(s$, n%); MID$(s$, 2, n%); MID$(s$, 99, n%)
+      CLOSE #1
+      OPEN "T.TXT" FOR INPUT AS #1
+      LINE INPUT #1, t$
+      CLOSE #1
+      KILL "T.TXT"
+      PRINT t$
+      PRINT s$
+      DATA "abcdef", 3
+      END
+      """;
+    var faithful = FlatTargets.Run(platform, "$OPTIMIZE OFF\n" + source);
+    var optimized = FlatTargets.Run(platform, source);
+    Assert.That(optimized, Is.EqualTo(faithful));
+    Assert.That(Vice.Normalize(optimized), Is.EqualTo("abcdefbcd\nabcdef"));
+  }
+
 }
