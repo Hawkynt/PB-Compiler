@@ -7,10 +7,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// so profile mismatch cannot change program behaviour.
 ///
 /// <para>
-/// This is the first independent O0272 slice. It deliberately does not collect profiles (O0268),
-/// invent vector widths, or assume the bimodal versioning machinery from O0130 exists. A future
-/// profile loader only has to attach <see cref="IrLoopTripCountProfile"/> to the loop header through
-/// <see cref="IrProfileMetadata"/>; this pass is otherwise independent of the profile file format.
+/// Trip distributions also select runtime unroll factors. Native collection (O0268), vector widths,
+/// and bimodal versioning (O0130) remain separate concerns.
 /// </para>
 /// </summary>
 public static class ProfileGuidedLoopOptimization {
@@ -52,6 +50,28 @@ public static class ProfileGuidedLoopOptimization {
       > 0 and <= _MAX_PEEL_TRIPS and var trips => (int)trips,
       _ => null,
     };
+  }
+
+  /// <summary>
+  /// Selects the widest power-of-two runtime unroll factor reached by at least 90% of invocations.
+  /// A missing or sparse profile preserves the original factor-four policy.
+  /// </summary>
+  public static int ChooseRuntimeUnrollFactor(IrBasicBlock header, int maximumFactor) {
+    ArgumentNullException.ThrowIfNull(header);
+    if (!IrProfileMetadata.TryGetLoopTripCounts(header, out var profile) || profile.TotalSamples < _MIN_SAMPLES)
+      return maximumFactor >= 4 ? 4 : 0;
+
+    foreach (var factor in new[] { 8, 4, 2 }) {
+      if (factor > maximumFactor)
+        continue;
+      ulong reached = 0;
+      foreach (var (trips, samples) in profile.Histogram)
+        if (trips >= factor)
+          reached += samples;
+      if ((decimal)reached * 10 >= (decimal)profile.TotalSamples * 9)
+        return factor;
+    }
+    return 0;
   }
 
   private sealed record Loop(
