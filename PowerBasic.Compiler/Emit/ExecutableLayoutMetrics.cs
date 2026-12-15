@@ -79,7 +79,8 @@ public static class ExecutableLayoutMetrics {
     ArgumentNullException.ThrowIfNull(profile);
     ArgumentException.ThrowIfNullOrWhiteSpace(function);
 
-    var blocks = BuildMap(image).Keys.Where(id => id.Function == function).ToArray();
+    var map = BuildMap(image);
+    var blocks = map.Keys.Where(id => id.Function == function).ToArray();
     if (blocks.Length == 0)
       throw new InvalidDataException($"function {function} has no linked fragments");
     if (!blocks.All(id => profile.BlockCounts.TryGetValue(id, out var count) && count == 0))
