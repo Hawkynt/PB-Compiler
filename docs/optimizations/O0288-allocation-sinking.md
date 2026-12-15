@@ -34,8 +34,8 @@ The runtime entries accepted are literal/duplicate/CHR$/SPACE$/numeric
 STRING$ construction; LEFT$/RIGHT$/MID$ with a unique, freshly allocated owned
 input; and the conventional array allocators with matching release and
 byte/element counts. Array addresses must remain confined to explicit memory
-accesses in the allocating region, and the cleanup must be a single allocating
-exit without another heap operation (the DOS array heap is a bump allocator).
+accesses in the allocating region, and every allocating exit must be an unconditional edge to the original cleanup,
+without another heap operation (the DOS array heap is a bump allocator).
 
 The available module is screened for opaque calls and bodies, explicit
 free-space queries including `rt_ems_fre`, and current or potential in-place
@@ -43,8 +43,8 @@ growth/heap reservation operations. An array release never receives null.
 
 ## Still planned
 
-- General escaping/phi-carried handle uses, cyclic regions and multi-exit
-  array lifetimes without an unambiguous single release.
+- General escaping/phi-carried handle uses, cyclic regions and array
+  lifetimes with mixed joins before cleanup.
 - Length-growing consuming string producers and other array families, after
   their ownership, release and failure contracts can be proven.
 - Heap-observer and resource-exhaustion equivalence across the direct emitter,
@@ -70,7 +70,9 @@ growth/heap reservation operations. An array release never receives null.
 - **Must:** retain a cleanup at the join when several paths carry the allocation;
   for strings, a new SSA phi carries the owned handle on allocating paths and
   null on bypass paths. Where a single allocating predecessor exists, move the
-  cleanup there without adding a phi. Never free a null array handle.
+  cleanup there without adding a phi. For arrays with several unconditional
+  allocating predecessors, release separately at the end of each; never free
+  a null array handle.
 - **Must:** keep observable heap queries, in-place growth, and opaque operations
   as barriers; inspect other functions in the available module as well.
 - **Should:** accept scalar-only string constructors (CHR$, SPACE$, STRING$ with
@@ -97,6 +99,8 @@ growth/heap reservation operations. An array release never receives null.
 - Given a matched scalar string constructor or array allocation/release pair,
   when the same lifetime proof holds, then the pair can sink without changing
   its arguments or introducing an invalid release.
+- Given multiple unconditional array-allocating exits into cleanup, when sinking,
+  then each allocating exit releases the identical array once and bypasses never release it.
 - Given a consuming substring with a fresh uniquely used input, when sinking,
   then the producer consumes that input on the taken path and a separate
   conditional cleanup releases it on the bypass path.
