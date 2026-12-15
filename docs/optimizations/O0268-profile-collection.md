@@ -140,6 +140,26 @@ uninstrumented program and the virtual disk contains a readable snapshot.
 Reference: [Commodore 64 Programmer's Reference Guide, KERNAL routines](https://www.devili.iki.fi/Computers/Commodore/C64/Programmers_Reference/Chapter_5/page_272.html).
 The existing runtime owns the ABI; no external implementation is imported.
 
+## DOS native instrumentation contract
+
+**Must:** accept `--platform x86-16 --profile-generate <file>` for standalone
+COM and EXE programs. The destination is an ASCII DOS pathname. Reject linked
+units, libraries and CHAIN images for training rather than report incomplete
+whole-program counts. Record block entries, direct calls and explicit CFG
+edges in the original IR before legalization. Indirect transfers whose
+source edge cannot be distinguished are unobserved, not zero. Instrumentation
+uses ordinary IR calls and edge splitting with phi repair, so the existing
+selector, ABI and allocator account for the instrumentation. Flush the same
+snapshot at the runtime's common exit, using DOS create/write/close services,
+preserving the program exit code. File errors are best-effort collection failure.
+
+Given the same program in a COM or EXE container, when it exits in the emulator,
+then the instrumented build writes the same output and returns the same exit
+code, with its profile on the virtual disk.
+
+Reference: [DOS INT 21h file functions](https://dosasm.github.io/docs/references/list_Interrupt.en).
+Only the public ABI is used; no reference implementation code is imported.
+
 ## Still planned
 
 - target-runtime counter emission/flush for DOS images;
