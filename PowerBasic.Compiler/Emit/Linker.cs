@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.CodeGen;
+
 namespace PowerBasic.Compiler.Emit;
 
 /// <summary>One linked artifact ready for the MZ writer.</summary>
@@ -21,6 +23,7 @@ public sealed class Linker {
   private readonly List<PblFile> _libraries = [];
   private readonly List<Omf.OmfLibrary> _omfLibraries = [];
   private PostLinkProfile? _postLinkProfile;
+  private TargetCost? _instructionCacheTarget;
   private bool _crtSupportPulled;
 
   public void AddUnit(PbuFile unit) => this._mandatoryUnits.Add(unit);
@@ -35,6 +38,10 @@ public sealed class Linker {
   /// </summary>
   public void UsePostLinkProfile(PostLinkProfile profile)
     => this._postLinkProfile = profile ?? throw new ArgumentNullException(nameof(profile));
+
+  /// <summary>Enables O0377 for the supplied target when a post-link profile is also present.</summary>
+  public void UseInstructionCachePlacement(TargetCost target)
+    => this._instructionCacheTarget = target ?? throw new ArgumentNullException(nameof(target));
 
   /// <summary>
   /// Links <paramref name="main"/> (a unit-shaped image whose exports are the
@@ -121,7 +128,9 @@ public sealed class Linker {
         var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
         rewritten.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
       }
-      participating = rewritten;
+      participating = this._instructionCacheTarget is { } target
+        ? InstructionCachePlacement.Apply(rewritten, profile, target)
+        : rewritten;
       bySensitive.Clear();
       byInsensitive.Clear();
       foreach (var unit in participating)

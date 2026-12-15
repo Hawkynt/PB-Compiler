@@ -51,6 +51,16 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     this.Objective = objective;
   }
 
+  /// <summary>Representative L1 instruction (unified on 486) cache geometry for SPEED layout.</summary>
+  public (int Size, int Associativity, int LineSize)? InstructionCache => this.Objective != CostObjective.Speed
+    ? null
+    : this.Tier switch {
+      CpuTier.I80486 => (8192, 4, 16),
+      CpuTier.Pentium => (8192, 2, 32),
+      CpuTier.P6 => (8192, 4, 32),
+      _ => null,
+    };
+
   /// <summary>True while the machine has no dynamic branch predictor - every conditional branch resolves the
   /// same whether taken or not, so a not-taken branch is nearly free and branchless mask arithmetic buys
   /// nothing but extra bytes. The 8086/286/386 are all statically, cheaply mispredicted; the 486 gains a

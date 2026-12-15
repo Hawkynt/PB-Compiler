@@ -211,8 +211,11 @@ public sealed partial class CodeGenerator {
       this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length);
 
     var linker = new Linker();
-    if (this.PostLinkProfile is { } profile)
+    if (this.PostLinkProfile is { } profile) {
       linker.UsePostLinkProfile(profile);
+      if (this.Optimize)
+        linker.UseInstructionCachePlacement(this.Cost);
+    }
     foreach (var unit in units)
       linker.AddUnit(unit);
     foreach (var library in libraries)

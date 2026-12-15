@@ -256,9 +256,14 @@ public static class PostLinkLayoutPlanner {
 public static class PostLinkLayoutRewriter {
 
   public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts) {
+    return Rewrite(source, layouts, new Dictionary<string, int>());
+  }
+
+  internal static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
+      IReadOnlyDictionary<string, int> entryPadding) {
     ArgumentNullException.ThrowIfNull(source);
     ArgumentNullException.ThrowIfNull(layouts);
-    if (layouts.Count == 0 || source.Fragments.Count == 0)
+    if ((layouts.Count == 0 && entryPadding.Count == 0) || source.Fragments.Count == 0)
       return source;
 
     var functionGroups = source.Fragments
@@ -278,7 +283,7 @@ public static class PostLinkLayoutRewriter {
       if (!order.SequenceEqual(region.Fragments.Select(fragment => fragment.BlockId)))
         requested.Add(region.Name, order);
     }
-    if (requested.Count == 0)
+    if (requested.Count == 0 && entryPadding.Count == 0)
       return source;
 
     var output = new List<byte>(source.Code.Length);
@@ -291,6 +296,12 @@ public static class PostLinkLayoutRewriter {
     foreach (var region in functionGroups) {
       if (oldCursor < region.Start)
         CopyOpaque(source.Code, oldCursor, region.Start - oldCursor, output, map);
+
+      // O0377 inserts only before whole procedures, after clustering. Old entry
+      // addresses map to the first real instruction, not the padding.
+      if (entryPadding.TryGetValue(region.Name, out var pad))
+        for (var index = 0; index < pad; ++index)
+          output.Add(0x90);
 
       if (!requested.TryGetValue(region.Name, out var order)) {
         var newStart = checked((uint)output.Count);
