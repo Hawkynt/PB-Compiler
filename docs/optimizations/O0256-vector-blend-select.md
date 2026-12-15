@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (constant-trip near word loops, MMX/SSE2) |
 | **Stage** | Native IR + DOS runtime |
 | **Source** | `Ir/Passes/PackedSelectVectorization.cs`, `Runtime/DosRuntime.PackedSelect.cs`, `Backend/RuntimeAbi.cs` |
 | **Tests** | `CodeGen/AutoVectorizeTests.cs` — O0256 cases |

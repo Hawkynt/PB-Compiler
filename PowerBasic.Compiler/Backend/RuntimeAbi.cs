@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Backend;
 
@@ -1178,6 +1179,14 @@ internal static class RuntimeAbi {
     ["rt_str_from_single"] = new("rt_str_f32", [new(ArgKind.St0, default)], _callerSaved, Result: Reg.AX),
     ["rt_str_from_double"] = new("rt_str_f64", [new(ArgKind.St0, default)], _callerSaved, Result: Reg.AX),
   };
+
+  static RuntimeAbi() {
+    foreach (var kind in PackedSelectKind.All)
+      _routines.Add(kind.Label, new(kind.Label,
+        [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX), new(ArgKind.NearPointer, Reg.SI),
+         new(ArgKind.NearPointer, Reg.AX), new(ArgKind.NearPointer, Reg.DX), new(ArgKind.Word, Reg.CX)],
+        _callerSaved));
+  }
 
   /// <summary>The routine that routes console output at a file, and the cells the caller resets afterwards.</summary>
   internal const string FileSelectLabel = "rt_fselect";

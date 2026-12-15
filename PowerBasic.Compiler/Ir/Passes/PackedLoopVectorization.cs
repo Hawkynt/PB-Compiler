@@ -57,6 +57,8 @@ public static class PackedLoopVectorization {
   private const int MinimumCheckedTrip = 32;
 
   private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
+    if (PackedSelectVectorization.TryRewrite(module, function, header, lanes))
+      return true;
     if (MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
     if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
