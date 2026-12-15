@@ -116,6 +116,27 @@ public sealed class StaticDispatchOptimizationTests {
     });
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void RuntimeSearch_GivenMutableWordStorage_ThenArrayScanPreservesHitAndFailure(bool unsigned) {
+    var module = new IrModule("test");
+    var type = unsigned ? IrType.U16 : IrType.I16;
+    var fn = BuildSearch(module, "mutable", type, type, new byte[8], mutableStorage: true);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var calls = fn.AllInstructions.OfType<IrCall>().ToList();
+    var scan = calls.Single(call => call.Callee.Name == "rt_array_scan_num");
+    Assert.Multiple(() => {
+      Assert.That(calls.Select(call => call.Callee.Name), Does.Contain("rt_arr_desc"));
+      Assert.That(fn.AllInstructions.OfType<IrLoad>(), Is.Empty);
+      Assert.That(fn.AllInstructions.OfType<IrBinary>().Any(binary => binary.Op == IrBinaryOp.Sub
+        && ReferenceEquals(binary.Lhs, scan) && binary.Rhs is IrConstantInt { Value: 1 }), Is.True);
+      Assert.That(fn.AllInstructions.OfType<IrRet>().Any(ret => ret.Value is IrConstantInt { Value: -1 }), Is.True);
+      Assert.That(HasCycle(fn), Is.False);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
   [Test]
   public void ByteClassificationChain_GivenThreeConstantClasses_ThenSwitchFormationRecoversTheFsmDispatch() {
     var c = new IrArgument(IrType.U8, 0, "c");
@@ -149,11 +170,11 @@ public sealed class StaticDispatchOptimizationTests {
     => BuildSearch(module, name, IrType.U8, IrType.U8, keys);
 
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys,
-      bool invertedEquality = false) {
+      bool invertedEquality = false, bool mutableStorage = false) {
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
-      Bytes = keys,
+      Bytes = mutableStorage ? null : keys,
       Count = keys.Length,
-      IsZeroInitialized = false,
+      IsZeroInitialized = mutableStorage,
     });
     var key = new IrArgument(keyType, 0, "key");
     var fn = module.AddFunction(new IrFunction(name, IrType.I16, [key]));
