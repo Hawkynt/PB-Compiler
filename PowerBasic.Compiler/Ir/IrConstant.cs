@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace PowerBasic.Compiler.Ir;
 
 /// <summary>A compile-time constant operand.</summary>
@@ -17,6 +19,19 @@ public sealed class IrConstantInt(IrType type, long value) : IrConstant(type) {
     : (ulong)this.Value & ((1UL << this.Type.Bits) - 1);
 
   public bool IsZero => (this.Value & (this.Type.Bits >= 64 ? -1L : (1L << this.Type.Bits) - 1)) == 0;
+}
+
+/// <summary>An exact fixed-width integer literal above the machine-word constant tier.</summary>
+public sealed class IrConstantWideInt : IrConstant {
+  public IrConstantWideInt(IrType type, BigInteger value) : base(type) {
+    ArgumentNullException.ThrowIfNull(type);
+    if (!type.IsInteger || type.Bits is not (128 or 256 or 512))
+      throw new ArgumentException("Expected a 128-, 256- or 512-bit integer.", nameof(type));
+    this.BitPattern = value & ((BigInteger.One << type.Bits) - 1);
+  }
+
+  /// <summary>The complete unsigned two's-complement bit pattern.</summary>
+  public BigInteger BitPattern { get; }
 }
 
 /// <summary>
