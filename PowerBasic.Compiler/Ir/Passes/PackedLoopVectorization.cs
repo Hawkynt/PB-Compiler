@@ -62,8 +62,10 @@ public static class PackedLoopVectorization {
     var lanes = vectorBytes / 2;
     if (MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
-    if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, loop.Kernel.StartsWith("rt_packed8_", StringComparison.Ordinal)
-          ? Math.Min(vectorBytes, 16) : lanes))
+    if (Match(function, header) is not { } loop)
+      return false;
+    var minimumLanes = loop.Kernel.StartsWith("rt_packed8_", StringComparison.Ordinal) ? Math.Min(vectorBytes, 16) : lanes;
+    if (loop.Trip < Math.Max(MinimumTrip, minimumLanes))
       return false;
 
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
@@ -171,9 +173,9 @@ public static class PackedLoopVectorization {
     }
     if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right)))
       return null;
-    if (ElementAt(store.Pointer, counter, start, elementBytes) is not { } c
-        || ElementAt(left.Pointer, counter, start, elementBytes) is not { } a
-        || ElementAt(right.Pointer, counter, start, elementBytes) is not { } b)
+    if (ElementAt(store.Pointer, counter, start, elementBytes, trip) is not { } c
+        || ElementAt(left.Pointer, counter, start, elementBytes, trip) is not { } a
+        || ElementAt(right.Pointer, counter, start, elementBytes, trip) is not { } b)
       return null;
     if (elementBytes == 1 && (!IsSafeByteRegion(c, trip) || !IsSafeByteRegion(a, trip)
         || !IsSafeByteRegion(b, trip) || OverlapsAtDifferentOffset(c, a, trip)
@@ -237,8 +239,15 @@ public static class PackedLoopVectorization {
     return null;
   }
 
-  private static bool IsSafeByteRegion(Element element, long trip)
-    => element.Offset >= 0 && element.Offset <= 65536 - trip;
+  private static bool IsSafeByteRegion(Element element, long trip) {
+    // Distinct storage objects are disjoint only if the entire access stays inside them.
+    var count = element.Base switch {
+      IrAlloca { Allocated: { IsInteger: true, Bits: 8 } } alloca => alloca.Count,
+      IrGlobalVariable { ValueType: { IsInteger: true, Bits: 8 }, Bytes: null } global => global.Count,
+      _ => 0,
+    };
+    return element.Offset >= 0 && element.Offset <= Math.Min(65536, count) - trip;
+  }
 
   private static bool OverlapsAtDifferentOffset(Element destination, Element source, long trip)
     => ReferenceEquals(destination.Base, source.Base) && destination.Offset != source.Offset
@@ -375,7 +384,7 @@ public static class PackedLoopVectorization {
   /// The base and first byte offset of an element address that steps two bytes per iteration: a
   /// byte-offset GEP off an alloca or a global whose offset is an affine function of the counter.
   /// </summary>
-  private static Element? ElementAt(IrValue pointer, IrPhi counter, long start, int stride = 2) {
+  private static Element? ElementAt(IrValue pointer, IrPhi counter, long start, int stride = 2, long trip = 0) {
     if (pointer is not IrGep { ElementType: null } gep || gep.BasePtr is not (IrAlloca or IrGlobalVariable)
         || gep.BasePtr.Type.IsFarPointer)
       return null;
@@ -383,25 +392,46 @@ public static class PackedLoopVectorization {
         || Evaluate(gep.ByteOffset, counter, start + 1) is not { } second
         || Evaluate(gep.ByteOffset, counter, start + 2) is not { } third
         || second - first != stride || third - second != stride
-        || stride == 1 && !IsAffineOffset(gep.ByteOffset, counter))
+        || stride == 1 && OffsetRange(gep.ByteOffset, counter, new(start, start + trip - 1)) is null)
       return null;
     return new(gep.BasePtr, first);
   }
 
-  // A byte-loop address must be affine, not merely happen to have unit stride at the first
-  // three samples. Multiplication and shifts may scale by constants only.
-  private static bool IsAffineOffset(IrValue value, IrPhi counter) => value switch {
-    _ when ReferenceEquals(value, counter) => true,
-    IrConstantInt => true,
-    IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc, Type.Bits: >= 16 } cast
-      => IsAffineOffset(cast.Value, counter),
-    IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub } binary
-      => IsAffineOffset(binary.Lhs, counter) && IsAffineOffset(binary.Rhs, counter),
-    IrBinary { Op: IrBinaryOp.Mul, Lhs: IrConstantInt } binary => IsAffineOffset(binary.Rhs, counter),
-    IrBinary { Op: IrBinaryOp.Mul or IrBinaryOp.Shl, Rhs: IrConstantInt } binary
-      => IsAffineOffset(binary.Lhs, counter),
-    _ => false,
-  };
+  // A byte-loop address must be affine throughout the trip, not merely at its first
+  // three samples. Prove that every intermediate offset is representable without wrapping.
+  private static ValueRange? OffsetRange(IrValue value, IrPhi counter, ValueRange indices) {
+    ValueRange range;
+    switch (value) {
+      case IrConstantInt constant:
+        range = ValueRange.Of(constant.Value);
+        break;
+      case IrPhi phi when ReferenceEquals(phi, counter):
+        range = indices;
+        break;
+      case IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast
+          when OffsetRange(cast.Value, counter, indices) is { } operand:
+        // Zero/sign extension must preserve the mathematical value as well as fit its result type.
+        if (cast.Op == IrCastOp.ZExt && operand.Lo < 0
+            || cast.Op == IrCastOp.SExt && operand.Hi >= (1L << (cast.Value.Type.Bits - 1)))
+          return null;
+        range = operand;
+        break;
+      case IrBinary binary when OffsetRange(binary.Lhs, counter, indices) is { } left
+          && OffsetRange(binary.Rhs, counter, indices) is { } right:
+        range = binary.Op switch {
+          IrBinaryOp.Add => left.Add(right),
+          IrBinaryOp.Sub => left.Subtract(right),
+          IrBinaryOp.Mul when binary.Lhs is IrConstantInt || binary.Rhs is IrConstantInt => left.Multiply(right),
+          IrBinaryOp.Shl when binary.Rhs is IrConstantInt { Value: >= 0 and < 16 } shift
+            => left.ShiftLeft(shift.Value),
+          _ => ValueRange.Top,
+        };
+        break;
+      default:
+        return null;
+    }
+    return !range.IsTop && !range.IsEmpty && range.Fit(value.Type) == range ? range : null;
+  }
 
   /// <summary>The value of a pure offset expression at a given counter value, or null when it is not one.</summary>
   private static long? Evaluate(IrValue value, IrPhi counter, long at) => value switch {
