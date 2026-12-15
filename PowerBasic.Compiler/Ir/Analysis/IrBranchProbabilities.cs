@@ -53,7 +53,25 @@ public static class IrBranchProbabilities {
       if (IsIfArm(no) && IsContinuation(yes))
         return 0.8;
     }
-    return 0.5;
+    var yesDiagnostic = PrintsError(yes);
+    var noDiagnostic = PrintsError(no);
+    return yesDiagnostic == noDiagnostic ? 0.5 : yesDiagnostic ? 0.2 : 0.8;
+  }
+
+  // A diagnostic is a weak hint, not a proof of coldness. Match only a direct literal console
+  // PRINT with the explicit error marker; do not infer anything from general program output.
+  private static bool PrintsError(IrBasicBlock block) {
+    foreach (var instruction in block.Instructions) {
+      if (instruction is not IrCall {
+          Callee: IrFunction { Name: "rt_print_str" },
+          Operands: [_, IrGlobalVariable { Name: var name, Bytes: { } bytes }, IrConstantInt length]
+        } || !name.StartsWith(".str", StringComparison.Ordinal) || length.Value != bytes.Length || bytes.Length < 5)
+        continue;
+      var prefix = System.Text.Encoding.Latin1.GetString(bytes, 0, 5);
+      if (prefix.Equals("error", StringComparison.OrdinalIgnoreCase) && (bytes.Length == 5 || bytes[5] == (byte)':'))
+        return true;
+    }
+    return false;
   }
 
   private static bool Stops(IrBasicBlock block)

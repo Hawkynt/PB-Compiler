@@ -32,7 +32,10 @@ internal static class MachineBlockPlacement {
     for (var index = 0; index < machine.Blocks.Count; ++index) {
       var block = machine.Blocks[index];
       if (!preferred.TryGetValue(block, out var target)) {
-        if (!tracing || block.Successors.Count != 1) {
+        if (!tracing || block.Successors.Count != 1
+            || block.Instructions.LastOrDefault() is not { Opcode: MOpcode.Jmp, Condition: null,
+              Operands: [MOperand.LabelRef { Name: var jumpTarget }] }
+            || jumpTarget != block.Successors[0]) {
           tracing = false;
           continue;
         }
