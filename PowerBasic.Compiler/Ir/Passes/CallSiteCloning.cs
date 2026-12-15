@@ -27,6 +27,7 @@ public static class CallSiteCloning {
       .Where(function => function.Name.Contains(_MARKER, StringComparison.Ordinal))
       .Sum(function => function.AllInstructions.Count());
     var changed = 0;
+    var graph = IrCallGraph.Build(module);
     foreach (var source in module.Functions.ToList()) {
       if (budget <= 0)
         break;
@@ -35,8 +36,8 @@ public static class CallSiteCloning {
       var size = source.AllInstructions.Count();
       if (size > budget)
         continue;
-      var calls = IrCallGraph.Build(module).DirectCallsTo(source);
-      if (calls.Count == 0 || calls.Any(call => !IsExactCall(source, call)))
+      var calls = graph.DirectCallsTo(source);
+      if (calls.Count == 0 || calls.Any(call => !IsExactCall(source, call)) || IsRecursive(graph, source))
         continue;
 
       var comparisons = source.AllInstructions.OfType<IrCmp>().Where(cmp => !cmp.HasNoUsers).ToArray();
@@ -62,8 +63,11 @@ public static class CallSiteCloning {
       if (clones < _MAX_CLONES && size <= budget
           && TryCloneGuarded(module, source, calls, comparisons, reloads, size)) {
         budget -= size;
+        ++clones;
         ++changed;
       }
+      if (clones > 0)
+        graph = IrCallGraph.Build(module);
     }
     return changed;
   }
@@ -80,6 +84,19 @@ public static class CallSiteCloning {
        && source.AllInstructions.All(instruction => instruction is IrFNeg or IrBinary or IrCmp or IrCast
          or IrAlloca or IrLoad or IrStore or IrGep or IrFarPtr or IrSelect or IrCall or IrRet or IrBr
          or IrCondBr or IrSwitch or IrUnreachable or IrPhi);
+
+  private static bool IsRecursive(IrCallGraph graph, IrFunction source) {
+    var seen = new HashSet<IrFunction>(ReferenceEqualityComparer.Instance);
+    var pending = new Stack<IrFunction>(graph.DirectCalleesOf(source));
+    while (pending.TryPop(out var function)) {
+      if (ReferenceEquals(function, source))
+        return true;
+      if (seen.Add(function))
+        foreach (var callee in graph.DirectCalleesOf(function))
+          pending.Push(callee);
+    }
+    return false;
+  }
 
   private static bool IsExactCall(IrFunction source, IrCall call)
     => call.ArgCount == source.Parameters.Count && Equals(call.Type, source.ReturnType)
