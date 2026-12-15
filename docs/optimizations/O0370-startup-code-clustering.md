@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for phase-profiled relocatable x86-16 function regions |
 | **Stage** | Layout |
+| **Source** | `Emit/PostLinkLayout.cs` (`PostLinkPhase`, `PostLinkProfile`, `PostLinkSampleAttribution`, `PostLinkLayoutPlanner`) |
+| **Tests** | `PowerBasic.Compiler.Tests/Emit/PostLinkLayoutTests.cs` (phase attribution, layout, stale identity and executed branch equivalence) |
 | **Related** | [O0371](O0371-steady-state-clustering.md), [O0373](O0373-phase-aware-layout.md), [O0375](O0375-working-set-minimization.md) |
 
 ## The idea
@@ -63,3 +65,17 @@ of the initialization itself.
 Reference: [Microsoft PGO basic block optimization](https://learn.microsoft.com/en-us/cpp/build/profile-guided-optimizations)
 describes temporal locality of code pages. The implementation uses the existing
 repository planner and rewriter; no external implementation code is reused.
+
+## Implementation
+
+Supply a phase-marked profile using `PostLinkProfile.AddPhaseBlockCount` or
+`PostLinkSampleAttribution.AttributePhases` and pass it to
+`Linker.UsePostLinkProfile` (or `CodeGenerator.PostLinkProfile` when emitting
+through the linker). The planner first selects the existing weighted order if
+it improves fall-through, then stably partitions it by phase. Without phase
+evidence the existing weighted-only behavior is unchanged.
+
+This is function-region-local, as O0360 requires each function's fragments to
+remain contiguous. It does not claim whole-image phase separation or a measured
+reduction in page faults; opaque and cross-function placement are outside the
+current rewriter's contract.
