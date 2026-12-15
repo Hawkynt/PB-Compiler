@@ -2,6 +2,9 @@ using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 
 namespace PowerBasic.Compiler.Tests.Backend;
 
@@ -92,5 +95,25 @@ public sealed class BranchlessMinMaxTests {
       0xDB, 0xC1,
       0xDA, 0xD1
     }));
+  }
+
+  [TestCase("m = MAX%(a, b)")]
+  [TestCase("IF a > b THEN m = a ELSE m = b")]
+  [TestCase("SELECT CASE a\nCASE IS > b\n m = a\nCASE ELSE\n m = b\nEND SELECT")]
+  [TestCase("m = IF(a > b, a, b)")]
+  public void Select_GivenPureSourceSpelling_ThenTheP6MaximumUsesCmov(string statement) {
+    var source = "DIM a AS INTEGER, b AS INTEGER, m AS INTEGER\nINPUT a\nINPUT b\n"
+      + statement + "\nPRINT m\nEND\n";
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var module = IrLowering.TryLowerModule(model, out var why);
+    Assert.That(module, Is.Not.Null, $"lowering declined: {why}");
+    IrMiddleEndPipeline.Standard(optimizeForSpeed: true, recoverIntegerArithmetic: true).RunOnModule(module!);
+    var target = new SelectionTarget(Optimize: true, OptimizeSpeed: true,
+      Cost: TargetCost.For(686, true, false), CpuLevel: 686);
+    var machine = InstructionSelector.TrySelect(module!.FindFunction("main")!, target);
+    Assert.That(machine, Is.Not.Null);
+    Assert.That(machine!.AllInstructions.Select(i => i.Opcode), Does.Contain(MOpcode.Cmovcc));
   }
 }
