@@ -211,6 +211,8 @@ public sealed partial class CodeGenerator {
       this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length);
 
     var linker = new Linker();
+    if (this.Optimize)
+      linker.UseFunctionClustering(this.FunctionClusteringProfile ?? this._backendModule?.Profile);
     if (this.PostLinkProfile is { } profile)
       linker.UsePostLinkProfile(profile);
     foreach (var unit in units)
