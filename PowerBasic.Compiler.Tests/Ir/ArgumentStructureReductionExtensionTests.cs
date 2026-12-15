@@ -67,6 +67,7 @@ public sealed class ArgumentStructureReductionExtensionTests {
 
   [TestCase(2, 0, 1)]
   [TestCase(1, 0, 0)]
+  [TestCase(4, 0, 0)]
   [TestCase(2, 1, 0)]
   public void Aggregate_GivenMemoryIntrinsic_WhenRun_ThenOnlyDisjointNonvolatileWritesPass(
       int offset, int isVolatile, int expected) {
@@ -89,6 +90,39 @@ public sealed class ArgumentStructureReductionExtensionTests {
     var record = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
     var destination = entry.Append(new IrGep(record, new IrConstantInt(IrType.I32, offset)));
     entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [record, destination]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(64, 1)]
+  [TestCase(8, 0)]
+  public void Aggregate_GivenPointerIntegerRoundTrip_WhenRun_ThenOnlyLosslessCastsPass(int bits, int expected) {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var reader = CreateReader(module);
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    var integer = entry.Append(new IrCast(IrCastOp.PtrToInt, record, IrType.Integer(bits, signed: false)));
+    var address = entry.Append(new IrCast(IrCastOp.IntToPtr, integer, IrType.Ptr));
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [address]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(2, 1)]
+  [TestCase(3, 0)]
+  public void Aggregate_GivenPointerSelection_WhenRun_ThenAllAlternativesMustFit(int offset, int expected) {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var reader = CreateReader(module);
+    var condition = new IrArgument(IrType.I1, 0, "condition");
+    var main = module.AddFunction(new IrFunction("main", IrType.I16, [condition]));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    var other = entry.Append(new IrGep(record, new IrConstantInt(IrType.I32, offset)));
+    var address = entry.Append(new IrSelect(condition, record, other));
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [address]))));
 
     Assert.That(ArgumentStructureReduction.Run(module), Is.EqualTo(expected));
     Assert.That(IrVerifier.Verify(module), Is.Empty);
