@@ -126,6 +126,47 @@ public sealed class DeadFieldEliminationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [Test]
+  public void GivenEveryFieldIsWriteOnly_WhenCompacted_ThenTheEntireArrayDisappears() {
+    var module = Lower(_RECORD + "\n" + """
+      DIM p(0 TO 7) AS Particle, i%
+      FOR i% = 0 TO 7
+        p(i%).debugId = i%
+      NEXT i%
+      PRINT 42
+      """);
+    var slot = Slot(module, "p");
+    Assert.That(DeadFieldElimination.Run(module), Is.EqualTo(1));
+    Assert.That(slot.Parent, Is.Null);
+    Assert.That(module.Functions.SelectMany(f => f.AllInstructions).OfType<IrAlloca>()
+      .Any(a => a.Name == slot.Name), Is.False);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void GivenWholeRecordCopy_WhenAFieldLooksDead_ThenBothLayoutsRemain() {
+    var module = Lower(_RECORD + "\n" + """
+      DIM a AS Particle, b AS Particle
+      a.x = 1
+      a.debugId = 2
+      b = a
+      PRINT b.x
+      """);
+    Assert.That(DeadFieldElimination.Run(module), Is.Zero);
+    Assert.That(Slot(module, "a").Count, Is.EqualTo(8));
+    Assert.That(Slot(module, "b").Count, Is.EqualTo(8));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void GivenAnOpenCompilation_WhenAFieldIsUnread_ThenItsLayoutIsNotChanged() {
+    var module = Lower(_RECORD + "\n" + _ARRAY);
+    module.OwnsProcedureAbi = false;
+    Assert.That(DeadFieldElimination.Run(module), Is.Zero);
+    Assert.That(Slot(module, "p").Count, Is.EqualTo(80));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   [TestCase(Dialect.Pb30)]
   [TestCase(Dialect.Pb31)]
   [TestCase(Dialect.Pb32)]
