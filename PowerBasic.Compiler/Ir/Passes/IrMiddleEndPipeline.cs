@@ -260,6 +260,11 @@ public static class IrMiddleEndPipeline {
       // final native boundary, not while GVN/DSE still run.
       PixelRuntimeReadLowering.Run(module);
       PixelRuntimeStoreLowering.Run(module, targetCost, packVideoStores);
+      // O0121 runs after the last canonicalizing sweep, so reassociation cannot undo the tree.
+      if (optimizeForSpeed && !optimizeForSize && targetCost is { PreferBalancedReductionTrees: true })
+        foreach (var function in module.Functions)
+          if (!function.IsDeclaration)
+            ReductionTreeBalancing.Run(function, targetCost);
     }
   }
 
