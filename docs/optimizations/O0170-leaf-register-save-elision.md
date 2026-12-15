@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — final selected DOS leaf proof |
 | **Stage** | Emitter |
 | **Related** | [O0070](O0070-leaf-frame-elision.md), [O0005](O0005-register-residency.md), [O0058](O0058-386-register-allocation.md) |
 | **Source** | `PowerBasic.Compiler/Backend/MachineEmitter.cs`, `Backend/Targets/X86ProductionEmitter.cs`, `Backend/InstructionSelector.cs`, `Backend/LinearScanAllocator.cs` |

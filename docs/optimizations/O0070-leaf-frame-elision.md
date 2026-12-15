@@ -107,5 +107,6 @@ storage that has no observable identity.
 - Direct-emitter support; its O0021 register parameters are currently spilled
   into BP-relative homes on entry, so removing BP there needs a separate
   register-lifetime change rather than deleting four instructions.
-- [O0170](O0170-leaf-register-save-elision.md) for any callee-stable registers a
-  later allocator/emitter path chooses to use.
+- [O0170](O0170-leaf-register-save-elision.md) additionally handles an optimized
+  leaf whose final allocated instructions no longer need the IR's fixed frame.
+  SI and DI are already caller-saved in the production DOS ABI.
