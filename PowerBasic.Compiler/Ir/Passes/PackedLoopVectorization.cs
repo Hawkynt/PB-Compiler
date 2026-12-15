@@ -58,7 +58,11 @@ public static class PackedLoopVectorization {
     if (vectorBytes < 8 || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
         || function.Module is not { } module)
       return 0;
-    var made = 0;
+    if (!function.Blocks.Any(HasSamples))
+      return 0;
+    // Raw FOR lowering separates the body and increment. Canonicalize the chain before
+    // the scalar unroller can consume its profile; unprofiled functions keep their usual order.
+    var made = SimplifyCfg.Run(function);
     foreach (var header in function.Blocks.ToList())
       if (ReferenceEquals(header.Parent, function) && HasSamples(header)
           && TryRewrite(module, function, header, vectorBytes))
@@ -75,8 +79,12 @@ public static class PackedLoopVectorization {
   private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int vectorBytes) {
     if (MatchChecked(function, header) is { } checkedLoop) {
       var checkedWidth = ProfileGuidedLoopOptimization.ChooseVectorWidth(header, vectorBytes, checkedLoop.Trip, true);
-      return checkedWidth > 0 && checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, checkedWidth)
-        && RewriteChecked(module, checkedLoop with { Kernel = WidthKernel(checkedLoop.Kernel, checkedWidth, vectorBytes) });
+      if (checkedWidth == 0 || checkedLoop.Trip < Math.Max(MinimumCheckedTrip, checkedWidth)
+          || !RewriteChecked(module, checkedLoop with { Kernel = WidthKernel(checkedLoop.Kernel, checkedWidth, vectorBytes) }))
+        return false;
+      if (HasSamples(header))
+        IrProfileMetadata.RemoveLoopTripCounts(header);
+      return true;
     }
     if (Match(function, header) is not { } loop)
       return HasSamples(header) && TryRewriteRuntime(module, function, header, vectorBytes);

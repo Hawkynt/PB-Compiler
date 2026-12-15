@@ -55,6 +55,7 @@ public sealed class IrBackendModule {
       }
     }
 
+    module.Profile = options.Profile;
     module.AsciiOnly = model.AsciiOnly;
     // x86 inline assembly as IR, for every target that does not assemble x86 text itself: x86-16
     // assembles and emulates it, and the BASIC writer gives the text back as it was

@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial — loop trip collection from ordered IR edge traces, persistence, guarded peeling, adaptive unrolling, scalar/grouped versioning, guarded packed kernels and cold-loop alignment implemented; native training integration and full oracle verification remain |
 | **Stage** | Mid-end policy |
 | **Source** | `Ir/IrProfileMetadata.cs`, `Ir/Profiling/IrProfile.cs`, `Ir/Profiling/IrLoopTripCollector.cs`, `Ir/Passes/ProfileGuidedLoopOptimization.cs`, `Ir/Passes/LoopUnroll.cs`, `Ir/Passes/PackedLoopVectorization.cs`, `Runtime/DosRuntime.Packed.cs`, `Backend/MachineEmitter.cs` — collection, persistence and optimization policy |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ProfileGuidedLoopOptimizationTests.cs`, `PowerBasic.Compiler.Tests/Ir/IrProfileTests.cs`, `PowerBasic.Compiler.Tests/Ir/IrLoopTripCollectorTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ProfileGuidedLoopOptimizationTests.cs`, `PowerBasic.Compiler.Tests/Ir/IrProfileTests.cs`, `PowerBasic.Compiler.Tests/Ir/IrLoopTripCollectorTests.cs`, `PowerBasic.Compiler.Tests/Backend/BackendProfileGuidedLoopTests.cs` |
 | **Related** | [O0129](O0129-unroll-factor-cost-model.md), [O0130](O0130-trip-count-versioning.md), [O0268](O0268-profile-collection.md) |
 
 ## The idea
@@ -64,7 +64,7 @@ populations.
 - **Must:** persist measured trip-count buckets by stable function/header identity in
   the shared IR profile. Preserve zero-trip observations, deterministic serialization,
   merging and compatibility with existing version-1 files without loop observations.
-- **Must:** expose the shared profile input to the production DOS code generator before optimization, with the same API as O0268. Compile and execute identical source with and without a loaded histogram across every advertised dialect and both optimizer modes; compare complete stdout and exit status.
+- **Must:** expose the shared profile input to the production DOS code generator and shared backend compilation options before optimization, with the same API as O0268. Compile and execute identical source with and without a loaded histogram across every advertised dialect and both optimizer modes; compare complete stdout and exit status.
 - **Must:** given a matching histogram, consume it directly from the module profile;
   explicit object metadata takes precedence. A transformed header must not consume
   the original observations again. Missing, insufficient or unrepresentable data
