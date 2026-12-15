@@ -112,6 +112,29 @@ public sealed class AutoVectorizeTests {
     Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0), "AVX-512 emits EVEX VPADDW on ZMM");
   }
 
+  private static string LongLoop(string directives, string op, int n = 103)
+    => Loop(directives, op, n).Replace("a%", "a&").Replace("b%", "b&").Replace("c%", "c&")
+      .Replace("DIM i%, s%", "DIM i%, s&").Replace("s%", "s&");
+
+  [TestCase("MMX", "+", new byte[] { 0x0F, 0xFE })]
+  [TestCase("SSE2", "+", new byte[] { 0x66, 0x0F, 0xFE })]
+  [TestCase("AVX2", "-", new byte[] { 0xC5, 0xFD, 0xFA })]
+  [TestCase("AVX512", "-", new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFA })]
+  public void Compile_GivenLongArrayLoop_ThenEmitsDwordLanes(string cpu, string op, byte[] opcode) {
+    var image = Compile(LongLoop("$CPU 80586 " + cpu + "\n$OPTIMIZE SPEED", op));
+    Assert.That(Count(image, opcode), Is.GreaterThan(0));
+  }
+
+  [TestCase("+")]
+  [TestCase("-")]
+  public void Execute_GivenLongArrayLoopWithTail_ThenMatchesScalar(string op) {
+    var vectorized = Compile(LongLoop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op));
+    var scalar = Compile(LongLoop("$CPU 80586 MMX\n$OPTIMIZE OFF", op));
+    Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
   [Test]
   public void Compile_GivenMultiplyLoop_ThenEmitsPmullw() {
     var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", "*"));
