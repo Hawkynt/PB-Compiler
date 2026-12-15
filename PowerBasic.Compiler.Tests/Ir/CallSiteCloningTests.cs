@@ -40,4 +40,63 @@ public sealed class CallSiteCloningTests {
     foreach (var function in module.Functions)
       Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
+
+  [Test]
+  public void Alignment_GivenDominatingGuard_ThenOnlyAlignedCallsShareAClone() {
+    var module = new IrModule("t") { OwnsProcedureAbi = true };
+    var p = new IrArgument(IrType.Ptr, 0, "p");
+    var callee = module.AddFunction(new IrFunction("aligned", IrType.I1, [p]));
+    var body = callee.CreateBlock("entry");
+    body.Append(new IrRet(AlignmentTest(body, p)));
+    var q = new IrArgument(IrType.Ptr, 0, "q");
+    var caller = module.AddFunction(new IrFunction("main", IrType.Void, [q]));
+    var entry = caller.CreateBlock("entry");
+    var aligned = caller.CreateBlock("aligned");
+    var unknown = caller.CreateBlock("unknown");
+    entry.Append(new IrCondBr(AlignmentTest(entry, q), aligned, unknown));
+    var fastCalls = Enumerable.Range(0, 3).Select(_ => aligned.Append(new IrCall(IrType.I1, callee, [q]))).ToArray();
+    aligned.Append(new IrRet());
+    var slow = unknown.Append(new IrCall(IrType.I1, callee, [q]));
+    unknown.Append(new IrRet());
+
+    Assert.That(CallSiteCloning.Run(module), Is.EqualTo(1));
+    Assert.That(slow.Callee, Is.SameAs(callee));
+    Assert.That(fastCalls.All(call => ReferenceEquals(call.Callee, fastCalls[0].Callee)), Is.True);
+    Assert.That(fastCalls[0].Callee, Is.Not.SameAs(callee));
+    Assert.That(((IrFunction)fastCalls[0].Callee).AllInstructions.OfType<IrCmp>(), Is.Empty);
+  }
+
+  private static IrCmp AlignmentTest(IrBasicBlock block, IrValue pointer) {
+    var address = block.Append(new IrCast(IrCastOp.PtrToInt, pointer, IrType.U16));
+    var bits = block.Append(new IrBinary(IrBinaryOp.And, address, new IrConstantInt(IrType.U16, 7)));
+    return block.Append(new IrCmp(IrCmpPred.Eq, bits, new IrConstantInt(IrType.U16, 0)));
+  }
+
+  [Test]
+  public void Alias_GivenDistinctObjects_ThenOnlyDisjointCallsAvoidReload() {
+    var module = new IrModule("t") { OwnsProcedureAbi = true };
+    var p = new IrArgument(IrType.Ptr, 0, "p");
+    var q = new IrArgument(IrType.Ptr, 1, "q");
+    var callee = module.AddFunction(new IrFunction("reload", IrType.I16, [p, q]));
+    var body = callee.CreateBlock("entry");
+    var first = body.Append(new IrLoad(IrType.I16, p));
+    body.Append(new IrStore(new IrConstantInt(IrType.I16, 7), q));
+    var last = body.Append(new IrLoad(IrType.I16, p));
+    body.Append(new IrRet(body.Append(new IrBinary(IrBinaryOp.Add, first, last))));
+    var caller = module.AddFunction(new IrFunction("main", IrType.Void));
+    var entry = caller.CreateBlock("entry");
+    var a = entry.Append(new IrAlloca(IrType.I16));
+    var b = entry.Append(new IrAlloca(IrType.I16));
+    var fastCalls = Enumerable.Range(0, 4).Select(_ => entry.Append(new IrCall(IrType.I16, callee, [a, b]))).ToArray();
+    var slow = entry.Append(new IrCall(IrType.I16, callee, [a, a]));
+    entry.Append(new IrRet());
+
+    Assert.That(CallSiteCloning.Run(module), Is.EqualTo(1));
+    Assert.That(slow.Callee, Is.SameAs(callee));
+    Assert.That(fastCalls[0].Callee, Is.Not.SameAs(callee));
+    Assert.That(((IrFunction)fastCalls[0].Callee).AllInstructions.OfType<IrLoad>().Count(), Is.EqualTo(1));
+    Assert.That(callee.AllInstructions.OfType<IrLoad>().Count(), Is.EqualTo(2));
+    foreach (var function in module.Functions)
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
 }
