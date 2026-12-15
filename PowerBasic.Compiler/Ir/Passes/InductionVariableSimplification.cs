@@ -14,10 +14,13 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// latch. A body such as <c>j = 2*i + 3</c> loses the multiply and add on every iteration.
 /// </para>
 /// <para>
-/// The accepted expression tree contains only the loop counter, same-width integer constants, add/sub,
+/// The constant counted-loop fast path accepts the loop counter, same-width integer constants, add/sub,
 /// multiplication where one side is constant, and a constant left shift. Shared scalar evolution supplies
 /// the counted-loop recurrence/trip proof; this pass keeps its own profitability-oriented affine expression
 /// matcher because it also measures the arithmetic tree that will actually be rewritten.
+/// O0110 extends that path to natural loops without an exact trip count and to invariant runtime
+/// operands. Only pure, same-width arithmetic is prepared at the entering edge; neither the
+/// counter nor the control flow is changed.
 /// </para>
 /// <para>
 /// Profitability is equally conservative: a one-add offset such as <c>i + 3</c> is left alone because
@@ -87,6 +90,9 @@ public static class InductionVariableSimplification {
         ++changed;
       }
     }
+
+    if (analyses.Get(IrAnalyses.Dominators) is { } dominators)
+      changed += ReduceGeneral(fn, loops, scalarEvolution, dominators);
 
     return changed == 0
       ? IrPassResult.Unchanged
@@ -230,4 +236,166 @@ public static class InductionVariableSimplification {
 
   private static long WrapAdd(long left, long right, IrType type)
     => IrConstFold.Wrap(unchecked(left + right), type);
+
+  private readonly record struct GeneralForm(bool Depends, int Cost, bool HasScale) {
+    public bool IsProfitable => this.Depends && (this.HasScale || this.Cost >= 2);
+  }
+
+  /// <summary>
+  /// General additive recurrences do not need a trip count: the identity holds in the integer ring
+  /// even on an iteration that exits early or wraps. Keep the constant fast path above for sharing.
+  /// </summary>
+  private static int ReduceGeneral(IrFunction fn, IrLoopAnalysis loops, IrScalarEvolution evolution,
+      IrDominators dominators) {
+    var changed = 0;
+    foreach (var loop in loops.Loops.OrderByDescending(loop => loop.Depth)) {
+      if (loop.UniqueEnteringBlock is not { Terminator: not null } entry || loop.Latches is not [var latch])
+        continue;
+      foreach (var counter in loop.Header.Phis.ToList()) {
+        if (counter.Type is not { IsInteger: true, Bits: 8 or 16 or 32 or 64 }
+            || counter.IncomingFrom(entry) is not { } start || !Equals(start.Type, counter.Type)
+            || !IsAvailable(start, loop, entry, dominators)
+            || counter.IncomingFrom(latch) is not IrBinary update || !ReferenceEquals(update.Parent, latch))
+          continue;
+        var subtract = update.Op == IrBinaryOp.Sub && ReferenceEquals(update.Lhs, counter);
+        if (!subtract && evolution.RecurrenceFor(counter) is null)
+          continue;
+        var step = ReferenceEquals(update.Lhs, counter) ? update.Rhs : update.Lhs;
+        if (!Equals(step.Type, counter.Type) || !IsAvailable(step, loop, entry, dominators))
+          continue;
+
+        var candidates = fn.Blocks.Where(loop.Contains).SelectMany(block => block.Instructions)
+          .OfType<IrBinary>()
+          .Where(root => !root.HasNoUsers && root.Users.All(user => user is not IrPhi))
+          .Select(root => (Root: root, Form: Classify(root, counter, loop, entry, dominators, _MAX_AFFINE_DEPTH)))
+          .Where(candidate => candidate.Form is { IsProfitable: true })
+          .OrderByDescending(candidate => candidate.Form!.Value.Cost)
+          .ToList();
+
+        foreach (var (root, _) in candidates) {
+          if (root.Parent is null || root.HasNoUsers || root.Users.Any(user => user is IrPhi)
+              || Classify(root, counter, loop, entry, dominators, _MAX_AFFINE_DEPTH) is not { IsProfitable: true })
+            continue;
+          var delta = subtract ? Build(entry, IrBinaryOp.Sub, new IrConstantInt(counter.Type, 0), step) : step;
+          RewriteGeneral(loop, entry, latch, root, counter, start, delta);
+          ++changed;
+        }
+      }
+    }
+    return changed;
+  }
+
+  private static bool IsAvailable(IrValue value, IrLoopAnalysis.Loop loop, IrBasicBlock entry,
+      IrDominators dominators)
+    => IrScalarEvolution.IsLoopInvariant(value, loop)
+       && (value is not IrInstruction || value is IrInstruction { Parent: { } block }
+           && dominators.Dominates(block, entry));
+
+  private static GeneralForm? Classify(IrValue value, IrPhi counter, IrLoopAnalysis.Loop loop,
+      IrBasicBlock entry, IrDominators dominators, int depth) {
+    if (depth <= 0 || !Equals(value.Type, counter.Type))
+      return null;
+    if (ReferenceEquals(value, counter))
+      return new(true, 0, false);
+    if (IsAvailable(value, loop, entry, dominators))
+      return new(false, 0, false);
+    if (value is not IrBinary binary
+        || Classify(binary.Lhs, counter, loop, entry, dominators, depth - 1) is not { } left
+        || Classify(binary.Rhs, counter, loop, entry, dominators, depth - 1) is not { } right)
+      return null;
+
+    var depends = left.Depends || right.Depends;
+    var hasScale = left.HasScale || right.HasScale;
+    var cost = left.Cost + right.Cost + 1;
+    return binary.Op switch {
+      IrBinaryOp.Add or IrBinaryOp.Sub => new(depends, cost, hasScale),
+      IrBinaryOp.Mul when !left.Depends || !right.Depends => new(depends, cost, hasScale || depends),
+      IrBinaryOp.Shl when binary.Rhs is IrConstantInt shift && shift.Value >= 0 && shift.Value < value.Type.Bits
+        => new(depends, cost, hasScale || depends),
+      _ => null,
+    };
+  }
+
+  private static void RewriteGeneral(IrLoopAnalysis.Loop loop, IrBasicBlock entry, IrBasicBlock latch,
+      IrBinary root, IrPhi counter, IrValue start, IrValue step) {
+    var (first, delta) = Expand(root, counter, start, step, loop, entry);
+    IrValue replacement = first;
+    if (delta is not IrConstantInt { IsZero: true }) {
+      var derived = loop.Header.AppendPhi(new IrPhi(root.Type) {
+        Name = root.Name is null ? null : $"{root.Name}.iv",
+      });
+      var next = latch.InsertBefore(new IrBinary(IrBinaryOp.Add, derived, delta), latch.Terminator!);
+      derived.AddIncoming(first, entry);
+      derived.AddIncoming(next, latch);
+      replacement = derived;
+    }
+    var left = root.Lhs;
+    var right = root.Rhs;
+    root.ReplaceAllUsesWith(replacement);
+    root.EraseFromParent();
+    EraseDeadGeneral(left, loop);
+    EraseDeadGeneral(right, loop);
+  }
+
+  /// <summary>Expand a proven affine tree into its value on entry and its constant-in-the-loop delta.</summary>
+  private static (IrValue First, IrValue Delta) Expand(IrValue value, IrPhi counter, IrValue start,
+      IrValue step, IrLoopAnalysis.Loop loop, IrBasicBlock entry) {
+    if (ReferenceEquals(value, counter))
+      return (start, step);
+    if (IrScalarEvolution.IsLoopInvariant(value, loop))
+      return (value, new IrConstantInt(value.Type, 0));
+
+    var binary = (IrBinary)value;
+    var left = Expand(binary.Lhs, counter, start, step, loop, entry);
+    var right = Expand(binary.Rhs, counter, start, step, loop, entry);
+    var first = Build(entry, binary.Op, left.First, right.First);
+    // At most one factor varies, so the cross term is zero. No memory operation is expanded.
+    var delta = binary.Op switch {
+      IrBinaryOp.Mul => Build(entry, IrBinaryOp.Add,
+        Build(entry, IrBinaryOp.Mul, left.Delta, right.First),
+        Build(entry, IrBinaryOp.Mul, left.First, right.Delta)),
+      IrBinaryOp.Shl => Build(entry, IrBinaryOp.Shl, left.Delta, right.First),
+      _ => Build(entry, binary.Op, left.Delta, right.Delta),
+    };
+    return (first, delta);
+  }
+
+  private static IrValue Build(IrBasicBlock entry, IrBinaryOp op, IrValue left, IrValue right) {
+    if (left is IrConstantInt l && right is IrConstantInt r) {
+      var result = op switch {
+        IrBinaryOp.Add => unchecked(l.Value + r.Value),
+        IrBinaryOp.Sub => unchecked(l.Value - r.Value),
+        IrBinaryOp.Mul => unchecked(l.Value * r.Value),
+        IrBinaryOp.Shl => unchecked(l.Value << (int)r.Value),
+        _ => throw new InvalidOperationException("Not affine arithmetic"),
+      };
+      return new IrConstantInt(left.Type, IrConstFold.Wrap(result, left.Type));
+    }
+    if (right is IrConstantInt { IsZero: true } && op is IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Shl)
+      return left;
+    if (left is IrConstantInt { IsZero: true } && op == IrBinaryOp.Add)
+      return right;
+    if (op == IrBinaryOp.Mul) {
+      if (left is IrConstantInt { IsZero: true } || right is IrConstantInt { IsZero: true })
+        return new IrConstantInt(left.Type, 0);
+      if (left is IrConstantInt { Value: 1 })
+        return right;
+      if (right is IrConstantInt { Value: 1 })
+        return left;
+    }
+    if (left is IrConstantInt { IsZero: true } && op == IrBinaryOp.Shl)
+      return left;
+    return entry.InsertBefore(new IrBinary(op, left, right), entry.Terminator!);
+  }
+
+  private static void EraseDeadGeneral(IrValue value, IrLoopAnalysis.Loop loop) {
+    if (value is not IrBinary { Parent: { } parent, HasNoUsers: true } binary || !loop.Contains(parent)
+        || binary.Op is not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl))
+      return;
+    var left = binary.Lhs;
+    var right = binary.Rhs;
+    binary.EraseFromParent();
+    EraseDeadGeneral(left, loop);
+    EraseDeadGeneral(right, loop);
+  }
 }
