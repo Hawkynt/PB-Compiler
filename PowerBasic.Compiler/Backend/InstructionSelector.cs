@@ -224,12 +224,19 @@ public sealed partial class InstructionSelector {
     this.CollectIdioms(fn);
 
     var mblocks = new Dictionary<string, MBlock>();
+    var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
     foreach (var block in SelectionOrder(fn)) {
       var mblock = new MBlock(block.Label);
       this._function.Blocks.Add(mblock);
       this._current = mblock;
       var folded = FoldedCompare(block);
+      var tail = canTailTransfer ? FindTailTransfer(fn, block) : null;
       foreach (var instr in block.Instructions) {
+        if (tail is not null && ReferenceEquals(instr, tail)) {
+          if (!this.SelectTailTransfer(tail))
+            return null;
+          break;
+        }
         if (instr is IrPhi)
           continue;                 // phis emit no instruction - their edge copies are inserted below
         if (ReferenceEquals(instr, block.Terminator)) {
