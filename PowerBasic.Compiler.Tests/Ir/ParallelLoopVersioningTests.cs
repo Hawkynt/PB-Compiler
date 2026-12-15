@@ -21,11 +21,13 @@ public sealed class ParallelLoopVersioningTests {
       int trips = 2048,
       bool loopCarriedDependence = false,
       bool captureLocal = false,
-      IrType? counterType = null) {
+      IrType? counterType = null,
+      bool singleArray = false,
+      bool fullArray = false) {
     counterType ??= IrType.I16;
     var module = new IrModule("parallel-test");
-    var source = module.AddGlobal(new IrGlobalVariable("source", IrType.I8) { Count = trips + 8 });
-    var destination = loopCarriedDependence
+    var source = module.AddGlobal(new IrGlobalVariable("source", IrType.I8) { Count = fullArray ? trips : trips + 8 });
+    var destination = loopCarriedDependence || singleArray
       ? source
       : module.AddGlobal(new IrGlobalVariable("destination", IrType.I8) { Count = trips + 8 });
     var fn = module.AddFunction(new IrFunction("f", IrType.Void));
@@ -151,5 +153,32 @@ public sealed class ParallelLoopVersioningTests {
 
     Assert.That(emitted, Does.Contain("declare void @rt_parallel_for(i64 %first, i64 %step, i64 %trips, ...)"));
     Assert.That(emitted, Does.Match(@"call void \(i64, i64, i64, \.\.\.\) @rt_parallel_for\(i64 0, i64 1, i64 2048, ptr @pb_parallel_body_0\)"));
+  }
+  [Test]
+  public void FullContiguousArray_WhenVersioned_ThenUsesNumaRuntimeWithBaseAndWidth() {
+    var fixture = CreateLoop(65536, counterType: IrType.I32, singleArray: true, fullArray: true);
+
+    Assert.That(ParallelLoopVersioning.Run(fixture.Module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Module), Is.Empty);
+    var branch = (IrCondBr)fixture.Preheader.Terminator!;
+    Assert.That(branch.IfFalse, Is.SameAs(fixture.Header));
+    Assert.That(branch.IfTrue.Instructions.OfType<IrCall>().Single().Callee,
+      Is.SameAs(fixture.Module.FindFunction("rt_parallel_for_numa")));
+    Assert.That(CEmitter.Emit(fixture.Module), Does.Match(@"rt_parallel_for_numa\([^;]*source[^;]*pb_parallel_body_0\);"));
+    Assert.That(LlvmEmitter.Emit(fixture.Module), Does.Match(
+      @"@rt_parallel_for_numa\(i64 0, i64 1, i64 65536, ptr @source, i64 1, ptr @pb_parallel_body_0\)"));
+  }
+
+  [TestCase(65535, true, true)]
+  [TestCase(65536, true, false)]
+  [TestCase(65536, false, true)]
+  public void IncompatibleArray_WhenVersioned_ThenRetainsOrdinaryParallelPath(
+      int trips, bool singleArray, bool fullArray) {
+    var fixture = CreateLoop(trips, counterType: IrType.I32, singleArray: singleArray, fullArray: fullArray);
+
+    Assert.That(ParallelLoopVersioning.Run(fixture.Module), Is.EqualTo(1));
+    Assert.That(fixture.Module.FindFunction("rt_parallel_for_numa"), Is.Null);
+    Assert.That(fixture.Module.FindFunction("rt_parallel_for"), Is.Not.Null);
+    Assert.That(IrVerifier.Verify(fixture.Module), Is.Empty);
   }
 }
