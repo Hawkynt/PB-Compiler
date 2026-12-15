@@ -30,18 +30,8 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.DX);
     asm.Mov(Reg.AH, (Imm)0x0F);
     asm.Int(0x10);
-    asm.Cmp(Mem.Byte(asm.Lbl("rt_page_explicit")), (Imm)0);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_console_writer")), (Imm)0);
     asm.Jne(graphicsFound);
-    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
-    asm.Jne(graphicsFound);
-    var graphicsModeProbe = asm.DefineLabel();
-    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_color_explicit")), (Imm)0);
-    asm.Je(graphicsModeProbe);
-    asm.Cmp(Reg.AL, (Imm)3);
-    asm.Jbe(graphicsFound);
-    asm.Cmp(Reg.AL, (Imm)7);
-    asm.Je(graphicsFound);
-    asm.MarkLabel(graphicsModeProbe);
     asm.Cmp(Reg.AL, (Imm)0x12);
     asm.Je(graphicsFound);
     asm.Cmp(Reg.AL, (Imm)0x13);
@@ -166,21 +156,13 @@ public sealed partial class DosRuntime {
     // Any ordinary/non-graphics path that reaches here remains the byte-exact DOS handle path.
     asm.Jmp(dos);
     asm.MarkLabel(graphicsReady);
+    // Only SCREEN pages, VIEW PRINT or text COLOR install the optional writer.
+    // The indirect call keeps ordinary PRINT independent of their runtime sections.
     var standardGraphics = asm.DefineLabel();
-    var pagedConsole = asm.DefineLabel();
-    asm.Cmp(Mem.Byte(asm.Lbl("rt_page_explicit")), (Imm)0);
-    asm.Jne(pagedConsole);
-    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
-    asm.Jne(pagedConsole);
-    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_color_explicit")), (Imm)0);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_console_writer")), (Imm)0);
     asm.Je(standardGraphics);
-    asm.Cmp(Mem.Byte(asm.Lbl("rt_gprint_mode")), (Imm)3);
-    asm.Jbe(pagedConsole);
-    asm.Cmp(Mem.Byte(asm.Lbl("rt_gprint_mode")), (Imm)7);
-    asm.Jne(standardGraphics);
-    asm.MarkLabel(pagedConsole);
-    asm.Call(asm.Lbl("rt_console_paged_print"));
-    asm.Jmp(done); // The page-aware writer records the actual cursor column.
+    asm.Call(Mem.Word(asm.Lbl("rt_console_writer")));
+    asm.Jmp(done);
     asm.MarkLabel(standardGraphics);
 
     // Record the original run once. The BIOS fallback and the direct kernel both preserve SI/CX.

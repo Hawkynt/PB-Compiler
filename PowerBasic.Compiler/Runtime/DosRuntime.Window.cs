@@ -173,11 +173,6 @@ public sealed partial class DosRuntime {
 
     this.EmitCoordinateQueries(asm);
 
-    foreach (var cell in new[] { "rt_window_draw_pending", "rt_window_draw_x", "rt_window_draw_y" }) {
-      asm.MarkLabel(cell);
-      asm.Dw(0);
-    }
-
     foreach (var cell in new[] {
       "rt_window_px1", "rt_window_py1", "rt_window_px2", "rt_window_py2",
       "rt_window_xbase", "rt_window_xdelta", "rt_window_ybase", "rt_window_ydelta",

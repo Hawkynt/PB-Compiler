@@ -103,9 +103,15 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.AX, Reg.SI);
     asm.Mov(Mem.Byte(asm.Lbl("rt_text_view_bottom")), Reg.AL);
     asm.Mov(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)1);
+    asm.Mov(Mem.Word(asm.Lbl("rt_console_writer")), Imm.OffsetOf(asm.Lbl("rt_console_paged_print")));
     asm.Jmp(viewDone);
     asm.MarkLabel(reset);
     asm.Mov(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_page_explicit")), (Imm)0);
+    asm.Jne(viewDone);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_color_explicit")), (Imm)0);
+    asm.Jne(viewDone);
+    asm.Mov(Mem.Word(asm.Lbl("rt_console_writer")), (Imm)0);
     asm.Jmp(viewDone);
     asm.MarkLabel(invalid);
     asm.Mov(Reg.AX, 5);

@@ -3030,7 +3030,12 @@ public sealed class Binder {
           this.BindExpression(gg.To.Value.X, scope);
           this.BindExpression(gg.To.Value.Y, scope);
         }
-        this.BindExpression(gg.Array, scope);
+        // A bare sprite name denotes the array, not the scalar of the same name.
+        if (gg.Array is NameExpr sprite && this.LookupArrayVariable(sprite.Name, sprite.Suffix, scope) is { } buffer) {
+          this._model.VariableBindings[sprite] = buffer;
+          this._model.ExpressionTypes[sprite] = buffer.Type;
+        } else
+          this.BindExpression(gg.Array, scope);
         break;
 
       case InlineAsmStmt asmStmt:

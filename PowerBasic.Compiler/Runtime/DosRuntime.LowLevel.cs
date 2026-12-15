@@ -433,6 +433,26 @@ public sealed partial class DosRuntime {
       asm.Db(0);
     }
 
+    // Shared viewport and cursor state must not retain raster code in the linker.
+    asm.MarkLabel("rt_window_active");
+    asm.Db(0);
+    asm.MarkLabel("rt_view_active");
+    asm.Db(0);
+    foreach (var cell in new[] {
+      "rt_view_left", "rt_view_top", "rt_view_right", "rt_view_bottom",
+      "rt_view_x", "rt_view_y", "rt_view_fill", "rt_view_border",
+      "rt_view_req_x1", "rt_view_req_y1", "rt_view_req_x2", "rt_view_req_y2",
+    }) {
+      asm.MarkLabel(cell);
+      asm.Dw(0);
+    }
+    foreach (var cell in new[] { "rt_window_draw_pending", "rt_window_draw_x", "rt_window_draw_y" }) {
+      asm.MarkLabel(cell);
+      asm.Dw(0);
+    }
+    asm.MarkLabel("rt_console_writer");
+    asm.Dw(0);
+
     // LINE parameter block (DosRuntime.Graphics.cs). rt_gx1/rt_gy1 is also PB's "last point
     // referenced", which is what makes LINE -(x, y) mean anything - with no start point the segment
     // begins wherever the previous graphics statement finished.
