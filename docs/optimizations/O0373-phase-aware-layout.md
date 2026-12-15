@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for explicitly marked linker-visible phases; full dialect/oracle matrix pending validation |
 | **Stage** | Layout |
+| **Source** | `Emit/PhaseAwareLayout.cs`, `Emit/PostLinkLayout.cs` |
+| **Tests** | `Emit/PhaseAwareLayoutTests.cs`, existing `Emit/PostLinkLayoutTests.cs` |
 | **Related** | [O0370](O0370-startup-code-clustering.md), [O0371](O0371-steady-state-clustering.md), [O0403](O0403-scenario-weighted-layout.md) |
 
 ## The idea
