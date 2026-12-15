@@ -1230,13 +1230,19 @@ public sealed partial class CodeGenerator {
   private void EmitBackendProcedures(bool standalone) {
     var backend = this.BackendProcs();
     var procedures = model.ProcedureList
-      .Where(proc => !proc.IsExternal && backend.ContainsKey(proc))
-      .ToDictionary(proc => backend[proc].Machine);
+      .Where(proc => !proc.IsExternal && backend.ContainsKey(proc)).ToArray();
     // Opaque assembly anywhere in the module may depend on the original physical procedure order.
     var optimize = standalone && this._backendModule?.Functions.Any(function => function.HasInlineAsm) == false;
-    var plan = CrossFunctionFallthrough.Plan(procedures.Keys.ToArray(), optimize);
+    if (!optimize) {
+      foreach (var proc in procedures)
+        this.EmitBackendFunction(proc);
+      return;
+    }
+
+    var byMachine = procedures.ToDictionary(proc => backend[proc].Machine);
+    var plan = CrossFunctionFallthrough.Plan(procedures.Select(proc => backend[proc].Machine).ToArray(), true);
     foreach (var (function, isFallThroughTarget) in plan)
-      this.EmitBackendFunction(procedures[function], isFallThroughTarget);
+      this.EmitBackendFunction(byMachine[function], isFallThroughTarget);
   }
 
   /// <summary>Emits a back-end-compiled function, eliding its BP frame only when O0070's IR and final-machine proofs both hold.</summary>
