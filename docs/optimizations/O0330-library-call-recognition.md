@@ -68,8 +68,8 @@ unconditional integer load/store pair (8, 16, 32 or 64 bits), or an invariant
 integer fill whose bytes are all identical, recognize a contiguous range in
 ordinary compiler-owned storage. The index may be an element-indexed GEP or a
 byte offset equal to the counter multiplied by the element width. Both endpoints
-must fit their allocation and the byte count must fit the DOS runtime's
-16-bit unsigned count. An empty loop, an out-of-range access, an extra
+must fit their allocation and the byte count must fit the portable targets' signed 16-bit index
+(and thus also the DOS runtime's unsigned word count). An empty loop, an out-of-range access, an extra
 instruction (including a bounds check), a noncontiguous stride, or a possibly
 overlapping copy without a direction proof must be left untouched. A wide fill with nonuniform bytes
 must not become memset. A dynamic byte fill remains supported.
@@ -100,7 +100,18 @@ and no externally visible loop value other than the index. Empty scans remain
 unchanged, as do missing bounds proofs, side entrances and extra exits. The DOS
 kernel uses `REPNE SCASB`, C uses `memchr`, and portable targets share a byte loop.
 
-Should: recognize exact math idioms; retain the original loops whenever
+Must: recognize a counted, side-effect-free integer power recurrence
+`acc = acc * factor` where `factor` is invariant, the accumulator is only read
+by its update within the loop, and its final value is the sole live-out.
+For at least 16 iterations of an 8/16/32-bit wrapping integer recurrence,
+call a shared generated `pb_o0330_mul_pow` routine using exponentiation by
+squaring modulo 2^32, truncating to the original width. Integer congruence
+makes this exact even after wraparound; floating multiplication, checked
+arithmetic, additional observers, and shorter recurrences stay unchanged.
+The helper is an ordinary target-independent IR function, not an external
+dependency. See [binary modular exponentiation](https://courses.cs.washington.edu/courses/cse311/20sp/lectures/lecture15.html).
+
+Should: recognize additional math idioms; retain the original loops whenever
 their runtime contracts or proofs are unavailable. Could: extend the affine
 address matcher to additional equivalent shapes. Won't: speculate about raw
 pointers, remove bounds checks, or approximate floating results.
