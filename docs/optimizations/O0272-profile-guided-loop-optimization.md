@@ -141,6 +141,13 @@ a histogram whose total cannot fit in 64 bits is ignored by policy.
 - Given missing observations or fewer than 32 samples, then static policy remains.
 - Given a SIMD-capable target and medium-trip observations, then the packed
   policy chooses a narrower supported kernel without changing its scalar tail.
+  The production DOS image must contain the selected instruction encoding,
+  not just an IR declaration; on an AVX-512 target a 16-byte or 32-byte choice
+  must not emit the original 64-byte add kernel.
+- Given a profiled runtime-bound MMX loop with an actual count of zero, seven,
+  eight or 103, then the generated program contains a guarded packed call and
+  preserves complete output against the scalar build, including the tail.
+  Execute the packed path using the existing MMX-capable DOSBox runner.
 
 ## Remaining work
 
