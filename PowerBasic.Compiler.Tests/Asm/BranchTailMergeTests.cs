@@ -166,30 +166,57 @@ public sealed class BranchTailMergeTests {
     });
   }
 
-  private static IEnumerable<TestCaseData> Dialects() {
-    foreach (var dialect in Enum.GetValues<Dialect>())
-      foreach (var optimize in new[] { false, true })
-        yield return new TestCaseData(dialect, optimize);
-  }
+  private static readonly Dialect[] _dialects = Enum.GetValues<Dialect>();
 
-  [TestCaseSource(nameof(Dialects))]
-  public void Run_GivenBothBranchArms_ThenOutputMatchesInBothModes(Dialect dialect, bool optimize) {
+  [TestCaseSource(nameof(_dialects))]
+  public void Run_GivenBothBranchArms_ThenOutputMatchesInBothModes(Dialect dialect) {
     const string source = """
       10 FOR I% = 1 TO 2
       20 IF I% = 1 THEN V% = 10: PRINT V%: PRINT 99 ELSE V% = 20: PRINT V%: PRINT 99
       30 NEXT I%
       40 END
       """;
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
-    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSize = optimize };
-    var image = generator.EmitExecutable();
-    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
-    var run = Cpu8086.Run(image);
-    Assert.Multiple(() => {
+    AssertOutputInBothModes(source, dialect, ["10", "99", "20", "99"]);
+  }
+
+  [Test]
+  public void Run_GivenThreeCaseArmsAndUnmatchedInput_ThenOnlyMatchingArmsExecuteTheTail() {
+    const string source = """
+      FOR I% = 1 TO 4
+        SELECT CASE I%
+          CASE 1
+            PRINT 10
+            PRINT 99
+          CASE 2
+            PRINT 20
+            PRINT 99
+          CASE 3
+            PRINT 30
+            PRINT 99
+        END SELECT
+      NEXT I%
+      END
+      """;
+    AssertOutputInBothModes(source, Dialect.Pb36, ["10", "99", "20", "99", "30", "99"]);
+  }
+
+  private static void AssertOutputInBothModes(string source, Dialect dialect, string[] expected) {
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
       Assert.That(run.ExitCode, Is.Zero);
-      Assert.That(run.Output.Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries),
-        Is.EqualTo(new[] { "10", "99", "20", "99" }));
+      return run.Output;
+    }
+
+    var plain = Run(false);
+    var optimized = Run(true);
+    Assert.Multiple(() => {
+      Assert.That(plain.Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(expected));
+      Assert.That(optimized, Is.EqualTo(plain), "the optimizer must preserve every output character");
     });
   }
 }
