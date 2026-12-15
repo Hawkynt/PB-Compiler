@@ -3,64 +3,57 @@
 | | |
 |---|---|
 | **Status** | ⬜ Planned |
-| **Stage** | Emitter / runtime |
+| **Stage** | Runtime |
+| **Source** | `Runtime/DosRuntime.Strings.cs`, `DosRuntime.Extras.cs`, `DosRuntime.ArrayNum.cs` |
+| **Gate** | `--optimize`; 8086 integer instructions only |
+| **Verified by** | `PowerBasic.Compiler.Tests/CodeGen/SwarSearchTests.cs` |
 | **Related** | [O0153](O0153-swar-arithmetic.md), [O0073](O0073-algorithmic-idiom-catalog.md), [R0003](R0003-string-engine.md) |
 
-## The idea
+## Specification
 
-The classic bit-twiddling search idioms, applied to string and array scanning:
+Must: scan two adjacent bytes at a time in the DOS runtime for general INSTR
+(candidate first bytes), literal-character INSTR, bounded ASCIIZ length and
+LTRIM$ (two spaces at once). For equality ARRAY SCAN over BYTE elements,
+use the same bounded byte search. Preserve the scalar runtime when optimization
+is disabled. No additional ISA feature, allocation or calling convention change.
 
-- **zero-byte detection** — `(v - 0x0101…) AND ~v AND 0x8080…` is non-zero
-  exactly when some byte of `v` is zero; one test covers 2 (or 4) bytes at once;
-- **parallel comparison** — XOR the word with a broadcast of the sought byte,
-  then apply the zero-byte test: it finds a character in 2/4 bytes per step;
-- **mask extraction** — turn the resulting flag word into an index with a bit
-  scan.
+Must: return the first match in address order, with the original 1-based INSTR
+and ARRAY SCAN positions and zero on absence; ASCIIZ returns the number of
+bytes before the first NUL, capped at its capacity. Never load a word unless
+two bytes remain in the scan range and its offset is not FFFFh. Preserve the
+existing handling of empty inputs, starting offsets and string ownership.
+For a substring, verify candidates with the original full comparison.
 
-These make `INSTR`, `LTRIM$`, `LEN` over ASCIIZ and array searches several times
-faster **without any SIMD unit** — which matters precisely because the target is
-an 8086.
+Should: reuse the same word predicate at all search sites. Could: widen further
+on 386+ if measurements justify it. Won't: infer arbitrary user-written array
+loops, change other numeric ARRAY SCAN predicates, or change non-DOS backends.
 
-## Applies to
+## Algorithm
 
-```basic
-DIM s$, p%
-p% = INSTR(s$, "x")
-```
+For a 16-bit word XORed with a broadcast needle byte, the expression
+`(v - 0101h) AND NOT v AND 8080h` is nonzero iff at least one byte is zero.
+For an ASCIIZ search the broadcast is zero. This is an existence predicate,
+not an exact lane mask: a borrow from a zero low byte can flag a high byte
+equal to one. Resolve a possible hit in address order with byte comparisons,
+and use the scalar path for the last byte. For LTRIM$, equality to 2020h
+proves both bytes are spaces without a borrow-sensitive predicate.
 
-and the array form:
+Reference: Sean Eron Anderson, [Bit Twiddling Hacks — zero byte and byte value
+detection](https://graphics.stanford.edu/~seander/bithacks.html#ZeroInWord)
+(public-domain individual snippets). The emitted 8086 instruction sequence is
+derived from the mathematical predicate, not copied from an external runtime.
 
-```basic
-DIM i%, a(0 TO 999) AS BYTE
-FOR i% = 0 TO 999
-  IF a(i%) = 32 THEN EXIT FOR
-NEXT
-```
+## Observable behavior
 
-## Today
-
-One byte compared per iteration, in the runtime and in the generated loop alike.
-
-## Planned
-
-```asm
-    mov     ax, [si]         ; two bytes
-    xor     ax, cx           ; cx = the sought byte, broadcast
-    mov     bx, ax
-    sub     ax, 0101h
-    not     bx
-    and     ax, bx
-    and     ax, 8080h        ; non-zero iff one of the two bytes matched
-    jnz     Found
-```
-
-## What it needs
-
-- The runtime routines are the highest-value place to apply it
-  ([R0003](R0003-string-engine.md)) — that is one implementation benefiting
-  every program, versus a recognizer that fires occasionally.
-- Over-read safety at the end of the buffer
-  ([O0139](O0139-alignment-versioning.md)); string descriptors know their
-  length, which makes the bound available.
-- The match **position** must be derived exactly, including which lane matched
-  first, so the result equals the byte-at-a-time scan.
+- Given a string with a hit in either lane, both lanes, or an odd tail, when
+  searched, then the earliest eligible 1-based index is returned.
+- Given a missing byte, empty string, out-of-range start, or a substring whose
+  first-byte match is a false candidate, then the original result is preserved.
+- Given embedded NUL or high-bit bytes, when searched as dynamic string data,
+  then those are ordinary bytes. Given a bounded ASCIIZ buffer, NUL ends the scan.
+- Given leading spaces in an empty, odd, or even-length string, when trimmed,
+  then only the leading ASCII spaces disappear.
+- Given a BYTE array and an equality scan, then the first relative match is
+  returned, including the last odd element; all other numeric scans stay scalar.
+- Given either optimizer mode, then output is identical; only the optimized
+  DOS image contains the SWAR predicate.
