@@ -895,6 +895,11 @@ public sealed class IrBasicWriter {
       if (callee.Name is "rt_str_free" or "rt_str_coalesce_begin" or "rt_str_coalesce_end")
         return;
       // The capacity is unobservable in BASIC source; rebuild only the logical value.
+      if (callee.Name == "rt_str_reuse_prefix_i32" && call.ArgCount == 4
+          && LiteralText(call.GetOperand(3), call.GetOperand(4)) is { } prefix) {
+        this.Line($"  {this.Define(call)} = {Quote(prefix)} + STR$({this.Ref(call.GetOperand(2))})");
+        return;
+      }
       if (callee.Name == "rt_str_reuse_i32" && call.ArgCount == 2) {
         this.Line($"  {this.Define(call)} = STR$({this.Ref(call.GetOperand(2))})");
         return;

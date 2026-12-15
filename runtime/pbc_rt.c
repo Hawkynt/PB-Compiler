@@ -448,9 +448,10 @@ static void *rt_str_int(long long v) {
 /* Private capacity-bearing STR$ handle; pb_str remains its initial member. */
 typedef struct { pb_str value; int32_t capacity; } rt_reuse_number;
 
-void *rt_str_reuse_i32(void *old, int32_t v) {
+void *rt_str_reuse_prefix_i32(void *old, int32_t v, void *prefix, int32_t length) {
   char text[32];
-  int32_t n = (int32_t)snprintf(text, sizeof text, "% lld", (long long)v);
+  int32_t digits = (int32_t)snprintf(text, sizeof text, "% lld", (long long)v);
+  int32_t n = length + digits;
   rt_reuse_number *s = (rt_reuse_number *)old;
   if (!s) {
     s = (rt_reuse_number *)rt_xalloc(sizeof *s);
@@ -463,8 +464,14 @@ void *rt_str_reuse_i32(void *old, int32_t v) {
     s->capacity = n;
   }
   s->value.len = n;
-  memcpy(s->value.data, text, (size_t)n + 1);
+  if (length)
+    memcpy(s->value.data, prefix, (size_t)length);
+  memcpy(s->value.data + length, text, (size_t)digits + 1);
   return &s->value;
+}
+
+void *rt_str_reuse_i32(void *old, int32_t v) {
+  return rt_str_reuse_prefix_i32(old, v, NULL, 0);
 }
 
 void *rt_str_from_i8(int8_t v) { return rt_str_int(v); }

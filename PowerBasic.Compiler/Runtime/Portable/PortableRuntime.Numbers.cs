@@ -38,7 +38,8 @@ public static partial class PortableRuntime {
       "rt_rnd_range" => this.RandomRange,
       "rt_round_half_away" => this.RoundHalfAway,
       "rt_round_places" => this.RoundPlaces,
-      "rt_str_reuse_i32" => this.ReuseIntegerString,
+      "rt_str_reuse_i32" => w => this.ReuseIntegerString(w, prefix: false),
+      "rt_str_reuse_prefix_i32" => w => this.ReuseIntegerString(w, prefix: true),
       "rt_str_from_i8" or "rt_str_from_i16" or "rt_str_from_i32" => w => this.NumberString(w, this.Widened(w, signed: true), this.FormatSigned),
       "rt_str_from_i64" => w => this.NumberString(w, w.B.Cast(IrCastOp.SIToFP, w.Function.Parameters[0], IrType.F80), this.FormatFloat(15)),
       "rt_str_from_u8" or "rt_str_from_u16" or "rt_str_from_u32" => w => this.NumberString(w, this.Widened(w, signed: false), this.FormatUnsigned),
@@ -75,10 +76,12 @@ public static partial class PortableRuntime {
       w.B.Ret(this.Make(w, buffer, length));
     }
 
-    private void ReuseIntegerString(IrWriter w) {
+    private void ReuseIntegerString(IrWriter w, bool prefix) {
       var handle = w.Variable(IrType.Ptr, w.Function.Parameters[0]);
       var buffer = w.Buffer(NumberText);
-      var length = w.B.Call(w.Index, this.FormatSigned, w.B.SExt(w.Function.Parameters[1], IrType.I64), buffer);
+      var digits = w.B.Call(w.Index, this.FormatSigned, w.B.SExt(w.Function.Parameters[1], IrType.I64), buffer);
+      var prefixLength = prefix ? w.ToIndex(w.Function.Parameters[3]) : w.Ix(0);
+      var length = w.B.Add(prefixLength, digits);
       var capacity = w.Variable(w.Index, w.Ix(0));
       w.If(w.Cmp(IrCmpPred.Ne, handle.Get(), new IrNullPtr()), () => {
         var sizeClass = w.B.Load(w.Index, w.B.Gep(handle.Get(), w.Ix(-BlockHeader)));
@@ -89,7 +92,10 @@ public static partial class PortableRuntime {
         handle.Set(w.B.Call(IrType.Ptr, this.NewString, length));
       });
       w.B.Store(length, handle.Get());
-      w.B.Call(IrType.Void, this.CopyBytes, Bytes(w, handle.Get()), buffer, length);
+      var output = Bytes(w, handle.Get());
+      if (prefix)
+        w.B.Call(IrType.Void, this.CopyBytes, output, w.Function.Parameters[2], prefixLength);
+      w.B.Call(IrType.Void, this.CopyBytes, w.B.Gep(output, prefixLength), buffer, digits);
       w.B.Ret(handle.Get());
     }
 
