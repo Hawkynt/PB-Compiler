@@ -57,15 +57,15 @@ For fixed-size strings with changing content, numeric
 STRING$(constantPositiveLength, code) may reuse an owned handle even when code
 varies on every iteration. Allocate the exact length once before the counted
 loop; refill all bytes at the original construction point using a non-consuming
-runtime entry. Replace the single consuming PRINT with a borrowed full-length
+runtime entry. Replace the single consuming PRINT or PRINT # with a borrowed full-length
 view and release at the exit, provided no other consumer or escape exists. Other calls are rejected except the
-non-allocating PRINT newline after the observation. Unproven fixed lengths are not candidates for preallocation;
+non-allocating PRINT newline to the same destination after the observation. Unproven fixed lengths are not candidates for preallocation;
 the existing allocator still enforces the length cap.
 
 Given a changing byte code and a stable positive length, when the loop prints
 the temporary, then each trip prints its own byte pattern without allocating
 again. Given a changing length, the pass may carry a private capacity handle through
-the header phi instead. For numeric STRING$ and SPACE$ printed directly, the
+the header phi instead. For numeric STRING$ and SPACE$ printed directly to a console or file, the
 logical length is the signed-word request clamped to zero, while the descriptor
 retains the capacity. The runtime allocates lazily and grows only when the
 request exceeds capacity, releasing the previous block before growth. Each
@@ -128,6 +128,12 @@ then its borrowed readers share one handle. Given changing constructor operands 
 fill/PRINT contract, then the original lifetime remains. Given an array written
 and read across consecutive blocks, then one allocation suffices only when
 every read is covered by writes from that trip.
+
+The differential fixture `O0290.BAS` writes to RESULT.TXT so the existing
+vintage-compiler oracle batteries compare the observable output, including the
+optimized BASIC round trip. It covers fixed-length refills, descending and
+ascending capacity requests, and a zero request. The direct IR and dialect
+tests additionally verify the transformation and both optimization modes.
 
 ## What remains
 
