@@ -4,8 +4,8 @@
 |---|---|
 | **Status** | 🟡 Partial — combined guarded specialization; full consumer/oracle validation pending |
 | **Stage** | Mid-end |
-| **IR** | ✅ `Ir/Passes/LoopVersioning.cs`, in `IrPassManager.Standard()` after LICM/unswitch and before DCE |
-| **Verified by** | `LoopVersioningTests`, `IrPassObservableEquivalenceTests` |
+| **IR** | ✅ `Ir/Passes/LoopVersioning.cs`, `LoopVersioningMemoryFacts.cs`, `RedundantMemory.cs`, `Ir/Analysis/IrAlignmentAnalysis.cs`; in `IrMiddleEndPipeline.Standard()` after LICM/unswitch and before DCE |
+| **Verified by** | `LoopVersioningTests`, `IrPassObservableEquivalenceTests`, `BackendErrorTrapTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0304](O0304-guarded-specialization.md), [O0152](O0152-vector-alias-versioning.md), [O0130](O0130-trip-count-versioning.md), [O0117](O0117-bounds-check-merging.md) |
 
 ## The idea
@@ -25,7 +25,7 @@ optimized and unoptimized loop versions.
 
 - **Must:** preserve the original loop and all its checks as the fallback; select a clone with a single combined guard.
 - **Must:** prove generated Error 9 and Error 6 predicates over the entire induction interval, including the original signed width of every intermediate affine operation. Treat invariant SSA values as already evaluated, not as mathematical expressions to recompute.
-- **Must:** accept only the exact generated signed overflow predicate, not a source Error 6 condition or a predicate which merely depends on arithmetic.
+- **Must:** accept only the exact generated signed overflow predicate (add/subtract sign rule or widened affine constant multiply with signed range limits), not a source Error 6 condition or a predicate which merely depends on arithmetic.
 - **Must:** require nonzero step and a conservative no-wrap termination bound; preserve SSA exit values and observable errors.
 - **Must:** use half-open disjoint byte ranges and alignment predicates for supported near-pointer accesses. Only the fast clone receives memory facts.
 - **Must:** expose guarded memory facts to the existing memory and alignment analyses only while the selecting edge dominates the access and both alias facts belong to the same guard scope.
@@ -37,6 +37,7 @@ optimized and unoptimized loop versions.
 
 - Given an affine subscript with an intermediate operation that wraps, when the widened endpoint expression appears in bounds, then the guard must reject that unsafe fast path.
 - Given a source Error 6 condition depending on signed arithmetic, when the loop is inspected, then the source condition must remain intact.
+- Given a widened signed multiply by a constant, when the exact product at either endpoint exceeds the original width, then the checked loop must run; otherwise the clone may omit the generated Error 6 check.
 - Given safe signed affine arithmetic, when the single preheader guard succeeds, then the generated checks may be removed from the clone and the original loop remains checked.
 - Given overlapping or misaligned near-pointer ranges, when the preheader guard fails, then execution uses the original loop without fast-path memory facts.
 - Given a repeated load separated by a store to a different guarded root, when redundant-memory elimination runs, then only the fast copy may forward the load. Alignment analysis must likewise distinguish the fast access from its fallback.
