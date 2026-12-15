@@ -149,4 +149,51 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+
+  [TestCase("MMX")]
+  [TestCase("SSE2")]
+  public void Compile_GivenConditionalWordLoop_ThenEmitsPackedBlend(string isa) {
+    var image = Compile(Loop($"$CPU 80586 {isa}\n$OPTIMIZE SPEED", n: 103,
+      body: "IF a%(i%) > b%(i%) THEN c%(i%) = b%(i%) ELSE c%(i%) = a%(i%)"));
+    var prefix = isa == "SSE2" ? new byte[] { 0x66, 0x0F } : new byte[] { 0x0F };
+    Assert.Multiple(() => {
+      foreach (byte opcode in new byte[] { 0x65, 0xDB, 0xDF, 0xEB })
+        Assert.That(Count(image, [.. prefix, opcode]), Is.GreaterThan(0), $"packed opcode {opcode:X2}");
+      Assert.That(Count(image, 0x0F, 0x77), isa == "MMX" ? Is.GreaterThan(0) : Is.Zero);
+    });
+  }
+
+  [TestCase(">", "a%(i%)", "0")]
+  [TestCase("<", "0", "a%(i%)")]
+  [TestCase("=", "b%(i%)", "a%(i%)")]
+  [TestCase("<>", "a%(i%)", "b%(i%)")]
+  [TestCase(">=", "a%(i%)", "b%(i%)")]
+  [TestCase("<=", "b%(i%)", "a%(i%)")]
+  public void Execute_GivenPackedSelectWithTail_ThenMatchesScalar(string op, string yes, string no) {
+    var rhs = yes == "0" || no == "0" ? "0" : "b%(i%)";
+    var body = $"IF a%(i%) {op} {rhs} THEN c%(i%) = {yes} ELSE c%(i%) = {no}";
+    var source = Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", n: 103, body: body)
+      .Replace("i% * 101 + 7", "i% * 73 - 1800");
+    var vectorized = Compile(source);
+    var scalar = Compile(source.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF"));
+    Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "must actually vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase("$CPU 80586\n$OPTIMIZE SPEED", 103)]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF", 103)]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", 4)]
+  public void Compile_GivenDisabledSelectGate_ThenStaysScalar(string directives, int n) {
+    var image = Compile(Loop(directives, n: n,
+      body: "IF a%(i%) > 0 THEN c%(i%) = a%(i%) ELSE c%(i%) = 0"));
+    Assert.That(Count(image, 0x0F, 0x77), Is.Zero);
+  }
+
+  [Test]
+  public void Compile_GivenEffectfulSelectArm_ThenStaysScalar() {
+    var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED",
+      body: "IF a%(i%) > 0 THEN c%(i%) = Opaque%(a%(i%)) ELSE c%(i%) = 0"));
+    Assert.That(Count(image, 0x0F, 0x77), Is.Zero);
+  }
 }
