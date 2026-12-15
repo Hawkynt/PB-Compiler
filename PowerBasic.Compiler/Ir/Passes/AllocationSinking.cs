@@ -89,10 +89,11 @@ public static class AllocationSinking {
       if (!CanMove(region, source, merge, destination, dom, isArray, readers))
         continue;
 
-      var cleanupBlock = consumedInput is null ? FindCleanupBlock(region, destination, merge, dom) : null;
-      if (isArray && cleanupBlock is null)
+      var exits = FindCleanupExits(region, destination, merge, dom);
+      if (isArray && exits.Length == 0)
         continue; // DOS array release is not a null-handle no-op
-      Move(source, allocation, free, destination, merge, cleanupBlock, region, consumedInput);
+      var cleanupBlocks = isArray || (consumedInput is null && exits.Length == 1) ? exits : [];
+      Move(source, allocation, free, destination, merge, cleanupBlocks, region, consumedInput);
       return true;
     }
 
@@ -164,23 +165,25 @@ public static class AllocationSinking {
     return true;
   }
 
-  private static IrBasicBlock? FindCleanupBlock(List<IrBasicBlock> region, IrBasicBlock destination,
+  private static IrBasicBlock[] FindCleanupExits(List<IrBasicBlock> region, IrBasicBlock destination,
       IrBasicBlock merge, IrDominators dom) {
     var exits = region.Where(block => !ReferenceEquals(block, merge) && dom.Dominates(destination, block))
       .Where(block => block.Successors.Any(next => ReferenceEquals(next, merge)
                                                  || !dom.Dominates(destination, next))).ToArray();
-    return exits is [var exit] && exit.Terminator is IrBr branch && ReferenceEquals(branch.Target, merge)
-      ? exit : null;
+    return exits.All(exit => exit.Terminator is IrBr branch && ReferenceEquals(branch.Target, merge))
+      ? exits : [];
   }
 
   private static void Move(IrBasicBlock source, IrCall allocation, IrCall free, IrBasicBlock destination,
-      IrBasicBlock merge, IrBasicBlock? cleanupBlock, List<IrBasicBlock> region, IrValue? consumedInput) {
+      IrBasicBlock merge, IrBasicBlock[] cleanupBlocks, List<IrBasicBlock> region, IrValue? consumedInput) {
     source.Remove(allocation);
     destination.InsertAt(destination.Phis.Count(), allocation);
 
-    if (cleanupBlock is not null) {
+    if (cleanupBlocks.Length != 0) {
       merge.Remove(free);
-      cleanupBlock.InsertBefore(free, cleanupBlock.Terminator!);
+      cleanupBlocks[0].InsertBefore(free, cleanupBlocks[0].Terminator!);
+      foreach (var block in cleanupBlocks.Skip(1))
+        block.InsertBefore(new IrCall(free.Type, free.Callee, free.Args.ToArray(), free.Convention), block.Terminator!);
       return;
     }
 
