@@ -62,3 +62,57 @@ here is independent and adds PB-specific ownership and heap-order restrictions.
 - A whole-program heap-observer model for `FRE()` and the topmost-block tests used
   by in-place string growth, so wider movement can be justified rather than
   inferred from a local CFG alone.
+
+## Extended CFG contract
+
+### Requirements (MoSCoW)
+
+- **Must:** use dominance and post-dominance to identify a conditional, single-execution
+  allocation region; all paths from the original allocation to cleanup must be
+  acyclic, and no outside edge may enter the region or its cleanup.
+- **Must:** sink only when all non-cleanup uses are dominated by the destination
+  (phi uses are on incoming edges), and there is a path that skips it. Preserve
+  every heap operation on paths that enter the destination.
+- **Must:** reject calls, memory accesses, trapping operations, indirect branches
+  and hidden entries on paths crossed by allocation movement or on bypass paths.
+  The null string free remains an explicit exception.
+- **Must:** retain a cleanup at the join when several paths carry the allocation;
+  for strings, a new SSA phi carries the owned handle on allocating paths and
+  null on bypass paths. Where a single allocating predecessor exists, move the
+  cleanup there without adding a phi. Never free a null array handle.
+- **Must:** keep observable heap queries, in-place growth, and opaque operations
+  as barriers; inspect other functions in the available module as well.
+- **Should:** accept scalar-only string constructors (CHR$, SPACE$, STRING$ with
+  a numeric fill) and matching dynamic-array allocation/release pairs whose
+  byte/element count is identical and whose pointer does not escape.
+- **Could:** compensate consuming string producers on skipped paths once the
+  input ownership and failure semantics are proven.
+- **Won't:** speculate allocation across a loop, arbitrary call, hidden control
+  transfer, or a potentially observable heap operation.
+
+### Observable behavior
+
+- Given a nested conditional or a diamond with a scalar-only bypass, when all
+  readers are confined to the allocating region, then only that region allocates.
+- Given multiple allocating incoming edges at cleanup, when a string allocation
+  sinks, then cleanup receives the original handle on those edges and null on
+  paths that bypass allocation, and the SSA verifier accepts the result.
+- Given an observable operation on a bypass, a trapping operation before the
+  destination, a cyclic region, or a reader outside the proposed destination,
+  when sinking is attempted, then the original placement is retained.
+- Given a matched scalar string constructor or array allocation/release pair,
+  when the same lifetime proof holds, then the pair can sink without changing
+  its arguments or introducing an invalid release.
+- Given a heap observer in another available function, when sinking is attempted,
+  then the allocation is retained.
+
+The general control-flow principle is described by
+[LLVM code sinking](https://llvm.org/docs/Passes.html#sink-code-sinking)
+and [MLIR control-flow-sink](https://mlir.llvm.org/docs/Passes/).
+The implementation is independent; no external source is copied. PB's heap
+and ownership contracts are specified by its own runtime and `IrEffects`.
+
+Resource exhaustion and direct-emitter/foreign heap observers are not modeled
+by the existing literal-sinking contract. Do not mark the optimization complete
+until those limits and consuming-argument ownership have been resolved and the
+dialect oracle matrix has been verified.
