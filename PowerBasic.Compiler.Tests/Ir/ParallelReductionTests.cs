@@ -96,8 +96,53 @@ public sealed class ParallelReductionTests {
     Assert.That(() => ParallelReduction.Analyze(null!), Throws.ArgumentNullException);
   }
 
+  [TestCase(IrBinaryOp.Add, "add")]
+  [TestCase(IrBinaryOp.Mul, "mul")]
+  [TestCase(IrBinaryOp.And, "and")]
+  [TestCase(IrBinaryOp.Or, "or")]
+  [TestCase(IrBinaryOp.Xor, "xor")]
+  public void LargeReduction_WhenVersioned_ThenJoinsTheWorkerResultAndOriginalAccumulator(IrBinaryOp op, string suffix) {
+    var fixture = Build(op, trips: 2048, initial: 17);
+    var module = new IrModule("parallel-reduction");
+    module.AddFunction(fixture.Fn);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+
+    Assert.That(ParallelLoopVersioning.Run(module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var entry = fixture.Fn.Blocks[0];
+    var branch = (IrCondBr)entry.Terminator!;
+    Assert.That(branch.IfFalse, Is.SameAs(fixture.Accumulator.Parent));
+    var call = branch.IfTrue.Instructions.OfType<IrCall>().Single();
+    Assert.That(call.Callee, Is.SameAs(module.FindFunction("rt_parallel_reduce_" + suffix)));
+    Assert.That(call.Args[3].Type, Is.EqualTo(IrType.U64));
+    var helper = (IrFunction)call.Args[4];
+    Assert.That(helper.ReturnType, Is.EqualTo(IrType.U64));
+    var exit = ((IrBr)branch.IfTrue.Terminator!).Target;
+    var merge = exit.Phis.Single();
+    Assert.That(merge.IncomingFrom(branch.IfFalse), Is.SameAs(fixture.Accumulator));
+    Assert.That(merge.IncomingFrom(branch.IfTrue), Is.Not.Null);
+    Assert.That(((IrRet)exit.Terminator!).Value, Is.SameAs(merge));
+    Assert.That(CEmitter.Emit(module), Does.Contain("rt_parallel_reduce_" + suffix));
+    Assert.That(LlvmEmitter.Emit(module), Does.Contain("@rt_parallel_reduce_" + suffix));
+    Assert.That(ParallelLoopVersioning.Run(module), Is.Zero);
+  }
+
+  [TestCase(IrBinaryOp.Add, 1023, false)]
+  [TestCase(IrBinaryOp.Sub, 2048, false)]
+  [TestCase(IrBinaryOp.Add, 2048, true)]
+  public void IneligibleReduction_WhenVersioningRuns_ThenRetainsOnlyTheSequentialLoop(
+      IrBinaryOp op, int trips, bool observed) {
+    var fixture = Build(op, trips: trips, observeAccumulator: observed);
+    var module = new IrModule("parallel-reduction");
+    module.AddFunction(fixture.Fn);
+
+    Assert.That(ParallelLoopVersioning.Run(module), Is.Zero);
+    Assert.That(module.FindFunction("rt_parallel_should_run"), Is.Null);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static Fixture Build(IrBinaryOp op, IrType? type = null, bool commute = false,
-      bool observeAccumulator = false, bool inputDependsOnAccumulator = false) {
+      bool observeAccumulator = false, bool inputDependsOnAccumulator = false, int trips = 64, long initial = 0) {
     type ??= IrType.I16;
     var fn = new IrFunction("reduction", type);
     var entry = fn.AddBlock(new IrBasicBlock("entry"));
@@ -108,7 +153,7 @@ public sealed class ParallelReductionTests {
 
     var counter = header.AppendPhi(new IrPhi(IrType.I16) { Name = "i" });
     var accumulator = header.AppendPhi(new IrPhi(type) { Name = "acc" });
-    var test = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, 64)));
+    var test = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, trips)));
     header.Append(new IrCondBr(test, body, exit));
 
     var nextCounter = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
@@ -129,7 +174,7 @@ public sealed class ParallelReductionTests {
 
     counter.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
     counter.AddIncoming(nextCounter, body);
-    accumulator.AddIncoming(type.IsFloat ? new IrConstantFloat(type, 0) : new IrConstantInt(type, 0), entry);
+    accumulator.AddIncoming(type.IsFloat ? new IrConstantFloat(type, 0) : new IrConstantInt(type, initial), entry);
     accumulator.AddIncoming(update, body);
 
     return new(fn, accumulator, update, input);
