@@ -11,7 +11,7 @@ public static class TraceFormation {
   private sealed record TailCopy(IrBasicBlock Block, IReadOnlyDictionary<IrValue, IrValue> Values);
 
   /// <summary>Duplicates one eligible join, or returns zero without changing the function.</summary>
-  public static int Run(IrFunction fn, int duplicationBudget) => Run(fn, duplicationBudget, null);
+  public static int Run(IrFunction fn, int duplicationBudget) => Run(fn, duplicationBudget, fn?.Module?.Profile);
 
   /// <summary>Ranks eligible trace joins by observed edge counts, falling back to static likelihoods.</summary>
   public static int Run(IrFunction fn, int duplicationBudget, IrProfile? profile) {
@@ -50,9 +50,9 @@ public static class TraceFormation {
     if (source.Terminator is not IrCondBr branch)
       return 1;
     var other = ReferenceEquals(branch.IfTrue, target) ? branch.IfFalse : branch.IfTrue;
-    if (other.Terminator is IrRet or IrUnreachable)
-      return 0.8;
-    return target.Terminator is IrRet or IrUnreachable ? 0.2 : 0.5;
+    var targetReturns = target.Terminator is IrRet or IrUnreachable;
+    var otherReturns = other.Terminator is IrRet or IrUnreachable;
+    return targetReturns == otherReturns ? 0.5 : otherReturns ? 0.8 : 0.2;
   }
 
   private static Candidate? Match(IrBasicBlock join, IrDominators dominators,
