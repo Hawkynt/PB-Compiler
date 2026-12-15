@@ -2696,6 +2696,11 @@ public sealed partial class InstructionSelector {
     var (whenTrue, whenFalse) = this.HasSwappedArms(sel)
       ? (sel.IfFalse, sel.IfTrue)
       : (sel.IfTrue, sel.IfFalse);
+    if (wide && this._flagSelects.TryGetValue(sel, out var wideCompare)) {
+      if (!this.TryMinMaxDword(whenTrue, out var left) || !this.TryMinMaxDword(whenFalse, out var right))
+        return false;
+      return this.SelectBranchlessMinMax(sel, wideCompare, left, right);
+    }
     MOperand ifTrue, ifFalse, ifTrueHi = null!, ifFalseHi = null!;
     if (wide) {
       if (!this.TryOperandPair(whenTrue, out ifTrue, out ifTrueHi)
@@ -2762,9 +2767,7 @@ public sealed partial class InstructionSelector {
   /// MOV - which leaves the flags alone - and one Jcc over the false arm's.
   /// </summary>
   private bool SelectFlagSelect(IrSelect sel, IrCmp compare, MOperand ifTrue, MOperand ifFalse) {
-    if (this._target.Optimize && !this._target.OptimizeSize
-        && this._cost?.PreferBranchless(2, sideEffectFree: true) == true
-        && IsCanonicalMinMax(sel, compare))
+    if (this.CanSelectBranchlessMinMax(sel, compare))
       return this.SelectBranchlessMinMax(sel, compare, ifTrue, ifFalse);
     if (this.EmitCompareForFlags(compare, this.PredicateOf(compare)) is not { } cc)
       return false;

@@ -149,12 +149,16 @@ public sealed partial class InstructionSelector {
   /// stood. PB's -1/0 truth value then never exists: <c>IF a(i) &gt; m THEN m = a(i)</c> is CMP, MOV,
   /// Jcc, MOV instead of CMP, MOV -1, Jcc, XOR, TEST, Jcc, MOV.
   /// </summary>
-  private static IrCmp? FlagSelectCompare(IrSelect select) {
-    if (select.Type is not { IsInteger: true, Bits: 16 }
+  private IrCmp? FlagSelectCompare(IrSelect select) {
+    if (!select.Type.IsInteger
         || select.Condition is not IrCmp { Users.Count: 1 } compare
         || !ReferenceEquals(compare.Parent, select.Parent)
-        || compare.Lhs.Type is not { IsInteger: true, Bits: 16 }
+        || !compare.Lhs.Type.IsInteger || compare.Lhs.Type.Bits != select.Type.Bits
         || MapPredicate(compare.Pred) is null)
+      return null;
+    if (select.Type.Bits != 16
+        && (select.Type.Bits != 32 || !this.UsesNativeDwordRegisters
+            || !this.CanSelectBranchlessMinMax(select, compare)))
       return null;
     var between = select.Parent!.Instructions
       .SkipWhile(instruction => !ReferenceEquals(instruction, compare)).Skip(1)
@@ -190,6 +194,11 @@ public sealed partial class InstructionSelector {
     return !swap && pred == cmp.Pred ? null : (cmp, pred, swap);
   }
 
+  private bool CanSelectBranchlessMinMax(IrSelect select, IrCmp compare)
+    => this._target.Optimize && !this._target.OptimizeSize
+       && this._cost?.PreferBranchless(2, sideEffectFree: true) == true
+       && IsCanonicalMinMax(select, compare);
+
   private static bool IsCanonicalMinMax(IrSelect select, IrCmp compare)
     => OrEqual(compare.Pred) is not null
        && ((SameValue(compare.Lhs, select.IfTrue) && SameValue(compare.Rhs, select.IfFalse))
@@ -204,13 +213,13 @@ public sealed partial class InstructionSelector {
     this._vregs[select] = dest.Reg;
     if (this._target.Cpu686OrLater) {
       // CMOV has no immediate source. Materialize before CMP; its destination is both read and written.
-      if (left is MOperand.Immediate) {
-        if (!this.TryMaterializeScalar(left, select.Type, out var held))
-          return false;
+      if (left is not MOperand.Register) {
+        var held = new MOperand.Register(this.FreshVreg(select.Type));
+        this.Add(MOpcode.Mov, held, left);
         left = held;
       }
-      if (this.EmitCompareForFlags(compare, this.PredicateOf(compare)) is not { } cc)
-        return false;
+      this.EmitCompare(left, right);
+      var cc = MapPredicate(this.PredicateOf(compare))!.Value;
       this.Add(MOpcode.Mov, dest, right);
       this._current.Instructions.Add(new MInstr(MOpcode.Cmovcc, [dest, left],
         new MInstrEffect([0], RegReadIndices(dest, left), ReadsFlags: true, WritesFlags: false,
@@ -226,8 +235,9 @@ public sealed partial class InstructionSelector {
     this.Add(MOpcode.Mov, mask, left);
     this.Add(MOpcode.Mov, other, right);
     if (pred is IrCmpPred.Sge or IrCmpPred.Sle) {
-      this.Add(MOpcode.Xor, mask, new MOperand.Immediate(short.MinValue));
-      this.Add(MOpcode.Xor, other, new MOperand.Immediate(short.MinValue));
+      var signBit = new MOperand.Immediate(select.Type.Bits == 32 ? int.MinValue : short.MinValue);
+      this.Add(MOpcode.Xor, mask, signBit);
+      this.Add(MOpcode.Xor, other, signBit);
     }
     // Carry means left wins for MIN; reverse the comparison for MAX. Equal values are identical.
     if (pred is IrCmpPred.Sge or IrCmpPred.Uge)
@@ -243,6 +253,22 @@ public sealed partial class InstructionSelector {
     this.Add(MOpcode.Xor, dest, right);
     this.Add(MOpcode.And, dest, mask);
     this.Add(MOpcode.Xor, dest, right);
+    return true;
+  }
+
+  /// <summary>Reuse a native LONG register, or assemble an existing word pair in a private frame cell.</summary>
+  private bool TryMinMaxDword(IrValue value, out MOperand operand) {
+    if (this.TryNativeDwordOperand(value, out operand))
+      return true;
+    if (!this.TryOperandPair(value, out var low, out var high))
+      return false;
+    var slot = this._function.StackSlots.Count;
+    this._function.StackSlots.Add(4);
+    this.StoreWord(new MOperand.StackSlot(slot, MRegSize.Word), low);
+    this.StoreWord(new MOperand.StackSlot(slot, MRegSize.Word, 2), high);
+    var dest = new MOperand.Register(this.FreshVreg(value.Type));
+    this.Add(MOpcode.Mov, dest, new MOperand.StackSlot(slot, MRegSize.Dword));
+    operand = dest;
     return true;
   }
 
