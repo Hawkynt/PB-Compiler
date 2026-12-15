@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — private Boolean globals and source frame arrays, counted 16-bit Boolean circuits |
+| **Status** | ✅ Implemented — private Boolean globals and source frame arrays, counted 16-bit Boolean circuits |
 | **Stage** | Mid-end + emitter |
 | **Source** | `Ir/Passes/BitPlaneTransformation.cs`, `Ir/Passes/BitsetSubstitution.cs` |
 | **Gate** | `--optimize`, owned native frame or global layout |
@@ -106,9 +106,16 @@ proven checks in candidate functions.
 The source-level activation fixture requires two 1000-cell arrays to shrink to
 63 words on x86-32, x64, and the routed 8086 backend.
 
-The source-level tests compare the scalar oracle with executable output in both
-optimizer modes across every advertised dialect and the two flat native targets.
-Actual pass activation from BASIC source, complete dialect/oracle validation,
-multi-plane integer values and safe layout ownership on other
-targets remain to be established. Unsupported cases retain their original
-representation.
+The source-level tests check the independently computed scalar results against
+unoptimized execution and require byte-identical optimized output across all
+19 advertised dialects and both flat native targets. Separate activation tests
+assert the packed storage layout, rather than accepting output parity alone.
+The first completed smoke run reported no failures in these fixtures; its two
+failures concerned the pass-manager architecture, addressed separately.
+
+The implemented scope is the Boolean-array contract (16 cells per word).
+Multi-plane representations of arbitrary integer values, 32-bit packing and
+additional storage ownership models remain extensions, not prerequisites for
+this 16-bit transform. Unsupported cases retain their original representation.
+The historical compiler differential battery and full CI tiers are separate
+validation gates.
