@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for fragment-aware profiled linker layouts |
+| **Source** | `Emit/PostLinkWorkingSet.cs`, `Emit/Linker.cs` |
+| **Tests** | `Emit/WorkingSetMinimizationTests.cs`, `Emit/PostLinkLayoutTests.cs` |
 | **Stage** | Layout |
 | **Related** | [O0374](O0374-hot-page-packing.md), [O0373](O0373-phase-aware-layout.md), [O0406](O0406-layout-assertion-battery.md) |
 
@@ -16,7 +18,7 @@ Stating the objective this way is what separates layout optimization from size
 optimization, and it is the metric the battery should assert
 ([O0406](O0406-layout-assertion-battery.md)).
 
-## What it needs
+## Design prerequisites
 
 - A page-touch simulation over the profile: replay the block trace against a
   candidate layout and count distinct pages.
@@ -38,7 +40,9 @@ optimization, and it is the metric the battery should assert
   candidate increases the page count. Try an entry-first, observed-before-
   unobserved stable partition per function; accept this packing candidate only
   for a strict reduction against the best layout so far. Equal-page layouts
-  retain the existing weighted-fallthrough preference. No profile means no
+  retain the existing weighted-fallthrough preference. Compare the combined
+  packing candidate and individual unit substitutions; a speculative packing
+  rewrite rejected by the 16-bit rewriter is skipped. No profile means no
   change. Reuse O0360's rewriter and relocation handling.
 - **Must:** report estimated fetched code bytes (sum of block count times
   emitted fragment length) and taken CFG transfers (sum of observed edge
