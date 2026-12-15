@@ -2,74 +2,69 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — the branchless **abs** ([O0249](O0249-branchless-abs.md)), integer/LONG **min/max** ([O0248](O0248-branchless-minmax.md)) and now integer **sign** (`SGN`, `cwd`/`neg`/`adc`, no branch and no x87) all ship; the general `IF c THEN x = k1 ELSE x = k2` **select** (via `SETcc`/`CMOVcc` under the [O0174](O0174-target-cost-models.md) cost model) remains |
-| **Stage** | Emitter |
-| **Related** | [O0051](O0051-ir-if-conversion.md), [O0088](O0088-boolean-materialization-sbb.md), [C0001](C0001-386-codegen.md) |
+| **Status** | 🟡 Partial — branchless ABS and SGN ship; general integer select specification below |
+| **Stage** | x86-16 instruction selection and emission |
+| **Related** | [O0051](O0051-ir-if-conversion.md), [O0088](O0088-boolean-materialization-sbb.md), [O0174](O0174-target-cost-models.md), [C0001](C0001-386-codegen.md) |
 | **Split into** | [O0248](O0248-branchless-minmax.md), [O0249](O0249-branchless-abs.md) |
 
-## Now
+## Specification
 
-`SGN` over an INTEGER argument emits the branchless sign `cwd; neg ax; adc dx,dx;
-mov ax,dx` — `cwd` puts the sign mask (0 / -1) in `DX`, `neg` sets the carry iff the
-value is non-zero, and `adc dx,dx` forms `2·mask + carry` = -1 / 0 / +1. Four
-instructions, no branch, no x87 round-trip (the old path coerced to `DOUBLE` and
-`FTST`/`FSTSW`/`SAHF`-branched, or sign-tested `DX:AX` with three branches). Exact
-for every int16 including MININT. Optimize-gated, so the faithful build keeps the
-branching form (golden gate 250/250); battery-verified over positive, negative, zero
-and a MININT variable, self-diffed under DOSBox with the optimizer on and off.
+**Must:** given an integer `IrSelect` whose arms are already available SSA values (including
+constants), when optimization is enabled and the target cost model favors executing both arms,
+select the same bit pattern as the original diamond without a conditional jump for the choice.
+For a single-use word comparison, consume its flags directly, including the mirrored predicate
+and min/max's canonical arm order. A materialized condition selects the true arm for any
+nonzero value, not just BASIC's canonical -1.
 
-## The idea
+**Must:** preserve faithful code generation, size-first compilation and targets without a
+profitable branchless sequence. The selector must never speculate a call, load or other
+potentially effectful instruction from a conditional source arm. The existing IR if-conversion
+legality proof remains authoritative. No new IR operation is needed.
 
-A short, data-dependent branch is the worst kind on any pipelined target. Three
-idioms replace it:
+**Should:** reuse the same selection for word min/max and LONG results, keeping the existing
+word-pair representation of LONG. Condition evaluation (including a multiword comparison) is
+separate from the choice. Floating-point, pointer and other unsupported result representations
+retain their existing lowering. Existing ABS and SGN idioms remain unchanged.
 
-| Source | Branchless form |
-|---|---|
-| `IF c THEN x = a ELSE x = b` | `CMOVcc` (686+), or an `SBB` mask blend |
-| `IF a > b THEN m = a ELSE m = b` | `CMP`/`CMOVcc`, or packed `PMAXSW` in a vector loop |
-| `IF x < 0 THEN x = -x` | `CWD` / `XOR` / `SUB` — the classic three-instruction absolute value |
+**Could:** improve the profitability estimates with measured costs; not a prerequisite.
+**Won't:** change the language, evaluate both source-level branches, or introduce a new dependency.
 
-The IR tier already forms `select` for the diamond
-([O0051](O0051-ir-if-conversion.md)); what is missing is the x86-16 selection
-that turns it into flag arithmetic rather than back into a branch.
+## Lowering
 
-## Applies to
+On a pipelined 486/Pentium target, a profitable word select can form a full-width mask from
+`SETcc` (0/1) and negation (0/-1). Blend with
+`false XOR ((true XOR false) AND mask)`, at the result width. Constant arms can precompute
+their XOR. On P6 and later, initialize the destination with the false arm and use
+`CMOVcc` for the true arm; a LONG pair needs two moves using the same flags.
+`CMOVcc` has no immediate encoding, so stage an immediate into a register first.
+Both forms require the existing `TargetCost.PreferBranchless` profitability decision;
+the CPU floor is a separate legality requirement.
 
-```basic
-DIM a%, b%, m%, x%
-IF a% > b% THEN m% = a% ELSE m% = b%
-IF x% < 0 THEN x% = -x%
-```
+Reference: Intel 64 and IA-32 Architectures Software Developer's Manual, volume 2,
+[SETcc and CMOVcc instruction reference](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+Only instruction semantics are used; implementation is original and reuses the repository assembler.
 
-## Today
+## Given / When / Then
 
-```asm
-    mov     ax, [a]
-    cmp     ax, [b]
-    jle     UseB
-    jmp     Have
-UseB:
-    mov     ax, [b]
-Have:
-    mov     [m], ax
-```
+- Given a word comparison and two constant or register arms, when a profitable target selects
+  it, then the choice has no conditional branch and the signed/unsigned predicate is retained.
+- Given a noncanonical nonzero condition, when selecting an integer, then it chooses the true
+  arm; zero chooses the false arm.
+- Given a LONG result on a profitable P6 target, when selected, then both words use the same
+  condition, including values whose low and high words differ.
+- Given a size objective, an early CPU, a missing cost model, or disabled optimization, when
+  selected, then the original branching choice remains.
+- Given effectful source arms, when the optimizer processes the diamond, then the operations
+  remain conditional; no speculative evaluation is introduced.
+- Given a dialect's existing ABS, SGN or min/max behavior, when optimized and faithful
+  programs are compared, then output remains identical, including signed limits and ties.
 
-## Planned (8086, no `CMOV`)
+## Existing idioms
 
-```asm
-    mov     ax, [x]          ; absolute value, branchless
-    cwd
-    xor     ax, dx
-    sub     ax, dx
-    mov     [x], ax
-```
+The INTEGER `SGN` sequence is `cwd; neg ax; adc dx,dx; mov ax,dx`. It computes -1, 0,
+or +1 even for MININT without a branch or x87 round trip. INTEGER ABS uses
+`cwd; xor ax,dx; sub ax,dx`, preserving the existing MININT behavior.
+The existing integer min/max recognition and canonicalization are retained.
 
-## What it needs
-
-- A **profitability rule**. Branchless is not automatically better: on an 8086 a
-  not-taken branch is nearly free, so the mask arithmetic only wins when the
-  branch is unpredictable or the arms are tiny. This is a cost-model decision
-  ([O0174](O0174-target-cost-models.md)).
-- `CMOVcc` needs a `$CPU 80686` gate — DOSBox does not execute it, so it would
-  be encoding-verified only.
-- The arms must be side-effect-free, since both are evaluated.
+P6 CMOV is encoding-verified rather than executed by DOSBox; keep runtime differential
+coverage on the supported SETcc targets and retain the faithful golden gate.
