@@ -107,6 +107,7 @@ public sealed class ParallelReductionTests {
     var fixture = Build(op, initial: 13);
     var cost = new TargetCost(CpuTier.Pentium, CostObjective.Speed);
 
+    var expected = Evaluate(fixture.Fn);
     Assert.That(MultipleAccumulators.Run(fixture.Fn, cost), Is.EqualTo(1));
     Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
     var header = fixture.Accumulator.Parent!;
@@ -123,6 +124,7 @@ public sealed class ParallelReductionTests {
       Assert.That(update.Operands.OfType<IrPhi>().Intersect(lanes), Is.EqualTo(new[] { lane }));
     }
     Assert.That(MultipleAccumulators.Run(fixture.Fn, cost), Is.Zero);
+    Assert.That(Evaluate(fixture.Fn), Is.EqualTo(expected), "the grouped SSA executes the same width-wrapped fold");
   }
 
   [TestCase(CpuTier.I8086, CostObjective.Speed)]
@@ -154,6 +156,37 @@ public sealed class ParallelReductionTests {
 
     Assert.That(MultipleAccumulators.Run(Build(IrBinaryOp.Add, observeAccumulator: true).Fn, cost), Is.Zero);
     Assert.That(MultipleAccumulators.Run(Build(IrBinaryOp.FAdd, type: IrType.F64).Fn, cost), Is.Zero);
+  }
+
+  [TestCase(32)]
+  [TestCase(64)]
+  [TestCase(1000)]
+  public void Split_GivenWrappingSumAndFinalCounter_ThenBothMatchTheSerialLoop(int trips) {
+    var fixture = Build(IrBinaryOp.Add, trips: trips, initial: 32760);
+    var counter = fixture.Accumulator.Parent!.Phis.First();
+    var exit = fixture.Fn.Blocks.Single(block => block.Label == "exit");
+    var ret = exit.Terminator!;
+    var result = exit.InsertBefore(new IrBinary(IrBinaryOp.Xor, fixture.Accumulator, counter), ret);
+    ret.SetOperand(0, result);
+    var expected = Evaluate(fixture.Fn);
+
+    Assert.That(MultipleAccumulators.Run(fixture.Fn, new TargetCost(CpuTier.P6, CostObjective.Speed)),
+      Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+    Assert.That(Evaluate(fixture.Fn), Is.EqualTo(expected));
+  }
+
+  // Reuse the production integer evaluator instead of building a second interpreter for the test.
+  private static long Evaluate(IrFunction reduction) {
+    var module = new IrModule("reduction-test");
+    module.AddFunction(reduction);
+    var caller = module.AddFunction(new IrFunction("caller", reduction.ReturnType));
+    var block = caller.CreateBlock("entry");
+    var call = block.Append(new IrCall(reduction.ReturnType, reduction, []));
+    var ret = block.Append(new IrRet(call));
+    Assert.That(PureCallEvaluation.Run(module), Is.EqualTo(1));
+    Assert.That(ret.Value, Is.TypeOf<IrConstantInt>());
+    return ((IrConstantInt)ret.Value!).Value;
   }
 
   private static Fixture Build(IrBinaryOp op, IrType? type = null, bool commute = false,
