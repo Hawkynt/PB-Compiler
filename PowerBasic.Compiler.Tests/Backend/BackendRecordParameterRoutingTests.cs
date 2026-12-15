@@ -81,23 +81,45 @@ public sealed class BackendRecordParameterRoutingTests {
     q.a = 2
     q.b = 3
     q.c = 200
-    PRINT Change(4, q, 7)
+    DIM result AS INTEGER
+    result = Change(4, q, 7)
+    PRINT result
     PRINT q.a; q.b; q.c
     Separate q, q
     PRINT q.a; q.b; q.c
     """;
 
-  [TestCase(false)]
-  [TestCase(true)]
-  public void Procedure_GivenByvalRecordParameter_ThenCopyInPreservesTheCallerAndParameterOrder(bool optimize) {
-    var routed = new CodeGenerator(Bind(_BYVAL_SOURCE)) { Optimize = optimize };
+  [TestCase("", false)]
+  [TestCase("", true)]
+  [TestCase("PASCAL ", false)]
+  [TestCase("PASCAL ", true)]
+  public void Procedure_GivenByvalRecordParameter_ThenCopyInPreservesTheCallerAndParameterOrder(
+      string convention, bool optimize) {
+    var source = _BYVAL_SOURCE.Replace("FUNCTION Change(", $"FUNCTION Change {convention}(")
+      .Replace("SUB Separate(", $"SUB Separate {convention}(");
+    var routed = new CodeGenerator(Bind(source)) { Optimize = optimize };
     var image = routed.EmitExecutable();
     Assert.That(routed.Errors, Is.Empty, "routed: " + string.Join("; ", routed.Errors));
-    Assert.That(routed.BackendRoutedNames, Does.Contain("Change").And.Contain("Separate").And.Contain("Bump"));
+    Assert.That(routed.BackendRoutedNames,
+      Does.Contain("main").And.Contain("Change").And.Contain("Separate").And.Contain("Bump"));
 
     var actual = Cpu8086.Run(image);
     Assert.That((actual.Output, actual.ExitCode), Is.EqualTo((
       " 2  3  200 \r\n 227 \r\n 2  3  200 \r\n 2  50  40  3 \r\n 40  3  200 \r\n", 0)));
   }
 
+  [TestCase("CDECL")]
+  [TestCase("STDCALL")]
+  public void Procedure_GivenForeignByvalRecordConvention_ThenRoutingDoesNotAssumeCopyIn(string convention) {
+    var model = Bind($"""
+      TYPE T
+        a AS INTEGER
+      END TYPE
+      SUB S {{convention}} (BYVAL p AS T)
+        PRINT p.a
+      END SUB
+      """);
+    Assert.That(CodeGenerator.BackendFilterReason(model.Procedures["S"]),
+      Is.EqualTo("filter: parameter type outside the routed ABI (TYPE)"));
+  }
 }
