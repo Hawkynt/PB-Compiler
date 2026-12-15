@@ -6,7 +6,7 @@
 | **Stage** | IR middle end, before SSA promotion |
 | **Source** | `Ir/Passes/StringSelfAssignment.cs`, `Ir/Passes/Mem2Reg.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/StringSelfAssignmentTests.cs`, `tests/diff/STRSELF.BAS` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/StringSelfAssignmentTests.cs`, `tests/diff/common/STRSELF.BAS` |
 | **Related** | [O0015](O0015-udt-zero-cost.md), [O0009](O0009-string-temp-economy.md), [O0178](O0178-empty-string-simplification.md) |
 
 ## Contract
@@ -55,7 +55,10 @@ PRINT s$
 ```
 
 The equality prints "equal", followed by "hello"; the self-assignment itself
-does nothing. The same applies to empty strings and strings containing NUL.
+does nothing. The same applies to empty strings and strings containing NUL. The shared
+portable differential fixture runs in both explicit optimizer modes against
+every configured vintage dialect oracle; the execution tests also enumerate
+every advertised dialect, including those without a staged oracle.
 
 ## Reference
 

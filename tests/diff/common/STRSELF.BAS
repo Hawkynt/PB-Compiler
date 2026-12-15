@@ -11,5 +11,8 @@
 110 S$ = "new"
 120 PRINT #1, T$
 130 PRINT #1, S$
-140 CLOSE #1
-150 END
+140 S$ = CHR$(0) + "x"
+150 S$ = S$
+160 IF LEN(S$) = 2 THEN PRINT #1, "nul"
+170 CLOSE #1
+180 SYSTEM
