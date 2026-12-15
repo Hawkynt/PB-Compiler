@@ -28,6 +28,32 @@ public sealed class TargetCostTests {
     });
   }
 
+  [TestCase(0, 64, false, 0)]
+  [TestCase(7, 64, false, 0)]
+  [TestCase(8, 8, false, 8)]
+  [TestCase(8, 64, false, 16)]
+  [TestCase(20, 64, false, 32)]
+  [TestCase(24, 64, false, 16)]
+  [TestCase(64, 32, false, 32)]
+  [TestCase(64, 64, false, 64)]
+  [TestCase(31, 64, true, 0)]
+  [TestCase(32, 64, true, 32)]
+  [TestCase(63, 64, true, 16)]
+  [TestCase(64, 64, true, 64)]
+  [TestCase(64, 0, false, 0)]
+  [TestCase(int.MaxValue, 64, false, 64)]
+  public void ChoosePackedIntegerWidth_GivenTripCountAndLegalWidth_ThenMinimizesCost(
+      int trips, int maximumBytes, bool checkedLoop, int expected) {
+    Assert.That(Cost(CpuTier.P6, CostObjective.Speed).ChoosePackedIntegerWidth(trips, maximumBytes, checkedLoop),
+      Is.EqualTo(expected));
+  }
+
+  [TestCase(CostObjective.Balanced)]
+  [TestCase(CostObjective.Size)]
+  public void ChoosePackedIntegerWidth_GivenNonSpeedObjective_ThenKeepsScalar(CostObjective objective) {
+    Assert.That(Cost(CpuTier.P6, objective).ChoosePackedIntegerWidth(128, 64, checkedLoop: false), Is.Zero);
+  }
+
   [TestCase(CpuTier.I8086, 16, 3, 4)]
   [TestCase(CpuTier.I80286, 16, 4, 6)]
   [TestCase(CpuTier.I80386, 32, 4, 8)]

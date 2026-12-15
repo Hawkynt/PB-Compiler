@@ -57,6 +57,10 @@ doc opens with:
   is owned by `IIrCallCostModel`/`TargetCost`. Targetless callers use
   `IrDefaultCallCostModel`, which deliberately preserves that same threshold.
 
+- `ChoosePackedIntegerWidth(tripCount, maximumBytes, checkedLoop)` — O0147's
+  deterministic minimum-cost legal vector width; prices whole vectors, scalar
+  remainder, transitions and vector footprint. Checked loops need two vectors.
+
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
 `PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties

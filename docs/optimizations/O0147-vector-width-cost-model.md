@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for constant-trip packed INTEGER kernels |
+| **Source** | `CodeGen/TargetCost.cs` — `ChoosePackedIntegerWidth`; `Ir/Passes/PackedLoopVectorization.cs`; `Runtime/DosRuntime.Packed.cs` |
+| **Verified by** | `TargetCostTests`, `AutoVectorizeTests`, `O0308ArrayPreflightTests` (wider widths encoding-tested; MMX execution oracle) |
 | **Stage** | Native IR + emitter policy |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0174](O0174-target-cost-models.md), [O0130](O0130-trip-count-versioning.md) |
 
@@ -19,7 +21,7 @@ transitions when an XMM or wider register is available.
 **Must:** Price each candidate with a deterministic relative cost, not a claim
 of measured cycles. For width 8/16/32/64 bytes respectively, use a fixed
 transition/setup charge of 4/0/5/10 and a whole-vector cost of 7/7/8/10.
-The latter includes the increasing footprint of the one live vector register;
+The latter includes the increasing footprint of the vector working set;
 the 64-byte setup charge also models potential frequency effects. Charge five
 units per scalar remainder element. Minimize
 `setup + floor(trips / lanes) * vectorCost + (trips % lanes) * 5`,
@@ -35,8 +37,9 @@ trim unused width variants from optimized executables.
 when the target model can identify them.
 
 **Won't:** Add runtime CPU detection, variable-trip versioning or new loop
-shapes. The current kernels hold only one vector temporary and have no vector
-spills; the footprint charge is a conservative proxy, not a spill estimator.
+shapes. The current kernels have no vector spills: one live result register plus a
+second unaligned-load scratch for legacy SSE2. The footprint charge is a
+conservative proxy, not a spill estimator.
 
 ## Observable behavior
 

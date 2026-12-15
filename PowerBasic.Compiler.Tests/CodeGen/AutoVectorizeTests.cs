@@ -113,10 +113,10 @@ public sealed class AutoVectorizeTests {
   }
 
   [TestCase("AVX512BW", 20, 32)]
-  [TestCase("AVX512BW", 8, 16)]
+  [TestCase("AVX512BW", 12, 16)]
   [TestCase("AVX512BW", 64, 64)]
   [TestCase("AVX512F", 64, 32)]
-  [TestCase("AVX2", 8, 16)]
+  [TestCase("AVX2", 12, 16)]
   [TestCase("AVX512BW", 4, 0)]
   public void Compile_GivenTripCountAndIsa_ThenEmitsOnlyChosenWidth(string feature, int trips, int width) {
     var image = Compile(Loop($"$CPU 80586 {feature}\n$OPTIMIZE SPEED", n: trips));
@@ -124,6 +124,8 @@ public sealed class AutoVectorizeTests {
       Assert.That(Count(image, 0x66, 0x0F, 0xFD) > 0, Is.EqualTo(width == 16), "XMM");
       Assert.That(Count(image, 0xC5, 0xFD, 0xFD) > 0, Is.EqualTo(width == 32), "YMM");
       Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD) > 0, Is.EqualTo(width == 64), "ZMM");
+      if (width >= 32)
+        Assert.That(Count(image, 0xC5, 0xF8, 0x77), Is.GreaterThan(0), "AVX cleanup");
     });
   }
 

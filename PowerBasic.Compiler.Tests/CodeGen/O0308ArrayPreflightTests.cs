@@ -106,12 +106,13 @@ public sealed class O0308ArrayPreflightTests {
   }
 
   [Test]
-  public void Compile_GivenAvx512Loop_ThenRequiresTwoFullVectors() {
+  public void Compile_GivenAvx512Loop_ThenSelectedWidthRequiresTwoFullVectors() {
     var oneVectorAndTail = Compile(Loop("AVX512BW", 63, "+"));
     var twoVectors = Compile(Loop("AVX512BW", 64, "+"));
 
     Assert.Multiple(() => {
       Assert.That(Count(oneVectorAndTail, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.EqualTo(0));
+      Assert.That(Count(oneVectorAndTail, 0x66, 0x0F, 0xFD), Is.GreaterThan(0), "narrower checked kernel");
       Assert.That(Count(twoVectors, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0));
     });
   }
