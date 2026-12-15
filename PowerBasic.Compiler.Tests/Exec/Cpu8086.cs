@@ -166,6 +166,9 @@ public sealed partial class Cpu8086 {
   /// </summary>
   public long ExecutedInstructions { get; private set; }
 
+  /// <summary>Executed 80386 near conditional jumps (0F 80..8F), counted at opcode boundaries.</summary>
+  public long ExecutedNearConditionalJumps { get; private set; }
+
   /// <summary>
   /// Count software INT 10h calls separately. One emulator interrupt
   /// dispatch does not include real BIOS firmware instructions.
@@ -1546,6 +1549,7 @@ public sealed partial class Cpu8086 {
     var opcode = this.Fetch();
     switch (opcode) {
       case >= 0x80 and <= 0x8F: {                       // Jcc rel16
+        ++this.ExecutedNearConditionalJumps;
         var delta = (short)this.FetchWord();
         if (this.Condition(opcode - 0x80))
           this._ip = (ushort)(this._ip + delta);
