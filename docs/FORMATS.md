@@ -44,14 +44,16 @@ relocation remains. `$LINK` therefore requires EXE output.
 | | u16 relocation count, then per fixup: u32 site offset, u8 type (0=near target offset, 1=data offset, 2=segment base, 3=import near call, 4=import absolute offset), u16 target (import index for types 3/4, else reserved 0) |
 | | **v2:** u16 fragment count, then per fragment: function (string), i32 stable block id, u32 original code offset, u32 encoded length, u32 body length, u8 control kind, i32 primary target block id, i32 secondary target block id, u8 x86 condition nibble, u16 successor count, then i32 successor ids |
 | | **v2:** u32 internal-relative count, then per record: u32 instruction offset, u8 encoded length, u8 kind (0=CALL, 1=JMP, 2=Jcc), u8 x86 condition nibble, u32 target code offset |
-| | **v3:** u32 semantic IR length, then that many bytes of an `IrUnitFile` summary |
+| | **v3:** u32 semantic IR length, then that many bytes of an `IrUnitFile` payload |
 
 Version 1 ends after the ordinary relocation table. A v1 unit therefore reads
 with empty fragment/internal-relative collections and links exactly as before.
 The magic remains `PBU1`; compatibility is carried by the explicit version
 field rather than by multiplying magic strings. Version 3 is written only when a
-semantic summary is present; its length is bounded to 64 MiB. Version 1 and 2
-have no summary. PBL member lengths include the optional payload; its TOC and
+semantic payload is present; its length is bounded to 64 MiB. A complete
+unit payload retains the synthetic `main` as a completeness marker (never
+executed in the linked program); a partial payload describes independent leaves.
+Versions 1 and 2 have no payload. PBL member lengths include the optional payload; its TOC and
 version do not change. Native relocations and exports remain the binary ABI.
 
 Fixup semantics (all persisted sites are 16-bit words inside the code image):

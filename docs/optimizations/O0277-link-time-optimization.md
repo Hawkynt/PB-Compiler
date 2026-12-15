@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — flat targets link persisted IR; DOS PBU3/PBL support semantic leaf inlining, with whole-program ownership of DOS unit code and storage still open |
+| **Status** | ✅ Implemented — persisted IR is merged before optimization on flat targets and compatible closed DOS PBU/PBL graphs; native fallback preserves opaque inputs |
 | **Stage** | Linker |
-| **IR** | ✅ `Ir/IrModuleLinker.cs` — thin-links separately lowered `IrModule`s before the middle-end: BASIC declarations/definitions resolve to one symbol, module-private globals remain distinct, bodies are deep-cloned through `IrCloner`, and signature/duplicate-definition/runtime-dialect conflicts are rejected. The resulting module is an ordinary whole-program IR, so the existing IPCP, inliner, read-only/global localization and `GlobalDce` passes work across former unit boundaries. `IrModuleLinkerTests` covers cross-module constant propagation + dead-code removal, global isolation and malformed links. Flat targets already persist their IR through `IrUnitFile`. DOS uses `IrLinkTimeInlining`, `PbuFile` and `CodeGenerator.LinkTimeOptimization.cs` for independent integer leaves; `PbuPblTests` and `RoutedUnitTests` cover the container and native/optimized links. |
+| **IR** | ✅ `Ir/IrModuleLinker.cs` — thin-links separately lowered `IrModule`s before the middle-end: BASIC declarations/definitions resolve to one symbol, module-private globals remain distinct, bodies are deep-cloned through `IrCloner`, and signature/duplicate-definition/runtime-dialect conflicts are rejected. The resulting module is an ordinary whole-program IR, so the existing IPCP, inliner, read-only/global localization and `GlobalDce` passes work across former unit boundaries. `IrModuleLinkerTests` covers cross-module constant propagation + dead-code removal, global isolation and malformed links. Flat targets already persist their IR through `IrUnitFile`. DOS uses `Ir/DosIrLink.cs`, `CodeGen/CodeGenerator.ClosedLink.cs`, `CodeGen/CodeGenerator.LinkTimeOptimization.cs`, `IrLinkTimeInlining` and `PbuFile` for closed graphs and mixed native links. `PbuPblTests`, `IrUnitFileTests` and `RoutedUnitTests` cover persistence, transitive archive selection, isolated private storage, dead code/data, private calling conventions and native/optimized output equivalence. |
 | **Related** | [O0022](O0022-dead-procedure-elimination.md), [O0023](O0023-dead-global-elimination.md), [O0018](O0018-interprocedural-constant-propagation.md), [docs/LINKER.md](../LINKER.md) |
 
 ## The idea
@@ -25,10 +25,12 @@ lowered modules are available in memory, `IrModuleLinker` resolves their functio
 symbols into one canonical graph and clones the bodies/globals into a fresh,
 verified `IrModule`. No optimization is duplicated in the linker — the normal
 module passes simply see a whole program and become inter-module automatically.
-DOS units now also carry an optional pre-optimization integer leaf summary.
-A normal `$LINK` compile can inline these bodies without changing the original
-native entry points. Reconstructing the full graph and giving the DOS emitter
-ownership of all participating units' private storage remains open.
+DOS units carry optional pre-optimization IR alongside their native image.
+When all participating units can be reconstructed, `$LINK` merges their IR and
+runs the ordinary module pipeline with procedure ABI ownership. The DOS emitter
+then emits the single optimized graph, without appending the original native
+copies. Mixed links can still inline independent leaves while retaining native
+entry points.
 
 ## Applies to
 
@@ -58,17 +60,16 @@ PRINT Scale%(3, 4)           ' eligible for semantic leaf inlining
 - **Must:** preserve native code, data, exports, imports and fixups for binary and
   foreign consumers; retain the ability to read PBU versions 1 and 2. Version 3
   appends a length-prefixed optional pre-optimization `IrUnitFile` summary
-  of supported leaves (after private scalar slot promotion).
+  of a complete compatible unit or supported independent leaves.
   PBL's existing member framing carries the payload without a library version change.
 - **Must:** optimization off, opaque inputs and unsupported semantic imports retain
   native linking; no ABI changes or duplicate storage between native and IR bodies.
 - **Must:** check symbol identity, canonical signature and runtime dialect before
   using a semantic body. Do not optimize across ambiguous or foreign providers.
-- **Should:** initially import only independent scalar integer leaf bodies with no
-  observable storage, runtime calls or assembly. Inline them into eligible main
-  callers using the existing inliner; retain the original native entry points.
-- **Could:** extend to mutually dependent units, private globals and ABI ownership
-  once all participating objects can be re-emitted together.
+- **Should:** import independent scalar integer leaf bodies with no observable
+  storage, runtime calls or assembly in mixed links; retain native entry points.
+- **Should:** re-emit complete compatible participating units together, allowing
+  interprocedural optimization across their former boundaries.
 - **Won't:** optimize through foreign machine code or change its calling convention.
 
 ### Observable scenarios
@@ -80,8 +81,8 @@ PRINT Scale%(3, 4)           ' eligible for semantic leaf inlining
 - Given an eligible separately compiled leaf, when linked with optimization on,
   then its body can be substituted into its caller and output remains identical
   to a native-only link. With optimization off the native call remains.
-- Given a body that uses module storage or has an incompatible signature or
-  runtime dialect, when linked, then the normal native linker remains authoritative.
+- Given a body with unsupported storage, an incompatible signature or runtime
+  dialect, when linked, then the normal native linker remains authoritative.
 
 The design follows the fat-object concept described in the
 [GCC optimization options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)
@@ -120,3 +121,10 @@ optimized main links the units (directly or through an archive), then their
 calls share one optimizer graph, their cells remain distinct, unreferenced
 unit definitions are absent, and the output matches the native link. With the
 optimizer off, the native link remains authoritative.
+
+The closed DOS path deliberately declines opaque assembly, escaped procedure
+addresses, indirect calls and storage requiring unsupported layout semantics
+(such as DATA and dynamic-array descriptors). This is an eligibility boundary,
+not a requirement to recompile an otherwise linkable legacy unit. Full genuine
+compiler oracle comparison across all dialects and both optimizer settings is
+an independent validation gate.
