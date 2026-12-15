@@ -54,4 +54,58 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
   }
+
+  // The expected result is calculated from the original sequential array updates, not from either
+  // compiled image. Both modes must agree byte-for-byte, including the dialect's output formatting.
+  private const string _libraryProgram = """
+    10 DIM A%(12), B%(12)
+    20 FOR I% = 0 TO 11
+    30 A%(I%) = I% + 1
+    40 NEXT I%
+    50 FOR I% = 0 TO 11
+    60 B%(I%) = A%(I%)
+    70 NEXT I%
+    80 FOR I% = 0 TO 9
+    90 A%(I%) = A%(I% + 2)
+    100 NEXT I%
+    110 FOR I% = 9 TO 0 STEP -1
+    120 B%(I% + 2) = B%(I%)
+    130 NEXT I%
+    140 F% = 0
+    150 FOR I% = 0 TO 11
+    160 IF A%(I%) = 9 THEN F% = I%
+    170 NEXT I%
+    180 P% = 3
+    190 FOR I% = 1 TO 16
+    200 P% = P% * (-1)
+    210 NEXT I%
+    220 IF A%(0) = 3 AND A%(9) = 12 AND B%(2) = 1 AND B%(11) = 10 AND F% = 6 AND P% = 3 THEN 250
+    230 PRINT "FAIL"
+    240 END
+    250 PRINT "OK"
+    260 END
+    """;
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenLibraryIdioms_WhenOptimizedOrNot_ThenObservableOutputMatches(Dialect dialect) {
+    var model = Binder.Bind(
+      Parser.Parse(Lexer.Tokenize(_libraryProgram, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+
+    var plain = new CodeGenerator(model) { Optimize = false };
+    var plainImage = plain.EmitExecutable();
+    Assert.That(plain.Errors, Is.Empty, "plain: " + string.Join("; ", plain.Errors));
+    var optimized = new CodeGenerator(model) { Optimize = true };
+    var optimizedImage = optimized.EmitExecutable();
+    Assert.That(optimized.Errors, Is.Empty, "optimized: " + string.Join("; ", optimized.Errors));
+
+    var expected = Cpu8086.Run(plainImage);
+    var actual = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(expected.ExitCode, Is.Zero);
+      Assert.That(actual.ExitCode, Is.Zero);
+      Assert.That(expected.Output.Trim(), Is.EqualTo("OK"));
+      Assert.That(actual.Output, Is.EqualTo(expected.Output));
+    });
+  }
 }
