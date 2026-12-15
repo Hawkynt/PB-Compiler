@@ -175,7 +175,7 @@ public static class PackedLoopVectorization {
     var arrayRight = right is not null && ReferenceEquals(right.Parent, body);
     if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left)
           && !(arrayRight && ReferenceEquals(load, right)))
-        || left.Type != operation.Type || operation.Right.Type != operation.Type
+        || !left.Type.SameStorage(operation.Type) || !operation.Right.Type.SameStorage(operation.Type)
         || right?.IsDeviceRead == true)
       return null;
     var elementBytes = operation.Type.Bits / 8;
@@ -282,6 +282,12 @@ public static class PackedLoopVectorization {
     if (value is IrBinary { Type: { IsInteger: true, Bits: 8 or 16 or 32 } } binary
         && KernelFor(binary.Op, binary.Type.Bits) is { } kernel)
       return new(binary.Lhs, binary.Rhs, binary.Type, kernel);
+    // BASIC promotes byte arithmetic before truncating to byte storage. The low bits of these
+    // wrap operations are independent of sign/zero extension, so recognize the narrow lane.
+    if (value is IrCast { Op: IrCastOp.Trunc, Type: { IsInteger: true, Bits: 8 },
+          Value: IrBinary wide } truncation && KernelFor(wide.Op, 8) is { } narrowKernel
+        && ByteLoad(wide.Lhs) is { } narrowLeft && ByteLoad(wide.Rhs) is { } narrowRight)
+      return new(narrowLeft, narrowRight, truncation.Type, narrowKernel);
     if (value is not IrSelect { Type: { IsInteger: true, Signed: true, Bits: 16 },
           Condition: IrCmp compare } select
         || compare.Pred is not (IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle)
@@ -294,6 +300,13 @@ public static class PackedLoopVectorization {
     var maximum = forward == (compare.Pred is IrCmpPred.Sgt or IrCmpPred.Sge);
     return new(compare.Lhs, compare.Rhs, select.Type, maximum ? "rt_packed16_max" : "rt_packed16_min", true);
   }
+
+  private static IrLoad? ByteLoad(IrValue value) => value switch {
+    IrLoad { Type: { IsInteger: true, Bits: 8 } } load => load,
+    IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt,
+      Value: IrLoad { Type: { IsInteger: true, Bits: 8 } } load } => load,
+    _ => null,
+  };
 
   private sealed record Reduction(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Body,
     IrBasicBlock Exit, IrPhi Counter, IrPhi Accumulator, IrValue Seed, long Trip, long ExitValue,
