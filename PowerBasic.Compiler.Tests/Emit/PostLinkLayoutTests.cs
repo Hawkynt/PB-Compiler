@@ -177,6 +177,37 @@ public sealed class PostLinkLayoutTests {
     Assert.That(linker.Link(DiamondUnit()).Code, Is.EqualTo(baseline.Code));
   }
 
+  [Test]
+  public void Capture_GivenNativeBinarySamples_ThenAttributesLittleEndianInstructionPointers() {
+    var baseline = new Linker().Link(DiamondUnit());
+    var capture = BinaryCapture(baseline, 4, [6, 0, 6, 0]);
+    var profile = DosSampleCapture.Read(capture).Attribute(baseline);
+    Assert.That(profile.BlockCounts[new("Work", 2)], Is.EqualTo(2));
+  }
+
+  [TestCase(3, 3)]
+  [TestCase(8194, 0)]
+  [TestCase(4, 2)]
+  [TestCase(2, 4)]
+  public void Capture_GivenInvalidNativeLength_ThenRejects(int declared, int actual) {
+    var baseline = new Linker().Link(DiamondUnit());
+    using var capture = BinaryCapture(baseline, (ushort)declared, new byte[actual]);
+    Assert.Throws<InvalidDataException>(() => DosSampleCapture.Read(capture));
+  }
+
+  private static MemoryStream BinaryCapture(LinkedImage baseline, ushort byteCount, byte[] payload) {
+    var stream = new MemoryStream();
+    using (var writer = new BinaryWriter(stream, System.Text.Encoding.ASCII, leaveOpen: true)) {
+      writer.Write("PBCSMP2\0"u8);
+      writer.Write(Convert.FromHexString(DosSampleCapture.Fingerprint(baseline)));
+      writer.Write((ushort)0x1234);
+      writer.Write(byteCount);
+      writer.Write(payload);
+    }
+    stream.Position = 0;
+    return stream;
+  }
+
   private static PbuFile DiamondUnit() {
     var unit = new PbuFile { Name = "DIAMOND" };
     unit.Code = [0x90, 0x74, 0x03, 0x91, 0xEB, 0x01, 0x92, 0xC3];
