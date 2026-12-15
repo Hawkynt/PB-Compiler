@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial (scheduling core implemented; production loop expansion pending O0128) |
+| **Source** | `Backend/ModuloScheduler.cs`, `CodeGen/TargetCost.cs` |
+| **Tests** | `Backend/ModuloSchedulerTests.cs` |
 | **Stage** | Scheduler |
 | **Related** | [O0128](O0128-software-pipelining.md), [O0175](O0175-critical-path-scheduling.md), [O0174](O0174-target-cost-models.md) |
 | **Split from** | [O0128](O0128-software-pipelining.md) |
@@ -80,3 +82,20 @@ LLVM's Apache-2.0-with-LLVM-exceptions MachinePipeliner is a reference for the
 separation between scheduling and expansion. The small bounded constraint
 solver here is independently derived from the mathematical constraints; no
 upstream implementation code is reused.
+
+## Current implementation
+
+`ModuloScheduler.TrySchedule` consumes explicit operations, dependence edges and
+resource capacities. It starts at the resource lower bound, rejects positive
+recurrence cycles, assigns modulo phases with a reservation table, and solves
+integer stage difference constraints. It reports cycle offsets and conservative
+value version counts without modifying the input graph. `ModuloOperation.For`
+and `ModuloResourceModel.For` derive representative costs from `TargetCost`.
+The search is limited to 32 operations, 256 cycles of II, 1024 edges and a bounded
+number of search nodes; larger graphs decline. It does not claim optimality
+when the search budget is exhausted. Data edge latency must cover the producer's
+result latency; effect edges can instead express only ordering constraints.
+
+The tests verify the scheduling constraints on constructed graphs. Production
+loop recognition, legality proofs, register allocation and emission are not
+wired in: no emitted-code improvement or all-dialect oracle run is claimed.
