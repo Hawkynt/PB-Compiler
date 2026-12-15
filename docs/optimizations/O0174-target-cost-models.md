@@ -43,7 +43,8 @@ doc opens with:
   under a size objective. Backs O0094/O0108/O0248.
 - `SubRegisterPackingProfitable` — true below the P6, false on it (the
   partial-register merge stall). Backs O0058.
-- `MacroFusionMatters` — true from the Pentium, false earlier. Backs O0109.
+- `MacroFusionMatters` / `CanMacroFuse` — Core-era ISA feature proxy under SPEED;
+  distinguishes eligible compare/test forms and condition codes. Consumed by O0109.
 - `Mul16Cycles`/`Div16Cycles`/`ShiftAddCycles` — the latencies that price the
   multiply/divide-decomposition rewrites (O0078/O0056) per tier.
 - `X87MultiplyCycles`/`X87DivideCycles` and `PreferReciprocalReuse(type, count)` —
@@ -58,14 +59,13 @@ doc opens with:
   `IrDefaultCallCostModel`, which deliberately preserves that same threshold.
 
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
-`PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
+`PreferShiftAddMultiply`, `PreferReciprocalReuse`, `CanMacroFuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties
 feed the reciprocal query internally rather than being second pass-level policy
 entry points. Other answers below remain ready for their planned consumers.
 
 Read the "backs O00xx" lines above as *what each answer is for*, not as wiring that
-necessarily exists — the passes they name (O0058's sub-register packing, O0109's
-fusion placement, the branchless halves of O0094/O0108/O0248, the partial-unroll
+necessarily exists — the passes they name (O0058's sub-register packing, the branchless halves of O0094/O0108/O0248, the partial-unroll
 factor of O0129) bring their own consumer when they land. The model is not the
 blocker it is sometimes taken for: it is built, tested (`TargetCostTests`) and
 ready.
