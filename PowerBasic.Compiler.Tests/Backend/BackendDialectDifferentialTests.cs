@@ -81,4 +81,40 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenWordConditionals_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 DIM A%(11), B%(11), C%(11)
+      20 N% = 7
+      30 FOR I% = 1 TO 11
+      40 A%(I%) = I% - 6
+      50 B%(I%) = 6 - I%
+      60 NEXT I%
+      70 FOR I% = 1 TO 11
+      80 IF A%(I%) > B%(I%) THEN C%(I%) = A%(I%) ELSE C%(I%) = B%(I%)
+      90 IF A%(I%) < 0 THEN A%(I%) = -A%(I%)
+      100 IF A%(I%) = 2 THEN N% = N% + 1
+      110 NEXT I%
+      120 FOR I% = 1 TO 11
+      130 PRINT A%(I%); C%(I%)
+      140 NEXT I%
+      150 PRINT N%
+      160 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Does.EndWith("9"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
 }
