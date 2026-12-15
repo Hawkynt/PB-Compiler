@@ -55,6 +55,40 @@ public sealed class BackendDialectDifferentialTests {
     });
   }
 
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  public void Run_GivenRecursiveArguments_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      DECLARE FUNCTION Fact&(BYVAL n&)
+      PRINT Fact&(5)
+      PRINT Fact&(0)
+      END
+      FUNCTION Fact&(BYVAL n&)
+        IF n& <= 1 THEN
+          Fact& = 1
+        ELSE
+          Fact& = n& * Fact&(n& - 1)
+        END IF
+      END FUNCTION
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "120", "1" }));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
   [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenFixedArray_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
     const string source = """
