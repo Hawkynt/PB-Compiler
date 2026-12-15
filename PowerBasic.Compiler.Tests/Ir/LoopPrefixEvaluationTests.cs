@@ -1,5 +1,10 @@
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -75,5 +80,58 @@ public sealed class LoopPrefixEvaluationTests {
     Assert.That(fn.Blocks, Is.EqualTo(blocks));
     Assert.That(counter.Users, Is.EqualTo(users));
     Assert.That(acc.Users, Is.EqualTo(accumulatorUsers));
+  }
+
+  [Test]
+  public void GivenEveryPrefixLength_WhenRendered_ThenOutputMatchesUnoptimizedBasicByteForByte() {
+    const string source = """
+      DECLARE SUB Emit(BYVAL n AS INTEGER)
+      CALL Emit(-1)
+      CALL Emit(0)
+      CALL Emit(1)
+      CALL Emit(2)
+      CALL Emit(3)
+      CALL Emit(4)
+      CALL Emit(5)
+      CALL Emit(6)
+      END
+      SUB Emit(BYVAL n AS INTEGER)
+        DIM i AS INTEGER
+        DIM s AS INTEGER
+        s = 1
+        FOR i = 1 TO n
+          s = s * i
+        NEXT i
+        PRINT s; i
+      END SUB
+      """;
+    var module = IrLowering.TryLowerModule(Bind(source), out var why);
+    Assert.That(module, Is.Not.Null, why);
+    var emit = module!.Functions.Single(f => f.Name.Equals("Emit", StringComparison.OrdinalIgnoreCase));
+    Mem2Reg.Run(emit);
+    IntegerRecovery.Run(emit);
+    Dce.Run(emit);
+
+    Assert.That(LoopUnroll.RunPrefixEvaluation(emit), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(emit), Is.Empty);
+    var rendered = IrBasicWriter.Write(module);
+    var expected = Run(source, optimize: false);
+    Assert.That(Run(rendered, optimize: false), Is.EqualTo(expected));
+    Assert.That(Run(rendered, optimize: true), Is.EqualTo(expected));
+    Assert.That(Run(source, optimize: true), Is.EqualTo(expected));
+  }
+
+  private static SemanticModel Bind(string source) {
+    var model = Binder.Bind(
+      Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    return model;
+  }
+
+  private static string Run(string source, bool optimize) {
+    var cg = new CodeGenerator(Bind(source)) { Optimize = optimize };
+    var image = cg.EmitExecutable();
+    Assert.That(cg.Errors, Is.Empty, string.Join("; ", cg.Errors));
+    return Cpu8086.Run(image).Output;
   }
 }
