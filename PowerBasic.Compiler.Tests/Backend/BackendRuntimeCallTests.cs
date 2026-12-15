@@ -656,6 +656,84 @@ public sealed class BackendRuntimeCallTests {
     Assert.That(physicalDestinations, Does.Contain(Reg.CX));
   }
 
+  [TestCase("A AS INTEGER", true, "rt_memcmp_words")]
+  [TestCase("A AS INTEGER", false, "rt_memcmp")]
+  [TestCase("A AS BYTE", true, "rt_memcmp")]
+  [TestCase("A AS STRING", true, "rt_memcmp")]
+  [TestCase("A AS STRING * 4", true, "rt_memcmp_words")]
+  public void Select_GivenRecordLayoutAndOptimization_ThenUsesTheEligibleCompareKernel(
+      string field, bool optimize, string expected) {
+    var module = IrLowering.TryLowerModule(Bind($"""
+      TYPE RecordValue
+        {field}
+      END TYPE
+      DIM a AS RecordValue, b AS RecordValue
+      PRINT a = b
+      PRINT a <> b
+      END
+      """));
+    Assert.That(module, Is.Not.Null);
+    var main = module!.Functions.Single(fn => fn.Name == "main");
+    var selected = InstructionSelector.TrySelect(main, out var reason, new SelectionTarget(Optimize: optimize));
+    Assert.That(selected, Is.Not.Null, reason);
+    var compares = selected!.AllInstructions.Where(i => i.Opcode == MOpcode.Call)
+      .Select(i => ((MOperand.LabelRef)i.Operands[0]).Name)
+      .Where(name => name is "rt_memcmp" or "rt_memcmp_words");
+    Assert.That(compares, Is.EqualTo(new[] { expected, expected }));
+  }
+
+  [Test]
+  public void Select_GivenNestedHandleArray_ThenKeepsTheByteKernel() {
+    var module = IrLowering.TryLowerModule(Bind("""
+      TYPE Inner
+        Text AS STRING
+      END TYPE
+      TYPE Outer
+        Items(1 TO 2) AS Inner
+      END TYPE
+      DIM a AS Outer, b AS Outer
+      PRINT a = b
+      END
+      """));
+    Assert.That(module, Is.Not.Null);
+    var selected = InstructionSelector.TrySelect(module!.Functions.Single(fn => fn.Name == "main"),
+      out var reason, new SelectionTarget(Optimize: true));
+    Assert.That(selected, Is.Not.Null, reason);
+    Assert.That(selected!.AllInstructions, Has.Some.Matches<MInstr>(i => i.Opcode == MOpcode.Call
+      && i.Operands is [MOperand.LabelRef { Name: "rt_memcmp" }]));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenEvenRecords_WhenFirstOrLastByteDiffers_ThenEqualityAndInequalityAgree(bool optimize) {
+    var (generator, output) = Execute("""
+      TYPE FourBytes
+        A AS BYTE
+        B AS BYTE
+        C AS BYTE
+        D AS BYTE
+      END TYPE
+      DIM leftValue AS FourBytes, rightValue AS FourBytes
+      leftValue.A = 2
+      rightValue.A = 2
+      PRINT leftValue = rightValue
+      rightValue.A = 1
+      rightValue.B = 255
+      PRINT leftValue = rightValue
+      PRINT leftValue <> rightValue
+      rightValue.A = 2
+      rightValue.B = 0
+      rightValue.D = 255
+      PRINT leftValue = rightValue
+      PRINT leftValue <> rightValue
+      rightValue.D = 0
+      PRINT leftValue <> rightValue
+      END
+      """, optimize);
+    Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+    Assert.That(output.Trim().Replace("\r\n", "|").Replace(" ", ""), Is.EqualTo("-1|0|-1|0|-1|0"));
+  }
+
   [TestCase(false)]
   [TestCase(true)]
   public void Execute_GivenWholeUdtComparison_ThenEqualAndUnequalAreBothTrue(bool optimize) {
