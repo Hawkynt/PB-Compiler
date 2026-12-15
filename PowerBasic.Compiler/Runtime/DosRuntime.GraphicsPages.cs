@@ -36,7 +36,7 @@ public sealed partial class DosRuntime {
   }
 
   private void EmitGraphicsPages(Assembler asm) {
-    asm.MarkLabel("rt_screen_pages"); // AX=active, DX=visual (-1 retains selection).
+    asm.MarkLabel("rt_screen_pages"); // AX=active, DX=visual, CX=presence bits.
     var activeValid = asm.DefineLabel();
     var visualValid = asm.DefineLabel();
     var keepActive = asm.DefineLabel();
@@ -47,23 +47,25 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.BX);
     asm.Push(Reg.CX);
     asm.Push(Reg.DX);
+    asm.Push(Reg.SI);
+    asm.Mov(Reg.SI, Reg.CX);
     EmitGraphicsPageLimit(asm);
-    asm.Cmp(Reg.AX, (Imm)0xFFFF);
-    asm.Je(activeValid);
+    asm.Test(Reg.SI, (Imm)1);
+    asm.Jz(activeValid);
     asm.Cmp(Reg.AX, Reg.CX);
     asm.Ja(invalid);
     asm.MarkLabel(activeValid);
-    asm.Cmp(Reg.DX, (Imm)0xFFFF);
-    asm.Je(visualValid);
+    asm.Test(Reg.SI, (Imm)2);
+    asm.Jz(visualValid);
     asm.Cmp(Reg.DX, Reg.CX);
     asm.Ja(invalid);
     asm.MarkLabel(visualValid);
-    asm.Cmp(Reg.AX, (Imm)0xFFFF);
-    asm.Je(keepActive);
+    asm.Test(Reg.SI, (Imm)1);
+    asm.Jz(keepActive);
     asm.Mov(Mem.Byte(asm.Lbl("rt_graphics_page")), Reg.AL);
     asm.MarkLabel(keepActive);
-    asm.Cmp(Reg.DX, (Imm)0xFFFF);
-    asm.Je(keepVisual);
+    asm.Test(Reg.SI, (Imm)2);
+    asm.Jz(keepVisual);
     asm.Mov(Reg.AX, Reg.DX);
     asm.Mov(Reg.AH, (Imm)5);
     asm.Int(0x10);
@@ -74,6 +76,7 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.AX, (Imm)5);
     asm.Call(this.Raise);
     asm.MarkLabel(done);
+    asm.Pop(Reg.SI);
     asm.Pop(Reg.DX);
     asm.Pop(Reg.CX);
     asm.Pop(Reg.BX);

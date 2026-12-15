@@ -1728,10 +1728,12 @@ public sealed partial class IrLowering {
           this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_mode", IrType.Void, IrType.I16),
             this.GraphicsWord(screenMode));
         if (screen.Arguments.Count > 2) {
-          IrValue Page(int index) => screen.Arguments.Count > index && screen.Arguments[index] is { } page
-            ? this.GraphicsWord(page) : new IrConstantInt(IrType.I16, -1);
-          this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_pages", IrType.Void, IrType.I16, IrType.I16),
-            Page(2), Page(3));
+          bool HasPage(int index) => screen.Arguments.Count > index && screen.Arguments[index] is not null;
+          IrValue Page(int index) => HasPage(index)
+            ? this.GraphicsWord(screen.Arguments[index]!) : new IrConstantInt(IrType.I16, 0);
+          var presence = (HasPage(2) ? 1 : 0) | (HasPage(3) ? 2 : 0);
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_pages", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
+            Page(2), Page(3), new IrConstantInt(IrType.I16, presence));
         }
         break;
       }
