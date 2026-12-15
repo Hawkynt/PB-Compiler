@@ -54,4 +54,39 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenReciprocalSquareRoots_ThenBothOptimizerModesPrintTheSameValues(Dialect dialect) {
+    const string source = """
+      10 A! = 1
+      20 B# = 1
+      30 FOR I% = 1 TO 4
+      40 X% = 8 * (1! / SQR(A!))
+      50 Y% = 8 * (1# / SQR(B#))
+      60 PRINT X%; Y%
+      70 A! = A! * 4
+      80 B# = B# * 4
+      90 NEXT I%
+      100 END
+      """;
+
+    string Execute(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var faithful = Execute(false);
+    var optimized = Execute(true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful), "ordinary optimization must preserve the output byte for byte");
+      Assert.That(faithful.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "8", "8", "4", "4", "2", "2", "1", "1" }));
+    });
+  }
 }
