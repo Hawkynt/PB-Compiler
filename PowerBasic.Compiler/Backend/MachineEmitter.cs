@@ -277,10 +277,10 @@ public sealed class MachineEmitter {
       && !(epilogueBytes <= 4 && MachineOptimizationState.PreferLocalSmallEpilogues(function));
     // A forward near JMP is three bytes even if relaxation is disabled. A backwards short JMP
     // can save one byte over a bare RET n, but only when its already bound target is in range.
-    var lastReturn = share && epilogueBytes > 3
-      ? function.AllInstructions.LastOrDefault(IsOrdinaryReturn)
-      : null;
-    var shared = lastReturn is not null ? asm.DefineLabel() : null;
+    var remainingReturns = share && epilogueBytes > 3
+      ? function.AllInstructions.Count(IsOrdinaryReturn)
+      : 0;
+    var shared = remainingReturns > 1 ? asm.DefineLabel() : null;
     var canShareShort = share && epilogueBytes == 3;
     Label? shortReturn = null;
 
@@ -301,7 +301,7 @@ public sealed class MachineEmitter {
           onReturn(asm);
           continue;
         }
-        if (shared is not null && !ReferenceEquals(instr, lastReturn)) {
+        if (shared is not null && --remainingReturns > 0) {
           asm.Jmp(shared);
           continue;
         }

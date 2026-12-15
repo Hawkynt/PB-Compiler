@@ -72,6 +72,19 @@ public sealed class BackendSharedEpilogueTests {
     Assert.That(code[^2], Is.EqualTo(0xEB), "the third return shares the nearby second return");
   }
 
+  [Test]
+  public void Emit_GivenReusedReturnInstruction_ThenOnlyLastOccurrenceBindsTheTeardown() {
+    var function = Exits(3, true);
+    var ret = function.Blocks[0].Instructions[0];
+    foreach (var block in function.Blocks)
+      block.Instructions[0] = ret;
+    var asm = new Assembler();
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0);
+
+    Assert.That(asm.LabelReferences().Count(), Is.EqualTo(2));
+    Assert.That(asm.ToArray(), Has.Length.EqualTo(13));
+  }
+
   [TestCase(0, 0)]
   [TestCase(2, 2)]
   public void Emit_GivenPrefetchBoundSpeed_ThenOnlyLargeTeardownsShare(int cleanup, int jumps) {
