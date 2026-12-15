@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — native DOS sampling, capture ingestion and post-link relinking implemented; global flow reconstruction remains |
+| **Status** | ✅ Implemented — native DOS sampling, capture ingestion, global edge-flow refinement and post-link relinking |
 | **Stage** | Post-link |
-| **Source** | `Emit/PostLinkLayout.cs`, `Emit/DosSampleCapture.cs`, `Emit/DosSampleLauncher.cs`, `pbc/Driver.cs` |
-| **Verified by** | `PostLinkLayoutTests`, `DosSampleLauncherTests`, `DosSampleRunnerTests`, `SampleProfileTests` |
+| **Source** | `Emit/PostLinkLayout.cs`, `Emit/PostLinkFlowInference.cs`, `Emit/DosSampleCapture.cs`, `Emit/DosSampleLauncher.cs`, `pbc/Driver.cs` |
+| **Verified by** | `PostLinkLayoutTests`, `PostLinkFlowInferenceTests`, `DosSampleLauncherTests`, `DosSampleRunnerTests`, `SampleProfileTests` |
 | **Related** | [O0276](O0276-post-link-optimization.md), [O0268](O0268-profile-collection.md), [O0404](O0404-stale-profile-matching.md) |
 
 ## The idea
@@ -43,32 +43,28 @@ link of the same fragment identities.
 A point sample gives block heat directly, not the exact traversed CFG edge.
 Must: retain every observed block weight and the source-side flow total.
 A block with one distinct successor contributes its entire observed count
-to that edge. For each function, subtract these forced incoming counts from
-the observed target counts (clamped at zero). Treat the remaining observed
-target counts as demands and the sampled branching blocks as supplies.
+to that edge. Initially distribute branching counts in proportion to sampled
+successor heat (equally when all successor counts are absent).
 
-For the ambiguous edges, seed a bipartite flow network with proportional
-successor-heat estimates, capped by remaining target demand. Then augment
-through its residual network until no further observed demand can be met.
-This can reassign earlier estimates at a join, and handles loop back-edges
-without needing an acyclic CFG. If the observations are inconsistent,
-distribute any remaining source supply in proportion to original successor
-heat (evenly when all successor counts are absent). All outgoing inferred
-edges sum to their sampled source count; only valid CFG edges are emitted.
-Integer rounding is deterministic and arithmetic must not overflow.
+For each function, compute the incoming estimates and compare them to the
+observed target counts. A residual network transfers flow from observed
+surplus targets to observed deficit targets through ambiguous branch nodes.
+Each transfer preserves the source total, changes only existing CFG edges,
+and reduces the incoming discrepancies. A function entry can receive calls
+from outside the CFG, so an entry deficit is not a demand. Unsampled targets
+are not assumed cold. If no further transfer is possible, retain the remaining
+estimates. Integer rounding is deterministic and sums use widened arithmetic.
 
-Given two branches sharing a join, when the join's demand is already
-satisfied and another successor has unmet demand, then flow is reassigned
-along a residual path if one exists. Given a loop with a known entry edge,
-then its forced contribution is subtracted before estimating the back-edge.
-Given insufficient observations to satisfy all constraints, then the
-source-side totals are still preserved; no branch history is invented or
-claimed. This is a conservative estimate, not a reconstruction of actual
-execution frequencies. Hardware branch records can later populate
-`PostLinkProfile` directly without changing O0276.
+Given a known predecessor of a shared join, ambiguous incoming flow can be
+reassigned to another target with an unmet observation. Given a loop with a
+back-edge, the same residual network can reconcile incoming observations
+without requiring an acyclic CFG. Given inconsistent observations, outgoing
+source totals remain conserved. These are estimates, not actual execution
+frequencies or reconstructed branch history. Hardware branch records can
+later populate `PostLinkProfile` directly without changing O0276.
 
-Reference: LLVM's documented sample profile flow inference (behavioral
-reference only, https://llvm.org/docs/doxygen/SampleProfileInference_8cpp_source.html).
+Reference: LLVM's sample profile flow inference (behavioral reference only,
+https://llvm.org/docs/doxygen/SampleProfileInference_8cpp_source.html).
 The residual network here is an independent implementation.
 
 `PostLinkLayoutPlanner` validates every sampled edge against the PBU2 CFG and
@@ -131,7 +127,7 @@ format or the external text format above without changing the baseline.
 
 Must: reject invalid binary captures (including odd byte counts, truncation
 and trailing bytes), preserve the baseline for an empty capture, and preserve
-the child exit code when collection succeeds. Must: refine ambiguous branch counts globally while retaining source conservation. DOS interrupt
+the child exit code when collection succeeds. DOS interrupt
 services and EXEC behavior follow the MS-DOS programmer's reference
 (https://www.pcjs.org/documents/books/mspl13/msdos/dosref40/). Stale structural matching is tracked separately in O0404; exact-image
 capture matching must fail closed until then.
@@ -140,8 +136,8 @@ Reference: LLVM BOLT's documented build-ID checking and sample mapping
 (https://llvm.org/docs/AdvancedBuilds.html). This is an original text format
 and implementation; no external source code is reused.
 
-## Still planned
+## Separately tracked and validation limits
 
-- richer global flow reconstruction for under-determined joins and loop flow;
 - stale-profile structural matching across changed binaries
   ([O0404](O0404-stale-profile-matching.md)).
+- real DOS timer capture and full dialect/optimizer oracle validation remain to be run.
