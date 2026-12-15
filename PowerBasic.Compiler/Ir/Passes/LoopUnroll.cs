@@ -222,7 +222,8 @@ public static class LoopUnroll {
           if (bodyBlocks.Contains(successor))
             return null;
 
-    if (test.Lhs is not IrPhi counter || !phis.Contains(counter))
+    if (test.Lhs is not IrPhi counter || !phis.Contains(counter)
+        || !counter.Type.IsInteger || counter.Type.Bits < 3)
       return null;
     // The prologue keeps the header but replaces its bound, so the original comparison stops being
     // the loop's exit condition. Anything else reading it - a body compare GVN merged into it on an
@@ -264,17 +265,20 @@ public static class LoopUnroll {
     var size = loop.Body.Sum(b => b.Instructions.Count);
     if (size >= _MAX_INSTRUCTIONS)
       return 1;
-    var factor = _RUNTIME_FACTOR;
-    if (IsCompileTimeConstant(loop.Init) && IsCompileTimeConstant(loop.Limit)) {
-      if (cost is null)
-        return 1; // historical targetless policy: constant loops belong to the full unroller
+    var constantBounds = IsCompileTimeConstant(loop.Init) && IsCompileTimeConstant(loop.Limit);
+    if (cost is null)
+      return !constantBounds && (_RUNTIME_FACTOR + 1L) * size <= _MAX_INSTRUCTIONS
+        ? _RUNTIME_FACTOR : 1;
+
+    int factor;
+    if (constantBounds) {
       var analyses = new IrAnalysisManager(fn);
       var natural = analyses.Get(IrAnalyses.Loops).LoopFor(loop.Header);
       if (natural is null || analyses.Get(IrAnalyses.ScalarEvolution).ExactTripCount(natural) is not { } trips
           || trips <= 0)
         return 1; // casts may fold on a later sweep; do not treat an unproved constant as unknown
       factor = PriceLoop(loop, cost, trips);
-    } else if (cost is not null)
+    } else
       factor = PriceLoop(loop, cost, 0);
 
     // Keep the original prologue plus all main copies within the independent IR growth limit.
