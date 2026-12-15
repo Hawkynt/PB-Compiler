@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial — private Boolean global arrays and bounded 16-bit word kernels |
 | **Stage** | Mid-end + emitter |
+| **Source** | `Ir/Passes/BitPlaneTransformation.cs`, `Ir/Passes/BitsetSubstitution.cs` |
+| **Gate** | `--optimize`, compiler-owned global layout |
+| **Verified by** | `BitPlaneTransformationTests` (scalar oracle), `DataRepresentationOptimizationTests` (scalar bitset conversion) |
 | **Related** | [O0153](O0153-swar-arithmetic.md), [R0002](R0002-fast-graphics.md), [O0073](O0073-algorithmic-idiom-catalog.md) |
 
 ## The idea
@@ -27,12 +30,12 @@ FOR i% = 1 TO 998
 NEXT
 ```
 
-## Today
+## Before this pass
 
 One INTEGER per cell, one iteration per cell — 16 bits of storage and a full
 loop iteration to compute one bit of information.
 
-## Planned
+## Word operation
 
 ```asm
     mov     ax, [si]         ; 16 cells packed as bits
@@ -88,3 +91,13 @@ unproven bounds, when optimized, then the transformation declines.
 Reference: Stephen Wolfram, [Bitwise optimizations of cellular automata](https://www.wolframscience.com/nks/notes-2-1--bitwise-optimizations-of-cellular-automata/).
 The word equations follow directly from the bit positions; no external source
 code is reused.
+
+The current implementation handles a single straight-line counted loop per set of
+private globals. It expands up to 64 packed words into ordinary IR operations;
+longer loops, more complex circuits, unowned layouts and unsupported accesses
+retain their existing representation. A loop with adjacent-cell reads also
+merges the carry from the previous/next word and masks the partial edge words.
+The original scalar bitset pass supplies the individual cell boundary conversions.
+
+Still to verify: production emitter execution and dialect/oracle parity. Local
+frame arrays, larger loops and broader bit-sliced circuits are not yet covered.
