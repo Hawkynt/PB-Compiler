@@ -82,7 +82,8 @@ END SUB
 
 **Must:** given signed INTEGER or LONG STR$ with a direct PRINT/PRINT # use,
 or a private SSA value with only consuming PRINT duplicates and its terminal
-free in the same block, optimized DOS compilation shall allocate at most
+free on every reachable normal exit or before re-executing the producer,
+optimized DOS compilation shall allocate at most
 12 bytes in the frame and materialize the value at the original producer.
 The formatter returns the actual byte count (including the leading sign/space,
 excluding the PRINT trailing space), not the maximum length. The signed
@@ -90,8 +91,17 @@ minimum, zero and positive maximum must retain their exact bytes. Printing
 must follow the dynamic-string output path, including file column accounting
 and capture behavior, but without a descriptor or heap free.
 
-**Must:** given a store, return, phi, unknown use, cross-block lifetime, or a
-duplicate used for anything except one PRINT, the handle graph remains intact.
+**Must:** given a store, returned handle, phi, unknown use, or a duplicate
+used for anything except one PRINT, the handle graph remains intact.
+
+**Must:** for a cross-block numeric lifetime, track whether the frame holds a
+live value along each reachable control-flow edge. A producer may execute only
+when dead; copies and their PRINTs require a live value; a consuming PRINT or
+free ends that lifetime. Reject a normal exit with a live value, a second
+release, an observation after release, and re-entry to a live producer.
+Each copied handle and its consuming PRINT must still be in the same block.
+This permits a local read in a loop and a release after the loop, and permits
+mutually exclusive release sites, without moving the allocation across effects.
 The optimizer-off and portable runtime paths must not acquire DOS-only calls.
 The existing exact-size tree rules and 64-byte cap remain unchanged.
 
@@ -100,7 +110,7 @@ conversion algorithm. The segmented destination is explicitly SS-relative;
 the raw consumer receives a pointer and a length, never a fake handle.
 
 **Could:** extend the proof to bounded substrings, concatenations of
-variable-length pieces, other numeric types and cross-block lifetimes.
+variable-length pieces and other numeric types.
 
 **Won't:** invent a general representation for escaping dynamic strings or
 implement O0260 in this pass. Unsupported graphs remain on the heap.
@@ -116,13 +126,15 @@ its trailing PRINT space, and copies the actual bytes into a 12-byte frame
 slot at the original STR$ evaluation. The length is an SSA result. The frame
 printer uses the segmented address and the dynamic-string output path, without
 allocating a descriptor or freeing a handle. Private copies may be removed
-only when all their uses are PRINT and the owner is released in the same block.
+only when all their uses are PRINT and the owner is released along every
+normal exiting path. A finite two-state CFG walk verifies the lifetime,
+including backedges; the byte slot remains fixed in the entry frame.
 
 The `STRSTACK.BAS` fixtures exercise signed integer boundaries and direct and
 assigned strings against the configured historical dialect oracles. The harness
 explicitly runs the original source with optimization both disabled and enabled.
 The full oracle matrix remains to be verified; general bounded substring and
-variable-length concatenation promotion and cross-block lifetimes remain open.
+variable-length concatenation promotion remain open.
 
 ## Correctness constraints
 
