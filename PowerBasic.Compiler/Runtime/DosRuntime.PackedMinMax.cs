@@ -137,9 +137,10 @@ public sealed partial class DosRuntime {
   private static void FoldExtremaVector(Assembler asm, Reg accumulator, int width, int bytes, bool signed, bool isMax) {
     // Fold real lanes, never zero-filled shifted lanes (zero is not an identity). BP addresses SS.
     asm.Push(Reg.BP);
-    asm.Mov(Reg.BP, Reg.SP);
     asm.Sub(Reg.SP, width);
-    var spill = Mem.At(Reg.BP, -width);
+    asm.Mov(Reg.BP, Reg.SP);
+    // Zero displacement also avoids EVEX compressed-displacement scaling.
+    var spill = Mem.At(Reg.BP);
     if (width == 64)
       asm.Vmovdqu512Store(spill, accumulator);
     else if (width == 32)
@@ -150,9 +151,14 @@ public sealed partial class DosRuntime {
       asm.MovqStore(spill, accumulator);
       asm.Emms();
     }
-    for (var offset = -width; offset < 0; offset += bytes)
-      EmitScalarExtremum(asm, Reg.BP, offset, bytes, signed, isMax);
-    asm.Mov(Reg.SP, Reg.BP);
+    var top = asm.DefineLabel();
+    asm.Mov(Reg.BX, width / bytes);
+    asm.MarkLabel(top);
+    EmitScalarExtremum(asm, Reg.BP, 0, bytes, signed, isMax);
+    asm.Add(Reg.BP, bytes);
+    asm.Dec(Reg.BX);
+    asm.Jnz(top);
+    asm.Add(Reg.SP, width);
     asm.Pop(Reg.BP);
   }
 
