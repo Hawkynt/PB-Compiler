@@ -2528,11 +2528,13 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   complete rows, and a one-byte explicit background. Reject invalid lengths
   and three consecutive complete rows matching the background byte with
   Error 5. Use foreground as the default border for a tile. A separate
-  temporary visited bitmap lets the existing bounded span flood traverse
-  pixels already matching the tile without looping; respect border color,
-  active page and viewport. Release temporary DOS memory and strings before
-  raising an error. Historical early termination on pre-existing matching
-  runs needs an original-compiler oracle.
+  temporary visited bitmap prevents repeated traversal of already processed
+  pixels. A complete horizontal span already matching its tile row stops
+  propagation into adjacent spans, unless the complete tile row equals the
+  configured background slice (default zero). Partially matching spans still
+  fill and propagate. Respect border color, active page and viewport. Release
+  temporary DOS memory and strings before raising an error. Exact traversal
+  order for irregular pre-existing patterns still needs an original-compiler oracle.
 - **Must:** WINDOW maps finite, nondegenerate real coordinate rectangles to
   the inclusive pixel extent of the current viewport. Normalize either
   ordering of corners. Normal WINDOW maps increasing y upward; WINDOW
