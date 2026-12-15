@@ -413,6 +413,43 @@ public sealed partial class DosRuntime {
   /// both take ES for the frame buffer - they save and restore it, so the cursor survives the call,
   /// but only if it was not living in ES to begin with.
   /// </summary>
+  // Single-plane sprite geometry is independent of the VGA acceleration.
+  // Cache the bits per pixel, log2(bits per pixel) and palette mask.
+  private static void EmitSinglePlaneSpriteLayout(Assembler asm, Label invalid) {
+    var mono = asm.DefineLabel();
+    var cga = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.Call(asm.Lbl("rt_graphics_mode"));
+    asm.And(Reg.AL, (Imm)0x7F);
+    asm.Cmp(Reg.AL, (Imm)4);
+    asm.Je(cga);
+    asm.Cmp(Reg.AL, (Imm)5);
+    asm.Je(cga);
+    asm.Cmp(Reg.AL, (Imm)6);
+    asm.Je(mono);
+    asm.Cmp(Reg.AL, (Imm)0x11);
+    asm.Je(mono);
+    asm.Cmp(Reg.AL, (Imm)0x13);
+    asm.Jne(invalid);
+    asm.Mov(Reg.AX, 8);
+    asm.Mov(Reg.CX, 3);
+    asm.Mov(Reg.DL, (Imm)255);
+    asm.Jmp(done);
+    asm.MarkLabel(cga);
+    asm.Mov(Reg.AX, 2);
+    asm.Mov(Reg.CX, 1);
+    asm.Mov(Reg.DL, (Imm)3);
+    asm.Jmp(done);
+    asm.MarkLabel(mono);
+    asm.Mov(Reg.AX, 1);
+    asm.Xor(Reg.CX, Reg.CX);
+    asm.Mov(Reg.DL, (Imm)1);
+    asm.MarkLabel(done);
+    asm.Mov(Mem.Word(asm.Lbl("rt_gp_bpp")), Reg.AX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_gp_shift")), Reg.CX);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_gp_mask")), Reg.DL);
+  }
+
   private void EmitGetPutProcedures(Assembler asm) {
     var planarGet = asm.DefineLabel();
     var planarPut = asm.DefineLabel();
@@ -424,6 +461,8 @@ public sealed partial class DosRuntime {
       var nextRow = asm.DefineLabel();
       var rowsDone = asm.DefineLabel();
       var invalid = asm.DefineLabel();
+      var partialByte = asm.DefineLabel();
+      var byteReady = asm.DefineLabel();
       var xOrdered = asm.DefineLabel();
       var yOrdered = asm.DefineLabel();
       asm.Push(Reg.AX);
@@ -454,12 +493,14 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_gby2")), Reg.BX);
 
       EmitValidateGetBounds(asm, invalid);
+      EmitSinglePlaneSpriteLayout(asm, invalid);
       asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_gbufseg")));
       asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_gbufofs")));
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gbx2")));
       asm.Sub(Reg.AX, Mem.Word(asm.Lbl("rt_gbx1")));
-      asm.Inc(Reg.AX);                                  // width in pixels
-      asm.Shl(Reg.AX, 3);                               // ... stored as bits, at 8 per pixel
+      asm.Inc(Reg.AX);
+      asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_gp_shift")));
+      asm.Shl(Reg.AX, Reg.CL);                          // width in bits
       asm.Stosw();
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gby2")));
       asm.Sub(Reg.AX, Mem.Word(asm.Lbl("rt_gby1")));
@@ -470,6 +511,8 @@ public sealed partial class DosRuntime {
       asm.MarkLabel(rowLoop);
       asm.Cmp(Reg.SI, Mem.Word(asm.Lbl("rt_gby2")));
       asm.Jg(rowsDone);
+      asm.Mov(Mem.Word(asm.Lbl("rt_gp_bits")), (Imm)0);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_gp_acc")), (Imm)0);
       asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_gbx1")));
       asm.MarkLabel(colLoop);
       asm.Cmp(Reg.CX, Mem.Word(asm.Lbl("rt_gbx2")));
@@ -478,11 +521,32 @@ public sealed partial class DosRuntime {
       asm.Mov(Reg.BX, Reg.SI);
       asm.Push(Reg.CX);
       asm.Call(this.Point);                             // AL = the pixel; ES and DI survive it
-      asm.Pop(Reg.CX);
+      asm.And(Reg.AL, Mem.Byte(asm.Lbl("rt_gp_mask")));
+      asm.Mov(Reg.DL, Reg.AL);
+      asm.Mov(Reg.AL, Mem.Byte(asm.Lbl("rt_gp_acc")));
+      asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_gp_bpp")));
+      asm.Shl(Reg.AL, Reg.CL);
+      asm.Or(Reg.AL, Reg.DL);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_gp_acc")), Reg.AL);
+      asm.Add(Mem.Word(asm.Lbl("rt_gp_bits")), Reg.CX);
+      asm.Cmp(Mem.Word(asm.Lbl("rt_gp_bits")), (Imm)8);
+      asm.Jne(partialByte);
       asm.Stosb();
+      asm.Mov(Mem.Word(asm.Lbl("rt_gp_bits")), (Imm)0);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_gp_acc")), (Imm)0);
+      asm.MarkLabel(partialByte);
+      asm.Pop(Reg.CX);
       asm.Inc(Reg.CX);
       asm.Jmp(colLoop);
       asm.MarkLabel(nextRow);
+      asm.Cmp(Mem.Word(asm.Lbl("rt_gp_bits")), (Imm)0);
+      asm.Je(byteReady);
+      asm.Mov(Reg.CX, 8);
+      asm.Sub(Reg.CX, Mem.Word(asm.Lbl("rt_gp_bits")));
+      asm.Mov(Reg.AL, Mem.Byte(asm.Lbl("rt_gp_acc")));
+      asm.Shl(Reg.AL, Reg.CL);
+      asm.Stosb();
+      asm.MarkLabel(byteReady);
       asm.Inc(Reg.SI);
       asm.Jmp(rowLoop);
       asm.MarkLabel(rowsDone);
@@ -515,6 +579,7 @@ public sealed partial class DosRuntime {
       var doAnd = asm.DefineLabel();
       var doOr = asm.DefineLabel();
       var doXor = asm.DefineLabel();
+      var haveByte = asm.DefineLabel();
       asm.Push(Reg.AX);
       asm.Push(Reg.BX);
       asm.Push(Reg.CX);
@@ -524,12 +589,16 @@ public sealed partial class DosRuntime {
       asm.Push(Reg.ES);
       asm.Cld();
 
+      EmitSinglePlaneSpriteLayout(asm, invalid);
       asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_gbufseg")));
       asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_gbufofs")));
       asm.Mov(Reg.AX, Mem.Word(Reg.DI).Seg(Reg.ES));
-      asm.Test(Reg.AX, (Imm)7);
+      asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_gp_bpp")));
+      asm.Dec(Reg.CX);
+      asm.Test(Reg.AX, Reg.CX);
       asm.Jnz(invalid);
-      asm.Shr(Reg.AX, 3);                               // bits back to pixels
+      asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_gp_shift")));
+      asm.Shr(Reg.AX, Reg.CL);                               // bits back to pixels
       asm.Mov(Mem.Word(asm.Lbl("rt_gpw")), Reg.AX);
       asm.Mov(Reg.AX, Mem.Word(Reg.DI, 2).Seg(Reg.ES));
       asm.Mov(Mem.Word(asm.Lbl("rt_gph")), Reg.AX);
@@ -540,13 +609,32 @@ public sealed partial class DosRuntime {
       asm.MarkLabel(rowLoop);
       asm.Cmp(Reg.SI, Mem.Word(asm.Lbl("rt_gph")));
       asm.Jge(rowsDone);
+      asm.Mov(Mem.Word(asm.Lbl("rt_gp_bits")), (Imm)0);
       asm.Xor(Reg.CX, Reg.CX);                          // CX = column within the sprite
       asm.MarkLabel(colLoop);
       asm.Cmp(Reg.CX, Mem.Word(asm.Lbl("rt_gpw")));
       asm.Jge(nextRow);
 
-      asm.Mov(Reg.DL, Mem.Byte(Reg.DI).Seg(Reg.ES));    // the sprite byte
+      asm.Push(Reg.CX);
+      asm.Cmp(Mem.Word(asm.Lbl("rt_gp_bits")), (Imm)0);
+      asm.Jne(haveByte);
+      asm.Mov(Reg.AL, Mem.Byte(Reg.DI).Seg(Reg.ES));
       asm.Inc(Reg.DI);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_gp_acc")), Reg.AL);
+      asm.Mov(Mem.Word(asm.Lbl("rt_gp_bits")), (Imm)8);
+      asm.MarkLabel(haveByte);
+      asm.Mov(Reg.CX, 8);
+      asm.Sub(Reg.CX, Mem.Word(asm.Lbl("rt_gp_bpp")));
+      asm.Mov(Reg.AL, Mem.Byte(asm.Lbl("rt_gp_acc")));
+      asm.Shr(Reg.AL, Reg.CL);
+      asm.And(Reg.AL, Mem.Byte(asm.Lbl("rt_gp_mask")));
+      asm.Mov(Reg.DL, Reg.AL);
+      asm.Mov(Reg.AL, Mem.Byte(asm.Lbl("rt_gp_acc")));
+      asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_gp_bpp")));
+      asm.Shl(Reg.AL, Reg.CL);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_gp_acc")), Reg.AL);
+      asm.Sub(Mem.Word(asm.Lbl("rt_gp_bits")), Reg.CX);
+      asm.Pop(Reg.CX);
       asm.Mov(Reg.AX, Reg.CX);
       asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gx1")));     // target x
       asm.Mov(Reg.BX, Reg.SI);
@@ -577,6 +665,7 @@ public sealed partial class DosRuntime {
       asm.Jmp(combined);
       asm.MarkLabel(doPreset);
       asm.Not(Reg.DL);                                  // PRESET is PSET's complement
+      asm.And(Reg.DL, Mem.Byte(asm.Lbl("rt_gp_mask")));
       asm.MarkLabel(combined);
 
       asm.Mov(Reg.AX, Reg.CX);
@@ -608,10 +697,16 @@ public sealed partial class DosRuntime {
     }
     this.EmitPlanarPut(asm, planarPut);
 
-    foreach (var cell in new[] { "rt_gbufseg", "rt_gbufofs", "rt_gverb", "rt_gpw", "rt_gph" }) {
+    foreach (var cell in new[] {
+      "rt_gbufseg", "rt_gbufofs", "rt_gverb", "rt_gpw", "rt_gph", "rt_gp_bpp", "rt_gp_shift", "rt_gp_bits",
+    }) {
       asm.MarkLabel(cell);
       asm.Dw(0);
     }
+    asm.MarkLabel("rt_gp_mask");
+    asm.Db(0);
+    asm.MarkLabel("rt_gp_acc");
+    asm.Db(0);
   }
 
   /// <summary>
