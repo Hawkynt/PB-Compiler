@@ -303,9 +303,18 @@ public sealed class O0058RegisterAllocationTests {
     var machine = InstructionSelector.TrySelect(fn, out var reason, _speed386);
 
     Assert.That(machine, Is.Not.Null, reason);
-    Assert.That(machine!.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.Mov
-      && instruction.Operands is [MOperand.Register { Reg.Size: MRegSize.Dword }, MOperand.Memory]), Is.True);
-    Assert.That(machine.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.Adc), Is.False);
+    var instructions = machine!.AllInstructions.ToList();
+    var trace = string.Join(Environment.NewLine, instructions);
+    // Peephole can fold the single-use load into ADD dword, [pointer]. Both encodings
+    // read the element once at full width; requiring MOV would reject the better one.
+    Assert.Multiple(() => {
+      Assert.That(instructions.Count(instruction => instruction.Opcode is MOpcode.Mov or MOpcode.Add
+        && instruction.Operands is [MOperand.Register { Reg.Size: MRegSize.Dword },
+          MOperand.Memory { Size: MRegSize.Dword }]), Is.EqualTo(1), trace);
+      Assert.That(instructions.Any(instruction => instruction.Opcode == MOpcode.Add
+        && instruction.Operands[0] is MOperand.Register { Reg.Size: MRegSize.Dword }), Is.True, trace);
+      Assert.That(instructions.Any(instruction => instruction.Opcode == MOpcode.Adc), Is.False, trace);
+    });
     MachineScheduler.Schedule(machine);
     Assert.That(LinearScanAllocator.Allocate(machine, _speed386, out reason), Is.Not.Null, reason);
   }
