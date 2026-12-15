@@ -419,4 +419,43 @@ public sealed class LoopVersioningTests {
     Assert.That(RedundantMemory.Run(fn), Is.Zero);
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
+  // Evaluate the emitted preheader expression, independently of its compile-time matcher.
+  private static IrConstantInt EvaluateGuard(IrValue value, IReadOnlyDictionary<IrValue, long> arguments) {
+    if (value is IrConstantInt constant)
+      return constant;
+    if (arguments.TryGetValue(value, out var argument) && value.Type.IsInteger)
+      return new IrConstantInt(value.Type, argument);
+    if (value is IrCast { Op: IrCastOp.PtrToInt } address && arguments.TryGetValue(address.Value, out var pointer))
+      return new IrConstantInt(address.Type, pointer);
+    if (value is IrSelect select)
+      return EvaluateGuard(EvaluateGuard(select.Condition, arguments).IsZero ? select.IfFalse : select.IfTrue, arguments);
+
+    IrInstruction folded = value switch {
+      IrBinary binary => new IrBinary(binary.Op, EvaluateGuard(binary.Lhs, arguments), EvaluateGuard(binary.Rhs, arguments)),
+      IrCmp comparison => new IrCmp(comparison.Pred, EvaluateGuard(comparison.Lhs, arguments),
+        EvaluateGuard(comparison.Rhs, arguments)),
+      IrCast cast => new IrCast(cast.Op, EvaluateGuard(cast.Value, arguments), cast.Type),
+      _ => throw new InvalidOperationException("unexpected guard expression: " + value.GetType().Name),
+    };
+    return IrConstFold.TryFold(folded) as IrConstantInt
+           ?? throw new InvalidOperationException("guard expression could not be evaluated");
+  }
+
+  [TestCase(4096, 4104, 3, true)]   // exactly adjacent half-open ranges
+  [TestCase(4104, 4096, 3, true)]   // either range may come first
+  [TestCase(4096, 4102, 3, false)]  // one element overlaps
+  [TestCase(4096, 4096, 3, false)]  // identical pointers
+  [TestCase(4097, 8192, 3, false)]  // misaligned
+  [TestCase(65534, 4096, 1, false)] // crosses the segment end
+  [TestCase(4096, 8192, 32767, false)] // inclusive counter wraps
+  public void MemoryGuard_GivenConcreteRanges_ThenOnlySafeRangesSelectFastPath(
+      int source, int destination, int limit, bool expectedFast) {
+    var (fn, _, _) = RuntimeAliasingLoop();
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var chooser = (IrCondBr)fn.Entry!.Terminator!;
+    var arguments = new Dictionary<IrValue, long>(ReferenceEqualityComparer.Instance) {
+      [fn.Arguments[0]] = source, [fn.Arguments[1]] = destination, [fn.Arguments[2]] = limit,
+    };
+    Assert.That(!EvaluateGuard(chooser.Condition, arguments).IsZero, Is.EqualTo(expectedFast));
+  }
 }
