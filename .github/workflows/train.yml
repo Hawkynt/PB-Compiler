@@ -24,5 +24,6 @@ jobs:
     uses: Hawkynt/RepositoryTemplate/.github/workflows/merge-train.yml@v1
     secrets: inherit
     with:
-      # Regenerate documents and images on main after every landing.
-      refresh-workflows: ''
+      # Regenerate documents and images on main after every landing: the README optimization
+      # status (icons and tally) comes from the docs/optimizations pages.
+      refresh-workflows: generate.yml
