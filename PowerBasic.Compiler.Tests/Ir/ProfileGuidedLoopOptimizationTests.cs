@@ -244,10 +244,12 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     Assert.That(ProfileGuidedLoopOptimization.ChooseVectorWidth(header, 64, 100, false), Is.EqualTo(width));
   }
 
-  [Test]
-  public void Vectorizer_GivenAProfileFavoringNarrowerVectors_ThenCallsTheNarrowKernel() {
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Vectorizer_GivenAProfileFavoringNarrowerVectors_ThenCallsTheNarrowKernel(bool runtime) {
     var module = new IrModule("test");
-    var fn = module.AddFunction(new IrFunction("main", IrType.Void));
+    var bound = new IrArgument(IrType.I16, 0, "bound");
+    var fn = module.AddFunction(new IrFunction("main", IrType.Void, runtime ? [bound] : []));
     var entry = fn.CreateBlock("entry");
     var header = fn.CreateBlock("header");
     var body = fn.CreateBlock("body");
@@ -258,7 +260,7 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     entry.Append(new IrBr(header));
     var counter = header.AppendPhi(new IrPhi(IrType.I16));
     counter.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
-    var test = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, 100)));
+    var test = header.Append(new IrCmp(IrCmpPred.Slt, counter, runtime ? bound : new IrConstantInt(IrType.I16, 100)));
     header.Append(new IrCondBr(test, body, exit));
     var offset = body.Append(new IrBinary(IrBinaryOp.Mul, counter, new IrConstantInt(IrType.I16, 2)));
     var pa = body.Append(new IrGep(a, offset));
@@ -276,6 +278,16 @@ public sealed class ProfileGuidedLoopOptimizationTests {
 
     Assert.That(PackedLoopVectorization.Run(fn, 64), Is.EqualTo(1));
     Assert.That(module.FindFunction("rt_packed16_add_w16"), Is.Not.Null);
+    Assert.That(fn.Blocks.Contains(header), Is.EqualTo(runtime), "runtime counts need the original scalar fallback");
+    if (runtime) {
+      Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>().Single().Args[3],
+        Is.Not.InstanceOf<IrConstantInt>(), "the kernel must receive the actual trip count");
+      Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCmp>().Any(cmp =>
+        cmp.Pred == IrCmpPred.Sge && cmp.Rhs is IrConstantInt { Value: 8 }), Is.True);
+      Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCmp>().Any(cmp =>
+        cmp.Pred == IrCmpPred.Sle && cmp.Rhs is IrConstantInt { Value: 100 }), Is.True);
+      Assert.That(PackedLoopVectorization.Run(fn, 64), Is.Zero, "the fallback must not be versioned twice");
+    }
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
