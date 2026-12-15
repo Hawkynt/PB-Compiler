@@ -6,7 +6,7 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class PackedLoopVectorizationTests {
   private static (IrFunction Function, IrBasicBlock Entry, IrBasicBlock Header, IrBasicBlock Exit) Loop(
-      IrType lane, string shape, bool runtime = false, int shift = 0, int extent = 128) {
+      IrType lane, string shape, bool runtime = false, int shift = 0, int extent = 128, bool mayTrap = false) {
     var module = new IrModule("packed");
     var fn = module.AddFunction(new IrFunction("f", IrType.I16, [new IrArgument(IrType.I16, 0, "n")]));
     var entry = fn.CreateBlock("entry");
@@ -40,6 +40,8 @@ public sealed class PackedLoopVectorizationTests {
         : ir.Binary(IrBinaryOp.Add, offset, new IrConstantInt(IrType.I32, shift));
       ir.Store(value, ir.Gep(c, destination));
     }
+    if (mayTrap)
+      ir.SDiv(counter, fn.Parameters[0]); // even an unused division can fault
     var next = ir.Binary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1));
     ir.Br(header);
     counter.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
@@ -72,6 +74,15 @@ public sealed class PackedLoopVectorizationTests {
     Assert.That(entry.Terminator, Is.TypeOf<IrCondBr>());
     Assert.That(((IrCondBr)entry.Terminator!).IfFalse, Is.SameAs(header));
     Assert.That(exit.Phis.Single().IncomingBlocks.Count, Is.EqualTo(2));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase("binary")]
+  [TestCase("reduce")]
+  public void Run_GivenPotentiallyTrappingUnusedOperation_ThenKeepsLoop(string shape) {
+    var (fn, _, header, _) = Loop(IrType.I16, shape, mayTrap: true);
+    Assert.That(PackedLoopVectorization.Run(fn, 8), Is.Zero);
+    Assert.That(fn.Blocks, Does.Contain(header));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
