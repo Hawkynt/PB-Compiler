@@ -24,6 +24,11 @@ public sealed class ExecutableLayoutBatteryTests {
     var after = ExecutableLayoutMetrics.Replay(optimized, scenario.Profile, scenario.Startup);
 
     TestContext.WriteLine($"{scenario.Name}: {before} -> {after}");
+    if (scenario.Trace.Count != 0) {
+      var beforeLocality = ExecutableLayoutMetrics.ReplayTrace(baseline, scenario.Trace, 4096, 64, 32, 64);
+      var afterLocality = ExecutableLayoutMetrics.ReplayTrace(optimized, scenario.Trace, 4096, 64, 32, 64);
+      TestContext.WriteLine($"Estimated locality: {beforeLocality} -> {afterLocality}");
+    }
     foreach (var assertion in scenario.Assertions)
       Assert.That(Evaluate(assertion, optimized, scenario.Profile, before, after), Is.True,
         $"{scenario.Name}: {string.Join(" ", assertion)}; before={before}; after={after}");
@@ -48,7 +53,7 @@ public sealed class ExecutableLayoutBatteryTests {
   [TestCase("' @assert unknown")]
   [TestCase("' @assert hot-pages-at-most nope")]
   public void ReadScenario_GivenMalformedDirective_ThenFails(string directive) {
-    Assert.Throws<InvalidDataException>(() => ReadScenario("' @scenario Broken\n" + directive));
+    Assert.Throws<InvalidDataException>(() => ReadScenario("' @scenario Broken\n' @assert hot-pages-at-most 2\n" + directive));
   }
 
   private static (byte[] Executable, LinkedImage Image) Compile(string source, bool optimize, PostLinkProfile? profile) {
@@ -59,9 +64,12 @@ public sealed class ExecutableLayoutBatteryTests {
     var generator = new CodeGenerator(model) { Optimize = optimize, PostLinkProfile = profile };
     var executable = generator.EmitExecutable([DiamondUnit()], []);
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
-    var image = generator.DescribeImage(includeLayout: true).Layout;
-    Assert.That(image, Is.Not.Null);
-    return (executable, image!);
+    var listing = generator.DescribeImage(includeLayout: true);
+    Assert.That(listing.Layout, Is.Not.Null);
+    var text = Listing.Render(name, model, listing);
+    Assert.That(text, Does.Contain("Blocks").And.Contain("LAYOUTFIXTURE:Work#0"));
+    Assert.That(text, Does.Contain(profile == null ? "unknown" : "hot"));
+    return (executable, listing.Layout!);
   }
 
   // XOR AX,AX; JZ hot; MOV AX,7; JMP done; hot: MOV AX,42; done: RET.
@@ -83,13 +91,14 @@ public sealed class ExecutableLayoutBatteryTests {
   }
 
   private sealed record Scenario(string Name, string Source, PostLinkProfile Profile, PostLinkProfile Startup,
-    IReadOnlyList<string[]> Assertions);
+    IReadOnlyList<PostLinkBlockId> Trace, IReadOnlyList<string[]> Assertions);
 
   private static Scenario ReadScenario(string source) {
     string? name = null;
     var profile = new PostLinkProfile();
     var startup = new PostLinkProfile();
     var assertions = new List<string[]>();
+    var trace = new List<PostLinkBlockId>();
     foreach (var line in source.Split('\n')) {
       var text = line.Trim();
       if (!text.StartsWith("' @", StringComparison.Ordinal))
@@ -108,6 +117,9 @@ public sealed class ExecutableLayoutBatteryTests {
         case ["startup", "block", var function, var id, var count]:
           startup.AddBlockCount(new(function, ParseId(id)), ParseCount(count));
           break;
+        case ["trace", var function, var id]:
+          trace.Add(new(function, ParseId(id)));
+          break;
         case ["assert", .. var assertion] when IsValidAssertion(assertion):
           assertions.Add(assertion);
           break;
@@ -117,7 +129,7 @@ public sealed class ExecutableLayoutBatteryTests {
     }
     if (name == null || assertions.Count == 0)
       throw new InvalidDataException("layout scenario requires a name and assertions");
-    return new(name, source, profile, startup, assertions);
+    return new(name, source, profile, startup, trace, assertions);
   }
 
   private static int ParseId(string text)
