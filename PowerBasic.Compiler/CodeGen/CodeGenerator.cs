@@ -168,6 +168,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // summary already promised "before backend selection and emission"; this is that promise.
     //
     this.ResolveOptimizeObjective(optimizeMeta);
+    this.PrepareLinkTimeInputs(units, libraries, omfLibraries);
 
     // Asked HERE, after the optimizer has had its say about calling conventions and before a single
     // byte is emitted, because the routing's answer depends on both. Production routing is mandatory:

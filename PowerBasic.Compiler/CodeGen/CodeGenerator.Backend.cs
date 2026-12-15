@@ -239,6 +239,10 @@ public sealed partial class CodeGenerator {
         this._backendDeclines.Add((proc.Name, "lowering: " + (moduleDeclinedBecause ?? "the module did not lower to IR")));
       return this._backendProcs;
     }
+    if (this._isUnit)
+      this.CaptureLinkTimeIr(module);
+    else if (this.Optimize)
+      this.ImportLinkTimeIr(module);
     this._backendModule = module;
     // Whether the middle end may change a SOURCE procedure's ABI. It may only do so when every call
     // to that procedure is built from THIS module. A $COMPILE UNIT exports its procedures to callers
