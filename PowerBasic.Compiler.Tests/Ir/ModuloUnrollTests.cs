@@ -1,6 +1,9 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -61,6 +64,32 @@ public sealed class ModuloUnrollTests {
     var latch = fn.Blocks.Single(b => b.Label == "unroll4.c3.body");
     Assert.That(Read(main.Phis.First().IncomingFrom(latch)!), Is.EqualTo(127));
     Assert.That(Read(main.Phis.Last().IncomingFrom(latch)!), Is.EqualTo(unchecked((short)(32700 + 3 * 498))));
+  }
+
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenPortableLoop_ThenBothOptimizationModesPrintIdenticalBytes(Dialect dialect) {
+    const string source = """
+      10 N% = 7
+      20 S% = 0
+      30 FOR I% = 1 TO N%
+      40 S% = S% + I% * 3
+      50 NEXT I%
+      60 PRINT S%; I%
+      70 END
+      """;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty);
+    var baseline = new CodeGenerator(model) { Optimize = false };
+    var optimized = new CodeGenerator(model) { Optimize = true };
+    var expected = Cpu8086.Run(baseline.EmitExecutable());
+    var actual = Cpu8086.Run(optimized.EmitExecutable());
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    Assert.That(expected.ExitCode, Is.Zero);
+    Assert.That(actual.ExitCode, Is.Zero);
+    Assert.That(actual.Output, Is.EqualTo(expected.Output));
   }
 
   [TestCase(CpuTier.I8086, CostObjective.Speed, false)]
