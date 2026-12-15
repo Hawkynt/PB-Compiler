@@ -290,8 +290,13 @@ public static class IrMiddleEndPipeline {
 
     if (parallelLoops) {
       foreach (var function in module.Functions) {
-        if (function.IsDeclaration)
+        if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
           continue;
+        // Match the ordinary optimizing pipeline's recovery policy: PB promotes
+        // narrow integer arithmetic to FP until the closing integer conversion.
+        // Recover those trees before the hosted matcher, not after it.
+        if (optimize && recoverIntegerArithmetic)
+          IntegerRecovery.Run(function);
         Mem2Reg.Run(function);
         // Lowering widens integer literals explicitly, including the FOR bounds
         // and affine subscripts. Fold these before demanding constant progression

@@ -22,6 +22,7 @@ public sealed class HostedPipelineParityTests {
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = target,
       Optimize = optimize,
+      RecoverIntegerArithmetic = optimize,
       PrepareParallelLoops = parallelLoops,
       PortableRuntimeHeapBytes = target is IrBackendTarget.X86_32 or IrBackendTarget.X64 ? 1 << 16 : null,
     }, out var declined);
@@ -33,7 +34,7 @@ public sealed class HostedPipelineParityTests {
   [TestCase(IrBackendTarget.C, true)]
   [TestCase(IrBackendTarget.Llvm, false)]
   [TestCase(IrBackendTarget.Llvm, true)]
-  public void Compile_GivenContiguousPrefixScan_ThenHostedOptInVersionsTheForLoop(
+  public void Compile_GivenLongPrefixScan_ThenVersionsOnlyWithIntegerRecovery(
       IrBackendTarget target, bool optimize) {
     const string source = """
       DIM i&, a&(0 TO 1025), t&(0 TO 1025)
@@ -46,18 +47,48 @@ public sealed class HostedPipelineParityTests {
     var sequential = Compile(source, target, optimize);
     var parallel = Compile(source, target, optimize, parallelLoops: true);
     Assert.That(Callees(sequential, "main"), Has.None.EqualTo("rt_parallel_scan"));
-    Assert.That(Callees(parallel, "main"), Has.Some.EqualTo("rt_parallel_scan"),
-      () => DescribeScanInput(source) + "\nFinal IR:\n" + IrPrinter.Print(parallel));
+    if (optimize)
+      Assert.That(Callees(parallel, "main"), Has.Some.EqualTo("rt_parallel_scan"),
+        () => DescribeScanInput(source, optimize) + "\nFinal IR:\n" + IrPrinter.Print(parallel));
+    else
+      Assert.That(Callees(parallel, "main"), Has.None.EqualTo("rt_parallel_scan"),
+        "without integer recovery, the source expression still contains FP arithmetic");
     Assert.That(IrVerifier.Verify(parallel), Is.Empty);
   }
 
-  private static string DescribeScanInput(string source) {
+  [TestCase(IrBackendTarget.C, false)]
+  [TestCase(IrBackendTarget.C, true)]
+  [TestCase(IrBackendTarget.Llvm, false)]
+  [TestCase(IrBackendTarget.Llvm, true)]
+  public void Compile_GivenIntegerOnlyPrefixScan_ThenHostedOptInVersionsTheForLoop(
+      IrBackendTarget target, bool optimize) {
+    // QUAD subtraction remains integral even without recovery; XOR never
+    // promotes the LONG values to floating point.
+    const string source = """
+      DIM i&&, a&(0 TO 1025), t&(0 TO 1025)
+      t&(0) = 7
+      FOR i&& = 1 TO 1025
+        t&(i&&) = t&(i&& - 1) XOR a&(i&&)
+      NEXT
+      PRINT t&(1025)
+      """;
+    var sequential = Compile(source, target, optimize);
+    var parallel = Compile(source, target, optimize, parallelLoops: true);
+    Assert.That(Callees(sequential, "main"), Has.None.EqualTo("rt_parallel_scan"));
+    Assert.That(Callees(parallel, "main"), Has.Some.EqualTo("rt_parallel_scan"),
+      () => DescribeScanInput(source, optimize) + "\nFinal IR:\n" + IrPrinter.Print(parallel));
+    Assert.That(IrVerifier.Verify(parallel), Is.Empty);
+  }
+
+  private static string DescribeScanInput(string source, bool optimize) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
       "T.BAS", Dialect.Pb36), Dialect.Pb36);
     var module = IrLowering.TryLowerModule(model, flatArrayDescriptors: true, out var declined);
     if (module is null)
       return declined ?? "Lowering declined";
     var function = module.FindFunction("main")!;
+    if (optimize)
+      IntegerRecovery.Run(function);
     Mem2Reg.Run(function);
     InstCombine.RunForFaithfulSelection(function);
     Dce.Run(function);

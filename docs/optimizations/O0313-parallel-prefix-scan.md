@@ -66,10 +66,15 @@ floating-point semantics and is not algebraically valid for subtraction.
 
 ## Hosted worker contract
 
-O0311's hosted opt-in and profitability guard are the entry point. After mem2reg and straight-line CFG canonicalization, before
-ordinary optimization, a module pass shall version a straight-line counted
+O0311's hosted opt-in and profitability guard are the entry point. After integer
+recovery (when requested by the optimizing backend), mem2reg, literal folding
+and straight-line CFG canonicalization, a module pass versions a counted
 scan with a distinct input and output array. The original loop remains the
 false branch of `rt_parallel_should_run`; no native DOS threading is introduced.
+PB source `LONG` addition/subtraction may initially be represented as FP
+arithmetic followed by an integer conversion. Without the existing opt-in
+integer recovery, such scans remain sequential; genuinely integral IR can
+be recognized without that recovery.
 
 ### Requirements (MoSCoW)
 
