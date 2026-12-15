@@ -33,7 +33,10 @@ public sealed class PackedLoopVectorizationTests {
       accumulator.AddIncoming(sum, body);
     } else {
       IrValue right = shape == "scalar" ? fn.Parameters[0] : ir.Load(lane, ir.Gep(b, offset));
-      var value = shape == "max"
+      IrValue value = shape is "byte-fadd" or "byte-fsub"
+        ? ir.Cast(IrCastOp.FPToUIRound, ir.Binary(shape == "byte-fadd" ? IrBinaryOp.FAdd : IrBinaryOp.FSub,
+            ir.Cast(IrCastOp.UIToFP, left, IrType.F80), ir.Cast(IrCastOp.UIToFP, right, IrType.F80)), lane)
+        : shape == "max"
         ? (IrValue)ir.Select(ir.Cmp(IrCmpPred.Sgt, left, right), left, right)
         : ir.Binary(IrBinaryOp.Add, left, right);
       var destination = shift == 0 ? (IrValue)offset
@@ -61,6 +64,16 @@ public sealed class PackedLoopVectorizationTests {
   public void Run_GivenLegalLoop_ThenCallsExactKernel(int bits, string shape, string kernel) {
     var lane = bits == 8 ? IrType.I8 : bits == 16 ? IrType.I16 : IrType.I32;
     var (fn, _, _, _) = Loop(lane, shape);
+    Assert.That(PackedLoopVectorization.Run(fn, 8), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>()
+      .Select(call => ((IrFunction)call.Callee).Name), Is.EqualTo(new[] { kernel }));
+  }
+
+  [TestCase("byte-fadd", "rt_packed8_add")]
+  [TestCase("byte-fsub", "rt_packed8_sub")]
+  public void Run_GivenExactUnsignedByteFloatIntermediate_ThenCallsPackedKernel(string shape, string kernel) {
+    var (fn, _, _, _) = Loop(IrType.U8, shape);
     Assert.That(PackedLoopVectorization.Run(fn, 8), Is.EqualTo(1));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
     Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>()
