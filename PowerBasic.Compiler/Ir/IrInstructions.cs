@@ -258,6 +258,12 @@ public sealed class IrGep : IrInstruction {
 
   /// <summary>The element type for an element-indexed GEP, or null for a byte-offset GEP.</summary>
   public IrType? ElementType { get; }
+
+  /// <summary>
+  /// Source-proven ordinary, bounds-checked array element storage. This is not the GEP scaling type:
+  /// raw offsets, overlays and arbitrary pointer arithmetic must leave it null.
+  /// </summary>
+  internal IrType? CheckedArrayElementType { get; set; }
 }
 
 /// <summary>
