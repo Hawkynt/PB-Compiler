@@ -22,7 +22,9 @@ public sealed class LoopInterchangeTests {
       bool addOuterExitUse = false,
       bool addInnerExitCarrier = false,
       int outerTrips = 32,
-      int innerTrips = 32) {
+      int innerTrips = 32,
+      int sourceOffset = 0,
+      bool wideAccess = false) {
     var sink = new IrArgument(IrType.Ptr, 0, "sink");
     var fn = new IrFunction("f", IrType.Void, [sink]);
     var entry = fn.CreateBlock("entry");
@@ -50,7 +52,8 @@ public sealed class LoopInterchangeTests {
 
     var body = new IrBuilder(innerBody);
     var index = AffineIndex(body, i, j, outerCoefficient, innerCoefficient);
-    var loaded = body.Load(IrType.I8, body.Gep(source, index));
+    var sourceIndex = sourceOffset == 0 ? index : body.Add(index, new IrConstantInt(IrType.I16, sourceOffset));
+    var loaded = body.Load(wideAccess ? IrType.I16 : IrType.I8, body.Gep(source, sourceIndex));
     var store = body.Store(loaded, body.Gep(destination, index));
     var nextJ = body.Add(j, new IrConstantInt(IrType.I16, 1));
     body.Br(innerHeader);
@@ -118,15 +121,31 @@ public sealed class LoopInterchangeTests {
   }
 
   [Test]
-  public void Nest_GivenReadAndWriteMayAliasAtDifferentSites_ThenLegalityDeclines() {
+  public void Nest_GivenReadAndWriteAliasOnlyWithinAnIteration_ThenInterchangeIsLegal() {
     var fixture = CreateNest(aliasSourceAndDestination: true);
 
-    Assert.That(LoopInterchange.Run(fixture.Fn), Is.Zero);
+    Assert.That(LoopInterchange.Run(fixture.Fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+    Assert.That(LoopInterchange.Run(fixture.Fn), Is.Zero, "must not swap back");
+  }
+
+  [TestCase(1, false, 1, 1)]
+  [TestCase(64, false, 1, 1)]
+  [TestCase(63, false, 1, 0)]
+  [TestCase(62, true, 2, 0)]
+  [TestCase(63, true, 2, 0)]
+  [TestCase(64, true, 2, 1)]
+  public void Nest_GivenSameRootDependences_ThenOnlyReversingDirectionsBlockInterchange(
+      int sourceOffset, bool wideAccess, int outerCoefficient, int expected) {
+    var fixture = CreateNest(aliasSourceAndDestination: true, sourceOffset: sourceOffset,
+      wideAccess: wideAccess, outerCoefficient: outerCoefficient);
+
+    Assert.That(LoopInterchange.Run(fixture.Fn), Is.EqualTo(expected));
     Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
   }
 
   [Test]
-  public void Nest_GivenWriteDoesNotVaryWithOuterLoop_ThenSelfDependenceDeclines() {
+  public void Nest_GivenWriteDoesNotVaryWithOuterLoop_ThenSelfDependencePreservesOrder() {
     var sink = new IrArgument(IrType.Ptr, 0, "sink");
     var fn = new IrFunction("f", IrType.Void, [sink]);
     var entry = fn.CreateBlock("entry");
@@ -159,7 +178,7 @@ public sealed class LoopInterchangeTests {
     new IrBuilder(exit).Ret();
 
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
-    Assert.That(LoopInterchange.Run(fn), Is.Zero, "every outer iteration writes the same j-addresses");
+    Assert.That(LoopInterchange.Run(fn), Is.EqualTo(1), "writes to each j-address retain their relative i-order");
   }
 
   [Test]
