@@ -153,11 +153,20 @@ public sealed class CBackendTests {
     }
   }
 
-  [TestCase(false, false)]
-  [TestCase(true, false)]
-  [TestCase(false, true)]
-  [TestCase(true, true)]
-  public void Emit_GivenIndependentTasks_WhenExecutedAsC_ThenMatchesSequentialOutput(bool optimize, bool openMp) {
+  [TestCase("calls", false, false)]
+  [TestCase("calls", true, false)]
+  [TestCase("calls", false, true)]
+  [TestCase("calls", true, true)]
+  [TestCase("byref", false, false)]
+  [TestCase("byref", true, false)]
+  [TestCase("byref", false, true)]
+  [TestCase("byref", true, true)]
+  [TestCase("loops", false, false)]
+  [TestCase("loops", true, false)]
+  [TestCase("loops", false, true)]
+  [TestCase("loops", true, true)]
+  public void Emit_GivenIndependentTasks_WhenExecutedAsC_ThenMatchesSequentialOutput(
+      string kind, bool optimize, bool openMp) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
     var work = Directory.CreateTempSubdirectory("pbc-task-graph-").FullName;
     try {
@@ -172,30 +181,27 @@ public sealed class CBackendTests {
 
       string? expected = null;
       foreach (var enabled in new[] { false, true }) {
-        var (module, main, _, _) = TaskGraphExtractionTests.Create();
-        var cells = module.FindGlobal("cells")!;
-        var observe = module.AddFunction(new IrFunction("observe", IrType.Void,
-          [new IrArgument(IrType.I16, 0), new IrArgument(IrType.I16, 1)]));
-        var entry = main.Entry!;
-        var end = entry.Terminator!;
-        var first = entry.InsertBefore(new IrLoad(IrType.I16, cells), end);
-        var secondPtr = entry.InsertBefore(new IrGep(cells, new IrConstantInt(IrType.I16, 1), IrType.I16), end);
-        var second = entry.InsertBefore(new IrLoad(IrType.I16, secondPtr), end);
-        entry.InsertBefore(new IrCall(IrType.Void, observe, [first, second]), end);
+        var (module, main, cells, answer) = CreateTaskFixture(kind);
+        var observe = module.AddFunction(new IrFunction("observe", IrType.Void, [new IrArgument(IrType.Ptr, 0)]));
+        var entry = main.Blocks.Single(block => block.Terminator is IrRet);
+        entry.InsertBefore(new IrCall(IrType.Void, observe, [cells]), entry.Terminator!);
 
         IrMiddleEndPipeline.RunHostedModule(module, optimize, parallelLoops: enabled);
         Assert.That(IrVerifier.Verify(module), Is.Empty);
         Assert.That(module.FindFunction("rt_parallel_for") is not null, Is.EqualTo(enabled));
 
         var source = Path.Combine(work, "tasks.c");
-        File.WriteAllText(source, CEmitter.Emit(module) + """
+        File.WriteAllText(source, CEmitter.Emit(module) + $$"""
           
           #include <stdio.h>
           #ifdef _OPENMP
           #include <omp.h>
           #endif
-          void observe(int16_t first, int16_t second) {
-            printf("%d %d\n", (int)first, (int)second);
+          void observe(void *memory) {
+            int16_t *cells = (int16_t *)memory;
+            for (int i = 0; i < {{cells.Count}}; ++i)
+              printf("%s%d", i ? " " : "", (int)cells[i]);
+            putchar('\n');
           }
           int main(void) {
           #ifdef _OPENMP
@@ -213,13 +219,26 @@ public sealed class CBackendTests {
         Assert.That(build.ExitCode, Is.Zero, build.Output);
         var run = Run(executable, "", work, null);
         Assert.That(run.ExitCode, Is.Zero, run.Output);
-        Assert.That(Normalize(run.Output), Is.EqualTo("1 2\n2 4"));
+        Assert.That(Normalize(run.Output), Is.EqualTo(answer));
         expected ??= run.Output;
         Assert.That(run.Output, Is.EqualTo(expected), "parallel output must be byte-identical to serial");
       }
     } finally {
       Directory.Delete(work, recursive: true);
     }
+  }
+
+  private static (IrModule Module, IrFunction Main, IrGlobalVariable Cells, string Answer) CreateTaskFixture(string kind) {
+    if (kind == "loops") {
+      var (module, main) = TaskGraphExtractionTests.CreateLoops();
+      return (module, main, module.FindGlobal("data")!, "1 1 1 1 1 1 1 1 0 0 0 0\n2 2 2 2 2 2 2 2 0 0 0 0");
+    }
+    if (kind == "byref") {
+      var (module, main, _, data) = TaskGraphExtractionTests.CreateByRef();
+      return (module, main, data, "1 1 1 1 0\n2 2 2 2 0");
+    }
+    var (calls, caller, _, _) = TaskGraphExtractionTests.Create();
+    return (calls, caller, calls.FindGlobal("cells")!, "1 2 0\n2 4 0");
   }
 
   [TestCaseSource(nameof(Programs))]
