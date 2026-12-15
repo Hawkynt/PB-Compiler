@@ -119,7 +119,8 @@ public sealed class Linker {
       var rewritten = new List<PbuFile>(participating.Count);
       foreach (var unit in participating) {
         var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
-        rewritten.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
+        var placed = layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts);
+        rewritten.Add(ReturnContinuationClustering.Run(placed, profile));
       }
       participating = rewritten;
       bySensitive.Clear();
