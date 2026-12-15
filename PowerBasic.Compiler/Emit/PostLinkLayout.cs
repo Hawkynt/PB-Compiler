@@ -31,6 +31,22 @@ public sealed class PostLinkProfile {
 
   private readonly Dictionary<PostLinkBlockId, ulong> _blocks = [];
   private readonly Dictionary<PostLinkEdgeId, ulong> _edges = [];
+  private readonly Dictionary<string, PostLinkPhase> _phases = new(StringComparer.Ordinal);
+
+  internal IEnumerable<PostLinkPhase> Phases => this._phases.Values;
+
+  /// <summary>Records the distinct blocks observed during one explicitly marked execution phase.</summary>
+  public void AddPhase(string name, ulong weight, IEnumerable<PostLinkBlockId> blocks) {
+    ArgumentException.ThrowIfNullOrWhiteSpace(name);
+    ArgumentOutOfRangeException.ThrowIfZero(weight);
+    ArgumentNullException.ThrowIfNull(blocks);
+    if (this._phases.ContainsKey(name))
+      throw new ArgumentException("phase names must be unique", nameof(name));
+    var membership = blocks.ToHashSet();
+    if (membership.Any(block => string.IsNullOrWhiteSpace(block.Function) || block.BlockId < 0))
+      throw new ArgumentException("phase blocks must have a function name and nonnegative block ID", nameof(blocks));
+    this._phases.Add(name, new(name, weight, membership));
+  }
 
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;
@@ -178,6 +194,11 @@ public static class PostLinkLayoutPlanner {
           throw new LinkException($"stale post-link profile edge {edge.Source} -> {edge.Target}");
         if (count != 0)
           weights[(edge.Source.BlockId, edge.Target.BlockId)] = count;
+      }
+      if (PhaseAwareLayout.TryPlan(function.Key, fragments, byId, profile.Phases, out var phaseOrder)) {
+        if (phaseOrder is not null)
+          result.Add(function.Key, phaseOrder);
+        continue;
       }
       if (weights.Count == 0)
         continue;
