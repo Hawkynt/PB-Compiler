@@ -104,6 +104,7 @@ public static class IrLoopDependenceAnalysis {
     var natural = IrLoopAnalysis.Build(fn, IrDominators.Build(fn)).Loops
       .FirstOrDefault(candidate => ReferenceEquals(candidate.Header, header));
     if (natural is null || natural.SubLoops.Count != 0 || !loop.Region.SetEquals(natural.Blocks)
+        || !loop.RunsItsFullCount(fn) || !HasOnlyCountedBackedges(loop.Region, [loop])
         || accesses.Any(access => ReferenceEquals(access.Instruction.Parent, header))
         || !TryInduction(loop, out var induction))
       return new(loop.Header, loop.Counter, loop.Trips, accesses, [], false);
@@ -167,6 +168,7 @@ public static class IrLoopDependenceAnalysis {
     var accesses = CollectAccesses(fn, outer);
     var headers = new List<IrBasicBlock>();
     var domain = new List<Induction>();
+    var loops = new List<CountedLoop>();
     var dominators = IrDominators.Build(fn);
     var current = IrLoopAnalysis.Build(fn, dominators).Loops
       .FirstOrDefault(candidate => ReferenceEquals(candidate.Header, header));
@@ -179,6 +181,7 @@ public static class IrLoopDependenceAnalysis {
           || !loop.Region.SetEquals(current.Blocks) || !loop.RunsItsFullCount(fn)
           || !TryInduction(loop, out var induction))
         return Unknown();
+      loops.Add(loop);
       headers.Add(loop.Header);
       domain.Add(induction);
       innermost = loop;
@@ -190,7 +193,7 @@ public static class IrLoopDependenceAnalysis {
       current = current.SubLoops[0];
     }
 
-    if (innermost is null || accesses.Any(access => access.Instruction.Parent is not { } parent
+    if (innermost is null || !HasOnlyCountedBackedges(outer.Region, loops) || accesses.Any(access => access.Instruction.Parent is not { } parent
         || !innermost.Region.Contains(parent) || ReferenceEquals(parent, innermost.Header)))
       return Unknown();
 
@@ -258,6 +261,27 @@ public static class IrLoopDependenceAnalysis {
     _ => IrDependenceDirection.Equal,
   };
 
+  // Removing the recognized backedges must leave a DAG: irreducible or hidden cycles can
+  // execute an access more than once for the same tuple of counted ordinals.
+  private static bool HasOnlyCountedBackedges(HashSet<IrBasicBlock> region, IReadOnlyList<CountedLoop> loops) {
+    var degrees = region.ToDictionary(block => block, _ => 0);
+    IEnumerable<IrBasicBlock> Successors(IrBasicBlock block) => block.Successors.Where(next =>
+      region.Contains(next) && !loops.Any(loop =>
+        ReferenceEquals(loop.Latch, block) && ReferenceEquals(loop.Header, next)));
+    foreach (var block in region)
+      foreach (var successor in Successors(block))
+        ++degrees[successor];
+    var pending = new Queue<IrBasicBlock>(degrees.Where(pair => pair.Value == 0).Select(pair => pair.Key));
+    var visited = 0;
+    while (pending.TryDequeue(out var block)) {
+      ++visited;
+      foreach (var successor in Successors(block))
+        if (--degrees[successor] == 0)
+          pending.Enqueue(successor);
+    }
+    return visited == region.Count;
+  }
+
   private static List<IrLoopMemoryAccess> CollectAccesses(IrFunction fn, CountedLoop loop) {
     var result = new List<IrLoopMemoryAccess>();
     foreach (var block in fn.Blocks)
@@ -277,8 +301,8 @@ public static class IrLoopDependenceAnalysis {
   private static bool HasUnknownMemoryEffect(CountedLoop loop) {
     foreach (var block in loop.Region)
       foreach (var instruction in block.Instructions)
-        if ((instruction is IrCall or IrInlineAsm)
-            && IrEffects.ForInstruction(instruction).MayAccessMemory)
+        if (instruction is IrLoad { IsDeviceRead: true } or IrStore { IsPackedMode13Write: true }
+            || (instruction is not (IrLoad or IrStore) && IrEffects.ForInstruction(instruction).MayAccessMemory))
           return true;
     return false;
   }
@@ -320,6 +344,9 @@ public static class IrLoopDependenceAnalysis {
     if (root is IrInstruction definition && definition.Parent is { } parent && loop.Region.Contains(parent))
       return false;
 
+    // Byte offsets and the final accessed byte must fit the mathematical offset domain.
+    if (!TryRange(total, domain, out _, out var maximum) || maximum > long.MaxValue - (bytes - 1L))
+      return false;
     address = new(root, total.Strides, total.Constant, bytes);
     return true;
   }
@@ -379,7 +406,8 @@ public static class IrLoopDependenceAnalysis {
         if (!TryScale(left, right.Constant, out affine))
           return false;
         break;
-      case IrBinaryOp.Shl when right.IsConstant && right.Constant is >= 0 and <= 62:
+      case IrBinaryOp.Shl when right.IsConstant && right.Constant is >= 0 and <= 62
+          && right.Constant < binary.Type.Bits:
         if (!TryScale(left, 1L << (int)right.Constant, out affine))
           return false;
         break;
@@ -437,29 +465,26 @@ public static class IrLoopDependenceAnalysis {
       _ => throw new InvalidOperationException("read/read pairs are not memory-order dependences"),
     };
 
-  private static bool RangesOverlap(long firstStart, int firstBytes, long secondStart, int secondBytes) {
-    try {
-      var firstEnd = checked(firstStart + firstBytes);
-      var secondEnd = checked(secondStart + secondBytes);
-      return firstStart < secondEnd && secondStart < firstEnd;
-    } catch (OverflowException) {
-      return true;                                  // cannot prove disjoint
-    }
-  }
+  private static bool RangesOverlap(long firstStart, int firstBytes, long secondStart, int secondBytes)
+    => (Int128)firstStart < (Int128)secondStart + secondBytes
+       && (Int128)secondStart < (Int128)firstStart + firstBytes;
 
   private static bool Fits(Affine affine, IrType type, IReadOnlyList<Induction> domain) {
-    if (!type.IsInteger || !type.Signed)
+    if (!type.IsInteger || !type.Signed || !TryRange(affine, domain, out var lo, out var hi))
       return false;
+    var allowed = ValueRange.OfType(type);
+    return lo >= allowed.Lo && hi <= allowed.Hi;
+  }
+
+  private static bool TryRange(Affine affine, IReadOnlyList<Induction> domain, out long lo, out long hi) {
+    lo = hi = affine.Constant;
     try {
-      var lo = affine.Constant;
-      var hi = affine.Constant;
       for (var i = 0; i < domain.Count; ++i) {
         var extent = checked(affine.Strides[i] * (domain[i].Trips - 1));
         lo = checked(lo + Math.Min(0, extent));
         hi = checked(hi + Math.Max(0, extent));
       }
-      var allowed = ValueRange.OfType(type);
-      return lo >= allowed.Lo && hi <= allowed.Hi;
+      return true;
     } catch (OverflowException) {
       return false;
     }
