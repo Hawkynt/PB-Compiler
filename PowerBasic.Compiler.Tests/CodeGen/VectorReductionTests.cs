@@ -66,10 +66,10 @@ public sealed class VectorReductionTests {
     });
   }
 
-  [TestCase("SSE2", new byte[] { 0x66, 0x0F, 0xFD })]
-  [TestCase("AVX2", new byte[] { 0xC5, 0xFD, 0xFD })]
-  [TestCase("AVX512F", new byte[] { 0xC5, 0xFD, 0xFD })]
-  [TestCase("AVX512BW", new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFD })]
+  [TestCase("SSE2", new byte[] { 0x66, 0x0F, 0xFD, 0xC1 })]
+  [TestCase("AVX2", new byte[] { 0xC5, 0xFD, 0xFD, 0xC1 })]
+  [TestCase("AVX512F", new byte[] { 0xC5, 0xFD, 0xFD, 0xC1 })]
+  [TestCase("AVX512BW", new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFD, 0xC1 })]
   public void Compile_GivenWiderTarget_ThenEmitsPackedAdd(string feature, byte[] opcode) {
     var result = Compile(Loop(feature, "SPEED", 103));
     Assert.That(result.Packed, Is.True);

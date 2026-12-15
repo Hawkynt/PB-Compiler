@@ -82,6 +82,20 @@ public sealed class RuntimeTargetFeatureTests {
     });
   }
 
+  [TestCase("MMX", 8)]
+  [TestCase("SSE", 0)]
+  [TestCase("SSE2", 16)]
+  [TestCase("AVX", 16)]
+  [TestCase("AVX2", 32)]
+  [TestCase("AVX512", 32)]
+  [TestCase("AVX512F", 32)]
+  [TestCase("AVX512DQ", 32)]
+  [TestCase("AVX512VL", 32)]
+  [TestCase("AVX512BW", 64)]
+  public void PackedWordWidth_RequiresTheActualIntegerInstructionSet(string feature, int width) {
+    Assert.That(RuntimeTarget.For("80586", [feature]).PackedIntegerWidthBytes, Is.EqualTo(width));
+  }
+
   [Test]
   public void SegmentSafeSse1Store_EmitsEsBeforeOpcodeEscape() {
     var asm = new Assembler();
