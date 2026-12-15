@@ -12,14 +12,13 @@ public sealed class InterleavedAccessExecutionTests {
   [TestCase("SSE2", 67)]
   public void GivenRgbRecords_WhenSpeedOptimized_ThenNativeCodeUsesGroupedInversion(string cpu, int n) {
     var (_, generator) = Compile(Program(cpu, "SPEED", n));
-    var calls = generator.BackendModuleForTesting!.Functions.SelectMany(fn => fn.Blocks)
-      .SelectMany(block => block.Instructions).OfType<IrCall>();
-    Assert.That(calls.Any(call => call.Callee is IrFunction { Name: "rt_interleaved8_invert3" }), Is.True);
+    AssertKernel(generator, "rt_interleaved8_invert3");
   }
 
   [Test]
   public void GivenRgbRecordsWithTail_WhenExecuted_ThenEveryChannelMatchesScalar() {
-    var (packed, _) = Compile(Program("MMX", "SPEED", 35));
+    var (packed, generator) = Compile(Program("MMX", "SPEED", 35));
+    AssertKernel(generator, "rt_interleaved8_invert3");
     var (scalar, _) = Compile(Program("MMX", "OFF", 35));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
@@ -38,11 +37,18 @@ public sealed class InterleavedAccessExecutionTests {
       .Replace("img(i%).r = 255 - img(i%).r", $"img(i%).{destination} = img(i%).{destination} {op} img(i%).{other}");
     var (packed, generator) = Compile(PairProgram("SPEED"));
     var (scalar, _) = Compile(PairProgram("OFF"));
-    var calls = generator.BackendModuleForTesting!.Functions.SelectMany(fn => fn.Blocks)
-      .SelectMany(block => block.Instructions).OfType<IrCall>();
-    Assert.That(calls.Any(call => call.Callee is IrFunction f && f.Name == $"rt_interleaved8_pair{channel}_{suffix}"), Is.True);
+    AssertKernel(generator, $"rt_interleaved8_pair{channel}_{suffix}");
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  private static void AssertKernel(CodeGenerator generator, string kernel) {
+    var module = generator.BackendModuleForTesting;
+    Assert.That(module, Is.Not.Null);
+    var calls = module!.Functions.SelectMany(fn => fn.Blocks)
+      .SelectMany(block => block.Instructions).OfType<IrCall>();
+    Assert.That(calls.Any(call => call.Callee is IrFunction f && f.Name == kernel), Is.True,
+      $"Expected {kernel} in native IR:\n{IrPrinter.Print(module)}");
   }
 
   private static (byte[] Image, CodeGenerator Generator) Compile(string source) {
