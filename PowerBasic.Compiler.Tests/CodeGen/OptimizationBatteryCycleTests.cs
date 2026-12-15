@@ -45,6 +45,30 @@ public sealed class OptimizationBatteryCycleTests {
     Assert.Throws<InvalidOperationException>(() => OptimizationBatteryCycles.Estimate(code, cost));
   }
 
+  [TestCase(CpuTier.I8086)]
+  [TestCase(CpuTier.P6)]
+  public void Estimate_GivenX87IntegerMultiplyRoundTrip_ThenUsesSharedCoprocessorCosts(CpuTier tier) {
+    var cost = new TargetCost(tier, CostObjective.Speed);
+    // FILD word [BP+4]; FILD dword [BP-4]; FMULP ST(1); FISTP word [BP-6].
+    byte[] code = [0xDF, 0x46, 4, 0xDB, 0x46, 0xFC, 0xDE, 0xC9, 0xDF, 0x5E, 0xFA];
+    Assert.That(OptimizationBatteryCycles.Estimate(code, cost),
+      Is.EqualTo(2 * cost.X87IntegerLoadCycles + cost.X87MultiplyCycles
+        + cost.X87IntegerStoreCycles + 3 * cost.ScalarMemoryAccessCycles));
+    Assert.That(OptimizationBatteryCycles.Estimate([0xDF, 0x86, 0xF7, 0xEB], cost),
+      Is.EqualTo(cost.X87IntegerLoadCycles + cost.ScalarMemoryAccessCycles));
+    Assert.That(OptimizationBatteryCycles.Estimate([0xDE, 0x0F], cost),
+      Is.EqualTo(cost.X87MultiplyCycles + cost.ScalarMemoryAccessCycles));
+  }
+
+  [TestCase(new byte[] { 0xDF })]
+  [TestCase(new byte[] { 0xDF, 0x86, 0x01 })]
+  [TestCase(new byte[] { 0xDF, 0x27 })] // FBLD, not an ordinary integer load
+  [TestCase(new byte[] { 0xD9, 0xFE })] // FSIN is outside the basic arithmetic subset
+  public void Estimate_GivenUnsupportedOrTruncatedX87_ThenItDeclines(byte[] code) {
+    var cost = new TargetCost(CpuTier.I8086, CostObjective.Speed);
+    Assert.Throws<InvalidOperationException>(() => OptimizationBatteryCycles.Estimate(code, cost));
+  }
+
   [Test]
   public void Estimate_GivenKnownFrameZeroFill_ThenCostsScaleWithItsWordCount() {
     var cost = new TargetCost(CpuTier.I8086, CostObjective.Speed);

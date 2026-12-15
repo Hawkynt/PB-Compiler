@@ -65,7 +65,16 @@ memory accesses and control transfers in that model too. Do not scan for
 opcode byte patterns inside immediates or displacements. Given unknown or
 truncated encodings, fail the assertion with the offending offset rather
 than guessing a cost. Inline jump tables and variable-count shifts are not
-supported by this static estimate.
+supported by this static estimate. The unoptimized BASIC arithmetic path may
+use x87: decode its real/integer loads, stores and basic arithmetic, and price
+those using the shared coprocessor cost model (including conversion costs).
+Unsupported x87 forms must still decline. FWAIT is charged only for its
+serial instruction overhead, since the preceding x87 instruction is already
+charged in full.
+
+Representative x87 timing ranges: [80x87 instruction timing table](https://www2.math.uni-wuppertal.de/~fpf/Uebungen/GdR-SS02/opcode_f.html).
+As with the existing multiply/divide figures, estimates are rounded class
+costs rather than exact operand-dependent hardware timings.
 
 **Must:** given an optimized and unoptimized procedure, the assertion
 `estimated-cycles-better-than-unoptimized` succeeds only for a strictly
