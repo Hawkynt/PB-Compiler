@@ -434,16 +434,17 @@ of the pass ships and the page's header table says which cases are done; ⬜
 planned, an idea on the roadmap that the compiler does not do yet. The icon here
 is the one on the optimization's own page - that page is the source of truth.
 
-**Where it stands.** Counted from the pages themselves, so this table and the
-status column below cannot drift apart:
+**Where it stands.** Generated from the pages themselves by
+`scripts/gen-optimization-status.py`, together with the status column below, and
+refreshed on `main` after every merge — so neither is edited by hand:
 
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 176 | 83 | 151 | 410 |
+| O — optimization passes | 175 | 83 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **188** | **84** | **152** | **424** |
+| **all** | **187** | **84** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -615,7 +616,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0157](docs/optimizations/O0157-relational-range-propagation.md) | Relational ranges | Track `x < y`, not only independent intervals per variable. |
 | ⬜ | [O0158](docs/optimizations/O0158-interprocedural-range-propagation.md) | Interprocedural ranges | Join the argument ranges over all call sites and optimize the callee with them. |
 | ✅ | [O0159](docs/optimizations/O0159-return-value-propagation.md) | Return-value propagation | A callee's constant, range and known bits flow back into its callers. |
-| ✅ | [O0160](docs/optimizations/O0160-call-site-cloning.md) | Call-site cloning | Specialize by range, alignment or aliasing instead of merging into a weak common fact. |
+| ⬜ | [O0160](docs/optimizations/O0160-call-site-cloning.md) | Call-site cloning | Specialize by range, alignment or aliasing instead of merging into a weak common fact. |
 | 🟡 | [O0161](docs/optimizations/O0161-function-summaries.md) | Function summaries | Purity, mod/ref, escape, return facts and termination recorded per procedure. |
 | ⬜ | [O0162](docs/optimizations/O0162-interprocedural-dead-store.md) | Interprocedural dead stores | A store every reachable callee overwrites before reading is dead. |
 | ⬜ | [O0163](docs/optimizations/O0163-dead-field-elimination.md) | Dead field elimination | An unread field of an internal TYPE loses its storage in every instance and every store to it. |
