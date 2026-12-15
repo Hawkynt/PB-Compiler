@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Layout |
+| **Source** | `Ir/Passes/UnlikelyCaseArmOutlining.cs`, `Backend/InstructionSelector.cs`, `Backend/MachineBranchCleanup.cs` |
+| **Tests** | `UnlikelyCaseArmOutliningTests`, `tests/diff/DIFFO368.BAS` |
+| **Gate** | `--optimize` + `$OPTIMIZE SPEED` (routed x86-16) |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0366](O0366-hot-cold-function-splitting.md), [O0393](O0393-jump-table-near-dispatch.md) |
 
 ## The idea
@@ -67,3 +70,25 @@ The independent layout rule uses the public
 [LLVM branch probability documentation](https://llvm.org/docs/doxygen/classllvm_1_1BranchProbabilityInfo.html)
 as background for terminal/unreachable coldness, not implementation code.
 LLVM is Apache-2.0 WITH LLVM-exception; no upstream code is imported.
+
+## Implementation
+
+`UnlikelyCaseArmOutlining.FindColdBlocks` computes a pure set of movable
+blocks using the current CFG and the existing dominator tree. All dominated
+descendants of an arm move together, with external non-phi uses and side
+entrances rejected. The x86 selector stably partitions its reverse-postorder
+traversal before lowering to machine blocks. Every synthetic machine block
+belonging to the arm inherits its cold placement. Jump-target placement
+cannot move a run across the hot/cold boundary, and loop-rotation clones
+inherit the latch's partition.
+
+A caller can supply `IrProfile` via `CodeGenerator.CaseArmProfile` or
+`SelectionTarget.CaseArmProfile`; the counts must describe the final IR's
+stable identities. No new profile serialization or instrumentation is needed.
+Without such a profile the static classification is active. The direct
+fallback emitter and other target selectors retain their existing layouts.
+No claim is made about target page alignment or measured cache performance.
+
+The differential fixture writes every nonterminal arm and default to
+`RESULT.TXT`, then takes the terminal arm; it must never print the
+unreachable suffix. The existing oracle harness compares the output bytes.
