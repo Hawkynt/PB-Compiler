@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — checked ordinary numeric array-element provenance |
 | **Stage** | Analysis infrastructure |
+| **Source** | `Ir/Analysis/IrAliasAnalysis.cs`, `Ir/IrInstructions.cs`, `Ir/IrLowering.cs` |
+| **Verified by** | `TypeBasedAliasAnalysisTests`, `AliasAnalysisTests`, `MemorySsaTests` |
 | **Related** | [O0171](O0171-alias-analysis.md), [O0060](O0060-memory-ssa.md) |
 | **Split from** | [O0171](O0171-alias-analysis.md) |
 
@@ -72,3 +74,13 @@ explains why opaque IR pointer/access types alone cannot prove disjointness.
 PB uses a narrower source-derived contract rather than copying LLVM's
 implementation or C/C++ aliasing assumptions. No external code or dependency
 is required.
+
+## Implemented boundary
+
+Lowering attaches `CheckedArrayElementType` to the final byte-offset GEP for
+checked ordinary numeric array elements. Shared, captured, parameter and
+whole-array descriptor uses are excluded conservatively. The existing alias
+query uses the fact only when both accesses match their declared type and their
+roots differ; existing consumers (MemorySSA, redundant memory and loop analysis)
+need no separate type rules. Rebuilt GEPs may discard this optional precision.
+Unchecked accesses and deliberate overlays remain outside the type layer.

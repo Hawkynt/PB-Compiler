@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Basic width-aware IR analysis implemented; type-based and allocation-site layers remain planned |
+| **Status** | 🟡 Basic width-aware and checked numeric element type-based IR analysis implemented; allocation-site layer remains planned |
 | **Stage** | Analysis infrastructure |
 | **Source** | `Ir/Analysis/IrAliasAnalysis.cs` |
 | **Related** | [O0060](O0060-memory-ssa.md), [O0140](O0140-load-store-motion.md), [O0152](O0152-vector-alias-versioning.md), [O0161](O0161-function-summaries.md), [O0172](O0172-loop-dependence-analysis.md) |
@@ -52,6 +52,12 @@ fixes two width bugs in their former private alias tests: a partial overlapping
 store now invalidates a cached wider load, and a narrow store at the same start
 address no longer kills a wider earlier store unless it covers the whole range.
 
+## Implemented type-based layer
+
+[O0262](O0262-type-based-alias.md) refines otherwise ambiguous different roots
+using explicit source-proven checked numeric array element types. Untyped
+pointers, unchecked elements and deliberate overlays remain conservative.
+
 ## Why it matters for the loop family
 
 The next layer is [O0172](O0172-loop-dependence-analysis.md): affine loop-access
@@ -64,7 +70,6 @@ instead of each inventing a syntactic proxy.
 
 - Escape-aware allocation-site provenance for dynamic arrays, strings and heap
   objects.
-- PB-safe type-based alias rules, with explicit `UNION` exclusions.
 - Call Mod/Ref facts from [O0161](O0161-function-summaries.md).
 - A memory-SSA consumer layer ([O0060](O0060-memory-ssa.md)) so alias facts can
   drive motion and elimination across basic blocks.
