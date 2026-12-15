@@ -61,6 +61,50 @@ public sealed class DecodeWidthScheduleTests {
     }));
   }
 
+  [TestCase(0x66, 3)] // operand-size prefix
+  [TestCase(0x67, 4)] // address-size prefix
+  [TestCase(0x26, 4)] // segment override
+  [TestCase(0xD9, 3)] // unclassified x87
+  [TestCase(0x11, 2)] // ADC: do not assume one micro-op
+  [TestCase(0x19, 2)] // SBB: do not assume one micro-op
+  [TestCase(0x89, 8)] // length boundary
+  [TestCase(0x89, 0)] // invalid length
+  public void Classify_GivenUncertainEncoding_ThenUsesSoloGroup(int opcode, int length) {
+    var cost = new TargetCost(CpuTier.P6, CostObjective.Speed);
+    Assert.That(DecodePlacement.Classify(cost, (byte)opcode, length, false, false),
+      Is.EqualTo(DecodePlacement.Shape.Solo));
+  }
+
+  [Test]
+  public void Classify_GivenKnownEncodings_ThenDistinguishesDecoderSlots() {
+    var cost = new TargetCost(CpuTier.P6, CostObjective.Speed);
+    Assert.Multiple(() => {
+      Assert.That(DecodePlacement.Classify(cost, 0x89, 7, false, false), Is.EqualTo(DecodePlacement.Shape.Simple));
+      Assert.That(DecodePlacement.Classify(cost, 0x8B, 3, true, false), Is.EqualTo(DecodePlacement.Shape.Simple));
+      Assert.That(DecodePlacement.Classify(cost, 0x89, 3, false, true), Is.EqualTo(DecodePlacement.Shape.Primary));
+      Assert.That(DecodePlacement.Classify(cost, 0x01, 3, true, true), Is.EqualTo(DecodePlacement.Shape.Primary));
+    });
+  }
+
+  [Test]
+  public void PreferSchedule_GivenEqualEstimatedGroups_ThenKeepsBaseline() {
+    var cost = new TargetCost(CpuTier.P6, CostObjective.Speed);
+    DecodePlacement.Shape[] shapes = [DecodePlacement.Shape.Simple, DecodePlacement.Shape.Primary,
+      DecodePlacement.Shape.Simple];
+    int[] baseline = [1, 2, 0];
+    Assert.That(DecodePlacement.PreferSchedule(cost, shapes, (_, _) => false, i => i == 1, baseline),
+      Is.SameAs(baseline));
+  }
+
+  [Test]
+  public void PreferSchedule_GivenDependentPentiumPair_ThenFillsSlotWithIndependentInstruction() {
+    var cost = new TargetCost(CpuTier.Pentium, CostObjective.Speed);
+    DecodePlacement.Shape[] shapes = [DecodePlacement.Shape.Primary, DecodePlacement.Shape.Simple,
+      DecodePlacement.Shape.Primary, DecodePlacement.Shape.Simple];
+    Assert.That(DecodePlacement.PreferSchedule(cost, shapes, (a, b) => a == 0 && b == 1,
+      i => i is 0 or 2, [0, 2, 1, 3]), Is.EqualTo(new[] { 0, 3, 2, 1 }));
+  }
+
   private static byte[] Assemble(CpuTier tier, CostObjective objective, bool enabled) {
     var asm = new Assembler { EnableSchedule = enabled, Allow386Jcc = true,
       ScheduleCost = new TargetCost(tier, objective) };
