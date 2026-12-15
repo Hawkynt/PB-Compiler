@@ -225,6 +225,60 @@ public sealed class O0286ScalarObservationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase("rt_str_compare")]
+  [TestCase("rt_str_compare_eq")]
+  public void Compare_GivenFreshCharacters_WhenOptimized_ThenOnlyByteComparisonsRemain(string observer) {
+    var module = new IrModule("test");
+    var chr = Runtime(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var compare = Runtime(module, observer, IrType.I32, IrType.Ptr, IrType.Ptr);
+    var a = new IrArgument(IrType.I32, 0);
+    var b = new IrArgument(IrType.I32, 1);
+    var fn = module.AddFunction(new IrFunction("f", IrType.I32, [a, b]));
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    var left = builder.Call(IrType.Ptr, chr, a);
+    var right = builder.Call(IrType.Ptr, chr, b);
+    builder.Ret(builder.Call(IrType.I32, compare, left, right));
+
+    Assert.That(StringAllocationElimination.Run(module), Is.EqualTo(1));
+    Assert.That(fn.AllInstructions.OfType<IrCall>(), Is.Empty);
+    var masks = fn.AllInstructions.OfType<IrBinary>().ToArray();
+    Assert.That(masks.Select(x => x.Op), Is.All.EqualTo(IrBinaryOp.And));
+    Assert.That(masks.Select(x => ((IrConstantInt)x.Rhs).Value), Is.EqualTo(new[] { 255L, 255L }));
+    Assert.That(fn.AllInstructions.OfType<IrCmp>().Select(x => x.Pred),
+      Is.EqualTo(observer == "rt_str_compare" ? new[] { IrCmpPred.Eq, IrCmpPred.Ult } : [IrCmpPred.Eq]));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Lifetime_GivenDiamond_WhenOptimized_ThenBothPathsMustBeTransparent(bool observe) {
+    var module = new IrModule("test");
+    var chr = Runtime(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var asc = Runtime(module, "rt_str_asc", IrType.I32, IrType.Ptr);
+    var opaque = Runtime(module, "observe", IrType.Void);
+    var code = new IrArgument(IrType.I32, 0);
+    var flag = new IrArgument(IrType.I1, 1);
+    var fn = module.AddFunction(new IrFunction("f", IrType.I32, [code, flag]));
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    var builder = new IrBuilder(entry);
+    var value = builder.Call(IrType.Ptr, chr, code);
+    builder.CondBr(flag, left, right);
+    var arm = new IrBuilder(left);
+    if (observe)
+      arm.Call(IrType.Void, opaque);
+    arm.Br(join);
+    new IrBuilder(right).Br(join);
+    var end = new IrBuilder(join);
+    end.Ret(end.Call(IrType.I32, asc, value));
+
+    Assert.That(StringAllocationElimination.Run(module), Is.EqualTo(observe ? 0 : 1));
+    Assert.That(fn.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(observe ? 3 : 0));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction Runtime(IrModule module, string name, IrType result, params IrType[] parameters)
     => module.AddFunction(new IrFunction(name, result,
       parameters.Select((type, index) => new IrArgument(type, index)).ToArray()));

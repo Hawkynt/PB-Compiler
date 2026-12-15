@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — scalar replacement of fresh string producer trees and complete local owner-use graphs implemented; general CFG/procedure escape proofs and other heap object kinds remain open |
+| **Status** | 🟡 Partial — scalar replacement of fresh string producer trees and complete local owner-use graphs implemented; interprocedural escape proofs and other heap object kinds remain open |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/StringAllocationElimination.cs`, `Ir/Passes/StringByteRead.cs`, `Ir/Passes/StringSliceView.cs` |
 | **Tests** | `O0286AllocationEliminationTests`, `O0286PipelineTests`, `O0286ScalarObservationTests`, `SelfDifferentialTests`, `tests/diff/**/O0286.BAS` |
@@ -55,7 +55,7 @@ reader of a local owner before removing its allocation and release.
 
 ## What it needs
 
-- [O0260](O0260-escape-analysis.md) for general CFG and interprocedural escape proofs.
+- [O0260](O0260-escape-analysis.md) for shared interprocedural escape proofs.
   The local scalar use analysis below proves all supported consumers without a
   shared cross-procedure escape analysis; other heap object representations still
   need their own scalar-observation contracts.
@@ -76,7 +76,8 @@ forms) sums the lengths when the complete upper bound is at most 255. Empty
 null-handle pieces have length zero. Negative or unbounded counts stay calls,
 including any runtime error they may raise.
 ASC(CHR$(n)) returns the unsigned low byte of n, including zero and high-bit
-bytes. A fresh proven tree immediately released without reading it can likewise
+bytes. Two fresh CHR$ operands of a consuming comparison become unsigned byte
+comparisons, producing exactly -1/0/1 for ordering or 0/1 for equality. A fresh proven tree immediately released without reading it can likewise
 disappear. All argument computations remain in their original order.
 
 **Must:** prove every use of a fresh owner. A single consuming LEN/ASC/free is
@@ -87,9 +88,9 @@ copy needs a heap slot. The original owner must outlive every copy and reader.
 Reject an unknown producer or handle user (including a store, return, or unknown
 call), inline assembly, error handlers, or intervening instructions that can
 observe or change the heap. Producers must be in one block; readers and the
-final release may be in that block or along a unique acyclic chain of unconditional
-edges with no other predecessors. Reject forks, joins from outside, cycles and
-side exits. Emit the scalar length at the root producer so it dominates every
+final release may be in that block or in an acyclic region where every path
+reaches the same consumer, every graph call dominates it and no external entry
+can bypass the producer. Reject side exits, external joins and cycles. Emit the scalar length at the root producer so it dominates every
 reader. Only scalar casts, comparisons, selects, non-trapping integer arithmetic
 and recognized graph calls may intervene. No target-specific
 runtime entry, frame buffer or new allocation is introduced.
@@ -109,7 +110,10 @@ of CHR$, when optimized, then the low byte remains. Given a sole immediate free,
 when optimized, then no allocation or release remains. Given a second supported scalar reader and a final release, when optimized,
 then both readers reuse scalar values. Given the same lifetime across a unique
 unconditional edge, when optimized, then the scalar value dominates the later
-consumer; an additional incoming or outgoing edge prevents the rewrite.
+consumer. Given a pure diamond where both arms reach the same consumer, when
+optimized, then the allocation is eliminated. A side exit, cycle or external
+entry prevents the rewrite. Given two fresh CHR$ operands, when compared,
+then the unsigned bytes determine the exact scalar result.
 Given an escaping user or an intervening
 observable operation, when optimized, then the tree stays.
 

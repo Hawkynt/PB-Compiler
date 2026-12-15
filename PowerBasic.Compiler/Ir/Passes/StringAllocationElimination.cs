@@ -168,9 +168,13 @@ public static class StringAllocationElimination {
   // byte observer. Restrict its lifetime to a unique path with no intervening heap observations.
   private static bool TryEliminateFreshTree(IrCall consumer) {
     if (consumer.Parent is not { Parent: not null }
-        || consumer.Callee is not IrFunction { IsDeclaration: true } observer || consumer.ArgCount != 1)
+        || consumer.Callee is not IrFunction { IsDeclaration: true } observer)
       return false;
     var name = observer.Name;
+    if (name is "rt_str_compare" or "rt_str_compare_eq")
+      return TryEliminateCharacterCompare(consumer, name == "rt_str_compare_eq");
+    if (consumer.ArgCount != 1)
+      return false;
     if (name is not (_LEN or "rt_str_asc" or "rt_str_free"))
       return false;
     if (name == "rt_str_free" ? consumer.Type != IrType.Void : consumer.Type != IrType.I32)
@@ -195,6 +199,33 @@ public static class StringAllocationElimination {
     consumer.EraseFromParent();
     for (var i = tree.Producers.Count - 1; i >= 0; --i)
       tree.Producers[i].EraseFromParent();
+    return true;
+  }
+
+  private static bool TryEliminateCharacterCompare(IrCall consumer, bool equalityOnly) {
+    if (consumer.ArgCount != 2 || consumer.Type != IrType.I32
+        || consumer.GetOperand(1) is not IrCall { Parent: { } block, Callee: IrFunction { Name: "rt_str_chr" } } left
+        || consumer.GetOperand(2) is not IrCall { Callee: IrFunction { Name: "rt_str_chr" } } right)
+      return false;
+    var tree = new FreshTree(block);
+    if (!tree.TryDescribe(left, 0, out _) || !tree.TryDescribe(right, 0, out _)
+        || !IsUnobserved(block, consumer, tree.Producers))
+      return false;
+
+    var a = block.InsertBefore(new IrBinary(IrBinaryOp.And, left.GetOperand(1), IrBuilder.ConstI32(255)), left);
+    var b = block.InsertBefore(new IrBinary(IrBinaryOp.And, right.GetOperand(1), IrBuilder.ConstI32(255)), right);
+    var at = consumer.Parent!;
+    var equal = at.InsertBefore(new IrCmp(IrCmpPred.Eq, a, b), consumer);
+    IrValue unequal = IrBuilder.ConstI32(1);
+    if (!equalityOnly) {
+      var less = at.InsertBefore(new IrCmp(IrCmpPred.Ult, a, b), consumer);
+      unequal = at.InsertBefore(new IrSelect(less, IrBuilder.ConstI32(-1), unequal), consumer);
+    }
+    var result = at.InsertBefore(new IrSelect(equal, IrBuilder.ConstI32(0), unequal), consumer);
+    consumer.ReplaceAllUsesWith(result);
+    consumer.EraseFromParent();
+    left.EraseFromParent();
+    right.EraseFromParent();
     return true;
   }
 
@@ -313,29 +344,78 @@ public static class StringAllocationElimination {
 
   private static bool IsUnobserved(IrBasicBlock block, IrCall consumer, List<IrCall> producers) {
     var remaining = new HashSet<IrCall>(producers, ReferenceEqualityComparer.Instance);
-    var visited = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
-    var started = false;
-    while (visited.Add(block)) {
-      foreach (var instruction in block.Instructions) {
-        if (ReferenceEquals(instruction, consumer))
-          return remaining.Count == 0;
-        if (instruction is IrCall call && remaining.Remove(call)) {
-          started = true;
-          continue;
-        }
-        if (started && instruction is not (IrBr or IrCast or IrCmp or IrSelect or IrBinary {
+    var target = consumer.Parent!;
+    if (ReferenceEquals(block, target))
+      return ScanLifetimeBlock(block, consumer, remaining, false) && remaining.Count == 0;
+
+    // Discover the region ending at the consumer, not at arbitrary function exits.
+    var region = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
+    var pending = new Stack<IrBasicBlock>();
+    pending.Push(block);
+    while (pending.TryPop(out var current)) {
+      if (!region.Add(current))
+        continue;
+      if (!ScanLifetimeBlock(current, consumer, remaining, !ReferenceEquals(current, block)))
+        return false;
+      if (ReferenceEquals(current, target))
+        continue;
+      if (current.Terminator is not (IrBr or IrCondBr))
+        return false;
+      foreach (var successor in current.Successors)
+        pending.Push(successor);
+    }
+    if (!region.Contains(target) || remaining.Count != 0)
+      return false;
+
+    // Every graph operation must execute before the consumer on every path. No outside edge may
+    // enter midway through the lifetime, and a backedge could consume the same owner twice.
+    var dominators = IrDominators.Build(block.Parent!);
+    if (dominators is null || producers.Any(call => !dominators.Dominates(call.Parent!, target)))
+      return false;
+    var indegrees = new Dictionary<IrBasicBlock, int>(ReferenceEqualityComparer.Instance);
+    foreach (var current in region) {
+      var predecessors = current.Predecessors.ToArray();
+      if (ReferenceEquals(current, block)) {
+        if (predecessors.Any(region.Contains))
+          return false;
+        indegrees[current] = 0;
+      } else {
+        if (ReferenceEquals(current, current.Parent?.Entry) || predecessors.Any(p => !region.Contains(p)
+            || ReferenceEquals(p, target)))
+          return false;
+        indegrees[current] = predecessors.Length;
+      }
+    }
+
+    var ready = new Queue<IrBasicBlock>([block]);
+    var seen = 0;
+    while (ready.TryDequeue(out var current)) {
+      ++seen;
+      if (ReferenceEquals(current, target))
+        continue;
+      foreach (var successor in current.Successors.Distinct())
+        if (--indegrees[successor] == 0)
+          ready.Enqueue(successor);
+    }
+    return seen == region.Count;
+  }
+
+  private static bool ScanLifetimeBlock(IrBasicBlock block, IrCall consumer,
+      HashSet<IrCall> remaining, bool started) {
+    foreach (var instruction in block.Instructions) {
+      if (ReferenceEquals(instruction, consumer))
+        return true;
+      if (instruction is IrCall call && remaining.Remove(call)) {
+        started = true;
+        continue;
+      }
+      if (started && instruction is not (IrBr or IrCondBr or IrPhi { Type.IsInteger: true }
+          or IrCast or IrCmp or IrSelect or IrBinary {
             Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor,
             Type.IsInteger: true }))
-          return false;
-      }
-      // A unique edge with a unique predecessor executes the next block exactly once whenever
-      // this one executes. No fork, external join or repeated block may change the lifetime.
-      if (block.Terminator is not IrBr { Target: var next }
-          || next.Predecessors.Count() != 1 || ReferenceEquals(next, next.Parent?.Entry))
         return false;
-      block = next;
     }
-    return false;
+    return !ReferenceEquals(block, consumer.Parent);
   }
 
   /// <summary>LEFT$/RIGHT$: min(max(count, 0), sourceLength).</summary>
