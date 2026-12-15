@@ -2,95 +2,113 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — equal and constant-offset same-step integer induction variables are eliminated; general affine/SCEV equivalence remains planned |
+| **Status** | 🟡 Partial — equal and constant-offset integer recurrences are implemented; affine equivalence and safe reconstruction are specified below |
 | **Stage** | Mid-end |
-| **IR** | ✅ `Ir/Passes/PhiCongruence.cs` — equal loop-carried values are merged, and two same-width integer phis with constant starts plus the same constant wrapping step are represented by one carried phi and one header-local constant offset. In `IrPassManager.Standard()` before GVN; verified by `PhiCongruenceTests`, `OffsetInductionCongruenceTests` and `IrPassObservableEquivalenceTests` |
+| **IR** | `Ir/Passes/PhiCongruence.cs`, shared natural-loop and scalar-evolution analysis in `Ir/Analysis/`; verified by `PhiCongruenceTests`, `OffsetInductionCongruenceTests`, `AffineInductionCongruenceTests`, `IrPassObservableEquivalenceTests` and `BackendDialectDifferentialTests` |
 | **Related** | [O0110](O0110-general-induction-variables.md), [O0112](O0112-countdown-loop.md), [O0027](O0027-copy-propagation.md), [O0016](O0016-value-fact-analysis.md) |
 
 ## The idea
 
-When two loop-carried variables advance in lockstep, only one needs to exist:
-the other is an affine function of it, or can be dropped entirely. The classic
-case is a hand-written index and an offset maintained side by side, which is
-exactly how DOS-era BASIC code walks two parallel arrays.
-
-## Applies to
+When two loop-carried variables advance in an affine relationship, a single
+carried value may represent both. For example:
 
 ```basic
 DIM i%, j%, a%(0 TO 99), b%(0 TO 99)
 j% = 100
 FOR i% = 0 TO 99
-  a%(i%) = b%(j% - 100)      ' j% - 100 is always i%
+  a%(i%) = b%(j% - 100)
   j% = j% + 1
 NEXT
 ```
 
-## Implemented slice
+With `j = i + 100`, the subscript simplifies to `i` and the second latch update
+is unnecessary. The same proof applies to scaled and descending recurrences.
 
-For two phis of the same integer type,
+## Specification
 
-```text
-i0 = C0                    j0 = D0
-i' = i + step              j' = j + step
-```
-
-with the same two predecessor edges and the same constant `step`, the difference
-is invariant in the type's bit domain:
+For same-type integer additive recurrences in a natural loop with a unique
+entering edge and latch, let their entry values be `a, b` and their invariant
+steps be `p, q`. All arithmetic is in the IR's wrapping bit domain, modulo
+`M = 2^width`.
 
 ```text
-j[n] = i[n] + (D0 - C0)  (mod 2^width)
+i[n] = a + n*p
+j[n] = b + n*q
+q = k*p (mod M)
+j[n] = k*i[n] + (b - k*a) (mod M)
 ```
 
-`PhiCongruence` therefore replaces the second carried phi with one header-local
-`i + delta`. Its recurrence update becomes dead and the ordinary value passes can
-cancel compensating offsets such as `(j - 100)` back to `i`.
+The step identity must hold for every possible value of the invariant operands,
+not just for a guessed trip count or an ordinary signed division of constants.
+For constant steps, solve the linear congruence: a solution exists precisely
+when `gcd(p, M)` divides `q`. For symbolic steps, compare coefficients of
+shared invariant SSA values and the constant term; every coefficient must
+satisfy the same scale. Treat unsupported invariant expressions as opaque SSA
+values. Recognize wrapping addition, subtraction, multiplication by a constant,
+and in-range constant left shifts in those step expressions.
 
-This is exact even when the recurrence wraps. The IR's ordinary integer `add`
-has wrapping fixed-width semantics, and adding the same step to both sides
-preserves their modular difference. A no-wrap range proof is therefore *not*
-required for this specific same-width/same-step relation.
+If the proof succeeds, calculate the invariant offset on the entering edge
+(or fold it into a constant). Keep a deterministic surviving phi, use the
+affine expression for the eliminated value, and remove its now-dead update.
+The proof includes zero iterations, wraparound, and early exits without
+changing the loop test, side effects, or the value observed after the loop.
 
-The derived value is defined in the loop header. It consequently dominates
-ordinary body and exit uses, so PB's observable post-loop value remains available
-without a special exit materialization.
+### Requirements (MoSCoW)
 
-## Result
+- **Must:** preserve existing equal-phi and constant-offset behavior; prove
+  scaled, negative, and symbolic-step equivalence in the wrapping integer
+  domain (up to 64 bits), including nonconstant starts and modulo wrap.
+- **Must:** preserve SSA dominance for ordinary and phi-edge uses, refuse
+  unproved relationships, and skip functions with opaque control flow.
+- **Must:** converge with O0062. Preserve a profitable carried recurrence if
+  replacing it would add expensive arithmetic to the loop. A scale of one,
+  negation with an offset, or a power-of-two scale with zero offset requires
+  at most one arithmetic operation; reconstruct more costly affine values
+  outside the loop when the update has no other users and all observations
+  are ordinary exit uses.
+- **Should:** share the natural-loop and additive-recurrence discovery already
+  used by scalar evolution rather than introducing a second loop matcher.
+- **Could:** extend the proof to additional recurrence shapes when their
+  semantics and profitability are known.
+- **Won't:** infer pointer, floating-point, cross-width, wider-than-64-bit,
+  multi-latch or nonlinear recurrences, or assume no-wrap flags. General
+  address induction and strength reduction remain separate optimizations
+  ([O0110](O0110-general-induction-variables.md)).
 
-Conceptually the example becomes:
+### Observable behavior
 
-```basic
-FOR i% = 0 TO 99
-  a%(i%) = b%(i%)
-NEXT
-j% = i% + 100                ' represented from the surviving IV when needed
-```
-
-The second loop-carried update no longer consumes a register each iteration.
-
-## Conservative boundary
-
-The current implementation deliberately refuses cases that need more loop/SSA
-infrastructure:
-
-- different steps, non-constant starts or non-canonical recurrence expressions;
-- different predecessor/latch structure or different integer widths;
-- uses of the candidate IV as an incoming value of another phi, because moving a
-  header-defined derived value onto a predecessor edge needs an LCSSA/dominance
-  rewrite rather than a local substitution;
-- general relations such as `j = base + i * stride`, multiple derived IV levels,
-  pointer IVs, and cross-width recurrences.
-
-Those broader cases belong to the shared affine-IV/SCEV-style analysis planned
-for [O0110](O0110-general-induction-variables.md).
+- Given two equivalent recurrences, when the pass runs, then the redundant
+  carried phi disappears and every body and exit observation is unchanged.
+- Given a scaled recurrence whose only observations are after the loop, when
+  the pass runs, then it reconstructs the value at those uses without adding
+  loop work.
+- Given distinct symbolic steps or an unsafe incoming edge, when the proof
+  cannot establish equivalence, then the original phis survive.
+- Given profitable strength-reduced body arithmetic, when the middle end
+  reaches a fixed point, then the passes do not recreate each other's work.
+- Given the portable BASIC affine-loop program in each dialect, when compiled
+  with optimization disabled and enabled, then the executed output is
+  byte-identical and agrees with the expected result.
 
 ## Why it is safe
 
-The original equal-phi part uses optimistic congruence classes: loop phis start
-congruent and split whenever an incoming edge proves otherwise, which handles
-cyclic equality that pessimistic GVN cannot establish.
+The equal-phi pass uses optimistic congruence classes, splitting classes when
+an incoming edge disagrees. This handles cyclic equality that pessimistic GVN
+cannot establish.
 
-For the offset slice, fixed-width modular arithmetic is the proof. If
-`j = i + delta (mod 2^n)` and both are advanced by the same `step`, then
-`j + step = i + step + delta (mod 2^n)`. The invariant therefore holds for every
-iteration including wraparound. The transform changes representation only; it
-does not alter the loop's branch, trip count, memory operations or side effects.
+The affine proof uses the entry identity and the modular step identity:
+if `j = k*i + d`, then `j + q = k*(i + p) + d` because `q = k*p`.
+No range or trip-count proof is needed. A header-local definition dominates
+all valid ordinary uses and any phi incoming edge whose predecessor is
+dominated by the header. Exit-only reconstruction uses the original phi's
+dominance at each ordinary use.
+
+## References
+
+- [Cornell CS 4120: induction variables](https://www.cs.cornell.edu/courses/cs4120/2026sp/notes.html?id=indvars)
+  — affine induction families and elimination.
+- [LLVM language reference](https://llvm.org/docs/LangRef.html#add-instruction)
+  — fixed-width wrapping integer arithmetic without no-wrap flags.
+
+The relation and congruence solver are independently derived from modular
+arithmetic; no external implementation code or dependency is required.
