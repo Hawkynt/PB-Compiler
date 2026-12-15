@@ -853,7 +853,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0344](docs/optimizations/O0344-fp-reassociation.md) | Floating-point reassociation | Rebalancing a float reduction into a tree, or splitting it into several accumulators, exposes the parallelism that O0120 and O0145 need. |
 | ✅ | [O0345](docs/optimizations/O0345-common-denominator-factoring.md) | Common-denominator factoring | Several divisions by the same expression become one division and several multiplications:. |
 | ✅ | [O0346](docs/optimizations/O0346-fp-classification-simplification.md) | Floating-point classification simplification | Float code carries defensive cases — NaN checks, sign tests, zero comparisons — that value facts can often decide. |
-| 🟡 | [O0347](docs/optimizations/O0347-mixed-precision.md) | Mixed-precision computation | Compute parts of an expression at narrower precision where error analysis proves it acceptable: `SINGLE` instead of `DOUBLE`, or `DOUBLE` instead of `EXT`. |
+| ✅ | [O0347](docs/optimizations/O0347-mixed-precision.md) | Mixed-precision computation | Compute parts of an expression at narrower precision where error analysis proves it acceptable: `SINGLE` instead of `DOUBLE`, or `DOUBLE` instead of `EXT`. |
 | ✅ | [O0348](docs/optimizations/O0348-x87-stack-scheduling.md) | x87 stack scheduling | The x87 is a stack machine, so the evaluation order determines how many `FXCH` instructions, spills and reloads a expression costs. |
 | 🟡 | [O0349](docs/optimizations/O0349-x87-value-retention.md) | x87 value retention across expressions | Every float expression today ends with a store and the next one begins with a load. |
 
