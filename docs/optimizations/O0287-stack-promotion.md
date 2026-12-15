@@ -4,7 +4,8 @@
 |---|---|
 | **Status** | 🟡 Partial — exact-size, non-escaping PRINT temporaries up to 64 bytes |
 | **Stage** | Mid-end |
-| **IR** | ✅ `Ir/Passes/StringStackPromotion.cs`, run by `CodeGenerator.Backend` after the string canonicalizers and before O0339 |
+| **IR** | `Ir/Passes/StringStackPromotion.cs`, run by `IrMiddleEndPipeline` after the string canonicalizers and before O0339 | 
+| **Tests** | `O0287StackPromotionTests`, `BackendStringLifetimeTests` |
 | **Related** | [O0260](O0260-escape-analysis.md), [O0286](O0286-allocation-elimination.md), [O0182](O0182-small-array-scalar-replacement.md) |
 
 ## The idea
@@ -67,9 +68,9 @@ END SUB
 The temporary two-byte dynamic string is built in the frame and printed as raw
 bytes; the string heap is not involved.
 
-## Still pending
+## Bounded numeric values — requirements
 
-The broader motivating shape remains future work:
+The motivating shape is a signed numeric value whose decimal representation has a known maximum length:
 
 ```basic
 SUB Format(BYVAL n&)
@@ -79,10 +80,34 @@ SUB Format(BYVAL n&)
 END SUB
 ```
 
-It needs both a bounded raw formatter for numeric `STR$` and a representation
-proof for a local string variable that remains handle-visible in today's IR.
-O0260 is the natural shared home for the latter. Substrings with data-dependent
-lengths and other handle-visible temporaries likewise stay on the string heap.
+**Must:** given signed INTEGER or LONG STR$ with a direct PRINT/PRINT # use,
+or a private SSA value with only consuming PRINT duplicates and its terminal
+free in the same block, optimized DOS compilation shall allocate at most
+12 bytes in the frame and materialize the value at the original producer.
+The formatter returns the actual byte count (including the leading sign/space,
+excluding the PRINT trailing space), not the maximum length. The signed
+minimum, zero and positive maximum must retain their exact bytes. Printing
+must follow the dynamic-string output path, including file column accounting
+and capture behavior, but without a descriptor or heap free.
+
+**Must:** given a store, return, phi, unknown use, cross-block lifetime, or a
+duplicate used for anything except one PRINT, the handle graph remains intact.
+The optimizer-off and portable runtime paths must not acquire DOS-only calls.
+The existing exact-size tree rules and 64-byte cap remain unchanged.
+
+**Should:** reuse the DOS decimal printer rather than introduce a second
+conversion algorithm. The segmented destination is explicitly SS-relative;
+the raw consumer receives a pointer and a length, never a fake handle.
+
+**Could:** extend the proof to bounded substrings, concatenations of
+variable-length pieces, other numeric types and cross-block lifetimes.
+
+**Won't:** invent a general representation for escaping dynamic strings or
+implement O0260 in this pass. Unsupported graphs remain on the heap.
+
+Reference: [LLVM alloca](https://llvm.org/docs/LangRef.html#alloca-instruction)
+for frame lifetime; DOS formatting and ownership are defined by the existing
+repository runtime. No external implementation code is imported.
 
 ## Correctness constraints
 
