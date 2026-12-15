@@ -25,9 +25,11 @@ public sealed class BackendDialectDifferentialTests {
 
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
-  private static SemanticModel Bind(Dialect dialect) {
+  private static SemanticModel Bind(Dialect dialect) => Bind(_portableProgram, dialect);
+
+  private static SemanticModel Bind(string source, Dialect dialect) {
     var model = Binder.Bind(
-      Parser.Parse(Lexer.Tokenize(_portableProgram, "T.BAS", dialect), "T.BAS", dialect),
+      Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect),
       dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
@@ -54,4 +56,44 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenPortableLinearSearch_ThenBothModesAgreeWithTheOracle(Dialect dialect) {
+    // The explicit assignments exercise runtime-initialized arrays as well as the search's
+    // observable contract. The IR fixtures separately require actual constant-table recognition.
+    const string source = """
+      10 DIM A%(7)
+      20 A%(0)=1:A%(1)=3:A%(2)=5:A%(3)=7
+      30 A%(4)=9:A%(5)=11:A%(6)=13:A%(7)=15
+      40 FOR K%=0 TO 16
+      50 R%=-1:I%=0
+      60 IF I%>7 THEN 100
+      70 IF A%(I%)=K% THEN 90
+      80 I%=I%+1:GOTO 60
+      90 R%=I%
+      100 PRINT R%
+      110 NEXT K%
+      120 END
+      """;
+    var faithful = ExecuteSearch(source, dialect, false);
+    var optimized = ExecuteSearch(source, dialect, true);
+    int[] keys = [1, 3, 5, 7, 9, 11, 13, 15];
+    var expected = Enumerable.Range(0, 17).Select(key => Array.IndexOf(keys, key).ToString()).ToArray();
+
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful), "optimizer must preserve raw output");
+      Assert.That(faithful.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Select(line => line.Trim()),
+        Is.EqualTo(expected), "each hit and miss must agree with the independent linear search");
+    });
+  }
+
+  private static string ExecuteSearch(string source, Dialect dialect, bool optimize) {
+    var generator = new CodeGenerator(Bind(source, dialect)) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    var result = Cpu8086.Run(image);
+    Assert.That(result.ExitCode, Is.Zero);
+    return result.Output;
+  }
+
 }

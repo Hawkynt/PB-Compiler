@@ -56,9 +56,7 @@ public sealed class StringSearchRecognitionTests {
 
   private static IrFunction BuildSearch(IrModule module, byte[] data, bool tableFirst, bool escape,
       bool equalityOnly = false) {
-    var literal = module.AddGlobal(new IrGlobalVariable("literal", IrType.U8) {
-      Bytes = data, Count = data.Length, IsZeroInitialized = false,
-    });
+    var literal = module.AddStringConstant(data);
     var allocate = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
       [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
     var compare = module.AddFunction(new IrFunction(equalityOnly ? "rt_str_compare_eq_view" : "rt_str_compare_view", IrType.I32,
