@@ -273,6 +273,36 @@ public sealed class BackendFieldTests {
     });
   }
 
+  private static IEnumerable<Dialect> Dialects() => Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(Dialects))]
+  public void Run_GivenFieldLsetInAnyDialect_ThenTheRecordBytesMatchBothOptimizerModes(Dialect dialect) {
+    // Numbered lines and FIELD are common to the interpreter and compiler dialects alike.
+    const string source = """
+      10 OPEN "F.DAT" FOR RANDOM AS #1 LEN = 7
+      20 FIELD #1, 7 AS S$
+      30 LSET S$ = "abcde"
+      40 PUT #1, 1
+      50 LSET S$ = "ABCDEFGH"
+      60 PUT #1, 2
+      70 CLOSE #1
+      80 END
+      """;
+    string? Run(bool optimize) {
+      var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+      var model = Binder.Bind(unit, dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      return Cpu8086.Run(image).FileContent("F.DAT");
+    }
+
+    var faithful = Run(false);
+    Assert.That(faithful, Is.EqualTo("abcde  ABCDEFG"));
+    Assert.That(Run(true), Is.EqualTo(faithful));
+  }
+
   private static string[] Lines(string text)
     => text.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
 }

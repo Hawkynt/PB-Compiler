@@ -43,19 +43,24 @@ public sealed class O0242BlockCopyTests {
     asm.Jmp(entry);
     var runtime = new DosRuntime { Target = RuntimeTarget.For(cpu), EnableTargetOptimizations = optimize };
     runtime.EmitProcedures(asm, name => name == "memory");
+    asm.Align(2);
     var input = asm.MarkLabel("input");
     var bytes = Enumerable.Range(0, length + 2).Select(i => (byte)(i * 37 + 13)).ToArray();
     asm.Db(bytes);
+    asm.Align(2);
     var output = asm.MarkLabel("output");
     asm.Db(Enumerable.Repeat((byte)0xCC, length + 2).ToArray());
     var registers = asm.MarkLabel("registers");
     asm.Db(new byte[10]);
     asm.MarkLabel(entry);
     asm.Cld();
+    // Use different segment:offset aliases of the two buffers to exercise the segment ABI.
     asm.Mov(Reg.DX, Reg.DS);
+    asm.Inc(Reg.DX);
     asm.Mov(Reg.BX, Reg.DS);
-    asm.Lea(Reg.SI, Mem.Word(input, 1));
-    asm.Lea(Reg.DI, Mem.Word(output, 1));
+    asm.Add(Reg.BX, 2);
+    asm.Lea(Reg.SI, Mem.Word(input, 1 - 16));
+    asm.Lea(Reg.DI, Mem.Word(output, 1 - 32));
     asm.Mov(Reg.CX, length);
     asm.Call(runtime.MemCopy);
     asm.Mov(Mem.Word(registers), Reg.CX);
@@ -78,8 +83,8 @@ public sealed class O0242BlockCopyTests {
       Assert.That(Enumerable.Range(0, length + 2).Select(i => machine.MemoryAt(0x100, input.Position + i)),
         Is.EqualTo(bytes), "source unchanged");
       Assert.That(Word(0), Is.Zero, "CX exhausted");
-      Assert.That(Word(2), Is.EqualTo(input.Position + 1 + length));
-      Assert.That(Word(4), Is.EqualTo(output.Position + 1 + length));
+      Assert.That(Word(2), Is.EqualTo(input.Position + 1 - 16 + length));
+      Assert.That(Word(4), Is.EqualTo(output.Position + 1 - 32 + length));
       Assert.That(Word(6), Is.EqualTo(0x100), "DS restored");
       Assert.That(Word(8), Is.EqualTo(0x100), "ES restored");
     });
