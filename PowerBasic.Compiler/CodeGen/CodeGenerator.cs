@@ -300,13 +300,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     }
     this.EmitBackendMain();
 
-    // Emit exactly the source definitions that survived the IR module pipeline, preserving source
-    // order for deterministic layout. A live definition that failed machine lowering was already
-    // diagnosed by mandatory routing before image emission; a missing one here is an invariant breach.
-    var backendProcedures = this.BackendProcs();
-    foreach (var proc in model.ProcedureList)
-      if (!proc.IsExternal && backendProcedures.ContainsKey(proc))
-        this.EmitBackendFunction(proc);
+    // Emit only the routed source definitions. O0385 may order their already-proved tail
+    // transfers into chains; the assembler still owns the final decision to delete a jump.
+    this.EmitBackendProcedures(standalone);
 
     this.EmitFarThunks();
 

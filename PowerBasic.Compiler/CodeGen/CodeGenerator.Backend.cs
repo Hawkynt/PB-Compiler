@@ -1226,12 +1226,25 @@ public sealed partial class CodeGenerator {
     }
   }
 
+  /// <summary>Places routed source definitions into O0385 chains only in a final standalone image.</summary>
+  private void EmitBackendProcedures(bool standalone) {
+    var backend = this.BackendProcs();
+    var procedures = model.ProcedureList
+      .Where(proc => !proc.IsExternal && backend.ContainsKey(proc))
+      .ToDictionary(proc => backend[proc].Machine);
+    // Opaque assembly anywhere in the module may depend on the original physical procedure order.
+    var optimize = standalone && this._backendModule?.Functions.Any(function => function.HasInlineAsm) == false;
+    var plan = CrossFunctionFallthrough.Plan(procedures.Keys.ToArray(), optimize);
+    foreach (var (function, isFallThroughTarget) in plan)
+      this.EmitBackendFunction(procedures[function], isFallThroughTarget);
+  }
+
   /// <summary>Emits a back-end-compiled function, eliding its BP frame only when O0070's IR and final-machine proofs both hold.</summary>
-  private void EmitBackendFunction(ProcedureSymbol proc) {
+  private void EmitBackendFunction(ProcedureSymbol proc, bool isFallThroughTarget = false) {
     var (machine, elideFrame) = this.BackendProcs()[proc];
     var asm = this._asm;
     var paramBytes = this.LayoutFrame(proc);       // assigns each parameter its [BP+offset]
-    if (this.Optimize && this.Cpu486)
+    if (this.Optimize && this.Cpu486 && !isFallThroughTarget)
       asm.AlignCode(16);
     asm.MarkLabel(this.ProcLabelOf(proc));
     var paramOffsets = proc.Parameters.Select(p => p.Offset).ToArray();
