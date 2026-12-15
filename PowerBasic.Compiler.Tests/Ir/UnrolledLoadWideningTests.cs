@@ -13,13 +13,13 @@ public sealed class UnrolledLoadWideningTests {
   private static TargetCost Speed => new(CpuTier.I80386, CostObjective.Speed);
 
   private static IrFunction Create(int bits, int count, IrBinaryOp? op = null,
-      int shift = 0, bool gap = false, bool barrier = false, bool extraUse = false) {
+      int shift = 0, bool gap = false, bool barrier = false, bool extraUse = false, bool inPlace = false) {
     var fn = new IrFunction("f", IrType.Void);
     var b = new IrBuilder(fn.CreateBlock("entry"));
     var type = IrType.Integer(bits);
     var a = b.Block!.Append(new IrAlloca(type) { Count = count + 1 });
     var right = b.Block!.Append(new IrAlloca(type) { Count = count + 1 });
-    var dest = shift == 0 ? b.Block!.Append(new IrAlloca(type) { Count = count + 1 }) : a;
+    var dest = shift == 0 && !inPlace ? b.Block!.Append(new IrAlloca(type) { Count = count + 1 }) : a;
     var opaque = new IrFunction("opaque", IrType.Void);
     IrValue At(IrValue root, int lane) => b.Gep(root, new IrConstantInt(IrType.I32, lane * bits / 8));
     for (var i = 0; i < count; ++i) {
@@ -86,14 +86,64 @@ public sealed class UnrolledLoadWideningTests {
   }
 
   [Test]
+  public void Run_GivenAnActualUnrolledLoop_ThenPacksTheClonedBodies() {
+    var fn = new IrFunction("f", IrType.Void);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("header");
+    var body = fn.CreateBlock("body");
+    var exit = fn.CreateBlock("exit");
+    var b = new IrBuilder(entry);
+    var a = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    var dest = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    b.Br(header);
+    b.Position(header);
+    var counter = b.Phi(IrType.I16);
+    counter.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
+    b.CondBr(b.Cmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, 4)), body, exit);
+    b.Position(body);
+    b.Store(b.Load(IrType.I8, b.Gep(a, counter, IrType.I8)), b.Gep(dest, counter, IrType.I8));
+    var next = b.Binary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1));
+    counter.AddIncoming(next, body);
+    b.Br(header);
+    b.Position(exit);
+    b.Ret();
+
+    Assert.That(LoopUnroll.Run(fn, runtimeUnrolling: false), Is.EqualTo(1));
+    Dce.Run(fn);
+    SimplifyCfg.Run(fn);
+    Assert.That(fn.AllInstructions.OfType<IrLoad>().Count(), Is.EqualTo(4));
+    Assert.That(UnrolledLoadWidening.Run(fn, Speed), Is.EqualTo(1));
+    Assert.That(fn.AllInstructions.OfType<IrLoad>().Single().Type.Bits, Is.EqualTo(32));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Run_GivenExactInPlaceXor_ThenMayPack() {
+    var fn = Create(8, 4, IrBinaryOp.Xor, inPlace: true);
+    Assert.That(UnrolledLoadWidening.Run(fn, Speed), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Run_GivenAnEscapedObject_ThenDeclinesEvenWithoutAnInterveningCall() {
+    var fn = Create(8, 4);
+    var block = fn.Entry!;
+    var source = block.Instructions.OfType<IrAlloca>().First();
+    var opaque = new IrFunction("opaque", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
+    block.InsertBefore(new IrCall(IrType.Void, opaque, [source]), block.Terminator!);
+    Assert.That(UnrolledLoadWidening.Run(fn, Speed), Is.Zero);
+    Assert.That(fn.AllInstructions.OfType<IrLoad>().Count(), Is.EqualTo(4));
+  }
+
+  [Test]
   public void Execute_GivenShortWordLoop_ThenBothOptimizerModesPrintIdenticalBytes() {
     const string source = """
       $CPU 80386
-      $OPTIMIZE SPEED
+      DECLARE FUNCTION Opaque%(BYVAL v%)
       DIM a%(0 TO 3), b%(0 TO 3), c%(0 TO 3), i%
       FOR i% = 0 TO 3
-        a%(i%) = i% * 1234 - 32000
-        b%(i%) = i% * 2345 + 300
+        a%(i%) = Opaque%(i% * 1234 - 32000)
+        b%(i%) = Opaque%(i% * 2345 + 300)
       NEXT
       FOR i% = 0 TO 3
         c%(i%) = a%(i%) XOR b%(i%)
@@ -103,9 +153,13 @@ public sealed class UnrolledLoadWideningTests {
       NEXT
       PRINT
       END
+      FUNCTION Opaque%(BYVAL v%) NOINLINE
+        ! nop
+        Opaque% = v%
+      END FUNCTION
       """;
     string Run(bool optimize) {
-      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize((optimize ? "$OPTIMIZE SPEED\n" : "$OPTIMIZE OFF\n") + source, "T.BAS", Dialect.Pb36),
         "T.BAS", Dialect.Pb36), Dialect.Pb36);
       Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
       var compiler = new CodeGenerator(model) { Optimize = optimize };
