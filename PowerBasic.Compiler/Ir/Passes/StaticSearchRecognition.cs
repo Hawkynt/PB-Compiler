@@ -46,11 +46,28 @@ public static class StaticSearchRecognition {
           ?? (ordered && search.Indices.Length >= _MIN_BINARY_KEYS ? IrStaticSearchForm.Binary : IrStaticSearchForm.Switch);
         if (form == IrStaticSearchForm.Linear)
           continue;
+        if (search.View is { Callee.Name: "rt_str_compare_eq_view" } view) {
+          var orderedView = FindOrderedView(module, view.Callee);
+          if (orderedView is null)
+            continue;
+          search = search with { View = view with { Callee = orderedView } };
+        }
         Rewrite(function, loop, search, form);
         ++rewritten;
       }
     }
     return rewritten;
+  }
+
+  private static IrFunction? FindOrderedView(IrModule module, IrFunction equality) {
+    const string name = "rt_str_compare_view";
+    if (module.FindFunction(name) is { } existing)
+      return existing.IsDeclaration && existing.ReturnType.Equals(equality.ReturnType)
+        && existing.Parameters.Select(parameter => parameter.Type)
+          .SequenceEqual(equality.Parameters.Select(parameter => parameter.Type))
+        ? existing : null;
+    return module.AddFunction(new IrFunction(name, equality.ReturnType,
+      equality.Parameters.Select((parameter, index) => new IrArgument(parameter.Type, index)).ToArray()));
   }
 
   private static bool TryMatch(IrFunction function, CountedLoop loop, out Search search) {
@@ -160,7 +177,7 @@ public static class StaticSearchRecognition {
     var value = comparison.Lhs is IrConstantInt { IsZero: true } ? comparison.Rhs
       : comparison.Rhs is IrConstantInt { IsZero: true } ? comparison.Lhs : null;
     if (value is not IrCall { ArgCount: 6, Type.Bits: 32,
-          Callee: IrFunction { Name: "rt_str_compare_view", IsDeclaration: true } callee } call
+          Callee: IrFunction { Name: "rt_str_compare_view" or "rt_str_compare_eq_view", IsDeclaration: true } callee } call
         || result.Phi is null)
       return false;
 
