@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for profiled O0360 fragments with explicit paged-host geometry |
+| **Source** | `Emit/HotPagePacking.cs`, `Emit/Linker.cs`, `CodeGen/CodeGenerator.PostLinkProfile.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Emit/HotPagePackingTests.cs` |
 | **Stage** | Layout |
 | **Related** | [O0375](O0375-working-set-minimization.md), [O0371](O0371-steady-state-clustering.md), [O0400](O0400-page-boundary-outlining.md) |
 
