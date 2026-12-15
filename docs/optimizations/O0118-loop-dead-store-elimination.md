@@ -52,3 +52,30 @@ recognizes, by a different route.
   only the existing SSA form extended across the back edge.
 - `EXIT FOR`, `GOTO` out of the loop and error handlers all create exit paths
   where an intermediate value *is* observable.
+
+## Implementation contract
+
+- **Must:** sink an ordinary fixed-address integer store whose execution dominates the back edge,
+  provided no other instruction can observe or overwrite the location and all exits are accounted for.
+  Carry the actual last stored SSA value, not a recomputed expression.
+- **Must:** preserve zero-trip behavior; a pre-tested loop needs a proven positive count or a guarded
+  exit store. A store dominating the exit can use its value directly.
+- **Must:** decline unknown/overlapping addresses, opaque calls, traps, device accesses, hidden control
+  flow, and non-dedicated or multiple exits. Use the existing loop, dominator, pointer and effect facts.
+- **Should:** accept proven in-bounds constant offsets within ordinary global or frame objects.
+- **Could:** support multiple conditional definitions, additional exits and floating/handle storage.
+- **Won't:** speculate a memory access, change the trip count, or recompute a potentially trapping RHS.
+
+### Observable behavior (Given / When / Then)
+
+- Given an unconditional loop-carried store and a dedicated exit, when optimized, then only the final
+  value is stored outside the loop and the IR verifies.
+- Given a loop that may execute zero times, when optimized, then the original location is unchanged
+  on that path.
+- Given an overlapping read, another possibly aliasing write, an opaque call, or an early exit,
+  when optimized, then the original store remains.
+- Given optimization disabled, when compiled, then the optimization is not scheduled.
+
+Reference: [LLVM LICM, scalar promotion](https://llvm.org/docs/Passes.html#licm-loop-invariant-code-motion).
+The implementation uses repository IR contracts rather than importing LLVM code (Apache-2.0 with
+LLVM exceptions).
