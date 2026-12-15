@@ -646,12 +646,18 @@ PROCEDURE also reaches still declines (below). `IrLowering.PagedArrays.cs` is th
 
 DIFF17 now routes end to end, and the differential battery scores the same with it as without.
 
+Rank-one `REDIM PRESERVE` (#597) allocates and zeroes a replacement, copies
+the smaller byte count, releases the old block, then installs the replacement
+descriptor. HUGE copies use segment-stepped 32 KiB chunks; VIRTUAL/EMS/XMS
+copy between distinct logical pages mapped at physical windows zero and one,
+invalidating the normal two-page cache before remapping. The runtime ABI
+declares both copy routines as reading and writing memory.
+
 What still declines inside those classes, each measured rather than assumed:
 
 | refused | why |
 |---|---|
 | rank above one, non-scalar or dynamic-string element | the DIRECT emitter refuses them too (`TryEmitLongBoundsAndByteCount`), so there is no behaviour to agree with |
-| `REDIM PRESERVE` | same - the copy would have to walk two segment-stepped or page-mapped blocks at once |
 | `ERASE` of an `EMS`/`XMS` array | the direct emitter has arms for `HUGE` and `VIRTUAL` and none for these two, so one falls through to the conventional reclaim and gives a 20-byte HV descriptor to the heap allocator. Reproducing that would copy a defect into a second place |
 | an array a PROCEDURE also reaches | the routed descriptor is two frame slots and the direct one is a DGROUP cell; two descriptors for one array agree about nothing. This is the only decline the shared-storage boundary causes, and it is the same one dynamic arrays have — though *that* half was a claim rather than a fact until `DynDescriptor` was made to ask. It mints its slots directly and never went through `SlotFor`/`GlobalFor`, where the guard lives, so a module-level dynamic array a `SUB` re-DIMed got one private descriptor per procedure: `REDIM PRESERVE a(1 TO 6)` inside the SUB allocated a new block and wrote the new bounds where nothing else read them, and the module body went on answering `UBOUND` 3 and addressing the freed block. The escape analysis could not have said otherwise either — a `REDIM` names its array through a `VariableDecl` and the walk only looked at expressions, so a SUB whose only mention of the array is the REDIM read as one that never touched it |
 | the ADDRESS of an element (BYREF, VARPTR, a record copy) | `IrFarPtr`'s own rule, unchanged: a far pointer used as a near one loses its segment silently |
