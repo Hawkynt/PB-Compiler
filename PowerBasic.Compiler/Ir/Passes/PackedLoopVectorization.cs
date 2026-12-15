@@ -45,20 +45,36 @@ public static class PackedLoopVectorization {
   /// <summary>Rewrites qualifying loops of <paramref name="function"/>; returns how many.</summary>
   public static int Run(IrFunction function, int vectorBytes) {
     ArgumentNullException.ThrowIfNull(function);
+    return IrFunctionPassPipeline.RunStandalone(function, "packed-vectorization",
+      (fn, analyses) => Run(fn, vectorBytes, analyses));
+  }
+
+  /// <summary>Rewrites qualifying loops using the executor-owned analysis cache.</summary>
+  public static IrPassResult Run(IrFunction function, int vectorBytes, IrAnalysisManager analyses) {
+    ArgumentNullException.ThrowIfNull(function);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(function, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
     if (vectorBytes < 8 || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
         || function.Module is not { } module)
-      return 0;
+      return IrPassResult.Unchanged;
+
     var made = 0;
-    foreach (var header in function.Blocks.ToList())
-      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes / 2))
-        ++made;
-    return made;
+    foreach (var header in function.Blocks.ToList()) {
+      if (!ReferenceEquals(header.Parent, function) || !TryRewrite(module, header, vectorBytes / 2, analyses))
+        continue;
+      ++made;
+      // Rewriting changes the CFG, so the next loop must not use the old dominance/alignment facts.
+      analyses.Invalidate(IrPreservedAnalyses.None);
+    }
+    return made == 0 ? IrPassResult.Unchanged : IrPassResult.Changed(made);
   }
 
   /// <summary>The preflight scan is a second walk over the arrays; below this many elements it does not pay.</summary>
   private const int MinimumCheckedTrip = 32;
 
-  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
+  private static bool TryRewrite(IrModule module, IrBasicBlock header, int lanes, IrAnalysisManager analyses) {
+    var function = analyses.Function;
     if (MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
     if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
@@ -68,7 +84,7 @@ public static class PackedLoopVectorization {
     // Use existing congruence facts only where offset alignment proves linear alignment.
     var kernelName = loop.Kernel;
     if (lanes == 8) {
-      var alignment = new IrAnalysisManager(function).Get(IrAnalyses.Alignment);
+      var alignment = analyses.Get(IrAnalyses.Alignment);
       bool IsAligned(Element element) => element.Offset % 16 == 0
         && alignment.MinimumAt(element.Base, loop.Preheader) >= 16;
       if (IsAligned(loop.C) && IsAligned(loop.A) && IsAligned(loop.B))
