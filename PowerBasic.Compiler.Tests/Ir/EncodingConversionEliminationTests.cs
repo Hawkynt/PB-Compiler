@@ -128,4 +128,125 @@ public sealed class EncodingConversionEliminationTests {
       Does.Contain("rt_str_val").And.Contain("rt_str_from_double"));
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
+
+  [Test]
+  public void CharacterRoundTrip_GivenPrivateChr_WhenAscConsumesIt_ThenOnlyTheLowByteRemains() {
+    var module = new IrModule("test");
+    var code = new IrArgument(IrType.I32, 0, "code");
+    var function = module.AddFunction(new IrFunction("f", IrType.I32, [code]));
+    var chr = Declare(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var asc = Declare(module, "rt_str_asc", IrType.I32, IrType.Ptr);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    builder.Ret(builder.Call(IrType.I32, asc, builder.Call(IrType.Ptr, chr, code)));
+
+    Assert.That(StringConstantFold.Run(module), Is.EqualTo(1));
+    Assert.That(function.AllInstructions.OfType<IrCall>(), Is.Empty);
+    var mask = function.AllInstructions.OfType<IrBinary>().Single();
+    Assert.That(mask.Op, Is.EqualTo(IrBinaryOp.And));
+    Assert.That(mask.GetOperand(0), Is.SameAs(code));
+    Assert.That(((IrConstantInt)mask.GetOperand(1)).Value, Is.EqualTo(255));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [TestCase(0)]
+  [TestCase(65)]
+  [TestCase(255)]
+  public void CharacterRoundTrip_GivenNonEmptyLiteral_WhenChrConsumesAsc_ThenFirstByteIsPreserved(int first) {
+    var module = new IrModule("test");
+    var function = module.AddFunction(new IrFunction("f", IrType.Ptr, []));
+    var literal = Declare(module, "rt_str_const", IrType.Ptr, IrType.Ptr, IrType.I32);
+    var chr = Declare(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var asc = Declare(module, "rt_str_asc", IrType.I32, IrType.Ptr);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var source = builder.Call(IrType.Ptr, literal, module.AddStringConstant([(byte)first, 66]),
+      new IrConstantInt(IrType.I32, 2));
+    builder.Ret(builder.Call(IrType.Ptr, chr, builder.Call(IrType.I32, asc, source)));
+
+    Assert.That(StringConstantFold.Run(module), Is.EqualTo(1));
+    var result = function.AllInstructions.OfType<IrCall>().Single();
+    Assert.That(result.Callee, Is.SameAs(literal));
+    Assert.That(((IrGlobalVariable)result.GetOperand(1)).Bytes, Is.EqualTo(new byte[] { (byte)first }));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void CharacterRoundTrip_GivenEmptyOrSharedLiteral_WhenFolded_ThenCallsRemain(bool shared) {
+    var module = new IrModule("test");
+    var function = module.AddFunction(new IrFunction("f", IrType.Ptr, []));
+    var literal = Declare(module, "rt_str_const", IrType.Ptr, IrType.Ptr, IrType.I32);
+    var chr = Declare(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var asc = Declare(module, "rt_str_asc", IrType.I32, IrType.Ptr);
+    var observe = Declare(module, "observe", IrType.Void, IrType.Ptr);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    byte[] bytes = shared ? [65] : [];
+    var source = builder.Call(IrType.Ptr, literal, module.AddStringConstant(bytes),
+      new IrConstantInt(IrType.I32, bytes.Length));
+    if (shared)
+      builder.Call(IrType.Void, observe, source);
+    builder.Ret(builder.Call(IrType.Ptr, chr, builder.Call(IrType.I32, asc, source)));
+
+    Assert.That(StringConstantFold.Run(module), Is.Zero);
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [Test]
+  public void AsciizLength_GivenInterveningMutation_WhenFolded_ThenScanStaysAtOriginalLoad() {
+    var module = new IrModule("test");
+    var address = new IrArgument(IrType.Ptr, 0, "address");
+    var function = module.AddFunction(new IrFunction("f", IrType.I32, [address]));
+    var load = Declare(module, "rt_asciiz_load", IrType.Ptr, IrType.Ptr, IrType.I32);
+    var len = Declare(module, "rt_str_len", IrType.I32, IrType.Ptr);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var text = builder.Call(IrType.Ptr, load, address, new IrConstantInt(IrType.I32, 8));
+    var mutation = builder.Store(new IrConstantInt(IrType.I8, 0), address);
+    builder.Ret(builder.Call(IrType.I32, len, text));
+
+    Assert.That(StringConstantFold.Run(module), Is.EqualTo(1));
+    var scan = function.AllInstructions.OfType<IrCall>().Single();
+    Assert.That(((IrFunction)scan.Callee).Name, Is.EqualTo("rt_asciiz_len"));
+    Assert.That(function.AllInstructions.First(), Is.SameAs(scan));
+    Assert.That(function.AllInstructions.Skip(1).First(), Is.SameAs(mutation));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [TestCase(true, 8, 8, false, false, true)]
+  [TestCase(true, 1, 1, false, false, true)]
+  [TestCase(false, 8, 8, false, false, false)]
+  [TestCase(true, 8, 4, false, false, false)]
+  [TestCase(true, 0, 0, false, false, false)]
+  [TestCase(true, 8, 8, true, false, false)]
+  [TestCase(true, 8, 8, false, true, false)]
+  public void AsciizRoundTrip_GivenStorageAndOwnership_WhenFolded_ThenOnlyProvenSelfCopyIsRemoved(
+      bool sameAddress, int loadCapacity, int storeCapacity, bool intervening, bool shared, bool expected) {
+    var module = new IrModule("test");
+    var address = new IrArgument(IrType.Ptr, 0, "address");
+    var other = new IrArgument(IrType.Ptr, 1, "other");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void, [address, other]));
+    var load = Declare(module, "rt_asciiz_load", IrType.Ptr, IrType.Ptr, IrType.I32);
+    var store = Declare(module, "rt_asciiz_store", IrType.Void, IrType.Ptr, IrType.I32, IrType.Ptr);
+    var observe = Declare(module, "observe", IrType.Void, IrType.Ptr);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var text = builder.Call(IrType.Ptr, load, address, new IrConstantInt(IrType.I32, loadCapacity));
+    if (intervening)
+      builder.Call(IrType.Void, observe, address);
+    builder.Call(IrType.Void, store, sameAddress ? address : other,
+      new IrConstantInt(IrType.I32, storeCapacity), text);
+    if (shared)
+      builder.Call(IrType.Void, observe, text);
+    builder.Ret();
+
+    Assert.That(StringConstantFold.Run(module), Is.EqualTo(expected ? 1 : 0));
+    var names = function.AllInstructions.OfType<IrCall>().Select(c => ((IrFunction)c.Callee).Name);
+    if (expected) {
+      Assert.That(names, Is.EqualTo(new[] { "rt_asciiz_len" }));
+      Assert.That(function.AllInstructions.OfType<IrStore>().Count(), Is.EqualTo(1));
+      Assert.That(function.AllInstructions.OfType<IrSelect>().Count(), Is.EqualTo(1));
+    } else
+      Assert.That(names, Does.Contain("rt_asciiz_load").And.Contain("rt_asciiz_store"));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  private static IrFunction Declare(IrModule module, string name, IrType result, params IrType[] args)
+    => module.AddFunction(new IrFunction(name, result, args.Select((type, i) => new IrArgument(type, i)).ToArray()));
 }
