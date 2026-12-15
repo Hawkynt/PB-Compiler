@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — combined guarded specialization; full consumer/oracle validation pending |
+| **Status** | 🟡 Partial — combined guard and fast-path consumers implemented; execution/oracle validation pending |
 | **Stage** | Mid-end |
 | **IR** | ✅ `Ir/Passes/LoopVersioning.cs`, `LoopVersioningMemoryFacts.cs`, `RedundantMemory.cs`, `Ir/Analysis/IrAlignmentAnalysis.cs`; in `IrMiddleEndPipeline.Standard()` after LICM/unswitch and before DCE |
-| **Verified by** | `LoopVersioningTests`, `IrPassObservableEquivalenceTests`, `BackendErrorTrapTests`, `BackendDialectDifferentialTests` |
+| **Verified by** | `LoopVersioningTests`, `IrPassObservableEquivalenceTests`, `BackendErrorTrapTests`, `BackendDialectDifferentialTests`, `tests/diff/LOOPVER.BAS` |
 | **Related** | [O0304](O0304-guarded-specialization.md), [O0152](O0152-vector-alias-versioning.md), [O0130](O0130-trip-count-versioning.md), [O0117](O0117-bounds-check-merging.md) |
 
 ## The idea
@@ -76,15 +76,17 @@ provably false from literals is not versioned at all.
 
 The pass recognizes canonical signed inclusive loops with a single structural exit, no external body entry and a bounded duplication budget. Guard arithmetic uses signed i64 for affine expressions over signed values up to 32 bits. Runtime zero steps, unsupported expressions, multi-exit loops, armed error handlers and inline assembly are not speculated. Unrecognized checks stay in the clone. The fallback retains all checks.
 
-The existing memory plan supports two or three ambiguous near-pointer roots with at least one store. Alignment is a power-of-two property of all offsets in a root group; range guards also reject offsets outside the 16-bit segment. Facts are attached to cloned instructions, not to the fallback.
+The memory plan supports two or three ambiguous near-pointer roots with at least one store for disjointness; alignment-only plans need a useful canonical alignment comparison instead. Alignment is a power-of-two property of all offsets in a root group. Range guards also reject offsets outside the 16-bit segment. Guarded facts are scoped to the selecting edge, original body and unchanged SSA operands. The fast clone folds proved alignment comparisons and immediately feeds alias facts to redundant-memory elimination, before CFG cleanup can invalidate their scope. No facts are attached to the fallback or the terminating header.
 
-## Remaining O0306 scope
+## Validation and limits
 
-The implementation has progressed beyond the original unit-step slice. Full consumer integration of alias/alignment facts, additional overflow forms, and all-dialect oracle validation remain to be verified before marking the optimization complete.
+The regression tests cover safe/unsafe guard boundaries, native-width overflow, unrelated Error 6 predicates, runtime stride, zero-trip loops, alias groups, alignment-only specialization, invalidated facts and the terminating header. The shared `LOOPVER.BAS` program reads its stride and limit at runtime and writes its result to a file; `scripts/run-diff-tests.sh` compares both explicit optimizer modes against each available dialect oracle. The all-dialect execution fixture additionally compares raw output from both builds against a constructed sum.
+
+The supported signed affine subset is implemented. Unsupported non-affine arithmetic, far-pointer aliasing, opaque checks and unsupported CFGs remain conservative; this is not a vectorizer. Full oracle execution and the draft CI result must be established before changing the status to implemented/verified.
 
 ## References and licensing
 
-- LLVM `LoopVersioningLICM` / loop-versioning utilities — Apache-2.0 WITH LLVM-exception;
+- LLVM [`LoopVersioning`](https://llvm.org/docs/doxygen/classllvm_1_1LoopVersioning.html) and `LoopVersioningLICM` — Apache-2.0 WITH LLVM-exception;
   used as architectural/reference material for the guarded original+clone shape.
 - GCC tree vectorizer loop-versioning documentation — GPL; used only as a behavioural
   oracle/reference for the runtime-test + conservative-fallback model.
