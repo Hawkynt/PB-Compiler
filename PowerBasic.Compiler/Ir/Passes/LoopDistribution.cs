@@ -87,7 +87,7 @@ public static class LoopDistribution {
           || facts.Dependences.Any(d => second.Contains(d.Source.Instruction) && first.Contains(d.Sink.Instruction)))
         continue;
 
-      if (IsVectorCandidate(loop, first) || IsVectorCandidate(loop, second)
+      if (IsVectorCandidate(loop, first, facts) || IsVectorCandidate(loop, second, facts)
           || ReducesPressure(body, first, second))
         return new(first, second);
     }
@@ -119,9 +119,12 @@ public static class LoopDistribution {
     return result;
   }
 
-  private static bool IsVectorCandidate(CountedLoop loop, HashSet<IrInstruction> partition) {
+  private static bool IsVectorCandidate(CountedLoop loop, HashSet<IrInstruction> partition,
+      IrLoopDependenceInfo facts) {
     if (loop.Counter.Type.Bits != 16 || loop.Test.Pred is not (IrCmpPred.Slt or IrCmpPred.Sle)
-        || !loop.TryConstantProgression(out _, out var step) || step.Value != 1)
+        || !loop.TryConstantProgression(out _, out var step) || step.Value != 1
+        || facts.Dependences.Any(d => d.Distance != 0 && partition.Contains(d.Source.Instruction)
+          && partition.Contains(d.Sink.Instruction)))
       return false;
     return partition.OfType<IrStore>().ToArray() is [{
       Value: IrBinary { Type: { IsInteger: true, Bits: 16 },
