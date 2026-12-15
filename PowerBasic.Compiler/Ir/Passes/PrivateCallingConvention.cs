@@ -74,10 +74,18 @@ public static class PrivateCallingConvention {
       || type is { IsPointer: true, AddressSpace: 0 }
       || type is { IsIeeeFloat: true, Bits: 32 or 64 };
 
-  private static bool SignatureMatches(IrFunction function, IrCall site)
-    => site.Convention == function.Convention
-      && site.ArgCount == function.Parameters.Count
-      && site.Type.SameStorage(function.ReturnType)
-      && site.Args.Zip(function.Parameters).All(pair => pair.First.Type.SameStorage(pair.Second.Type)
-        && pair.First.Type.AddressSpace == pair.Second.Type.AddressSpace);
+  private static bool SignatureMatches(IrFunction function, IrCall site) {
+    if (site.Convention != function.Convention || site.ArgCount != function.Parameters.Count
+        || !site.Type.SameStorage(function.ReturnType))
+      return false;
+
+    for (var index = 0; index < function.Parameters.Count; ++index) {
+      var actual = site.GetOperand(index + 1).Type;
+      var formal = function.Parameters[index].Type;
+      if (!actual.SameStorage(formal) || actual.AddressSpace != formal.AddressSpace)
+        return false;
+    }
+
+    return true;
+  }
 }
