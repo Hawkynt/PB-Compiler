@@ -52,6 +52,75 @@ public sealed class StringAndArrayFactTests {
   }
 
   [Test]
+  public void Length_GivenEitherOfTwoNonEmptyStrings_ThenRangeCheckFolds() {
+    var module = new IrModule("test");
+    var literal = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var len = module.AddFunction(new IrFunction("rt_str_len", IrType.I32,
+      [new IrArgument(IrType.Ptr, 0)]));
+    var flag = new IrArgument(IrType.I1, 0);
+    var function = module.AddFunction(new IrFunction("main", IrType.I1, [flag]));
+    var entry = function.CreateBlock("entry");
+    var left = function.CreateBlock("left");
+    var right = function.CreateBlock("right");
+    var join = function.CreateBlock("join");
+    entry.Append(new IrCondBr(flag, left, right));
+    var a = left.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("AbZ"u8.ToArray()), new IrConstantInt(IrType.I32, 3)]));
+    left.Append(new IrBr(join));
+    var b = right.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("AcdeZ"u8.ToArray()), new IrConstantInt(IrType.I32, 5)]));
+    right.Append(new IrBr(join));
+    var phi = join.Append(new IrPhi(IrType.Ptr));
+    phi.AddIncoming(a, left);
+    phi.AddIncoming(b, right);
+    var length = join.Append(new IrCall(IrType.I32, len, [phi]));
+    var comparison = join.Append(new IrCmp(IrCmpPred.Slt, length, new IrConstantInt(IrType.I32, 3)));
+    join.Append(new IrRet(comparison));
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Strings).For(phi);
+
+    Assert.Multiple(() => {
+      Assert.That(facts.Length, Is.EqualTo(new ValueRange(3, 5)));
+      Assert.That(facts.KnownPrefix, Is.EqualTo("A"));
+      Assert.That(facts.KnownSuffix, Is.EqualTo("Z"));
+      Assert.That(facts.IsNonEmpty, Is.True);
+      Assert.That(facts.ExactLength, Is.Null);
+    });
+
+    RangeCheckElim.Run(function);
+
+    Assert.That(((IrRet)join.Terminator!).Value is IrConstantInt { Value: 0 }, Is.True);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Slice_GivenKnownPrefixAndUnknownTail_ThenLeftFoldsWithoutGuessingTail() {
+    var module = new IrModule("test");
+    var literal = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var concat = module.AddFunction(new IrFunction("rt_str_concat", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1)]));
+    var left = module.AddFunction(new IrFunction("rt_str_left", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var tail = new IrArgument(IrType.Ptr, 0);
+    var function = module.AddFunction(new IrFunction("main", IrType.Ptr, [tail]));
+    var entry = function.CreateBlock("entry");
+    var prefix = entry.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("abc"u8.ToArray()), new IrConstantInt(IrType.I32, 3)]));
+    var joined = entry.Append(new IrCall(IrType.Ptr, concat, [prefix, tail]));
+    var slice = entry.Append(new IrCall(IrType.Ptr, left, [joined, new IrConstantInt(IrType.I32, 2)]));
+    entry.Append(new IrRet(slice));
+
+    StringConstantFold.Run(module);
+
+    var result = ((IrRet)entry.Terminator!).Value;
+    Assert.That(result, Is.TypeOf<IrCall>());
+    Assert.That(((IrCall)result!).GetOperand(1), Is.TypeOf<IrGlobalVariable>());
+    Assert.That(((IrGlobalVariable)((IrCall)result!).GetOperand(1)).Bytes, Is.EqualTo("ab"u8.ToArray()));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
   public void Bounds_GivenRedimensionedDescriptor_ThenReportsLatestBounds() {
     var function = new IrFunction("test", IrType.Void);
     var entry = function.CreateBlock("entry");
