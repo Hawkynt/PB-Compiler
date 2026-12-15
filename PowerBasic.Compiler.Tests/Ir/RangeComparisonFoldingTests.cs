@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -121,6 +122,28 @@ public sealed class RangeComparisonFoldingTests {
     RangeCheckElim.Run(function);
 
     AssertResult(ret, comparison, expected);
+  }
+
+  [Test]
+  public void Decide_GivenAnUnsigned64BitWrapAndTruncation_ThenExactResiduesUseTheStoredBits() {
+    var function = new IrFunction("f", IrType.Void);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var high = builder.Add(new IrConstantInt(IrType.U64, -1), new IrConstantInt(IrType.U64, 0));
+    var wrapped = builder.Add(high, new IrConstantInt(IrType.U64, 1));
+    var truncated = builder.Trunc(high, IrType.I8);
+    var zero = builder.Cmp(IrCmpPred.Eq, wrapped, new IrConstantInt(IrType.U64, 0));
+    var one = builder.Cmp(IrCmpPred.Eq, wrapped, new IrConstantInt(IrType.U64, 1));
+    var minusOne = builder.Cmp(IrCmpPred.Eq, truncated, new IrConstantInt(IrType.I8, -1));
+    var minusTwo = builder.Cmp(IrCmpPred.Eq, truncated, new IrConstantInt(IrType.I8, -2));
+    builder.Ret();
+
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Congruences);
+    Assert.Multiple(() => {
+      Assert.That(facts.Decide(zero), Is.Null);
+      Assert.That(facts.Decide(one), Is.False);
+      Assert.That(facts.Decide(minusOne), Is.Null);
+      Assert.That(facts.Decide(minusTwo), Is.False);
+    });
   }
 
   private static void AssertResult(IrRet ret, IrCmp comparison, int expected) {
