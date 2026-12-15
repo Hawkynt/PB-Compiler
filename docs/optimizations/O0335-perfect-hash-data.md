@@ -70,8 +70,24 @@ full-key verification. The existing switch and binary fallback may materialize
 constant field values. Decline mismatched lengths, mutable payloads and extra
 side effects.
 
-**Could:** Extend recognition to string keys after their ownership contracts
-can be proved.
+**Must:** Recognize a chain of at least four equality comparisons against
+distinct non-empty string literals, all reading the same dominating borrowed
+handle through private `rt_str_dup` calls. Try a collision-free compact bit
+window of the literal lengths first, then of a single common byte position
+(up to the first 32 bytes). Dispatch on the same window of the runtime length
+or character. Keep the candidate's original consuming comparison and route
+every failed verification to the original default. Do not change chains with
+other effects, shared comparison blocks or default phis. No new runtime ABI
+is needed: use the existing borrowed length and consuming character read.
+
+Given a chain of distinct keywords with a separating character, when optimized,
+then a matching input reaches its original arm, a non-member sharing that
+character still fails its full comparison, and an unmapped hash goes to the
+default. Given duplicate discriminators without another compact window,
+leave the original chain intact.
+
+**Should:** Accept unconditional forwarding blocks between the loop header,
+comparison and latch; reject conditional bypasses and extra return paths.
 
 **Won't:** Introduce runtime dependencies or copy external generator code.
 
@@ -88,7 +104,7 @@ or dependency reused.
 
 ## Still planned
 
-- String keys such as keywords, command names and extensions.
+- Dynamic string-array searches and literal sets with no compact single-feature hash.
 - Full aggregate and non-parallel record layouts (scalar parallel fields supported).
 - Target-specific cycle-cost calibration of the independent data hash.
 - More general verification/fallback shapes and non-canonical search loops.
