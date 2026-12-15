@@ -37,6 +37,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("mem2reg", Mem2Reg.Run)
     .AddAnalyzed("storagenarrow-ssa", (fn, analyses) => StorageNarrowing.Run(fn, minimumIntegerStorageBits, analyses))
     .InFunctionPhase(IrMiddleEndPhase.DataLayout)
+    .AddAnalyzedWhen(includeModulePasses, "lutelim-local",
+      (fn, _) => Conservative(() => LookupTableElimination.RunLocal(fn, lookupTableCostModel ?? arithmeticCostModel)))
     .AddAnalyzed("structpack", (fn, _) => Conservative(() => StructurePackingByRange.Run(fn)))
     .AddAnalyzed("fieldreorder", (fn, _) => Conservative(() => FieldReordering.Run(fn)))
     .AddAnalyzed("hotcold", (fn, _) => Conservative(() => HotColdFieldSplitting.Run(fn)))
