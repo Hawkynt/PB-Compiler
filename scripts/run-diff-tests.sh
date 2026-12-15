@@ -285,7 +285,9 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       mode_name="$name${mode:+/${mode#--}}"
       rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
       if ! $PBC_OURS ${mode_flags[@]+"${mode_flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
-        echo "FAIL  $label/$mode_name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
+        echo "FAIL  $label/$mode_name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1
+        if [ -z "$mode" ]; then continue 2; fi
+        continue
       fi
       {
         echo "[sdl]"
@@ -304,7 +306,9 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
         echo "FAIL  $label/$mode_name (our EXE produced no RESULT.TXT)"
         diff_capture_failure "$diagnosticsRoot/$label/$mode_name/direct" \
           "build/diff/$label/ours" "build/diff/$label/ours.conf"
-        fail=1; continue
+        fail=1
+        if [ -z "$mode" ]; then continue 2; fi
+        continue
       fi
 
       # --- compare -------------------------------------------------------------
