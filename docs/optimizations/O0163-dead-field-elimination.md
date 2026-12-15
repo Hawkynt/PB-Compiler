@@ -49,3 +49,50 @@ shrinks from 8 bytes to 4 — which also halves the array's memory traffic.
   is precisely the target of a top-level assignment.
 - Layout recomputation, which the `pb36` layout control
   (`PACKED`/`ALIGN`/`AT`) must be allowed to veto.
+
+## Acceptance contract
+
+- **Must:** identify unread fields across all instances of a record type in a
+  closed compilation. A load in any instance keeps the corresponding field
+  in every instance. Remove write-only storage and stores; keep evaluation of
+  their operands, including calls and armed error checks, observable.
+- **Must:** update all retained field offsets, allocation sizes and array
+  element strides together. Keep the original bound type and its source
+  semantics intact. Do not change explicit PACKED, ALIGN, SIZE or AT layouts.
+- **Must:** decline a type if any instance or derived address can escape, or
+  if its layout or accesses cannot be proved. This includes file transfers,
+  raw memory access, external calls receiving an address, unions, captures
+  and inline assembly.
+- **Should:** optimize fixed-size arrays with runtime subscripts, including
+  nonzero lower bounds, and multiple private instances across procedures.
+- **Could:** extend the proof to dynamic/segmented storage, nested aggregates,
+  managed fields and separately laid-out globals when their complete
+  representation and lifetime are available.
+- **Won't:** change the public ABI, optimize unoptimized builds, or infer a
+  layout from coincidentally adjacent byte accesses alone.
+
+### Observable scenarios
+
+Given two private records of the same type and a field read from either,
+when the middle end compacts the type, then that field is retained in both
+and a write-only field disappears from both.
+
+Given a fixed array of records with a write-only field between live fields,
+when the middle end compacts it, then the allocation and every element
+stride shrink and the trailing live field moves to its new offset.
+
+Given an assignment to an unread field whose value or subscript invokes a
+function, when the store is removed, then the invocation and any observable
+checks still execute.
+
+Given an address-taken, explicitly laid out or externally observable record,
+when optimization runs, then no field or stride of its type is rewritten.
+
+Given the same program in either optimizer mode, when it runs, then its
+observable bytes are unchanged.
+
+The implementation is derived from this specification and the existing IR
+use-def/aggregate analysis; the LLVM pass documentation
+(https://llvm.org/docs/Passes.html, scalar replacement and dead-store
+elimination) is conceptual reference material only. No external code is
+copied or required.
