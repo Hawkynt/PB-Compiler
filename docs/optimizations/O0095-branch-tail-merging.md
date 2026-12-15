@@ -63,3 +63,32 @@ PRINT v% : CALL Cleanup
 - A size-versus-speed judgement: merging adds a taken jump per arm, so on a
   fetch-bound target it wins on size and can lose on time
   ([O0174](O0174-target-cost-models.md)). Natural fit for `$OPTIMIZE SIZE`.
+
+## Acceptance contract
+
+- **Must:** with optimization for size enabled, compare the emitted suffixes of
+  blocks with the same continuation (explicit direct jump or layout fallthrough).
+  Compare backwards at recorded machine-instruction boundaries, including the
+  kind, relative position, target identity and addend of every fixup.
+- **Must:** redirect a duplicate to the surviving suffix only when the replacement
+  near jump saves bytes. Preserve block entries, flags, stack and memory effects;
+  reject interior labels, ambiguous address references and segment relocations.
+- **Must:** leave the faithful and speed-only paths unchanged; skip functions
+  containing inline assembly or address-taken error-resume blocks.
+- **Should:** share one surviving suffix across multiple CASE arms, including an
+  arm whose continuation is reached by fallthrough.
+- **Could:** consider short-jump savings in a future cost model.
+- **Won't:** move arbitrary machine code, guess x86 instruction boundaries,
+  or introduce a profile-based speed policy (O0399).
+
+Given two arms with distinct prefixes and identical suffixes and a common
+continuation, when assembled for size, then each prefix still runs and both
+paths enter one copy of the suffix. Given differing fixups, entry points,
+continuations, a non-profitable suffix or a disabled gate, then retain the
+original paths.
+
+Reference: [GCC tail merging](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Optimize-Options.html)
+and [LLVM branch folding](https://llvm.org/docs/doxygen/BranchFolding_8cpp.html)
+describe the general cross-jumping transformation and size trade-off. The
+implementation is original and uses the assembler's own fixup and offset
+bookkeeping; no upstream implementation code is imported.
