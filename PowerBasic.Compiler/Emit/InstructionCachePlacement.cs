@@ -19,12 +19,12 @@ internal static class InstructionCachePlacement {
     var result = new List<PbuFile>(units.Count);
     var entries = new HashSet<uint>();
     var codeBase = 0u;
-    var period = (uint)(cache.Size / cache.Associativity);
+    var setCount = (uint)(cache.Size / cache.Associativity / cache.LineSize);
     foreach (var unit in units) {
       var chosen = unit;
       if (!unit.Foreign && budget >= cache.LineSize) {
         var staged = new HashSet<uint>(entries);
-        var padding = Plan(unit, profile, staged, codeBase, period, cache.Associativity, cache.LineSize, budget);
+        var padding = Plan(unit, profile, staged, codeBase, setCount, cache.Associativity, cache.LineSize, budget);
         if (padding.Count != 0) {
           try {
             chosen = PostLinkLayoutRewriter.Rewrite(unit, new Dictionary<string, IReadOnlyList<int>>(), padding);
@@ -46,7 +46,7 @@ internal static class InstructionCachePlacement {
   }
 
   private static Dictionary<string, int> Plan(PbuFile unit, PostLinkProfile profile,
-      HashSet<uint> entries, uint codeBase, uint period, int ways, int lineSize, long budget) {
+      HashSet<uint> entries, uint codeBase, uint setCount, int ways, int lineSize, long budget) {
     var padding = new Dictionary<string, int>(StringComparer.Ordinal);
     var growth = 0u;
     foreach (var entry in HotEntries(unit, profile)) {
@@ -54,13 +54,9 @@ internal static class InstructionCachePlacement {
       if (entries.Contains(offset))
         continue;
 
-      // Equal residues identify distinct lines guaranteed to share a set
-      // regardless of the eventual DOS load address. Do not equate two
-      // colliding lines with thrashing on a multi-way cache.
       var shifted = offset + (uint)lineSize;
       if (offset != 0 && budget >= lineSize
-          && CountCongruent(entries, offset, period) >= ways
-          && CountCongruent(entries, shifted, period) < ways) {
+          && CanRelieveConflict(entries, offset, shifted, setCount, ways, (uint)lineSize)) {
         padding.Add(entry.Function, lineSize);
         budget -= lineSize;
         growth += (uint)lineSize;
@@ -76,8 +72,35 @@ internal static class InstructionCachePlacement {
         && profile.BlockCounts.GetValueOrDefault(new(fragment.Function, 0)) != 0)
       .OrderBy(fragment => fragment.Offset);
 
-  private static int CountCongruent(HashSet<uint> entries, uint offset, uint period)
-    => entries.Count(entry => entry % period == offset % period);
+  private static bool CanRelieveConflict(HashSet<uint> entries, uint offset, uint shifted,
+      uint setCount, int ways, uint lineSize) {
+    // DOS loads at a paragraph boundary. Whole-line changes to the base
+    // rotate all sets equally; only the phase within a line matters.
+    for (var phase = 0u; phase < lineSize; phase += 16) {
+      var source = (offset + phase) / lineSize;
+      var destination = (shifted + phase) / lineSize;
+      var sourceLines = CountSetLines(entries, source, phase, setCount, lineSize);
+      if (sourceLines.Count < ways || sourceLines.Contains(source))
+        return false;
+
+      var destinationLines = CountSetLines(entries, destination, phase, setCount, lineSize);
+      destinationLines.Add(destination);
+      if (destinationLines.Count > ways)
+        return false;
+    }
+    return true;
+  }
+
+  private static HashSet<uint> CountSetLines(HashSet<uint> entries, uint candidateLine,
+      uint phase, uint setCount, uint lineSize) {
+    var lines = new HashSet<uint>();
+    foreach (var entry in entries) {
+      var line = (entry + phase) / lineSize;
+      if (line % setCount == candidateLine % setCount)
+        lines.Add(line);
+    }
+    return lines;
+  }
 
   private static long Align(int length) => ((long)length + 1) & ~1L;
 }
