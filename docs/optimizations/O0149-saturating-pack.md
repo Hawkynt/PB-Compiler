@@ -50,3 +50,48 @@ branches).
 - Exactness: saturation must reproduce the scalar clamp for **every** input,
   including the boundary values and the negative side — which is what makes the
   recognizer's bound matching strict rather than approximate.
+
+## Acceptance specification
+
+**Must:** recognize a counted near-array loop that clamps a signed 16-bit
+value to the exact unsigned byte range (0..255) or signed byte range
+(-128..127) before truncation. Preserve the signed word arithmetic before
+the clamp, including wrapping addition; never replace it with saturating
+arithmetic unless the two are proved equivalent. Recognize compare/select
+and equivalent side-effect-free conditional control flow from IF, MIN/MAX
+and SELECT CASE. Preserve the final FOR counter, element order, and all
+observable stores. Use a scalar remainder without reading or writing beyond
+the original trip count.
+
+**Should:** reuse the native packed loop runtime and assembler; choose a
+supported pack width, with no MMX state live across the return. Reject
+unprofitable loops and any uncertain address, alias, side effect, overflow
+check, non-exact bounds or escaping intermediate. Without SPEED and a
+supported SIMD target retain scalar behavior.
+
+**Could:** use a dedicated saturating add/sub instruction where range facts
+prove that the operation has the same semantics.
+
+**Won't:** reinterpret unsigned source words as signed, change checked
+arithmetic, speculate potentially trapping work, or introduce a new BASIC
+syntax.
+
+### Given / When / Then
+
+- Given signed words including -32768, -129, -128, -1, 0, 127, 128, 255,
+  256 and 32767, when an eligible exact clamp is narrowed, then every stored
+  byte equals the scalar result and the emitted kernel contains the matching
+  PACKUSWB or PACKSSWB instruction.
+- Given a non-multiple of the vector lane count, when the kernel runs,
+  then its scalar tail writes precisely the remaining bytes.
+- Given wrapping arithmetic before the clamp, when a word overflows,
+  then the wrapped word is clamped, not the mathematical unbounded sum.
+- Given different bounds, overlapping storage, observable extra work,
+  unsupported targets or optimization disabled, when compiling,
+  then the original behavior is retained.
+
+Instruction semantics reference: Intel® 64 and IA-32 Architectures Software
+Developer’s Manual, Volume 2, PACKUSWB and PACKSSWB/PACKSSDW
+(https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+Only instruction semantics are used; implementation is original and uses
+the existing assembler.
