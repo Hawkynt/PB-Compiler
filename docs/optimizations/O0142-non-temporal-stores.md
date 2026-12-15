@@ -2,16 +2,17 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — array allocation zero fills implemented; explicit fill loops pending |
+| **Status** | ✅ Implemented (canonical large zero fills) |
 | **Stage** | Emitter |
-| **Source** | `DosRuntime.Arrays.cs`, `DosRuntime.Targeting.cs`, `Assembler.Simd.Targeting.cs`, `TargetCost.cs` |
-| **Tests** | `NonTemporalStoreTests.cs` (encoding, target gates, legacy execution) |
+| **Source** | `LibraryCallRecognition.cs`, `InstructionSelector.cs`, `DosRuntime.Arrays.cs`, `DosRuntime.Memory.cs`, `DosRuntime.Targeting.cs`, `Assembler.Simd.Targeting.cs`, `TargetCost.cs` |
+| **Tests** | `NonTemporalStoreTests.cs`, `LibraryAndMemoryIdiomTests.cs` (encoding, recognition, target gates, legacy execution) |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0141](O0141-access-clustering.md), [O0174](O0174-target-cost-models.md) |
 
 ## Requirements
 
 - **Must:** with optimization and SPEED enabled, an explicitly SSE-capable DOS
-  target may stream sufficiently large zero fills of runtime-owned array RAM and proven compiler-owned static/frame arrays.
+  target may stream sufficiently large zero fills of runtime-owned array RAM and
+  proven compiler-owned static/frame arrays.
   Use SSE1 MOVNTPS (a bitwise 16-byte store), not MMX, which aliases x87.
 - **Must:** consult the target cost model. Use a conservative 32 KiB minimum
   (twice the representative Pentium III 16 KiB L1 data cache), not a claim
@@ -22,7 +23,7 @@
   and all existing allocator ABI guarantees.
 - **Must:** zero-length, small, non-SSE, optimizer-off and non-SPEED fills
   retain the ordinary store path. Never stream a volatile or unknown-address memset;
-  MMIO, startup BSS or other targets.
+  MMIO, startup BSS and other targets do not use non-temporal stores.
 - **Should:** keep the existing allocation bounds and zero-elision proofs;
   do not introduce new dependencies.
 - **Must:** recognize canonical contiguous INTEGER zero-fill loops over known storage,
@@ -46,7 +47,24 @@ initial values and preserved contents are unchanged.
 
 The old direct emitter's INTEGER loop-fill recognition was retired (see
 [O0240](O0240-stosd-loop-fill.md)); the current IR library recognizer handles
-byte loops. O0142 extends that recognizer for the zero-word case; other word-fill patterns remain outside this optimization.
+byte loops. O0142 extends that recognizer for the zero-word case, including
+strength-reduced byte-index recurrences. Other word-fill patterns remain outside
+this optimization.
+
+## Production example
+
+```basic
+$CPU SSE
+$OPTIMIZE SPEED
+DIM a%(0 TO 17000), i%
+FOR i% = 0 TO 17000
+  a%(i%) = 0
+NEXT i%
+PRINT a%(17000)
+```
+
+SSE state is enabled before any vectorized startup BSS initialization. Unknown
+pointers, volatile fills and unsupported targets retain ordinary stores.
 
 ## References
 

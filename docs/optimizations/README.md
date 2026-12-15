@@ -209,7 +209,7 @@ Conventions used on every page:
 | ⬜ | [O0139](O0139-alignment-versioning.md) | Alignment peeling & versioning |
 | ⬜ | [O0140](O0140-load-store-motion.md) | Load hoisting & store sinking |
 | ⬜ | [O0141](O0141-access-clustering.md) | Access clustering |
-| 🟡 | [O0142](O0142-non-temporal-stores.md) | Non-temporal stores |
+| ✅ | [O0142](O0142-non-temporal-stores.md) | Non-temporal stores |
 | ⬜ | [O0143](O0143-slp-vectorization.md) | SLP vectorization |
 | ⬜ | [O0144](O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization |
 | ⬜ | [O0145](O0145-vector-reduction.md) | Vector reduction |
