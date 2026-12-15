@@ -538,6 +538,28 @@ public sealed class PlanarGraphicsDosBoxTests {
     Assert.That(Run(source, true), Is.EqualTo(new[] { 5, 0, 5, 0, 5, 0, 5, 0 }));
   }
 
+  [TestCase(1, 20, false)]
+  [TestCase(2, 10, true)]
+  [TestCase(7, 20, true)]
+  [TestCase(8, 10, false)]
+  [TestCase(9, 18, true)]
+  [TestCase(12, 24, false)]
+  [TestCase(13, 20, true)]
+  public void Circle_GivenMicrosoftDefaultAspect_ThenUsesPhysicalModeGeometry(
+    int mode, int verticalRadius, bool optimize) {
+    var source = $"""
+      SCREEN {mode}
+      CIRCLE (60,60),24,1
+      CIRCLE (120,60),24,1,,,1
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(84,60);POINT(36,60);POINT(60,60-{verticalRadius});POINT(60,60+{verticalRadius})
+      PRINT #1,POINT(60,60-{verticalRadius}-1);POINT(60,60);POINT(144,60);POINT(120,36)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize, Dialect.Qb45), Is.EqualTo(new[] { 1, 1, 1, 1, 0, 0, 1, 1 }));
+  }
+
   [TestCase(13, false)]
   [TestCase(12, true)]
   public void Circle_GivenAnArcCrossingAngleZero_WhenDrawn_ThenIncludesBothEndsAndRightHalf(
