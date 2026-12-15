@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟨 Partial — structural x86-16 terminal-block and trimmed-runtime exit-section placement; whole-image phase clustering remains planned |
+| **Status** | 🟡 Partial — structural x86-16 terminal-block and trimmed-runtime exit-section placement; whole-image phase clustering remains planned |
 | **Stage** | Layout |
 | **Source** | `Backend/ShutdownCodeIsolation.cs`, `Backend/InstructionSelector.cs`, `Runtime/DosRuntime.Core.cs`, `CodeGen/CodeGenerator.cs` |
 | **Tests** | `ShutdownCodeIsolationTests` |
