@@ -70,10 +70,10 @@ Table:
 ## Requirements and acceptance (issue #364)
 
 - **Must:** preserve first-match case semantics, holes, default, signed and unsigned subject widths, and the full LONG value.
-- **Must:** omit the dense-table bounds guard when the entire range of the same SSA subject at the dispatch lies in the table window. Keep normalization even if the check is redundant. A non-default switch edge with no other incoming predecessor may prove the convex hull of its case values; a default edge or join with another predecessor must not provide such a proof. Unknown or changed subjects keep their guards.
+- **Must:** omit the dense-table bounds guard when the entire range of the same SSA subject at the dispatch lies in the table window. Keep normalization even if the check is redundant. A non-default switch edge with no other incoming predecessor may prove the convex hull of its case values; a default edge or an individual arm with an alternate predecessor must not provide such a proof. At a join of several in-range arms, the dominating switch proves the union's hull only if its default cannot reach the join without executing that switch again. Unknown or changed subjects keep their guards.
 - **Must:** under SIZE, allow unsigned byte offsets from the lowest target address when all targets fit in 0..255 bytes, including default entries. Use actual layout and save total dispatch plus table bytes; retain a word or byte-index table otherwise. SPEED must not acquire the extra address reconstruction.
 - **Should:** reuse range analysis, dispatch selection and assembler relaxation.
-- **Could:** reconsider an initially too-wide candidate after other layout shrinkage.
+- **Should:** reconsider an initially too-wide candidate after its own or other layout shrinkage.
 - **Won't:** share mutable memory facts, remove normalization, alter hash verification, or introduce a new relocatable object format.
 
 ### Given/when/then
@@ -89,6 +89,9 @@ Table:
 The production path is the routed IR backend rather than the retired direct
 emitter. `IrRangeAnalysis` records the hull of grouped non-default switch edges
 with a single predecessor, as well as existing conditional-branch facts.
+For adjacent dispatches rejoining multiple cases, the selector also queries
+`RangeFromSwitchContinuations`, which excludes a path from the dominating
+switch's default to the later dispatch without re-entering the earlier switch.
 `IsTableIndexProven` queries the same SSA condition in its own block. The
 range must fit completely into the signed bit-pattern ordering of the table;
 unsigned intervals crossing the sign boundary are conservatively rejected.
@@ -103,8 +106,8 @@ is zero. Loading BL, adding a common base and jumping through BX recovers
 the same address; the unsigned offsets are resolved only after all cuts, so
 later shrinking cannot stale an earlier table. Unknown or overly wide spans,
 unprofitable replacements, and independently relocatable objects retain their
-ordinary table. The decision is conservative if another candidate would
-subsequently shorten the span.
+ordinary table. The span accounts for the candidate's own shrink, and the relaxation iterates
+to a fixpoint so another table's shrink can make a previously wide span fit.
 
 ### References
 

@@ -269,17 +269,21 @@ public sealed partial class InstructionSelector {
     this._dispatchRanges ??= IrRangeAnalysis.Build(function);
     if (this._dispatchRanges is not { } analysis)
       return false;
-    var range = analysis.RangeAt(sw.Condition, block);
-    if (range.IsEmpty || range.IsTop)
-      return false;
-    if (!sw.Condition.Type.Signed) {
-      var sign = 1L << (sw.Condition.Type.Bits - 1);
-      if (range.Lo >= sign)
-        range = new(range.Lo - 2 * sign, range.Hi - 2 * sign);
-      else if (range.Hi >= sign)
+    bool Fits(ValueRange candidate) {
+      if (candidate.IsEmpty || candidate.IsTop)
         return false;
+      if (!sw.Condition.Type.Signed) {
+        var sign = 1L << (sw.Condition.Type.Bits - 1);
+        if (candidate.Lo >= sign)
+          candidate = new(candidate.Lo - 2 * sign, candidate.Hi - 2 * sign);
+        else if (candidate.Hi >= sign)
+          return false;
+      }
+      return candidate.Lo >= min && candidate.Hi <= max;
     }
-    return range.Lo >= min && range.Hi <= max;
+
+    var range = analysis.RangeAt(sw.Condition, block);
+    return Fits(range) || Fits(range.Meet(analysis.RangeFromSwitchContinuations(sw.Condition, block)));
   }
 
   private static bool IsDenseTable(List<(long Value, string Target)> arms, long span)

@@ -48,12 +48,15 @@ public sealed partial class Assembler {
   private void RunJumpTableCompression() {
     if (!this.EnableJumpTableCompression)
       return;
-    foreach (var candidate in this._jumpTableCandidates.OrderByDescending(table => table.Start.Position))
-      this.TryCompressJumpTable(candidate);
+    var pending = this._jumpTableCandidates.OrderByDescending(table => table.Start.Position).ToList();
+    int shrunk;
+    do
+      shrunk = pending.RemoveAll(this.TryCompressJumpTable);
+    while (shrunk != 0 && pending.Count != 0);
     this._jumpTableCandidates.Clear();
   }
 
-  private void TryCompressJumpTable(JumpTableCandidate candidate) {
+  private bool TryCompressJumpTable(JumpTableCandidate candidate) {
     var start = candidate.Start.Position;
     var end = start + candidate.Length;
     var entries = candidate.Slots is { } slots
@@ -62,13 +65,9 @@ public sealed partial class Assembler {
     if (entries.Length is < 1 or > 256 || start < 0 || end > this.Position
         || entries.Any(target => !target.IsBound || target.IsConstant || target.IsExternal
           || target.Position > start && target.Position < end))
-      return;
+      return false;
 
     var baseLabel = entries.MinBy(target => target.Position)!;
-    if (entries.Max(target => target.Position) - baseLabel.Position > byte.MaxValue)
-      return;
-    if (!this.HasOriginalTableFixups(candidate, start, end))
-      return;
 
     // Ask the assembler itself for the replacement's exact encoding and fixups, rather than
     // duplicating the instruction encoder. The byte table follows the unconditional near jump.
@@ -78,7 +77,12 @@ public sealed partial class Assembler {
     encoding.Jmp(Reg.BX);
     var newLength = encoding.Position + entries.Length;
     if (newLength >= candidate.Length)
-      return;
+      return false;
+    var removed = candidate.Length - newLength;
+    int ProjectedPosition(Label label) => label.Position >= end ? label.Position - removed : label.Position;
+    if (entries.Max(ProjectedPosition) - ProjectedPosition(baseLabel) > byte.MaxValue
+        || !this.HasOriginalTableFixups(candidate, start, end))
+      return false;
 
     // Remove the old address references, then slide every downstream label/relocation through
     // the same mechanism as short-jump relaxation. No pass that reads instruction records runs
@@ -86,7 +90,7 @@ public sealed partial class Assembler {
     this._fixups.RemoveAll(fixup => fixup.Position >= start && fixup.Position < end);
     if (!ReferenceEquals(candidate.Table, candidate.Addresses))
       this._boundLabels.Remove(candidate.Addresses);
-    this.RemoveBytes(start + newLength, candidate.Length - newLength);
+    this.RemoveBytes(start + newLength, removed);
     candidate.Table.Position = start + encoding.Position;
 
     for (var i = 0; i < encoding.Position; ++i)
@@ -97,6 +101,7 @@ public sealed partial class Assembler {
       this._buffer[position] = 0;
       this._fixups.Add(new(position, FixupKind.Offset8, entries[i], 0, baseLabel));
     }
+    return true;
   }
 
   // A preceding tail merge can delete a candidate. Require its original internal references

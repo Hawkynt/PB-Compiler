@@ -492,21 +492,67 @@ public sealed class IrRangeAnalysis {
     if (!type.IsInteger || type.Bits is not (16 or 32) || ReferenceEquals(sw.DefaultTarget, block))
       return;
 
-    long Normalize(long value) => (type.Bits, type.Signed) switch {
-      (16, true) => unchecked((short)value),
-      (16, false) => unchecked((ushort)value),
-      (32, true) => unchecked((int)value),
-      _ => unchecked((uint)value),
-    };
-    var values = sw.Cases.Where(c => ReferenceEquals(c.Item2, block))
-      .Select(c => Normalize(c.Item1)).ToArray();
-    if (values.Length == 0)
+    var range = SwitchCaseRange(sw, block);
+    if (range.IsEmpty)
       return;
 
     this.AddFact(sw.Condition, block, type.Signed ? IrCmpPred.Sge : IrCmpPred.Uge,
-      new IrConstantInt(type, values.Min()));
+      new IrConstantInt(type, range.Lo));
     this.AddFact(sw.Condition, block, type.Signed ? IrCmpPred.Sle : IrCmpPred.Ule,
-      new IrConstantInt(type, values.Max()));
+      new IrConstantInt(type, range.Hi));
+  }
+
+  private static ValueRange SwitchCaseRange(IrSwitch sw, IrBasicBlock? arm) {
+    var type = sw.Condition.Type;
+    var range = ValueRange.Bottom;
+    foreach (var (value, target) in sw.Cases) {
+      if (arm is not null && !ReferenceEquals(arm, target))
+        continue;
+      long normalized = (type.Bits, type.Signed) switch {
+        (16, true) => unchecked((short)value),
+        (16, false) => unchecked((ushort)value),
+        (32, true) => unchecked((int)value),
+        _ => unchecked((uint)value),
+      };
+      range = range.Join(ValueRange.Of(normalized));
+    }
+    return range;
+  }
+
+  /// <summary>
+  /// A later dispatch may follow a join of several case arms rather than one dominating arm.
+  /// If the earlier switch dominates it and no default path can reach it without passing the
+  /// earlier switch again, the union of the case edges proves their hull for the same SSA value.
+  /// A default that loops back must execute the switch again before it can establish this fact.
+  /// </summary>
+  internal ValueRange RangeFromSwitchContinuations(IrValue value, IrBasicBlock block) {
+    if (!value.Type.IsInteger || value.Type.Bits is not (16 or 32))
+      return ValueRange.Top;
+
+    var range = ValueRange.Top;
+    for (var current = block; this._dom.ImmediateDominatorOf(current) is { } parent
+        && !ReferenceEquals(parent, current); current = parent) {
+      if (parent.Terminator is not IrSwitch sw || !ReferenceEquals(sw.Condition, value))
+        continue;
+      if (!CanReachWithout(sw.DefaultTarget, block, parent))
+        range = range.Meet(SwitchCaseRange(sw, null));
+    }
+    return range;
+  }
+
+  private static bool CanReachWithout(IrBasicBlock start, IrBasicBlock target, IrBasicBlock excluded) {
+    var pending = new Stack<IrBasicBlock>();
+    var visited = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance) { excluded };
+    pending.Push(start);
+    while (pending.TryPop(out var block)) {
+      if (!visited.Add(block))
+        continue;
+      if (ReferenceEquals(block, target))
+        return true;
+      foreach (var successor in block.Successors)
+        pending.Push(successor);
+    }
+    return false;
   }
 
   private void AddFact(IrValue value, IrBasicBlock from, IrCmpPred pred, IrValue against) {

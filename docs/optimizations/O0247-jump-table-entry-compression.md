@@ -27,7 +27,9 @@ image can replace a profitable candidate with a byte-offset table. Every
 entry, including a default filling a hole, must be within 0..255 bytes of the
 lowest target. The assembler encodes the replacement through its existing
 MOV/ADD/JMP instruction methods and resolves offset fixups only after the
-remaining cuts. A common rebase preserves target differences; independently
+remaining cuts. The projected layout includes the candidate's own shrink;
+other shrinkable tables are reconsidered until no further candidate fits.
+A common rebase preserves target differences; independently
 relocatable units keep the original encoding. The total dispatch plus data
 must shrink, not just the data. SPEED keeps its word table.
 
