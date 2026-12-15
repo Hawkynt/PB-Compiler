@@ -153,6 +153,26 @@ public sealed class FactProvenIdentityTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
+  [TestCase(256, false)]
+  [TestCase(128, false)]
+  [TestCase(8, true)]
+  public void Run_GivenPowerOfTwoDivisorPattern_ThenOnlyPositiveInWidthDivisorReduces(int pattern, bool reduces) {
+    var x = new IrArgument(IrType.I8, 0, "x");
+    var function = new IrFunction("f", IrType.I8, [x]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var value = builder.And(x, new IrConstantInt(IrType.I8, 15));
+    var remainder = builder.Binary(IrBinaryOp.SRem, value, new IrConstantInt(IrType.I8, pattern));
+    var ret = builder.Ret(remainder);
+
+    KnownBitsSimplify.Run(function);
+
+    if (reduces)
+      Assert.That(ret.Value, Is.InstanceOf<IrBinary>().And.Property("Op").EqualTo(IrBinaryOp.And));
+    else
+      Assert.That(ret.Value, Is.SameAs(remainder));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]

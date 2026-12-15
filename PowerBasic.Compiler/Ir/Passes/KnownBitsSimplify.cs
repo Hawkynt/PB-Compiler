@@ -22,7 +22,6 @@ public static class KnownBitsSimplify {
       throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
 
     var known = analyses.Get(IrAnalyses.KnownBits);
-    var ranges = analyses.Get(IrAnalyses.Ranges);
     var decided = new List<(IrInstruction Instruction, IrValue Replacement)>();
     // Query the original graph: range facts include dominating comparisons and must not be
     // queried after a comparison or any of its operands has been rewritten.
@@ -34,13 +33,16 @@ public static class KnownBitsSimplify {
         IrBinary { Op: IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor } binary
           => SimplifyBitwise(binary, known),
         IrBinary { Op: IrBinaryOp.SRem or IrBinaryOp.URem } rem
-          => RemainderIdentity(rem, ranges, known)
+          => RemainderIdentity(rem, analyses.Get(IrAnalyses.Ranges), known)
             ?? (rem.Op == IrBinaryOp.SRem ? SignClearRemainder(rem, known) : null),
         _ => null,
       };
       if (replacement is not null)
         decided.Add((instruction, replacement));
     }
+
+    if (decided.Count == 0)
+      return IrPassResult.Unchanged;
 
     var replaced = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
     foreach (var (instruction, candidate) in decided) {
@@ -61,9 +63,7 @@ public static class KnownBitsSimplify {
       replaced.Add(instruction, replacement);
     }
 
-    return decided.Count == 0
-      ? IrPassResult.Unchanged
-      : IrPassResult.ChangedPreservingSets(decided.Count, IrAnalysisSets.Cfg);
+    return IrPassResult.ChangedPreservingSets(decided.Count, IrAnalysisSets.Cfg);
   }
 
   /// <summary><c>x = C</c> is false, and <c>x &lt;&gt; C</c> true, when some bit of <c>x</c> is known to differ from <c>C</c>'s.</summary>
@@ -146,12 +146,16 @@ public static class KnownBitsSimplify {
   /// non-negative dividend is the unsigned one.
   /// </summary>
   private static IrValue? SignClearRemainder(IrBinary rem, IrKnownBitsAnalysis known) {
-    if (rem.Rhs is not IrConstantInt { Value: > 0 and var divisor } || (divisor & (divisor - 1)) != 0)
+    if (rem.Rhs is not IrConstantInt constant)
       return null;
     var bits = known.For(rem.Lhs);
-    if (bits.Width == 0 || (bits.Zero & (1UL << (bits.Width - 1))) == 0)
+    if (bits.Width <= 1 || (bits.Zero & (1UL << (bits.Width - 1))) == 0)
       return null;
-    return new IrBinary(IrBinaryOp.And, rem.Lhs, new IrConstantInt(rem.Type, divisor - 1));
+    // The stored long is a bit pattern, not necessarily a positive value at the IR width.
+    var divisor = constant.ZeroExtended;
+    if (divisor == 0 || divisor > Mask(bits.Width - 1) || (divisor & (divisor - 1)) != 0)
+      return null;
+    return new IrBinary(IrBinaryOp.And, rem.Lhs, new IrConstantInt(rem.Type, (long)(divisor - 1)));
   }
 
   private static ulong Mask(int width) => width switch { <= 0 => 0, >= 64 => ulong.MaxValue, _ => (1UL << width) - 1 };
