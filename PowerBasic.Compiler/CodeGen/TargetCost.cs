@@ -292,6 +292,38 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     return byTier < 1 ? 1 : byTier;
   }
 
+  /// <summary>
+  /// O0129 scalar partial-unroll policy. Only powers of two are legal for the fixed-width remainder
+  /// mask. The live-value budget approximates the pressure of overlapping copies; expensive serial
+  /// operations reduce the payoff of removing loop control. These are conservative estimates, not
+  /// measured register allocation or cycle counts.
+  /// </summary>
+  public int PartialUnrollFactor(long tripCount, int bodyInstrBytes, int liveValues, int latencyCycles) {
+    if (this.Objective != CostObjective.Speed || tripCount < 0 || liveValues < 0 || latencyCycles < 0
+        || tripCount is > 0 and < 4)
+      return 1;
+
+    var factor = this.UnrollFactor(0, bodyInstrBytes);
+    var pressureBudget = this.Tier switch {
+      <= CpuTier.I80286 => 16,
+      <= CpuTier.I80486 => 32,
+      _ => 48,
+    };
+    while (factor > 1 && ((long)factor * liveValues > pressureBudget
+                         || tripCount > 0 && factor > tripCount
+                         || factor > 2 && latencyCycles > 32
+                         || factor > 4 && latencyCycles > 8))
+      factor /= 2;
+
+    // Prefer a whole number of groups if a useful divisor exists; otherwise the prologue handles
+    // the remainder. Odd trip counts need not lose partial unrolling altogether.
+    if (tripCount > 0)
+      for (var divisor = factor; divisor > 1; divisor /= 2)
+        if (tripCount % divisor == 0)
+          return divisor;
+    return factor;
+  }
+
   /// <summary>The cost model implied by a <c>$CPU</c> floor and an <c>$OPTIMIZE</c> objective. The four
   /// metastatement CPU spellings map to their tier; anything else is the 8086 default.</summary>
   public static TargetCost For(int cpuLevel, bool optimizeSpeed, bool optimizeSize) {
