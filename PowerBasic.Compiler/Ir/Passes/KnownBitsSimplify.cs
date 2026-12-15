@@ -8,7 +8,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// (<c>(n * 4) AND 3</c> is 0) or every bit that could be one (<c>(n AND 7) AND 15</c> is
 /// <c>n AND 7</c>), and a signed remainder by a power of two of a value whose sign bit is known clear,
 /// which is the AND it equals there. The facts come from <see cref="IrKnownBitsAnalysis"/>; the range
-/// half of the same questions is <see cref="RangeCheckElim"/>'s.
+/// half of the same questions is <see cref="RangeCheckElim"/>'s. Constant integer remainders also
+/// query congruences, using range facts to establish where arithmetic cannot wrap.
 /// </summary>
 public static class KnownBitsSimplify {
 
@@ -24,6 +25,7 @@ public static class KnownBitsSimplify {
       throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
 
     var known = analyses.Get(IrAnalyses.KnownBits);
+    IrCongruenceAnalysis? congruences = null;
     var changes = 0;
     foreach (var instruction in function.AllInstructions.ToList()) {
       if (instruction.Parent is null || instruction.HasNoUsers)
@@ -31,7 +33,8 @@ public static class KnownBitsSimplify {
       IrValue? replacement = instruction switch {
         IrCmp compare => DecideCompare(compare, known),
         IrBinary { Op: IrBinaryOp.And } and => SimplifyAnd(and, known),
-        IrBinary { Op: IrBinaryOp.SRem } rem => SignClearRemainder(rem, known),
+        IrBinary { Op: IrBinaryOp.SRem or IrBinaryOp.URem, Rhs: IrConstantInt } rem
+          => FoldRemainder(rem) ?? (rem.Op == IrBinaryOp.SRem ? SignClearRemainder(rem, known) : null),
         _ => null,
       };
       if (replacement is null)
@@ -45,6 +48,12 @@ public static class KnownBitsSimplify {
     return changes == 0
       ? IrPassResult.Unchanged
       : IrPassResult.ChangedPreservingSets(changes, IrAnalysisSets.Cfg);
+
+    IrValue? FoldRemainder(IrBinary rem) {
+      if (congruences is null && analyses.Get(IrAnalyses.Ranges) is { } ranges)
+        congruences = new IrCongruenceAnalysis(ranges);
+      return congruences?.FoldRemainder(rem);
+    }
   }
 
   /// <summary><c>x = C</c> is false, and <c>x &lt;&gt; C</c> true, when some bit of <c>x</c> is known to differ from <c>C</c>'s.</summary>
