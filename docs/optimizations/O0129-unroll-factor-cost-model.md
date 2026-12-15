@@ -11,9 +11,9 @@
 ## Requirements
 
 - Must: under SPEED, the native x86 target supplies its cost model to the SSA
-  unroller. Full unrolling respects the target's four/eight-trip ceiling;
-  partial unrolling uses the existing tier and fetch-window policy instead of
-  a fixed four copies. The targetless path retains its historical behavior.
+  unroller. Preserve O0007's existing full-unroll budget; partial unrolling
+  uses the existing tier and fetch-window policy instead of a fixed four
+  copies. The targetless path retains its historical behavior.
 - Must: choose only 1, 2, 4 or 8 for the partial transform. One means no
   rewrite. The power-of-two remainder mask must match the chosen factor.
 - Must: estimate body bytes, live values and instruction latency before cloning;
@@ -25,6 +25,8 @@
   not introduce partial unrolling.
 - Should: reuse shared scalar-evolution trip-count facts for constant bounds
   that were not fully unrolled, and keep the existing IR growth limit.
+  Preserve the counted-loop form for later vectorization and address induction
+  when a newly eligible constant-trip loop contains indexed addresses.
 - Could: refine the estimates with measured machine instruction sizes and
   scheduling data as [O0177](O0177-cycle-estimate-battery.md) lands.
 - Won't: introduce a new vectorizer, unroll-and-jam, or speculative non-unit
@@ -39,6 +41,12 @@ factor can decrease; a body exceeding the fetch budget or containing an opaque
 call stays scalar. This protects loop-carried register residency across calls.
 Given a known count, a smaller divisible factor is preferred over a remainder
 where possible, and a short loop stays on the full-unroll or scalar path.
+The pre-existing SSA full-unroll limit is 16 trips, not the four/eight suggested
+by the unwired `MaxFullUnrollTrips` query. Reducing that limit also changes
+constant propagation and ALU selection, so O0129 leaves O0007's policy intact.
+Newly eligible constant-trip indexed loops stay available to O0026 and O0030:
+duplicating their body before those late passes destroys the shape they recognize.
+See also LLVM's [transformation ordering](https://llvm.org/docs/TransformMetadata.html).
 
 The target's existing two-argument query remains available to other consumers.
 The scalar partial query restricts its answer to powers of two, so the

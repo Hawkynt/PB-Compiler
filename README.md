@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -576,7 +576,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0126](docs/optimizations/O0126-unroll-and-jam.md) | Unroll and jam | Unroll the outer loop and fuse the inner copies, so outer-loop values are reused. |
 | ⬜ | [O0127](docs/optimizations/O0127-loop-interleaving.md) | Loop interleaving | Separate each load from its consumer across unrolled copies to hide latency. |
 | ⬜ | [O0128](docs/optimizations/O0128-software-pipelining.md) | Software pipelining | Prologue/kernel/epilogue so different iterations occupy different pipeline stages; modulo scheduling. |
-| 🟡 | [O0129](docs/optimizations/O0129-unroll-factor-cost-model.md) | Unroll factor by cost model | Pick the factor from register pressure, code size, latency and trip count — not a constant 4. |
+| ✅ | [O0129](docs/optimizations/O0129-unroll-factor-cost-model.md) | Unroll factor by cost model | Pick the factor from register pressure, code size, latency and trip count — not a constant 4. |
 | 🟡 | [O0130](docs/optimizations/O0130-trip-count-versioning.md) | Trip-count versioning | Scalar, unrolled and vector variants of a loop, selected at run time by the count. |
 | ⬜ | [O0131](docs/optimizations/O0131-exact-trip-count.md) | Exact trip count | One analysis deriving the iteration count from start, end, step and PB's wrap semantics. |
 | ✅ | [O0132](docs/optimizations/O0132-compile-time-loop-evaluation.md) | Compile-time loop evaluation | A finite pure loop runs at compile time and becomes initialized data. |

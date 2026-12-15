@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ✅ Implemented (constant-trip counted loop, up to the target's four/eight-trip ceiling under native SPEED (16 for targetless/other objectives), and 192 instructions unrolled, straight-line body) |
+| **Status** | ✅ Implemented (constant-trip counted loop, at most 16 iterations and 192 instructions unrolled, straight-line body) |
 | **Stage** | IR middle end |
 | **Source** | `Ir/Passes/LoopUnroll.cs` — `Run`, `Match`, `TripCount`, `TryUnroll`; in `IrMiddleEndPipeline.Standard()` |
 | **Gate** | `--optimize` |
@@ -107,7 +107,7 @@ under `--optimize` at every objective; only the runtime unroll of
 
 ## Limits
 
-- More than the full-unroll trip ceiling, or an unrolled result above 192 instructions,
+- More than 16 iterations, or an unrolled result above 192 instructions,
   declines full unrolling. Under native SPEED, eligible unit-stride loops may instead
   be partially unrolled by [O0129](O0129-unroll-factor-cost-model.md).
 - Variable-trip loops are not fully unrolled; that is

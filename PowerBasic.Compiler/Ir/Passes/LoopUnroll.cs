@@ -54,30 +54,46 @@ public static class LoopUnroll {
   /// </param>
   public static int Run(IrFunction fn, bool runtimeUnrolling = true, TargetCost? targetCost = null) {
     ArgumentNullException.ThrowIfNull(fn);
-    if (fn.HasErrorHandler)
-      return 0;                                  // a fault can enter this function anywhere - see IrFunction
+    return IrFunctionPassPipeline.RunStandalone(fn, "unroll",
+      (function, analyses) => Run(function, analyses, runtimeUnrolling, targetCost));
+  }
+
+  /// <summary>Runs unrolling with the pipeline-owned analysis cache.</summary>
+  internal static IrPassResult Run(
+      IrFunction fn, IrAnalysisManager analyses, bool runtimeUnrolling, TargetCost? targetCost) {
+    ArgumentNullException.ThrowIfNull(fn);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(fn, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
+    if (fn.HasErrorHandler || fn.HasInlineAsm)
+      return IrPassResult.Unchanged;
 
     // O0272 consumes runtime trip distributions before the compile-time-only full unroller. The two
     // transforms share this early loop slot because both want the pristine SSA loop shape and both
     // expose straight-line copies for the simplification passes that follow.
     var unrolled = ProfileGuidedLoopOptimization.Run(fn);
-    var useTarget = runtimeUnrolling && targetCost?.Objective == CostObjective.Speed;
-    var maxFullTrips = useTarget ? targetCost!.MaxFullUnrollTrips : _MAX_TRIPS;
+    if (unrolled > 0)
+      analyses.Clear();
     foreach (var header in fn.Blocks.ToList()) {
-      if (header.IsSourceEmptyLoopHeader)
+      if (!ReferenceEquals(header.Parent, fn) || header.IsSourceEmptyLoopHeader)
         continue;
-      if (Match(fn, header, maxFullTrips) is { } loop && TryUnroll(fn, loop)) {
+      // Keep O0007's established full-unroll policy: downstream constant folding and instruction
+      // selection rely on these small loops being copied in full, not split into remainder/main.
+      if (Match(fn, header) is { } loop && TryUnroll(fn, loop)) {
         ++unrolled;
+        analyses.Clear();
         continue;
       }
       if (!runtimeUnrolling || targetCost is { Objective: not CostObjective.Speed }
           || MatchRuntime(fn, header) is not { } runtime)
         continue;
-      var factor = SelectFactor(fn, runtime, targetCost);
-      if (factor > 1 && TryRuntimeUnroll(fn, runtime, factor))
+      var factor = SelectFactor(runtime, targetCost, analyses);
+      if (factor > 1 && TryRuntimeUnroll(fn, runtime, factor)) {
         ++unrolled;
+        analyses.Clear();
+      }
     }
-    return unrolled;
+    return unrolled == 0 ? IrPassResult.Unchanged : IrPassResult.Changed(unrolled);
   }
 
   /// <summary>A recognized constant-trip counted loop.</summary>
@@ -92,7 +108,7 @@ public static class LoopUnroll {
     IrBasicBlock Preheader, IrBasicBlock Exit, IReadOnlyList<IrPhi> Phis,
     IrPhi Counter, IrCmp Test, IrValue Init, IrValue Limit, bool Ascending);
 
-  private static Loop? Match(IrFunction fn, IrBasicBlock header, int maxTrips) {
+  private static Loop? Match(IrFunction fn, IrBasicBlock header) {
     if (header.Terminator is not IrCondBr branch || branch.Condition is not IrCmp test)
       return null;
 
@@ -167,7 +183,7 @@ public static class LoopUnroll {
 
     var trips = TripCount(init.Value, step.Value, limit.Value, test.Pred);
     var size = bodyBlocks.Sum(b => b.Instructions.Count);
-    if (trips is not { } count || count == 0 || count > maxTrips || (count + 1L) * size > _MAX_INSTRUCTIONS)
+    if (trips is not { } count || count == 0 || (count + 1L) * size > _MAX_INSTRUCTIONS)
       return null;
 
     return new(header, bodyBlocks, latch, preheader, exit, counter, init, step, count);
@@ -261,7 +277,7 @@ public static class LoopUnroll {
   }
 
   // MatchRuntime proves legality only. O0129 prices that shape before any CFG mutation.
-  private static int SelectFactor(IrFunction fn, RuntimeLoop loop, TargetCost? cost) {
+  private static int SelectFactor(RuntimeLoop loop, TargetCost? cost, IrAnalysisManager analyses) {
     var size = loop.Body.Sum(b => b.Instructions.Count);
     if (size >= _MAX_INSTRUCTIONS)
       return 1;
@@ -272,7 +288,11 @@ public static class LoopUnroll {
 
     int factor;
     if (constantBounds) {
-      var analyses = new IrAnalysisManager(fn);
+      // O0026 and O0030 consume the original counter-indexed address form after Standard.
+      // Newly eligible constant-trip array loops must reach those transforms before any scalar
+      // duplication; the historical runtime-unroll path is unaffected by this reservation.
+      if (loop.Body.SelectMany(block => block.Instructions).Any(instruction => instruction is IrGep or IrFarPtr))
+        return 1;
       var natural = analyses.Get(IrAnalyses.Loops).LoopFor(loop.Header);
       if (natural is null || analyses.Get(IrAnalyses.ScalarEvolution).ExactTripCount(natural) is not { } trips
           || trips <= 0)

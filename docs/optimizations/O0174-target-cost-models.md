@@ -57,7 +57,7 @@ doc opens with:
   is owned by `IIrCallCostModel`/`TargetCost`. Targetless callers use
   `IrDefaultCallCostModel`, which deliberately preserves that same threshold.
 
-Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`, `PartialUnrollFactor`,
+Live consumers now include `AlignHotLoops`, `PartialUnrollFactor`,
 `PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties
 feed the reciprocal query internally rather than being second pass-level policy
@@ -76,6 +76,9 @@ branchless ABS that ships (`TryEmitBranchlessAbsIf`, O0249) does not ask
 where running both arms buys you a mispredict you might not have paid, whereas
 `cwd; xor ax,dx; sub ax,dx` is shorter *and* faster than the compare-and-branch it
 replaces on every tier. An idiom that wins everywhere needs no cost question.
+- `MaxFullUnrollTrips` — the four/eight-trip target preference is available, but
+  O0007 retains its historical SSA full-unroll ceiling to preserve folding and
+  instruction-selection behavior; O0129 consumes the partial query instead.
 - `PreferLoopInstruction` — avoids the microcoded `LOOP` from the 486 up unless
   size-bound.
 - `UnrollFactor(trip, bodyBytes)` — scales with the tier, clamps to the fetch

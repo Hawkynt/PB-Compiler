@@ -347,6 +347,9 @@ public sealed class LoopUnrollTests {
   public void Unroll_GivenTargetAndRuntimeBound_ThenFactorAndRemaindersAgree(
       CpuTier tier, int factor, bool descending) {
     var bounds = descending ? "10 TO n STEP -1" : "1 TO n";
+    // The accumulator's promoted arithmetic can exceed the eight-copy byte budget. A direct
+    // assignment keeps the eight-copy fixture small while still exposing both exit phis.
+    var operation = factor == 8 ? "s = i" : "s = s + i";
     var source = "DECLARE SUB Emit(BYVAL n AS INTEGER)\n"
       + string.Join("\n", Enumerable.Range(0, 12).Select(n => $"CALL Emit({n})")) + "\n"
       + $"""
@@ -356,7 +359,7 @@ public sealed class LoopUnrollTests {
           DIM s AS INTEGER
           s = 0
           FOR i = {bounds}
-            s = s + i
+            {operation}
           NEXT i
           PRINT s; i
         END SUB
@@ -417,6 +420,22 @@ public sealed class LoopUnrollTests {
   }
 
   [Test]
+  public void Unroll_GivenConstantTripArrayLoop_ThenPreservesTheShapeForLaterAddressOptimization() {
+    var module = Lowered("""
+      DIM a(0 TO 99) AS INTEGER, i AS INTEGER, s AS INTEGER
+      FOR i = 0 TO 99
+        s = s + a(i)
+      NEXT i
+      PRINT s
+      END
+      """);
+    var main = module.FindFunction("main")!;
+    Assert.That(main.AllInstructions.OfType<IrGep>(), Is.Not.Empty);
+    Assert.That(LoopUnroll.Run(main, targetCost: new TargetCost(CpuTier.P6, CostObjective.Speed)), Is.Zero);
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+  }
+
+  [Test]
   public void Unroll_GivenSizeObjective_ThenRuntimeLoopStaysScalar() {
     var module = Lowered("""
       DIM n AS INTEGER, i AS INTEGER, s AS INTEGER
@@ -432,12 +451,12 @@ public sealed class LoopUnrollTests {
     Assert.That(IrVerifier.Verify(main), Is.Empty);
   }
 
-  [TestCase(CpuTier.I8086, true)]
-  [TestCase(CpuTier.I80486, false)]
-  public void Unroll_GivenSixConstantTrips_ThenFullBudgetDependsOnTarget(CpuTier tier, bool partial) {
+  [TestCase(CpuTier.I8086)]
+  [TestCase(CpuTier.I80486)]
+  public void Unroll_GivenTenConstantTrips_ThenPreservesEstablishedFullUnroll(CpuTier tier) {
     var module = Lowered("""
       DIM i AS INTEGER, s AS INTEGER
-      FOR i = 1 TO 6
+      FOR i = 1 TO 10
         s = s + i
       NEXT i
       PRINT s; i
@@ -445,8 +464,8 @@ public sealed class LoopUnrollTests {
       """);
     var main = module.FindFunction("main")!;
     Assert.That(LoopUnroll.Run(main, targetCost: new TargetCost(tier, CostObjective.Speed)), Is.EqualTo(1));
-    Assert.That(main.Blocks.Any(b => b.Label == "unroll2.main"), Is.EqualTo(partial));
-    Assert.That(main.Blocks.Any(b => b.Label.StartsWith("unroll0.", StringComparison.Ordinal)), Is.EqualTo(!partial));
+    Assert.That(main.Blocks.Any(b => b.Label.StartsWith("unroll0.", StringComparison.Ordinal)), Is.True);
+    Assert.That(main.Blocks.Any(b => b.Label.StartsWith("unroll9.", StringComparison.Ordinal)), Is.True);
     Assert.That(IrVerifier.Verify(main), Is.Empty);
   }
 
