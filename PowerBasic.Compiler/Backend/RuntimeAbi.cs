@@ -257,7 +257,7 @@ internal static class RuntimeAbi {
     ["rt_screen_pages"] = new("rt_screen_pages",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
     ["rt_view"] = new("rt_view", [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.BX),
-      new(ArgKind.Word, Reg.DX)], _callerSaved),
+      new(ArgKind.Word, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
     ["rt_window_config"] = new("rt_window_config", [new(ArgKind.Word, Reg.AX)], _callerSaved),
     ["rt_window_map"] = new("rt_window_map", [new(ArgKind.St0, default), new(ArgKind.Word, Reg.AX)],
       _callerSaved, Result: Reg.AX),

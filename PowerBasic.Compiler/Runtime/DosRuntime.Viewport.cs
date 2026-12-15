@@ -26,7 +26,7 @@ public sealed partial class DosRuntime {
   }
 
   private void EmitViewport(Assembler asm) {
-    asm.MarkLabel("rt_view"); // AX=0 reset, 1 relative, 2 absolute; BX=fill, DX=border (-1 omitted).
+    asm.MarkLabel("rt_view"); // AX=0 reset, 1 relative, 2 absolute; BX=fill, DX=border, CX=presence.
     var reset = asm.DefineLabel();
     var invalid = asm.DefineLabel();
     var done = asm.DefineLabel();
@@ -41,16 +41,28 @@ public sealed partial class DosRuntime {
     asm.Cmp(Reg.AX, (Imm)0);
     asm.Je(reset);
     asm.Mov(Reg.SI, Reg.AX);
+    asm.Mov(Reg.DI, Reg.CX);
     asm.Mov(Mem.Word(asm.Lbl("rt_view_fill")), Reg.BX);
     asm.Mov(Mem.Word(asm.Lbl("rt_view_border")), Reg.DX);
+    EmitPaintPaletteLimit(asm);
+    asm.Cmp(Reg.CX, (Imm)0xFFFF);
+    asm.Je(invalid);
+    foreach (var (flag, color) in new[] { (1, "rt_view_fill"), (2, "rt_view_border") }) {
+      var omitted = asm.DefineLabel();
+      asm.Test(Reg.DI, (Imm)flag);
+      asm.Jz(omitted);
+      asm.Cmp(Mem.Word(asm.Lbl(color)), Reg.CX);
+      asm.Ja(invalid);
+      asm.MarkLabel(omitted);
+    }
     EmitValidateGetViewportRectangle(asm, invalid);
 
     // Temporarily use physical coordinates for the optional decoration.
     asm.Mov(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
     EmitViewportDecoration(asm);
     foreach (var (source, target) in new[] {
-      ("rt_gx1", "rt_view_left"), ("rt_gy1", "rt_view_top"),
-      ("rt_gx2", "rt_view_right"), ("rt_gy2", "rt_view_bottom"),
+      ("rt_view_req_x1", "rt_view_left"), ("rt_view_req_y1", "rt_view_top"),
+      ("rt_view_req_x2", "rt_view_right"), ("rt_view_req_y2", "rt_view_bottom"),
     }) {
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl(source)));
       asm.Mov(Mem.Word(asm.Lbl(target)), Reg.AX);
@@ -103,6 +115,7 @@ public sealed partial class DosRuntime {
     foreach (var cell in new[] {
       "rt_view_left", "rt_view_top", "rt_view_right", "rt_view_bottom",
       "rt_view_x", "rt_view_y", "rt_view_fill", "rt_view_border",
+      "rt_view_req_x1", "rt_view_req_y1", "rt_view_req_x2", "rt_view_req_y2",
     }) {
       asm.MarkLabel(cell);
       asm.Dw(0);
@@ -112,14 +125,20 @@ public sealed partial class DosRuntime {
   private static void EmitValidateGetViewportRectangle(Assembler asm, Label invalid) {
     EmitGraphicsDimensions(asm);
     foreach (var (lo, hi, size) in new[] {
-      ("rt_gx1", "rt_gx2", Reg.CX), ("rt_gy1", "rt_gy2", Reg.DX),
+      ("rt_view_req_x1", "rt_view_req_x2", Reg.CX), ("rt_view_req_y1", "rt_view_req_y2", Reg.DX),
     }) {
+      var ordered = asm.DefineLabel();
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl(lo)));
+      asm.Mov(Reg.BX, Mem.Word(asm.Lbl(hi)));
+      asm.Cmp(Reg.AX, Reg.BX);
+      asm.Jle(ordered);
+      asm.Xchg(Reg.AX, Reg.BX);
+      asm.Mov(Mem.Word(asm.Lbl(lo)), Reg.AX);
+      asm.Mov(Mem.Word(asm.Lbl(hi)), Reg.BX);
+      asm.MarkLabel(ordered);
       asm.Cmp(Reg.AX, (Imm)0);
       asm.Jl(invalid);
-      asm.Cmp(Reg.AX, Mem.Word(asm.Lbl(hi)));
-      asm.Jg(invalid);
-      asm.Cmp(Mem.Word(asm.Lbl(hi)), size);
+      asm.Cmp(Reg.BX, size);
       asm.Jge(invalid);
     }
   }
@@ -133,19 +152,19 @@ public sealed partial class DosRuntime {
     var done = asm.DefineLabel();
     asm.Push(Reg.SI);
     asm.Push(Reg.DI);
-    asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_gy1")));
+    asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_view_req_y1")));
     asm.Dec(Reg.DI);
     asm.MarkLabel(row);
-    asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_gx1")));
+    asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_view_req_x1")));
     asm.Dec(Reg.SI);
     asm.MarkLabel(column);
-    asm.Cmp(Reg.DI, Mem.Word(asm.Lbl("rt_gy1")));
+    asm.Cmp(Reg.DI, Mem.Word(asm.Lbl("rt_view_req_y1")));
     asm.Jl(border);
-    asm.Cmp(Reg.DI, Mem.Word(asm.Lbl("rt_gy2")));
+    asm.Cmp(Reg.DI, Mem.Word(asm.Lbl("rt_view_req_y2")));
     asm.Jg(border);
-    asm.Cmp(Reg.SI, Mem.Word(asm.Lbl("rt_gx1")));
+    asm.Cmp(Reg.SI, Mem.Word(asm.Lbl("rt_view_req_x1")));
     asm.Jl(border);
-    asm.Cmp(Reg.SI, Mem.Word(asm.Lbl("rt_gx2")));
+    asm.Cmp(Reg.SI, Mem.Word(asm.Lbl("rt_view_req_x2")));
     asm.Jg(border);
     asm.Mov(Reg.DX, Mem.Word(asm.Lbl("rt_view_fill")));
     asm.Jmp(draw);
@@ -159,12 +178,12 @@ public sealed partial class DosRuntime {
     asm.Call(this.Pset);
     asm.MarkLabel(next);
     asm.Inc(Reg.SI);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gx2")));
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_view_req_x2")));
     asm.Inc(Reg.AX);
     asm.Cmp(Reg.SI, Reg.AX);
     asm.Jle(column);
     asm.Inc(Reg.DI);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gy2")));
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_view_req_y2")));
     asm.Inc(Reg.AX);
     asm.Cmp(Reg.DI, Reg.AX);
     asm.Jle(row);

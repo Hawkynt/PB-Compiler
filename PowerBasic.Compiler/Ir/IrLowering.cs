@@ -1759,14 +1759,16 @@ public sealed partial class IrLowering {
         if (flag != 0) {
           if (view.Arguments.Count is < 4 or > 6 || view.Arguments.Take(4).Any(arg => arg is null))
             throw new IrLoweringException("VIEW requires two corners and optional fill and border colors");
-          string[] cells = ["rt_gx1", "rt_gy1", "rt_gx2", "rt_gy2"];
+          string[] cells = ["rt_view_req_x1", "rt_view_req_y1", "rt_view_req_x2", "rt_view_req_y2"];
           for (var index = 0; index < cells.Length; ++index)
             this._b.Store(this.GraphicsWord(view.Arguments[index]!), this.RuntimeCell(cells[index], IrType.I16));
         }
-        IrValue Color(int index) => view.Arguments.Count > index && view.Arguments[index] is { } color
-          ? this.GraphicsWord(color) : new IrConstantInt(IrType.I16, -1);
-        this._b.Call(IrType.Void, this.RuntimeFn("rt_view", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
-          new IrConstantInt(IrType.I16, flag), Color(4), Color(5));
+        bool HasColor(int index) => view.Arguments.Count > index && view.Arguments[index] is not null;
+        IrValue Color(int index) => HasColor(index)
+          ? this.GraphicsWord(view.Arguments[index]!) : new IrConstantInt(IrType.I16, -1);
+        var presence = (HasColor(4) ? 1 : 0) | (HasColor(5) ? 2 : 0);
+        this._b.Call(IrType.Void, this.RuntimeFn("rt_view", IrType.Void, IrType.I16, IrType.I16, IrType.I16, IrType.I16),
+          new IrConstantInt(IrType.I16, flag), Color(4), Color(5), new IrConstantInt(IrType.I16, presence));
         break;
       }
       // OUT port, value. The direct emitter writes it inline as OUT DX, AL; here it is named, because
