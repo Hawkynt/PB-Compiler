@@ -46,7 +46,7 @@ internal static class ImportCallLayout {
       foreach (var fixup in unit.Fixups) {
         // Malformed imports are diagnosed by the ordinary relocation path, not by the heuristic.
         if (fixup.Kind != PbuFixupKind.ImportCall || fixup.InData || fixup.Target >= unit.Imports.Count
-            || fixup.Offset == 0 || (ulong)fixup.Offset + 2 > (ulong)unit.Code.Length
+            || (ulong)fixup.Offset + 2 > (ulong)unit.Code.Length
             || resolve(unit.Imports[fixup.Target].Name) is not { } target || ReferenceEquals(target.Unit, unit))
           continue;
         var weight = Weight(unit, fixup.Offset, profile);
