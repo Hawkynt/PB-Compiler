@@ -110,7 +110,6 @@ public sealed class O0058RegisterAllocationTests {
       "the whole parameter is stored before its low/high words are consumed by DX:AX return staging");
   }
 
-
   [TestCase(386, true, true, true)]
   [TestCase(486, true, true, true)]
   [TestCase(86, true, true, false)]
@@ -193,6 +192,48 @@ public sealed class O0058RegisterAllocationTests {
       && instruction.Operands[0] is MOperand.StackSlot { Size: MRegSize.Dword });
     Assert.That(bridge, Is.GreaterThanOrEqualTo(0));
     Assert.That(bridge, Is.LessThan(instructions.FindIndex(instruction => instruction.IsTerminator)));
+  }
+
+  [TestCase(true, false)]
+  [TestCase(false, true)]
+  public void Select_GivenOpaqueControlFlow_When386Speed_ThenRetainsPairRepresentation(
+      bool hasErrorHandler, bool hasInlineAsm) {
+    var fn = IdentityFunction();
+    fn.HasErrorHandler = hasErrorHandler;
+    fn.HasInlineAsm = hasInlineAsm;
+
+    var machine = InstructionSelector.TrySelect(fn, out var reason, _speed386);
+
+    Assert.That(machine, Is.Not.Null, reason);
+    Assert.That(machine!.ArgumentLoads, Has.Count.EqualTo(2));
+  }
+
+  [Test]
+  public void Select_GivenUnknownPointerLoad_When386Speed_ThenRecurrenceRemainsPair() {
+    var pointer = new IrArgument(IrType.Ptr, 0);
+    var fn = new IrFunction("F", IrType.I32, [pointer]);
+    var entry = fn.CreateBlock("entry");
+    var head = fn.CreateBlock("head");
+    var body = fn.CreateBlock("body");
+    var exit = fn.CreateBlock("exit");
+    new IrBuilder(entry).Br(head);
+    var loop = new IrBuilder(head);
+    var sum = loop.Phi(IrType.I32);
+    loop.CondBr(loop.Cmp(IrCmpPred.Slt, sum, IrBuilder.ConstI32(4)), body, exit);
+    var latch = new IrBuilder(body);
+    var element = latch.Load(IrType.I32, latch.Gep(pointer, IrBuilder.ConstI32(0)));
+    var next = latch.Add(sum, element);
+    latch.Br(head);
+    sum.AddIncoming(IrBuilder.ConstI32(0), entry);
+    sum.AddIncoming(next, body);
+    new IrBuilder(exit).Ret(sum);
+
+    var machine = InstructionSelector.TrySelect(fn, out var reason, _speed386);
+
+    Assert.That(machine, Is.Not.Null, reason);
+    Assert.That(machine!.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.Adc), Is.True);
+    Assert.That(machine.AllInstructions.SelectMany(instruction => instruction.Operands)
+      .OfType<MOperand.Register>().Any(operand => operand.Reg.Size == MRegSize.Dword), Is.False);
   }
 
   private static IrFunction IdentityFunction() {
