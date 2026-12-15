@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — summary contract and verification pending |
+| **Status** | ✅ Implemented — conservative summaries consumed by dead-call elimination and memory forwarding |
 | **Stage** | Whole-program analysis infrastructure |
-| **IR** | `Ir/Passes/FunctionSummaries.cs`, `Ir/Passes/RedundantMemory.cs`; verified by `FunctionSummariesTests` |
+| **IR** | `Ir/Passes/FunctionSummaries.cs`, `Ir/Passes/RedundantMemory.cs`; regression coverage in `FunctionSummariesTests` |
 | **Related** | [O0025](O0025-pure-function-folding.md), [O0016](O0016-value-fact-analysis.md), [O0159](O0159-return-value-propagation.md), [O0171](O0171-alias-analysis.md) |
 | **Split into** | [O0260](O0260-escape-analysis.md), [O0261](O0261-termination-analysis.md) |
 
@@ -21,10 +21,7 @@ Record, per procedure, a small summary that every other pass can consult:
 | return range / known bits / constant | [O0159](O0159-return-value-propagation.md) |
 | termination | loop transforms, idiom replacement |
 
-The single most valuable entry is **mod/ref**. Today a call invalidates
-everything a callee "can reach" by a conservative structural rule
-([O0016](O0016-value-fact-analysis.md)); with a real summary it invalidates only
-what the callee actually touches.
+The single most valuable entry is **mod/ref**. The module-owned memory forwarding pass preserves ordinary loads and stores across a proven non-writing, discardable internal call. Other calls still invalidate the cache; per-location precision and broader value-lattice integration are separate refinements.
 
 ## Applies to
 
@@ -36,7 +33,7 @@ END FUNCTION
 DIM x%, y%, a%(0 TO 9)
 x% = a%(3)
 y% = Twice%(x%)
-PRINT a%(3)                        ' the cached load is still valid — but is dropped
+PRINT a%(3)                        ' a proven non-writing call preserves the cached load
 ```
 
 ## Contract (O0161)
