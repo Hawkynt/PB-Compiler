@@ -258,4 +258,52 @@ public sealed class PrivateCallingConventionTests {
       Assert.That(optimized.Trim(), Is.EqualTo("973507"));
     });
   }
+
+  [TestCase("""
+    FUNCTION MakePair(BYVAL n AS INTEGER) AS (INTEGER, INTEGER) NOINLINE
+      MakePair.Item1 = n
+      MakePair.Item2 = n + 4
+    END FUNCTION
+    DIM a AS INTEGER, b AS INTEGER
+    a, b = MakePair(19)
+    PRINT a + b
+    """)]
+  [TestCase("""
+    TYPE PairType
+      First AS INTEGER
+      Second AS INTEGER
+    END TYPE
+    FUNCTION MakePair(BYVAL n AS INTEGER) AS PairType NOINLINE
+      MakePair.First = n
+      MakePair.Second = n + 4
+    END FUNCTION
+    DIM p AS PairType
+    p = MakePair(19)
+    PRINT p.First + p.Second
+    """)]
+  public void Run_GivenSourceAggregateReturn_ThenTheBinderBufferReachesThePrivateAbi(string source) {
+    var module = Lower(source);
+    var callee = module.Functions.Single(function => function.Name.Equals("MakePair", StringComparison.OrdinalIgnoreCase));
+    Assert.Multiple(() => {
+      Assert.That(callee.IsDeclaration, Is.False);
+      Assert.That(callee.ReturnType, Is.EqualTo(IrType.Void));
+      Assert.That(callee.Parameters[^1].Name, Is.EqualTo("$sret"));
+      Assert.That(callee.AllInstructions.OfType<IrRet>().All(ret => !ret.HasValue), Is.True);
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+    PrivateCallingConvention.Run(module);
+    Assert.That(callee.PrivateResultWordOffsets, Is.EqualTo(new[] { 0, 2 }));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+
+    static string Execute(string text) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(text, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model);
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      return Exec.Cpu8086.Run(image).Output.Trim();
+    }
+    Assert.That(Execute("$OPTIMIZE OFF\n" + source), Is.EqualTo("42"));
+    Assert.That(Execute("$OPTIMIZE SPEED\n" + source), Is.EqualTo("42"));
+  }
 }
