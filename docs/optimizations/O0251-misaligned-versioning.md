@@ -75,5 +75,7 @@ include DS in the low-bit test because paragraph alignment alone is insufficient
 The original vectorizer's loop eligibility and dialect gates are unchanged;
 arbitrary BYREF aliasing and runtime trip counts remain separate optimizations.
 The existing DOSBox runner executes MMX, not the wider instruction sets;
-the wider paths are covered by encoding and IR tests pending execution on a
+the wider paths are covered by encoding and IR tests; the alignment guard
+itself is executed by the CPU8086 interpreter against segment/offset cases.
+The SIMD bodies remain pending execution on a
 suitable target and comparison with the dialect oracles.

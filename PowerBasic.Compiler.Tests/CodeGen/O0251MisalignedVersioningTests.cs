@@ -1,4 +1,7 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Runtime;
+using PowerBasic.Compiler.Tests.Exec;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -65,5 +68,38 @@ public sealed class O0251MisalignedVersioningTests {
   [TestCase("SPEED", 4)]
   public void GivenIneligibleLoop_WhenCompiled_ThenNoAlignedKernel(string optimize, int count) {
     Assert.That(Contains(Compile("SSE2", optimize, count), 0x66, 0x0F, 0x6F, 0x07), Is.False);
+  }
+
+  [TestCase(16, 1, 0, 16, 32, true)]
+  [TestCase(16, 1, 2, 16, 32, false)]
+  [TestCase(16, 1, 0, 18, 32, false)]
+  [TestCase(16, 1, 0, 16, 34, false)]
+  [TestCase(32, 0, 0, 32, 64, true)]
+  [TestCase(32, 1, 0, 32, 64, false)]
+  [TestCase(32, 1, 16, 48, 80, true)]
+  [TestCase(32, 1, 16, 32, 80, false)]
+  [TestCase(64, 3, 16, 80, 144, true)]
+  [TestCase(64, 3, 16, 80, 128, false)]
+  [TestCase(64, 2, 32, 96, 160, true)]
+  [TestCase(64, 2, 32, 96, 161, false)]
+  [TestCase(64, 65535, 16, 80, 144, true)]
+  public void GivenSegmentAndOffsets_WhenExecutingAlignmentGuard_ThenSelectsTheLinearAlignment(
+      int width, int segment, int left, int right, int destination, bool aligned) {
+    var asm = new Assembler();
+    asm.Mov(Reg.AX, segment);
+    asm.Mov(Reg.DS, Reg.AX);
+    asm.Mov(Reg.BX, left);
+    asm.Mov(Reg.SI, right);
+    asm.Mov(Reg.DI, destination);
+    DosRuntime.EmitPackedAlignmentTest(asm, width);
+    var unaligned = asm.DefineLabel();
+    asm.Jnz(unaligned);
+    asm.Mov(Reg.AX, 0x4C00);
+    asm.Int(0x21);
+    asm.MarkLabel(unaligned);
+    asm.Mov(Reg.AX, 0x4C01);
+    asm.Int(0x21);
+
+    Assert.That(Cpu8086.Run(asm.ToArray()).ExitCode, Is.EqualTo(aligned ? 0 : 1));
   }
 }

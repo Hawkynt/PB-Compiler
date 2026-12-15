@@ -132,7 +132,7 @@ public sealed class AssemblerSimdTests {
     yield return new((Action<Assembler>)(a => a.EvexPacked(0xFD, Reg.ZMM0, Reg.ZMM1, Reg.ZMM2)), new byte[] { 0x62, 0xF1, 0x75, 0x48, 0xFD, 0xC2 }) { TestName = "VPADDW zmm0,zmm1,zmm2" };
     yield return new((Action<Assembler>)(a => a.EvexPacked(0xEF, Reg.ZMM0, Reg.ZMM0, Reg.ZMM0)), new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xEF, 0xC0 }) { TestName = "VPXOR zmm0,zmm0,zmm0" };
     yield return new((Action<Assembler>)(a => a.EvexPacked(0xFE, Reg.ZMM2, Reg.ZMM3, Reg.ZMM4)), new byte[] { 0x62, 0xF1, 0x65, 0x48, 0xFE, 0xD4 }) { TestName = "VPADDD zmm2,zmm3,zmm4" };
-    // two-operand move: vvvv unused (1111) -> V'=0, so P2 = 0x40
+    // two-operand move: reserved encoded vvvv and V' are all ones, so P2 = 0x48
     yield return new((Action<Assembler>)(a => a.Vmovdqa512(Reg.ZMM0, Reg.ZMM1)), new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0x6F, 0xC1 }) { TestName = "VMOVDQA32 zmm0,zmm1" };
   }
 

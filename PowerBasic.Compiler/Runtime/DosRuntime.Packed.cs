@@ -118,7 +118,7 @@ public sealed partial class DosRuntime {
   }
 
   /// <summary>O0251: ZF is set only when all three linear addresses are vector-aligned.</summary>
-  private static void EmitPackedAlignmentTest(Assembler asm, int width) {
+  internal static void EmitPackedAlignmentTest(Assembler asm, int width) {
     asm.Mov(Reg.AX, Reg.BX);
     if (width == 16) {
       // DS is paragraph-aligned in real mode, so only offset bits matter here.
