@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (scheduling core implemented; production loop expansion pending O0128) |
-| **Source** | `Backend/ModuloScheduler.cs`, `CodeGen/TargetCost.cs` |
-| **Tests** | `Backend/ModuloSchedulerTests.cs` |
+| **Status** | ✅ Implemented (bounded modulo scheduler and guarded word-integer groups; general expansion remains O0128) |
+| **Source** | `Backend/ModuloScheduler.cs`, `Ir/Passes/ModuloUnroll.cs`, `Ir/Passes/LoopUnroll.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Tests** | `Backend/ModuloSchedulerTests.cs`, `Ir/ModuloUnrollTests.cs` |
 | **Stage** | Scheduler |
 | **Related** | [O0128](O0128-software-pipelining.md), [O0175](O0175-critical-path-scheduling.md), [O0174](O0174-target-cost-models.md) |
 | **Split from** | [O0128](O0128-software-pipelining.md) |
@@ -107,3 +107,15 @@ result latency; effect edges can instead express only ordering constraints.
 The graph tests verify scheduling constraints. Integration tests exercise the
 existing runtime unroller with a target model and verify SSA validity, guards,
 iteration order overlap, and decline for effectful bodies.
+
+The native SPEED pipeline supplies its target model to the existing O0063
+runtime unroller. For admitted pure word-arithmetic groups, the four already
+cloned iterations are interleaved by scheduled absolute time, without changing
+the zero-trip guard, remainder loop, or carried values. The finite expansion
+reuses SSA names as separate versions and rejects excessive local live-value
+pressure. Older targets, SIZE/default objectives, unsupported operations and
+unprofitable or infeasible schedules keep the original unrolled order.
+
+The portable dialect test compares emitted program output in both optimizer
+modes; it does not replace the external dialect-oracle corpus or establish
+cycle-accurate speedups. General continuous software pipelining is O0128.
