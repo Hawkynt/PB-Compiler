@@ -679,21 +679,33 @@ public sealed class OptimizerTests {
 
   [Test]
   public void Emit_GivenFourBitMultiplier_WhenPb36Speed_ThenCostModelDecomposesOn8086ButKeepsImulOn386() {
-    // O0078 + O0174: a four-set-bit multiplier (23 = 16+4+2+1) is ~8 instructions - a win over the 8086's
-    // ~124-cycle IMUL, a loss against the 386+'s ten-ish. The cost model decides per target: decompose at
-    // the default 8086 tier, keep the compact IMUL under $CPU 80386.
-    static int Imuls(byte[] img) {
+    // O0078 + O0174: a four-set-bit multiplier (23 = 16+4+2+1) pays on an 8086 but not on a 386.
+    // Inspect only the arithmetic procedure: whole-image byte scans count unrelated runtime
+    // instructions and can even mistake relocated addresses for IMUL after a runtime layout change.
+    const string source = """
+      $OPTIMIZE SPEED
+      DECLARE FUNCTION Scale23(BYVAL x AS INTEGER) AS INTEGER
+      PRINT Scale23(7)
+      PRINT Scale23(12)
+      END
+      FUNCTION Scale23(BYVAL x AS INTEGER) AS INTEGER NOINLINE
+        Scale23 = x * 23
+      END FUNCTION
+      """;
+    static int Imuls(ReadOnlySpan<byte> code) {
       var n = 0;
-      for (var i = 0; i < img.Length - 1; ++i)
-        if (img[i] == 0xF7 && img[i + 1] is >= 0xE8 and <= 0xEF)
+      for (var i = 0; i + 1 < code.Length; ++i)
+        if (code[i] == 0xF7 && code[i + 1] is >= 0xE8 and <= 0xEF)
           ++n;
       return n;
     }
-    var i8086 = Compile("$OPTIMIZE SPEED\nDIM x AS INTEGER, y AS INTEGER\nLINE INPUT z$\nx = VAL(z$)\ny = x * 23\nPRINT y\nEND", Dialect.Pb36);
-    var i386 = Compile("$CPU 80386\n$OPTIMIZE SPEED\nDIM x AS INTEGER, y AS INTEGER\nLINE INPUT z$\nx = VAL(z$)\ny = x * 23\nPRINT y\nEND", Dialect.Pb36);
-    // Baseline-robust across tiers: the only difference is the multiply, so the 386 image carries exactly
-    // one more IMUL (the kept multiply) than the 8086 image (which decomposed it).
-    Assert.That(Imuls(i8086), Is.LessThan(Imuls(i386)), "8086 decomposes the slow MUL; 386+ keeps the compact IMUL");
+
+    var i8086 = Imuls(ProcedureBytes("$CPU 8086\n" + source, "Scale23"));
+    var i386 = Imuls(ProcedureBytes("$CPU 80386\n" + source, "Scale23"));
+    Assert.Multiple(() => {
+      Assert.That(i8086, Is.Zero, "8086 decomposes the slow IMUL");
+      Assert.That(i386, Is.EqualTo(1), "386+ keeps the compact IMUL");
+    });
   }
 
   [Test]
