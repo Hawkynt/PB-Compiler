@@ -12,7 +12,7 @@ public static class StaticSearchRecognition {
 
   private sealed record SearchPayload(IrGlobalVariable Table, IrGep Address, IrLoad Load, long[] Values);
   private sealed record SearchResult(IrBasicBlock Exit, IrType Type, IrPhi? Phi, IrValue? FailureValue,
-    SearchPayload? Payload);
+    SearchPayload? Payload, IrBasicBlock? PreservedHit = null, IrPhi? IndexPhi = null);
   private sealed record Search(IrValue Key, IrGlobalVariable Table, long[] Keys, bool Unsigned, SearchResult Result);
 
   /// <summary>Rewrites recognized searches; returns the number replaced.</summary>
@@ -55,8 +55,8 @@ public static class StaticSearchRecognition {
       var equalMeansFound = comparison.Pred == IrCmpPred.Eq;
       var found = equalMeansFound ? branch.IfTrue : branch.IfFalse;
       var miss = equalMeansFound ? branch.IfFalse : branch.IfTrue;
-      if (!TryResultShape(function, loop, found, out var result)
-          || !HasSearchPaths(loop, block, found, miss))
+      if ((!TryResultShape(function, loop, found, out var result)
+          && !TryPreservedResult(loop, found, out result)) || !HasSearchPaths(loop, block, found, miss))
         continue;
 
       var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) {
@@ -69,11 +69,16 @@ public static class StaticSearchRecognition {
         allowed.Add(payload.Address);
         allowed.Add(payload.Load);
       }
+      if (result.PreservedHit is not null)
+        allowed.UnionWith(result.PreservedHit.Instructions);
       if (loop.Region.SelectMany(regionBlock => regionBlock.Instructions).Any(instruction => !allowed.Contains(instruction)))
         continue;
-      if (loop.Region.SelectMany(regionBlock => regionBlock.Instructions).Any(instruction =>
-          instruction.Users.Any(user => user.Parent is not null && !loop.Region.Contains(user.Parent)
-            && !ReferenceEquals(user, result.Phi))))
+      if (loop.Region.Where(regionBlock => !ReferenceEquals(regionBlock, result.PreservedHit))
+          .SelectMany(regionBlock => regionBlock.Instructions).Any(instruction =>
+            instruction.Users.Any(user => user.Parent is not null
+              && (!loop.Region.Contains(user.Parent) && !ReferenceEquals(user, result.Phi)
+                || result.PreservedHit is not null && ReferenceEquals(user.Parent, result.PreservedHit)
+                  && !ReferenceEquals(instruction, loop.Counter)))))
         continue;
 
       search = new(key, table, keys, table.ValueType.IsUnsigned, result);
@@ -102,6 +107,19 @@ public static class StaticSearchRecognition {
       return false;
 
     result = new(loop.Exit, resultPhi.Type, resultPhi, failure, payload);
+    return true;
+  }
+
+  private static bool TryPreservedResult(CountedLoop loop, IrBasicBlock found, out SearchResult result) {
+    result = null!;
+    if (found.Phis.Any() || loop.Exit.Phis.Any()
+        || found.Terminator is not IrRet
+          && !(found.Terminator is IrBr branch && ReferenceEquals(branch.Target, loop.Exit))
+        || !found.Instructions.OfType<IrGep>().Any()
+        || !found.Instructions.OfType<IrBinary>().Any(binary => binary.Operands.Contains(loop.Counter)))
+      return false;
+
+    result = new(loop.Exit, loop.Counter.Type, null, null, null, found);
     return true;
   }
 
@@ -216,6 +234,12 @@ public static class StaticSearchRecognition {
   }
 
   private static void Rewrite(IrModule module, IrFunction function, CountedLoop loop, Search search) {
+    if (search.Result.PreservedHit is { } preserved) {
+      var phi = preserved.AppendPhi(new IrPhi(loop.Counter.Type));
+      foreach (var user in loop.Counter.Users.Where(user => ReferenceEquals(user.Parent, preserved)).ToArray())
+        user.ReplaceOperand(loop.Counter, phi);
+      search = search with { Result = search.Result with { IndexPhi = phi } };
+    }
     var failure = Failure(function, search.Result);
     if (StrictlySorted(search.Keys) && search.Keys.Length >= _MIN_BINARY_KEYS) {
       var root = BuildBinary(function, failure, search, 0, search.Keys.Length - 1);
@@ -235,7 +259,8 @@ public static class StaticSearchRecognition {
       foreach (var block in loop.Region)
         resultPhi.RemoveIncoming(block);
     foreach (var block in loop.Region.ToList())
-      function.RemoveBlock(block);
+      if (!ReferenceEquals(block, search.Result.PreservedHit))
+        function.RemoveBlock(block);
   }
 
   private static void BuildDataHash(IrModule module, IrFunction function, IrBasicBlock preheader,
@@ -273,11 +298,7 @@ public static class StaticSearchRecognition {
       var field = hit.Append(new IrGep(payload.Table, index, payload.Table.ValueType));
       resultValue = hit.Append(new IrLoad(search.Result.Type, field));
     }
-    if (search.Result.Phi is { } phi) {
-      hit.Append(new IrBr(search.Result.Exit));
-      phi.AddIncoming(resultValue, hit);
-    } else
-      hit.Append(new IrRet(resultValue));
+    EmitHit(hit, search.Result, resultValue);
     anchor.EraseFromParent();
     preheader.Append(new IrCondBr(equal, hit, failure));
   }
@@ -325,12 +346,19 @@ public static class StaticSearchRecognition {
   private static IrBasicBlock Hit(IrFunction function, SearchResult result, int index) {
     var block = function.CreateBlock($"search.hit.{index}.{function.Blocks.Count}");
     var value = new IrConstantInt(result.Type, result.Payload is { } payload ? payload.Values[index] : index);
-    if (result.Phi is { } resultPhi) {
+    EmitHit(block, result, value);
+    return block;
+  }
+
+  private static void EmitHit(IrBasicBlock block, SearchResult result, IrValue value) {
+    if (result.PreservedHit is { } preserved) {
+      block.Append(new IrBr(preserved));
+      result.IndexPhi!.AddIncoming(value, block);
+    } else if (result.Phi is { } resultPhi) {
       block.Append(new IrBr(result.Exit));
       resultPhi.AddIncoming(value, block);
     } else
       block.Append(new IrRet(value));
-    return block;
   }
 
   private static bool StrictlySorted(long[] values) {
