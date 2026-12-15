@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented for the current direct-import, single-segment linker; exact call instrumentation and multi-segment placement remain separate |
 | **Stage** | Linker layout |
 | **Source** | `Emit/ImportCallLayout.cs`, `Emit/Linker.cs` |
-| **Verified by** | `ImportCallLayoutTests` |
+| **Verified by** | `ImportCallLayoutTests`, `UnitLinkTests` (profiled DOSBox golden output, PB35/PB36 and both optimizer modes) |
 | **Related** | [O0361](O0361-weighted-call-graph-clustering.md), [docs/LINKER.md](../LINKER.md), [O0397](O0397-indirect-target-clustering.md) |
 
 ## Specification
