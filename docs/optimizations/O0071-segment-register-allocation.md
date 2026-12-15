@@ -149,3 +149,12 @@ before continuing. Error-handling programs deliberately retain the public
 entries: a nonlocal rt_raise would otherwise skip the caller's saved ES.
 The allocator must not insert a stack save across code that reads SP, and the
 runtime trimmer must retain the private section only when referenced.
+
+## Packed-video and DEF SEG runs
+
+The same call-run allocator may pin ES to A000h for the already-certified
+packed pixel writer and PEEK/POKE whose DEF SEG and in-aperture offsets are
+proved by the existing default-segment analysis. Unknown or arbitrary
+segments are barriers: POKE can otherwise overwrite rt_defseg itself or a
+saved stack word. A single access retains its ordinary ABI entry; every
+resident access preserves its volatile memory operation and order.
