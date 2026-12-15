@@ -1,0 +1,94 @@
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Syntax;
+
+namespace PowerBasic.Compiler.Tests.Ir;
+
+[TestFixture]
+public sealed class TaskGraphExtractionTests {
+
+  private static (IrModule Module, IrFunction Main, IrFunction Left, IrFunction Right) Create(
+      string dependence = "none", Dialect dialect = Dialect.Pb35) {
+    var module = new IrModule("task-graph", dialect);
+    var cells = module.AddGlobal(new IrGlobalVariable("cells", IrType.I16) { Count = 3 });
+    var left = module.AddFunction(new IrFunction("left", IrType.Void) { NoInline = true });
+    var right = module.AddFunction(new IrFunction("right", IrType.Void) { NoInline = true });
+    var a = new IrBuilder(left.CreateBlock("entry"));
+    var b = new IrBuilder(right.CreateBlock("entry"));
+    var zero = new IrConstantInt(IrType.I16, 0);
+    var one = new IrConstantInt(IrType.I16, 1);
+    var two = new IrConstantInt(IrType.I16, 2);
+    var first = a.Gep(cells, zero, IrType.I16);
+    var second = b.Gep(cells, dependence == "output" ? zero : one, IrType.I16);
+    var inputA = a.Load(IrType.I16, a.Gep(cells, dependence == "anti" ? one : two, IrType.I16));
+    var inputB = b.Load(IrType.I16, b.Gep(cells, dependence == "flow" ? zero : two, IrType.I16));
+    a.Store(a.Add(inputA, one), first);
+    b.Store(b.Add(inputB, two), second);
+    if (dependence == "external") {
+      var unknown = module.AddFunction(new IrFunction("unknown", IrType.Void));
+      b.Call(IrType.Void, unknown);
+    }
+    if (dependence == "recursive")
+      b.Call(IrType.Void, right);
+    if (dependence == "trap")
+      b.Store(b.Emit(new IrBinary(IrBinaryOp.SDiv, inputB, zero)), second);
+    if (dependence == "handler")
+      right.HasErrorHandler = true;
+    a.Ret();
+    b.Ret();
+
+    var main = module.AddFunction(new IrFunction("main", IrType.Void));
+    var caller = new IrBuilder(main.CreateBlock("entry"));
+    caller.Call(IrType.Void, left);
+    if (dependence == "barrier")
+      caller.Store(one, cells);
+    caller.Call(IrType.Void, right);
+    caller.Ret();
+    return (module, main, left, right);
+  }
+
+  [Test]
+  public void DisjointWritesAndSharedReads_WhenExtracted_ThenDispatchesEachTaskExactlyOnce() {
+    var (module, main, left, right) = Create();
+    Assert.That(TaskGraphExtraction.Run(module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var dispatch = main.AllInstructions.OfType<IrCall>().Single();
+    Assert.That(dispatch.Callee, Is.SameAs(module.FindFunction("rt_parallel_for")));
+    var helper = (IrFunction)dispatch.Args.Last();
+    Assert.That(helper.NoInline, Is.True);
+    Assert.That(helper.AllInstructions.OfType<IrCall>().Select(call => call.Callee),
+      Is.EqualTo(new[] { left, right }));
+    Assert.That(TaskGraphExtraction.Run(module), Is.Zero);
+    Assert.That(CEmitter.Emit(module), Does.Contain("rt_parallel_for("));
+    Assert.That(LlvmEmitter.Emit(module), Does.Contain("@rt_parallel_for("));
+  }
+
+  [TestCase("flow")]
+  [TestCase("anti")]
+  [TestCase("output")]
+  [TestCase("external")]
+  [TestCase("recursive")]
+  [TestCase("trap")]
+  [TestCase("handler")]
+  [TestCase("barrier")]
+  public void DependentOrOpaqueCalls_WhenExtracted_ThenRemainSequential(string dependence) {
+    var (module, main, left, right) = Create(dependence);
+    Assert.That(TaskGraphExtraction.Run(module), Is.Zero);
+    Assert.That(module.FindFunction("rt_parallel_for"), Is.Null);
+    Assert.That(main.AllInstructions.OfType<IrCall>().Select(call => call.Callee),
+      Is.EqualTo(new[] { left, right }));
+  }
+
+  [TestCase(false, false)]
+  [TestCase(true, false)]
+  [TestCase(false, true)]
+  [TestCase(true, true)]
+  public void HostedPipeline_GivenOptIn_ThenOnlyEnabledModeEmitsDispatch(bool optimize, bool enabled) {
+    foreach (var dialect in Enum.GetValues<Dialect>()) {
+      var (module, _, _, _) = Create(dialect: dialect);
+      IrMiddleEndPipeline.RunHostedModule(module, optimize, parallelLoops: enabled);
+      Assert.That(IrVerifier.Verify(module), Is.Empty, dialect.ToString());
+      Assert.That(module.FindFunction("rt_parallel_for") is not null, Is.EqualTo(enabled), dialect.ToString());
+    }
+  }
+}
