@@ -204,7 +204,7 @@ decline such storage rather than silently zero-fill or narrow it.
 **BDD:** given an extended value one significand bit above 1 and a byte-domain
 function that preserves that bit, check every table element, serialization,
 linking and LLVM emission against the raw architectural pattern. Verify that
-unsupported result storage cannot generate a table without the LLVM policy.
+unsupported result storage cannot generate a table without a supported target policy.
 
 ## Finite floating input expressions
 
@@ -222,6 +222,24 @@ remains the lookup index, not an inverse floating computation.
 **BDD:** given an affine expression and an equivalent expression at a second
 call site, generate the same table as evaluating the function for every source
 value. Given differing expressions or two independent sources, preserve calls.
+
+## Native x87 arithmetic and storage
+
+**Must:** given a native x86 target with no inline assembly or unknown/indirect
+call that can change the floating environment, use the x87 default extended
+nearest-even arithmetic and round each result to its declared storage width.
+Unlike LLVM, the native path deliberately rounds through binary80 before a
+narrower store. Keep native integer-to-float casts exact-only because selection
+can fuse them into integer-memory arithmetic. Other floating conversions use
+the same explicit truncation/nearest-even rules. Preserve all ten binary80
+bytes in little-endian native table storage; IEEE binary32/64 arrays likewise
+use explicit little-endian target bytes. Do not enable O0343's approximate
+transcendental policy merely by enabling this pass.
+
+**BDD:** given a native typed floating lookup table, the x86-16 selector must
+address the symbol at the correct stride; its data bytes must match the raw
+IEEE patterns. Given unknown floating environment, leave floating calls in
+place. The targetless policy remains conservative.
 
 ## Observable dialect behavior
 
