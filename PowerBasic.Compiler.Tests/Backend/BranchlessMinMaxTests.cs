@@ -151,4 +151,100 @@ public sealed class BranchlessMinMaxTests {
     Assert.That(faithful, Is.Not.Empty);
     Assert.That(Run(true), Is.EqualTo(faithful));
   }
+
+  [Test]
+  public void Encode_GivenSegmentedCmovSource_ThenOverrideAndWidthArePreserved() {
+    var asm = new Assembler();
+    asm.Cmovcc(Condition.Below, Reg.AX, Mem.Word(Reg.BX).Es());
+    asm.Cmovcc(Condition.Above, Reg.EAX, Mem.Dword(Reg.BX).Es());
+    Assert.That(asm.ToArray(), Is.EqualTo(new byte[] {
+      0x26, 0x0F, 0x42, 0x07,
+      0x26, 0x66, 0x0F, 0x47, 0x07
+    }));
+  }
+
+  [TestCase(486)]
+  [TestCase(686)]
+  public void Select_GivenWordExtremaAndLiterals_ThenTheSelectedSequenceReturnsTheCorrectBits(int cpu) {
+    ushort[] inputs = [0, 1, 0x7fff, 0x8000, 0xfffe, 0xffff];
+    foreach (var signed in new[] { false, true })
+    foreach (var maximum in new[] { false, true })
+    foreach (var swapped in new[] { false, true })
+    foreach (var literalSide in new[] { 0, 1, 2 })
+    foreach (var x in inputs)
+    foreach (var y in inputs) {
+      var type = signed ? IrType.I16 : IrType.U16;
+      var a = new IrArgument(type, 0);
+      var b = new IrArgument(type, 1);
+      IrValue lhs = literalSide == 1 ? new IrConstantInt(type, x) : a;
+      IrValue rhs = literalSide == 2 ? new IrConstantInt(type, y) : b;
+      var fn = new IrFunction("Fold", type, [a, b]);
+      var entry = fn.CreateBlock("entry");
+      var pred = (signed, maximum) switch {
+        (true, true) => IrCmpPred.Sgt,
+        (true, false) => IrCmpPred.Slt,
+        (false, true) => IrCmpPred.Ugt,
+        _ => IrCmpPred.Ult,
+      };
+      var cmp = entry.Append(new IrCmp(pred, lhs, rhs));
+      entry.Append(new IrRet(entry.Append(new IrSelect(cmp, swapped ? rhs : lhs, swapped ? lhs : rhs))));
+      var machine = InstructionSelector.TrySelect(fn, new SelectionTarget(Optimize: true, OptimizeSpeed: true,
+        Cost: TargetCost.For(cpu, true, false), CpuLevel: cpu));
+      Assert.That(machine, Is.Not.Null);
+      var order = signed ? ((short)x).CompareTo((short)y) : x.CompareTo(y);
+      var takeLeft = maximum ? order > 0 : order < 0;
+      var expected = takeLeft != swapped ? x : y;
+      Assert.That(EvaluateWordFold(machine!, x, y), Is.EqualTo(expected),
+        $"cpu={cpu}, signed={signed}, max={maximum}, swapped={swapped}, literal={literalSide}, x={x}, y={y}");
+    }
+  }
+
+  // Execute just the straight-line selected word fold. Unexpected opcodes fail instead of silently
+  // skipping instructions. This runs the actual selector output, independent of DOSBox's CPU tier.
+  private static ushort EvaluateWordFold(X86MachineFunction machine, ushort a, ushort b) {
+    var registers = new Dictionary<MReg, ushort>();
+    foreach (var (id, index, _) in machine.ArgumentLoads)
+      registers[MReg.Virtual(id)] = index == 0 ? a : b;
+    ushort Read(MOperand operand) => operand switch {
+      MOperand.Register r => registers[r.Reg],
+      MOperand.Immediate i => unchecked((ushort)i.Value),
+      _ => throw new InvalidOperationException($"unexpected operand {operand}"),
+    };
+    (ushort Left, ushort Right)? comparison = null;
+    foreach (var instruction in machine.AllInstructions) {
+      if (instruction.Opcode == MOpcode.Ret)
+        return registers[MReg.Physical_(Reg.AX)];
+      var dest = ((MOperand.Register)instruction.Operands[0]).Reg;
+      var source = Read(instruction.Operands[1]);
+      switch (instruction.Opcode) {
+        case MOpcode.Cmp:
+          comparison = (registers[dest], source);
+          break;
+        case MOpcode.Cmovcc:
+          var (left, right) = comparison!.Value;
+          if (MachineFlags.CompareHolds(instruction.Condition!.Value, left, right, 16)!.Value)
+            registers[dest] = source;
+          break;
+        case MOpcode.Sbb:
+          var (cl, cr) = comparison!.Value;
+          registers[dest] = cl < cr ? ushort.MaxValue : (ushort)0;
+          comparison = null;
+          break;
+        case MOpcode.Mov:
+          registers[dest] = source;
+          break;
+        case MOpcode.Xor:
+          registers[dest] ^= source;
+          comparison = null;
+          break;
+        case MOpcode.And:
+          registers[dest] &= source;
+          comparison = null;
+          break;
+        default:
+          throw new InvalidOperationException($"unexpected instruction {instruction}");
+      }
+    }
+    throw new InvalidOperationException("missing return");
+  }
 }
