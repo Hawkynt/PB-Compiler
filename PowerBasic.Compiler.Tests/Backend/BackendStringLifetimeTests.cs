@@ -46,6 +46,25 @@ public sealed class BackendStringLifetimeTests {
       Is.EqualTo("[-2147483648][-2147483648]|[ 0][ 0]|[ 2147483647][ 2147483647]|"));
   }
 
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Run_GivenBoundedStringTrees_WhenPrinted_ThenOnlyActualBytesAreWritten(bool optimize) {
+    var (output, names) = Run("""
+      DECLARE SUB EmitValue(BYVAL n&, BYVAL k%)
+      CALL EmitValue(42, 2)
+      CALL EmitValue(-7, 0)
+      CALL EmitValue(0, -1)
+      CALL EmitValue(-123, 99)
+      END
+      SUB EmitValue(BYVAL n&, BYVAL k%) NOINLINE
+        PRINT "["; STR$(n&) + "!"; "]["; LEFT$(STR$(n&), k%); "]["; RIGHT$(STR$(n&), k%); "]["; MID$(STR$(n&), 2, k%); "]"
+      END SUB
+      """, optimize);
+    Assert.That(names, Does.Contain("EmitValue"));
+    Assert.That(output.Replace("\r\n", "|"), Is.EqualTo(
+      "[ 42!][ 4][42][42]|[-7!][][][]|[ 0!][][][]|[-123!][-123][-123][123]|"));
+  }
+
   private static SemanticModel Bind(string source) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
