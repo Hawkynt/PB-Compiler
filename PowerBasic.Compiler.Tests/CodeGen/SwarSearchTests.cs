@@ -12,7 +12,7 @@ public sealed class SwarSearchTests {
     DIM h$, n$, p%, i%
     FOR i% = 1 TO 8
       READ h$, n$, p%
-      PRINT INSTR(p%, h$, n%); INSTR(p%, h$, "x")
+      PRINT INSTR(p%, h$, n$); INSTR(p%, h$, "x")
     NEXT i%
     h$ = CHR$(128) + CHR$(0) + CHR$(1) + CHR$(255)
     n$ = CHR$(0)
@@ -40,7 +40,7 @@ public sealed class SwarSearchTests {
     a(1) = 1 : a(2) = 200 : a(3) = 201 : a(4) = 200 : a(5) = 255
     ARRAY SCAN a(1), = 200, TO p%
     PRINT p%
-    ARRAY SCAN a(3), = 200, TO p%
+    ARRAY SCAN a(3) FOR 3, = 200, TO p%
     PRINT p%
     ARRAY SCAN a(1), = 255, TO p%
     PRINT p%
