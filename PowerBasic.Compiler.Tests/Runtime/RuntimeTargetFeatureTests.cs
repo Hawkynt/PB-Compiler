@@ -82,6 +82,11 @@ public sealed class RuntimeTargetFeatureTests {
     });
   }
 
+  [TestCase("AVX512", 32)]
+  [TestCase("AVX512BW", 64)]
+  public void PackedWordWidth_GivenAvx512Feature_ThenRequiresBwForZmm(string feature, int expected)
+    => Assert.That(RuntimeTarget.For(feature).PackedIntegerWidthBytes, Is.EqualTo(expected));
+
   [Test]
   public void SegmentSafeSse1Store_EmitsEsBeforeOpcodeEscape() {
     var asm = new Assembler();

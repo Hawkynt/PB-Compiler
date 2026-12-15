@@ -108,8 +108,62 @@ public sealed class AutoVectorizeTests {
   [Test]
   public void Compile_GivenAddLoopWithAvx512_ThenEmitsEvexZmmVpaddw() {
     // AVX-512 picks 512-bit ZMM (32 lanes): EVEX-encoded VPADDW (62 F1 7D 48 FD)
-    var image = Compile(Loop("$CPU 80586 AVX512\n$OPTIMIZE SPEED"));
+    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED"));
     Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0), "AVX-512 emits EVEX VPADDW on ZMM");
+  }
+
+
+  [TestCase("+", 0xFD)]
+  [TestCase("-", 0xF9)]
+  [TestCase("AND", 0xDB)]
+  [TestCase("OR", 0xEB)]
+  [TestCase("XOR", 0xEF)]
+  [TestCase("*", 0xD5)]
+  public void Compile_GivenAvx512BwRemainder_ThenMasksBothLoadsAndTheStore(string op, int opcode) {
+    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED", op, 63));
+    // KMOVD k1,eax; two zeroing word loads; register-only arithmetic; masked word store.
+    Assert.That(Count(image,
+      0xC5, 0xFB, 0x92, 0xC8,
+      0x62, 0xF1, 0xFF, 0xC9, 0x6F, 0x07,
+      0x62, 0xF1, 0xFF, 0xC9, 0x6F, 0x0C,
+      0x62, 0xF1, 0x7D, 0x48, (byte)opcode, 0xC1,
+      0x62, 0xF1, 0xFF, 0x49, 0x7F, 0x05), Is.GreaterThan(0));
+  }
+
+  [TestCase(32)]
+  [TestCase(33)]
+  [TestCase(63)]
+  [TestCase(64)]
+  public void Compile_GivenAvx512BwBoundary_ThenEmitsSharedMaskedKernel(int count) {
+    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED", n: count));
+    Assert.That(Count(image, 0xC5, 0xFB, 0x92, 0xC8), Is.GreaterThan(0));
+    // MOV EAX,1; SHL EAX,CL; DEC EAX.
+    Assert.That(Count(image, 0x66, 0xB8, 1, 0, 0, 0, 0x66, 0xD3, 0xE0, 0x66, 0x48),
+      Is.GreaterThan(0), "the runtime derives the low remainder bits, not a fixed mask");
+  }
+
+  [TestCase("MMX")]
+  [TestCase("SSE2")]
+  [TestCase("AVX2")]
+  [TestCase("AVX512")]
+  public void Compile_GivenNoAvx512Bw_ThenDoesNotEmitWordMask(string target) {
+    var image = Compile(Loop($"$CPU 80586 {target}\n$OPTIMIZE SPEED", n: 63));
+    Assert.That(Count(image, 0xC5, 0xFB, 0x92, 0xC8), Is.Zero);
+  }
+
+  [Test]
+  public void Compile_GivenAvx512FOnly_ThenUsesAvx2WordArithmetic() {
+    var image = Compile(Loop("$CPU 80586 AVX512\n$OPTIMIZE SPEED", n: 63));
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0xC5, 0xFD, 0xFD), Is.GreaterThan(0));
+      Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.Zero);
+    });
+  }
+
+  [Test]
+  public void Compile_GivenAvx512BwWithOptimizerOff_ThenDoesNotEmitWordMask() {
+    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE OFF", n: 63));
+    Assert.That(Count(image, 0xC5, 0xFB, 0x92, 0xC8), Is.Zero);
   }
 
   [Test]
