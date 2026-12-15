@@ -119,6 +119,55 @@ Reference: LLVM BOLT's documented build-ID checking and sample mapping
 (https://llvm.org/docs/AdvancedBuilds.html). This is an original text format
 and implementation; no external source code is reused.
 
+## DOS timer collector (O0405 contract)
+
+Must: an opt-in `--sample-runner FILE` with `--sample-map CAPTURE` writes a
+small DOS MZ launcher beside the baseline executable. Copy the three files to
+the same DOS directory; execute the launcher instead of the baseline, forwarding
+its command tail to the baseline. Basename-only DOS 8.3 names are required for
+the executable and capture. The launcher owns the INT 08h hook around DOS
+EXEC (4B00h), not the child: child termination returns to the parent for
+cleanup. It must chain the previous handler with the original interrupt frame,
+preserve registers and flags, never invoke DOS from the ISR, and restore the
+vector before opening/writing the capture. The BIOS timer frequency is unchanged.
+Programs that replace INT 08h, remain resident or forcibly terminate the
+launcher are outside the collector contract.
+
+The sample-enabled executable starts with an unconditional near jump over a
+32-byte identity marker at image offset 3. This marker is SHA-256 of the
+unrelocated linked code and data with the marker zeroed. The ordinary capture
+fingerprint remains SHA-256 of the resulting image, including the marker. The
+launcher identifies the first observed code segment with that marker, then
+records only that segment's interrupted IPs. It stores at most 4096 samples
+(first observations retained, excess discarded), with no writes beyond that
+buffer. No marker match yields a valid empty capture. The same baseline is
+rebuilt for sample use; the relinked image's marker is regenerated.
+
+The runner replaces the map header file with a binary capture on successful
+EXEC and collection. All numeric fields are little-endian:
+
+- eight magic bytes: ASCII `PBCSMP2` followed by NUL;
+- 32 raw SHA-256 fingerprint bytes;
+- 16-bit observed code segment (zero when no samples);
+- 16-bit count (0..4096);
+- exactly count 16-bit IP values.
+
+Given a matching binary capture, when `--sample-use` is run, then its samples
+are attributed exactly as for text captures. Truncation, excess bytes and
+out-of-range counts are errors. Given no observations, the baseline layout
+must remain byte-identical. Given no sampling flags, the compiler must emit
+the ordinary image without the marker or launcher.
+
+Should: preserve the child exit status on successful capture; report capture
+or EXEC failure via nonzero exit status. Could: improve global inference for
+joins and loops. Won't: reprogram the PIT, recover branch histories from
+point samples, or implement O0404 structural matching in this collector.
+
+References (behavior only, original implementation):
+[Ralf Brown's Interrupt List: EXEC](https://fd.lod.bz/rbil/interrup/dos_kernel/214b.html),
+[DOS get/set interrupt vector](https://www.osfree.org/doku/doku.php?id=en%3Adocs%3Ados%3Aapi%3Aint21%3A25)
+and [IRQ0 timer semantics](https://dosbench.org/guide/int08).
+
 ## Still planned
 
 - the DOS timer/PIT sampling hook and bounded target-side sample buffer;
