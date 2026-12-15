@@ -407,6 +407,8 @@ unswitching, versioning) and interprocedural passes (IPCP, pure-call evaluation,
 inlining, dead-procedure removal). The same IR feeds the x86-16 back end
 (`Backend/`: instruction selection, peephole, scheduling, linear-scan allocation)
 and the C and LLVM emitters, so all three get the same optimizer.
+Known-bit and congruence facts fold constant results, including exact multiples
+modulo a constant, without dropping observable operand effects.
 
 `MandatoryRoutingTests` compiles every differential-corpus source under its own
 dialect (root files use `pb35`) in both optimizer modes. A front-end rejection,
