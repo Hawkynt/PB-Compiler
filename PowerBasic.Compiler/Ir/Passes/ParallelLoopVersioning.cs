@@ -207,7 +207,7 @@ public static class ParallelLoopVersioning {
       IrType.I32,
       [new IrArgument(IrType.I64, 0, "trips")]));
 
-  private static IrFunction GetOrCreateParallelFor(IrModule module)
+  internal static IrFunction GetOrCreateParallelFor(IrModule module)
     => module.FindFunction("rt_parallel_for") ?? module.AddFunction(new IrFunction(
       "rt_parallel_for",
       IrType.Void,

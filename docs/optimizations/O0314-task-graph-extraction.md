@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned — hosted back ends only (see [O0311](O0311-parallel-loop-versioning.md)) |
-| **Stage** | Whole-program |
+| **Status** | ✅ Implemented — conservative hosted C/LLVM first slice; explicit `--parallel-loops` opt-in |
+| **Stage** | Whole-program, before the hosted middle end |
+| **Source** | `Ir/Passes/TaskGraphExtraction.cs`, `runtime/pbc_parallel.c` |
+| **Verified by** | `TaskGraphExtractionTests` |
 | **Related** | [O0161](O0161-function-summaries.md), [O0171](O0171-alias-analysis.md), [O0311](O0311-parallel-loop-versioning.md) |
 
 ## The idea
@@ -15,10 +17,10 @@ in parallel.
 
 ## Applies to
 
-```basic
-CALL ProcessLeft(data%())    ' touches only the left half
-CALL ProcessRight(data%())   ' touches only the right half
-```
+Adjacent parameterless SUB calls with proven disjoint writes, for example
+`CALL ProcessLeft` followed by `CALL ProcessRight` when their bodies use
+ordinary integer globals. BYREF slices and standalone loop regions remain
+future extensions.
 
 ## What it needs
 

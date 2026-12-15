@@ -312,6 +312,7 @@ public static class IrMiddleEndPipeline {
       foreach (var function in module.Functions)
         if (!function.IsDeclaration)
           Mem2Reg.Run(function);
+      TaskGraphExtraction.Run(module);
       ParallelLoopVersioning.Run(module);
     }
 
