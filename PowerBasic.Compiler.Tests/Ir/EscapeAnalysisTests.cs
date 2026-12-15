@@ -1,5 +1,9 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Analysis;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -61,6 +65,7 @@ public sealed class EscapeAnalysisTests {
 
   [TestCase("store")]
   [TestCase("return")]
+  [TestCase("address")]
   [TestCase("external")]
   [TestCase("indirect")]
   [TestCase("asm")]
@@ -77,6 +82,9 @@ public sealed class EscapeAnalysisTests {
       case "store":
         var local = block.Append(new IrAlloca(IrType.Ptr));
         block.Append(new IrStore(slot, local));
+        break;
+      case "address":
+        block.Append(new IrCast(IrCastOp.PtrToInt, slot, IrType.I16));
         break;
       case "external":
         block.Append(new IrCall(IrType.Void, external, [slot]));
@@ -135,6 +143,66 @@ public sealed class EscapeAnalysisTests {
       Assert.That(escape.ParameterDoesNotEscape(callee, 0), Is.True);
       Assert.That(escape.ParameterDoesNotEscape(callee, 1), Is.False);
       Assert.That(escape.DoesNotEscape(slot), Is.False);
+    });
+  }
+
+  [Test]
+  public void Cache_GivenNewCapture_WhenInvalidated_ThenRecomputes() {
+    var module = new IrModule("escape");
+    var parameter = new IrArgument(IrType.Ptr, 0);
+    var fn = module.AddFunction(new IrFunction("work", IrType.Void, [parameter]));
+    var block = fn.CreateBlock("entry");
+    var ret = block.Append(new IrRet());
+    var analyses = new IrModuleAnalysisManager(module);
+    Assert.That(analyses.Get(IrModuleAnalyses.Escape).ParameterDoesNotEscape(fn, 0), Is.True);
+
+    var global = module.AddGlobal(new IrGlobalVariable("saved", IrType.Ptr));
+    block.InsertBefore(new IrStore(parameter, global), ret);
+    analyses.Clear();
+
+    Assert.That(analyses.Get(IrModuleAnalyses.Escape).ParameterDoesNotEscape(fn, 0), Is.False);
+  }
+
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Output_GivenPortableArrayProgram_WhenAnalyzed_ThenIrAndBothModesAgree(Dialect dialect) {
+    const string source = """
+      10 DIM A%(3)
+      20 FOR I% = 1 TO 3
+      30 A%(I%) = I% + 19
+      40 NEXT I%
+      50 PRINT A%(1) + A%(3)
+      60 END
+      """;
+    SemanticModel Bind() {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty);
+      return model;
+    }
+
+    var module = IrLowering.TryLowerModule(Bind(), out var why);
+    Assert.That(module, Is.Not.Null, why);
+    var before = IrPrinter.Print(module!);
+    var escape = new IrModuleAnalysisManager(module!).Get(IrModuleAnalyses.Escape);
+    foreach (var function in module!.Functions)
+      foreach (var value in function.AllInstructions.Where(value => value.Type.IsPointer))
+        _ = escape.DoesNotEscape(value);
+    Assert.That(IrPrinter.Print(module), Is.EqualTo(before));
+
+    var baseline = new CodeGenerator(Bind()) { Optimize = false };
+    var optimized = new CodeGenerator(Bind()) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("42"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
 }
