@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — constant-trip near-memory loops; segmented arrays and runtime trip counts remain scalar |
-| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Ir/Passes/LoopVersioning.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
-| **Verified by (test coverage)** | `PackedLoopVersioningTests`, `AutoVectorizeTests` (existing packed kernels) |
+| **Status** | 🟡 Partial — guarded near and common-segment streams implemented; native oracle validation pending |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Ir/Passes/LoopVersioning.cs`, `Ir/Passes/LoopUnroll.cs`, `Ir/IrLowering.cs`, `Runtime/DosRuntime.Packed.cs`, `Backend/RuntimeAbi.cs` |
+| **Verified by (test coverage)** | `PackedLoopVersioningTests`, `O0152DependenceVersioningTests`, `AutoVectorizeTests` (existing packed kernels) |
 | **Stage** | Emitter |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0171](O0171-alias-analysis.md), [O0130](O0130-trip-count-versioning.md) |
 
@@ -30,9 +30,10 @@ END SUB
 
 ## Today
 
-The example is not yet vectorized: array parameters arrive as segmented
-runtime descriptors, and the trip count is not constant. The near-memory
-constant-trip subset now preserves the scalar loop behind a range check.
+The packed recognizer now accepts invariant signed INTEGER limits and
+explicit common-segment streams from DOS array descriptors. The original loop
+is kept as the fallback. Native execution of the example remains to be
+confirmed by CI.
 
 ## Guard shape
 
@@ -43,7 +44,7 @@ constant-trip subset now preserves the scalar loop behind a range check.
     jmp     ScalarPath
 ```
 
-## Remaining dependencies
+## Design dependencies
 
 - The **range test** itself (base + length comparisons), which is cheap — the
   cost is the duplicated loop body, so a code-size budget applies.
@@ -68,12 +69,11 @@ checks for statically distinct storage. Only the existing SPEED/SIMD gate
 may introduce a packed version; keep the constant-trip profitability threshold
 and at most one extra packed block.
 
-**Could:** Extend the same guard to descriptor-backed segmented arrays once
-their segment and complete affine addresses can be represented safely.
+**Could:** Support streams in different segments with a proven physical address model.
 
-**Won't:** Invent a flat address for a DOS far pointer, speculate through
-bounds/error checks, or implement O0130's unknown-trip-count vectorization
-as part of the near-memory slice.
+**Won't:** Invent a flat address for a DOS far pointer or speculate through
+bounds/error checks. O0130's broader multiple-width trip-count cost model is
+separate work.
 
 ### Observable scenarios
 
@@ -99,22 +99,23 @@ algorithm; no LLVM source is copied or translated.
 The native packed pass proves two-byte induction structurally in modular
 16-bit address arithmetic. For objects whose whole accesses are contained in
 known allocations, it uses O0171 to keep the ordinary packed call. Otherwise
-it widens each candidate's start to 32 bits and forms its exclusive end. The
-shared O0306 range predicate proves both validity (end at most 65536) and
-write/read disjointness. A failed predicate enters the original loop unchanged.
+it forms the inclusive last byte in a word. A valid positive trip has at
+most 32767 elements, so unsigned `end >= start` excludes segment wrap. The
+shared O0306 predicate proves disjointness via `end < other.start`, equivalent
+to the original half-open interval check. A failed predicate enters the original loop unchanged.
 The packed path adds one exit predecessor and supplies the final induction
 value to the exit's existing or newly joined SSA values.
 
 The native SPEED/SIMD pipeline reserves matching memory-only versions for
-this pass instead of first cloning them in O0306. No new runtime ABI or
-external dependency is introduced. Checked overflow kernels retain their
-existing statically safe path; segmented addresses and nonconstant trips are
-still excluded.
+this pass instead of first cloning them in O0306. The segment wrapper adds a
+five-word ABI for the existing packed kernels; no external dependency is
+introduced. Checked overflow kernels retain their statically safe path.
 
 ## Segmented and variable-trip extension
 
 - Given three explicit segment:offset element streams with invariant segments
-  and affine 16-bit offsets, when their segments agree and the destination's
+  and affine 16-bit offsets, when their segments agree with each other and
+  name the program data segment or array heap, and the destination's
   complete range is disjoint from both sources, then call a packed kernel in
   that common segment and restore DS before returning. Different segments
   select the scalar path (different segment words alone do not prove
@@ -134,3 +135,9 @@ flow (after any stack probe), not lazily on the first syntactic access inside
 a loop. Redimensioning and forwarded-call readback continue to update the
 private cells. The runtime unroller must not consume promising signed-word
 elementwise SIMD candidates before the late vectorizer can see them.
+
+Mixed near/far streams, different segments, device/raw segments outside ordinary
+RAM, non-affine addresses, non-unit steps and observable per-iteration checks
+stay scalar. The integration fixture compares optimized and unoptimized BASIC
+output with a shifted overlapping destination, a disjoint destination, short
+and empty trips, all-heap descriptors and mixed data/heap descriptors.
