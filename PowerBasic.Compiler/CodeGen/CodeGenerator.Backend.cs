@@ -267,7 +267,8 @@ public sealed partial class CodeGenerator {
       recoverIntegerArithmetic: true,
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
-      packVideoStores: model.PackVideoStores);
+      packVideoStores: model.PackVideoStores,
+      pointerBits: 16);
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the

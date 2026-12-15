@@ -23,8 +23,7 @@ public sealed class ArgumentStructureReduction {
   private readonly int? _pointerBytes;
 
   private ArgumentStructureReduction(IrDataLayoutTarget? layout)
-    => this._pointerBytes = layout?.PointerBits is 16 or 32 or 64 ? layout.PointerBits / 8 : null;
-
+    => this._pointerBytes = layout is { PointerBits: 16 or 32 or 64 } ? layout.PointerBits / 8 : null;
 
   private readonly record struct ConcreteLocation(IrValue Root, ValueRange Offsets);
 
@@ -152,6 +151,8 @@ public sealed class ArgumentStructureReduction {
       return null;
 
     regions.Sort((left, right) => left.Offset.CompareTo(right.Offset));
+    if (copyIn is not null && (regions[^1].End > requiredBytes || !CopyPrecedesReads(function, copyIn, regions)))
+      return null;
     requiredBytes = Math.Max(requiredBytes, regions[^1].End);
     foreach (var call in calls)
       if (!CanReadAtCallSite(module, callGraph, call, parameter.Index, requiredBytes))
@@ -166,27 +167,60 @@ public sealed class ArgumentStructureReduction {
     return new(parameter.Index, parameter, regions, copyIn, copyStorage);
   }
 
-  private static bool TryFindByValCopyIn(IrFunction function, IrArgument parameter,
+  private bool TryFindByValCopyIn(IrFunction function, IrArgument parameter,
       out IrCall copy, out IrAlloca storage, out long copiedBytes) {
     copy = null!;
     storage = null!;
     copiedBytes = 0;
     if (parameter.Users.Count != 1 || parameter.Users[0] is not IrCall candidate
-        || candidate.Callee is not IrFunction { Name: "llvm.memcpy.p0.p0.i32" }
+        || candidate.Callee is not IrFunction { IsDeclaration: true, Name: "llvm.memcpy.p0.p0.i32" }
         || candidate.ArgCount != 4
-        || candidate.Parent?.Parent is not { } owner || !ReferenceEquals(owner, function)
+        || function.Entry is not { } entry || !ReferenceEquals(candidate.Parent, entry)
         || !ReferenceEquals(candidate.GetOperand(2), parameter)
         || candidate.GetOperand(1) is not IrAlloca local
-        || !ReferenceEquals(local.Parent?.Parent, function)
+        || !ReferenceEquals(local.Parent, entry)
         || !local.Allocated.SameStorage(IrType.I8) || local.Count <= 1
         || candidate.GetOperand(3) is not IrConstantInt size || size.Value != local.Count
-        || candidate.GetOperand(4) is not IrConstantInt { Value: 0 })
+        || candidate.GetOperand(4) is not IrConstantInt { Value: 0 }
+        || !CopyPrefixIsSafe(function, entry, candidate))
       return false;
 
     copy = candidate;
     storage = local;
     copiedBytes = size.Value;
     return true;
+  }
+
+  private bool CopyPrefixIsSafe(IrFunction function, IrBasicBlock entry, IrCall copy) {
+    // The source is in the caller, so writes to fresh callee-local storage cannot change it.
+    // Unknown writes before the entry copy would make the promoted value an earlier snapshot.
+    foreach (var instruction in entry.Instructions) {
+      if (ReferenceEquals(instruction, copy))
+        return true;
+      if (!IrEffects.ForInstruction(instruction).DefinesMemory)
+        continue;
+      if (instruction is IrStore store && !store.IsPackedMode13Write
+          && store.Pointer is IrAlloca slot && ReferenceEquals(slot.Parent?.Parent, function)
+          && StorageBytes(store.Value.Type) is { } bytes && StorageExtent(slot) is { } extent && bytes <= extent)
+        continue;
+      if (instruction is IrCall { Callee: IrFunction { IsDeclaration: true, Name: "llvm.memcpy.p0.p0.i32" },
+            ArgCount: 4 } other && other.GetOperand(1) is IrAlloca destination
+          && ReferenceEquals(destination.Parent?.Parent, function)
+          && other.GetOperand(3) is IrConstantInt size && size.Value >= 0
+          && StorageExtent(destination) is { } capacity && size.Value <= capacity
+          && other.GetOperand(4) is IrConstantInt { Value: 0 })
+        continue;
+      return false;
+    }
+    return false;
+  }
+
+  private static bool CopyPrecedesReads(IrFunction function, IrCall copy, IReadOnlyList<FieldRegion> regions) {
+    var entry = function.Entry!;
+    var beforeCopy = entry.Instructions.TakeWhile(instruction => !ReferenceEquals(instruction, copy)).ToHashSet();
+    var dominators = IrDominators.Build(function);
+    return dominators is not null && regions.SelectMany(region => region.Loads).All(load =>
+      load.Parent is { } block && dominators.Dominates(entry, block) && !beforeCopy.Contains(load));
   }
 
   private bool TryCollectRegions(IrValue root, IrInstruction? ignoredUser, out List<FieldRegion> regions) {
