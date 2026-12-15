@@ -126,6 +126,10 @@ public sealed partial class InstructionSelector {
       declineReason = "declaration";
       return null;
     }
+    if (IrExtendedTypes.Find(fn) is { } extended) {
+      declineReason = $"x86-16: no lowering for extended IR {(extended.IsVector ? "vector" : "integer")} type {extended}";
+      return null;
+    }
     var selector = new InstructionSelector(target);
     var selected = selector.Run(fn);
     if (selected is null)
