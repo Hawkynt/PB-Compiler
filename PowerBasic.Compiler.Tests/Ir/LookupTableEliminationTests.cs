@@ -109,19 +109,22 @@ public sealed class LookupTableEliminationTests {
       Assert.That(Evaluate(ret.Value!, index, i), Is.EqualTo((long)i));
   }
 
-  [TestCase(256, false, 1)]
-  [TestCase(255, false, 0)]
-  [TestCase(256, true, 0)]
+  [TestCase(256, false, 1, false)]
+  [TestCase(255, false, 0, false)]
+  [TestCase(256, true, 0, false)]
+  [TestCase(256, false, 1, true)]
+  [TestCase(255, false, 0, true)]
   public void InitializerLoop_GivenFullDominatingStores_ThenOnlySafeTableDisappears(
-      int count, bool earlyRead, int expected) {
+      int count, bool earlyRead, int expected, bool frame) {
     var module = new IrModule("test");
-    var table = module.AddGlobal(new IrGlobalVariable("table", IrType.U8) { Count = 256 });
     var index = new IrArgument(IrType.U8, 0, "index");
     var fn = module.AddFunction(new IrFunction("read", IrType.U8, [index]));
     var entry = fn.AddBlock(new IrBasicBlock("entry"));
     var header = fn.AddBlock(new IrBasicBlock("header"));
     var body = fn.AddBlock(new IrBasicBlock("body"));
     var exit = fn.AddBlock(new IrBasicBlock("exit"));
+    IrValue table = frame ? entry.Append(new IrAlloca(IrType.U8) { Count = 256 })
+      : module.AddGlobal(new IrGlobalVariable("table", IrType.U8) { Count = 256 });
     if (earlyRead)
       entry.Append(new IrLoad(IrType.U8, entry.Append(new IrGep(table, index, IrType.U8))));
     entry.Append(new IrBr(header));
@@ -130,7 +133,7 @@ public sealed class LookupTableEliminationTests {
     var test = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, count)));
     header.Append(new IrCondBr(test, body, exit));
     var value = body.Append(new IrCast(IrCastOp.Trunc, counter, IrType.U8));
-    var address = body.Append(new IrGep(table, counter, IrType.U8));
+    var address = body.Append(frame ? new IrGep(table, counter) : new IrGep(table, counter, IrType.U8));
     body.Append(new IrStore(value, address));
     var next = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
     counter.AddIncoming(next, body);
@@ -140,9 +143,37 @@ public sealed class LookupTableEliminationTests {
 
     Assert.That(LookupTableElimination.Run(module), Is.EqualTo(expected));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
-    Assert.That(module.Globals.Count, Is.EqualTo(1 - expected));
+    Assert.That(module.Globals.Count + fn.AllInstructions.OfType<IrAlloca>().Count(), Is.EqualTo(1 - expected));
     Assert.That(fn.AllInstructions.OfType<IrStore>().Count(), Is.EqualTo(1 - expected));
     Assert.That(ret.Value, Is.SameAs(expected == 1 ? (IrValue)index : load));
+  }
+
+  [Test]
+  public void IdentityTable_GivenDependentLoads_ThenBothAreReplacedWithOriginalIndex() {
+    var bytes = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
+    var (module, fn, index, load, ret) = MakeTable(IrType.U8, bytes, 256);
+    var entry = fn.Entry!;
+    var table = module.Globals.Single();
+    var address = entry.InsertBefore(new IrGep(table, load, IrType.U8), ret);
+    var second = entry.InsertBefore(new IrLoad(IrType.U8, address), ret);
+    ret.SetOperand(0, second);
+
+    Assert.That(LookupTableElimination.Run(module), Is.EqualTo(1));
+    Assert.That(ret.Value, Is.SameAs(index));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void IdentityTable_GivenAnEscapingAddress_ThenNothingIsRewritten() {
+    var bytes = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
+    var (module, fn, _, load, ret) = MakeTable(IrType.U8, bytes, 256);
+    var callee = module.AddFunction(new IrFunction("external", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0, "pointer")]));
+    fn.Entry!.InsertBefore(new IrCall(IrType.Void, callee, [module.Globals.Single()]), ret);
+
+    Assert.That(LookupTableElimination.Run(module), Is.Zero);
+    Assert.That(ret.Value, Is.SameAs(load));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
   private static (IrModule Module, IrFunction Fn, IrArgument Index, IrLoad Load, IrRet Ret)
