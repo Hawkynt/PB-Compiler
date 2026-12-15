@@ -193,6 +193,32 @@ public sealed class AggregateBlockScalarizationTests {
     Assert.That(IrVerifier.Verify(probe), Is.Empty);
   }
 
+  [TestCase(2)]
+  [TestCase(6)]
+  public void Lower_GivenNestedRecordArray_WhenPaddingIsBounded_ThenAdjacentGapsMerge(int count) {
+    var size = 4 + 4 * count;
+    var module = Lower($"""
+      TYPE Cell SIZE 4
+        A AS BYTE AT 1
+      END TYPE
+      TYPE Container SIZE {{size}}
+        Marker AS BYTE
+        Items(0 TO {{count - 1}}) AS Cell AT 2
+      END TYPE
+      PRINT Probe%(3)
+      END
+      FUNCTION Probe%(BYVAL x%)
+        DIM a AS Container
+        a.Marker = x%
+        Probe% = a.Marker
+      END FUNCTION
+      """, Dialect.Pb36);
+    var probe = module.Functions.Single(f => f.Name.Equals("Probe", StringComparison.OrdinalIgnoreCase));
+    var record = probe.AllInstructions.OfType<IrAlloca>().Single(a => a.Count == size);
+    var expected = count == 2 ? new[] { (1, 3), (4, 7), (8, 12) } : new[] { (1, 2), (26, 28) };
+    Assert.That(record.AggregatePadding, Is.EqualTo(expected));
+  }
+
   [Test]
   public void BlockScalarization_GivenLargeDeclaredGap_WhenCompared_ThenBlockOperationRemains() {
     var module = Lower("""

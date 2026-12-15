@@ -110,7 +110,7 @@ public sealed class IrAlloca(IrType allocated) : IrInstruction(IrType.Ptr) {
   /// <summary>True when this slot represents a BASIC variable rather than lowering scaffolding.</summary>
   public bool IsSourceVariable { get; set; }
 
-  /// <summary>Half-open byte ranges of declared top-level UDT padding, known at lowering time.
+  /// <summary>Half-open byte ranges of declared UDT padding (including proven nested gaps), known at lowering time.
   /// An empty list conveys no information about gaps in arbitrary byte-backed allocations.</summary>
   internal IReadOnlyList<(int Start, int End)> AggregatePadding { get; init; } = [];
 
