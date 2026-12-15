@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — exact dyadic SSA chains and simple counted accumulators; broader inference and oracle verification remain |
+| **Status** | 🟡 Partial — exact scaled SSA components and counted accumulators implemented; execution/oracle verification pending |
 | **Stage** | Mid-end analysis + emitter |
 | **Source** | `Ir/Passes/SilentFixedPoint.cs`, `IrMiddleEndPipeline.Standard` |
 | **Gate** | `--optimize` |
@@ -32,11 +32,11 @@ FOR i% = 1 TO 100
 NEXT
 ```
 
-## Today
+## Without the optimizer
 
 Every iteration pays `FLD`/`FADD`/`FSTP` plus a truncation round trip.
 
-## Planned
+## Equivalent scaled recurrence
 
 ```basic
 DIM xFixed&, dxFixed&        ' scaled by 4
@@ -47,14 +47,15 @@ FOR i% = 1 TO 100
 NEXT
 ```
 
-## What it needs
+## Required proof
 
 - A scale-inference analysis: propagate "this value is `k × 2⁻ⁿ`" through
   `+ - *` and constant `/`, and find the common scale for a connected component
   of values.
-- **Bit-exactness must be provable**, not likely. Power-of-two scales always
-  are; decimal scales only when every intermediate stays within the exact-integer
-  range of the original float type — otherwise the x87 original's rounding could
+- **Bit-exactness must be provable**, not likely. Power-of-two scales are exact only when every intermediate fits the original
+  floating significand and the LONG numerator. Decimal literals qualify only
+  when their actual binary representation and every intermediate satisfy the
+  same proof — otherwise the x87 original's rounding could
   differ by an ULP and leak into `PRINT` output.
 - Conversion insertion at every observation boundary, with the same
   formatting-equivalence argument [O0012](O0012-float-demotion.md) relies on.
@@ -84,9 +85,32 @@ Use the representation `n * 2^-s` with integer numerator bounds. Align
 addition and subtraction to the larger scale; multiplication adds the scales;
 division by a positive integral power of two increases the scale. Require
 each scaled numerator to fit signed LONG and, for SINGLE, the conservative
-24-bit exact-integer interval. Restrict scale to 0..24, avoiding underflow.
+24-bit exact-integer interval. Restrict scale to 0..31, avoiding underflow and keeping alignment shifts
+within LONG width. Use O0016's shared integer ranges at the conversion site.
 Reject negative zero literals and products that could produce negative zero.
 The observation conversion uses the original float type and an exact binary
 scale, rather than changing the formatting routine. See
 [NIST DLMF §3.1](https://dlmf.nist.gov/3.1) for binary floating-point precision.
 No external implementation code is used.
+
+## Implementation and limits
+
+The analysis follows SSA def-use edges, including shared operands and values
+across blocks. Each value carries its own binary-point position and numerator
+interval. The rewrite materializes a single LONG numerator per selected value
+and restores the original floating type at any use outside the component.
+Precision conversions are transparent only if their destination also passes
+the exactness test. A chain needs at least two arithmetic operations, so an
+isolated scale conversion is not repeatedly rewritten.
+
+A simple two-block counted loop uses the existing `CountedLoop` matcher.
+The start, stride and final numerator bound all intervening updates. Running
+and final observations are reconstructed independently; the recurrence itself
+contains only a LONG phi and addition. Unknown or more complex recurrences,
+arbitrary float leaves, unproved divisors and potentially rounded operations
+are deliberately left alone.
+
+The source-level FOR-counter optimization in O0037 remains independent.
+`FIXPOINT.BAS` is shared by the available dialect oracle batteries and runs
+with both `--optimize` and `--no-optimize` against the same oracle output.
+The all-dialect execution test additionally compares the two compiler modes.

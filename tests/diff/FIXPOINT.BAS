@@ -1,4 +1,4 @@
-' O0075: exact binary-scale chains and accumulators; non-dyadic twin.
+5 REM O0075: exact binary-scale chains and accumulators; non-dyadic twin.
 10 OPEN "RESULT.TXT" FOR OUTPUT AS #1
 20 X! = 0
 30 Y! = 0

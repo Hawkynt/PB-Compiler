@@ -306,7 +306,6 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
           "build/diff/$label/ours" "build/diff/$label/ours.conf"
         fail=1; continue
       fi
-  
       # --- compare -------------------------------------------------------------
       if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
         echo "PASS  $label/$name${mode:+ $mode} (identical to genuine $label)"
