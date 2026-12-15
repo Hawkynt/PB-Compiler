@@ -17,8 +17,12 @@ public static class StaticSearchRecognition {
   private sealed record SearchResult(IrBasicBlock Exit, IrType Type, IrPhi? Phi, IrValue? FailureValue);
   private sealed record RecordComparison(IrGlobalVariable Table, IrFunction Callee, IrConstantInt Size,
     IrType OffsetType, IrCallConvention Convention);
+  private sealed record StringViewComparison(IrCall Table, IrFunction Callee, IrConstantInt Size,
+    IrValue[] KeyView, IrCallConvention Convention);
   private sealed record Search(IrValue Key, long[] Keys, int[] Indices, bool Unsigned, SearchResult Result,
-    RecordComparison? Record = null);
+    RecordComparison? Record = null, StringViewComparison? View = null) {
+    public bool IsCompound => this.Record is not null || this.View is not null;
+  }
 
   /// <summary>Rewrites recognized searches; returns the number replaced.</summary>
   public static int Run(IrModule module) => Run(module, null);
@@ -37,8 +41,8 @@ public static class StaticSearchRecognition {
         if (header.Parent is null || CountedLoop.Match(function, header, allowNonnegativeUnsigned: true) is not { } loop
             || !TryMatch(function, loop, out var search))
           continue;
-        var ordered = search.Record is not null || StrictlySorted(search.Keys);
-        var form = cost?.ChooseStaticSearch(search.Keys, search.Indices.Length, ordered, search.Record is not null)
+        var ordered = search.IsCompound || StrictlySorted(search.Keys);
+        var form = cost?.ChooseStaticSearch(search.Keys, search.Indices.Length, ordered, search.IsCompound)
           ?? (ordered && search.Indices.Length >= _MIN_BINARY_KEYS ? IrStaticSearchForm.Binary : IrStaticSearchForm.Switch);
         if (form == IrStaticSearchForm.Linear)
           continue;
@@ -74,7 +78,8 @@ public static class StaticSearchRecognition {
         continue;
 
       if (!TryScalarSearch(loop, start, step, comparison, result, out var candidate, out var operands)
-          && !TryRecordSearch(loop, start, step, comparison, result, out candidate, out operands))
+          && !TryRecordSearch(loop, start, step, comparison, result, out candidate, out operands)
+          && !TryStringSearch(loop, start, step, comparison, result, out candidate, out operands))
         continue;
       if (candidate.Key is IrInstruction { Parent: { } keyBlock } && loop.Region.Contains(keyBlock))
         continue;
@@ -145,6 +150,69 @@ public static class StaticSearchRecognition {
 
     search = new(key, [], indices, false, result, new(table, callee, size, gep.ByteOffset.Type, call.Convention));
     operands = [.. indexOps, gep, call];
+    return true;
+  }
+
+  private static bool TryStringSearch(CountedLoop loop, IrConstantInt start, IrConstantInt step,
+      IrCmp comparison, SearchResult result, out Search search, out IrInstruction[] operands) {
+    search = null!;
+    operands = [];
+    var value = comparison.Lhs is IrConstantInt { IsZero: true } ? comparison.Rhs
+      : comparison.Rhs is IrConstantInt { IsZero: true } ? comparison.Lhs : null;
+    if (value is not IrCall { ArgCount: 6, Type.Bits: 32,
+          Callee: IrFunction { Name: "rt_str_compare_view", IsDeclaration: true } callee } call
+        || result.Phi is null)
+      return false;
+
+    for (var side = 1; side <= 4; side += 3) {
+      if (call.GetOperand(side) is not IrCall literal
+          || !TryLiteralBytes(loop, literal, call, out var bytes)
+          || call.GetOperand(side + 2) is not IrConstantInt { Type.Bits: 32, Value: > 0 and <= short.MaxValue } size
+          || bytes.Length % size.Value != 0
+          || call.GetOperand(side + 1) is not IrBinary { Op: IrBinaryOp.Add, Type.Bits: 32 } oneBased
+          || oneBased.Rhs is not IrConstantInt { Value: 1 })
+        continue;
+      var width = (int)size.Value;
+      if (!TryIndices(loop, start, step, bytes.Length / width, out var indices)
+          || indices.Length < _MIN_BINARY_KEYS
+          || !TryIndexExpression(oneBased.Lhs, loop.Counter, width, indices, out var indexOps)
+          || !TryOrderRecords(bytes, width, indices))
+        continue;
+
+      var other = side == 1 ? 4 : 1;
+      IrValue[] keyView = [call.GetOperand(other), call.GetOperand(other + 1), call.GetOperand(other + 2)];
+      if (!keyView[0].Type.IsPointer || ReferenceEquals(keyView[0], literal)
+          || keyView[1].Type.Bits != 32 || keyView[2].Type.Bits != 32
+          || keyView.Any(arg => arg is IrInstruction { Parent: { } block } && loop.Region.Contains(block)))
+        continue;
+
+      search = new(keyView[0], [], indices, false, result,
+        View: new(literal, callee, size, keyView, call.Convention));
+      operands = [.. indexOps, oneBased, call];
+      return true;
+    }
+    return false;
+  }
+
+  private static bool TryLiteralBytes(CountedLoop loop, IrCall literal, IrCall compare, out byte[] bytes) {
+    bytes = [];
+    if (!ReferenceEquals(literal.Parent, loop.Preheader)
+        || literal.Callee is not IrFunction { Name: "rt_str_const", IsDeclaration: true }
+        || literal.ArgCount != 2 || !literal.Type.IsPointer
+        || literal.GetOperand(1) is not IrGlobalVariable { ValueType.Bits: 8, Bytes: { } data } global
+        || !global.ValueType.IsInteger || data.Length != global.Count || data.Length > short.MaxValue
+        || literal.GetOperand(2) is not IrConstantInt { Type.Bits: 32 } length || length.Value != data.Length)
+      return false;
+
+    // The allocation remains in the preheader and exactly one release remains in the common exit.
+    // No other reader or writer can change the literal's handle before or during the search.
+    var users = literal.Users.Where(user => !ReferenceEquals(user, compare)).ToArray();
+    if (users is not [IrCall { ArgCount: 1, Callee: IrFunction { Name: "rt_str_free", IsDeclaration: true } } free]
+        || !ReferenceEquals(free.Parent, loop.Exit) || !ReferenceEquals(free.GetOperand(1), literal)
+        || !ReadOnlyGlobals.TryCollectReads(global, true,
+          (user, address) => ReferenceEquals(user, literal) && ReferenceEquals(address, global), out _))
+      return false;
+    bytes = data;
     return true;
   }
 
@@ -390,7 +458,12 @@ public static class StaticSearchRecognition {
     var order = function.CreateBlock($"bsearch.order.{mid}");
     IrValue subject = search.Key;
     IrConstantInt constant;
-    if (search.Record is { } record) {
+    if (search.View is { } view) {
+      var start = new IrConstantInt(IrType.I32, 1 + (long)search.Indices[mid] * view.Size.Value);
+      subject = node.Append(new IrCall(IrType.I32, view.Callee,
+        [.. view.KeyView, view.Table, start, view.Size], view.Convention));
+      constant = new IrConstantInt(IrType.I32, 0);
+    } else if (search.Record is { } record) {
       var offset = new IrConstantInt(record.OffsetType, (long)search.Indices[mid] * record.Size.Value);
       var address = node.Append(new IrGep(record.Table, offset));
       subject = node.Append(new IrCall(IrType.I32, record.Callee,
