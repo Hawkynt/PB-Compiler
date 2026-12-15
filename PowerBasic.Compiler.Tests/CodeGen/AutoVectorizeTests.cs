@@ -112,11 +112,13 @@ public sealed class AutoVectorizeTests {
     Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0), "AVX-512 emits EVEX VPADDW on ZMM");
   }
 
+  // O0007 can fully unroll up to 16 trips before O0147 runs. At 24 trips, three XMM vectors
+  // beat a YMM vector plus eight scalar elements without the unroller consuming the loop.
   [TestCase("AVX512BW", 20, 32)]
-  [TestCase("AVX512BW", 12, 16)]
+  [TestCase("AVX512BW", 24, 16)]
   [TestCase("AVX512BW", 64, 64)]
   [TestCase("AVX512F", 64, 32)]
-  [TestCase("AVX2", 12, 16)]
+  [TestCase("AVX2", 24, 16)]
   [TestCase("AVX512BW", 4, 0)]
   public void Compile_GivenTripCountAndIsa_ThenEmitsOnlyChosenWidth(string feature, int trips, int width) {
     var image = Compile(Loop($"$CPU 80586 {feature}\n$OPTIMIZE SPEED", n: trips));
