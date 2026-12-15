@@ -36,7 +36,9 @@ the trip count, and leaves the counter at its `FOR` end value for any later
 reader. The kernel's body is `load a[i..]` · `vec = a OP b[i..]` ·
 `store c[i..]`, stepping three pointers by the vector width. MMX/SSE2 use the
 two-operand `Pxxx` form (dest = dest OP src); AVX/AVX-512 the three-operand
-`VPxxx`. A scalar loop handles the last `n MOD lanes` elements.
+`VPxxx`. A scalar loop handles the last `n MOD lanes` elements unless the destination
+range is proven disjoint from both inputs, in which case [O0255](O0255-overlapping-vector-tail.md)
+uses an overlapping final full vector.
 
 ## Sample
 

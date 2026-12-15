@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (constant-trip packed INTEGER loops; verification pending CI) |
+| **Stage** | IR + native runtime emitter |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs` — `CanOverlapTail`; `Runtime/DosRuntime.Packed.cs` — `EmitPackedKernel`, `EmitPackedVector`; `Backend/RuntimeAbi.cs` |
+| **Tests** | `O0255OverlappingVectorTailTests` — kernel selection, scalar equivalence, sentinels, alias/check fallbacks |
 | **Related** | [O0146](O0146-vector-tail.md), [O0252](O0252-safe-overread-versioning.md) |
 | **Split from** | [O0146](O0146-vector-tail.md) |
 
@@ -65,3 +67,14 @@ The algorithm is derived from the range arithmetic above, independently of
 external implementation code. See also the
 [Highway SIMD tutorial](https://google.github.io/highway/en/master/tutorial.html)
 on reprocessing a final full vector for idempotent operations.
+
+## Implementation
+
+The IR selects a separate `_overlap` kernel only for in-bounds, non-aliasing
+ranges and a nonzero constant remainder. The runtime rewinds all three pointers
+by `width - 2 * remainder` after the ordinary vector loop, emits one final
+packed operation, then releases MMX state if needed. SSE2 uses explicit
+unaligned loads for both operands. The existing scalar-tail kernels (including
+checked preflight) are unchanged; the overlap family occupies its own runtime
+section so trimming can omit it independently. Variable-trip loops remain out
+of scope.
