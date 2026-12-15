@@ -81,26 +81,61 @@ public static class IrExtendedLegalization {
 
   private sealed class Lowerer(IrModule module, IrFunction function, int packedVectorBytes) {
     private readonly Dictionary<IrValue, IrValue> _cells = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<IrInstruction> _elided = new(ReferenceEqualityComparer.Instance);
     private int _nextSlot;
 
     public void Run() {
       var instructions = function.AllInstructions.ToArray();
       var entry = function.Entry!;
       this._nextSlot = entry.Phis.Count();
+      this.FindLocalBinaryBuffers();
       // Allocate every definition before rewriting: block storage order need not be dominance order.
       foreach (var instruction in instructions)
-        if (IrExtendedTypes.IsExtended(instruction.Type))
+        if (IrExtendedTypes.IsExtended(instruction.Type) && !this._cells.ContainsKey(instruction))
           this._cells[instruction] = this.NewCell(instruction.Type.Bits / 16);
 
       var phis = instructions.OfType<IrPhi>().Where(p => IrExtendedTypes.IsExtended(p.Type)).ToArray();
       this.LowerPhis(phis);
       var removed = new List<IrInstruction>();
       foreach (var instruction in instructions) {
-        if (instruction is IrPhi phi && this._cells.ContainsKey(phi) || this.Rewrite(instruction))
+        if (this._elided.Contains(instruction) || instruction is IrPhi phi && this._cells.ContainsKey(phi)
+            || this.Rewrite(instruction))
           removed.Add(instruction);
       }
       foreach (var instruction in removed)
         instruction.EraseFromParent();
+    }
+
+    // Source wide arithmetic already computes its operands into distinct word buffers.
+    // Forward only the adjacent, single-use load/load/op/store shape over ordinary local
+    // word allocas: no intervening write or call can invalidate either load's snapshot,
+    // and the destination is identical to or disjoint from each input, never partially aliased.
+    // Avoid allocating/copying three more INT512-sized cells for every source operator.
+    private void FindLocalBinaryBuffers() {
+      foreach (var block in function.Blocks) {
+        var instructions = block.Instructions;
+        for (var i = 0; i + 3 < instructions.Count; ++i) {
+          if (instructions[i] is not IrLoad left || instructions[i + 1] is not IrLoad right
+              || instructions[i + 2] is not IrBinary binary || instructions[i + 3] is not IrStore store
+              || !binary.Type.IsInteger || binary.Type.Bits <= 64
+              || binary.Op is not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul
+                or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor)
+              || !ReferenceEquals(binary.Lhs, left) || !ReferenceEquals(binary.Rhs, right)
+              || !ReferenceEquals(store.Value, binary)
+              || left.Users.Count != 1 || right.Users.Count != 1 || binary.Users.Count != 1
+              || left.Pointer is not IrAlloca { Allocated: var a } || a != IrType.I16
+              || right.Pointer is not IrAlloca { Allocated: var b } || b != IrType.I16
+              || store.Pointer is not IrAlloca { Allocated: var d } || d != IrType.I16)
+            continue;
+          this._cells[left] = left.Pointer;
+          this._cells[right] = right.Pointer;
+          this._cells[binary] = store.Pointer;
+          this._elided.Add(left);
+          this._elided.Add(right);
+          this._elided.Add(store);
+          i += 3;
+        }
+      }
     }
 
     private void LowerPhis(IReadOnlyList<IrPhi> phis) {
