@@ -134,7 +134,8 @@ public static class StringAllocationElimination {
 
   private static IrCall? UnaryUse(IrInstruction user, IrValue value, IrBasicBlock block)
     => user is IrCall { Callee: IrFunction { IsDeclaration: true }, ArgCount: 1 } call
-       && ReferenceEquals(call.Parent, block) && ReferenceEquals(call.GetOperand(1), value) ? call : null;
+       && call.Parent is { } parent && ReferenceEquals(parent.Parent, block.Parent)
+       && ReferenceEquals(call.GetOperand(1), value) ? call : null;
 
   private static bool IsScalarConsumer(IrCall call, bool isCharacter)
     => call.Callee is IrFunction callee && (callee.Name switch {
@@ -164,9 +165,9 @@ public static class StringAllocationElimination {
   }
 
   // A bounded tree proves both non-escape (one ownership use per node) and the absence of a
-  // byte observer. Restrict its lifetime to one block with no intervening heap observations.
+  // byte observer. Restrict its lifetime to a unique path with no intervening heap observations.
   private static bool TryEliminateFreshTree(IrCall consumer) {
-    if (consumer.Parent is not { Parent: not null } block
+    if (consumer.Parent is not { Parent: not null }
         || consumer.Callee is not IrFunction { IsDeclaration: true } observer || consumer.ArgCount != 1)
       return false;
     var name = observer.Name;
@@ -174,7 +175,7 @@ public static class StringAllocationElimination {
       return false;
     if (name == "rt_str_free" ? consumer.Type != IrType.Void : consumer.Type != IrType.I32)
       return false;
-    if (consumer.GetOperand(1) is not IrCall root)
+    if (consumer.GetOperand(1) is not IrCall { Parent: { Parent: not null } block } root)
       return false;
 
     var tree = new FreshTree(block);
@@ -189,7 +190,7 @@ public static class StringAllocationElimination {
       var lowByte = block.InsertBefore(new IrBinary(IrBinaryOp.And, code, IrBuilder.ConstI32(255)), root);
       consumer.ReplaceAllUsesWith(lowByte);
     } else if (name == _LEN)
-      consumer.ReplaceAllUsesWith(tree.EmitLength(consumer));
+      consumer.ReplaceAllUsesWith(tree.EmitLength(root));
 
     consumer.EraseFromParent();
     for (var i = tree.Producers.Count - 1; i >= 0; --i)
@@ -312,18 +313,27 @@ public static class StringAllocationElimination {
 
   private static bool IsUnobserved(IrBasicBlock block, IrCall consumer, List<IrCall> producers) {
     var remaining = new HashSet<IrCall>(producers, ReferenceEqualityComparer.Instance);
+    var visited = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
     var started = false;
-    foreach (var instruction in block.Instructions) {
-      if (ReferenceEquals(instruction, consumer))
-        return remaining.Count == 0;
-      if (instruction is IrCall call && remaining.Remove(call)) {
-        started = true;
-        continue;
+    while (visited.Add(block)) {
+      foreach (var instruction in block.Instructions) {
+        if (ReferenceEquals(instruction, consumer))
+          return remaining.Count == 0;
+        if (instruction is IrCall call && remaining.Remove(call)) {
+          started = true;
+          continue;
+        }
+        if (started && instruction is not (IrBr or IrCast or IrCmp or IrSelect or IrBinary {
+            Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor,
+            Type.IsInteger: true }))
+          return false;
       }
-      if (started && instruction is not (IrCast or IrCmp or IrSelect or IrBinary {
-          Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor,
-          Type.IsInteger: true }))
+      // A unique edge with a unique predecessor executes the next block exactly once whenever
+      // this one executes. No fork, external join or repeated block may change the lifetime.
+      if (block.Terminator is not IrBr { Target: var next }
+          || next.Predecessors.Count() != 1 || ReferenceEquals(next, next.Parent?.Entry))
         return false;
+      block = next;
     }
     return false;
   }
