@@ -179,4 +179,15 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+
+  [TestCase("AVX2", new byte[] { 0xC5, 0x85, 0x6F, 0x07 }, new byte[] { 0xC5, 0x86, 0x6F, 0x07 })]
+  [TestCase("AVX512", new byte[] { 0x62, 0xF1, 0x05, 0x40, 0x6F, 0x07 },
+    new byte[] { 0x62, 0xF1, 0x06, 0x40, 0x6F, 0x07 })]
+  public void Compile_GivenWidePackedLoop_ThenEmitsBothMoveVersions(string feature, byte[] aligned, byte[] unaligned) {
+    var image = Compile(Loop("$CPU 80586 " + feature + "\n$OPTIMIZE SPEED"));
+    Assert.Multiple(() => {
+      Assert.That(Count(image, aligned), Is.GreaterThan(0), "aligned load");
+      Assert.That(Count(image, unaligned), Is.GreaterThan(0), "unaligned load");
+    });
+  }
 }
