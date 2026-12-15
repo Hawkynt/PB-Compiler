@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -15,7 +17,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <list type="bullet">
 /// <item>the header holds only the counter's phi and its compare against a constant limit, entered from
 /// a single preheader with a constant start, and the body is one block that branches back;</item>
-/// <item>the body stores exactly once, loads at most twice, calls nothing, and computes nothing else
+/// <item>the body stores exactly once, loads at most twice (three for a coalesced multiply-add), calls nothing, and computes nothing else
 /// but the element offsets - so an overflow or bounds check, which is a branch, keeps the loop;</item>
 /// <item>every element address is a byte offset off an alloca or a global - near memory - that steps by
 /// exactly two bytes per iteration.</item>
@@ -168,18 +170,27 @@ public static class PackedLoopVectorization {
           && !ReferenceEquals(load, right) && !ReferenceEquals(load, addend))
         || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 })
       return null;
-    if (ElementAt(store.Pointer, counter, start) is not { } c
-        || ElementAt(left.Pointer, counter, start) is not { } a
-        || ElementAt(right.Pointer, counter, start) is not { } b)
-      return null;
+    Element c, a, b;
     Element? d = null;
     if (addend is not null) {
-      d = ElementAt(addend.Pointer, counter, start);
+      if (!IrLoopDependenceAnalysis.TryPackedWordStarts(function, header, out var starts)
+          || !starts.TryGetValue(store, out var destination) || !starts.TryGetValue(left, out var first)
+          || !starts.TryGetValue(right, out var second) || !starts.TryGetValue(addend, out var third))
+        return null;
+      c = new(destination.Root, destination.Offset);
+      a = new(first.Root, first.Offset);
+      b = new(second.Root, second.Offset);
+      d = new(third.Root, third.Offset);
       // A shifted access to the destination object may read a lane already written by a
       // previous scalar iteration. Only independent objects or the identical lane layout qualify.
-      if (d is null || !SameLanesOrIndependent(c, a) || !SameLanesOrIndependent(c, b)
-          || !SameLanesOrIndependent(c, d))
+      if (!SameLanesOrIndependent(c, a) || !SameLanesOrIndependent(c, b) || !SameLanesOrIndependent(c, d))
         return null;
+    } else {
+      if (ElementAt(store.Pointer, counter, start) is not { } destination
+          || ElementAt(left.Pointer, counter, start) is not { } first
+          || ElementAt(right.Pointer, counter, start) is not { } second)
+        return null;
+      (c, a, b) = (destination, first, second);
     }
     // the counter itself may be read after the loop, and nothing else from the header
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))

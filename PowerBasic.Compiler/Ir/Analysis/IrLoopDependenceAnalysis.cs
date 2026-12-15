@@ -167,6 +167,24 @@ public static class IrLoopDependenceAnalysis {
     return true;
   }
 
+  /// <summary>
+  /// Proves the first byte offset of every ordinary word access in a packed loop.
+  /// Unlike sampling the first few iterations, the affine proof covers the complete
+  /// counted domain, every intermediate's integer width and the underlying storage.
+  /// </summary>
+  internal static bool TryPackedWordStarts(IrFunction fn, IrBasicBlock header,
+      out Dictionary<IrInstruction, (IrValue Root, long Offset)> starts) {
+    starts = new(ReferenceEqualityComparer.Instance);
+    if (CountedLoop.Match(fn, header) is not { } loop || !TryFusionAddresses(fn, loop, out var addresses))
+      return false;
+    foreach (var (access, address) in addresses) {
+      if (address.Stride != 2 || address.Bytes != 2 || address.Root.Type.IsFarPointer)
+        return false;
+      starts.Add(access.Instruction, (address.Root, address.Constant));
+    }
+    return true;
+  }
+
   private static bool TryFusionAddresses(IrFunction fn, CountedLoop loop,
       out List<(IrLoopMemoryAccess Access, AffineAddress Address)> addresses) {
     addresses = [];

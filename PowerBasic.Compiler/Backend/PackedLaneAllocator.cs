@@ -38,11 +38,11 @@ internal static class PackedLaneAllocator {
     return new(available, first, right.Register, destructive);
   }
 
-  private static bool MatchesWidth(Reg register, int lanes) => register.Index() < 8 && lanes switch {
+  private static bool MatchesWidth(Reg register, int lanes) => register.Index() < 8 && (lanes switch {
     4 => register.IsMmx(),
     8 => register.IsXmm(),
     16 => register.IsYmm(),
     32 => register.IsZmm(),
     _ => false,
-  };
+  });
 }
