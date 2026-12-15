@@ -1,5 +1,8 @@
 namespace PowerBasic.Compiler.Emit;
 
+/// <summary>A duplicate suffix and its earlier surviving instruction boundary.</summary>
+internal readonly record struct TailMerge(int SurvivorBlockId, uint PrefixLength, uint SurvivorOffset);
+
 /// <summary>O0399: trade a cold taken branch for duplicate machine-block bytes.</summary>
 internal static class ProfileWeightedTailMerging {
 
@@ -7,7 +10,7 @@ internal static class ProfileWeightedTailMerging {
     if (source.Foreign || source.Fragments.Count == 0)
       return source;
 
-    var merges = new Dictionary<PostLinkBlockId, int>();
+    var merges = new Dictionary<PostLinkBlockId, TailMerge>();
     var layouts = new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal);
     foreach (var function in source.Fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
       var blocks = function.OrderBy(fragment => fragment.Offset).ToArray();
@@ -16,17 +19,23 @@ internal static class ProfileWeightedTailMerging {
       if (peak == 0)
         continue;
 
-      var survivors = new Dictionary<TailSignature, int>();
+      var survivors = new Dictionary<TailSignature, (int BlockId, uint Offset)>();
       foreach (var block in blocks) {
         if (!weights.TryGetValue(block.BlockId, out var heat) || heat > peak / 100)
           continue;
-        if (GetSignature(source, block) is not { } signature)
-          continue;
-        if (survivors.TryGetValue(signature, out var survivor)) {
-          if (!HasInteriorReference(source, block))
-            merges.Add(new(block.Function, block.BlockId), survivor);
-        } else
-          survivors.Add(signature, block.BlockId);
+        var signatures = GetSignatures(source, block);
+        var merged = false;
+        foreach (var (prefix, signature) in signatures) {
+          if (!survivors.TryGetValue(signature, out var survivor) || HasInteriorReference(source, block, prefix))
+            continue;
+          merges.Add(new(block.Function, block.BlockId), new(survivor.BlockId, prefix, survivor.Offset));
+          merged = true;
+          break; // longest eligible suffix first
+        }
+        // Never use a rewritten block as a survivor, even when its prefix was retained.
+        if (!merged)
+          foreach (var (prefix, signature) in signatures)
+            survivors.TryAdd(signature, (block.BlockId, prefix));
       }
       if (blocks.Any(block => merges.ContainsKey(new(block.Function, block.BlockId))))
         layouts.Add(function.Key, blocks.Select(block => block.BlockId).ToArray());
@@ -75,19 +84,48 @@ internal static class ProfileWeightedTailMerging {
   private sealed record TailSignature(string Bytes, string AbsoluteFixups, string RelativeFixups,
     PbuFragmentControlKind Control, int Target);
 
-  private static TailSignature? GetSignature(PbuFile source, PbuFragment block) {
+  private static List<(uint Prefix, TailSignature Signature)> GetSignatures(PbuFile source, PbuFragment block) {
+    var result = new List<(uint Prefix, TailSignature Signature)>();
     if (block.BlockId == 0 || block.BodyLength <= 3 || block.BodyLength > block.Length
         || (ulong)block.Offset + block.Length > (ulong)source.Code.Length)
-      return null;
+      return result;
 
-    var body = source.Code.AsSpan((int)block.Offset, (int)block.BodyLength).ToArray();
+    var body = source.Code.AsSpan((int)block.Offset, (int)block.BodyLength);
     if (block.Control == PbuFragmentControlKind.Preserve) {
       if (block.Successors.Count != 0 || block.BodyLength != block.Length
           || (body[^1] != 0xC3 && body[^3] != 0xC2))
-        return null;
+        return result;
     } else if (block.Control != PbuFragmentControlKind.Unconditional
         || block.Successors.Count != 1 || block.PrimaryTargetBlockId != block.Successors[0]
         || block.PrimaryTargetBlockId == block.BlockId)
+      return result;
+
+    // Block starts and relocation-described instructions are known boundaries, unlike an
+    // arbitrary matching byte suffix which might start in an immediate or a ModRM byte.
+    var starts = new SortedSet<uint> { block.Offset };
+    foreach (var fixup in source.RelativeFixups)
+      if (IsCandidate(fixup.InstructionOffset))
+        starts.Add(fixup.InstructionOffset);
+    foreach (var fixup in source.Fixups)
+      if (!fixup.InData && fixup.Kind == PbuFixupKind.ImportCall && fixup.Offset != 0
+          && IsCandidate(fixup.Offset - 1) && source.Code[(int)fixup.Offset - 1] == 0xE8)
+        starts.Add(fixup.Offset - 1);
+
+    foreach (var start in starts)
+      if (GetSignature(source, block, start) is { } signature)
+        result.Add((start - block.Offset, signature));
+    return result;
+
+    bool IsCandidate(uint offset) => offset > block.Offset && offset - block.Offset < block.BodyLength - 3;
+  }
+
+  private static TailSignature? GetSignature(PbuFile source, PbuFragment block, uint start) {
+    var length = block.BodyLength - (start - block.Offset);
+    var body = source.Code.AsSpan((int)start, (int)length).ToArray();
+    // Reject even a supposedly known boundary if another relocation straddles it.
+    if (source.Fixups.Any(fixup => !fixup.InData && (ulong)fixup.Offset + 1 == start)
+        || source.RelativeFixups.Any(fixup => fixup.InstructionOffset < start
+          && (ulong)fixup.InstructionOffset + fixup.EncodedLength > start))
       return null;
 
     var absolute = source.Fixups.Where(fixup => !fixup.InData && InBlock(fixup.Offset))
@@ -103,7 +141,7 @@ internal static class ProfileWeightedTailMerging {
         (PbuRelativeFixupKind.Conditional, 4 or 5) => 2,
         _ => 0,
       };
-      var offset = (int)(fixup.InstructionOffset - block.Offset);
+      var offset = (int)(fixup.InstructionOffset - start);
       if (operandLength == 0 || offset + fixup.EncodedLength > body.Length)
         return null;
       body.AsSpan(offset + fixup.EncodedLength - operandLength, operandLength).Clear();
@@ -112,28 +150,23 @@ internal static class ProfileWeightedTailMerging {
     // Absolute operands retain their original addends; PC-relative displacements are normalized,
     // but their exact target, kind and encoding are still part of the congruence key.
     var absoluteKey = string.Join("|", absolute.Select(fixup => fixup with {
-      Offset = fixup.Offset - block.Offset,
+      Offset = fixup.Offset - start,
     }));
     var relativeKey = string.Join("|", relatives.Select(fixup => fixup with {
-      InstructionOffset = fixup.InstructionOffset - block.Offset,
+      InstructionOffset = fixup.InstructionOffset - start,
     }));
     return new(Convert.ToHexString(body), absoluteKey, relativeKey, block.Control, block.PrimaryTargetBlockId);
 
-    bool InBlock(uint offset) => offset >= block.Offset && offset - block.Offset < block.Length;
-    bool InBody(uint offset) => offset >= block.Offset && offset - block.Offset < block.BodyLength;
+    bool InBlock(uint offset) => offset >= start && offset - block.Offset < block.Length;
+    bool InBody(uint offset) => offset >= start && offset - block.Offset < block.BodyLength;
   }
 
-  private static bool HasInteriorReference(PbuFile source, PbuFragment block) {
+  private static bool HasInteriorReference(PbuFile source, PbuFragment block, uint prefix) {
     if (source.Exports.Any(export => Inside(export.CodeOffset))
-        || source.RelativeFixups.Any(fixup => Inside(fixup.TargetOffset)
-          || (fixup.InstructionOffset < block.Offset
-            && (ulong)fixup.InstructionOffset + fixup.EncodedLength > block.Offset)))
+        || source.RelativeFixups.Any(fixup => Inside(fixup.TargetOffset)))
       return true;
 
     foreach (var fixup in source.Fixups) {
-      // A word relocation must not straddle the cut.
-      if (!fixup.InData && (ulong)fixup.Offset + 1 == block.Offset)
-        return true;
       if (fixup.Kind != PbuFixupKind.NearCode)
         continue;
       var image = fixup.InData ? source.Data : source.Code;
@@ -146,6 +179,9 @@ internal static class ProfileWeightedTailMerging {
     }
     return false;
 
-    bool Inside(uint offset) => offset > block.Offset && offset - block.Offset < block.Length;
+    // Whole-block sharing preserves the entry as a forwarding stub. A sub-block cut must not
+    // remove any independently addressable instruction, including the first shared instruction.
+    bool Inside(uint offset) => offset > block.Offset
+      && offset - block.Offset >= prefix && offset - block.Offset < block.Length;
   }
 }

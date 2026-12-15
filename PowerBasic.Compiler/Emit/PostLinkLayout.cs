@@ -258,10 +258,10 @@ public static class PostLinkLayoutPlanner {
 public static class PostLinkLayoutRewriter {
 
   public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts)
-    => Rewrite(source, layouts, new Dictionary<PostLinkBlockId, int>());
+    => Rewrite(source, layouts, new Dictionary<PostLinkBlockId, TailMerge>());
 
   internal static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
-      IReadOnlyDictionary<PostLinkBlockId, int> tailMerges) {
+      IReadOnlyDictionary<PostLinkBlockId, TailMerge> tailMerges) {
     ArgumentNullException.ThrowIfNull(source);
     ArgumentNullException.ThrowIfNull(layouts);
     if (layouts.Count == 0 || source.Fragments.Count == 0)
@@ -325,9 +325,11 @@ public static class PostLinkLayoutRewriter {
     map.SetNewEnd(checked((uint)output.Count));
 
     var removedTails = source.Fragments
-      .Where(fragment => tailMerges.ContainsKey(new(fragment.Function, fragment.BlockId))).ToArray();
-    bool IsRemovedTail(uint offset) => removedTails.Any(fragment =>
-      offset >= fragment.Offset && offset - fragment.Offset < fragment.Length);
+      .Where(fragment => tailMerges.ContainsKey(new(fragment.Function, fragment.BlockId)))
+      .Select(fragment => (Fragment: fragment,
+        Prefix: tailMerges[new(fragment.Function, fragment.BlockId)].PrefixLength)).ToArray();
+    bool IsRemovedTail(uint offset) => removedTails.Any(tail => offset >= tail.Fragment.Offset
+      && offset - tail.Fragment.Offset >= tail.Prefix && offset - tail.Fragment.Offset < tail.Fragment.Length);
 
     var result = CloneShell(source, output.ToArray());
     foreach (var export in source.Exports)
@@ -379,18 +381,18 @@ public static class PostLinkLayoutRewriter {
   }
 
   private static FunctionBuild BuildFunction(PbuFile source, FunctionRegion region,
-      IReadOnlyList<int> order, uint newRegionStart, IReadOnlyDictionary<PostLinkBlockId, int> tailMerges) {
+      IReadOnlyList<int> order, uint newRegionStart, IReadOnlyDictionary<PostLinkBlockId, TailMerge> tailMerges) {
     var byId = region.Fragments.ToDictionary(fragment => fragment.BlockId);
     var builds = order.Select(blockId => {
       var fragment = byId[blockId];
       if (tailMerges.TryGetValue(new(fragment.Function, blockId), out var survivor))
         fragment = fragment with {
-          BodyLength = 0,
+          BodyLength = survivor.PrefixLength,
           Control = PbuFragmentControlKind.Unconditional,
-          PrimaryTargetBlockId = survivor,
+          PrimaryTargetBlockId = survivor.SurvivorBlockId,
           SecondaryTargetBlockId = -1,
           Condition = 0,
-          Successors = [survivor],
+          Successors = [survivor.SurvivorBlockId],
         };
       return new FragmentBuild(fragment);
     }).ToArray();
@@ -401,7 +403,10 @@ public static class PostLinkLayoutRewriter {
 
     for (var index = 0; index < builds.Length; ++index) {
       var next = index + 1 < builds.Length ? builds[index + 1].Fragment.BlockId : -1;
-      builds[index].Control = ControlState.Create(builds[index].Fragment, next, allow386);
+      var fragment = builds[index].Fragment;
+      builds[index].Control = ControlState.Create(fragment, next, allow386);
+      if (tailMerges.TryGetValue(new(fragment.Function, fragment.BlockId), out var merge))
+        builds[index].Control.JumpTargetOffset = merge.SurvivorOffset;
     }
 
     for (;;) {
@@ -472,7 +477,7 @@ public static class PostLinkLayoutRewriter {
       var currentTotal = state.TotalLength;
       var candidateTotal = currentTotal - state.JumpLength + 2;
       var target = AdjustedTarget(builds, physicalIndex, sourceIndex, state.JumpTarget,
-        candidateTotal - oldTotal);
+        candidateTotal - oldTotal) + state.JumpTargetOffset;
       var branchStart = checked((long)build.Start + build.Fragment.BodyLength + (uint)beforeJump);
       if (FitsSByte(target - (branchStart + 2))) {
         state.JumpLength = 2;
@@ -505,7 +510,7 @@ public static class PostLinkLayoutRewriter {
       cursor += (uint)state.ConditionalLength;
     }
     if (state.JumpLength > 0) {
-      var target = builds[physicalIndex[state.JumpTarget]].Start;
+      var target = checked(builds[physicalIndex[state.JumpTarget]].Start + state.JumpTargetOffset);
       EmitJump(output, cursor, state.JumpLength, target);
       relativeFixups.Add(new(cursor, checked((byte)state.JumpLength), PbuRelativeFixupKind.Jump, 0, target));
     }
@@ -677,6 +682,7 @@ public static class PostLinkLayoutRewriter {
     public byte ConditionalCondition { get; private init; }
     public int JumpLength { get; set; }
     public int JumpTarget { get; private init; } = -1;
+    public uint JumpTargetOffset { get; set; }
     public int TotalLength => this.ConditionalLength + this.JumpLength;
 
     public static ControlState Create(PbuFragment fragment, int nextBlockId, bool allow386) {
