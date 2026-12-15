@@ -25,7 +25,11 @@ public static class LoopVersioning {
   private sealed record LinearForm(
     long CounterCoefficient,
     long Constant,
-    IReadOnlyList<LinearTerm> Terms);
+    IReadOnlyList<LinearTerm> Terms) {
+    public IReadOnlyList<WidthProof> Widths { get; init; } = [];
+  }
+
+  private sealed record WidthProof(LinearForm Expression, IrType Type);
 
   private sealed record Bound(BoundKind Kind, LinearForm Index, IrValue Value);
 
@@ -369,7 +373,7 @@ public static class LoopVersioning {
                        && binary.Type.IsInteger
                        && binary.Type.Signed
                        && binary.Type.Bits is > 1 and <= 32
-                       && DependsOn(condition, binary))
+                       && IsSignedOverflowPredicate(condition, binary))
       .ToList();
     if (candidates.Count != 1)
       return false;
@@ -385,21 +389,32 @@ public static class LoopVersioning {
     return true;
   }
 
-  private static bool DependsOn(IrValue value, IrValue needle) {
-    var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
-    var stack = new Stack<IrValue>();
-    stack.Push(value);
-    while (stack.Count > 0) {
-      var current = stack.Pop();
-      if (ReferenceEquals(current, needle))
-        return true;
-      if (!seen.Add(current) || current is not IrInstruction instruction)
-        continue;
-      foreach (var operand in instruction.Operands)
-        stack.Push(operand);
+  // Match CheckedArithmetic's sign rule, not just any condition that uses the result.
+  private static bool IsSignedOverflowPredicate(IrValue condition, IrBinary operation) {
+    if (condition is not IrCmp { Pred: IrCmpPred.Slt, IsSourceCondition: false,
+          Lhs: IrBinary { Op: IrBinaryOp.And } signs, Rhs: IrConstantInt { IsZero: true } })
+      return false;
+    return Matches(signs.Lhs, signs.Rhs) || Matches(signs.Rhs, signs.Lhs);
+
+    bool Matches(IrValue interesting, IrValue moved) {
+      if (!IsXorOf(moved, operation, operation.Lhs))
+        return false;
+      if (operation.Op == IrBinaryOp.Sub)
+        return IsXorOf(interesting, operation.Lhs, operation.Rhs);
+      if (interesting is not IrBinary { Op: IrBinaryOp.Xor } complement)
+        return false;
+      return IsAllOnes(complement.Lhs) && IsXorOf(complement.Rhs, operation.Lhs, operation.Rhs)
+             || IsAllOnes(complement.Rhs) && IsXorOf(complement.Lhs, operation.Lhs, operation.Rhs);
     }
-    return false;
   }
+
+  private static bool IsXorOf(IrValue value, IrValue left, IrValue right)
+    => value is IrBinary { Op: IrBinaryOp.Xor } xor
+       && (ReferenceEquals(xor.Lhs, left) && ReferenceEquals(xor.Rhs, right)
+           || ReferenceEquals(xor.Rhs, left) && ReferenceEquals(xor.Lhs, right));
+
+  private static bool IsAllOnes(IrValue value)
+    => value is IrConstantInt constant && Signed(constant) == -1;
 
   private static bool TryLinear(
       IrValue value,
@@ -421,6 +436,12 @@ public static class LoopVersioning {
       return true;
     }
 
+    // An invariant has already been evaluated at its native width before the guard.
+    if (Invariant(value, region)) {
+      form = new(0, 0, [new(value, 1)]);
+      return CanEvaluateWide(form, counter.Type);
+    }
+
     if (value is IrCast { Op: IrCastOp.SExt } widening
         && widening.Type.Bits <= 32
         && TryLinear(widening.Value, counter, region, out var widened)) {
@@ -432,25 +453,28 @@ public static class LoopVersioning {
         && TryLinear(binary.Lhs, counter, region, out var left)
         && TryLinear(binary.Rhs, counter, region, out var right)
         && TryCombine(left, right, binary.Op == IrBinaryOp.Add ? 1 : -1, out form))
-      return CanEvaluateWide(form, counter.Type);
+      return RequireWidth(ref form, binary.Type, counter.Type);
 
     if (value is IrBinary { Op: IrBinaryOp.Mul } multiply) {
       if (multiply.Lhs is IrConstantInt leftConstant
           && TryLinear(multiply.Rhs, counter, region, out var rightLinear)
           && TryScale(rightLinear, Signed(leftConstant), out form))
-        return CanEvaluateWide(form, counter.Type);
+        return RequireWidth(ref form, multiply.Type, counter.Type);
       if (multiply.Rhs is IrConstantInt rightConstant
           && TryLinear(multiply.Lhs, counter, region, out var leftLinear)
           && TryScale(leftLinear, Signed(rightConstant), out form))
-        return CanEvaluateWide(form, counter.Type);
-    }
-
-    if (Invariant(value, region)) {
-      form = new(0, 0, [new(value, 1)]);
-      return CanEvaluateWide(form, counter.Type);
+        return RequireWidth(ref form, multiply.Type, counter.Type);
     }
 
     return false;
+  }
+
+  private static bool RequireWidth(ref LinearForm form, IrType type, IrType counterType) {
+    if (!CanEvaluateWide(form, counterType))
+      return false;
+    // Keep every original operation's signed range, even if a later subtraction cancels it.
+    form = form with { Widths = [.. form.Widths, new(form, type)] };
+    return true;
   }
 
   private static bool TryCombine(LinearForm left, LinearForm right, long rightSign, out LinearForm result) {
@@ -462,7 +486,9 @@ public static class LoopVersioning {
       result = new(
         checked(left.CounterCoefficient + checked(right.CounterCoefficient * rightSign)),
         checked(left.Constant + checked(right.Constant * rightSign)),
-        terms.Where(pair => pair.Value != 0).Select(pair => new LinearTerm(pair.Key, pair.Value)).ToList());
+        terms.Where(pair => pair.Value != 0).Select(pair => new LinearTerm(pair.Key, pair.Value)).ToList()) {
+        Widths = [.. left.Widths, .. right.Widths],
+      };
       return true;
     } catch (OverflowException) {
       return false;
@@ -480,7 +506,9 @@ public static class LoopVersioning {
       result = new(
         checked(value.CounterCoefficient * scale),
         checked(value.Constant * scale),
-        value.Terms.Select(term => new LinearTerm(term.Value, checked(term.Coefficient * scale))).ToList());
+        value.Terms.Select(term => new LinearTerm(term.Value, checked(term.Coefficient * scale))).ToList()) {
+        Widths = value.Widths,
+      };
       return true;
     } catch (OverflowException) {
       return false;
@@ -622,6 +650,12 @@ public static class LoopVersioning {
   /// the pass-manager fixpoint.
   /// </summary>
   private static bool FastPathCanRun(Loop loop) {
+    foreach (var proof in WidthProofs(loop))
+      foreach (var endpoint in new[] { loop.Initial, loop.Limit })
+        if (TryEvaluateLinearConstant(proof.Expression, endpoint, out var value)
+            && (value < SignedMin(proof.Type.Bits) || value > SignedMax(proof.Type.Bits)))
+          return false;
+
     foreach (var check in loop.BoundsChecks)
       foreach (var bound in check.Bounds)
         foreach (var endpoint in new[] { loop.Initial, loop.Limit })
@@ -753,8 +787,24 @@ public static class LoopVersioning {
         }
   }
 
+  private static IEnumerable<WidthProof> WidthProofs(Loop loop) {
+    var forms = loop.BoundsChecks.SelectMany(check => check.Bounds.Select(bound => bound.Index))
+      .Concat(loop.OverflowChecks.Select(check => check.Expression));
+    if (loop.Memory is { } memory)
+      forms = forms.Concat(memory.Roots.SelectMany(root => root.Accesses.Select(access => access.Offset)));
+    return forms.SelectMany(form => form.Widths).Distinct();
+  }
+
   private static IrValue BuildGuard(Loop loop, IrInstruction anchor) {
     var conditions = new List<IrValue>();
+    foreach (var proof in WidthProofs(loop))
+      foreach (var endpoint in new[] { loop.Initial, loop.Limit }) {
+        var value = BuildLinear(loop.Preheader, anchor, proof.Expression, endpoint);
+        var min = new IrConstantInt(IrType.I64, SignedMin(proof.Type.Bits));
+        var max = new IrConstantInt(IrType.I64, SignedMax(proof.Type.Bits));
+        conditions.Add(loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sge, value, min), anchor));
+        conditions.Add(loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, value, max), anchor));
+      }
 
     foreach (var check in loop.BoundsChecks)
       foreach (var bound in check.Bounds) {
