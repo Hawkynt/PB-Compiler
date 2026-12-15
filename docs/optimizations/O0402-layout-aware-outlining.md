@@ -4,6 +4,8 @@
 |---|---|
 | **Status** | ⬜ Planned |
 | **Stage** | Whole-program |
+| **Source** | [`LayoutAwareOutlining`](../../PowerBasic.Compiler/Ir/Passes/LayoutAwareOutlining.cs), [`ColdCodeOutlining`](../../PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs) |
+| **Tests** | [`LayoutAwareOutliningTests`](../../PowerBasic.Compiler.Tests/Ir/LayoutAwareOutliningTests.cs) |
 | **Related** | [O0275](O0275-cold-code-outlining.md), [O0400](O0400-page-boundary-outlining.md), [O0401](O0401-layout-aware-inlining.md) |
 
 ## The idea
@@ -81,3 +83,13 @@ Reference: [LLVM Machine Function Splitter RFC](https://lists.llvm.org/pipermail
 describes the instruction-cache motivation for moving cold blocks out of hot
 functions. The PB implementation uses its existing extraction mechanism;
 no LLVM implementation code is reused.
+
+## Implementation status
+
+The fit predicate and its integration with the existing safe extraction pass
+are implemented for consumers supplying current layout predictions. Ordinary
+O0275 behavior is unchanged. The production compiler does not yet supply
+those predictions: the final byte layout is produced after the SSA extraction
+stage and there is no feedback from that stage to this pass. O0402 therefore
+remains planned until a production consumer and end-to-end verification are
+in place.
