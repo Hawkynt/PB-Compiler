@@ -13,7 +13,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// recognised shape is deliberately narrow, and every uncertainty keeps the loop:
 /// </para>
 /// <list type="bullet">
-/// <item>the header holds only the counter's phi and its compare against a constant limit, entered from
+/// <item>the header holds only the counter's phi and its compare against an invariant limit, entered from
 /// a single preheader with a constant start, and the body is one block that branches back;</item>
 /// <item>the body stores exactly once, loads at most twice, calls nothing, and computes nothing else
 /// but the element offsets - so an overflow or bounds check, which is a branch, keeps the loop;</item>
@@ -59,7 +59,11 @@ public static class PackedLoopVectorization {
   private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
     if (MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
-    if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
+    if (Match(function, header, lanes) is not { } loop)
+      return false;
+    if (loop.Tail is { } tail)
+      return RewriteRuntime(module, function, header, loop, tail);
+    if (loop.Trip < Math.Max(MinimumTrip, lanes))
       return false;
 
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
@@ -100,15 +104,17 @@ public static class PackedLoopVectorization {
   private sealed record Element(IrValue Base, long Offset);
 
   private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
-    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B);
+    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B, RuntimeTail? Tail);
 
-  private static Loop? Match(IrFunction function, IrBasicBlock header) {
+  private sealed record RuntimeTail(IrValue Limit, long Start, long MinimumLimit, long MaximumLimit, bool Inclusive);
+
+  private static Loop? Match(IrFunction function, IrBasicBlock header, int lanes) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
         || header.Instructions.Count != 3
         || header.Instructions[0] is not IrPhi counter || !ReferenceEquals(header.Instructions[1], compare)
         || counter.Type is not { IsInteger: true, Bits: 16 }
-        || !ReferenceEquals(compare.Lhs, counter) || compare.Rhs is not IrConstantInt { Value: var limit }
-        || compare.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt))
+        || !ReferenceEquals(compare.Lhs, counter) || ReferenceEquals(compare.Rhs, counter)
+        || compare.Rhs.Type != counter.Type || compare.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt))
       return null;
     var body = branch.IfTrue;
     var exit = branch.IfFalse;
@@ -129,12 +135,15 @@ public static class PackedLoopVectorization {
 
     // the trip, in the loop's own signed 16-bit arithmetic; a limit at the top of the range would make
     // the BASIC loop wrap rather than end, and that is not this pass's to reason about
-    var last = compare.Pred == IrCmpPred.Sle ? limit : limit - 1;
-    if (last >= short.MaxValue)
-      return null;
-    var trip = last - start + 1;
-    if (trip <= 0 || trip > short.MaxValue)
-      return null;
+    var inclusive = compare.Pred == IrCmpPred.Sle;
+    var isRuntime = compare.Rhs is not IrConstantInt;
+    long last = 0, trip = 0;
+    if (compare.Rhs is IrConstantInt constant) {
+      last = inclusive ? constant.Value : constant.Value - 1;
+      trip = last - start + 1;
+      if (last >= short.MaxValue || trip <= 0 || trip > short.MaxValue)
+        return null;
+    }
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
     var stores = body.Instructions.OfType<IrStore>().ToList();
@@ -155,15 +164,77 @@ public static class PackedLoopVectorization {
     if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
         || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 })
       return null;
-    if (ElementAt(store.Pointer, counter, start) is not { } c
-        || ElementAt(left.Pointer, counter, start) is not { } a
-        || ElementAt(right.Pointer, counter, start) is not { } b)
+    if (ElementAt(store.Pointer, counter, start, isRuntime) is not { } c
+        || ElementAt(left.Pointer, counter, start, isRuntime) is not { } a
+        || ElementAt(right.Pointer, counter, start, isRuntime) is not { } b)
       return null;
     // the counter itself may be read after the loop, and nothing else from the header
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
 
-    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b);
+    var tail = isRuntime ? PlanRuntime(compare.Rhs, start, inclusive, lanes, c, a, b) : null;
+    if (isRuntime && tail is null)
+      return null;
+    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, tail);
+  }
+
+  /// <summary>O0146: bound the entire access range and count before making a packed call.</summary>
+  private static RuntimeTail? PlanRuntime(IrValue limit, long start, bool inclusive, int lanes,
+      Element c, Element a, Element b) {
+    if (limit.Type != IrType.I16 || start is < short.MinValue or > short.MaxValue
+        || (ReferenceEquals(c.Base, a.Base) && c.Offset != a.Offset)
+        || (ReferenceEquals(c.Base, b.Base) && c.Offset != b.Offset))
+      return null;
+
+    var capacity = Math.Min(Capacity(c), Math.Min(Capacity(a), Capacity(b)));
+    var maxTrip = Math.Min(short.MaxValue, capacity);
+    var adjustment = inclusive ? 1 : 0;
+    var minimum = start + Math.Max(MinimumTrip, lanes) - adjustment;
+    var maximum = Math.Min(short.MaxValue - adjustment, start + maxTrip - adjustment);
+    return minimum <= maximum ? new(limit, start, minimum, maximum, inclusive) : null;
+  }
+
+  private static long Capacity(Element element) {
+    var count = element.Base switch {
+      IrAlloca { Allocated: { IsInteger: true, Bits: 16 } } slot => slot.Count,
+      IrGlobalVariable { ValueType: { IsInteger: true, Bits: 16 } } global => global.Count,
+      _ => 0,
+    };
+    return element.Offset < 0 || element.Offset % 2 != 0
+      ? 0
+      : Math.Max(0, Math.Min(count, 32768L) - element.Offset / 2);
+  }
+
+  /// <summary>
+  /// The scalar loop is still the fallback. The packed path enters its header with the final
+  /// counter, so the existing comparison exits immediately and all original SSA users see NEXT's value.
+  /// </summary>
+  private static bool RewriteRuntime(IrModule module, IrFunction function, IrBasicBlock header,
+      Loop loop, RuntimeTail tail) {
+    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
+      [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
+       new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
+    var preheader = loop.Preheader;
+    var jump = preheader.Terminator!;
+    var lower = preheader.InsertBefore(new IrCmp(IrCmpPred.Sge, tail.Limit,
+      new IrConstantInt(IrType.I16, tail.MinimumLimit)), jump);
+    var upper = preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, tail.Limit,
+      new IrConstantInt(IrType.I16, tail.MaximumLimit)), jump);
+    var safe = preheader.InsertBefore(new IrBinary(IrBinaryOp.And, lower, upper), jump);
+
+    var fast = function.CreateBlock($"packed.tail.{header.Label}");
+    IrValue Start(Element element)
+      => fast.Append(new IrGep(element.Base, new IrConstantInt(IrType.I32, element.Offset)));
+    var end = tail.Inclusive
+      ? fast.Append(new IrBinary(IrBinaryOp.Add, tail.Limit, new IrConstantInt(IrType.I16, 1)))
+      : tail.Limit;
+    var count = fast.Append(new IrBinary(IrBinaryOp.Sub, end, new IrConstantInt(IrType.I16, tail.Start)));
+    fast.Append(new IrCall(IrType.Void, kernel, [Start(loop.C), Start(loop.A), Start(loop.B), count]));
+    fast.Append(new IrBr(header));
+    loop.Counter.AddIncoming(end, fast);
+    jump.EraseFromParent();
+    preheader.Append(new IrCondBr(safe, fast, header));
+    return true;
   }
 
   private sealed record CheckedLoop(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Exit,
@@ -297,16 +368,52 @@ public static class PackedLoopVectorization {
   /// The base and first byte offset of an element address that steps two bytes per iteration: a
   /// byte-offset GEP off an alloca or a global whose offset is an affine function of the counter.
   /// </summary>
-  private static Element? ElementAt(IrValue pointer, IrPhi counter, long start) {
+  private static Element? ElementAt(IrValue pointer, IrPhi counter, long start, bool isRuntime = false) {
     if (pointer is not IrGep { ElementType: null } gep || gep.BasePtr is not (IrAlloca or IrGlobalVariable)
         || gep.BasePtr.Type.IsFarPointer)
       return null;
+    if (isRuntime)
+      return RuntimeAffine(gep.ByteOffset, counter) is { Scale: 2 } affine
+        ? new(gep.BasePtr, affine.Scale * start + affine.Bias)
+        : null;
     if (Evaluate(gep.ByteOffset, counter, start) is not { } first
         || Evaluate(gep.ByteOffset, counter, start + 1) is not { } second
         || Evaluate(gep.ByteOffset, counter, start + 2) is not { } third
         || second - first != 2 || third - second != 2)
       return null;
     return new(gep.BasePtr, first);
+  }
+
+  /// <summary>
+  /// An exact affine byte offset over the signed word counter. Unlike sampling three points,
+  /// this proves the stride for every runtime count, rejecting narrowing and intermediate wrap.
+  /// </summary>
+  private static (long Scale, long Bias)? RuntimeAffine(IrValue value, IrPhi counter) {
+    if (value.Type != IrType.I32)
+      return null;
+    if (value is IrCast { Op: IrCastOp.SExt } cast && ReferenceEquals(cast.Value, counter))
+      return (1, 0);
+    if (value is IrConstantInt constant)
+      return (0, unchecked((int)constant.ZeroExtended));
+    if (value is not IrBinary binary || RuntimeAffine(binary.Lhs, counter) is not { } l
+        || RuntimeAffine(binary.Rhs, counter) is not { } r)
+      return null;
+    (long Scale, long Bias)? form = binary.Op switch {
+      IrBinaryOp.Add => (l.Scale + r.Scale, l.Bias + r.Bias),
+      IrBinaryOp.Sub => (l.Scale - r.Scale, l.Bias - r.Bias),
+      IrBinaryOp.Mul when r.Scale == 0 => (l.Scale * r.Bias, l.Bias * r.Bias),
+      IrBinaryOp.Mul when l.Scale == 0 => (r.Scale * l.Bias, r.Bias * l.Bias),
+      IrBinaryOp.Shl when r.Scale == 0 && r.Bias is >= 0 and < 31
+        => (l.Scale << (int)r.Bias, l.Bias << (int)r.Bias),
+      _ => null,
+    };
+    if (form is not { } f)
+      return null;
+    var first = (Int128)f.Scale * short.MinValue + f.Bias;
+    var last = (Int128)f.Scale * short.MaxValue + f.Bias;
+    return first is >= int.MinValue and <= int.MaxValue && last is >= int.MinValue and <= int.MaxValue
+      ? f
+      : null;
   }
 
   /// <summary>The value of a pure offset expression at a given counter value, or null when it is not one.</summary>
