@@ -68,7 +68,8 @@ public static class LoopInterchange {
     IrValue Root,
     long OuterStride,
     long InnerStride,
-    int Bytes);
+    int Bytes,
+    Affine2 Offset);
 
   /// <summary>Interchanges all profitable canonical nests in <paramref name="fn"/>; returns the number changed.</summary>
   public static int Run(IrFunction fn) {
@@ -99,7 +100,7 @@ public static class LoopInterchange {
     // Require distinct global objects for different sites involving a write. Same-iteration
     // disjointness alone is not sufficient for concurrent iterations.
     foreach (var first in nest.Accesses) {
-      if (first.Address.Root is not IrGlobalVariable)
+      if (!IsWithinGlobal(first, nest))
         return null;
       foreach (var second in nest.Accesses)
         if (!ReferenceEquals(first, second) && (first.Writes || second.Writes)
@@ -136,6 +137,27 @@ public static class LoopInterchange {
       Signed(nest.OuterCounter.Start), nest.OuterCounter.Step,
       Signed(nest.InnerCounter.Start), nest.InnerCounter.Step,
       nest.OuterCounter.Final, nest.InnerCounter.Final, nest.InnerExitCarriers);
+  }
+
+  private static bool IsWithinGlobal(MemoryAccess access, Nest nest) {
+    if (access.Address.Root is not IrGlobalVariable global
+        || IrAliasAnalysis.StorageBytes(global.ValueType) is not { } elementBytes
+        || (access.Writes && global.Bytes is not null))
+      return false;
+
+    // The affine proof includes the final counter for wrap safety, but the memory access executes
+    // only before NEXT. Bound the actual iteration rectangle against the known global allocation.
+    var outer = IterationRange(nest.OuterCounter);
+    var inner = IterationRange(nest.InnerCounter);
+    var size = global.Bytes is { } bytes ? bytes.LongLength : (long)global.Count * elementBytes;
+    return TryRange(access.Address.Offset, outer, inner, out var minimum, out var maximum)
+      && minimum >= 0 && maximum <= size - access.Address.Bytes;
+  }
+
+  private static CounterInfo IterationRange(CounterInfo counter) {
+    var first = Signed(counter.Start);
+    var last = Signed(counter.Final) - counter.Step;
+    return counter with { Minimum = Math.Min(first, last), Maximum = Math.Max(first, last) };
   }
 
   private static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader) {
@@ -368,7 +390,7 @@ public static class LoopInterchange {
       address = new(root,
         checked(total.Outer * outerCounter.Step),
         checked(total.Inner * innerCounter.Step),
-        bytes);
+        bytes, total);
       return true;
     } catch (OverflowException) {
       return false;
