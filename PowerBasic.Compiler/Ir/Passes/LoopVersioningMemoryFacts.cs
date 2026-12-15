@@ -29,8 +29,9 @@ public static class LoopVersioningMemoryFacts {
          && this._edges.Any(edge => ReferenceEquals(edge.Block, block))
          && ReferenceEquals(this._entry.Terminator, this._chooser)
          && ReferenceEquals(this._chooser.IfTrue, this._fast)
-         && dominators?.EdgeDominates(this._entry, this._fast, block) == true
-         && dominators.EdgeDominates(this._fast, this._body, block)
+         && dominators is { } dom
+         && dom.EdgeDominates(this._entry, this._fast, block)
+         && dom.EdgeDominates(this._fast, this._body, block)
          && this._proof.IsValid()
          && this._edges.All(edge => edge.Predecessors.SequenceEqual(edge.Block.Predecessors)
                                     && edge.Successors.SequenceEqual(edge.Block.Successors));
@@ -103,10 +104,10 @@ public static class LoopVersioningMemoryFacts {
   }
 
   internal static bool AreDisjoint(IrInstruction first, IrInstruction second, IrDominators? dominators) {
-    var left = ValidFacts(first, dominators);
-    var right = ValidFacts(second, dominators);
-    return left is not null && right is not null && ReferenceEquals(left.Scope, right.Scope)
-           && left.Group != right.Group;
+    if (ValidFacts(first, dominators) is not { Group: > 0 } left)
+      return false;
+    return ValidFacts(second, dominators) is { Group: > 0 } right
+           && ReferenceEquals(left.Scope, right.Scope) && left.Group != right.Group;
   }
 
   internal static void Set(IrInstruction instruction, Scope scope, int group, int alignment) {
