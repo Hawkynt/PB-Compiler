@@ -197,6 +197,66 @@ public sealed class DeadFieldEliminationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void GivenPrivateStaticAndLocalRecords_WhenGlobalLayoutIsOwned_ThenBothShrink(bool ownsLayout) {
+    var source = _RECORD + "\n" + """
+      DECLARE SUB Tick()
+      DIM p AS Particle
+      p.x = 2
+      p.debugId = 15
+      PRINT p.x
+      CALL Tick
+      CALL Tick
+      SUB Tick()
+        STATIC q AS Particle
+        q.debugId = 9
+        q.y = q.y + 1
+        PRINT q.y
+      END SUB
+      """;
+    var module = IrLowering.TryLowerModule(Bind(source, Dialect.Pb36), flatArrayDescriptors: true, out var why);
+    Assert.That(module, Is.Not.Null, why);
+    Assert.That(module!.ProcedureLoweringDeclines, Is.Empty);
+    module.OwnsGlobalStorageLayout = ownsLayout;
+    // Even owning the call ABI is insufficient to change independently laid-out static storage.
+    module.OwnsProcedureAbi = true;
+    var global = module.Globals.Single(g => g.Name.StartsWith("static.", StringComparison.OrdinalIgnoreCase));
+    Assert.That(global.Count, Is.EqualTo(8));
+
+    Assert.That(DeadFieldElimination.Run(module), Is.EqualTo(ownsLayout ? 1 : 0));
+    Assert.That(Slot(module, "p").Count, Is.EqualTo(ownsLayout ? 4 : 8));
+    Assert.That(module.FindGlobal(global.Name)!.Count, Is.EqualTo(ownsLayout ? 4 : 8));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void GivenPrivateStaticArray_WhenGlobalLayoutIsOwned_ThenItsStrideShrinks() {
+    var source = _RECORD + "\n" + """
+      DECLARE SUB Tick()
+      CALL Tick
+      SUB Tick()
+        STATIC q(1 TO 10) AS Particle
+        q(2).debugId = 9
+        q(3).y = q(3).y + 1
+        PRINT q(3).y
+      END SUB
+      """;
+    var module = IrLowering.TryLowerModule(Bind(source, Dialect.Pb36), flatArrayDescriptors: true, out var why);
+    Assert.That(module, Is.Not.Null, why);
+    Assert.That(module!.ProcedureLoweringDeclines, Is.Empty);
+    module.OwnsGlobalStorageLayout = true;
+    var global = module.Globals.Single(g => g.Name.StartsWith("static.", StringComparison.OrdinalIgnoreCase));
+    Assert.That(global.Count, Is.EqualTo(80));
+
+    Assert.That(DeadFieldElimination.Run(module), Is.EqualTo(1));
+    var compact = module.FindGlobal(global.Name)!;
+    Assert.That(compact.Count, Is.EqualTo(20));
+    Assert.That(compact.Users.OfType<IrGep>().All(g =>
+      g.ByteOffset is IrBinary { Op: IrBinaryOp.Mul, Rhs: IrConstantInt { Value: 2 } }), Is.True);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   [TestCase(Dialect.Pb30)]
   [TestCase(Dialect.Pb31)]
   [TestCase(Dialect.Pb32)]
