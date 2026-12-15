@@ -554,6 +554,23 @@ public sealed class PlanarGraphicsDosBoxTests {
     Assert.That(Run(source, optimize), Is.EqualTo(new[] { 9, 9, 9, 0, 0, 60, 60 }));
   }
 
+  [TestCase(13, true)]
+  [TestCase(12, false)]
+  public void Circle_GivenNegativeArcAngles_ThenDrawsOnlyRequestedRadii(int mode, bool optimize) {
+    var source = $"""
+      SCREEN {mode}
+      CIRCLE (60,60),20,9,-.0001,-1.5707963,.5
+      CIRCLE (120,60),20,7,0,-1.5707963,.5
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(60,60);POINT(70,60);POINT(60,55);POINT(40,60);POINT(60,65)
+      PRINT #1,POINT(120,60);POINT(130,60);POINT(120,55);POINT(140,60)
+      PRINT #1,POINT(0);POINT(1)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize), Is.EqualTo(new[] { 9, 9, 9, 0, 0, 7, 0, 7, 7, 120, 60 }));
+  }
+
   [TestCase(13, false)]
   [TestCase(12, true)]
   public void Window_GivenRealCoordinates_WhenMapping_ThenUsesViewportAndAxisDirection(int mode, bool isOptimized) {
