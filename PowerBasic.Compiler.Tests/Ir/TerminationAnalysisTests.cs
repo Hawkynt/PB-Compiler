@@ -6,9 +6,12 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class TerminationAnalysisTests {
 
-  [TestCase(true)]
-  [TestCase(false)]
-  public void CountedLoop_GivenCounterProgressOrStasis_ThenOnlyProgressIsProven(bool progresses) {
+  [TestCase(0, 10, 1, true)]
+  [TestCase(10, 10, 1, true)]
+  [TestCase(0, 10, 0, false)]
+  [TestCase(32766, 32767, 2, false)]
+  public void CountedLoop_GivenFiniteOrCyclingCounter_ThenOnlyFiniteCountIsProven(
+      int start, int limit, int step, bool terminates) {
     var module = new IrModule("t");
     var fn = module.AddFunction(new IrFunction("Count", IrType.Void));
     var entry = fn.CreateBlock("entry");
@@ -17,18 +20,18 @@ public sealed class TerminationAnalysisTests {
     var exit = fn.CreateBlock("exit");
     entry.Append(new IrBr(header));
     var counter = header.Append(new IrPhi(IrType.I16));
-    counter.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
-    var test = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, 10)));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, start), entry);
+    var test = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, limit)));
     header.Append(new IrCondBr(test, body, exit));
     var next = body.Append(new IrBinary(IrBinaryOp.Add, counter,
-      new IrConstantInt(IrType.I16, progresses ? 1 : 0)));
+      new IrConstantInt(IrType.I16, step)));
     counter.AddIncoming(next, body);
     body.Append(new IrBr(header));
     exit.Append(new IrRet());
 
     var summary = FunctionSummaries.Compute(module).For(fn);
-    Assert.That(summary.MustTerminate, Is.EqualTo(progresses));
-    Assert.That(summary.CanDiscard, Is.EqualTo(progresses));
+    Assert.That(summary.MustTerminate, Is.EqualTo(terminates));
+    Assert.That(summary.CanDiscard, Is.EqualTo(terminates));
   }
 
   [Test]
@@ -57,9 +60,11 @@ public sealed class TerminationAnalysisTests {
     Assert.That(outer.Parent, Is.Not.Null);
   }
 
-  [TestCase(true)]
-  [TestCase(false)]
-  public void Recursion_GivenGuardedDecreaseOrIncrease_ThenOnlyDecreaseIsProven(bool decreases) {
+  [TestCase(true, false, true)]
+  [TestCase(false, false, false)]
+  [TestCase(true, true, false)]
+  public void Recursion_GivenGuardedOrUnrestrictedStep_ThenOnlyGuardedDecreaseIsProven(
+      bool decreases, bool alsoOnBasePath, bool terminates) {
     var module = new IrModule("t");
     var n = new IrArgument(IrType.I16, 0);
     var fn = module.AddFunction(new IrFunction("Recur", IrType.Void, [n]));
@@ -72,9 +77,11 @@ public sealed class TerminationAnalysisTests {
       new IrConstantInt(IrType.I16, 1)));
     recur.Append(new IrCall(IrType.Void, fn, [next]));
     recur.Append(new IrRet());
+    if (alsoOnBasePath)
+      exit.Append(new IrCall(IrType.Void, fn, [n]));
     exit.Append(new IrRet());
 
-    Assert.That(FunctionSummaries.Compute(module).For(fn).MustTerminate, Is.EqualTo(decreases));
+    Assert.That(FunctionSummaries.Compute(module).For(fn).MustTerminate, Is.EqualTo(terminates));
   }
 
   [Test]
@@ -92,6 +99,20 @@ public sealed class TerminationAnalysisTests {
     Assert.That(summaries.For(a).MustTerminate, Is.False);
     Assert.That(summaries.For(b).MustTerminate, Is.False);
     Assert.That(FunctionSummaries.RemoveDeadPureCalls(module), Is.Zero);
+  }
+
+  [Test]
+  public void Summary_GivenOpaqueExternal_ThenNoReturnProofIsInferred() {
+    var module = new IrModule("t");
+    var external = module.AddFunction(new IrFunction("unknown_external", IrType.Void));
+    var fn = module.AddFunction(new IrFunction("Caller", IrType.Void));
+    var entry = fn.CreateBlock("entry");
+    entry.Append(new IrCall(IrType.Void, external, []));
+    entry.Append(new IrRet());
+
+    var summaries = FunctionSummaries.Compute(module);
+    Assert.That(summaries.For(external).MustTerminate, Is.False);
+    Assert.That(summaries.For(fn).MustTerminate, Is.False);
   }
 
   [Test]
