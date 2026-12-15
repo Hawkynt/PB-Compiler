@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for IR and PBU2 sampled profile ingestion — conservative procedure-level structural matching, fallback and staleness reporting |
 | **Stage** | Profile ingestion |
+| **Source** | `Ir/Profiling/IrProfile.Matching.cs`, `Ir/Profiling/IrProfile.cs`, `Emit/PostLinkProfileMatcher.cs`, `Emit/Linker.cs` |
+| **Verified by** | `StaleProfileMatchingTests`, `PostLinkLayoutTests` |
 | **Related** | [O0268](O0268-profile-collection.md), [O0405](O0405-sample-based-reordering.md), [O0360](O0360-basic-block-fragments.md) |
 
 ## The idea
@@ -97,3 +99,18 @@ The repository's O0268/O0360 identity contracts are authoritative. LLVM's
 and GCC's [coverage mismatch diagnostics](https://gcc.gnu.org/onlinedocs/gcc/Warning-Options.html)
 illustrate structural matching and visible staleness. The implementation is
 original managed code; no external implementation code or dependency is reused.
+
+## Usage and limits
+
+The returned `ProfileMatchReport` identifies retained and discarded counts
+per counter kind and the number of unprofiled current blocks. The linker
+exposes it as `ProfileMatchReport`; the executable generator exposes it as
+`PostLinkProfileMatchReport`. A captured sampled profile is matched before
+any layout rewrite; an ambiguous procedure is excluded from attribution.
+
+This is deliberately a structural heuristic, not a proof of source identity.
+Changes that leave the rendered IR or normalized machine representation
+unchanged (for example a changed referenced data value) can change execution
+frequencies without changing the fingerprint. No profile count can establish
+optimization legality. Fine-grained recovery within a changed procedure and
+collection/CLI support remain separate work.

@@ -56,13 +56,15 @@ serialized metadata maps counters back to compiler regions, while optimization
 passes consume the resulting counts independently. GCC's `-fprofile-generate` /
 `-fprofile-use` split is the model for the eventual producer/consumer CLI.
 
+Cross-build ingestion is available through `IrProfile.CreateFor(module)` and
+`IrModule.UseProfile(profile)`; see [O0404](O0404-stale-profile-matching.md).
+Legacy counter-only profiles remain readable but cannot prove structural identity.
+
 ## Still planned
 
 - `--profile-generate` / `--profile-use` CLI plumbing and target-runtime counter
   emission/flush for native images;
 - sampled collection (DOS timer/PIT hook) and address-to-block mapping;
-- stale-profile structural matching after source changes
-  ([O0404](O0404-stale-profile-matching.md));
 - downstream policies such as profile-guided inlining and layout — those consume
   this representation rather than being folded into the collection layer.
 
