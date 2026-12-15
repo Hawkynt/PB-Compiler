@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — probability-driven region relocation; verification pending |
+| **Status** | ✅ Implemented |
+| **Analysis** | [`IrBranchProbabilities`](../../PowerBasic.Compiler/Ir/Analysis/IrBranchProbabilities.cs) |
+| **Oracle fixture** | [`O0105.BAS`](../../tests/diff/O0105.BAS) (each available dialect, optimizer on/off) |
 | **Source** | [`MachineBranchCleanup.SplitColdBlocks`](../../PowerBasic.Compiler/Backend/MachineBranchCleanup.cs) |
 | **Tests** | [`MachineColdBlockSplittingTests`](../../PowerBasic.Compiler.Tests/Backend/MachineColdBlockSplittingTests.cs) |
 | **Stage** | Assembler layout |
@@ -32,8 +34,9 @@ NEXT
 
 ## Implementation
 
-Late machine branch cleanup recognizes known runtime diagnostics on exactly one
-side of a conditional guard. Forward, single-entry, explicitly terminated
+Late machine branch cleanup consumes projected SSA edge estimates on each
+conditional guard. Hand-built machine functions without an estimate map may
+use the conservative runtime-call hint. Forward, single-entry
 blocks along an exclusive arm move to the procedure tail; shared joins
 stay in place. The explicit edge-probability overload instead uses normalized
 estimates (cold at most 20%, hot at least 80%) and declines missing estimates. The guard keeps its original branch targets,
@@ -45,7 +48,9 @@ conditional spelling.
 The pass runs under the existing optimized-machine gate. It leaves ambiguous
 arms, indirect control flow, inline assembly and address-taken blocks alone.
 The focused fixture checks layout, both branch outcomes, long and short
-encodings, optimizer gating and dialect-wide output comparison.
+encodings, optimizer gating and dialect-wide output comparison. The shared
+vintage-oracle fixture runs in both optimizer modes under each available
+dialect, comparing raw RESULT.TXT bytes.
 
 ## Region and probability contract
 
@@ -66,14 +71,12 @@ the cold partition in later jump-target placement.
 
 ## Integration considerations
 
-- The edge probabilities from [O0104](O0104-block-placement.md) — splitting is
-  the layout consequence of the inference, not a separate analysis.
-- A region-relocation facility in the assembler; the region bookkeeping that
-  [O0040](O0040-identical-code-folding.md) uses for folding is the same
-  machinery.
-- Care with short-form branches: a relocated arm may exceed the ±127-byte range,
-  so relaxation must run after the move
-  ([O0035](O0035-jump-relaxation.md)).
+- Edge estimates come from [O0104](O0104-block-placement.md); splitting is a
+  layout consequence, not another analysis.
+- Machine blocks and their symbolic labels are the region-relocation facility;
+  unlike byte copying, this leaves relocation sites to the normal emitter.
+- A relocated arm may exceed the ±127-byte short-branch range; the assembler
+  encodes and relaxes branches after the move ([O0035](O0035-jump-relaxation.md)).
 
 ## Requirements and acceptance
 
