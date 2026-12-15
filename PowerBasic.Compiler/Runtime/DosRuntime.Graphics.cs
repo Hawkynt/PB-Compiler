@@ -190,6 +190,7 @@ public sealed partial class DosRuntime {
     for (var offset = 0; offset < 6; offset += 2)
       asm.Or(Reg.AX, Mem.Word(asm.Lbl("rt_gaspect"), offset));
     asm.Jz(invalid);
+    asm.Mov(Mem.Word(asm.Lbl("rt_window_draw_pending")), (Imm)0);
 
     // A negative endpoint denotes a solid radius, not a clockwise angle.
     // Normalize its sign before unwrapping, but remember each request separately.
@@ -1690,6 +1691,7 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.DI);
 
     EmitValidateCircleRasterArguments(asm, invalid);
+    asm.Mov(Mem.Word(asm.Lbl("rt_window_draw_pending")), (Imm)0);
     {
       var start = asm.DefineLabel();
       var mode12 = asm.DefineLabel();

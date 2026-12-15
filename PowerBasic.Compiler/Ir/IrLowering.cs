@@ -1876,7 +1876,6 @@ public sealed partial class IrLowering {
       case CircleStmt circle: {
         this._b.Store(this.GraphicsCoordinate(circle.Center.X, 0, circle.IsStep), this.RuntimeCell("rt_gcx", IrType.I16));
         this._b.Store(this.GraphicsCoordinate(circle.Center.Y, 1, circle.IsStep), this.RuntimeCell("rt_gcy", IrType.I16));
-        this.GraphicsForgetDrawCursor();
         this._b.Store(this.GraphicsCoordinate(circle.Radius, 2), this.RuntimeCell("rt_gr", IrType.I16));
         this._b.Store(circle.Color is { } circleColour ? this.GraphicsWord(circleColour)
             : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16)),
