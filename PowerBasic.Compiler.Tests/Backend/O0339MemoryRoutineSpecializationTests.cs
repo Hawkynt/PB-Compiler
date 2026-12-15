@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
@@ -90,6 +91,60 @@ public sealed class O0339MemoryRoutineSpecializationTests {
       "the widening is only valid for the private load-to-store transfer value");
   }
 
+  [TestCase(CpuTier.I8086, 86, 8, 4)]
+  [TestCase(CpuTier.I80286, 286, 10, 5)]
+  [TestCase(CpuTier.I80386, 386, 20, 5)]
+  [TestCase(CpuTier.I80486, 486, 28, 7)]
+  [TestCase(CpuTier.P6, 686, 36, 9)]
+  public void Select_GivenWholeUnitCopyAboveScalarBudget_ThenPassesAUnitCount(
+      CpuTier tier, int cpu, int bytes, int units) {
+    var fn = MemcpyFunction(bytes);
+    var cost = new TargetCost(tier, CostObjective.Speed);
+    Assert.That(MemoryRoutineSpecialization.Run(fn, cost), Is.Zero);
+    var target = new SelectionTarget(Optimize: true, OptimizeSpeed: true, Cost: cost, CpuLevel: cpu);
+
+    AssertRuntimeCount(fn, target, "rt_memcpy_units", units);
+  }
+
+  [TestCase(CpuTier.I8086, 86, 10, 5)]
+  [TestCase(CpuTier.I80386, 386, 36, 9)]
+  [TestCase(CpuTier.P6, 686, 68, 17)]
+  public void Select_GivenWholeUnitFillAboveScalarBudget_ThenPassesAUnitCount(
+      CpuTier tier, int cpu, int bytes, int units) {
+    var fn = MemsetFunction(bytes, 0xd7);
+    var cost = new TargetCost(tier, CostObjective.Speed);
+    Assert.That(MemoryRoutineSpecialization.Run(fn, cost), Is.Zero);
+    var target = new SelectionTarget(Optimize: true, OptimizeSpeed: true, Cost: cost, CpuLevel: cpu);
+
+    AssertRuntimeCount(fn, target, "rt_memset_units", units);
+  }
+
+  [TestCase(16, true, CostObjective.Speed, false)]
+  [TestCase(17, true, CostObjective.Speed, false)]
+  [TestCase(20, false, CostObjective.Speed, false)]
+  [TestCase(20, true, CostObjective.Size, false)]
+  [TestCase(20, true, CostObjective.Speed, true)]
+  public void Select_GivenCopyOutsideTheWholeUnitPolicy_ThenKeepsTheByteCount(
+      int bytes, bool optimize, CostObjective objective, bool isVolatile) {
+    var fn = MemcpyFunction(bytes, isVolatile);
+    var cost = new TargetCost(CpuTier.I80386, objective);
+    var target = new SelectionTarget(Optimize: optimize, OptimizeSpeed: objective == CostObjective.Speed,
+      OptimizeSize: objective == CostObjective.Size, Cost: cost, CpuLevel: 386);
+
+    AssertRuntimeCount(fn, target, "rt_memcpy", bytes);
+  }
+
+  private static void AssertRuntimeCount(IrFunction fn, SelectionTarget target, string label, int count) {
+    var machine = InstructionSelector.TrySelect(fn, out var reason, target);
+    Assert.That(machine, Is.Not.Null, reason);
+    var instructions = machine!.AllInstructions.ToList();
+    Assert.That(instructions, Has.Some.Matches<MInstr>(instruction => instruction.Opcode == MOpcode.Call
+      && instruction.Operands is [MOperand.LabelRef reference] && reference.Name == label));
+    Assert.That(instructions, Has.Some.Matches<MInstr>(instruction => instruction.Opcode == MOpcode.Mov
+      && instruction.Operands is [MOperand.Register register, MOperand.Immediate immediate]
+      && register.Reg == MReg.Physical_(Reg.CX, MRegSize.Word) && immediate.Value == count));
+  }
+
   private static X86MachineFunction SelectAndSchedule(IrFunction fn, SelectionTarget target) {
     var machine = InstructionSelector.TrySelect(fn, out var reason, target);
     Assert.That(machine, Is.Not.Null, $"selection declined: {reason}");
@@ -97,7 +152,7 @@ public sealed class O0339MemoryRoutineSpecializationTests {
     return machine!;
   }
 
-  private static IrFunction MemcpyFunction(int size) {
+  private static IrFunction MemcpyFunction(int size, bool isVolatile = false) {
     var memcpy = new IrFunction("llvm.memcpy.p0.p0.i32", IrType.Void, [
       new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1),
       new IrArgument(IrType.I32, 2), new IrArgument(IrType.I1, 3),
@@ -107,7 +162,7 @@ public sealed class O0339MemoryRoutineSpecializationTests {
     var source = entry.Append(new IrAlloca(IrType.I8) { Count = size });
     var target = entry.Append(new IrAlloca(IrType.I8) { Count = size });
     entry.Append(new IrCall(IrType.Void, memcpy, [target, source,
-      new IrConstantInt(IrType.I32, size), new IrConstantInt(IrType.I1, 0)]));
+      new IrConstantInt(IrType.I32, size), new IrConstantInt(IrType.I1, isVolatile ? 1 : 0)]));
     entry.Append(new IrRet());
     return fn;
   }
