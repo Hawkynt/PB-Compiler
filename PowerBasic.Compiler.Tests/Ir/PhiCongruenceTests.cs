@@ -51,7 +51,7 @@ public sealed class PhiCongruenceTests {
   /// <summary>
   /// Equal steps from different starting values are the offset case, not a distinct induction: the
   /// second counter is the first plus a constant, so it is folded away and rebuilt where it is read.
-  /// Only a different STEP keeps two counters apart - see the test below.
+  /// Scaled steps also belong to one affine family when the modular proof succeeds.
   /// </summary>
   [Test]
   public void Phis_GivenDifferentStartingValues_ThenTheOffsetOneIsFolded() {
@@ -63,11 +63,13 @@ public sealed class PhiCongruenceTests {
   }
 
   [Test]
-  public void Phis_GivenDifferentSteps_ThenBothSurvive() {
-    var (fn, _, second) = TwinCounters(secondStart: 0, secondStep: 2);
+  public void Phis_GivenUnusedScaledCounter_ThenTheRedundantRecurrenceDisappears() {
+    var (fn, first, second) = TwinCounters(secondStart: 0, secondStep: 2);
 
-    Assert.That(PhiCongruence.Run(fn), Is.Zero);
-    Assert.That(second.Parent, Is.Not.Null);
+    Assert.That(PhiCongruence.Run(fn), Is.EqualTo(1));
+    Assert.That(second.Parent, Is.Null);
+    Assert.That(first.Parent, Is.Not.Null);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
   /// <summary>

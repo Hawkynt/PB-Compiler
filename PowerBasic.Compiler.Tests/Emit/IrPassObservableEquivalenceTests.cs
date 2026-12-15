@@ -80,6 +80,17 @@ public sealed class IrPassObservableEquivalenceTests {
       NEXT i
       END
       """),
+    ("affine induction", """
+      j% = 7
+      k% = 17
+      FOR i% = 0 TO 5
+        PRINT j%; k%
+        j% = j% + 3
+        k% = k% - 1
+      NEXT i%
+      PRINT j%; k%
+      END
+      """),
     ("branches", """
       DIM i AS INTEGER
       FOR i = -2 TO 2
