@@ -77,6 +77,8 @@ real optimization pipeline and a lean backend — that existing programs opt int
 - Typed floating negation preserves signed zero and full EXT precision without zero-subtraction
   or multiplication; captured QuickBASIC output and raw-byte tests cover optimized and plain builds
 - An SSA-based optimization pipeline available in every dialect via `--optimize`
+- Shared string-length/byte and array-bound/element facts fold proven runtime observations and
+  integer checks; unknown aliases, clobbers and error paths retain the original behavior.
 - Proven DOS `SCREEN 13` pixel calls use an inlineable IR address calculation, exposing row strides
   to ordinary loop strength reduction and late direct framebuffer loads/stores. Certified adjacent
   pixels and in-bounds horizontal/rectangle/PAINT spans use CPU-gated word/dword writes; styled
@@ -145,6 +147,10 @@ both `pbc` and the original and asserts the outputs match byte for byte. See
 [docs/DIALECTS.md](docs/DIALECTS.md) for the PowerBASIC feature matrix,
 [docs/CONFORMANCE.md](docs/CONFORMANCE.md) for the positive, negative, syntax-oracle and runtime-oracle test lanes, and
 [docs/BASIC-FAMILY.md](docs/BASIC-FAMILY.md) for the cross-family lineage.
+
+Rank-one `REDIM PRESERVE` supports HUGE and VIRTUAL arrays, including EMS
+and XMS in `pb36`. VIRTUAL preservation is an extension to original PBC 3.50;
+see [the array preservation contract](docs/PB36.md#preserving-memory-model-arrays-597).
 
 ## 📦 Installation
 
@@ -287,6 +293,8 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 - **From-end array index** — `arr(^1)` is the last element.
 
 **Procedures**
+- **`BYVAL` TYPE parameters** — internal BASIC/PASCAL procedures receive a private copy of a
+  record; member writes do not affect the caller. Foreign aggregate ABIs are not implied.
 - **Expression-bodied `FUNCTION`** — `FUNCTION F(...) AS T = expression`.
 - **`FUNCTION` returning a TYPE by value** — `FUNCTION MakeP(...) AS Point`; the result
   is written straight into the assignment target (struct return, no copy).
@@ -438,16 +446,17 @@ of the pass ships and the page's header table says which cases are done; ⬜
 planned, an idea on the roadmap that the compiler does not do yet. The icon here
 is the one on the optimization's own page - that page is the source of truth.
 
-**Where it stands.** Counted from the pages themselves, so this table and the
-status column below cannot drift apart:
+**Where it stands.** Generated from the pages themselves by
+`scripts/gen-optimization-status.py`, together with the status column below, and
+refreshed on `main` after every merge — so neither is edited by hand:
 
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 176 | 82 | 152 | 410 |
+| O — optimization passes | 175 | 83 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **188** | **83** | **153** | **424** |
+| **all** | **187** | **84** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -938,7 +947,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0402](docs/optimizations/O0402-layout-aware-outlining.md) | Layout-aware outlining | Outline code specifically so that the remaining hot region fits into one cache line, one page, or one segment. |
 | ⬜ | [O0403](docs/optimizations/O0403-scenario-weighted-layout.md) | Scenario-weighted layout | Optimizing for one profiling run produces a layout that is excellent for that run and arbitrary for everything else. |
 | ⬜ | [O0404](docs/optimizations/O0404-stale-profile-matching.md) | Stale profile matching | A profile is collected from one build and used by the next. |
-| ✅ | [O0405](docs/optimizations/O0405-sample-based-reordering.md) | Sample-based binary reordering | Consume sampled execution data — a timer interrupt recording the instruction pointer, or hardware branch history where it exists. |
+| 🟡 | [O0405](docs/optimizations/O0405-sample-based-reordering.md) | Sample-based binary reordering | Consume sampled execution data — a timer interrupt recording the instruction pointer, or hardware branch history where it exists. |
 | ⬜ | [O0406](docs/optimizations/O0406-layout-assertion-battery.md) | Executable-layout assertion battery | ## What it needs. |
 
 ### P — lean output: pay only for what you use
