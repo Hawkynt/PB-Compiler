@@ -154,7 +154,7 @@ public sealed class SegmentRegisterAllocationTests {
       """;
     var plain = Run(source, dialect, false);
     Assert.That(Run(source, dialect, true), Is.EqualTo(plain));
-    Assert.That(plain.Replace("\\r\\n", "|"), Is.EqualTo(" 42 |axb|"));
+    Assert.That(plain.Replace("\r\n", "|"), Is.EqualTo(" 42 |axb|"));
   }
 
   [Test]
