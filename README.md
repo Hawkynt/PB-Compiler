@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 176 | 84 | 150 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **188** | **85** | **151** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -505,7 +505,7 @@ next free number rather than displacing anything.
 | ✅ | [O0055](docs/optimizations/O0055-ir-integer-recovery.md) | IR: integer recovery | The float form of PB's integral `+ - *` is rewritten back to integer arithmetic for the IR back ends. |
 | 🟡 | [O0056](docs/optimizations/O0056-reciprocal-division.md) | Reciprocal-multiply division | `x \ 10` becomes a magic-number multiply plus a shift instead of the runtime divide. |
 | 🟡 | [O0057](docs/optimizations/O0057-storage-narrowing.md) | Storage narrowing | A value whose facts prove it fits a narrower type is *stored* as one, converting only at the boundaries. |
-| ⬜ | [O0058](docs/optimizations/O0058-386-register-allocation.md) | 386/486 register allocation | Several hot LONG/INTEGER locals resident at once in EAX–EDX/ESI/EDI, plus 8-bit sub-register packing. |
+| ✅ | [O0058](docs/optimizations/O0058-386-register-allocation.md) | 386/486 register allocation | Native LONG/INTEGER loop residency in six aliased register slots, plus pressure-driven DX/BX byte-lane packing on 386/486. |
 | 🟡 | [O0059](docs/optimizations/O0059-scalar-replacement.md) | Scalar replacement of aggregates | A non-escaping TYPE decomposes into independent field variables that allocate like plain locals. |
 | ✅ | [O0060](docs/optimizations/O0060-memory-ssa.md) | Memory SSA / alias analysis | Dependency edges for loads and stores, so loads hoist and GVN sees through memory. |
 | 🟡 | [O0061](docs/optimizations/O0061-reassociation.md) | Reassociation | Integer chains reassociate to expose common subexpressions and `LEA` shapes. |
@@ -704,7 +704,7 @@ next free number rather than displacing anything.
 
 | | # | Optimization | What it does |
 |---|---|---|---|
-| ⬜ | [O0243](docs/optimizations/O0243-byte-register-packing.md) | 8-bit sub-register packing | Two non-escaping `BYTE` locals share one 16-bit register's halves — `DL`/`DH`, `BL`/`BH`. |
+| 🟡 | [O0243](docs/optimizations/O0243-byte-register-packing.md) | 8-bit sub-register packing | Two non-escaping `BYTE` locals share one 16-bit register's halves — `DL`/`DH`, `BL`/`BH`. |
 | ⬜ | [O0244](docs/optimizations/O0244-microop-selection.md) | Micro-op count selection | On a decoded core, the unit of cost is the micro-op, not the instruction. |
 | ⬜ | [O0245](docs/optimizations/O0245-decode-width-scheduling.md) | Decode-width-aware scheduling | A superscalar front end decodes a limited number of instructions per cycle, and only in certain length and complexity combinations. |
 | ⬜ | [O0246](docs/optimizations/O0246-move-elimination-aware.md) | Move-elimination-aware allocation | Some cores resolve register-to-register moves in the rename stage, at zero execution cost. |
