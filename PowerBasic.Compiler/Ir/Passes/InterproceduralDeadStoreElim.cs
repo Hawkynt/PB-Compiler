@@ -113,7 +113,7 @@ public static class InterproceduralDeadStoreElim {
       switch (instruction) {
         case IrLoad { IsDeviceRead: false } load:
           var read = TryLocation(this.Resolve(load.Pointer, bindings), load.Type);
-          return read is { } access && (!ReferenceEquals(access.Root, target.Root)
+          return read is { } access && IsOwnedRange(module, access) && (!ReferenceEquals(access.Root, target.Root)
             || access.End <= target.Start || access.Start >= target.End)
             ? Observation.Clear : Observation.Unknown;
         case IrStore { IsPackedMode13Write: false } store:
