@@ -126,16 +126,19 @@ it is not interchangeable with an explicit far value.
 ## Aggregate result channel (O0281)
 
 Given a fully-owned void procedure with a trailing `$sret` parameter, all
-callers supplying the same-sized nonescaping local byte buffer, and a single
-straight-line callee body that only writes aligned word/LONG regions to that
-buffer, return the distinct written words (at most four, within eight bytes)
+callers supplying the same-sized nonescaping local byte buffer, and a callee body that
+only writes aligned word/LONG regions to that buffer, return the distinct written words (at most four, within eight bytes)
 in AX, DX, BX, CX, in increasing byte-offset order. The hidden result pointer
 does not cross the machine call. The callee writes its private frame cell
 and stages the words at RET; the caller copies them to its original buffer
 immediately after the call. Unwritten bytes remain untouched, including after
 O0281 eliminates an unobserved store. Any read through the hidden callee
 pointer, dynamic/escaping buffer, incompatible caller, hidden control flow
-or unsupported field width retains the existing ABI. Portable IR continues
+or unsupported field width retains the existing ABI. Every reachable normal return
+must have written all transported words. Track the written-word mask along each
+CFG path, merging repeated states; with four possible words there are at most
+sixteen masks per block. A conditional write that could leave a caller byte
+untouched on one returning path declines the entire register channel. Portable IR continues
 to describe the original call and stores.
 
 ## Applies to the implemented slice
@@ -170,7 +173,7 @@ q&, r& = DivMod(x&, y&)
 
 ## Remaining proof and lowering boundaries
 
-- Ordinary BASIC UDT/tuple source lowering to the hidden-buffer IR and more general multi-exit result proofs remain outside the implemented slice.
+- Ordinary BASIC UDT/tuple source lowering to the hidden-buffer IR remains outside the implemented slice.
 - O0069 already removes dead parameters and clones call shapes before O0282;
   the final selection uses the surviving signature and exact call shapes.
 - Arbitrary indirect pointer flows for which O0279 cannot prove a complete target set remain fenced.
