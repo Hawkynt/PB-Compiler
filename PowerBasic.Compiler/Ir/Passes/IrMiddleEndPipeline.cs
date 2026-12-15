@@ -130,7 +130,8 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen", LookupTableGeneration.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "fpdomain",
       module => FpDomainSpecialization.Run(module, enableFpLookupTables))
-    .AddModuleConservativeWhen(includeModulePasses, "lutelim", LookupTableElimination.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "lutelim",
+      module => LookupTableElimination.Run(module, arithmeticCostModel))
     .AddModuleConservativeWhen(includeModulePasses, "const-data-merge", ConstantDataMerging.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strfold", StringConstantFold.Run)
     .AddModuleConservativeWhen(includeModulePasses, "draw-string-specialization", DrawStringSpecialization.Run)
@@ -178,7 +179,7 @@ public static class IrMiddleEndPipeline {
 
     Func<IrPassManager> pipeline = optimize
       ? () => Standard(optimizeForSpeed,
-          arithmeticCostModel: arithmeticCostModel,
+          arithmeticCostModel: arithmeticCostModel ?? targetCost,
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
@@ -285,6 +286,8 @@ public static class IrMiddleEndPipeline {
 
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
+          arithmeticCostModel: new TargetCost(CpuTier.P6,
+            optimizeForSpeed ? CostObjective.Speed : CostObjective.Balanced),
           recoverIntegerArithmetic: recoverIntegerArithmetic)
       : Legalize();
 
