@@ -3,6 +3,7 @@ using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Profiling;
+using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -65,7 +66,40 @@ public sealed class O0274ProfileGuidedCodeLayoutTests {
       Is.EqualTo(baseline.Blocks.Select(block => block.Label)));
   }
 
-  private static (IrFunction Function, IrProfile Profile) Diamond() {
+  [Test]
+  public void Select_GivenHotBlockWithMaterializedComparison_ThenSyntheticBlocksMoveTogether() {
+    var (function, profile) = Diamond(splitHotBlock: true);
+    var target = new SelectionTarget(Optimize: true);
+    var baseline = InstructionSelector.TrySelect(function, target)!;
+    var hotGroup = baseline.Blocks.Where(block => block.Label.StartsWith("hot", StringComparison.Ordinal))
+      .Select(block => block.Label).ToArray();
+    Assert.That(hotGroup, Has.Length.EqualTo(3), "comparison must actually split the machine block");
+    function.Module!.Profile = profile;
+
+    var selected = InstructionSelector.TrySelect(function, target)!;
+
+    Assert.That(selected.Blocks.Select(block => block.Label),
+      Is.EqualTo(new[] { "entry" }.Concat(hotGroup).Concat(new[] { "join", "cold" })));
+  }
+
+  [Test]
+  public void Layout_GivenStableProfileAndRemovedEdge_ThenOnlyCurrentEdgesAffectIrOrder() {
+    var (function, profile) = Diamond();
+    profile.AddEdgeCount(function.Name, 0, 999, ulong.MaxValue);
+    var module = function.Module!;
+    Assert.That(ProfileGuidedCodeLayout.Run(module), Is.Zero);
+    module.Profile = profile;
+
+    Assert.That(ProfileGuidedCodeLayout.Run(module), Is.GreaterThan(0));
+    Assert.Multiple(() => {
+      Assert.That(function.Blocks.Select(block => block.Label),
+        Is.EqualTo(new[] { "entry", "hot", "join", "cold" }));
+      Assert.That(ProfileGuidedCodeLayout.Run(module), Is.Zero, "repeated layout is deterministic");
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  private static (IrFunction Function, IrProfile Profile) Diamond(bool splitHotBlock = false) {
     var module = new IrModule("layout");
     var argument = new IrArgument(IrType.I16, 0);
     var function = module.AddFunction(new IrFunction("work", IrType.I16, [argument]));
@@ -76,10 +110,15 @@ public sealed class O0274ProfileGuidedCodeLayoutTests {
     var compare = entry.Append(new IrCmp(IrCmpPred.Ne, argument, new IrConstantInt(IrType.I16, 0)));
     entry.Append(new IrCondBr(compare, hot, cold));
     cold.Append(new IrBr(join));
+    IrValue hotValue = new IrConstantInt(IrType.I16, 42);
+    if (splitHotBlock) {
+      var materialized = hot.Append(new IrCmp(IrCmpPred.Slt, argument, new IrConstantInt(IrType.I16, 5)));
+      hotValue = hot.Append(new IrCast(IrCastOp.SExt, materialized, IrType.I16));
+    }
     hot.Append(new IrBr(join));
     var phi = join.AppendPhi(new IrPhi(IrType.I16));
     phi.AddIncoming(new IrConstantInt(IrType.I16, 41), cold);
-    phi.AddIncoming(new IrConstantInt(IrType.I16, 42), hot);
+    phi.AddIncoming(hotValue, hot);
     join.Append(new IrRet(phi));
     var profile = new IrProfile();
     profile.RecordEdge(entry, hot, 1000);
