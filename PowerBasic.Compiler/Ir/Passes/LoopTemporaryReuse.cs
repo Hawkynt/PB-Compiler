@@ -111,14 +111,22 @@ public static class LoopTemporaryReuse {
     var allocationIndex = positions[allocation];
     var freeIndex = positions[free];
     if (allocationIndex >= freeIndex
-        || body.Take(allocationIndex).Any(instruction => !ReferenceEquals(instruction.Parent, allocation.Parent)
-          && instruction is not (IrPhi or IrBr))
         || !PrivateWithinLifetime(allocation, free, positions, allocationIndex, freeIndex))
       return false;
-    if (branching is null
-        ? !ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size, pointerElements)
-        : !BranchReadsSeeCurrentWrites(allocation, free, branching, size, pointerElements))
-      return false;
+    var conditional = branching is not null && ReferenceEquals(allocation.Parent, free.Parent)
+      && !ReferenceEquals(allocation.Parent, branching[0]);
+    if (conditional) {
+      if (!ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size, pointerElements))
+        return false;
+    } else {
+      if (body.Take(allocationIndex).Any(instruction => !ReferenceEquals(instruction.Parent, allocation.Parent)
+            && instruction is not (IrPhi or IrBr)))
+        return false;
+      if (branching is null
+          ? !ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size, pointerElements)
+          : !BranchReadsSeeCurrentWrites(allocation, free, branching, size, pointerElements))
+        return false;
+    }
 
     // Resolve every insertion point before mutating either block. Apart from being tidier, this means
     // malformed hand-built IR is declined atomically rather than being left half-hoisted.
@@ -132,11 +140,65 @@ public static class LoopTemporaryReuse {
     allocation.SetOperand(1, new IrConstantInt(allocation.GetOperand(1).Type, size));
     free.SetOperand(2, new IrConstantInt(free.GetOperand(2).Type, size));
 
+    if (conditional) {
+      ReuseConditionalArray(loop, allocation, free, preBranch, exitAnchor);
+      return true;
+    }
     allocation.Parent!.Remove(allocation);
     loop.Preheader.InsertBefore(allocation, preBranch);
     free.Parent!.Remove(free);
     loop.Exit.InsertBefore(free, exitAnchor);
     return true;
+  }
+
+  /// <summary>Allocate lazily: DOS offset zero can be a live array, so track initialization separately.</summary>
+  private static void ReuseConditionalArray(CountedLoop loop, IrCall allocation, IrCall free,
+      IrBr preBranch, IrInstruction exitAnchor) {
+    var function = loop.Header.Parent!;
+    var entry = function.Entry!;
+    var address = entry.InsertAt(0, new IrAlloca(allocation.Type));
+    var initialized = entry.InsertAt(0, new IrAlloca(IrType.I1));
+    loop.Preheader.InsertBefore(new IrStore(new IrNullPtr(allocation.Type), address), preBranch);
+    loop.Preheader.InsertBefore(new IrStore(IrBuilder.ConstBool(false), initialized), preBranch);
+
+    var work = allocation.Parent!;
+    var allocate = function.CreateBlock(work.Label + ".reuse.allocate");
+    var continuation = function.CreateBlock(work.Label + ".reuse.continue");
+    MoveTail(work, allocation, continuation);
+    continuation.Remove(allocation);
+    free.Parent!.Remove(free);
+    var current = continuation.InsertAt(0, new IrLoad(allocation.Type, address));
+    allocation.ReplaceAllUsesWith(current);
+
+    var ready = work.Append(new IrLoad(IrType.I1, initialized));
+    work.Append(new IrCondBr(ready, continuation, allocate));
+    allocate.Append(allocation);
+    allocate.Append(new IrStore(allocation, address));
+    allocate.Append(new IrStore(IrBuilder.ConstBool(true), initialized));
+    allocate.Append(new IrBr(continuation));
+
+    var cleanup = function.CreateBlock(loop.Exit.Label + ".reuse.free");
+    var after = function.CreateBlock(loop.Exit.Label + ".reuse.continue");
+    MoveTail(loop.Exit, exitAnchor, after);
+    var allocated = loop.Exit.Append(new IrLoad(IrType.I1, initialized));
+    var retained = loop.Exit.Append(new IrLoad(allocation.Type, address));
+    loop.Exit.Append(new IrCondBr(allocated, cleanup, after));
+    free.SetOperand(1, retained);
+    cleanup.Append(free);
+    cleanup.Append(new IrBr(after));
+
+    // The two private cells are construction scaffolding only; promote into loop and join phis.
+    Mem2Reg.RunForFaithfulSelection(function);
+  }
+
+  private static void MoveTail(IrBasicBlock from, IrInstruction first, IrBasicBlock to) {
+    foreach (var successor in from.Successors.ToList())
+      foreach (var phi in successor.Phis)
+        phi.RenameIncomingBlock(from, to);
+    foreach (var instruction in from.Instructions.SkipWhile(i => !ReferenceEquals(i, first)).ToList()) {
+      from.Remove(instruction);
+      to.Append(instruction);
+    }
   }
 
   /// <summary>
