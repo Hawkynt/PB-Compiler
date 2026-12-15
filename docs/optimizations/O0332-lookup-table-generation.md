@@ -164,7 +164,7 @@ under round-to-nearest-even, then use that pattern at the operation's declared
 width. This is a proof of correct rounding, including nonterminating binary
 fractions, without assuming that rounding binary80 to a narrower format twice
 is equivalent to rounding directly. If the bounds disagree, preserve the calls.
-Other targets retain the exact-operation policy. Float conversions and exceptional values keep their existing conservative restrictions.
+Other targets retain the exact-operation policy. Exceptional values keep their existing conservative restrictions.
 Binary80 arithmetic on LLVM rounds directly using Extended80. Other targets require
 identical directed bounds.
 
@@ -175,6 +175,20 @@ function. Given division by zero, reject it under either policy.
 
 Reference: [LLVM Language Reference — floating-point environment](https://llvm.org/docs/LangRef.html#floating-point-environment).
 No external implementation code is reused.
+
+## Rounded IEEE conversions
+
+**Must:** given the explicit LLVM rounding policy, integer-to-float conversions
+and narrowing floating casts round once at the destination width, using the
+exact binary80 representation of the input. Float-to-integer conversions
+truncate toward zero for FPToSI/FPToUI and round to nearest, ties to even for
+FPToSIRound/FPToUIRound. Reject the entire candidate if the rounded integer
+does not fit the destination signedness and width. Without this target policy,
+only exactly representable conversions qualify.
+
+**BDD:** given a byte domain and positive/negative half-integers, compare
+each integer result with an independently computed nearest-even or truncating
+oracle. Given an out-of-range conversion, emit no table.
 
 ## Full-width extended values
 
