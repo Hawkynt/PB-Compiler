@@ -2,7 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (486 and later) |
+| **Status** | ✅ Implemented |
+| **Source** | `Asm/Assembler.CacheLinePlacement.cs`, `Backend/MachineEmitter.cs`, `CodeGen/TargetCost.cs` |
+| **Verified by** | `CacheLinePlacementTests`, existing `LoopAlignmentTests` and dialect differential suite |
+| **Gate** | Optimized standalone x86-16, SPEED, 486+ |
 | **Stage** | Layout (standalone x86-16 image) |
 | **Related** | [O0231](O0231-loop-top-alignment.md), [O0398](O0398-branch-target-alignment.md), [O0379](O0379-selective-loop-alignment.md) |
 
@@ -14,7 +17,7 @@
 - **Must:** after instruction shrinking and branch relaxation, use the actual
   encoded entry span, not a guessed opcode length. A single machine operation
   may expand into several instructions; treat its span as a conservative entry
-  bundle. Skip empty or oversized bundles and opaque inline assembly.
+  bundle. Skip empty or oversized bundles; disable the pass for images containing opaque inline assembly.
 - **Must:** use the target cache-line size (486: 16 bytes; Pentium/P6: 32 bytes).
   DOS only guarantees paragraph-aligned code, so use a 16-byte effective
   boundary when the 32-byte physical phase is unknown.
