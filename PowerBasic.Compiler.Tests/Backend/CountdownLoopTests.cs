@@ -12,7 +12,7 @@ namespace PowerBasic.Compiler.Tests.Backend;
 public sealed class CountdownLoopTests {
 
   private static IrFunction CreateLoop(int start, int limit, int step, bool readsCounter = false,
-      bool earlyExit = false, bool runtimeLimit = false) {
+      bool earlyExit = false, bool runtimeLimit = false, bool steppedAddress = false) {
     var sink = new IrArgument(IrType.Ptr, 0, "sink");
     var bound = new IrArgument(IrType.I16, 1, "bound");
     var fn = new IrFunction("f", IrType.Void, [sink, bound]);
@@ -26,13 +26,20 @@ public sealed class CountdownLoopTests {
     var test = header.Append(new IrCmp(step < 0 ? IrCmpPred.Sge : IrCmpPred.Sle, counter,
       runtimeLimit ? bound : new IrConstantInt(IrType.I16, limit)));
     header.Append(new IrCondBr(test, body, exit));
-    body.Append(new IrStore(readsCounter ? counter : new IrConstantInt(IrType.I16, 7), sink));
+    var pointer = steppedAddress ? header.AppendPhi(new IrPhi(IrType.Ptr)) : null;
+    body.Append(new IrStore(readsCounter ? counter : new IrConstantInt(IrType.I16, 7),
+      pointer is null ? sink : pointer));
     if (earlyExit) {
       var stop = body.Append(new IrCmp(IrCmpPred.Eq, bound, new IrConstantInt(IrType.I16, 0)));
       body.Append(new IrCondBr(stop, exit, latch));
     } else
       body.Append(new IrBr(latch));
     var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, step)));
+    if (pointer is not null) {
+      var nextPointer = latch.Append(new IrGep(pointer, new IrConstantInt(IrType.I16, 2)));
+      pointer.AddIncoming(sink, entry);
+      pointer.AddIncoming(nextPointer, latch);
+    }
     latch.Append(new IrBr(header));
     counter.AddIncoming(new IrConstantInt(IrType.I16, start), entry);
     counter.AddIncoming(next, latch);
@@ -96,6 +103,16 @@ public sealed class CountdownLoopTests {
       Assert.That(HasCountdown(Select(CreateLoop(1, 100, 1, earlyExit: true))), Is.False);
       Assert.That(HasCountdown(Select(CreateLoop(1, 100, 1, runtimeLimit: true))), Is.False);
       Assert.That(HasCountdown(Select(CreateLoop(1, 100, 1), optimize: false)), Is.False);
+    });
+  }
+
+  [Test]
+  public void Select_GivenSteppedElementPointer_ThenPreservesAddressInduction() {
+    var machine = Select(CreateLoop(1, 100, 1, steppedAddress: true));
+    Assert.Multiple(() => {
+      Assert.That(HasCountdown(machine), Is.False);
+      Assert.That(machine.AllInstructions.Any(instruction => instruction.Opcode is MOpcode.Cmp or MOpcode.Test),
+        Is.True, "the loop retains its bound test");
     });
   }
 
