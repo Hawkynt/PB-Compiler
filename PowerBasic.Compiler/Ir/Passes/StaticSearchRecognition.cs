@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Ir.Passes;
 
@@ -101,9 +102,11 @@ public static class StaticSearchRecognition {
       IrCmp comparison, SearchResult result, out Search search, out IrInstruction[] operands) {
     search = null!;
     operands = [];
-    if (!TryLoadAndKey(comparison, loop.Counter, out var table, out var gep, out var load, out var key)
+    if (!TryLoadAndKey(comparison, out var table, out var gep, out var load, out var key)
         || load.IsDeviceRead || !ReadOnly(table)
         || !TryKeys(table, loop, start, step, out var keys, out var indices)
+        || !TryIndexExpression(gep.ByteOffset, loop.Counter, gep.ElementType is null ? table.ValueType.Bits / 8 : 1,
+          indices, out var indexOps)
         || keys.Distinct().Count() != keys.Length)
       return false;
     // Reverse a descending traversal into ascending key order without renumbering its hits.
@@ -112,7 +115,7 @@ public static class StaticSearchRecognition {
       Array.Reverse(indices);
     }
     search = new(key, keys, indices, table.ValueType.IsUnsigned, result);
-    operands = [gep, load];
+    operands = [.. indexOps, gep, load];
     return true;
   }
 
@@ -133,21 +136,15 @@ public static class StaticSearchRecognition {
     var key = ReferenceEquals(gep, call.GetOperand(1)) ? call.GetOperand(2) : call.GetOperand(1);
     var width = (int)size.Value;
     if (!key.Type.IsPointer || ReferenceEquals(key, gep)
-        || gep.ByteOffset is not IrBinary { Op: IrBinaryOp.Mul } offset
-        || !ReferenceEquals(offset.Lhs, loop.Counter)
-        || offset.Rhs is not IrConstantInt stride || stride.Value != width
-        || !stride.Type.Equals(loop.Counter.Type)
         || !TryIndices(loop, start, step, bytes.Length / width, out var indices)
-        || indices.Length < _MIN_BINARY_KEYS)
-      return false;
-    // The byte displacement, like the induction value, must not wrap at its original width.
-    if (indices.Any(index => CountedLoop.Truncate(offset.Type, (long)index * width) != (long)index * width))
+        || indices.Length < _MIN_BINARY_KEYS
+        || !TryIndexExpression(gep.ByteOffset, loop.Counter, width, indices, out var indexOps))
       return false;
     if (!TryOrderRecords(bytes, width, indices))
       return false;
 
-    search = new(key, [], indices, false, result, new(table, callee, size, offset.Type, call.Convention));
-    operands = [offset, gep, call];
+    search = new(key, [], indices, false, result, new(table, callee, size, gep.ByteOffset.Type, call.Convention));
+    operands = [.. indexOps, gep, call];
     return true;
   }
 
@@ -217,7 +214,7 @@ public static class StaticSearchRecognition {
     return true;
   }
 
-  private static bool TryLoadAndKey(IrCmp comparison, IrPhi counter, out IrGlobalVariable table,
+  private static bool TryLoadAndKey(IrCmp comparison, out IrGlobalVariable table,
       out IrGep gep, out IrLoad load, out IrValue key) {
     IrValue candidateLoad;
     IrValue candidateKey;
@@ -236,9 +233,8 @@ public static class StaticSearchRecognition {
     }
 
     if (candidateLoad is not IrLoad read || read.Pointer is not IrGep indexed
-        || indexed.BasePtr is not IrGlobalVariable global || !ReferenceEquals(indexed.ByteOffset, counter)
-        || (indexed.ElementType is { } elementType ? !elementType.SameStorage(global.ValueType)
-          : global.ValueType.Bits != 8)
+        || indexed.BasePtr is not IrGlobalVariable global
+        || indexed.ElementType is { } elementType && !elementType.SameStorage(global.ValueType)
         || !read.Type.SameStorage(global.ValueType) || !candidateKey.Type.SameStorage(global.ValueType)) {
       table = null!;
       gep = null!;
@@ -253,24 +249,43 @@ public static class StaticSearchRecognition {
     return true;
   }
 
-  private static bool ReadOnly(IrGlobalVariable table) {
-    if (table.Name.StartsWith("rt_", StringComparison.Ordinal))
+  private static bool ReadOnly(IrGlobalVariable table)
+    => ReadOnlyGlobals.TryCollectReads(table, true, IsRawCompareRead, out _);
+
+  private static bool IsRawCompareRead(IrInstruction instruction, IrValue address)
+    => IsRawCompare(instruction) && instruction is IrCall call
+       && (ReferenceEquals(call.GetOperand(1), address) || ReferenceEquals(call.GetOperand(2), address))
+       && !ReferenceEquals(call.GetOperand(3), address);
+
+  private static bool TryIndexExpression(IrValue index, IrPhi counter, int scale, int[] indices,
+      out IrInstruction[] operations) {
+    operations = [];
+    var addressOps = new List<IrInstruction>();
+    // GEP displacements are interpreted as signed indices. Prove the exact mathematical
+    // extent fits even if the IR happens to give the index an unsigned storage type.
+    var lastOffset = (long)indices.Max() * scale;
+    if (index.Type.Bits is not (8 or 16 or 32 or 64)
+        || !ValueRange.OfType(index.Type.WithSign(true)).Contains(lastOffset))
       return false;
-    foreach (var user in table.Users) {
-      if (user is not IrGep gep || !ReferenceEquals(gep.BasePtr, table))
+    if (scale != 1) {
+      if (index is not IrBinary binary || binary.Rhs is not IrConstantInt constant
+          || !constant.Type.SameStorage(binary.Lhs.Type))
         return false;
-      foreach (var indexed in gep.Users) {
-        if (indexed.Parent?.Parent is { HasErrorHandler: true } or { HasInlineAsm: true })
-          return false;
-        if (indexed is IrLoad load && ReferenceEquals(load.Pointer, gep) && !load.IsDeviceRead)
-          continue;
-        if (IsRawCompare(indexed) && indexed is IrCall call
-            && (ReferenceEquals(call.GetOperand(1), gep) || ReferenceEquals(call.GetOperand(2), gep))
-            && !ReferenceEquals(call.GetOperand(3), gep))
-          continue;
+      var matchesScale = binary.Op == IrBinaryOp.Mul && constant.Value == scale
+        || binary.Op == IrBinaryOp.Shl && constant.Value is >= 0 and < 31 && (1L << (int)constant.Value) == scale;
+      if (!matchesScale)
         return false;
-      }
+      addressOps.Add(binary);
+      index = binary.Lhs;
     }
+    if (index is IrCast { Op: IrCastOp.ZExt or IrCastOp.SExt } cast
+        && cast.Type.Bits > cast.Value.Type.Bits) {
+      addressOps.Add(cast);
+      index = cast.Value;
+    }
+    if (!ReferenceEquals(index, counter))
+      return false;
+    operations = [.. addressOps];
     return true;
   }
 

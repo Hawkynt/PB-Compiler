@@ -50,24 +50,37 @@ public static class ReadOnlyGlobals {
   /// Whether every use of the global is a load, collecting them. Anything else — a store through it,
   /// a GEP, the address handed to a call — means this pass cannot see all the writes, so it declines.
   /// </summary>
-  private static bool ReadOnly(IrGlobalVariable global, out List<IrLoad> loads) {
+  private static bool ReadOnly(IrGlobalVariable global, out List<IrLoad> loads)
+    => TryCollectReads(global, false, null, out loads) && loads.Count > 0;
+
+  /// <summary>
+  /// Shared closed-use proof for global storage. A scalar consumer only accepts direct loads;
+  /// table consumers can also follow GEPs and explicitly recognized non-writing memory operations.
+  /// </summary>
+  internal static bool TryCollectReads(IrGlobalVariable global, bool allowIndexed,
+      Func<IrInstruction, IrValue, bool>? additionalRead, out List<IrLoad> loads) {
     loads = [];
-    // A RUNTIME cell is written by hand-written assembly this pass cannot see. rt_col is the print
-    // column, rt_err the last error code: the IR only ever reads them, which makes them look like
-    // constants and they are the opposite - they are the parts of the program state that change
-    // without the IR touching them. Folding rt_col to zero made POS(0) answer 1 forever.
+    // A runtime cell can be written by assembly not represented by the IR.
     if (global.Name.StartsWith("rt_", StringComparison.Ordinal))
       return false;
-    foreach (var user in global.Users) {
-      // a function whose body armed an error handler is not analysed at all: a fault can enter it at
-      // a point the CFG does not show, and a store on that path is a store this pass would miss
-      if (user.Parent?.Parent is { HasErrorHandler: true })
-        return false;
-      if (user is not IrLoad load || !ReferenceEquals(load.Pointer, global))
-        return false;
-      loads.Add(load);
+    var pending = new Stack<IrValue>();
+    var visited = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    pending.Push(global);
+    while (pending.TryPop(out var address)) {
+      if (!visited.Add(address))
+        continue;
+      foreach (var user in address.Users) {
+        if (user.Parent?.Parent is { HasErrorHandler: true } or { HasInlineAsm: true })
+          return false;
+        if (user is IrLoad load && ReferenceEquals(load.Pointer, address) && !load.IsDeviceRead)
+          loads.Add(load);
+        else if (allowIndexed && user is IrGep gep && ReferenceEquals(gep.BasePtr, address))
+          pending.Push(gep);
+        else if (additionalRead?.Invoke(user, address) != true)
+          return false;
+      }
     }
-    return loads.Count > 0;
+    return true;
   }
 
   /// <summary>The zero of a loadable type, or null when the type has no constant form here.</summary>
