@@ -188,26 +188,46 @@ public sealed class LibraryAndMemoryIdiomTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
-  [TestCase(0, 2, 6, "rt_mem_copy")]
-  [TestCase(2, 0, 6, null)]
-  [TestCase(0, 6, 6, "llvm.memcpy.p0.p0.i32")]
-  [TestCase(0, 0, 6, null)]
-  [TestCase(0, 7, 6, null)]
+  [TestCase(0, 2, 6, false, false, "rt_memmove_forward")]
+  [TestCase(2, 0, 6, false, false, null)]
+  [TestCase(0, 6, 6, false, false, "llvm.memcpy.p0.p0.i32")]
+  [TestCase(0, 0, 6, false, false, null)]
+  [TestCase(0, 7, 6, false, false, null)]
+  [TestCase(2, 0, 6, true, true, "rt_memmove_backward")]
+  [TestCase(0, 2, 6, true, true, null)]
+  [TestCase(6, 0, 6, true, true, "llvm.memcpy.p0.p0.i32")]
+  [TestCase(0, 2, 6, false, true, "rt_memmove_forward")]
+  [TestCase(0, 32767, 6, false, true, null)]
   public void CopyLoop_GivenRangesOfOneAllocation_ThenOnlySnapshotEquivalentCopiesAreRecognized(
-      int targetOffset, int sourceOffset, int trips, string? expected) {
+      int targetOffset, int sourceOffset, int trips, bool descending, bool inlineOffset, string? expected) {
     var module = new IrModule("test");
     var fn = module.AddFunction(new IrFunction("overlap", IrType.Void));
     var pre = fn.AddBlock(new IrBasicBlock("pre"));
     var buffer = pre.Append(new IrAlloca(IrType.I8) { Count = 12 });
-    var source = pre.Append(new IrGep(buffer, new IrConstantInt(IrType.I16, sourceOffset)));
-    var target = pre.Append(new IrGep(buffer, new IrConstantInt(IrType.I16, targetOffset)));
-    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, trips);
-    var sourceAt = body.Append(new IrGep(source, counter));
+    var source = inlineOffset ? (IrValue)buffer
+      : pre.Append(new IrGep(buffer, new IrConstantInt(IrType.I16, sourceOffset)));
+    var target = inlineOffset ? (IrValue)buffer
+      : pre.Append(new IrGep(buffer, new IrConstantInt(IrType.I16, targetOffset)));
+    var header = fn.AddBlock(new IrBasicBlock("header"));
+    var body = fn.AddBlock(new IrBasicBlock("body"));
+    var latch = fn.AddBlock(new IrBasicBlock("latch"));
+    var exit = fn.AddBlock(new IrBasicBlock("exit"));
+    pre.Append(new IrBr(header));
+    var counter = header.AppendPhi(new IrPhi(IrType.I16));
+    var test = header.Append(new IrCmp(descending ? IrCmpPred.Sge : IrCmpPred.Slt,
+      counter, new IrConstantInt(IrType.I16, descending ? 0 : trips)));
+    header.Append(new IrCondBr(test, body, exit));
+    var sourceAt = body.Append(new IrGep(source, Index(sourceOffset)));
     var value = body.Append(new IrLoad(IrType.I8, sourceAt));
-    var targetAt = body.Append(new IrGep(target, counter));
+    var targetAt = body.Append(new IrGep(target, Index(targetOffset)));
     body.Append(new IrStore(value, targetAt));
     body.Append(new IrBr(latch));
-    FinishLoop(header, latch, exit, counter, pre, trips);
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter,
+      new IrConstantInt(IrType.I16, descending ? -1 : 1)));
+    latch.Append(new IrBr(header));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, descending ? trips - 1 : 0), pre);
+    counter.AddIncoming(next, latch);
+    exit.Append(new IrRet());
 
     Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected is null ? 0 : 1));
     if (expected is not null) {
@@ -215,10 +235,15 @@ public sealed class LibraryAndMemoryIdiomTests {
       Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo(expected));
       Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(trips));
     } else {
-      Assert.That(module.FindFunction("rt_mem_copy"), Is.Null);
+      Assert.That(module.FindFunction("rt_memmove_forward"), Is.Null);
+      Assert.That(module.FindFunction("rt_memmove_backward"), Is.Null);
       Assert.That(module.FindFunction("llvm.memcpy.p0.p0.i32"), Is.Null);
     }
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
+
+    IrValue Index(int offset) => inlineOffset && offset != 0
+      ? body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, offset)))
+      : counter;
   }
 
   [TestCase(16, false, 6, 6, true)]
