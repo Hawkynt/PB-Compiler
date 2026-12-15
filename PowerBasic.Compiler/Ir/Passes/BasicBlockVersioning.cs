@@ -300,7 +300,8 @@ public static class BasicBlockVersioning {
         return outcome;
       var decision = DecideRange(branchComparison, comparison, guard, ranges, outcome)
         ?? facts.DecideAlignmentUnder(comparison, branchComparison, outcome, guard)
-        ?? DecideNullness(branchComparison, comparison, outcome);
+        ?? DecideNullness(branchComparison, comparison, outcome)
+        ?? DecidePointerEquality(branchComparison, comparison, outcome);
       if (decision is not null)
         return decision;
     }
@@ -313,6 +314,18 @@ public static class BasicBlockVersioning {
         || !ReferenceEquals(guarded, tested))
       return null;
     return (outcome == assumptionMeansNull) == comparisonMeansNull;
+  }
+
+  private static bool? DecidePointerEquality(IrCmp assumption, IrCmp comparison, bool outcome) {
+    if (assumption.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne)
+        || comparison.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne)
+        || !assumption.Lhs.Type.IsPointer || !assumption.Rhs.Type.IsPointer
+        || !comparison.Lhs.Type.IsPointer || !comparison.Rhs.Type.IsPointer)
+      return null;
+    if (!(SameOperand(assumption.Lhs, comparison.Lhs) && SameOperand(assumption.Rhs, comparison.Rhs))
+        && !(SameOperand(assumption.Lhs, comparison.Rhs) && SameOperand(assumption.Rhs, comparison.Lhs)))
+      return null;
+    return assumption.Pred == comparison.Pred ? outcome : !outcome;
   }
 
   private static bool SameComparison(IrCmp left, IrCmp right)
