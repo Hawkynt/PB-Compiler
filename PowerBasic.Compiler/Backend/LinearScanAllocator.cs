@@ -170,7 +170,7 @@ public sealed partial class LinearScanAllocator {
         function.Adopt(candidate);
         return plain;
       }
-      if (!AdvanceSpiller(candidate, ref progress))
+      if (!AdvanceSpiller(candidate, ref progress, target))
         return null;
       ++rounds;
     }
@@ -229,7 +229,7 @@ public sealed partial class LinearScanAllocator {
         reason = null;
         return assignment;
       }
-      if (!AdvanceSpiller(function, ref progress)) {
+      if (!AdvanceSpiller(function, ref progress, target)) {
         // nothing left to move, so the choice is no longer between a better allocation and a worse one
         // but between an allocation and none. The reservations the asm text NAMED still stand; the ones
         // merely inferred from a statement nobody could read are given up, because the alternative is
@@ -255,6 +255,10 @@ public sealed partial class LinearScanAllocator {
   /// </summary>
   private static readonly Func<X86MachineFunction, bool>[] _spillerMoves =
     [Spiller.RematerializeOne, Spiller.SpillOne, Spiller.SplitCrossingOne, Spiller.SplitPressureOne];
+
+  private static readonly Func<X86MachineFunction, bool>[] _pressureSpillerMoves =
+    [Spiller.RematerializeOne, Spiller.SplitLocalCallOne, Spiller.SpillOne,
+      Spiller.SplitCrossingOne, Spiller.SplitPressureOne];
 
   /// <summary>
   /// Applies the first spiller move that gets the function measurably closer to an allocation, and
@@ -293,8 +297,12 @@ public sealed partial class LinearScanAllocator {
   /// nothing simply never applies.
   /// </para>
   /// </summary>
-  private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress) {
-    foreach (var move in _spillerMoves) {
+  private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress,
+      SelectionTarget target) {
+    var moves = target.Optimize && target.OptimizeSpeed && target.Cpu386OrLater
+      ? _pressureSpillerMoves
+      : _spillerMoves;
+    foreach (var move in moves) {
       var candidate = function.Clone();
       if (!move(candidate))
         continue;
