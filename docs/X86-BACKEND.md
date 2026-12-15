@@ -2570,7 +2570,17 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   magnitude for the angle itself, and do not draw a radius for a positive
   endpoint or signed zero. Both radii obey the same clipping and aspect
   rules as the arc; leave the cursor at the center.
-- **Should:** Implement full CIRCLE aspect and DRAW/STEP window semantics,
+- **Must:** PSET, PRESET, LINE, CIRCLE, GET, PUT and PAINT accept STEP
+  before a coordinate pair. Offsets are relative to the prior graphics cursor
+  in the current coordinate system, except that a second LINE or GET pair
+  with STEP is relative to the first pair. Evaluate each offset once and map
+  logical coordinates before rasterization. Preserve STEP in source emission.
+- **Must:** With WINDOW active, DRAW moves the physical cursor without changing
+  the logical cursor reported by POINT(2/3). Consecutive DRAW statements keep
+  that logical reference until an ordinary graphics statement or a new
+  coordinate system replaces it. An omitted LINE start or STEP after DRAW
+  uses that logical reference, as documented in [Microsoft KB44352](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/44352).
+- **Should:** Implement full CIRCLE aspect and remaining DRAW/STEP window semantics,
   exact historical text attribute/key-line behavior and remaining historical
   error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
