@@ -71,22 +71,27 @@ public sealed partial class DosRuntime {
 
   /// <summary>
   /// Target-aware forward byte copy of CX bytes (DS:SI -> ES:DI, DF clear). Long runs first consume
-  /// the widest legal vector width, a 386+ target then consumes DWORDs, and the final <=3 bytes use
-  /// MOVSB. Borrowed vector state is preserved by <see cref="EmitVectorCopyPrefix"/>.
+  /// the widest legal vector width, then DWORDs on 386+ or words on earlier CPUs. The remaining
+  /// bytes use MOVSB. Borrowed vector state is preserved by <see cref="EmitVectorCopyPrefix"/>.
   /// </summary>
   private void EmitRepMovsbWidened(Assembler asm) {
-    this.EmitVectorCopyPrefix(asm);
-    if (!this.Use32BitFastPath) {
+    if (!this.EnableTargetOptimizations) {
       asm.Rep();
       asm.Movsb();
       return;
     }
+
+    this.EmitVectorCopyPrefix(asm);
+    var dword = this.Use32BitFastPath;
     asm.Push(Reg.CX);
-    asm.Shr(Reg.CX, 2);
+    asm.Shr(Reg.CX, dword ? 2 : 1);
     asm.Rep();
-    asm.Movsd();
+    if (dword)
+      asm.Movsd();
+    else
+      asm.Movsw();
     asm.Pop(Reg.CX);
-    asm.And(Reg.CX, (Imm)3);
+    asm.And(Reg.CX, (Imm)(dword ? 3 : 1));
     asm.Rep();
     asm.Movsb();
   }
