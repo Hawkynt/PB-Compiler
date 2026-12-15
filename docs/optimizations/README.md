@@ -229,7 +229,7 @@ Conventions used on every page:
 | ⬜ | [O0159](O0159-return-value-propagation.md) | Return-value propagation |
 | ⬜ | [O0160](O0160-call-site-cloning.md) | Call-site cloning |
 | ⬜ | [O0161](O0161-function-summaries.md) | Function summaries |
-| ⬜ | [O0162](O0162-interprocedural-dead-store.md) | Interprocedural dead stores |
+| ✅ | [O0162](O0162-interprocedural-dead-store.md) | Interprocedural dead stores |
 | ⬜ | [O0163](O0163-dead-field-elimination.md) | Dead field elimination |
 | ⬜ | [O0164](O0164-partial-evaluation.md) | Partial evaluation |
 | ⬜ | [O0165](O0165-readonly-global-propagation.md) | Read-only global propagation |
