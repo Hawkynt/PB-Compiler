@@ -125,6 +125,15 @@ it is not interchangeable with an explicit far value.
 
 ## Aggregate result channel (O0281)
 
+For internal BASIC UDT/tuple-returning functions, the binder already aliases the
+function-result variable to its hidden trailing `$sret` BYREF parameter and rewrites
+assignments/destructuring into calls supplying that buffer. MIR lowers these
+procedures as void functions with the existing parameter; normal and explicit
+returns emit `RET void`, not a scalar load of the UDT. The ordinary stack ABI
+therefore remains available, and only the proven owned-buffer case below can
+remove the hidden argument. External or explicitly non-BASIC UDT return ABIs
+remain outside this lowering.
+
 Given a fully-owned void procedure with a trailing `$sret` parameter, all
 callers supplying the same-sized nonescaping local byte buffer, and a callee body that
 only writes aligned word/LONG regions to that buffer, return the distinct written words (at most four, within eight bytes)
@@ -169,11 +178,11 @@ DIM q&, r&
 q&, r& = DivMod(x&, y&)
 ```
 
-— here the inputs can use Watcom pairs and the two LONG result fields fit the four-word return channel. Source-level tuple lowering to this IR remains a prerequisite.
+— here the inputs can use Watcom pairs and the two LONG result fields fit the four-word return channel. The binder's destructuring buffer reaches this IR directly.
 
 ## Remaining proof and lowering boundaries
 
-- Ordinary BASIC UDT/tuple source lowering to the hidden-buffer IR remains outside the implemented slice.
+- Escaping, opaque and conditionally unwritten result buffers retain the ordinary ABI.
 - O0069 already removes dead parameters and clones call shapes before O0282;
   the final selection uses the surviving signature and exact call shapes.
 - Arbitrary indirect pointer flows for which O0279 cannot prove a complete target set remain fenced.
