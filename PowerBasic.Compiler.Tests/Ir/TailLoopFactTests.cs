@@ -80,9 +80,9 @@ public sealed class TailLoopFactTests {
 
     Assert.That(RangeCheckElim.Run(function), Is.GreaterThan(0));
     Assert.Multiple(() => {
-      Assert.That(observation.Args[0], Is.TypeOf<IrConstantInt>());
-      Assert.That((observation.Args[0] as IrConstantInt)?.Value, Is.Zero);
-      Assert.That(observation.Args[1], Is.SameAs(possible), "a check that can fail must remain");
+      Assert.That(observation.GetOperand(1), Is.TypeOf<IrConstantInt>());
+      Assert.That((observation.GetOperand(1) as IrConstantInt)?.Value, Is.Zero);
+      Assert.That(observation.GetOperand(2), Is.SameAs(possible), "a check that can fail must remain");
     });
   }
 
