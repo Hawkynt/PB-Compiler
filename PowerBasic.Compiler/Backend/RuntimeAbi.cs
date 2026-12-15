@@ -455,6 +455,8 @@ internal static class RuntimeAbi {
     // R4 packed kernels (PackedLoopVectorization): DI=c, BX=a, SI=b, CX=element count, all near.
     // c(i) = a(i) OP b(i) with the target's widest SIMD, then a scalar tail; the vector registers
     // they use hold nothing of the caller's.
+    ["rt_packed16_sum"] = new("rt_packed16_sum",
+      [new(ArgKind.NearPointer, Reg.BX), new(ArgKind.Word, Reg.CX)], _callerSaved, Result: Reg.AX),
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
     ["rt_packed16_and"] = PackedKernel("rt_packed16_and"),

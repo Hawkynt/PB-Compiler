@@ -59,7 +59,7 @@ public static class ParallelReduction {
     return result;
   }
 
-  private static IrParallelReduction? TryMatch(CountedLoop loop, IrPhi phi) {
+  internal static IrParallelReduction? TryMatch(CountedLoop loop, IrPhi phi) {
     if (ReferenceEquals(phi, loop.Counter) || !phi.Type.IsInteger || phi.IncomingBlocks.Count != 2)
       return null;
     if (phi.IncomingFrom(loop.Preheader) is not { } initial)
