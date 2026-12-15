@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial — implementation and regressions added; full oracle verification pending |
+| **Source** | [`PackedLoopVectorization.MinMax.cs`](../../PowerBasic.Compiler/Ir/Passes/PackedLoopVectorization.MinMax.cs), [`DosRuntime.PackedMinMax.cs`](../../PowerBasic.Compiler/Runtime/DosRuntime.PackedMinMax.cs) |
+| **Tests** | [`PackedMinMaxTests.cs`](../../PowerBasic.Compiler.Tests/Ir/PackedMinMaxTests.cs), [`PackedMinMaxExecutionTests.cs`](../../PowerBasic.Compiler.Tests/CodeGen/PackedMinMaxExecutionTests.cs) |
 | **Stage** | Emitter |
 | **Related** | [O0248](O0248-branchless-minmax.md), [O0145](O0145-vector-reduction.md), [O0119](O0119-reduction-recognition.md) |
 | **Split from** | [O0150](O0150-vector-compare-select.md) |
@@ -60,11 +62,22 @@ Instruction reference: [Intel SDM: PMINSW](https://intel.github.io/SDM/instructi
 and [PMAXSW](https://intel.github.io/SDM/instruction/PMAXSB-PMAXSW-PMAXSD-PMAXSQ.html).
 The implementation is original and uses the existing runtime and assembler.
 
-## What it needs
+## Implementation
 
-- The min/max recognizer ([O0248](O0248-branchless-minmax.md)) and the reduction
-  classifier ([O0119](O0119-reduction-recognition.md)).
-- Min/max is **associative and commutative**, which is what makes the lane split
-  and the horizontal fold exact — the same argument as the sum reduction.
-- Signed/unsigned instruction selection by element type; `PMAXSW` is signed-word
-  only, so byte and unsigned forms need the SSE2 variants or a mask sequence.
+- Recognize a single accumulator updated by a compare/select or a conditional
+  branch, including a proven equivalent reload on the winning branch.
+- Reuse the counted-loop and affine-address proofs to reject unknown ranges,
+  non-contiguous accesses, side effects, and overflowing counters.
+- Preserve the original seed and final counter. Fold only real vector lanes,
+  followed by the remaining scalar elements.
+- Select signed word and unsigned byte min/max instructions on SSE-capable
+  targets; use a signed compare and mask for the remaining byte/word variants
+  (bias unsigned lanes by their sign bit when necessary). Use AVX2 where
+  available and AVX-512 only with the required BW feature.
+- Min/max is **associative and commutative** for these integers. This makes
+  reassociation exact, without implementing general reductions from O0119/O0145.
+
+The IR regressions cover matching and conservative fallback; the PB 3.6
+execution fixtures compare optimized and unoptimized output under DOSBox-X and
+check SSE2 instruction selection. Full dialect-oracle and wider-vector hardware
+execution remain to be verified.
