@@ -463,20 +463,36 @@ public sealed class IrRangeAnalysis {
 
     foreach (var block in this._dom.ReversePostorder.Count > 0 ? (IEnumerable<IrBasicBlock>)this._dom.ReversePostorder : []) {
       var predecessors = block.Predecessors.ToList();
-      if (predecessors.Count != 1 || predecessors[0].Terminator is not IrCondBr { Condition: IrCmp cmp } branch)
+      if (predecessors.Count != 1 || predecessors[0].Terminator is not IrCondBr branch)
         continue;
       var holds = ReferenceEquals(branch.IfTrue, block) ? true
                 : ReferenceEquals(branch.IfFalse, block) ? false
                 : (bool?)null;
       if (holds is not { } outcome || ReferenceEquals(branch.IfTrue, branch.IfFalse))
         continue;
-      var pred = outcome ? cmp.Pred : Negate(cmp.Pred);
-      if (pred is null || !cmp.Lhs.Type.IsInteger || !cmp.Rhs.Type.IsInteger)
-        continue;
-      // both directions, because a check written 10 >= i constrains i exactly as i <= 10 does
-      this.AddFact(cmp.Lhs, block, pred.Value, cmp.Rhs);
-      this.AddFact(cmp.Rhs, block, Swap(pred.Value), cmp.Lhs);
+      this.CollectCondition(branch.Condition, outcome, block, _REFINE_DEPTH);
     }
+  }
+
+  // A false OR (the checked-multiply overflow guard) proves both comparisons false;
+  // a true AND similarly proves both true. The opposite outcomes prove neither individually.
+  private void CollectCondition(IrValue condition, bool outcome, IrBasicBlock block, int depth) {
+    if (depth <= 0)
+      return;
+    if (condition is IrBinary binary && binary.Type.IsBool
+        && binary.Rhs.Type.IsBool
+        && (binary.Op == IrBinaryOp.Or && !outcome || binary.Op == IrBinaryOp.And && outcome)) {
+      this.CollectCondition(binary.Lhs, outcome, block, depth - 1);
+      this.CollectCondition(binary.Rhs, outcome, block, depth - 1);
+      return;
+    }
+    if (condition is not IrCmp cmp || !cmp.Lhs.Type.IsInteger || !cmp.Rhs.Type.IsInteger)
+      return;
+    var pred = outcome ? cmp.Pred : Negate(cmp.Pred);
+    if (pred is null)
+      return;
+    this.AddFact(cmp.Lhs, block, pred.Value, cmp.Rhs);
+    this.AddFact(cmp.Rhs, block, Swap(pred.Value), cmp.Lhs);
   }
 
   private void AddFact(IrValue value, IrBasicBlock from, IrCmpPred pred, IrValue against) {
