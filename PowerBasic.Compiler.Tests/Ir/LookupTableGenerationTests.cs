@@ -450,7 +450,8 @@ public sealed class LookupTableGenerationTests {
     var caller = module.AddFunction(new IrFunction("caller", IrType.F64, [input, other]));
     var entry = caller.CreateBlock("entry");
     var cast = entry.Append(new IrCast(IrCastOp.UIToFP, input, IrType.F64));
-    var scaled = entry.Append(new IrBinary(IrBinaryOp.FMul, cast, new IrConstantFloat(IrType.F64, 0.5)));
+    var shifted = entry.Append(new IrBinary(IrBinaryOp.FAdd, cast, new IrConstantFloat(IrType.F64, 1)));
+    var scaled = entry.Append(new IrBinary(IrBinaryOp.FMul, shifted, new IrConstantFloat(IrType.F64, 0.5)));
     var left = entry.Append(new IrBinary(IrBinaryOp.FAdd, scaled, new IrConstantFloat(IrType.F64, 1)));
     var right = entry.Append(new IrBinary(IrBinaryOp.FAdd,
       kind == "independent" ? entry.Append(new IrCast(IrCastOp.UIToFP, other, IrType.F64)) : scaled,
@@ -462,7 +463,7 @@ public sealed class LookupTableGenerationTests {
     Assert.That(LookupTableGeneration.Run(module, null, true, true), Is.EqualTo(expected ? 1 : 0));
     if (expected)
       Assert.That(module.Globals.Single(g => g.Name.StartsWith(".lut.affine", StringComparison.Ordinal)).FloatingValues,
-        Is.EqualTo(Enumerable.Range(0, 256).Select(i => i * 0.5 + 7)));
+        Is.EqualTo(Enumerable.Range(0, 256).Select(i => i * 0.5 + 7.5)));
     Assert.That(caller.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(expected ? 0 : 2));
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }

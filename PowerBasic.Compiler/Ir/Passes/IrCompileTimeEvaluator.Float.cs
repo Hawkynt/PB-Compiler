@@ -16,6 +16,70 @@ internal static partial class IrCompileTimeEvaluator {
     _ => false,
   };
 
+  // Discover a bounded, single-source expression in postorder. Integer calculations remain
+  // outside the expression: the actual SSA integer value is the table index.
+  internal static bool TryFloatingInput(IrValue root, out IrValue source, out IrInstruction[] expression) {
+    IrValue? integerSource = null;
+    var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    var instructions = new List<IrInstruction>();
+    var success = Visit(root) && integerSource is not null;
+    source = integerSource!;
+    expression = instructions.ToArray();
+    return success;
+
+    bool Visit(IrValue value) {
+      if (!seen.Add(value))
+        return true;
+      if (seen.Count > 64 || !SupportedFloat(value.Type))
+        return false;
+      switch (value) {
+        case IrConstantFloat constant:
+          return TryEncodeConstant(constant, out _);
+        case IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } cast
+            when SupportedInteger(cast.Value.Type):
+          if (cast.Value is not IrConstantInt) {
+            if (integerSource is not null && !ReferenceEquals(integerSource, cast.Value))
+              return false;
+            integerSource = cast.Value;
+          }
+          break;
+        case IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } cast when Visit(cast.Value):
+          break;
+        case IrBinary binary when binary.IsFloatOp && Visit(binary.Lhs) && Visit(binary.Rhs):
+          break;
+        case IrFNeg neg when Visit(neg.Value):
+          break;
+        default:
+          return false;
+      }
+      instructions.Add((IrInstruction)value);
+      return true;
+    }
+  }
+
+  internal static bool TryEvaluateFloatingInput(IrValue source, IrInstruction[] expression, Int128 input,
+      bool roundedIeee, out Int128 result) {
+    result = 0;
+    var values = new Dictionary<IrValue, Int128>(ReferenceEqualityComparer.Instance) {
+      [source] = Wrap(source.Type, input),
+    };
+    foreach (var instruction in expression) {
+      switch (instruction) {
+        case IrCast cast when TryCast(cast, values, out result, roundedIeee):
+          break;
+        case IrBinary binary when TryBinary(binary, values, out result, roundedIeee):
+          break;
+        case IrFNeg neg when ValueOf(neg.Value, values, out var operand)
+                            && TryNegateFloat(neg.Type, operand, out result):
+          break;
+        default:
+          return false;
+      }
+      values[instruction] = result;
+    }
+    return expression.Length > 0;
+  }
+
   // Binary32/64 values keep their exactly widened binary64 pattern. Binary80 uses the full
   // architectural fields, packed into an Int128 independently of the compiler host's byte order.
   internal static IrFloat80 ExtendedBits(Int128 value)

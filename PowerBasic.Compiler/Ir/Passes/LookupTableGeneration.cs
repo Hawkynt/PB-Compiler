@@ -14,7 +14,7 @@ public static class LookupTableGeneration {
   private const int _MAX_EVAL_STEPS = 4096;
   private const int _MAX_EVAL_DEPTH = 64;
 
-  private readonly record struct CallSite(IrFunction Caller, IrCall Call, IrValue Source, IrCastOp? InputCast);
+  private readonly record struct CallSite(IrFunction Caller, IrCall Call, IrValue Source, IrInstruction[]? InputExpression);
 
   private readonly record struct Domain(long Lo, long Hi, bool RawBytePatterns) {
     public int Count => this.RawBytePatterns ? _MAX_DOMAIN : checked((int)(this.Hi - this.Lo + 1));
@@ -56,12 +56,23 @@ public static class LookupTableGeneration {
           domain.Count * (function.ReturnType.Bits / 8)))
       return false;
 
+    var expressions = dynamicCalls.Where(site => site.InputExpression is not null)
+      .DistinctBy(site => site.Call.Args.Single(), ReferenceEqualityComparer.Instance).ToArray();
+    if (expressions.Length > 64)
+      return false;
     var results = new Int128[domain.Count];
     for (var index = 0; index < domain.Count; ++index) {
       Int128 input = domain.RawBytePatterns ? index : domain.Lo + index;
-      if (dynamicCalls[0].InputCast is { } cast
-          && !IrCompileTimeEvaluator.TryFloatCast(cast, sourceType, parameterType, input, out input, roundedIeee))
-        return false;
+      if (expressions.Length > 0) {
+        Int128? argument = null;
+        foreach (var site in expressions) {
+          if (!IrCompileTimeEvaluator.TryEvaluateFloatingInput(site.Source, site.InputExpression!, input,
+                roundedIeee, out var evaluated) || argument is { } known && known != evaluated)
+            return false;
+          argument = evaluated;
+        }
+        input = argument!.Value;
+      }
       var steps = _MAX_EVAL_STEPS;
       if (!IrCompileTimeEvaluator.TryEvaluateWide(function, [input], ref steps, 0, _MAX_EVAL_DEPTH, out var result, roundedIeee))
         return false;                                // includes a path that traps, loops too long, or leaves the pure subset
@@ -75,7 +86,7 @@ public static class LookupTableGeneration {
       ? results.Select(value => BitConverter.Int64BitsToDouble(unchecked((long)value))).ToArray() : null;
     var integers = bytes is null && floats is null && extended is null
       ? results.Select(value => unchecked((long)value)).ToArray() : null;
-    var name = TableName(function, sourceType, dynamicCalls[0].InputCast, domain);
+    var name = TableName(function, sourceType, expressions.Length > 0, domain);
     var table = module.FindGlobal(name);
     if (table is null) {
       table = module.AddGlobal(new IrGlobalVariable(name, function.ReturnType) {
@@ -137,16 +148,16 @@ public static class LookupTableGeneration {
           sites.Add(new CallSite(caller, call, argument, null));
           continue;
         }
-        // A floating interval alone is not finite. Index the exact integer source of a direct cast.
-        if (argument is not IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } cast
-            || !IrCompileTimeEvaluator.SupportedInteger(cast.Value.Type)
-            || cast.Value.Type.Bits > _MAX_PARAMETER_BITS)
+        // A floating interval alone is not finite. Find the integer source of the actual
+        // expression, then enumerate its bit-exact results at every eligible call site.
+        if (!IrCompileTimeEvaluator.TryFloatingInput(argument, out var source, out var expression)
+            || source.Type.Bits > _MAX_PARAMETER_BITS)
           return false;
         if (sites.Count == 0)
-          sourceType = cast.Value.Type;
-        else if (!sourceType.Equals(cast.Value.Type) || sites[0].InputCast != cast.Op)
+          sourceType = source.Type;
+        else if (!sourceType.Equals(source.Type))
           return false;
-        sites.Add(new CallSite(caller, call, cast.Value, cast.Op));
+        sites.Add(new CallSite(caller, call, source, expression));
       }
     return sites.Count >= 2;
   }
@@ -207,12 +218,12 @@ public static class LookupTableGeneration {
     return true;
   }
 
-  private static string TableName(IrFunction function, IrType sourceType, IrCastOp? cast, Domain domain) {
-    if (domain.RawBytePatterns && cast is null)
+  private static string TableName(IrFunction function, IrType sourceType, bool floatingInput, Domain domain) {
+    if (domain.RawBytePatterns && !floatingInput)
       return $".lut.{function.Name}";
     var startPattern = IrCompileTimeEvaluator.Unsigned(sourceType.Bits, domain.RawBytePatterns ? 0 : domain.Lo);
     var sign = sourceType.Bits == 1 || sourceType.Signed ? 's' : 'u';
-    var conversion = cast is null ? "" : $".{cast}";
+    var conversion = floatingInput ? ".fp" : "";
     return $".lut.{function.Name}.{sign}{sourceType.Bits}.{startPattern:x}.{domain.Count}{conversion}";
   }
 
