@@ -21,6 +21,8 @@ public sealed class Linker {
   private readonly List<PblFile> _libraries = [];
   private readonly List<Omf.OmfLibrary> _omfLibraries = [];
   private PostLinkProfile? _postLinkProfile;
+  private bool _clusterFunctions;
+  private Ir.Profiling.IrProfile? _callProfile;
   private bool _crtSupportPulled;
 
   public void AddUnit(PbuFile unit) => this._mandatoryUnits.Add(unit);
@@ -35,6 +37,12 @@ public sealed class Linker {
   /// </summary>
   public void UsePostLinkProfile(PostLinkProfile profile)
     => this._postLinkProfile = profile ?? throw new ArgumentNullException(nameof(profile));
+
+  /// <summary>Enables O0361 with optional O0268 direct-call counters; otherwise use static estimates.</summary>
+  public void UseFunctionClustering(Ir.Profiling.IrProfile? profile = null) {
+    this._clusterFunctions = true;
+    this._callProfile = profile;
+  }
 
   /// <summary>
   /// Links <paramref name="main"/> (a unit-shaped image whose exports are the
@@ -115,11 +123,15 @@ public sealed class Linker {
     // O0276 runs only after library extraction has fixed the program's actual unit set. Rewriting
     // changes code offsets but never symbol names/signatures/imports, so selection above remains valid;
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
-    if (this._postLinkProfile is { } profile) {
+    if (this._clusterFunctions || this._postLinkProfile is not null) {
       var rewritten = new List<PbuFile>(participating.Count);
       foreach (var unit in participating) {
-        var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
-        rewritten.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
+        var placed = this._clusterFunctions ? PostLinkLayoutRewriter.ClusterFunctions(unit, this._callProfile) : unit;
+        if (this._postLinkProfile is { } profile) {
+          var layouts = PostLinkLayoutPlanner.Plan(placed, profile);
+          placed = PostLinkLayoutRewriter.Rewrite(placed, layouts);
+        }
+        rewritten.Add(placed);
       }
       participating = rewritten;
       bySensitive.Clear();
