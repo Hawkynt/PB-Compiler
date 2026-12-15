@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -46,7 +47,7 @@ public sealed class LoopVersioningTests {
     }
   }
 
-  private static (IrFunction Function, IrLoad Load, IrStore Store) RuntimeAliasingLoop() {
+  private static (IrFunction Function, IrLoad Load, IrStore Store) RuntimeAliasingLoop(bool repeatLoad = false) {
     var source = new IrArgument(IrType.Ptr, 0, "source");
     var destination = new IrArgument(IrType.Ptr, 1, "destination");
     var limit = new IrArgument(IrType.I16, 2, "limit");
@@ -70,6 +71,8 @@ public sealed class LoopVersioningTests {
     var load = body.Append(new IrLoad(IrType.I16, sourceAddress));
     var destinationAddress = body.Append(new IrGep(destination, byteOffset));
     var store = body.Append(new IrStore(load, destinationAddress));
+    if (repeatLoad)
+      body.Append(new IrLoad(IrType.I16, sourceAddress));
     body.Append(new IrBr(latch));
 
     var next = latch.Append(new IrBinary(
@@ -386,4 +389,34 @@ public sealed class LoopVersioningTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [Test]
+  public void FastMemory_GivenGuardedDisjointRoots_ThenOnlyFastLoadIsForwarded() {
+    var (fn, originalLoad, _) = RuntimeAliasingLoop(repeatLoad: true);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var fastBody = fn.Blocks.Single(block => block.Label.StartsWith("ver.fast.loop.body", StringComparison.Ordinal));
+    var fastLoad = fastBody.Instructions.OfType<IrLoad>().First();
+    var analyses = new IrAnalysisManager(fn);
+    var alignment = analyses.Get(IrAnalyses.Alignment);
+
+    Assert.That(alignment.MinimumAt(fastLoad.Pointer, fastBody), Is.EqualTo(2));
+    Assert.That(alignment.MinimumAt(originalLoad.Pointer, originalLoad.Parent!), Is.EqualTo(1));
+    Assert.That(RedundantMemory.Run(fn), Is.EqualTo(1));
+    Assert.That(fastBody.Instructions.OfType<IrLoad>().Count(), Is.EqualTo(1));
+    Assert.That(originalLoad.Parent!.Instructions.OfType<IrLoad>().Count(), Is.EqualTo(2));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void FastMemory_GivenChangedSelectingCondition_ThenGuardFactsAreUnavailable() {
+    var (fn, _, _) = RuntimeAliasingLoop(repeatLoad: true);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var fastBody = fn.Blocks.Single(block => block.Label.StartsWith("ver.fast.loop.body", StringComparison.Ordinal));
+    var fastLoad = fastBody.Instructions.OfType<IrLoad>().First();
+    var chooser = (IrCondBr)fn.Entry!.Terminator!;
+    chooser.SetOperand(0, new IrConstantInt(IrType.I1, 1));
+    var analyses = new IrAnalysisManager(fn);
+    Assert.That(analyses.Get(IrAnalyses.Alignment).MinimumAt(fastLoad.Pointer, fastBody), Is.EqualTo(1));
+    Assert.That(RedundantMemory.Run(fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
 }
