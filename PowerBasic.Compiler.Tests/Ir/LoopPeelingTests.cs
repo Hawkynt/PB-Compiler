@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
@@ -47,6 +48,37 @@ public sealed class LoopPeelingTests {
     var fn = Build(0, 40, 1, IrCmpPred.Slt, IrCmpPred.Eq, 0);
     fn.HasErrorHandler = true;
     Assert.That(LoopPeeling.Run(fn), Is.Zero);
+  }
+
+  [Test]
+  public void Loop_GivenLoweredBasic_ThenPeelingPreservesObservableOutput() {
+    const string source = """
+      DIM i AS INTEGER
+      DIM s AS INTEGER
+      s = 0
+      FOR i = 1 TO 40
+        IF i = 1 THEN
+          s = s + 2
+        ELSE
+          s = s + 3
+        END IF
+      NEXT i
+      PRINT s; i
+      END
+      """;
+    var module = IrLowering.TryLowerModule(Bind(source, Dialect.Pb36), out var why);
+    Assert.That(module, Is.Not.Null, why);
+    var fn = module!.FindFunction("main")!;
+    Mem2Reg.Run(fn);
+    InstCombine.Run(fn);
+    Sccp.Run(fn);
+    Assert.That(LoopPeeling.Run(fn), Is.EqualTo(1), "the actual lowered FOR/IF must match");
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    SimplifyCfg.Run(fn);
+    Dce.Run(fn);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(Run(IrBasicWriter.Write(module), Dialect.Pb36, false),
+      Is.EqualTo(Run(source, Dialect.Pb36, false)));
   }
 
   private static IrFunction Build(int start, int limit, int step, IrCmpPred test, IrCmpPred special, int value) {
@@ -99,18 +131,24 @@ public sealed class LoopPeelingTests {
 
   [TestCaseSource(nameof(DialectModes))]
   public void Program_GivenAnyDialectAndOptimizerMode_ThenOutputAndFinalCounterAgree(Dialect dialect, bool optimize) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(_PORTABLE_PROGRAM, "T.BAS", dialect),
+    var output = Run(_PORTABLE_PROGRAM, dialect, optimize);
+    Assert.That(output, Is.EqualTo(Run(_PORTABLE_PROGRAM, dialect, false)));
+    Assert.That(output, Does.Contain("119").And.Contain("41"));
+  }
+
+  private static SemanticModel Bind(string source, Dialect dialect) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect),
       "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model) { Optimize = optimize };
+    return model;
+  }
+
+  private static string Run(string source, Dialect dialect, bool optimize) {
+    var generator = new CodeGenerator(Bind(source, dialect)) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     var run = Cpu8086.Run(image);
     Assert.That(run.ExitCode, Is.Zero);
-    var baseline = new CodeGenerator(model) { Optimize = false };
-    var expected = Cpu8086.Run(baseline.EmitExecutable());
-    Assert.That(baseline.Errors, Is.Empty, string.Join("; ", baseline.Errors));
-    Assert.That(run.Output, Is.EqualTo(expected.Output));
-    Assert.That(run.Output, Does.Contain("119").And.Contain("41"));
+    return run.Output;
   }
 }
