@@ -1,0 +1,77 @@
+using PowerBasic.Compiler.Emit;
+
+namespace PowerBasic.Compiler.Tests.Emit;
+
+[TestFixture]
+public sealed class CallerCalleeColocationTests {
+
+  [Test]
+  public void Link_GivenHotInteriorCall_ThenCalleeEntryIsAdjacentAndReturnContinuationIsPreserved() {
+    var unit = CreateUnit();
+    var profile = new PostLinkProfile();
+    profile.AddCallCount(new("Caller", 1), new("Callee", 0), 100);
+    var baseline = new Linker().Link(unit);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+    var linked = linker.Link(unit);
+
+    var blocks = linked.Fragments.ToDictionary(fragment => new PostLinkBlockId(fragment.Function, fragment.BlockId));
+    var caller = blocks[new("Caller", 1)];
+    var callee = blocks[new("Callee", 0)];
+    var continuation = blocks[new("Caller", 2)];
+    var callReturn = (int)caller.Offset + 3;
+    var callTarget = callReturn + (short)(linked.Code[callReturn - 2] | linked.Code[callReturn - 1] << 8);
+    Assert.Multiple(() => {
+      Assert.That(caller.Offset + caller.Length, Is.EqualTo(callee.Offset));
+      Assert.That(linked.Code[caller.Offset], Is.EqualTo(0xE8));
+      Assert.That(callTarget, Is.EqualTo(callee.Offset));
+      Assert.That(linked.Code[callReturn], Is.EqualTo(0xEB));
+      Assert.That(callReturn + 2 + (sbyte)linked.Code[callReturn + 1], Is.EqualTo(continuation.Offset));
+      Assert.That(linked.Code[continuation.Offset], Is.EqualTo(0xC3));
+      Assert.That(linked.Code[callee.Offset], Is.EqualTo(0xC3));
+      Assert.That(linked.ResolvedExports["Caller"], Is.Zero);
+      Assert.That(linked.ResolvedExports["Callee"], Is.EqualTo(callee.Offset));
+      Assert.That(callee.Offset, Is.LessThan(baseline.ResolvedExports["Callee"]));
+      Assert.That(linked.Fragments.Count, Is.EqualTo(baseline.Fragments.Count));
+    });
+  }
+
+  [TestCase(0UL, 0UL, false, false)]
+  [TestCase(100UL, 101UL, false, false)]
+  [TestCase(100UL, 0UL, true, false)]
+  [TestCase(100UL, 0UL, false, true)]
+  public void Link_GivenIneligibleOrOutweighedCall_ThenOriginalLayoutIsRetained(
+      ulong callHeat, ulong cfgHeat, bool stale, bool opaqueGap) {
+    var unit = CreateUnit(opaqueGap);
+    var profile = new PostLinkProfile();
+    profile.AddCallCount(new("Caller", stale ? 0 : 1), new("Callee", 0), callHeat);
+    profile.AddEdgeCount(new("Caller", 1), new("Caller", 2), cfgHeat);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+
+    var baseline = new Linker().Link(unit);
+    var linked = linker.Link(unit);
+
+    Assert.That(linked.Code, Is.EqualTo(baseline.Code));
+    Assert.That(linked.ResolvedExports, Is.EqualTo(baseline.ResolvedExports));
+  }
+
+  private static PbuFile CreateUnit(bool opaqueGap = false) {
+    var target = opaqueGap ? 22u : 21u;
+    var unit = new PbuFile { Name = "CALLS", Code = new byte[target + 1] };
+    Array.Fill(unit.Code, (byte)0x90);
+    unit.Code[1] = 0xE8;
+    unit.Code[2] = (byte)(target - 4);
+    unit.Code[3] = 0;
+    unit.Code[4] = unit.Code[5] = unit.Code[target] = 0xC3;
+    unit.Exports.Add(new("Caller", PbuExportKind.Sub, 0, 0));
+    unit.Exports.Add(new("Callee", PbuExportKind.Sub, 0, target));
+    unit.Fragments.Add(new("Caller", 0, 0, 1, 1, PbuFragmentControlKind.Unconditional, 1, -1, 0, [1]));
+    unit.Fragments.Add(new("Caller", 1, 1, 3, 3, PbuFragmentControlKind.Unconditional, 2, -1, 0, [2]));
+    unit.Fragments.Add(new("Caller", 2, 4, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Caller", 3, 5, 16, 16, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Callee", 0, target, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.Add(new(1, 3, PbuRelativeFixupKind.Call, 0, target));
+    return unit;
+  }
+}
