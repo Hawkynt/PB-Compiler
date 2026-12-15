@@ -9,7 +9,7 @@ public sealed class LoopDistributionTests {
   private sealed record Fixture(IrFunction Function, IrBasicBlock Header, IrBasicBlock Body,
     IrBasicBlock Exit, IrPhi Counter, IrPhi Result, IrStore First, IrStore Second);
 
-  private static Fixture Create(bool backward = false, bool trap = false, bool opaque = false, int trips = 32, bool separateLatch = false, bool carried = false) {
+  private static Fixture Create(bool backward = false, bool trap = false, bool opaque = false, int trips = 32, bool separateLatch = false, bool carried = false, bool pressure = false) {
     var fn = new IrFunction("f", IrType.I16);
     var entry = fn.CreateBlock("entry");
     var header = fn.CreateBlock("head");
@@ -29,9 +29,19 @@ public sealed class LoopDistributionTests {
     var previous = backward ? builder.Add(offset, new IrConstantInt(IrType.I16, -2)) : offset;
     var left = builder.Load(IrType.I16, builder.Gep(backward ? d : a, previous));
     var right = builder.Load(IrType.I16, builder.Gep(b, offset));
-    var value = builder.Add(left, right);
+    IrValue value = builder.Add(left, right);
+    IrValue? pressureValue = null;
+    if (pressure) {
+      // Keep several independently computed values live across the first store.
+      var firstExtra = builder.Load(IrType.I16, builder.Gep(a, offset));
+      var secondLeft = builder.Load(IrType.I16, builder.Gep(b, offset));
+      var secondRight = builder.Load(IrType.I16, builder.Gep(a, offset));
+      var secondExtra = builder.Load(IrType.I16, builder.Gep(b, offset));
+      value = builder.Add(value, firstExtra);
+      pressureValue = builder.Add(builder.Add(secondLeft, secondRight), secondExtra);
+    }
     var first = builder.Store(value, builder.Gep(c, offset));
-    IrValue other = i;
+    IrValue other = pressureValue ?? i;
     if (carried) {
       var prior = builder.Add(offset, new IrConstantInt(IrType.I16, -2));
       var previousValue = builder.Load(IrType.I16, builder.Gep(d, prior));
@@ -69,6 +79,16 @@ public sealed class LoopDistributionTests {
     Assert.That(fixture.Result.IncomingBlocks.Single(), Is.Not.SameAs(fixture.Header));
     Assert.That(fixture.Result.Operands.Single(), Is.SameAs(fixture.Counter));
     Assert.That(LoopDistribution.Run(fixture.Function), Is.Zero);
+  }
+
+  [Test]
+  public void Loop_GivenHighLiveValuePressure_ThenFissionReducesTheLiveSets() {
+    var fixture = Create(pressure: true);
+    Assert.That(LoopDistribution.Run(fixture.Function), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Function), Is.Empty);
+    Assert.That(fixture.Function.Blocks.Count(b => b.Terminator is IrCondBr), Is.EqualTo(2));
+    Assert.That(fixture.Function.Blocks.Where(b => b.Instructions.OfType<IrStore>().Any())
+      .Select(b => b.Instructions.OfType<IrLoad>().Count()), Is.EquivalentTo(new[] { 3, 3 }));
   }
 
   [Test]
