@@ -36,6 +36,42 @@ FOR i% = 0 TO n%            ' n% unknown: no constant remainder
 NEXT
 ```
 
+## Runtime scalar tail contract
+
+- **Must:** For a signed 16-bit ascending unit-step loop matching O0026, with a
+  constant initial counter and an invariant runtime limit, select the existing
+  packed kernel when the exact trip count fits its signed word argument,
+  reaches its minimum profitable count and all three accesses stay within
+  their distinct or exactly coincident near storage ranges.
+- **Must:** Guard the limit before forming the count. For an inclusive
+  comparison the exit counter is limit + 1; for an exclusive comparison it
+  is limit. Preserve that counter even if it is read after NEXT.
+- **Must:** A guard failure (including zero trips, short trips, possible
+  counter wrap or out-of-range addresses) executes the unchanged scalar loop.
+  No speculative reads or writes are allowed.
+- **Must:** The kernel runs floor(count / lanes) whole vectors and
+  count MOD lanes scalar words, in order, without touching inactive elements.
+- **Should:** Reuse the existing kernel at every supported packed width.
+- **Could:** Broaden the eligible loop shapes when dependence and trip-count
+  analysis can prove them.
+- **Won't:** Implement masked or overlapping tails here; these are tracked
+  separately by O0254 and O0255.
+
+### Observable behaviour (Given / When / Then)
+
+- Given an opaque runtime limit, when SPEED and SIMD are enabled and the
+  range is safe, then the packed call is emitted and the output agrees with
+  the scalar oracle for zero, short, exact and non-exact vector counts.
+- Given an in-place operation at the same index, when a partial vector
+  remains, then each element is updated exactly once and the untouched
+  suffix and final counter remain identical.
+- Given a possible loop-carried dependence or an unproved address, when
+  vectorization is attempted, then the original loop remains.
+
+Reference: [LLVM Loop Vectorizer](https://llvm.org/docs/Vectorizers.html)
+describes runtime trip counts and scalar epilogues. The implementation uses
+the existing PB kernels; no upstream implementation code is reused.
+
 ## Today
 
 Not vectorized at all, because the tail cannot be unrolled without a constant
