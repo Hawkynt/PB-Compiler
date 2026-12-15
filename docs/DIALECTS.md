@@ -224,7 +224,10 @@ HUGE/VIRTUAL; dynamic strings inside them are diagnosed per the spec.
   `DIM ABSOLUTE` without `AT segment` is a compile-time error, not an implicit
   mapping at segment zero. An explicit `AT 0` is distinct and remains valid.
 
-#### Whole-record values and absolute-array edge cases (#598)
+Bounds: 1–8 dimensions, `lower TO upper` (or `lower:upper`), INTEGER range
+except HUGE/VIRTUAL (LONG).
+
+## Whole-record values and absolute-array edge cases (#598)
 
 **Must:** Within the existing addressable, fixed-size TYPE/UNION subset, copy
 the complete packed record, and compare equal-sized instances of the same
@@ -234,7 +237,7 @@ of a record's array field, or a supported typed pointer dereference. The
 storage form must not change the result. Preserve the existing address-space
 and pointer restrictions.
 
-Probe programs (see `UdtLoweringTests` and `BackendAbsoluteArrayTests`):
+Probe programs (see `BackendUdtEdgeCaseTests`):
 
 - Given two records with distinct fields and a containing record with sentinel
   fields, when a whole nested record is assigned and compared, then all of its
@@ -261,9 +264,6 @@ and [IR.md](IR.md); the historical
 [PowerBASIC FAQ](https://www.pbhq.com/pbfaq/english/pbfaq01.html) documents TYPE
 array members and typed pointers. No external implementation code is reused.
 The exact legacy diagnostic for an omitted AT clause is not yet oracle-verified.
-
-Bounds: 1–8 dimensions, `lower TO upper` (or `lower:upper`), INTEGER range
-except HUGE/VIRTUAL (LONG).
 
 ## PBC.EXE switches (3.5)
 
