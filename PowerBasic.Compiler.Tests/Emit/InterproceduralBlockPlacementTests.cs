@@ -103,22 +103,7 @@ public sealed class InterproceduralBlockPlacementTests {
   [TestCase(false, "AB")]
   [TestCase(true, "ab")]
   public void Run_GivenBothBranchOutcomes_ThenObservableOutputMatchesUnprofiledLink(bool cold, string expected) {
-    var unit = new PbuFile { Name = "MAIN" };
-    var code = new List<byte> { 0xE8, 8, 0, 0xE8, 24, 0, 0xB8, 0, 0x4C, 0xCD, 0x21 };
-    foreach (var function in new[] { "A", "B" }) {
-      var start = (uint)code.Count;
-      // XOR AX,AX; INC AX (cold) or NOP (hot); JZ hot; each tail prints a character and returns.
-      code.AddRange([0x31, 0xC0, cold ? (byte)0x40 : (byte)0x90, 0x74, 7]);
-      code.AddRange([0xB2, (byte)char.ToLowerInvariant(function[0]), 0xB4, 2, 0xCD, 0x21, 0xC3]);
-      code.AddRange([0xB2, (byte)function[0], 0xB4, 2, 0xCD, 0x21, 0xC3]);
-      unit.Fragments.Add(new(function, 0, start, 5, 3, PbuFragmentControlKind.Conditional, 2, 1, 4, [1, 2]));
-      unit.Fragments.Add(new(function, 1, start + 5, 7, 7, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
-      unit.Fragments.Add(new(function, 2, start + 12, 7, 7, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
-      unit.RelativeFixups.Add(new(start + 3, 2, PbuRelativeFixupKind.Conditional, 4, start + 12));
-    }
-    unit.Code = code.ToArray();
-    unit.RelativeFixups.Add(new(0, 3, PbuRelativeFixupKind.Call, 0, 11));
-    unit.RelativeFixups.Add(new(3, 3, PbuRelativeFixupKind.Call, 0, 30));
+    var unit = BuildOutputUnit(cold);
 
     var baseline = Link(unit, null);
     var optimized = Link(unit, Profile());
@@ -154,6 +139,68 @@ public sealed class InterproceduralBlockPlacementTests {
       Assert.That(listing.IndexOf("MAIN:B#0", StringComparison.Ordinal),
         Is.LessThan(listing.IndexOf("MAIN:A#1", StringComparison.Ordinal)));
     });
+  }
+
+  private static IEnumerable<TestCaseData> DialectModes() {
+    foreach (var dialect in Enum.GetValues<Dialect>())
+      foreach (var optimize in new[] { false, true })
+        yield return new TestCaseData(dialect, optimize);
+  }
+
+  [TestCaseSource(nameof(DialectModes))]
+  public void Run_GivenAnyDialectAndOptimizerMode_ThenProfiledLinkMatchesBaseline(Dialect dialect, bool optimize) {
+    var hasProcedures = DialectFacts.IsAvailable(LanguageFeature.Procedures, dialect);
+    var source = hasProcedures
+      ? "DECLARE SUB A()\nDECLARE SUB B()\nCALL A\nCALL B\nPRINT 42\nEND"
+      : "10 PRINT 42\n20 END";
+
+    CodeGenerator Compile(PostLinkProfile? profile) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      return new CodeGenerator(model) { Optimize = optimize, PostLinkProfile = profile };
+    }
+
+    var baseline = Compile(null);
+    var optimized = Compile(Profile());
+    var before = baseline.EmitExecutable([BuildOutputUnit(false)], []);
+    var after = optimized.EmitExecutable([BuildOutputUnit(false)], []);
+    Assert.That(baseline.Errors, Is.Empty, string.Join("; ", baseline.Errors));
+    Assert.That(optimized.Errors, Is.Empty, string.Join("; ", optimized.Errors));
+
+    var baselineRun = Cpu8086.Run(before);
+    var optimizedRun = Cpu8086.Run(after);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output, Does.Contain("42"));
+      if (hasProcedures)
+        Assert.That(baselineRun.Output, Does.StartWith("AB"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+      Assert.That(optimized.DescribeImage().Fragments.Where(fragment => fragment.Unit == "OUTPUT")
+        .Select(fragment => (fragment.Function, fragment.BlockId)),
+        Is.EqualTo(new[] { ("A", 0), ("A", 2), ("B", 0), ("B", 2), ("A", 1), ("B", 1) }));
+    });
+  }
+
+  private static PbuFile BuildOutputUnit(bool cold) {
+    var unit = new PbuFile { Name = "OUTPUT" };
+    var code = new List<byte> { 0xE8, 8, 0, 0xE8, 24, 0, 0xB8, 0, 0x4C, 0xCD, 0x21 };
+    foreach (var function in new[] { "A", "B" }) {
+      var start = (uint)code.Count;
+      // XOR AX,AX; INC AX (cold) or NOP (hot); JZ hot; each tail prints a character and returns.
+      code.AddRange([0x31, 0xC0, cold ? (byte)0x40 : (byte)0x90, 0x74, 7]);
+      code.AddRange([0xB2, (byte)char.ToLowerInvariant(function[0]), 0xB4, 2, 0xCD, 0x21, 0xC3]);
+      code.AddRange([0xB2, (byte)function[0], 0xB4, 2, 0xCD, 0x21, 0xC3]);
+      unit.Exports.Add(new(function, PbuExportKind.Sub, 0, start));
+      unit.Fragments.Add(new(function, 0, start, 5, 3, PbuFragmentControlKind.Conditional, 2, 1, 4, [1, 2]));
+      unit.Fragments.Add(new(function, 1, start + 5, 7, 7, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+      unit.Fragments.Add(new(function, 2, start + 12, 7, 7, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+      unit.RelativeFixups.Add(new(start + 3, 2, PbuRelativeFixupKind.Conditional, 4, start + 12));
+    }
+    unit.Code = code.ToArray();
+    unit.RelativeFixups.Add(new(0, 3, PbuRelativeFixupKind.Call, 0, 11));
+    unit.RelativeFixups.Add(new(3, 3, PbuRelativeFixupKind.Call, 0, 30));
+    return unit;
   }
 
   private static byte[] Executable(LinkedImage image) {
