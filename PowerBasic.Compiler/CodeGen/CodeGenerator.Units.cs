@@ -120,9 +120,8 @@ public sealed partial class CodeGenerator {
       this.PopulatePostLinkMetadata(unit, image, Math.Min(codeLength, image.Image.Length));
     }
     return new(unit.Code, unit.Data, unit.BssSize, [], new Dictionary<string, uint>()) {
-      Fragments = unit.Fragments.Select(fragment => new LinkedFragment(unit.Name, fragment.Function,
-        fragment.BlockId, fragment.Offset, fragment.Length, fragment.Successors))
-        .OrderBy(fragment => fragment.Offset).ToArray(),
+      Fragments = LinkedLayoutMap.DescribeFragments(unit, 0).OrderBy(fragment => fragment.Offset).ToArray(),
+      RelativeFixups = unit.RelativeFixups.OrderBy(fixup => fixup.InstructionOffset).ToArray(),
     };
   }
 

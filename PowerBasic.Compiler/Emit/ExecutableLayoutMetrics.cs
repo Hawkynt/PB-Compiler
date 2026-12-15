@@ -7,7 +7,11 @@ public sealed record ExecutableLayoutMeasurement(
   int? StartupPages,
   decimal? WeightedAdjacencyRatio,
   decimal? WeightedBranchDistance,
-  decimal HotToColdTransfers);
+  decimal HotToColdTransfers,
+  decimal? WeightedFallthroughRatio,
+  int MappedShortBranches,
+  int MappedLongBranches,
+  long KnownPaddingBytesInHotSpan);
 
 public static class ExecutableLayoutMetrics {
 
@@ -21,7 +25,8 @@ public static class ExecutableLayoutMetrics {
     var map = BuildMap(image);
     var hot = HotRanges(map, profile);
     var startupPages = startup == null ? (int?)null : CountGranules(HotRanges(map, startup), pageSize);
-    UInt128 total = 0, adjacent = 0, distance = 0, hotToCold = 0;
+    UInt128 total = 0, adjacent = 0, distance = 0, hotToCold = 0, fallthrough = 0;
+    var hasCompleteTerminators = true;
     foreach (var (edge, count) in profile.EdgeCounts) {
       if (count == 0)
         continue;
@@ -32,13 +37,21 @@ public static class ExecutableLayoutMetrics {
       if (gap == 0)
         adjacent += count;
       distance += (UInt128)count * (ulong)gap;
+      hasCompleteTerminators &= source.HasTerminatorMetadata;
+      if (gap == 0 && edge.Source.Function == edge.Target.Function
+          && source.FallthroughBlockId == edge.Target.BlockId)
+        fallthrough += count;
       if (profile.BlockCounts.GetValueOrDefault(edge.Source) > 0
           && profile.BlockCounts.TryGetValue(edge.Target, out var targetCount) && targetCount == 0)
         hotToCold += count;
     }
 
+    var branches = image.RelativeFixups.Where(fixup => fixup.Kind != PbuRelativeFixupKind.Call).ToArray();
     return new(CountGranules(hot, pageSize), CountGranules(hot, cacheLineSize), startupPages,
-      Divide(adjacent, total), Divide(distance, total), (decimal)hotToCold);
+      Divide(adjacent, total), Divide(distance, total), (decimal)hotToCold,
+      hasCompleteTerminators ? Divide(fallthrough, total) : null,
+      branches.Count(fixup => fixup.EncodedLength == 2),
+      branches.Count(fixup => fixup.EncodedLength != 2), CountPadding(image, hot));
   }
 
   /// <summary>Tests physical contiguity of complete, non-interleaved function ranges.</summary>
@@ -52,6 +65,27 @@ public static class ExecutableLayoutMetrics {
     var right = FunctionRange(map, second);
     return first != second && left.IsContiguous && right.IsContiguous
       && (left.End == right.Start || right.End == left.Start);
+  }
+
+  /// <summary>True only when every mapped block in the function is explicitly profiled as cold.</summary>
+  public static bool IsCold(LinkedImage image, PostLinkProfile profile, string function) {
+    ArgumentNullException.ThrowIfNull(image);
+    ArgumentNullException.ThrowIfNull(profile);
+    ArgumentException.ThrowIfNullOrWhiteSpace(function);
+
+    var blocks = BuildMap(image).Keys.Where(id => id.Function == function).ToArray();
+    if (blocks.Length == 0)
+      throw new InvalidDataException($"function {function} has no linked fragments");
+    return blocks.All(id => profile.BlockCounts.TryGetValue(id, out var count) && count == 0);
+  }
+
+  private static long CountPadding(LinkedImage image, LinkedFragment[] hot) {
+    if (hot.Length == 0)
+      return 0;
+    var start = (long)hot[0].Offset;
+    var end = (long)hot[^1].Offset + hot[^1].Length;
+    return image.KnownPadding.Sum(range => Math.Max(0,
+      Math.Min(end, (long)range.Offset + range.Length) - Math.Max(start, range.Offset)));
   }
 
   private static Dictionary<PostLinkBlockId, LinkedFragment> BuildMap(LinkedImage image) {

@@ -4,6 +4,8 @@ namespace PowerBasic.Compiler.Emit;
 public sealed record LinkedImage(byte[] Code, byte[] Data, uint BssSize, IReadOnlyList<int> SegmentRelocationSites, IReadOnlyDictionary<string, uint> ResolvedExports) {
   /// <summary>Final address map for every fragment-aware machine block in <see cref="Code"/>.</summary>
   public IReadOnlyList<LinkedFragment> Fragments { get; init; } = [];
+  public IReadOnlyList<PbuRelativeFixup> RelativeFixups { get; init; } = [];
+  public IReadOnlyList<(uint Offset, uint Length)> KnownPadding { get; init; } = [];
 }
 
 /// <summary>Raised when symbol resolution fails or signatures mismatch.</summary>
@@ -133,7 +135,10 @@ public sealed class Linker {
     var codeBase = new Dictionary<PbuFile, uint>(ReferenceEqualityComparer.Instance);
     var dataBase = new Dictionary<PbuFile, uint>(ReferenceEqualityComparer.Instance);
     var codeSize = 0u;
+    var padding = new List<(uint Offset, uint Length)>();
     foreach (var unit in participating) {
+      if ((codeSize & 1u) != 0)
+        padding.Add((codeSize, 1));
       codeSize = (codeSize + 1) & ~1u;
       codeBase[unit] = codeSize;
       codeSize += (uint)unit.Code.Length;
@@ -203,17 +208,14 @@ public sealed class Linker {
     // foreign case-only variants (_foo/_FOO) stay distinct. BASIC names are matched
     // case-insensitively during resolution (above); lookups here use the exact name.
     var resolved = bySensitive.ToDictionary(kv => kv.Key, kv => codeBase[kv.Value.Unit] + kv.Value.Export.CodeOffset, StringComparer.Ordinal);
-    var fragments = participating
-      .SelectMany(unit => unit.Fragments.Select(fragment => new LinkedFragment(
-        unit.Name,
-        fragment.Function,
-        fragment.BlockId,
-        codeBase[unit] + fragment.Offset,
-        fragment.Length,
-        fragment.Successors)))
-      .OrderBy(fragment => fragment.Offset)
-      .ToArray();
-    return new(code, data, bssSize, segmentSites, resolved) { Fragments = fragments };
+    var fragments = participating.SelectMany(unit => LinkedLayoutMap.DescribeFragments(unit, codeBase[unit]))
+      .OrderBy(fragment => fragment.Offset).ToArray();
+    return new(code, data, bssSize, segmentSites, resolved) {
+      Fragments = fragments,
+      RelativeFixups = participating.SelectMany(unit => LinkedLayoutMap.DescribeFixups(unit, codeBase[unit]))
+        .OrderBy(fixup => fixup.InstructionOffset).ToArray(),
+      KnownPadding = padding,
+    };
   }
 
   private static ushort Read16(byte[] image, int site) => (ushort)(image[site] | (image[site + 1] << 8));

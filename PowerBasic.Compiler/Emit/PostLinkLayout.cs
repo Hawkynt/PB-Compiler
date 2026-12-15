@@ -21,7 +21,10 @@ public sealed record LinkedFragment(
   int BlockId,
   uint Offset,
   uint Length,
-  IReadOnlyList<int> Successors);
+  IReadOnlyList<int> Successors) {
+  public bool HasTerminatorMetadata { get; init; }
+  public int? FallthroughBlockId { get; init; }
+}
 
 /// <summary>
 /// Sample/profile data consumed by O0276. Counts use stable block identities rather than addresses;
