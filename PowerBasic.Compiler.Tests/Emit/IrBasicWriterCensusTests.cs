@@ -157,6 +157,7 @@ public sealed class IrBasicWriterCensusTests {
   /// optimization-battery scenario using MIN%/MAX% was added, which is why this is a set now.
   /// O0303 adds PRTUSING once constant USING fields become ordinary literal prints.
   ///
+  /// O0111 adds 15 affine-loop oracle fixtures, all of which render and re-bind under pb35.
   /// Add a name when a program starts re-binding. Removing one is a regression and needs a reason.
   /// </summary>
   private static readonly string[] _reboundUnderPb35 = [
@@ -167,11 +168,15 @@ public sealed class IrBasicWriterCensusTests {
     // deferred interpreter genuinely never reads - and that line survives into the IR as a call the
     // writer renders and pb35 then rejects. The material is right now and the round trip is the gap.
     "basica/DIFF01.BAS",
+    "basica/O0111.BAS",
     "gw/DIFF01.BAS",
     "gw/MBFSGN.BAS",
+    "gw/O0111.BAS",
     "pb21/DIFF01.BAS",
     "pb21/DIFF02.BAS",
+    "pb21/O0111.BAS",
     "pb30/QUIRK30.BAS",
+    "pb30/O0111.BAS",
     "pb36/ARITH.BAS",
     "pb36/CTRL.BAS",
     "pb36/DIFF01.BAS",
@@ -259,20 +264,31 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
     "pb36/NARROW.BAS",
+    "pb36/O0111.BAS",
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
     "pb36/SHAREDG.BAS",
     "pb36/STRHEAP.BAS",
     "pds70/DIFF02.BAS",
+    "pds70/O0111.BAS",
     "pds71/DIFF02.BAS",
+    "pds71/O0111.BAS",
     "qb10/DIFF02.BAS",
+    "qb10/O0111.BAS",
     "qb20/DIFF02.BAS",
+    "qb20/O0111.BAS",
     "qb30/DIFF02.BAS",
+    "qb30/O0111.BAS",
     "qb40/DIFF02.BAS",
+    "qb40/O0111.BAS",
     "qb45/DIFF02.BAS",
+    "qb45/O0111.BAS",
     "qbasic/DIFF01.BAS",
+    "qbasic/O0111.BAS",
     "tb10/DIFF01.BAS",
+    "tb10/O0111.BAS",
     "tb11/DIFF01.BAS",
+    "tb11/O0111.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,
