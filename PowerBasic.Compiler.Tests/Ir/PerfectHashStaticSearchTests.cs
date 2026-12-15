@@ -167,6 +167,42 @@ public sealed class PerfectHashStaticSearchTests {
     });
   }
 
+  [Test]
+  public void StaticSearch_GivenStridedRecordLookup_ThenTheOriginalHitReceivesOnlyVerifiedIndices() {
+    byte[] keys = [0x50, 0x10, 0x70, 0x30, 0x20, 0x60, 0x40, 0x00];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "records", IrType.U8, IrType.U8, keys);
+    var records = module.AddGlobal(new IrGlobalVariable("records", IrType.U8) {
+      Count = keys.Length * 4,
+      Bytes = new byte[keys.Length * 4],
+      IsZeroInitialized = false,
+    });
+    var found = fn.Blocks.Single(block => block.Label == "found");
+    var ret = (IrRet)found.Terminator!;
+    var stride = found.InsertBefore(new IrBinary(IrBinaryOp.Mul, ret.Value!,
+      new IrConstantInt(IrType.I16, 4)), ret);
+    var offset = found.InsertBefore(new IrBinary(IrBinaryOp.Add, stride,
+      new IrConstantInt(IrType.I16, 2)), ret);
+    var field = found.InsertBefore(new IrGep(records, offset), ret);
+    var value = found.InsertBefore(new IrLoad(IrType.I16, field), ret);
+    ret.EraseFromParent();
+    found.Append(new IrRet(value));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var phi = found.Phis.Single();
+    var pre = fn.Blocks.Single(block => block.Label == "pre");
+    var verification = (IrCondBr)pre.Terminator!;
+    Assert.Multiple(() => {
+      Assert.That(fn.Blocks.Contains(found), Is.True);
+      Assert.That(stride.Lhs, Is.SameAs(phi));
+      Assert.That(phi.IncomingBlocks.Single(), Is.SameAs(verification.IfTrue));
+      Assert.That(((IrBr)verification.IfTrue.Terminator!).Target, Is.SameAs(found));
+      Assert.That(((IrRet)found.Terminator!).Value, Is.SameAs(value));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys) {
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,
