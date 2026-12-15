@@ -85,8 +85,11 @@ here is independent and adds PB-specific ownership and heap-order restrictions.
 - **Should:** accept scalar-only string constructors (CHR$, SPACE$, STRING$ with
   a numeric fill) and matching dynamic-array allocation/release pairs whose
   byte/element count is identical and whose pointer does not escape.
-- **Could:** compensate consuming string producers on skipped paths once the
-  input ownership and failure semantics are proven.
+- **Should:** sink the consuming substring producers when the consumed argument
+  is a fresh, uniquely used owned handle. On bypass paths release that handle
+  at the original cleanup; on allocating paths the producer consumes it as before.
+- **Could:** extend compensation to length-growing producers once their
+  allocation failure semantics are proven.
 - **Won't:** speculate allocation across a loop, arbitrary call, hidden control
   transfer, or a potentially observable heap operation.
 
@@ -103,6 +106,9 @@ here is independent and adds PB-specific ownership and heap-order restrictions.
 - Given a matched scalar string constructor or array allocation/release pair,
   when the same lifetime proof holds, then the pair can sink without changing
   its arguments or introducing an invalid release.
+- Given a consuming substring with a fresh uniquely used input, when sinking,
+  then the producer consumes that input on the taken path and a separate
+  conditional cleanup releases it on the bypass path.
 - Given a heap observer in another available function, when sinking is attempted,
   then the allocation is retained.
 
@@ -114,5 +120,5 @@ and ownership contracts are specified by its own runtime and `IrEffects`.
 
 Resource exhaustion and direct-emitter/foreign heap observers are not modeled
 by the existing literal-sinking contract. Do not mark the optimization complete
-until those limits and consuming-argument ownership have been resolved and the
+until those limits and the remaining consuming-argument ownership cases have been resolved and the
 dialect oracle matrix has been verified.
