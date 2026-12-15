@@ -15,11 +15,13 @@ public sealed class ImportCallLayoutTests {
     main.Fragments.Add(new("Main", 0, 0, 3, 3, PbuFragmentControlKind.Unconditional, 1, -1, 0, [1]));
     main.Fragments.Add(new("Main", 1, 3, 4, 4, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
     var cold = Provider("Cold", 32);
-    var hot = Provider("Hot", 2);
+    var hot = Provider("Hot", 32);
     var linker = new Linker();
     linker.AddUnit(cold);
     linker.AddUnit(hot);
     var baseline = linker.Link(main);
+    linker.UsePostLinkProfile(new());
+    Assert.That(linker.Link(main).Code, Is.EqualTo(baseline.Code), "equal static cost retains order");
     var profile = new PostLinkProfile();
     profile.AddBlockCount(new("Main", 0), 1);
     profile.AddBlockCount(new("Main", 1), 100);
@@ -30,7 +32,7 @@ public sealed class ImportCallLayoutTests {
     Assert.Multiple(() => {
       Assert.That(baseline.ResolvedExports["Hot"], Is.EqualTo(40));
       Assert.That(image.ResolvedExports["Hot"], Is.EqualTo(8));
-      Assert.That(image.ResolvedExports["Cold"], Is.EqualTo(10));
+      Assert.That(image.ResolvedExports["Cold"], Is.EqualTo(40));
       Assert.That(CallTarget(image, 1), Is.EqualTo(image.ResolvedExports["Cold"]));
       Assert.That(CallTarget(image, 4), Is.EqualTo(image.ResolvedExports["Hot"]));
       Assert.That(image.Code.Length, Is.EqualTo(baseline.Code.Length));
