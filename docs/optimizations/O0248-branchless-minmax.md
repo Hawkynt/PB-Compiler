@@ -73,7 +73,7 @@ and off) in the battery.
 
 ## Still planned
 
-- Source-level verification of SELECT CASE and ternary forms, and output comparison against the oracle across dialects and optimization modes.
+- Execute the source-level SELECT CASE and ternary tests and the signed-boundary DOSBox differential tests; complete the oracle comparison across dialects and optimization modes.
 - Packed PMAXSW/PMINSW reduction lowering is tracked separately in [O0257](O0257-vector-minmax.md).
 - Native P6 execution is not covered by the DOSBox oracle.
 
@@ -117,4 +117,4 @@ CMP, SBB and FCMOVcc. No external implementation code is reused.
 The routed selector uses the same min/max predicate and operand order for native
 x87 FCMOV as the existing branching comparison; the result remains in the x87
 format. Software-x87 and unprofitable targets retain the previous lowering.
-Draft CI has skipped the Smoke jobs; the new tests have not yet been executed.
+The regression fixture covers target/optimization gates, INTEGER/LONG and SINGLE/DOUBLE selection, exact P6 encodings, intrinsic/IF/SELECT CASE/ternary spellings, and signed boundary pairs under DOSBox with both optimizer modes. Draft CI has skipped the Smoke jobs; the new tests have not yet been executed.
