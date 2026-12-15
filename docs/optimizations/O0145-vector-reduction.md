@@ -69,8 +69,9 @@ Top:
 - A scalar tail consumes the remaining words; a surviving error check keeps
   the original loop. The original seed is combined once in the caller.
 - SSE2, AVX2 and AVX-512BW use the widest supported packed accumulator and one final stack
-  spill for the horizontal combine. AVX-512F without BW uses AVX2 (the existing
-  width gate is conservative in this case). Short loops may already have been unrolled.
+  spill for the horizontal combine. AVX-512F without BW uses AVX2; matching
+  and runtime emission share the same packed integer width. Short loops may
+  already have been unrolled.
 
 
 ## Acceptance specification
@@ -84,7 +85,7 @@ Top:
   No read past the final element; no reassociation of observable intermediate
   sums, floating-point operations or surviving bounds/overflow checks.
   Decline uncertain addressing, other side effects and nonterminating loops.
-- **Should:** use the available MMX/SSE2/AVX2/AVX-512 width, unaligned-safe
+- **Should:** use the available MMX/SSE2/AVX2/AVX-512BW width, unaligned-safe
   loads, and release MMX state before returning.
 - **Could:** split the vector accumulator into independent chains once a
   target cost model justifies it (O0120).
