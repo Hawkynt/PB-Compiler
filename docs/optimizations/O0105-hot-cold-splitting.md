@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial — single-entry diagnostic arms; general O0104 probability-driven regions remain planned |
+| **Source** | [`MachineBranchCleanup.SplitColdBlocks`](../../PowerBasic.Compiler/Backend/MachineBranchCleanup.cs) |
+| **Tests** | [`MachineColdBlockSplittingTests`](../../PowerBasic.Compiler.Tests/Backend/MachineColdBlockSplittingTests.cs) |
 | **Stage** | Assembler layout |
 | **Related** | [O0104](O0104-block-placement.md), [O0106](O0106-trace-formation.md), [P0006](P0006-header-squeeze.md) |
 
@@ -28,15 +30,26 @@ FOR i% = 0 TO 999
 NEXT
 ```
 
-## Today
+## Implementation
 
-The two `PRINT`s and their string references sit between the test and the loop
-body, so every iteration fetches past them.
+Late machine branch cleanup recognizes known runtime diagnostics on exactly one
+side of a conditional guard. A forward, single-entry, explicitly terminated
+block moves to the procedure tail. The guard keeps its original branch targets,
+or inverts its condition when the old fall-through was the cold arm. Block
+labels and successor lists stay intact. The ordinary assembler emits fixups
+for the final order and relaxes them after layout, including the 8086 long
+conditional spelling.
 
-## Planned
+The pass runs under the existing optimized-machine gate. It leaves ambiguous
+arms, indirect control flow, inline assembly and address-taken blocks alone.
+The focused fixture checks layout, both branch outcomes, long and short
+encodings, optimizer gating and dialect-wide output comparison.
 
-The cold arm is relocated behind the procedure; the loop body becomes a compact
-contiguous run.
+## Still planned
+
+General multi-block cold regions and consumption of O0104's edge probability
+analysis (not yet implemented on main). Genuine vintage-oracle validation is
+required in the full differential tier.
 
 ## What it needs
 
