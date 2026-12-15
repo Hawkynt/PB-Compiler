@@ -49,7 +49,9 @@ public static class LoopUnroll {
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
-  public static int Run(IrFunction fn, bool runtimeUnrolling = true) {
+  public static int Run(IrFunction fn, bool runtimeUnrolling = true) => Run(fn, runtimeUnrolling, 0);
+
+  internal static int Run(IrFunction fn, bool runtimeUnrolling, int packedVectorBytes) {
     if (fn.HasErrorHandler)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
 
@@ -64,10 +66,24 @@ public static class LoopUnroll {
         ++unrolled;
         continue;
       }
-      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
+      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime
+          && !ReservePackedCandidate(fn, runtime, packedVectorBytes) && TryRuntimeUnroll(fn, runtime))
         ++unrolled;
     }
     return unrolled;
+  }
+
+  // Integer recovery and CFG cleanup can expose the exact packed shape later. Reserve this narrow
+  // class rather than cloning its memory operations four times before the vectorizer sees them.
+  private static bool ReservePackedCandidate(IrFunction fn, RuntimeLoop loop, int vectorBytes) {
+    if (vectorBytes < 8 || fn.HasInlineAsm || loop.Counter.Type != IrType.I16
+        || loop.Init is not IrConstantInt || !loop.Ascending || loop.Phis.Count != 1)
+      return false;
+    var instructions = loop.Body.SelectMany(block => block.Instructions).ToList();
+    return !instructions.Any(i => i is IrCall)
+      && instructions.OfType<IrStore>().ToList() is [{ Value.Type: { IsInteger: true, Bits: 16 } }]
+      && instructions.OfType<IrLoad>().ToList() is [{ Type: { IsInteger: true, Bits: 16 } },
+        { Type: { IsInteger: true, Bits: 16 } }];
   }
 
   /// <summary>A recognized constant-trip counted loop.</summary>

@@ -465,6 +465,14 @@ public sealed partial class IrLowering {
     if (proc is not null && this._checkStack)
       this._b.Call(IrType.Void, this.RuntimeFn("rt_stack_probe", IrType.Void));
 
+    // DOS array parameters are valid caller-owned descriptors at entry. Establish the private
+    // snapshot before any control flow: a first syntactic access inside a loop must not leave the
+    // snapshot conditional or reload the descriptor on every iteration.
+    if (!this.FlatDescriptors && proc is not null)
+      foreach (var parameter in proc.Parameters)
+        if (parameter.Type is ArrayType array && this._addr.ContainsKey(parameter))
+          this.DynDescriptor(parameter, array.Rank);
+
     // pre-create a block for every label so forward GOTOs have a target
     foreach (var label in CollectHirLabels(body))
       this._labels[label] = this._fn.CreateBlock("lbl." + label);
@@ -1420,8 +1428,8 @@ public sealed partial class IrLowering {
       size[k] = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I32) { Name = $"{symbol.Name}.size{k}" });
     }
 
-    // The reads happen where the builder is now rather than in the entry block: a descriptor is only
-    // consulted from the first use onwards, and the pointer is a parameter, so it is live throughout.
+    // The native parameter snapshot is established on entry after the stack probe. Subsequent
+    // descriptor mutations and forwarded-call readback update these same private cells.
     this._b.Store(Word(0), segment);
     this._b.Store(Word(1), offset);
     for (var k = 0; k < rank; ++k) {

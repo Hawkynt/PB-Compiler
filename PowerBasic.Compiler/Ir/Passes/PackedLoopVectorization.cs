@@ -105,13 +105,14 @@ public static class PackedLoopVectorization {
         phi.AddIncoming(ReferenceEquals(incoming, loop.Counter) ? exitValue : incoming, preheader);
       }
     foreach (var user in loop.Counter.Users.ToList())
-      if (!ReferenceEquals(user.Parent, header) && !ReferenceEquals(user.Parent, loop.Body))
+      if (!ReferenceEquals(user.Parent, header) && !loop.Body.Contains(user.Parent!))
         for (var i = 0; i < user.Operands.Count; ++i)
           if (ReferenceEquals(user.Operands[i], loop.Counter))
             user.SetOperand(i, exitValue);
     ((IrBr)jump).Target = loop.Exit;
 
-    function.RemoveBlock(loop.Body);
+    foreach (var block in loop.Body)
+      function.RemoveBlock(block);
     function.RemoveBlock(header);
     return true;
   }
@@ -180,8 +181,13 @@ public static class PackedLoopVectorization {
       IrValue trip, IrValue guard) {
     var block = loop.Preheader;
     var segmented = loop.C.Segment is not null;
-    var count = block.InsertBefore(new IrCast(IrCastOp.ZExt, trip, IrType.U32), anchor);
-    var bytes = block.InsertBefore(new IrBinary(IrBinaryOp.Add, count, count), anchor);
+    IrValue bytes;
+    if (trip is IrConstantInt constant)
+      bytes = new IrConstantInt(IrType.U32, 2 * constant.Value);
+    else {
+      var count = block.InsertBefore(new IrCast(IrCastOp.ZExt, trip, IrType.U32), anchor);
+      bytes = block.InsertBefore(new IrBinary(IrBinaryOp.Add, count, count), anchor);
+    }
     (IrValue Start, IrValue End, IrValue Valid) Range(IrValue pointer) {
       IrValue offset = segmented ? pointer
         : block.InsertBefore(new IrCast(IrCastOp.PtrToInt, pointer, IrType.U16), anchor);
@@ -212,7 +218,7 @@ public static class PackedLoopVectorization {
         phi.AddIncoming(ReferenceEquals(incoming, loop.Counter) ? exitValue : incoming, packed);
 
     var escaping = loop.Counter.Users.Where(user => !ReferenceEquals(user.Parent, header)
-      && !ReferenceEquals(user.Parent, loop.Body)
+      && !loop.Body.Contains(user.Parent!)
       && !(ReferenceEquals(user.Parent, loop.Exit) && user is IrPhi)).ToList();
     if (escaping.Count == 0)
       return;
@@ -247,7 +253,7 @@ public static class PackedLoopVectorization {
     return extent is { } size && element.Offset >= 0 && element.Offset + bytes <= Math.Min(size, 65536);
   }
 
-  private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
+  private sealed record Loop(IrBasicBlock Preheader, IReadOnlyList<IrBasicBlock> Body, IrBasicBlock Exit, IrPhi Counter,
     long Trip, long ExitValue, string Kernel, Element C, Element A, Element B,
     IrValue? RuntimeLimit, long Initial, bool Inclusive);
 
@@ -259,21 +265,29 @@ public static class PackedLoopVectorization {
         || !ReferenceEquals(compare.Lhs, counter) || compare.Rhs.Type != IrType.I16
         || compare.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt))
       return null;
-    var body = branch.IfTrue;
     var exit = branch.IfFalse;
-    if (ReferenceEquals(body, header) || ReferenceEquals(exit, header) || ReferenceEquals(body, exit)
-        || body.Terminator is not IrBr { Target: var back } || !ReferenceEquals(back, header)
-        || body.Predecessors.Count() != 1 || function.AddressTakenBlocks().Contains(body)
-        || function.AddressTakenBlocks().Contains(header))
+    var body = new List<IrBasicBlock>();
+    var taken = function.AddressTakenBlocks();
+    if (ReferenceEquals(exit, header) || taken.Contains(header))
       return null;
+    for (var at = branch.IfTrue; !ReferenceEquals(at, header); ) {
+      if (body.Count == 3 || body.Contains(at) || ReferenceEquals(at, exit) || taken.Contains(at)
+          || at.Predecessors.Count() != 1 || at.Terminator is not IrBr onward)
+        return null;
+      body.Add(at);
+      at = onward.Target;
+    }
+    if (body.Count == 0)
+      return null;
+    var latch = body[^1];
     var predecessors = header.Predecessors.ToList();
-    if (predecessors.Count != 2 || counter.IncomingBlocks.Count != 2)
+    if (predecessors.Count != 2 || !predecessors.Contains(latch) || counter.IncomingBlocks.Count != 2)
       return null;
-    var preheader = predecessors.Single(p => !ReferenceEquals(p, body));
+    var preheader = predecessors.Single(p => !ReferenceEquals(p, latch));
     if (preheader.Terminator is not IrBr
         || counter.IncomingFrom(preheader) is not IrConstantInt { Value: var start }
-        || counter.IncomingFrom(body) is not IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } next
-        || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(next.Parent, body))
+        || counter.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } next
+        || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(next.Parent, latch))
       return null;
 
     var inclusive = compare.Pred == IrCmpPred.Sle;
@@ -291,22 +305,23 @@ public static class PackedLoopVectorization {
       return null;
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
-    var stores = body.Instructions.OfType<IrStore>().ToList();
+    var instructions = body.SelectMany(block => block.Instructions).ToList();
+    var stores = instructions.OfType<IrStore>().ToList();
     if (stores is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 16 } } operation } store]
         || KernelFor(operation.Op) is not { } kernel
         || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
-        || body.Instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
+        || instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
       return null;
-    foreach (var instruction in body.Instructions) {
+    foreach (var instruction in instructions) {
       if (ReferenceEquals(instruction, store) || instruction is IrBr)
         continue;
       if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrFarPtr))
         return null;
       // nothing computed in the loop may be read after it
-      if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, counter)))
+      if (instruction.Users.Any(user => !body.Contains(user.Parent!) && !ReferenceEquals(user, counter)))
         return null;
     }
-    if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
+    if (instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
         || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 })
       return null;
     Element? Address(IrValue pointer) {
@@ -495,17 +510,32 @@ public static class PackedLoopVectorization {
   }
 
   private static IrValue MaterializeFirst(IrValue value, Loop loop, IrInstruction anchor) {
+    IrConstantInt Word(long bits) => new(IrType.I16, unchecked((short)bits));
     if (ReferenceEquals(value, loop.Counter))
-      return new IrConstantInt(loop.Counter.Type, loop.Initial);
-    if (value is not IrInstruction instruction || !ReferenceEquals(instruction.Parent, loop.Body))
-      return value;
+      return Word(loop.Initial);
+    if (value is IrConstantInt constant)
+      return Word(constant.Value);
     var block = loop.Preheader;
-    return instruction switch {
-      IrCast cast => block.InsertBefore(new IrCast(cast.Op, MaterializeFirst(cast.Value, loop, anchor), cast.Type), anchor),
-      IrBinary binary => block.InsertBefore(new IrBinary(binary.Op, MaterializeFirst(binary.Lhs, loop, anchor),
-        MaterializeFirst(binary.Rhs, loop, anchor)), anchor),
-      _ => throw new InvalidOperationException("non-affine packed address"),
-    };
+    if (value is not IrInstruction instruction || !loop.Body.Contains(instruction.Parent!))
+      return value.Type.Bits == 16 ? value : block.InsertBefore(new IrCast(IrCastOp.Trunc, value, IrType.I16), anchor);
+    if (instruction is IrCast cast)
+      return MaterializeFirst(cast.Value, loop, anchor);
+    var binary = (IrBinary)instruction;
+    var left = MaterializeFirst(binary.Lhs, loop, anchor);
+    var right = MaterializeFirst(binary.Rhs, loop, anchor);
+    if (left is IrConstantInt l && right is IrConstantInt r)
+      return Word(binary.Op switch {
+        IrBinaryOp.Add => l.Value + r.Value,
+        IrBinaryOp.Sub => l.Value - r.Value,
+        IrBinaryOp.Mul => l.Value * r.Value,
+        IrBinaryOp.Shl => l.Value << (int)r.Value,
+        _ => throw new InvalidOperationException("non-affine packed address"),
+      });
+    if (binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub && right is IrConstantInt { IsZero: true })
+      return left;
+    if (binary.Op == IrBinaryOp.Add && left is IrConstantInt { IsZero: true })
+      return right;
+    return block.InsertBefore(new IrBinary(binary.Op, left, right), anchor);
   }
 
   // Near address arithmetic is modulo 2^16. Prove an affine expression structurally;
