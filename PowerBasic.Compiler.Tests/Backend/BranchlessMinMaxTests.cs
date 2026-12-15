@@ -54,4 +54,27 @@ public sealed class BranchlessMinMaxTests {
     Assert.That(instructions.Where(i => i.Opcode.ToString() == expected)
       .Select(i => ((MOperand.Register)i.Operands[0]).Reg.Size), Is.All.EqualTo(MRegSize.Dword));
   }
+  [TestCase(686, true, true, true)]
+  [TestCase(686, true, false, false)]
+  [TestCase(586, true, true, false)]
+  [TestCase(686, false, true, false)]
+  public void Select_GivenFloatingMinMax_ThenOnlyHardwareP6UsesFcmov(
+      int cpu, bool optimize, bool hardwareX87, bool expected) {
+    foreach (var type in new[] { IrType.F32, IrType.F64 }) {
+      var a = new IrArgument(type, 0);
+      var b = new IrArgument(type, 1);
+      var fn = new IrFunction("FoldFloat", type, [a, b]);
+      var entry = fn.CreateBlock("entry");
+      var cmp = entry.Append(new IrCmp(IrCmpPred.Foge, a, b));
+      entry.Append(new IrRet(entry.Append(new IrSelect(cmp, a, b))));
+      var target = new SelectionTarget(Optimize: optimize, OptimizeSpeed: true,
+        Cost: TargetCost.For(cpu, true, false), CpuLevel: cpu) with { HardwareX87 = hardwareX87 };
+      var machine = InstructionSelector.TrySelect(fn, target);
+      Assert.That(machine, Is.Not.Null);
+      var ops = machine!.AllInstructions.Select(i => i.Opcode.ToString()).ToArray();
+      Assert.That(ops.Contains("Fcmovcc"), Is.EqualTo(expected));
+      if (expected)
+        Assert.That(ops, Does.Not.Contain("Jcc"));
+    }
+  }
 }
