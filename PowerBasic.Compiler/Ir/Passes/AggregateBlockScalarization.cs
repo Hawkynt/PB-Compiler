@@ -23,7 +23,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// destination does not escape, bytes not read before an overwrite on any CFG path are unobservable
 /// and need not keep the block copy alive. Exact whole-object readers observe every byte, so a
 /// reachable reader requires a complete layout for any bytes it might see. Small declared padding
-/// gaps can be preserved as byte regions. Unproven gaps, UNION type-punning,
+/// gaps and unobserved independent numeric storage can be preserved as byte regions. Unproven gaps, UNION type-punning,
 /// dynamic offsets, unproven derived addresses, pointer-width fields and escapes otherwise keep the original
 /// byte operation.
 /// </para>
@@ -40,7 +40,7 @@ public static class AggregateBlockScalarization {
 
   private const string _MEMCPY = "llvm.memcpy.p0.p0.i32";
   private const string _MEM_COMPARE = "rt_mem_compare";
-  private const int _MAX_PADDING_BYTES = 16;
+  private const int _MAX_RAW_GAP_BYTES = 16;
 
   /// <summary>Scalarizes qualifying block operations; returns the number of calls removed.</summary>
   public static int Run(IrFunction fn) {
@@ -305,35 +305,50 @@ public static class AggregateBlockScalarization {
     }
 
     var distinct = layout.Distinct().OrderBy(region => region.Offset).ThenBy(region => region.End).ToList();
-    if (distinct.Count == 0)
+    if (allocas.Count == 0)
       return false;
 
     var complete = new List<Region>();
-    var paddingBytes = 0;
+    var rawGapBytes = 0;
     long cursor = 0;
     foreach (var region in distinct) {
-      if (region.Offset < cursor || region.End > bytes || !AddPadding(cursor, region.Offset))
+      if (region.Offset < cursor || region.End > bytes || !AddMissingBytes(cursor, region.Offset))
         return false;                                // unproven gap, overlap, or out of bounds
       complete.Add(region);
       cursor = region.End;
     }
-    if (!AddPadding(cursor, bytes))
+    if (!AddMissingBytes(cursor, bytes))
       return false;
 
     layout = complete;
     return true;
 
-    bool AddPadding(long start, long end) {
+    bool AddMissingBytes(long start, long end) {
       if (start == end)
         return true;
-      if (end < start || end - start > _MAX_PADDING_BYTES - paddingBytes
-          || !allocas.All(alloca => alloca.AggregatePadding.Any(gap => gap.Start <= start && end <= gap.End)))
+      if (end < start || end - start > _MAX_RAW_GAP_BYTES - rawGapBytes
+          || !allocas.All(alloca => CoversMissingBytes(alloca, start, end)))
         return false;
-      paddingBytes += (int)(end - start);
+      rawGapBytes += (int)(end - start);
       for (var offset = start; offset < end; ++offset)
         complete.Add(new(offset, IrType.U8, 1));
       return true;
     }
+  }
+
+  private static bool CoversMissingBytes(IrAlloca alloca, long start, long end) {
+    var cursor = start;
+    foreach (var range in alloca.AggregatePadding.Concat(alloca.AggregateScalarBytes)
+        .OrderBy(range => range.Start)) {
+      if (range.End <= cursor)
+        continue;
+      if (range.Start > cursor)
+        return false;
+      cursor = range.End;
+      if (cursor >= end)
+        return true;
+    }
+    return false;
   }
 
   private static bool TryObservedRegions(IrAlloca alloca, out List<Region> regions) {

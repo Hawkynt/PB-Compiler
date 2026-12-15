@@ -951,6 +951,7 @@ public sealed partial class IrLowering {
     } else if (symbol.Type is UdtType udt) {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I8) {
         Count = udt.Size, Name = symbol.Name, AggregatePadding = GetAggregatePadding(udt),
+        AggregateScalarBytes = GetAggregateScalarBytes(udt),
       });   // a byte-backed record buffer
     } else if (symbol.Type is WideIntType wide) {
       alloca = this._entry.InsertAt(this._entryAllocaCount++,
@@ -1008,6 +1009,52 @@ public sealed partial class IrLowering {
         merged[^1] = (merged[^1].Start, gap.End);
       else
         merged.Add(gap);
+    }
+    return merged;
+  }
+
+  /// <summary>Proves numeric storage ranges without inferring any value for an unobserved field.</summary>
+  private static IReadOnlyList<(int Start, int End)> GetAggregateScalarBytes(UdtType udt) {
+    if (udt.IsUnion)
+      return [];
+    var fields = udt.Fields.OrderBy(field => field.Offset).ToList();
+    var size = udt.Size;
+    var cursor = 0;
+    foreach (var field in fields) {
+      var end = (long)field.Offset + (long)field.Type.Size * field.ElementCount;
+      if (field.Offset < cursor || end <= field.Offset || end > size)
+        return [];
+      cursor = (int)end;
+    }
+
+    var ranges = new List<(int Start, int End)>();
+    foreach (var field in fields) {
+      if (field.Type is ScalarType or MbfType) {
+        ranges.Add((field.Offset, field.Offset + field.Type.Size * field.ElementCount));
+        continue;
+      }
+      if (field.Type is not UdtType nested)
+        continue;
+      var children = GetAggregateScalarBytes(nested);
+      if (children.Count == 1 && children[0] == (0, nested.Size)) {
+        ranges.Add((field.Offset, field.Offset + nested.Size * field.ElementCount));
+        continue;
+      }
+      if (field.ElementCount > 16)
+        continue; // bound expansion of fragmented nested layouts
+      for (var i = 0; i < field.ElementCount; ++i) {
+        var offset = field.Offset + i * nested.Size;
+        foreach (var child in children)
+          ranges.Add((offset + child.Start, offset + child.End));
+      }
+    }
+
+    var merged = new List<(int Start, int End)>();
+    foreach (var range in ranges) {
+      if (merged.Count > 0 && merged[^1].End == range.Start)
+        merged[^1] = (merged[^1].Start, range.End);
+      else
+        merged.Add(range);
     }
     return merged;
   }

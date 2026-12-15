@@ -114,6 +114,10 @@ public sealed class IrAlloca(IrType allocated) : IrInstruction(IrType.Ptr) {
   /// An empty list conveys no information about gaps in arbitrary byte-backed allocations.</summary>
   internal IReadOnlyList<(int Start, int End)> AggregatePadding { get; init; } = [];
 
+  /// <summary>Half-open ranges of independently laid-out numeric fields, including fixed arrays.
+  /// These ranges prove raw storage coverage, not the presence of any typed memory access.</summary>
+  internal IReadOnlyList<(int Start, int End)> AggregateScalarBytes { get; init; } = [];
+
   /// <summary>
   /// Which half of a pb36 capturing lambda's ENVIRONMENT POINTER this slot holds, when it holds one.
   ///

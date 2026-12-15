@@ -130,6 +130,7 @@ public sealed class IrCloner {
     IrCast x => new IrCast(x.Op, this.Map(x.Value), x.Type),
     IrAlloca a => new IrAlloca(a.Allocated) {
       Count = a.Count, IsSourceVariable = a.IsSourceVariable, AggregatePadding = a.AggregatePadding,
+      AggregateScalarBytes = a.AggregateScalarBytes,
     },
     IrLoad l => new IrLoad(l.Type, this.Map(l.Pointer)),
     IrStore s => new IrStore(this.Map(s.Value), this.Map(s.Pointer)),
