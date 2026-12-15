@@ -95,7 +95,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("phicong", (fn, _) => Conservative(() => PhiCongruence.Run(fn)))
     .AddAnalyzed("gvn", Gvn.Run)
     .InFunctionPhase(IrMiddleEndPhase.MemoryOptimization)
-    .AddAnalyzed("memopt", RedundantMemory.Run)
+    .AddAnalyzed("memopt", (fn, analyses) => RedundantMemory.Run(fn, analyses,
+      dataLayoutTarget?.LinearPointerAddresses == true))
     .AddAnalyzed("dse", DeadStoreElim.Run)
     .InFunctionPhase(IrMiddleEndPhase.LoopOptimization)
     .AddAnalyzed("interchange", (fn, _) => Conservative(() => LoopInterchange.Run(fn)))
