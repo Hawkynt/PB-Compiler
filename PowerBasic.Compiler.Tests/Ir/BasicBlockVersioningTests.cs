@@ -661,6 +661,41 @@ public sealed class BasicBlockVersioningTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(16, 1)]
+  [TestCase(32, 0)]
+  public void Branch_GivenHotAlignedAccess_ThenVectorWidthMustFitTheProof(int vectorBytes, int expected) {
+    var p = new IrArgument(IrType.Ptr, 0, "p");
+    var fn = new IrFunction("f", IrType.I16, [p]);
+    var entry = fn.CreateBlock("entry");
+    var whenTrue = fn.CreateBlock("when.true");
+    var whenFalse = fn.CreateBlock("when.false");
+    var join = fn.CreateBlock("join");
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    var bits = entry.Append(new IrCast(IrCastOp.PtrToInt, p, IrType.U16));
+    var low = entry.Append(new IrBinary(IrBinaryOp.And, bits, new IrConstantInt(IrType.U16, 15)));
+    var guard = entry.Append(new IrCmp(IrCmpPred.Eq, low, new IrConstantInt(IrType.U16, 0)));
+    entry.Append(new IrCondBr(guard, whenTrue, whenFalse));
+    whenTrue.Append(new IrBr(join));
+    whenFalse.Append(new IrBr(join));
+    for (var i = 0; i < 49; ++i)
+      join.Append(new IrBinary(IrBinaryOp.Add, new IrConstantInt(IrType.I16, i),
+        new IrConstantInt(IrType.I16, 1)));
+    var value = join.Append(new IrLoad(IrType.I16, p));
+    join.Append(new IrCondBr(guard, yes, no));
+    yes.Append(new IrRet(value));
+    no.Append(new IrRet(new IrConstantInt(IrType.I16, 0)));
+    var profile = new PowerBasic.Compiler.Ir.Profiling.IrProfile();
+    var module = new IrModule("profiled") { Profile = profile };
+    module.AddFunction(fn);
+    profile.RecordEdge(entry, whenTrue, 2048);
+    profile.RecordEdge(entry, whenFalse, 1);
+    var analyses = new PowerBasic.Compiler.Ir.Analysis.IrAnalysisManager(fn);
+
+    Assert.That(BasicBlockVersioning.Run(fn, analyses, false, vectorBytes, 0).Changes, Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [Test]
   public void Branch_GivenTheBlockExceedsTheGrowthBudget_ThenItIsNotVersioned() {
     var (fn, join, _, _) = VersionableDiamond(extraInstructions: 31);
