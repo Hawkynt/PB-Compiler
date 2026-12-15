@@ -25,9 +25,9 @@ public sealed class BackendDialectDifferentialTests {
 
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
-  private static SemanticModel Bind(Dialect dialect) {
+  private static SemanticModel Bind(Dialect dialect, string program) {
     var model = Binder.Bind(
-      Parser.Parse(Lexer.Tokenize(_portableProgram, "T.BAS", dialect), "T.BAS", dialect),
+      Parser.Parse(Lexer.Tokenize(program, "T.BAS", dialect), "T.BAS", dialect),
       dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
@@ -39,7 +39,7 @@ public sealed class BackendDialectDifferentialTests {
   /// </summary>
   [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenAnyAdvertisedDialect_ThenTheBackEndProducesAnExecutablePrintingTheSum(Dialect dialect) {
-    var routed = new CodeGenerator(Bind(dialect)) { Optimize = true};
+    var routed = new CodeGenerator(Bind(dialect, _portableProgram)) { Optimize = true};
 
     var routedImage = routed.EmitExecutable();
 
@@ -52,6 +52,40 @@ public sealed class BackendDialectDifferentialTests {
     Assert.Multiple(() => {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
+    });
+  }
+
+  private const string _affineProgram = """
+    10 FOR K% = 1 TO 3
+    20 B% = K% * 7
+    30 S% = K% + 2
+    40 T% = K% + 4
+    50 FOR I% = S% TO T%
+    60 J% = B% + I% * K%
+    70 PRINT J%
+    80 NEXT I%
+    90 PRINT I%
+    100 NEXT K%
+    110 END
+    """;
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenRuntimeAffineLoop_ThenBothModesPrintIdenticalValues(Dialect dialect) {
+    var faithful = new CodeGenerator(Bind(dialect, _affineProgram)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, _affineProgram)) { Optimize = true };
+    var faithfulImage = faithful.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+    Assert.That(faithful.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+
+    var baseline = Cpu8086.Run(faithfulImage);
+    var actual = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baseline.ExitCode, Is.Zero);
+      Assert.That(actual.ExitCode, Is.Zero);
+      Assert.That(actual.Output, Is.EqualTo(baseline.Output));
+      Assert.That(actual.Output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        Is.EqualTo(new[] { "10", "11", "12", "6", "22", "24", "26", "7", "36", "39", "42", "8" }));
     });
   }
 }
