@@ -28,10 +28,27 @@ public sealed class PerfectHashDifferentialTests {
     140 DATA "end","for","get","hex","else","fox","he","zzz"
     """;
 
+  private const string _SHORT_SOURCE = """
+    10 FOR I% = 1 TO 8
+    20 READ K$
+    30 IF K$ = "a" THEN GOTO 80
+    40 IF K$ = "aa" THEN GOTO 90
+    50 IF K$ = "ab" THEN GOTO 100
+    60 IF K$ = "ac" THEN GOTO 110
+    70 PRINT "miss": GOTO 120
+    80 PRINT "a": GOTO 120
+    90 PRINT "aa": GOTO 120
+    100 PRINT "ab": GOTO 120
+    110 PRINT "ac"
+    120 NEXT I%
+    130 END
+    140 DATA "a","aa","ab","ac","b","ba","abc","az"
+    """;
+
   [TestCaseSource(nameof(_dialects))]
   public void Run_GivenStaticKeywords_ThenMembersAndCollidingMissesAgreeWithFaithfulBuild(Dialect dialect) {
-    var faithful = Execute(dialect, false);
-    var optimized = Execute(dialect, true);
+    var faithful = Execute(dialect, false, _SOURCE);
+    var optimized = Execute(dialect, true, _SOURCE);
     Assert.Multiple(() => {
       Assert.That(optimized, Is.EqualTo(faithful));
       Assert.That(optimized.Replace("\r\n", "\n").Trim(),
@@ -39,10 +56,20 @@ public sealed class PerfectHashDifferentialTests {
     });
   }
 
-  private static string Execute(Dialect dialect, bool optimize) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(_SOURCE, "T.BAS", dialect), "T.BAS", dialect), dialect);
+  [TestCaseSource(nameof(_dialects))]
+  public void Run_GivenVariableLengthKeywords_ThenShortCollidingMissesRetainOriginalBehavior(Dialect dialect) {
+    var faithful = Execute(dialect, false, _SHORT_SOURCE);
+    var optimized = Execute(dialect, true, _SHORT_SOURCE);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful));
+      Assert.That(optimized.Replace("\r\n", "\n").Trim(), Is.EqualTo("a\naa\nab\nac\nmiss\nmiss\nmiss\nmiss"));
+    });
+  }
+
+  private static string Execute(Dialect dialect, bool optimize, string source) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     var execution = Cpu8086.Run(image);
