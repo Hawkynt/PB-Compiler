@@ -2,10 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — exact binary32 basic-arithmetic narrowing is implemented; general expression/error-budget analysis remains planned |
+| **Status** | ✅ Implemented — strict single-operation and zero-error dyadic expression narrowing |
 | **Stage** | IR middle end |
 | **Gate** | Ordinary optimizer for the exact cases |
-| **IR** | `FpSimplify.NarrowDemandedPrecision` |
+| **Source** | `Ir/Passes/FpSimplify.cs` — `NarrowDemandedPrecision`, `NarrowExactExpressions`; `Ir/Analysis/FpExactPrecision.cs` |
+| **Verified by** | `O0347MixedPrecisionTests`, `BackendDialectDifferentialTests`, `tests/diff/MIXPREC.BAS` (both explicit optimizer modes against available vintage oracles) |
 | **Related** | [O0012](O0012-float-demotion.md), [O0057](O0057-storage-narrowing.md), [O0346](O0346-fp-classification-simplification.md) |
 
 ## What is implemented
@@ -52,6 +53,11 @@ normal optimization and does not require `$OPTIMIZE SPEED`.
 
 ## Expression proof
 
+The pass also narrows wide arithmetic whose exact operands and exact result
+fit the candidate format, even when the result is consumed at its original
+width. It replaces that node with narrow arithmetic and exact widening.
+
+
 A value fact is a non-negative integer bound B and a binary exponent E:
 the value is an integer multiple of 2^E with absolute value at most B * 2^E.
 Integer conversions seed the fact from their integer range (or type bounds);
@@ -85,9 +91,10 @@ trees. The separate zero-error proof above must establish each intermediate;
 accumulators with unknown loop-carried values and nonzero error budgets remain
 outside the accepted domain.
 
-The same theorem does not justify `DOUBLE` arithmetic through x87 `EXT`: binary80
-has 64 significand bits, far short of the roughly twice-binary64 precision needed
-for the corresponding basic-operation guarantee.
+The same theorem does not justify arbitrary `DOUBLE` arithmetic through x87
+`EXT`: binary80 has 64 significand bits, far short of the precision required by
+the general double-rounding guarantee. The separate exactness proof does apply
+when every operand and result fits binary64.
 
 The broader "this value is really an integer" case remains
 [O0012](O0012-float-demotion.md).
@@ -101,6 +108,8 @@ The broader "this value is really an integer" case remains
 - LLVM Language Reference, floating-point semantics and `fpext`/`fptrunc`, used to
   cross-check the IR's round-to-nearest and NaN boundaries.
 
-No external implementation code was copied or translated. The transform and
-regressions are original code derived from the published arithmetic theorem and
-PB-Compiler's existing IR contracts; no dependency was added.
+No external implementation code was copied or translated. The transforms and regressions are original code derived from the published
+arithmetic theorem, exact binary representability, and PB-Compiler's existing
+IR contracts; no dependency was added. The oracle runner exercises all dialect
+batteries for which a vintage toolchain is available; absent oracles are not
+counted as successful comparisons.
