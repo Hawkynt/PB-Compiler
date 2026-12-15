@@ -106,7 +106,7 @@ public sealed partial class Assembler {
     this.RunEncodingSelection();
 
     this._scheduleRan = true;
-    if (this._schedInstrs is not { Count: > 2 } recs)
+    if (this._schedInstrs is not { Count: > 1 } recs)
       return;
 
     recs.Sort((a, b) => a.Start.CompareTo(b.Start));
@@ -129,16 +129,44 @@ public sealed partial class Assembler {
         ++j;
 
       var count = j - i;
-      if (count >= 3) {
+      if (count >= 2) {
         var window = recs.GetRange(i, count);
         var order = InlineAsmScheduler.ScheduleByDependency(count,
           (a, b) => Conflicts(window[a], window[b]), a => window[a].TouchesMemory);
+        order = this.ClusterMemoryAccesses(window, order);
         if (order != null)
           this.PermuteWindow(window, order);
       }
       i = j;
     }
   }
+
+  /// <summary>
+  /// O0141: refine the memory/ALU schedule by ordering neighboring independent frame accesses by
+  /// signed displacement. Swapping adjacent independent nodes preserves the dependency order.
+  /// Non-frame memory and instructions that cannot move act as boundaries, not sorting keys.
+  /// </summary>
+  private int[]? ClusterMemoryAccesses(List<SchedInstr> window, int[]? order) {
+    for (var i = 1; i < window.Count; ++i)
+      for (var j = i; j > 0; --j) {
+        var left = window[order?[j - 1] ?? j - 1];
+        var right = window[order?[j] ?? j];
+        if (left.MemDisp <= right.MemDisp
+            || !this.IsClusterableFrameAccess(left) || !this.IsClusterableFrameAccess(right)
+            || Conflicts(left, right))
+          break;
+
+        order ??= Enumerable.Range(0, window.Count).ToArray();
+        (order[j - 1], order[j]) = (order[j], order[j - 1]);
+      }
+
+    return order;
+  }
+
+  private bool IsClusterableFrameAccess(SchedInstr instr) =>
+    instr.TouchesMemory && IsFrameCell(instr) && !this.HasSegmentOverride(instr)
+    && instr.MemBytes > 0 && instr.MemDisp >= short.MinValue
+    && (long)instr.MemDisp + instr.MemBytes <= short.MaxValue + 1;
 
   private static bool RangeHasFixup(HashSet<int> fixups, int start, int length) {
     for (var p = start; p < start + length; ++p)
