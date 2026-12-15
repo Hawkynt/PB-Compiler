@@ -43,16 +43,14 @@ public sealed class BackendTailCallLayoutTests {
     var padding = Body("Padding");
     var b = Body("B");
     X86MachineFunction[] original = [a, padding, b];
+    for (var i = 0; i < 256; ++i)
+      padding.Blocks[0].Instructions.Insert(i, new(MOpcode.Mov,
+        [new MOperand.Register(MReg.Physical_(Reg.AX)), new MOperand.Immediate(i)], MInstrEffect.None));
     var asm = new Assembler { EnableJumpRelaxation = true };
     var labels = original.ToDictionary(f => f.Name, f => asm.DefineLabel(f.Name));
     foreach (var function in TailCallLayout.Order(original, f => f, optimize)) {
       asm.MarkLabel(labels[function.Name]);
-      if (ReferenceEquals(function, padding)) {
-        for (var i = 0; i < 256; ++i)
-          asm.Mov(Reg.AX, (Imm)i);
-        asm.Ret();
-      } else
-        MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0, name => labels[name]);
+      MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0, name => labels[name]);
     }
 
     var bytes = asm.ToArray();
