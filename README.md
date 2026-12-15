@@ -437,10 +437,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -739,7 +739,7 @@ next free number rather than displacing anything.
 
 | | # | Optimization | What it does |
 |---|---|---|---|
-| 🟡 | [O0268](docs/optimizations/O0268-profile-collection.md) | Profile collection and representation | Every profile-guided optimization needs the same two things: a way to produce execution counts, and a stable way to attach them to compiler objects. |
+| ✅ | [O0268](docs/optimizations/O0268-profile-collection.md) | Profile collection and representation | Every profile-guided optimization needs the same two things: a way to produce execution counts, and a stable way to attach them to compiler objects. |
 | ✅ | [O0269](docs/optimizations/O0269-profile-guided-inlining.md) | Profile-guided inlining | Inline hot calls aggressively and leave cold ones alone. |
 | ✅ | [O0270](docs/optimizations/O0270-value-profile-specialization.md) | Value-profile specialization | Record the common runtime values of selected arguments, then clone the procedure for them. |
 | ✅ | [O0271](docs/optimizations/O0271-indirect-call-promotion.md) | Indirect call promotion | A `CALL DWORD` through a procedure pointer blocks everything: no inlining, no interprocedural facts, and — in this compiler — it disables O0018 and O0021 program-wide. |
