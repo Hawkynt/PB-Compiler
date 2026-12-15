@@ -89,6 +89,16 @@ calls, simultaneous phis and switch edges. **Could:** share the evaluator with O
 reconciling its existing folding semantics. **Won't:** approximate floating-point results or
 serialize wide results using host byte order.
 
+## Target profitability
+
+**Must:** given a legal finite domain, when the target's call cost policy rejects the
+body/call-site/table-byte tradeoff, then keep the original calls and emit no table.
+The targetless policy preserves the historical six-operation and two-dynamic-call
+minimums. The domain cap is a compiler resource bound, not a profitability estimate.
+The native policy uses SPEED only, prices the estimated work saved against static
+storage, and penalizes table bytes more heavily on prefetch-bound processors. These
+are deliberately heuristic cost units, not measured cycle counts or runtime profiles.
+
 ## Still planned
 
 - Wider integer result types once the IR has a target-independent typed integer
