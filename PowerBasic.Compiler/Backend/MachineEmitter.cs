@@ -389,8 +389,7 @@ public sealed class MachineEmitter {
   }
 
   private void EmitEpilogue(int paramBytes) {
-    this._asm.Mov(Asm.Reg.SP, Asm.Reg.BP);
-    this._asm.Pop(Asm.Reg.BP);
+    this._asm.RestoreWordFrame();
     this.EmitReturn(paramBytes);
   }
 

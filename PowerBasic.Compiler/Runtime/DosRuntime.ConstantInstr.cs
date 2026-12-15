@@ -115,8 +115,7 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.ES);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.SI);
-    asm.Mov(Reg.SP, Reg.BP);
-    asm.Pop(Reg.BP);
+    asm.RestoreWordFrame();
     asm.Ret();
   }
 
@@ -211,8 +210,7 @@ public sealed partial class DosRuntime {
     this.FreeHaystack(asm);
     asm.Pop(Reg.ES);
     asm.Pop(Reg.DI);
-    asm.Mov(Reg.SP, Reg.BP);
-    asm.Pop(Reg.BP);
+    asm.RestoreWordFrame();
     asm.Ret();
   }
 }

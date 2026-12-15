@@ -142,7 +142,7 @@ public sealed class MicroOpSelectionTests {
     var asm = new Assembler { PreferLeaveInstruction = new TargetCost(tier, objective).PreferLeaveInstruction };
     var function = new X86MachineFunction("frame");
     var block = new MBlock("entry");
-    block.Instructions.Add(new MInstr(MOpcode.Ret, [], new MInstrEffect()));
+    block.Instructions.Add(new MInstr(MOpcode.Ret, [], MInstrEffect.None));
     function.Blocks.Add(block);
     MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0);
     var expected = compact ? new byte[] { 0xC9, 0xC3 } : new byte[] { 0x89, 0xEC, 0x5D, 0xC3 };

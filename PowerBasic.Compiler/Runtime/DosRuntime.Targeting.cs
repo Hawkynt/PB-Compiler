@@ -25,7 +25,7 @@ public sealed partial class DosRuntime {
   /// </summary>
   public bool EnableTargetOptimizations { get; set; }
 
-  /// <summary>O0244: the SPEED cost model, or null when the faithful compact forms are required.</summary>
+  /// <summary>O0244: the target encoding cost model, or null when optimization is disabled.</summary>
   internal TargetCost? MicroOpSelectionCost { get; set; }
 
   /// <summary>Counted branch whose arithmetic flags are dead on both successors.

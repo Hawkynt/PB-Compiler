@@ -235,6 +235,20 @@ public sealed partial class Assembler {
 
   public void Pusha() => this.EmitByte(0x60);
   public void Popa() => this.EmitByte(0x61);
+
+  /// <summary>O0244 compiler-owned word frame exit policy. Default is the 8086-safe explicit sequence.</summary>
+  internal bool PreferLeaveInstruction { get; set; }
+
+  internal void RestoreWordFrame() {
+    if (this.PreferLeaveInstruction) {
+      this.EmitByte(0xC9); // LEAVE (186+): SP = BP, then POP BP; flags unchanged.
+      return;
+    }
+
+    this.Mov(Reg.SP, Reg.BP);
+    this.Pop(Reg.BP);
+  }
+
   public void Pushf() => this.EmitByte(0x9C);
   public void Popf() => this.EmitByte(0x9D);
 

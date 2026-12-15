@@ -43,6 +43,10 @@ public enum CostObjective {
 /// tables): exactness is not the point, the ordering of the trade-offs across tiers is.
 /// </remarks>
 public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
+  // Fog's P6 tables: MOV r,m = one micro-op; MOV m,r = two.
+  private const int _P6_SCALAR_COPY_WORK = 3;
+  private const int _P6_INLINE_COPY_BUDGET = 24;
+
   public CpuTier Tier { get; }
   public CostObjective Objective { get; }
 
@@ -91,7 +95,8 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
         CpuTier.I80286 => 4,
         CpuTier.I80386 => 4,
         CpuTier.I80486 => 6,
-        _ => 8,
+        CpuTier.Pentium => 8,
+        _ => _P6_INLINE_COPY_BUDGET / _P6_SCALAR_COPY_WORK,
       };
       return this.Objective == CostObjective.Size ? Math.Min(byTier, 4) : byTier;
     }
@@ -262,6 +267,14 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
 
   /// <summary>Whether to keep XLAT when its result must be zero-extended and DI is dead.</summary>
   public bool PreferXlatInstruction => this.PreferCompactEncoding(this.XlatWork);
+
+  /// <summary>LEAVE is one byte instead of three, but does not reduce execution work on later cores.
+  /// Only SIZE chooses it; the model conservatively treats the unmodelled 186 as the 8086 tier.</summary>
+  public bool PreferLeaveInstruction => this.Tier >= CpuTier.I80286 && this.Objective == CostObjective.Size;
+
+  /// <summary>Choose PUSHA/POPA for a balanced save region when the caller has certified that the
+  /// additional stack slots are unobservable. SPEED retains the explicit live-register set.</summary>
+  public bool PreferAllRegisterSave => this.Tier >= CpuTier.I80286 && this.Objective == CostObjective.Size;
 
   private bool PreferCompactEncoding((int Compact, int Expanded) work)
     => this.Objective != CostObjective.Speed || work.Compact <= work.Expanded;
