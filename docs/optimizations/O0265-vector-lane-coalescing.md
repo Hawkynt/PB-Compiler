@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ✅ Implemented for ordered packed multiply-add chains |
+| **Status** | ✅ Implemented for current packed arithmetic and ordered multiply-add chains |
 | **Stage** | Register allocation (packed runtime) |
-| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Backend/PackedLaneAllocator.cs`, `Backend/RuntimeAbi.cs`, `Runtime/DosRuntime.Packed.cs` |
-| **Tests** | `CodeGen/O0265VectorLaneCoalescingTests.cs`, `Backend/PackedLaneAllocatorTests.cs` |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Ir/Analysis/IrLoopDependenceAnalysis.cs`, `Backend/PackedLaneAllocator.cs`, `Backend/RuntimeAbi.cs`, `Runtime/DosRuntime.Packed.cs` |
+| **Tests** | `CodeGen/O0265VectorLaneCoalescingTests.cs`, `Backend/PackedLaneAllocatorTests.cs`, `Ir/O0265PackedAddressTests.cs` |
 | **Related** | [O0176](O0176-register-pressure-scheduling.md), [O0143](O0143-slp-vectorization.md), [O0144](O0144-interleaved-access-vectorization.md) |
 | **Split from** | [O0176](O0176-register-pressure-scheduling.md) |
 
@@ -40,8 +40,10 @@ requires the first input and output to coincide; VEX/EVEX permits them to
 differ, but needs no copy or shuffle for this layout either.
 
 - **Must:** select only the existing unchecked, near, unit-stride counted
-  loop shape, with three 16-bit source loads and one store. Reject shifted
-  destination/source overlap, escaping intermediates and checked arithmetic.
+  loop shape, with three 16-bit source loads and one store. Prove the full
+  trip's affine, in-bounds, non-wrapping address progression using O0172.
+  Reject shifted destination/source overlap, escaping intermediates and
+  checked arithmetic.
   Preserve the final counter, scalar remainder, wraparound and MMX EMMS.
 - **Must:** the packed body contains a load, PMULLW, PADDW and store in one
   vector register, with no intermediate move or shuffle.
