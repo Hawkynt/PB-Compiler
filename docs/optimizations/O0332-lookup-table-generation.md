@@ -241,6 +241,33 @@ address the symbol at the correct stride; its data bytes must match the raw
 IEEE patterns. Given unknown floating environment, leave floating calls in
 place. The targetless policy remains conservative.
 
+## MBF precision boundaries
+
+**Must:** given the native x87 policy and a pure function whose MBF precision
+boundaries use compiler-owned, nonescaping scalar MBF32/64 or extended scratch
+cells, interpret those storage accesses exactly. A cell may be addressed directly
+or by a constant in-bounds byte offset; all accessed bytes must have been written.
+Reject source variables, pointers that escape, dynamic indexing, or uninitialized
+reads. Independent frames own independent scratch bytes.
+
+Convert finite IEEE values to the MBF exponent range (-128 through +126) and
+24- or 56-bit significands using nearest-even, with MBF32 underflow checked before
+rounding and MBF64 underflow checked after rounding. Reject overflow instead of
+removing a runtime Error 6. Decode exponent-zero as positive zero. Recognize only
+the existing declared F80-to-F80 runtime helper rt_mbf32_narrow for ties-away
+precision conversion; other unknown runtime calls still invalidate purity.
+The local extended guard cell can express the existing interpreter SINGLE
+arithmetic guard-bit masking as raw bytes. Do not generate raw MBF return arrays
+or assume unsupported backends can consume MBF storage.
+
+**BDD:** given MBF32/64 conversion and reload of a halfway value, compare
+all 256 table entries against independent significand rounding. Given an
+uninitialized cell, escape, overflow or disabled native policy, keep the calls.
+
+Reference: Microsoft KB Q69333 (24/56-bit precision); PB-Compiler's own
+DosRuntime.Math and DosRuntime.MbfSingle define the actual target conversion
+contract. No external implementation code is imported.
+
 ## Observable dialect behavior
 
 **Must:** given a portable integer `DEF FN` with repeated calls over a bounded
@@ -252,8 +279,8 @@ A passing self-differential test is not a substitute for the genuine dialect ora
 
 ## Still planned
 
-- General rounded floating-point functions outside the proven LLVM subset, MBF
-  semantics and finite floating domains beyond bounded single-source expressions.
+- Floating operations outside the modeled IEEE/native arithmetic and MBF scratch boundaries,
+  raw MBF result arrays and finite domains beyond bounded single-source expressions.
 - Enable exact floating tables on additional targets after their routing and
   runtime precision contracts are verified.
 - Verify output against genuine dialect oracles in both optimizer modes.
