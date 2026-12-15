@@ -95,7 +95,7 @@ public sealed class BackendDialectDifferentialTests {
     var plain = new CodeGenerator(model) { Optimize = false };
     var plainImage = plain.EmitExecutable();
     Assert.That(plain.Errors, Is.Empty, "plain: " + string.Join("; ", plain.Errors));
-    var optimized = new CodeGenerator(model) { Optimize = true };
+    var optimized = new CodeGenerator(model) { Optimize = true, OptimizeSpeed = true };
     var optimizedImage = optimized.EmitExecutable();
     Assert.That(optimized.Errors, Is.Empty, "optimized: " + string.Join("; ", optimized.Errors));
 
