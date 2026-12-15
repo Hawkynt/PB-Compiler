@@ -35,6 +35,7 @@ public sealed partial class CodeGenerator {
   /// </summary>
   private bool _backendAbiRewriteDenied;
   private IReadOnlyDictionary<IrFunction, IrCmpPred>? _returnedConditions;
+  internal int ReturnedConditionCountForTesting => this._returnedConditions?.Count ?? 0;
 
   /// <summary>
   /// What the x86-16 selector is compiling for: the instruction set the directives declared and the
