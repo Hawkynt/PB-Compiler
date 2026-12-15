@@ -61,6 +61,32 @@ Any additional in-loop accumulator read, string-producing call suffix, shared
 concat node, irreducible/non-dominated cycle, or different ownership shape leaves
 the original expression untouched.
 
+## Completion requirements (MoSCoW)
+
+- **Must:** distinguish logical length from allocated capacity for recognized append operations;
+  appending to a non-topmost accumulator with enough reserved space must not copy its prefix.
+- **Must:** preserve ordinary string descriptors, byte order, null/empty values, source ownership,
+  length checks, and existing allocation-failure behavior. Reserve space opportunistically;
+  failure to reserve must not raise an error. On DOS, compacting under heap pressure must
+  reclaim unused capacity before reporting out of string space.
+- **Must:** retain the existing IR ownership and CFG safety boundary; do not reorder suffix evaluation.
+- **Should:** reuse the portable runtime's existing power-of-two allocation classes rather than
+  introducing a second string representation.
+- **Could:** extend recognition to more loop shapes after separate ownership proofs.
+- **Won't:** change the external string ABI or add a new public BASIC feature.
+
+## Observable behaviour
+
+- Given a loop-carried builder and an intervening allocation, when the next append fits the
+  accumulator's capacity, then the original handle is retained and only the suffix is copied.
+- Given a full capacity, when appending, then the runtime grows geometrically when possible
+  and otherwise uses its existing exact-size allocation path.
+- Given live strings with spare capacity and heap pressure, when DOS compacts, then it reclaims
+  spare bytes, preserves all logical contents, and repairs descriptors.
+- Given an empty or aliased suffix, when appending, then the result has exactly the original
+  concatenation bytes and the borrowed source is not released.
+- Given an unrecognized recurrence, when optimizing, then its original ownership remains intact.
+
 ## What remains
 
 This does **not** add spare capacity to the DOS string representation. A builder
