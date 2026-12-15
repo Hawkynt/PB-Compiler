@@ -89,7 +89,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("eqsat", (fn, _) => Conservative(() => EqualitySaturation.Run(fn)))
     .AddAnalyzed("verified-arith", (fn, _) => Conservative(() => VerifiedArithmeticLowering.Run(fn, optimizeForSpeed)))
     .AddAnalyzed("polynomial", (fn, _) => Conservative(() => PolynomialEvaluation.Run(fn)))
-    .AddAnalyzed("silent-fixed-point", (fn, _) => Conservative(() => SilentFixedPoint.Run(fn)))
+    .AddAnalyzed("silent-fixed-point", SilentFixedPoint.Run)
     .AddAnalyzed("demote", (fn, _) => Conservative(() => FloatDemotion.Run(fn)))
     .AddAnalyzed("ivsimplify", InductionVariableSimplification.Run)
     .AddAnalyzed("phicong", (fn, _) => Conservative(() => PhiCongruence.Run(fn)))
