@@ -98,9 +98,9 @@ public sealed class RecurrenceClosedFormTests {
     Assert.That(RecurrenceClosedForm.Run(fn), Is.Zero);
   }
 
-  /// <summary>A step that is not constant has no closed form of this shape.</summary>
+  /// <summary>The series is a separate SPEED optimization, not the constant-step recurrence.</summary>
   [Test]
-  public void Accumulator_GivenTheStepVaries_ThenItIsLeftAlone() {
+  public void Accumulator_GivenTheStepVaries_WhenNotOptimizingForSpeed_ThenItIsLeftAlone() {
     var fn = Lowered("""
       DIM i AS INTEGER
       DIM t AS INTEGER
@@ -111,7 +111,77 @@ public sealed class RecurrenceClosedFormTests {
       PRINT t
       """);
 
-    Assert.That(RecurrenceClosedForm.Run(fn), Is.Zero, "t = t + i is a series, not a constant step");
+    Assert.That(RecurrenceClosedForm.Run(fn, foldSeries: false), Is.Zero);
+  }
+
+  [TestCase(1, 100, 1, 0, 5050, 101)]
+  [TestCase(100, 1, -3, 5, 1722, -2)]
+  [TestCase(1, 400, 1, 0, 14664, 401)]
+  [TestCase(-100, -1, 1, 0, -5050, 0)]
+  public void Series_GivenConstantTripCount_ThenSumAndCounterFold(
+      int first, int last, int step, int seed, int expected, int finalCounter) {
+    var fn = new IrFunction("f", IrType.I16);
+    var entry = fn.AddBlock(new IrBasicBlock("entry"));
+    var head = fn.AddBlock(new IrBasicBlock("head"));
+    var body = fn.AddBlock(new IrBasicBlock("body"));
+    var exit = fn.AddBlock(new IrBasicBlock("exit"));
+    entry.Append(new IrBr(head));
+    var i = head.AppendPhi(new IrPhi(IrType.I16));
+    var s = head.AppendPhi(new IrPhi(IrType.I16));
+    var pred = step > 0 ? IrCmpPred.Sle : IrCmpPred.Sge;
+    head.Append(new IrCondBr(head.Append(new IrCmp(pred, i, new IrConstantInt(IrType.I16, last))), body, exit));
+    var nextS = body.Append(new IrBinary(IrBinaryOp.Add, s, i));
+    var nextI = body.Append(new IrBinary(IrBinaryOp.Add, i, new IrConstantInt(IrType.I16, step)));
+    body.Append(new IrBr(head));
+    i.AddIncoming(new IrConstantInt(IrType.I16, first), entry);
+    i.AddIncoming(nextI, body);
+    s.AddIncoming(new IrConstantInt(IrType.I16, seed), entry);
+    s.AddIncoming(nextS, body);
+    var result = exit.Append(new IrBinary(IrBinaryOp.Add, s, i));
+    exit.Append(new IrRet(result));
+
+    Assert.That(RecurrenceClosedForm.Run(fn, foldSeries: true), Is.GreaterThan(0));
+    Assert.That(result.Lhs, Is.TypeOf<IrConstantInt>());
+    Assert.That(((IrConstantInt)result.Lhs).Value, Is.EqualTo(expected));
+    Assert.That(result.Rhs, Is.TypeOf<IrConstantInt>());
+    Assert.That(((IrConstantInt)result.Rhs).Value, Is.EqualTo(finalCounter));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(DeadLoopElimination.Run(fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Series_GivenRuntimeSeed_ThenOnlyFinalValueIsReplaced() {
+    var fn = Lowered("""
+      DIM i AS INTEGER
+      DIM t AS INTEGER
+      INPUT t
+      FOR i = 1 TO 100
+        t = t + i
+      NEXT i
+      PRINT t; i
+      """);
+
+    Assert.That(RecurrenceClosedForm.Run(fn, foldSeries: true), Is.GreaterThan(0));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(IrPrinter.Print(fn), Does.Contain("5050"));
+  }
+
+  [TestCase("PRINT t")]
+  [TestCase("IF i > 50 THEN EXIT FOR")]
+  public void Series_GivenObservableIntermediateWork_ThenTheAccumulatorIsNotFolded(string observation) {
+    var fn = Lowered($"""
+      DIM i AS INTEGER
+      DIM t AS INTEGER
+      t = 0
+      FOR i = 1 TO 100
+        t = t + i
+        {observation}
+      NEXT i
+      PRINT t
+      """);
+
+    Assert.That(RecurrenceClosedForm.Run(fn, foldSeries: true), Is.Zero);
   }
 
   /// <summary>
