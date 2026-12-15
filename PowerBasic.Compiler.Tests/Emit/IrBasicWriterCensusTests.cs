@@ -265,6 +265,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/SHAREDG.BAS",
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/STRHEAP.BAS",
+    "pb36/STRSELF.BAS", // O0179 shared portable fixture, lowered under the default census dialect
     "pds70/DIFF02.BAS",
     "pds71/DIFF02.BAS",
     "qb10/DIFF02.BAS",
