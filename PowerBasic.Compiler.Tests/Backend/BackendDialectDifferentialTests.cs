@@ -23,11 +23,43 @@ public sealed class BackendDialectDifferentialTests {
     70 END
     """;
 
+  private const string _idiomProgram = """
+    10 DIM A%(19)
+    20 FOR I% = 0 TO 19
+    30 A%(I%) = 19 - I%
+    40 NEXT I%
+    50 A%(5) = 7
+    60 FOR I% = 0 TO 18
+    70 FOR J% = 0 TO 18 - I%
+    80 IF A%(J%) > A%(J% + 1) THEN T% = A%(J%): A%(J%) = A%(J% + 1): A%(J% + 1) = T%
+    90 NEXT J%
+    100 NEXT I%
+    110 M% = -32767
+    120 FOR K% = 0 TO 19
+    130 IF A%(K%) > M% THEN M% = A%(K%)
+    140 NEXT K%
+    150 F% = -1
+    160 FOR K% = 0 TO 19
+    170 IF A%(K%) = 7 THEN F% = K%: GOTO 190
+    180 NEXT K%
+    190 PRINT A%(0); A%(19); M%; F%
+    200 P% = 3
+    210 FOR I% = 1 TO 20
+    220 P% = P% * (-1) + 7
+    230 NEXT I%
+    240 PRINT P%
+    250 FOR I% = 1 TO 20
+    260 S$ = S$ + CHR$(65)
+    270 NEXT I%
+    280 PRINT S$
+    290 END
+    """;
+
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
-  private static SemanticModel Bind(Dialect dialect) {
+  private static SemanticModel Bind(Dialect dialect, string source = _portableProgram) {
     var model = Binder.Bind(
-      Parser.Parse(Lexer.Tokenize(_portableProgram, "T.BAS", dialect), "T.BAS", dialect),
+      Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect),
       dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
@@ -52,6 +84,25 @@ public sealed class BackendDialectDifferentialTests {
     Assert.Multiple(() => {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenAlgorithmicIdioms_WhenSpeedOptimized_ThenOutputMatchesPlainBuild(Dialect dialect) {
+    var plain = new CodeGenerator(Bind(dialect, _idiomProgram)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, _idiomProgram)) { Optimize = true, OptimizeSpeed = true };
+    var plainImage = plain.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+    Assert.That(plain.Errors, Is.Empty, "plain: " + string.Join("; ", plain.Errors));
+    Assert.That(optimized.Errors, Is.Empty, "optimized: " + string.Join("; ", optimized.Errors));
+
+    var expected = Cpu8086.Run(plainImage);
+    var actual = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(expected.ExitCode, Is.Zero);
+      Assert.That(actual.ExitCode, Is.EqualTo(expected.ExitCode));
+      Assert.That(actual.Output, Is.EqualTo(expected.Output));
+      Assert.That(expected.Output, Does.Contain("AAAAAAAAAAAAAAAAAAAA"));
     });
   }
 }
