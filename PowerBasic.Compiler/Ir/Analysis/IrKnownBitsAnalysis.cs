@@ -126,13 +126,32 @@ public sealed class IrKnownBitsAnalysis {
 
   private KnownBits Phi(IrPhi phi, int depth) {
     KnownBits? result = null;
+    var invariantMask = Mask(phi.Type.Bits);
     foreach (var incoming in phi.Operands) {
       if (ReferenceEquals(incoming, phi))
         continue;
+      // Adding/subtracting a multiple of 2^k preserves the low k bits even
+      // when the recurrence wraps. Seed them from every non-recurrence edge.
+      if (ConstantStep(phi, incoming) is { } step) {
+        invariantMask &= Mask(TrailingZeros(Exact(step)));
+        continue;
+      }
       var bits = this.Compute(incoming, depth);
       result = result is { } current ? Meet(current, bits) : bits;
     }
-    return result ?? Unknown(phi.Type.Bits);
+    return result is { } seed
+      ? new(phi.Type.Bits, seed.Zero & invariantMask, seed.One & invariantMask)
+      : Unknown(phi.Type.Bits);
+  }
+
+  private static IrConstantInt? ConstantStep(IrPhi phi, IrValue incoming) {
+    if (incoming is not IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub } update
+        || !Equals(update.Type, phi.Type))
+      return null;
+    if (ReferenceEquals(update.Lhs, phi) && update.Rhs is IrConstantInt right && Equals(right.Type, phi.Type))
+      return right;
+    return update.Op == IrBinaryOp.Add && ReferenceEquals(update.Rhs, phi)
+      && update.Lhs is IrConstantInt left && Equals(left.Type, phi.Type) ? left : null;
   }
 
   private static KnownBits SignExtend(KnownBits source, int sourceWidth, int targetWidth) {
