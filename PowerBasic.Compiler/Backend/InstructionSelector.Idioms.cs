@@ -190,6 +190,62 @@ public sealed partial class InstructionSelector {
     return !swap && pred == cmp.Pred ? null : (cmp, pred, swap);
   }
 
+  private static bool IsCanonicalMinMax(IrSelect select, IrCmp compare)
+    => OrEqual(compare.Pred) is not null
+       && ((SameValue(compare.Lhs, select.IfTrue) && SameValue(compare.Rhs, select.IfFalse))
+           || (SameValue(compare.Rhs, select.IfTrue) && SameValue(compare.Lhs, select.IfFalse)));
+
+  /// <summary>
+  /// Both arms already exist as SSA values. Use the same canonical comparison as the branching
+  /// path, with a conditional move on P6 or a carry mask made from unsigned order on earlier CPUs.
+  /// </summary>
+  private bool SelectBranchlessMinMax(IrSelect select, IrCmp compare, MOperand left, MOperand right) {
+    var dest = new MOperand.Register(this.FreshVreg(select.Type));
+    this._vregs[select] = dest.Reg;
+    if (this._target.Cpu686OrLater) {
+      // CMOV has no immediate source. Materialize before CMP; its destination is both read and written.
+      if (left is MOperand.Immediate) {
+        if (!this.TryMaterializeScalar(left, select.Type, out var held))
+          return false;
+        left = held;
+      }
+      if (this.EmitCompareForFlags(compare, this.PredicateOf(compare)) is not { } cc)
+        return false;
+      this.Add(MOpcode.Mov, dest, right);
+      this._current.Instructions.Add(new MInstr(MOpcode.Cmovcc, [dest, left],
+        new MInstrEffect([0], RegReadIndices(dest, left), ReadsFlags: true, WritesFlags: false,
+          ReadsMemory: left.IsMemoryAccess(), WritesMemory: false), cc));
+      return true;
+    }
+
+    // Flip the sign bit on both inputs for signed order. This maps the entire signed range
+    // monotonically to unsigned order, including MININT, without depending on subtraction overflow.
+    var pred = this.PredicateOf(compare);
+    var mask = new MOperand.Register(this.FreshVreg(select.Type));
+    var other = new MOperand.Register(this.FreshVreg(select.Type));
+    this.Add(MOpcode.Mov, mask, left);
+    this.Add(MOpcode.Mov, other, right);
+    if (pred is IrCmpPred.Sge or IrCmpPred.Sle) {
+      this.Add(MOpcode.Xor, mask, new MOperand.Immediate(short.MinValue));
+      this.Add(MOpcode.Xor, other, new MOperand.Immediate(short.MinValue));
+    }
+    // Carry means left wins for MIN; reverse the comparison for MAX. Equal values are identical.
+    if (pred is IrCmpPred.Sge or IrCmpPred.Uge)
+      this.EmitCompare(other, mask);
+    else
+      this.EmitCompare(mask, other);
+    this._current.Instructions.Add(new MInstr(MOpcode.Sbb, [mask, mask],
+      new MInstrEffect([0], [0, 1], ReadsFlags: true, WritesFlags: true,
+        ReadsMemory: false, WritesMemory: false)));
+
+    // right XOR ((left XOR right) AND mask).
+    this.Add(MOpcode.Mov, dest, left);
+    this.Add(MOpcode.Xor, dest, right);
+    this.Add(MOpcode.And, dest, mask);
+    this.Add(MOpcode.Xor, dest, right);
+    return true;
+  }
+
   /// <summary>Whether this select's arms are read the other way round (see <see cref="MinMaxForm"/>).</summary>
   private bool HasSwappedArms(IrSelect select) => this._swappedArms.Contains(select);
 

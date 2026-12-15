@@ -413,6 +413,13 @@ public sealed class MachineEmitter {
     this.LoadSegmentOverride(instr);
     switch (instr.Opcode) {
       case MOpcode.Mov: this.Emit2(ops[0], ops[1], asm.Mov, asm.Mov, asm.Mov, asm.Mov, asm.Mov); break;
+      case MOpcode.Cmovcc:
+        switch (this.ToSource(ops[1])) {
+          case Reg register: asm.Cmovcc(instr.Condition!.Value, this.Reg(ops[0]), register); break;
+          case Mem memory: asm.Cmovcc(instr.Condition!.Value, this.Reg(ops[0]), memory); break;
+          default: throw new BackendInvariantException("MachineEmitter.EmitInstruction", "CMOV requires r/m source");
+        }
+        break;
       case MOpcode.Xchg:
         if (ops[0] is MOperand.Register exchangeRegister) {
           switch (this.ToSource(ops[1])) {

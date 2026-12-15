@@ -2762,6 +2762,10 @@ public sealed partial class InstructionSelector {
   /// MOV - which leaves the flags alone - and one Jcc over the false arm's.
   /// </summary>
   private bool SelectFlagSelect(IrSelect sel, IrCmp compare, MOperand ifTrue, MOperand ifFalse) {
+    if (this._target.Optimize && !this._target.OptimizeSize
+        && this._cost?.PreferBranchless(2, sideEffectFree: true) == true
+        && IsCanonicalMinMax(sel, compare))
+      return this.SelectBranchlessMinMax(sel, compare, ifTrue, ifFalse);
     if (this.EmitCompareForFlags(compare, this.PredicateOf(compare)) is not { } cc)
       return false;
     var dest = this.FreshVreg(sel.Type);
