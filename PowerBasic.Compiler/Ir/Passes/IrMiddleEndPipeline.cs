@@ -100,9 +100,10 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("interchange", (fn, _) => Conservative(() => LoopInterchange.Run(fn)))
     .AddAnalyzed("licm", Licm.Run)
     .AddAnalyzed("reciprocal-reuse", (fn, analyses) => ReciprocalSequenceReuse.Run(fn, arithmeticCostModel, analyses))
-    .AddAnalyzed("loop-peel", LoopPeeling.Run)
     .AddAnalyzed("unswitch", (fn, _) => Conservative(() => LoopUnswitch.Run(fn)))
     .AddAnalyzed("loopversion", (fn, _) => Conservative(() => LoopVersioning.Run(fn)))
+    // Do not feed the newly constant residual branch back into the unswitcher in this sweep.
+    .AddAnalyzed("loop-peel", LoopPeeling.Run)
     .AddAnalyzed("dce", Dce.Run)
     .AddAnalyzed("allocsink", (fn, _) => Conservative(() => AllocationSinking.Run(fn)))
     .AddAnalyzed("closed-form", (fn, _) => Conservative(() => RecurrenceClosedForm.Run(fn)))

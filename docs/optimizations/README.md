@@ -600,6 +600,7 @@ Binder → IrLowering (bound model → typed SSA IR)
                          → GVN (O0003, O0046) → redundant memory (O0047)
                          → dead store (O0048) → interchange (O0122)
                          → LICM (O0028, O0049) → unswitch / versioning (O0114, O0306)
+                         → peeling (O0115)
                          → DCE (O0050) → closed forms (O0134) → if-conversion (O0051)
                          → simplify CFG (O0052) → tail recursion (O0014)
                          → switch formation

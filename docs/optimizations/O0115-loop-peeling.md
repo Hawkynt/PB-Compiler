@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented — `LoopPeeling` in `IrMiddleEndPipeline.Standard` |
 | **Stage** | Mid-end |
-| **IR** | `Ir/Passes/LoopPeeling.cs` — shared loop and scalar-evolution facts prove a first-only signed integer comparison; `IrCloner` copies the first body and transfers all latch values to the residual header. Verified by `LoopPeelingTests`, `IrPassObservableEquivalenceTests` and `tests/diff/LOOPPEEL.BAS` (both optimizer modes against available dialect oracles). |
+| **IR** | `Ir/Passes/LoopPeeling.cs` — shared loop and scalar-evolution facts prove a first-only signed integer comparison; `IrCloner` copies the first body and transfers all latch values to the residual header. Verification: `LoopPeelingTests`, `IrPassObservableEquivalenceTests` and `tests/diff/LOOPPEEL.BAS` (both optimizer modes against available dialect oracles). |
 | **Related** | [O0007](O0007-loop-unrolling.md), [O0114](O0114-loop-unswitching.md), [O0139](O0139-alignment-versioning.md) |
 
 ## The idea
@@ -61,7 +61,7 @@ NEXT
   one outcome at entry and the opposite outcome on every remaining iteration.
   Preserve the original loop test for the residual loop, the order of effects,
   every loop-carried SSA value, and the final counter value.
-- **Must:** decline unknown or zero trip counts, wrapping progressions, alternate
+- **Must:** decline unknown or zero trip counts, wrapping compared recurrences, alternate
   entries/exits, hidden control flow, and regions whose header has work other
   than phis and the count test. No speculative execution.
 - **Should:** bound duplication to 96 body instructions and simplify both

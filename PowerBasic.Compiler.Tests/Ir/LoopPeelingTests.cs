@@ -57,6 +57,19 @@ public sealed class LoopPeelingTests {
   }
 
   [Test]
+  public void Loop_GivenAnEarlyExit_ThenItIsUnchanged() {
+    var fn = Build(0, 40, 1, IrCmpPred.Slt, IrCmpPred.Eq, 0);
+    var first = fn.Blocks.Single(b => b.Label == "first");
+    var exit = fn.Blocks.Single(b => b.Label == "exit");
+    var latch = fn.Blocks.Single(b => b.Label == "latch");
+    ((IrBr)first.Terminator!).Target = exit;
+    latch.Phis.Single().RemoveIncoming(first);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(LoopPeeling.Run(fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
   public void Loop_GivenHiddenControlFlow_ThenItIsUnchanged() {
     var fn = Build(0, 40, 1, IrCmpPred.Slt, IrCmpPred.Eq, 0);
     fn.HasErrorHandler = true;
