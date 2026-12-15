@@ -10,9 +10,9 @@ public sealed class ParallelLoopCollapseTests {
 
   internal static (IrModule Module, IrBasicBlock Entry, IrBasicBlock Header, IrBasicBlock Exit) CreateNest(
       int outerTrips, int innerTrips, bool overlap = false, bool liveCounters = false,
-      bool capture = false, bool stepped = false) {
+      bool capture = false, bool stepped = false, int destinationCount = 16384) {
     var module = new IrModule("collapse");
-    var destination = module.AddGlobal(new IrGlobalVariable("destination", IrType.I8) { Count = 16384 });
+    var destination = module.AddGlobal(new IrGlobalVariable("destination", IrType.I8) { Count = destinationCount });
     var finalOuter = module.AddGlobal(new IrGlobalVariable("finalOuter", IrType.I32));
     var finalInner = module.AddGlobal(new IrGlobalVariable("finalInner", IrType.I32));
     var fn = module.AddFunction(new IrFunction("f", IrType.Void));
@@ -121,6 +121,16 @@ public sealed class ParallelLoopCollapseTests {
     Assert.That(module!.FindFunction("rt_parallel_for"), Is.Not.Null);
     Assert.That(module.Functions.Any(function => function.Name.StartsWith("pb_parallel_body_",
       StringComparison.Ordinal)), Is.True);
+  }
+
+  [Test]
+  public void Nest_GivenUniqueButOutOfBoundsWrites_ThenParallelizationDeclines() {
+    var (module, entry, _, _) = CreateNest(32, 32, destinationCount: 1023);
+
+    Assert.That(ParallelLoopVersioning.Run(module), Is.Zero);
+    Assert.That(entry.Terminator, Is.TypeOf<IrBr>());
+    Assert.That(module.FindFunction("rt_parallel_for"), Is.Null);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
   [TestCase(31, 32, false, false)]
