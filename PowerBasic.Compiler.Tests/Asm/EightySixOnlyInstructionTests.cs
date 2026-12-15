@@ -1,6 +1,8 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Asm;
 
@@ -17,25 +19,13 @@ namespace PowerBasic.Compiler.Tests.Asm;
 /// The jump is now spelled the way an 8086 spells it - <c>J!cc over; JMP target; over:</c> - and
 /// folded back to a single short jump wherever the target turns out to be reachable.
 ///
-/// The count below is a byte scan, and a byte scan cannot tell an instruction from a coincidence.
-/// Three matches survive in graphics images and none is a 386 jump: <c>8B 0F</c> (<c>mov cx,[bx]</c>)
-/// followed by <c>8D 77 02</c> (<c>lea si,[bx+2]</c>) straddles a modrm byte and the next opcode,
-/// <c>7F 0F</c> (<c>jg +15</c>) followed by <c>89 F0</c> (<c>mov ax,si</c>) straddles a displacement
-/// and the next opcode, and <c>EB 0F</c> (<c>jmp +15</c>) followed by <c>80 3E ...</c>
-/// (<c>cmp byte ptr [...], 1</c>) in the planar PAINT fallback straddles a short jump displacement
-/// and the next opcode. Three is therefore the floor here, not a remainder.
+/// A whole-image byte scan cannot distinguish an opcode from an immediate, displacement,
+/// or data byte. Runtime layout changes therefore used to trigger spurious failures.
+/// Check the executed instructions at their decoded boundaries, and pin the assembler's
+/// long-branch encodings separately for every condition (including unexecuted branches).
 /// </summary>
 [TestFixture]
 public sealed class EightySixOnlyInstructionTests {
-
-  /// <summary>Byte occurrences of the 80386 near conditional jump (0F 80..0F 8F) in an image.</summary>
-  private static int Near386JumpBytes(byte[] image) {
-    var count = 0;
-    for (var i = 0; i < image.Length - 1; ++i)
-      if (image[i] == 0x0F && image[i + 1] is >= 0x80 and <= 0x8F)
-        ++count;
-    return count;
-  }
 
   private static byte[] Compile(string source, bool optimize) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
@@ -47,19 +37,57 @@ public sealed class EightySixOnlyInstructionTests {
   }
 
   [Test]
-  public void Image_GivenAShortProgram_ThenNoNear386ConditionalJumpByteEvenAppears() =>
-    Assert.That(Near386JumpBytes(Compile("PRINT \"x\"\nEND\n", optimize: true)), Is.Zero);
+  public void Image_GivenAShortProgram_ThenExecutesNoNear386ConditionalJump() =>
+    AssertNoNearConditionalJumps("PRINT \"x\"\nEND\n");
 
-  /// <summary>
-  /// The graphics runtime is where the long jumps live - its routines are long enough that some
-  /// targets are simply out of a byte's reach. Twelve and eleven real ones before the fix; the
-  /// matches that remain are the three cross-instruction byte collisions named above.
-  /// </summary>
-  [TestCase("SCREEN 13\nPAINT (10, 10), 15, 4\nEND\n", TestName = "PAINT carries no 386 jump")]
+  [TestCase("SCREEN 13\nLINE (5, 5)-(15, 15), 4, B\nPAINT (10, 10), 15, 4\nEND\n",
+    TestName = "PAINT carries no 386 jump")]
   [TestCase("SCREEN 13\nCIRCLE (40, 40), 10, 12\nEND\n", TestName = "CIRCLE carries no 386 jump")]
   [TestCase("SCREEN 13\nLINE (0, 0)-(100, 80), 4, BF\nEND\n", TestName = "LINE carries no 386 jump")]
-  public void Image_GivenAGraphicsProgram_ThenOnlyTheTwoByteCollisionsMatch(string source) =>
-    Assert.That(Near386JumpBytes(Compile(source, optimize: true)), Is.LessThanOrEqualTo(3));
+  public void Image_GivenAGraphicsProgram_ThenExecutesNoNear386ConditionalJump(string source) =>
+    AssertNoNearConditionalJumps(source);
+
+  private static void AssertNoNearConditionalJumps(string source) {
+    var run = Cpu8086.Run(Compile(source, optimize: true));
+    Assert.Multiple(() => {
+      Assert.That(run.ExitCode, Is.Zero);
+      Assert.That(run.ExecutedNearConditionalJumps, Is.Zero);
+    });
+  }
+
+  private static IEnumerable<Condition> Conditions => Enum.GetValues<Condition>().Distinct();
+
+  [TestCaseSource(nameof(Conditions))]
+  public void Assembler_GivenAn8086LongConditionalBranch_ThenUsesInvertedShortAndNearUnconditionalJump(
+      Condition condition) {
+    var asm = new Assembler { EnableJumpRelaxation = true };
+    var target = asm.DefineLabel();
+    asm.J(condition, target);
+    for (var i = 0; i < 200; ++i)
+      asm.Nop();
+    asm.MarkLabel(target);
+    asm.Ret();
+    Assert.That(asm.ToArray()[..5], Is.EqualTo(new byte[] {
+      (byte)(0x70 | ((int)condition ^ 1)), 0x03, 0xE9, 0xC8, 0x00,
+    }));
+  }
+
+  [TestCase(false, 0)]
+  [TestCase(true, 1)]
+  public void Emulator_GivenOpcodeLikeImmediateAndConditionalBranch_ThenCountsOnlyRealNearJumps(
+      bool allow386, int expected) {
+    var asm = new Assembler { Allow386Jcc = allow386 };
+    var done = asm.DefineLabel();
+    asm.Mov(Reg.AX, 0x800F); // encodes B8 0F 80, but is not a conditional jump
+    asm.J(Condition.Equal, done);
+    asm.Nop();
+    asm.MarkLabel(done);
+    asm.Mov(Reg.AX, 0x4C00);
+    asm.Int(0x21);
+    var run = Cpu8086.Run(asm.ToArray());
+    Assert.That(run.ExitCode, Is.Zero);
+    Assert.That(run.ExecutedNearConditionalJumps, Is.EqualTo(expected));
+  }
 
   /// <summary>
   /// A 386 target keeps the compact encoding: the pair costs a byte, and there is no reason to pay
