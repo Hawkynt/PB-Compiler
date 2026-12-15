@@ -26,7 +26,7 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
+      bool narrowProvenWords = false, bool preserveSourceGlobalLayout = false)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -126,7 +126,7 @@ public static class IrMiddleEndPipeline {
       module => Inliner.Run(module, optimizeForSpeed: true))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
-    .AddModuleConservativeWhen(includeModulePasses, "bitsets", BitsetSubstitution.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "bitsets", module => BitsetSubstitution.Run(module, preserveSourceGlobalLayout))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen", LookupTableGeneration.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "fpdomain",
       module => FpDomainSpecialization.Run(module, enableFpLookupTables))
@@ -182,7 +182,8 @@ public static class IrMiddleEndPipeline {
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
-          narrowProvenWords: minimumIntegerStorageBits <= 16)
+          narrowProvenWords: minimumIntegerStorageBits <= 16,
+          preserveSourceGlobalLayout: true)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);

@@ -22,11 +22,16 @@ public static class BitsetSubstitution {
   private sealed record Plan(Layout Layout, List<Access> Accesses, List<IrGep> Geps, List<IrCall> Fills);
 
   /// <summary>Packs qualifying globals and initialized private frame arrays; returns the number packed.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, preserveSourceGlobalLayout: false);
+
+  /// <summary>Packs arrays while optionally retaining source-bound storage allocated outside the IR.</summary>
+  public static int Run(IrModule module, bool preserveSourceGlobalLayout) {
     ArgumentNullException.ThrowIfNull(module);
     var packed = 0;
+    var opaqueGlobalAccess = module.Functions.Any(fn => fn.HasInlineAsm);
     foreach (var global in module.Globals.ToList()) {
-      if (!global.ValueType.SameStorage(IrType.I16) || global.HasConstantInitializer
+      if (opaqueGlobalAccess || (preserveSourceGlobalLayout && IsSourceGlobal(global.Name))
+          || !global.ValueType.SameStorage(IrType.I16) || global.HasConstantInitializer
           || !global.IsZeroInitialized || global.Name.StartsWith("rt_", StringComparison.Ordinal)
           || MakePlan(global, global.Count, module.OptimizeForSpeed) is not { } plan)
         continue;
@@ -45,6 +50,11 @@ public static class BitsetSubstitution {
       packed += PackLocals(fn, module.OptimizeForSpeed);
     return packed;
   }
+
+  // DOS source globals and STATIC locals resolve to cells allocated by the direct emitter.
+  // Their IR layout cannot be changed independently of that emitter.
+  private static bool IsSourceGlobal(string name)
+    => name.StartsWith("g.", StringComparison.Ordinal) || name.StartsWith("static.", StringComparison.Ordinal);
 
   private static int PackLocals(IrFunction fn, bool optimizeForSpeed) {
     if (fn.Entry is not { } entry || fn.HasErrorHandler || fn.HasInlineAsm)
