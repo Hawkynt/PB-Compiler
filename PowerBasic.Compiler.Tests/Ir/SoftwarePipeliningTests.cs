@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
@@ -58,6 +59,14 @@ public sealed class SoftwarePipeliningTests {
     Assert.That(drain.Instructions.OfType<IrLoad>(), Is.Empty);
     Assert.That(fn.Blocks.Single(b => b.Label == "exit").Terminator!.Operands.Single(), Is.SameAs(counter));
     Assert.That(SoftwarePipelining.Run(fn, Speed), Is.Zero, "must not pipeline its own kernel");
+  }
+
+  [Test]
+  public void Run_GivenPipeline_ThenNativeSelectionAndAllocationAcceptTheCarriedValues() {
+    var fn = MakeLoop(31);
+    Assert.That(SoftwarePipelining.Run(fn, Speed), Is.EqualTo(1));
+    var target = new SelectionTarget(Optimize: true, OptimizeSpeed: true, Cost: Speed, CpuLevel: 586);
+    Assert.That(IrMachinePipeline.TryLowerFunction(fn, target, out _, out var error), Is.True, error);
   }
 
   [TestCase(0, false, 32)]
