@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial — same-unit contiguous fragments with explicit direct-call counts; oracle validation pending |
+| **Source** | `Emit/CallerCalleePlacement.cs`, `Emit/PostLinkLayout.cs`, `Emit/Linker.cs` |
+| **Verified by** | `CallerCalleeColocationTests` (weighted adjacency, call and return relocation, stale/zero counts, opaque barriers and CFG competition) |
 | **Stage** | Layout |
 | **Related** | [O0361](O0361-weighted-call-graph-clustering.md), [O0363](O0363-interprocedural-block-placement.md), [O0387](O0387-return-continuation-clustering.md) |
 
