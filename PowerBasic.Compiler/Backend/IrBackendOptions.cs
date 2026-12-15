@@ -11,6 +11,7 @@ public sealed record IrBackendOptions {
   public bool EnableFpLookupTables { get; init; }
   public bool RecoverIntegerArithmetic { get; init; }
   public bool PrepareParallelLoops { get; init; }
+  public bool PrepareGpuOffload { get; init; }
   public RuntimeTarget RuntimeTarget { get; init; } = RuntimeTarget.Baseline;
 
   /// <summary>

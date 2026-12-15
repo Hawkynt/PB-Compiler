@@ -37,6 +37,7 @@ public static class Driver {
     var checkStack = false;
     var optimizeSpeed = false;
     var parallelLoops = false;
+    var gpuOffload = false;
     bool? optimize = null; // null = dialect default (on for pb36); --optimize/--no-optimize override
     var platform = Platform.X86_16;
 
@@ -90,6 +91,9 @@ public static class Driver {
         case "--no-optimize":
           optimize = false; // the pb35-faithful escape hatch, even for pb36
           break;
+        case "--gpu-offload":
+          gpuOffload = true;
+          break;
         case "--parallel-loops":
           parallelLoops = true;
           break;
@@ -122,6 +126,10 @@ public static class Driver {
     }
     if (!File.Exists(source)) {
       stderr.WriteLine($"pbc: source file '{source}' not found");
+      return 1;
+    }
+    if (gpuOffload && dumpStage is not ("--emit-c" or "--emit-llvm")) {
+      stderr.WriteLine("pbc: --gpu-offload is only available with --emit-c or --emit-llvm");
       return 1;
     }
     if (parallelLoops && dumpStage is not ("--emit-c" or "--emit-llvm")) {
@@ -184,7 +192,7 @@ public static class Driver {
 
       if (dumpStage is "--emit-llvm" or "--emit-c") {
         var emittedC = dumpStage == "--emit-c";
-        if (!TryEmitHostedSource(model, emittedC, optimize, optimizeSpeed, parallelLoops, dumpStage, stderr, out var text))
+        if (!TryEmitHostedSource(model, emittedC, optimize, optimizeSpeed, parallelLoops, gpuOffload, dumpStage, stderr, out var text))
           return 1;
         if (output != null) {
           File.WriteAllText(output, text);
@@ -355,10 +363,14 @@ public static class Driver {
   /// honours it.
   /// </summary>
   private static bool TryEmitHostedSource(SemanticModel model, bool emitC, bool? optimize, bool optimizeSpeed,
-      bool parallelLoops, string label, TextWriter stderr, out string text) {
+      bool parallelLoops, bool gpuOffload, string label, TextWriter stderr, out string text) {
     text = "";
     if (!TryResolveOptimize(model, optimize, optimizeSpeed, stderr, out var effectiveOptimize, out var effectiveSpeed))
       return false;
+    if (gpuOffload && !effectiveOptimize) {
+      stderr.WriteLine("pbc: --gpu-offload requires optimization; remove --no-optimize / $OPTIMIZE OFF");
+      return false;
+    }
     if (parallelLoops && !effectiveOptimize) {
       stderr.WriteLine("pbc: --parallel-loops requires optimization; remove --no-optimize / $OPTIMIZE OFF");
       return false;
@@ -370,6 +382,7 @@ public static class Driver {
       EnableFpLookupTables = !emitC,
       RecoverIntegerArithmetic = effectiveOptimize,
       PrepareParallelLoops = parallelLoops,
+      PrepareGpuOffload = gpuOffload,
     }, out var declined);
     if (compiled is null) {
       stderr.WriteLine($"pbc: {label}: {declined ?? "unsupported construct"} - outside the IR lowering's subset (see docs/IR.md)");
@@ -815,6 +828,7 @@ public static class Driver {
     w.WriteLine("  --optimize     enable the optimizer for any dialect");
     w.WriteLine("  --no-optimize  disable optimization even for pb36 / $OPTIMIZE SPEED");
     w.WriteLine("  --parallel-loops opt in to O0311 for hosted C/LLVM; link runtime/pbc_parallel.c with OpenMP");
+    w.WriteLine("  --gpu-offload  opt in to hosted GPU kernels; link runtime/pbc_gpu.c with OpenMP offload");
     w.WriteLine("  --dump-tokens  stop after lexing/preprocessing and list tokens");
     w.WriteLine("  --dump-ast     stop after parsing");
     w.WriteLine("  --dump-bind    stop after semantic analysis");

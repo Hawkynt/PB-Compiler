@@ -52,8 +52,8 @@ public sealed class AutomaticGpuOffloadTests {
     Assert.That(IrVerifier.Verify(fixture.Module), Is.Empty);
     var call = fixture.Entry.Instructions.OfType<IrCall>().Single();
     Assert.That(call.Callee, Is.SameAs(fixture.Module.FindFunction("rt_gpu_try_chain")));
-    Assert.That(((IrConstantInt)call.Args[3]).Value, Is.EqualTo(65536));
-    Assert.That(((IrConstantInt)call.Args[4]).Value, Is.EqualTo(1L | (2L << 3) | (3L << 6) | (4L << 9) | (6L << 12)));
+    Assert.That(((IrConstantInt)call.Args.ElementAt(3)).Value, Is.EqualTo(65536));
+    Assert.That(((IrConstantInt)call.Args.ElementAt(4)).Value, Is.EqualTo(1L | (2L << 3) | (3L << 6) | (4L << 9) | (6L << 12)));
     Assert.That(fixture.Entry.Terminator, Is.TypeOf<IrCondBr>());
     var branch = (IrCondBr)fixture.Entry.Terminator!;
     Assert.That(branch.IfFalse, Is.SameAs(fixture.Header));

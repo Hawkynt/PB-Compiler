@@ -31,7 +31,7 @@ public static class ParallelLoopVersioning {
   /// <summary>Below this many iterations the sequential loop always wins the static profitability gate.</summary>
   public const int MinimumTrips = 1024;
 
-  private sealed record Candidate(
+  internal sealed record Candidate(
     CountedLoop Loop,
     IrBasicBlock Body,
     IrBinary Next,
@@ -72,7 +72,7 @@ public static class ParallelLoopVersioning {
     return changed;
   }
 
-  private static Candidate? TryMatch(IrFunction fn, IrBasicBlock header) {
+  internal static Candidate? TryMatch(IrFunction fn, IrBasicBlock header) {
     if (CountedLoop.Match(fn, header) is not { } loop
         || !loop.Counter.Type.IsInteger
         || !loop.Counter.Type.Signed

@@ -294,7 +294,8 @@ public static class IrMiddleEndPipeline {
       bool enableFpLookupTables = false,
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
-      bool portableRuntime = false) {
+      bool portableRuntime = false,
+      bool gpuOffload = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (IrExtendedTypes.Find(module) is not null) {
@@ -308,11 +309,14 @@ public static class IrMiddleEndPipeline {
           recoverIntegerArithmetic: recoverIntegerArithmetic)
       : Legalize();
 
-    if (parallelLoops) {
+    if (optimize && (parallelLoops || gpuOffload)) {
       foreach (var function in module.Functions)
         if (!function.IsDeclaration)
           Mem2Reg.Run(function);
-      ParallelLoopVersioning.Run(module);
+      if (gpuOffload)
+        AutomaticGpuOffload.Run(module);
+      if (parallelLoops)
+        ParallelLoopVersioning.Run(module);
     }
 
     pipeline.RunOnModule(module);
