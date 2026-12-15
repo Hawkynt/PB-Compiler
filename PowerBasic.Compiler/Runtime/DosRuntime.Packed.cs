@@ -31,9 +31,6 @@ public sealed partial class DosRuntime {
   private void EmitPacked16(Assembler asm) {
     foreach (var (label, packed, scalar) in _packedKernels)
       this.EmitPackedKernel(asm, label, packed, scalar);
-    this.EmitPackedByteKernel(asm, "rt_packed8_half_add", subtract: false, half: true);
-    this.EmitPackedByteKernel(asm, "rt_packed8_add_wide", subtract: false, half: false);
-    this.EmitPackedByteKernel(asm, "rt_packed8_sub_wide", subtract: true, half: false);
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }
@@ -141,6 +138,12 @@ public sealed partial class DosRuntime {
     asm.Loop(word);
     asm.MarkLabel(done);
     asm.Ret();
+  }
+
+  private void EmitPacked8(Assembler asm) {
+    this.EmitPackedByteKernel(asm, "rt_packed8_half_add", subtract: false, half: true);
+    this.EmitPackedByteKernel(asm, "rt_packed8_add_wide", subtract: false, half: false);
+    this.EmitPackedByteKernel(asm, "rt_packed8_sub_wide", subtract: true, half: false);
   }
 
   /// <summary>O0148: unsigned byte lanes, with a wrap-correct word path and a byte scalar tail.</summary>
