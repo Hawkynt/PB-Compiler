@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — integer scan recognition/SSA formation implemented; hosted worker splitting remains dependent on [O0311](O0311-parallel-loop-versioning.md) |
+| **Status** | ✅ Implemented — integer SSA formation and conservative hosted C/LLVM worker splitting via [O0311](O0311-parallel-loop-versioning.md) |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/ParallelPrefixScan.cs` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelPrefixScanTests.cs` |
+| **Source** | `Ir/Passes/ParallelPrefixScan.cs`, `Ir/Passes/ParallelPrefixScan.Hosted.cs`, `runtime/pbc_parallel.c` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelPrefixScanTests.cs`, `PowerBasic.Compiler.Tests/Ir/CBackendTests.cs` |
 | **Related** | [O0119](O0119-reduction-recognition.md), [O0312](O0312-parallel-reduction.md), [O0134](O0134-recurrence-shortening.md), [O0172](O0172-loop-dependence-analysis.md) |
 
 ## The idea
@@ -18,9 +18,9 @@ its offset while computing its local scan.
 ## Applies to
 
 ```basic
-DIM i%, t&(0 TO 999999), a&(0 TO 999999)
-FOR i% = 1 TO 999999
-  t&(i%) = t&(i% - 1) + a&(i%)
+DIM i&, t&(0 TO 2048), a&(0 TO 2048)
+FOR i& = 1 TO 2048
+  t&(i&) = t&(i& - 1) + a&(i&)
 NEXT
 ```
 
@@ -60,7 +60,7 @@ patterns. In particular, integer addition and multiplication retain modular wrap
 forming the phi does **not** reassociate or remove any per-element operation, so
 every stored prefix value is unchanged even when intermediate arithmetic wraps.
 
-Floating-point scans and subtraction are deliberately rejected. A future worker
+Floating-point scans and subtraction are deliberately rejected. A worker
 split would reassociate their operations, which is not valid under strict PB
 floating-point semantics and is not algebraically valid for subtraction.
 
