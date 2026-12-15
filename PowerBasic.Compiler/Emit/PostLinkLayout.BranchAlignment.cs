@@ -22,7 +22,8 @@ public static partial class PostLinkLayoutRewriter {
     var padding = 0;
     foreach (var site in sites) {
       CopyOpaque(source.Code, cursor, site - cursor, output, map);
-      var pad = (int)((0u - (codeBase + (uint)output.Count)) & (uint)(alignment - 1));
+      var remainder = (int)((codeBase + (uint)output.Count) % (uint)alignment);
+      var pad = (alignment - remainder) % alignment;
       for (var index = 0; index < pad; ++index)
         output.Add(0x90);
       padding += pad;
