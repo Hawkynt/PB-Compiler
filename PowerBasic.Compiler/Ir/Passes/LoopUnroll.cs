@@ -47,7 +47,7 @@ public static class LoopUnroll {
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
   public static int Run(IrFunction fn, bool runtimeUnrolling = true) {
-    if (fn.HasErrorHandler)
+    if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
 
     // O0272 consumes runtime trip distributions before the compile-time-only full unroller. The two
@@ -65,7 +65,13 @@ public static class LoopUnroll {
         continue;
       var size = runtime.Body.Sum(block => block.Instructions.Count);
       var factor = ProfileGuidedLoopOptimization.ChooseRuntimeUnrollFactor(header, _MAX_INSTRUCTIONS / size - 1);
-      if (factor > 0 && TryRuntimeUnroll(fn, runtime, factor)) {
+      var versioned = false;
+      if (factor == 0) {
+        factor = ProfileGuidedLoopOptimization.ChooseRuntimeVersionFactor(header,
+          (_MAX_INSTRUCTIONS - header.Instructions.Count - 3) / size - 2);
+        versioned = factor > 0;
+      }
+      if (factor > 0 && TryRuntimeUnroll(fn, runtime, factor, versioned)) {
         IrProfileMetadata.RemoveLoopTripCounts(header);
         ++unrolled;
       }
@@ -256,6 +262,10 @@ public static class LoopUnroll {
           if (user.Parent is { } where && !bodyBlocks.Contains(where) && !ReferenceEquals(where, header))
             return null;
 
+    var addressTaken = fn.AddressTakenBlocks();
+    if (addressTaken.Contains(preheader) || addressTaken.Contains(header) || addressTaken.Overlaps(bodyBlocks))
+      return null;
+
     return new(header, bodyBlocks, latch, preheader, exit, phis, counter, test, init, limit, ascending);
   }
 
@@ -378,7 +388,7 @@ public static class LoopUnroll {
   /// each copy.
   /// </para>
   /// </summary>
-  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, int factor) {
+  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, int factor, bool versioned) {
     if (loop.Header.Terminator is not IrCondBr headerBranch)
       return false;
 
@@ -411,22 +421,40 @@ public static class LoopUnroll {
     var isSourceCondition = loop.Test.IsSourceCondition;
     var stem = UniqueStem(fn, factor);
     var guard = fn.CreateBlock($"{stem}.guard");
+    var dispatch = versioned ? fn.CreateBlock($"{stem}.dispatch") : null;
     var setup = fn.CreateBlock($"{stem}.setup");
     var main = fn.CreateBlock($"{stem}.main");
     var merge = fn.CreateBlock($"{stem}.exit");
 
     // the guard is the original entry test, so a loop that never ran still never runs
     var guardTest = guard.Append(new IrCmp(pred, loop.Init, loop.Limit) { IsSourceCondition = isSourceCondition });
-    guard.Append(new IrCondBr(guardTest, setup, merge));
+    guard.Append(new IrCondBr(guardTest, dispatch ?? setup, merge));
 
     // For a unit stride the exact finite trip count is distance + 1, and computing it in the
     // counter's own width is intentional rather than sloppy: wrap is modulo 2^bits and 2^bits is
     // divisible by the selected factor, so its low bits encode the mathematical remainder even at the
     // signed edge. The prologue therefore stops at init + step * (trips MOD factor), which an equality
     // test reaches exactly - a relational one could be fooled by the same wrap.
-    var distance = setup.Append(new IrBinary(IrBinaryOp.Sub,
+    var distance = (dispatch ?? setup).Append(new IrBinary(IrBinaryOp.Sub,
       loop.Ascending ? loop.Limit : loop.Init,
       loop.Ascending ? loop.Init : loop.Limit));
+    IrBasicBlock? scalarHeader = null;
+    IReadOnlyDictionary<IrValue, IrValue>? scalarValues = null;
+    if (dispatch is not null) {
+      // Clone before changing the original header to a remainder loop. The short version keeps the
+      // source comparison and all loop-carried values; no observation is assumed to be exact.
+      var clones = IrCloner.Clone(fn, [loop.Header, .. loop.Body],
+        new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance), $"{stem}.scalar.", out var values);
+      scalarHeader = clones[loop.Header];
+      scalarValues = values;
+      foreach (var phi in scalarHeader.Phis)
+        phi.RenameIncomingBlock(loop.Preheader, dispatch);
+      ((IrCondBr)scalarHeader.Terminator!).IfFalse = merge;
+      var shortTrip = dispatch.Append(new IrCmp(IrCmpPred.Ult, distance,
+        new IrConstantInt(loop.Counter.Type, factor - 1)));
+      dispatch.Append(new IrCondBr(shortTrip, scalarHeader, setup));
+    }
+
     var trips = setup.Append(new IrBinary(IrBinaryOp.Add, distance, new IrConstantInt(loop.Counter.Type, 1)));
     var remainder = setup.Append(new IrBinary(IrBinaryOp.And, trips, new IrConstantInt(loop.Counter.Type, factor - 1)));
     var prologueEnd = setup.Append(new IrBinary(
@@ -486,6 +514,8 @@ public static class LoopUnroll {
       var merged = merge.AppendPhi(new IrPhi(phi.Type));
       merged.AddIncoming(entry[phi], guard);
       merged.AddIncoming(mainPhis[phi], main);
+      if (scalarHeader is not null)
+        merged.AddIncoming(scalarValues![phi], scalarHeader);
       exitState[phi] = merged;
     }
     merge.Append(new IrBr(loop.Exit));
