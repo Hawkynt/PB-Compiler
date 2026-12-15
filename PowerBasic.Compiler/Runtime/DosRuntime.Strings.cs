@@ -10,7 +10,10 @@ namespace PowerBasic.Compiler.Runtime;
 /// heap segment (CS+0x1000). Handle 0 is the empty string; a descriptor with
 /// length 0 is free. Heap blocks carry a 4-byte header [handle][length] so the
 /// compacting collector (bump allocator + compaction on exhaustion) can walk
-/// and relocate live blocks.
+/// and relocate live blocks. O0252: the reserved 64 KiB segment and the
+/// allocator's FFF0h ceiling leave readable slack after rt_strtop, not after
+/// every block. A scan may use that slack only after proving its logical end
+/// equals rt_strtop; the extra lane must never participate in its result.
 ///
 /// Ownership: every string value in generated code is an owned temporary;
 /// routines marked "consumes" free their handle inputs. Register conventions
@@ -1032,14 +1035,18 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DI, Reg.SI);
     asm.Add(Reg.DI, Reg.CX);                        // DI = base + (start - 1)
     asm.Mov(Reg.CX, Reg.AX);                        // CX = scan count
-    asm.Mov(Reg.AX, Reg.DX);                        // AL = byte to find
-    asm.Cld();
-    asm.Repne();
-    asm.Scasb();                                    // ES:DI scan for AL, CX times; ZF set on a match
-    asm.Jne(zero);                                  // not found -> 0
-    asm.Mov(Reg.AX, Reg.DI);
-    asm.Sub(Reg.AX, Reg.SI);                        // DI is one past the match, so DI - base = 1-based pos
-    asm.Jmp(output);
+    if (this.EnableTargetOptimizations)
+      this.EmitVersionedCharScan(asm, zero, output);
+    else {
+      asm.Mov(Reg.AX, Reg.DX);                      // AL = byte to find
+      asm.Cld();
+      asm.Repne();
+      asm.Scasb();
+      asm.Jne(zero);
+      asm.Mov(Reg.AX, Reg.DI);
+      asm.Sub(Reg.AX, Reg.SI);
+      asm.Jmp(output);
+    }
     asm.MarkLabel(zero);
     asm.Xor(Reg.AX, Reg.AX);
     asm.MarkLabel(output);
@@ -1053,6 +1060,68 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.SI);
     asm.Pop(Reg.BX);
     asm.Ret();
+  }
+
+  /// <summary>
+  /// O0252: ES:DI = first byte, SI = original base, CX = positive logical count, DL = needle.
+  /// Compare pairs in order; round up only for a proven topmost allocation. AX holds the exclusive
+  /// logical end, so the high lane of a padded word can never be reported as a match.
+  /// </summary>
+  private void EmitVersionedCharScan(Assembler asm, Label none, Label output) {
+    var scalar = asm.DefineLabel();
+    var words = asm.DefineLabel();
+    var loop = asm.DefineLabel();
+    var tail = asm.DefineLabel();
+    var low = asm.DefineLabel();
+    var high = asm.DefineLabel();
+    var found = asm.DefineLabel();
+
+    asm.Mov(Reg.AX, Reg.DI);
+    asm.Add(Reg.AX, Reg.CX);
+    asm.Jc(scalar);                                 // unproven or wrapping range: no wide load
+    asm.Cmp(Reg.AX, 0xFFF0);
+    asm.Ja(scalar);                                 // outside the allocator's reserved-slack contract
+    asm.Shr(Reg.CX, 1);                             // complete words; CF = odd logical count
+    asm.Jnc(words);
+    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strtop")));
+    asm.Jne(words);                                 // interior block has no guaranteed padding
+    asm.Inc(Reg.CX);                                // one extra lane in the unused heap suffix
+
+    asm.MarkLabel(words);
+    asm.Jcxz(tail);
+    asm.MarkLabel(loop);
+    asm.Mov(Reg.BX, Mem.Word(Reg.DI).Es());
+    asm.Cmp(Reg.BL, Reg.DL);
+    asm.Je(low);
+    asm.Cmp(Reg.BH, Reg.DL);
+    asm.Je(high);
+    asm.Add(Reg.DI, 2);
+    asm.Loop(loop);
+
+    asm.MarkLabel(tail);
+    asm.Cmp(Reg.DI, Reg.AX);
+    asm.Jae(none);                                  // no scalar remainder (including a padded word)
+    asm.Cmp(Reg.DL, Mem.Byte(Reg.DI).Es());
+    asm.Jne(none);
+    asm.MarkLabel(low);
+    asm.Inc(Reg.DI);
+    asm.Jmp(found);
+    asm.MarkLabel(high);
+    asm.Add(Reg.DI, 2);
+    asm.Cmp(Reg.DI, Reg.AX);
+    asm.Ja(none);                                   // a match in the padding is not a logical match
+    asm.Jmp(found);
+
+    asm.MarkLabel(scalar);
+    asm.Mov(Reg.AX, Reg.DX);
+    asm.Cld();
+    asm.Repne();
+    asm.Scasb();
+    asm.Jne(none);
+    asm.MarkLabel(found);
+    asm.Mov(Reg.AX, Reg.DI);
+    asm.Sub(Reg.AX, Reg.SI);                        // 1-based position
+    asm.Jmp(output);
   }
 
   private void EmitStrMid(Assembler asm) {
@@ -1178,6 +1247,21 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(asm.Lbl("rt_st3")), Reg.SI);
     asm.Test(Reg.DX, Reg.DX);
     asm.Jz(none);
+    if (this.EnableTargetOptimizations) {
+      var generic = asm.DefineLabel();
+      asm.Cmp(Reg.DX, 1);
+      asm.Jne(generic);
+      asm.Mov(Reg.DL, Mem.Byte(Reg.SI).Es());        // needle is known nonempty; read its single byte
+      asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));
+      asm.Dec(Reg.CX);
+      asm.Sub(Reg.AX, Reg.CX);                      // remaining haystack bytes from the clamped start
+      asm.Jle(none);
+      asm.Mov(Reg.DI, Reg.SI);
+      asm.Add(Reg.DI, Reg.CX);
+      asm.Mov(Reg.CX, Reg.AX);
+      this.EmitVersionedCharScan(asm, none, output);
+      asm.MarkLabel(generic);
+    }
     asm.Sub(Reg.AX, Reg.DX);                        // last valid 0-based start
     asm.Js(none);
     asm.Dec(Reg.CX);                                // 0-based probe position
