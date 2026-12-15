@@ -210,4 +210,79 @@ public sealed class PrivateByteStorePackingTests {
     Assert.That(Writes(fn).Single().Value.Type.Bits, Is.EqualTo(16));
     Assert.That(((IrConstantInt)Writes(fn).Single().Value).ZeroExtended, Is.EqualTo(0xBBAAu));
   }
+
+  [TestCase(CpuTier.I8086, 0)]
+  [TestCase(CpuTier.I80386, 1)]
+  public void Pack_GivenAdjacentWordCells_ThenUsesOnlySupportedStoreWidth(CpuTier cpu, int packets) {
+    var (fn, builder, buffer) = Create();
+    builder.Store(new IrConstantInt(IrType.I16, -2), buffer);
+    builder.Store(new IrConstantInt(IrType.U16, 0xABCD),
+      builder.Gep(buffer, new IrConstantInt(IrType.I32, 2)));
+    builder.Ret();
+
+    Assert.That(PrivateByteStorePacking.Run(fn, new TargetCost(cpu, CostObjective.Balanced)),
+      Is.EqualTo(packets));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    if (packets == 0) {
+      Assert.That(Writes(fn), Has.Length.EqualTo(2));
+      return;
+    }
+    var packet = Writes(fn).Single();
+    Assert.That(packet.Value.Type.Bits, Is.EqualTo(32));
+    Assert.That(((IrConstantInt)packet.Value).ZeroExtended, Is.EqualTo(0xABCDFFFEu));
+  }
+
+  [TestCase(8, 86, CpuTier.I8086, MRegSize.Word)]
+  [TestCase(16, 386, CpuTier.I80386, MRegSize.Dword)]
+  public void Select_GivenComputedAdjacentCells_ThenEmitsOneRegisterStore(
+      int bits, int level, CpuTier cpu, MRegSize size) {
+    var type = bits == 8 ? IrType.I8 : IrType.I16;
+    var fn = new IrFunction("f", IrType.Void, [new IrArgument(type, 0), new IrArgument(type, 1)]);
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    var buffer = builder.Block!.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    builder.Store(fn.Parameters[1], builder.Gep(buffer, new IrConstantInt(IrType.I32, bits / 8)));
+    builder.Store(fn.Parameters[0], buffer);
+    builder.Ret();
+
+    Assert.That(PrivateByteStorePacking.Run(fn, new TargetCost(cpu, CostObjective.Balanced)),
+      Is.EqualTo(1));
+    Assert.That(Writes(fn).Single().Value.Type.Bits, Is.EqualTo(bits * 2));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    var machine = InstructionSelector.TrySelect(fn, out var decline,
+      new SelectionTarget(Optimize: true, CpuLevel: level));
+    Assert.That(machine, Is.Not.Null, decline);
+    Assert.That(machine!.AllInstructions.Count(instr => instr.Opcode == MOpcode.Mov
+      && instr.Operands is [MOperand.Memory mem, MOperand.Register reg]
+      && mem.Size == size && reg.Reg.Size == size), Is.EqualTo(1));
+    Assert.That(machine.AllInstructions.Count(instr => instr.Effect.WritesMemory), Is.EqualTo(1));
+  }
+
+  [Test]
+  public void Pack_GivenOpaqueCallBetweenWordStores_ThenPreservesTheIndividualStores() {
+    var (fn, builder, buffer) = Create();
+    builder.Store(new IrConstantInt(IrType.I16, 1), buffer);
+    builder.Call(IrType.Void, new IrFunction("opaque", IrType.Void));
+    builder.Store(new IrConstantInt(IrType.I16, 2),
+      builder.Gep(buffer, new IrConstantInt(IrType.I32, 2)));
+    builder.Ret();
+
+    Assert.That(PrivateByteStorePacking.Run(fn,
+      new TargetCost(CpuTier.I80386, CostObjective.Balanced)), Is.Zero);
+    Assert.That(Writes(fn), Has.Length.EqualTo(2));
+  }
+
+  [TestCase(1)]
+  [TestCase(3)]
+  [TestCase(7)]
+  public void Pack_GivenOverlappingGappedOrOutOfBoundsWords_ThenDoesNotWiden(int offset) {
+    var (fn, builder, buffer) = Create();
+    builder.Store(new IrConstantInt(IrType.I16, 1), buffer);
+    builder.Store(new IrConstantInt(IrType.I16, 2),
+      builder.Gep(buffer, new IrConstantInt(IrType.I32, offset)));
+    builder.Ret();
+
+    Assert.That(PrivateByteStorePacking.Run(fn,
+      new TargetCost(CpuTier.I80386, CostObjective.Balanced)), Is.Zero);
+    Assert.That(Writes(fn), Has.Length.EqualTo(2));
+  }
 }
