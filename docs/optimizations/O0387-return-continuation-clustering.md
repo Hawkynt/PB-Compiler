@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Layout |
+| **Status** | ✅ Implemented for explicitly profiled same-unit routed fragments; profile collection and cross-unit placement remain separate |
+| **Stage** | Layout, after O0276 and before final linker bases |
+| **Source** | `Emit/ReturnContinuationClustering.cs`, `Emit/PostLinkLayout.cs`, `Emit/Linker.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Emit/ReturnContinuationClusteringTests.cs` |
 | **Related** | [O0386](O0386-caller-callee-colocation.md), [O0364](O0364-hot-path-block-chaining.md) |
 
 ## The idea
@@ -33,7 +35,8 @@ a callee is small and hot.
   when it has a single returning exit; multiple exits need separate attribution.
   Never infer return counts from point samples or callee totals.
 - Must: resolve the direct CALL fixup to the callee entry and use the exact
-  post-CALL address as the continuation. Ignore unresolvable, recursive,
+  post-CALL address as the continuation when it lies inside the retained block
+  body (a terminal-boundary continuation is conservatively excluded). Ignore unresolvable, recursive,
   zero-count and cross-unit observations.
 - Must: keep the original start of each contiguous fragment-covered region
   pinned, never cross opaque code gaps, and retain every call, return and CFG
@@ -63,3 +66,15 @@ Pettis and Hansen, *Profile Guided Code Positioning*, PLDI 1990,
 https://doi.org/10.1145/93542.93550 (weighted placement principle).
 The implementation is original and uses the existing PBU rewriter; no
 external implementation code or dependency is imported.
+
+## Integration and verification
+
+Supply counts through `PostLinkProfile.AddReturnCount(exit, caller, ordinal, count)`
+and pass the profile to `Linker.UsePostLinkProfile` (or the existing code generator
+profile property on the linked path). Duplicate observations saturate at
+`ulong.MaxValue`. The placement uses a temporary region-local ID space only
+during rewriting; the emitted linked fragment map restores every original
+function and block identity. Unsupported relocation/branch rewrites leave the
+original layout intact. The pass is independent of the front-end dialect and
+optimizer mode, but no claim of full dialect-oracle verification is made until
+those checks have run. The ordinary no-profile path is unchanged.
