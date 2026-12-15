@@ -17,10 +17,40 @@ copies a block onto itself. It is a pure no-op and is not emitted at all.
 The pattern is rare in hand-written source and routine after inlining and
 specialization, where a copy's source and target become the same designator.
 
-Not implemented on the IR path; the syntax-level version (`SameLValue`) was
-retired with the direct emitter. `r = r` now copies the record onto itself
-through `rt_memcpy`, or through the scalar load/store pairs
-`MemoryRoutineSpecialization` expands a small copy into.
+The IR implementation must remove a non-volatile raw record copy when its
+source and destination have provably identical storage addresses. SSA value
+numbering can establish identity after inlining or specialization; constant
+byte offsets may also prove identity. The address evaluations themselves are
+not removed by this rule: observable calls and bounds checks remain.
+
+## Requirements (MoSCoW)
+
+- **Must:** eliminate a whole-record self-copy on the optimizing IR path,
+  including ordinary local/global records, BYREF records and array elements
+  with proven identical addresses.
+- **Must:** retain distinct or merely possibly-aliasing copies, volatile
+  transfers and copies of records containing dynamic string/FLEX handles,
+  including nested fields. Keep faithful (non-optimizing) IR unchanged.
+- **Should:** preserve the lowering's ownership exclusion across inlining
+  and linked IR units; do not infer equality from a shared base alone.
+- **Could:** expose subsequent dead address arithmetic to ordinary DCE.
+- **Won't:** change record layout, string ownership, comparison, or paged
+  storage mapping semantics.
+
+## Observable behavior
+
+- Given a plain record or array element, when it is assigned to itself with
+  optimization enabled, then the copy disappears and the bytes are unchanged.
+- Given two different elements or BYREF parameters that only may alias,
+  when a record is copied, then the transfer is retained.
+- Given a volatile transfer, an ownership-sensitive record or an address
+  calculation with effects, when optimizing, then its effects are preserved.
+- Given the same source with optimization disabled, when lowered, then the
+  original copy remains.
+
+Reference: [LLVM Language Reference — llvm.memcpy](https://llvm.org/docs/LangRef.html#llvm-memcpy-intrinsic)
+allows equal source and destination addresses and distinguishes volatile copies.
+The implementation uses the repository's IR and analyses, not external code.
 
 ## Sample
 
@@ -46,7 +76,7 @@ r = r
 
 ## Why it is safe
 
-`SameLValue` is a **structural** identity test, so only provably identical
-designators qualify — `a(i) = a(j)` never does. Types embedding dynamic-string
-handles are excluded, because their assignment has ownership side effects
-(dup/free) that a block copy does not.
+Only proven identical stable storage addresses qualify; a common base alone
+is not proof (`a(i) = a(j)` can copy different elements). Inline fixed strings
+are ordinary record bytes. Dynamic-string/FLEX handles, including nested
+fields, are excluded because their assignment may carry ownership effects.
