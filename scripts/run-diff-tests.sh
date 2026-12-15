@@ -204,10 +204,11 @@ fail=0
 mkdir -p build/diff-failures
 diagnosticsRoot=$(mktemp -d "$PWD/build/diff-failures/run.XXXXXX")
 
-run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. = test files
-  local oracle="$1" dialect="$2"
-  shift 2
+run_battery() { # $1 = oracle dir, $2 = dialect, $3 = optimizer override ("" = default), $4.. = tests
+  local oracle="$1" dialect="$2" mode="$3"
+  shift 3
   local label="${dialect:-pb35}"
+  [ -n "$mode" ] && label="$label-${mode#--}"
 
   # Non-PBC oracles (QB/PDS/TB/...) describe their compile step in
   # tests/diff/<dialect>/oracle.conf: plain DOS commands that turn C:\T.BAS
@@ -272,6 +273,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
+    [ -n "$mode" ] && flags+=("$mode")
     if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
       echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
     fi
@@ -347,7 +349,7 @@ if [ -f "$PB35/PBC.EXE" ]; then
   tests=( tests/diff/*.BAS tests/diff/*.bas )
   [ ${#tests[@]} -gt 0 ] || { echo "::error::no tests/diff/*.BAS"; exit 1; }
   rm -rf build/diff && mkdir -p build/diff
-  run_battery "$PB35" "" "${tests[@]}"
+  run_battery "$PB35" "" "" "${tests[@]}"
 else
   echo "::notice::real PBC.EXE not found in $PB35 - differential tests skipped."
   exit 0
@@ -355,7 +357,12 @@ fi
 
 # --- pb36 optimizer pass: same batteries, our side compiled with --dialect ---
 # --- pb36; outputs must STILL match genuine PBC 3.50 byte for byte         ---
-run_battery "$PB35" "pb36" "${tests[@]}"
+run_battery "$PB35" "pb36" "" "${tests[@]}"
+
+# O0102: compare the same source against the oracle with the non-default
+# optimizer setting as well. The normal lane already exercises round-trip.
+RT=0 run_battery "$PB35" "pb35" --optimize tests/diff/RETFWD.BAS
+RT=0 run_battery "$PB35" "pb36" --no-optimize tests/diff/RETFWD.BAS
 
 # --- dialect batteries: tests/diff/<dialect>/ + tools/<dialect>/ oracle ------
 # PB dialects ship PBC.EXE; every other family (QB/PDS/TB/...) ships an
@@ -375,7 +382,10 @@ for dir in tests/diff/*/; do
     if [ -n "$blocker" ]; then
       echo "SKIP  $dialect battery (${#dtests[@]} file(s)) - oracle cannot run here: $blocker"
     else
-      run_battery "$oracle" "$dialect" "${dtests[@]}"
+      run_battery "$oracle" "$dialect" "" "${dtests[@]}"
+      if [ -f "${dir}RETFWD.BAS" ]; then
+        RT=0 run_battery "$oracle" "$dialect" --optimize "${dir}RETFWD.BAS"
+      fi
     fi
   else
     echo "SKIP  $dialect battery (${#dtests[@]} file(s)) - no oracle in $oracle (stage the toolchain there to activate)"
