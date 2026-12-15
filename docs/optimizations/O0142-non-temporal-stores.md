@@ -11,7 +11,7 @@
 ## Requirements
 
 - **Must:** with optimization and SPEED enabled, an explicitly SSE-capable DOS
-  target may stream sufficiently large zero fills of runtime-owned array RAM.
+  target may stream sufficiently large zero fills of runtime-owned array RAM and proven compiler-owned static/frame arrays.
   Use SSE1 MOVNTPS (a bitwise 16-byte store), not MMX, which aliases x87.
 - **Must:** consult the target cost model. Use a conservative 32 KiB minimum
   (twice the representative Pentium III 16 KiB L1 data cache), not a claim
@@ -21,12 +21,16 @@
   issue SFENCE before the ordinary tail or return, and preserve borrowed XMM0
   and all existing allocator ABI guarantees.
 - **Must:** zero-length, small, non-SSE, optimizer-off and non-SPEED fills
-  retain the ordinary store path. Do not change arbitrary-address memset,
+  retain the ordinary store path. Never stream a volatile or unknown-address memset;
   MMIO, startup BSS or other targets.
 - **Should:** keep the existing allocation bounds and zero-elision proofs;
   do not introduce new dependencies.
-- **Could:** extend to proven ordinary-memory loop fills once the corresponding
-  IR recognition supports them.
+- **Must:** recognize canonical contiguous INTEGER zero-fill loops over known storage,
+  with exact positive trip counts, no extra observable work, no counter wrap, and
+  a fully in-bounds byte range. Lower to the existing nonvolatile memset intrinsic.
+- **Must:** select a dedicated streaming runtime entry only for a constant zero
+  memset of known sufficient size into compiler-owned typed storage. Leave other
+  byte patterns and pointer origins unchanged.
 - **Won't:** infer SSE from a CPU generation alone or claim a measured cache win
   on hardware which cannot execute these instructions.
 
@@ -42,8 +46,7 @@ initial values and preserved contents are unchanged.
 
 The old direct emitter's INTEGER loop-fill recognition was retired (see
 [O0240](O0240-stosd-loop-fill.md)); the current IR library recognizer handles
-byte loops. The initial streaming consumer is therefore the runtime-owned
-array zeroer, not arbitrary explicit word-fill loops.
+byte loops. O0142 extends that recognizer for the zero-word case; other word-fill patterns remain outside this optimization.
 
 ## References
 
