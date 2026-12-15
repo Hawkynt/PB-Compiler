@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -208,7 +208,7 @@ Conventions used on every page:
 | ⬜ | [O0138](O0138-overlapping-load-combining.md) | Overlapping loads combined |
 | ⬜ | [O0139](O0139-alignment-versioning.md) | Alignment peeling & versioning |
 | ⬜ | [O0140](O0140-load-store-motion.md) | Load hoisting & store sinking |
-| ⬜ | [O0141](O0141-access-clustering.md) | Access clustering |
+| ✅ | [O0141](O0141-access-clustering.md) | Access clustering |
 | ⬜ | [O0142](O0142-non-temporal-stores.md) | Non-temporal stores |
 | ⬜ | [O0143](O0143-slp-vectorization.md) | SLP vectorization |
 | ⬜ | [O0144](O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization |

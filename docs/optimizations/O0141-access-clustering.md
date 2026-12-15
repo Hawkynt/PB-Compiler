@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (independent BP-relative accesses in fixup-free windows) |
 | **Stage** | Scheduler |
 | **Source** | `Asm/Assembler.Schedule.cs` — `RunSchedule` |
 | **Gate** | Existing optimized standalone SPEED scheduler |
-| **Verified by** | `AssemblerAccessClusteringTests`, differential runtime oracle |
+| **Verified by** | `AssemblerAccessClusteringTests` (exact encodings and `Cpu8086` execution in both scheduler modes); full differential runtime oracle pending |
 | **Related** | [O0038](O0038-instruction-scheduling.md), [O0136](O0136-adjacent-access-merging.md), [O0174](O0174-target-cost-models.md) |
 
 ## Requirements

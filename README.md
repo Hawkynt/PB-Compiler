@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 176 | 83 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **188** | **84** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -588,7 +588,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0138](docs/optimizations/O0138-overlapping-load-combining.md) | Overlapping loads combined | A sliding window carries the previous element forward instead of re-reading it. |
 | ⬜ | [O0139](docs/optimizations/O0139-alignment-versioning.md) | Alignment peeling & versioning | Peel to a vector boundary, and only over-read where padding is provably accessible. |
 | ⬜ | [O0140](docs/optimizations/O0140-load-store-motion.md) | Load hoisting & store sinking | Move memory operations across provably non-aliasing ones. |
-| ⬜ | [O0141](docs/optimizations/O0141-access-clustering.md) | Access clustering | Order memory operations by address for bus, cache-line and merge behavior. |
+| ✅ | [O0141](docs/optimizations/O0141-access-clustering.md) | Access clustering | Orders independent neighboring frame accesses by signed offset in fixup-free scheduler windows. |
 | ⬜ | [O0142](docs/optimizations/O0142-non-temporal-stores.md) | Non-temporal stores | Large streaming writes bypass the cache on targets that have one. |
 | ⬜ | [O0143](docs/optimizations/O0143-slp-vectorization.md) | SLP vectorization | Pack isomorphic straight-line statements, including after unrolling. |
 | ⬜ | [O0144](docs/optimizations/O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization | De-interleave RGB-style data with the unpack family, operate, re-interleave. |
