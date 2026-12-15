@@ -40,9 +40,6 @@ public static class LoopUnroll {
   /// <summary>The most instructions an unrolled loop may become, counting every copy.</summary>
   private const int _MAX_INSTRUCTIONS = 192;
 
-  /// <summary>O0063's current runtime unroll factor.</summary>
-  private const int _RUNTIME_FACTOR = 4;
-
   /// <summary>Unrolls what it can in <paramref name="fn"/>; returns how many loops it took.</summary>
   /// <param name="runtimeUnrolling">
   /// Whether O0063 may run. It always grows the code - a prologue loop plus four copies of the body -
@@ -64,8 +61,14 @@ public static class LoopUnroll {
         ++unrolled;
         continue;
       }
-      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
+      if (!runtimeUnrolling || MatchRuntime(fn, header) is not { } runtime)
+        continue;
+      var size = runtime.Body.Sum(block => block.Instructions.Count);
+      var factor = ProfileGuidedLoopOptimization.ChooseRuntimeUnrollFactor(header, _MAX_INSTRUCTIONS / size - 1);
+      if (factor > 0 && TryRuntimeUnroll(fn, runtime, factor)) {
+        IrProfileMetadata.RemoveLoopTripCounts(header);
         ++unrolled;
+      }
     }
     return unrolled;
   }
@@ -253,11 +256,6 @@ public static class LoopUnroll {
           if (user.Parent is { } where && !bodyBlocks.Contains(where) && !ReferenceEquals(where, header))
             return null;
 
-    // the loop keeps its own body as the prologue and gains _RUNTIME_FACTOR copies on top
-    var size = bodyBlocks.Sum(b => b.Instructions.Count);
-    if ((_RUNTIME_FACTOR + 1) * size > _MAX_INSTRUCTIONS)
-      return null;
-
     return new(header, bodyBlocks, latch, preheader, exit, phis, counter, test, init, limit, ascending);
   }
 
@@ -366,7 +364,7 @@ public static class LoopUnroll {
   }
 
   /// <summary>
-  /// O0063: unroll a variable-trip loop by four.
+  /// O0063/O0272: unroll a variable-trip loop by a bounded power-of-two factor.
   ///
   /// <para>
   /// The shape is the conventional one for a count that is only known at run time. A zero-trip guard
@@ -380,7 +378,7 @@ public static class LoopUnroll {
   /// each copy.
   /// </para>
   /// </summary>
-  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop) {
+  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, int factor) {
     if (loop.Header.Terminator is not IrCondBr headerBranch)
       return false;
 
@@ -411,7 +409,7 @@ public static class LoopUnroll {
 
     var pred = loop.Test.Pred;
     var isSourceCondition = loop.Test.IsSourceCondition;
-    var stem = UniqueStem(fn);
+    var stem = UniqueStem(fn, factor);
     var guard = fn.CreateBlock($"{stem}.guard");
     var setup = fn.CreateBlock($"{stem}.setup");
     var main = fn.CreateBlock($"{stem}.main");
@@ -423,14 +421,14 @@ public static class LoopUnroll {
 
     // For a unit stride the exact finite trip count is distance + 1, and computing it in the
     // counter's own width is intentional rather than sloppy: wrap is modulo 2^bits and 2^bits is
-    // divisible by four, so the low two bits are the mathematical trip count modulo four even at the
-    // signed edge. The prologue therefore stops at init + step * (trips MOD 4), which an equality
+    // divisible by the selected factor, so its low bits encode the mathematical remainder even at the
+    // signed edge. The prologue therefore stops at init + step * (trips MOD factor), which an equality
     // test reaches exactly - a relational one could be fooled by the same wrap.
     var distance = setup.Append(new IrBinary(IrBinaryOp.Sub,
       loop.Ascending ? loop.Limit : loop.Init,
       loop.Ascending ? loop.Init : loop.Limit));
     var trips = setup.Append(new IrBinary(IrBinaryOp.Add, distance, new IrConstantInt(loop.Counter.Type, 1)));
-    var remainder = setup.Append(new IrBinary(IrBinaryOp.And, trips, new IrConstantInt(loop.Counter.Type, 3)));
+    var remainder = setup.Append(new IrBinary(IrBinaryOp.And, trips, new IrConstantInt(loop.Counter.Type, factor - 1)));
     var prologueEnd = setup.Append(new IrBinary(
       loop.Ascending ? IrBinaryOp.Add : IrBinaryOp.Sub, loop.Init, remainder));
     setup.Append(new IrBr(loop.Header));
@@ -444,7 +442,7 @@ public static class LoopUnroll {
     var prologueTest = loop.Header.Append(new IrCmp(IrCmpPred.Ne, loop.Counter, prologueEnd));
     loop.Header.Append(new IrCondBr(prologueTest, loop.Body[0], main));
 
-    // the main loop: what is left is a multiple of four, so the original test admits a whole group
+    // the main loop: what is left is a multiple of the factor, so the original test admits a whole group
     var mainPhis = new Dictionary<IrPhi, IrPhi>(ReferenceEqualityComparer.Instance);
     foreach (var phi in loop.Phis) {
       var carried = main.AppendPhi(new IrPhi(phi.Type));
@@ -460,7 +458,7 @@ public static class LoopUnroll {
       current[phi] = mainPhis[phi];
 
     IrBasicBlock? firstCopy = null, previousLatch = null;
-    for (var copy = 0; copy < _RUNTIME_FACTOR; ++copy) {
+    for (var copy = 0; copy < factor; ++copy) {
       var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
       foreach (var phi in loop.Phis)
         seed[phi] = current[phi];
@@ -505,9 +503,9 @@ public static class LoopUnroll {
   /// same function does not mint a duplicate label. Block labels reach the assembler, and the machine
   /// passes index blocks by label, so a collision is not cosmetic.
   /// </summary>
-  private static string UniqueStem(IrFunction fn) {
+  private static string UniqueStem(IrFunction fn, int factor) {
     for (var suffix = 1; ; ++suffix) {
-      var stem = suffix == 1 ? "unroll4" : $"unroll4.{suffix}";
+      var stem = suffix == 1 ? $"unroll{factor}" : $"unroll{factor}.{suffix}";
       if (fn.Blocks.All(block => !block.Label.StartsWith(stem + ".", StringComparison.Ordinal)))
         return stem;
     }
