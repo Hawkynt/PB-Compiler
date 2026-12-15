@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.X86Native;
 using PowerBasic.Compiler.Ir;
 
@@ -31,6 +32,82 @@ public sealed class FlatX86RegisterAllocationTests {
     expected.Mov(width, X86Reg.Di, X86Reg.Bx);
     expected.Alu(X86Alu.Xor, width, X86Reg.Di, X86Reg.Si);
     Assert.That(asm.Text.Skip(entry).Take(expected.Text.Count), Is.EqualTo(expected.Text));
+  }
+
+  [TestCase(X86Machine.I386)]
+  [TestCase(X86Machine.Amd64)]
+  public void Allocate_GivenFourOverlappingValues_ThenPressureSpillsAndExpiredRegistersAreReused(X86Machine machine) {
+    var function = new IrFunction("pressure", IrType.I32);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var one = IrBuilder.ConstI32(1);
+    var a = builder.Add(one, one);
+    var b = builder.Add(one, one);
+    var c = builder.Add(one, one);
+    var d = builder.Add(one, one);
+    var ab = builder.Add(a, b);
+    var cd = builder.Add(c, d);
+    builder.Ret(builder.Add(ab, cd));
+
+    var allocation = Allocate(function, machine);
+    Assert.Multiple(() => {
+      Assert.That(allocation[a], Is.EqualTo(X86Reg.Bx));
+      Assert.That(allocation[b], Is.EqualTo(X86Reg.Si));
+      Assert.That(allocation[c], Is.EqualTo(X86Reg.Di));
+      Assert.That(allocation.ContainsKey(d), Is.False);
+      Assert.That(allocation.ContainsKey(ab), Is.False);
+      Assert.That(allocation[cd], Is.EqualTo(X86Reg.Bx));
+    });
+  }
+
+  [TestCase(X86Machine.I386)]
+  [TestCase(X86Machine.Amd64)]
+  public void Allocate_GivenByteValuesAndCallBoundary_ThenOnlyLegalRegistersAreUsed(X86Machine machine) {
+    var function = new IrFunction("bytes", IrType.I8);
+    var callee = new IrFunction("barrier", IrType.Void);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var one = new IrConstantInt(IrType.I8, 1);
+    var a = builder.Add(one, one);
+    var b = builder.Add(one, one);
+    var c = builder.Add(a, b);
+    builder.Call(IrType.Void, callee);
+    var d = builder.Add(c, one);
+    builder.Ret(d);
+
+    var allocation = Allocate(function, machine);
+    Assert.Multiple(() => {
+      Assert.That(allocation[a], Is.EqualTo(X86Reg.Bx));
+      Assert.That(allocation.ContainsKey(b), Is.False);
+      Assert.That(allocation.ContainsKey(c), Is.False);
+      Assert.That(allocation[d], Is.EqualTo(X86Reg.Bx));
+    });
+    function.HasErrorHandler = true;
+    Assert.That(Allocate(function, machine), Is.Empty);
+  }
+
+  [TestCase(X86Machine.I386)]
+  [TestCase(X86Machine.Amd64)]
+  public void Allocate_GivenValueLiveAcrossBlockBoundary_ThenItRemainsInTheFrame(X86Machine machine) {
+    var function = new IrFunction("edges", IrType.I32);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var next = function.CreateBlock("next");
+    var one = IrBuilder.ConstI32(1);
+    var a = builder.Add(one, one);
+    builder.Br(next);
+    builder.Position(next);
+    var b = builder.Add(a, one);
+    builder.Ret(b);
+
+    var allocation = Allocate(function, machine);
+    Assert.Multiple(() => {
+      Assert.That(allocation.ContainsKey(a), Is.False);
+      Assert.That(allocation[b], Is.EqualTo(X86Reg.Bx));
+    });
+  }
+
+  private static IReadOnlyDictionary<IrInstruction, X86Reg> Allocate(IrFunction function, X86Machine machine) {
+    var values = function.Blocks.SelectMany(block => block.Instructions)
+      .Where(value => !value.Type.IsVoid && !value.HasNoUsers).ToArray();
+    return FlatX86RegisterAllocator.Allocate(function, machine, ValueLiveRanges.Of(function, values));
   }
 
   [TestCase("x86-32")]
