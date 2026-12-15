@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — stable IR identities, block/edge/direct-call counts, merge and versioned persistence are implemented; target runtime collection and CLI plumbing remain |
+| **Status** | 🟡 Partial — stable IR identities, block/edge/direct-call counts, merge and versioned persistence are implemented; profile input is wired; runtime collection and generation remain |
 | **Stage** | Compiler + runtime infrastructure |
 | **IR** | ✅ `Ir/Profiling/IrProfile.cs`; blocks receive monotonic function-local `ProfileId`s when attached to an `IrFunction`, and `IrModule.Profile` is the shared consumer hook |
-| **Verified by** | `IrProfileTests` — identity stability, object-based block/edge/call lookup, deterministic round-trip persistence, saturating merge, malformed-version rejection |
+| **Verified by** | `IrProfileTests` — identity stability, object-based block/edge/call lookup, deterministic round-trip persistence, saturating merge, malformed-version rejection; `ProfileInputTests` — CLI loading, diagnostics, module attachment and empty-profile parity |
 | **Related** | [O0269](O0269-profile-guided-inlining.md), [O0274](O0274-profile-guided-code-layout.md), [O0404](O0404-stale-profile-matching.md) |
 
 ## The idea
@@ -92,8 +92,7 @@ These are design references, not source or binary-format dependencies.
 
 ## Still planned
 
-- `--profile-generate` / `--profile-use` CLI plumbing and target-runtime counter
-  emission/flush for native images;
+- `--profile-generate` CLI plumbing and target-runtime counter emission/flush for native images;
 - sampled collection (DOS timer/PIT hook) and address-to-block mapping;
 - stale-profile structural matching after source changes
   ([O0404](O0404-stale-profile-matching.md));
