@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial — constant-trip near-memory loops; segmented arrays and runtime trip counts remain scalar |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Ir/Passes/LoopVersioning.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Verified by (test coverage)** | `PackedLoopVersioningTests`, `AutoVectorizeTests` (existing packed kernels) |
 | **Stage** | Emitter |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0171](O0171-alias-analysis.md), [O0130](O0130-trip-count-versioning.md) |
 
@@ -28,9 +30,11 @@ END SUB
 
 ## Today
 
-Not vectorized: the arrays arrive `BYREF` and nothing proves they are distinct.
+The example is not yet vectorized: array parameters arrive as segmented
+runtime descriptors, and the trip count is not constant. The near-memory
+constant-trip subset now preserves the scalar loop behind a range check.
 
-## Planned
+## Guard shape
 
 ```asm
     ; if (c+len <= a or a+len <= c) and (c+len <= b or b+len <= c)
@@ -39,7 +43,7 @@ Not vectorized: the arrays arrive `BYREF` and nothing proves they are distinct.
     jmp     ScalarPath
 ```
 
-## What it needs
+## Remaining dependencies
 
 - The **range test** itself (base + length comparisons), which is cheap — the
   cost is the duplicated loop body, so a code-size budget applies.
@@ -89,3 +93,20 @@ as part of the near-memory slice.
 Reference: [LLVM vectorizer — runtime checks of pointers](https://llvm.org/docs/Vectorizers.html#runtime-checks-of-pointers).
 The documentation (Apache-2.0 with LLVM exception) describes the observable
 algorithm; no LLVM source is copied or translated.
+
+## Implemented near-memory slice
+
+The native packed pass proves two-byte induction structurally in modular
+16-bit address arithmetic. For objects whose whole accesses are contained in
+known allocations, it uses O0171 to keep the ordinary packed call. Otherwise
+it widens each candidate's start to 32 bits and forms its exclusive end. The
+shared O0306 range predicate proves both validity (end at most 65536) and
+write/read disjointness. A failed predicate enters the original loop unchanged.
+The packed path adds one exit predecessor and supplies the final induction
+value to the exit's existing or newly joined SSA values.
+
+The native SPEED/SIMD pipeline reserves matching memory-only versions for
+this pass instead of first cloning them in O0306. No new runtime ABI or
+external dependency is introduced. Checked overflow kernels retain their
+existing statically safe path; segmented addresses and nonconstant trips are
+still excluded.
