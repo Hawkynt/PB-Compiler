@@ -1,10 +1,12 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
 /// pb36 R4 auto-vectorisation: a counted loop <c>FOR i = lo TO hi : c(i) = a(i) OP b(i) : NEXT</c> over
 /// 16-bit elements becomes one call to a packed kernel (<c>rt_packed16_add</c> and its siblings), which
 /// the DOS runtime emits with the widest SIMD the target declares - AVX-512, AVX2, SSE2 or MMX - and a
-/// scalar tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
+/// scalar or overlapping vector tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
 /// the same wrap-around as the scalar instruction, so the result is identical to the loop's.
 ///
 /// <para>
@@ -62,7 +64,9 @@ public static class PackedLoopVectorization {
     if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
       return false;
 
-    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
+    var name = loop.Trip % lanes != 0 && CanOverlapTail(loop)
+      ? loop.Kernel + "_overlap" : loop.Kernel;
+    var kernel = module.FindFunction(name) ?? module.AddFunction(new IrFunction(name, IrType.Void,
       [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
        new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
     var preheader = loop.Preheader;
@@ -95,6 +99,31 @@ public static class PackedLoopVectorization {
     function.RemoveBlock(loop.Body);
     function.RemoveBlock(header);
     return true;
+  }
+
+  // O0255: only ordinary, in-bounds storage can be written twice. Distinct allocations
+  // are disjoint; different offsets into the same allocation must be disjoint for the whole trip.
+  private static bool CanOverlapTail(Loop loop) {
+    var bytes = loop.Trip * 2;
+    if (loop.Body.Instructions.OfType<IrLoad>().Any(load => load.IsDeviceRead)
+        || loop.Body.Instructions.OfType<IrStore>().Any(store => store.IsPackedMode13Write))
+      return false;
+    return InStorage(loop.C, bytes) && InStorage(loop.A, bytes) && InStorage(loop.B, bytes)
+      && Disjoint(loop.C, loop.A, bytes) && Disjoint(loop.C, loop.B, bytes);
+  }
+
+  private static bool Disjoint(Element first, Element second, long bytes)
+    => !ReferenceEquals(first.Base, second.Base)
+      || first.Offset + bytes <= second.Offset || second.Offset + bytes <= first.Offset;
+
+  private static bool InStorage(Element element, long bytes) {
+    var (type, count) = element.Base switch {
+      IrAlloca slot => (slot.Allocated, slot.Count),
+      IrGlobalVariable global => (global.ValueType, global.Count),
+      _ => (IrType.Void, 0),
+    };
+    return element.Offset >= 0 && IrAliasAnalysis.StorageBytes(type) is { } size
+      && bytes <= (long)size * count && element.Offset <= (long)size * count - bytes;
   }
 
   private sealed record Element(IrValue Base, long Offset);
