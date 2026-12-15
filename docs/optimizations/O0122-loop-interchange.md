@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — two-level affine direction analysis; richer nests and general reduction handling remain |
+| **Status** | 🟡 Partial — two-level affine direction analysis and acyclic multi-block bodies; deeper nests and general reductions remain |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LoopInterchange.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopInterchangeTests.cs` |
@@ -45,7 +45,9 @@ when the dependence facts permit it.
 - a rectangular iteration space — the inner start/limit/step are constants and
   therefore cannot depend on the outer counter;
 - the inner loop is the only body of the outer loop;
-- the innermost body is one basic block;
+- the innermost body is a single-entry acyclic region, with every path reaching
+  the inner latch and no other exits; conditional branches and body-local phis
+  are allowed;
 - no calls, inline assembly, integer/floating division/remainder, or other
   instruction whose ordering may expose a trap or side effect outside the
   memory model;
@@ -99,6 +101,9 @@ Given a dependence carried in opposite directions by the two counters, then
 the pass must leave the nest unchanged, including when only part of a word
 overlaps. Given a dependence carried by only one counter, then the order is
 preserved by swapping the dimensions.
+Given a perfect nest with an acyclic multi-block body, then the pass keeps
+its CFG and rewires only the loop controls; an unmodeled loop-header phi or
+an early exit blocks the transformation.
 
 ### Profitability
 
@@ -141,7 +146,7 @@ contain storage not originating from a BASIC array.
 ## Still planned
 
 - Extend O0172 beyond two dimensions and refine unequal-stride direction bounds.
-- Support larger/multi-block perfect nests and selected imperfect nests.
+- Support deeper perfect nests and selected imperfect nests.
 - Preserve general LCSSA/reduction values rather than declining when a body
   result escapes.
 - Combine the legality result with [O0174](O0174-target-cost-models.md) for
