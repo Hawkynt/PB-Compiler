@@ -2531,8 +2531,19 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   active page and viewport. Release temporary DOS memory and strings before
   raising an error. Historical early termination on pre-existing matching
   runs needs an original-compiler oracle.
-- **Should:** Implement active-page text output, CLS 2 text viewport behavior,
-  WINDOW mapping and remaining historical error behavior.
+- **Must:** WINDOW maps finite, nondegenerate real coordinate rectangles to
+  the inclusive pixel extent of the current viewport. Normalize either
+  ordering of corners. Normal WINDOW maps increasing y upward; WINDOW
+  SCREEN maps increasing y downward. WINDOW alone restores pixel
+  coordinates. Map source points before rounding/rasterization for PSET,
+  PRESET, LINE, POINT(x,y), PAINT, GET/PUT and CIRCLE centres/radii.
+  Reject a degenerate window with Error 5 without replacing the prior
+  mapping. Preserve the existing direct-pixel optimization in modules
+  that never declare WINDOW. In Cartesian mode PUT's position denotes
+  the lower-left image corner.
+- **Should:** Implement PMAP, POINT cursor queries, full CIRCLE aspect and
+  DRAW/STEP window semantics, active-page text output, CLS 2 text viewport
+  behavior and remaining historical error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
   independent hardware and original-compiler comparisons.
 - **Won't:** Introduce new dependencies or change the proven mode-12 image
