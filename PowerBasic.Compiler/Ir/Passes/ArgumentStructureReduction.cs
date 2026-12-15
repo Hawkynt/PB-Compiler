@@ -117,7 +117,7 @@ public static class ArgumentStructureReduction {
       IrCallGraph callGraph,
       FunctionSummaries summaries,
       IIrCallCostModel costModel) {
-    if (!parameter.Type.IsPointer)
+    if (!parameter.Type.IsPointer || parameter.Type.AddressSpace != 0)
       return null;
 
     var readRoot = (IrValue)parameter;
@@ -354,10 +354,17 @@ public static class ArgumentStructureReduction {
       IReadOnlyList<ConcreteLocation> targets, IrType targetType) {
     // These intrinsics write exactly the explicit destination range. No name-based assumptions
     // are made about other declarations or about volatile operations.
-    if (call.Callee is not IrFunction { Name: "llvm.memcpy.p0.p0.i32" or "llvm.memset.p0.i32" }
-        || call.ArgCount != 4 || call.GetOperand(4) is not IrConstantInt { Value: 0 }
-        || call.GetOperand(3) is not IrConstantInt length || length.Value < 0
-        || length.Value > int.MaxValue || IrAliasAnalysis.StorageBytes(targetType) is not { } targetBytes)
+    if (call.Callee is not IrFunction callee
+        || IrAliasAnalysis.StorageBytes(targetType) is not { } targetBytes)
+      return true;
+    var known = callee.Name switch {
+      "llvm.memcpy.p0.p0.i32" or "llvm.memset.p0.i32"
+        => call.ArgCount == 4 && call.GetOperand(4) is IrConstantInt { Value: 0 },
+      "rt_mem_copy" => call.ArgCount == 3,
+      _ => false,
+    };
+    if (!known || call.GetOperand(3) is not IrConstantInt length
+        || length.Value < 0 || length.Value > ushort.MaxValue)
       return true;
     if (length.Value == 0)
       return false;
@@ -444,6 +451,10 @@ public static class ArgumentStructureReduction {
     switch (value) {
       case IrCast { Op: IrCastOp.BitCast } cast when cast.Value.Type.Equals(cast.Type):
         return TryDecomposePointer(cast.Value, out root, out offset, depth + 1);
+      case IrCast { Op: IrCastOp.IntToPtr, Value: IrCast { Op: IrCastOp.PtrToInt } bits }
+          when bits.Type.Equals(IrType.U64) && bits.Value.Type.Equals(value.Type):
+        // All supported ordinary pointer representations fit in 64 bits.
+        return TryDecomposePointer(bits.Value, out root, out offset, depth + 1);
       case IrGep gep:
         if (!TryDecomposePointer(gep.BasePtr, out root, out var basis, depth + 1)
             || !TryGepRange(gep, out var displacement))
@@ -453,15 +464,26 @@ public static class ArgumentStructureReduction {
       case IrLoad load when TryFindPointerDefinition(load, out var definition):
         return TryDecomposePointer(definition, out root, out offset, depth + 1);
       case IrSelect select:
-        if (!TryDecomposePointer(select.IfTrue, out root, out var first, depth + 1)
-            || !TryDecomposePointer(select.IfFalse, out var other, out var second, depth + 1)
-            || !ReferenceEquals(root, other))
-          return false;
-        offset = first.Join(second);
-        return IsBoundedOffset(offset);
+        return TryMergePointers([select.IfTrue, select.IfFalse], depth, out root, out offset);
+      case IrPhi phi:
+        return TryMergePointers(phi.Operands, depth, out root, out offset);
       default:
         return value is IrAlloca or IrGlobalVariable or IrArgument;
     }
+  }
+
+  private static bool TryMergePointers(IEnumerable<IrValue> incoming, int depth,
+      out IrValue root, out ValueRange offsets) {
+    root = null!;
+    offsets = ValueRange.Bottom;
+    foreach (var value in incoming) {
+      if (!TryDecomposePointer(value, out var candidate, out var range, depth + 1)
+          || root is not null && !ReferenceEquals(root, candidate))
+        return false;
+      root = candidate;
+      offsets = offsets.Join(range);
+    }
+    return root is not null && IsBoundedOffset(offsets);
   }
 
   private static bool IsBoundedOffset(ValueRange range)
@@ -535,15 +557,18 @@ public static class ArgumentStructureReduction {
     if (location.Offsets.Lo < 0 || requiredBytes <= 0
         || !TryAdd(location.Offsets.Hi, requiredBytes, out var end))
       return false;
-    return location.Root switch {
-      IrAlloca { Count: > 1 } alloca when IrAliasAnalysis.StorageBytes(alloca.Allocated) is { } bytes
-        => end <= (long)alloca.Count * bytes,
-      IrGlobalVariable { Bytes: null, Count: > 1 } global
-        when IrAliasAnalysis.StorageBytes(global.ValueType) is { } bytes
-        => end <= (long)global.Count * bytes,
-      _ => false,
-    };
+    return location.Root is IrAlloca { Count: > 1 } or IrGlobalVariable { Count: > 1 }
+           && StorageExtent(location.Root) is { } extent && end <= extent;
   }
+
+  private static long? StorageExtent(IrValue root) => root switch {
+    IrAlloca { Count: > 0 } alloca when IrAliasAnalysis.StorageBytes(alloca.Allocated) is { } bytes
+      => (long)alloca.Count * bytes,
+    IrGlobalVariable { Bytes: null, Count: > 0 } global
+      when IrAliasAnalysis.StorageBytes(global.ValueType) is { } bytes
+      => (long)global.Count * bytes,
+    _ => null,
+  };
 
   private static bool LocationsMayOverlap(IReadOnlyList<ConcreteLocation> writes, IrType writeType,
       IReadOnlyList<ConcreteLocation> targets, IrType targetType)
@@ -553,16 +578,19 @@ public static class ArgumentStructureReduction {
 
   private static bool LocationsMayOverlap(IReadOnlyList<ConcreteLocation> writes, long writeBytes,
       IReadOnlyList<ConcreteLocation> targets, long targetBytes) {
-    foreach (var write in writes)
+    foreach (var write in writes) {
+      if (write.Offsets.Lo < 0 || StorageExtent(write.Root) is not { } extent
+          || !TryAdd(write.Offsets.Hi, writeBytes, out var writeEnd) || writeEnd > extent)
+        return true;
       foreach (var target in targets) {
         if (!ReferenceEquals(write.Root, target.Root))
           continue;
-        if (!TryAdd(write.Offsets.Hi, writeBytes, out var writeEnd)
-            || !TryAdd(target.Offsets.Hi, targetBytes, out var targetEnd))
+        if (!TryAdd(target.Offsets.Hi, targetBytes, out var targetEnd))
           return true;
         if (write.Offsets.Lo < targetEnd && target.Offsets.Lo < writeEnd)
           return true;
       }
+    }
     return false;
   }
 
