@@ -23,6 +23,12 @@ public sealed record LinkedFragment(
   uint Length,
   IReadOnlyList<int> Successors);
 
+/// <summary>Execution phase supplied by the collector, not inferred from aggregate heat.</summary>
+public enum PostLinkPhase {
+  Startup,
+  SteadyState,
+}
+
 /// <summary>
 /// Sample/profile data consumed by O0276. Counts use stable block identities rather than addresses;
 /// address attribution is performed by <see cref="PostLinkSampleAttribution"/> against a linked map.
@@ -31,9 +37,26 @@ public sealed class PostLinkProfile {
 
   private readonly Dictionary<PostLinkBlockId, ulong> _blocks = [];
   private readonly Dictionary<PostLinkEdgeId, ulong> _edges = [];
+  private readonly Dictionary<PostLinkBlockId, ulong> _startup = [];
+  private readonly Dictionary<PostLinkBlockId, ulong> _steadyState = [];
 
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;
+  public IReadOnlyDictionary<PostLinkBlockId, ulong> StartupBlockCounts => this._startup;
+  public IReadOnlyDictionary<PostLinkBlockId, ulong> SteadyStateBlockCounts => this._steadyState;
+
+  /// <summary>Records a phase observation and includes it in the aggregate block count.</summary>
+  public void AddPhaseBlockCount(PostLinkBlockId block, PostLinkPhase phase, ulong count) {
+    var counts = phase switch {
+      PostLinkPhase.Startup => this._startup,
+      PostLinkPhase.SteadyState => this._steadyState,
+      _ => throw new ArgumentOutOfRangeException(nameof(phase)),
+    };
+    if (count == 0)
+      return;
+    counts[block] = SaturatingAdd(counts.GetValueOrDefault(block), count);
+    this.AddBlockCount(block, count);
+  }
 
   public void AddBlockCount(PostLinkBlockId block, ulong count)
     => this._blocks[block] = SaturatingAdd(this._blocks.GetValueOrDefault(block), count);
@@ -79,6 +102,25 @@ public static class PostLinkSampleAttribution {
 
     InferEdges(fragments, profile);
     return profile;
+  }
+
+  /// <summary>Attributes explicitly separated phases and combines their ordinary block/edge counts.</summary>
+  public static PostLinkProfile AttributePhases(LinkedImage image, IEnumerable<PostLinkIpSample> startup,
+      IEnumerable<PostLinkIpSample> steadyState) {
+    ArgumentNullException.ThrowIfNull(image);
+    ArgumentNullException.ThrowIfNull(startup);
+    ArgumentNullException.ThrowIfNull(steadyState);
+    var result = new PostLinkProfile();
+    AddPhase(Attribute(image, startup), PostLinkPhase.Startup);
+    AddPhase(Attribute(image, steadyState), PostLinkPhase.SteadyState);
+    return result;
+
+    void AddPhase(PostLinkProfile phaseProfile, PostLinkPhase phase) {
+      foreach (var (block, count) in phaseProfile.BlockCounts)
+        result.AddPhaseBlockCount(block, phase, count);
+      foreach (var (edge, count) in phaseProfile.EdgeCounts)
+        result.AddEdgeCount(edge.Source, edge.Target, count);
+    }
   }
 
   private static LinkedFragment? FindFragment(IReadOnlyList<LinkedFragment> fragments, uint offset) {
@@ -156,9 +198,12 @@ public static class PostLinkLayoutPlanner {
     var result = new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal);
     foreach (var function in unit.Fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
       var fragments = function.OrderBy(fragment => fragment.Offset).ToArray();
+      var byId = fragments.ToDictionary(fragment => fragment.BlockId);
+      foreach (var block in profile.StartupBlockCounts.Keys.Concat(profile.SteadyStateBlockCounts.Keys))
+        if (string.Equals(block.Function, function.Key, StringComparison.Ordinal) && !byId.ContainsKey(block.BlockId))
+          throw new LinkException($"stale post-link phase block {block}");
       if (fragments.Length < 2)
         continue;
-      var byId = fragments.ToDictionary(fragment => fragment.BlockId);
       if (!byId.ContainsKey(0))
         throw new LinkException($"fragment function {function.Key} has no entry block #0");
 
@@ -179,10 +224,14 @@ public static class PostLinkLayoutPlanner {
         if (count != 0)
           weights[(edge.Source.BlockId, edge.Target.BlockId)] = count;
       }
-      if (weights.Count == 0)
-        continue;
-
       var original = fragments.Select(fragment => fragment.BlockId).ToArray();
+      if (weights.Count == 0) {
+        var phaseOrder = ClusterStartup(function.Key, original, profile);
+        if (!phaseOrder.SequenceEqual(original))
+          result.Add(function.Key, phaseOrder);
+        continue;
+      }
+
       var originalWeight = FallthroughWeight(original, weights);
       var chains = original.ToDictionary(block => block, block => new Chain(block));
       var chainOf = original.ToDictionary(block => block, block => chains[block]);
@@ -225,10 +274,31 @@ public static class PostLinkLayoutPlanner {
         candidate.AddRange(chain.Blocks);
 
       var candidateWeight = FallthroughWeight(candidate, weights);
-      if (candidateWeight > originalWeight && !candidate.SequenceEqual(original))
-        result.Add(function.Key, candidate);
+      var selected = candidateWeight > originalWeight ? (IReadOnlyList<int>)candidate : original;
+      var clustered = ClusterStartup(function.Key, selected, profile);
+      if (!clustered.SequenceEqual(original))
+        result.Add(function.Key, clustered);
     }
     return result;
+  }
+
+  // O0370: only explicit phase evidence separates startup from the rest. The stable partition
+  // retains the existing placement within either group and never moves the function entry.
+  private static IReadOnlyList<int> ClusterStartup(string function, IReadOnlyList<int> order, PostLinkProfile profile) {
+    if (!order.Any(block => profile.SteadyStateBlockCounts.GetValueOrDefault(new(function, block)) > 0))
+      return order;
+
+    bool IsStartupOnly(int block) => block != 0
+      && profile.StartupBlockCounts.GetValueOrDefault(new(function, block)) > 0
+      && profile.SteadyStateBlockCounts.GetValueOrDefault(new(function, block)) == 0;
+
+    if (!order.Any(IsStartupOnly))
+      return order;
+    return [
+      0,
+      .. order.Where(IsStartupOnly),
+      .. order.Where(block => block != 0 && !IsStartupOnly(block)),
+    ];
   }
 
   private static ulong FallthroughWeight(IReadOnlyList<int> order,
