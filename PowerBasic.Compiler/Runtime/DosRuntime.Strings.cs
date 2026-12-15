@@ -1076,6 +1076,7 @@ public sealed partial class DosRuntime {
     var high = asm.DefineLabel();
     var found = asm.DefineLabel();
 
+    asm.Cld();
     asm.Mov(Reg.AX, Reg.DI);
     asm.Add(Reg.AX, Reg.CX);
     asm.Jc(scalar);                                 // unproven or wrapping range: no wide load
@@ -1114,7 +1115,6 @@ public sealed partial class DosRuntime {
 
     asm.MarkLabel(scalar);
     asm.Mov(Reg.AX, Reg.DX);
-    asm.Cld();
     asm.Repne();
     asm.Scasb();
     asm.Jne(none);
@@ -1251,11 +1251,11 @@ public sealed partial class DosRuntime {
       var generic = asm.DefineLabel();
       asm.Cmp(Reg.DX, 1);
       asm.Jne(generic);
-      asm.Mov(Reg.DL, Mem.Byte(Reg.SI).Es());        // needle is known nonempty; read its single byte
-      asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));
       asm.Dec(Reg.CX);
       asm.Sub(Reg.AX, Reg.CX);                      // remaining haystack bytes from the clamped start
       asm.Jle(none);
+      asm.Mov(Reg.DL, Mem.Byte(Reg.SI).Es());        // read needle only when haystack is nonempty
+      asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));
       asm.Mov(Reg.DI, Reg.SI);
       asm.Add(Reg.DI, Reg.CX);
       asm.Mov(Reg.CX, Reg.AX);
