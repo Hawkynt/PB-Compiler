@@ -36,8 +36,8 @@ old destination, and XOR is not universally dependency-breaking on early P6.
 allocator can prove the other bits dead. **Won't:** rewrite arbitrary user
 inline assembly, change the CPU floor, or introduce sub-register packing.
 
-Pentium is the latest genuine PBC 3.50 CPU spelling; the cost model also
-represents P6. The Pentium SPEED policy prefers direct extensions to the
+The repository's PB 3.5 grammar accepts CPU floors through 80386; the
+PB 3.6 grammar accepts 80586 and the cost model also represents P6. The Pentium SPEED policy prefers direct extensions to the
 multi-instruction staging sequence; P6 additionally benefits from avoiding
 partial-register merges. The older tiers retain their current code shape.
 The separate O0237 general 386 byte-load selection remains independent.
@@ -71,5 +71,8 @@ w = lo + hi * 256
 ```
 
 The observable BASIC result is unchanged. For unsigned input 255 the widened
-value is 255, for signed input -128 it is -128. Both optimizer modes must
-match the dialect's oracle; no timing threshold is a correctness assertion.
+value is 255, for signed input -128 it is -128. The portable differential fixture uses `$CPU 80386` because it is parsed by
+both dialects. The Pentium/P6 instruction shape and encoding are pinned by
+`O0091PartialRegisterHazardTests` independently of the source fixture. Both
+optimizer modes must preserve observable values; no timing threshold is a
+correctness assertion.

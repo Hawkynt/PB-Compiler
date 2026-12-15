@@ -1,6 +1,6 @@
-' O0091: byte widening on later speed targets.
+' O0091: portable byte-widening oracle; Pentium/P6 selection is covered by backend tests.
 ' Exercise both zero and the sign bit of a byte without narrowing the result.
-$CPU 80586
+$CPU 80386
 $OPTIMIZE SPEED
 DIM v AS BYTE, w AS WORD, d AS LONG
 DIM i%
