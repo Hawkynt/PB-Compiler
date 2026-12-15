@@ -158,6 +158,105 @@ public sealed class O0288RegionTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase("rt_str_left", false)]
+  [TestCase("rt_str_right", false)]
+  [TestCase("rt_str_mid", false)]
+  [TestCase("rt_str_mid2", false)]
+  [TestCase("rt_str_left", true)]
+  public void Substring_GivenOwnedInput_WhenRun_ThenBypassReleasesItExactlyOnce(string name, bool shared) {
+    var (module, fn, condition, allocate, release, length) = Fixture("rt_str_const");
+    var slice = name == "rt_str_mid"
+      ? Runtime(module, name, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I32)
+      : Runtime(module, name, IrType.Ptr, IrType.Ptr, IrType.I32);
+    var entry = fn.CreateBlock("entry");
+    var rare = fn.CreateBlock("rare");
+    var exit = fn.CreateBlock("exit");
+    var b = new IrBuilder(entry);
+    var input = Allocate(b, allocate);
+    if (shared)
+      b.Call(IrType.I32, length, input);
+    var value = name == "rt_str_mid"
+      ? b.Call(IrType.Ptr, slice, input, IrBuilder.ConstI32(1), IrBuilder.ConstI32(2))
+      : b.Call(IrType.Ptr, slice, input, IrBuilder.ConstI32(2));
+    b.CondBr(condition, rare, exit);
+    var reader = new IrBuilder(rare);
+    reader.Call(IrType.I32, length, value);
+    reader.Br(exit);
+    var tail = new IrBuilder(exit);
+    var cleanup = tail.Call(IrType.Void, release, value);
+    tail.Ret();
+
+    Assert.That(AllocationSinking.Run(fn), Is.EqualTo(shared ? 0 : 1));
+    Assert.That(input.Parent, Is.SameAs(entry));
+    Assert.That(value.Parent, Is.SameAs(shared ? entry : rare));
+    if (!shared) {
+      var calls = exit.Instructions.OfType<IrCall>().ToArray();
+      Assert.That(calls, Has.Length.EqualTo(2));
+      Assert.That(calls[1], Is.SameAs(cleanup));
+      var inputPhi = (IrPhi)calls[0].GetOperand(1);
+      Assert.That(inputPhi.IncomingFrom(entry), Is.SameAs(input));
+      Assert.That(inputPhi.IncomingFrom(rare), Is.TypeOf<IrNullPtr>());
+      var resultPhi = (IrPhi)cleanup.GetOperand(1);
+      Assert.That(resultPhi.IncomingFrom(entry), Is.TypeOf<IrNullPtr>());
+      Assert.That(resultPhi.IncomingFrom(rare), Is.SameAs(value));
+    }
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void IntermediateJoin_GivenMixedPredecessors_WhenRun_ThenCleanupHandleFlowsThroughJoin() {
+    var (module, fn, condition, allocate, release, length) = Fixture("rt_str_const");
+    var entry = fn.CreateBlock("entry");
+    var rare = fn.CreateBlock("rare");
+    var shared = fn.CreateBlock("shared");
+    var exit = fn.CreateBlock("exit");
+    var b = new IrBuilder(entry);
+    var value = Allocate(b, allocate);
+    b.CondBr(condition, rare, shared);
+    var reader = new IrBuilder(rare);
+    reader.Call(IrType.I32, length, value);
+    reader.Br(shared);
+    new IrBuilder(shared).Br(exit);
+    var tail = new IrBuilder(exit);
+    var cleanup = tail.Call(IrType.Void, release, value);
+    tail.Ret();
+
+    Assert.That(AllocationSinking.Run(fn), Is.EqualTo(1));
+    Assert.That(value.Parent, Is.SameAs(rare));
+    var phi = shared.Phis.Single();
+    Assert.That(phi.IncomingFrom(entry), Is.TypeOf<IrNullPtr>());
+    Assert.That(phi.IncomingFrom(rare), Is.SameAs(value));
+    Assert.That(cleanup.GetOperand(1), Is.SameAs(phi));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Array_GivenPointerStoredThroughItsDerivedAddress_WhenRun_ThenEscapePreventsSinking() {
+    var module = new IrModule("test");
+    var condition = new IrArgument(IrType.I1, 0, "condition");
+    var fn = module.AddFunction(new IrFunction("f", IrType.Void, [condition]));
+    var allocate = Runtime(module, "rt_arr_alloc", IrType.Ptr, IrType.I32);
+    var release = Runtime(module, "rt_arr_free", IrType.Void, IrType.Ptr, IrType.I32);
+    var entry = fn.CreateBlock("entry");
+    var rare = fn.CreateBlock("rare");
+    var exit = fn.CreateBlock("exit");
+    var b = new IrBuilder(entry);
+    var count = IrBuilder.ConstI32(8);
+    var value = b.Call(IrType.Ptr, allocate, count);
+    b.CondBr(condition, rare, exit);
+    var reader = new IrBuilder(rare);
+    var derived = reader.Gep(value, IrBuilder.ConstI32(0));
+    reader.Store(value, derived);
+    reader.Br(exit);
+    var tail = new IrBuilder(exit);
+    tail.Call(IrType.Void, release, value, count);
+    tail.Ret();
+
+    Assert.That(AllocationSinking.Run(fn), Is.Zero);
+    Assert.That(value.Parent, Is.SameAs(entry));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static (IrModule Module, IrFunction Function, IrArgument Condition,
       IrFunction Allocate, IrFunction Release, IrFunction Length) Fixture(string producer) {
     var module = new IrModule("test");
