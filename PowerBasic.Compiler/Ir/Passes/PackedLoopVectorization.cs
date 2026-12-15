@@ -194,6 +194,30 @@ public static class PackedLoopVectorization {
     return minimum <= maximum ? new(limit, start, minimum, maximum, inclusive) : null;
   }
 
+  /// <summary>
+  /// Reserve potential native vector loops before the early scalar runtime unroller duplicates
+  /// their bodies. At this stage the body may still be a chain of blocks and carry dead arithmetic
+  /// shadows; the late matcher makes the final decision after canonicalization.
+  /// </summary>
+  internal static bool ShouldDeferRuntimeUnroll(IrPhi counter, IrValue initial, IrValue limit,
+      IrCmpPred predicate, IReadOnlyList<IrBasicBlock> body, int vectorBytes) {
+    if (vectorBytes < 8 || counter.Type != IrType.I16 || initial is not IrConstantInt { Value: var start }
+        || limit is IrConstantInt || predicate is not (IrCmpPred.Sle or IrCmpPred.Slt)
+        || counter.Parent?.Parent is not { HasInlineAsm: false, HasErrorHandler: false })
+      return false;
+
+    var instructions = body.SelectMany(block => block.Instructions).ToList();
+    if (instructions.Any(instruction => instruction is IrCall)
+        || instructions.OfType<IrStore>().ToList() is not [{ Value.Type: { IsInteger: true, Bits: 16 } } store]
+        || instructions.OfType<IrLoad>().ToList() is not [var left, var right]
+        || left.Type is not { IsInteger: true, Bits: 16 } || right.Type is not { IsInteger: true, Bits: 16 }
+        || ElementAt(store.Pointer, counter, start, true) is not { } c
+        || ElementAt(left.Pointer, counter, start, true) is not { } a
+        || ElementAt(right.Pointer, counter, start, true) is not { } b)
+      return false;
+    return PlanRuntime(limit, start, predicate == IrCmpPred.Sle, vectorBytes / 2, c, a, b) is not null;
+  }
+
   private static long Capacity(Element element) {
     var count = element.Base switch {
       IrAlloca { Allocated: { IsInteger: true, Bits: 16 } } slot => slot.Count,
@@ -372,10 +396,17 @@ public static class PackedLoopVectorization {
     if (pointer is not IrGep { ElementType: null } gep || gep.BasePtr is not (IrAlloca or IrGlobalVariable)
         || gep.BasePtr.Type.IsFarPointer)
       return null;
-    if (isRuntime)
-      return RuntimeAffine(gep.ByteOffset, counter) is { Scale: 2 } affine
-        ? new(gep.BasePtr, affine.Scale * start + affine.Bias)
+    if (isRuntime) {
+      // Prove the first address before deriving the largest possible in-bounds trip count.
+      if (start is < short.MinValue or > short.MaxValue
+          || RuntimeAffine(gep.ByteOffset, counter, start, start) is not { Scale: 2 } affine)
+        return null;
+      var element = new Element(gep.BasePtr, affine.Scale * start + affine.Bias);
+      var maxTrip = Math.Min(Capacity(element), Math.Min(short.MaxValue, short.MaxValue - start));
+      return maxTrip > 0 && RuntimeAffine(gep.ByteOffset, counter, start, start + maxTrip - 1) is { Scale: 2 }
+        ? element
         : null;
+    }
     if (Evaluate(gep.ByteOffset, counter, start) is not { } first
         || Evaluate(gep.ByteOffset, counter, start + 1) is not { } second
         || Evaluate(gep.ByteOffset, counter, start + 2) is not { } third
@@ -385,35 +416,49 @@ public static class PackedLoopVectorization {
   }
 
   /// <summary>
-  /// An exact affine byte offset over the signed word counter. Unlike sampling three points,
-  /// this proves the stride for every runtime count, rejecting narrowing and intermediate wrap.
+  /// Proves the stride over the guarded counter interval, including address arithmetic narrowed by
+  /// earlier passes. Every intermediate must fit its signed type; zero extension also needs
+  /// nonnegative inputs. Sampling a few values cannot establish these properties.
   /// </summary>
-  private static (long Scale, long Bias)? RuntimeAffine(IrValue value, IrPhi counter) {
-    if (value.Type != IrType.I32)
+  private static (long Scale, long Bias)? RuntimeAffine(IrValue value, IrPhi counter, long first, long last) {
+    if (value.Type is not { IsInteger: true, Signed: true, Bits: 16 or 32 })
       return null;
-    if (value is IrCast { Op: IrCastOp.SExt } cast && ReferenceEquals(cast.Value, counter))
+    if (ReferenceEquals(value, counter))
       return (1, 0);
     if (value is IrConstantInt constant)
-      return (0, unchecked((int)constant.ZeroExtended));
-    if (value is not IrBinary binary || RuntimeAffine(binary.Lhs, counter) is not { } l
-        || RuntimeAffine(binary.Rhs, counter) is not { } r)
+      return (0, value.Type.Bits == 16 ? unchecked((short)constant.ZeroExtended) : unchecked((int)constant.ZeroExtended));
+    if (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast
+        && RuntimeAffine(cast.Value, counter, first, last) is { } source) {
+      if (cast.Op == IrCastOp.ZExt && Math.Min(source.Scale * first + source.Bias,
+            source.Scale * last + source.Bias) < 0)
+        return null;
+      return Fits(source, value.Type.Bits, first, last) ? source : null;
+    }
+    if (value is not IrBinary binary || RuntimeAffine(binary.Lhs, counter, first, last) is not { } l
+        || RuntimeAffine(binary.Rhs, counter, first, last) is not { } r)
       return null;
     (long Scale, long Bias)? form = binary.Op switch {
       IrBinaryOp.Add => (l.Scale + r.Scale, l.Bias + r.Bias),
       IrBinaryOp.Sub => (l.Scale - r.Scale, l.Bias - r.Bias),
       IrBinaryOp.Mul when r.Scale == 0 => (l.Scale * r.Bias, l.Bias * r.Bias),
       IrBinaryOp.Mul when l.Scale == 0 => (r.Scale * l.Bias, r.Bias * l.Bias),
-      IrBinaryOp.Shl when r.Scale == 0 && r.Bias is >= 0 and < 31
+      IrBinaryOp.Shl when r.Scale == 0 && r.Bias >= 0 && r.Bias < value.Type.Bits - 1
         => (l.Scale << (int)r.Bias, l.Bias << (int)r.Bias),
       _ => null,
     };
-    if (form is not { } f)
-      return null;
-    var first = (Int128)f.Scale * short.MinValue + f.Bias;
-    var last = (Int128)f.Scale * short.MaxValue + f.Bias;
-    return first >= int.MinValue && first <= int.MaxValue && last >= int.MinValue && last <= int.MaxValue
-      ? f
-      : null;
+    return form is { } f && Fits(f, value.Type.Bits, first, last) ? f : null;
+  }
+
+  private static bool Fits((long Scale, long Bias) form, int bits, long first, long last) {
+    // Limit coefficients as well as evaluated values so combining two accepted forms cannot
+    // overflow the compiler's long arithmetic, even if the guarded interval is a single point.
+    if (form.Scale is < int.MinValue or > int.MaxValue || form.Bias is < int.MinValue or > int.MaxValue)
+      return false;
+    var minimum = bits == 16 ? short.MinValue : int.MinValue;
+    var maximum = bits == 16 ? short.MaxValue : int.MaxValue;
+    var a = form.Scale * first + form.Bias;
+    var b = form.Scale * last + form.Bias;
+    return a >= minimum && a <= maximum && b >= minimum && b <= maximum;
   }
 
   /// <summary>The value of a pure offset expression at a given counter value, or null when it is not one.</summary>
