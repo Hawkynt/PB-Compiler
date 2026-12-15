@@ -291,12 +291,19 @@ public static class PostLinkLayoutRewriter {
 
   /// <summary>O0386: interleave complete fragments within contiguous same-unit code regions.</summary>
   internal static PbuFile RewriteCallPaths(PbuFile source, PostLinkProfile profile) {
-    if (!profile.CallCounts.Values.Any(count => count != 0) || source.Fragments.Count == 0)
+    if (source.Fragments.Count == 0 || !profile.CallCounts.Values.Any(count => count != 0))
+      return source;
+    var ids = source.Fragments.Select(fragment => new PostLinkBlockId(fragment.Function, fragment.BlockId)).ToHashSet();
+    if (!profile.CallCounts.Any(item => item.Value != 0 && ids.Contains(item.Key.Source) && ids.Contains(item.Key.Target)))
       return source;
 
     var functions = source.Fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)
       .Select(group => FunctionRegion.Create(group.Key, group.ToArray()))
       .OrderBy(region => region.Start).ToArray();
+    for (var index = 1; index < functions.Length; ++index)
+      if (functions[index - 1].End > functions[index].Start)
+        throw new LinkException($"overlapping post-link fragment functions {functions[index - 1].Name} and {functions[index].Name}");
+
     var regions = new List<FunctionRegion>();
     var requested = new Dictionary<string, IReadOnlyList<PostLinkBlockId>>(StringComparer.Ordinal);
     for (var index = 0; index < functions.Length;) {
