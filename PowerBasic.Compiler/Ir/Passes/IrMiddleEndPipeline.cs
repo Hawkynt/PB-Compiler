@@ -26,7 +26,8 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
+      bool narrowProvenWords = false,
+      TargetCost? targetCost = null)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -97,6 +98,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("memopt", RedundantMemory.Run)
     .AddAnalyzed("dse", DeadStoreElim.Run)
     .InFunctionPhase(IrMiddleEndPhase.LoopOptimization)
+    .AddAnalyzedWhen(optimizeForSpeed && !optimizeForSize && targetCost?.LoopTileSize(1) > 0, "tiling",
+      (fn, _) => Conservative(() => LoopTiling.Run(fn, targetCost!)))
     .AddAnalyzed("interchange", (fn, _) => Conservative(() => LoopInterchange.Run(fn)))
     .AddAnalyzed("licm", Licm.Run)
     .AddAnalyzed("reciprocal-reuse", (fn, analyses) => ReciprocalSequenceReuse.Run(fn, arithmeticCostModel, analyses))
@@ -180,6 +183,8 @@ public static class IrMiddleEndPipeline {
       ? () => Standard(optimizeForSpeed,
           arithmeticCostModel: arithmeticCostModel,
           callCostModel: callCostModel ?? targetCost,
+          targetCost: targetCost,
+          optimizeForSize: optimizeForSize,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
           narrowProvenWords: minimumIntegerStorageBits <= 16)
