@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — exact equal-stride affine dependences plus GCD/interval disproval are implemented; general SIV/MIV and nested-loop direction vectors remain |
+| **Status** | 🟡 Partial — exact equal-stride affine dependences plus GCD/interval disproval are implemented; rank-independent nested direction queries are implemented; general SIV/MIV precision remains |
 | **Stage** | Analysis infrastructure |
-| **Source** | `Ir/Analysis/IrLoopDependenceAnalysis.cs` |
+| **Source** | `Ir/Analysis/IrLoopDependenceAnalysis.cs`, `Ir/Analysis/IrNestedLoopDependenceAnalysis.cs` |
 | **Related** | [O0171](O0171-alias-analysis.md), [O0122](O0122-loop-interchange.md), [O0123](O0123-loop-distribution.md), [O0026](O0026-auto-vectorization.md) |
 
 ## The idea
@@ -94,9 +94,10 @@ not obey the affine equation the dependence test would otherwise solve.
 - Unequal-stride equations that survive GCD and interval disproval are not yet
   solved exactly. Strong/weak SIV and general MIV tests are the next precision
   layer.
-- Only one loop level is analyzed today. The public direction enum already has
-  `<`, `=`, and `>` components so nested-loop direction vectors can extend the
-  result without changing consumers.
+- The single-loop distance API is unchanged. The nested direction query used by
+  O0122 accepts arbitrary-rank rectangular domains and wildcard components;
+  equal coefficients are solved within a fixed work budget, otherwise the
+  interval/GCD bounds conservatively report possible overlap.
 - A pointer-producing instruction executed inside the loop is conservatively
   considered loop-varying. This means dynamic-array bases loaded from a
   descriptor inside the body remain unknown until pointer-value invariance is

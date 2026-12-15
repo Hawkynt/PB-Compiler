@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial — rank-independent affine direction queries, adjacent interchange, closed carried values and target locality; oracle validation pending |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LoopInterchange.cs`, `Ir/Analysis/IrNestedLoopDependenceAnalysis.cs` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopInterchangeTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopInterchangeTests.cs`, `NestedLoopDependenceAnalysisTests`, `SelfDifferentialTests`, `tests/diff/LOOPINT.BAS` |
 | **Related** | [O0062](O0062-loop-restructuring.md), [O0110](O0110-general-induction-variables.md), [O0172](O0172-loop-dependence-analysis.md) |
 
 ## The idea
@@ -199,3 +199,7 @@ conservatively rejects loop structures it does not understand. This
 implementation uses those rules as a behavioral/design reference only; it is
 independently structured for PB-Compiler's IR and no LLVM implementation code
 or comments are copied.
+
+The common `LOOPINT.BAS` fixture is compared against each staged vintage oracle
+with both explicit optimizer modes; the self-differential test also enumerates
+all advertised dialects, including those without a staged oracle.

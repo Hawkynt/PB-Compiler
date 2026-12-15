@@ -304,6 +304,27 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       fail=1
     fi
 
+    # O0122 uses a common portable fixture in every staged dialect battery. Compare both
+    # explicit optimizer modes against the same genuine output, not merely each other.
+    if [ "$name" = LOOPINT ]; then
+      local mode od="build/diff/$label/ours"
+      for mode in --optimize --no-optimize; do
+        rm -f "$od/RESULT.TXT" "$od/T.EXE"
+        if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "$mode" "$od/T.BAS" -O "$od/T.EXE" > "$od/pbcout.txt" 2>&1 ||
+           ! run_dosbox "build/diff/$label/ours.conf" "$od" || [ ! -f "$od/RESULT.TXT" ]; then
+          echo "FAIL  $label/$name ($mode compile or execution)"
+          diff_capture_failure "$diagnosticsRoot/$label/$name/${mode#--}" "$od" "build/diff/$label/ours.conf"
+          fail=1; continue
+        fi
+        if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") >/dev/null; then
+          echo "PASS  $label/$name ($mode identical to genuine $label)"
+        else
+          echo "FAIL  $label/$name ($mode output differs from genuine $label)"
+          fail=1
+        fi
+      done
+    fi
+
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the
     # pb35 dialect WITH the optimizer on, still produces the genuine oracle's output - i.e. "fully
@@ -368,6 +389,7 @@ for dir in tests/diff/*/; do
   oracle="${!var:-tools/$dialect}"
   dtests=( "$dir"*.BAS "$dir"*.bas )
   [ ${#dtests[@]} -gt 0 ] || continue
+  dtests+=( tests/diff/LOOPINT.BAS )
   if [ -f "$oracle/PBC.EXE" ] \
      || { [ -f "$dir/oracle.conf" ] && [ -d "$oracle" ]; } \
      || { [ -f "$dir/oracle.interpreter" ] && [ -d "$oracle" ] && [ -n "$(ls -A "$oracle" 2>/dev/null)" ]; }; then
