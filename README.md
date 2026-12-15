@@ -94,8 +94,10 @@ real optimization pipeline and a lean backend — that existing programs opt int
   and planar palettes with bounded flood traversal; `WINDOW`, `PMAP` and cursor `POINT` queries map
   logical and viewport coordinates. Explicit-page console output and `VIEW PRINT` use BIOS page
   addressing and bounded text scrolling. Explicit `CIRCLE` arcs cross angle zero, include their
-  endpoints and draw radial lines for negative angles. Exact historical tile termination, DRAW/STEP,
-  default CIRCLE aspect and interactions with WINDOW, text attributes and complete error conformance remain open
+  endpoints and draw radial lines for negative angles. Graphics `STEP` coordinates use the current
+  logical reference, and `DRAW` preserves that reference under `WINDOW`. Exact historical tile
+  termination, subpixel cursor precision, default CIRCLE aspect and interactions with WINDOW,
+  text attributes and complete error conformance remain open
 - Whole-function, private MOV-immediate inline ASM can become ordinary SSA stores after an explicit
   no-escape proof; unrecognized instructions and register/flag dependencies remain opaque
 - Default QuickBASIC 1–3 uses MBF32/MBF64 storage, including numeric string codecs, near static arrays,
