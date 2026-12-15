@@ -5,7 +5,7 @@
 | **Status** | ✅ Done — read-only word-cell runs in the routed x86 emitter |
 | **Source** | `Backend/CrossStatementRegisterCache.cs`, `Backend/LinearScanAllocator.cs` (`AdoptWithRegisterCache`) |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
-| **Verified by** | `CrossStatementRegisterCachingTests` |
+| **Verified by** | `CrossStatementRegisterCachingTests`, `tests/diff/O0084.BAS` |
 | **Stage** | Emitter |
 | **Related** | [O0005](O0005-register-residency.md), [O0083](O0083-store-to-load-forwarding.md), [O0058](O0058-386-register-allocation.md) |
 
@@ -61,7 +61,18 @@ c% = w% - 3
   accesses than the park costs, which means at least three uses in a barrier-free
   run — and it competes with the loop residency that already owns SI/DI.
 - The same clean-region proof [O0005](O0005-register-residency.md) uses (no
-  call, no inline asm, no aliasing write), plus ending the cache interval at every region exit. Since memory remains authoritative, no store-back is necessary.
+  call, no inline asm, no aliasing write), plus ending the cache interval at every
+  region exit. Since memory remains authoritative, no store-back is necessary.
+
+## Implementation and limits
+
+The routed x86 emitter tries the cache after ordinary allocation has succeeded.
+It works on a copy of the coalesced machine function and adopts it only when a
+second sweep succeeds without spilling, each cached word receives SI or DI, and
+previously allocated SI/DI loop residents retain their assignments. A direct
+word load from a bounded frame slot or named BASIC data cell qualifies; other
+memory forms and instructions outside the plain integer whitelist end the proof.
+The direct fallback emitter and wide/indirect cells are outside this pass.
 
 ## Acceptance contract
 
