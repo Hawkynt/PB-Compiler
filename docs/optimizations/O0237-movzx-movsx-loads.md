@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ⬜ Not implemented on the IR path |
 | **Stage** | x86 back end (instruction selection, planned) |
-| **Source** | None. `Backend/InstructionSelector.cs` widens a byte with `XOR AH,AH` / `CBW` on every CPU; `MOVZX`/`MOVSX` are not in the back end's `MOpcode` set (`Backend/MachineIr.cs`) |
+| **Source** | O0091 selects `MOVZX`/`MOVSX` for Pentium/P6 SPEED; general 386 selection remains planned. |
 | **Gate** | `--optimize` + `$CPU 80386` |
 | **Split from** | [C0001](C0001-386-codegen.md) |
 

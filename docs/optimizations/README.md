@@ -158,7 +158,7 @@ Conventions used on every page:
 | ✅ | [O0088](O0088-boolean-materialization-sbb.md) | Branchless truth values |
 | ⬜ | [O0089](O0089-extension-elimination.md) | Extension elimination |
 | ⬜ | [O0090](O0090-demanded-bits.md) | Demanded bits |
-| ⬜ | [O0091](O0091-partial-register-hazards.md) | Partial-register hazards |
+| ✅ | [O0091](O0091-partial-register-hazards.md) | Partial-register hazards |
 | ⬜ | [O0092](O0092-encoding-selection.md) | Encoding selection |
 | ✅ | [O0093](O0093-jump-threading.md) | Jump threading |
 | ⬜ | [O0094](O0094-branch-inversion.md) | Branch inversion |
