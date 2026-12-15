@@ -2,41 +2,61 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (target-dependent; irrelevant on the 8086, decisive from the P6 onward) |
+| **Status** | ⬜ Planned |
 | **Stage** | Emitter / register allocation |
-| **Related** | [O0058](O0058-386-register-allocation.md), [O0174](O0174-target-cost-models.md), [O0008](O0008-peephole-zero-idiom.md) |
+| **Gate** | `--optimize` + SPEED + Pentium or later |
+| **Related** | [O0058](O0058-386-register-allocation.md), [O0174](O0174-target-cost-models.md), [O0008](O0008-peephole-zero-idiom.md), [O0237](O0237-movzx-movsx-loads.md) |
 
-## The idea
+## Specification
 
-Two microarchitectural rules that only exist on the later targets:
+**Must:** given an optimized SPEED selection for the Pentium or P6 tier, when a
+dynamic signed or unsigned byte is widened to a word or native dword, select
+one `MOVSX` or `MOVZX` into a fresh wider register instead of composing the
+result with partial writes and then reading the wider register. The
+destination must not be a read operand; the source is read at its original
+width, exactly once. Flags are unchanged. Apply the same rule to compiler
+generated unsigned-byte runtime staging and integer-to-float staging.
 
-1. **Partial-register hazards.** Writing `AL` and then reading `AX` stalls on a
-   P6-class core (the partial write must be merged). Mixing byte, word and
-   32-bit writes to the same architectural register should be avoided where a
-   full-width write would do.
-2. **False-dependency breaking.** `XOR EAX,EAX` is recognized by the processor
-   as *independent* of EAX's previous value, whereas `MOV EAX,0` is not on some
-   cores — and conversely, some byte-width writes create a dependency on the
-   full register that a zeroing idiom removes.
+**Must:** given a CPU floor below Pentium, SIZE, or optimization disabled,
+keep the existing selection. Never emit a 386-only instruction on older
+targets. Preserve signedness, the two-word public LONG ABI, memory access
+widths, and allocator spill legality.
 
-Note the direction of the tension with the 8-bit sub-register packing idea in
-[O0058](O0058-386-register-allocation.md): packing two `BYTE` locals into
-`DL`/`DH` is a **win on an 8086** (registers are scarce, no hazard exists) and a
-**stall on a P6**. Only a per-target cost model can hold both facts at once.
+**Should:** reuse the existing flag-dead zero idiom (O0008) for independent
+word/dword zero definitions; do not zero a wider physical register merely
+because its low part is zero. On P6, recognized zeroing idioms can prevent
+partial-register merge stalls; dependency elimination itself varies with
+microarchitecture. An immediate MOV is architecturally independent of the
+old destination, and XOR is not universally dependency-breaking on early P6.
 
-## Applies to
+**Could:** widen other independently proven narrow definitions when the
+allocator can prove the other bits dead. **Won't:** rewrite arbitrary user
+inline assembly, change the CPU floor, or introduce sub-register packing.
+
+Pentium is the latest genuine PBC 3.50 CPU spelling; the cost model also
+represents P6. The Pentium SPEED policy prefers direct extensions to the
+multi-instruction staging sequence; P6 additionally benefits from avoiding
+partial-register merges. The older tiers retain their current code shape.
+The separate O0237 general 386 byte-load selection remains independent.
+
+## Reference
+
+Intel Pentium Pro VTune documentation,
+[Partial Register Stall](https://qcd.phys.cmu.edu/QCDcluster/intel/vtune/reference/LipsPro_Partial_Stall.htm),
+and Agner Fog, [The microarchitecture of Intel and AMD CPUs](https://www.agner.org/optimize/microarchitecture.pdf),
+section on partial register stalls. Architectural behavior is implemented
+through the existing assembler; no external implementation code is reused.
+
+## Example
 
 ```basic
 $CPU 80586
+$OPTIMIZE SPEED
 DIM lo AS BYTE, hi AS BYTE, w AS WORD
 lo = 1 : hi = 2
 w = lo + hi * 256
 ```
 
-## What it needs
-
-- [O0174](O0174-target-cost-models.md) — the hazard table is per
-  microarchitecture, and the 8086/186/286/386 targets must not pay any of its
-  costs.
-- The allocator has to know register *widths*, not just register identities,
-  which the current SI/DI residency model does not need to.
+The observable BASIC result is unchanged. For unsigned input 255 the widened
+value is 255, for signed input -128 it is -128. Both optimizer modes must
+match the dialect's oracle; no timing threshold is a correctness assertion.
