@@ -113,3 +113,18 @@ unit with independently specified machine code and control-flow metadata to
 exercise actual post-link reordering without relying on unstable IR IDs.
 Run the BASIC driver separately through the existing DOS execution harness
 and compare its output with the known result in both optimizer modes.
+
+### Additional metric definitions
+
+DOS images do not contain named hot/cold text sections. For this target,
+`cold-section FUNCTION` asserts a contiguous, explicitly cold function
+range entirely outside the profiled hot span. Unknown temperatures and an
+empty hot span cannot establish this property.
+
+Optional ordered trace replay reports cold-start, fully associative LRU
+estimates for instruction-cache lines and instruction-TLB pages. A trace
+entry is a stable block ID, in execution order; every line/page in its
+half-open byte range is visited in increasing address order. Capacities
+are positive numbers of lines/pages. An omitted trace has unknown miss
+counts; an explicitly empty trace has zero misses. The estimates are a
+deterministic locality model, not claims about a specific processor.
