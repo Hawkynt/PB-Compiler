@@ -145,6 +145,8 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses, "strcoalesce", StringAllocationCoalescing.Run)
     .AddModuleConservativeWhen(includeModulePasses, "readonly-globals", ReadOnlyGlobals.Run)
     .AddModuleConservativeWhen(includeModulePasses, "localize-globals", LocalizeGlobals.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "global-storage-narrow",
+      module => StorageNarrowing.RunGlobals(module, minimumIntegerStorageBits))
     .AddModuleAnalyzedWhen(includeModulePasses, "devirt", WholeProgramDevirtualization.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "ipconstprop", IpConstantProp.Run)
     .AddModuleConservativeWhen(includeModulePasses, "pure-calls", PureCallEvaluation.Run)
