@@ -49,3 +49,50 @@ neighbours, exposing a vectorizable wavefront.
   vectorization follows, so it is downstream of
   [O0026](O0026-auto-vectorization.md) being generalized
   ([O0074](O0074-wider-vectorization.md)).
+
+## Specification — wavefront schedule
+
+**Must:** For a perfect, nonempty rectangular nest of two signed unit-step
+counted loops, normalize the coordinates to zero-based iteration numbers
+`x, y`. Prove every loop-carried memory dependence before changing order.
+Use affine byte addresses (including access widths), distinct owned objects,
+and exact bounded distance vectors for equal-stride accesses. An unknown
+address, possible overflow, side effect, or unresolved dependence declines.
+For each lexicographically forward distance `(dx,dy)`, require
+`dx+dy > 0` before scheduling wavefronts; require at least one original
+inner-carried dependence to justify the rewrite.
+
+Execute `s = 0 .. N+M-2` and
+`x = max(0,s-(M-1)) .. min(N-1,s)`; reconstruct the original
+counters from `x` and `y = s-x`. This visits each point exactly once
+and makes each wavefront independent. Preserve the final source counters
+and all same-iteration instruction order. Reject any unproved counter or
+address range, escaping body SSA value, or noncanonical control flow.
+
+**Should:** reuse the counted-nest and affine recognition already used by
+O0122; run in the middle-end loop optimization phase. Test both direct IR
+and lowered BASIC with live-out counters and observable output.
+
+**Could:** generalize the skew factor, non-unit strides, and unequal-stride
+dependence equations as O0172 grows.
+
+**Won't:** promise SIMD generation for the transformed triangular loop or
+speculate about unknown aliasing.
+
+### Given / When / Then
+
+- Given a rectangular in-place stencil with north/west dependences, when
+  skewing runs, then the schedule is diagonal, the verifier accepts it, and
+  output and final counters agree with the original.
+- Given a dependence within or backward across a proposed wavefront, when
+  skewing runs, then the original nest remains unchanged.
+- Given independent accesses, unknown effects, or arithmetic outside the
+  supported range, when skewing runs, then it declines without mutation.
+
+### Reference
+
+Wolf and Lam, *A Loop Transformation Theory and an Algorithm to Maximize
+Parallelism* (1991), and the wavefront construction described in
+[Tiling Nussinov's RNA folding loop nest with a space-time approach](https://pmc.ncbi.nlm.nih.gov/articles/PMC6480484/).
+The mathematical schedule is independently implemented for this IR; no
+external implementation code is reused.
