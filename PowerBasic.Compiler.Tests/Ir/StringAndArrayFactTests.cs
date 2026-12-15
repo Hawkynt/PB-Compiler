@@ -94,6 +94,49 @@ public sealed class StringAndArrayFactTests {
   }
 
   [Test]
+  public void Byte_GivenAlternativesAgreeOnlyAtInteriorPosition_ThenMidFolds() {
+    var module = new IrModule("test");
+    var literal = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var mid = module.AddFunction(new IrFunction("rt_str_mid", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1), new IrArgument(IrType.I32, 2)]));
+    var flag = new IrArgument(IrType.I1, 0);
+    var function = module.AddFunction(new IrFunction("main", IrType.Ptr, [flag]));
+    var entry = function.CreateBlock("entry");
+    var left = function.CreateBlock("left");
+    var right = function.CreateBlock("right");
+    var join = function.CreateBlock("join");
+    entry.Append(new IrCondBr(flag, left, right));
+    var a = left.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("AxQz"u8.ToArray()), new IrConstantInt(IrType.I32, 4)]));
+    left.Append(new IrBr(join));
+    var b = right.Append(new IrCall(IrType.Ptr, literal,
+      [module.AddStringConstant("AyQw"u8.ToArray()), new IrConstantInt(IrType.I32, 4)]));
+    right.Append(new IrBr(join));
+    var phi = join.Append(new IrPhi(IrType.Ptr));
+    phi.AddIncoming(a, left);
+    phi.AddIncoming(b, right);
+    var slice = join.Append(new IrCall(IrType.Ptr, mid,
+      [phi, new IrConstantInt(IrType.I32, 3), new IrConstantInt(IrType.I32, 1)]));
+    join.Append(new IrRet(slice));
+
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Strings);
+    Assert.Multiple(() => {
+      Assert.That(facts.For(phi).KnownByteAt(1), Is.Null);
+      Assert.That(facts.For(phi).KnownByteAt(2), Is.EqualTo((byte)'Q'));
+      Assert.That(facts.For(phi).KnownByteAt(3), Is.Null);
+      Assert.That(facts.For(slice).ExactBytes, Is.EqualTo("Q"));
+    });
+
+    StringConstantFold.Run(module);
+
+    var result = ((IrRet)join.Terminator!).Value as IrCall;
+    Assert.That(result?.Callee is IrFunction { Name: "rt_str_const" }, Is.True);
+    Assert.That((result!.GetOperand(1) as IrGlobalVariable)?.Bytes, Is.EqualTo("Q"u8.ToArray()));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
   public void Slice_GivenKnownPrefixAndUnknownTail_ThenLeftFoldsWithoutGuessingTail() {
     var module = new IrModule("test");
     var literal = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
