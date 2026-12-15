@@ -77,6 +77,8 @@ real optimization pipeline and a lean backend — that existing programs opt int
 - Typed floating negation preserves signed zero and full EXT precision without zero-subtraction
   or multiplication; captured QuickBASIC output and raw-byte tests cover optimized and plain builds
 - An SSA-based optimization pipeline available in every dialect via `--optimize`
+- Shared string-length/byte and array-bound/element facts fold proven runtime observations and
+  integer checks; unknown aliases, clobbers and error paths retain the original behavior.
 - Proven DOS `SCREEN 13` pixel calls use an inlineable IR address calculation, exposing row strides
   to ordinary loop strength reduction and late direct framebuffer loads/stores. Certified adjacent
   pixels and in-bounds horizontal/rectangle/PAINT spans use CPU-gated word/dword writes; styled

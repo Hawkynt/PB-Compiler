@@ -838,45 +838,57 @@ Still open: general 64-bit machine values on x86-16, first-class wide source low
 calling conventions and phi legalization, and execution coverage across scalar and SIMD targets.
 See [IR.md](IR.md) for the extended type contract.
 
-### Facts about strings and arrays, not only numbers - not started
+### Facts about strings and arrays, not only numbers - implemented (#611)
 
-`IrRangeAnalysis` tracks what a numeric value can be, constant or not, and passes already spend it:
-proven-word narrowing, range-check elimination, the loop counters' widening. Strings and arrays get
-nothing comparable. A string is only ever "a handle", so every `LEN`, `MID$`, `INSTR` and
-subscript on it re-asks the runtime what the program has often already settled.
+The string/array counterpart of the O0016 integer facts lives beside `IrRangeAnalysis`
+in `IrAnalyses.Strings` and `IrAnalyses.Arrays`. Consumers share the proof rather than
+reconstructing string or array semantics at every use.
 
-The lattice worth having per string value is its **length interval**, its **known bytes** (a known
-prefix and suffix, plus individual positions), and **emptiness** as a special case of the first. Per
-array, the same shape: **declared and REDIMmed bounds** as facts, **element facts** (a value range
-over every element, "all zero" straight after `DIM`/`ERASE`), and eventually order properties.
+**Must — string facts.** Given a pooled literal, a bounded SPACE$/STRING$ count, CHR$, a
+concatenation, a substring or alternative SSA definitions, when the handle is observed, then the
+analysis supplies an inclusive length interval, emptiness/non-emptiness, common prefix/suffix and
+known individual byte positions. Bytes are raw Latin-1 code units, not decoded Unicode text.
+The interior map and recursive proof budgets are bounded; exhausting either loses precision.
 
-Where the facts come from:
+**Must — memory and guards.** Given a borrowed LEN and a dominated observation of the same handle
+(or the same stable cell), when the memory version is unchanged, then the integer range domain's
+branch facts refine the length. A different memory version or an escaping/consuming use invalidates
+the proof. MID$ assignment preserves length and establishes bytes only where the write is guaranteed
+to fit and the replacement bytes are known. The current portable and DOS kernels clip writes rather
+than guaranteeing that an invalid range traps; success alone does not establish a minimum length.
+Functions with inline assembly or error handlers are excluded.
 
-- A literal, `SPACE$(n)`, `STRING$(n, c)` and `LEFT$`/`RIGHT$`/`MID$` of a known-length source have a
-  length interval, and literals have every byte. Concatenation adds lengths and joins the known
-  prefix of the left operand with the known suffix of the right.
-- A statement that completes proves its preconditions. After `MID$(a$, 1, 1) = "A"` the program
-  knows `LEN(a$) >= 1`, `ASC(a$) = 65`, `LEFT$(a$, 1) = "A"` and `MID$(a$, 1, 1) = "A"`. The MID$
-  statement never lengthens its target: on a string too short it raises an error instead of
-  writing. So the fact holds only on the path where the statement finished, which is every path
-  except under an `ON ERROR` handler that `RESUME NEXT`s past it. Branch conditions refine the same
-  way numeric ones do (`IF LEN(a$) > 3 THEN` holds inside the THEN arm).
-- An array subscript that passed its bounds check proves the index in range for every later access
-  the check dominates, as a condition does for a number.
+**Must — array facts.** Given fixed storage, a lowered DIM/REDIM descriptor or an element load,
+when its reaching definition is proven, then physical bounds, source lower/extent bounds and
+integer element facts are available. Fresh zeroing allocations and a covering nonvolatile zero
+memset establish zero; nonzeroing allocations, partial writes and opaque calls do not. MemorySSA
+joins constant element ranges across alternatives and rejects unknown paths and exhausted budgets.
+A known allocator may be crossed for a non-escaping private stack descriptor, never for a shared
+descriptor or arbitrary external call. A REDIM uses the new descriptor definition, not the original
+declaration; the lowered source bounds, not the physical zero-based offset, govern Error 9.
 
-What they buy:
+**Should — spend the facts.** `IrRangeAnalysis` consumes the definition-only string domain and
+array facts, so existing integer comparison/check folding removes proven Error 5/9 paths and
+emptiness branches. The refined string domain in turn uses solved ranges and MemorySSA, avoiding an
+analysis dependency cycle. `StringConstantFold` folds LEN, ASC, LEFT$/RIGHT$/MID$, comparisons and
+INSTR when enough bytes/length information is available. It keeps runtime producers and releases
+consumed handles at the observation. O0302's existing short/Horspool search specializes a computed
+needle whose entire byte vector is known, without introducing another ABI entry.
 
-- `LEN`, `ASC`, `LEFT$`/`RIGHT$` of a known prefix, `INSTR` of a needle known to sit at a known
-  position, and comparisons fold at compile time.
-- Bounds checks and the Error 5/9 paths are eliminated where the length or index is proven, and
-  with them the code paths only an error could reach.
-- The runtime's generic routines give way to fixed-length specialisations (compares and copies of a
-  known length, the O0302 INSTR search).
-- Emptiness tests disappear on a string proven non-empty.
+**Could / Won't.** Array ordering, symbolic relations between different elements, arbitrary
+interprocedural handle/descriptor identity, and general fixed-length compare/copy kernels are
+precision/profitability extensions, not assumptions of this domain. Unknown values fall back to
+the existing runtime/checks. ASC of an empty string and INSTR with an empty needle are deliberately
+not folded because the native and flat runtime answers differ. No new runtime representation,
+third-party dependencies or imported implementation code.
 
-This is the string/array counterpart of the O0016 value facts. It belongs beside
-`IrRangeAnalysis` as its own analysis in `IrAnalyses`, so the passes that already consume ranges can
-ask one more question instead of each re-deriving it.
+Regression scenarios are in
+[`StringAndArrayFactTests`](../PowerBasic.Compiler.Tests/Ir/StringAndArrayFactTests.cs):
+literal/fill observations, clipped edits, common and isolated bytes across SSA alternatives,
+guarded and clobbered loads, search specialization, REDIM descriptor versions, reaching stores,
+memory joins, allocation zeroing and static ERASE. Design reference:
+[LLVM MemorySSA](https://llvm.org/docs/MemorySSA.html); language behavior is grounded in the
+repository's lowering, runtime ABI and DOS/portable/C implementations.
 
 ### Porting the optimization catalogue to the IR — the real denominator
 
