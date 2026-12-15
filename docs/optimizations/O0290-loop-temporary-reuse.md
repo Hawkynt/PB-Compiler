@@ -84,8 +84,15 @@ work entry and free in the unique latch. Every other work block must have only
 in-region predecessors and successors; the latch is the sole back edge.
 Current-trip byte coverage is a forward definite-write analysis: a join keeps
 only the intersection of its predecessors' covered ranges. Any read lacking
-coverage on even one incoming path rejects the transformation. A conditional array allocation and matching release in the same work block
-may instead be retained lazily. Use a separate initialized flag because the
+coverage on even one incoming path rejects the transformation. A conditional array allocation and matching release anywhere in the acyclic
+work region may instead be retained lazily. A forward lifetime-state proof
+requires agreement on whether the temporary is live at every join. The
+allocation must precede all uses; each path visiting it must visit the
+matching release before returning to the header. At a live join, intersect
+current-trip definite-write coverage. At a dead join, discard coverage.
+A path skipping allocation may merge only with a path that has already
+released the temporary. This proves allocation dominance and release
+post-dominance within the iteration without enumerating paths. Use a separate initialized flag because the
 DOS array heap can return offset zero for a live allocation. Initialize the
 flag once on loop entry, allocate only on the first visited producer path,
 and conditionally free on the sole exit. The current-trip definite-write
@@ -165,9 +172,9 @@ strings still retain their existing ownership and length representation.
 
 - **Must:** preserve each observation in place and reject escaping uses, additional
   heap operations, external entries, early exits and unsafe motion.
-- **Should:** accept straight-line and acyclic branching array lifetimes with
-  current-trip overwrite coverage.
-- **Could:** support conditional array allocation and arbitrary string producers.
+- **Should:** accept straight-line and acyclic branching array lifetimes, including
+  conditional multi-block lifetimes, with current-trip overwrite coverage.
+- **Could:** support additional string producer/consumer contracts.
 - **Won't:** infer pointer widths; mixed byte and pointer indexing is declined.
 
 Given an invariant private string, when the counted loop runs multiple times,
@@ -191,4 +198,3 @@ this page implemented.
 - Extend the private capacity contract beyond the proven fill, STR$ and literal-prefix forms to arbitrary
   string producers (including floating-point STR$ and arbitrary concatenation), and to other consumers
   whose ownership and logical-length semantics can be proven.
-- Extend conditional array lifetimes beyond a single allocation/release block.
