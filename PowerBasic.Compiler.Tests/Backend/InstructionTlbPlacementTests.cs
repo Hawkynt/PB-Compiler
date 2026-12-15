@@ -40,6 +40,18 @@ public sealed class InstructionTlbPlacementTests {
     Assert.That(ElfWriter.Executable(candidate!), Is.EqualTo(ElfWriter.Executable(baseline!)));
   }
 
+  [Test]
+  public void CountPages_GivenSharedAndCrossingRanges_ThenCountsDistinctPagesOnly() {
+    Assert.Multiple(() => {
+      Assert.That(InstructionTlbPlacement.CountPages([(0, 4096), (4095, 4096), (4096, 4096)], 0, 4096),
+        Is.EqualTo(1));
+      Assert.That(InstructionTlbPlacement.CountPages([(0, 4096), (4095, 4097), (8192, 8193)], 0, 4096),
+        Is.EqualTo(3));
+      Assert.That(InstructionTlbPlacement.CountPages([(3967, 3969)], 128, 4096), Is.EqualTo(2));
+      Assert.That(InstructionTlbPlacement.CountPages([], 128, 4096), Is.Zero);
+    });
+  }
+
   private static IrModule BuildLoop(int stores) {
     var module = new IrModule("placement");
     var function = module.AddFunction(new IrFunction("main", IrType.Void));
