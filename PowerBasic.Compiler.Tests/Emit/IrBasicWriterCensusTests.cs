@@ -262,6 +262,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/NARROW.BAS",
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
+    "pb36/RELRANGE.BAS", // O0157 relational range differential fixture
     "pb36/SHAREDG.BAS",
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/STRHEAP.BAS",
