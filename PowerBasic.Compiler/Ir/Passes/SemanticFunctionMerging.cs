@@ -201,7 +201,7 @@ public static partial class SemanticFunctionMerging {
       (IrFarPtr, IrFarPtr) => true,
       (IrPhi x, IrPhi y) => SameBlocks(x.IncomingBlocks, y.IncomingBlocks, map),
       (IrSelect, IrSelect) => true,
-      (IrCall x, IrCall y) => x.Convention == y.Convention,
+      (IrCall x, IrCall y) => x.Convention == y.Convention && x.PreserveSelfCopy == y.PreserveSelfCopy,
       (IrRet, IrRet) => true,
       (IrBr x, IrBr y) => SameBlock(x.Target, y.Target, map),
       (IrCondBr x, IrCondBr y) => SameBlock(x.IfTrue, y.IfTrue, map) && SameBlock(x.IfFalse, y.IfFalse, map),

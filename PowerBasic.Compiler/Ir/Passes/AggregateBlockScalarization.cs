@@ -115,10 +115,6 @@ public static class AggregateBlockScalarization {
     return true;
   }
 
-  /// <summary>
-  /// A non-escaping destination exposes a copied region only if some CFG path reads the value before
-  /// overwriting it. Exact whole-object readers expose every byte, including gaps in the typed layout.
-  /// </summary>
   private static bool SameStableAddress(IrValue destination, IrValue source) {
     var identities = new IrPointerIdentityAnalysis();
     if (identities.TryResolve(destination) is not { } target)
@@ -130,6 +126,10 @@ public static class AggregateBlockScalarization {
       && target.ByteOffset is { } offset && origin.ByteOffset == offset;
   }
 
+  /// <summary>
+  /// A non-escaping destination exposes a copied region only if some CFG path reads the value before
+  /// overwriting it. Exact whole-object readers expose every byte, including gaps in the typed layout.
+  /// </summary>
   private static bool TryObservableDestinationLayout(
       IrAlloca destination, IrAlloca? source, IrCall copy, out List<Region> layout) {
     layout = [];
