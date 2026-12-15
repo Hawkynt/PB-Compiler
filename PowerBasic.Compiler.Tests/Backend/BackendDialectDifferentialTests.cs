@@ -81,4 +81,38 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenComputedGoto_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 1 TO 6
+      20 READ X%
+      30 ON X% GOTO 60, 70, 80, 90
+      40 PRINT "z"
+      50 GOTO 100
+      60 PRINT "a": GOTO 100
+      70 PRINT "b": GOTO 100
+      80 PRINT "c": GOTO 100
+      90 PRINT "d"
+      100 NEXT I%
+      110 DATA 0, 1, 2, 3, 4, 5
+      120 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty, string.Join("; ", baseline.Errors));
+    Assert.That(optimized.Errors, Is.Empty, string.Join("; ", optimized.Errors));
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Replace("\r\n", "\n").Trim(), Is.EqualTo("z\na\nb\nc\nd\nz"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
 }
