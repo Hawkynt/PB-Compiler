@@ -7,7 +7,7 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 /// <summary>
 /// pb36 R4 auto-vectorisation: a counted <c>FOR i: c(i) = a(i) OP b(i)</c> over 2-byte elements becomes a
 /// packed kernel (<c>Ir.Passes.PackedLoopVectorization</c> + the DOS runtime's <c>rt_packed16_*</c>) that
-/// runs the widest SIMD the target declares - MMX, SSE2, AVX2 or AVX-512 - under <c>$OPTIMIZE SPEED</c>,
+/// runs a cost-selected legal SIMD width - MMX, SSE2, AVX2 or AVX-512 - under <c>$OPTIMIZE SPEED</c>,
 /// and stays scalar otherwise. The lane ops wrap exactly like the scalar ones, so the output is the
 /// scalar loop's; the MMX path is proven by execution in DOSBox, the wider ones by their encodings.
 ///
@@ -108,8 +108,37 @@ public sealed class AutoVectorizeTests {
   [Test]
   public void Compile_GivenAddLoopWithAvx512_ThenEmitsEvexZmmVpaddw() {
     // AVX-512 picks 512-bit ZMM (32 lanes): EVEX-encoded VPADDW (62 F1 7D 48 FD)
-    var image = Compile(Loop("$CPU 80586 AVX512\n$OPTIMIZE SPEED"));
+    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED"));
     Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0), "AVX-512 emits EVEX VPADDW on ZMM");
+  }
+
+  [TestCase("AVX512BW", 20, 32)]
+  [TestCase("AVX512BW", 8, 16)]
+  [TestCase("AVX512BW", 64, 64)]
+  [TestCase("AVX512F", 64, 32)]
+  [TestCase("AVX2", 8, 16)]
+  [TestCase("AVX512BW", 4, 0)]
+  public void Compile_GivenTripCountAndIsa_ThenEmitsOnlyChosenWidth(string feature, int trips, int width) {
+    var image = Compile(Loop($"$CPU 80586 {feature}\n$OPTIMIZE SPEED", n: trips));
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0x66, 0x0F, 0xFD) > 0, Is.EqualTo(width == 16), "XMM");
+      Assert.That(Count(image, 0xC5, 0xFD, 0xFD) > 0, Is.EqualTo(width == 32), "YMM");
+      Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD) > 0, Is.EqualTo(width == 64), "ZMM");
+    });
+  }
+
+  [Test]
+  public void Compile_GivenTwoLoopSizes_ThenBothWidthVariantsAreLinked() {
+    var source = Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED", n: 64)
+      .Replace("FOR i% = 1 TO 64\n  c%(i%) = a%(i%) + b%(i%)\nNEXT",
+        "FOR i% = 1 TO 64\n  c%(i%) = a%(i%) + b%(i%)\nNEXT\n"
+        + "FOR i% = 1 TO 20\n  c%(i%) = c%(i%) + b%(i%)\nNEXT");
+    Assert.That(source, Does.Contain("FOR i% = 1 TO 20"));
+    var image = Compile(source);
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0xC5, 0xFD, 0xFD), Is.GreaterThan(0));
+      Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0));
+    });
   }
 
   [Test]
