@@ -2605,8 +2605,8 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   unchanged and does not leave x87 operands on the stack. Only a validated
   CIRCLE consumes the saved logical cursor. Preserve the existing zero-radius behavior.
 - **Should:** Implement remaining CIRCLE/WINDOW aspect and DRAW/STEP window semantics,
-  exact historical text attribute/key-line behavior and remaining historical
-  error behavior.
+  exact historical text key-line and border/palette behavior and remaining
+  historical error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
   independent hardware and original-compiler comparisons.
 - **Won't:** Introduce new dependencies or change the proven mode-12 image

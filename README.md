@@ -97,8 +97,11 @@ real optimization pipeline and a lean backend — that existing programs opt int
   endpoints and draw radial lines for negative angles. Graphics `STEP` coordinates use the current
   logical reference, and `DRAW` preserves that reference under `WINDOW`. Microsoft BASIC `CIRCLE`
   defaults to the mode's physical pixel aspect; invalid `CIRCLE` parameters raise Error 5 before
-  rasterization. Tiled `PAINT` stops on unchanged spans except for background slices. Irregular historical tile traversal, subpixel cursor precision, Borland-family
-  default CIRCLE aspect and interactions with WINDOW, text attributes and complete error conformance remain open
+  rasterization. Tiled `PAINT` stops on unchanged spans except for background slices. Text-mode
+  `COLOR` controls the foreground, background and blink attributes for active-page printing, CLS
+  and scrolling. Irregular historical tile traversal, subpixel cursor precision, Borland-family
+  default CIRCLE aspect and interactions with WINDOW, text key-line and border/palette behavior,
+  and complete error conformance remain open.
 - Whole-function, private MOV-immediate inline ASM can become ordinary SSA stores after an explicit
   no-escape proof; unrecognized instructions and register/flag dependencies remain opaque
 - Default QuickBASIC 1–3 uses MBF32/MBF64 storage, including numeric string codecs, near static arrays,
