@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — persisted IR histograms, guarded peeling, adaptive runtime unrolling and bimodal scalar/grouped versioning implemented; native collection and vector-width policy remain |
+| **Status** | 🟡 Partial — persisted IR histograms, guarded peeling, adaptive runtime unrolling and bimodal scalar/grouped versioning and packed-kernel width policy implemented; native collection, runtime packed-loop legality and alignment remain |
 | **Stage** | Mid-end policy |
-| **IR** | ✅ `Ir/IrProfileMetadata.cs`, `Ir/Profiling/IrProfile.cs`, `Ir/Passes/ProfileGuidedLoopOptimization.cs`, `Ir/Passes/LoopUnroll.cs` — persisted distributions, guarded peeling and adaptive runtime unrolling/versioning |
+| **IR** | ✅ `Ir/IrProfileMetadata.cs`, `Ir/Profiling/IrProfile.cs`, `Ir/Passes/ProfileGuidedLoopOptimization.cs`, `Ir/Passes/LoopUnroll.cs`, `Ir/Passes/PackedLoopVectorization.cs`, `Runtime/DosRuntime.Packed.cs` — persisted distributions, guarded peeling, adaptive runtime unrolling/versioning and width selection |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/ProfileGuidedLoopOptimizationTests.cs`, `PowerBasic.Compiler.Tests/Ir/IrProfileTests.cs` |
 | **Related** | [O0129](O0129-unroll-factor-cost-model.md), [O0130](O0130-trip-count-versioning.md), [O0268](O0268-profile-collection.md) |
 
@@ -117,7 +117,7 @@ a histogram whose total cannot fit in 64 bits is ignored by policy.
 ## Remaining work
 
 - Produce completed-invocation histograms with target-runtime instrumentation and CLI profile loading ([O0268](O0268-profile-collection.md)); the IR recording and persistence API already accepts them.
-- Feed distributions into the target vector-width policy and runtime packed-loop legality/tail lowering ([O0129](O0129-unroll-factor-cost-model.md)).
+- Extend the packed-loop matcher to runtime bounds with a proof of count/array safety; the existing packed kernels already handle scalar tails and the new width policy selects real kernels for statically legal loops ([O0129](O0129-unroll-factor-cost-model.md)).
 - Use hotness to gate loop-top alignment and other target-specific choices.
 
 ## Reference behaviour
