@@ -46,7 +46,7 @@ public enum X87Format { Single = 4, Double = 8, Extended = 10 }
 /// relocations instead.
 /// </para>
 /// </summary>
-public sealed class X86Assembler(X86Machine machine) {
+public sealed partial class X86Assembler(X86Machine machine) {
 
   private readonly List<byte> _text = [];
   private readonly List<byte> _data = [];
