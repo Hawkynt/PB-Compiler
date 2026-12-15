@@ -103,6 +103,11 @@ all valid ordinary uses and any phi incoming edge whose predecessor is
 dominated by the header. Exit-only reconstruction uses the original phi's
 dominance at each ordinary use.
 
+The existing vintage-compiler differential runner also discovers `O0111.BAS`
+under the PB35/PB36 and each available dialect battery in `tests/diff/`.
+The fixture writes an induction value inside the loop and the scaled value
+at exit to `RESULT.TXT` for the genuine-compiler comparison.
+
 ## References
 
 - [Cornell CS 4120: induction variables](https://www.cs.cornell.edu/courses/cs4120/2026sp/notes.html?id=indvars)
