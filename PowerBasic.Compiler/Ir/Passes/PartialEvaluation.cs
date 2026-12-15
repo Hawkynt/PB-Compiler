@@ -22,6 +22,7 @@ public static class PartialEvaluation {
     var remaining = _MAX_INSTRUCTIONS - module.Functions
       .Where(IsResidual).Sum(function => function.AllInstructions.Count());
     var count = 0;
+    var graph = IrCallGraph.Build(module);
     foreach (var source in module.Functions.ToArray()) {
       if (!CanSpecialize(source) || module.Functions.Any(f => IsResidual(f) && f.ClonedFrom == source.Name))
         continue;
@@ -30,7 +31,6 @@ public static class PartialEvaluation {
       if (size > remaining)
         continue;
 
-      var graph = IrCallGraph.Build(module);
       if (!graph.IsFullyVisible(source))
         continue;
 
@@ -38,6 +38,7 @@ public static class PartialEvaluation {
       if (calls.Count < 2 || calls.Any(call => !HasExactSignature(source, call)))
         continue;
 
+      var before = count;
       foreach (var group in FindGroups(source, calls).Take(_MAX_CLONES_PER_SOURCE)) {
         if (size > remaining)
           break;
@@ -45,6 +46,8 @@ public static class PartialEvaluation {
         remaining -= size;
         ++count;
       }
+      if (count != before)
+        graph = IrCallGraph.Build(module);
     }
     return count;
   }
