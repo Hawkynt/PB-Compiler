@@ -78,10 +78,12 @@ distinct non-empty string literals, all reading the same dominating borrowed
 handle (or reloading the same ordinary pointer-valued local/global cell)
 through private `rt_str_dup` calls. Keep the first block's evaluation prefix
 in place; only its comparison suffix may move into a verification block. Try a collision-free compact bit
-window of the literal lengths first, then of a single common byte position
-(up to the first 32 bytes). If neither works, combine length with one of the
-first eight common bytes, or (for eight or more keys) combine two of those
-bytes. Try XOR with the second feature shifted left by 1–7 bits, using a
+window of the literal lengths first, then of a single byte position
+(up to the first 32 bytes of the longest key). A position past the end of a
+literal contributes zero, matching the runtime character read; a zero byte or
+short input still requires full membership verification. If neither works,
+combine length with one of the first eight positions, or (for eight or more
+keys) combine two of those positions. Try XOR with the second feature shifted left by 1–7 bits, using a
 16-bit intermediate and the same compact-window budget. Prefer single-feature
 plans; the bounded two-feature search never adds an unbounded compiler cost.
 Dispatch on the same runtime features and bit window. Keep the candidate's original consuming comparison and route
@@ -93,7 +95,9 @@ is needed: use the existing borrowed length and consuming character read.
 Given a chain of distinct keywords with a separating character, when optimized,
 then a matching input reaches its original arm, a non-member sharing that
 character still fails its full comparison, and an unmapped hash goes to the
-default. Given a set requiring two character positions, use their verified combined
+default. Given keys `a`, `aa`, `ab`, `ac`, when optimized, then the second
+byte (zero for `a`) separates the members; a colliding short input such as
+`b` still reaches the default. Given a set requiring two character positions, use their verified combined
 hash when the set is large enough to justify two reads. Given duplicate
 discriminators without another compact window, leave the original chain intact.
 
