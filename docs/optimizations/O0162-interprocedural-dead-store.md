@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented on the IR path |
+| **Source** | `Ir/Passes/InterproceduralDeadStoreElim.cs` (`ip-dead-store`) |
+| **Verified by** | `InterproceduralDeadStoreTests` |
 | **Stage** | Whole-program analysis |
 | **Related** | [O0002](O0002-dead-code-elimination.md), [O0023](O0023-dead-global-elimination.md), [O0161](O0161-function-summaries.md) |
 
@@ -32,18 +34,13 @@ CALL Reset
 PRINT buffer%
 ```
 
-## Today
+## Implementation
 
-The store is kept, because a call is an opaque barrier for the dead-store
-analysis.
-
-## Planned
-
-`Reset`'s summary says it writes `buffer%` without reading it, so the earlier
+`Reset`'s location-specific summary proves that it overwrites `buffer%` before reading it, so the earlier
 store is dead — and if `ComputeExpensive%` is pure, its call dies too
 ([O0166](O0166-dead-call-result-elimination.md)).
 
-## What it needs
+## Legality dependencies
 
 - [O0161](O0161-function-summaries.md), and specifically the *must-write*
   (not merely may-write) part of mod/ref, which is the stronger and rarer fact.
@@ -74,8 +71,7 @@ store is dead — and if `ComputeExpensive%` is pure, its call dies too
 
 The pass queries a location-specific must-overwrite summary at the call site:
 the incoming bytes are either killed on every path, may survive without an
-observation, or may be observed. May-write alone is insufficient. The first
-implementation searches forward within the caller block and through callee CFGs
+observation, or may be observed. May-write alone is insufficient. The implementation searches forward within the caller block and through callee CFGs
 with bounded proof work. It runs only in the optimizing module pipeline.
 Reference: [LLVM MemorySSA](https://llvm.org/docs/MemorySSA.html), for the
 general alias-aware clobber/use distinction; implementation is independent.
