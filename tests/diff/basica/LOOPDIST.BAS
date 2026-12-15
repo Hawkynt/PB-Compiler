@@ -1,0 +1,16 @@
+10 DIM A%(31), B%(31), C%(31), D%(31)
+20 FOR I% = 0 TO 31
+30 A%(I%) = I%
+40 B%(I%) = I% * 2
+50 NEXT I%
+60 FOR I% = 0 TO 31
+70 C%(I%) = A%(I%) + B%(I%)
+80 D%(I%) = I% * 4
+90 NEXT I%
+100 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+110 PRINT #1, I%
+120 FOR I% = 0 TO 31
+130 PRINT #1, C%(I%); D%(I%)
+140 NEXT I%
+150 CLOSE #1
+160 SYSTEM
