@@ -218,7 +218,8 @@ public sealed class MachineEmitter {
         //
         // It has to happen before the arguments are loaded, because it clobbers AX, CX, DI and ES - at
         // this point no allocated register holds anything yet.
-        if (zeroRange is { } (low, words)) {
+        if (zeroRange is { } range) {
+          var (low, words) = range;
           asm.Push(Asm.Reg.DS);
           asm.Pop(Asm.Reg.ES);
           if (low == -(frame + spills.Count * 2))
