@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned — implementation in progress |
+| **Status** | ✅ Implemented — self tail loops in the common SSA middle end |
 | **Stage** | Mid-end |
+| **Source** | `Ir/Passes/TailRecursion.cs`, `Ir/Passes/IrMiddleEndPipeline.cs`, `Ir/Analysis/IrKnownBitsAnalysis.cs`, `Ir/Analysis/IrAlignmentAnalysis.cs`; existing `IrRangeAnalysis`, `IrScalarEvolution` and `IpConstantProp` |
+| **Gate** | `--optimize` |
+| **Verified by** | `TailLoopFactTests`, `BackendTailRecursionTests`, `tests/diff/DIFF29.BAS` (oracle execution required) |
 | **Related** | [O0014](O0014-tail-call-optimization.md), [O0016](O0016-value-fact-analysis.md), [O0110](O0110-general-induction-variables.md) |
 
 ## Requirements
@@ -39,6 +42,28 @@
   remove only checks proven redundant.
 - Given a non-tail call or conflicting initial/backedge facts, when optimized,
   then the call or required check survives.
+
+## Implementation
+
+Changing arguments become header phis and unchanged arguments remain the
+original formal values. Before mutating the CFG, the range solver can prove
+an outgoing integer argument constant at the original call block; only
+that incoming phi operand is replaced. Ordinary whole-program constant
+propagation may subsequently specialize the preheader operand when all
+external calls agree. The range solver already evaluates each phi operand
+at its predecessor and natural-loop analysis discovers the new backedge.
+
+Known bits of an additive recurrence are seeded by its non-recurrent
+incoming values and restricted to the low bits preserved by every constant
+stride, including wrapping arithmetic. Pointer alignment meets the facts
+at the individual predecessor blocks, so a guard on one edge cannot
+justify an alignment claim at the header by itself. Unsupported recurrences
+retain conservative facts.
+
+The early tail-recursion pass exposes the loop before unrolling, range
+folding, induction simplification and dead-store elimination. The late
+pass remains for shapes exposed by subsequent optimization; fixed-point
+replays revisit those loops. The legalization-only pipeline is unchanged.
 
 Reference: [LLVM tail recursion elimination](https://llvm.org/doxygen/TailRecursionElimination_8cpp_source.html)
 and [ScalarEvolution](https://llvm.org/doxygen/classllvm_1_1ScalarEvolution.html)
