@@ -54,6 +54,8 @@ public sealed partial class DosRuntime {
     var plotArcPixel = asm.DefineLabel();
     var plotEllipseQuad = asm.DefineLabel();
     var arcCoordinates = asm.DefineLabel();
+    var invalid = asm.DefineLabel();
+    var returnFromArc = asm.DefineLabel();
 
     // Shared pixel plot for both the full-ellipse Bresenham walk and the parametric arc walk.
     // AX = x, BX = y; preserves SI and DI.
@@ -168,6 +170,27 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.SI);
     asm.Push(Reg.DI);
 
+    EmitValidateCircleRasterArguments(asm, invalid);
+    foreach (var angle in new[] { "rt_gastart", "rt_gaend" }) {
+      // Reject infinities and NaNs before the floating-point comparison.
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl(angle), 6));
+      asm.And(Reg.AX, (Imm)0x7FF0);
+      asm.Cmp(Reg.AX, (Imm)0x7FF0);
+      asm.Je(invalid);
+      asm.Fld(Mem.Qword(asm.Lbl(angle)));
+      asm.Fabs();
+      asm.Fcomp(Mem.Qword(asm.Lbl("rt_arc_angle_limit")));
+      asm.FstswAx();
+      asm.Sahf();
+      asm.Ja(invalid);
+    }
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gaspect"), 6));
+    asm.Cmp(Reg.AX, (Imm)0x7FF0);
+    asm.Jae(invalid); // negative, infinity or NaN
+    for (var offset = 0; offset < 6; offset += 2)
+      asm.Or(Reg.AX, Mem.Word(asm.Lbl("rt_gaspect"), offset));
+    asm.Jz(invalid);
+
     // A negative endpoint denotes a solid radius, not a clockwise angle.
     // Normalize its sign before unwrapping, but remember each request separately.
     foreach (var (angle, spoke) in new[] {
@@ -179,8 +202,6 @@ public sealed partial class DosRuntime {
       asm.Test(Reg.AX, (Imm)0x8000);
       asm.Jz(nonnegative);
       asm.And(Reg.AX, (Imm)0x7FFF);
-      asm.Cmp(Reg.AX, (Imm)0x401A);
-      asm.Jae(nonnegative);
       asm.Mov(Mem.Word(asm.Lbl(angle), 6), Reg.AX);
       for (var offset = 0; offset < 6; offset += 2)
         asm.Or(Reg.AX, Mem.Word(asm.Lbl(angle), offset));
@@ -265,11 +286,6 @@ public sealed partial class DosRuntime {
     // preceding the start for the nonnegative, bounded angle domain.
     {
       var ordered = asm.DefineLabel();
-      foreach (var cell in new[] { "rt_gastart", "rt_gaend" }) {
-        asm.Mov(Reg.AX, Mem.Word(asm.Lbl(cell), 6));
-        asm.Cmp(Reg.AX, (Imm)0x401A); // 6.5, includes single-precision 2*pi
-        asm.Jae(ordered);
-      }
       asm.Fld(Mem.Qword(asm.Lbl("rt_gastart")));
       asm.Fcomp(Mem.Qword(asm.Lbl("rt_gaend")));
       asm.FstswAx();
@@ -443,6 +459,11 @@ public sealed partial class DosRuntime {
       EmitPlanarRasterEnd(asm);
       asm.MarkLabel(noPlanarEnd);
     }
+    asm.Jmp(returnFromArc);
+    asm.MarkLabel(invalid);
+    asm.Mov(Reg.AX, 5);
+    asm.Call(this.Raise);
+    asm.MarkLabel(returnFromArc);
 
     asm.Pop(Reg.DI);
     asm.Pop(Reg.SI);
@@ -459,6 +480,8 @@ public sealed partial class DosRuntime {
 
     asm.MarkLabel("rt_arc_turn");
     asm.Dq(Math.PI * 2);
+    asm.MarkLabel("rt_arc_angle_limit");
+    asm.Dq((double)(float)6.283186); // documented approximate 2*pi
     foreach (var cell in new[] { "rt_arc_tall", "rt_arc_start_spoke", "rt_arc_end_spoke" }) {
       asm.MarkLabel(cell);
       asm.Db(0);
@@ -1613,6 +1636,16 @@ public sealed partial class DosRuntime {
   /// coordinates the caller never wrote and could not have checked; without the clip those wrap round
   /// the frame buffer and scribble on the opposite side of the screen, or outside it.
   /// </summary>
+  private static void EmitValidateCircleRasterArguments(Assembler asm, Label invalid) {
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gr")), (Imm)0);
+    asm.Jl(invalid);
+    EmitPaintPaletteLimit(asm);
+    asm.Cmp(Reg.CX, (Imm)0xFFFF);
+    asm.Je(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gcolor")), Reg.CX);
+    asm.Ja(invalid);
+  }
+
   private void EmitCircle(Assembler asm) {
     // rt_gcx / rt_gcy hold the centre, rt_gr the radius, rt_gx1/rt_gy1 the point being plotted
     var plot = asm.DefineLabel("rt_circle_plot");
@@ -1646,6 +1679,8 @@ public sealed partial class DosRuntime {
     var loop = asm.DefineLabel();
     var done = asm.DefineLabel();
     var noShrink = asm.DefineLabel();
+    var invalid = asm.DefineLabel();
+    var returnFromCircle = asm.DefineLabel();
 
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
@@ -1654,6 +1689,7 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.SI);
     asm.Push(Reg.DI);
 
+    EmitValidateCircleRasterArguments(asm, invalid);
     {
       var start = asm.DefineLabel();
       var mode12 = asm.DefineLabel();
@@ -1742,6 +1778,11 @@ public sealed partial class DosRuntime {
       EmitPlanarRasterEnd(asm);
       asm.MarkLabel(noPlanarEnd);
     }
+    asm.Jmp(returnFromCircle);
+    asm.MarkLabel(invalid);
+    asm.Mov(Reg.AX, 5);
+    asm.Call(this.Raise);
+    asm.MarkLabel(returnFromCircle);
 
     asm.Pop(Reg.DI);
     asm.Pop(Reg.SI);
