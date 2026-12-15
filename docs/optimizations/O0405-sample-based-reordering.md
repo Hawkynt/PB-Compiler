@@ -40,35 +40,36 @@ link of the same fragment identities.
 
 ## Point-sample edge inference
 
-A point sample gives block heat directly, not the exact traversed CFG edge. The
-implemented inference is deliberately explicit about that information loss:
+A point sample gives block heat directly, not the exact traversed CFG edge.
+Must: retain every observed block weight and the source-side flow total.
+A block with one distinct successor contributes its entire observed count
+to that edge. For each function, subtract these forced incoming counts from
+the observed target counts (clamped at zero). Treat the remaining observed
+target counts as demands and the sampled branching blocks as supplies.
 
-- one-successor block: its observed outgoing flow belongs to that edge exactly;
-- multiple successors: distribute the source block count in proportion to the
-  observed successor block heat;
-- if none of the successors was sampled, split the source flow evenly;
-- the allocated outgoing edge counts always sum back to the sampled source count;
-- globally refine those initial estimates: move flow from sampled targets
-  whose inferred incoming count exceeds their heat to sampled non-entry
-  targets with an incoming deficit. Transfers may traverse several shared
-  branch/join sites, but never change a source's total or its sole successor.
-  A residual-network maximum flow removes as much of the observed discrepancy
-  as possible without inventing CFG edges. Unobserved targets are not treated
-  as cold; entry deficits may come from outside the function.
+For the ambiguous edges, seed a bipartite flow network with proportional
+successor-heat estimates, capped by remaining target demand. Then augment
+through its residual network until no further observed demand can be met.
+This can reassign earlier estimates at a join, and handles loop back-edges
+without needing an acyclic CFG. If the observations are inconsistent,
+distribute any remaining source supply in proportion to original successor
+heat (evenly when all successor counts are absent). All outgoing inferred
+edges sum to their sampled source count; only valid CFG edges are emitted.
+Integer rounding is deterministic and arithmetic must not overflow.
 
-Given two branches joining the same hot block, the known flow from a
-single-successor predecessor reduces the inferred demand on the ambiguous
-branch. Given a loop with a measured backedge, the same residual network
-reconciles the loop header's incoming estimate. When observations are
-inconsistent, preserve source conservation and leave the unmatched residual
-rather than inventing counts. This is an original constrained refinement,
-inspired by the flow formulation in *Profile Inference Revisited*
-(DOI 10.1145/3498714), not a port of its implementation.
+Given two branches sharing a join, when the join's demand is already
+satisfied and another successor has unmet demand, then flow is reassigned
+along a residual path if one exists. Given a loop with a known entry edge,
+then its forced contribution is subtracted before estimating the back-edge.
+Given insufficient observations to satisfy all constraints, then the
+source-side totals are still preserved; no branch history is invented or
+claimed. This is a conservative estimate, not a reconstruction of actual
+execution frequencies. Hardware branch records can later populate
+`PostLinkProfile` directly without changing O0276.
 
-This is a conservative source-side flow-conservation estimate, not a claim that
-point sampling recovered branch history it never observed. Hardware branch
-records can later populate `PostLinkProfile` edge counts directly without
-changing O0276.
+Reference: LLVM's documented sample profile flow inference (behavioral
+reference only, https://llvm.org/docs/doxygen/SampleProfileInference_8cpp_source.html).
+The residual network here is an independent implementation.
 
 `PostLinkLayoutPlanner` validates every sampled edge against the PBU2 CFG and
 fails closed on stale/nonexistent block edges before those counts can change
