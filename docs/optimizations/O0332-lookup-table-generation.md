@@ -74,6 +74,21 @@ Reference was consulted only to cross-check the fixed-width integer, shift and
 conversion semantics; no LLVM implementation code was copied or translated.
 LLVM is Apache-2.0 WITH LLVM-exception and PB-Compiler remains LGPL-3.0-or-later.
 
+## Pure callee composition
+
+**Must:** given a candidate with direct integer-only calls to other defined pure functions,
+when the entire reachable call graph is supported and each input terminates within a shared
+4096-instruction budget and a 64-frame depth limit, then evaluate the calls with independent
+argument/SSA frames and replace the candidate's repeated dynamic calls with the same byte LUT.
+Given an external, indirect, NOINLINE, error-handling, inline-assembly or unsupported callee,
+or a fault or exhausted budget at any depth, leave the original calls and emit no table.
+A source-empty loop header is not a compile-time evaluation candidate.
+
+**Should:** reuse the same purity and integer semantics for every frame, including recursive
+calls, simultaneous phis and switch edges. **Could:** share the evaluator with O0025 after
+reconciling its existing folding semantics. **Won't:** approximate floating-point results or
+serialize wide results using host byte order.
+
 ## Still planned
 
 - Wider integer result types once the IR has a target-independent typed integer
