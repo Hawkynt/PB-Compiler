@@ -61,11 +61,13 @@ public sealed class LoopPhiConstantsTests {
     });
   }
 
-  [TestCase(IrCmpPred.Sle, 3, false)]
-  [TestCase(IrCmpPred.Sgt, 9, true)]
-  [TestCase(IrCmpPred.Sle, 10, null)]
+  [TestCase(IrCmpPred.Sle, 3, true, false)]
+  [TestCase(IrCmpPred.Sgt, 9, true, true)]
+  [TestCase(IrCmpPred.Sle, 10, true, null)]
+  [TestCase(IrCmpPred.Sge, 4, false, false)]
+  [TestCase(IrCmpPred.Slt, 10, false, true)]
   public void Run_GivenAPreLoopComparison_ThenOnlyTheDecidableLatchUseFolds(
-      IrCmpPred predicate, int bound, bool? expected) {
+      IrCmpPred predicate, int bound, bool enterOnTrue, bool? expected) {
     var x = new IrArgument(IrType.I32, 0, "x");
     var fn = new IrFunction("f", IrType.I1, [x]);
     var entry = fn.CreateBlock("entry");
@@ -74,7 +76,7 @@ public sealed class LoopPhiConstantsTests {
     var eb = new IrBuilder(entry);
     var candidate = eb.Cmp(IrCmpPred.Sgt, x, IrBuilder.ConstI32(5));
     var guard = eb.Cmp(predicate, x, IrBuilder.ConstI32(bound));
-    eb.CondBr(guard, loop, exit);
+    eb.CondBr(guard, enterOnTrue ? loop : exit, enterOnTrue ? exit : loop);
     new IrBuilder(loop).CondBr(candidate, loop, exit);
     new IrBuilder(exit).Ret(candidate);
 
@@ -96,6 +98,29 @@ public sealed class LoopPhiConstantsTests {
       Assert.That(((IrBr)loop.Terminator!).Target, Is.SameAs(loop), "nontermination remains observable");
     else
       Assert.That(loop.Successors, Does.Not.Contain(loop));
+  }
+
+  [Test]
+  public void Run_GivenAnAlternativeLoopEntry_ThenTheGuardDoesNotProveTheLatch() {
+    var x = new IrArgument(IrType.I32, 0, "x");
+    var bypass = new IrArgument(IrType.I1, 1, "bypass");
+    var fn = new IrFunction("f", IrType.I1, [x, bypass]);
+    var entry = fn.CreateBlock("entry");
+    var guarded = fn.CreateBlock("guarded");
+    var loop = fn.CreateBlock("loop");
+    var exit = fn.CreateBlock("exit");
+    var eb = new IrBuilder(entry);
+    var candidate = eb.Cmp(IrCmpPred.Sgt, x, IrBuilder.ConstI32(5));
+    eb.CondBr(bypass, loop, guarded);
+    var gb = new IrBuilder(guarded);
+    gb.CondBr(gb.Cmp(IrCmpPred.Sle, x, IrBuilder.ConstI32(3)), loop, exit);
+    new IrBuilder(loop).CondBr(candidate, loop, exit);
+    new IrBuilder(exit).Ret(candidate);
+
+    RangeCheckElim.Run(fn);
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(((IrCondBr)loop.Terminator!).Condition, Is.SameAs(candidate));
   }
 
   [TestCaseSource(nameof(_dialects))]
