@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded provenance, typed storage, location-sensitive runtime writes and target profitability; opaque descriptor layouts remain conservative |
+| **Status** | 🟡 Partial — known-layout descriptor and aggregate reduction implemented; full oracle verification and opaque provenance remain outstanding |
 | **Stage** | Whole-program IR |
 | **Source** | `Ir/Passes/ArgumentStructureReduction.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ArgumentStructureReductionTests.cs`, `PowerBasic.Compiler.Tests/Ir/ArgumentStructureReductionExtensionTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ArgumentStructureReductionTests.cs`, `PowerBasic.Compiler.Tests/Ir/ArgumentStructureReductionExtensionTests.cs`, `PowerBasic.Compiler.Tests/Backend/ArgumentStructureReductionObservableTests.cs` |
 | **Related** | [O0069](O0069-dead-parameter-elimination.md), [O0059](O0059-scalar-replacement.md), [O0161](O0161-function-summaries.md), [O0171](O0171-alias-analysis.md), [O0281](O0281-return-structure-reduction.md), [O0282](O0282-internal-calling-convention.md) |
 
 ## The idea
@@ -39,15 +39,16 @@ compiler control.
 
 `ArgumentStructureReduction` rewrites an internal function signature and all of
 its direct calls together. A pointer formal is eligible when every use that
-survives in the callee is a scalar integer/float load from constant,
-non-overlapping byte regions and the function address has not escaped.
+survives in the callee is a scalar integer/float load (or a pointer load when
+an explicit target layout supplies its width) from constant, non-overlapping byte regions and the function address has not escaped.
 
 Aggregate provenance is reconstructed interprocedurally instead of inferred from
 `ptr` alone:
 
 - direct fixed-size `alloca` and mutable `IrGlobalVariable` arrays with target-independent scalar widths are accepted;
 - constant byte/typed GEPs and range-proven dynamic GEPs preserve the root and reduce the remaining extent;
-- pointer selections and acyclic phi merges of one root, unique local pointer reloads and lossless 64-bit round-trips preserve provenance;
+- pointer selections and acyclic phi merges of one root, local pointer reloads with a unique whole-cell MemorySSA clobber and lossless 64-bit round-trips preserve provenance;
+- nested typed descriptor fields and pointer-array storage are eligible with explicit 16-, 32- or 64-bit target layouts; ambiguous signed indices and ABI-dependent padded strides decline;
 - a forwarded pointer formal is accepted only when the compiler sees every call
   to its owner and every incoming actual recursively resolves to concrete
   aggregate storage;
@@ -65,7 +66,9 @@ entry `llvm.memcpy.p0.p0.i32` into a private `alloca i8, N`. O0280 recognizes
 that exact non-volatile copy-in contract. When the private copy is only read at
 eligible constant field offsets, the caller loads those fields before the call,
 the scalar values become the callee's snapshot, and the entry memcpy/private
-aggregate disappear.
+aggregate disappear. The copy must be in the entry block, dominate all selected
+reads and precede any potentially aliasing write. Earlier writes to fresh,
+in-bounds callee-local storage are harmless.
 
 The full copy size still participates in the provenance/bounds proof: replacing a
 four-byte copy by one two-byte field load does not let an unproven two-byte
@@ -148,7 +151,7 @@ budget that rejects the pieces, then no signature change occurs.
 
 Should: extend provenance only where the IR proves identity, extent and
 address space; keep narrowing or arithmetic integer/pointer casts, explicit segment:offset
-addresses, unknown loads and target-dependent descriptor layouts conservative.
+addresses, unknown loads and descriptor layouts without a concrete width conservative.
 Could: improve precision through richer reaching-definition and range facts.
 Won't: implement writable aggregate return-channel reconstruction here (O0281).
 
@@ -158,18 +161,20 @@ Won't: implement writable aggregate return-channel reconstruction here (O0281).
   phi nodes, unbounded GEPs, narrowing integer casts and explicit segment:offset
   addresses are not evidence of valid ordinary aggregate storage.
 - Other external runtime effects need individual, checked location contracts.
-- Descriptor fields with target-dependent pointer widths and nonconstant field
-  offsets are not promoted. Explicit far pointers are not interchangeable with
+- Descriptor fields with unknown pointer widths and nonconstant field offsets
+  are not promoted. C/LLVM output without an explicit target layout is portable
+  and cannot assume a pointer width. Explicit far pointers are not interchangeable with
   near aggregate arguments; the IR restricts them to direct loads/stores.
 - Writable aggregate fields / return-channel reconstruction belongs to
   [O0281](O0281-return-structure-reduction.md).
-- The full dialect/optimizer oracle matrix still needs validation.
+- The observable test runs both optimizer modes for every dialect admitting TYPE
+  and procedures, against constructed expected output. The full vintage oracle
+  matrix still needs validation; the test does not substitute for that oracle.
 
 ## References and licensing
 
 - [LLVM MemorySSA](https://llvm.org/docs/MemorySSA.html): reaching memory definitions and conservative clobber queries.
 - [LLVM GEP](https://llvm.org/docs/GetElementPtr.html) and [DataLayout](https://llvm.org/docs/doxygen/classllvm_1_1DataLayout.html): typed address offsets depend on the target storage size. These are behavioral references, not reused source code.
-
 
 The implementation is original C# over PB-Compiler's IR. The in-repository
 `IrRangeAnalysis`, `IrEffects`, `IIrCallCostModel`, `TargetCost`, and runtime
