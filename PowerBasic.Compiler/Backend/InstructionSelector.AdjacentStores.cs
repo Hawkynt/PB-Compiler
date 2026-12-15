@@ -78,7 +78,7 @@ public sealed partial class InstructionSelector {
     }
     var packed = size == MRegSize.Dword ? eax : ax;
     this._current.Instructions.Add(new MInstr(MOpcode.Mov, [target, packed],
-      MovEffect(target, packed)));
+      new MInstrEffect([], [1], false, false, false, true)));
     return true;
   }
 
