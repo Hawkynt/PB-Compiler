@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter (extends [O0020](O0020-idiom-replacement.md)) |
+| **Status** | 🟡 Partial — wrapping integer power and affine geometric accumulation |
+| **Stage** | IR middle end and emitter (extends [O0020](O0020-idiom-replacement.md)) |
+| **Source** | `Ir/Passes/RecurrenceClosedForm.Geometric.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Ir/WiderAlgorithmicIdiomTests.cs` |
 | **Related** | [O0020](O0020-idiom-replacement.md), [O0026](O0026-auto-vectorization.md), [O0030](O0030-induction-variable-strength-reduction.md) |
 
 ## The idea
@@ -34,7 +36,13 @@ NEXT
 
 ## Today
 
-A real O(n²) bubble sort — roughly half a million compares.
+The bubble-sort example remains a real O(n²) loop. Integer affine accumulation
+is recognized in SSA, where the operations already have wrapping semantics;
+source expressions that still lower to floating-point or checked operations
+are not assumed to wrap. A closed recurrence leaves any remaining observable
+loop work intact; otherwise the existing dead-loop pass can delete the loop.
+Other catalog entries remain open; the narrower static search, byte fill and
+string builder passes live under their own optimization entries.
 
 ## Planned
 
