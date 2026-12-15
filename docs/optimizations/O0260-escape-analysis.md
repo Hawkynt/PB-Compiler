@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned as a shared analysis (ad-hoc escape tests exist in [O0011](O0011-literal-overlap-pooling.md), [O0015](O0015-udt-zero-cost.md), [O0023](O0023-dead-global-elimination.md)) |
+| **Status** | ✅ Implemented — shared conservative IR reference-capture analysis |
 | **Stage** | Analysis infrastructure |
+| **Source** | `Ir/Analysis/IrEscapeAnalysis.cs`, `IrPointerEscapeAnalysis.cs`, `IrModuleAnalyses.Escape`; verified by `EscapeAnalysisTests` |
+
 | **Related** | [O0059](O0059-scalar-replacement.md), [O0161](O0161-function-summaries.md), [O0286](O0286-allocation-elimination.md), [O0171](O0171-alias-analysis.md) |
 | **Split from** | [O0161](O0161-function-summaries.md) |
 
@@ -32,10 +34,9 @@ END SUB
 
 ## What it needs
 
-- One reflective walk over the body (the instrument
-  [O0022](O0022-dead-procedure-elimination.md) already uses) computing a
-  per-value escape state, plus the callee summaries
-  ([O0161](O0161-function-summaries.md)) to decide what a BYREF pass really does.
+- A shared IR use-list walk and per-formal capture summaries, complementing
+  [O0161](O0161-function-summaries.md). Direct forwarding edges propagate
+  capture backwards to a fixed point, including recursion.
 - PB's escape surface is **small and explicit** — `VARPTR`/`VARSEG`/`STRPTR`,
   BYREF, `DIM … AT`, `FIELD`, file `GET`/`PUT`, inline asm, external calls —
   which is what makes the analysis tractable here.
@@ -44,7 +45,7 @@ END SUB
 
 **Must:** provide a read-only, cached module analysis, `IrModuleAnalyses.Escape`,
 with `ParameterDoesNotEscape(function, index)` and `DoesNotEscape(value)`.
-The latter answers whether a procedure-local pointer SSA value's explicit uses
+The latter answers whether a procedure-local alloca or pointer-returning call result's explicit uses (or a formal parameter's uses)
 can expose its reference beyond the procedure; it does not establish unique
 ownership, freshness, absence of aliases, or absence of reads/writes. This
 covers frame storage (including fixed arrays and TYPE fields) and pointer SSA
@@ -58,7 +59,7 @@ handles (including strings and dynamic arrays).
   point. A callee may still read or write through its parameter.
 - Given an unknown, external or indirect callee, pointer-as-value store (even
   into a local cell), return, address-to-integer conversion, opaque use, or
-  inline assembly/error handler, then the proof fails closed. Global, detached,
+  inline assembly/error handler, then the proof fails closed. Global, loaded, arbitrary derived, detached,
   and foreign roots are not procedure-local values.
 - Given a checked declaration of the runtime's borrowed string length query,
   then its handle is not captured; no general purity-to-no-capture inference
@@ -75,7 +76,9 @@ ownership and mod/ref obligations are established.
 **Won't:** rewrite IR, change generated output, infer arbitrary memory-stored
 aliases, infer freshness of returned handles, or treat a pointer comparison,
 phi/select, unmodeled intrinsic or external signature as proof of non-capture.
-No new dependencies.
+No new dependencies. The analysis is deliberately read-only; existing strict
+memory-observer clients retain their original contract. The dialect regression
+checks unchanged IR and exact emulator output in both optimizer modes.
 
 Reference concepts: [LLVM pointer capture](https://llvm.org/docs/LangRef.html#pointer-capture)
 and [Choi et al., Escape Analysis for Java](https://research.ibm.com/publications/escape-analysis-for-java)
