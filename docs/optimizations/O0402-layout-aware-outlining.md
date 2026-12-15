@@ -65,7 +65,12 @@ region, or pull it in, according to what makes the hot region fit.
   Visit eligible terminal cold candidates deterministically, compiling one
   trial at a time. After each accepted trial, use its actual layout as the
   next baseline; reject a trial that invalidates an earlier accepted fit.
-  Keep a bounded trial budget. If the unoutlined baseline cannot be compiled,
+  If the measured shortened caller is small enough but relaxation moved its
+  entry out of a fitting phase, allow one placement retry with at most 15
+  NOPs before a source procedure's entry. Only retry if the original caller
+  exceeded the boundary even when aligned. The padding is outside the callable
+  body; accept only after measuring the new final layout. Count this retry
+  against the same bounded trial budget. If the unoutlined baseline cannot be compiled,
   retry the established O0275 path. No speculative state or diagnostic may
   escape a discarded trial.
 - Keep linked units, hosted targets, CPUs without a modeled instruction
