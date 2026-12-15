@@ -218,4 +218,57 @@ public sealed class PlanarGraphicsDosBoxTests {
       """;
     Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 3, 4, 0, 9, 9, -1, -1, -1, -1 }));
   }
+
+  [TestCase(7, 319, false)]
+  [TestCase(8, 639, true)]
+  [TestCase(9, 639, false)]
+  [TestCase(12, 639, true)]
+  [TestCase(13, 319, false)]
+  [TestCase(13, 319, true)]
+  public void GetPut_GivenAnInvalidRectangleOrHeader_WhenResumed_ThenReportsErrorBeforeWriting(
+      int mode, int right, bool isOptimized) {
+    var source = $"""
+      SCREEN {mode}
+      DIM s%(100)
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      ON ERROR RESUME NEXT
+      s%(0)=123
+      GET (-1,0)-(1,0),s%(0)
+      PRINT #1,ERR;s%(0)
+      ERRCLEAR
+      PSET (5,5),1
+      PSET (6,5),2
+      GET (5,5)-(6,5),s%(0)
+      PSET ({right},2),3
+      PUT ({right},2),s%(0),PSET
+      PRINT #1,ERR;POINT({right},2)
+      ERRCLEAR
+      s%(0)=0
+      PUT (5,5),s%(0),PSET
+      PRINT #1,ERR;POINT(5,5)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 5, 123, 5, 3, 5, 1 }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Put_GivenAPackedWidthNotDivisibleByEight_ThenRejectsTheHeader(bool isOptimized) {
+    const string source = """
+      SCREEN 13
+      DIM s%(10)
+      s%(0)=9
+      s%(1)=1
+      s%(2)=7
+      PSET (5,5),3
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      ON ERROR RESUME NEXT
+      PUT (5,5),s%(0),PSET
+      PRINT #1,ERR;POINT(5,5)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 5, 3 }));
+  }
 }
