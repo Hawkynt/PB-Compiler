@@ -292,6 +292,7 @@ public static class IrMiddleEndPipeline {
       foreach (var function in module.Functions)
         if (!function.IsDeclaration)
           Mem2Reg.Run(function);
+      ParallelPrefixScan.RunHosted(module);
       ParallelLoopVersioning.Run(module);
     }
 
