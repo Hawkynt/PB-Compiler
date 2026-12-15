@@ -310,16 +310,23 @@ public sealed class BackendRuntimeCallTests {
   public void Select_GivenAStringConstant_ThenBuildsTheHandleThroughRtStrmem() {
     // rt_str_const(ptr,len) -> a string handle; the runtime spells it rt_strmem and wants the bytes
     // as DS:SI with the length in CX, which is why the segment preset exists
-    var m = Select("""
-      FUNCTION Tagged%
-        DIM s AS STRING
-        s = "ab"
-        Tagged% = 1
-      END FUNCTION
+    // Exercise instruction selection directly: O0286 removes an unused literal's allocation
+    // and release in the optimized pipeline, so that source no longer tests this ABI.
+    var module = new IrModule("t");
+    var literal = module.AddStringConstant(new byte[] { 97, 98 });
+    var allocate = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var free = module.AddFunction(new IrFunction("rt_str_free", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0)]));
+    var fn = module.AddFunction(new IrFunction("Tagged", IrType.Void));
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    var handle = builder.Call(IrType.Ptr, allocate, literal, IrBuilder.ConstI32(2));
+    builder.Call(IrType.Void, free, handle);
+    builder.Ret();
 
-      PRINT Tagged%
-      """, "Tagged");
-
+    var selected = InstructionSelector.TrySelect(fn, out var reason);
+    Assert.That(selected, Is.Not.Null, reason);
+    var m = selected!;
     var call = m.AllInstructions.First(i => i.Opcode == MOpcode.Call);
     Assert.That(((MOperand.LabelRef)call.Operands[0]).Name, Is.EqualTo("rt_strmem"));
     var preset = m.AllInstructions.TakeWhile(i => i != call)
