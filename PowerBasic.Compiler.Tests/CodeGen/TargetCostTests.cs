@@ -194,4 +194,17 @@ public sealed class TargetCostTests {
     Assert.That(Cost(CpuTier.I80486, CostObjective.Size).AlignHotLoops, Is.False);
     Assert.That(Cost(CpuTier.I80486, CostObjective.Balanced).AlignHotLoops, Is.False);
   }
+
+  [Test]
+  public void LoopTileSize_GivenCacheBudgetAndElementWidths_ThenFitsTheTarget() {
+    Assert.Multiple(() => {
+      Assert.That(Cost(CpuTier.I80386, CostObjective.Speed).LoopTileSize(4), Is.Zero);
+      Assert.That(Cost(CpuTier.I80486, CostObjective.Speed).LoopTileSize(4), Is.EqualTo(16));
+      Assert.That(Cost(CpuTier.I80486, CostObjective.Speed).LoopTileSize(2), Is.EqualTo(32));
+      Assert.That(Cost(CpuTier.P6, CostObjective.Speed).LoopTileSize(4), Is.EqualTo(32));
+      Assert.That(Cost(CpuTier.P6, CostObjective.Size).LoopTileSize(4), Is.Zero);
+      Assert.That(Cost(CpuTier.P6, CostObjective.Speed).LoopTileSize(0), Is.Zero);
+      Assert.That(Cost(CpuTier.P6, CostObjective.Speed).LoopTileSize(int.MaxValue), Is.Zero);
+    });
+  }
 }
