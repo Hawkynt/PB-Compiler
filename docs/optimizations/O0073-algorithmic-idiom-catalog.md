@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — wrapping integer power and affine geometric accumulation |
-| **Stage** | IR middle end and emitter (extends [O0020](O0020-idiom-replacement.md)) |
-| **Source** | `Ir/Passes/RecurrenceClosedForm.Geometric.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
-| **Tests** | `PowerBasic.Compiler.Tests/Ir/WiderAlgorithmicIdiomTests.cs` |
+| **Status** | 🟡 Partial — conservative recognizers for all five families; broader shapes and oracle verification outstanding |
+| **Stage** | Emitter (extends [O0020](O0020-idiom-replacement.md)) |
+| **Source** | `Ir/Passes/RecurrenceClosedForm.Geometric.cs`, `IfConversion.ExtremaScans.cs`, `BubbleSortRecognition.cs`, `StaticSearchRecognition.Runtime.cs`, `StringCapacityHoisting.CharacterFill.cs`, `IrMiddleEndPipeline.cs` |
+| **Tests** | `WiderAlgorithmicIdiomTests`, `ExtremaScanTests`, `BubbleSortIdiomTests`, `StaticDispatchOptimizationTests`, `CharacterFillIdiomTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0020](O0020-idiom-replacement.md), [O0026](O0026-auto-vectorization.md), [O0030](O0030-induction-variable-strength-reduction.md) |
 
 ## The idea
@@ -14,7 +14,7 @@
 body, constant fill, arithmetic series, array copy). The catalog can grow, and
 each addition replaces a loop with something the runtime already does better:
 
-| Idiom | Would become |
+| Idiom | Replacement |
 |---|---|
 | MIN/MAX scan `IF a(i) > m THEN m = a(i)` | a tight scan with the element pointer and accumulator resident, no reload |
 | bubble/insertion sort shapes | `ARRAY SORT` (already a verified runtime primitive) |
@@ -34,24 +34,16 @@ FOR i% = 0 TO 998
 NEXT
 ```
 
-## Today
+## Implemented shapes
 
-The bubble-sort example remains a real O(n²) loop. Integer affine accumulation
-is recognized in SSA, where the operations already have wrapping semantics;
-source expressions that still lower to floating-point or checked operations
-are not assumed to wrap. A closed recurrence leaves any remaining observable
-loop work intact; otherwise the existing dead-loop pass can delete the loop.
-Other catalog entries remain open; the narrower static search, byte fill and
-string builder passes live under their own optimization entries.
-
-## Planned
-
-```asm
-    ; the recognized shape lowers to the runtime primitive
-    lea     bx, [a]
-    mov     cx, 03E8h
-    call    rt_array_sort
-```
+The SPEED pipeline recognizes wrapping affine integer recurrences, empty-branch
+integer extrema reductions, complete static word-array bubble and adjacent-swap
+insertion sorts, first-match static word-array searches, and invariant CHR$
+recurrences starting from an empty string. Numeric sorts and searches use the
+existing ARRAY SORT/SCAN runtime parameter block. Constant-table dispatch also
+preserves the first index of duplicate keys. Noncanonical or unproved shapes
+are retained. The examples describe accepted semantic shapes; source lowering
+must still expose those shapes to the recognizers.
 
 ## Equivalent BASIC
 
@@ -81,9 +73,10 @@ ARRAY SORT a%(0)
   by composition modulo the integer width, not division by `k - 1`.
 - **Must:** decline checked arithmetic, floating point, early exits, nonconstant
   coefficients, hidden control flow and ambiguous exit values.
-- **Should:** recognize the remaining scan, sort, search and string-fill idioms
-  only where their full observable state can be preserved.
-- **Could:** generalize to other element widths and equivalent loop shapes.
+- **Must:** recognize the conservative scan, sort, search and string-fill shapes
+  specified below only where their observable state can be preserved.
+- **Could:** generalize to other element widths and equivalent loop shapes,
+  including shift-and-insert sorting and loop-varying character fills.
 - **Won't:** substitute an array primitive solely on syntactic similarity.
 
 ### Observable scenarios
@@ -163,3 +156,11 @@ counter and all externally observable non-string state as before. Decline
 nonempty initial values, variant codes, ambiguous ownership, source-empty
 delays, hidden control flow and all other effects. As with O0353, allocation
 pressure changes; equivalence under resource exhaustion is not established.
+
+## Validation
+
+The recognizer fixtures assert successful rewrites and conservative declines.
+The dialect differential fixture compiles and executes a portable BASIC idiom
+program with SPEED optimization and without optimization in every dialect.
+This compares the compiler against its own plain build, not vintage oracle
+binaries; the latter and resource-exhaustion equivalence remain unverified.
