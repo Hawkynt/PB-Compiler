@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — constant-progression searches over immutable 8/16-bit integer tables and raw fixed-width records; native target-aware dispatch selection |
+| **Status** | 🟡 Partial — constant-progression searches over immutable 8/16-bit integer tables, raw fixed-width records and borrowed string views; native target-aware dispatch selection |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/StaticSearchRecognition.cs`, `Ir/Passes/ReadOnlyGlobals.cs`, `CodeGen/TargetCost.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
-| **Verified by** | `StaticDispatchOptimizationTests`, `FixedRecordSearchRecognitionTests`, `PerfectHashStaticSearchTests` (CI verification pending) |
+| **Verified by** | `StaticDispatchOptimizationTests`, `FixedRecordSearchRecognitionTests`, `StringSearchRecognitionTests`, `PerfectHashStaticSearchTests` (CI verification pending) |
 | **Related** | [O0073](O0073-algorithmic-idiom-catalog.md), [O0098](O0098-balanced-decision-tree.md), [O0335](O0335-perfect-hash-data.md) |
 
 ## The idea
@@ -40,6 +40,14 @@ Fixed-width raw records use the existing non-consuming `rt_mem_compare` ABI;
 the tree compares the invariant key against constant record addresses using
 unsigned lexicographic byte ordering and preserves the original record index.
 Each tree node calls the comparator only once and reuses its signed result.
+
+Packed literal string tables can be searched through non-consuming O0297 views.
+The literal allocation and its common-exit release stay at their original
+positions; each decision node substitutes a constant 1-based slice start.
+Both three-way and equality-only view calls are recognized, with the latter
+using the existing three-way ABI in the tree. The invariant key may have a
+different length: comparison uses lexicographic bytes followed by length.
+The literal handle must not escape or have any other users.
 
 When native target costs are available, small loops can be kept, dense or
 collision-free word sets can use the existing switch selector, and remaining
@@ -80,7 +88,7 @@ phi or a direct return.
 - **Should:** recognize fixed-width raw record searches using the existing non-consuming `rt_mem_compare` contract. The initialized byte buffer must be a whole number of records; the index is multiplied by the record width without wrapping. The visited records must be strictly ordered by unsigned byte lexicographic comparison (ascending or descending); the key address must be loop invariant. Reuse the comparison result for the equality and ordering tests at each node.
 - **Should:** when the native x86 target cost is known, retain the original loop below the target's search break-even, delegate dense or low-bit perfect-hash candidates to `IrSwitch`, and otherwise use a balanced tree for ordered keys. Use the existing dispatch feasibility rules, not a second hash algorithm. The fetch-bound tiers keep a higher threshold than cached/predicted tiers; the cost model is a conservative heuristic, not measured cycle counts. The target-neutral entry retains its historical behavior.
 - **Could:** consider wider packed scalar keys when their representation and lowering are proven.
-- **Should:** recognize fixed-width slices of a packed immutable literal string through the non-consuming three-way `rt_str_compare_view` ABI (O0297). The literal is allocated once in the preheader and released at the existing common exit; all other uses of its handle are forbidden. The 1-based slice start must be exactly `1 + index * width` with in-bounds slices. The other view's handle, start and length must be loop invariant. Reorder comparisons only, never allocations or releases.
+- **Should:** recognize fixed-width slices of a packed immutable literal string through the non-consuming `rt_str_compare_view` or `rt_str_compare_eq_view` ABI (O0297), using the three-way comparator in the tree. The literal is allocated once in the preheader and released at the existing common exit; all other uses of its handle are forbidden. The 1-based slice start must be exactly `1 + index * width` with in-bounds slices. The other view's handle, start and length must be loop invariant. Reorder comparisons only, never allocations or releases.
 - **Won't:** infer string-handle ordering or ignore runtime ownership effects from a raw pointer comparison.
 
 Given a sorted immutable table and a constant in-bounds progression, when SPEED recognition replaces the scan, then hits return the original index, misses retain the original failure value, and the replacement has no search loop (integer keys need no table load; raw records use bounded comparisons). Given an out-of-bounds or wrapping progression, a mutable table, or an externally used deleted value, the original CFG must be retained.
@@ -89,6 +97,6 @@ Reference: [NIST DADS, binary search](https://xlinux.nist.gov/dads/HTML/binarySe
 
 ## Still planned
 
-- Dynamic string-handle searches. The existing string compare consumes its operands; eliminating or moving those calls requires a separate lifetime and allocation/error proof. Raw fixed-record equality is supported only when lowered to the non-consuming memory comparator.
+- Arbitrary owned dynamic-string comparisons and mutable string arrays. The consuming comparator remains unchanged when ownership, allocation/error behavior, and immutable ordering cannot be proved. Non-consuming packed-literal view and raw fixed-record searches are implemented.
 - Additional non-constant or full-range unsigned induction progressions and runtime-initialized tables not covered by the exact counted-loop proof.
 - Execution/oracle parity across all dialects and both optimizer modes; the constructed IR tests cover recognized shapes and hit/miss behavior but do not establish corpus-wide equivalence.
