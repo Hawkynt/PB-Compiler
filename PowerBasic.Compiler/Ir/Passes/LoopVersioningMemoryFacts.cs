@@ -53,7 +53,8 @@ public static class LoopVersioningMemoryFacts {
         && (pair.Key is not IrPhi phi || pair.Value.Incoming!.SequenceEqual(phi.IncomingBlocks)));
   }
 
-  private sealed record Facts(Scope Scope, IrValue Pointer, IrType Type, int Alignment, int Group, Snapshot Address);
+  private sealed record Facts(Scope Scope, IrBasicBlock Block, IrValue Pointer, IrType Type,
+    int Alignment, int Group, Snapshot Address);
 
   private static readonly ConditionalWeakTable<IrInstruction, Facts> _facts = new();
 
@@ -66,6 +67,7 @@ public static class LoopVersioningMemoryFacts {
   private static Facts? ValidFacts(IrInstruction instruction, IrDominators? dominators) {
     if (!_facts.TryGetValue(instruction, out var facts)
         || instruction.Parent is not { } block
+        || !ReferenceEquals(block, facts.Block)
         || Access(instruction) is not { } access
         || !ReferenceEquals(access.Pointer, facts.Pointer)
         || !access.Type.Equals(facts.Type)
@@ -101,6 +103,7 @@ public static class LoopVersioningMemoryFacts {
   internal static void Set(IrInstruction instruction, Scope scope, int group, int alignment) {
     if (Access(instruction) is not { } access)
       throw new ArgumentException("expected a memory access", nameof(instruction));
-    _facts.Add(instruction, new(scope, access.Pointer, access.Type, alignment, group, new Snapshot([access.Pointer])));
+    _facts.Add(instruction, new(scope, instruction.Parent!, access.Pointer, access.Type, alignment, group,
+      new Snapshot([access.Pointer])));
   }
 }
