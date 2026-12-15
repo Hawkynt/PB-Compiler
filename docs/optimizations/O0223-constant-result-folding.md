@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — results known bits settle fold (`(n * 4) AND 3` is 0); results only a congruence settles (`(n * 10) MOD 5`) are not modelled |
+| **Status** | ✅ Implemented — known-bit and overflow-safe congruence result folding |
 | **Stage** | IR middle end |
-| **Verified by** | `KnownBitsSimplifyTests.Fold_GivenAMaskSelectingOnlyKnownZeroBits_ThenTheAndIsZero`; `FlatTargetRuntimeTests` (`known-bits`, held to DOS) |
-| **Source** | `Ir/Passes/KnownBitsSimplify.cs`; `Ir/Analysis/IrKnownBitsAnalysis.cs` (the low zero bits of sums, products and shifts) |
+| **Verified by** | `KnownBitsSimplifyTests.Fold_GivenAMaskSelectingOnlyKnownZeroBits_ThenTheAndIsZero`; `FlatTargetRuntimeTests` (`known-bits`, held to DOS); `FactProvenRemainderTests`; `BackendDialectDifferentialTests.Run_GivenFactProvenRemainders_ThenBothModesPrintTheSameBytes` |
+| **Source** | `Ir/Passes/KnownBitsSimplify.cs`; `Ir/Analysis/IrKnownBitsAnalysis.cs`; `Ir/Analysis/IrCongruenceAnalysis.cs`; `Ir/Analysis/IrRangeAnalysis.cs` |
 | **Gate** | `--optimize` |
 | **Split from** | [O0016](O0016-value-fact-analysis.md) |
 
@@ -27,6 +27,7 @@ and no bit pattern can see that a multiple of ten is also a multiple of five.
 
 ```basic
 DIM x%, a%, b%
+INPUT x%
 a% = (x% * 4) AND 3          ' always 0
 b% = ((x% AND 255) * 10) MOD 5  ' always 0, even with overflow checks off
 ```
