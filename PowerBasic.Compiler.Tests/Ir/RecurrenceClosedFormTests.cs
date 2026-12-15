@@ -118,6 +118,7 @@ public sealed class RecurrenceClosedFormTests {
   [TestCase(100, 1, -3, 5, 1722, -2)]
   [TestCase(1, 400, 1, 0, 14664, 401)]
   [TestCase(-100, -1, 1, 0, -5050, 0)]
+  [TestCase(32760, 32765, 10, 0, 32762, 32766)]
   public void Series_GivenConstantTripCount_ThenSumAndCounterFold(
       int first, int last, int step, int seed, int expected, int finalCounter) {
     var fn = new IrFunction("f", IrType.I16);
@@ -130,7 +131,9 @@ public sealed class RecurrenceClosedFormTests {
     var s = head.AppendPhi(new IrPhi(IrType.I16));
     var pred = step > 0 ? IrCmpPred.Sle : IrCmpPred.Sge;
     head.Append(new IrCondBr(head.Append(new IrCmp(pred, i, new IrConstantInt(IrType.I16, last))), body, exit));
-    var nextS = body.Append(new IrBinary(IrBinaryOp.Add, s, i));
+    var nextS = body.Append(step < 0
+      ? new IrBinary(IrBinaryOp.Add, i, s)
+      : new IrBinary(IrBinaryOp.Add, s, i));
     var nextI = body.Append(new IrBinary(IrBinaryOp.Add, i, new IrConstantInt(IrType.I16, step)));
     body.Append(new IrBr(head));
     i.AddIncoming(new IrConstantInt(IrType.I16, first), entry);
@@ -177,6 +180,41 @@ public sealed class RecurrenceClosedFormTests {
       FOR i = 1 TO 100
         t = t + i
         {observation}
+      NEXT i
+      PRINT t
+      """);
+
+    Assert.That(RecurrenceClosedForm.Run(fn, foldSeries: true), Is.Zero);
+  }
+
+  [TestCase("$ERROR OVERFLOW ON", "1", "400")]
+  [TestCase("$ERROR NUMERIC ON", "32760", "32767")]
+  public void Series_GivenArmedArithmeticChecks_ThenItIsLeftAlone(string directive, string first, string last) {
+    var fn = Lowered($"""
+      {directive}
+      DIM i AS INTEGER
+      DIM t AS INTEGER
+      t = 0
+      FOR i = {first} TO {last}
+        t = t + i
+      NEXT i
+      PRINT t
+      """);
+
+    Assert.That(RecurrenceClosedForm.Run(fn, foldSeries: true), Is.Zero);
+    Assert.That(DeadLoopElimination.Run(fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Series_GivenRuntimeBound_ThenItIsLeftAlone() {
+    var fn = Lowered("""
+      DIM i AS INTEGER
+      DIM t AS INTEGER
+      DIM n AS INTEGER
+      INPUT n
+      FOR i = 1 TO n
+        t = t + i
       NEXT i
       PRINT t
       """);
