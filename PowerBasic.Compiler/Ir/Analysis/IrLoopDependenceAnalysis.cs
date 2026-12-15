@@ -183,6 +183,23 @@ public static class IrLoopDependenceAnalysis {
     return true;
   }
 
+  /// <summary>Proves a unit-stride read of ordinary near storage over the entire counted loop.</summary>
+  internal static bool TryContiguousRead(IrFunction fn, CountedLoop loop, IrLoad load,
+      out IrValue root, out long offset) {
+    root = null!;
+    offset = 0;
+    if (load.IsDeviceRead || load.Pointer.Type.IsFarPointer
+        || !TryInduction(loop, out var start, out var step)
+        || !TryAddress(loop, new(load, load.Pointer, load.Type, false), start, step, out var address)
+        || address.Stride != address.Bytes || address.Root.Type.IsFarPointer
+        || !IsWithinStorage(fn, address, loop.Trips)
+        || address.Constant + (Int128)address.Bytes * loop.Trips > ushort.MaxValue + 1L)
+      return false;
+    root = address.Root;
+    offset = address.Constant;
+    return true;
+  }
+
   private static bool IsWithinStorage(IrFunction fn, AffineAddress address, long trips) {
     var (type, count) = address.Root switch {
       IrAlloca slot when ReferenceEquals(slot.Parent, fn.Entry) => (slot.Allocated, slot.Count),
