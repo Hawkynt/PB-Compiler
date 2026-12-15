@@ -198,7 +198,7 @@ public static class IrLoopDependenceAnalysis {
     var root = access.Pointer;
     var total = new Affine(0, 0);
     while (root is IrGep gep) {
-      if (!TryAffine(loop, gep.ByteOffset, start, step, _MAX_AFFINE_DEPTH, out var displacement))
+      if (!TryAffine(loop.Counter, loop.Trips, gep.ByteOffset, start, step, _MAX_AFFINE_DEPTH, out var displacement))
         return false;
       if (gep.ElementType is { } elementType) {
         if (IrAliasAnalysis.StorageBytes(elementType) is not { } elementBytes
@@ -219,29 +219,41 @@ public static class IrLoopDependenceAnalysis {
     return true;
   }
 
-  private static bool TryAffine(CountedLoop loop, IrValue value, long start, long step, int depth, out Affine affine) {
+  // Consumers of an affine address need the actual byte stride, not just the absence of a dependence.
+  internal static bool TryAffineOffset(IrPhi counter, IrValue value, long start, long trips,
+      out long first, out long stride) {
+    first = stride = 0;
+    if (!TryAffine(counter, trips, value, start, 1, _MAX_AFFINE_DEPTH, out var affine))
+      return false;
+    first = affine.Constant;
+    stride = affine.Stride;
+    return true;
+  }
+
+  private static bool TryAffine(IrPhi counter, long trips, IrValue value, long start, long step,
+      int depth, out Affine affine) {
     affine = default;
     if (depth <= 0 || !value.Type.IsInteger || !value.Type.Signed)
       return false;
 
-    if (ReferenceEquals(value, loop.Counter)) {
+    if (ReferenceEquals(value, counter)) {
       affine = new(step, start);
-      return Fits(affine, value.Type, loop.Trips);
+      return Fits(affine, value.Type, trips);
     }
 
     if (value is IrConstantInt constant) {
       affine = new(0, Signed(constant));
-      return Fits(affine, value.Type, loop.Trips);
+      return Fits(affine, value.Type, trips);
     }
 
     if (value is IrCast cast) {
-      if (!TryAffine(loop, cast.Value, start, step, depth - 1, out var source))
+      if (!TryAffine(counter, trips, cast.Value, start, step, depth - 1, out var source))
         return false;
       switch (cast.Op) {
         case IrCastOp.SExt when cast.Value.Type.Signed:
           affine = source;
-          return Fits(affine, cast.Type, loop.Trips);
-        case IrCastOp.Trunc when cast.Type.Signed && Fits(source, cast.Type, loop.Trips):
+          return Fits(affine, cast.Type, trips);
+        case IrCastOp.Trunc when cast.Type.Signed && Fits(source, cast.Type, trips):
           affine = source;                         // the truncation provably changes no bit
           return true;
         default:
@@ -250,8 +262,8 @@ public static class IrLoopDependenceAnalysis {
     }
 
     if (value is not IrBinary binary
-        || !TryAffine(loop, binary.Lhs, start, step, depth - 1, out var left)
-        || !TryAffine(loop, binary.Rhs, start, step, depth - 1, out var right))
+        || !TryAffine(counter, trips, binary.Lhs, start, step, depth - 1, out var left)
+        || !TryAffine(counter, trips, binary.Rhs, start, step, depth - 1, out var right))
       return false;
 
     switch (binary.Op) {
@@ -279,7 +291,7 @@ public static class IrLoopDependenceAnalysis {
         return false;                              // non-affine or interpretation-changing operation
     }
 
-    return Fits(affine, binary.Type, loop.Trips);
+    return Fits(affine, binary.Type, trips);
   }
 
   /// <summary>
