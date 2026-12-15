@@ -848,6 +848,7 @@ internal static class RuntimeAbi {
     ["rt_line_fill"] = new("rt_linefill", [], _callerSaved),
     ["rt_circle"] = new("rt_circle", [], _callerSaved),
     ["rt_arc"] = new("rt_arc", [], _callerSaved),
+    ["rt_arc_default"] = new("rt_arc_default", [], _callerSaved),
 
     // "RND(a, z): DX:AX=lower, CX:BX=upper -> DX:AX = lower + trunc(rnd * (upper-lower+1))"
     ["rt_rnd_range"] = new("rt_rndrange",

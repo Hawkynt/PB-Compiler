@@ -1881,14 +1881,18 @@ public sealed partial class IrLowering {
         this._b.Store(circle.Color is { } circleColour ? this.GraphicsWord(circleColour)
             : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16)),
           this.RuntimeCell("rt_gcolor", IrType.I16));
-        if (circle.Start is null && circle.End is null && circle.Aspect is null) {
+        var dialect = this._model.EffectiveDialect;
+        var defaultAspect = circle.Aspect is null && dialect.Family() == DialectFamily.Microsoft
+          && dialect >= Dialect.Qb40;
+        if (!defaultAspect && circle.Start is null && circle.End is null && circle.Aspect is null) {
           this._b.Call(IrType.Void, this.RuntimeFn("rt_circle", IrType.Void));
           break;
         }
         this.GraphicsAngle(circle.Start, "rt_gastart", 0.0);
         this.GraphicsAngle(circle.End, "rt_gaend", Math.PI * 2);
-        this.GraphicsAngle(circle.Aspect, "rt_gaspect", 1.0);
-        this._b.Call(IrType.Void, this.RuntimeFn("rt_arc", IrType.Void));
+        if (!defaultAspect)
+          this.GraphicsAngle(circle.Aspect, "rt_gaspect", 1.0);
+        this._b.Call(IrType.Void, this.RuntimeFn(defaultAspect ? "rt_arc_default" : "rt_arc", IrType.Void));
         break;
       }
       // Both literal and computed DRAW operands are owned strings. Runtime interpretation and static

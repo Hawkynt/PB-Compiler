@@ -139,6 +139,27 @@ public sealed partial class DosRuntime {
     asm.Fistp(Mem.Word(asm.Lbl("rt_gay")));
     asm.Ret();
 
+    // Microsoft BASIC's omitted aspect compensates for nonsquare pixels
+    // on a 4:3 monitor: 4 * height / (3 * width). Query the live mode,
+    // since a SCREEN statement (or inline assembly) may have changed it.
+    asm.MarkLabel("rt_arc_default");
+    asm.Push(Reg.AX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DX);
+    EmitGraphicsDimensions(asm);
+    asm.Shl(Reg.DX, 2);
+    asm.Mov(Reg.AX, Reg.CX);
+    asm.Shl(Reg.CX, 1);
+    asm.Add(Reg.CX, Reg.AX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_arc_ratio_num")), Reg.DX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_arc_ratio_den")), Reg.CX);
+    asm.Fild(Mem.Word(asm.Lbl("rt_arc_ratio_num")));
+    asm.Fidiv(Mem.Word(asm.Lbl("rt_arc_ratio_den")));
+    asm.Fstp(Mem.Qword(asm.Lbl("rt_gaspect")));
+    asm.Pop(Reg.DX);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.AX);
+
     this.Arc = asm.MarkLabel("rt_arc");
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
@@ -442,7 +463,7 @@ public sealed partial class DosRuntime {
       asm.MarkLabel(cell);
       asm.Db(0);
     }
-    foreach (var cell in new[] { "rt_gax", "rt_gay" }) {
+    foreach (var cell in new[] { "rt_gax", "rt_gay", "rt_arc_ratio_num", "rt_arc_ratio_den" }) {
       asm.MarkLabel(cell);
       asm.Dw(0);
     }
