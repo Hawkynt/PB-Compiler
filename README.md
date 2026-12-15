@@ -440,10 +440,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 176 | 83 | 151 | 410 |
+| O — optimization passes | 175 | 83 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **188** | **84** | **152** | **424** |
+| **all** | **187** | **84** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -623,7 +623,7 @@ next free number rather than displacing anything.
 | ✅ | [O0165](docs/optimizations/O0165-readonly-global-propagation.md) | Read-only global propagation | A global with one constant initializer and no writes is a compile-time constant. |
 | ✅ | [O0166](docs/optimizations/O0166-dead-call-result-elimination.md) | Dead call results | A pure call whose result nobody uses is removed, arguments and all. |
 | ⬜ | [O0167](docs/optimizations/O0167-tail-call-fact-propagation.md) | Tail-call fact propagation | Facts flow into a tail call, and the resulting loop is optimized as a loop. |
-| ✅ | [O0168](docs/optimizations/O0168-recursive-argument-evolution.md) | Recursive argument evolution | Recognize `n-1`, `acc+n`, `ptr+stride` recurrences and their depth bounds. |
+| ⬜ | [O0168](docs/optimizations/O0168-recursive-argument-evolution.md) | Recursive argument evolution | Recognize `n-1`, `acc+n`, `ptr+stride` recurrences and their depth bounds. |
 | ⬜ | [O0169](docs/optimizations/O0169-returned-condition-propagation.md) | Returned conditions | A Boolean-returning function leaves its answer in the flags instead of materializing −1/0. |
 | ⬜ | [O0170](docs/optimizations/O0170-leaf-register-save-elision.md) | Leaf save/restore elision | Do not save callee-stable registers the selected code demonstrably never writes. |
 | 🟡 | [O0171](docs/optimizations/O0171-alias-analysis.md) | Alias analysis | One oracle over storage kinds, types and allocation sites — PB's aliasing entry points are few and explicit. |

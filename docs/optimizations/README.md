@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 174 | 84 | 152 | 410 |
+| O — optimization passes | 173 | 84 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **186** | **85** | **153** | **424** |
+| **all** | **185** | **85** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -235,7 +235,7 @@ Conventions used on every page:
 | ⬜ | [O0165](O0165-readonly-global-propagation.md) | Read-only global propagation |
 | ✅ | [O0166](O0166-dead-call-result-elimination.md) | Dead call results |
 | ⬜ | [O0167](O0167-tail-call-fact-propagation.md) | Tail-call fact propagation |
-| ✅ | [O0168](O0168-recursive-argument-evolution.md) | Recursive argument evolution |
+| ⬜ | [O0168](O0168-recursive-argument-evolution.md) | Recursive argument evolution |
 | ⬜ | [O0169](O0169-returned-condition-propagation.md) | Returned conditions |
 | ⬜ | [O0170](O0170-leaf-register-save-elision.md) | Leaf save/restore elision |
 | ⬜ | [O0171](O0171-alias-analysis.md) | Alias analysis |
