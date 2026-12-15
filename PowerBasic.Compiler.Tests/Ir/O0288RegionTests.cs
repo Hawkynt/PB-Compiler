@@ -446,6 +446,66 @@ public sealed class O0288RegionTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(32750, 0, true)]
+  [TestCase(32751, 0, false)]
+  [TestCase(5, 3, false)]
+  public void HeapDemand_GivenBoundedOrExhaustedStringHeap_WhenRun_ThenOnlyProvenAllocationSinks(
+      int size, int otherAllocations, bool expected) {
+    var (module, fn, condition, allocate, release, length) = Fixture("rt_str_const");
+    var entry = fn.CreateBlock("entry");
+    var rare = fn.CreateBlock("rare");
+    var exit = fn.CreateBlock("exit");
+    var b = new IrBuilder(entry);
+    var value = b.Call(IrType.Ptr, allocate, new IrNullPtr(), IrBuilder.ConstI32(size));
+    b.CondBr(condition, rare, exit);
+    var reader = new IrBuilder(rare);
+    reader.Call(IrType.I32, length, value);
+    reader.Br(exit);
+    var tail = new IrBuilder(exit);
+    tail.Call(IrType.Void, release, value);
+    tail.Ret();
+    if (otherAllocations > 0) {
+      var other = module.AddFunction(new IrFunction("other", IrType.Void));
+      var ob = new IrBuilder(other.CreateBlock("entry"));
+      for (var i = 0; i < otherAllocations; ++i)
+        ob.Call(IrType.Ptr, allocate, new IrNullPtr(), IrBuilder.ConstI32(32750));
+      ob.Ret();
+    }
+
+    Assert.That(AllocationSinking.Run(fn), Is.EqualTo(expected ? 1 : 0));
+    Assert.That(value.Parent, Is.SameAs(expected ? rare : entry));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(2, true)]
+  [TestCase(32750, false)]
+  public void Repeat_GivenOwnedInputAndBoundedLength_WhenRun_ThenBypassReleasesInput(int count, bool expected) {
+    var (module, fn, condition, allocate, release, length) = Fixture("rt_str_const");
+    var repeat = Runtime(module, "rt_str_repeat", IrType.Ptr, IrType.I32, IrType.Ptr);
+    var entry = fn.CreateBlock("entry");
+    var rare = fn.CreateBlock("rare");
+    var exit = fn.CreateBlock("exit");
+    var b = new IrBuilder(entry);
+    var input = Allocate(b, allocate);
+    var value = b.Call(IrType.Ptr, repeat, IrBuilder.ConstI32(count), input);
+    b.CondBr(condition, rare, exit);
+    var reader = new IrBuilder(rare);
+    reader.Call(IrType.I32, length, value);
+    reader.Br(exit);
+    var tail = new IrBuilder(exit);
+    tail.Call(IrType.Void, release, value);
+    tail.Ret();
+
+    Assert.That(AllocationSinking.Run(fn), Is.EqualTo(expected ? 1 : 0));
+    Assert.That(value.Parent, Is.SameAs(expected ? rare : entry));
+    if (expected) {
+      var bypass = (IrPhi)exit.Instructions.OfType<IrCall>().First().GetOperand(1);
+      Assert.That(bypass.IncomingFrom(entry), Is.SameAs(input));
+      Assert.That(bypass.IncomingFrom(rare), Is.TypeOf<IrNullPtr>());
+    }
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static (IrModule Module, IrFunction Function, IrArgument Condition,
       IrFunction Allocate, IrFunction Release, IrFunction Length) Fixture(string producer) {
     var module = new IrModule("test");
