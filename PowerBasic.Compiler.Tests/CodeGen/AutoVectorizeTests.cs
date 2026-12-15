@@ -149,4 +149,24 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+
+  [TestCase(0)]
+  [TestCase(1)]
+  [TestCase(7)]
+  [TestCase(8)]
+  [TestCase(9)]
+  [TestCase(10)]
+  [TestCase(11)]
+  [TestCase(103)]
+  public void Execute_GivenRuntimeTail_ThenMatchesScalarIncludingFinalCounterAndSuffix(int count) {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103)
+      .Replace("DIM i%, s%", "DIM i%, s%, limit%")
+      .Replace("FOR i% = 1 TO 103\n  c%(i%) = a%(i%) + b%(i%)\nNEXT",
+        $"limit% = Opaque%({count})\nFOR i% = 1 TO limit%\n  c%(i%) = a%(i%) + b%(i%)\nNEXT\nPRINT i%");
+    var vectorized = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(vectorized, 0x0F, 0xFD), Is.GreaterThan(0), "the runtime bound must reach the packed kernel");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
 }
