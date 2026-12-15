@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -290,7 +290,7 @@ Conventions used on every page:
 | ⬜ | [O0215](O0215-udt-self-copy-elision.md) | UDT self-copy elision |
 | ⬜ | [O0216](O0216-udt-self-compare-fold.md) | UDT self-compare folding |
 | ✅ | [O0217](O0217-bounds-check-elimination.md) | Bounds-check elimination by range |
-| 🟡 | [O0218](O0218-range-comparison-folding.md) | Range-invariant comparison folding |
+| ✅ | [O0218](O0218-range-comparison-folding.md) | Range-invariant comparison folding |
 | ✅ | [O0219](O0219-overflow-check-elimination.md) | Overflow-check elimination |
 | ✅ | [O0220](O0220-divide-guard-elimination.md) | Divide-by-zero guard elimination |
 | ✅ | [O0221](O0221-operation-narrowing.md) | 32-bit operation narrowing |

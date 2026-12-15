@@ -2,34 +2,36 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — interval and known-bits analyses are implemented as separate IR analyses behind one query facade; the congruence domain and the reduced product are not implemented on the IR path (storage narrowing is [O0057](O0057-storage-narrowing.md)) |
+| **Status** | 🟡 Partial — interval, known-bits and congruence analyses are implemented behind one query facade; the full reduced product is not implemented on the IR path (storage narrowing is [O0057](O0057-storage-narrowing.md)) |
 | **Stage** | IR middle end (analyses) |
-| **Source** | `Ir/Analysis/IrRangeAnalysis.cs` — `RangeAt`, `Decide`; `Ir/Analysis/ValueRange.cs`; `Ir/Analysis/IrKnownBitsAnalysis.cs` — `For`; `Ir/Analysis/IrValueFacts.cs` |
+| **Source** | `Ir/Analysis/IrRangeAnalysis.cs` — `RangeAt`, `Decide`; `Ir/Analysis/ValueRange.cs`; `Ir/Analysis/IrKnownBitsAnalysis.cs` — `For`; `Ir/Analysis/IrValueFacts.cs`; `Ir/Analysis/IrCongruenceAnalysis.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `IrValueFactsTests`, `IrKnownBitsAnalysisTests`, `RangeCheckElimTests`, `DIFF77/78/79/80/87/89/92/93/112.BAS`, `SelfDifferentialTests` |
+| **Verified by** | `IrValueFactsTests`, `IrKnownBitsAnalysisTests`, `RangeComparisonFoldingTests`, `RangeCheckElimTests`, `DIFF77/78/79/80/87/89/92/93/112.BAS`, `SelfDifferentialTests` |
 | **Related** | [O0017](O0017-sccp.md), [O0013](O0013-promotion-lowering.md), [O0057](O0057-storage-narrowing.md) |
 | **Split into** | [O0217](O0217-bounds-check-elimination.md), [O0218](O0218-range-comparison-folding.md), [O0219](O0219-overflow-check-elimination.md), [O0220](O0220-divide-guard-elimination.md), [O0221](O0221-operation-narrowing.md), [O0222](O0222-identity-operation-removal.md), [O0223](O0223-constant-result-folding.md), [O0224](O0224-bounded-multiply-off-fpu.md) |
 
 ## What it is
 
-Two abstract domains are computed per integer SSA value, each by its own
+Three abstract domains are computed per integer SSA value, each by its own
 analysis, because an interval is only one way to be ignorant:
 
 | Domain | Knows | The question only it answers |
 |---|---|---|
 | `IrRangeAnalysis` | `[lo, hi]` | `x MOD 2` is never 2 |
 | `IrKnownBitsAnalysis` | which bits are always 1 / always 0 | `x AND 12` is never 5 |
+| `IrCongruenceAnalysis` | `v ≡ r (mod m)` | `(x AND 7) * 10` is never 24 |
 
 `IrValueFacts` is a query facade over them (and over the pointer nullness and
 alignment analyses): it owns no lattice of its own, and each domain keeps its
 own solver and invalidation. `Decide(comparison, block)` answers a comparison
-as soon as the range, alignment or nullness domain settles it, and leaves it
+as soon as the range, known-bits, congruence, alignment or nullness domain settles it, and leaves it
 intact otherwise.
 
-The retired syntax-level lattice also carried a congruence domain
-(`v ≡ r (mod m)`) and combined all three as a reduced product, with facts
-flowing between domains. Not implemented on the IR path; the syntax-level
-version was retired with the direct emitter.
+The congruence domain consumes range proofs to retain odd factors only when
+arithmetic cannot wrap. It handles integer addition, subtraction, multiplication,
+compatible casts and joins, conservatively weakening cyclic or unsupported
+expressions. A full reduced product, with information flowing back to all
+three domains, remains unimplemented. See [O0218](O0218-range-comparison-folding.md).
 
 **This page covers the analyses themselves.** What the facts are *used for* is
 a set of separate entries (see *Split into* above): bounds, overflow and
@@ -96,9 +98,8 @@ PRINT (a%(0) \ 2) * 2 = 1        ' provably FALSE, whatever a%(0) is
     xor     ax, ax           ; the comparison folded to FALSE (bit 0 is always 0)
 ```
 
-The last fold came from the retired lattice, whose known-bits transfer reached
-through `\` and `*`. `IrKnownBitsAnalysis` does not model division or
-multiplication, so these analyses do not fold that comparison.
+The product has its low bit clear regardless of the quotient; the known-bits
+multiplication transfer excludes the odd candidate without modelling division.
 
 ## Equivalent BASIC
 
@@ -121,7 +122,7 @@ PRINT 0                      ' the impossible comparison
 - Bit facts survive two's-complement wrapping (wrapping is arithmetic modulo
   2ⁿ, which leaves the low n bits where they were), so they need no
   dialect-dependent exactness proof. Unsupported operations are unknown.
-- Both analyses work on SSA values, so a value has one definition and memory
+- All three analyses work on SSA values, so a value has one definition and memory
   is never reasoned about: a variable only has a range once `Mem2Reg` has
   promoted it.
 

@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — interval-decided comparisons fold (`RangeCheckElim`) and so do comparisons a known bit contradicts (`KnownBitsSimplify`); congruence facts are not modelled |
+| **Status** | ✅ Implemented — interval, known-bit and arithmetic congruence comparison folding |
 | **Stage** | IR middle end |
-| **Source** | `Ir/Passes/RangeCheckElim.cs`; `Ir/Passes/KnownBitsSimplify.cs` |
+| **Source** | `Ir/Passes/RangeCheckElim.cs`; `Ir/Passes/KnownBitsSimplify.cs`; `Ir/Analysis/IrValueFacts.cs`; `Ir/Analysis/IrCongruenceAnalysis.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | battery `InvariantComparisonFolded`; `KnownBitsSimplifyTests.Fold_GivenAComparisonAKnownBitContradicts_ThenTheBranchIsGone` |
+| **Verified by** | battery `InvariantComparisonFolded`; `KnownBitsSimplifyTests`; `RangeComparisonFoldingTests`; `BackendDialectDifferentialTests.Run_GivenRangeInvariantComparisons_ThenBothModesMatchTheExpectedOutput` |
 | **Split from** | [O0016](O0016-value-fact-analysis.md) |
 
 ## What it is
@@ -17,7 +17,8 @@ branch condition.
 
 It also folds equalities that **no domain** can satisfy: `(x \ 2) * 2 = 1` is
 impossible by the known bits (the low bit is always 0), `x AND 12 = 5` by the
-bits, and `x * 10 = 25` by the congruence.
+bits, and `(x AND 7) * 10 = 24` by the congruence (24 is even and lies
+inside the interval [0,70], but is not a multiple of ten).
 
 ## Sample
 
@@ -41,8 +42,8 @@ NEXT
 
 The fold requires the result to be the same for **every** value in the range —
 an over-approximated range is therefore still sound, since a wider range can only
-make the invariance harder to prove. `IrValueFacts.DecideInteger` folds an equality or inequality as soon as any
-one domain excludes the candidate. A surviving value is not proof of equality.
+make the invariance harder to prove. `IrValueFacts.DecideInteger` folds an equality
+or inequality as soon as any one domain excludes the candidate. A surviving value is not proof of equality.
 
 ## Acceptance contract
 
@@ -65,7 +66,8 @@ For a congruence `v ≡ r (mod m)`, modulus one means unknown and modulus zero
 means exact. Joining facts takes the greatest common divisor of both moduli
 and their residue difference. Arithmetic retains the mathematical modulus only
 when the operand ranges prove that the result fits its type; otherwise intersect
-it with the power-of-two wrap modulus using gcd. No new runtime dependencies.
+it with the power-of-two wrap modulus using gcd. Oversized moduli are also
+weakened to keep arithmetic bounded. No new runtime dependencies.
 
 Reference: P. Granger, [Static analysis of arithmetical congruences](https://doi.org/10.1080/00207168908803778).
 The transfer rules are independently derived from modular arithmetic; no external
