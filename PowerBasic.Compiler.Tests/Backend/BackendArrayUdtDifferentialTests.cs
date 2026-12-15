@@ -48,6 +48,36 @@ public sealed class BackendArrayUdtDifferentialTests {
     END FUNCTION
     """;
 
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Run_GivenCopyAndConditionalOverwrite_ThenBothOptimizerModesPreserveTheSnapshot(bool optimize) {
+    var (output, names) = Run("""
+      DECLARE FUNCTION Probe%(BYVAL x%, BYVAL y%)
+      TYPE Pair
+        A AS INTEGER
+        B AS INTEGER
+      END TYPE
+      PRINT Probe%(0, 4); Probe%(3, 4)
+      END
+      FUNCTION Probe%(BYVAL x%, BYVAL y%) NOINLINE
+        DIM src AS Pair
+        DIM dst AS Pair
+        src.A = x%
+        src.B = y%
+        dst = src
+        IF x% = 0 THEN
+          dst.B = 7
+        ELSE
+          dst.B = 8
+        END IF
+        Probe% = dst.A + dst.B
+      END FUNCTION
+      """, optimize);
+
+    Assert.That(output, Is.EqualTo(" 7  11"));
+    Assert.That(names, Does.Contain("Probe").IgnoreCase);
+  }
+
   /// <summary>
   /// A record MEMBER passed BYREF. The lowering knew how to hand over a variable's slot and an array
   /// element's address and had no case for a field, so it fell through to the temp-copy fallback that
