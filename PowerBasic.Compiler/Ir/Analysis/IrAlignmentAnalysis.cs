@@ -184,6 +184,10 @@ public sealed class IrAlignmentAnalysis {
     return true;
   }
 
+  internal static bool IsAlignmentTest(IrCmp comparison, IrValue pointer, int alignment)
+    => TryAlignmentTest(comparison, out var test) && ReferenceEquals(test.Pointer, pointer)
+       && test.Alignment <= (ulong)alignment;
+
   private static bool TryAlignmentTest(IrCmp comparison, out AlignmentTest test) {
     test = default;
     if (comparison.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne))
