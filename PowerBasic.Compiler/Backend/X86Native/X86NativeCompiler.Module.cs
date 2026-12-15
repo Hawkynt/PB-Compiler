@@ -102,7 +102,9 @@ public static partial class X86NativeCompiler {
           continue;
         }
         var bytes = new byte[Math.Max(size, global.Bytes?.Length ?? 0)];
-        if (global.FloatingValues is { } floats)
+        if (global.HasLookupTableInitializer)
+          global.GetLookupTableInitializerLittleEndian().CopyTo(bytes, 0);
+        else if (global.FloatingValues is { } floats)
           for (var i = 0; i < floats.Length; ++i)
             FloatBytes(global.ValueType, floats[i]).CopyTo(bytes, i * this.SizeOf(global.ValueType));
         else if (global.IntegerValues is not null)

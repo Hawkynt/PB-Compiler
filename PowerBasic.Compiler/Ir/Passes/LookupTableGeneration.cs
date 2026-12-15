@@ -27,19 +27,30 @@ public static class LookupTableGeneration {
   public static int Run(IrModule module, IIrCallCostModel? costModel) => Run(module, costModel, false);
 
   /// <summary>Generates typed floating tables as well when the backend supports them.</summary>
-  public static int Run(IrModule module, IIrCallCostModel? costModel, bool allowFloating, bool roundedIeee = false) {
+  public static int Run(IrModule module, IIrCallCostModel? costModel, bool allowFloating, bool roundedIeee = false, bool nativeX87 = false) {
     ArgumentNullException.ThrowIfNull(module);
     costModel ??= IrDefaultCallCostModel.Instance;
+    if (nativeX87) {
+      // Inline assembly and unknown calls may change the control word or observe x87 status.
+      // No compile-time floating evaluation is justified in that environment.
+      if (module.Functions.Any(function => function.HasInlineAsm
+          || function.AllInstructions.OfType<IrCall>().Any(call => call.Callee is not IrFunction callee
+            || callee.IsDeclaration && !callee.Name.StartsWith("rt_", StringComparison.Ordinal)))) {
+        nativeX87 = false;
+        allowFloating = false;
+      } else
+        allowFloating = true;
+    }
     var generated = 0;
     foreach (var function in module.Functions.Where(function => !function.IsDeclaration).ToList())
-      if (TryGenerate(module, function, costModel, allowFloating, roundedIeee))
+      if (TryGenerate(module, function, costModel, allowFloating, roundedIeee, nativeX87))
         ++generated;
     return generated;
   }
 
-  private static bool TryGenerate(IrModule module, IrFunction function, IIrCallCostModel costModel, bool allowFloating, bool roundedIeee) {
+  private static bool TryGenerate(IrModule module, IrFunction function, IIrCallCostModel costModel, bool allowFloating, bool roundedIeee, bool nativeX87) {
     if (function.Parameters.Count != 1
-        || !IsSupportedResult(function.ReturnType, allowFloating, roundedIeee)
+        || !IsSupportedResult(function.ReturnType, allowFloating, roundedIeee || nativeX87)
         || !IrCompileTimeEvaluator.IsPureGraph(module, function, allowFloating))
       return false;
 
@@ -67,14 +78,14 @@ public static class LookupTableGeneration {
         Int128? argument = null;
         foreach (var site in expressions) {
           if (!IrCompileTimeEvaluator.TryEvaluateFloatingInput(site.Source, site.InputExpression!, input,
-                roundedIeee, out var evaluated) || argument is { } known && known != evaluated)
+                roundedIeee, nativeX87, out var evaluated) || argument is { } known && known != evaluated)
             return false;
           argument = evaluated;
         }
         input = argument!.Value;
       }
       var steps = _MAX_EVAL_STEPS;
-      if (!IrCompileTimeEvaluator.TryEvaluateWide(function, [input], ref steps, 0, _MAX_EVAL_DEPTH, out var result, roundedIeee))
+      if (!IrCompileTimeEvaluator.TryEvaluateWide(function, [input], ref steps, 0, _MAX_EVAL_DEPTH, out var result, roundedIeee, nativeX87))
         return false;                                // includes a path that traps, loops too long, or leaves the pure subset
       results[index] = result;
     }

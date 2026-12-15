@@ -58,16 +58,16 @@ internal static partial class IrCompileTimeEvaluator {
   }
 
   internal static bool TryEvaluateFloatingInput(IrValue source, IrInstruction[] expression, Int128 input,
-      bool roundedIeee, out Int128 result) {
+      bool roundedIeee, bool nativeX87, out Int128 result) {
     result = 0;
     var values = new Dictionary<IrValue, Int128>(ReferenceEqualityComparer.Instance) {
       [source] = Wrap(source.Type, input),
     };
     foreach (var instruction in expression) {
       switch (instruction) {
-        case IrCast cast when TryCast(cast, values, out result, roundedIeee):
+        case IrCast cast when TryCast(cast, values, out result, roundedIeee, nativeX87):
           break;
-        case IrBinary binary when TryBinary(binary, values, out result, roundedIeee):
+        case IrBinary binary when TryBinary(binary, values, out result, roundedIeee, nativeX87):
           break;
         case IrFNeg neg when ValueOf(neg.Value, values, out var operand)
                             && TryNegateFloat(neg.Type, operand, out result):
@@ -133,12 +133,17 @@ internal static partial class IrCompileTimeEvaluator {
   private static bool TryNegateFloat(IrType type, Int128 operand, out Int128 result)
     => TryEncodeExact(type, Extended80.Negate(DecodeFloat(type, operand)), out result);
 
-  private static bool TryFloatBinary(IrBinary binary, Int128 left, Int128 right, out Int128 result, bool roundedIeee) {
+  private static bool TryFloatBinary(IrBinary binary, Int128 left, Int128 right, out Int128 result, bool roundedIeee, bool nativeX87) {
     result = 0;
     var l = DecodeFloat(binary.Lhs.Type, left);
     var r = DecodeFloat(binary.Rhs.Type, right);
     if (binary.Op == IrBinaryOp.FDiv && r.IsZero)
       return false;
+    if (nativeX87) {
+      // The x87 computes at extended precision, then the selector stores at the declared width.
+      var rounded = EvaluateFloat(binary.Op, l, r, FloatRounding.ToNearestEven);
+      return rounded.IsFinite && !rounded.IsZero && TryEncodeConversion(binary.Type, rounded, out result, true);
+    }
     if (roundedIeee && binary.Type.Bits == 80) {
       var rounded = EvaluateFloat(binary.Op, l, r, FloatRounding.ToNearestEven);
       return rounded.IsFinite && !rounded.IsZero && TryEncodeExtended(rounded, out result);
@@ -183,7 +188,7 @@ internal static partial class IrCompileTimeEvaluator {
     return result >= 0;
   }
 
-  internal static bool TryFloatCast(IrCastOp op, IrType from, IrType to, Int128 value, out Int128 result, bool roundedIeee = false) {
+  internal static bool TryFloatCast(IrCastOp op, IrType from, IrType to, Int128 value, out Int128 result, bool roundedIeee = false, bool nativeX87 = false) {
     result = 0;
     if (op is IrCastOp.SIToFP or IrCastOp.UIToFP) {
       if (!SupportedInteger(from) || !SupportedFloat(to))
@@ -209,7 +214,7 @@ internal static partial class IrCompileTimeEvaluator {
       return false;
     var source = DecodeFloat(from, value);
     if (op is IrCastOp.FPExt or IrCastOp.FPTrunc)
-      return TryEncodeConversion(to, source, out result, roundedIeee);
+      return TryEncodeConversion(to, source, out result, roundedIeee || nativeX87);
 
     if (!SupportedInteger(to)
         || op is not (IrCastOp.FPToSI or IrCastOp.FPToSIRound or IrCastOp.FPToUI or IrCastOp.FPToUIRound))
@@ -224,7 +229,7 @@ internal static partial class IrCompileTimeEvaluator {
       var shifted = integerValue >> -scale;
       var remainder = integerValue - (shifted << -scale);
       if (!remainder.IsZero) {
-        if (!roundedIeee)
+        if (!roundedIeee && !nativeX87)
           return false;
         if (op is IrCastOp.FPToSIRound or IrCastOp.FPToUIRound) {
           var half = BigInteger.One << (-scale - 1);

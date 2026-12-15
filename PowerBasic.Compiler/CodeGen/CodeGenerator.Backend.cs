@@ -267,7 +267,7 @@ public sealed partial class CodeGenerator {
       recoverIntegerArithmetic: true,
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
-      packVideoStores: model.PackVideoStores);
+      packVideoStores: model.PackVideoStores, nativeX87LookupTables: true);
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the
@@ -1111,13 +1111,12 @@ public sealed partial class CodeGenerator {
     // Compiler-generated immutable lookup data has no corresponding source variable.
     if (name.StartsWith(".lut.", StringComparison.Ordinal)
         && this._backendModule?.FindGlobal(name) is { } lut
-        && lut.ValueType.IsInteger && lut.HasValidIntegerInitializer
-        && (lut.IntegerValues is not null || lut.ValueType.Bits == 8 && lut.Bytes is not null)) {
+        && lut.HasLookupTableInitializer) {
       if (!materialize)
         return _ProbeCell;
       if (!this._irLookupTables.TryGetValue(name, out var table)) {
         table = (this._asm.DefineLabel($"ir_lut_{this._irLookupTables.Count}"),
-          lut.IntegerValues is not null ? lut.GetIntegerInitializerLittleEndian() : lut.Bytes!);
+          lut.GetLookupTableInitializerLittleEndian());
         this._irLookupTables.Add(name, table);
       }
       return Asm.Mem.Word(table.Label);

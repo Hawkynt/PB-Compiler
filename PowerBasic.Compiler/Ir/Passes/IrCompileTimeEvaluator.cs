@@ -81,7 +81,7 @@ internal static partial class IrCompileTimeEvaluator {
   }
 
   internal static bool TryEvaluateWide(IrFunction function, Int128[] arguments, ref int steps, int depth, int maxDepth,
-      out Int128 result, bool roundedIeee) {
+      out Int128 result, bool roundedIeee, bool nativeX87 = false) {
     result = 0;
     if (function.Entry is not { } block || depth >= maxDepth || arguments.Length != function.Parameters.Count)
       return false;
@@ -110,7 +110,7 @@ internal static partial class IrCompileTimeEvaluator {
           return false;
 
         switch (instruction) {
-          case IrBinary binary when TryBinary(binary, values, out var binaryValue, roundedIeee):
+          case IrBinary binary when TryBinary(binary, values, out var binaryValue, roundedIeee, nativeX87):
             values[binary] = binaryValue;
             break;
           case IrFNeg neg when ValueOf(neg.Value, values, out var operand)
@@ -120,7 +120,7 @@ internal static partial class IrCompileTimeEvaluator {
           case IrCmp compare when TryCompare(compare, values, out var comparison):
             values[compare] = comparison;
             break;
-          case IrCast cast when TryCast(cast, values, out var castValue, roundedIeee):
+          case IrCast cast when TryCast(cast, values, out var castValue, roundedIeee, nativeX87):
             values[cast] = castValue;
             break;
           case IrSelect select when ValueOf(select.Condition, values, out var condition)
@@ -128,7 +128,7 @@ internal static partial class IrCompileTimeEvaluator {
             values[select] = Wrap(select.Type, selected);
             break;
           case IrCall { Callee: IrFunction callee } call
-              when TryEvaluateCall(call, callee, values, ref steps, depth, maxDepth, out var callValue, roundedIeee):
+              when TryEvaluateCall(call, callee, values, ref steps, depth, maxDepth, out var callValue, roundedIeee, nativeX87):
             values[call] = Wrap(call.Type, callValue);
             break;
           case IrBr branch:
@@ -160,22 +160,22 @@ internal static partial class IrCompileTimeEvaluator {
   }
 
   private static bool TryEvaluateCall(IrCall call, IrFunction callee, Dictionary<IrValue, Int128> values,
-      ref int steps, int depth, int maxDepth, out Int128 result, bool roundedIeee) {
+      ref int steps, int depth, int maxDepth, out Int128 result, bool roundedIeee, bool nativeX87) {
     result = 0;
     var arguments = new Int128[call.ArgCount];
     var index = 0;
     foreach (var argument in call.Args)
       if (!ValueOf(argument, values, out arguments[index++]))
         return false;
-    return TryEvaluateWide(callee, arguments, ref steps, depth + 1, maxDepth, out result, roundedIeee);
+    return TryEvaluateWide(callee, arguments, ref steps, depth + 1, maxDepth, out result, roundedIeee, nativeX87);
   }
 
-  private static bool TryBinary(IrBinary binary, Dictionary<IrValue, Int128> values, out Int128 answer, bool roundedIeee) {
+  private static bool TryBinary(IrBinary binary, Dictionary<IrValue, Int128> values, out Int128 answer, bool roundedIeee, bool nativeX87) {
     answer = 0;
     if (!ValueOf(binary.Lhs, values, out var wideLeft) || !ValueOf(binary.Rhs, values, out var wideRight))
       return false;
     if (SupportedFloat(binary.Type))
-      return TryFloatBinary(binary, wideLeft, wideRight, out answer, roundedIeee);
+      return TryFloatBinary(binary, wideLeft, wideRight, out answer, roundedIeee, nativeX87);
     if (!SupportedInteger(binary.Type))
       return false;
     var left = unchecked((long)wideLeft);
@@ -269,12 +269,12 @@ internal static partial class IrCompileTimeEvaluator {
     return result >= 0;
   }
 
-  private static bool TryCast(IrCast cast, Dictionary<IrValue, Int128> values, out Int128 result, bool roundedIeee) {
+  private static bool TryCast(IrCast cast, Dictionary<IrValue, Int128> values, out Int128 result, bool roundedIeee, bool nativeX87) {
     result = 0;
     if (!ValueOf(cast.Value, values, out var value))
       return false;
     if (cast.Type.IsFloat || cast.Value.Type.IsFloat)
-      return TryFloatCast(cast.Op, cast.Value.Type, cast.Type, value, out result, roundedIeee);
+      return TryFloatCast(cast.Op, cast.Value.Type, cast.Type, value, out result, roundedIeee, nativeX87);
     if (!SupportedInteger(cast.Type) || !SupportedInteger(cast.Value.Type))
       return false;
     result = cast.Op switch {

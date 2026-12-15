@@ -26,7 +26,8 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false, bool roundedIeeeLookupTables = false)
+      bool narrowProvenWords = false, bool roundedIeeeLookupTables = false,
+      bool nativeX87LookupTables = false)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -128,7 +129,7 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses, "bitsets", BitsetSubstitution.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen",
-      module => LookupTableGeneration.Run(module, callCostModel, enableFpLookupTables, roundedIeeeLookupTables))
+      module => LookupTableGeneration.Run(module, callCostModel, enableFpLookupTables, roundedIeeeLookupTables, nativeX87LookupTables))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "fpdomain",
       module => FpDomainSpecialization.Run(module, enableFpLookupTables))
     .AddModuleConservativeWhen(includeModulePasses, "lutelim", LookupTableElimination.Run)
@@ -167,7 +168,7 @@ public static class IrMiddleEndPipeline {
       TargetCost? targetCost = null,
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
-      bool packVideoStores = true) {
+      bool packVideoStores = true, bool nativeX87LookupTables = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     // A complete block of compiler-owned MOV-immediate stores contains no
@@ -183,7 +184,7 @@ public static class IrMiddleEndPipeline {
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
-          narrowProvenWords: minimumIntegerStorageBits <= 16)
+          narrowProvenWords: minimumIntegerStorageBits <= 16, nativeX87LookupTables: nativeX87LookupTables)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);
@@ -282,12 +283,13 @@ public static class IrMiddleEndPipeline {
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
       bool portableRuntime = false,
-      bool roundedIeeeLookupTables = false) {
+      bool roundedIeeeLookupTables = false,
+      bool nativeX87LookupTables = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
-          recoverIntegerArithmetic: recoverIntegerArithmetic, roundedIeeeLookupTables: roundedIeeeLookupTables)
+          recoverIntegerArithmetic: recoverIntegerArithmetic, roundedIeeeLookupTables: roundedIeeeLookupTables, nativeX87LookupTables: nativeX87LookupTables)
       : Legalize();
 
     if (parallelLoops) {
