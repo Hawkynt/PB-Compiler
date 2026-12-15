@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Emit.Omf;
+using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -49,6 +50,32 @@ public sealed class DosArtifactPipelineE2ETests {
       Assert.That(exeRun.ExitCode, Is.EqualTo(7));
       Assert.That(comRun.ExitCode, Is.EqualTo(7));
       Assert.That((comRun.Output, comRun.ExitCode), Is.EqualTo((exeRun.Output, exeRun.ExitCode)));
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Program_GivenTrainingOutput_ThenDosWritesCountsWithoutChangingExecution(bool com) {
+    const string source = "FOR i% = 1 TO 3\nPRINT i%\nNEXT i%\nEND 7";
+    var baseline = new CodeGenerator(Bind(source)) { Optimize = false, Container = DosContainer.Exe };
+    var trainer = new CodeGenerator(Bind(source)) {
+      Optimize = false, Container = DosContainer.Exe, ProfileOutput = "TRAIN.RAW",
+    };
+    var plain = Cpu8086.Run(com ? baseline.EmitCom() : baseline.EmitExecutable());
+    var image = com ? trainer.EmitCom() : trainer.EmitExecutable();
+    Assert.That(trainer.Errors, Is.Empty, string.Join("; ", trainer.Errors));
+    var trained = Cpu8086.Run(image);
+    Assert.Multiple(() => {
+      Assert.That(trained.Output, Is.EqualTo(plain.Output));
+      Assert.That(trained.ExitCode, Is.EqualTo(plain.ExitCode));
+      Assert.That(trained.FileBytes("TRAIN.RAW"), Is.Not.Null);
+    });
+    using var stream = new MemoryStream(trained.FileBytes("TRAIN.RAW")!);
+    var profile = IrNativeProfile.Load(stream);
+    Assert.Multiple(() => {
+      Assert.That(profile.BlockCounts[new("main", 0)], Is.EqualTo(1UL));
+      Assert.That(profile.EdgeCounts.Values, Has.Some.GreaterThan(0UL));
+      Assert.That(profile.CallCounts.Values, Has.Some.GreaterThan(0UL));
     });
   }
 
