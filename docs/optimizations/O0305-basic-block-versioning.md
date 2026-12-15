@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded acyclic single-entry regions, multi-context fallback, range/alignment guard specialization, and pruned multi-exit SSA repair are implemented; target memory contracts and cost-driven versioning remain planned |
+| **Status** | 🟡 Partial — bounded acyclic single-entry regions, multi-context fallback, range/alignment/nullness/compound guard specialization, and pruned multi-exit SSA repair are implemented; target memory contracts and cost-driven versioning remain planned |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/BasicBlockVersioning.cs`, `Ir/IrSsaUpdater.cs` |
 | **Gate** | `--optimize` |
@@ -46,9 +46,20 @@ A direct reuse of the branch condition, or a structurally identical repeated
 integer comparison, is bound to the selected branch result. Ordinary
 `SimplifyCfg`/DCE then removes the redundant check and unreachable arm.
 
-Direct condition reuse is recognized anywhere in the accepted forward region,
+Direct condition reuse is recognized anywhere in the accepted acyclic region,
 including an `IrSelect`, so a value computed after one or more bridge blocks can
 still benefit from the version.
+
+### Nullness and compound guard facts
+
+Explicit pointer null comparisons use the existing nullness analysis's
+recognition of both operand orders and equality/inequality predicates. Neither
+dereferences nor integer address assumptions establish pointer nullness.
+
+For I1 conjunctions, the true outcome proves both operands; for I1 disjunctions,
+the false outcome proves both operands false. Nested conclusive expressions are
+traversed to find comparison facts. The opposite outcomes remain generic unless
+another independent fact establishes a specialization.
 
 ### Integer range facts
 
@@ -163,7 +174,7 @@ IF x% < 128 THEN PRINT t%
 The `x >= 256` context knows the second test is false. The `x < 256` context does
 not know whether `x < 128`, so that edge keeps using the original general region.
 
-The guard may now live farther into a forward region, and a value produced there
+The guard may now live farther into a single-entry region, and a value produced there
 may flow to a common exit. In that case the specialized and general definitions
 are rejoined by an SSA phi before normal downstream optimization continues.
 
@@ -220,7 +231,7 @@ dominance frontiers. Implement independently against the IR API; no external cod
 
 - Target-aware memory-operation alignment contracts, so downstream vector/wide-access
   selection can distinguish an IR pointer low-bit fact from a machine access guarantee.
-- Non-null, alias/dependence and compound fact contexts where existing analyses
+- Alias/dependence and richer compound fact contexts where existing analyses
   can prove them.
 - Profitability tied to target costs, profile information, vectorization and
   operation/storage narrowing.
