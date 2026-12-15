@@ -20,7 +20,34 @@ public sealed class SwarPackedArithmeticTests {
     Assert.That(IrVerifier.Verify(function.Module!), Is.Empty);
   }
 
+  [Test]
+  public void Run_GivenPromotedNot_ThenPacksLowByteWithoutSignExtensionLeakage() {
+    var function = Loop(IrBinaryOp.Xor, unary: true, promoted: true);
+    Assert.That(PackedLoopVectorization.Run(function, 0, enableSwar: true), Is.EqualTo(1));
+    Assert.That(((IrFunction)function.AllInstructions.OfType<IrCall>().Single().Callee).Name,
+      Is.EqualTo("rt_packed8_not"));
+  }
+
+  [Test]
+  public void Run_GivenPromotedArithmetic_ThenPacksOnlyTheStoredLowByte() {
+    var function = Loop(IrBinaryOp.Add, promoted: true);
+    Assert.That(PackedLoopVectorization.Run(function, 0, enableSwar: true), Is.EqualTo(1));
+    Assert.That(((IrFunction)function.AllInstructions.OfType<IrCall>().Single().Callee).Name,
+      Is.EqualTo("rt_packed8_add"));
+  }
+
+  [Test]
+  public void Run_GivenNoSwarGate_ThenDoesNotSelectByteKernel() {
+    Assert.That(PackedLoopVectorization.Run(Loop(IrBinaryOp.Xor), 0), Is.Zero);
+  }
+
+  [Test]
+  public void Run_GivenNonlinearSubscript_ThenDoesNotInferContiguity() {
+    Assert.That(PackedLoopVectorization.Run(Loop(IrBinaryOp.Xor, nonlinear: true), 0, enableSwar: true), Is.Zero);
+  }
+
   [TestCase(1, 0, 9, true, true)]
+  [TestCase(0, 1, 9, true, true)]
   [TestCase(0, 0, 9, true, false)]
   [TestCase(0, 1, 9, false, false)]
   [TestCase(0, 0, 7, false, false)]
@@ -39,7 +66,8 @@ public sealed class SwarPackedArithmeticTests {
   }
 
   private static IrFunction Loop(IrBinaryOp operation, int destinationOffset = 0,
-      int sourceOffset = 0, int trip = 9, bool alias = false) {
+      int sourceOffset = 0, int trip = 9, bool alias = false, bool unary = false,
+      bool promoted = false, bool nonlinear = false) {
     var module = new IrModule("swar");
     var a = module.AddGlobal(new IrGlobalVariable("a", IrType.U8) { Count = 11 });
     var b = module.AddGlobal(new IrGlobalVariable("b", IrType.U8) { Count = 11 });
@@ -54,11 +82,22 @@ public sealed class SwarPackedArithmeticTests {
     var counter = h.Phi(IrType.I16);
     h.CondBr(h.Cmp(IrCmpPred.Slt, counter, IrBuilder.ConstInt(IrType.I16, trip)), body, exit);
     var loop = new IrBuilder(body);
-    IrValue At(IrValue array, int offset) => loop.Gep(array,
-      loop.Add(loop.SExt(counter, IrType.I32), IrBuilder.ConstI32(offset)));
-    var left = loop.Load(IrType.U8, At(a, sourceOffset));
-    var right = loop.Load(IrType.U8, At(b, 0));
-    loop.Store(loop.Binary(operation, left, right), At(c, destinationOffset));
+    IrValue At(IrValue array, int offset) {
+      IrValue index = loop.SExt(counter, IrType.I32);
+      if (nonlinear)
+        index = loop.Mul(index, index);
+      return loop.Gep(array, loop.Add(index, IrBuilder.ConstI32(offset)));
+    }
+    IrValue left = loop.Load(IrType.U8, At(a, sourceOffset));
+    IrValue right = unary ? IrBuilder.ConstInt(IrType.U8, 255) : loop.Load(IrType.U8, At(b, 0));
+    if (promoted) {
+      left = loop.ZExt(left, IrType.I16);
+      right = unary ? IrBuilder.ConstInt(IrType.I16, -1) : loop.ZExt(right, IrType.I16);
+    }
+    IrValue result = loop.Binary(operation, left, right);
+    if (promoted)
+      result = loop.Trunc(result, IrType.U8);
+    loop.Store(result, At(c, destinationOffset));
     var next = loop.Add(counter, IrBuilder.ConstInt(IrType.I16, 1));
     loop.Br(header);
     counter.AddIncoming(IrBuilder.ConstInt(IrType.I16, 0), entry);
