@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Measured intra-unit direct-call hot traces; return-edge and cross-unit layout remain separate extensions |
 | **Stage** | Layout |
 | **Source** | `Emit/CrossFunctionHotTraceLayout.cs`, `Emit/PostLinkLayout.cs`, `Emit/Linker.cs` |
 | **Tests** | `Emit/CrossFunctionHotTraceLayoutTests.cs` |
@@ -71,3 +71,18 @@ interprocedural basic-block sections provides the architectural reference
 (https://research.google/pubs/propeller-a-profile-guided-relinking-optimizer-for-warehouse-scale-applications/).
 Only the published ideas are used; implementation reuses the repository's
 LGPL-3.0-or-later code without importing external source or dependencies.
+
+## Implementation
+
+The linker invokes the cross-function trace planner after library extraction
+and before assigning unit bases. For contiguous routed ranges it temporarily
+uses region-local IDs to share the O0276 chain planner and branch rewriter.
+Only the planning graph contains measured call edges; the machine terminal
+control retains the original local CFG. After rewriting, original block
+identities and successors are restored in the published fragment map.
+
+Without explicit cross-function call counts, ordinary O0276 layout remains
+unchanged. Cross-unit observations are not used; the PBU2 format currently
+keeps relocation and placement unit-local. Cross-function return observations
+and layout-aware inlining require additional metadata/decisions and are not
+implemented here. The dialect oracle matrix is still required for validation.
