@@ -153,6 +153,76 @@ public sealed class CBackendTests {
     }
   }
 
+  [TestCase(32, 32, false)]
+  [TestCase(40, 30, true)]
+  public void Emit_GivenCollapsedNest_WhenBothPathsExecute_ThenMatchesSequentialBytes(
+      int outerTrips, int innerTrips, bool stepped) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var (module, _, _, _) = ParallelLoopCollapseTests.CreateNest(outerTrips, innerTrips,
+      liveCounters: true, stepped: stepped);
+    var baseline = CEmitter.Emit(module);
+    Assert.That(ParallelLoopVersioning.Run(module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var driver = """
+
+      #include <stdarg.h>
+      #include <stdio.h>
+      static int force_parallel;
+      static int callback_count;
+      int32_t rt_parallel_should_run(int64_t trips) {
+        return force_parallel && trips >= 1024;
+      }
+      void rt_parallel_for(int64_t first, int64_t step, int64_t trips, ...) {
+        va_list args;
+        va_start(args, trips);
+        void (*body)(int64_t) = va_arg(args, void (*)(int64_t));
+        va_end(args);
+        /* Reverse order deliberately tests independence from sequential scheduling. */
+        while (trips > 0) {
+          body(first + --trips * step);
+          ++callback_count;
+        }
+      }
+      int main(int argc, char **argv) {
+        force_parallel = argc > 1;
+        f();
+        if (force_parallel && callback_count != EXPECTED_TRIPS) return 1;
+        if (!force_parallel && callback_count != 0) return 2;
+        for (unsigned i = 0; i < sizeof(destination); ++i)
+          printf("%02x", (unsigned)(uint8_t)destination[i]);
+        printf(" %d %d", (int)finalOuter, (int)finalInner);
+        return 0;
+      }
+      """;
+    driver = driver.Replace("EXPECTED_TRIPS", (outerTrips * innerTrips).ToString(
+      System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+    var work = Directory.CreateTempSubdirectory("pbc-c-collapse-").FullName;
+    try {
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var sequential = Build("sequential", baseline);
+      var versioned = Build("versioned", CEmitter.Emit(module));
+      var expected = Run(sequential, "", work, null);
+      Assert.That(expected.ExitCode, Is.Zero, expected.Output);
+      foreach (var arguments in new[] { "", "parallel" }) {
+        var actual = Run(versioned, arguments, work, null);
+        Assert.That(actual.ExitCode, Is.Zero, actual.Output);
+        Assert.That(actual.Output, Is.EqualTo(expected.Output));
+      }
+
+      string Build(string name, string emitted) {
+        var source = Path.Combine(work, name + ".c");
+        var executable = Path.Combine(work, name + ".exe");
+        File.WriteAllText(source, emitted + driver);
+        var build = Run(_cc!, $"-std=c99 -O2 -I \"{runtime}\" -o \"{executable}\" \"{source}\"", work, null);
+        Assert.That(build.ExitCode, Is.Zero, build.Output);
+        return executable;
+      }
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCaseSource(nameof(Programs))]
   public void Emit_GivenBatteryProgram_WhenBuiltThroughCBackend_ThenPrintsTheDosGoldenOutput(string program) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH - C back-end test skipped");
