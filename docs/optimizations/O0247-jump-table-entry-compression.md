@@ -6,7 +6,7 @@
 | **Stage** | Emitter / assembler |
 | **Source** | `Backend/InstructionSelector.Dispatch.cs`, `Backend/MachineEmitter.cs`, `Asm/Assembler.JumpTable.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SIZE`; offsets require standalone layout |
-| **Verified by** | `JumpTableRelaxationTests`, `BackendSwitchDispatchTests`, `SelectJumpTableTests` |
+| **Verified by** | `JumpTableRelaxationTests`, `BackendSwitchDispatchTests`, `SelectJumpTableTests`, `OptimizeAllDialectsTests` |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0101](O0101-jump-table-compression.md), [P0006](P0006-header-squeeze.md) |
 | **Split from** | [O0101](O0101-jump-table-compression.md) |
 
@@ -39,7 +39,7 @@ END SELECT
 
 - **Must:** preserve the existing bounds check, target order, holes/default and grouped-arm
   byte-index representation. For a plain dense word table under SIZE, use unsigned byte
-  offsets from the lowest target address when the final assembled target span is at most
+  offsets from the lowest target address when the conservatively measured assembled target span is at most
   255 bytes and the complete replacement is strictly smaller.
 - **Must:** retain the word table for distant targets, ties, SPEED, optimization off,
   or linkable images whose blocks can still be rearranged.
