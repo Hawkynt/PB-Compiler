@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial — per-procedure selection includes words, BYREF near pointers, LONG and typed IEEE real register arguments, transfer-cost selection and comparison flags; small hidden-buffer aggregate results and explicit far pointer arguments |
 | **Stage** | Whole-module IR + x86 back end (emission) |
 | **Source** | `Ir/Passes/PrivateCallingConvention.cs`; `Backend/X86CallAbi.cs`; `Backend/MachineEmitter.cs`; `Ir/Passes/ReturnedConditionConvention.cs`; `Backend/InstructionSelector.cs`; `Ir/Passes/ReturnStructureReduction.cs`; `Ir/Passes/PrivateFarArguments.cs` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/PrivateCallingConventionTests.cs`, `CallingConventionTests.cs`, `PowerBasic.Compiler.Tests/Backend/X86DefinitionAbiTests.cs`, `PowerBasic.Compiler.Tests/Ir/PrivateResultConventionTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/PrivateCallingConventionTests.cs`, `CallingConventionTests.cs`, `PowerBasic.Compiler.Tests/Backend/X86DefinitionAbiTests.cs`, `PowerBasic.Compiler.Tests/Ir/PrivateResultConventionTests.cs`, `PowerBasic.Compiler.Tests/Ir/PrivateAggregateAbiTests.cs` |
 | **Gate** | Optimizer + `$OPTIMIZE SPEED`; self-contained program only |
 | **Related** | [O0021](O0021-register-parameters.md), [O0069](O0069-dead-parameter-elimination.md), [O0169](O0169-returned-condition-propagation.md), [O0070](O0070-leaf-frame-elision.md), [O0279](O0279-whole-program-devirtualization.md) |
 
@@ -78,7 +78,7 @@ Given a typed IEEE argument, when its private register placement is selected,
 then the caller rounds it at the same declared-width boundary as a stack call,
 moves the little-endian words into the designated registers and the callee spills
 them in reverse order into its ordinary parameter cell. Numeric and aggregate results
-retain their existing ABI unless a separately proven flags result is selected. Given an occupied register of the DOUBLE quartet, the DOUBLE
+retain their existing ABI unless a separately proven flags or aggregate result is selected. Given an occupied register of the DOUBLE quartet, the DOUBLE
 and following arguments remain on the stack. Given a complete indirect target
 set, unrelated directly called procedures can specialize; given an unknown set,
 no procedure can specialize.
@@ -90,7 +90,8 @@ Register transfer costs one unit for staging; add one per word when the
 register prefix must spill (any multiword register value, an error handler or local allocation). Right-to-left caller cleanup adds one unit for a nonempty overflow
 suffix. Common computation and call/return instructions cancel out. Choose
 BASIC when its score is smaller; ties keep the existing private register
-preference. This is a deterministic static transfer-cost proxy, not measured
+preference. Explicit far pointers have no legal BASIC native argument channel,
+so the two-word private channel is required in that case. This is a deterministic static transfer-cost proxy, not measured
 CPU cycles or a guarantee of globally optimal allocation.
 
 ## Returned-condition channel (O0169)

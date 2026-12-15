@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — hidden-result-buffer regions that no known caller observes are no longer stored; multi-register returns remain O0282 |
+| **Status** | 🟡 Partial — hidden-result-buffer regions that no known caller observes are no longer stored; small multi-register results are handled by O0282 |
 | **Stage** | Whole-program |
 | **IR** | `Ir/Passes/ReturnStructureReduction.cs` — closed-call-graph census over trailing `$sret` result buffers; registered before module inlining |
 | **Related** | [O0280](O0280-argument-structure-reduction.md), [O0102](O0102-return-value-forwarding.md), [O0282](O0282-internal-calling-convention.md) |
@@ -15,7 +15,7 @@ structure-return buffer. When callers only ever read one or two fields, stores
 to the remaining regions are unnecessary. Once those stores disappear, ordinary
 DCE can also remove the pure computations that existed only to produce them.
 
-Returning the surviving fields in registers is deliberately separate. That
+Returning the surviving fields in registers is deliberately separate and implemented for small straight-line hidden-buffer producers. That
 changes the internal ABI and belongs to [O0282](O0282-internal-calling-convention.md).
 O0281 keeps the existing `$sret` convention intact and reduces the work done
 behind it.
@@ -86,8 +86,7 @@ result parameter, but target-neutral IR lowering of those source functions is a
 separate prerequisite before ordinary BASIC source can exercise this pass end to
 end.
 
-Multi-register return of the surviving fields is also intentionally not part of
-this pass; that is [O0282](O0282-internal-calling-convention.md).
+Multi-register return of surviving word/LONG regions is performed separately by [O0282](O0282-internal-calling-convention.md) for proven small straight-line producers.
 
 ## Reference model
 

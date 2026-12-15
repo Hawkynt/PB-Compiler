@@ -20,7 +20,7 @@ public sealed class PrivateResultConventionTests {
     var extended = body.Append(new IrCast(IrCastOp.SExt, comparison, IrType.I16));
     body.Append(new IrRet(extended));
 
-    var main = module.AddFunction(new IrFunction("main", IrType.Void));
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
     var entry = main.CreateBlock("entry");
     var yes = main.CreateBlock("yes");
     var no = main.CreateBlock("no");
@@ -28,9 +28,11 @@ public sealed class PrivateResultConventionTests {
     var test = entry.Append(new IrCmp(invert ? IrCmpPred.Eq : IrCmpPred.Ne, call,
       new IrConstantInt(IrType.I16, 0)));
     entry.Append(new IrCondBr(test, yes, no));
-    yes.Append(new IrRet());
-    no.Append(new IrRet());
+    yes.Append(new IrRet(new IrConstantInt(IrType.I16, 41)));
+    no.Append(new IrRet(new IrConstantInt(IrType.I16, 73)));
 
+    var expected = invert ? 41 : 73;
+    Assert.That(PrivateAbiExecution.Run(module).ExitCode, Is.EqualTo(expected));
     Assert.That(PrivateCallingConvention.Run(module), Is.EqualTo(1));
     Assert.That(callee.PrivateReturnCondition, Is.EqualTo(predicate));
     Assert.That(IrVerifier.Verify(module), Is.Empty);
@@ -51,6 +53,8 @@ public sealed class PrivateResultConventionTests {
       Assert.That(branch.Condition, Is.EqualTo(predicate == IrCmpPred.Eq ? Condition.Equal : Condition.Less));
       Assert.That(branch.Operands[0], Is.EqualTo(new MOperand.LabelRef(invert ? "no" : "yes")));
     });
+    Assert.That(PrivateAbiExecution.Run(module).ExitCode, Is.EqualTo(expected));
+    Assert.That(PrivateAbiExecution.Run(module, optimize: true).ExitCode, Is.EqualTo(expected));
   }
 
   [Test]

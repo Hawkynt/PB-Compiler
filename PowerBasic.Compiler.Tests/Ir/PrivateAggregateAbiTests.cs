@@ -48,6 +48,9 @@ public sealed class PrivateAggregateAbiTests {
       .OfType<MOperand.Memory>().Any(memory => memory.Segment is not null), Is.True);
     Assert.That(IrMachinePipeline.TrySelectFunction(main, SelectionTarget.Baseline,
       out _, out decline), Is.True, decline);
+    var cpu = PrivateAbiExecution.Run(module);
+    Assert.That(cpu.MemoryAt(0xB800, 10), Is.EqualTo(65));
+    Assert.That(cpu.MemoryAt(0xB800, 11), Is.Zero);
   }
 
   [TestCase(false)]
@@ -63,13 +66,16 @@ public sealed class PrivateAggregateAbiTests {
     body.Append(new IrStore(new IrConstantInt(IrType.I32, 0x55667788), second));
     body.Append(new IrRet());
 
-    var main = module.AddFunction(new IrFunction("main", IrType.Void));
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
     var entry = main.CreateBlock("entry");
     var buffer = entry.Append(new IrAlloca(IrType.I8) { Count = 8 });
+    entry.Append(new IrStore(new IrConstantInt(IrType.I16, 0x1234), buffer));
     entry.Append(new IrCall(IrType.Void, function, [buffer]));
     var field = entry.Append(new IrGep(buffer, new IrConstantInt(IrType.I32, 4)));
-    entry.Append(new IrLoad(IrType.I32, field));
-    entry.Append(new IrRet());
+    var firstWord = entry.Append(new IrLoad(IrType.I16, buffer));
+    var secondWord = entry.Append(new IrLoad(IrType.I16, field));
+    var checksum = entry.Append(new IrBinary(IrBinaryOp.Xor, firstWord, secondWord));
+    entry.Append(new IrRet(checksum));
 
     Assert.That(PrivateCallingConvention.Run(module), Is.EqualTo(1));
     Assert.That(function.PrivateResultWordOffsets, Is.EqualTo(sparse ? new[] { 4, 6 } : new[] { 0, 2, 4, 6 }));
@@ -88,5 +94,8 @@ public sealed class PrivateAggregateAbiTests {
     var call = caller!.Blocks.SelectMany(block => block.Instructions)
       .Single(instruction => instruction.Opcode == MOpcode.Call);
     Assert.That(call.Operands.Count, Is.EqualTo(1), "only the target, not the hidden result address");
+    // Sparse results must not overwrite the caller's pre-existing word zero.
+    Assert.That(PrivateAbiExecution.Run(module).ExitCode, Is.EqualTo(sparse ? 0xBC : 0xCC));
+    Assert.That(PrivateAbiExecution.Run(module, optimize: true).ExitCode, Is.EqualTo(sparse ? 0xBC : 0xCC));
   }
 }
