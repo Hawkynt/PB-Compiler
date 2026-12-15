@@ -258,6 +258,9 @@ internal static class RuntimeAbi {
       [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
     ["rt_view"] = new("rt_view", [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.BX),
       new(ArgKind.Word, Reg.DX)], _callerSaved),
+    ["rt_window_config"] = new("rt_window_config", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_window_map"] = new("rt_window_map", [new(ArgKind.St0, default), new(ArgKind.Word, Reg.AX)],
+      _callerSaved, Result: Reg.AX),
     // COLOR's foreground field is mode-sensitive (SCREEN 1 uses its first field differently), so
     // lowering calls the runtime rather than blindly storing a global.
     ["rt_color_foreground"] = new("rt_color_fg", [new(ArgKind.Word, Reg.AX)], _callerSaved),

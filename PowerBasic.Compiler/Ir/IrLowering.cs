@@ -48,6 +48,7 @@ public sealed partial class IrLowering {
   private readonly Stack<LoopContext> _loops = new();
   private readonly Dictionary<string, IrBasicBlock> _labels = new(StringComparer.OrdinalIgnoreCase);
   private readonly ConstantFolder _folder;
+  private readonly bool _usesGraphicsWindow;
 
   private IrFunction _fn = null!;
   private IrBasicBlock _entry = null!;
@@ -85,6 +86,9 @@ public sealed partial class IrLowering {
     this._procMap = procMap;
     this._module = module;
     this._folder = new ConstantFolder(model.Equates);
+    this._usesGraphicsWindow = AllProgramBodies(model)
+      .SelectMany(body => Syntax.Ast.AstWalker.DescendantNodes(body))
+      .Any(node => node is CommandStmt { Keyword: "WINDOW" or "WINDOW SCREEN" });
     this._armed = ArmedForProcedures(model);
     this._checkStack = this._armed.Stack;
   }
@@ -1737,6 +1741,19 @@ public sealed partial class IrLowering {
         }
         break;
       }
+      case CommandStmt { Keyword: "WINDOW" or "WINDOW SCREEN" } window: {
+        var flag = window.Arguments.Count == 0 ? 0 : window.Keyword == "WINDOW SCREEN" ? 2 : 1;
+        if (flag != 0) {
+          if (window.Arguments.Count != 4 || window.Arguments.Any(arg => arg is null))
+            throw new IrLoweringException("WINDOW requires two coordinate pairs");
+          string[] cells = ["rt_window_px1", "rt_window_py1", "rt_window_px2", "rt_window_py2"];
+          for (var index = 0; index < cells.Length; ++index)
+            this.GraphicsAngle(window.Arguments[index], cells[index], 0);
+        }
+        this._b.Call(IrType.Void, this.RuntimeFn("rt_window_config", IrType.Void, IrType.I16),
+          new IrConstantInt(IrType.I16, flag));
+        break;
+      }
       case CommandStmt { Keyword: "VIEW" or "VIEW SCREEN" } view: {
         var flag = view.Arguments.Count == 0 ? 0 : view.Keyword == "VIEW SCREEN" ? 2 : 1;
         if (flag != 0) {
@@ -1792,8 +1809,8 @@ public sealed partial class IrLowering {
       // graphics statement leaves that pair behind, and without it `PSET (10,10) : LINE -(20,20)`
       // draws from wherever the previous statement finished.
       case PsetStmt pset: {
-        var px = this.GraphicsWord(pset.Point.X);
-        var py = this.GraphicsWord(pset.Point.Y);
+        var px = this.GraphicsCoordinate(pset.Point.X, 0);
+        var py = this.GraphicsCoordinate(pset.Point.Y, 1);
         this._b.Call(IrType.Void,
           this.RuntimeFn("rt_pset", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
           px, py, pset.Color is { } psetColour ? this.GraphicsWord(psetColour)
@@ -1808,11 +1825,11 @@ public sealed partial class IrLowering {
       // there", so the arguments and the cursor cannot be two separate things.
       case LineStmt line: {
         if (line.From is { } lineFrom) {
-          this._b.Store(this.GraphicsWord(lineFrom.X), this.RuntimeCell("rt_gx1", IrType.I16));
-          this._b.Store(this.GraphicsWord(lineFrom.Y), this.RuntimeCell("rt_gy1", IrType.I16));
+          this._b.Store(this.GraphicsCoordinate(lineFrom.X, 0), this.RuntimeCell("rt_gx1", IrType.I16));
+          this._b.Store(this.GraphicsCoordinate(lineFrom.Y, 1), this.RuntimeCell("rt_gy1", IrType.I16));
         }
-        this._b.Store(this.GraphicsWord(line.To.X), this.RuntimeCell("rt_gx2", IrType.I16));
-        this._b.Store(this.GraphicsWord(line.To.Y), this.RuntimeCell("rt_gy2", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(line.To.X, 0), this.RuntimeCell("rt_gx2", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(line.To.Y, 1), this.RuntimeCell("rt_gy2", IrType.I16));
         this._b.Store(line.Color is { } lineColour ? this.GraphicsWord(lineColour)
             : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16)),
           this.RuntimeCell("rt_gcolor", IrType.I16));
@@ -1830,9 +1847,9 @@ public sealed partial class IrLowering {
       // left out - a whole turn, and a ratio of one - which together make the arc walk draw exactly
       // the circle the integer midpoint walk would, so the two forms agree where they overlap.
       case CircleStmt circle: {
-        this._b.Store(this.GraphicsWord(circle.Center.X), this.RuntimeCell("rt_gcx", IrType.I16));
-        this._b.Store(this.GraphicsWord(circle.Center.Y), this.RuntimeCell("rt_gcy", IrType.I16));
-        this._b.Store(this.GraphicsWord(circle.Radius), this.RuntimeCell("rt_gr", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(circle.Center.X, 0), this.RuntimeCell("rt_gcx", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(circle.Center.Y, 1), this.RuntimeCell("rt_gcy", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(circle.Radius, 2), this.RuntimeCell("rt_gr", IrType.I16));
         this._b.Store(circle.Color is { } circleColour ? this.GraphicsWord(circleColour)
             : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16)),
           this.RuntimeCell("rt_gcolor", IrType.I16));
@@ -1869,11 +1886,11 @@ public sealed partial class IrLowering {
         if (graphics.IsGet && graphics.To is null)
           throw new IrLoweringException("GET without both corners of the rectangle");
 
-        this._b.Store(this.GraphicsWord(graphics.From.X), this.RuntimeCell("rt_gx1", IrType.I16));
-        this._b.Store(this.GraphicsWord(graphics.From.Y), this.RuntimeCell("rt_gy1", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(graphics.From.X, 0), this.RuntimeCell("rt_gx1", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(graphics.From.Y, 1), this.RuntimeCell("rt_gy1", IrType.I16));
         if (graphics.To is { } far) {
-          this._b.Store(this.GraphicsWord(far.X), this.RuntimeCell("rt_gx2", IrType.I16));
-          this._b.Store(this.GraphicsWord(far.Y), this.RuntimeCell("rt_gy2", IrType.I16));
+          this._b.Store(this.GraphicsCoordinate(far.X, 0), this.RuntimeCell("rt_gx2", IrType.I16));
+          this._b.Store(this.GraphicsCoordinate(far.Y, 1), this.RuntimeCell("rt_gy2", IrType.I16));
         }
         this.LowerGraphicsBuffer(graphics.Array);
         if (graphics.IsGet) {
@@ -1899,8 +1916,8 @@ public sealed partial class IrLowering {
       // what the direct emitter expresses by leaving AX alone and storing it twice.
       case CommandStmt { Keyword: "PAINT", Arguments: [{ } tileX, { } tileY, { } tile, ..] } tileCmd
           when tileCmd.Arguments.Count <= 5 && this._model.TypeOf(tile) is StringType or FixedStringType or FlexType or AsciizType: {
-        this._b.Store(this.GraphicsWord(tileX), this.RuntimeCell("rt_gx1", IrType.I16));
-        this._b.Store(this.GraphicsWord(tileY), this.RuntimeCell("rt_gy1", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(tileX, 0), this.RuntimeCell("rt_gx1", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(tileY, 1), this.RuntimeCell("rt_gy1", IrType.I16));
         var pattern = this.LowerStringExpr(tile);
         var border = tileCmd.Arguments.Count > 3 && tileCmd.Arguments[3] is { } tileBorder
           ? this.GraphicsWord(tileBorder)
@@ -1913,8 +1930,8 @@ public sealed partial class IrLowering {
       }
       case CommandStmt { Keyword: "PAINT", Arguments: [{ } paintX, { } paintY, ..] } paintCmd
           when paintCmd.Arguments.Count <= 4: {
-        this._b.Store(this.GraphicsWord(paintX), this.RuntimeCell("rt_gx1", IrType.I16));
-        this._b.Store(this.GraphicsWord(paintY), this.RuntimeCell("rt_gy1", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(paintX, 0), this.RuntimeCell("rt_gx1", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(paintY, 1), this.RuntimeCell("rt_gy1", IrType.I16));
         var paintInk = paintCmd.Arguments.Count >= 3 && paintCmd.Arguments[2] is { } paintColour
           ? this.GraphicsWord(paintColour)
           : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16));
@@ -5581,6 +5598,13 @@ public sealed partial class IrLowering {
   private IrValue GraphicsWord(Expression e)
     => this.Coerce(this.LowerExpr(e), this._model.TypeOf(e), PbType.Integer);
 
+  // The raster ABI uses viewport-pixel words. Only modules that use WINDOW
+  // need the real-coordinate transform; leave ordinary pixel proofs intact.
+  private IrValue GraphicsCoordinate(Expression e, int axis)
+    => !this._usesGraphicsWindow ? this.GraphicsWord(e)
+      : this._b.Call(IrType.I16, this.RuntimeFn("rt_window_map", IrType.I16, IrType.F64, IrType.I16),
+        this.Coerce(this.LowerExpr(e), this._model.TypeOf(e), PbType.Double), new IrConstantInt(IrType.I16, axis));
+
   /// <summary>One of CIRCLE's optional angles as a double, or the default that makes the arc a whole circle.</summary>
   private void GraphicsAngle(Expression? value, string cell, double fallback)
     => this._b.Store(
@@ -5817,7 +5841,7 @@ public sealed partial class IrLowering {
     if (name.Equals("POINT", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count == 2)
       return this.Coerce(
         this._b.Call(IrType.I32, this.RuntimeFn("rt_point", IrType.I32, IrType.I16, IrType.I16),
-          this.GraphicsWord(call.Arguments[0]), this.GraphicsWord(call.Arguments[1])),
+          this.GraphicsCoordinate(call.Arguments[0], 0), this.GraphicsCoordinate(call.Arguments[1], 1)),
         PbType.Long, this._model.TypeOf(call));
     // ROUND takes an optional decimal PLACE COUNT, so it is settled before the one-argument gate
     // rather than inside the switch behind it - the second spelling is the same intrinsic.

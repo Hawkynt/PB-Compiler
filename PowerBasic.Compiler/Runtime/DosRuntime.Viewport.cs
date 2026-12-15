@@ -96,6 +96,8 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.AX);
     asm.Ret();
 
+    asm.MarkLabel("rt_window_active");
+    asm.Db(0);
     asm.MarkLabel("rt_view_active");
     asm.Db(0);
     foreach (var cell in new[] {

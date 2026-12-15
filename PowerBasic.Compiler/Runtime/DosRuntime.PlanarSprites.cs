@@ -68,6 +68,15 @@ public sealed partial class DosRuntime {
     asm.Je(invalid);
     asm.Cmp(Mem.Word(asm.Lbl("rt_gph")), Reg.DX);
     asm.Ja(invalid);
+    // Cartesian WINDOW names the bottom-left image corner; the raster
+    // loop always uses the top-left. Height was validated before subtraction.
+    var topLeft = asm.DefineLabel();
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_window_active")), (Imm)1);
+    asm.Jne(topLeft);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gph")));
+    asm.Dec(Reg.AX);
+    asm.Sub(Mem.Word(asm.Lbl("rt_gy1")), Reg.AX);
+    asm.MarkLabel(topLeft);
     asm.Cmp(Mem.Word(asm.Lbl("rt_gx1")), (Imm)0);
     asm.Jl(invalid);
     asm.Cmp(Mem.Word(asm.Lbl("rt_gy1")), (Imm)0);

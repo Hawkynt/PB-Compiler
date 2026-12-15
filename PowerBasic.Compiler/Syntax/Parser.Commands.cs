@@ -423,6 +423,8 @@ public sealed partial class Parser {
       this.Require(LanguageFeature.ViewPrint);
       keyword = "VIEW PRINT";
     }
+    else if (keyword == "WINDOW" && this.TryMatchKeyword("SCREEN"))
+      keyword = "WINDOW SCREEN";
     else if (keyword == "PALETTE" && this.TryMatchKeyword("USING"))
       keyword = "PALETTE USING";
 

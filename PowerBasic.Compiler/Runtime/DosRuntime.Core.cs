@@ -287,6 +287,7 @@ public sealed partial class DosRuntime {
     ("lowlevel", this.EmitLowLevelProcedures),
     ("misc", this.EmitMiscProcedures),
     ("misc2", this.EmitMiscProcedures2),
+    ("graphics_window", this.EmitGraphicsWindow),
     ("graphics", this.EmitGraphicsProcedures),
     ("paint", this.EmitPaint),
     ("paint_pattern", this.EmitPatternPaint),

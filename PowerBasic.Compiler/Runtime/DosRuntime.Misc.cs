@@ -559,6 +559,7 @@ public sealed partial class DosRuntime {
       asm.Xor(Reg.AH, Reg.AH);
       asm.Int(0x10);
       asm.Mov(Mem.Byte(asm.Lbl("rt_graphics_page")), (Imm)0);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_window_active")), (Imm)0);
 
       // QuickBASIC establishes a mode-specific default foreground whenever SCREEN changes mode.
       // Keep the VGA modes we accelerate exact; the older CGA/mono values preserve the documented
