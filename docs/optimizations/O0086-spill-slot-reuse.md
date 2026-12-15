@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Implementation in progress |
+| **Status** | ✅ Implemented on the x86-16 IR path |
 | **Stage** | Frame layout |
 | **Source** | `Backend/SpillSlotReuse.cs`, `Backend/MachineEmitter.cs` |
 | **Tests** | `Backend/O0086SpillSlotReuseTests.cs`, backend differential suite |
