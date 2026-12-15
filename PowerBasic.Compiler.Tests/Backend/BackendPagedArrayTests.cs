@@ -130,13 +130,90 @@ public sealed class BackendPagedArrayTests {
     Assert.That(image, Is.Not.Empty);
   }
 
+  [TestCase("HUGE", true)]
+  [TestCase("VIRTUAL", true)]
+  [TestCase("EMS", true)]
+  [TestCase("XMS", true)]
+  [TestCase("EMS", false)]
+  public void Execute_GivenRankTwoMemoryArray_WhenCrossingPagesAndSegments_ThenValuesAndBoundsSurvive(
+      string storage, bool optimize) {
+    var source = $"""
+      DIM {{storage}} a(1 TO 4096, 4 TO 8) AS LONG
+      a(1, 4) = 11
+      a(4096, 4) = 22
+      a(1, 5) = 33
+      a(4096, 7) = 44
+      a(1, 8) = 55
+      i% = 2
+      j% = 8
+      a(i%, j%) = 66
+      PRINT a(1, 4); a(4096, 4); a(1, 5); a(4096, 7); a(1, 8); a(i%, j%)
+      PRINT LBOUND(a, 1); UBOUND(a, 1); LBOUND(a, 2); UBOUND(a, 2)
+      """;
+    var generator = new CodeGenerator(Bind(source)) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(
+      " 11  22  33  44  55  66 | 1  4096  4  8 |"));
+  }
+
+  [Test]
+  public void Execute_GivenRankThreeEmsArray_WhenRedimensioned_ThenNewBoundsAndZeroedStorageApply() {
+    const string source = """
+      DIM EMS a(-2 TO 1, 3 TO 5, 7 TO 8) AS INTEGER
+      a(-2, 3, 7) = 11
+      a(1, 5, 8) = 22
+      PRINT a(-2, 3, 7); a(1, 5, 8); a(0, 4, 8)
+      REDIM a(2 TO 3, 4 TO 6, 8 TO 9)
+      PRINT LBOUND(a, 1); UBOUND(a, 2); LBOUND(a, 3); UBOUND(a, 3)
+      PRINT a(2, 4, 8); a(3, 6, 9)
+      a(3, 6, 9) = 77
+      PRINT a(3, 6, 9); a(2, 6, 9)
+      """;
+    var generator = new CodeGenerator(Bind(source)) { Optimize = true };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(
+      " 11  22  0 | 2  6  8  9 | 0  0 | 77  0 |"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenMultidimensionalRecordField_WhenIndexed_ThenAdjacentFieldsStayIntact(bool paged) {
+    var declaration = paged ? "DIM EMS records(1 TO 2000) AS Box" : "DIM record AS Box";
+    var record = paged ? "records(1500)" : "record";
+    var source = $"""
+      TYPE Box
+        Head AS INTEGER
+        Cells(-1 TO 1, 4 TO 5) AS INTEGER
+        Tail AS INTEGER
+      END TYPE
+      {{declaration}}
+      {{record}}.Head = 11
+      {{record}}.Tail = 22
+      {{record}}.Cells(-1, 4) = 33
+      {{record}}.Cells(1, 4) = 44
+      {{record}}.Cells(-1, 5) = 55
+      i% = 1
+      j% = 5
+      {{record}}.Cells(i%, j%) = 66
+      PRINT {{record}}.Head; {{record}}.Tail
+      PRINT {{record}}.Cells(-1, 4); {{record}}.Cells(1, 4); {{record}}.Cells(-1, 5)
+      PRINT {{record}}.Cells(i%, j%); {{record}}.Cells(0, 5)
+      """;
+    var generator = new CodeGenerator(Bind(source)) { Optimize = true };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(Cpu8086.Run(image).Output.Replace("\r\n", "|"), Is.EqualTo(
+      " 11  22 | 33  44  55 | 66  0 |"));
+  }
+
   /// <summary>
   /// The boundary of what lowers, pinned so widening it stays a deliberate act. Each of these is a
   /// shape the direct emitter refused too, or one whose descriptor the lowering cannot model - and a
   /// decline costs coverage where a guess would cost correctness.
   /// </summary>
-  [TestCase("DIM HUGE h(0 TO 3, 0 TO 3) AS LONG\nh(0, 0) = 1",
-    "rank above one: the direct emitter reports it unsupported")]
   [TestCase("DIM HUGE h(0 TO 9) AS STRING\nh(0) = \"x\"",
     "a string element is a heap handle, not storage")]
   [TestCase("DIM HUGE h(0 TO 9) AS LONG\nREDIM PRESERVE h(0 TO 19)",
