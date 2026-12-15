@@ -24,3 +24,33 @@ makes the finer decision possible.
   other control-flow edge — at which point co-location falls out of
   [O0365](O0365-maximum-weighted-fallthrough.md) rather than being a separate
   rule.
+
+## Contract
+
+- **Must:** accept explicit, saturating block-to-entry direct-call counts in the
+  post-link profile. A count is eligible only when a retained direct CALL
+  relocation connects the named caller fragment to the named callee entry.
+- **Must:** place fragments, not entire functions, in weighted chains using CFG
+  and call edges in the same objective. Keep the first fragment of each
+  contiguous movable region fixed; opaque ranges and unit boundaries are
+  barriers. Do not treat adjacency of a call edge as permission to remove CALL.
+- **Must:** preserve each function's identity, CFG, exports, return addresses
+  and all relocations; rebuild branches against the actual physical successor.
+  Decline a candidate whose relocation cannot be represented.
+- **Should:** accept only strict improvement in weighted adjacency; deterministic
+  original-order tie breaking, no changes without eligible positive call heat.
+- **Could:** extend placement across units once imported call sites have
+  fragment-level metadata. **Won't:** infer call counts from IP samples, split
+  individual instructions, or change the profile-free pipeline.
+
+Given a hot call in a non-entry caller block and an intervening cold block,
+when linking with the call profile, then the callee entry is adjacent to the
+hot caller block and the CALL, its continuation and exports still resolve.
+Given zero, missing, stale or barrier-separated call observations, when linking,
+then no interprocedural placement is applied. Given a heavier CFG edge, when
+the call competes for the same adjacency, then the heavier edge wins.
+
+The weighted-chain approach follows the algorithmic description in Pettis and
+Hansen, [Profile Guided Code Positioning](https://doi.org/10.1145/989393.989433)
+(PLDI 1990), extended to fragment call edges. Original implementation using
+the existing linker rewriter; no external implementation code or dependencies.
