@@ -1774,11 +1774,8 @@ public sealed partial class IrLowering {
           this.Coerce(this.LowerExpr(outPort), this._model.TypeOf(outPort), PbType.Integer),
           this.Coerce(this.LowerExpr(outValue), this._model.TypeOf(outValue), PbType.Integer));
         break;
-      // CLS with no argument: the same argumentless runtime routine the direct emitter calls, so the
-      // two paths clear and home the cursor identically. The one-argument spelling (CLS 0/1/2, which
-      // PB reads as which region to clear) is deliberately left to decline rather than lowered to the
-      // same call: the direct emitter ignores the argument, and quietly inheriting that here would
-      // bake a suspected fidelity bug into a second path instead of leaving it visible.
+      // CLS defaults to the current graphics viewport or the text screen.
+      // An explicit region selects the runtime's corresponding clear operation.
       case CommandStmt { Keyword: "CLS", Arguments.Count: 0 }:
         this._b.Call(IrType.Void, this.RuntimeFn("rt_cls", IrType.Void));
         break;
@@ -2683,11 +2680,7 @@ public sealed partial class IrLowering {
     throw new IrLoweringException($"unsupported pointer value ({e.GetType().Name})");
   }
 
-  /// <summary>
-  /// The address of what a <c>VARPTR</c> / <c>VARPTR32</c> names: a variable, a static-array element,
-  /// a record field or the place another pointer already points at. Anything else has no address to
-  /// take.
-  /// </summary>
+  /// <summary>Lower the sprite's contiguous address and available byte capacity together.</summary>
   private void LowerGraphicsBuffer(Expression expression) {
     if (!this._model.VariableBindings.TryGetValue(expression, out var symbol)
         || symbol.Type is not ArrayType array
@@ -2744,6 +2737,11 @@ public sealed partial class IrLowering {
     this._b.Store(capacity, this.RuntimeCell("rt_gbufcap", IrType.I32));
   }
 
+  /// <summary>
+  /// The address of what a <c>VARPTR</c> / <c>VARPTR32</c> names: a variable, a static-array element,
+  /// a record field or the place another pointer already points at. Anything else has no address to
+  /// take.
+  /// </summary>
   private IrValue AddressOfStorage(Expression e) {
     if (e is NameExpr && this._model.VariableBindings.TryGetValue(e, out var symbol))
       return this.SlotFor(symbol);

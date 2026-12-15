@@ -90,8 +90,9 @@ POKE y% * 320& + x%, c%
 Mode 13h's linear address formula requires a mode and bounds proof in the IR, or the runtime's
 mode dispatch and coordinate checks. Unknown calls, assembly and raw memory invalidate the mode
 proof. Pixel readback and explicit COM/MZ execution are checked against captured genuine
-QuickBASIC files. Physical pixel clipping is enforced; pages, viewports and complete graphics
-error semantics remain open.
+QuickBASIC files. Physical and viewport clipping are enforced, and active/visible graphics pages
+are tracked separately. Direct pixel optimizations require the absence of an active viewport.
+Complete historical error semantics remain open.
 
 ## Independently disabling VRAM store packing
 
@@ -241,7 +242,8 @@ POKE y% * 320& + x%, c%
 Mode 13h's linear address formula is used only with a proven mode or the runtime's mode dispatch.
 Unknown calls, assembly and raw memory invalidate the mode proof. Pixel readback and explicit
 COM/MZ execution are checked against captured genuine QuickBASIC files. This does not prove
-clipping, pages, viewports or complete graphics error semantics.
+complete historical graphics error semantics. The shared runtime checks clipping and viewport state
+before selecting direct framebuffer paths.
 
 ## Planar follow-up scope
 

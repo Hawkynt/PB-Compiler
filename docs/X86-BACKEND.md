@@ -1311,8 +1311,8 @@ and library fingerprints are retained beside the source.
 
 This is a packed mode-13 slice, not general graphics conformance. Other modes
 keep the mode-aware `rt_pset` fallback described below. The graphics fidelity contract
-covers later physical clipping and planar sprite handling; viewport/page semantics
-and complete historical error behavior remain open.
+covers physical clipping, sprite layouts, array capacity, VIEW and independent graphics pages.
+Complete historical error behavior and original-compiler comparisons remain open.
 
 ### IR-proven DRAW text
 
@@ -1353,9 +1353,9 @@ with optimization on/off and explicit COM/MZ containers. The mixed fixture also 
 DOSBox execution in all four configurations. The compatible FreeBASIC reference and license are
 recorded in `Runtime/THIRD-PARTY-NOTICE.FreeBASIC-DRAW.txt`; QB45-specific rules come from oracle runs.
 
-This is not complete historical DRAW fidelity: arbitrary-angle rounding, clipping/viewports/pages,
-foreground-colour interaction, flood-fill limits and recursive-X resource limits need broader oracle
-coverage. Binary references currently handle INTEGER/SINGLE numbers and string handles; DOUBLE/LONG
+This is not complete historical DRAW fidelity: arbitrary-angle rounding, DRAW interactions with
+the shared viewport/page state, foreground-colour interaction, flood-fill limits and recursive-X
+resource limits need broader oracle coverage. Binary references currently handle INTEGER/SINGLE numbers and string handles; DOUBLE/LONG
 and MBF reference semantics are not implemented, and source `VARPTR$` lowering remains separate work.
 Planar batching and further vertical/diagonal drawing kernels are still pending.
 
@@ -1401,9 +1401,10 @@ mode-13 edge-pixel capture remains unchanged.
 The BIOS register contract is checked against the LGPLv3
 [SeaBIOS implementation](https://github.com/qemu/seabios/blob/28aa46349b97ef0ebf742ae4fb9f9fad03578670/vgasrc/vgabios.c).
 The runtime delegates framebuffer encoding to firmware; the test CPU models
-logical mode-12 pixels and retains direct memory for mode 13. This does not
-establish planar-memory emulation, clipping, page/viewport behavior, graphics
-error semantics, or complete support for other graphics statements and modes.
+logical mode-12 pixels and retains direct memory for mode 13. The DOSBox graphics
+regressions additionally exercise physical clipping, VIEW, graphics pages and
+sprite errors. They do not establish complete historical error semantics or
+original-compiler equivalence for every adapter and graphics statement.
 
 ### Software-x87 helper state and precision execution
 
@@ -2516,7 +2517,7 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   the entire active graphics page while preserving viewport geometry. Preserve
   the separate visual page. Use the existing text clearing path in text mode.
 - **Should:** Implement active-page text output, CLS 2 text viewport behavior,
-  WINDOW mapping, and remaining historical error behavior.
+  WINDOW mapping, string-tile/background PAINT and remaining historical error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
   independent hardware and original-compiler comparisons.
 - **Won't:** Introduce new dependencies or change the proven mode-12 image

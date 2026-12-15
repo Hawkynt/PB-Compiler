@@ -364,6 +364,7 @@ public sealed partial class DosRuntime {
   ///
   /// Both segments are B800, so DS moves there for the duration and comes back afterwards - the
   /// string heap and every runtime cell live through DS and would be unreachable meanwhile.
+  /// Graphics modes instead copy physical pixels through explicit BIOS page arguments.
   /// </summary>
   private void EmitPCopy(Assembler asm) {
     this.PCopy = asm.MarkLabel("rt_pcopy");
