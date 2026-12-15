@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Analysis infrastructure |
+| **Source** | `Ir/Analysis/IrAllocationSiteAnalysis.cs`, `Ir/Analysis/IrAliasAnalysis.cs`, `Ir/Analysis/IrArrayFactAnalysis.cs` |
+| **Tests** | `AllocationSiteAliasTests`, `BackendDialectDifferentialTests`, `BackendDynamicArrayAliasTests` |
 | **Related** | [O0171](O0171-alias-analysis.md), [O0260](O0260-escape-analysis.md), [O0152](O0152-vector-alias-versioning.md) |
 | **Split from** | [O0171](O0171-alias-analysis.md) |
 
@@ -84,3 +86,25 @@ and [Cornell pointer analysis notes](https://www.cs.cornell.edu/courses/cs4120/2
 describe the general allocation-site abstraction and conservative alias
 queries. PB runtime contracts are authoritative for freshness and lifetime;
 the implementation is original and uses no external code.
+
+## Implementation
+
+`IrAnalyses.AllocationSites` provides function-local, on-demand provenance.
+It combines pointer identity and escape facts with MemorySSA reaching
+definitions. A supported runtime allocation with a proven positive extent
+establishes a site; SSA copies and non-escaping descriptor loads preserve it.
+String handles have object identity but are never treated as raw byte
+addresses. Release and resize invalidate the affected site's proof; unknown
+release targets or opaque effects invalidate the relevant proofs conservatively.
+
+The shared typed alias query accepts allocation-site facts and returns
+`NoAlias` for disjoint live allocations with proven in-bounds accesses.
+`IrArrayFactAnalysis` consumes this result when walking memory definitions
+past unrelated stores. Pointer-element arrays use element units so the proof
+does not assume the host's pointer width.
+
+This is the analysis infrastructure, not a vectorizer change. Unknown sizes
+or offsets, shared/escaped descriptors, unsupported runtime operations and
+ambiguous control flow retain the conservative fallback. Lifetime checks are
+whole-function rather than path-sensitive; no runtime alias checks are removed
+without an access-range proof.
