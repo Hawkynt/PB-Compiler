@@ -33,7 +33,7 @@ public sealed class DosSampleCapture {
       throw new ArgumentException("sample capture stream must be seekable", nameof(stream));
     var start = stream.Position;
     Span<byte> prefix = stackalloc byte[8];
-    var length = stream.ReadAtLeast(prefix, prefix.Length, throwIfEndOfStream: false);
+    var length = stream.ReadAtLeast(prefix, prefix.Length, false);
     stream.Position = start;
     if (length == prefix.Length && prefix.SequenceEqual("PBCSMP2\0"u8))
       return _ReadBinary(stream);
@@ -43,14 +43,14 @@ public sealed class DosSampleCapture {
 
   private static DosSampleCapture _ReadBinary(Stream stream) {
     Span<byte> header = stackalloc byte[44];
-    if (stream.ReadAtLeast(header, header.Length, throwIfEndOfStream: false) != header.Length)
+    if (stream.ReadAtLeast(header, header.Length, false) != header.Length)
       throw new InvalidDataException("truncated binary sample header");
     var loadSegment = BinaryPrimitives.ReadUInt16LittleEndian(header[40..]);
     var byteCount = BinaryPrimitives.ReadUInt16LittleEndian(header[42..]);
     if ((byteCount & 1) != 0 || byteCount > DosSampleLauncher.BufferBytes || (loadSegment == 0 && byteCount != 0))
       throw new InvalidDataException("invalid binary sample count or load segment");
     var bytes = new byte[byteCount];
-    if (stream.ReadAtLeast(bytes, byteCount, throwIfEndOfStream: false) != byteCount || stream.ReadByte() != -1)
+    if (stream.ReadAtLeast(bytes, byteCount, false) != byteCount || stream.ReadByte() != -1)
       throw new InvalidDataException("binary sample length does not match the header");
     var samples = new (ushort, ushort)[byteCount / 2];
     for (var index = 0; index < samples.Length; ++index)
