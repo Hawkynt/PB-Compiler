@@ -93,7 +93,7 @@ public sealed class BranchTailMergeTests {
   }
 
   [Test]
-  public void Merge_GivenOneByteFallthroughTail_ThenNoLargerJumpIsInserted() {
+  public void Merge_GivenOneByteTailAndExistingNearJump_ThenSharingStillSavesOneByte() {
     var asm = new Assembler { EnableBranchTailMerge = true };
     var join = asm.DefineLabel();
     asm.Push(Reg.AX);
@@ -110,6 +110,60 @@ public sealed class BranchTailMergeTests {
       new([firstEnd], secondEnd, secondEnd, join, false),
     ]);
     Assert.That(asm.ToArray().Length, Is.EqualTo(5));
+  }
+
+  [Test]
+  public void Merge_GivenShortJumpAndOneByteTail_ThenEqualCostKeepsBoth() {
+    var asm = new Assembler { EnableBranchTailMerge = true };
+    var join = asm.DefineLabel();
+    asm.Push(Reg.AX);
+    var firstBodyEnd = asm.Position;
+    asm.JmpShort(join);
+    var firstEnd = asm.Position;
+    asm.Push(Reg.AX);
+    var secondEnd = asm.Position;
+    asm.MarkLabel(join);
+    asm.Ret();
+    asm.MergeBranchTails([
+      new([0], firstBodyEnd, firstEnd, join, true),
+      new([firstEnd], secondEnd, secondEnd, join, false),
+    ]);
+    Assert.That(asm.ToArray().Length, Is.EqualTo(5));
+  }
+
+  [Test]
+  public void Emit_GivenThreeMachineArms_ThenTwoCopiesOfTheCommonTailDisappear() {
+    byte[] Emit(bool enabled) {
+      var asm = new Assembler { EnableBranchTailMerge = enabled };
+      var fn = new X86MachineFunction("arms");
+      var ax = new MOperand.Register(MReg.Physical_(Reg.AX));
+      var bx = new MOperand.Register(MReg.Physical_(Reg.BX));
+      var pushEffect = new MInstrEffect([], [0], false, false, false, true);
+      for (var index = 0; index < 3; ++index) {
+        var arm = new MBlock("arm" + index);
+        arm.Instructions.Add(new(MOpcode.Mov, [bx, new MOperand.Immediate(index + 1)],
+          new MInstrEffect([0], [], false, false, false, false)));
+        // A distinct prefix and four identical one-byte instructions.
+        for (var count = 0; count < 4; ++count)
+          arm.Instructions.Add(new(MOpcode.Push, [ax], pushEffect));
+        if (index != 2)
+          arm.Instructions.Add(new(MOpcode.Jmp, [new MOperand.LabelRef("join")], MInstrEffect.None));
+        arm.Successors.Add("join");
+        fn.Blocks.Add(arm);
+      }
+      var join = new MBlock("join");
+      join.Instructions.Add(new(MOpcode.Ret, [], MInstrEffect.None));
+      fn.Blocks.Add(join);
+      MachineEmitter.Emit(asm, fn, new Dictionary<int, Reg>());
+      return asm.ToArray();
+    }
+
+    var plain = Emit(false);
+    var merged = Emit(true);
+    Assert.Multiple(() => {
+      Assert.That(merged.Length, Is.EqualTo(plain.Length - 8));
+      Assert.That(merged.Count(b => b == 0x50), Is.EqualTo(4));
+    });
   }
 
   private static IEnumerable<TestCaseData> Dialects() {
