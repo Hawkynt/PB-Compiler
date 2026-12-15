@@ -141,7 +141,8 @@ public sealed partial class CodeGenerator {
     // a FUNCTION with no resolved return type is refused along with the rest, exactly as the pattern
     // this replaced did - `null is not ScalarType{...}` was true, and the shape has no ABI either way
     if (proc.IsFunction && (proc.ReturnType is not { } returnType
-        || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)))
+        || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)
+          && !(proc.HasSretParam && !proc.IsExternal && proc.CallConv == CallConvention.Basic)))
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
     foreach (var parameter in proc.Parameters) {
