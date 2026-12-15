@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Register allocation |
+| **Status** | ✅ Implemented for ordered packed multiply-add chains |
+| **Stage** | Register allocation (packed runtime) |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Backend/RuntimeAbi.cs`, `Runtime/DosRuntime.Packed.cs` |
+| **Tests** | `CodeGen/O0265VectorLaneCoalescingTests.cs` |
 | **Related** | [O0176](O0176-register-pressure-scheduling.md), [O0143](O0143-slp-vectorization.md), [O0144](O0144-interleaved-access-vectorization.md) |
 | **Split from** | [O0176](O0176-register-pressure-scheduling.md) |
 
@@ -17,7 +19,8 @@ already matches removes those shuffles.
 ## Applies to
 
 ```basic
-$CPU 80586 SSE
+$CPU 80586 SSE2
+$OPTIMIZE SPEED
 FOR i% = 0 TO 999
   c%(i%) = a%(i%) * b%(i%) + d%(i%)
 NEXT
@@ -65,7 +68,7 @@ Reference: Intel instruction-set reference,
 Original implementation using the existing assembler and packed-loop ABI;
 no external implementation code is reused.
 
-## Generalization requirements
+## Remaining generalization requirements
 
 - Lane-position tracking in the allocator, not just register identity —
   which is a genuinely different allocation problem from the scalar one.
