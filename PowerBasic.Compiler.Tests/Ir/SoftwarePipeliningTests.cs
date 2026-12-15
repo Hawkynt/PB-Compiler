@@ -1,7 +1,9 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -67,6 +69,51 @@ public sealed class SoftwarePipeliningTests {
     Assert.That(SoftwarePipelining.Run(fn, Speed), Is.EqualTo(1));
     var target = new SelectionTarget(Optimize: true, OptimizeSpeed: true, Cost: Speed, CpuLevel: 586);
     Assert.That(IrMachinePipeline.TryLowerFunction(fn, target, out _, out var error), Is.True, error);
+  }
+
+  [TestCase(8)]
+  [TestCase(31)]
+  public void Execute_GivenPipeline_ThenEveryWordAndTheFinalCounterMatchScalar(int trips) {
+    var fn = MakeLoop(trips);
+    Assert.That(SoftwarePipelining.Run(fn, Speed), Is.EqualTo(1));
+    var target = new SelectionTarget(Optimize: true, OptimizeSpeed: true, Cost: Speed, CpuLevel: 586);
+    Assert.That(IrMachinePipeline.TryLowerFunction(fn, target, out var machine, out var error), Is.True, error);
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(fn, out var layout, out error), Is.True, error);
+
+    // COM execution uses one segment for code, data and stack. Reserve two fixed,
+    // non-overlapping data ranges well away from the test program and stack.
+    var asm = new Assembler();
+    var source = asm.DefineLabel("a");
+    source.IsConstant = true;
+    source.Position = 0x3000;
+    var destination = asm.DefineLabel("b");
+    destination.IsConstant = true;
+    destination.Position = 0x3100;
+    var callee = asm.DefineLabel("f");
+    var fail = asm.DefineLabel("fail");
+    for (var i = 0; i < 32; ++i) {
+      asm.Mov(Mem.Word(source, 2 * i), (Imm)(i - 15));
+      asm.Mov(Mem.Word(destination, 2 * i), (Imm)0x5555);
+    }
+    asm.Call(callee);
+    asm.Cmp(Reg.AX, (Imm)trips);
+    asm.J(Condition.NotEqual, fail);
+    for (var i = 0; i < 32; ++i) {
+      asm.Mov(Reg.AX, Mem.Word(destination, 2 * i));
+      asm.Cmp(Reg.AX, (Imm)(i < trips ? 3 * (i - 15) : 0x5555));
+      asm.J(Condition.NotEqual, fail);
+    }
+    asm.Mov(Reg.AX, (Imm)0x4C00);
+    asm.Int(0x21);
+    asm.MarkLabel(fail);
+    asm.Mov(Reg.AX, (Imm)0x4C01);
+    asm.Int(0x21);
+    asm.MarkLabel(callee);
+    MachineEmitter.EmitFunction(asm, machine!.Function, machine.Allocation,
+      layout.ParameterOffsets, layout.ParameterBytes,
+      resolveData: name => name == "a" ? Mem.Word(source) : Mem.Word(destination));
+    Assert.That(Cpu8086.Run(asm.ToArray()).ExitCode, Is.Zero,
+      "the filled, overlapped and drained iterations must each write exactly their own element");
   }
 
   [TestCase(0, false, 32)]
