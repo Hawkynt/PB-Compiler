@@ -145,14 +145,83 @@ public sealed class LoopDependenceAnalysisTests {
     Assert.That(info.Dependences, Is.Empty);
   }
 
-  [Test]
-  public void UnequalStrides_WhenCheapTestsAdmitCollision_RemainUnknown() {
+  [TestCase(4, 6, 2, 8, 1)]
+  [TestCase(4, 6, 10, 3, 1)]
+  [TestCase(0, 3, -6, 8, 1)]
+  [TestCase(-2, 3, -4, 8, 1)]
+  [TestCase(2, 3, 1, 8, 2)]
+  [TestCase(2, -3, 4, 8, 1)]
+  public void UnequalStrides_GivenBoundedDomain_MatchByteOverlapOracle(
+      int a, int b, int offset, int trips, int width) {
+    IrStore? store = null;
+    IrLoad? load = null;
     var info = AnalyzeLoop((builder, i, first, _) => {
-      builder.Store(new IrConstantInt(IrType.I8, 1), Address(builder, first, i, scale: 4));
-      builder.Load(IrType.I8, Address(builder, first, i, scale: 6, offset: 2));
-    });
+      store = builder.Store(new IrConstantInt(width == 1 ? IrType.I8 : IrType.I16, 1),
+        Address(builder, first, i, scale: a, offset: 64));
+      load = builder.Load(IrType.I8, Address(builder, first, i, scale: b, offset: 64 + offset));
+    }, limit: trips);
 
-    Assert.That(info.IsComplete, Is.False);
+    var expected = new HashSet<(IrDependenceKind, long)>();
+    for (var i = 0; i < trips; ++i)
+      for (var j = 0; j < trips; ++j) {
+        var x = a * i;
+        var y = b * j + offset;
+        if (x <= y && y < x + width)
+          expected.Add((i <= j ? IrDependenceKind.Flow : IrDependenceKind.Anti, Math.Abs(i - j)));
+      }
+    var actual = info.Dependences.Where(d =>
+      (ReferenceEquals(d.Source.Instruction, store) && ReferenceEquals(d.Sink.Instruction, load))
+      || (ReferenceEquals(d.Source.Instruction, load) && ReferenceEquals(d.Sink.Instruction, store)))
+      .Select(d => (d.Kind, d.Distance));
+    Assert.That(info.IsComplete, Is.True);
+    Assert.That(actual, Is.EquivalentTo(expected));
+  }
+
+  [TestCase(8, 1, false)]
+  [TestCase(1, 1, true)]
+  public void RectangularNest_GivenAffineStore_ReportsLexicographicDirections(
+      int outerStride, int innerStride, bool overlaps) {
+    var fn = new IrFunction("nest", IrType.Void);
+    var entry = fn.CreateBlock("entry");
+    var outer = fn.CreateBlock("outer");
+    var pre = fn.CreateBlock("inner.pre");
+    var inner = fn.CreateBlock("inner");
+    var body = fn.CreateBlock("body");
+    var latch = fn.CreateBlock("outer.latch");
+    var exit = fn.CreateBlock("exit");
+    var storage = entry.Append(new IrAlloca(IrType.I8) { Count = 64 });
+    entry.Append(new IrBr(outer));
+
+    var i = outer.AppendPhi(new IrPhi(IrType.I16));
+    var outerTest = outer.Append(new IrCmp(IrCmpPred.Slt, i, new IrConstantInt(IrType.I16, 3)));
+    outer.Append(new IrCondBr(outerTest, pre, exit));
+    pre.Append(new IrBr(inner));
+    var j = inner.AppendPhi(new IrPhi(IrType.I16));
+    var innerTest = inner.Append(new IrCmp(IrCmpPred.Slt, j, new IrConstantInt(IrType.I16, 4)));
+    inner.Append(new IrCondBr(innerTest, body, latch));
+    var builder = new IrBuilder(body);
+    var x = builder.Mul(i, new IrConstantInt(IrType.I16, outerStride));
+    var y = builder.Mul(j, new IrConstantInt(IrType.I16, innerStride));
+    builder.Store(new IrConstantInt(IrType.I8, 1), builder.Gep(storage, builder.Add(x, y)));
+    var nextJ = builder.Add(j, new IrConstantInt(IrType.I16, 1));
+    builder.Br(inner);
+    var outerBuilder = new IrBuilder(latch);
+    var nextI = outerBuilder.Add(i, new IrConstantInt(IrType.I16, 1));
+    outerBuilder.Br(outer);
+    i.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
+    i.AddIncoming(nextI, latch);
+    j.AddIncoming(new IrConstantInt(IrType.I16, 0), pre);
+    j.AddIncoming(nextJ, body);
+    new IrBuilder(exit).Ret();
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    var info = IrLoopDependenceAnalysis.AnalyzeNest(fn, outer)!;
+    Assert.That(info.IsComplete, Is.True);
+    Assert.That(info.Headers, Is.EqualTo(new[] { outer, inner }));
+    Assert.That(info.Dependences.Count, Is.EqualTo(overlaps ? 1 : 0));
+    if (overlaps)
+      Assert.That(info.Dependences.Single().Directions,
+        Is.EqualTo(new[] { IrDependenceDirection.Less, IrDependenceDirection.Greater }));
   }
 
   [Test]
