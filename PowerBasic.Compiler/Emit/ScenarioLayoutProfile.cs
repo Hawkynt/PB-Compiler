@@ -5,7 +5,7 @@ using PowerBasic.Compiler.Ir.Profiling;
 namespace PowerBasic.Compiler.Emit;
 
 /// <summary>One representative workload and its relative importance.</summary>
-public sealed record ScenarioLayoutScenario(string Name, uint Weight, IrProfile Profile);
+public sealed record ScenarioLayoutScenario(string Name, uint Weight, PostLinkProfile Profile);
 
 /// <summary>Versioned collection of independently recorded workloads.</summary>
 public sealed class ScenarioLayoutProfile {
@@ -47,7 +47,7 @@ public sealed class ScenarioLayoutProfile {
       writer.WriteNumber("weight", scenario.Weight);
       writer.WritePropertyName("profile");
       using var buffer = new MemoryStream();
-      scenario.Profile.Save(buffer);
+      ToStorageProfile(scenario.Profile).Save(buffer);
       buffer.Position = 0;
       using var document = JsonDocument.Parse(buffer);
       document.RootElement.WriteTo(writer);
@@ -72,13 +72,36 @@ public sealed class ScenarioLayoutProfile {
       foreach (var entry in root.GetProperty("scenarios").EnumerateArray()) {
         using var buffer = new MemoryStream(Encoding.UTF8.GetBytes(entry.GetProperty("profile").GetRawText()));
         scenarios.Add(new(entry.GetProperty("name").GetString()!, entry.GetProperty("weight").GetUInt32(),
-          IrProfile.Load(buffer)));
+          FromStorageProfile(IrProfile.Load(buffer))));
       }
       return new(scenarios);
     } catch (Exception exception) when (exception is JsonException or InvalidOperationException
         or KeyNotFoundException or FormatException or ArgumentException) {
       throw new InvalidDataException("invalid layout scenario profile", exception);
     }
+  }
+  // Reuse the versioned counter codec without conflating IR and machine-block identities.
+  private static IrProfile ToStorageProfile(PostLinkProfile profile) {
+    var storage = new IrProfile();
+    foreach (var (block, count) in profile.BlockCounts)
+      storage.AddBlockCount(block.Function, block.BlockId, count);
+    foreach (var (edge, count) in profile.EdgeCounts) {
+      if (!string.Equals(edge.Source.Function, edge.Target.Function, StringComparison.Ordinal))
+        throw new InvalidDataException("scenario edges cannot cross function boundaries");
+      storage.AddEdgeCount(edge.Source.Function, edge.Source.BlockId, edge.Target.BlockId, count);
+    }
+    return storage;
+  }
+
+  private static PostLinkProfile FromStorageProfile(IrProfile storage) {
+    if (storage.CallCounts.Count != 0)
+      throw new InvalidDataException("post-link scenario profiles cannot contain IR call counters");
+    var profile = new PostLinkProfile();
+    foreach (var (block, count) in storage.BlockCounts)
+      profile.AddBlockCount(new(block.FunctionName, block.BlockId), count);
+    foreach (var (edge, count) in storage.EdgeCounts)
+      profile.AddEdgeCount(new(edge.FunctionName, edge.SourceBlockId), new(edge.FunctionName, edge.TargetBlockId), count);
+    return profile;
   }
 }
 
