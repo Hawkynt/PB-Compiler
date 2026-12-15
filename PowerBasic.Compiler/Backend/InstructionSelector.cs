@@ -238,7 +238,7 @@ public sealed partial class InstructionSelector {
 
     var mblocks = new Dictionary<string, MBlock>();
     var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
-    foreach (var block in SelectionOrder(fn)) {
+    foreach (var block in this.SelectionOrder(fn)) {
       var mblock = new MBlock(block.Label);
       this._function.Blocks.Add(mblock);
       this._current = mblock;
@@ -313,13 +313,16 @@ public sealed partial class InstructionSelector {
   /// than a linear scan of the list, so the order is a layout choice and not a correctness one.
   /// </para>
   /// </summary>
-  private static IEnumerable<IrBasicBlock> SelectionOrder(IrFunction fn) {
+  private IEnumerable<IrBasicBlock> SelectionOrder(IrFunction fn) {
     if (IrDominators.Build(fn) is not { } dominators)
       return fn.Blocks;
     var reachable = new HashSet<IrBasicBlock>(dominators.ReversePostorder, ReferenceEqualityComparer.Instance);
+    var order = this._target.Optimize && this._target.TargetFamily == MachineTargetFamily.X86_16
+      ? ShutdownCodeIsolation.Order(fn, dominators.ReversePostorder)
+      : dominators.ReversePostorder;
     return reachable.Count == fn.Blocks.Count
-      ? dominators.ReversePostorder
-      : [.. dominators.ReversePostorder, .. fn.Blocks.Where(b => !reachable.Contains(b))];
+      ? order
+      : [.. order, .. fn.Blocks.Where(b => !reachable.Contains(b))];
   }
 
   /// <summary>

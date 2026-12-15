@@ -320,7 +320,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         .Select(t => t.Name!)
         .Distinct(StringComparer.OrdinalIgnoreCase);
       trimmedSections = RuntimeTrimmer.Instance.CloseOver(seed);
-      this._rt.EmitProcedures(asm, trimmedSections.Contains);
+      this._rt.EmitProcedures(asm, trimmedSections.Contains, isolateShutdown: this.Optimize);
     }
 
     this._listingCodeLength = asm.Position; // listing: code ends, data area begins here

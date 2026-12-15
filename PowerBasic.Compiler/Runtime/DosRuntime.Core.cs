@@ -300,11 +300,18 @@ public sealed partial class DosRuntime {
     ("chain", this.EmitChainProcedures),
   ];
 
-  public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null) {
+  public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null,
+      bool isolateShutdown = false) {
     this._numBuffer = asm.Lbl("rt_numbuf");
     this._scratch = asm.Lbl("rt_scratch");
     this._asmStrTab = asm.Lbl("rt_strtab");
-    foreach (var (name, emit) in this.ProcedureSections()) {
+    var sections = this.ProcedureSections();
+    if (isolateShutdown) {
+      // The exit label can be referenced by earlier sections, before its body is emitted.
+      this.Exit = asm.Lbl("rt_exit");
+      sections = [.. sections.Where(section => section.Name != "exit"), .. sections.Where(section => section.Name == "exit")];
+    }
+    foreach (var (name, emit) in sections) {
       if (filter != null && !filter(name))
         continue;
       var start = asm.Position;
