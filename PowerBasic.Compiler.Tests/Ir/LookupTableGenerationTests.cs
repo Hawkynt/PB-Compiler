@@ -351,9 +351,12 @@ public sealed class LookupTableGenerationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
-  [TestCase(false)]
-  [TestCase(true)]
-  public void ExtendedFunction_GivenAValueBeyondBinary64_ThenRawBitsSurviveTypedStorage(bool llvmPolicy) {
+  [TestCase(false, false, false)]
+  [TestCase(true, false, false)]
+  [TestCase(false, true, false)]
+  [TestCase(false, true, true)]
+  public void ExtendedFunction_GivenAValueBeyondBinary64_ThenRawBitsSurviveTypedStorage(
+      bool llvmPolicy, bool nativePolicy, bool unknownEnvironment) {
     var module = new IrModule("test");
     var x = new IrArgument(IrType.U8, 0, "x");
     var fn = module.AddFunction(new IrFunction("extended", IrType.F80, [x]));
@@ -374,8 +377,14 @@ public sealed class LookupTableGenerationTests {
     var second = entry.Append(new IrCall(IrType.F80, fn, [input]));
     entry.Append(new IrRet(entry.Append(new IrBinary(IrBinaryOp.FAdd, first, second))));
 
-    Assert.That(LookupTableGeneration.Run(module, null, true, llvmPolicy), Is.EqualTo(llvmPolicy ? 1 : 0));
-    if (!llvmPolicy)
+    if (unknownEnvironment) {
+      var opaque = module.AddFunction(new IrFunction("opaque", IrType.Void) { HasInlineAsm = true });
+      opaque.CreateBlock("entry").Append(new IrRet());
+    }
+    var expectedGeneration = llvmPolicy || nativePolicy && !unknownEnvironment;
+    Assert.That(LookupTableGeneration.Run(module, null, true, llvmPolicy, nativePolicy),
+      Is.EqualTo(expectedGeneration ? 1 : 0));
+    if (!expectedGeneration)
       return;
     var table = module.FindGlobal(".lut.extended")!;
     var expected = Enumerable.Range(1, 256).Select(i => new IrFloat80(0x3fff, 0x8000000000000000UL + (ulong)i));
