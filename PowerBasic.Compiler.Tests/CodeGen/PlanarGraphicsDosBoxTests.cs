@@ -332,6 +332,34 @@ public sealed class PlanarGraphicsDosBoxTests {
     Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 4, 5, 5, 0, 5, 5, 4 }));
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Screen_GivenInvalidPages_ThenDoesNotChangeModeOrViewport(bool optimize) {
+    const string source = """
+      SCREEN 7,0,1,1
+      VIEW (20,30)-(40,50)
+      PSET (5,5),6
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      ON ERROR RESUME NEXT
+      SCREEN 7,0,8,0
+      PRINT #1,ERR;POINT(5,5)
+      ERRCLEAR
+      SCREEN 13,0,1,0
+      PRINT #1,ERR;POINT(5,5)
+      ERRCLEAR
+      SCREEN 12,0,0,1
+      PRINT #1,ERR;POINT(5,5)
+      DEF SEG = &H40
+      PRINT #1,PEEK(&H49);PEEK(&H62)
+      DEF SEG
+      VIEW
+      PRINT #1,POINT(25,35);POINT(5,5)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, optimize), Is.EqualTo(new[] { 5, 6, 5, 6, 5, 6, 13, 1, 6, 0 }));
+  }
+
   [TestCase(7, 7, false)]
   [TestCase(7, 7, true)]
   [TestCase(8, 3, true)]
