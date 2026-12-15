@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -228,7 +228,7 @@ Conventions used on every page:
 | ⬜ | [O0158](O0158-interprocedural-range-propagation.md) | Interprocedural ranges |
 | ⬜ | [O0159](O0159-return-value-propagation.md) | Return-value propagation |
 | ⬜ | [O0160](O0160-call-site-cloning.md) | Call-site cloning |
-| ⬜ | [O0161](O0161-function-summaries.md) | Function summaries |
+| ✅ | [O0161](O0161-function-summaries.md) | Function summaries |
 | ⬜ | [O0162](O0162-interprocedural-dead-store.md) | Interprocedural dead stores |
 | ⬜ | [O0163](O0163-dead-field-elimination.md) | Dead field elimination |
 | ⬜ | [O0164](O0164-partial-evaluation.md) | Partial evaluation |
