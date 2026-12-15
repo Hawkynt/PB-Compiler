@@ -9,7 +9,7 @@ public sealed class LoopDistributionTests {
   private sealed record Fixture(IrFunction Function, IrBasicBlock Header, IrBasicBlock Body,
     IrBasicBlock Exit, IrPhi Counter, IrPhi Result, IrStore First, IrStore Second);
 
-  private static Fixture Create(bool backward = false, bool trap = false, bool opaque = false, int trips = 32, bool separateLatch = false) {
+  private static Fixture Create(bool backward = false, bool trap = false, bool opaque = false, int trips = 32, bool separateLatch = false, bool carried = false) {
     var fn = new IrFunction("f", IrType.I16);
     var entry = fn.CreateBlock("entry");
     var header = fn.CreateBlock("head");
@@ -32,6 +32,11 @@ public sealed class LoopDistributionTests {
     var value = builder.Add(left, right);
     var first = builder.Store(value, builder.Gep(c, offset));
     IrValue other = i;
+    if (carried) {
+      var prior = builder.Add(offset, new IrConstantInt(IrType.I16, -2));
+      var previousValue = builder.Load(IrType.I16, builder.Gep(d, prior));
+      other = builder.Add(previousValue, builder.Load(IrType.I16, builder.Gep(a, offset)));
+    }
     if (trap)
       other = body.Append(new IrBinary(IrBinaryOp.SDiv, i, left));
     if (opaque)
@@ -64,6 +69,20 @@ public sealed class LoopDistributionTests {
     Assert.That(fixture.Result.IncomingBlocks.Single(), Is.Not.SameAs(fixture.Header));
     Assert.That(fixture.Result.Operands.Single(), Is.SameAs(fixture.Counter));
     Assert.That(LoopDistribution.Run(fixture.Function), Is.Zero);
+  }
+
+  [Test]
+  public void Loop_GivenVectorCandidateAndCarriedRecurrence_ThenOnlyIndependentLoopVectorizes() {
+    var fixture = Create(carried: true);
+    var module = new IrModule("distribution");
+    module.AddFunction(fixture.Function);
+
+    Assert.That(PackedLoopVectorization.Run(fixture.Function, 16), Is.Zero);
+    Assert.That(LoopDistribution.Run(fixture.Function), Is.EqualTo(1));
+    Assert.That(PackedLoopVectorization.Run(fixture.Function, 16), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    Assert.That(fixture.Function.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(1));
+    Assert.That(fixture.Function.Blocks.Count(b => b.Terminator is IrCondBr), Is.EqualTo(1));
   }
 
   [TestCase(true, false, false, 32, TestName = "Loop_GivenBackwardDependence_ThenDeclines")]
