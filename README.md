@@ -258,7 +258,7 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   namespace; the enum name aliases its underlying integer type.
 
 **Expressions and operators**
-- **Compound assignment** — `+= -= *= /= \= ^= &=`, and the shift/rotate
+- **Compound assignment** — `+= -= *= /= | ✅ | [O0145]= ^= &=`, and the shift/rotate
   operators below (e.g. `n% += 1`, `s$ &= t$`, `n% <<= 1`).
 - **Short-circuit ternary `IF()`** — `IF(cond, whenTrue, whenFalse)` evaluates
   only the taken branch.
@@ -451,7 +451,7 @@ next free number rather than displacing anything.
 | ✅ | [O0001](docs/optimizations/O0001-constant-folding.md) | Constant folding | Folds pure integral expressions at the emitter, wrapped to the bound type (bit-equal to the runtime ALU). |
 | ✅ | [O0002](docs/optimizations/O0002-dead-code-elimination.md) | Dead-code / dead-store elimination | Drops unreachable statements (`SimplifyCfg`, `Dce`) and, over SSA, removes stores whose value is never really read (`DeadStoreElim`). |
 | ✅ | [O0003](docs/optimizations/O0003-common-subexpression-elimination.md) | Common-subexpression elimination | Block-local CSE, with inheritance into dominated branches, past merges and through loop preheaders (`Gvn`). |
-| ✅ | [O0004](docs/optimizations/O0004-strength-reduction.md) | Strength reduction | `x * 2^n`, `x \ 2^n`, `x MOD 2^n` lower to shift/mask sequences (with PB's truncation fix-ups); richer multiplier shapes under `$OPTIMIZE SPEED`; subscript scaling becomes shifts, not the 80186 `IMUL r,r,imm`. |
+| ✅ | [O0004](docs/optimizations/O0004-strength-reduction.md) | Strength reduction | `x * 2^n`, `x | ✅ | [O0145] 2^n`, `x MOD 2^n` lower to shift/mask sequences (with PB's truncation fix-ups); richer multiplier shapes under `$OPTIMIZE SPEED`; subscript scaling becomes shifts, not the 80186 `IMUL r,r,imm`. |
 | ✅ | [O0005](docs/optimizations/O0005-register-residency.md) | Register residency | Keeps a FOR counter in SI and a hot integer accumulator in DI across a loop; nested counters, DO loops and dual accumulators included. |
 | ✅ | [O0006](docs/optimizations/O0006-inlining.md) | Procedure inlining | Inlines a small leaf SUB/FUNCTION body at its call sites; a procedure inlined everywhere is purged from the image. |
 | ✅ | [O0007](docs/optimizations/O0007-loop-unrolling.md) | Loop unrolling | Fully unrolls small constant-trip INTEGER FOR loops under `$OPTIMIZE SPEED`. |
@@ -503,7 +503,7 @@ next free number rather than displacing anything.
 | ✅ | [O0053](docs/optimizations/O0053-ir-inliner.md) | IR: function inlining | Direct calls to non-recursive callees within a size budget are cloned into the caller. |
 | ✅ | [O0054](docs/optimizations/O0054-ir-global-dce.md) | IR: global DCE | Unreferenced functions and globals are removed from the module, to a fixpoint. |
 | ✅ | [O0055](docs/optimizations/O0055-ir-integer-recovery.md) | IR: integer recovery | The float form of PB's integral `+ - *` is rewritten back to integer arithmetic for the IR back ends. |
-| 🟡 | [O0056](docs/optimizations/O0056-reciprocal-division.md) | Reciprocal-multiply division | `x \ 10` becomes a magic-number multiply plus a shift instead of the runtime divide. |
+| 🟡 | [O0056](docs/optimizations/O0056-reciprocal-division.md) | Reciprocal-multiply division | `x | ✅ | [O0145] 10` becomes a magic-number multiply plus a shift instead of the runtime divide. |
 | 🟡 | [O0057](docs/optimizations/O0057-storage-narrowing.md) | Storage narrowing | A value whose facts prove it fits a narrower type is *stored* as one, converting only at the boundaries. |
 | ⬜ | [O0058](docs/optimizations/O0058-386-register-allocation.md) | 386/486 register allocation | Several hot LONG/INTEGER locals resident at once in EAX–EDX/ESI/EDI, plus 8-bit sub-register packing. |
 | 🟡 | [O0059](docs/optimizations/O0059-scalar-replacement.md) | Scalar replacement of aggregates | A non-escaping TYPE decomposes into independent field variables that allocate like plain locals. |
@@ -526,8 +526,8 @@ next free number rather than displacing anything.
 | ✅ | [O0076](docs/optimizations/O0076-algebraic-identities.md) | Algebraic identities & annihilators | `x+0`, `x*1`, `x AND -1` fold to `x`; `x*0`, `x AND 0`, `x MOD 1` fold to zero when the operand is discardable. |
 | 🟡 | [O0077](docs/optimizations/O0077-negation-idioms.md) | Negation idioms | `0-x` and `x*-1` become `NEG`, `-(-x)` disappears — with the `-32768` semantics preserved. |
 | 🟡 | [O0078](docs/optimizations/O0078-multiply-decomposition.md) | General multiply decomposition | Any small constant multiplier lowers to a shift/add chain chosen by the target cost model. |
-| ✅ | [O0079](docs/optimizations/O0079-shared-divide.md) | Shared divide | `n \ d` and `n MOD d` come from one `IDIV`'s AX and DX instead of two divides. |
-| 🟡 | [O0080](docs/optimizations/O0080-division-special-cases.md) | Division special cases | `\ 1`, `MOD 1`, `\ -1`, and divisors beyond the proven dividend range fold away; `MOD 2^n` masks for any provably non-negative value. |
+| ✅ | [O0079](docs/optimizations/O0079-shared-divide.md) | Shared divide | `n | ✅ | [O0145] d` and `n MOD d` come from one `IDIV`'s AX and DX instead of two divides. |
+| 🟡 | [O0080](docs/optimizations/O0080-division-special-cases.md) | Division special cases | `| ✅ | [O0145] 1`, `MOD 1`, `| ✅ | [O0145] -1`, and divisors beyond the proven dividend range fold away; `MOD 2^n` masks for any provably non-negative value. |
 | ✅ | [O0081](docs/optimizations/O0081-flag-reuse.md) | Flag reuse | `CMP x,0` becomes `TEST x,x` — or disappears entirely when the preceding ALU op already set the flags. |
 | ✅ | [O0082](docs/optimizations/O0082-memory-operand-folding.md) | Memory operand folding | `MOV AX,[x] / ADD DI,AX` becomes `ADD DI,[x]` as a general lowering rule, not per loop shape. |
 | ✅ | [O0083](docs/optimizations/O0083-store-to-load-forwarding.md) | Store-to-load forwarding | `MOV [n],AX / MOV AX,[n]` — the reload is dropped, the accumulator already holds the value. |
@@ -592,7 +592,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0142](docs/optimizations/O0142-non-temporal-stores.md) | Non-temporal stores | Large streaming writes bypass the cache on targets that have one. |
 | ⬜ | [O0143](docs/optimizations/O0143-slp-vectorization.md) | SLP vectorization | Pack isomorphic straight-line statements, including after unrolling. |
 | ⬜ | [O0144](docs/optimizations/O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization | De-interleave RGB-style data with the unpack family, operate, re-interleave. |
-| ⬜ | [O0145](docs/optimizations/O0145-vector-reduction.md) | Vector reduction | Packed accumulators plus one horizontal combine — the commonest loop shape there is. |
+| ✅ | [O0145](docs/optimizations/O0145-vector-reduction.md) | Vector reduction | Packed accumulators plus one horizontal combine — the commonest loop shape there is. |
 | ⬜ | [O0146](docs/optimizations/O0146-vector-tail.md) | Vector tails | A runtime remainder, masked lanes, or an overlapping final vector. |
 | ⬜ | [O0147](docs/optimizations/O0147-vector-width-cost-model.md) | Vector width by cost model | Choose MMX/SSE/AVX width by trip count, transition cost and register pressure — not just by `$CPU`. |
 | ⬜ | [O0148](docs/optimizations/O0148-packed-width-selection.md) | Packed vs widening lanes | Stay in byte lanes when the ranges prove no lane can overflow. |
@@ -642,7 +642,7 @@ next free number rather than displacing anything.
 | ✅ | [O0187](docs/optimizations/O0187-redundant-array-load.md) | Redundant array-element load caching | A repeated array-element read `a%(i%)` with no intervening write reloads the first read's stashed value instead of re-reading memory. |
 | ✅ | [O0188](docs/optimizations/O0188-cse-if-condition.md) | `IF`-condition subexpression caching | The condition of an `IF` is evaluated unconditionally and dominates every arm, so its subexpressions are cacheable like any others. |
 | ✅ | [O0189](docs/optimizations/O0189-multiply-shift-add-shapes.md) | Multiply by `2^a ± 2^b` | Multipliers beyond a single power of two:. |
-| ✅ | [O0190](docs/optimizations/O0190-divide-power-of-two.md) | Integer divide by a power of two | `x \ 2^n` becomes an arithmetic shift — with PB's truncation fix-up, because `SAR` rounds toward negative infinity while `\` truncates toward zero. |
+| ✅ | [O0190](docs/optimizations/O0190-divide-power-of-two.md) | Integer divide by a power of two | `x | ✅ | [O0145] 2^n` becomes an arithmetic shift — with PB's truncation fix-up, because `SAR` rounds toward negative infinity while `| ✅ | [O0145]` truncates toward zero. |
 | ✅ | [O0191](docs/optimizations/O0191-modulo-power-of-two.md) | Modulo by a power of two | `x MOD 2^n` becomes a mask — but PB's remainder takes the dividend's sign, so the signed form reconstructs it as `((x + b) AND mask) - b` where `b` is the sign bias. |
 | ✅ | [O0192](docs/optimizations/O0192-parity-mask.md) | Parity / zero-test modulo mask | The everyday even/odd test `IF n MOD 2 = 0` does not need the remainder's *value*, only whether it is zero. |
 | ✅ | [O0193](docs/optimizations/O0193-subscript-shift-scaling.md) | Subscript scaling by shift | A subscript is scaled by the element size before it is added to the base. |
@@ -672,7 +672,7 @@ next free number rather than displacing anything.
 | ✅ | [O0217](docs/optimizations/O0217-bounds-check-elimination.md) | Bounds-check elimination by range | An array index whose proven `[lo,hi]` lies inside the array's static bounds cannot raise Error 9, so its check is not emitted. |
 | 🟡 | [O0218](docs/optimizations/O0218-range-comparison-folding.md) | Range-invariant comparison folding | A signed comparison against a constant whose answer is invariant over the proven range folds to that constant boolean — in ordinary code, not only in a branch condition. |
 | ✅ | [O0219](docs/optimizations/O0219-overflow-check-elimination.md) | Overflow-check elimination | An `INTEGER` add or subtract over an affine counter range that provably stays inside 16 bits cannot raise Error 6, so its `JNO` guard is not emitted. |
-| ✅ | [O0220](docs/optimizations/O0220-divide-guard-elimination.md) | Divide-by-zero guard elimination | The Error-11 guard before an `INTEGER` `\` or `MOD` is emitted unconditionally — it is not an `$ERROR` option but part of the language's behavior. |
+| ✅ | [O0220](docs/optimizations/O0220-divide-guard-elimination.md) | Divide-by-zero guard elimination | The Error-11 guard before an `INTEGER` `| ✅ | [O0145]` or `MOD` is emitted unconditionally — it is not an `$ERROR` option but part of the language's behavior. |
 | ✅ | [O0221](docs/optimizations/O0221-operation-narrowing.md) | 32-bit operation narrowing | A 32-bit comparison or integral multiply whose operands the lattice proves both fit one 16-bit word runs on the 16-bit ALU:. |
 | 🟡 | [O0222](docs/optimizations/O0222-identity-operation-removal.md) | Fact-proven identity removal | An operation whose facts prove it changes nothing is not emitted — only its operand is:. |
 | 🟡 | [O0223](docs/optimizations/O0223-constant-result-folding.md) | Fact-proven constant result | An operation whose result the facts already know emits the constant — while still evaluating the operand for its effects:. |

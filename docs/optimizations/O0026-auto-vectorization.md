@@ -117,7 +117,8 @@ state.
 
 ## Limits
 
-Reductions, `a(i) OP scalar`, non-2-byte elements and variable trip counts are
+Wrapping 16-bit sum reductions are handled by [O0145](O0145-vector-reduction.md).
+Other reductions, `a(i) OP scalar`, non-2-byte elements and variable trip counts are
 [O0074](O0074-wider-vectorization.md). Only the MMX path executes under DOSBox;
 the XMM/YMM/ZMM encodings are verified by assembler unit tests against
 hand-computed VEX/EVEX opcodes.

@@ -6,6 +6,7 @@ public static partial class PackedLoopVectorization {
     // Match the narrow, two-block native loop before asking the shared reduction analysis.
     if (header.Instructions.Count != 4 || header.Phis.ToArray() is not [var first, var second]
         || header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
+        || !ReferenceEquals(header.Instructions[2], compare)
         || compare.Lhs is not IrPhi { Type: { IsInteger: true, Bits: 16 } } counter
         || compare.Rhs is not IrConstantInt { Value: var limit }
         || compare.Pred is not (IrCmpPred.Slt or IrCmpPred.Sle)
@@ -37,7 +38,10 @@ public static partial class PackedLoopVectorization {
     foreach (var instruction in loop.Latch.Instructions) {
       if (instruction is IrBr)
         continue;
-      if (!ReferenceEquals(instruction, load) && instruction is not (IrBinary or IrCast or IrGep))
+      if (!ReferenceEquals(instruction, load) && instruction is not (
+          IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl, Type.IsInteger: true }
+          or IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc }
+          or IrGep))
         return false;
       if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, loop.Latch)
           && !ReferenceEquals(user, loop.Counter) && !ReferenceEquals(user, accumulator)))

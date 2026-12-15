@@ -44,7 +44,7 @@ public sealed class VectorReductionTests {
     END FUNCTION
     """;
 
-  [TestCase(8)]
+  [TestCase(20)]
   [TestCase(100)]
   [TestCase(101)]
   [TestCase(102)]

@@ -212,7 +212,7 @@ Conventions used on every page:
 | ⬜ | [O0142](O0142-non-temporal-stores.md) | Non-temporal stores |
 | ⬜ | [O0143](O0143-slp-vectorization.md) | SLP vectorization |
 | ⬜ | [O0144](O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization |
-| ⬜ | [O0145](O0145-vector-reduction.md) | Vector reduction |
+| ✅ | [O0145](O0145-vector-reduction.md) | Vector reduction |
 | ⬜ | [O0146](O0146-vector-tail.md) | Vector tails |
 | ⬜ | [O0147](O0147-vector-width-cost-model.md) | Vector width by cost model |
 | ⬜ | [O0148](O0148-packed-width-selection.md) | Packed vs widening lanes |

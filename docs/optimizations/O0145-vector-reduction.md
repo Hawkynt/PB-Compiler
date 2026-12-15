@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (wrapping near 16-bit sums; wider execution pending) |
+| **Stage** | Native IR + DOS runtime |
+| **Source** | `Ir/Passes/PackedLoopVectorization.Reduction.cs`, `Runtime/DosRuntime.PackedReduction.cs`, `Backend/RuntimeAbi.cs` |
+| **Tests** | `Ir/VectorReductionTests.cs`, `CodeGen/VectorReductionTests.cs` |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0119](O0119-reduction-recognition.md), [O0120](O0120-multiple-accumulators.md) |
 
 ## The idea
@@ -28,14 +30,14 @@ FOR i% = 0 TO 999
 NEXT
 ```
 
-## Today
+## Scalar fallback
 
 The scalar accumulate loop — already excellent
 ([O0005](O0005-register-residency.md) +
 [O0030](O0030-induction-variable-strength-reduction.md) give
 `ADD DI,[BX] / ADD BX,2 / ADD SI,1`), but one element per iteration.
 
-## Planned
+## Packed implementation (MMX example)
 
 ```asm
     pxor    mm1, mm1              ; four partial sums
@@ -51,20 +53,23 @@ Top:
     movq    mm0, mm1
     psrlq   mm0, 16
     paddw   mm1, mm0
-    movd    ax, mm1
+    movd    eax, mm1
     emms
 ```
 
-## What it needs
+## Legality and limits
 
-- [O0119](O0119-reduction-recognition.md) to classify the reduction and supply
-  the identity element for the vector accumulator.
+- The existing `ParallelReduction` SSA recognizer supplies the identity (zero).
+  The native pass additionally proves the two-block loop, contiguous in-object
+  addressing and absence of other observable effects.
 - The **legality argument**: splitting a sum across lanes is exact because
   16-bit addition is associative modulo 2¹⁶ — each lane's partial sum wraps
   exactly as the scalar accumulator would, and the horizontal combine wraps the
   same way. This does **not** hold for a float reduction.
-- A scalar tail ([O0146](O0146-vector-tail.md)) and the `$ERROR`-off gate the
-  existing vectorizer uses.
+- A scalar tail consumes the remaining words; a surviving error check keeps
+  the original loop. The original seed is combined once in the caller.
+- SSE2, AVX2 and AVX-512 use the widest packed accumulator and one final stack
+  spill for the horizontal combine. Short loops may already have been unrolled.
 
 
 ## Acceptance specification
