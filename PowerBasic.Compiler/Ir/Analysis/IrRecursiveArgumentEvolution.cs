@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Passes;
+
 namespace PowerBasic.Compiler.Ir.Analysis;
 
 /// <summary>O0168 — modular recurrence shapes and inductive ranges on direct self-call edges.</summary>
@@ -32,8 +34,9 @@ public sealed class IrRecursiveArgumentEvolution {
 
   internal static IrRecursiveArgumentEvolution Build(IrModule module, IrCallGraph graph) {
     var result = new IrRecursiveArgumentEvolution();
+    var farTargets = GlobalDce.FarEntryTargets(module);
     foreach (var function in module.Functions)
-      result.Analyze(function, graph);
+      result.Analyze(function, graph, graph.IsFullyVisible(function) && !farTargets.Contains(function));
     return result;
   }
 
@@ -52,7 +55,7 @@ public sealed class IrRecursiveArgumentEvolution {
     return this._ranges.GetValueOrDefault(parameter, ValueRange.OfType(parameter.Type));
   }
 
-  private void Analyze(IrFunction function, IrCallGraph graph) {
+  private void Analyze(IrFunction function, IrCallGraph graph, bool visible) {
     if (function.IsDeclaration || function.HasInlineAsm || function.HasErrorHandler)
       return;
     var calls = graph.DirectCallsFrom(function)
@@ -72,7 +75,7 @@ public sealed class IrRecursiveArgumentEvolution {
           !Agrees(recurrence, Match(parameter, call.Operands[index + 1], function))))
         continue;
       this._recurrences.Add(parameter, recurrence);
-      var seed = InitialRange(parameter, entries, graph.IsFullyVisible(function));
+      var seed = InitialRange(parameter, entries, visible);
       initial.Add(parameter, seed);
       if (recurrence.Step is null) {
         this._ranges.Add(parameter, seed);
