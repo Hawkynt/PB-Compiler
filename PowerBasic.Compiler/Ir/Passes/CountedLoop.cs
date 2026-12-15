@@ -138,6 +138,25 @@ internal sealed record CountedLoop(
   }
 
   /// <summary>
+  /// Follows branch-only bridges within this region, preserving the predecessor of the destination
+  /// for phi translation. Never walks past the counted loop's exit or through a forwarding cycle.
+  /// </summary>
+  public bool TryFollowEmpty(IrBasicBlock predecessor, IrBasicBlock target, HashSet<IrBasicBlock> bridges,
+      out IrBasicBlock end, out IrBasicBlock incoming) {
+    end = target;
+    incoming = predecessor;
+    var seen = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
+    while (!ReferenceEquals(end, this.Exit) && end.Instructions is [IrBr branch]) {
+      if (!this.Region.Contains(end) || !seen.Add(end))
+        return false;
+      bridges.Add(end);
+      incoming = end;
+      end = branch.Target;
+    }
+    return this.Region.Contains(end) || ReferenceEquals(end, this.Exit);
+  }
+
+  /// <summary>
   /// The counter's first value and its step when both are constants of the counter's type and the
   /// latch advances it by an add - the arithmetic progression the induction-variable passes rewrite.
   /// </summary>
