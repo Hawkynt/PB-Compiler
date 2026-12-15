@@ -67,6 +67,19 @@ public sealed class LayoutAwareOutliningTests {
       Is.Zero, "the original span extends beyond the representable byte address");
   }
 
+  [TestCase(16, 16, 12, 20, 0, 16, true)]
+  [TestCase(16, 16, 12, 20, 1, 16, false)]
+  [TestCase(32, 16, 0, 33, 0, 16, true)]
+  [TestCase(32, 16, 0, 32, 0, 16, false)]
+  [TestCase(32, 16, 0, 33, 8, 16, false)]
+  [TestCase(32, 16, 0, 33, 0, 17, false)]
+  public void EnablesFit_GivenAnUnknownDosLoadPhase_ThenEveryPhaseMustBenefit(
+      int boundary, int alignment, int start, int length, int afterStart, int afterLength, bool expected) {
+    var before = new IrCodeSpan((ulong)start, (ulong)length);
+    var after = new IrCodeSpan((ulong)afterStart, (ulong)afterLength);
+    Assert.That(LayoutAwareOutlining.EnablesFit(new(before, after), boundary, alignment), Is.EqualTo(expected));
+  }
+
   [Test]
   public void Run_GivenTwoCandidates_WhenFirstIsExtracted_ThenSecondSeesUpdatedFunction() {
     var (module, function, cold, x) = CreateCandidate();
