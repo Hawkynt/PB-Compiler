@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -64,6 +66,9 @@ public static class PackedLoopVectorization {
     if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, vectorBytes / loop.ElementBytes))
       return false;
 
+    if (loop.Limit is not null)
+      return RewriteRuntime(module, function, header, loop, Math.Max(MinimumTrip, vectorBytes / loop.ElementBytes));
+
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
       [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
        new IrArgument(loop.Scalar is null ? IrType.Ptr : IrType.I16, 2, "b"),
@@ -103,14 +108,15 @@ public static class PackedLoopVectorization {
   private sealed record Element(IrValue Base, long Offset);
 
   private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
-    long Trip, long ExitValue, string Kernel, Element C, Element A, Element? B, int ElementBytes, IrValue? Scalar);
+    long Trip, long ExitValue, string Kernel, Element C, Element A, Element? B, int ElementBytes, IrValue? Scalar,
+    long Start, IrValue? Limit, bool Inclusive);
 
   private static Loop? Match(IrFunction function, IrBasicBlock header) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
         || header.Instructions.Count != 3
         || header.Instructions[0] is not IrPhi counter || !ReferenceEquals(header.Instructions[1], compare)
         || counter.Type is not { IsInteger: true, Bits: 16 }
-        || !ReferenceEquals(compare.Lhs, counter) || compare.Rhs is not IrConstantInt { Value: var limit }
+        || !ReferenceEquals(compare.Lhs, counter) || compare.Rhs.Type != counter.Type
         || compare.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt))
       return null;
     var body = branch.IfTrue;
@@ -132,10 +138,19 @@ public static class PackedLoopVectorization {
 
     // the trip, in the loop's own signed 16-bit arithmetic; a limit at the top of the range would make
     // the BASIC loop wrap rather than end, and that is not this pass's to reason about
-    var last = compare.Pred == IrCmpPred.Sle ? limit : limit - 1;
-    if (last >= short.MaxValue)
+    var inclusive = compare.Pred == IrCmpPred.Sle;
+    var runtimeLimit = compare.Rhs is IrConstantInt ? null : compare.Rhs;
+    if (runtimeLimit is not null && (exit.Predecessors.Count() != 1
+        || runtimeLimit is IrInstruction def && (ReferenceEquals(def.Parent, header)
+          || ReferenceEquals(def.Parent, body))))
+      return null;
+    var last = compare.Rhs is IrConstantInt constant
+      ? constant.Value - (inclusive ? 0 : 1) : short.MaxValue - 1L;
+    if (last >= short.MaxValue || start < short.MinValue || start > short.MaxValue)
       return null;
     var trip = last - start + 1;
+    if (runtimeLimit is not null)
+      trip = Math.Min(trip, short.MaxValue);
     if (trip <= 0 || trip > short.MaxValue)
       return null;
 
@@ -164,16 +179,20 @@ public static class PackedLoopVectorization {
         || right?.IsDeviceRead == true)
       return null;
     var elementBytes = operation.Type.Bits / 8;
-    if (ElementAt(store.Pointer, counter, start, elementBytes) is not { } c
-        || ElementAt(left.Pointer, counter, start, elementBytes) is not { } a
-        || !Independent(c, a, trip * elementBytes))
+    // For a runtime bound, first establish the start and stride, then cap the guarded range
+    // by the declared objects. A second proof below covers every possible packed iteration.
+    var proofTrips = runtimeLimit is null ? trip : 1;
+    if (ElementAt(store.Pointer, counter, start, proofTrips, elementBytes) is not { } c
+        || ElementAt(left.Pointer, counter, start, proofTrips, elementBytes) is not { } a)
       return null;
+    trip = Math.Min(trip, Math.Min(Available(c, elementBytes), Available(a, elementBytes)));
     Element? b = null;
     IrValue? scalar = null;
     if (arrayRight) {
-      b = ElementAt(right!.Pointer, counter, start, elementBytes);
-      if (b is null || !Independent(c, b, trip * elementBytes))
+      b = ElementAt(right!.Pointer, counter, start, proofTrips, elementBytes);
+      if (b is null)
         return null;
+      trip = Math.Min(trip, Available(b, elementBytes));
     } else {
       // An SSA value defined before the loop is stable even if the original variable is mutable.
       if (elementBytes != 2 || operation.IsSelection || operation.Right is not (IrConstantInt or IrArgument)
@@ -182,11 +201,79 @@ public static class PackedLoopVectorization {
       scalar = operation.Right;
       kernel += "_scalar";
     }
-    // the counter itself may be read after the loop, and nothing else from the header
-    if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
+    if (trip <= 0 || runtimeLimit is null && trip != proofTrips
+        || ElementAt(store.Pointer, counter, start, trip, elementBytes) is null
+        || ElementAt(left.Pointer, counter, start, trip, elementBytes) is null
+        || arrayRight && ElementAt(right!.Pointer, counter, start, trip, elementBytes) is null
+        || !Independent(c, a, trip * elementBytes) || b is not null && !Independent(c, b, trip * elementBytes)
+        || compare.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
 
-    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, elementBytes, scalar);
+    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, elementBytes, scalar,
+      start, runtimeLimit, inclusive);
+  }
+
+  // Preserve only runtime loops that already qualify; other loops keep the ordinary unroll policy.
+  internal static bool IsRuntimeCandidate(IrFunction function, IrBasicBlock header, int vectorBytes)
+    => !function.HasInlineAsm && !function.HasErrorHandler
+       && Match(function, header) is { Limit: not null } loop
+       && loop.Trip >= Math.Max(MinimumTrip, vectorBytes / loop.ElementBytes);
+
+  private static bool RewriteRuntime(IrModule module, IrFunction function, IrBasicBlock header, Loop loop,
+      int minimumTrip) {
+    var limit = loop.Limit!;
+    var type = loop.Counter.Type;
+    var packed = function.CreateBlock(header.Label + ".packed");
+    var preheader = loop.Preheader;
+    var jump = preheader.Terminator!;
+    var adjustment = loop.Inclusive ? 1 : 0;
+    var lower = new IrConstantInt(type, loop.Start + minimumTrip - adjustment);
+    var upper = new IrConstantInt(type, loop.Start + loop.Trip - adjustment);
+    var enough = preheader.InsertBefore(new IrCmp(IrCmpPred.Sge, limit, lower), jump);
+    var fits = preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, limit, upper), jump);
+    var safe = preheader.InsertBefore(new IrBinary(IrBinaryOp.And, enough, fits), jump);
+    jump.EraseFromParent();
+    preheader.Append(new IrCondBr(safe, packed, header));
+
+    IrValue Start(Element element) => packed.Append(new IrGep(element.Base,
+      new IrConstantInt(IrType.I32, element.Offset)));
+    var count = packed.Append(new IrBinary(IrBinaryOp.Sub, limit,
+      new IrConstantInt(type, loop.Start - adjustment)));
+    IrValue final = loop.Inclusive
+      ? packed.Append(new IrBinary(IrBinaryOp.Add, limit, new IrConstantInt(type, 1))) : limit;
+    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
+      [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
+       new IrArgument(loop.Scalar is null ? IrType.Ptr : IrType.I16, 2, "b"),
+       new IrArgument(IrType.I16, 3, "n")]));
+    packed.Append(new IrCall(IrType.Void, kernel, [Start(loop.C), Start(loop.A),
+      loop.Scalar ?? Start(loop.B!), count]));
+    packed.Append(new IrBr(loop.Exit));
+
+    // The guard leaves the original loop intact, including zero trips and out-of-range behavior.
+    var oldPhis = loop.Exit.Phis.ToList();
+    foreach (var phi in oldPhis)
+      if (phi.IncomingFrom(header) is { } incoming)
+        phi.AddIncoming(ReferenceEquals(incoming, loop.Counter) ? final : incoming, packed);
+    var live = loop.Counter.Users.Where(user => !ReferenceEquals(user.Parent, header)
+      && !ReferenceEquals(user.Parent, loop.Body) && !oldPhis.Contains(user as IrPhi)).ToList();
+    if (live.Count > 0) {
+      var merged = loop.Exit.AppendPhi(new IrPhi(type));
+      merged.AddIncoming(loop.Counter, header);
+      merged.AddIncoming(final, packed);
+      foreach (var user in live)
+        user.ReplaceOperand(loop.Counter, merged);
+    }
+    return true;
+  }
+
+  private static long Available(Element element, int elementBytes) {
+    var size = element.Base switch {
+      IrGlobalVariable { Bytes: { } bytes } => bytes.LongLength,
+      IrGlobalVariable global => (long)(IrAliasAnalysis.StorageBytes(global.ValueType) ?? 0) * global.Count,
+      IrAlloca alloca => (long)(IrAliasAnalysis.StorageBytes(alloca.Allocated) ?? 0) * alloca.Count,
+      _ => 0,
+    };
+    return element.Offset < 0 || element.Offset > size ? 0 : (size - element.Offset) / elementBytes;
   }
 
   private sealed record Operation(IrValue Left, IrValue Right, IrType Type, string Kernel, bool IsSelection = false);
@@ -252,7 +339,7 @@ public static class PackedLoopVectorization {
       : ReferenceEquals(operation.Rhs, accumulator) ? operation.Lhs : null;
     if (other is not IrLoad load || load.IsDeviceRead || !ReferenceEquals(load.Parent, body)
         || load.Type != accumulator.Type || operation.Type != accumulator.Type
-        || ElementAt(load.Pointer, counter, start) is not { } source)
+        || ElementAt(load.Pointer, counter, start, trip) is not { } source || Available(source, 2) < trip)
       return null;
     foreach (var instruction in body.Instructions) {
       if (instruction is IrBr)
@@ -361,9 +448,11 @@ public static class PackedLoopVectorization {
     }
     if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right)))
       return null;
-    if (ElementAt(store.Pointer, counter, start) is not { } c
-        || ElementAt(left.Pointer, counter, start) is not { } a
-        || ElementAt(right.Pointer, counter, start) is not { } b)
+    if (ElementAt(store.Pointer, counter, start, trip) is not { } c
+        || ElementAt(left.Pointer, counter, start, trip) is not { } a
+        || ElementAt(right.Pointer, counter, start, trip) is not { } b
+        || Available(c, 2) < trip || Available(a, 2) < trip || Available(b, 2) < trip
+        || !Independent(c, a, trip * 2) || !Independent(c, b, trip * 2))
       return null;
     var kernel = operation.Op == IrBinaryOp.Add ? "rt_packed16_add_checked" : "rt_packed16_sub_checked";
     return new(preheader, header, exit, trip, kernel, c, a, b);
@@ -430,35 +519,13 @@ public static class PackedLoopVectorization {
     => !ReferenceEquals(destination.Base, source.Base) || destination.Offset == source.Offset
        || destination.Offset + length <= source.Offset || source.Offset + length <= destination.Offset;
 
-  /// <summary>
-  /// The base and first byte offset of an element address that steps two bytes per iteration: a
-  /// byte-offset GEP off an alloca or a global whose offset is an affine function of the counter.
-  /// </summary>
-  private static Element? ElementAt(IrValue pointer, IrPhi counter, long start, int elementBytes = 2) {
+  /// <summary>Proves the first byte offset and exact stride over the entire iteration range.</summary>
+  private static Element? ElementAt(IrValue pointer, IrPhi counter, long start, long trips, int elementBytes = 2) {
     if (pointer is not IrGep { ElementType: null } gep || gep.BasePtr is not (IrAlloca or IrGlobalVariable)
-        || gep.BasePtr.Type.IsFarPointer)
-      return null;
-    if (Evaluate(gep.ByteOffset, counter, start) is not { } first
-        || Evaluate(gep.ByteOffset, counter, start + 1) is not { } second
-        || Evaluate(gep.ByteOffset, counter, start + 2) is not { } third
-        || second - first != elementBytes || third - second != elementBytes)
+        || gep.BasePtr.Type.IsFarPointer
+        || !IrLoopDependenceAnalysis.TryAffineOffset(counter, gep.ByteOffset, start, trips,
+          out var first, out var stride) || stride != elementBytes)
       return null;
     return new(gep.BasePtr, first);
   }
-
-  /// <summary>The value of a pure offset expression at a given counter value, or null when it is not one.</summary>
-  private static long? Evaluate(IrValue value, IrPhi counter, long at) => value switch {
-    _ when ReferenceEquals(value, counter) => at,
-    IrConstantInt constant => constant.Value,
-    IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast => Evaluate(cast.Value, counter, at),
-    IrBinary binary when Evaluate(binary.Lhs, counter, at) is { } l && Evaluate(binary.Rhs, counter, at) is { } r
-      => binary.Op switch {
-        IrBinaryOp.Add => l + r,
-        IrBinaryOp.Sub => l - r,
-        IrBinaryOp.Mul => l * r,
-        IrBinaryOp.Shl when r is >= 0 and < 16 => l << (int)r,
-        _ => null,
-      },
-    _ => null,
-  };
 }
