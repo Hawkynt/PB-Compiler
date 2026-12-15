@@ -114,7 +114,42 @@ public sealed class AutoVectorizeTests {
 
   private static string LongLoop(string directives, string op, int n = 103)
     => Loop(directives, op, n).Replace("a%", "a&").Replace("b%", "b&").Replace("c%", "c&")
-      .Replace("DIM i%, s%", "DIM i%, s&").Replace("s%", "s&");
+      .Replace("DIM i%, s%", "DIM i%, s&").Replace("s%", "s&")
+      .Replace("Opaque%(i% * 37 - 900)", "CLNG(Opaque%(i% * 37 - 900)) * 65537&")
+      .Replace("Opaque%(i% * 101 + 7)", "CLNG(Opaque%(i% * 101 + 7)) * 65539&");
+
+  private static string ByteLoop(string directives, string op) => $"""
+    {directives}
+    DECLARE FUNCTION Opaque%(BYVAL v%)
+    DIM a(1 TO 103) AS BYTE, b(1 TO 103) AS BYTE, c(1 TO 103) AS BYTE
+    DIM i%, s%
+    FOR i% = 1 TO 103
+      a(i%) = Opaque%(i% * 37) AND 255
+      b(i%) = Opaque%(i% * 101 + 7) AND 255
+    NEXT
+    FOR i% = 1 TO 103
+      c(i%) = a(i%) {op} b(i%)
+    NEXT
+    FOR i% = 1 TO 103
+      s% = (s% XOR c(i%)) + i%
+    NEXT
+    PRINT s%; c(1); c(103)
+    END
+    FUNCTION Opaque%(BYVAL v%) NOINLINE
+      ! nop
+      Opaque% = v%
+    END FUNCTION
+    """;
+
+  [TestCase("+", 0xFC)]
+  [TestCase("-", 0xF8)]
+  public void Execute_GivenByteLanesWithTail_ThenMatchesScalar(string op, byte opcode) {
+    var packed = Compile(ByteLoop("$CPU 80586 MMX\n$OPTIMIZE SPEED", op));
+    var scalar = Compile(ByteLoop("$CPU 80586 MMX\n$OPTIMIZE OFF", op));
+    Assert.That(Count(packed, 0x0F, opcode), Is.GreaterThan(0));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
 
   [TestCase("MMX", "+", new byte[] { 0x0F, 0xFE })]
   [TestCase("SSE2", "+", new byte[] { 0x66, 0x0F, 0xFE })]
