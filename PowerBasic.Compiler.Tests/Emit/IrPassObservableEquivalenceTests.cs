@@ -35,6 +35,7 @@ public sealed class IrPassObservableEquivalenceTests {
     ("memopt", RedundantMemory.Run),
     ("dse", DeadStoreElim.Run),
     ("interchange", LoopInterchange.Run),
+    ("distribution", LoopDistribution.Run),
     ("licm", Licm.Run),
     ("dce", Dce.Run),
     ("ifconv", IfConversion.Run),
@@ -103,6 +104,23 @@ public sealed class IrPassObservableEquivalenceTests {
         PRINT a(i);
       NEXT i
       PRINT
+      END
+      """),
+    ("distributed arrays", """
+      DIM a(0 TO 31) AS INTEGER
+      DIM b(0 TO 31) AS INTEGER
+      DIM c(0 TO 31) AS INTEGER
+      DIM d(0 TO 31) AS INTEGER
+      DIM i AS INTEGER
+      FOR i = 0 TO 31
+        a(i) = i
+        b(i) = i * 2
+      NEXT i
+      FOR i = 0 TO 31
+        c(i) = a(i) + b(i)
+        d(i) = i * 4
+      NEXT i
+      PRINT i; c(31); d(31)
       END
       """),
     ("versioned bounds", """
