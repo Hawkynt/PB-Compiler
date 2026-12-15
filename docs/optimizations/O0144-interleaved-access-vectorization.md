@@ -31,9 +31,11 @@ NEXT
 
 - **Must:** recognise constant-trip, forward, unchecked single-store loops
   updating one byte channel in place at stride 2, 3 or 4. Recognise byte
-  inversion (including integer promotion followed by truncation) and
+  inversion (including integer promotion followed by truncation and exact floating-point
+  promotion followed by unsigned byte rounding) and
   pair-channel add/subtract/bitwise operations with the destination as left
-  operand and the adjacent channel as right operand.
+  operand and the adjacent channel as right operand (commutative operations
+  may be canonicalized in either order).
 - **Must:** prove affine addresses without intermediate wrap, known near byte
   storage, in-bounds memory footprint and no extra memory accesses, calls,
   checks or escaping intermediate values. Preserve the final FOR counter.
