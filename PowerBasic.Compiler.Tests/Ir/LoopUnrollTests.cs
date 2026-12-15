@@ -339,6 +339,80 @@ public sealed class LoopUnrollTests {
     Assert.That(Unroll(module), Is.Zero);
   }
 
+
+  [TestCase(CpuTier.I8086, 2, false)]
+  [TestCase(CpuTier.I80486, 4, false)]
+  [TestCase(CpuTier.Pentium, 8, false)]
+  [TestCase(CpuTier.Pentium, 8, true)]
+  public void Unroll_GivenTargetAndRuntimeBound_ThenFactorAndRemaindersAgree(
+      CpuTier tier, int factor, bool descending) {
+    var bounds = descending ? "10 TO n STEP -1" : "1 TO n";
+    var source = "DECLARE SUB Emit(BYVAL n AS INTEGER)\n"
+      + string.Join("\n", Enumerable.Range(0, 12).Select(n => $"CALL Emit({n})")) + "\n"
+      + $"""
+        END
+        SUB Emit(BYVAL n AS INTEGER)
+          DIM i AS INTEGER
+          DIM s AS INTEGER
+          s = 0
+          FOR i = {bounds}
+            s = s + i
+          NEXT i
+          PRINT s; i
+        END SUB
+        """;
+    var module = Lowered(source);
+    var emit = module.Functions.Single(f => f.Name.Equals("Emit", StringComparison.OrdinalIgnoreCase));
+    var cost = new TargetCost(tier, CostObjective.Speed);
+
+    Assert.That(LoopUnroll.Run(emit, targetCost: cost), Is.EqualTo(1));
+    Assert.That(emit.Blocks.Any(b => b.Label == $"unroll{factor}.main"), Is.True);
+    for (var copy = 0; copy < factor; ++copy)
+      Assert.That(emit.Blocks.Any(b => b.Label.StartsWith($"unroll{factor}.c{copy}.", StringComparison.Ordinal)),
+        Is.True, $"missing copy {copy}");
+    Assert.That(emit.Blocks.Any(b => b.Label.StartsWith($"unroll{factor}.c{factor}.", StringComparison.Ordinal)),
+      Is.False);
+    Assert.That(IrVerifier.Verify(emit), Is.Empty);
+    Assert.That(Run(IrBasicWriter.Write(module), optimize: false), Is.EqualTo(Run(source, optimize: false)));
+  }
+
+  [TestCase(CpuTier.I8086, 2)]
+  [TestCase(CpuTier.I80486, 4)]
+  public void Unroll_GivenLargeConstantTripLoop_ThenUsesPartialFactor(CpuTier tier, int factor) {
+    const string source = """
+      DIM i AS INTEGER
+      DIM s AS INTEGER
+      s = 0
+      FOR i = 1 TO 20
+        s = s + i
+      NEXT i
+      PRINT s; i
+      END
+      """;
+    var module = Lowered(source);
+    var main = module.FindFunction("main")!;
+    Assert.That(LoopUnroll.Run(main, targetCost: new TargetCost(tier, CostObjective.Speed)), Is.EqualTo(1));
+    Assert.That(main.Blocks.Any(b => b.Label == $"unroll{factor}.main"), Is.True);
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+    Assert.That(Run(IrBasicWriter.Write(module), optimize: false), Is.EqualTo(Run(source, optimize: false)));
+  }
+
+  [Test]
+  public void Unroll_GivenSizeObjective_ThenRuntimeLoopStaysScalar() {
+    var module = Lowered("""
+      DIM n AS INTEGER, i AS INTEGER, s AS INTEGER
+      INPUT n
+      FOR i = 1 TO n
+        s = s + i
+      NEXT i
+      PRINT s
+      END
+      """);
+    var main = module.FindFunction("main")!;
+    Assert.That(LoopUnroll.Run(main, targetCost: new TargetCost(CpuTier.P6, CostObjective.Size)), Is.Zero);
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+  }
+
   /// <summary>Too many constant iterations to be worth copying: correct to decline, and it must.</summary>
   [Test]
   public void Unroll_GivenALongLoop_ThenItDeclinesRatherThanExplode() {
