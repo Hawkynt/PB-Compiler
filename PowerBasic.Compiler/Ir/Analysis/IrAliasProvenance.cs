@@ -4,7 +4,7 @@ namespace PowerBasic.Compiler.Ir.Analysis;
 /// Additional, bounded provenance proofs for the alias oracle. Failure to establish a complete
 /// proof is not evidence of aliasing or disjointness. No result is cached across IR rewrites.
 /// </summary>
-internal static class IrAliasProvenance {
+internal static partial class IrAliasProvenance {
 
   private const int _MAX_DEPTH = 32;
   private const int _MAX_LOCATIONS = 32;
@@ -37,7 +37,7 @@ internal static class IrAliasProvenance {
     return true;
   }
 
-  private sealed class Proof {
+  private sealed partial class Proof {
 
     private readonly HashSet<IrValue> _active = new(ReferenceEqualityComparer.Instance);
     private readonly IrPointerEscapeAnalysis _escape = new();
@@ -276,9 +276,9 @@ internal static class IrAliasProvenance {
       }
     }
 
-    private static bool IsPrivateDescriptor(IrAlloca slot) {
-      if (slot.IsSourceVariable || slot.EnvRole != ClosureEnvRole.None || slot.Count != 1
-          || !slot.Allocated.IsPointer || slot.Parent?.Parent is not { } function
+    private static bool IsPrivateDescriptor(IrAlloca slot, bool isHandleSlot = false) {
+      if ((!isHandleSlot && slot.IsSourceVariable) || slot.EnvRole != ClosureEnvRole.None || slot.Count != 1
+          || (!slot.Allocated.IsPointer && !(isHandleSlot && slot.Allocated == IrType.I16)) || slot.Parent?.Parent is not { } function
           || !ReferenceEquals(slot.Parent, function.Entry) || function.HasErrorHandler || function.HasInlineAsm
           || function.AllInstructions.Any(IsRawAddressOperation))
         return false;
@@ -294,8 +294,8 @@ internal static class IrAliasProvenance {
       return true;
     }
 
-    private static IReadOnlyList<IrStore>? FindDescriptorStores(IrAlloca slot, IrLoad load) {
-      if (!IsPrivateDescriptor(slot) || load.Parent is not { } block)
+    private static IReadOnlyList<IrStore>? FindDescriptorStores(IrAlloca slot, IrLoad load, bool isHandleSlot = false) {
+      if (!IsPrivateDescriptor(slot, isHandleSlot) || load.Parent is not { } block)
         return null;
       var index = 0;
       while (index < block.Instructions.Count && !ReferenceEquals(block.Instructions[index], load))

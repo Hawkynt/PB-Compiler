@@ -12,6 +12,13 @@ public enum IrAliasResult {
   MustAlias,
 }
 
+/// <summary>Allocation domains whose runtime handles are not ordinary byte addresses.</summary>
+public enum IrAllocationHandleKind {
+  String,
+  Huge,
+  Ems,
+}
+
 /// <summary>
 /// Basic, target-independent alias analysis for ordinary IR loads and stores.
 ///
@@ -72,6 +79,28 @@ public static class IrAliasAnalysis {
     return firstEnd <= secondOffset || secondEnd <= firstOffset
       ? IrAliasResult.NoAlias
       : IrAliasResult.PartialAlias;
+  }
+
+  /// <summary>
+  /// Classifies allocation-handle identity in one explicit runtime domain. NoAlias proves distinct
+  /// live allocations, not disjoint byte ranges. MustAlias identifies the same SSA handle value;
+  /// neither it nor MayAlias implies that the handle is currently live.
+  /// </summary>
+  public static IrAliasResult AliasAllocationHandles(
+      IrValue firstHandle, IrValue secondHandle, IrAllocationHandleKind kind) {
+    ArgumentNullException.ThrowIfNull(firstHandle);
+    ArgumentNullException.ThrowIfNull(secondHandle);
+    var type = kind switch {
+      IrAllocationHandleKind.String => IrType.Ptr,
+      IrAllocationHandleKind.Huge or IrAllocationHandleKind.Ems => IrType.I16,
+      _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+    if (firstHandle.Type != type || secondHandle.Type != type)
+      return IrAliasResult.MayAlias;
+    if (ReferenceEquals(firstHandle, secondHandle))
+      return IrAliasResult.MustAlias;
+    return IrAliasProvenance.ProvesDistinctHandles(firstHandle, secondHandle, kind)
+      ? IrAliasResult.NoAlias : IrAliasResult.MayAlias;
   }
 
   /// <summary>True unless the two typed accesses are proven disjoint.</summary>
