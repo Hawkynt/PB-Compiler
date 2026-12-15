@@ -18,7 +18,7 @@ public sealed class RecursiveArgumentEvolutionTests {
     var body = fn.AddBlock(new IrBasicBlock("body"));
     var exit = fn.AddBlock(new IrBasicBlock("exit"));
     var cmp = entry.Append(new IrCmp(IrCmpPred.Sgt, n, new IrConstantInt(n.Type, limit)));
-    entry.Append(guard ? new IrCondBr(cmp, body, exit) : new IrBr(body));
+    entry.Append<IrInstruction>(guard ? new IrCondBr(cmp, body, exit) : new IrBr(body));
     var next = body.Append(new IrBinary(IrBinaryOp.Sub, n, new IrConstantInt(n.Type, step)));
     var sum = body.Append(new IrBinary(IrBinaryOp.Add, acc, n));
     var advance = body.Append(new IrGep(ptr, new IrConstantInt(IrType.I16, 2)));
@@ -85,9 +85,13 @@ public sealed class RecursiveArgumentEvolutionTests {
     var (module, fn, n, _, _, _) = Build(5);
     var entry = fn.Entry!;
     var cmp = entry.Instructions.OfType<IrCmp>().Single();
-    // Insert a second comparison as an operand of the entry guard, without changing its CFG.
+    var safe = entry.InsertBefore(new IrCmp(IrCmpPred.Sge, n, new IrConstantInt(n.Type, 1)), cmp);
+    var use = entry.InsertBefore(new IrBinary(IrBinaryOp.And, cmp, safe), entry.Terminator!);
+    entry.Terminator!.SetOperand(0, use);
     var analyses = new IrAnalysisManager(fn, new IrModuleAnalysisManager(module));
     Assert.That(analyses.Get(IrAnalyses.Ranges)!.RangeOf(n), Is.EqualTo(new ValueRange(1, 5)));
     Assert.That(analyses.Get(IrAnalyses.Ranges)!.Decide(cmp, entry), Is.Null);
+    Assert.That(RangeCheckElim.Run(fn, analyses).Changes, Is.EqualTo(1));
+    Assert.That(safe.HasNoUsers, Is.True);
   }
 }
