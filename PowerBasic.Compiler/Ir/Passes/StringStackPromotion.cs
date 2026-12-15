@@ -23,9 +23,9 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <para>
 /// The first slice handles the bounded builders whose exact byte count is already explicit in IR:
 /// <c>CHR$</c>, pooled literals, pairwise concatenation, O0352 literal append, and O0024 multi-concat.
-/// Stack objects are capped at 64 bytes on the 16-bit target. Numeric <c>STR$</c>, substrings with
-/// data-dependent lengths, and string variables remain heap handles until a bounded raw formatter or
-/// a richer representation proof exists.
+/// Stack objects are capped at 64 bytes on the 16-bit target. Signed numeric <c>STR$</c> also
+/// supports a private SSA lifetime ending in PRINT duplicates and a terminal free. Other dynamic
+/// lengths and handle-visible string variables remain heap handles.
 /// </para>
 ///
 /// <para>
@@ -60,7 +60,7 @@ public static class StringStackPromotion {
   private sealed record BytePiece(IrValue Value) : Piece(1);
 
   /// <summary>Promotes all qualifying string-temporary roots in <paramref name="module"/>.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module, bool allowNumeric = true) {
     ArgumentNullException.ThrowIfNull(module);
 
     var changed = 0;
@@ -69,10 +69,93 @@ public static class StringStackPromotion {
         continue;
 
       foreach (var consumer in function.AllInstructions.OfType<IrCall>().ToList())
-        if (TryPromote(module, function, consumer))
+        if ((allowNumeric && TryPromoteNumeric(module, function, consumer)) || TryPromote(module, function, consumer))
           ++changed;
     }
     return changed;
+  }
+
+  // Signed INTEGER/LONG formatting has a variable length but a fixed upper bound, including the
+  // leading space or minus sign. Keep the actual count as SSA, never print the unused frame tail.
+  private const int _NUMBER_BYTES = 12;
+
+  private static bool TryPromoteNumeric(IrModule module, IrFunction function, IrCall producer) {
+    if (producer.Parent is not { } block
+        || producer.Callee is not IrFunction { IsDeclaration: true } callee
+        || callee.Name is not ("rt_str_from_i16" or "rt_str_from_i32")
+        || producer.ArgCount != 1 || function.Entry is not { } entry)
+      return false;
+    var argument = producer.GetOperand(1);
+    var narrow = callee.Name == "rt_str_from_i16";
+    if (!argument.Type.SameStorage(narrow ? IrType.I16 : IrType.I32))
+      return false;
+
+    var reads = new List<IrCall>();
+    var copies = new List<IrCall>();
+    IrCall? release = null;
+    foreach (var user in producer.Users) {
+      if (user is not IrCall call || !ReferenceEquals(call.Parent, block))
+        return false;
+      if (IsPrintOf(call, producer)) {
+        // A consuming direct print must be the only user of the owned value.
+        if (producer.Users.Count != 1)
+          return false;
+        reads.Add(call);
+      } else if (call.Callee is IrFunction { Name: "rt_str_dup" } && call.ArgCount == 1
+          && ReferenceEquals(call.GetOperand(1), producer) && call.Users.Count == 1
+          && call.Users[0] is IrCall read && ReferenceEquals(read.Parent, block) && IsPrintOf(read, call)) {
+        copies.Add(call);
+        reads.Add(read);
+      } else if (call.Callee is IrFunction { Name: "rt_str_free" } && call.ArgCount == 1
+          && ReferenceEquals(call.GetOperand(1), producer) && release is null) {
+        release = call;
+      } else {
+        return false;
+      }
+    }
+
+    if (reads.Count == 0 || (copies.Count > 0 && release is null))
+      return false;
+    // The local is immutable until its terminal free; no raw handle use can survive the rewrite.
+    if (release is not null) {
+      var order = block.Instructions.ToList();
+      var end = order.IndexOf(release);
+      if (copies.Any(copy => order.IndexOf(copy) >= end) || reads.Any(read => order.IndexOf(read) >= end))
+        return false;
+    }
+
+    var at = 0;
+    while (at < entry.Instructions.Count && entry.Instructions[at] is IrAlloca)
+      ++at;
+    var frame = entry.InsertAt(at, new IrAlloca(IrType.I8) { Count = _NUMBER_BYTES });
+    var number = narrow ? block.InsertBefore(new IrCast(IrCastOp.SExt, argument, IrType.I32), producer) : argument;
+    var format = Declare(module, "rt_str_i32_frame", IrType.I16, IrType.I32, IrType.Ptr);
+    var length = block.InsertBefore(new IrCall(IrType.I16, format, [number, frame]), producer);
+    foreach (var read in reads)
+      ReplaceNumericPrint(module, block, read, frame, length);
+
+    foreach (var copy in copies)
+      copy.EraseFromParent();
+    release?.EraseFromParent();
+    producer.EraseFromParent();
+    return true;
+  }
+
+  private static bool IsPrintOf(IrCall call, IrValue value)
+    => call.Callee is IrFunction callee && call.Users.Count == 0
+       && ((callee.Name == _PRINT_VAR && call.ArgCount == 1 && ReferenceEquals(call.GetOperand(1), value))
+           || (callee.Name == _FPRINT_VAR && call.ArgCount == 2 && ReferenceEquals(call.GetOperand(2), value)
+               && !ReferenceEquals(call.GetOperand(1), value)));
+
+  private static void ReplaceNumericPrint(IrModule module, IrBasicBlock block, IrCall read,
+      IrValue frame, IrValue length) {
+    var file = ((IrFunction)read.Callee).Name == _FPRINT_VAR;
+    var raw = file
+      ? Declare(module, "rt_fprint_frame_str", IrType.Void, IrType.I32, IrType.Ptr, IrType.I16)
+      : Declare(module, "rt_print_frame_str", IrType.Void, IrType.Ptr, IrType.I16);
+    IrValue[] arguments = file ? [read.GetOperand(1), frame, length] : [frame, length];
+    block.InsertBefore(new IrCall(IrType.Void, raw, arguments), read);
+    read.EraseFromParent();
   }
 
   private static bool TryPromote(IrModule module, IrFunction function, IrCall consumer) {
