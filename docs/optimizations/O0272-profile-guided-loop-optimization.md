@@ -61,6 +61,13 @@ populations.
 ## Requirements (MoSCoW)
 
 - **Must:** collect completed invocations of pre-tested natural loops from ordered CFG edge traces. A collector is scoped to one function activation; its caller provides the actual edges in order, and recursive/concurrent activations use separate instances. Entering edges start a count at zero, a completed latch edge increments it, and the normal header exit records it. Discard incomplete, overflowing or interrupted invocations rather than invent counts. Multiple nested loops are independent. The collector does not infer a histogram from aggregate edge counts.
+- **Must:** provide target-independent training instrumentation for the same
+  pre-tested natural loops. Count each activation in an SSA phi, increment on
+  completed backedges, and send the stable function/block identity and exact
+  count to a caller-supplied runtime sink on the normal exit edge. Use a
+  signed 16-, 32- or 64-bit counter as supported by the target; an overflowing
+  activation is marked invalid and is not reported. The sink owns transport
+  and must not change program-visible state.
 - **Must:** persist measured trip-count buckets by stable function/header identity in
   the shared IR profile. Preserve zero-trip observations, deterministic serialization,
   merging and compatibility with existing version-1 files without loop observations.
