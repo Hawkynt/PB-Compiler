@@ -122,6 +122,12 @@ This does not mean one giant mutable `ValueFacts` object. Independent domains re
 
 The current shared domains include branch-refined integer ranges, FP domains adapted from those ranges, bounded known-zero/known-one bits, explicit-guard pointer nullness, and low-bit pointer alignment. `IrValueFacts` is the common program-point query facade over those independently cached domains; it owns no second lattice, and analysis dependency invalidation prevents the facade from surviving a stale prerequisite. Alignment facts combine dominating canonical guards with explicit pointer round-up arithmetic, but remain target-neutral facts about the IR pointer/integer representation rather than promises about a machine load/store. `DemandedBits` consumes known bits directly where that domain-specific API is sufficient; pointer-check elimination consumes the combined facade, and basic-block versioning now asks the shared alignment domain for speculative path implications instead of carrying its own mask parser.
 
+The string and array domains extend that same infrastructure: `IrAnalyses.Strings` provides
+length intervals and known bytes at runtime observations, using integer branch refinement and
+MemorySSA for unchanged handles. `IrAnalyses.Arrays` uses reaching definitions, pointer identity
+and escape information to bound descriptor fields and integer elements. Ranges consume only
+definition-only string facts, preventing a dependency cycle with branch-refined string queries.
+
 ## Guards and speculation
 
 Runtime assumptions should become first-class semantic objects before target lowering. A guarded specialization can state facts such as:

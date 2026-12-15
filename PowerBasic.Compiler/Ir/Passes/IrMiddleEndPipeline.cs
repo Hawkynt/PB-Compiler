@@ -91,6 +91,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("polynomial", (fn, _) => Conservative(() => PolynomialEvaluation.Run(fn)))
     .AddAnalyzed("silent-fixed-point", SilentFixedPoint.Run)
     .AddAnalyzed("demote", (fn, _) => Conservative(() => FloatDemotion.Run(fn)))
+    .AddAnalyzed("loopfusion", (fn, _) => Conservative(() => LoopFusion.Run(fn)))
     .AddAnalyzed("ivsimplify", InductionVariableSimplification.Run)
     .AddAnalyzed("phicong", (fn, _) => Conservative(() => PhiCongruence.Run(fn)))
     .AddAnalyzed("gvn", Gvn.Run)
@@ -146,6 +147,8 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses, "strcoalesce", StringAllocationCoalescing.Run)
     .AddModuleConservativeWhen(includeModulePasses, "readonly-globals", ReadOnlyGlobals.Run)
     .AddModuleConservativeWhen(includeModulePasses, "localize-globals", LocalizeGlobals.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "global-storage-narrow",
+      module => StorageNarrowing.RunGlobals(module, minimumIntegerStorageBits))
     .AddModuleAnalyzedWhen(includeModulePasses, "devirt", WholeProgramDevirtualization.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "ipconstprop", IpConstantProp.Run)
     .AddModuleConservativeWhen(includeModulePasses, "pure-calls", PureCallEvaluation.Run)
@@ -167,8 +170,19 @@ public static class IrMiddleEndPipeline {
       TargetCost? targetCost = null,
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
-      bool packVideoStores = true) {
+      bool packVideoStores = true,
+      bool legalizeQwords = false) {
     ArgumentNullException.ThrowIfNull(module);
+
+    // The target-neutral IR can carry operations wider than the scalar machine. The DOS target
+    // may use its packed kernels; otherwise legalize them before any scalar-only analysis.
+    if (!IrExtendedLegalization.TryRun(module, out _, packedVectorBytes)) {
+      CompleteSsaBoundary(module);
+      return;
+    }
+
+    if (legalizeQwords)
+      IrExtendedLegalization.RunQwordFallbacks(module);
 
     // A complete block of compiler-owned MOV-immediate stores contains no
     // hidden flag or register dependencies. Promote it before SSA formation
@@ -283,6 +297,12 @@ public static class IrMiddleEndPipeline {
       bool parallelLoops = false,
       bool portableRuntime = false) {
     ArgumentNullException.ThrowIfNull(module);
+
+    if (IrExtendedTypes.Find(module) is not null) {
+      // LLVM can consume these values directly. Do not feed them to the scalar-only late sweeps.
+      CompleteSsaBoundary(module);
+      return;
+    }
 
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
