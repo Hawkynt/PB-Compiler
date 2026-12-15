@@ -117,7 +117,8 @@ public static class LoopPeeling {
   private static bool TryFirstOutcome(IrLoopAnalysis.Loop loop, IrScalarEvolution evolution,
       IrCmp comparison, out bool firstOutcome) {
     firstOutcome = false;
-    if (comparison.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne))
+    if (comparison.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne or IrCmpPred.Slt
+        or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge))
       return false;
     var phi = comparison.Lhs as IrPhi ?? comparison.Rhs as IrPhi;
     var literal = ReferenceEquals(phi, comparison.Lhs) ? comparison.Rhs : comparison.Lhs;
@@ -126,7 +127,7 @@ public static class LoopPeeling {
         || !phi.Type.Signed || phi.Type.Bits is not (8 or 16 or 32 or 64)
         || evolution.RecurrenceFor(phi) is not { Start: IrConstantInt start, Step: IrConstantInt step } recurrence
         || !ReferenceEquals(recurrence.Loop, loop) || !Equals(start.Type, phi.Type)
-        || !Equals(step.Type, phi.Type) || target.Value != start.Value || step.IsZero
+        || !Equals(step.Type, phi.Type) || step.IsZero
         || evolution.ExactTripCount(loop) is not { } trips || trips <= 0)
       return false;
 
@@ -135,12 +136,41 @@ public static class LoopPeeling {
     var bound = (Int128)1 << (phi.Type.Bits - 1);
     var end = (Int128)start.Value + (Int128)step.Value * trips;
     if (start.Value < -bound || start.Value >= bound || step.Value < -bound || step.Value >= bound
-        || end < -bound || end >= bound)
+        || target.Value < -bound || target.Value >= bound || end < -bound || end >= bound)
       return false;
 
-    firstOutcome = comparison.Pred == IrCmpPred.Eq;
-    return true;
+    var predicate = comparison.Pred;
+    if (!ReferenceEquals(phi, comparison.Lhs))
+      predicate = predicate switch {
+        IrCmpPred.Slt => IrCmpPred.Sgt, IrCmpPred.Sle => IrCmpPred.Sge,
+        IrCmpPred.Sgt => IrCmpPred.Slt, IrCmpPred.Sge => IrCmpPred.Sle,
+        _ => predicate,
+      };
+
+    firstOutcome = Holds(predicate, start.Value, target.Value);
+    if (trips == 1)
+      return true; // the residual body is never entered
+
+    var second = (long)((Int128)start.Value + step.Value);
+    var last = (long)(end - step.Value);
+    var low = Math.Min(second, last);
+    var high = Math.Max(second, last);
+    // For equality, equal outcomes at the endpoints alone do not exclude an interior hit.
+    if (predicate is IrCmpPred.Eq or IrCmpPred.Ne && low != high && target.Value >= low && target.Value <= high)
+      return false;
+    return Holds(predicate, low, target.Value) != firstOutcome
+      && Holds(predicate, high, target.Value) != firstOutcome;
   }
+
+  private static bool Holds(IrCmpPred predicate, long value, long target) => predicate switch {
+    IrCmpPred.Eq => value == target,
+    IrCmpPred.Ne => value != target,
+    IrCmpPred.Slt => value < target,
+    IrCmpPred.Sle => value <= target,
+    IrCmpPred.Sgt => value > target,
+    IrCmpPred.Sge => value >= target,
+    _ => throw new ArgumentOutOfRangeException(nameof(predicate)),
+  };
 
   private static void Peel(IrFunction fn, Candidate loop) {
     var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
