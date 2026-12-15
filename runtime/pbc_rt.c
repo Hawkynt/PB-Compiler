@@ -30,10 +30,18 @@ static void *rt_xalloc(size_t n) {
   return p;
 }
 
+/* Keep the public handle layout unchanged; capacity is private to the runtime. */
+typedef struct rt_string {
+  pb_str value;
+  size_t capacity;
+} rt_string;
+
 static pb_str *rt_new(int32_t len) {
-  pb_str *s = (pb_str *)rt_xalloc(sizeof(pb_str));
+  rt_string *block = (rt_string *)rt_xalloc(sizeof(rt_string));
+  pb_str *s = &block->value;
   s->len = len < 0 ? 0 : len;
-  s->data = (char *)rt_xalloc((size_t)s->len + 1);
+  block->capacity = (size_t)s->len;
+  s->data = (char *)rt_xalloc(block->capacity + 1);
   s->data[s->len] = '\0';
   return s;
 }
@@ -87,23 +95,50 @@ void *rt_str_concat_n(int32_t count, ...) {
   return s;
 }
 
-/* Append onto a string the caller is the last owner of. The DOS runtime grows the block in place
-   when it is the topmost one, which is what makes a build loop linear; here the copy is what the
-   allocator gives and only the OWNERSHIP matters - the target is consumed, the source is not. */
-void *rt_str_append_var(void *target, void *source) {
-  pb_str *x = rt_of(target), *y = rt_of(source);
-  pb_str *s = rt_new(x->len + y->len);
-  memcpy(s->data, x->data, (size_t)x->len);
-  memcpy(s->data + x->len, y->data, (size_t)y->len);
+/* The target is last-owned. Keep its handle while its byte buffer grows geometrically.
+   A self-append must read the source from the new buffer if realloc moves it. */
+static pb_str *rt_append(void *target, const char *bytes, int32_t len, int self) {
+  if (!target)
+    return rt_make(bytes, len);
+  pb_str *s = (pb_str *)target;
+  if (len <= 0)
+    return s;
+  if (len > INT32_MAX - s->len) {
+    fputs("pbc runtime: string too long\n", stderr);
+    exit(1);
+  }
+  rt_string *block = (rt_string *)s;
+  size_t total = (size_t)s->len + (size_t)len;
+  if (total > block->capacity) {
+    size_t capacity = block->capacity > (size_t)INT32_MAX / 2
+      ? (size_t)INT32_MAX : block->capacity * 2;
+    if (capacity < total)
+      capacity = total;
+    char *data = (char *)realloc(s->data, capacity + 1);
+    if (!data && capacity != total) {
+      capacity = total;
+      data = (char *)realloc(s->data, capacity + 1);
+    }
+    if (!data) {
+      fputs("pbc runtime: out of memory\n", stderr);
+      exit(1);
+    }
+    s->data = data;
+    block->capacity = capacity;
+  }
+  memcpy(s->data + s->len, self ? s->data : bytes, (size_t)len);
+  s->len = (int32_t)total;
+  s->data[s->len] = '\0';
   return s;
 }
 
+void *rt_str_append_var(void *target, void *source) {
+  pb_str *s = rt_of(source);
+  return rt_append(target, s->data, s->len, target == source);
+}
+
 void *rt_str_append_lit(void *target, void *bytes, int32_t len) {
-  pb_str *x = rt_of(target);
-  pb_str *s = rt_new(x->len + len);
-  memcpy(s->data, x->data, (size_t)x->len);
-  memcpy(s->data + x->len, (const char *)bytes, (size_t)len);
-  return s;
+  return rt_append(target, (const char *)bytes, len, 0);
 }
 
 int32_t rt_str_len(void *s) { return rt_of(s)->len; }
