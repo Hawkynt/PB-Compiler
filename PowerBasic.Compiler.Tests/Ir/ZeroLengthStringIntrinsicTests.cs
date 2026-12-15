@@ -11,13 +11,15 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class ZeroLengthStringIntrinsicTests {
 
-  [TestCase(4, true)]
-  [TestCase(3, false)]
-  [TestCase(1, false)]
-  [TestCase(0, false)]
-  [TestCase(-1, false)]
-  [TestCase(32768, false)]
-  public void Mid_GivenLiteralAndStart_ThenFoldsOnlyPastEnd(int start, bool folds) {
+  // Inside the literal the string-fact fold (IrStringFactAnalysis) materializes the exact slice; O0266 owns only
+  // the past-end start, which must become the empty handle. An out-of-range start stays a call.
+  [TestCase(4, "")]
+  [TestCase(3, "c")]
+  [TestCase(1, "abc")]
+  [TestCase(0, "abc")]
+  [TestCase(-1, "abc")]
+  [TestCase(32768, null)]
+  public void Mid_GivenLiteralAndStart_ThenFoldsOnlyPastEndToEmpty(int start, string? folded) {
     var module = new IrModule("test");
     var main = module.AddFunction(new IrFunction("main", IrType.Ptr));
     var entry = main.CreateBlock("entry");
@@ -28,11 +30,19 @@ public sealed class ZeroLengthStringIntrinsicTests {
     var ret = entry.Append(new IrRet(mid));
 
     Assert.That(IrVerifier.Verify(module), Is.Empty);
-    Assert.That(StringConstantFold.Run(module), Is.EqualTo(folds ? 1 : 0));
+    var changes = StringConstantFold.Run(module);
     Assert.Multiple(() => {
-      Assert.That(ret.Value, folds ? Is.TypeOf<IrNullPtr>() : Is.SameAs(mid));
-      Assert.That(mid.Parent is null, Is.EqualTo(folds));
-      Assert.That(literal.Parent is null, Is.EqualTo(folds));
+      Assert.That(changes > 0, Is.EqualTo(folded is not null));
+      Assert.That(mid.Parent is null, Is.EqualTo(folded is not null));
+      Assert.That(ret.Value is IrNullPtr, Is.EqualTo(folded == ""), "only a past-end start yields the empty handle");
+      if (folded == "")
+        Assert.That(literal.Parent, Is.Null);
+      if (folded is { Length: > 0 })
+        Assert.That(ret.Value is IrCall { Callee: IrFunction { Name: "rt_str_const" } } slice
+          && slice.GetOperand(1) is IrGlobalVariable { Bytes: { } bytes }
+          && bytes.SequenceEqual(System.Text.Encoding.Latin1.GetBytes(folded)), Is.True, "exact slice literal");
+      if (folded is null)
+        Assert.That(ret.Value, Is.SameAs(mid));
       Assert.That(IrVerifier.Verify(module), Is.Empty);
     });
   }
