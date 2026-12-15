@@ -11,7 +11,9 @@ public static class StaticSearchRecognition {
   private const int _MIN_BINARY_KEYS = 8;
   private const int _MIN_STATIC_KEYS = 4;
 
-  private sealed record SearchResult(IrBasicBlock Exit, IrType Type, IrPhi? Phi, IrValue? FailureValue);
+  private sealed record SearchPayload(IrGlobalVariable Table, IrGep Address, IrLoad Load, long[] Values);
+  private sealed record SearchResult(IrBasicBlock Exit, IrType Type, IrPhi? Phi, IrValue? FailureValue,
+    SearchPayload? Payload);
   private sealed record Search(IrValue Key, IrGlobalVariable Table, long[] Keys, bool Unsigned, SearchResult Result);
 
   /// <summary>Rewrites recognized searches; returns the number replaced.</summary>
@@ -65,10 +67,15 @@ public static class StaticSearchRecognition {
       foreach (var regionBlock in loop.Region)
         if (regionBlock.Terminator is { } terminator)
           allowed.Add(terminator);
+      if (result.Payload is { } payload) {
+        allowed.Add(payload.Address);
+        allowed.Add(payload.Load);
+      }
       if (loop.Region.SelectMany(regionBlock => regionBlock.Instructions).Any(instruction => !allowed.Contains(instruction)))
         continue;
-      if (loop.Counter.Users.Any(user => user.Parent is not null && !loop.Region.Contains(user.Parent)
-          && !ReferenceEquals(user, result.Phi)))
+      if (loop.Region.SelectMany(regionBlock => regionBlock.Instructions).Any(instruction =>
+          instruction.Users.Any(user => user.Parent is not null && !loop.Region.Contains(user.Parent)
+            && !ReferenceEquals(user, result.Phi))))
         continue;
 
       search = new(key, table, keys, table.ValueType.IsUnsigned, result);
@@ -78,25 +85,41 @@ public static class StaticSearchRecognition {
   }
 
   private static bool TryResultShape(IrFunction function, CountedLoop loop, IrBasicBlock found, out SearchResult result) {
+    result = null!;
     if (found.Terminator is IrRet { HasValue: true, Value: { } returned }
-        && ReferenceEquals(returned, loop.Counter)
         && !loop.Exit.Phis.Any() && loop.Exit.Terminator is IrRet { HasValue: true }
-        && function.ReturnType.SameStorage(loop.Counter.Type)) {
-      result = new(loop.Exit, loop.Counter.Type, null, null);
+        && function.ReturnType.SameStorage(returned.Type)
+        && TryPayload(loop, found, returned, out var directPayload)) {
+      result = new(loop.Exit, returned.Type, null, null, directPayload);
       return true;
     }
 
     var phis = loop.Exit.Phis.ToList();
     if (found.Terminator is not IrBr foundBranch || !ReferenceEquals(foundBranch.Target, loop.Exit)
-        || phis is not [var resultPhi] || !resultPhi.Type.SameStorage(loop.Counter.Type)
-        || !ReferenceEquals(resultPhi.IncomingFrom(found), loop.Counter)
+        || phis is not [var resultPhi]
+        || resultPhi.IncomingFrom(found) is not { } foundValue || !resultPhi.Type.SameStorage(foundValue.Type)
+        || !TryPayload(loop, found, foundValue, out var payload)
         || resultPhi.IncomingFrom(loop.Header) is not { } failure
-        || failure is IrInstruction { Parent: { } failureBlock } && loop.Region.Contains(failureBlock)) {
-      result = null!;
+        || failure is IrInstruction { Parent: { } failureBlock } && loop.Region.Contains(failureBlock))
       return false;
-    }
 
-    result = new(loop.Exit, resultPhi.Type, resultPhi, failure);
+    result = new(loop.Exit, resultPhi.Type, resultPhi, failure, payload);
+    return true;
+  }
+
+  private static bool TryPayload(CountedLoop loop, IrBasicBlock found, IrValue value, out SearchPayload? payload) {
+    payload = null;
+    if (ReferenceEquals(value, loop.Counter))
+      return true;
+
+    if (value is not IrLoad { Pointer: IrGep address } load || !ReferenceEquals(load.Parent, found)
+        || !ReferenceEquals(address.Parent, found) || address.BasePtr is not IrGlobalVariable table
+        || !ReferenceEquals(address.ByteOffset, loop.Counter) || address.ElementType is null
+        || !address.ElementType.SameStorage(table.ValueType) || !load.Type.SameStorage(table.ValueType)
+        || table.Count != loop.Trips || !ReadOnly(table) || !TryKeys(table, out var values))
+      return false;
+
+    payload = new(table, address, load, values);
     return true;
   }
 
@@ -192,8 +215,8 @@ public static class StaticSearchRecognition {
     if (StrictlySorted(search.Keys) && search.Keys.Length >= _MIN_BINARY_KEYS) {
       var root = BuildBinary(function, failure, search, 0, search.Keys.Length - 1);
       ((IrBr)loop.Preheader.Terminator!).Target = root;
-    } else if (search.Result.Type.Bits == 16 && DataPerfectHash.TryCreate(search.Keys, search.Key.Type.Bits) is { } plan) {
-      BuildDataHash(module, function, loop.Preheader, failure, search, plan);
+    } else if (loop.Counter.Type.Bits == 16 && DataPerfectHash.TryCreate(search.Keys, search.Key.Type.Bits) is { } plan) {
+      BuildDataHash(module, function, loop.Preheader, failure, search, loop.Counter.Type, plan);
     } else {
       var dispatchKey = DispatchKey(loop.Preheader, search);
       var dispatch = new IrSwitch(dispatchKey, failure);
@@ -211,7 +234,7 @@ public static class StaticSearchRecognition {
   }
 
   private static void BuildDataHash(IrModule module, IrFunction function, IrBasicBlock preheader,
-      IrBasicBlock failure, Search search, DataPerfectHash plan) {
+      IrBasicBlock failure, Search search, IrType indexType, DataPerfectHash plan) {
     var ordinal = module.Globals.Count;
     string name;
     do
@@ -232,7 +255,7 @@ public static class StaticSearchRecognition {
       new IrConstantInt(key.Type, plan.Indices.Length - 1)), anchor);
     var address = preheader.InsertBefore(new IrGep(indices, slot, IrType.U8), anchor);
     var indexByte = preheader.InsertBefore(new IrLoad(IrType.U8, address), anchor);
-    var index = preheader.InsertBefore(new IrCast(IrCastOp.ZExt, indexByte, search.Result.Type), anchor);
+    var index = preheader.InsertBefore(new IrCast(IrCastOp.ZExt, indexByte, indexType), anchor);
 
     // Empty slots point at index zero. Every index is in bounds, but even an occupied
     // slot is only a candidate: the complete original key must match.
@@ -240,11 +263,16 @@ public static class StaticSearchRecognition {
     var candidate = preheader.InsertBefore(new IrLoad(search.Table.ValueType, original), anchor);
     var equal = preheader.InsertBefore(new IrCmp(IrCmpPred.Eq, candidate, search.Key), anchor);
     var hit = function.CreateBlock($"search.hash.hit.{function.Blocks.Count}");
+    IrValue resultValue = index;
+    if (search.Result.Payload is { } payload) {
+      var field = hit.Append(new IrGep(payload.Table, index, payload.Table.ValueType));
+      resultValue = hit.Append(new IrLoad(search.Result.Type, field));
+    }
     if (search.Result.Phi is { } phi) {
       hit.Append(new IrBr(search.Result.Exit));
-      phi.AddIncoming(index, hit);
+      phi.AddIncoming(resultValue, hit);
     } else
-      hit.Append(new IrRet(index));
+      hit.Append(new IrRet(resultValue));
     anchor.EraseFromParent();
     preheader.Append(new IrCondBr(equal, hit, failure));
   }
@@ -291,7 +319,7 @@ public static class StaticSearchRecognition {
 
   private static IrBasicBlock Hit(IrFunction function, SearchResult result, int index) {
     var block = function.CreateBlock($"search.hit.{index}.{function.Blocks.Count}");
-    var value = new IrConstantInt(result.Type, index);
+    var value = new IrConstantInt(result.Type, result.Payload is { } payload ? payload.Values[index] : index);
     if (result.Phi is { } resultPhi) {
       block.Append(new IrBr(result.Exit));
       resultPhi.AddIncoming(value, block);
