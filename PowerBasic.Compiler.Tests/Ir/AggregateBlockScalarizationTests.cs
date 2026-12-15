@@ -197,7 +197,7 @@ public sealed class AggregateBlockScalarizationTests {
   [TestCase(6)]
   public void Lower_GivenNestedRecordArray_WhenPaddingIsBounded_ThenAdjacentGapsMerge(int count) {
     var size = 4 + 4 * count;
-    var module = Lower($"""
+    var module = Lower($$"""
       TYPE Cell SIZE 4
         A AS BYTE AT 1
       END TYPE
