@@ -401,7 +401,8 @@ public static class LoopUnroll {
     // read the merge block: the initial state on the zero-trip edge, the state after the last group
     // otherwise. The old header phi would dominate neither path once the guard is in front of it.
     var inside = new HashSet<IrBasicBlock>(loop.Body, ReferenceEqualityComparer.Instance) { loop.Header };
-    var reduction = FindFpReduction(fn, loop, inside, fpReductionFlags);
+    var reductionInfo = FindFpReduction(fn, loop, inside, fpReductionFlags);
+    var reduction = reductionInfo?.Accumulator;
     var outsideUses = new Dictionary<IrPhi, List<(IrInstruction User, int Operand)>>(ReferenceEqualityComparer.Instance);
     foreach (var phi in loop.Phis) {
       var uses = new List<(IrInstruction, int)>();
@@ -459,9 +460,9 @@ public static class LoopUnroll {
     IrPhi? alternatePhi = null;
     IrValue? alternate = null;
     if (reduction is not null) {
-      var update = (IrBinary)latched[reduction];
       alternatePhi = main.AppendPhi(new IrPhi(reduction.Type));
-      alternatePhi.AddIncoming(new IrConstantFloat(reduction.Type, update.Op == IrBinaryOp.FMul ? 1 : 0),
+      alternatePhi.AddIncoming(new IrConstantFloat(reduction.Type,
+        reductionInfo!.Arithmetic.Op == IrBinaryOp.FMul ? 1 : 0),
         loop.Header);
       alternate = alternatePhi;
     }
@@ -493,7 +494,7 @@ public static class LoopUnroll {
       foreach (var phi in loop.Phis) {
         var next = values.GetValueOrDefault(latched[phi], latched[phi]);
         if (ReferenceEquals(phi, reduction)) {
-          ((IrBinary)next).FastMathFlags |= FpFastMath.ArithmeticFlags(fpReductionFlags);
+          ((IrBinary)values[reductionInfo!.Arithmetic]).FastMathFlags |= FpFastMath.ArithmeticFlags(fpReductionFlags);
           if (oddLane) {
             alternate = next;
             continue;
@@ -512,9 +513,7 @@ public static class LoopUnroll {
     if (reduction is not null) {
       alternatePhi!.AddIncoming(alternate!, previousLatch);
       mainExit = fn.CreateBlock($"{stem}.reduce");
-      reduced = mainExit.Append(new IrBinary(((IrBinary)latched[reduction]).Op, mainPhis[reduction], alternatePhi) {
-        FastMathFlags = FpFastMath.ArithmeticFlags(fpReductionFlags),
-      });
+      reduced = CombineFpReduction(mainExit, reductionInfo!, mainPhis[reduction], alternatePhi!, fpReductionFlags);
       mainExit.Append(new IrBr(merge));
     }
     main.Append(new IrCondBr(mainTest, firstCopy, mainExit));
@@ -524,7 +523,8 @@ public static class LoopUnroll {
     foreach (var phi in loop.Phis) {
       var merged = merge.AppendPhi(new IrPhi(phi.Type));
       merged.AddIncoming(entry[phi], guard);
-      merged.AddIncoming(ReferenceEquals(phi, reduction) ? reduced! : mainPhis[phi], mainExit == merge ? main : mainExit);
+      merged.AddIncoming(ReferenceEquals(phi, reduction) ? reduced! : mainPhis[phi],
+        ReferenceEquals(mainExit, merge) ? main : mainExit);
       exitState[phi] = merged;
     }
     merge.Append(new IrBr(loop.Exit));
@@ -537,28 +537,77 @@ public static class LoopUnroll {
     return true;
   }
 
+  private sealed record FpReduction(IrPhi Accumulator, IrBinary Arithmetic);
+
   /// <summary>
-  /// O0344: a single unobserved recurrence can use two lanes without increasing the body-copy count.
-  /// The single-use update and absence of other in-loop phi users also prove input independence.
+  /// O0344: one unobserved recurrence can use two lanes without increasing the body-copy count.
+  /// Only the direct update or BASIC's single-use widen/operate/narrow chain may consume the phi.
   /// </summary>
-  private static IrPhi? FindFpReduction(IrFunction fn, RuntimeLoop loop, HashSet<IrBasicBlock> inside,
+  private static FpReduction? FindFpReduction(IrFunction fn, RuntimeLoop loop, HashSet<IrBasicBlock> inside,
       IrFastMathFlags flags) {
     const IrFastMathFlags required = IrFastMathFlags.Reassociate | IrFastMathFlags.NoSignedZeros;
     if (fn.HasInlineAsm || (flags & required) != required)
       return null;
     foreach (var phi in loop.Phis) {
       if (!phi.Type.IsIeeeFloat || phi.Type.Bits is not (32 or 64)
-          || phi.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FMul } update
-          || update.Parent is not { } block || !loop.Body.Contains(block)
-          || update.Users.Count != 1 || !ReferenceEquals(update.Users[0], phi)
-          || ReferenceEquals(update.Lhs, phi) == ReferenceEquals(update.Rhs, phi))
+          || phi.IncomingFrom(loop.Latch) is not IrInstruction update
+          || !Equals(update.Type, phi.Type) || !IsBodyInstruction(update, loop)
+          || !IsOnlyUser(update, phi))
         continue;
+
+      var arithmetic = update switch {
+        IrBinary binary => binary,
+        IrCast { Op: IrCastOp.FPTrunc, Value: IrBinary binary } when IsOnlyUser(binary, update)
+          && binary.Type.Bits > phi.Type.Bits => binary,
+        _ => null,
+      };
+      if (arithmetic is null || !arithmetic.Type.IsIeeeFloat
+          || arithmetic.Op is not (IrBinaryOp.FAdd or IrBinaryOp.FMul)
+          || !IsBodyInstruction(arithmetic, loop))
+        continue;
+
+      var left = AccumulatorUse(arithmetic.Lhs, phi, arithmetic, loop);
+      var right = AccumulatorUse(arithmetic.Rhs, phi, arithmetic, loop);
+      if ((left is null) == (right is null))
+        continue;
+      var use = left ?? right;
       if (phi.Users.Any(user => user.Parent is { } parent && inside.Contains(parent)
-          && !ReferenceEquals(user, update)))
+          && !ReferenceEquals(user, use)))
         continue;
-      return phi;
+      return new(phi, arithmetic);
     }
     return null;
+  }
+
+  private static bool IsBodyInstruction(IrInstruction instruction, RuntimeLoop loop)
+    => instruction.Parent is { } block && loop.Body.Contains(block);
+
+  private static bool IsOnlyUser(IrInstruction instruction, IrInstruction user)
+    => instruction.Users.Count == 1 && ReferenceEquals(instruction.Users[0], user);
+
+  private static IrInstruction? AccumulatorUse(IrValue value, IrPhi phi, IrBinary arithmetic, RuntimeLoop loop) {
+    if (ReferenceEquals(value, phi))
+      return arithmetic;
+    return value is IrCast { Op: IrCastOp.FPExt } extension
+      && ReferenceEquals(extension.Value, phi) && Equals(extension.Type, arithmetic.Type)
+      && extension.Type.Bits > phi.Type.Bits
+      && IsOnlyUser(extension, arithmetic) && IsBodyInstruction(extension, loop)
+      ? extension : null;
+  }
+
+  private static IrValue CombineFpReduction(IrBasicBlock block, FpReduction reduction, IrValue left,
+      IrValue right, IrFastMathFlags flags) {
+    var arithmeticType = reduction.Arithmetic.Type;
+    var storageType = reduction.Accumulator.Type;
+    var widened = !Equals(arithmeticType, storageType);
+    if (widened) {
+      left = block.Append(new IrCast(IrCastOp.FPExt, left, arithmeticType));
+      right = block.Append(new IrCast(IrCastOp.FPExt, right, arithmeticType));
+    }
+    var combined = block.Append(new IrBinary(reduction.Arithmetic.Op, left, right) {
+      FastMathFlags = FpFastMath.ArithmeticFlags(flags),
+    });
+    return widened ? block.Append(new IrCast(IrCastOp.FPTrunc, combined, storageType)) : combined;
   }
 
   /// <summary>
