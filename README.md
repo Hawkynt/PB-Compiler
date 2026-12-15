@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -779,7 +779,7 @@ next free number rather than displacing anything.
 | ✅ | [O0295](docs/optimizations/O0295-string-result-buffer-forwarding.md) | String result-buffer forwarding | A string-returning `FUNCTION` builds its result in a fresh allocation, returns the handle, and the caller assigns it — freeing whatever was there. |
 | ✅ | [O0296](docs/optimizations/O0296-string-move-instead-of-copy.md) | String move instead of copy | When the source of an assignment is a temporary about to be destroyed, the copy is pure waste: transfer the handle instead. |
 | 🟡 | [O0297](docs/optimizations/O0297-substring-view.md) | Substring as a view | `LEFT$`, `RIGHT$` and `MID$` allocate a copy. |
-| 🟡 | [O0298](docs/optimizations/O0298-string-compare-length-guard.md) | String comparison length guard | For `=` and `<>`, two strings of different lengths are unequal — no byte needs to be examined. |
+| ✅ | [O0298](docs/optimizations/O0298-string-compare-length-guard.md) | String comparison length guard | Unequal lengths settle equality; optimized ordering scans words and resolves mismatches byte-wise; 386+ equality scans dwords. |
 | ✅ | [O0299](docs/optimizations/O0299-interned-literal-identity.md) | Interned literal identity comparison | The literal pool is deduplicated and packed (O0011), so two occurrences of the same literal have the same address. |
 | ✅ | [O0300](docs/optimizations/O0300-ascii-string-specialization.md) | ASCII string specialization | `UCASE$`, `LCASE$` and case-insensitive comparison have to consider the whole byte range, including the DOS code-page characters above 127. |
 | 🟡 | [O0301](docs/optimizations/O0301-encoding-conversion-elimination.md) | Encoding-conversion elimination | Back-to-back conversions that cancel out should not happen, and a value should be kept in the representation its consumers want. |

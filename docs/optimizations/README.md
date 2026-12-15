@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -395,7 +395,7 @@ Conventions used on every page:
 | ⬜ | [O0295](O0295-string-result-buffer-forwarding.md) | String result-buffer forwarding |
 | ⬜ | [O0296](O0296-string-move-instead-of-copy.md) | String move instead of copy |
 | 🟡 | [O0297](O0297-substring-view.md) | Substring as a view |
-| 🟡 | [O0298](O0298-string-compare-length-guard.md) | String comparison length guard |
+| ✅ | [O0298](O0298-string-compare-length-guard.md) | String comparison length guard |
 | ✅ | [O0299](O0299-interned-literal-identity.md) | Interned literal identity comparison |
 | ⬜ | [O0300](O0300-ascii-string-specialization.md) | ASCII string specialization |
 | ⬜ | [O0301](O0301-encoding-conversion-elimination.md) | Encoding-conversion elimination |
