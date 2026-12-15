@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Specified; implementation pending |
+| **Status** | ✅ Implemented on the IR path |
 | **Stage** | x86 back end (instruction selection) |
 | **Source** | `Backend/InstructionSelector.cs`, `Backend/MachineIr.cs`, `Backend/MachineEmitter.cs` |
 | **Gate** | `--optimize` + `$CPU 80386` |
-| **Tests** | `Backend/O0237ByteLoadTests.cs` | 
+| **Tests** | `Backend/O0237ByteLoadTests.cs` |
 | **Split from** | [C0001](C0001-386-codegen.md) |
 
 ## What it is
@@ -14,7 +14,7 @@
 A `BYTE`/`SBYTE` cell read widens in **one** instruction instead of a load plus
 a separate extension.
 
-The x86-16 selector folds a single-use byte load and its integer widening at
+The x86-16 selector folds a single-use byte load and its same-block integer widening at
 the original load position. A word result uses a single extending memory read;
 a LONG result uses the same extending read for its low word, retaining the
 word-pair ABI. Immediate values, shared byte loads and earlier CPU targets
