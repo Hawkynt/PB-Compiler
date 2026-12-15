@@ -123,7 +123,8 @@ public static class PackedLoopVectorization {
         || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
         || left.Type is not { IsInteger: true, Bits: 16 } || right.Type is not { IsInteger: true, Bits: 16 }
         || left.IsDeviceRead || right.IsDeviceRead
-        || instructions.Any(i => i is not (IrStore or IrLoad or IrBinary or IrCast or IrGep or IrBr))
+        || !instructions.Contains(left) || !instructions.Contains(right) || !instructions.Contains(operation)
+        || instructions.Any(i => !IsRuntimePackedInstruction(i))
         || instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right)))
       return null;
 
@@ -145,6 +146,16 @@ public static class PackedLoopVectorization {
       return null;
     return new(kernel, c.Element, a.Element, b.Element, min, max);
   }
+
+  // Do not discard an operation that might trap or observe anything beyond the matched loads/store.
+  private static bool IsRuntimePackedInstruction(IrInstruction instruction) => instruction switch {
+    IrStore or IrLoad or IrGep or IrBr => true,
+    IrBinary { Type.IsInteger: true, Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul
+      or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor or IrBinaryOp.Shl or IrBinaryOp.AShr or IrBinaryOp.LShr } => true,
+    IrCast { Type.IsInteger: true, Value.Type.IsInteger: true,
+      Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } => true,
+    _ => false,
+  };
 
   private static (Element Element, long Count)? RuntimeElement(IrValue pointer, IrPhi counter, long start) {
     if (pointer is not IrGep { ElementType: null } gep || gep.BasePtr.Type.IsFarPointer)
