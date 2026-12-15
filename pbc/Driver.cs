@@ -426,7 +426,9 @@ public static class Driver {
       PortableRuntimeHeapBytes = NativeHeapBytes,
       LinkedModules = linked,
     }, out var declined);
-    var program = compiled is null ? null : X86NativeCompiler.TryCompile(compiled.Module, machine, out declined);
+    int? textOffset = effectiveOptimize && effectiveSpeed && dumpStage is not ("--emit-obj" or "--emit-lib")
+      ? ElfWriter.ExecutableTextOffset(machine) : null;
+    var program = compiled is null ? null : X86NativeCompiler.TryCompile(compiled.Module, machine, textOffset, out declined);
     if (program is null) {
       stderr.WriteLine($"error: {name}: {declined ?? "unsupported construct"}");
       return 1;

@@ -14,6 +14,9 @@ public static class ElfWriter {
   private const long Amd64Base = 0x400000;
   private const long I386Base = 0x08048000;
 
+  /// <summary>Text offset from the page-aligned load address of a native executable.</summary>
+  public static int ExecutableTextOffset(X86Machine machine) => Align(machine == X86Machine.Amd64 ? 64 + 56 : 52 + 32, 16);
+
   /// <summary>
   /// A static executable: one loadable segment holding the headers, the code, the data and - in memory
   /// only - the zeroed storage, entered at <c>_start</c>.
@@ -22,9 +25,8 @@ public static class ElfWriter {
     ArgumentNullException.ThrowIfNull(program);
     var asm = program.Assembler;
     var is64 = asm.Machine == X86Machine.Amd64;
-    var headerSize = is64 ? 64 + 56 : 52 + 32;
     var baseAddress = is64 ? Amd64Base : I386Base;
-    var textOffset = Align(headerSize, 16);
+    var textOffset = ExecutableTextOffset(asm.Machine);
     var dataOffset = Align(textOffset + asm.Text.Count, 16);
     var fileSize = dataOffset + asm.Data.Count;
     var bssAddress = baseAddress + Align(fileSize, 16);

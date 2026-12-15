@@ -30,19 +30,42 @@ public static partial class X86NativeCompiler {
   /// </summary>
   public sealed record Program(X86Assembler Assembler, X86Label Start, X86Label Export);
 
-  public static Program? TryCompile(IrModule module, X86Machine machine, out string? declined) {
+  public static Program? TryCompile(IrModule module, X86Machine machine, out string? declined)
+    => TryCompile(module, machine, null, out declined);
+
+  /// <summary>With a known executable text offset, try instruction-TLB-aware placement.</summary>
+  public static Program? TryCompile(IrModule module, X86Machine machine, int? executableTextOffset, out string? declined) {
     ArgumentNullException.ThrowIfNull(module);
+    ArgumentOutOfRangeException.ThrowIfNegative(executableTextOffset.GetValueOrDefault());
     if (IrExtendedTypes.Find(module) is { } extended) {
       declined = $"native x86: no lowering for extended IR type {extended}";
       return null;
     }
     try {
-      var program = new ModuleGenerator(module, machine).Generate();
+      var program = executableTextOffset is { } offset
+        ? GenerateWithInstructionTlbPlacement(module, machine, offset)
+        : new ModuleGenerator(module, machine).Generate();
       declined = null;
       return program;
     } catch (DeclinedException exception) {
       declined = exception.Message;
       return null;
+    }
+  }
+
+  private static Program GenerateWithInstructionTlbPlacement(IrModule module, X86Machine machine, int textOffset) {
+    var placement = InstructionTlbPlacement.Plan(module);
+    if (placement.Orders.Count == 0)
+      return new ModuleGenerator(module, machine).Generate();
+
+    var original = new ModuleGenerator(module, machine, collectRanges: true);
+    var baseline = original.Generate();
+    var reordered = new ModuleGenerator(module, machine, placement.Orders, collectRanges: true);
+    try {
+      var candidate = reordered.Generate();
+      return placement.IsImprovement(original.Ranges!, reordered.Ranges!, textOffset) ? candidate : baseline;
+    } catch (DeclinedException) {
+      return baseline;
     }
   }
 

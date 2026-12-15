@@ -43,6 +43,9 @@ public enum CostObjective {
 /// tables): exactness is not the point, the ordering of the trade-offs across tiers is.
 /// </remarks>
 public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
+  /// <summary>Representative hosted x86 instruction TLB; real-mode targets do not use this model.</summary>
+  public static (int PageSize, int Entries) HostedInstructionTlb => (4096, 32);
+
   public CpuTier Tier { get; }
   public CostObjective Objective { get; }
 

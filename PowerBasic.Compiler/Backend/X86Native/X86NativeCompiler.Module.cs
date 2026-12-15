@@ -5,7 +5,8 @@ namespace PowerBasic.Compiler.Backend.X86Native;
 public static partial class X86NativeCompiler {
 
   /// <summary>The whole-program half: sizes, frames, globals, constants and the entry point.</summary>
-  private sealed partial class ModuleGenerator(IrModule module, X86Machine machine) {
+  private sealed partial class ModuleGenerator(IrModule module, X86Machine machine,
+      IReadOnlyDictionary<IrFunction, IReadOnlyList<IrBasicBlock>>? orders = null, bool collectRanges = false) {
 
     private readonly X86Assembler _asm = new(machine);
     private readonly Dictionary<IrFunction, X86Label> _entries = [];
@@ -37,6 +38,11 @@ public static partial class X86NativeCompiler {
 
     private X86Width Word => machine.Word();
     private int WordBytes => machine.Word().Bytes();
+
+    public Dictionary<IrBasicBlock, (int Start, int End)>? Ranges { get; } = collectRanges ? new() : null;
+
+    public IReadOnlyList<IrBasicBlock> OrderFor(IrFunction function)
+      => orders?.GetValueOrDefault(function) ?? function.Blocks;
 
     public Program Generate() {
       var defined = module.Functions.Where(function => !function.IsDeclaration).ToList();
