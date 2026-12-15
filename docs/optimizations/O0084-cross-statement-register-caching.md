@@ -2,7 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Done — read-only word-cell runs in the routed x86 emitter |
+| **Source** | `Backend/CrossStatementRegisterCache.cs`, `Backend/LinearScanAllocator.cs` (`AdoptWithRegisterCache`) |
+| **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
+| **Verified by** | `CrossStatementRegisterCachingTests` |
 | **Stage** | Emitter |
 | **Related** | [O0005](O0005-register-residency.md), [O0083](O0083-store-to-load-forwarding.md), [O0058](O0058-386-register-allocation.md) |
 
@@ -23,7 +26,7 @@ b% = w% * 2
 c% = w% - 3
 ```
 
-## Today
+## Without caching
 
 ```asm
     mov     ax, [w]
@@ -37,7 +40,7 @@ c% = w% - 3
     mov     [c], ax
 ```
 
-## Planned
+## With caching
 
 ```asm
     mov     si, [w]          ; one load for the run
@@ -52,13 +55,13 @@ c% = w% - 3
     mov     [c], ax
 ```
 
-## What it needs
+## Profitability and clean regions
 
 - A **profitability rule**: on an 8086 the parked register must save more cell
   accesses than the park costs, which means at least three uses in a barrier-free
   run — and it competes with the loop residency that already owns SI/DI.
 - The same clean-region proof [O0005](O0005-register-residency.md) uses (no
-  call, no inline asm, no aliasing write), plus a flush at every region exit.
+  call, no inline asm, no aliasing write), plus ending the cache interval at every region exit. Since memory remains authoritative, no store-back is necessary.
 
 ## Acceptance contract
 
