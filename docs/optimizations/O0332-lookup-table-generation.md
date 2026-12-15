@@ -98,5 +98,5 @@ serialize wide results using host byte order.
   proven-domain FP specialization path.
 - A target cost model instead of the current conservative body/call/table-size
   thresholds.
-- Richer pure operations/callee composition if a shared IR compile-time
-  interpreter is introduced.
+- Share the bounded integer evaluator with O0025 after reconciling its folding
+  semantics; support additional operations only with equivalent runtime behavior.
