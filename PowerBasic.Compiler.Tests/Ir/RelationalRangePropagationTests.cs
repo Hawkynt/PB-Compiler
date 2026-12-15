@@ -63,24 +63,24 @@ public sealed class RelationalRangePropagationTests {
     var different = new IrBuilder(fn.CreateBlock("different"));
     var body = new IrBuilder(fn.CreateBlock("body"));
     var join = new IrBuilder(fn.CreateBlock("join"));
-    entry.CondBr(entry.Cmp(IrCmpPred.Ne, x, y), different.Target, equal.Target);
-    equal.CondBr(equal.Cmp(IrCmpPred.Slt, y, z), join.Target, body.Target);
+    entry.CondBr(entry.Cmp(IrCmpPred.Ne, x, y), different.Block!, equal.Block!);
+    equal.CondBr(equal.Cmp(IrCmpPred.Slt, y, z), join.Block!, body.Block!);
     var ne = different.Cmp(IrCmpPred.Eq, x, y);
-    different.Br(join.Target);
+    different.Br(join.Block!);
     var eq = body.Cmp(IrCmpPred.Eq, x, y);
     var ge = body.Cmp(IrCmpPred.Sge, x, z);
     var strict = body.Cmp(IrCmpPred.Sgt, x, z);
     var unsigned = body.Cmp(IrCmpPred.Uge, x, z);
-    body.Br(join.Target);
+    body.Br(join.Block!);
     join.Ret();
 
     var facts = new IrAnalysisManager(fn).Get(IrAnalyses.Facts);
     Assert.Multiple(() => {
-      Assert.That(facts.Decide(eq, body.Target), Is.True);
-      Assert.That(facts.Decide(ne, different.Target), Is.False);
-      Assert.That(facts.Decide(ge, body.Target), Is.True);
-      Assert.That(facts.Decide(strict, body.Target), Is.Null);
-      Assert.That(facts.Decide(unsigned, body.Target), Is.Null);
+      Assert.That(facts.Decide(eq, body.Block!), Is.True);
+      Assert.That(facts.Decide(ne, different.Block!), Is.False);
+      Assert.That(facts.Decide(ge, body.Block!), Is.True);
+      Assert.That(facts.Decide(strict, body.Block!), Is.Null);
+      Assert.That(facts.Decide(unsigned, body.Block!), Is.Null);
     });
   }
 
@@ -92,14 +92,14 @@ public sealed class RelationalRangePropagationTests {
     var entry = new IrBuilder(fn.CreateBlock("entry"));
     var body = new IrBuilder(fn.CreateBlock("body"));
     var exit = new IrBuilder(fn.CreateBlock("exit"));
-    entry.CondBr(entry.Cmp(IrCmpPred.Sge, x, y), body.Target, exit.Target);
+    entry.CondBr(entry.Cmp(IrCmpPred.Sge, x, y), body.Block!, exit.Block!);
     var next = body.Add(x, new IrConstantInt(IrType.I16, 1));
     var cmp = body.Cmp(IrCmpPred.Sgt, next, y);
-    body.Br(exit.Target);
+    body.Br(exit.Block!);
     exit.Ret();
 
     var facts = new IrAnalysisManager(fn).Get(IrAnalyses.Facts);
-    Assert.That(facts.Decide(cmp, body.Target), Is.Null);
+    Assert.That(facts.Decide(cmp, body.Block!), Is.Null);
   }
 
   [TestCase(true)]
@@ -123,6 +123,9 @@ public sealed class RelationalRangePropagationTests {
     var raises = module!.Functions.SelectMany(f => f.Blocks).SelectMany(b => b.Instructions)
       .OfType<IrCall>().Count(c => (c.Callee as IrFunction)?.Name == "rt_error"
         && c.Args.FirstOrDefault() is IrConstantInt k && k.Value == 9);
-    Assert.That(raises, guarded ? Is.Zero : Is.GreaterThan(0));
+    if (guarded)
+      Assert.That(raises, Is.Zero);
+    else
+      Assert.That(raises, Is.GreaterThan(0));
   }
 }
