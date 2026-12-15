@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (existing near packed kernels; wide execution verification pending) |
 | **Stage** | Emitter |
+| **Source** | `Runtime/DosRuntime.Packed.cs`, `Ir/Passes/PackedLoopVectorization.cs`, `Backend/RuntimeAbi.cs`, `Asm/Assembler.Simd.cs` |
+| **Verified by** | `O0251MisalignedVersioningTests`, `O0251AlignmentFactsTests`, `AssemblerSimdTests`, `TextAssemblerTests`, `AutoVectorizeTests` |
 | **Related** | [O0139](O0139-alignment-versioning.md), [O0130](O0130-trip-count-versioning.md), [O0026](O0026-auto-vectorization.md) |
 | **Split from** | [O0139](O0139-alignment-versioning.md) |
 
@@ -60,3 +62,18 @@ Reference: Intel 64 and IA-32 Architectures Software Developer's Manual,
 Volumes 1 and 2 (aligned/unaligned SIMD moves, legacy SSE memory operands,
 and real-address mode segmentation). Existing assembler encoders are reused;
 no third-party implementation code is imported.
+
+## Implementation
+
+The runtime shares one dispatch per invocation, two bounded vector-loop bodies
+per packed operator, and a single scalar tail. The SSE2 aligned entry is also
+available directly to the ordinary IR call when all three bases and initial
+displacements are proven aligned. Checked calls retain the existing preflight
+and use the shared dynamic entry after a successful scan. AVX2 and AVX-512
+include DS in the low-bit test because paragraph alignment alone is insufficient.
+
+The original vectorizer's loop eligibility and dialect gates are unchanged;
+arbitrary BYREF aliasing and runtime trip counts remain separate optimizations.
+The existing DOSBox runner executes MMX, not the wider instruction sets;
+the wider paths are covered by encoding and IR tests pending execution on a
+suitable target and comparison with the dialect oracles.
