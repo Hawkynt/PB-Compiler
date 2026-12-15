@@ -297,6 +297,97 @@ public sealed class O0288RegionTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Phi_GivenConditionalBorrowedAlias_WhenRun_ThenOnlyNonConsumingUsesSink(bool consumes) {
+    var (module, fn, condition, allocate, release, length) = Fixture("rt_str_const");
+    var entry = fn.CreateBlock("entry");
+    var rare = fn.CreateBlock("rare");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    var exit = fn.CreateBlock("exit");
+    var b = new IrBuilder(entry);
+    var value = Allocate(b, allocate);
+    b.CondBr(condition, rare, exit);
+    new IrBuilder(rare).CondBr(condition, left, right);
+    new IrBuilder(left).Br(join);
+    new IrBuilder(right).Br(join);
+    var phi = join.AppendPhi(new IrPhi(IrType.Ptr));
+    phi.AddIncoming(value, left);
+    phi.AddIncoming(new IrNullPtr(), right);
+    var reader = new IrBuilder(join);
+    if (consumes)
+      reader.Call(IrType.I32, Runtime(module, "rt_str_len", IrType.I32, IrType.Ptr), phi);
+    else
+      reader.Call(IrType.I32, length, phi);
+    reader.Br(exit);
+    var tail = new IrBuilder(exit);
+    var cleanup = tail.Call(IrType.Void, release, value);
+    tail.Ret();
+
+    Assert.That(AllocationSinking.Run(fn), Is.EqualTo(consumes ? 0 : 1));
+    Assert.That(value.Parent, Is.SameAs(consumes ? entry : rare));
+    Assert.That(phi.IncomingFrom(left), Is.SameAs(value));
+    Assert.That(cleanup.Parent, Is.SameAs(consumes ? exit : join));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Array_GivenMixedSuccessorEdge_WhenRun_ThenOnlyAllocatingEdgesRelease() {
+    var module = new IrModule("test");
+    var condition = new IrArgument(IrType.I1, 0, "condition");
+    var fn = module.AddFunction(new IrFunction("f", IrType.Void, [condition]));
+    var allocate = Runtime(module, "rt_arr_alloc", IrType.FarPtr, IrType.I32);
+    var release = Runtime(module, "rt_arr_free", IrType.Void, IrType.FarPtr, IrType.I32);
+    var entry = fn.CreateBlock("entry");
+    var rare = fn.CreateBlock("rare");
+    var use = fn.CreateBlock("use");
+    var join = fn.CreateBlock("join");
+    var exit = fn.CreateBlock("exit");
+    var b = new IrBuilder(entry);
+    var count = IrBuilder.ConstI32(8);
+    var value = b.Call(IrType.FarPtr, allocate, count);
+    b.CondBr(condition, rare, join);
+    var reader = new IrBuilder(rare);
+    reader.Store(IrBuilder.ConstI32(42), value);
+    reader.CondBr(condition, join, use);
+    var later = new IrBuilder(use);
+    later.Load(IrType.I32, value);
+    later.Br(join);
+    var phi = join.AppendPhi(new IrPhi(IrType.I32));
+    var bypassValue = IrBuilder.ConstI32(1);
+    var rareValue = IrBuilder.ConstI32(2);
+    var useValue = IrBuilder.ConstI32(3);
+    phi.AddIncoming(bypassValue, entry);
+    phi.AddIncoming(rareValue, rare);
+    phi.AddIncoming(useValue, use);
+    new IrBuilder(join).Br(exit);
+    var tail = new IrBuilder(exit);
+    tail.Call(IrType.Void, release, value, count);
+    tail.Ret();
+
+    Assert.That(AllocationSinking.Run(fn), Is.EqualTo(1));
+    Assert.That(value.Parent, Is.SameAs(rare));
+    var split = ((IrCondBr)rare.Terminator!).IfTrue;
+    Assert.That(split, Is.Not.SameAs(join));
+    Assert.That(split.Successors.Single(), Is.SameAs(join));
+    Assert.That(phi.IncomingFrom(split), Is.SameAs(rareValue));
+    Assert.That(phi.IncomingFrom(rare), Is.Null);
+    Assert.That(phi.IncomingFrom(entry), Is.SameAs(bypassValue));
+    Assert.That(phi.IncomingFrom(use), Is.SameAs(useValue));
+    foreach (var block in new[] { split, use }) {
+      var cleanup = block.Instructions.OfType<IrCall>().Single();
+      Assert.That(cleanup.Callee, Is.SameAs(release));
+      Assert.That(cleanup.GetOperand(1), Is.SameAs(value));
+      Assert.That(cleanup.GetOperand(2), Is.SameAs(count));
+    }
+    Assert.That(join.Instructions.OfType<IrCall>(), Is.Empty);
+    Assert.That(exit.Instructions.OfType<IrCall>(), Is.Empty);
+    Assert.That(AllocationSinking.Run(fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static (IrModule Module, IrFunction Function, IrArgument Condition,
       IrFunction Allocate, IrFunction Release, IrFunction Length) Fixture(string producer) {
     var module = new IrModule("test");
