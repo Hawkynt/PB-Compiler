@@ -67,7 +67,12 @@ public static class MachineScheduler {
         return;
     } else {
       var mentions = keys.Select(key => key.Reads.Concat(key.Writes).Where(v => v >= 0).Distinct().ToArray()).ToArray();
-      var incoming = intervals.Where(v => v.Start < offset && v.End >= offset).Select(v => v.VirtualId).ToArray();
+      // Liveness marks entry arguments and other live-ins at the first instruction even if their
+      // first actual use is later. A write-only definition there is the exception: it is not live in.
+      var incoming = intervals.Where(v => v.End >= offset
+          && (v.Start < offset || v.Start == offset
+            && (!keys[0].Writes.Contains(v.VirtualId) || keys[0].Reads.Contains(v.VirtualId))))
+        .Select(v => v.VirtualId).ToArray();
       var outgoing = intervals.Where(v => v.Start < offset + n && v.End >= offset + n)
         .Select(v => v.VirtualId).ToHashSet();
       var budget = Math.Max(_registerFile, MeasurePressure(mentions, incoming, outgoing, Enumerable.Range(0, n)));
