@@ -200,4 +200,51 @@ public sealed class MachineColdBlockSplittingTests {
       Assert.That(Observe(true, false, true), Is.EqualTo(baseline));
     });
   }
+
+  [Test]
+  public void Run_GivenAnExclusiveDiagnosticChain_ThenMovesBothBlocksButNotTheirJoin() {
+    var (function, guard, cold, hot, exit) = Diamond(implicitCold: true);
+    var detail = new MBlock("detail");
+    detail.Instructions.AddRange(cold.Instructions);
+    detail.Successors.Add("exit");
+    cold.Instructions.Clear();
+    cold.Instructions.Add(Jump(detail.Label));
+    cold.Successors.Clear();
+    cold.Successors.Add(detail.Label);
+    function.Blocks.Insert(2, detail);
+
+    Assert.That(MachineBranchCleanup.SplitColdBlocks(function), Is.EqualTo(2));
+    Assert.Multiple(() => {
+      Assert.That(function.Blocks, Is.EqualTo(new[] { guard, hot, exit, cold, detail }));
+      Assert.That(guard.Instructions.Single().Operands, Is.EqualTo(new[] { new MOperand.LabelRef("cold") }));
+      Assert.That(cold.Successors, Is.EqualTo(new[] { "detail" }));
+      Assert.That(detail.Successors, Is.EqualTo(new[] { "exit" }));
+    });
+  }
+
+  [TestCase(0.01, 0.99, 1)]
+  [TestCase(0.2, 0.8, 1)]
+  [TestCase(0.21, 0.79, 0)]
+  [TestCase(0.5, 0.5, 0)]
+  [TestCase(double.NaN, 0.8, 0)]
+  public void Run_GivenEdgeProbabilities_ThenOnlyStronglyBiasedArmsMove(
+      double coldProbability, double hotProbability, int expected) {
+    var (function, guard, cold, hot, exit) = Diamond(diagnostic: "ordinary_work");
+    var probabilities = new Dictionary<(string Source, string Target), double> {
+      [(guard.Label, cold.Label)] = coldProbability,
+      [(guard.Label, hot.Label)] = hotProbability,
+    };
+    Assert.That(MachineBranchCleanup.SplitColdBlocks(function, probabilities), Is.EqualTo(expected));
+    Assert.That(function.Blocks, Is.EqualTo(expected == 1
+      ? new[] { guard, hot, exit, cold } : new[] { guard, cold, hot, exit }));
+  }
+
+  [Test]
+  public void Run_GivenAnIncompleteProbabilityMap_ThenDoesNotInventTheMissingEdge() {
+    var (function, guard, cold, _, _) = Diamond();
+    var probabilities = new Dictionary<(string Source, string Target), double> {
+      [(guard.Label, cold.Label)] = 0.01,
+    };
+    Assert.That(MachineBranchCleanup.SplitColdBlocks(function, probabilities), Is.Zero);
+  }
 }
