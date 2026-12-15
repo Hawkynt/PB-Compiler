@@ -185,7 +185,7 @@ public sealed class O0288MiddleEndTests {
   [TestCase("FRE(0)")]
   public void AllocationSinking_GivenSourceFreeSpaceQuery_WhenLowered_ThenOtherBodiesCannotSink(string query) {
     var source = $"""
-      PRINT {{query}}
+      PRINT {query}
       SUB RareMessage(BYVAL err%)
         DIM msg$
         msg$ = "operation failed: code "
