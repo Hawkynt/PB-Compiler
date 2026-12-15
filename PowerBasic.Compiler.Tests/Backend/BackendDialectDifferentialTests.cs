@@ -51,7 +51,7 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
       var run = Cpu8086.Run(image);
       Assert.That(run.ExitCode, Is.Zero);
-      Assert.That(run.Output.Replace("\\r\\n", "\\n"), Is.EqualTo("AABBCCDD|\\nXXXXXXXXXX|\\nYYYYYYYYYY|\\n"));
+      Assert.That(run.Output.Replace("\r\n", "\n"), Is.EqualTo("AABBCCDD|\nXXXXXXXXXX|\nYYYYYYYYYY|\n"));
     }
   }
 
