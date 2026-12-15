@@ -115,6 +115,18 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     }
   }
 
+  /// <summary>
+  /// Native unit width for a medium, exact-width SPEED transfer that exceeds the scalar budget.
+  /// Return zero for the ordinary byte-count ABI. The upper bound keeps large transfers on the
+  /// existing bulk runtime (including its optional vector prefix); this is a static estimate.
+  /// </summary>
+  internal int MemoryBlockUnitBytes(int byteCount, bool fill) {
+    var width = this.MemoryScalarBits / 8;
+    var budget = fill ? this.MaxStoresPerMemset : this.MaxStoresPerMemcpy;
+    return this.Objective == CostObjective.Speed && byteCount <= 128
+      && byteCount > budget * width && byteCount % width == 0 ? width : 0;
+  }
+
   /// <summary>Representative latency of a 16-bit <c>MUL</c>/<c>IMUL</c> on this core, in cycles. The early
   /// parts pay dearly (the 8086 microcodes it into three digits), the 386 an order of magnitude less, the P6
   /// a few - which is exactly why replacing a multiply by shift/add (O0078) is a large win on an 8086 and a

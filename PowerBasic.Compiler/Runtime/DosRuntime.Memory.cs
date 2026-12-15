@@ -55,4 +55,45 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.ES);
     asm.Ret();
   }
+
+  /// <summary>
+  /// Whole-unit SPEED kernels. CX is already a word/DWORD count, not a byte count.
+  /// The selector proves the complete extent, so neither division nor a byte tail is needed.
+  /// </summary>
+  private void EmitCountedMemoryProcedures(Assembler asm) {
+    if (!this.EnableTargetOptimizations)
+      return;
+
+    asm.MarkLabel("rt_memcpy_units");
+    asm.Push(Reg.DS);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.DS, Reg.DX);
+    asm.Mov(Reg.ES, Reg.BX);
+    asm.Rep();
+    if (this.Use32BitFastPath)
+      asm.Movsd();
+    else
+      asm.Movsw();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DS);
+    asm.Ret();
+
+    asm.MarkLabel("rt_memset_units");
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Reg.BX);
+    asm.Mov(Reg.AH, Reg.AL);
+    if (this.Use32BitFastPath) {
+      // Broadcast the repeated word into the upper half without any dependence on incoming EAX.
+      asm.Mov(Reg.DX, Reg.AX);
+      asm.Shl(Reg.EAX, 16);
+      asm.Mov(Reg.AX, Reg.DX);
+      asm.Rep();
+      asm.Stosd();
+    } else {
+      asm.Rep();
+      asm.Stosw();
+    }
+    asm.Pop(Reg.ES);
+    asm.Ret();
+  }
 }

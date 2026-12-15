@@ -266,6 +266,7 @@ public sealed partial class DosRuntime {
     ("wide_shift", this.EmitWideShift),
     ("long_helpers", this.EmitLongHelpers),
     ("memory", this.EmitMemoryProcedures),
+    ("memory_units", this.EmitCountedMemoryProcedures),
     ("packed16", this.EmitPacked16),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),

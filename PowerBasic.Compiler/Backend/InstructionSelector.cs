@@ -3778,6 +3778,32 @@ public sealed partial class InstructionSelector {
     return prefixes;
   }
 
+  // Keep the IR intrinsic byte-counted for portable targets. Only the native call staging changes.
+  private RuntimeAbi.Routine SpecializeMemoryRoutine(RuntimeAbi.Routine routine, List<IrValue> args) {
+    if (this._target is not { Optimize: true, OptimizeSpeed: true, Cost: { } cost,
+          TargetFamily: MachineTargetFamily.X86_16 }
+        || routine.Label is not ("rt_memcpy" or "rt_memset") || args.Count != 4
+        || args[3] is not IrConstantInt { Type: { IsInteger: true, Bits: 1 }, Value: 0 }
+        || args[2] is not IrConstantInt { Value: > 0 and <= ushort.MaxValue } size
+        || !IsDirectMemoryObject(args[0]))
+      return routine;
+
+    var fill = routine.Label == "rt_memset";
+    if (fill ? args[1].Type is not { IsInteger: true, Bits: 8 } : !IsDirectMemoryObject(args[1]))
+      return routine;
+
+    var width = cost.MemoryBlockUnitBytes((int)size.Value, fill);
+    // The independently configured cost model must agree with the actual instruction-set floor.
+    if (width != (this._target.Cpu386OrLater ? 4 : 2))
+      return routine;
+
+    args[2] = new IrConstantInt(IrType.I32, size.Value / width);
+    return routine with { Label = fill ? "rt_memset_units" : "rt_memcpy_units" };
+  }
+
+  private static bool IsDirectMemoryObject(IrValue value)
+    => value is IrAlloca or IrGlobalVariable && !value.Type.IsFarPointer;
+
   private bool SelectRuntimeCall(IrCall call, IrFunction callee, RuntimeAbi.Routine routine) {
     // an x87 answer arrives on the stack rather than in a named register, so it needs no Result
     if (!call.Type.IsVoid && routine.Result is null
@@ -3788,6 +3814,8 @@ public sealed partial class InstructionSelector {
     var args = call.Args.ToList();
     if (args.Count != routine.Args.Length)
       return this.Decline($"call: {callee.Name} arity disagrees with the runtime ABI table");
+
+    routine = this.SpecializeMemoryRoutine(routine, args);
 
     // PRINT #n: route the console routines at the file first. The select destroys the caller-saved
     // file, so it goes BEFORE the remaining arguments are moved into place
