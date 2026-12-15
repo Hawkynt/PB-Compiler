@@ -8,20 +8,23 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </summary>
 public static class TaskGraphExtraction {
 
-  private readonly record struct Access(IrValue Pointer, IrType Type, bool Writes);
+  private const int _MAX_CALL_DEPTH = 64;
+  private const int _MAX_PROOF_INSTRUCTIONS = 4096;
+
+  private readonly record struct Address(IrGlobalVariable Root, long Offset);
+  private readonly record struct Access(Address Address, IrType Type, bool Writes);
 
   /// <summary>Extracts independent call batches; returns the number of dispatched batches.</summary>
   public static int Run(IrModule module) {
     ArgumentNullException.ThrowIfNull(module);
 
     var summaries = FunctionSummaries.Compute(module);
-    var precise = new Dictionary<IrFunction, List<Access>?>(ReferenceEqualityComparer.Instance);
     var batches = new List<IrCall[]>();
     foreach (var function in module.Functions) {
       if (function.HasErrorHandler || function.HasInlineAsm)
         continue;
       foreach (var block in function.Blocks)
-        _FindBatches(module, block, summaries, precise, batches);
+        _FindBatches(module, block, summaries, batches);
     }
 
     if (batches.Count == 0)
@@ -35,13 +38,19 @@ public static class TaskGraphExtraction {
   }
 
   private static void _FindBatches(IrModule module, IrBasicBlock block, FunctionSummaries summaries,
-      Dictionary<IrFunction, List<Access>?> precise, List<IrCall[]> batches) {
+      List<IrCall[]> batches) {
     var calls = new List<IrCall>();
-    var accesses = new List<Access>();
+    var accesses = new HashSet<Access>();
+    var empty = new Dictionary<IrArgument, Address>();
     foreach (var instruction in block.Instructions) {
+      // A constant, in-bounds global address has no observable evaluation and
+      // can be reconstructed in the task helper even if it follows another call.
+      if (instruction is IrGep gep && _TryPointer(module, gep, empty, out _))
+        continue;
+
       if (instruction is not IrCall call || !_IsTaskCall(call, out var callee)
           || !summaries.For(callee).WritesMemory
-          || _Summarize(module, callee, precise, 0) is not { } effects) {
+          || _Summarize(module, call) is not { } effects) {
         _FinishBatch();
         continue;
       }
@@ -51,7 +60,7 @@ public static class TaskGraphExtraction {
       if (effects.Any(next => accesses.Any(previous => _Conflicts(previous, next))))
         _FinishBatch();
       calls.Add(call);
-      accesses.AddRange(effects);
+      accesses.UnionWith(effects);
     }
     _FinishBatch();
 
@@ -63,90 +72,142 @@ public static class TaskGraphExtraction {
     }
   }
 
-  private static bool _Conflicts(Access first, Access second)
-    => (first.Writes || second.Writes)
-      && IrAliasAnalysis.MayAlias(first.Pointer, first.Type, second.Pointer, second.Type);
+  private static bool _Conflicts(Access first, Access second) {
+    if (!first.Writes && !second.Writes)
+      return false;
+    // Both footprints contain only complete, naturally aligned elements of their
+    // declared global type. Distinct elements in one object cannot overlap.
+    if (ReferenceEquals(first.Address.Root, second.Address.Root))
+      return first.Address.Offset == second.Address.Offset;
+    return IrAliasAnalysis.MayAlias(first.Address.Root, first.Type, second.Address.Root, second.Type);
+  }
 
   private static bool _IsTaskCall(IrCall call, out IrFunction callee) {
     callee = (call.Callee as IrFunction)!;
-    return callee is not null && call.Type.IsVoid && call.ArgCount == 0
-      && callee.ReturnType.IsVoid && callee.Parameters.Count == 0 && !callee.IsVarArgs;
+    return callee is not null && call.Type.IsVoid && callee.ReturnType.IsVoid && !callee.IsVarArgs
+      && call.ArgCount == callee.Parameters.Count;
   }
 
-  private static List<Access>? _Summarize(IrModule module, IrFunction function,
-      Dictionary<IrFunction, List<Access>?> cache, int depth) {
-    if (cache.TryGetValue(function, out var cached))
-      return cached;
-    // A provisional unknown also rejects recursive call graphs. Bound the depth
-    // of the proof so adversarially deep call chains cannot exhaust the stack.
-    if (depth >= 64)
-      return null;
-    cache[function] = null;
-    if (!ReferenceEquals(function.Module, module) || function.Blocks.Count != 1
-        || function.HasErrorHandler || function.HasInlineAsm || function.IsVarArgs
-        || !function.ReturnType.IsVoid || function.Parameters.Count != 0
+  private static HashSet<Access>? _Summarize(IrModule module, IrCall call) {
+    var result = new HashSet<Access>();
+    var active = new HashSet<IrFunction>(ReferenceEqualityComparer.Instance);
+    var budget = _MAX_PROOF_INSTRUCTIONS;
+    return _Collect(module, call, new Dictionary<IrArgument, Address>(), active, result, ref budget)
+      ? result : null;
+  }
+
+  private static bool _Collect(IrModule module, IrCall call, Dictionary<IrArgument, Address> callerBindings,
+      HashSet<IrFunction> active, HashSet<Access> accesses, ref int budget) {
+    if (!_IsTaskCall(call, out var function) || !ReferenceEquals(function.Module, module)
+        || function.Blocks.Count != 1 || function.HasErrorHandler || function.HasInlineAsm
         || function.Name.Equals("main", StringComparison.OrdinalIgnoreCase)
-        || function.Blocks[0].Terminator is not IrRet { HasValue: false })
-      return null;
+        || function.Blocks[0].Terminator is not IrRet { HasValue: false }
+        || active.Count >= _MAX_CALL_DEPTH || !_TryBind(module, call, function, callerBindings, out var bindings)
+        || !active.Add(function))
+      return false;
 
-    var accesses = new List<Access>();
-    foreach (var instruction in function.AllInstructions) {
-      switch (instruction) {
-        case IrLoad { IsDeviceRead: false } load when _IsOrdinaryAccess(module, load.Pointer, load.Type):
-          accesses.Add(new(load.Pointer, load.Type, false));
-          break;
-        case IrStore { IsPackedMode13Write: false } store
-            when _IsOrdinaryAccess(module, store.Pointer, store.Value.Type):
-          accesses.Add(new(store.Pointer, store.Value.Type, true));
-          break;
-        case IrCall call when _IsTaskCall(call, out var callee)
-            && _Summarize(module, callee, cache, depth + 1) is { } nested:
-          accesses.AddRange(nested);
-          break;
-        case IrRet { HasValue: false }:
-          break;
-        default:
-          if (!_IsSafeOperation(module, instruction))
-            return null;
-          break;
+    try {
+      foreach (var instruction in function.AllInstructions) {
+        if (--budget < 0)
+          return false;
+        switch (instruction) {
+          case IrLoad { IsDeviceRead: false } load:
+            if (!_TryAccess(module, load.Pointer, load.Type, false, bindings, accesses))
+              return false;
+            break;
+          case IrStore { IsPackedMode13Write: false } store:
+            if (!_TryAccess(module, store.Pointer, store.Value.Type, true, bindings, accesses))
+              return false;
+            break;
+          case IrCall nested:
+            if (!_Collect(module, nested, bindings, active, accesses, ref budget))
+              return false;
+            break;
+          case IrRet { HasValue: false }:
+            break;
+          case IrGep gep:
+            if (!_TryPointer(module, gep, bindings, out _))
+              return false;
+            break;
+          default:
+            if (!_IsSafeOperation(instruction))
+              return false;
+            break;
+        }
       }
+      return true;
+    } finally {
+      active.Remove(function);
     }
-    return cache[function] = accesses;
   }
 
-  private static bool _IsSafeOperation(IrModule module, IrInstruction instruction) => instruction switch {
+  private static bool _TryBind(IrModule module, IrCall call, IrFunction callee,
+      Dictionary<IrArgument, Address> callerBindings, out Dictionary<IrArgument, Address> bindings) {
+    bindings = new(ReferenceEqualityComparer.Instance);
+    var i = 0;
+    foreach (var actual in call.Args) {
+      var formal = callee.Parameters[i++];
+      if (!Equals(formal.Type, actual.Type))
+        return false;
+      if (Equals(formal.Type, IrType.Ptr)) {
+        if (!_TryPointer(module, actual, callerBindings, out var address))
+          return false;
+        bindings.Add(formal, address);
+      } else if (actual is not IrConstantInt || !_IsInteger(formal.Type))
+        return false;
+    }
+    return true;
+  }
+
+  private static bool _TryAccess(IrModule module, IrValue pointer, IrType type, bool writes,
+      Dictionary<IrArgument, Address> bindings, HashSet<Access> accesses) {
+    if (!_TryPointer(module, pointer, bindings, out var address)
+        || !Equals(address.Root.ValueType, type))
+      return false;
+    accesses.Add(new(address, type, writes));
+    return true;
+  }
+
+  private static bool _IsSafeOperation(IrInstruction instruction) => instruction switch {
     IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul
       or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor } binary => _IsInteger(binary.Type),
     IrCmp cmp => _IsInteger(cmp.Lhs.Type) && _IsInteger(cmp.Rhs.Type),
     IrCast { Op: IrCastOp.Trunc or IrCastOp.ZExt or IrCastOp.SExt } cast
       => _IsInteger(cast.Value.Type) && _IsInteger(cast.Type),
-    IrGep { BasePtr: IrGlobalVariable global } gep => _IsOrdinaryAccess(module, gep, global.ValueType),
     _ => false,
   };
 
   private static bool _IsInteger(IrType type) => type.IsInteger && type.Bits is 1 or 8 or 16 or 32 or 64;
 
-  private static bool _IsOrdinaryAccess(IrModule module, IrValue pointer, IrType type) {
-    if (!_IsInteger(type) || type.Bits == 1 || IrAliasAnalysis.StorageBytes(type) is not { } bytes)
+  private static bool _TryPointer(IrModule module, IrValue pointer,
+      Dictionary<IrArgument, Address> bindings, out Address address, int depth = 0) {
+    address = default;
+    if (depth >= 16 || !Equals(pointer.Type, IrType.Ptr))
       return false;
-    var root = pointer;
-    long offset = 0;
-    if (pointer is IrGep gep) {
-      if (gep.ByteOffset is not IrConstantInt index || !_IsInteger(index.Type) || index.Value < 0
-          || (index.Type.Bits < 64 && index.Value >= (1L << (index.Type.Bits - 1))))
+    if (pointer is IrArgument argument)
+      return bindings.TryGetValue(argument, out address);
+    if (pointer is IrGlobalVariable global) {
+      if (!module.Globals.Contains(global) || global.HasConstantInitializer || global.Count <= 0
+          || !_IsInteger(global.ValueType) || global.ValueType.Bits == 1)
         return false;
-      if (gep.ElementType is not null && !Equals(gep.ElementType, type))
-        return false;
-      if (gep.ElementType is not null && index.Value > long.MaxValue / bytes)
-        return false;
-      offset = gep.ElementType is null ? index.Value : index.Value * bytes;
-      root = gep.BasePtr;
+      address = new(global, 0);
+      return true;
     }
+    if (pointer is not IrGep gep || gep.ByteOffset is not IrConstantInt index
+        || !_IsInteger(index.Type) || index.Value < 0
+        || (index.Type.Bits < 64 && index.Value >= (1L << (index.Type.Bits - 1)))
+        || !_TryPointer(module, gep.BasePtr, bindings, out var basis, depth + 1)
+        || IrAliasAnalysis.StorageBytes(basis.Root.ValueType) is not { } bytes)
+      return false;
 
-    // Only aligned whole elements in real module-owned integer storage are admitted.
-    return root is IrGlobalVariable global && module.Globals.Contains(global)
-      && !global.HasConstantInitializer && Equals(global.ValueType, type)
-      && offset % bytes == 0 && offset / bytes < global.Count;
+    if (gep.ElementType is not null && !Equals(gep.ElementType, basis.Root.ValueType))
+      return false;
+    var scale = gep.ElementType is null ? 1 : bytes;
+    var offset = (Int128)basis.Offset + (Int128)index.Value * scale;
+    if (offset % bytes != 0 || offset / bytes >= basis.Root.Count)
+      return false;
+    address = new(basis.Root, (long)offset);
+    return true;
   }
 
   private static void _Apply(IrModule module, IrFunction dispatch, IrCall[] batch, ref int ordinal) {
@@ -168,7 +229,8 @@ public static class TaskGraphExtraction {
         next.Append(new IrCondBr(test, body, fallback));
         next = fallback;
       }
-      body.Append(new IrCall(IrType.Void, original.Callee, [], original.Convention));
+      var arguments = original.Args.Select(arg => _Rematerialize(module, body, arg)).ToArray();
+      body.Append(new IrCall(IrType.Void, original.Callee, arguments, original.Convention));
       body.Append(new IrRet());
     }
 
@@ -178,5 +240,14 @@ public static class TaskGraphExtraction {
     ]), batch[0]);
     foreach (var call in batch)
       call.EraseFromParent();
+  }
+
+  private static IrValue _Rematerialize(IrModule module, IrBasicBlock block, IrValue argument) {
+    if (argument is IrConstantInt)
+      return argument;
+    if (!_TryPointer(module, argument, new Dictionary<IrArgument, Address>(), out var address))
+      throw new InvalidOperationException("task actual was not proven rematerializable");
+    return address.Offset == 0 ? address.Root
+      : block.Append(new IrGep(address.Root, new IrConstantInt(IrType.I64, address.Offset)));
   }
 }
