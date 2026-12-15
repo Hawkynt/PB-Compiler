@@ -188,6 +188,39 @@ public sealed class LibraryAndMemoryIdiomTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(0, 2, 6, "rt_mem_copy")]
+  [TestCase(2, 0, 6, null)]
+  [TestCase(0, 6, 6, "llvm.memcpy.p0.p0.i32")]
+  [TestCase(0, 0, 6, null)]
+  [TestCase(0, 7, 6, null)]
+  public void CopyLoop_GivenRangesOfOneAllocation_ThenOnlySnapshotEquivalentCopiesAreRecognized(
+      int targetOffset, int sourceOffset, int trips, string? expected) {
+    var module = new IrModule("test");
+    var fn = module.AddFunction(new IrFunction("overlap", IrType.Void));
+    var pre = fn.AddBlock(new IrBasicBlock("pre"));
+    var buffer = pre.Append(new IrAlloca(IrType.I8) { Count = 12 });
+    var source = pre.Append(new IrGep(buffer, new IrConstantInt(IrType.I16, sourceOffset)));
+    var target = pre.Append(new IrGep(buffer, new IrConstantInt(IrType.I16, targetOffset)));
+    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, trips);
+    var sourceAt = body.Append(new IrGep(source, counter));
+    var value = body.Append(new IrLoad(IrType.I8, sourceAt));
+    var targetAt = body.Append(new IrGep(target, counter));
+    body.Append(new IrStore(value, targetAt));
+    body.Append(new IrBr(latch));
+    FinishLoop(header, latch, exit, counter, pre, trips);
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected is null ? 0 : 1));
+    if (expected is not null) {
+      var call = fn.AllInstructions.OfType<IrCall>().Single();
+      Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo(expected));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(trips));
+    } else {
+      Assert.That(module.FindFunction("rt_mem_copy"), Is.Null);
+      Assert.That(module.FindFunction("llvm.memcpy.p0.p0.i32"), Is.Null);
+    }
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [TestCase(16, false, 6, 6, true)]
   [TestCase(32, true, 6, 6, true)]
   [TestCase(64, false, 6, 6, true)]
