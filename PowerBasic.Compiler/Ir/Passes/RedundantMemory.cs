@@ -13,27 +13,36 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </summary>
 public static class RedundantMemory {
 
-  public static int Run(IrFunction fn) {
+  public static int Run(IrFunction fn) => Run(fn, linearPointerAddresses: false);
+
+  /// <summary>Enables dominating byte-address guard facts only on a compatible target.</summary>
+  public static int Run(IrFunction fn, bool linearPointerAddresses) {
     ArgumentNullException.ThrowIfNull(fn);
-    return IrFunctionPassPipeline.RunStandalone(fn, "memopt", Run);
+    return IrFunctionPassPipeline.RunStandalone(fn, "memopt",
+      (function, analyses) => Run(function, analyses, linearPointerAddresses));
   }
 
   /// <summary>
   /// Analysis-aware production entry. Forwarding/removing loads changes value and memory facts but
   /// not CFG topology, so only CFG-derived analyses survive a successful rewrite.
   /// </summary>
-  internal static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
+  internal static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses)
+    => Run(fn, analyses, linearPointerAddresses: false);
+
+  internal static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses, bool linearPointerAddresses) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(fn, analyses.Function))
       throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
-    var removed = RunCore(fn, analyses.Get(IrAnalyses.PointerIdentity));
+    var dominators = linearPointerAddresses && !fn.HasErrorHandler && !fn.HasInlineAsm
+      && fn.AddressTakenBlocks().Count == 0 ? analyses.Get(IrAnalyses.Dominators) : null;
+    var removed = RunCore(fn, analyses.Get(IrAnalyses.PointerIdentity), dominators);
     return removed == 0
       ? IrPassResult.Unchanged
       : IrPassResult.ChangedPreservingSets(removed, IrAnalysisSets.Cfg);
   }
 
-  private static int RunCore(IrFunction fn, IrPointerIdentityAnalysis identities) {
+  private static int RunCore(IrFunction fn, IrPointerIdentityAnalysis identities, IrDominators? dominators) {
     var removed = 0;
     foreach (var block in fn.Blocks) {
       var stored = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);   // *ptr currently holds
@@ -63,8 +72,8 @@ public static class RedundantMemory {
           }
           case IrStore store: {
             var p = store.Pointer;
-            Invalidate(stored, p, store.Value.Type, identities);
-            Invalidate(loaded, p, store.Value.Type, identities);
+            Invalidate(stored, p, store.Value.Type, identities, block, dominators);
+            Invalidate(loaded, p, store.Value.Type, identities, block, dominators);
             if (!store.Value.Type.IsMbf)
               stored[p] = store.Value;
             break;
@@ -83,10 +92,15 @@ public static class RedundantMemory {
       Dictionary<IrValue, IrValue> cache,
       IrValue writtenPointer,
       IrType writtenType,
-      IrPointerIdentityAnalysis identities) {
-    foreach (var key in cache.Keys.ToList())
-      if (IrAliasAnalysis.MayAlias(
-            key, cache[key].Type, writtenPointer, writtenType, identities))
+      IrPointerIdentityAnalysis identities,
+      IrBasicBlock block,
+      IrDominators? dominators) {
+    foreach (var key in cache.Keys.ToList()) {
+      var alias = dominators is null
+        ? IrAliasAnalysis.Alias(key, cache[key].Type, writtenPointer, writtenType, identities)
+        : IrAliasAnalysis.AliasAt(key, cache[key].Type, writtenPointer, writtenType, block, dominators, identities);
+      if (alias != IrAliasResult.NoAlias)
         cache.Remove(key);
+    }
   }
 }
