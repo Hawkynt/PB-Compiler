@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (x86-16 inline dispatch tables) |
 | **Stage** | Layout |
+| **Source** | `Backend/MachineEmitter.cs` — `EmitIndexedJump`; `CodeGen/CodeGenerator.Backend.cs`; `CodeGen/CodeGenerator.PostLink.cs` — `TryAppendFragments`; `Emit/PostLinkLayout.cs` |
+| **Gate** | `--optimize` (existing dispatch selection) |
+| **Verified by** | `BackendSwitchDispatchTests`; `BackendDialectDifferentialTests`; optimizer battery `OnGotoIsJumpTable` |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0394](O0394-literal-pool-placement.md), [O0374](O0374-hot-page-packing.md) |
 
 ## The idea
@@ -56,3 +59,18 @@ Keeping the table adjacent to the block that indexes it makes the whole dispatch
 Reference: [LLVM MachineJumpTableInfo, EK_Inline](https://www.llvm.org/doxygen/classllvm_1_1MachineJumpTableInfo.html)
 describes the general point-of-use placement strategy. The existing PB emitter
 already implements inline tables; no external implementation code is reused.
+
+## Implementation
+
+The existing machine emitter already emits the address words, compressed indices
+and hash keys inline. The layout layer now recognizes the indexed terminator
+itself, rather than inferring the kind of branch from its successor count.
+Source procedure ranges in linked images are recorded at emission, before any
+private helpers, so anonymous labels inside a final table cannot truncate that
+range. The existing PBU near-code relocation machinery moves the base references
+and the address entries together with the dispatch fragment.
+
+The tests assert actual encoded table addresses and payload placement, exercise
+post-link reordering of a two-target compressed dispatch and compare raw output
+between optimization modes in every advertised dialect. The historical compiler
+oracle matrix remains the independent conformance gate.
