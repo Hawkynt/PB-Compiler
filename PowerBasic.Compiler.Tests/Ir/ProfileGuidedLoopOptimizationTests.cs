@@ -2,6 +2,7 @@ using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -150,5 +151,66 @@ public sealed class ProfileGuidedLoopOptimizationTests {
 
     var got = Run(IrBasicWriter.Write(module));
     Assert.That(got, Is.EqualTo(expected));
+  }
+
+  [Test]
+  public void Profile_GivenPersistedTripCounts_ThenTheLoopPassConsumesThemOnlyOnce() {
+    var module = Lowered(RuntimeBoundProgram(3));
+    var main = module.FindFunction("main")!;
+    var header = LoopHeader(main);
+    var profile = new IrProfile();
+    profile.RecordLoopTrips(header, 3, 95);
+    profile.RecordLoopTrips(header, 0, 5);
+    using var stream = new MemoryStream();
+    profile.Save(stream);
+    stream.Position = 0;
+    module.Profile = IrProfile.Load(stream);
+
+    Assert.That(ProfileGuidedLoopOptimization.Run(main), Is.EqualTo(1));
+    Assert.That(ProfileGuidedLoopOptimization.Run(main), Is.Zero);
+    Assert.That(IrProfileMetadata.TryGetLoopTripCounts(header, out _), Is.False);
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+  }
+
+  [TestCase(0, 100, 0)]
+  [TestCase(1, 100, 0)]
+  [TestCase(2, 100, 2)]
+  [TestCase(4, 100, 4)]
+  [TestCase(32, 100, 8)]
+  [TestCase(32, 31, 4)]
+  public void Policy_GivenTripObservations_ThenTheRuntimeFactorMatchesThePopulation(
+      int trips, int samples, int factor) {
+    var module = Lowered(RuntimeBoundProgram(12));
+    var main = module.FindFunction("main")!;
+    var header = LoopHeader(main);
+    Attach(header, (trips, (ulong)samples));
+    Assert.That(ProfileGuidedLoopOptimization.ChooseRuntimeUnrollFactor(header, 8), Is.EqualTo(factor));
+  }
+
+  [TestCase(0)]
+  [TestCase(1)]
+  [TestCase(3)]
+  [TestCase(12)]
+  [TestCase(33)]
+  public void RuntimeUnroll_GivenLargeProfileAndAnyActualBound_ThenOutputIsUnchanged(int actualBound) {
+    var source = RuntimeBoundProgram(actualBound);
+    var module = Lowered(source);
+    var main = module.FindFunction("main")!;
+    Attach(LoopHeader(main), (32, 50), (100, 50));
+
+    Assert.That(LoopUnroll.Run(main), Is.GreaterThanOrEqualTo(1));
+    Assert.That(main.Blocks.Any(block => block.Label.StartsWith("unroll8.c7.", StringComparison.Ordinal)), Is.True);
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+    Assert.That(Run(IrBasicWriter.Write(module)), Is.EqualTo(Run(source)));
+  }
+
+  [Test]
+  public void RuntimeUnroll_GivenBimodalZeroAndLargeTrips_ThenItDoesNotUnrollTheAverage() {
+    var module = Lowered(RuntimeBoundProgram(12));
+    var main = module.FindFunction("main")!;
+    Attach(LoopHeader(main), (0, 50), (32, 50));
+
+    Assert.That(LoopUnroll.Run(main), Is.Zero);
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
   }
 }
