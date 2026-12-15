@@ -45,7 +45,7 @@ public sealed class SaturatingPackTests {
 
   private const string _MINMAX = "v% = MIN%(255, MAX%(0, v%))";
   private const string _IFS = "IF v% > 255 THEN v% = 255\nIF v% < 0 THEN v% = 0";
-  private const string _SELECT = "SELECT CASE v%\nCASE IS > 255\n  v% = 255\nCASE IS < 0\n  v% = 0\nEND SELECT";
+  private const string _SELECT = "SELECT CASE v%\nCASE > 255\n  v% = 255\nCASE < 0\n  v% = 0\nEND SELECT";
 
   private static byte[] Compile(string source, string? expectedKernel = null) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
@@ -92,6 +92,51 @@ public sealed class SaturatingPackTests {
       "rt_packed16_pack_signed");
     var scalar = Compile(Program("$CPU 80586 MMX\n$OPTIMIZE OFF", clamp, signed: true));
     Assert.That(Contains(packed, 0x0F, 0x63, 0xC1), Is.True);
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase(false, 40, 0xDC, "rt_packed8_addsat_unsigned")]
+  [TestCase(false, -40, 0xD8, "rt_packed8_subsat_unsigned")]
+  [TestCase(true, 40, 0xEC, "rt_packed8_addsat_signed")]
+  [TestCase(true, -40, 0xE8, "rt_packed8_subsat_signed")]
+  public void GivenWidenedByteArithmetic_WhenOptimized_ThenSaturatesAndAgreesWithScalar(
+      bool signed, int addend, int opcode, string kernel) {
+    var type = signed ? "SBYTE" : "BYTE";
+    var lower = signed ? -128 : 0;
+    var upper = signed ? 127 : 255;
+    string Source(string optimize) => $"""
+      $CPU 80586 MMX
+      {optimize}
+      DECLARE FUNCTION Opaque%(BYVAL v%)
+      DIM src(1 TO 103) AS {type}
+      DIM dst(0 TO 104) AS {type}
+      DIM i%, v%
+      dst(0) = 42 : dst(104) = 43
+      FOR i% = 1 TO 103
+        src(i%) = Opaque%((i% * 37 AND 255) + {lower})
+      NEXT
+      src(1) = {lower} : src(2) = {upper}
+      FOR i% = 1 TO 103
+        v% = src(i%)
+        v% = v% + ({addend})
+        v% = MIN%({upper}, MAX%({lower}, v%))
+        dst(i%) = v%
+      NEXT
+      PRINT i%;
+      FOR i% = 0 TO 104
+        PRINT dst(i%);
+      NEXT
+      PRINT
+      END
+      FUNCTION Opaque%(BYVAL v%) NOINLINE
+        ! nop
+        Opaque% = v%
+      END FUNCTION
+      """;
+    var packed = Compile(Source("$OPTIMIZE SPEED"), kernel);
+    var scalar = Compile(Source("$OPTIMIZE OFF"));
+    Assert.That(Contains(packed, 0x0F, (byte)opcode, 0xC2), Is.True);
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }

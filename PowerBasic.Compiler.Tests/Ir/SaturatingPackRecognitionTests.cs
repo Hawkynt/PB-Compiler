@@ -36,8 +36,34 @@ public sealed class SaturatingPackRecognitionTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
+  [TestCase(false, 255, "rt_packed8_addsat_unsigned", 255)]
+  [TestCase(false, -255, "rt_packed8_subsat_unsigned", 255)]
+  [TestCase(true, 127, "rt_packed8_addsat_signed", 127)]
+  [TestCase(true, -128, "rt_packed8_addsat_signed", -128)]
+  [TestCase(true, -127, "rt_packed8_subsat_signed", 127)]
+  [TestCase(true, 128, "rt_packed8_subsat_signed", -128)]
+  public void GivenWidenedByteArithmetic_WhenVectorized_ThenSelectsSaturatingOperation(
+      bool signed, int addend, string kernel, int bias) {
+    var function = Loop(signed, signed ? -128 : 0, signed ? 127 : 255, byteSource: true, addend: addend);
+    Assert.That(PackedLoopVectorization.Run(function, 8), Is.EqualTo(1));
+    var call = function.AllInstructions.OfType<IrCall>().Single();
+    Assert.That(call.Callee.Name, Is.EqualTo(kernel));
+    Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(bias));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [TestCase(false, 256)]
+  [TestCase(false, -256)]
+  [TestCase(true, 129)]
+  [TestCase(true, -129)]
+  public void GivenUnrepresentableByteBias_WhenVectorized_ThenKeepsLoop(bool signed, int addend) {
+    var function = Loop(signed, signed ? -128 : 0, signed ? 127 : 255, byteSource: true, addend: addend);
+    Assert.That(PackedLoopVectorization.Run(function, 8), Is.Zero);
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
   private static IrFunction Loop(bool signed, int lower, int upper, int stride = 1,
-      int capacity = 19, bool extraStore = false) {
+      int capacity = 19, bool extraStore = false, bool byteSource = false, int addend = 40) {
     var module = new IrModule("test");
     var function = module.AddFunction(new IrFunction("f", IrType.I16));
     var entry = function.CreateBlock("entry");
@@ -45,7 +71,8 @@ public sealed class SaturatingPackRecognitionTests {
     var body = function.CreateBlock("body");
     var exit = function.CreateBlock("exit");
     var byteType = signed ? IrType.I8 : IrType.U8;
-    var source = entry.Append(new IrAlloca(IrType.I16) { Count = 19 });
+    var sourceType = byteSource ? byteType : IrType.I16;
+    var source = entry.Append(new IrAlloca(sourceType) { Count = 19 });
     var destination = entry.Append(new IrAlloca(byteType) { Count = capacity });
     new IrBuilder(entry).Br(header);
     IrConstantInt Word(int value) => new(IrType.I16, value);
@@ -55,8 +82,9 @@ public sealed class SaturatingPackRecognitionTests {
 
     var b = new IrBuilder(body);
     var offset = b.SExt(counter, IrType.I32);
-    var load = b.Load(IrType.I16, b.Gep(source, b.Mul(offset, IrBuilder.ConstI32(2))));
-    var raw = b.Add(load, Word(40));
+    var load = b.Load(sourceType, b.Gep(source, b.Mul(offset, IrBuilder.ConstI32(byteSource ? 1 : 2))));
+    IrValue widened = byteSource ? b.Cast(signed ? IrCastOp.SExt : IrCastOp.ZExt, load, IrType.I16) : load;
+    var raw = b.Add(widened, Word(addend));
     var low = b.Select(b.Cmp(IrCmpPred.Slt, raw, Word(lower)), Word(lower), raw);
     var high = b.Select(b.Cmp(IrCmpPred.Sgt, low, Word(upper)), Word(upper), low);
     var destinationPointer = b.Gep(destination, b.Mul(offset, IrBuilder.ConstI32(stride)));
