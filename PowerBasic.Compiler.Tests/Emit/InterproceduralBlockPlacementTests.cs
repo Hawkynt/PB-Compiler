@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -94,6 +95,47 @@ public sealed class InterproceduralBlockPlacementTests {
 
     Assert.That(optimized.Code, Is.EqualTo(baseline.Code));
     Assert.That(optimized.Fragments, Is.EqualTo(baseline.Fragments));
+  }
+
+  [TestCase(false, "AB")]
+  [TestCase(true, "ab")]
+  public void Run_GivenBothBranchOutcomes_ThenObservableOutputMatchesUnprofiledLink(bool cold, string expected) {
+    var unit = new PbuFile { Name = "MAIN" };
+    var code = new List<byte> { 0xE8, 8, 0, 0xE8, 24, 0, 0xB8, 0, 0x4C, 0xCD, 0x21 };
+    foreach (var function in new[] { "A", "B" }) {
+      var start = (uint)code.Count;
+      // XOR AX,AX; INC AX (cold) or NOP (hot); JZ hot; each tail prints a character and returns.
+      code.AddRange([0x31, 0xC0, cold ? (byte)0x40 : (byte)0x90, 0x74, 7]);
+      code.AddRange([0xB2, (byte)char.ToLowerInvariant(function[0]), 0xB4, 2, 0xCD, 0x21, 0xC3]);
+      code.AddRange([0xB2, (byte)function[0], 0xB4, 2, 0xCD, 0x21, 0xC3]);
+      unit.Fragments.Add(new(function, 0, start, 5, 3, PbuFragmentControlKind.Conditional, 2, 1, 4, [1, 2]));
+      unit.Fragments.Add(new(function, 1, start + 5, 7, 7, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+      unit.Fragments.Add(new(function, 2, start + 12, 7, 7, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+      unit.RelativeFixups.Add(new(start + 3, 2, PbuRelativeFixupKind.Conditional, 4, start + 12));
+    }
+    unit.Code = code.ToArray();
+    unit.RelativeFixups.Add(new(0, 3, PbuRelativeFixupKind.Call, 0, 11));
+    unit.RelativeFixups.Add(new(3, 3, PbuRelativeFixupKind.Call, 0, 30));
+
+    var baseline = Link(unit, null);
+    var optimized = Link(unit, Profile());
+    Assert.That(optimized.Fragments.Select(fragment => (fragment.Function, fragment.BlockId)),
+      Is.EqualTo(new[] { ("A", 0), ("A", 2), ("B", 0), ("B", 2), ("A", 1), ("B", 1) }));
+
+    var before = Cpu8086.Run(Executable(baseline));
+    var after = Cpu8086.Run(Executable(optimized));
+    Assert.Multiple(() => {
+      Assert.That(before.ExitCode, Is.Zero);
+      Assert.That(after.ExitCode, Is.Zero);
+      Assert.That(before.Output, Is.EqualTo(expected));
+      Assert.That(after.Output, Is.EqualTo(before.Output));
+    });
+  }
+
+  private static byte[] Executable(LinkedImage image) {
+    var writer = new MzExeWriter(image.Code);
+    writer.SetStackAfterImage(1024);
+    return writer.ToArray();
   }
 
   private static LinkedImage Link(PbuFile unit, PostLinkProfile? profile) {
