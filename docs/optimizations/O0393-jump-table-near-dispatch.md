@@ -6,7 +6,7 @@
 | **Stage** | Layout |
 | **Source** | `Backend/MachineEmitter.cs` — `EmitIndexedJump`; `CodeGen/CodeGenerator.Backend.cs`; `CodeGen/CodeGenerator.PostLink.cs` — `TryAppendFragments`; `Emit/PostLinkLayout.cs` |
 | **Gate** | `--optimize` (existing dispatch selection) |
-| **Verified by** | `BackendSwitchDispatchTests`; `BackendDialectDifferentialTests`; optimizer battery `OnGotoIsJumpTable` |
+| **Verified by** | `BackendSwitchDispatchTests`; `BackendDialectDifferentialTests`; optimizer battery `OnGotoIsJumpTable`; differential batteries `JMPTABLE.BAS` |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0394](O0394-literal-pool-placement.md), [O0374](O0374-hot-page-packing.md) |
 
 ## The idea
@@ -73,4 +73,7 @@ and the address entries together with the dispatch fragment.
 The tests assert actual encoded table addresses and payload placement, exercise
 post-link reordering of a two-target compressed dispatch and compare raw output
 between optimization modes in every advertised dialect. The historical compiler
-oracle matrix remains the independent conformance gate.
+oracle matrix remains the independent conformance gate: `JMPTABLE.BAS` in the
+root and each existing dialect battery writes its dispatch output to RESULT.TXT
+for comparison against the genuine compiler or interpreter. Dialects without an
+available oracle remain covered by the in-process parity tests.
