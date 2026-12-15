@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
@@ -44,5 +45,31 @@ public sealed class OptimizeAllDialectsTests {
       Assert.That(generator.Errors, Is.Empty, $"{dialect} optimized codegen: " + string.Join("; ", generator.Errors));
       Assert.That(exe, Is.Not.Empty, $"{dialect} produced an empty EXE under the optimizer");
     });
+  }
+  [TestCaseSource(nameof(_compilingDialects))]
+  public void LookupTable_GivenBothOptimizerModes_ThenEveryPrintedValueAgrees(Dialect dialect) {
+    const string source = """
+      DIM A%(0 TO 31)
+      FOR I% = 0 TO 31
+        A%(I%) = I% * I% + 3 * I% + 7
+      NEXT I%
+      FOR I% = 0 TO 31
+        PRINT A%(I%)
+      NEXT I%
+      END
+      """;
+    var expected = Run(false);
+    var actual = Run(true);
+    Assert.That(actual, Is.EqualTo(expected), $"lookup-table output differs for {dialect}");
+
+    string Run(bool optimize) {
+      var unit = Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", dialect), "TEST.BAS", dialect);
+      var model = Binder.Bind(unit, dialect);
+      Assert.That(model.Errors, Is.Empty, $"{dialect} bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, $"{dialect} codegen: " + string.Join("; ", generator.Errors));
+      return Cpu8086.Run(image).Output;
+    }
   }
 }
