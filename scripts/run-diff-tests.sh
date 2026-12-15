@@ -227,6 +227,15 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
   rm -rf "build/diff/$label" && mkdir -p "build/diff/$label/real" "build/diff/$label/ours"
   [ -z "$template" ] && [ -z "$interp" ] && cp "$oracle/PBC.EXE" "build/diff/$label/real/"
 
+  # O0106 uses one common source across dialects; interpreter oracles need SYSTEM
+  # to return to the DOS shell rather than stopping at the BASIC prompt.
+  local traceFixture="$PWD/tests/oracles/trace-formation.bas"
+  if [ -n "$interp" ]; then
+    sed 's/^100 END$/100 SYSTEM/' "$traceFixture" > "build/diff/$label/trace-formation.bas"
+    traceFixture="$PWD/build/diff/$label/trace-formation.bas"
+  fi
+  set -- "$@" "$traceFixture"
+
   local t name
   for t in "$@"; do
     name=$(basename "$t"); name="${name%.*}"
@@ -302,6 +311,38 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "FAIL  $label/$name (output differs from genuine $label)"
       { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
       fail=1
+    fi
+
+    # O0106: the default dialect mode alone never exercises a SPEED-only pass.
+    # Run this portable join fixture in both explicit modes against the same oracle.
+    if [ "$t" = "$traceFixture" ]; then
+      local traceMode traceFlags
+      for traceMode in faithful speed; do
+        if [ "$traceMode" = faithful ]; then
+          traceFlags=(--no-optimize)
+        else
+          traceFlags=(--optimize -OZF)
+        fi
+        local traceDir="build/diff/$label/ours"
+        rm -f "$traceDir/RESULT.TXT" "$traceDir/T.EXE"
+        if ! $PBC_OURS "${flags[@]}" "${traceFlags[@]}" "$traceDir/T.BAS" -O "$traceDir/T.EXE" > "$traceDir/tracecompile.txt" 2>&1; then
+          echo "FAIL  $label/$name ($traceMode compile)"
+          sed 's/^/      /' "$traceDir/tracecompile.txt"
+          fail=1; continue
+        fi
+        if ! run_dosbox "$traceDir.conf" "$traceDir" || [ ! -f "$traceDir/RESULT.TXT" ]; then
+          echo "FAIL  $label/$name ($traceMode EXE produced no RESULT.TXT)"
+          diff_capture_failure "$diagnosticsRoot/$label/$name/$traceMode" "$traceDir" "$traceDir.conf"
+          fail=1; continue
+        fi
+        if cmp -s <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$traceDir/RESULT.TXT"); then
+          echo "PASS  $label/$name ($traceMode identical to genuine $label)"
+        else
+          echo "FAIL  $label/$name ($traceMode output differs from genuine $label)"
+          diff_capture_failure "$diagnosticsRoot/$label/$name/$traceMode" "$traceDir" "$traceDir.conf"
+          fail=1
+        fi
+      done
     fi
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
