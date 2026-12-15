@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded SPEED-mode SSA diamonds; general/profile-guided traces pending |
+| **Status** | 🟡 Partial — bounded SPEED-mode SSA joins; conditional incoming edges and profile ranking pending |
 | **Stage** | Mid-end + layout |
 | **Source** | [`TraceFormation`](../../PowerBasic.Compiler/Ir/Passes/TraceFormation.cs), [`IrMiddleEndPipeline`](../../PowerBasic.Compiler/Ir/Passes/IrMiddleEndPipeline.cs), [`TargetCost`](../../PowerBasic.Compiler/CodeGen/TargetCost.cs) |
 | **Tests** | [`TraceFormationTests`](../../PowerBasic.Compiler.Tests/Ir/TraceFormationTests.cs), [`TraceFormationObservableTests`](../../PowerBasic.Compiler.Tests/Backend/TraceFormationObservableTests.cs) |
@@ -39,20 +39,20 @@ CSE cache at the merge unless `RetainPastMerge` applies.
 
 ### Must
 
-- In the SPEED optimizing SSA pipeline, form a trace through each arm of a
-  reachable two-way diamond whose arms have no other entry and end in an
-  unconditional jump to the same small join. The unconditional edges have
-  probability 1; without O0104 probabilities there is no preference between
-  the two incoming arms. Both traces receive the tail.
+- In the SPEED optimizing SSA pipeline, form a single-entry trace starting at each predecessor of a reachable
+  small join with at least two distinct unconditional incoming edges. Each
+  incoming edge has probability 1; without O0104 probabilities there is no
+  preference between the incoming traces. Every predecessor receives the tail.
 - Resolve each join phi using its own incoming predecessor; clone instructions
   in their original order, including the terminator, into the arms, eliminating
-  the join and the two jumps to it. Do not execute anything speculatively.
+  the join and all jumps to it. Return, unconditional and two-way conditional
+  tails are supported. Do not execute anything speculatively.
 - Repair successor phi edges and, for a sole unconditional continuation with
   no other predecessor, merge escaping definitions there. Decline other
   escaping definitions, loop-header joins, address-taken blocks, source-empty
   loops, opaque control flow, allocations and unsupported instructions.
 - Price each candidate with a target-dependent cap on extra non-phi IR
-  instructions (a code-size proxy, not an encoded-byte guarantee); count
+  instructions (a code-size proxy, not an encoded-byte guarantee); multiply the body cost by the number of additional copies and count
   continuation merge phis conservatively. Never duplicate under SIZE, in the
   faithful pipeline, or when the budget is zero.
 - Leave valid SSA, including exact use lists; invalidate CFG/value analyses
@@ -67,7 +67,7 @@ CSE cache at the merge unless `RetainPastMerge` applies.
 
 ### Could / won't
 
-Profile-ranked arbitrary multi-block traces and general multi-exit SSA repair
+Profile-ranked traces, conditional incoming edges and general multi-exit SSA repair
 are outside this bounded implementation; O0104 remains the source of future
 edge estimates. No speculative instruction motion or new scheduler is needed.
 
@@ -75,6 +75,8 @@ edge estimates. No speculative instruction motion or new scheduler is needed.
 
 - Given a small diamond with distinct phi inputs, when the trace pass runs,
   then both arms contain their own tail and use their respective input.
+- Given multiple unconditional predecessors, when the join is duplicated,
+  then each predecessor receives its own tail within the aggregate budget.
 - Given a successor phi or a sole continuation reading the join result, when
   the join is duplicated, then the successor receives the correct values on
   both edges and verification succeeds.
