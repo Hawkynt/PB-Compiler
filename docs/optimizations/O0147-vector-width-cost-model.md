@@ -45,8 +45,10 @@ conservative proxy, not a spill estimator.
 
 - Given an AVX512BW target and 20 trips, when optimized for speed, then the
   loop selects YMM, not ZMM, and handles four scalar elements.
-- Given the same target and eight trips, then it selects XMM; given 64
-  trips, it selects ZMM. Different loops in one executable may use different widths.
+- Given the same target and eight trips, the cost query selects XMM; the
+  earlier full unroller may eliminate such a short loop. A surviving 24-trip
+  loop selects XMM and a 64-trip loop selects ZMM. Different loops in one
+  executable may use different widths.
 - Given AVX512F without BW, then no 512-bit word kernel is selected.
 - Given an MMX-only target, then eligible loops use MMX and EMMS.
 - Given a checked loop, then the selected width still requires two full
