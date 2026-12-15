@@ -67,8 +67,8 @@ public sealed class RoutedUnitTests {
     }
   }
 
-  private static SemanticModel Bind(string source, string file) {
-    var model = Binder.Bind(Parser.Parse(Preprocessor.Expand(file, new MemorySource(source)), file));
+  private static SemanticModel Bind(string source, string file, Dialect dialect = Dialect.Pb35) {
+    var model = Binder.Bind(Parser.Parse(Preprocessor.Expand(file, new MemorySource(source), dialect), file, dialect), dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
   }
@@ -224,14 +224,15 @@ public sealed class RoutedUnitTests {
       bool inLibrary, bool optimize) {
     const string first = """
       $COMPILE UNIT
-      DIM SHARED n%
+      DIM SHARED n%, unusedState%
       DECLARE FUNCTION BumpB%(BYVAL x%)
       FUNCTION BumpA%(BYVAL x%)
         n% = n% + x%
         BumpA% = n% + BumpB%(x%)
       END FUNCTION
       FUNCTION Unused%()
-        Unused% = 99
+        unusedState% = unusedState% + 1
+        Unused% = unusedState%
       END FUNCTION
       """;
     const string second = """
@@ -264,12 +265,45 @@ public sealed class RoutedUnitTests {
       Assert.That(output, Is.EqualTo(Cpu8086.Run(nativeExe).Output));
       Assert.That(output.Trim().Replace("\r\n", "|"), Is.EqualTo("9 | 21"));
     });
-    if (optimize)
-      Assert.That(generator.BackendModuleForTesting!.FindFunction("Unused"), Is.Null);
+    if (optimize) {
+      var module = generator.BackendModuleForTesting!;
+      Assert.That(module.Functions.Any(function => function.Name.Equals("Unused", StringComparison.OrdinalIgnoreCase)), Is.False);
+      Assert.That(module.Globals.Any(global => global.Name.Contains("unusedState", StringComparison.OrdinalIgnoreCase)), Is.False);
+    }
   }
 
-  private static PbuFile CompilePersistedUnit(string source, string name) {
-    var compiler = new CodeGenerator(Bind(source, name + ".BAS")) { Optimize = false };
+  [Test]
+  public void EmitExecutable_GivenClosedSpeedLink_ThenAUnitProcedureMayUseThePrivateRegisterAbi() {
+    const string unitSource = """
+      $COMPILE UNIT
+      FUNCTION StepValue%(BYVAL x%) NOINLINE
+        StepValue% = x%
+      END FUNCTION
+      """;
+    const string mainSource = """
+      DECLARE FUNCTION StepValue%(BYVAL x%)
+      PRINT StepValue%(3)
+      PRINT StepValue%(4)
+      END
+      """;
+    var unit = CompilePersistedUnit(unitSource, "STEP", Dialect.Pb36);
+    var compiler = new CodeGenerator(Bind(mainSource, "MAIN.BAS", Dialect.Pb36)) {
+      Optimize = true, OptimizeSpeed = true,
+    };
+    var image = compiler.EmitExecutable([unit], []);
+    Assert.That(compiler.Errors, Is.Empty, string.Join("; ", compiler.Errors));
+    var function = compiler.BackendModuleForTesting!.Functions.Single(f =>
+      f.Name.Equals("StepValue", StringComparison.OrdinalIgnoreCase));
+    Assert.Multiple(() => {
+      Assert.That(compiler.BackendModuleForTesting!.OwnsProcedureAbi, Is.True);
+      Assert.That(function.Convention, Is.EqualTo(IrCallConvention.Watcall));
+      Assert.That(Cpu8086.Run(image).Output.Trim().Replace("\r\n", "|"), Is.EqualTo("3 | 4"));
+      Assert.That(unit.Exports.Single().Name, Is.EqualTo("StepValue").IgnoreCase);
+    });
+  }
+
+  private static PbuFile CompilePersistedUnit(string source, string name, Dialect dialect = Dialect.Pb35) {
+    var compiler = new CodeGenerator(Bind(source, name + ".BAS", dialect)) { Optimize = false };
     var unit = compiler.EmitUnit(name);
     Assert.That(compiler.Errors, Is.Empty, string.Join("; ", compiler.Errors));
     using var stream = new MemoryStream();
