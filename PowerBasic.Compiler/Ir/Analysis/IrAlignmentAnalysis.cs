@@ -50,7 +50,8 @@ public sealed class IrAlignmentAnalysis {
       IrStore store => store.Pointer,
       _ => throw new ArgumentException("expected a load or store", nameof(access)),
     };
-    if (!linearPointerAddresses || access.Parent is not { Parent: { } function } block
+    if (!linearPointerAddresses || pointer.Type.AddressSpace != 0
+        || access.Parent is not { Parent: { } function } block
         || function.HasErrorHandler || function.HasInlineAsm || function.AddressTakenBlocks().Count != 0)
       return 1;
     return this.GuardedAlignmentAt(pointer, block);
