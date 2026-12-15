@@ -75,7 +75,9 @@ unsigned types, no QUAD, no pointers, no UNION, no 80386 codegen.
   $IF/$ELSEIF condition — expressions raise Error 477)
 - ASC statement (`ASC(s$, n) = code` — the position is mandatory, Error 411
   without it) and ASC/ASCII function start position
-- REDIM PRESERVE (outermost bound only; not for VIRTUAL arrays)
+- REDIM PRESERVE (outermost bound only; original PBC does not support VIRTUAL arrays).
+  This compiler additionally supports rank-one VIRTUAL preservation; see
+  [PB36.md](PB36.md#preserving-memory-model-arrays-597) for the extension.
 - RND() and RND(a, z) → LONG in [a, z]
 - TRIM$()
 - Indexed pointers: `@p[i]` (zero-based, ignores OPTION BASE)
