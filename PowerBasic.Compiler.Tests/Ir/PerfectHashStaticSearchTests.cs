@@ -203,6 +203,51 @@ public sealed class PerfectHashStaticSearchTests {
     });
   }
 
+  [Test]
+  public void StaticSearch_GivenMultiBlockRecordLookup_ThenPreservesContinuationAndFailurePhi() {
+    byte[] keys = [0x50, 0x10, 0x70, 0x30, 0x20, 0x60, 0x40, 0x00];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "region", IrType.U8, IrType.U8, keys);
+    var records = module.AddGlobal(new IrGlobalVariable("records", IrType.U8) {
+      Count = keys.Length * 4,
+      Bytes = new byte[keys.Length * 4],
+      IsZeroInitialized = false,
+    });
+    var found = fn.Blocks.Single(block => block.Label == "found");
+    var header = fn.Blocks.Single(block => block.Label == "header");
+    var exit = fn.Blocks.Single(block => block.Label == "exit");
+    var ret = (IrRet)found.Terminator!;
+    var stride = found.InsertBefore(new IrBinary(IrBinaryOp.Mul, ret.Value!,
+      new IrConstantInt(IrType.I16, 4)), ret);
+    var read = fn.CreateBlock("record.read");
+    var field = read.Append(new IrGep(records, stride));
+    var value = read.Append(new IrLoad(IrType.I16, field));
+    read.Append(new IrBr(exit));
+    ret.EraseFromParent();
+    found.Append(new IrBr(read));
+    var failure = ((IrRet)exit.Terminator!).Value!;
+    exit.Terminator!.EraseFromParent();
+    var result = exit.AppendPhi(new IrPhi(IrType.I16));
+    result.AddIncoming(failure, header);
+    result.AddIncoming(value, read);
+    exit.Append(new IrRet(result));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var index = found.Phis.Single();
+    var pre = fn.Blocks.Single(block => block.Label == "pre");
+    var verification = (IrCondBr)pre.Terminator!;
+    Assert.Multiple(() => {
+      Assert.That(fn.Blocks.Contains(read), Is.True);
+      Assert.That(stride.Lhs, Is.SameAs(index));
+      Assert.That(index.IncomingBlocks.Single(), Is.SameAs(verification.IfTrue));
+      Assert.That(result.IncomingFrom(read), Is.SameAs(value));
+      Assert.That(result.IncomingFrom(verification.IfFalse), Is.SameAs(failure));
+      Assert.That(result.IncomingFrom(header), Is.Null);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys) {
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,

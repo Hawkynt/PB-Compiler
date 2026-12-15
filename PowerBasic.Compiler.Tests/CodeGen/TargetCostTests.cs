@@ -61,6 +61,18 @@ public sealed class TargetCostTests {
   }
 
   [Test]
+  public void DataPerfectHash_GivenExpensiveShift_ThenProfitabilityDependsOnTarget() {
+    Assert.Multiple(() => {
+      Assert.That(Cost(CpuTier.I8086, CostObjective.Speed).PreferDataPerfectHash(8, 8, 4), Is.True);
+      Assert.That(Cost(CpuTier.I8086, CostObjective.Speed).PreferDataPerfectHash(8, 8, 13), Is.False);
+      Assert.That(Cost(CpuTier.I80386, CostObjective.Speed).PreferDataPerfectHash(8, 8, 13), Is.True);
+      Assert.That(Cost(CpuTier.I80386, CostObjective.Size).PreferDataPerfectHash(8, 8, 4), Is.False);
+      Assert.That(Cost(CpuTier.I80386, CostObjective.Speed).PreferDataPerfectHash(8, 32, 4), Is.False);
+      Assert.That(Cost(CpuTier.I80386, CostObjective.Speed).PreferDataPerfectHash(8, 8, 0), Is.False);
+    });
+  }
+
+  [Test]
   public void PreferBranchless_GivenNoPredictorTiers_WhenAsked_ThenKeepsTheBranch() {
     // 8086/286/386 have no dynamic predictor: a not-taken branch is nearly free, so branchless mask
     // arithmetic is pure overhead regardless of arm size.
