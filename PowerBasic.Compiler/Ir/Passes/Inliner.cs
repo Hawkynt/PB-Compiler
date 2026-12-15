@@ -40,7 +40,11 @@ public static class Inliner {
   /// keeping the lookup abstract here avoids coupling the inliner to that representation.
   /// </param>
   public static int Run(IrModule module, bool optimizeForSpeed = false, Func<IrCall, ulong?>? callEdgeCount = null,
-      bool optimizeForSize = false) {
+      bool optimizeForSize = false)
+    => RunSelected(module, _ => true, optimizeForSpeed, callEdgeCount, optimizeForSize);
+
+  internal static int RunSelected(IrModule module, Func<IrCall, bool> filter,
+      bool optimizeForSpeed = false, Func<IrCall, ulong?>? callEdgeCount = null, bool optimizeForSize = false) {
     var inlined = 0;
     foreach (var fn in module.Functions) {
       // A function with an armed error handler is not duplicable, in either direction. Its blocks are
@@ -56,7 +60,7 @@ public static class Inliner {
       if (fn.IsDeclaration || fn.HasErrorHandler || fn.HasInlineAsm)
         continue;
       foreach (var call in fn.AllInstructions.OfType<IrCall>().ToList())
-        if (call.Parent is not null && call.Callee is IrFunction callee
+        if (call.Parent is not null && filter(call) && call.Callee is IrFunction callee
             && !callee.HasErrorHandler
             && IsInlinable(callee, fn, optimizeForSize
               ? SizeMaxCalleeInstructions
