@@ -11,8 +11,10 @@ public static class CallSiteCloning {
   private const int _MAX_MODULE_GROWTH = 384;
 
   private sealed record Reload(IrLoad First, IrStore Store, IrLoad Last);
-  private sealed record Shape(string Key, List<IrCall> Calls, bool?[] Outcomes, bool[] Disjoint) {
+  private sealed record Shape(List<IrCall> Calls, bool?[] Outcomes, bool[] Disjoint, IrConstantInt?[] Bounds) {
     public int Benefit => this.Outcomes.Count(outcome => outcome.HasValue) + this.Disjoint.Count(fact => fact);
+    // Exact loop bounds expose unrolling and bulk-memory idioms; this is a bounded static speed estimate.
+    public int Score => this.Benefit + 24 * this.Bounds.Count(bound => bound is not null);
   }
 
   /// <summary>Rebinds only proven call shapes; the general definition and ABI are retained.</summary>
@@ -41,13 +43,14 @@ public static class CallSiteCloning {
       var reloads = FindReloads(source).ToArray();
       if (comparisons.Length + reloads.Length == 0)
         continue;
-      var shapes = FindShapes(source, calls, comparisons, reloads);
+      var loopParameters = FindLoopParameters(source, comparisons);
+      var shapes = FindShapes(source, calls, comparisons, reloads, loopParameters);
       // Keep at least one group on the original. Static call frequency is a deliberately
       // conservative proxy: require the number of eliminated operations to pay for the body.
-      var ranked = shapes.OrderByDescending(shape => shape.Benefit * shape.Calls.Count).ToList();
+      var ranked = shapes.OrderByDescending(shape => shape.Score * shape.Calls.Count).ToList();
       var clones = 0;
       foreach (var shape in ranked.Take(Math.Min(_MAX_CLONES, Math.Max(0, ranked.Count - 1)))) {
-        if (shape.Benefit == 0 || size > budget || shape.Benefit * shape.Calls.Count < size - shape.Benefit)
+        if (shape.Score == 0 || size > budget || shape.Score * shape.Calls.Count < size - shape.Benefit)
           continue;
         var clone = Clone(module, source, shape, comparisons, reloads);
         foreach (var call in shape.Calls)
@@ -98,17 +101,24 @@ public static class CallSiteCloning {
   }
 
   private static List<Shape> FindShapes(IrFunction source, IReadOnlyList<IrCall> calls,
-      IReadOnlyList<IrCmp> comparisons, IReadOnlyList<Reload> reloads) {
+      IReadOnlyList<IrCmp> comparisons, IReadOnlyList<Reload> reloads, IReadOnlySet<int> loopParameters) {
     var shapes = new Dictionary<string, Shape>(StringComparer.Ordinal);
     var callerAnalyses = new Dictionary<IrFunction, IrAnalysisManager>(ReferenceEqualityComparer.Instance);
     foreach (var call in calls) {
       var outcomes = new bool?[comparisons.Count];
       var disjoint = new bool[reloads.Count];
+      var bounds = new IrConstantInt?[source.Parameters.Count];
       if (call.Parent is { Parent: { } caller } block && !ReferenceEquals(caller, source)
           && !caller.HasErrorHandler && !caller.HasInlineAsm && caller.ClonedFrom is null) {
         if (!callerAnalyses.TryGetValue(caller, out var analyses))
           callerAnalyses.Add(caller, analyses = new IrAnalysisManager(caller));
         var facts = analyses.Get(IrAnalyses.Facts);
+        foreach (var index in loopParameters) {
+          var actual = call.GetOperand(index + 1);
+          var range = facts.RangeAt(actual, block);
+          if (!range.IsEmpty && range.Lo == range.Hi && ValueRange.OfType(actual.Type).Contains(range.Lo))
+            bounds[index] = new IrConstantInt(actual.Type, range.Lo);
+        }
         for (var i = 0; i < comparisons.Count; ++i)
           outcomes[i] = Decide(comparisons[i], call, block, facts);
         for (var i = 0; i < reloads.Count; ++i) {
@@ -118,12 +128,23 @@ public static class CallSiteCloning {
       }
 
       var key = string.Concat(outcomes.Select(outcome => outcome is true ? '1' : outcome is false ? '0' : '?'))
-        + string.Concat(disjoint.Select(fact => fact ? '1' : '?'));
+        + string.Concat(disjoint.Select(fact => fact ? '1' : '?'))
+        + string.Join(";", bounds.Select(bound => bound is null ? "?" :
+          bound.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
       if (!shapes.TryGetValue(key, out var shape))
-        shapes.Add(key, shape = new Shape(key, [], outcomes, disjoint));
+        shapes.Add(key, shape = new Shape([], outcomes, disjoint, bounds));
       shape.Calls.Add(call);
     }
     return shapes.Values.ToList();
+  }
+
+  private static HashSet<int> FindLoopParameters(IrFunction source, IReadOnlyList<IrCmp> comparisons) {
+    var loops = new IrAnalysisManager(source).Get(IrAnalyses.Loops);
+    return comparisons.Where(cmp => loops.Loops.Any(loop => loop.Blocks.Contains(cmp.Parent!)))
+      .SelectMany(cmp => new[] { cmp.Lhs, cmp.Rhs })
+      .OfType<IrArgument>()
+      .Where(argument => argument.Type.IsInteger && argument.Type.Bits is > 1 and < 64)
+      .Select(argument => argument.Index).ToHashSet();
   }
 
   private static IrValue? ArgumentAt(IrCall call, IrValue value)
@@ -166,7 +187,7 @@ public static class CallSiteCloning {
     });
     var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
     for (var i = 0; i < parameters.Count; ++i)
-      seed[source.Parameters[i]] = parameters[i];
+      seed[source.Parameters[i]] = shape.Bounds[i] is { } bound ? bound : parameters[i];
     IrCloner.Clone(clone, source.Blocks, seed, "", out var values);
 
     for (var i = 0; i < comparisons.Count; ++i)
@@ -200,7 +221,7 @@ public static class CallSiteCloning {
         continue;
       var disjoint = new bool[reloads.Count];
       disjoint[index] = true;
-      var shape = new Shape("", [], new bool?[comparisons.Count], disjoint);
+      var shape = new Shape([], new bool?[comparisons.Count], disjoint, new IrConstantInt?[source.Parameters.Count]);
       var clone = Clone(module, source, shape, comparisons, reloads);
       foreach (var call in guarded)
         SpeculativeDevirtualization.VersionCall(call, clone, block => BuildGuard(block, call, reload), ".o0160");
