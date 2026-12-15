@@ -93,7 +93,9 @@ public static class LoopInterchange {
     IrConstantInt OuterFinal, IrConstantInt InnerFinal, IReadOnlyList<IrPhi> Carriers);
 
   internal static ParallelNest? MatchParallelNest(IrFunction fn, IrBasicBlock header) {
-    if (TryMatch(fn, header) is not { } nest || !IsLegal(nest)
+    if (header.Terminator is not IrCondBr branch || branch.IfTrue.Instructions.Count != 1
+        || branch.IfTrue.Terminator is not IrBr
+        || TryMatch(fn, header) is not { } nest || !IsLegal(nest)
         || !nest.Accesses.Any(access => access.Writes))
       return null;
 
@@ -114,6 +116,8 @@ public static class LoopInterchange {
         || outer.Exit.Phis.Any()
         || outer.Counter.Type.Bits is not (8 or 16 or 32)
         || inner.Counter.Type.Bits is not (8 or 16 or 32)
+        || !HasCanonicalSignedControl(outer, nest.OuterCounter)
+        || !HasCanonicalSignedControl(inner, nest.InnerCounter)
         || !outer.RunsItsFullCount(fn) || !inner.RunsItsFullCount(fn))
       return null;
 
@@ -138,6 +142,14 @@ public static class LoopInterchange {
       Signed(nest.InnerCounter.Start), nest.InnerCounter.Step,
       nest.OuterCounter.Final, nest.InnerCounter.Final, nest.InnerExitCarriers);
   }
+
+  // CountedLoop's historical simulation uses the stored constant spelling. Only trust it
+  // when those values already have the signed interpretation of the loop's control operands.
+  private static bool HasCanonicalSignedControl(CountedLoop loop, CounterInfo counter)
+    => loop.Test.Rhs is IrConstantInt limit
+      && Equals(counter.Start.Type, loop.Counter.Type) && Equals(limit.Type, loop.Counter.Type)
+      && counter.Start.Value == Signed(counter.Start) && counter.StepConstant.Value == counter.Step
+      && limit.Value == Signed(limit);
 
   private static bool IsWithinGlobal(MemoryAccess access, Nest nest) {
     if (access.Address.Root is not IrGlobalVariable global
