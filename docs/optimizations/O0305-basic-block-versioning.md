@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded acyclic single-entry regions, multi-context fallback, range/alignment/nullness/compound guard specialization, and pruned multi-exit SSA repair are implemented; target-gated access alignment and bounded profile-driven budgets are implemented; alias/dependence coverage is being extended |
+| **Status** | ✅ Implemented (bounded acyclic regions, multi-exit SSA repair, guard facts, target-gated memory contracts and profile/target profitability) |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/BasicBlockVersioning.cs`, `Ir/IrSsaUpdater.cs` |
+| **Source** | `Ir/Passes/BasicBlockVersioning.cs`, `Ir/IrSsaUpdater.cs`, `Ir/Analysis/IrAlignmentAnalysis.cs`, `Ir/Analysis/IrAliasAnalysis.cs`, `Ir/Passes/RedundantMemory.cs`, `Ir/LlvmEmitter.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `BasicBlockVersioningTests` |
+| **Verified by** | `BasicBlockVersioningTests`, `BackendDialectDifferentialTests`, `IrPassObservableEquivalenceTests` |
 | **Related** | [O0304](O0304-guarded-specialization.md), [O0156](O0156-path-sensitive-propagation.md), [O0107](O0107-branch-folding-through-phi.md), [O0139](O0139-alignment-versioning.md), [O0225](O0225-ssa-construction.md) |
 
 ## The idea
@@ -280,10 +280,19 @@ The SSA update is based on the public contract of
 (Apache-2.0 WITH LLVM-exception), and the repository's existing Cytron-style
 dominance frontiers. Implement independently against the IR API; no external code is needed.
 
-## Still planned
+## Limits and further extensions
 
-- More general disjoint-range/alias and compound facts, including dynamic offsets.
-- Exact post-selection profitability measurements and general vectorization cost modelling.
+The implemented contract is deliberately bounded. Nonconclusive Boolean outcomes,
+unknown pointer models, wide accesses with unequal starts, dynamic disjoint-range
+facts not proved by the existing analysis, cyclic regions and cold oversized
+contexts retain generic behavior. The upper-tier budget estimates profitability
+from concrete downstream opportunities rather than promising a measured machine-code
+speedup; exact post-selection profitability is a further refinement.
+
+The executed dialect regression compares unoptimized and optimized output bytes
+and independently calculated values. The full vintage-compiler oracle matrix
+remains the external acceptance gate; the presence of the regression tests does
+not assert that this matrix has been run.
 
 ## References
 
@@ -297,6 +306,9 @@ was copied or translated.
 - Melançon, Feeley & Serrano, *Static Basic Block Versioning*, ECOOP 2024 —
   ahead-of-time BBV, bounded versions, and retaining only specializations that
   improve generated code. The paper is published under CC BY 4.0.
+- [LLVM Language Reference](https://llvm.org/docs/LangRef.html) — load/store
+  alignment is a semantic contract, not a hint. The flat target opt-in and
+  current-CFG proof avoid inventing alignment for segmented or unknown targets.
 - LLVM `CloneBasicBlock` / `Cloning.h` — consulted for CFG/SSA cloning mechanics;
   its documentation explicitly requires callers to repair cloned phis and
   successor-phi incoming edges. LLVM is Apache-2.0 WITH LLVM-exception.
