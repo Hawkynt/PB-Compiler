@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -79,6 +80,90 @@ public sealed class HotColdFunctionSplittingTests {
       Is.EqualTo(baseline.Fragments.Select(fragment => (fragment.Function, fragment.BlockId))));
   }
 
+  [Test]
+  public void Link_GivenBothArmsExecute_ThenSplitAndUnsplitProgramsPrintIdenticalBytes() {
+    var main = new PbuFile {
+      Name = "MAIN",
+      Code = [
+        0xB8, 0x42, 0, 0x50, 0x31, 0xC0, 0xE8, 0, 0, 0x83, 0xC4, 2, 0x88, 0xC2, 0xB4, 2, 0xCD, 0x21,
+        0xB8, 0x41, 0, 0x50, 0xE8, 0, 0, 0x83, 0xC4, 2, 0x88, 0xC2, 0xB4, 2, 0xCD, 0x21,
+        0xB8, 0, 0x4C, 0xCD, 0x21,
+      ],
+    };
+    main.Imports.Add(new("Work", 0));
+    main.Fixups.Add(new(7, PbuFixupKind.ImportCall, 0));
+    main.Fixups.Add(new(23, PbuFixupKind.ImportCall, 0));
+    var unit = FrameUnit(false, 200);
+    var baselineLinker = new Linker();
+    baselineLinker.AddUnit(unit);
+    var splitLinker = new Linker();
+    splitLinker.AddUnit(unit);
+    splitLinker.UsePostLinkProfile(ColdProfile());
+
+    var baseline = baselineLinker.Link(main);
+    var split = splitLinker.Link(main);
+    var baselineRun = Run(baseline);
+    var splitRun = Run(split);
+
+    Assert.Multiple(() => {
+      Assert.That(split.Fragments.Single(fragment => fragment.Function == "Work" && fragment.BlockId == 1).Offset,
+        Is.GreaterThan(split.ResolvedExports["Other"]));
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(splitRun.ExitCode, Is.EqualTo(baselineRun.ExitCode));
+      Assert.That(baselineRun.Output, Is.EqualTo("BA"));
+      Assert.That(splitRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
+  [Test]
+  public void Link_GivenRetainedShortBranchCannotReachColdArm_ThenFallsBackToUnsplitLayout() {
+    var unit = FrameUnit(false, 200);
+    // A non-terminal Jcc inside Work's entry body also reaches the cold arm.
+    unit.Code = [.. unit.Code[..6], 0x74, 0x02, .. unit.Code[6..]];
+    unit.Fragments[0] = unit.Fragments[0] with { Length = 10, BodyLength = 8 };
+    for (var index = 1; index < unit.Fragments.Count; ++index)
+      unit.Fragments[index] = unit.Fragments[index] with { Offset = unit.Fragments[index].Offset + 2 };
+    unit.Exports[1] = unit.Exports[1] with { CodeOffset = 15 };
+    unit.RelativeFixups[0] = unit.RelativeFixups[0] with { InstructionOffset = 8, TargetOffset = 13 };
+    unit.RelativeFixups.Add(new(6, 2, PbuRelativeFixupKind.Conditional, (byte)Condition.Equal, 10));
+    var baseline = new Linker().Link(unit);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(ColdProfile());
+
+    var image = linker.Link(unit);
+
+    Assert.That(image.Code, Is.EqualTo(baseline.Code));
+    Assert.That(image.ResolvedExports["Other"], Is.EqualTo(baseline.ResolvedExports["Other"]));
+  }
+
+  [Test]
+  public void Link_GivenSplitWouldExceedSegmentBudget_ThenKeepsUnsplitImage() {
+    var unit = FrameUnit(false, 200);
+    unit.Data = new byte[0x10000 - ((unit.Code.Length + 1) & ~1)];
+    var baseline = new Linker().Link(unit);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(ColdProfile());
+
+    var image = linker.Link(unit);
+
+    Assert.That(image.Code, Is.EqualTo(baseline.Code));
+    Assert.That(image.Code.Length + image.Data.Length, Is.EqualTo(0x10000));
+  }
+
+  private static PostLinkProfile ColdProfile() {
+    var profile = new PostLinkProfile();
+    profile.AddBlockCount(new("Work", 0), 100);
+    profile.AddBlockCount(new("Work", 1), 1);
+    profile.AddBlockCount(new("Work", 2), 100);
+    return profile;
+  }
+
+  private static Cpu8086 Run(LinkedImage image) {
+    var writer = new MzExeWriter([.. image.Code, .. image.Data]);
+    writer.SetStackAfterImage(256);
+    return Cpu8086.Run(writer.ToArray());
+  }
+
   private static short ReadDisplacement(byte[] code, int offset)
     => unchecked((short)(code[offset] | code[offset + 1] << 8));
 
@@ -86,7 +171,7 @@ public sealed class HotColdFunctionSplittingTests {
     // Work: push bp / mov bp,sp / cmp ax,0 / jne hot / mov ax,[bp+4] / hot: pop bp / ret.
     // Other is an independently callable function between the eventual hot and cold ranges.
     var unit = new PbuFile {
-      Name = "MAIN",
+      Name = "FRAME",
       CpuFlags = needs386 ? PbuCpuFlags.Needs386 : PbuCpuFlags.None,
       Code = [0x55, 0x8B, 0xEC, 0x83, 0xF8, 0, 0x75, 0x03, 0x8B, 0x46, 0x04, 0x5D, 0xC3,
         .. Enumerable.Repeat((byte)0x90, otherSize - 1), 0xC3],
