@@ -216,7 +216,9 @@ public sealed partial class CodeGenerator {
       return;
     this._backendGeneratedEmitted = true;
 
-    foreach (var generated in this._backendGenerated.Values) {
+    var definitions = this._backendGenerated.Values.ToArray();
+    foreach (var generated in TailCallLayout.Order(definitions, definition => definition.MachineProduct.Function,
+        this.CanPlaceTailCalls())) {
       if (this.Optimize && this.Cpu486)
         this._asm.AlignCode(16);
       this._asm.MarkLabel(this.GeneratedCalleeLabel(generated.Ir.Name)!);
@@ -229,6 +231,11 @@ public sealed partial class CodeGenerator {
       this._backendEmittedNames.Add(generated.Ir.Name);
     }
   }
+
+  // Keep opaque module control flow and separately linked code on their established layout.
+  private bool CanPlaceTailCalls()
+    => this.Optimize && !this._allowExternalCalls && !this._isUnit
+       && this._backendModule is not null && !this._backendModule.Functions.Any(function => function.HasInlineAsm);
 
   /// <summary>Clears generated routing when DATA/shared-descriptor ownership forces a second decision.</summary>
   private void ResetBackendGenerated() {

@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Runtime;
@@ -300,13 +301,13 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     }
     this.EmitBackendMain();
 
-    // Emit exactly the source definitions that survived the IR module pipeline, preserving source
-    // order for deterministic layout. A live definition that failed machine lowering was already
-    // diagnosed by mandatory routing before image emission; a missing one here is an invariant breach.
+    // Emit exactly the surviving source definitions. O0388 changes only their physical order,
+    // leaving entry labels and machine bodies intact.
     var backendProcedures = this.BackendProcs();
-    foreach (var proc in model.ProcedureList)
-      if (!proc.IsExternal && backendProcedures.ContainsKey(proc))
-        this.EmitBackendFunction(proc);
+    var procedures = model.ProcedureList.Where(proc => !proc.IsExternal && backendProcedures.ContainsKey(proc)).ToArray();
+    foreach (var proc in TailCallLayout.Order(procedures, proc => backendProcedures[proc].Machine.Function,
+        this.CanPlaceTailCalls()))
+      this.EmitBackendFunction(proc);
 
     this.EmitFarThunks();
 
