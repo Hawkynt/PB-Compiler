@@ -361,6 +361,10 @@ public sealed partial class LinearScanAllocator {
     var liveAt = liveness.LiveAt;
     var addressVregs = AddressRegisters(function);   // vregs that ever form a memory address -> need BX/SI/DI
     var byteRegisters = ByteRegisters(function);     // byte values need AL/CL/DL/BL, which SI/DI do not have
+    var packable = target is { Optimize: true, OptimizeSpeed: true, CpuLevel: >= 386 and < 586 }
+        && function.HasArgumentPlan
+      ? PackableByteRegisters(function, byteRegisters)
+      : [];
     var clobbersAt = ClobbersByIndex(function);       // global instruction index -> registers a CALL there destroys
     var pinnedAt = PinnedByIndex(function);           // ...and the ones an ABI-pinned physical write lands in
     var inFlightAt = InFlightByIndex(function);       // ...and the ones already carrying a value to a named reader
@@ -376,8 +380,12 @@ public sealed partial class LinearScanAllocator {
       // expire every interval that ended before this one starts, returning its register to the pool
       for (var a = active.Count - 1; a >= 0; --a)
         if (active[a].End < interval.Start) {
-          ReturnToPool(free, assignment[active[a].VirtualId]);
+          var released = assignment[active[a].VirtualId];
           active.RemoveAt(a);
+          // A packed parent is free for a whole register only after BOTH halves have expired.
+          if (packable.Count == 0
+              || !active.Any(other => WholeRegister(assignment[other.VirtualId]) == WholeRegister(released)))
+            ReturnToPool(free, released);
         }
 
       // registers destroyed by a CALL anywhere this value is live cannot hold it, and neither can one
@@ -421,18 +429,50 @@ public sealed partial class LinearScanAllocator {
         slot = free.IndexOf(hinted);
       if (slot < 0)
         slot = free.FindIndex(Usable);              // the preference is spent - take the ordinary order
-      if (slot < 0)
+      Reg reg;
+      if (slot >= 0) {
+        reg = SizedRegister(free[slot], size);
+        free.RemoveAt(slot);
+      } else if (!packable.Contains(interval.VirtualId)
+          || !TryPackedByte(active, assignment, packable, Usable, out reg))
         return null;                                 // no suitable register free - spill needed
 
-      var reg = free[slot];
-      free.RemoveAt(slot);
-      assignment[interval.VirtualId] = SizedRegister(reg, size);
+      assignment[interval.VirtualId] = reg;
 
       active.Add(interval);
       active.Sort((x, y) => x.End.CompareTo(y.End));
     }
 
     return assignment;
+  }
+
+  /// <summary>
+  /// Offers the unused half of an occupied byte-only DX/BX slot. The ordinary pool was tried first;
+  /// the same whole-register exclusions apply to both lanes, including named writes and clobbers.
+  /// </summary>
+  private static bool TryPackedByte(List<LivenessAnalysis.LiveInterval> active, Dictionary<int, Reg> assignment,
+      HashSet<int> packable, Func<Reg, bool> usable, out Reg register) {
+    foreach (var (word, high) in new[] { (Reg.DX, Reg.DH), (Reg.BX, Reg.BH) }) {
+      if (!usable(word))
+        continue;
+      var occupant = -1;
+      foreach (var interval in active) {
+        if (WholeRegister(assignment[interval.VirtualId]) != word)
+          continue;
+        if (occupant >= 0 || !packable.Contains(interval.VirtualId)) {
+          occupant = -1;
+          break;
+        }
+        occupant = interval.VirtualId;
+      }
+      if (occupant < 0)
+        continue;
+      // A low byte uses its existing word-slot spelling; an explicit byte allocation is the high lane.
+      register = assignment[occupant].IsByte() ? word : high;
+      return true;
+    }
+    register = default;
+    return false;
   }
 
   /// <summary>
@@ -635,6 +675,32 @@ public sealed partial class LinearScanAllocator {
               result.Add(baseRegister.VirtualId);
             if (memory.Index is { IsVirtual: true, Size: MRegSize.Byte } indexRegister)
               result.Add(indexRegister.VirtualId);
+            break;
+        }
+    return result;
+  }
+
+  /// <summary>
+  /// A byte view of a word is not a byte-only value. Exclude every wider mention, address use and
+  /// prologue argument (the existing ABI loads stack arguments as words) before allowing lane sharing.
+  /// </summary>
+  private static HashSet<int> PackableByteRegisters(X86MachineFunction function, HashSet<int> byteRegisters) {
+    var result = new HashSet<int>(byteRegisters);
+    result.ExceptWith(function.ArgumentLoads.Select(load => load.VirtualId));
+    void Exclude(MReg? register) {
+      if (register is { IsVirtual: true } value)
+        result.Remove(value.VirtualId);
+    }
+    foreach (var instruction in function.AllInstructions)
+      foreach (var operand in instruction.Operands)
+        switch (operand) {
+          case MOperand.Register { Reg.Size: not MRegSize.Byte } register:
+            Exclude(register.Reg);
+            break;
+          case MOperand.Memory memory:
+            Exclude(memory.Base);
+            Exclude(memory.Index);
+            Exclude(memory.Segment);
             break;
         }
     return result;
