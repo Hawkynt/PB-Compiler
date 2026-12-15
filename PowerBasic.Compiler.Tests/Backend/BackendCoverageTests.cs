@@ -754,6 +754,7 @@ public sealed class BackendCoverageTests {
     "INCRLV.BAS",   // INCR / DECR of an array element, a record field and a float
     "INSTRC.BAS",   // INSTR of compile-time needles, short and Horspool
     "NARROW.BAS",   // LONG divide / MOD / compare over values proven to fit sixteen bits
+    "SROA.BAS",     // copies and nested addresses of a private aggregate become scalars
     "ZEROLOC.BAS",  // a local read before it is written still starts at zero
     "DIFF01.BAS",
     "DIFF01.BAS",
@@ -979,6 +980,7 @@ public sealed class BackendCoverageTests {
     "INCRLV.BAS",
     "INSTRC.BAS",
     "NARROW.BAS",
+    "SROA.BAS",
     "ZEROLOC.BAS",
     "DIFF01.BAS",
     "DIFF01.BAS",
