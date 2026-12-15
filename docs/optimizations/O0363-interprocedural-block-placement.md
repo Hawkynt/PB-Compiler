@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for adjacent sampled PBU2 procedures within one unit |
+| **Source** | `Emit/PostLinkLayout.cs`, `Emit/Linker.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Emit/InterproceduralBlockPlacementTests.cs` |
 | **Stage** | Linker layout |
 | **Related** | [O0360](O0360-basic-block-fragments.md), [O0366](O0366-hot-cold-function-splitting.md), [O0386](O0386-caller-callee-colocation.md) |
 
@@ -31,7 +33,7 @@ which is a substantially smaller thing.
   within each PBU2 code region; leave cold blocks after the hot working set.
   A block is hot when its positive count is at least one tenth of its
   procedure's maximum count. Zero/missing counts are cold in a sampled
-  procedure. Completely unsampled procedures and opaque gaps are barriers.
+  procedure. Completely unsampled procedures, empty fragment bodies and opaque gaps are barriers.
 - **Must:** keep stable procedure-qualified block identities, preserve the
   first physical block of each region, preserve each partition's existing
   (O0276) order, and regenerate all terminal branches using only successors
