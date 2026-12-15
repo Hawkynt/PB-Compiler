@@ -39,9 +39,18 @@ public sealed class OptimizationBatteryCycleTests {
   [TestCase(new byte[] { 0x90, 0x0F })]
   [TestCase(new byte[] { 0xFF, 0x27 })]
   [TestCase(new byte[] { 0xD3, 0xE0 })]
+  [TestCase(new byte[] { 0xF3, 0xAB })]
   public void Estimate_GivenIncompleteOrUnsupportedCode_ThenItDeclines(byte[] code) {
     var cost = new TargetCost(CpuTier.I8086, CostObjective.Speed);
     Assert.Throws<InvalidOperationException>(() => OptimizationBatteryCycles.Estimate(code, cost));
+  }
+
+  [Test]
+  public void Estimate_GivenKnownFrameZeroFill_ThenCostsScaleWithItsWordCount() {
+    var cost = new TargetCost(CpuTier.I8086, CostObjective.Speed);
+    var one = OptimizationBatteryCycles.Estimate([0xB9, 1, 0, 0x31, 0xC0, 0xF3, 0xAB], cost);
+    var two = OptimizationBatteryCycles.Estimate([0xB9, 2, 0, 0x31, 0xC0, 0xF3, 0xAB], cost);
+    Assert.That(two - one, Is.EqualTo(cost.ScalarAluCycles + cost.ScalarMemoryAccessCycles));
   }
 
   [Test]
@@ -69,7 +78,7 @@ public sealed class OptimizationBatteryCycleTests {
   }
 
   [TestCase("unknown")]
-  [TestCase("x86-64-avx2")]
+  [TestCase("x86-64-avx")]
   public void Target_GivenUnsupportedName_ThenItCannotPass(string name)
     => Assert.Throws<InvalidOperationException>(() => OptimizationBatteryTarget.Parse(name));
 
