@@ -145,11 +145,12 @@ public sealed partial class CodeGenerator {
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
     foreach (var parameter in proc.Parameters) {
-      // A BYREF record crosses the ABI as exactly one near pointer. The record's layout never crosses
-      // the call boundary: IrLowering binds that pointer as the caller's storage and lowers every
-      // member use to ordinary typed GEP/load/store operations. BYVAL records remain fenced because
-      // their required copy-in is different ABI semantics.
+      // Both record modes use a near pointer. BYREF adopts the caller's storage; BYVAL copies
+      // it into a private frame slot on entry. Only definitions with our own BASIC/PASCAL ABI
+      // can use the copy-in convention: a foreign aggregate's stack representation is unknown.
       if (!parameter.ByVal && parameter.Type is UdtType)
+        continue;
+      if (IsBackendRecordCopyParameter(proc, parameter))
         continue;
       // An array parameter is one near pointer to the caller's descriptor, exactly as it is for the
       // direct emitter. The descriptor's own layout crosses the boundary, not the element storage.
@@ -169,8 +170,8 @@ public sealed partial class CodeGenerator {
   /// The value shapes a routed procedure definition can receive or return: BYTE/SBYTE/INTEGER in
   /// AX (the byte forms consume/produce AL while retaining PB's word-sized stack slot), LONG in DX:AX,
   /// SINGLE/DOUBLE/EXT reals in ST(0), and a dynamic-string handle in AX. EXT arguments keep their
-  /// native ten-byte TBYTE stack representation. Records are supported only BYREF (their ABI value is
-  /// one near pointer). FIX is admitted on both sides, each at its own representation; BCD values and
+  /// native ten-byte TBYTE stack representation. Internal BASIC/PASCAL record parameters are near
+  /// pointers in both modes; BYVAL makes a private copy. FIX is admitted on both sides; BCD values and
   /// array values still need routed ABI work.
   /// </summary>
   /// <summary>
@@ -268,7 +269,8 @@ public sealed partial class CodeGenerator {
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
       packVideoStores: model.PackVideoStores,
-      pointerBits: 16);
+      pointerBits: 16,
+      legalizeQwords: true);
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the

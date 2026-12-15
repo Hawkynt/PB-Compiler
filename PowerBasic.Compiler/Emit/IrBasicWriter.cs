@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Syntax;
 
 namespace PowerBasic.Compiler.Emit;
@@ -28,7 +29,8 @@ public sealed class IrBasicWriterException(string what) : Exception(what) {
 /// pretty, which is the right trade for something whose job is verification.
 /// </para>
 /// <para>
-/// SSA is destroyed the standard way: every value becomes a variable, and a phi becomes an assignment
+/// SSA is destroyed the standard way: values become variables (except floating print expressions),
+/// and a phi becomes an assignment
 /// on each incoming edge, placed before the branch that takes it.
 /// </para>
 /// <para>
@@ -59,6 +61,9 @@ public sealed class IrBasicWriter {
   /// <summary>One variable per (byte blob, field offset) - see <see cref="BlobField"/>.</summary>
   private readonly Dictionary<(IrAlloca Blob, long Offset), (string Name, IrType Type)> _blobFields = [];
   private int _seq;
+  private bool _inlineFloatPrints = true;
+  private readonly Dictionary<IrCall, Func<string>> _floatPrints = new(ReferenceEqualityComparer.Instance);
+  private readonly HashSet<IrInstruction> _inlineFloat = new(ReferenceEqualityComparer.Instance);
 
   /// <summary>Renders a whole module: its globals, then each defined function.</summary>
   public static string Write(IrModule module) => Write(module, out _);
@@ -82,7 +87,9 @@ public sealed class IrBasicWriter {
 
   /// <summary>Renders one function on its own (the common case in tests).</summary>
   public static string Write(IrFunction function) {
-    var writer = new IrBasicWriter();
+    var writer = new IrBasicWriter {
+      _inlineFloatPrints = function.Module?.EffectiveDialect.IsPbAtLeast(Dialect.Pb20) ?? true,
+    };
     writer.Function(function);
     return writer._out.ToString();
   }
@@ -90,6 +97,7 @@ public sealed class IrBasicWriter {
   private void Line(string text = "") => this._out.Append(text).Append('\n');
 
   private void Module(IrModule module) {
+    this._inlineFloatPrints = module.EffectiveDialect.IsPbAtLeast(Dialect.Pb20);
     // The IR carries semantic choices, not just calculations. A pb35 recompile must use the source
     // dialect's runtime formatting, rounding, random-file and close semantics; $COMPAT is the
     // target language's lossless spelling for that requirement.
@@ -135,7 +143,8 @@ public sealed class IrBasicWriter {
     this._seq = 0;
 
     var isMain = function.Name.Equals("main", StringComparison.OrdinalIgnoreCase);
-    var body = new IrBasicWriter { _seq = 0 };   // rendered first, so the DIMs it needs are known
+    // Render the body first so the DIMs it needs are known.
+    var body = new IrBasicWriter { _seq = 0, _inlineFloatPrints = this._inlineFloatPrints };
     foreach (var (argument, index) in function.Parameters.Select((a, i) => (a, i)))
       body._names[argument] = argument.Name is { Length: > 0 } n ? Sanitize(n) : $"p{index}";
     body.Body(function);
@@ -174,9 +183,14 @@ public sealed class IrBasicWriter {
       this.Declare(phi);
 
     foreach (var block in Ordered(function)) {
+      this._floatPrints.Clear();
+      this._inlineFloat.Clear();
+      if (this._inlineFloatPrints)
+        this.PlanFloatPrints(block);
       this.Line($"{BlockLabel(block)}:");
       foreach (var instruction in block.Instructions)
-        this.Instruction(instruction, function);
+        if (!this._inlineFloat.Contains(instruction))
+          this.Instruction(instruction, function);
     }
   }
 
@@ -316,6 +330,161 @@ public sealed class IrBasicWriter {
     IrTypeKind.Ptr => "STRING",
     _ => throw new IrBasicWriterException($"the type {type}"),
   };
+
+  // ---- floating print expressions ---------------------------------------------------------------
+
+  private static int PrintWidth(IrCall call) => call.Callee is IrFunction { IsDeclaration: true } callee
+    ? callee.Name switch {
+      "rt_print_single" or "rt_fprint_single" => 32,
+      "rt_print_double" or "rt_fprint_double" => 64,
+      _ => 0,
+    }
+    : 0;
+
+  /// <summary>
+  /// The print entry selects the display type, not a conversion. Recover an expression at that
+  /// type, retaining the actual x87-width calculation. Only move a single-use arithmetic tree
+  /// within its own block, in execution order. Shared pure calculations may be expressed again,
+  /// while their original SSA definitions remain materialized.
+  /// </summary>
+  private void PlanFloatPrints(IrBasicBlock block) {
+    foreach (var call in block.Instructions.OfType<IrCall>()) {
+      var width = PrintWidth(call);
+      if (width == 0 || call.ArgCount == 0)
+        continue;
+      var arithmetic = new List<IrInstruction>();
+      var expression = this.FloatPrintExpression(call.Args.Last(), width, block, arithmetic, allowMove: true);
+      if (expression is not null && !CanMoveFloatArithmetic(block, call, arithmetic)) {
+        // Keep the original evaluation where it was; only deterministic, non-trapping arithmetic
+        // may be repeated at the print site.
+        arithmetic.Clear();
+        expression = this.FloatPrintExpression(call.Args.Last(), width, block, arithmetic, allowMove: false);
+      }
+      if (expression is null)
+        continue;
+      this._floatPrints.Add(call, expression);
+      this._inlineFloat.UnionWith(arithmetic);
+    }
+  }
+
+  /// <summary>
+  /// Retain the order of potentially trapping calculations, and never postpone them past a call,
+  /// store or other effect. Exact widening casts and reads of scalar slots are safe in between.
+  /// </summary>
+  private static bool CanMoveFloatArithmetic(IrBasicBlock block, IrCall print, List<IrInstruction> arithmetic) {
+    if (arithmetic.Count == 0)
+      return true;
+    var at = 0;
+    foreach (var instruction in block.Instructions.SkipWhile(i => !ReferenceEquals(i, arithmetic[0]))) {
+      if (ReferenceEquals(instruction, print))
+        return at == arithmetic.Count;
+      if (at < arithmetic.Count && ReferenceEquals(instruction, arithmetic[at])) {
+        ++at;
+        continue;
+      }
+      if (instruction is IrCast { Op: IrCastOp.FPExt or IrCastOp.SIToFP or IrCastOp.UIToFP }
+          or IrLoad { IsDeviceRead: false, Pointer: IrAlloca { Count: 1 } or IrGlobalVariable { Count: 1 } })
+        continue;
+      return false;
+    }
+    return false;
+  }
+
+  /// <summary>
+  /// The expression is planned before assigning names and rendered after its leaves are named.
+  /// Retyping an already rounded operand is exact; retyping an arbitrary f80 result is not.
+  /// </summary>
+  private Func<string>? FloatPrintExpression(IrValue value, int width, IrBasicBlock block,
+      List<IrInstruction> arithmetic, bool allowMove) {
+    if (value is IrConstantFloat constant)
+      return FloatPrintLiteral(constant, width) is { } literal ? () => literal : null;
+    if (value.Type.IsFloat && !value.Type.IsMbf && value.Type.Bits <= width
+        || value is IrCast { Op: IrCastOp.FPExt } widen && !widen.Value.Type.IsMbf
+          && widen.Value.Type.Bits <= width
+        || value is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } integral
+          && integral.Value.Type.Bits <= (width == 32 ? 16 : 32))
+      return () => $"{(width == 32 ? "CSNG" : "CDBL")}({this.Ref(value)})";
+    if (value is not IrInstruction { Type: var type } instruction
+        || type != IrType.F80 || !ReferenceEquals(instruction.Parent, block)
+        || instruction is not (IrBinary { IsFloatOp: true } or IrFNeg))
+      return null;
+    var move = allowMove && instruction.Users.Count == 1;
+    if (!move && !CanReplayFloatArithmetic(instruction))
+      return null;
+    switch (instruction) {
+      case IrBinary binary:
+        var left = this.FloatPrintExpression(binary.Lhs, width, block, arithmetic, move);
+        var right = this.FloatPrintExpression(binary.Rhs, width, block, arithmetic, move);
+        if (left is null || right is null)
+          return null;
+        if (move)
+          arithmetic.Add(binary);
+        var op = binary.Op switch {
+          IrBinaryOp.FAdd => "+", IrBinaryOp.FSub => "-", IrBinaryOp.FMul => "*", _ => "/",
+        };
+        return () => $"({left()} {op} {right()})";
+      case IrFNeg neg when this.FloatPrintExpression(neg.Value, width, block, arithmetic, move) is { } operand:
+        if (move)
+          arithmetic.Add(neg);
+        return () => $"-({operand()})";
+      default:
+        return null;
+    }
+  }
+
+  /// <summary>
+  /// A shared SSA result may be re-expressed only when the IR says it is deterministic and
+  /// effect-free. Division is normally a trap boundary; a finite, nonzero binary64 divisor and
+  /// a finite binary64 constant numerator cannot overflow or underflow the much wider x87 range.
+  /// </summary>
+  private static bool CanReplayFloatArithmetic(IrInstruction instruction) =>
+    IrEffects.ForInstruction(instruction).CanCse
+    || instruction is IrBinary { Op: IrBinaryOp.FDiv, Lhs: IrConstantFloat left, Rhs: IrConstantFloat right }
+      && left.TryGetDoubleExact(out var l) && double.IsFinite(l)
+      && right.TryGetDoubleExact(out var r) && double.IsFinite(r) && r != 0;
+
+  private static string PrintLiteral(double value, int width) {
+    var text = value.ToString("R", CultureInfo.InvariantCulture);
+    if (!text.Contains('.') && !text.Contains('E'))
+      text += ".0";
+    return text + (width == 32 ? "!" : "#");
+  }
+
+  /// <summary>
+  /// Folding can erase the original operand types. When a folded value needs more bits than the
+  /// display type has, reconstruct it from exact 16-bit limbs, without a narrowing assignment.
+  /// </summary>
+  private static string? FloatPrintLiteral(IrConstantFloat constant, int width) {
+    if (constant.TryGetDoubleExact(out var exact) && double.IsFinite(exact)
+        && (width == 64 || (double)(float)exact == exact)) {
+      if (BitConverter.DoubleToInt64Bits(exact) == long.MinValue)
+        return $"{(width == 32 ? "CSNG" : "CDBL")}({FloatLiteral(constant)})";
+      return PrintLiteral(exact, width);
+    }
+    if (constant.Type != IrType.F80 || !constant.Float80.IsCanonical || constant.Float80.Exponent == 0x7FFF)
+      return null;
+    var bits = constant.Float80;
+    var scale = (bits.Exponent == 0 ? 1 : bits.Exponent) - 16383 - 63;
+    // Keep the emitted expression bounded in size. Each scale factor must itself be exactly
+    // representable in the display type; the product is evaluated at x87 width.
+    var limit = width == 32 ? 126 : 1022;
+    if (Math.Abs(scale) > 4 * limit)
+      return null;
+    var limbs = Enumerable.Range(0, 4).Select(index =>
+      PrintLiteral((bits.Significand >> (48 - index * 16)) & 0xFFFF, width));
+    var radix = PrintLiteral(65536, width);
+    var expression = limbs.Aggregate((left, right) => $"({left} * {radix} + {right})");
+    while (scale != 0) {
+      var exponent = Math.Clamp(scale, -limit, limit);
+      expression = $"({expression} * {PrintLiteral(Math.ScaleB(1, exponent), width)})";
+      scale -= exponent;
+    }
+    return bits.Sign ? $"-({expression})" : expression;
+  }
+
+  private string PrintRef(IrCall call, IrValue value) => this._floatPrints.TryGetValue(call, out var expression)
+    ? expression()
+    : this.Ref(value);
 
   // ---- instructions -----------------------------------------------------------------------------
 
@@ -774,7 +943,7 @@ public sealed class IrBasicWriter {
         or "rt_fprint_u32" or "rt_fprint_u64" or "rt_fprint_single" or "rt_fprint_double"
         or "rt_fprint_ext" or "rt_fprint_strvar"
         when args.Count == 2:
-        this.Line($"  PRINT #{this.Ref(args[0])}, {this.Ref(args[1])};");
+        this.Line($"  PRINT #{this.Ref(args[0])}, {this.PrintRef(call, args[1])};");
         return true;
       default:
         return false;
@@ -917,7 +1086,7 @@ public sealed class IrBasicWriter {
         return;
       }
       if (_printItem.Contains(callee.Name)) {
-        this.Line($"  PRINT {this.Ref(call.Args.First())};");
+        this.Line($"  PRINT {this.PrintRef(call, call.Args.First())};");
         return;
       }
       // O0297 prints a borrowed RANGE of a string rather than a copy of it. The range is exactly the
