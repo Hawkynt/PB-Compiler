@@ -45,7 +45,7 @@ public sealed class DosSampleRunnerTests {
         "-o", baseline, source], new StringWriter(), stderr), Is.Zero, stderr.ToString());
       var exe = File.ReadAllBytes(baseline);
       var launcher = File.ReadAllBytes(runner);
-      var hash = File.ReadAllText(map).Split(' ', '\n', StringSplitOptions.RemoveEmptyEntries)[1];
+      var hash = File.ReadAllText(map).Split([' ', '\n'], StringSplitOptions.RemoveEmptyEntries)[1];
       using var empty = Capture(hash, 0, 0, []);
       File.WriteAllBytes(map, empty.ToArray());
       var output = Path.Combine(dir, "FINAL.EXE");
