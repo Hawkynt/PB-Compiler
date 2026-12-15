@@ -86,7 +86,7 @@ public static class LoopInterchange {
     return changed;
   }
 
-  internal static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader) {
+  internal static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader, bool allowConstantDivision = false) {
     if (CountedLoop.Match(fn, outerHeader) is not { } outer
         || outer.Header.Terminator is not IrCondBr outerBranch
         || outerBranch.IfTrue.Instructions is not { Count: 1 } innerPreheaderInstructions
@@ -119,7 +119,9 @@ public static class LoopInterchange {
     var body = bodyBlock.Instructions
       .Where(instruction => !instruction.IsTerminator && !ReferenceEquals(instruction, innerNext))
       .ToList();
-    if (body.Any(instruction => !IsReorderableBodyInstruction(instruction)))
+    if (body.Any(instruction => !IsReorderableBodyInstruction(instruction)
+        && !(allowConstantDivision && instruction is IrBinary { Op: IrBinaryOp.SDiv, Rhs: IrConstantInt divisor }
+          && Signed(divisor) > 0)))
       return null;
 
     // A body value escaping the nest can denote a different LAST iteration after interchange. A

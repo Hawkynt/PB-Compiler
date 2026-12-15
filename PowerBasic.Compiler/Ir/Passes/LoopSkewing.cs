@@ -17,14 +17,16 @@ public static class LoopSkewing {
 
     var changed = 0;
     foreach (var header in fn.Blocks.ToArray())
-      if (LoopInterchange.TryMatch(fn, header) is { } nest && CanSchedule(nest)) {
-        Apply(nest);
+      if (LoopInterchange.TryMatch(fn, header, allowConstantDivision: true) is { } nest
+          && TrySchedule(nest, out var factor)) {
+        Apply(nest, factor);
         ++changed;
       }
     return changed;
   }
 
-  private static bool CanSchedule(LoopInterchange.Nest nest) {
+  private static bool TrySchedule(LoopInterchange.Nest nest, out long factor) {
+    factor = 1;
     var outer = nest.Outer;
     var inner = nest.Inner;
     var body = nest.InnerBranch.IfTrue;
@@ -33,7 +35,6 @@ public static class LoopSkewing {
         || nest.OuterCounter.Step != 1 || nest.InnerCounter.Step != 1
         || !Equals(outer.Counter.Type, inner.Counter.Type)
         || inner.Header.Phis.Count() != 1
-        || !ValueRange.OfType(outer.Counter.Type).Contains(outer.Trips + inner.Trips - 1)
         || nest.Accesses.Count is 0 or > _MAX_ACCESSES)
       return false;
 
@@ -56,10 +57,11 @@ public static class LoopSkewing {
       foreach (var second in nest.Accesses) {
         if ((!first.Writes && !second.Writes) || first.Address.Root != second.Address.Root)
           continue;
-        if (!CheckDistances(first.Address, second.Address, outer.Trips, inner.Trips, ref hasInnerDependence))
+        if (!CheckDistances(first.Address, second.Address, outer.Trips, inner.Trips, ref hasInnerDependence, ref factor))
           return false;
       }
-    return hasInnerDependence;
+    return hasInnerDependence && factor <= inner.Trips
+      && ValueRange.OfType(outer.Counter.Type).Contains(factor * (outer.Trips - 1) + inner.Trips);
   }
 
   private static bool CounterUsesAreSupported(CountedLoop loop, IrBinary next, IrCondBr branch,
@@ -92,7 +94,7 @@ public static class LoopSkewing {
   // (dx,dy), not on the source point. Enumerate dx and the possible byte overlaps,
   // then solve exactly for dy. Every bounded distance has a witness in the rectangle.
   private static bool CheckDistances(LoopInterchange.Address2 first, LoopInterchange.Address2 second,
-      long rows, long columns, ref bool hasInnerDependence) {
+      long rows, long columns, ref bool hasInnerDependence, ref long factor) {
     if (first.OuterStride != second.OuterStride || first.InnerStride != second.InnerStride
         || first.InnerStride == 0)
       return false;
@@ -104,14 +106,15 @@ public static class LoopSkewing {
         var dy = numerator / first.InnerStride;
         if (dy <= -columns || dy >= columns || (dx == 0 && dy <= 0))
           continue;
-        if (dx + dy <= 0)
-          return false;
-        hasInnerDependence |= dx == 0;
+        if (dx == 0)
+          hasInnerDependence = true;
+        else if (dy <= 0)
+          factor = Math.Max(factor, (long)(-dy / dx + 1));
       }
     return true;
   }
 
-  private static void Apply(LoopInterchange.Nest nest) {
+  private static void Apply(LoopInterchange.Nest nest, long factor) {
     var outer = nest.Outer;
     var inner = nest.Inner;
     var type = outer.Counter.Type;
@@ -121,7 +124,8 @@ public static class LoopSkewing {
     var one = new IrConstantInt(type, 1);
     var lastX = new IrConstantInt(type, outer.Trips - 1);
     var lastY = new IrConstantInt(type, inner.Trips - 1);
-    var end = new IrConstantInt(type, outer.Trips + inner.Trips - 1);
+    var end = new IrConstantInt(type, factor * (outer.Trips - 1) + inner.Trips);
+    var scale = new IrConstantInt(type, factor);
 
     var waveTest = outer.Header.InsertBefore(new IrCmp(IrCmpPred.Slt, wave, end), outer.Test);
     nest.OuterBranch.SetOperand(0, waveTest);
@@ -131,9 +135,17 @@ public static class LoopSkewing {
     var preEnd = pre.Terminator!;
     var lower = pre.InsertBefore(new IrBinary(IrBinaryOp.Sub, wave, lastY), preEnd);
     var below = pre.InsertBefore(new IrCmp(IrCmpPred.Slt, lower, zero), preEnd);
-    var startX = pre.InsertBefore(new IrSelect(below, zero, lower), preEnd);
-    var above = pre.InsertBefore(new IrCmp(IrCmpPred.Sgt, wave, lastX), preEnd);
-    var endX = pre.InsertBefore(new IrSelect(above, lastX, wave), preEnd);
+    IrValue startX = pre.InsertBefore(new IrSelect(below, zero, lower), preEnd);
+    IrValue upper = wave;
+    if (factor != 1) {
+      // The clamp makes the division nonnegative; adding f-1 rounds the lower bound up.
+      var rounded = pre.InsertBefore(new IrBinary(IrBinaryOp.Add, startX,
+        new IrConstantInt(type, factor - 1)), preEnd);
+      startX = pre.InsertBefore(new IrBinary(IrBinaryOp.SDiv, rounded, scale), preEnd);
+      upper = pre.InsertBefore(new IrBinary(IrBinaryOp.SDiv, wave, scale), preEnd);
+    }
+    var above = pre.InsertBefore(new IrCmp(IrCmpPred.Sgt, upper, lastX), preEnd);
+    var endX = pre.InsertBefore(new IrSelect(above, lastX, upper), preEnd);
 
     var xTest = inner.Header.InsertBefore(new IrCmp(IrCmpPred.Sle, x, endX), inner.Test);
     nest.InnerBranch.SetOperand(0, xTest);
@@ -146,7 +158,8 @@ public static class LoopSkewing {
 
     var body = nest.InnerBranch.IfTrue;
     var anchor = body.Instructions[0];
-    var y = body.InsertBefore(new IrBinary(IrBinaryOp.Sub, wave, x), anchor);
+    IrValue scaledX = factor == 1 ? x : body.InsertBefore(new IrBinary(IrBinaryOp.Mul, x, scale), anchor);
+    var y = body.InsertBefore(new IrBinary(IrBinaryOp.Sub, wave, scaledX), anchor);
     var originalI = body.InsertBefore(new IrBinary(IrBinaryOp.Add, x, nest.OuterCounter.Start), anchor);
     var originalJ = body.InsertBefore(new IrBinary(IrBinaryOp.Add, y, nest.InnerCounter.Start), anchor);
 
