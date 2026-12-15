@@ -584,7 +584,7 @@ next free number rather than displacing anything.
 | ✅ | [O0134](docs/optimizations/O0134-recurrence-shortening.md) | Recurrence shortening & closed forms | Replace a loop-carried recurrence with its closed form where the wrap semantics permit. |
 | ⬜ | [O0135](docs/optimizations/O0135-loop-phi-constants.md) | Loop-phi constants | A loop-carried value that never actually changes folds; a decidable back edge collapses. |
 | ⬜ | [O0136](docs/optimizations/O0136-adjacent-access-merging.md) | Adjacent access merging | Contiguous byte/word loads and stores become one wider access. |
-| ⬜ | [O0137](docs/optimizations/O0137-load-widening.md) | Load widening across iterations | One wide load feeds several unrolled bodies — profitable only if the lanes stay packed. |
+| ✅ | [O0137](docs/optimizations/O0137-load-widening.md) | Load widening across iterations | One wide load feeds several unrolled bodies — profitable only if the lanes stay packed. |
 | ⬜ | [O0138](docs/optimizations/O0138-overlapping-load-combining.md) | Overlapping loads combined | A sliding window carries the previous element forward instead of re-reading it. |
 | ⬜ | [O0139](docs/optimizations/O0139-alignment-versioning.md) | Alignment peeling & versioning | Peel to a vector boundary, and only over-read where padding is provably accessible. |
 | ⬜ | [O0140](docs/optimizations/O0140-load-store-motion.md) | Load hoisting & store sinking | Move memory operations across provably non-aliasing ones. |

@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (full dword copy and bitwise packets on native 386+ SPEED) |
+| **Stage** | Late native IR / emitter |
+| **Source** | `Ir/Passes/UnrolledLoadWidening.cs`, `IrMiddleEndPipeline.RunNativeModule`, `Backend/InstructionSelector.cs` — `SelectLoad` |
+| **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80386` or later |
+| **Verified by** | `UnrolledLoadWideningTests` (packet shape, selection, legality, observable output) |
 | **Related** | [O0136](O0136-adjacent-access-merging.md), [O0007](O0007-loop-unrolling.md), [O0153](O0153-swar-arithmetic.md) |
 
 ## The idea
@@ -28,11 +31,11 @@ FOR i% = 1 TO LEN(src)
 NEXT
 ```
 
-## Today
+## Scalar baseline
 
 One byte load per iteration.
 
-## Planned (packed, not extracted)
+## Motivation: a future packed reduction (not extracted)
 
 ```asm
     mov     eax, [si]        ; four bytes at once
@@ -44,7 +47,7 @@ One byte load per iteration.
     add     eax, ebx         ; two 16-bit partial sums
 ```
 
-## What it needs
+## Generalization requirements
 
 - **Alignment, bounds, aliasing, volatility and fault behavior** all have to
   permit the wide access — reading four bytes where the array has three is a
@@ -95,3 +98,22 @@ for the distinction between loop widening and straight-line packing;
 [80386 operand-size rules](https://pdos.lcs.mit.edu/6.828/2016/readings/i386/s16_02.htm).
 The implementation is original and uses the existing LGPL repository
 infrastructure, not third-party source.
+
+## Implemented shape
+
+The native pass recognizes a sequence such as two unrolled word iterations of
+`c%(i%) = a%(i%) XOR b%(i%)`. Each stream covers precisely four bytes:
+
+```asm
+    mov     eax, [a]
+    mov     ebx, [b]
+    xor     eax, ebx
+    mov     [c], eax
+```
+
+The 386 selector keeps these packets in native dword registers on SPEED.
+The pass is late enough that constant counter offsets have already folded;
+only full, same-block packets are eligible. It accepts both signed and
+unsigned integer lanes because the supported operations are bitwise.
+No code or library is imported. Dynamic-offset unrolls, reductions and
+64-bit SIMD packets remain separate follow-up opportunities.
