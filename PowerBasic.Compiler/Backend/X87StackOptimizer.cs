@@ -89,7 +89,7 @@ public static class X87StackOptimizer {
         continue;
       foreach (var entry in writers) {
         var update = entry.Equals(writers[0]) ? writers[1] : writers[0];
-        if (!TryLoopRegion(graph, entry.Block, update.Block, out var loop, out var exits)
+        if (!TryLoopRegion(graph, function.Blocks, entry.Block, update.Block, out var loop, out var exits)
             || !accesses.Any(a => loop.Contains(a.Block) && IsLoadOf(a.Instruction, a.Slot))
             || accesses.Any(a => a.Block == entry.Block && IsLoadOf(a.Instruction, a.Slot)))
           continue;
@@ -114,7 +114,7 @@ public static class X87StackOptimizer {
     return made;
   }
 
-  private static bool TryLoopRegion(FlowGraph graph, MBlock entry, MBlock latch,
+  private static bool TryLoopRegion(FlowGraph graph, List<MBlock> layout, MBlock entry, MBlock latch,
       out HashSet<MBlock> loop, out HashSet<MBlock> exits) {
     loop = [];
     exits = [];
@@ -129,7 +129,7 @@ public static class X87StackOptimizer {
     if (loop.Contains(entry))
       return false;
     foreach (var block in loop) {
-      if (!graph.Dominates(header, block) || !HasDirectExit(graph, block))
+      if (!graph.Dominates(header, block) || !HasDirectExit(graph, layout, block))
         return false;
       foreach (var predecessor in graph.Predecessors[block])
         if (!loop.Contains(predecessor) && (block != header || predecessor != entry))
@@ -139,7 +139,7 @@ public static class X87StackOptimizer {
           exits.Add(successor);
     }
 
-    if (!HasDirectExit(graph, entry) || exits.Count == 0)
+    if (!HasDirectExit(graph, layout, entry) || exits.Count == 0)
       return false;
     // Inserting a store at an exit is sound only when every incoming edge carries ST(0).
     foreach (var exit in exits)
@@ -149,12 +149,15 @@ public static class X87StackOptimizer {
     return true;
   }
 
-  private static bool HasDirectExit(FlowGraph graph, MBlock block) {
+  private static bool HasDirectExit(FlowGraph graph, List<MBlock> layout, MBlock block) {
     if (graph.Successors[block].Count == 0
         || graph.Successors[block].Count != block.Successors.Distinct(StringComparer.Ordinal).Count())
       return false;
     var targets = new HashSet<string>(StringComparer.Ordinal);
+    var closed = false;
     foreach (var instruction in block.Instructions) {
+      if (closed)
+        return false;
       if (!instruction.IsTerminator) {
         if (targets.Count != 0)
           return false;
@@ -165,8 +168,16 @@ public static class X87StackOptimizer {
           || !block.Successors.Contains(target.Name))
         return false;
       targets.Add(target.Name);
+      closed = instruction is { Opcode: MOpcode.Jmp, Condition: null };
     }
-    return block.Instructions is [.., { Opcode: MOpcode.Jmp }] && targets.SetEquals(block.Successors);
+    // Peephole straightens branches before scheduling: an omitted JMP is the layout successor.
+    if (!closed) {
+      var next = layout.IndexOf(block) + 1;
+      if (next >= layout.Count)
+        return false;
+      targets.Add(layout[next].Label);
+    }
+    return targets.SetEquals(block.Successors);
   }
 
   private static bool TryPlanLoop(MBlock entry, MInstr initial, MInstr update, MOperand.StackSlot slot,
