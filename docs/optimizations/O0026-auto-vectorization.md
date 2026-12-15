@@ -10,7 +10,7 @@
 
 ## What it is
 
-A constant-trip loop of the shape
+A counted loop of the shape
 
 ```basic
 FOR i = lo TO hi : c(i) = a(i) OP b(i) : NEXT      ' OP is + - AND OR XOR *
@@ -29,14 +29,16 @@ DOS runtime emits for the widest available vector register:
 
 `PackedLoopVectorization` recognizes the loop in SSA, after inlining and
 propagation have exposed it: a header holding only the counter and its compare
-against a constant limit, a constant start, and a one-block body that stores
+against an invariant limit, a constant start, and a one-block body that stores
 once, loads at most twice, calls nothing, and addresses near memory stepping by
 two bytes. It puts the call in the preheader with the three start addresses and
 the trip count, and leaves the counter at its `FOR` end value for any later
 reader. The kernel's body is `load a[i..]` · `vec = a OP b[i..]` ·
 `store c[i..]`, stepping three pointers by the vector width. MMX/SSE2 use the
 two-operand `Pxxx` form (dest = dest OP src); AVX/AVX-512 the three-operand
-`VPxxx`. A scalar loop handles the last `n MOD lanes` elements.
+`VPxxx`. A scalar loop handles the last `n MOD lanes` elements. For a runtime limit,
+[O0146](O0146-vector-tail.md) guards the count and storage ranges before the call;
+the original loop is the fallback.
 
 ## Sample
 
@@ -117,7 +119,7 @@ state.
 
 ## Limits
 
-Reductions, `a(i) OP scalar`, non-2-byte elements and variable trip counts are
+Reductions, `a(i) OP scalar`, non-2-byte elements and more general variable trip counts are
 [O0074](O0074-wider-vectorization.md). Only the MMX path executes under DOSBox;
 the XMM/YMM/ZMM encodings are verified by assembler unit tests against
 hand-computed VEX/EVEX opcodes.
