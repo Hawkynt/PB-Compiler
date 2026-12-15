@@ -392,7 +392,7 @@ public static class IrUnitFile {
       var effective = (Dialect)r.ReadInt32();
       var module = new IrModule(name, dialect, effective) { AsciiOnly = r.ReadBoolean() };
 
-      var globals = ReadCount(r, 1);
+      var globals = ReadCount(r, 19);
       for (var i = 0; i < globals; ++i) {
         var globalName = r.ReadString();
         var type = ReadType(r);
@@ -410,12 +410,12 @@ public static class IrUnitFile {
         }));
       }
 
-      var functions = ReadCount(r, 1);
+      var functions = ReadCount(r, 24);
       for (var i = 0; i < functions; ++i) {
         var functionName = r.ReadString();
         var returnType = ReadType(r);
         var parameters = new List<IrArgument>();
-        var count = ReadCount(r, 1);
+        var count = ReadCount(r, 12);
         for (var j = 0; j < count; ++j)
           parameters.Add(new IrArgument(ReadType(r), j, ReadOptionalString(r)));
         var hasConvention = r.ReadBoolean();
@@ -458,13 +458,13 @@ public static class IrUnitFile {
     private void ReadBody(IrFunction function) {
       this._function = function;
       this._blocks = [];
-      var blocks = ReadCount(r, 1);
+      var blocks = ReadCount(r, 5);
       for (var i = 0; i < blocks; ++i) {
         var block = function.CreateBlock(r.ReadString());
         block.IsSourceEmptyLoopHeader = version >= 3 && r.ReadBoolean();
         this._blocks.Add(block);
       }
-      var instructions = ReadCount(r, 1);
+      var instructions = ReadCount(r, 11);
       this._types = new IrType[instructions];
       for (var i = 0; i < instructions; ++i)
         this._types[i] = ReadType(r);

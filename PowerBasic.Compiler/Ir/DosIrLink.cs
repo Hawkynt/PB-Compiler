@@ -48,15 +48,14 @@ internal static class DosIrLink {
       return 0;
     var type = global.ValueType;
     var elementBytes = type.IsPointer && type.AddressSpace == 0 ? 2
-      : type.IsInteger || type.IsFloat ? (type.Bits + 7) / 8 : 0;
+      : type.IsInteger || type.IsFloat ? ((long)type.Bits + 7) / 8 : 0;
     var bytes = (long)elementBytes * global.Count;
     return bytes is > 0 and <= ushort.MaxValue ? (int)bytes : 0;
   }
 
   private static bool IsPrivateCell(IrGlobalVariable global)
     => (global.Name.StartsWith("g.", StringComparison.Ordinal)
-        || global.Name.StartsWith("static.", StringComparison.Ordinal)
-        || global.Name.StartsWith(".dyn.", StringComparison.Ordinal))
+        || global.Name.StartsWith("static.", StringComparison.Ordinal))
        && CellBytes(global) > 0;
 
   private static bool IsUnitGlobal(IrGlobalVariable global)

@@ -82,9 +82,15 @@ public sealed partial class CodeGenerator {
   private void ValidateClosedRouting() {
     if (this._semanticLinker is null)
       return;
-    _ = this.BackendMain();
-    if (!this._closedLto || (this._backendMain is not null && this._backendDeclines.Count == 0))
-      return;
+    try {
+      _ = this.BackendMain();
+      if (!this._closedLto || (this._backendMain is not null && this._backendDeclines.Count == 0))
+        return;
+    } catch (Exception exception) when (this._closedLto
+        && exception is InvalidOperationException or NotSupportedException or ArgumentException) {
+      // A speculative optimized graph can exceed the native backend's supported representation.
+      // The unmodified native inputs are still available for the ordinary link.
+    }
 
     this._closedLto = false;
     this._closedLtoDenied = true;
@@ -94,6 +100,9 @@ public sealed partial class CodeGenerator {
     this._backendModule = null;
     this._backendRewrittenFrames = null;
     this._backendDeclines.Clear();
+    this._backendDataOwnershipDenied = false;
+    this._backendDynArrayOwnershipDenied = false;
+    this._backendAbiRewriteDenied = false;
     this.ResetBackendGenerated();
     this.ResetBackendSemanticMerges();
   }
