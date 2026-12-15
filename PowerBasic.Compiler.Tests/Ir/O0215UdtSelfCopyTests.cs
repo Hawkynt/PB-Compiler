@@ -37,11 +37,52 @@ public sealed class O0215UdtSelfCopyTests {
     Assert.That(Copies(main), Is.EqualTo(expected));
   }
 
+  [TestCase(true, 0)]
+  [TestCase(false, 1)]
+  public void Pipeline_GivenVariableOffsets_ThenRequiresCongruentAddresses(bool sameIndex, int expected) {
+    var root = new IrArgument(IrType.Ptr, 0);
+    var firstIndex = new IrArgument(IrType.I32, 1);
+    var secondIndex = new IrArgument(IrType.I32, 2);
+    var fn = new IrFunction("probe", IrType.Void, [root, firstIndex, secondIndex]);
+    var copy = new IrFunction(_MEMCPY, IrType.Void, [
+      new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1),
+      new IrArgument(IrType.I32, 2), new IrArgument(IrType.I1, 3),
+    ]);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var target = b.Gep(root, firstIndex);
+    var source = b.Gep(root, sameIndex ? firstIndex : secondIndex);
+    b.Call(IrType.Void, copy, target, source, IrBuilder.ConstI32(8), IrBuilder.ConstBool(false));
+    b.Ret();
+
+    // The address computations are distinct instructions; only GVN can prove the variable offsets
+    // equal. A shared base with two unknown offsets must not suffice.
+    Assert.That(AggregateBlockScalarization.Run(fn), Is.Zero);
+    Gvn.Run(fn);
+    AggregateBlockScalarization.Run(fn);
+
+    Assert.Multiple(() => {
+      Assert.That(Copies(fn), Is.EqualTo(expected));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void Pipeline_GivenPlainRecordAfterUnitRoundTrip_ThenElidesItsSelfCopy() {
+    var module = Lower(_POINT + "DIM p AS Point\np = p\nPRINT p.X\nEND");
+    module = IrUnitFile.Read(IrUnitFile.Write(module));
+    var main = module.Functions.Single(f => f.Name == "main");
+    Assert.That(Copies(main), Is.EqualTo(1));
+
+    Optimize(module);
+
+    Assert.That(Copies(main), Is.Zero);
+  }
+
   [Test]
   public void Pipeline_GivenNestedDynamicStringField_ThenKeepsTheCopyAfterUnitRoundTrip() {
     var module = Lower("""
       TYPE Inner
-        Text AS STRING
+        LabelText AS STRING
       END TYPE
       TYPE Outer
         Child AS Inner
