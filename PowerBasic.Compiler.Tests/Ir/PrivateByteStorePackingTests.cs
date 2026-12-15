@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
@@ -331,5 +332,44 @@ public sealed class PrivateByteStorePackingTests {
         MOperand.Immediate { Value: 0 }
       ]);
     Assert.That(low.Effect.ReadRegs, Does.Contain(0), "the low-half write preserves the high half");
+  }
+
+  [TestCase(0, 0xABCD)]
+  [TestCase(0xFFFE, 0x8001)]
+  public void Execute_GivenComputedWordPacket_ThenReturnsBothOriginalBitPatterns(int low, int high) {
+    var fn = new IrFunction("f", IrType.U32, [new IrArgument(IrType.I16, 0), new IrArgument(IrType.I16, 1)]);
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    var buffer = builder.Block!.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    builder.Store(fn.Parameters[1], builder.Gep(buffer, new IrConstantInt(IrType.I32, 2)));
+    builder.Store(fn.Parameters[0], buffer);
+    builder.Ret(builder.Load(IrType.U32, buffer));
+    Assert.That(PrivateByteStorePacking.Run(fn,
+      new TargetCost(CpuTier.I80386, CostObjective.Balanced)), Is.EqualTo(1));
+    Assert.That(IrMachinePipeline.TryLowerFunction(fn, new SelectionTarget(Optimize: true, CpuLevel: 386),
+      out var machine, out var error), Is.True, error);
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(fn, out var layout, out error), Is.True, error);
+
+    var asm = new Assembler();
+    var entry = asm.DefineLabel("f");
+    var fail = asm.DefineLabel("fail");
+    asm.Mov(Reg.SP, (Imm)0x4000);
+    asm.Mov(Reg.AX, (Imm)unchecked((short)low));
+    asm.Push(Reg.AX);
+    asm.Mov(Reg.AX, (Imm)unchecked((short)high));
+    asm.Push(Reg.AX);
+    asm.Call(entry);
+    asm.Cmp(Reg.AX, (Imm)unchecked((short)low));
+    asm.J(Condition.NotEqual, fail);
+    asm.Cmp(Reg.DX, (Imm)unchecked((short)high));
+    asm.J(Condition.NotEqual, fail);
+    asm.Mov(Reg.AX, (Imm)0x4C00);
+    asm.Int(0x21);
+    asm.MarkLabel(fail);
+    asm.Mov(Reg.AX, (Imm)0x4C01);
+    asm.Int(0x21);
+    asm.MarkLabel(entry);
+    MachineEmitter.EmitFunction(asm, machine!.Function, machine.Allocation,
+      layout.ParameterOffsets, layout.ParameterBytes, _ => entry, allowFrameElision: true);
+    Assert.That(Cpu8086.Run(asm.ToArray()).ExitCode, Is.Zero);
   }
 }
