@@ -131,6 +131,56 @@ public sealed class LookupTableGenerationTests {
     });
   }
 
+  [TestCase("pure")]
+  [TestCase("trap")]
+  [TestCase("noinline")]
+  [TestCase("recursive")]
+  [TestCase("external")]
+  public void ComposedFunction_GivenAReachableCallee_ThenOnlyTotalPureCallsBecomeATable(string kind) {
+    var module = new IrModule("test");
+    var a = new IrArgument(IrType.U8, 0, "a");
+    var b = new IrArgument(IrType.U8, 1, "b");
+    var helper = module.AddFunction(new IrFunction("helper", IrType.U8, [a, b]) {
+      NoInline = kind == "noinline",
+    });
+    if (kind != "external") {
+      var body = helper.AddBlock(new IrBasicBlock("entry"));
+      IrValue value = kind switch {
+        "trap" => body.Append(new IrBinary(IrBinaryOp.UDiv, b, a)),
+        "recursive" => body.Append(new IrCall(IrType.U8, helper, [a, b])),
+        _ => body.Append(new IrBinary(IrBinaryOp.Mul, a, b)),
+      };
+      body.Append(new IrRet(value));
+    }
+
+    var x = new IrArgument(IrType.U8, 0, "x");
+    var transform = module.AddFunction(new IrFunction("composed", IrType.U8, [x]));
+    var entry = transform.AddBlock(new IrBasicBlock("entry"));
+    IrValue result = entry.Append(new IrCall(IrType.U8, helper, [x, new IrConstantInt(IrType.U8, 7)]));
+    for (var i = 1; i <= 5; ++i)
+      result = entry.Append(new IrBinary(IrBinaryOp.Add, result, new IrConstantInt(IrType.U8, i)));
+    entry.Append(new IrRet(result));
+
+    var input = new IrArgument(IrType.U8, 0, "input");
+    var caller = module.AddFunction(new IrFunction("caller", IrType.U8, [input]));
+    var calls = caller.AddBlock(new IrBasicBlock("entry"));
+    var first = calls.Append(new IrCall(IrType.U8, transform, [input]));
+    var second = calls.Append(new IrCall(IrType.U8, transform, [input]));
+    calls.Append(new IrRet(calls.Append(new IrBinary(IrBinaryOp.Add, first, second))));
+
+    var isPure = kind == "pure";
+    Assert.That(LookupTableGeneration.Run(module), Is.EqualTo(isPure ? 1 : 0));
+    var table = module.FindGlobal(".lut.composed");
+    if (isPure)
+      Assert.That(table!.Bytes, Is.EqualTo(Enumerable.Range(0, 256).Select(i => unchecked((byte)(i * 7 + 15)))));
+    else
+      Assert.That(table, Is.Null);
+    Assert.Multiple(() => {
+      Assert.That(caller.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(isPure ? 0 : 2));
+      Assert.That(IrVerifier.Verify(caller), Is.Empty);
+    });
+  }
+
   private static IrFunction AddByteTransform(IrModule module, string name) {
     var x = new IrArgument(IrType.U8, 0, "x");
     var transform = module.AddFunction(new IrFunction(name, IrType.U8, [x]));
