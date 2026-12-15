@@ -145,6 +145,29 @@ public sealed class ProfileWeightedTailMergingTests {
     }
   }
 
+  [Test]
+  public void Link_GivenDistinctPrefixesAndCongruentCallSuffixes_WhenCold_ThenOnlySuffixIsShared() {
+    var unit = ReturnTails();
+    unit.Code = [0x74, 9, 0xBB, 1, 0, 0xE8, 12, 0, 0x90, 0x90, 0xC3,
+      0xBB, 2, 0, 0xE8, 3, 0, 0x90, 0x90, 0xC3, 0xC3];
+    unit.Fragments[1] = new("Work", 1, 2, 9, 9, PbuFragmentControlKind.Preserve, -1, -1, 0, []);
+    unit.Fragments[2] = new("Work", 2, 11, 9, 9, PbuFragmentControlKind.Preserve, -1, -1, 0, []);
+    unit.RelativeFixups[0] = new(0, 2, PbuRelativeFixupKind.Conditional, (byte)Condition.Equal, 11);
+    unit.RelativeFixups.Add(new(5, 3, PbuRelativeFixupKind.Call, 0, 20));
+    unit.RelativeFixups.Add(new(14, 3, PbuRelativeFixupKind.Call, 0, 20));
+
+    var linked = Link(unit, Profile(1, 1));
+    Assert.Multiple(() => {
+      Assert.That(linked.Code, Is.EqualTo(new byte[] {
+        0x74, 9, 0xBB, 1, 0, 0xE8, 8, 0, 0x90, 0x90, 0xC3,
+        0xBB, 2, 0, 0xEB, 0xF5, 0xC3, 0,
+      }));
+      Assert.That(Link(unit, Profile(1, 2)).Code, Is.EqualTo(new Linker().Link(unit).Code));
+      unit.Exports.Add(new("Interior", PbuExportKind.Sub, 0, 14));
+      Assert.That(Link(unit, Profile(1, 1)).Code, Is.EqualTo(new Linker().Link(unit).Code));
+    });
+  }
+
   private static LinkedImage Link(PbuFile unit, PostLinkProfile profile) {
     var linker = new Linker();
     linker.UsePostLinkProfile(profile);
