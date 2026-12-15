@@ -999,6 +999,7 @@ public sealed partial class DosRuntime {
     asm.Jge(notFillable);
     asm.Cmp(Reg.BX, Mem.Word(asm.Lbl("rt_paint_height")));
     asm.Jge(notFillable);
+    EmitViewportBoundsCheck(asm, notFillable);
     if (this.EnableTargetOptimizations) {
       var normalRead = asm.DefineLabel();
       var recompute = asm.DefineLabel();
@@ -1355,21 +1356,6 @@ public sealed partial class DosRuntime {
         asm.Ret();
         asm.MarkLabel(biosPixel);
       }
-      var nonPlanarClip = asm.DefineLabel();
-      asm.Cmp(Mem.Byte(asm.Lbl("rt_circle_mode12")), (Imm)0);
-      asm.Je(nonPlanarClip);
-      asm.Cmp(Reg.AX, 640);
-      asm.Jge(clipped);
-      asm.Cmp(Reg.BX, 480);
-      asm.Jge(clipped);
-      asm.Mov(Reg.DX, Mem.Word(asm.Lbl("rt_gcolor")));
-      asm.Call(this.Pset);
-      asm.Ret();
-      asm.MarkLabel(nonPlanarClip);
-      asm.Cmp(Reg.AX, 320);
-      asm.Jge(clipped);
-      asm.Cmp(Reg.BX, 200);
-      asm.Jge(clipped);
       asm.Mov(Reg.DX, Mem.Word(asm.Lbl("rt_gcolor")));
       asm.Call(this.Pset);
       asm.MarkLabel(clipped);

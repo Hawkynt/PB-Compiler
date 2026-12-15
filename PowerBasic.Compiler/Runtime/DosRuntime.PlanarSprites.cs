@@ -14,6 +14,12 @@ public sealed partial class DosRuntime {
     asm.Jl(invalid);
     asm.Cmp(Mem.Word(asm.Lbl("rt_gby2")), Reg.DX);
     asm.Jge(invalid);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gbx1")));
+    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_gby1")));
+    EmitViewportBoundsCheck(asm, invalid);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gbx2")));
+    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_gby2")));
+    EmitViewportBoundsCheck(asm, invalid);
   }
 
   private static void EmitValidatePutBounds(Assembler asm, Label invalid) {
@@ -38,6 +44,14 @@ public sealed partial class DosRuntime {
     asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gph")));
     asm.Cmp(Reg.AX, Reg.DX);
     asm.Ja(invalid);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gx1")));
+    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_gy1")));
+    EmitViewportBoundsCheck(asm, invalid);
+    asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gpw")));
+    asm.Dec(Reg.AX);
+    asm.Add(Reg.BX, Mem.Word(asm.Lbl("rt_gph")));
+    asm.Dec(Reg.BX);
+    EmitViewportBoundsCheck(asm, invalid);
   }
 
   /// <summary>

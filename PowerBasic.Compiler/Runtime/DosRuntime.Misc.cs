@@ -377,6 +377,7 @@ public sealed partial class DosRuntime {
     this.EmitSetPixel(asm);
     EmitPackedPixelWriter(asm);
     this.EmitReadPixel(asm);
+    this.EmitViewport(asm);
   }
 
   private void EmitMiscProcedures2(Assembler asm) {
@@ -457,6 +458,7 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_fgcolor")), Reg.AX);
 
       asm.MarkLabel(done);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
       asm.Pop(Reg.SI);
       asm.Pop(Reg.DX);
       asm.Pop(Reg.BX);

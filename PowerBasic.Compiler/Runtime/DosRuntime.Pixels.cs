@@ -97,7 +97,12 @@ public sealed partial class DosRuntime {
     asm.Jae(outside);
   }
 
-  private static void EmitPackedModeBranch(Assembler asm, Label packed) {
+  private static void EmitPackedModeBranch(Assembler asm, Label packed, bool isPhysical = false) {
+    var skip = asm.DefineLabel();
+    if (!isPhysical) {
+      asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+      asm.Jne(skip);
+    }
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
     asm.Mov(Reg.AH, (Imm)0x0F);
@@ -106,10 +111,14 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
     asm.Je(packed);
+    asm.MarkLabel(skip);
   }
 
   /// <summary>Checks the active BIOS mode while preserving the caller's coordinates.</summary>
   private static void EmitPlanarModeBranch(Assembler asm, Label planar) {
+    var skip = asm.DefineLabel();
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Jne(skip);
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
     asm.Mov(Reg.AH, (Imm)0x0F);
@@ -118,6 +127,7 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
     asm.Je(planar);
+    asm.MarkLabel(skip);
   }
 
   /// <summary>
@@ -130,6 +140,9 @@ public sealed partial class DosRuntime {
   /// </summary>
   private static void EmitCertifiedPlanarBranch(Assembler asm, Label planar) {
     var noPlanar = asm.DefineLabel();
+    var skip = asm.DefineLabel();
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Jne(skip);
 
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
@@ -193,6 +206,7 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.DX);
     asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
+    asm.MarkLabel(skip);
   }
 
   private static void EmitPackedPixelWriter(Assembler asm) {
@@ -213,11 +227,25 @@ public sealed partial class DosRuntime {
 
   private void EmitSetPixel(Assembler asm) {
     this.Pset = asm.MarkLabel("rt_pset"); // AX=x, BX=y, DL=color; retain the caller's coordinates.
+    var physical = asm.DefineLabel();
+    var clipped = asm.DefineLabel();
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Je(physical);
+    EmitViewportBoundsCheck(asm, clipped);
+    asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
+    EmitViewportTranslation(asm);
+    asm.Call(physical);
+    asm.Pop(Reg.BX);
+    asm.Pop(Reg.AX);
+    asm.MarkLabel(clipped);
+    asm.Ret();
+    asm.MarkLabel(physical);
     var packed = asm.DefineLabel();
     var planar = this.EnableTargetOptimizations ? asm.DefineLabel() : null;
     var bios = asm.DefineLabel();
     var outside = asm.DefineLabel();
-    EmitPackedModeBranch(asm, packed);
+    EmitPackedModeBranch(asm, packed, isPhysical: true);
     if (planar is not null) {
       asm.Cmp(Reg.AX, (Imm)0);
       asm.Jl(bios);
@@ -277,13 +305,28 @@ public sealed partial class DosRuntime {
 
   private void EmitReadPixel(Assembler asm) {
     this.Point = asm.MarkLabel("rt_point"); // AX=x, BX=y -> DX:AX=color.
+    var physical = asm.DefineLabel();
+    var clipped = asm.DefineLabel();
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Je(physical);
+    EmitViewportBoundsCheck(asm, clipped);
+    asm.Push(Reg.BX);
+    EmitViewportTranslation(asm);
+    asm.Call(physical);
+    asm.Pop(Reg.BX);
+    asm.Ret();
+    asm.MarkLabel(clipped);
+    asm.Mov(Reg.AX, (Imm)0xFFFF);
+    asm.Mov(Reg.DX, (Imm)0xFFFF);
+    asm.Ret();
+    asm.MarkLabel(physical);
     var packed = asm.DefineLabel();
     // This entry may also be called by PAINT after it has already certified
     // the VGA addressing configuration for its entire bounded flood fill.
     var planar = this.EnableTargetOptimizations ? asm.Lbl("rt_point_planar_certified") : null;
     var bios = asm.DefineLabel();
     var outside = asm.DefineLabel();
-    EmitPackedModeBranch(asm, packed);
+    EmitPackedModeBranch(asm, packed, isPhysical: true);
     if (planar is not null) {
       asm.Cmp(Reg.AX, (Imm)0);
       asm.Jl(bios);
