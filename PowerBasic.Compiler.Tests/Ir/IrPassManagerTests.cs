@@ -205,7 +205,7 @@ public sealed class IrPassManagerTests {
       "aggregate-sroa", "storagenarrow2", "mem2reg2", "storagenarrow-ssa2", "strcow",
       "ownership-elision", "fpsimplify", "reassociate", "fpfast", "eqsat", "verified-arith",
       "polynomial", "demote", "ivsimplify", "phicong", "gvn", "memopt", "dse",
-      "interchange", "licm", "reciprocal-reuse", "unswitch", "loopversion", "dce",
+      "interchange", "skew", "licm", "reciprocal-reuse", "unswitch", "loopversion", "dce",
       "allocsink", "closed-form", "deadloop", "ifconv", "simplifycfg", "tailrec", "console-setters", "switchform",
     };
 
@@ -233,6 +233,8 @@ public sealed class IrPassManagerTests {
         Is.EqualTo(IrMiddleEndPhase.ArithmeticSimplification));
       Assert.That(functionPlan.Single(pass => pass.Name == "dse").Phase,
         Is.EqualTo(IrMiddleEndPhase.MemoryOptimization));
+      Assert.That(functionPlan.Single(pass => pass.Name == "skew").Phase,
+        Is.EqualTo(IrMiddleEndPhase.LoopOptimization));
       Assert.That(functionPlan.Single(pass => pass.Name == "licm").Phase,
         Is.EqualTo(IrMiddleEndPhase.LoopOptimization));
       Assert.That(functionPlan.Single(pass => pass.Name == "switchform").Phase,
