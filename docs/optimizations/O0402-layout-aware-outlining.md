@@ -2,10 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (standalone DOS SPEED; supplied layout on other targets) |
 | **Stage** | Whole-program |
-| **Source** | [`LayoutAwareOutlining`](../../PowerBasic.Compiler/Ir/Passes/LayoutAwareOutlining.cs), [`ColdCodeOutlining`](../../PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs) |
-| **Tests** | [`LayoutAwareOutliningTests`](../../PowerBasic.Compiler.Tests/Ir/LayoutAwareOutliningTests.cs) |
+| **Source** | [`LayoutAwareOutlining`](../../PowerBasic.Compiler/Ir/Passes/LayoutAwareOutlining.cs), [`ColdCodeOutlining`](../../PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs), [`CodeGenerator.LayoutOutlining`](../../PowerBasic.Compiler/CodeGen/CodeGenerator.LayoutOutlining.cs), [`TargetCost`](../../PowerBasic.Compiler/CodeGen/TargetCost.cs) |
+| **Verified by** | [`LayoutAwareOutliningTests`](../../PowerBasic.Compiler.Tests/Ir/LayoutAwareOutliningTests.cs), [`BackendLayoutAwareOutliningTests`](../../PowerBasic.Compiler.Tests/Backend/BackendLayoutAwareOutliningTests.cs) |
+| **Gate** | `pbc` standalone DOS executable/COM, `$OPTIMIZE SPEED`, optimizer enabled and 486+; explicit `CodeGenerator.CompileLayoutAwareDos` for library callers |
 | **Related** | [O0275](O0275-cold-code-outlining.md), [O0400](O0400-page-boundary-outlining.md), [O0401](O0401-layout-aware-inlining.md) |
 
 ## The idea
@@ -107,12 +108,40 @@ describes the instruction-cache motivation for moving cold blocks out of hot
 functions. The PB implementation uses its existing extraction mechanism;
 no LLVM implementation code is reused.
 
-## Implementation status
+## Implementation
 
-The fit predicate and its integration with the existing safe extraction pass
-are implemented for consumers supplying current layout predictions. Ordinary
-O0275 behavior is unchanged. The production compiler does not yet supply
-those predictions: the final byte layout is produced after the SSA extraction
-stage and there is no feedback from that stage to this pass. O0402 therefore
-remains planned until a production consumer and end-to-end verification are
-in place.
+`LayoutAwareOutlining.Run` supplies the target-neutral decision to consumers
+with a known byte span and boundary. It uses exactly the O0275 extraction
+and legality checks. For an unknown load phase the possible entry offsets
+are an arithmetic progression: if the load alignment divides the boundary,
+a span fits in all phases precisely when its length is at most the load
+alignment minus the entry residue. No overflowing end-address addition or
+IR-instruction-to-byte conversion is needed.
+
+`CodeGenerator.CompileLayoutAwareDos` is used by the standalone DOS command
+line, including listings. It defers static O0275 while building its baseline,
+collects eligible region identities from the final SSA, and builds an
+independent image for each proposed extraction. Final assembler labels
+measure the caller after frame emission, scheduling and relaxation. A helper
+must actually survive routing and emission. Each accepted trial becomes
+the next baseline; the earlier accepted callers must still fit in the
+new image. A failed trial cannot invalidate the previous artifact. The
+budget is eight candidate/placement trials per artifact.
+
+For a short enough source caller whose entry shifted during relaxation, a
+single measured padding retry may recover the fit. Padding is inserted before
+the callable entry, and its final address is checked again. It is not a
+substitute for extraction when the original size already fit the boundary
+at an aligned address.
+
+Real-mode DOS has no pages and every valid standalone image is already
+restricted to one near segment. The native consumer therefore uses the
+instruction-cache objective; the generic measured-span API also covers page
+and segment boundaries for consumers supplying those facts. Hosted writers,
+linked units, older CPUs and optimizer-off/SIZE builds do not guess a
+placement and retain O0275's established behavior.
+
+The native tests execute both sides of a candidate and inspect the final
+measured caller; all advertised dialects in both optimizer modes also check
+that a target without geometry produces exactly the established artifact.
+Full historical-oracle verification remains the repository's slow gate.
