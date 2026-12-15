@@ -31,3 +31,32 @@ END SUB
   ([O0130](O0130-trip-count-versioning.md),
   [O0152](O0152-vector-alias-versioning.md)) — one guard block, several
   conditions.
+
+## Contract
+
+- **Must:** for an existing SPEED-eligible near 16-bit packed array kernel on
+  SSE2, AVX2 or AVX-512, dispatch once on the alignment of all three starting
+  addresses, before accessing memory. Aligned vectors use aligned moves;
+  the fallback uses unaligned moves (including a separate SSE2 right-hand load
+  so legacy packed arithmetic never receives an unaligned memory operand).
+- **Must:** test linear addresses, not just offsets, for widths above the
+  DOS paragraph alignment (16 bytes). Both paths process only whole vectors
+  and share the existing scalar remainder and overflow-preflight semantics.
+- **Should:** use existing IR alignment facts to bypass the dynamic dispatch
+  for a proven 16-byte-aligned ordinary call. A near offset alone cannot
+  prove alignment above 16 bytes.
+- **Could:** share further guards with future trip-count and alias versioning.
+- **Won't:** expand loop eligibility to arbitrary BYREF aliasing, introduce
+  padding/overreads, or duplicate caller loops. MMX needs no distinct aligned
+  move; it and targets without SIMD retain their existing code.
+
+Given an eligible loop and unknown alignment, when compiling for SSE2 or wider,
+then both aligned and unaligned paths are emitted with one dispatch per call.
+Given any misaligned operand, when the fallback executes, then the result and
+scalar tail are identical to the original loop. Given a non-SPEED target or a
+target without distinct aligned instructions, then no alignment dispatch is added.
+
+Reference: Intel 64 and IA-32 Architectures Software Developer's Manual,
+Volumes 1 and 2 (aligned/unaligned SIMD moves, legacy SSE memory operands,
+and real-address mode segmentation). Existing assembler encoders are reused;
+no third-party implementation code is imported.
