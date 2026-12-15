@@ -60,6 +60,65 @@ public sealed class CBackendTests {
         yield return Path.GetFileName(file);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pipeline_GivenPartialFinalChunk_WhenExecutedAsC_ThenMatchesSequentialOracle(bool openMp) {
+    var compiler = openMp ? Locate("gcc") : _cc;
+    Assume.That(compiler, Is.Not.Null, "no suitable C compiler on PATH");
+    const int trips = 2051;
+    var baseline = ParallelLoopVersioningTests.CreatePipelineFixture(trips);
+    var optimized = ParallelLoopVersioningTests.CreatePipelineFixture(trips);
+    Assert.That(PipelineParallelization.Run(optimized), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(optimized), Is.Empty);
+    var driver = """
+      #include <stdio.h>
+      #ifdef _OPENMP
+      #include <omp.h>
+      #endif
+      extern int32_t rt_parallel_should_run(int64_t);
+      int main(void) {
+        #ifdef _OPENMP
+        omp_set_dynamic(0);
+        omp_set_num_threads(3);
+        if (!rt_parallel_should_run(2051)) return 2;
+        #else
+        if (rt_parallel_should_run(2051)) return 2;
+        #endif
+        for (int i = 0; i < 2059; ++i) {
+          source[i] = (int8_t)(i % 256 - 128);
+          destination[i] = 17;
+        }
+        f();
+        for (int i = 0; i < 2059; ++i) {
+          int8_t expected = i < 2051 ? (int8_t)(source[i] ^ 90) : 17;
+          if (destination[i] != expected) return 1;
+          printf("%d\n", (int)destination[i]);
+        }
+        return 0;
+      }
+      """;
+    var work = Directory.CreateTempSubdirectory("pbc-pipeline-").FullName;
+    try {
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var flags = openMp ? "-fopenmp" : "";
+      string Execute(IrModule module, string name) {
+        var source = Path.Combine(work, name + ".c");
+        var executable = Path.Combine(work, name + ".exe");
+        File.WriteAllText(source, CEmitter.Emit(module) + driver);
+        var build = Run(compiler!,
+          $"-std=c99 -O2 {flags} -I \"{runtime}\" -o \"{executable}\" \"{source}\" " +
+          $"\"{Path.Combine(runtime, "pbc_parallel.c")}\"", work, null);
+        Assert.That(build.ExitCode, Is.Zero, build.Output);
+        var run = Run(executable, "", work, null);
+        Assert.That(run.ExitCode, Is.Zero, run.Output);
+        return run.Output;
+      }
+      Assert.That(Execute(optimized, "pipeline"), Is.EqualTo(Execute(baseline, "sequential")));
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCase(32)]
   [TestCase(64)]
   public void Emit_GivenFloatingNegation_WhenExecutedAsC_ThenChangesOnlyTheSignBit(int width) {

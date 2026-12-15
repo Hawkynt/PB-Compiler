@@ -157,6 +157,8 @@ public sealed class ParallelLoopVersioningTests {
     Assert.That(emitted, Does.Match(@"call void \(i64, i64, i64, \.\.\.\) @rt_parallel_for\(i64 0, i64 1, i64 2048, ptr @pb_parallel_body_0\)"));
   }
 
+  internal static IrModule CreatePipelineFixture(int trips) => CreateLoop(trips: trips, transform: true).Module;
+
   [Test]
   public void Pipeline_GivenIndependentTransform_ThenOutlinesThreeStagesAndRetainsFallback() {
     var fixture = CreateLoop(trips: 2051, transform: true);

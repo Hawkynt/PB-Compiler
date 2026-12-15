@@ -81,4 +81,34 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Pipeline_GivenArrayTransform_WhenNative_ThenBothModesMatchSequentialOutput(Dialect dialect) {
+    const string source = """
+      10 DIM A%(1025)
+      20 DIM B%(1025)
+      30 FOR I% = 1 TO 1025
+      40 A%(I%) = I%
+      50 NEXT I%
+      60 FOR I% = 1 TO 1025
+      70 B%(I%) = A%(I%) + 1
+      80 NEXT I%
+      90 PRINT B%(1) + B%(1025)
+      100 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("1028"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
 }
