@@ -6,7 +6,7 @@
 | **Stage** | Scheduling / register allocation |
 | **Source** | `Backend/MachineScheduler.cs` (pressure-aware ready priority); `CodeGen/InlineAsmScheduler.cs` (dependency core); `Backend/LinearScanAllocator.cs`, `Backend/Spiller.cs` (call-local split and fallback) |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80386` or later |
-| **Verified by** | `MachineSchedulerTests`, `BackendSpillTests`, `BackendDialectDifferentialTests` |
+| **Verified by** | `MachineSchedulerTests`, `BackendSpillTests`, `BackendRegisterPressureTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0175](O0175-critical-path-scheduling.md), [O0058](O0058-386-register-allocation.md), [O0087](O0087-rematerialization.md) |
 | **Split into** | [O0264](O0264-live-range-splitting.md), [O0265](O0265-vector-lane-coalescing.md) |
 
