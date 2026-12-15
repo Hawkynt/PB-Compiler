@@ -67,30 +67,55 @@ public sealed class O0239ArrayZeroFillTests {
     var fail = asm.DefineLabel();
     asm.Mov(Reg.AX, Reg.CS);
     asm.Mov(Reg.DS, Reg.AX);
-    asm.Mov(Reg.ES, Reg.AX);
+    asm.Mov(Reg.AX, Reg.SS);
+    asm.Mov(Reg.ES, Reg.AX); // original ES differs from destination
+    asm.Mov(Reg.AX, Reg.CS);
     asm.Cld();
+    var dword = runtime.Target.Has32BitGeneralPurpose;
     if (allocate) {
       asm.Mov(Mem.Word(asm.Lbl("rt_arrseg")), Reg.AX);
       asm.Mov(Reg.AX, Imm.OffsetOf(buffer, 1));
       asm.Mov(Mem.Word(asm.Lbl("rt_arrtop")), Reg.AX);
-      asm.Mov(Reg.AX, size);
+      if (dword)
+        asm.Mov(Reg.EAX, 0x12340000 | size);
+      else
+        asm.Mov(Reg.AX, size);
       asm.Xor(Reg.DX, Reg.DX);
       asm.Call(asm.Lbl("rt_arr_alloc"));
       asm.Cmp(Reg.AX, Imm.OffsetOf(buffer, 1));
       asm.Jne(fail);
+      if (dword) {
+        asm.Mov(Reg.EDX, Reg.EAX);
+        asm.Shr(Reg.EDX, 16);
+        asm.Cmp(Reg.DX, 0x1234);
+        asm.Jne(fail);
+      }
     } else {
       asm.Mov(Reg.BX, Reg.DS);
       asm.Mov(Reg.DI, Imm.OffsetOf(buffer, 1));
       asm.Mov(Reg.CX, size);
-      asm.Mov(Reg.AX, 0x1200 | fill);
+      if (dword)
+        asm.Mov(Reg.EAX, 0x12341200 | fill);
+      else
+        asm.Mov(Reg.AX, 0x1200 | fill);
+      asm.Stc();
       asm.Call(asm.Lbl("rt_memset"));
-      asm.Cmp(Reg.AX, 0x1200 | fill);
+      asm.Jnc(fail);
+      if (dword) {
+        asm.Mov(Reg.EDX, 0x12341200 | fill);
+        asm.Cmp(Reg.EAX, Reg.EDX);
+      } else
+        asm.Cmp(Reg.AX, 0x1200 | fill);
       asm.Jne(fail);
       asm.Cmp(Reg.CX, 0);
       asm.Jne(fail);
       asm.Cmp(Reg.DI, Imm.OffsetOf(buffer, size + 1));
       asm.Jne(fail);
     }
+    asm.Mov(Reg.AX, Reg.ES);
+    asm.Mov(Reg.BX, Reg.SS);
+    asm.Cmp(Reg.AX, Reg.BX);
+    asm.Jne(fail);
     asm.Mov(Reg.AX, 0x4C00);
     asm.Int(0x21);
     asm.MarkLabel(fail);
