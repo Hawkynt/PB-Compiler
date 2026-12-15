@@ -55,3 +55,35 @@ NEXT
   differ by an ULP and leak into `PRINT` output.
 - Conversion insertion at every observation boundary, with the same
   formatting-equivalence argument [O0012](O0012-float-demotion.md) relies on.
+
+## Acceptance contract
+
+- **Must:** Given an SSA arithmetic chain rooted in exact integer conversions
+  or dyadic constants, when each intermediate is proven representable in its
+  original floating type and a signed LONG numerator, then replace its
+  arithmetic with scaled integer arithmetic and reconstruct the original
+  floating value at every external use.
+- **Must:** Given a simple counted-loop accumulator initialized and advanced
+  by exact dyadic constants, when its full trip count bounds every update,
+  then keep the recurrence in LONG and reconstruct the float for observations.
+- **Must:** Given an unknown range, potential rounding, overflow, negative
+  zero, unsupported divisor, hidden control flow or an unproved recurrence,
+  leave the original arithmetic unchanged.
+- **Should:** Preserve the original PRINT/STR$/store/return types and leave
+  the faithful legalization pipeline unchanged.
+- **Could:** Extend inference to additional CFG shapes and range facts.
+- **Won't:** Approximate decimal arithmetic, change rounding modes or add
+  runtime dependencies.
+
+### Exactness
+
+Use the representation `n * 2^-s` with integer numerator bounds. Align
+addition and subtraction to the larger scale; multiplication adds the scales;
+division by a positive integral power of two increases the scale. Require
+each scaled numerator to fit signed LONG and, for SINGLE, the conservative
+24-bit exact-integer interval. Restrict scale to 0..24, avoiding underflow.
+Reject negative zero literals and products that could produce negative zero.
+The observation conversion uses the original float type and an exact binary
+scale, rather than changing the formatting routine. See
+[NIST DLMF §3.1](https://dlmf.nist.gov/3.1) for binary floating-point precision.
+No external implementation code is used.
