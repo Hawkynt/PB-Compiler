@@ -149,4 +149,26 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+
+  [TestCase(0)]
+  [TestCase(3)]
+  [TestCase(4)]
+  [TestCase(7)]
+  [TestCase(8)]
+  [TestCase(9)]
+  [TestCase(103)]
+  public void Execute_GivenRuntimeTripCount_ThenEachVersionMatchesScalar(int count) {
+    string Source(string objective) => Loop($"$CPU 80586 MMX\n$OPTIMIZE {objective}", n: 103)
+      .Replace("DIM i%, s%", "DIM i%, s%, n%", StringComparison.Ordinal)
+      .Replace("FOR i% = 1 TO 103\n  c%(i%) = a%(i%) + b%(i%)",
+        $"n% = Opaque%({count})\nFOR i% = 1 TO n%\n  c%(i%) = a%(i%) + b%(i%)", StringComparison.Ordinal)
+      .Replace("NEXT\nFOR i% = 1 TO 103\n  s%", "NEXT\nPRINT i%\nFOR i% = 1 TO 103\n  s%",
+        StringComparison.Ordinal);
+    var optimized = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(optimized, 0x0F, 0xFD), Is.GreaterThan(0), "the runtime bound must still admit a packed version");
+    Assert.That(Count(scalar, 0x0F, 0xFD), Is.Zero);
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(optimized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
 }
