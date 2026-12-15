@@ -27,6 +27,55 @@ public sealed class TraceFormationTests {
     });
   }
 
+  [Test]
+  public void Join_GivenThreeIncomingTracesAndTwoExits_ThenEverySuccessorPhiIsRepaired() {
+    var c = new IrArgument(IrType.I1, 0, "c");
+    var d = new IrArgument(IrType.I1, 1, "d");
+    var fn = new IrFunction("f", IrType.I16, [c, d]);
+    var entry = fn.CreateBlock("entry");
+    var dispatch = fn.CreateBlock("dispatch");
+    var arms = new[] { fn.CreateBlock("a"), fn.CreateBlock("b"), fn.CreateBlock("c") };
+    var join = fn.CreateBlock("join");
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    entry.Append(new IrCondBr(c, arms[0], dispatch));
+    dispatch.Append(new IrCondBr(d, arms[1], arms[2]));
+    var input = join.AppendPhi(new IrPhi(IrType.I16));
+    for (var i = 0; i < arms.Length; ++i) {
+      arms[i].Append(new IrBr(join));
+      input.AddIncoming(new IrConstantInt(IrType.I16, i), arms[i]);
+    }
+    var cmp = join.Append(new IrCmp(IrCmpPred.Eq, input, new IrConstantInt(IrType.I16, 0)));
+    join.Append(new IrCondBr(cmp, yes, no));
+    foreach (var exit in new[] { yes, no }) {
+      var phi = exit.AppendPhi(new IrPhi(IrType.I16));
+      phi.AddIncoming(input, join);
+      exit.Append(new IrRet(phi));
+    }
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(TraceFormation.Run(fn, 1), Is.Zero, "two extra copies exceed the budget");
+    Assert.That(TraceFormation.Run(fn, 2), Is.EqualTo(1));
+    Assert.That(join.Parent, Is.Null);
+    for (var i = 0; i < arms.Length; ++i) {
+      Assert.That(arms[i].Terminator, Is.TypeOf<IrCondBr>());
+      foreach (var exit in new[] { yes, no })
+        Assert.That(((IrConstantInt)exit.Phis.Single().IncomingFrom(arms[i])!).Value, Is.EqualTo(i));
+    }
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Join_GivenAnAddressTakenTail_ThenItsIdentityIsPreserved() {
+    var (fn, _, _, join, _) = Diamond(false);
+    var entry = fn.Entry!;
+    entry.InsertBefore(new IrCast(IrCastOp.PtrToInt, new IrBlockAddress(join), IrType.I32), entry.Terminator!);
+
+    Assert.That(TraceFormation.Run(fn, 4), Is.Zero);
+    Assert.That(join.Parent, Is.SameAs(fn));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [TestCase(0, false)]
   [TestCase(1, false)]
   [TestCase(4, true)]
