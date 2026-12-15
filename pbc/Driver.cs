@@ -276,7 +276,7 @@ public static class Driver {
             stderr.WriteLine($"error: {error}");
           return 1;
         }
-        var listText = Listing.Render(Path.GetFileName(source), model, generator.DescribeImage(), listedUnit);
+        var listText = Listing.Render(Path.GetFileName(source), model, generator.DescribeImage(includeLayout: true), listedUnit);
         output ??= Path.ChangeExtension(source, ".LST");
         File.WriteAllText(output, listText);
         stdout.WriteLine($"{Path.GetFileName(output)}: {listText.Length} bytes");

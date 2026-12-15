@@ -18,6 +18,8 @@ public sealed partial class CodeGenerator {
   // (the data area begins where the code ends). Pure reporting, never affects output.
   private int _listingCodeLength;
   private int _listingDataLength;
+  private LinkedImage? _listingLinkedImage;
+  private PbuFile? _listingUnit;
 
   /// <summary>One procedure entry in a <see cref="ListingInfo"/>.</summary>
   public readonly record struct ListingProcedure(string Name, bool IsFunction, string Signature, int CodeOffset, bool IsExternal);
@@ -47,7 +49,10 @@ public sealed partial class CodeGenerator {
     PbuCpuFlags CpuFlags,
     IReadOnlyList<ListingProcedure> Procedures,
     IReadOnlyList<ListingSymbol> RuntimeLabels,
-    IReadOnlyList<ListingSymbol> DataSlots);
+    IReadOnlyList<ListingSymbol> DataSlots) {
+    public LinkedImage? Layout { get; init; }
+    public IReadOnlyDictionary<PostLinkBlockId, ulong>? BlockCounts { get; init; }
+  }
 
   /// <summary>
   /// Builds a <see cref="ListingInfo"/> from the just-emitted image. Call AFTER
@@ -55,8 +60,13 @@ public sealed partial class CodeGenerator {
   /// or <see cref="EmitUnit"/> - the procedure/data labels are bound to their final
   /// offsets only then. Pure reporting (read-only), so it never alters output.
   /// </summary>
-  public ListingInfo DescribeImage() {
-    var relocatable = this._asm.ToRelocatable();
+  public ListingInfo DescribeImage() => this.DescribeImage(includeLayout: false);
+
+  /// <summary>Optionally includes the final block map for whole-image reporting.</summary>
+  public ListingInfo DescribeImage(bool includeLayout) {
+    var relocatable = includeLayout && this._listingLinkedImage == null && this._listingUnit == null
+      ? this._asm.ToPostLinkRelocatable()
+      : this._asm.ToRelocatable();
     var bound = relocatable.BoundLabels;
 
     var procedures = this._procLabels
@@ -92,7 +102,28 @@ public sealed partial class CodeGenerator {
       : 0;
 
     var codeLength = this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length;
-    return new ListingInfo(codeLength, this._listingDataLength, bssSize, this.CpuRequirementFlags(), procedures, runtimeLabels, dataSlots);
+    var info = new ListingInfo(codeLength, this._listingDataLength, bssSize, this.CpuRequirementFlags(),
+      procedures, runtimeLabels, dataSlots);
+    if (!includeLayout)
+      return info;
+    var layout = this._listingLinkedImage ?? this.DescribeUnlinkedLayout(relocatable, codeLength);
+    return info with {
+      Layout = layout,
+      BlockCounts = this.PostLinkProfile?.BlockCounts.ToDictionary(pair => pair.Key, pair => pair.Value),
+    };
+  }
+
+  private LinkedImage DescribeUnlinkedLayout(RelocatableImage image, int codeLength) {
+    var unit = this._listingUnit;
+    if (unit == null) {
+      unit = new PbuFile { Name = "MAIN", Code = image.Image };
+      this.PopulatePostLinkMetadata(unit, image, Math.Min(codeLength, image.Image.Length));
+    }
+    return new(unit.Code, unit.Data, unit.BssSize, [], new Dictionary<string, uint>()) {
+      Fragments = unit.Fragments.Select(fragment => new LinkedFragment(unit.Name, fragment.Function,
+        fragment.BlockId, fragment.Offset, fragment.Length, fragment.Successors))
+        .OrderBy(fragment => fragment.Offset).ToArray(),
+    };
   }
 
   /// <summary>The unit-style CPU/feature requirement flags derived from $CPU (listing/header reporting).</summary>
@@ -182,6 +213,7 @@ public sealed partial class CodeGenerator {
     this.PopulatePostLinkMetadata(unit, relocatable, codeLength);
     unit.Code = relocatable.Image[..codeLength];
     unit.Data = relocatable.Image[codeLength..];
+    this._listingUnit = unit;
     return unit;
   }
 
@@ -227,6 +259,7 @@ public sealed partial class CodeGenerator {
         return [];
       }
       this._linkedSegmentSites = linked.SegmentRelocationSites;
+      this._listingLinkedImage = linked;
       return [.. linked.Code, .. linked.Data];
     } catch (LinkException e) {
       this.Errors.Add(new(default, $"link: {e.Message}"));
