@@ -54,3 +54,44 @@ One byte load per iteration.
   ([O0174](O0174-target-cost-models.md)).
 - The packed consumption path: without
   [O0153](O0153-swar-arithmetic.md) or SIMD there is usually nothing to gain.
+
+## Implementation contract
+
+- **Must:** On the optimized native x86 SPEED path with 386 dword registers,
+  combine four consecutive byte lanes or two consecutive word lanes in a
+  straight-line unrolled body into a dword load per source and a dword store.
+  Copy and lane-wise AND/OR/XOR need no extraction or cross-lane carry.
+- **Must:** Prove every lane belongs to a bounded, ordinary, non-escaping
+  allocation or global; each stream advances by exactly its element width.
+  Reject shifted overlapping source/destination ranges, external scalar uses,
+  intervening effects, device accesses, far pointers and opaque addresses.
+  An exactly in-place stream is legal. Never read an incomplete packet.
+- **Must:** Leave disabled optimization, non-SPEED objectives, older CPUs,
+  arithmetic with cross-lane carry, and unproven patterns unchanged.
+- **Should:** Reuse pointer identity, escape analysis and native register
+  selection; do not introduce a runtime helper or an extraction sequence.
+- **Could:** Extend to SIMD-width packets and packed reductions later.
+- **Won't:** Speculatively overread, change fault order, or widen volatile I/O.
+
+### Observable scenarios
+
+Given consecutive private byte or word copy/bitwise lanes, when the native
+SPEED pass runs on a 386 or later, then each full packet has one dword
+load per source and one dword store, and the result bytes are unchanged.
+Given a tail, a gap, overlap, an intervening call, an escaped object, an
+external scalar use or an unsupported operation, when the pass runs, then
+the unsafe packet is left scalar. Given the same code with optimization off,
+then the native pipeline does not run this pass.
+
+The original string sum above motivates packed reductions; it is not a
+license to widen a string-runtime call or to extract four scalar lanes.
+Such reductions require their own lane/carry and string-bounds proof.
+Ordinary x86 near-memory accesses need no extra alignment guard on the DOS
+target (unaligned dwords are legal); the exact packet footprint must still
+fit the original object.
+
+Reference material: [LLVM vectorizers](https://llvm.org/docs/Vectorizers.html)
+for the distinction between loop widening and straight-line packing;
+[80386 operand-size rules](https://pdos.lcs.mit.edu/6.828/2016/readings/i386/s16_02.htm).
+The implementation is original and uses the existing LGPL repository
+infrastructure, not third-party source.
