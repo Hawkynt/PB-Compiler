@@ -141,7 +141,7 @@ public sealed class MachineEmitter {
   /// be both wrong and unreachable.
   /// </param>
   /// <param name="alignLoops">
-  /// NOP-pads backward-edge targets to a 16-byte boundary. The target cost model enables this only
+  /// NOP-pads eligible backward-edge targets to a 16-byte boundary. The target cost model enables this only
   /// for the 486+ SPEED objective; placing the pad before the label means it runs on entry, not on
   /// each back-edge.
   /// </param>
@@ -262,7 +262,7 @@ public sealed class MachineEmitter {
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
     foreach (var block in function.Blocks) {
-      if (loopHeaders?.Contains(block.Label) == true)
+      if (!block.SkipLoopAlignment && loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
       asm.MarkLabel(emitter._labels[block.Label]);
       foreach (var instr in block.Instructions)

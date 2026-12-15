@@ -238,8 +238,10 @@ public sealed partial class InstructionSelector {
 
     var mblocks = new Dictionary<string, MBlock>();
     var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
+    var coldHeaders = this._target is { Optimize: true, OptimizeSpeed: true, Cpu486OrLater: true }
+      ? FindColdLoopHeaders(fn) : null;
     foreach (var block in SelectionOrder(fn)) {
-      var mblock = new MBlock(block.Label);
+      var mblock = new MBlock(block.Label) { SkipLoopAlignment = coldHeaders?.Contains(block) == true };
       this._function.Blocks.Add(mblock);
       this._current = mblock;
       var folded = FoldedCompare(block);
@@ -320,6 +322,16 @@ public sealed partial class InstructionSelector {
     return reachable.Count == fn.Blocks.Count
       ? dominators.ReversePostorder
       : [.. dominators.ReversePostorder, .. fn.Blocks.Where(b => !reachable.Contains(b))];
+  }
+
+  // A missing count is not evidence that a dynamic loop is cold. Only a proved short
+  // canonical header test overrides the existing O0231 layout policy.
+  private static HashSet<IrBasicBlock> FindColdLoopHeaders(IrFunction function) {
+    var analyses = new IrAnalysisManager(function);
+    var loops = analyses.Get(IrAnalyses.Loops);
+    var evolution = analyses.Get(IrAnalyses.ScalarEvolution);
+    return loops.Loops.Where(loop => evolution.ExactTripCount(loop) is >= 0 and < 8)
+      .Select(loop => loop.Header).ToHashSet();
   }
 
   /// <summary>

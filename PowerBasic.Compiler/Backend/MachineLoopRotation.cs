@@ -38,6 +38,11 @@ public static class MachineLoopRotation {
           || targets.Count(target => Reaches(blocks, target, latch.Label, header.Label)) != 1)
         continue;
 
+      // The repeated target moves from the original guard to the body entry.
+      if (header.SkipLoopAlignment) {
+        var body = targets.Single(target => Reaches(blocks, target, latch.Label, header.Label));
+        blocks[body].SkipLoopAlignment = true;
+      }
       DuplicateGuard(function, header, latch, guard);
       ++changed;
     }
