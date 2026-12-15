@@ -131,6 +131,23 @@ public sealed class ScatterStoresTests {
     Assert.That(Run(fast), Is.EqualTo(Run(scalar)));
   }
 
+  [TestCase("increasing")]
+  [TestCase("duplicate")]
+  [TestCase("descending")]
+  public void Execute_GivenEarlyScatterPrefixAndScalarOptimization_ThenResultMatchesOriginal(string indices) {
+    var module = Loop(35, indices);
+    IrMiddleEndPipeline.RunHostedModule(module, optimize: true, optimizeForSpeed: true,
+      prepareScatterStores: true);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var optimized = Compile(module, X86Machine.Amd64);
+    Assert.That(HasScatter(optimized), Is.True, "the native prefix must survive scalar optimization");
+    Assume.That(OperatingSystem.IsLinux() && Environment.Is64BitProcess, "native x64 Linux executables");
+    if (indices == "increasing")
+      Assume.That(Avx512F.IsSupported, "actual AVX-512F hardware and OS state required for the fast path");
+    var scalar = Compile(Loop(35, indices), X86Machine.Amd64, optimize: false);
+    Assert.That(Run(optimized), Is.EqualTo(Run(scalar)));
+  }
+
   [TestCase("x86-32")]
   [TestCase("x64")]
   public void Compile_GivenBasicLongScatter_ThenCpuAndOptimizationSelectTheFastPath(string machine) {

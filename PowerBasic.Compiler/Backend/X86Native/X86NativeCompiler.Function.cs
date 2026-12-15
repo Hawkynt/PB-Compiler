@@ -1523,7 +1523,8 @@ public static partial class X86NativeCompiler {
         if (arguments is not [var indices, var source, var destination,
               IrConstantInt { Value: var start }, IrConstantInt { Value: var trips },
               IrConstantInt { Value: var capacity }]
-            || start < 0 || trips < 32 || start + trips > int.MaxValue / 4
+            || start < 0 || start > int.MaxValue / 4
+            || trips < 32 || trips > int.MaxValue / 4 - start
             || capacity < trips || capacity > int.MaxValue / 4)
           throw Decline("invalid native scatter prefix");
         if (module._scatter)
