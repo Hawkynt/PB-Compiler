@@ -34,11 +34,17 @@ public static class MachineScheduler {
       MachineCombiner.Run(function, target);
       SuperoptimizedPeepholes.Run(function);
     }
-    foreach (var block in function.Blocks)
-      ScheduleBlock(block);
+    var intervals = target.Optimize && target.OptimizeSpeed && target.Cpu386OrLater
+      ? LivenessAnalysis.Compute(function)
+      : null;
+    var offset = 0;
+    foreach (var block in function.Blocks) {
+      ScheduleBlock(block, intervals, offset);
+      offset += block.Instructions.Count;
+    }
   }
 
-  private static void ScheduleBlock(MBlock block) {
+  private static void ScheduleBlock(MBlock block, IReadOnlyList<LivenessAnalysis.LiveInterval>? intervals, int offset) {
     var instrs = block.Instructions;
     var n = instrs.Count;
     while (n > 0 && instrs[n - 1].IsTerminator)
@@ -56,8 +62,25 @@ public static class MachineScheduler {
       i => instrs[i].Effect.ReadsMemory || instrs[i].Effect.WritesMemory);
     if (order == null)
       return;
-    if (CostsRegisters(keys, order))
-      return;
+    if (intervals is null) {
+      if (CostsRegisters(keys, order))
+        return;
+    } else {
+      var mentions = keys.Select(key => key.Reads.Concat(key.Writes).Where(v => v >= 0).Distinct().ToArray()).ToArray();
+      var incoming = intervals.Where(v => v.Start < offset && v.End >= offset).Select(v => v.VirtualId).ToArray();
+      var outgoing = intervals.Where(v => v.Start < offset + n && v.End >= offset + n)
+        .Select(v => v.VirtualId).ToHashSet();
+      var budget = Math.Max(_registerFile, MeasurePressure(mentions, incoming, outgoing, Enumerable.Range(0, n)));
+      if (MeasurePressure(mentions, incoming, outgoing, order) > budget) {
+        var pressure = new PressureTracker(mentions, incoming, outgoing);
+        order = InlineAsmScheduler.ScheduleByDependency(n,
+          (a, b) => Conflicts(instrs[a], ordering[a], instrs[b], ordering[b]),
+          i => instrs[i].Effect.ReadsMemory || instrs[i].Effect.WritesMemory,
+          i => Math.Max(0, pressure.At(i) - budget), pressure.Issue);
+        if (order is null || MeasurePressure(mentions, incoming, outgoing, order) > budget)
+          return;
+      }
+    }
 
     var scheduled = new List<MInstr>(instrs.Count);
     foreach (var idx in order)
@@ -66,6 +89,50 @@ public static class MachineScheduler {
       scheduled.Add(instrs[i]);
     instrs.Clear();
     instrs.AddRange(scheduled);
+  }
+
+  private static int MeasurePressure(int[][] mentions, int[] incoming, HashSet<int> outgoing,
+      IEnumerable<int> order) {
+    var tracker = new PressureTracker(mentions, incoming, outgoing);
+    var peak = 0;
+    foreach (var index in order) {
+      peak = Math.Max(peak, tracker.At(index));
+      tracker.Issue(index);
+    }
+    return peak;
+  }
+
+  /// <summary>Inclusive live hulls, as used by linear scan, across a scheduling window.</summary>
+  private sealed class PressureTracker {
+    private readonly int[][] _mentions;
+    private readonly HashSet<int> _outgoing;
+    private readonly HashSet<int> _live;
+    private readonly Dictionary<int, int> _remaining = [];
+
+    public PressureTracker(int[][] mentions, int[] incoming, HashSet<int> outgoing) {
+      this._mentions = mentions;
+      this._outgoing = outgoing;
+      this._live = new(incoming);
+      foreach (var values in mentions)
+        foreach (var value in values)
+          this._remaining[value] = this._remaining.GetValueOrDefault(value) + 1;
+    }
+
+    public int At(int index) {
+      var count = this._live.Count;
+      foreach (var value in this._mentions[index])
+        if (!this._live.Contains(value))
+          ++count;
+      return count;
+    }
+
+    public void Issue(int index) {
+      foreach (var value in this._mentions[index])
+        if (--this._remaining[value] == 0 && !this._outgoing.Contains(value))
+          this._live.Remove(value);
+        else
+          this._live.Add(value);
+    }
   }
 
   /// <summary>
