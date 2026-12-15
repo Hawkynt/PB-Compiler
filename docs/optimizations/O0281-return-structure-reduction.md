@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — hidden-result-buffer regions that no known caller observes are no longer stored; multi-register returns remain O0282 |
+| **Status** | ✅ Implemented — closed-caller hidden-result-buffer reduction for PB36 records and tuples; multi-register returns remain O0282 |
 | **Stage** | Whole-program |
 | **Source** | `Ir/Passes/ReturnStructureReduction.cs`, `Ir/IrLowering.cs`, `CodeGen/CodeGenerator.Backend.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/ReturnStructureReductionTests.cs`, `ReturnStructureReductionPipelineTests.cs`, `ReturnStructureReductionSourceTests.cs` |
@@ -51,7 +51,8 @@ side effects unobservable.
 The pass applies only when the module can prove the complete observation set:
 
 - the module owns every procedure's callers; separate compilation, unknown indirect calls,
-  far-entry targets and inline assembly anywhere prevent an incomplete caller census;
+  and inline assembly anywhere prevent an incomplete caller census; far-entry targets
+  are excluded individually;
 - the candidate is a defined `void` function with a trailing pointer parameter
   named `$sret`;
 - every use of that function is a direct call from a function still present in
@@ -69,6 +70,9 @@ The pass applies only when the module can prove the complete observation set:
 Caller reads are unioned across all call sites. A region read by any caller —
 or read internally by the callee — remains live. Region overlap is treated as
 observation, so a narrower load overlapping a wider store keeps that store.
+
+The native executable route establishes caller ownership; other IR consumers must
+explicitly establish the same ownership contract before enabling this pass.
 
 ## Pipeline placement
 
