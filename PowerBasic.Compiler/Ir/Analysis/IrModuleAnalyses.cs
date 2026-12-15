@@ -11,6 +11,10 @@ public static class IrModuleAnalyses {
     static (module, analyses) =>
       global::PowerBasic.Compiler.Ir.Passes.FunctionSummaries.Compute(module, analyses.Get(CallGraph)));
 
+  /// <summary>O0260 — per-parameter and procedure-local reference capture facts.</summary>
+  public static readonly IrModuleAnalysisKey<IrEscapeAnalysis> Escape = new(
+    "escape", static (module, _) => IrEscapeAnalysis.Compute(module));
+
   public static readonly IrModuleAnalysisKey<IrWholeProgramReachability> Reachability = new(
     "whole-program-reachability",
     static (module, analyses) => IrWholeProgramReachability.Build(module, analyses.Get(CallGraph)));
