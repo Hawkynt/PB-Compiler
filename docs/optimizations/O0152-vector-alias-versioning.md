@@ -127,3 +127,10 @@ still excluded.
 - Only invariant values already available at the entry edge may be used to
   reconstruct the first offset. No descriptor loads are speculatively hoisted
   across stores, calls, checks or other observable operations.
+
+DOS procedure array arguments are valid caller-owned descriptors at entry.
+Their existing private descriptor snapshot must be established before control
+flow (after any stack probe), not lazily on the first syntactic access inside
+a loop. Redimensioning and forwarded-call readback continue to update the
+private cells. The runtime unroller must not consume promising signed-word
+elementwise SIMD candidates before the late vectorizer can see them.
