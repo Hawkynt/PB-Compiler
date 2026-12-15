@@ -130,7 +130,10 @@ public sealed class IrRangeAnalysis {
     ArgumentNullException.ThrowIfNull(block);
     if (!cmp.Lhs.Type.IsInteger || !cmp.Rhs.Type.IsInteger)
       return null;                                   // a float compare has NaN, which no interval models
-    return DecideFrom(cmp.Pred, this.Refined(cmp.Lhs, block, _REFINE_DEPTH), this.Refined(cmp.Rhs, block, _REFINE_DEPTH));
+    var left = this.Refined(cmp.Lhs, block, _REFINE_DEPTH);
+    var right = this.Refined(cmp.Rhs, block, _REFINE_DEPTH);
+    return CanCompare(cmp.Pred, cmp.Lhs.Type, left, cmp.Rhs.Type, right)
+      ? DecideFrom(cmp.Pred, left, right) : null;
   }
 
   /// <summary>
@@ -437,11 +440,10 @@ public sealed class IrRangeAnalysis {
       if (!this.HoldsAt(from, block))
         continue;
       var other = this.Global(against);
-      // an unsigned predicate says nothing usable about a range that may be negative: read unsigned,
-      // such a range is two intervals, not one
-      if (IsUnsigned(pred) && (other.Lo < 0 || this.Global(value).Lo < 0))
+      var own = this.Global(value);
+      if (!CanCompare(pred, value.Type, own, against.Type, other))
         continue;
-      if (Bound(pred, other, this.Global(value)) is { } bound)
+      if (Bound(pred, other, own) is { } bound)
         narrowed = narrowed.Meet(bound);
     }
     return narrowed;
@@ -520,6 +522,21 @@ public sealed class IrRangeAnalysis {
     return this._treeOrder.TryGetValue(from, out var outer) && this._treeOrder.TryGetValue(block, out var inner)
       && outer.Enter <= inner.Enter && inner.Exit <= outer.Exit;
   }
+
+  // Recursive seeds may be precise even at the sign bit. The predicate describes how the bits
+  // are read, whereas the interval describes the declared type's mathematical values.
+  private static bool CanCompare(IrCmpPred pred, IrType leftType, ValueRange left,
+      IrType rightType, ValueRange right) {
+    if (IsUnsigned(pred))
+      return left.Lo >= 0 && right.Lo >= 0;
+    if (pred is IrCmpPred.Eq or IrCmpPred.Ne)
+      return leftType.Signed == rightType.Signed || left.Lo >= 0 && right.Lo >= 0;
+    return IsSignedRange(leftType, left) && IsSignedRange(rightType, right);
+  }
+
+  private static bool IsSignedRange(IrType type, ValueRange range)
+    => type.Signed && type.Bits > 1
+      || type.Bits is > 0 and < 64 && range.Hi < (1L << (type.Bits - 1));
 
   private static bool IsUnsigned(IrCmpPred pred)
     => pred is IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge;
