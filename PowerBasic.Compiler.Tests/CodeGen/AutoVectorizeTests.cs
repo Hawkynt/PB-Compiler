@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -21,14 +22,28 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source) => Compile(source, out _);
+
+  private static byte[] Compile(string source, out CodeGenerator generator) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     return exe;
+  }
+
+  // An OFF build includes unused runtime sections, so an opcode scan alone cannot
+  // tell whether the user's program actually calls a packed kernel.
+  private static int PackedAddCalls(CodeGenerator generator) {
+    var module = generator.BackendModuleForTesting;
+    Assert.That(module, Is.Not.Null, "the native IR pipeline must have run");
+    Assert.That(generator.BackendDeclines.Select(decline => decline.Name), Does.Not.Contain("main"));
+    var main = module!.FindFunction("main");
+    Assert.That(main, Is.Not.Null);
+    return main!.AllInstructions.OfType<IrCall>()
+      .Count(call => call.Callee is IrFunction { Name: "rt_packed16_add" });
   }
 
   private static int Count(byte[] image, params byte[] pattern) {
@@ -179,10 +194,11 @@ public sealed class AutoVectorizeTests {
   [TestCase(false)]
   [TestCase(true)]
   public void Execute_GivenStraightLineOrUnrolledWordAssignments_ThenPacksAndPreservesOutput(bool unroll) {
-    var packed = Compile(StraightLine("$CPU 80586 MMX\n$OPTIMIZE SPEED", unroll));
-    var scalar = Compile(StraightLine("$CPU 80586 MMX\n$OPTIMIZE OFF", unroll));
+    var packed = Compile(StraightLine("$CPU 80586 MMX\n$OPTIMIZE SPEED", unroll), out var optimized);
+    var scalar = Compile(StraightLine("$CPU 80586 MMX\n$OPTIMIZE OFF", unroll), out var plain);
+    Assert.That(PackedAddCalls(optimized), Is.EqualTo(1), "SLP must replace the four assignments");
     Assert.That(Count(packed, 0x0F, 0xFD), Is.GreaterThan(0), "SLP must emit PADDW");
-    Assert.That(Count(scalar, 0x0F, 0xFD), Is.Zero);
+    Assert.That(PackedAddCalls(plain), Is.Zero);
     Assert.That(DosBoxRunner.RunMmx(packed), Is.EqualTo(DosBoxRunner.RunMmx(scalar)));
   }
 
@@ -190,7 +206,8 @@ public sealed class AutoVectorizeTests {
   [TestCase("$CPU 80586 MMX")]
   [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF")]
   public void Compile_GivenStraightLineWordsWithoutTheSlpGate_ThenStaysScalar(string directives) {
-    Assert.That(Count(Compile(StraightLine(directives)), 0x0F, 0xFD), Is.Zero);
+    Compile(StraightLine(directives), out var generator);
+    Assert.That(PackedAddCalls(generator), Is.Zero);
   }
 
   private const string _RECORD = """
