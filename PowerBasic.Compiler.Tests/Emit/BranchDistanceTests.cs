@@ -19,7 +19,9 @@ public sealed class BranchDistanceTests {
       Assert.That(optimized.Fragments.Where(fragment => fragment.Function == "Work")
         .OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId), Is.EqualTo(new[] { 0, 1, 3, 2 }));
       Assert.That(optimized.Code[(int)optimized.ResolvedExports["Work"] + 1], Is.EqualTo(0x74));
-      Assert.That(optimized.Code.Length, Is.EqualTo(baseline.Code.Length - 3));
+      Assert.That(optimized.Fragments.Single(fragment => fragment.Function == "Work" && fragment.BlockId == 0).Length,
+        Is.EqualTo(3));
+      Assert.That(optimized.Code.Length, Is.EqualTo(baseline.Code.Length - 2), "word-aligned code image");
       Assert.That(PostLinkLayoutPlanner.MeasureWeightedBranchDistance(baseline, profile),
         Is.EqualTo((UInt128)201 * cold));
       Assert.That(PostLinkLayoutPlanner.MeasureWeightedBranchDistance(optimized, profile), Is.EqualTo((UInt128)cold));
@@ -41,6 +43,43 @@ public sealed class BranchDistanceTests {
     profile.AddEdgeCount(new("Work", 0), new("Work", 3), 10);
 
     Assert.That(PostLinkLayoutPlanner.Plan(BuildUnit(), profile)["Work"], Is.EqualTo(new[] { 0, 3, 1, 2 }));
+  }
+
+  [Test]
+  public void Plan_GivenShorterOrderWithLessFallthrough_ThenKeepsTheHotEdgeAdjacent() {
+    var unit = BuildUnit();
+    unit.Fragments[1] = unit.Fragments[1] with { Length = 200, BodyLength = 200 };
+    unit.Fragments[2] = unit.Fragments[2] with { Offset = 206, Length = 1, BodyLength = 1 };
+    var profile = new PostLinkProfile();
+    profile.AddEdgeCount(new("Work", 0), new("Work", 1), 10);
+    profile.AddEdgeCount(new("Work", 0), new("Work", 3), 1);
+
+    // Putting #3 immediately after #0 would cost just 10 byte-counts instead of 200,
+    // but would sacrifice nine executions of the fall-through edge.
+    Assert.That(PostLinkLayoutPlanner.Plan(unit, profile)["Work"], Is.EqualTo(new[] { 0, 1, 3, 2 }));
+  }
+
+  [Test]
+  public void Plan_GivenGreedyHeatTieBreakIsSuboptimal_ThenAdjacentSweepImprovesDistance() {
+    var unit = BuildUnit();
+    unit.Fragments[2] = unit.Fragments[2] with {
+      Control = PbuFragmentControlKind.Unconditional, PrimaryTargetBlockId = 2, Successors = [2],
+    };
+    var profile = new PostLinkProfile();
+    profile.AddEdgeCount(new("Work", 0), new("Work", 1), 10);
+    profile.AddEdgeCount(new("Work", 0), new("Work", 3), 1);
+    profile.AddEdgeCount(new("Work", 2), new("Work", 2), 100);
+
+    Assert.That(PostLinkLayoutPlanner.Plan(unit, profile)["Work"], Is.EqualTo(new[] { 0, 1, 3, 2 }));
+  }
+
+  [Test]
+  public void Plan_GivenExactScoreTie_ThenRetainsOriginalOrder() {
+    var profile = new PostLinkProfile();
+    profile.AddEdgeCount(new("Work", 0), new("Work", 1), 10);
+    profile.AddBlockCount(new("Work", 3), 100);
+
+    Assert.That(PostLinkLayoutPlanner.Plan(BuildUnit(), profile), Is.Empty);
   }
 
   private static LinkedImage Link(PostLinkProfile? profile) {
