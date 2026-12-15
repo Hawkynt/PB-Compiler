@@ -223,4 +223,48 @@ public sealed class FunctionSummariesTests {
 
     Assert.That(main.AllInstructions.OfType<IrLoad>().Count(), Is.EqualTo(loads));
   }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Parameter_GivenAReadOrEscape_ThenTheSummaryIsConservative(bool escapes) {
+    var module = new IrModule("t");
+    var pointer = new IrArgument(IrType.Ptr, 0);
+    var fn = module.AddFunction(new IrFunction("Read", IrType.Ptr, [pointer]));
+    var entry = fn.CreateBlock("entry");
+    entry.Append(new IrLoad(IrType.I16, pointer));
+    entry.Append(new IrRet(escapes ? pointer : new IrConstantInt(IrType.Ptr, 0)));
+
+    var summary = FunctionSummaries.Compute(module).ForParameter(fn, 0);
+    Assert.That(summary.ReadsMemory, Is.True);
+    Assert.That(summary.WritesMemory, Is.EqualTo(escapes));
+    Assert.That(summary.MayEscape, Is.EqualTo(escapes));
+  }
+
+  [TestCase(7, 7, true)]
+  [TestCase(7, 8, false)]
+  public void Return_GivenLiteralExits_ThenOnlyAgreementYieldsAConstant(int left, int right, bool agrees) {
+    var module = new IrModule("t");
+    var fn = module.AddFunction(new IrFunction("Choose", IrType.I16, [new IrArgument(IrType.I1, 0)]));
+    var entry = fn.CreateBlock("entry");
+    var a = fn.CreateBlock("a");
+    var b = fn.CreateBlock("b");
+    entry.Append(new IrCondBr(fn.Parameters[0], a, b));
+    a.Append(new IrRet(new IrConstantInt(IrType.I16, left)));
+    b.Append(new IrRet(new IrConstantInt(IrType.I16, right)));
+
+    var summaries = FunctionSummaries.Compute(module);
+    Assert.That(summaries.For(fn).AlwaysReturns, Is.True);
+    Assert.That(summaries.ConstantIntegerReturn(fn)?.Value, Is.EqualTo(agrees ? (long?)left : null));
+  }
+
+  [Test]
+  public void DeadPureCall_GivenANoInlineWrapper_ThenTheCallsStay() {
+    var module = new IrModule("t");
+    var opaque = module.AddFunction(new IrFunction("Opaque", IrType.Void) { NoInline = true });
+    opaque.CreateBlock("entry").Append(new IrRet());
+    var wrapper = Add(module, "Wrapper", (entry, _) => entry.Append(new IrCall(IrType.Void, opaque, [])));
+    Add(module, "main", (entry, _) => entry.Append(new IrCall(IrType.I16, wrapper, [])));
+
+    Assert.That(FunctionSummaries.RemoveDeadPureCalls(module), Is.Zero);
+  }
 }
