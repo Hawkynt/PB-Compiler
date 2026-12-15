@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — static no-fault and non-alias proof |
 | **Stage** | Mid-end / scheduler |
+| **Source** | `Ir/Passes/SpeculativeLoadHoisting.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Verified by** | `SpeculativeLoadHoistingTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0140](O0140-load-store-motion.md), [O0060](O0060-memory-ssa.md), [O0152](O0152-vector-alias-versioning.md) |
 
 ## Contract
@@ -22,7 +24,8 @@ an alias proof when moving past a store.
   destination. Accept typed integer globals with zero-initialized storage
   and entry allocas whose exact location has an explicit reaching store at
   the destination and whose address does not escape. For arrays, accept a
-  direct element GEP only when the index is available and its whole range
+  direct element GEP (or a byte GEP with constant aligned offset or a
+  proven index scaled by the element width) only when the index is available and its whole range
   at the predecessor is within the declared element count. Restrict storage
   to a conservative near-segment size. Do not infer safety from real-mode
   hardware's lack of page faults.
