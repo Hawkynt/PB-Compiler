@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — range-aware integer LUT generation is implemented; wider result storage and FP tables remain |
+| **Status** | 🟡 Partial — typed integer and exact FP LUTs, shared pure-call interpreter and target profitability implemented; general rounded FP evaluation remains |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/LookupTableGeneration.cs`, `Ir/Passes/IIrCallCostModel.cs`, `CodeGen/TargetCost.cs` |
+| **Source** | `Ir/Passes/LookupTableGeneration.cs`, `Ir/Passes/IrCompileTimeEvaluator.cs`, `Ir/Passes/IrCompileTimeEvaluator.Float.cs`, `Ir/IrGlobalValue.cs`, `Ir/Passes/IIrCallCostModel.cs`, `CodeGen/TargetCost.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
-| **Verified by** | `DataRepresentationOptimizationTests`, `LookupTableGenerationTests` |
+| **Verified by** | `DataRepresentationOptimizationTests`, `LookupTableGenerationTests`, `PureCallEvaluationTests`, `BackendArrayElementTests` |
 | **Related** | [O0025](O0025-pure-function-folding.md), [O0132](O0132-compile-time-loop-evaluation.md), [O0333](O0333-lookup-table-elimination.md) |
 
 ## The idea
@@ -45,7 +45,7 @@ mathematical interval.
 Generated tables keep the historical `.lut.<function>` name for a full byte
 domain. Range-specialized tables include the parameter shape, raw starting
 pattern and count in the symbol name. Existing same-named globals are reused
-only when their storage, element count and initializer bytes match exactly.
+only when their storage, element count and initializer bit patterns match exactly.
 
 ## Example
 
@@ -79,14 +79,13 @@ LLVM is Apache-2.0 WITH LLVM-exception and PB-Compiler remains LGPL-3.0-or-later
 **Must:** given a candidate with direct integer-only calls to other defined pure functions,
 when the entire reachable call graph is supported and each input terminates within a shared
 4096-instruction budget and a 64-frame depth limit, then evaluate the calls with independent
-argument/SSA frames and replace the candidate's repeated dynamic calls with the same byte LUT.
+argument/SSA frames and replace the candidate's repeated dynamic calls with the same typed LUT.
 Given an external, indirect, NOINLINE, error-handling, inline-assembly or unsupported callee,
 or a fault or exhausted budget at any depth, leave the original calls and emit no table.
 A source-empty loop header is not a compile-time evaluation candidate.
 
 **Should:** reuse the same purity and integer semantics for every frame, including recursive
-calls, simultaneous phis and switch edges. **Could:** share the evaluator with O0025 after
-reconciling its existing folding semantics. **Won't:** approximate floating-point results or
+calls, simultaneous phis and switch edges. **Could:** extend the common interpreter with additional proven operations. **Won't:** approximate floating-point results or
 serialize wide results using host byte order.
 
 ## Target profitability
@@ -118,6 +117,8 @@ rather than silently emitting zero-filled storage.
 **BDD:** given each supported width and high-bit patterns, when generating, linking,
 round-tripping and emitting a table, then element count, bit patterns, typed load
 and index stride are preserved. Given malformed typed data, reject it at verification.
+
+The DOS selector and image bridge recognize and materialize integer LUT data cells.
 
 Reference: [LLVM Language Reference — array constants and GEP](https://llvm.org/docs/LangRef.html).
 Only the public IR specification is used; no implementation code is imported.
@@ -156,7 +157,8 @@ this pass.
 
 ## Still planned
 
-- Floating-point tables once the evaluator can reproduce the runtime's exact FP
-  semantics for arbitrary user functions; O0343 already owns its narrower
-  proven-domain FP specialization path.
+- General rounded floating-point functions, wider binary80 result storage, MBF
+  semantics and finite floating domains beyond direct integer conversions.
+- Enable exact floating tables on additional targets after their routing and
+  runtime precision contracts are verified.
 - Support additional operations only with equivalent runtime behavior.
