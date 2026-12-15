@@ -327,4 +327,63 @@ public sealed class LoopVersioningTests {
       "the chooser is now the preheader, so neither clone may recursively version itself");
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
+  private static IrFunction ArithmeticGuardLoop(bool overflow, int factor) {
+    var fn = new IrFunction("work", IrType.Void, []);
+    var error = new IrFunction("rt_error", IrType.Void, [new IrArgument(IrType.I16, 0)]);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("head");
+    var body = fn.CreateBlock("body");
+    var trap = fn.CreateBlock("trap");
+    var latch = fn.CreateBlock("latch");
+    var exit = fn.CreateBlock("exit");
+
+    entry.Append(new IrBr(header));
+    var counter = header.AppendPhi(new IrPhi(IrType.I16));
+    var endpoint = new IrConstantInt(IrType.I16, 2);
+    var test = header.Append(new IrCmp(IrCmpPred.Sle, counter, endpoint));
+    header.Append(new IrCondBr(test, body, exit));
+
+    IrValue condition;
+    if (overflow) {
+      // This is a source predicate, not the signed overflow sign-bit test.
+      var sum = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+      condition = body.Append(new IrCmp(IrCmpPred.Sgt, sum, endpoint));
+    } else {
+      var product = body.Append(new IrBinary(IrBinaryOp.Mul, counter, new IrConstantInt(IrType.I16, factor)));
+      var wide = body.Append(new IrCast(IrCastOp.SExt, product, IrType.I32));
+      var index = body.Append(new IrBinary(IrBinaryOp.Sub, wide, new IrConstantInt(IrType.I32, factor * 2)));
+      condition = body.Append(new IrCmp(IrCmpPred.Slt, index, new IrConstantInt(IrType.I32, 0)));
+    }
+
+    body.Append(new IrCondBr(condition, trap, latch));
+    trap.Append(new IrCall(IrType.Void, error, [new IrConstantInt(IrType.I16, overflow ? 6 : 9)]));
+    trap.Append(new IrUnreachable());
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    latch.Append(new IrBr(header));
+    exit.Append(new IrRet());
+    counter.AddIncoming(endpoint, entry);
+    counter.AddIncoming(next, latch);
+    return fn;
+  }
+
+  [TestCase(16383, 1)]
+  [TestCase(16384, 0)]
+  [TestCase(32767, 0)]
+  public void Loop_GivenNarrowProductBeforeWidening_ThenOnlyNonWrappingEndpointsCanBeVersioned(
+      int factor, int expectedVersions) {
+    var fn = ArithmeticGuardLoop(overflow: false, factor);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(expectedVersions),
+      "a wide final expression cannot hide overflow of the original narrow multiplication");
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Loop_GivenError6PredicateMerelyDependingOnAddition_ThenItIsNotRemoved() {
+    var fn = ArithmeticGuardLoop(overflow: true, factor: 0);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(LoopVersioning.Run(fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
 }
