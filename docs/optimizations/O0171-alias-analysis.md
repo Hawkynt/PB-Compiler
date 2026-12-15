@@ -70,10 +70,11 @@ instead of each inventing a syntactic proxy.
   proven disjoint.
 - Recognize fresh, positive-sized byte-array allocations from the declared
   runtime allocation ABI. Follow constant offsets, pointer-preserving casts,
-  and copies through private descriptor slots with ordered entry-block
-  definitions. Each load uses its own reaching definition. Do not treat
-  a release, reallocation, escaped descriptor, arbitrary call, integer cast
-  or raw far pointer as a fresh allocation.
+  and copies through private descriptor slots. Each load uses all of its reaching definitions; an
+  uninitialized path prevents a proof. Do not treat
+  a release, escaped descriptor, arbitrary call, integer cast or raw far
+  pointer as a fresh allocation. Recognize allocate-copy-release only when the
+  old object and matching extent are known; never prove a released root live.
 - Use storage element types only when backed by actual typed storage
   provenance. Different access types alone do not prove disjointness: UNION,
   DIM AT, FIELD, LSET, explicit pointer dereferences and raw address operations
@@ -84,8 +85,8 @@ instead of each inventing a syntactic proxy.
 **Should** recognize finite alternatives in pointer select/phi values and
 reject cyclic or incomplete provenance conservatively.
 
-**Could** extend the proof to arbitrary CFG descriptor definitions once
-reaching-definition and lifetime proofs exist.
+**Could** extend lifetime proofs to allocations repeated in loops and escaped
+or shared descriptors.
 
 **Won't** treat DOS string handles as byte addresses: the runtime represents
 them as indices into a compacting descriptor table, including the shared empty
@@ -99,10 +100,12 @@ handle. A separate owned-handle/lifetime proof is needed for string data.
   known, then a load retains the original allocation's provenance.
 - Given a choice of typed storage objects, when every alternative is disjoint
   from the other access, then the query is NoAlias.
-- Given successive writes to a private entry-block descriptor, each read uses
-  the most recent preceding write; a read before initialization stays unknown.
+- Given successive or branch-dependent writes to a private descriptor, each
+  read uses every reaching write; a read before initialization stays unknown.
 - Given a bounded integer displacement and a positive lower bound on allocation
-  size, every possible accessed byte must fit inside the minimum extent.
+  size, every possible accessed byte must fit inside the minimum extent. Narrow
+  GEP indices must agree under both signed extension (LLVM) and the C emitter's
+  numeric interpretation.
 - Given overlapping differently typed accesses, an escaped allocation,
   an ambiguous descriptor, zero or unknown allocation size, or an unbounded
   displacement, then no new NoAlias fact is inferred.
@@ -116,7 +119,14 @@ and [MemorySSA model](https://llvm.org/docs/MemorySSA.html) supply the conceptua
 reference (documentation only). PB's runtime ABI and the existing IR are the
 authoritative storage contracts; implementation is independent managed C#.
 
-Full completion also requires conservative provenance for general dynamic
-descriptors across control flow, string data and other heap objects, plus dialect-oracle validation
+Full completion also requires conservative provenance for escaped/shared
+or repeated allocations, string data and other heap objects, plus dialect-oracle validation
 in both optimizer modes. The existing Mod/Ref and Memory SSA infrastructure is
 already present on main.
+
+The lifetime proof accepts only allocation blocks that cannot execute twice in
+one invocation. A validated runtime array release or reallocation may coexist
+with unrelated live roots, but any root passed to a lifetime-ending operation
+remains unknown to the context-free query. Pointer-count allocators use the
+minimum two-byte element size across the supported targets. Unknown calls,
+raw addressing and malformed lifetime operands remain barriers.
