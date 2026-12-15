@@ -25,7 +25,7 @@ public sealed partial class CodeGenerator {
   private bool Cpu486 => this.CpuLevel >= 486;
 
   /// <summary>Target profitability model shared by the IR middle end, selector and machine emission.</summary>
-  private TargetCost Cost => TargetCost.For(this.CpuLevel, this.OptimizeSpeed, this.OptimizeSize);
+  private TargetCost Cost => TargetCost.For(this.RuntimeTargetForRuntime(), this.OptimizeSpeed, this.OptimizeSize);
 
   /// <summary>
   /// Packed DOS descriptor bytes used only for source globals whose storage is shared with the
