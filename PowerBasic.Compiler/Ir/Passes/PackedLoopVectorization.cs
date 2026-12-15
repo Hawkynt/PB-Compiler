@@ -4,7 +4,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// pb36 R4 auto-vectorisation: a counted loop <c>FOR i = lo TO hi : c(i) = a(i) OP b(i) : NEXT</c> over
 /// 16-bit elements becomes one call to a packed kernel (<c>rt_packed16_add</c> and its siblings), which
 /// the DOS runtime emits with the widest SIMD the target declares - AVX-512, AVX2, SSE2 or MMX - and a
-/// scalar tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
+/// masked or scalar tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
 /// the same wrap-around as the scalar instruction, so the result is identical to the loop's.
 ///
 /// <para>

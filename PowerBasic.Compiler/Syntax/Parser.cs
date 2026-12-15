@@ -634,7 +634,7 @@ public sealed partial class Parser {
           return;
       }
     }
-    var features = new HashSet<string>(["MMX", "SSE", "SSE2", "AVX", "AVX2", "AVX512", "AES"],
+    var features = new HashSet<string>(["MMX", "SSE", "SSE2", "AVX", "AVX2", "AVX512", "AVX512BW", "AES"],
       StringComparer.OrdinalIgnoreCase);
     if (arguments is [{ Kind: TokenKind.IntegerLiteral } cpu, ..]
         && cpu.IntegerValue == 80586

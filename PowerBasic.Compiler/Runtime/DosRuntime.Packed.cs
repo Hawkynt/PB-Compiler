@@ -21,7 +21,7 @@ public sealed partial class DosRuntime {
   /// <para>
   /// Each runs as many whole vectors as fit through the widest register the target declares - ZMM,
   /// YMM, XMM or MMX, the same order the direct emitter's vectoriser chose - then the remaining
-  /// elements one word at a time. Every packed op is per-lane and wraps exactly like its scalar
+  /// elements in a masked vector on AVX-512BW, or one word at a time otherwise. Every packed op wraps like its scalar
   /// instruction, so the result is the loop's. MMX shares the x87 register file and is released with
   /// EMMS before returning; the wider registers are not the FPU's. A target without SIMD still gets the
   /// routine, as the scalar loop alone: the section's labels have to exist for the runtime trimmer's
@@ -122,6 +122,10 @@ public sealed partial class DosRuntime {
       asm.MarkLabel(tail);
       asm.Pop(Reg.CX);
       asm.And(Reg.CX, (width / 2) - 1);             // the elements no whole vector covered
+      if (width == 64) {
+        _EmitMaskedWordTail(asm, packed);
+        return;
+      }
     }
 
     var done = asm.DefineLabel();
@@ -136,6 +140,23 @@ public sealed partial class DosRuntime {
     asm.Add(Reg.SI, 2);
     asm.Add(Reg.DI, 2);
     asm.Loop(word);
+    asm.MarkLabel(done);
+    asm.Ret();
+  }
+
+  private static void _EmitMaskedWordTail(Assembler asm, byte packed) {
+    var done = asm.DefineLabel();
+    asm.Or(Reg.CX, Reg.CX);
+    asm.Jz(done);
+    // CX is 1..31. One low mask bit per remaining word, without a shift by 32.
+    asm.Mov(Reg.EAX, 1);
+    asm.Shl(Reg.EAX, Reg.CL);
+    asm.Dec(Reg.EAX);
+    asm.Kmovd(1, Reg.EAX);
+    asm.Vmovdqu16Masked(Reg.ZMM0, Mem.At(Reg.BX), 1);
+    asm.Vmovdqu16Masked(Reg.ZMM1, Mem.At(Reg.SI), 1);
+    asm.EvexPacked(packed, Reg.ZMM0, Reg.ZMM0, Reg.ZMM1);
+    asm.Vmovdqu16MaskedStore(Mem.At(Reg.DI), Reg.ZMM0, 1);
     asm.MarkLabel(done);
     asm.Ret();
   }

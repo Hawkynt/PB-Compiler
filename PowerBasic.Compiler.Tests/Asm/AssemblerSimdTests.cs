@@ -108,7 +108,7 @@ public sealed class AssemblerSimdTests {
     yield return new((Action<Assembler>)(a => a.VexPacked(0xFD, Reg.XMM0, Reg.XMM1, Reg.XMM2)), new byte[] { 0xC5, 0xF1, 0xFD, 0xC2 }) { TestName = "VPADDW xmm0,xmm1,xmm2 (L=0)" };
     yield return new((Action<Assembler>)(a => a.VexPacked(0xEF, Reg.YMM0, Reg.YMM0, Reg.YMM0)), new byte[] { 0xC5, 0xFD, 0xEF, 0xC0 }) { TestName = "VPXOR ymm0,ymm0,ymm0" };
     yield return new((Action<Assembler>)(a => a.VexPacked(0xFE, Reg.YMM2, Reg.YMM3, Reg.YMM4)), new byte[] { 0xC5, 0xE5, 0xFE, 0xD4 }) { TestName = "VPADDD ymm2,ymm3,ymm4" };
-    yield return new((Action<Assembler>)(a => a.Vmovdqa(Reg.YMM0, Reg.YMM1)), new byte[] { 0xC5, 0x85, 0x6F, 0xC1 }) { TestName = "VMOVDQA ymm0,ymm1" };
+    yield return new((Action<Assembler>)(a => a.Vmovdqa(Reg.YMM0, Reg.YMM1)), new byte[] { 0xC5, 0xFD, 0x6F, 0xC1 }) { TestName = "VMOVDQA ymm0,ymm1" };
   }
 
   [TestCaseSource(nameof(AvxCases))]
@@ -117,8 +117,8 @@ public sealed class AssemblerSimdTests {
 
   [Test]
   public void Emit_GivenVmovdquYmmLoad_ThenF3PpAndL256() {
-    // VMOVDQU YMM0, [BX]: VEX.256.F3.0F 6F /r -> C5 86 6F 07
-    Assert.That(Assemble(a => a.Vmovdqu(Reg.YMM0, Mem.At(Reg.BX))), Is.EqualTo(new byte[] { 0xC5, 0x86, 0x6F, 0x07 }));
+    // VMOVDQU YMM0, [BX]: VEX.256.F3.0F 6F /r -> C5 FE 6F 07
+    Assert.That(Assemble(a => a.Vmovdqu(Reg.YMM0, Mem.At(Reg.BX))), Is.EqualTo(new byte[] { 0xC5, 0xFE, 0x6F, 0x07 }));
   }
 
   [Test]
@@ -132,8 +132,8 @@ public sealed class AssemblerSimdTests {
     yield return new((Action<Assembler>)(a => a.EvexPacked(0xFD, Reg.ZMM0, Reg.ZMM1, Reg.ZMM2)), new byte[] { 0x62, 0xF1, 0x75, 0x48, 0xFD, 0xC2 }) { TestName = "VPADDW zmm0,zmm1,zmm2" };
     yield return new((Action<Assembler>)(a => a.EvexPacked(0xEF, Reg.ZMM0, Reg.ZMM0, Reg.ZMM0)), new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xEF, 0xC0 }) { TestName = "VPXOR zmm0,zmm0,zmm0" };
     yield return new((Action<Assembler>)(a => a.EvexPacked(0xFE, Reg.ZMM2, Reg.ZMM3, Reg.ZMM4)), new byte[] { 0x62, 0xF1, 0x65, 0x48, 0xFE, 0xD4 }) { TestName = "VPADDD zmm2,zmm3,zmm4" };
-    // two-operand move: vvvv unused (1111) -> V'=0, so P2 = 0x40
-    yield return new((Action<Assembler>)(a => a.Vmovdqa512(Reg.ZMM0, Reg.ZMM1)), new byte[] { 0x62, 0xF1, 0x05, 0x40, 0x6F, 0xC1 }) { TestName = "VMOVDQA32 zmm0,zmm1" };
+    // two-operand move: unused encoded vvvv=1111 and V'=1, so P2 = 0x48
+    yield return new((Action<Assembler>)(a => a.Vmovdqa512(Reg.ZMM0, Reg.ZMM1)), new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0x6F, 0xC1 }) { TestName = "VMOVDQA32 zmm0,zmm1" };
   }
 
   [TestCaseSource(nameof(Avx512Cases))]
@@ -142,7 +142,7 @@ public sealed class AssemblerSimdTests {
 
   [Test]
   public void Emit_GivenVmovdqu512Load_ThenF3PpAndL512() {
-    // VMOVDQU32 ZMM0, [BX]: EVEX.512.F3.0F.W0 6F -> 62 F1 06 40 6F 07 (W0, vvvv unused, pp=10=F3, P2 V'=0)
-    Assert.That(Assemble(a => a.Vmovdqu512(Reg.ZMM0, Mem.At(Reg.BX))), Is.EqualTo(new byte[] { 0x62, 0xF1, 0x06, 0x40, 0x6F, 0x07 }));
+    // VMOVDQU32 ZMM0, [BX]: EVEX.512.F3.0F.W0 6F -> 62 F1 7E 48 6F 07 (W0, unused encoded vvvv, pp=10=F3, P2 V'=1)
+    Assert.That(Assemble(a => a.Vmovdqu512(Reg.ZMM0, Mem.At(Reg.BX))), Is.EqualTo(new byte[] { 0x62, 0xF1, 0x7E, 0x48, 0x6F, 0x07 }));
   }
 }
