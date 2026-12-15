@@ -536,6 +536,48 @@ public sealed class BasicBlockVersioningTests {
     });
   }
 
+  [Test]
+  public void Branch_GivenAlignmentGuardAndMemoryAccess_ThenOnlyFlatTargetUsesTheContract() {
+    var p = new IrArgument(IrType.Ptr, 0, "p");
+    var fn = new IrFunction("f", IrType.I16, [p]);
+    var module = new IrModule("aligned");
+    module.AddFunction(fn);
+    var entry = fn.CreateBlock("entry");
+    var whenTrue = fn.CreateBlock("when.true");
+    var whenFalse = fn.CreateBlock("when.false");
+    var join = fn.CreateBlock("join");
+    var yes = fn.CreateBlock("yes");
+    var no = fn.CreateBlock("no");
+    var bits = entry.Append(new IrCast(IrCastOp.PtrToInt, p, IrType.U16));
+    var low = entry.Append(new IrBinary(IrBinaryOp.And, bits, new IrConstantInt(IrType.U16, 15)));
+    var guard = entry.Append(new IrCmp(IrCmpPred.Eq, low, new IrConstantInt(IrType.U16, 0)));
+    entry.Append(new IrCondBr(guard, whenTrue, whenFalse));
+    whenTrue.Append(new IrBr(join));
+    whenFalse.Append(new IrBr(join));
+    var loaded = join.Append(new IrLoad(IrType.I16, p));
+    join.Append(new IrStore(loaded, p));
+    join.Append(new IrCondBr(guard, yes, no));
+    yes.Append(new IrRet(new IrConstantInt(IrType.I16, 1)));
+    no.Append(new IrRet(new IrConstantInt(IrType.I16, 0)));
+
+    Assert.That(BasicBlockVersioning.Run(fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    var analysis = new PowerBasic.Compiler.Ir.Analysis.IrAnalysisManager(fn)
+      .Get(PowerBasic.Compiler.Ir.Analysis.IrAnalyses.Alignment);
+    var aligned = fn.Blocks.Single(block => block.Label == "bbv.t.join");
+    var unaligned = fn.Blocks.Single(block => block.Label == "bbv.f.join");
+    Assert.Multiple(() => {
+      foreach (var access in aligned.Instructions.Where(i => i is IrLoad or IrStore)) {
+        Assert.That(analysis.AccessAlignmentAt(access, true), Is.EqualTo(16));
+        Assert.That(analysis.AccessAlignmentAt(access, false), Is.EqualTo(1));
+      }
+      foreach (var access in unaligned.Instructions.Where(i => i is IrLoad or IrStore))
+        Assert.That(analysis.AccessAlignmentAt(access, true), Is.EqualTo(1));
+      Assert.That(LlvmEmitter.Emit(module, "x86_64-pc-linux-gnu"), Does.Contain("align 16"));
+      Assert.That(LlvmEmitter.Emit(module), Does.Not.Contain("align 16"));
+    });
+  }
+
   [TestCase(0, 0, 0)]
   [TestCase(100, 1, 0)]
   [TestCase(1024, 1024, 0)]
