@@ -46,6 +46,7 @@ public sealed class OptimizeAllDialectsTests {
       Assert.That(exe, Is.Not.Empty, $"{dialect} produced an empty EXE under the optimizer");
     });
   }
+
   [TestCaseSource(nameof(_compilingDialects))]
   public void LookupTable_GivenBothOptimizerModes_ThenEveryPrintedValueAgrees(Dialect dialect) {
     const string source = """
@@ -58,9 +59,15 @@ public sealed class OptimizeAllDialectsTests {
       NEXT I%
       END
       """;
+    var expectedValues = Enumerable.Range(0, 32).Select(i => i * i + 3 * i + 7)
+      .Select(value => value.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
     var expected = Run(false);
     var actual = Run(true);
-    Assert.That(actual, Is.EqualTo(expected), $"lookup-table output differs for {dialect}");
+    Assert.Multiple(() => {
+      Assert.That(expected.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(expectedValues),
+        $"unoptimized lookup-table values differ for {dialect}");
+      Assert.That(actual, Is.EqualTo(expected), $"lookup-table output differs for {dialect}");
+    });
 
     string Run(bool optimize) {
       var unit = Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", dialect), "TEST.BAS", dialect);
