@@ -89,14 +89,17 @@ public sealed class BackendRecordParameterRoutingTests {
     PRINT q.a; q.b; q.c
     """;
 
-  [TestCase("", false)]
-  [TestCase("", true)]
-  [TestCase("PASCAL ", false)]
-  [TestCase("PASCAL ", true)]
+  [TestCase("", "INTEGER", false)]
+  [TestCase("", "INTEGER", true)]
+  [TestCase("PASCAL ", "INTEGER", false)]
+  [TestCase("PASCAL ", "INTEGER", true)]
+  [TestCase("", "BYTE", false)]
+  [TestCase("", "BYTE", true)]
   public void Procedure_GivenByvalRecordParameter_ThenCopyInPreservesTheCallerAndParameterOrder(
-      string convention, bool optimize) {
+      string convention, string scalarType, bool optimize) {
     var source = _BYVAL_SOURCE.Replace("FUNCTION Change(", $"FUNCTION Change {convention}(")
-      .Replace("SUB Separate(", $"SUB Separate {convention}(");
+      .Replace("SUB Separate(", $"SUB Separate {convention}(")
+      .Replace("BYVAL n AS INTEGER", $"BYVAL n AS {scalarType}");
     var routed = new CodeGenerator(Bind(source)) { Optimize = optimize };
     var image = routed.EmitExecutable();
     Assert.That(routed.Errors, Is.Empty, "routed: " + string.Join("; ", routed.Errors));
