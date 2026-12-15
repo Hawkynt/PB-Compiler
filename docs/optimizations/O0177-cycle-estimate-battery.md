@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (scalar cycle-estimate battery; native SIMD throughput and loop assertions remain planned) |
+| **Status** | ✅ Implemented (test infrastructure; supported static scalar and native loop cost estimates) |
 | **Stage** | Test architecture |
-| **Source** | `PowerBasic.Compiler.Tests/CodeGen/OptimizationBatteryTests.cs`, `OptimizationBatteryCycles.cs`, `CodeGen/TargetCost.cs` |
-| **Tests** | `OptimizationBatteryCycleTests`, `OptimizationBatteryTests` |
+| **Source** | `PowerBasic.Compiler.Tests/CodeGen/OptimizationBatteryTests.cs`, `OptimizationBatteryCycles.cs`, `OptimizationBatteryNative.cs`, `OptimizationBatteryNativeMetrics.cs`; `CodeGen/TargetCost.cs` |
+| **Verified by** | `OptimizationBatteryCycleTests`, `OptimizationBatteryNativeTests`, `OptimizationBatteryTests`, `tests/optimize/CYCLES.BAS` and its golden output |
 | **Related** | [O0174](O0174-target-cost-models.md), [O0129](O0129-unroll-factor-cost-model.md), [O0147](O0147-vector-width-cost-model.md) |
 
 ## Why it belongs in this list
@@ -23,7 +23,7 @@ Every planned optimization above is judged by a battery that today asserts
 So "smaller than unoptimized" is the wrong assertion for half of the planned
 work, and passing it would mean rejecting correct optimizations.
 
-## What it needs
+## Scenario configuration
 
 A per-target scenario configuration and richer assertions:
 
@@ -49,7 +49,6 @@ x86-64-sse2  x86-64-avx2 x86-64-avx512   generic-size
 - the existing **byte-identical differential oracle** stays exactly as it is:
   cycle estimates judge quality, the oracle judges correctness, and neither
   substitutes for the other.
-
 
 ## Scalar battery contract
 
@@ -78,17 +77,19 @@ does not fail a cycle assertion. No wall-clock timing is involved.
 reporting, and golden output checks in both optimizer modes. Target-specific
 DOS variants also use the existing golden output.
 
-**Should:** extend the model to the native x64 SSE2/AVX2/AVX-512 targets once
-a shared SIMD throughput model and native loop metadata are available.
+**Should:** broaden the native instruction subset and use more detailed O0174
+cost queries as they land. The target model is the single source of prices;
+the harness determines encoding boundaries and counts work.
 
 **Could:** add dynamic trip-count and dependency/port-aware estimates.
 
 **Won't:** claim that a static serial sum predicts real elapsed cycles,
 cache misses, branch probabilities, execution of callees, or vector
 throughput. Static conditional transfers are priced as taken and each
-encoded instruction is counted once, not once per dynamic iteration.
-Native target names and loop/vector assertions above remain unsupported
-until their actual target and analysis are wired; they must not silently pass.
+encoded instruction is counted once, not once per dynamic iteration. The
+exception is the emitter's constant-count frame clear (`MOV CX, n; XOR AX, AX;
+REP STOSW`), which charges the known number of memory writes. Arbitrary
+repeat counts remain unsupported.
 
 Encoding reference: Intel 64 and IA-32 Architectures Software Developer's
 Manual, Vol. 2, chapter 2 (instruction format), and Intel 8086 Family
@@ -104,6 +105,8 @@ select the real hosted x64 backend, with an explicit feature floor and a
 source and target; only the optimizer gate changes. Do not silently route a
 native scenario through DOS. The hosted pipeline currently does not generate
 SIMD loops from BASIC; a roadmap expectation may therefore remain unmet.
+The profile supplies the feature budget; it does not manufacture a vectorizing
+compiler pass or imply that a machine with that ISA executes at one fixed rate.
 
 **Must:** given a single, non-nested natural loop, inspect its final emitted
 machine instructions at the backend's IR block labels. `vectorized-loop`
@@ -123,8 +126,14 @@ count. For `estimated-throughput-better-than-unoptimized`, compare static
 serial body cost per logical element against the one-loop unoptimized body.
 Use shared `TargetCost` prices, not wall-clock timing; report the normalized
 costs. This is a conservative throughput proxy, not a port or dependency model.
-Reject unsupported instructions, nested/ambiguous loops, predicated/broadcast
-vectors, and calls rather than reporting an invented estimate.
+Reject unsupported instructions, nested/ambiguous loops, internal machine
+control-flow labels, predicated/broadcast vectors, and calls rather than
+reporting an invented estimate. Initial packed decoding covers the unmasked
+integer add and unaligned move forms; AVX-512 means AVX512F, not the optional
+BW/VL extensions. A packed arithmetic instruction uses the shared scalar ALU
+price as a coarse per-instruction proxy; memory-reading and memory-writing
+operands use the shared scalar memory access price. Width changes the number
+of elements covered, not a fictional frequency or port estimate.
 
 **Must:** native golden execution uses the same native compilation product,
 where the x64 Linux host is available. The original DOS and all-dialect
