@@ -24,7 +24,7 @@ FOR i% = 0 TO 255
 NEXT
 ```
 
-## Planned
+## Required transformation
 
 ```basic
 FOR ii% = 0 TO 255 STEP 16
@@ -37,6 +37,34 @@ FOR ii% = 0 TO 255 STEP 16
   NEXT
 NEXT
 ```
+
+## Acceptance contract (MoSCoW)
+
+- **Must:** On a 486 or later speed target, tile a proven independent rectangular
+  two-level counted nest with conflicting memory strides. Use the existing
+  O0122 affine/alias legality proof; reject unknown dependencies, external
+  entries, escaping body values, observable control computations and wrapping
+  counters. Preserve both FOR counters' final values.
+- **Must:** Cover every original iteration exactly once, including partial
+  edge tiles, with no overflow in tile-bound arithmetic. Disable on earlier
+  CPUs, size/balanced objectives and unoptimized builds.
+- **Should:** Choose a power-of-two square tile using a conservative fraction
+  of the target L1 cache and the sum of accessed element widths. Require
+  opposing stride preferences and more than one tile in both dimensions.
+- **Could:** Extend to larger or imperfect nests and dynamic bounds when
+  O0172 can prove their legality.
+- **Won't:** Speculate on aliases or introduce runtime dependencies.
+
+Given a rectangular independent transpose with non-divisible dimensions,
+when the speed pipeline tiles it, then the tile-space loops enclose the
+original point loops, all elements and final counters agree with the
+original, and a second pass does not tile it again. Given an overlapping
+write or a cacheless/size target, the pass leaves the nest unchanged.
+
+Design references: [Intel cache blocking](https://www.intel.com/content/www/us/en/developer/articles/technical/loop-optimizations-where-blocks-are-required.html)
+and [MLIR affine tiling](https://mlir.llvm.org/docs/Passes/#-affine-loop-tile).
+The transformation is independently implemented for PB-Compiler SSA;
+no external implementation code is reused.
 
 ## What it needs
 
