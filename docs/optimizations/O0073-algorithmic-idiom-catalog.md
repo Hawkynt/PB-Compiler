@@ -162,5 +162,11 @@ pressure changes; equivalence under resource exhaustion is not established.
 The recognizer fixtures assert successful rewrites and conservative declines.
 The dialect differential fixture compiles and executes a portable BASIC idiom
 program with SPEED optimization and without optimization in every dialect.
-This compares the compiler against its own plain build, not vintage oracle
-binaries; the latter and resource-exhaustion equivalence remain unverified.
+This compares the compiler against its own plain build. The shared
+`tests/diff/O0073.BAS` program also participates in each vintage dialect
+battery: the original compiler/interpreter runs once, and pbc runs with
+`--no-optimize` and `--optimize -OZF` against that same RESULT.TXT. For
+interpreter oracles the last statement is SYSTEM rather than END. The test
+covers negative values, duplicates, first/missing matches, extrema, a wrapping-
+free affine recurrence and a repeated character. A missing oracle is a skip,
+not evidence of equivalence; resource-exhaustion equivalence remains unproved.
