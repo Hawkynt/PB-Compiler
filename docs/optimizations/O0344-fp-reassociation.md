@@ -71,8 +71,10 @@ required; the production gate supplies the full SPEED contract.
 Should: use the existing bounded unroller and its SSA repair, with a single
 extra loop-carried value to bound register pressure. Small constant loops
 remain the responsibility of full unrolling and local tree balancing.
-Larger constant loops and other loop shapes may remain serial when the
-unroller cannot prove the required shape and trip behavior.
+For a larger constant-bound loop (more than 16 trips), permit the same
+four-copy unroll only when CountedLoop proves the complete trip count and an
+eligible floating recurrence exists. Other loop shapes remain serial when
+the unroller cannot prove the required shape and trip behavior.
 
 Could: extend to other profitable targets or more lanes with target-specific
 cost evidence. Won't: introduce workers, rewrite strict floating-point
