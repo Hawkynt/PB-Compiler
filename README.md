@@ -91,8 +91,10 @@ real optimization pipeline and a lean backend — that existing programs opt int
   sprites support SCREEN 1/2/11/13. Solid `PAINT` uses physical mode dimensions, and sprite buffers
   are validated before transfer. Relative/absolute `VIEW`, independent active/visible graphics pages,
   graphics `PCOPY` and viewport-aware `CLS` use the shared runtime. Tiled `PAINT` supports packed
-  and planar palettes with bounded flood traversal; `WINDOW` maps logical coordinates before rasterization.
-  Exact historical tile stopping rules, text-page output and full error conformance remain open
+  and planar palettes with bounded flood traversal; `WINDOW`, `PMAP` and cursor `POINT` queries map
+  logical and viewport coordinates. Explicit-page console output and `VIEW PRINT` use BIOS page
+  addressing and bounded text scrolling. Exact historical tile termination, DRAW/STEP and CIRCLE
+  interactions with WINDOW, text attributes and complete error conformance remain open
 - Whole-function, private MOV-immediate inline ASM can become ordinary SSA stores after an explicit
   no-escape proof; unrecognized instructions and register/flag dependencies remain opaque
 - Default QuickBASIC 1–3 uses MBF32/MBF64 storage, including numeric string codecs, near static arrays,

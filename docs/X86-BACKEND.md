@@ -2513,10 +2513,11 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
 - **Must:** In dialects supporting PCOPY, copy an entire graphics page to
   another valid page independently of the active/visual page and viewport.
   Preserve both selections and reject invalid page indices with Error 5.
-- **Must:** CLS without an argument or CLS 1 clears the active graphics
-  viewport (the whole graphics page if no viewport is defined); CLS 0 clears
-  the entire active graphics page while preserving viewport geometry. Preserve
-  the separate visual page. Use the existing text clearing path in text mode.
+- **Must:** CLS 1 clears the active graphics viewport (the whole graphics
+  page if no viewport is defined); CLS 0 clears the entire active page
+  while preserving viewport geometry. Argumentless CLS prefers the active
+  graphics viewport, then the configured text viewport, then the whole
+  page. Preserve the separate visual page.
 - **Must:** Numeric PAINT accepts only palette attributes available in the
   supported mode; invalid fill or border values raise Error 5 before painting.
   An off-viewport seed remains a no-op.
@@ -2568,7 +2569,7 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   representation as part of extending its fallback to other four-plane modes.
 
 Reference material: [Microsoft QuickBASIC 4.5 Language Reference](https://www.pcjs.org/documents/books/mspl13/basic/qblang/)
-(GET/PUT, SCREEN, VIEW and PAINT) and [Microsoft KB51412](https://legacyupdate.net/kb/article/51412/how-basics-graphics-get-statement-stores-graphics-in-an-array)
+(GET/PUT, SCREEN, VIEW, VIEW PRINT, PAINT, WINDOW, PMAP and POINT) and [Microsoft KB51412](https://legacyupdate.net/kb/article/51412/how-basics-graphics-get-statement-stores-graphics-in-an-array)
 (four-plane data layout); use the documented mode geometry and
 logical operations as behavioral reference, not as implementation code.
 The precise existing word-padded image layout is a repository compatibility
