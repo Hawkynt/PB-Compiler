@@ -106,6 +106,19 @@ previous capacity is retained unchanged. Given an always-skipped producer,
 then no allocation occurs. Given a pointer array, then whole-element
 overwrite coverage is required; partial byte stores cannot establish it.
 
+For directly printed integer STR$ temporaries, signed 8-, 16-, and 32-bit
+values and unsigned 8- and 16-bit values use the existing signed 32-bit
+formatter, with the original extension semantics. A private loop-carried
+handle holds the exact logical length; physical capacity is independent.
+Format at the original call site, grow only when necessary, and borrow the
+exact formatted length for PRINT or PRINT #. This retains the sign slot,
+omits the numeric PRINT trailing space, and preserves the string length cap.
+No other users of the private descriptor are permitted.
+
+Given a signed value crossing a decimal digit boundary, when STR$ is printed
+on each iteration, then the existing formatter supplies the exact bytes and
+the capacity can be retained across shorter results.
+
 ## Applies to
 
 The implemented case is a scratch dynamic array whose contents are completely
@@ -153,7 +166,7 @@ tests additionally verify the transformation and both optimization modes.
 ## What remains
 
 - Extend the private capacity contract beyond direct fill/PRINT to arbitrary
-  string producers (including STR$ and concatenation), and to other consumers
+  string producers (including floating-point STR$ and concatenation), and to other consumers
   whose ownership and logical-length semantics can be proven.
 - Extend conditional reuse to array allocation sites; the current lazy path
   covers fill-string temporaries only.
