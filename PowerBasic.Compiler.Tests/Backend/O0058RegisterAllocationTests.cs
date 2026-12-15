@@ -129,14 +129,14 @@ public sealed class O0058RegisterAllocationTests {
     var counter = loop.Phi(IrType.I16);
     var sum = loop.Phi(IrType.I32);
     var xor = loop.Phi(IrType.I32);
-    loop.CondBr(loop.Cmp(IrCmpPred.Slt, counter, IrBuilder.ConstI16(4)), body, exit);
+    loop.CondBr(loop.Cmp(IrCmpPred.Slt, counter, IrBuilder.ConstInt(IrType.I16, 4)), body, exit);
     var latch = new IrBuilder(body);
     var element = latch.Load(IrType.I32, latch.Gep(array, counter, IrType.I32));
     var nextSum = latch.Add(sum, element);
     var nextXor = latch.Xor(xor, element);
-    var nextCounter = latch.Add(counter, IrBuilder.ConstI16(1));
+    var nextCounter = latch.Add(counter, IrBuilder.ConstInt(IrType.I16, 1));
     latch.Br(head);
-    counter.AddIncoming(IrBuilder.ConstI16(0), entry);
+    counter.AddIncoming(IrBuilder.ConstInt(IrType.I16, 0), entry);
     counter.AddIncoming(nextCounter, body);
     sum.AddIncoming(IrBuilder.ConstI32(0), entry);
     sum.AddIncoming(nextSum, body);
@@ -176,7 +176,7 @@ public sealed class O0058RegisterAllocationTests {
     var right = fn.CreateBlock("right");
     var join = fn.CreateBlock("join");
     var branch = new IrBuilder(entry);
-    branch.CondBr(branch.Cmp(IrCmpPred.Eq, flag, IrBuilder.ConstI16(0)), left, right);
+    branch.CondBr(branch.Cmp(IrCmpPred.Eq, flag, IrBuilder.ConstInt(IrType.I16, 0)), left, right);
     new IrBuilder(left).Br(join);
     new IrBuilder(right).Br(join);
     var finish = new IrBuilder(join);
