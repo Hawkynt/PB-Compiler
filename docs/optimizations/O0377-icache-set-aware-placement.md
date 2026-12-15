@@ -26,11 +26,12 @@ EXE/COM emission and non-x86-16 backends do not use that linker. A caller of
 - **Must:** after O0276 clustering, visit fragment-aware procedure entries
   in final unit and offset order. Consider an entry hot only when its block
   zero has a nonzero sample count. Use the existing stable profile.
-- **Must:** detect guaranteed set conflicts from distinct hot entry addresses
-  congruent modulo the way size, independent of the paragraph-aligned DOS
-  load address. When the ways are exhausted, try a single line of NOP padding
-  immediately before the later entry, provided its new congruence class has
-  spare ways. Keep function and block order unchanged.
+- **Must:** count distinct hot entry cache lines per set for every possible
+  line phase of the paragraph-aligned DOS load address (0 for a 16-byte
+  line, 0 and 16 for a 32-byte line). When the new entry would exceed the
+  ways in every phase, try a single line of NOP padding immediately before
+  that entry, provided the destination fits in every phase. Keep function
+  and block order unchanged.
 - **Must:** run only for explicit SPEED optimization with a supplied profile
   and supported target. Keep the image entry at zero, preserve opaque bytes,
   use the existing relocation/fragment mapping, and decline padding if the
@@ -50,11 +51,14 @@ EXE/COM emission and non-x86-16 backends do not use that linker. A caller of
   relative calls, exports, absolute code fixups and fragment offsets follow it.
 - Given only two such entries, a cold third entry, no cache model, no profile,
   or a non-SPEED target, when linking, then no cache padding is emitted.
+- Given hot entries with different byte positions within a line, count their
+  distinct cache lines rather than their byte addresses. Decline a move if
+  the new set would also overflow or if only one load phase conflicts.
 - Given insufficient space or a retained short transfer that cannot reach
   across the padding, when linking, then keep the original layout.
 
-The model is deliberately conservative: exact congruence guarantees a
-collision for any load base, but different residues can still share a set.
+The model is deliberately conservative: two entries on the same cache line
+consume just one way, and a conflict must exist for all possible load phases.
 A nonzero sample is evidence of execution, not proof of temporal overlap.
 The 486's unified cache can also contend with data. Address-observing code
 is subject to the same existing O0276 relocatable-code contract.
