@@ -54,6 +54,8 @@ public sealed partial class DosRuntime {
       this.EmitPackedKernel(asm, $"rt_packed8_{suffix}", byteOpcode, byteOp, 1);
       this.EmitPackedKernel(asm, $"rt_packed32_{suffix}", dwordOpcode, lowOp, 4, highOp);
     }
+    this.EmitPackedKernel(asm, "rt_packed16_max", 0xEE, a => SelectWord(a, maximum: true));
+    this.EmitPackedKernel(asm, "rt_packed16_min", 0xEA, a => SelectWord(a, maximum: false));
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }
@@ -94,6 +96,27 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Mov(Reg.AX, 1);
     asm.Ret();
+  }
+
+  private static void SelectWord(Assembler asm, bool maximum) {
+    var keep = asm.DefineLabel();
+    asm.Cmp(Reg.AX, Mem.Word(Reg.SI));
+    if (maximum)
+      asm.Jge(keep);
+    else
+      asm.Jle(keep);
+    asm.Mov(Reg.AX, Mem.Word(Reg.SI));
+    asm.MarkLabel(keep);
+  }
+
+  // Original MMX has PCMPGTW and the mask operations, but not SSE's PMAXSW/PMINSW.
+  private static void EmitMmxSelection(Assembler asm, Mem right, bool maximum) {
+    asm.Movq(Reg.MM1, right);
+    asm.Movq(Reg.MM2, maximum ? Reg.MM0 : Reg.MM1);
+    asm.EmitPacked(0x65, Reg.MM2, maximum ? Reg.MM1 : Reg.MM0);
+    asm.EmitPacked(0xDB, Reg.MM0, Reg.MM2); // a AND mask
+    asm.EmitPacked(0xDF, Reg.MM2, Reg.MM1); // NOT mask AND b
+    asm.EmitPacked(0xEB, Reg.MM0, Reg.MM2);
   }
 
   private static void EmitWordScalar(Assembler asm, byte opcode) {
@@ -246,7 +269,10 @@ public sealed partial class DosRuntime {
           break;
         default:
           asm.Movq(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, rhs);
+          if (packed is 0xEE or 0xEA)
+            EmitMmxSelection(asm, rhs, packed == 0xEE);
+          else
+            asm.EmitPacked(packed, vector, rhs);
           asm.MovqStore(Mem.At(Reg.DI), vector);
           break;
       }
