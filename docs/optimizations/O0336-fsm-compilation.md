@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — dense byte classifiers compile to 256-entry class tables; multi-state machines remain planned |
+| **Status** | 🟡 Partial — dense byte classifiers compile to class tables; multi-state transition tables specified below |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/SwitchFormation.cs`, `Ir/Passes/FsmCompilation.cs` |
 | **Gate** | `--optimize` |
@@ -58,8 +58,39 @@ END IF
 
 where the lowered tests are mutually exclusive checks of the same byte-valued subject.
 
-## Still planned
+## Multi-state transition tables
 
-- Multi-state machines whose arms update a recognizable state variable.
-- Combining state and input into transition-table lookups.
-- Vector/SWAR classification over multiple input bytes once the surrounding loop makes that profitable.
+**Must:** given an integer state dispatch with contiguous explicit states 0 through N-1 (2–15)
+and a default, whose arms are exclusive switches on the same already available byte, compile the
+transition relation when every leaf either returns a constant next state or branches to a common
+join with one constant next-state phi. The default may also be a constant leaf. All leaf values
+must fit one byte of storage (or be nonnegative byte values widened to a word). Retain the full
+bit pattern of signed byte states and inputs. Unknown states must select the original default row.
+
+For each explicit state and the default, enumerate every input bit pattern using
+`IrSwitch.TargetFor`. Store the next-state byte at `row * 256 + input`; select row N for an
+out-of-range state by unsigned comparison before forming the index. The index is bounded by
+4095. The replacement is a single next-state load followed by the original return or join,
+with the phi's incoming edges repaired. No state/input load may be moved across a branch.
+
+**Given** distinct state rows with dense input dispatch, **when** optimizing for speed,
+**then** the original nested switches are replaced with a bounded transition table and every
+entry agrees with the original branch relation, including the default state and high-bit inputs.
+
+**Given** extra predecessors, address-taken blocks, observable arm instructions, incompatible
+phi shapes, sparse dispatch, or the size objective, **when** compiling, **then** the multi-state
+rewrite is declined. The existing independent byte classifier remains available.
+
+**Should:** reuse the original classifier and target-neutral IR; require at least two input
+switch rows and 32 named byte patterns across them to amortize the static data.
+
+**Could:** compress equivalent input columns when a target cost model justifies the extra load.
+
+**Won't:** speculate on aliasing, input bounds, or side effects. General vector/SWAR classification
+of loop input is a separate remaining part of O0336; it must prove independent lanes and avoid
+reading beyond the original loop bounds.
+
+Reference: the table-driven DFA and alphabet equivalence-class model in the
+[flex manual](https://android.googlesource.com/platform/external/flex/+/refs/heads/build-tools-release/doc/flex.texi).
+The transition table here is independently derived from the repository's IR semantics, not
+adapted from external implementation code.
