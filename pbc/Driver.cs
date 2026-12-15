@@ -30,6 +30,8 @@ public static class Driver {
     var linkPaths = new List<string>();
     var dumpStage = "";
     var listing = false;
+    string? sampleMap = null;
+    string? sampleUse = null;
     var dialect = Dialect.Pb35;
     var checkBounds = false;
     var checkNumeric = false;
@@ -99,6 +101,18 @@ public static class Driver {
         case "--dump-tokens" or "--dump-ast" or "--dump-bind" or "--emit-llvm" or "--emit-c" or "--emit-obj" or "--emit-com" or "--emit-lib" or "--emit-basic":
           dumpStage = args[i];
           break;
+        case "--sample-map" or "--sample-use": {
+          var option = args[i];
+          if (i + 1 >= args.Length || args[i + 1].StartsWith('-')) {
+            stderr.WriteLine($"pbc: {option} requires a file path");
+            return 1;
+          }
+          if (option == "--sample-map")
+            sampleMap = args[++i];
+          else
+            sampleUse = args[++i];
+          break;
+        }
         case "--list":
           listing = true;
           break;
@@ -126,6 +140,13 @@ public static class Driver {
     }
     if (parallelLoops && dumpStage is not ("--emit-c" or "--emit-llvm")) {
       stderr.WriteLine("pbc: --parallel-loops is only available with --emit-c or --emit-llvm");
+      return 1;
+    }
+
+    var samples = sampleMap is not null || sampleUse is not null;
+    if (samples && (sampleMap is not null && sampleUse is not null
+        || platform != Platform.X86_16 || dumpStage != "" || listing)) {
+      stderr.WriteLine("pbc: sample options are mutually exclusive and require DOS MZ executable output");
       return 1;
     }
 
@@ -209,6 +230,13 @@ public static class Driver {
         return 1;
       }
 
+      if (samples && (IsUnitCompile(model) || IsComCompile(model)
+          || model.MetaStatements.Any(m => m.Command == "COMPILE"
+            && m.Arguments is [{ } target, ..] && target.Text.Equals("CHAIN", StringComparison.OrdinalIgnoreCase)))) {
+        stderr.WriteLine("pbc: sample options require DOS MZ executable output");
+        return 1;
+      }
+
       var generator = new CodeGenerator(model) {
         CheckBounds = checkBounds,
         CheckNumeric = checkNumeric,
@@ -218,6 +246,11 @@ public static class Driver {
       };
       if (optimize is { } opt)
         generator.Optimize = opt;
+      if (sampleUse is not null) {
+        using var reader = File.OpenText(sampleUse);
+        generator.PostLinkSamples = DosSampleCapture.Read(reader);
+      }
+      generator.CapturePostLinkSamples = sampleMap is not null;
 
       if (dumpStage == "--emit-com") {
         if (model.MetaStatements.Any(m => m.Command == "LINK")) {
@@ -316,9 +349,22 @@ public static class Driver {
         return 1;
       }
 
+      if (samples) {
+        var profilePath = Path.GetFullPath((sampleMap ?? sampleUse)!);
+        if (string.Equals(profilePath, Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase)
+            || string.Equals(profilePath, Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase)) {
+          stderr.WriteLine("pbc: sample profile must not overwrite the source or executable");
+          return 1;
+        }
+      }
       File.WriteAllBytes(output, artifact);
+      if (sampleMap is not null)
+        File.WriteAllText(sampleMap, $"PBCSAMPLE1 {generator.PostLinkSampleFingerprint}\n");
       stdout.WriteLine($"{Path.GetFileName(output)}: {artifact.Length} bytes");
       return 0;
+    } catch (Exception e) when (samples && e is (IOException or UnauthorizedAccessException or InvalidDataException)) {
+      stderr.WriteLine($"error: {e.Message}");
+      return 1;
     } catch (Exception e) when (e is LexerException or PreprocessorException or ParserException) {
       stderr.WriteLine($"error: {e.Message}");
       return 1;
@@ -821,6 +867,8 @@ public static class Driver {
     w.WriteLine("  --emit-obj     compile to a linkable object: OMF .OBJ on DOS, ELF .o on x86-32|x64,");
     w.WriteLine("                 an IR unit .OBJ on the 6502");
     w.WriteLine("  --emit-com     compile to a flat DOS .COM image (no $LINK/segment relocations)");
+    w.WriteLine("  --sample-map FILE  emit a DOS MZ baseline and its sample fingerprint");
+    w.WriteLine("  --sample-use FILE  relink the same DOS MZ baseline using captured CS:IP samples");
     w.WriteLine("  --platform <p> x86-16 (DOS, default) | x86-32 | x64 | 6502: x86-32 and x64 build a static");
     w.WriteLine("                 Linux ELF executable, 6502 a C64 .PRG - all emitted by pbc itself");
     w.WriteLine("  --emit-lib     x86-32|x64: an ELF archive of the program and its runtime; 6502: an IR library");
