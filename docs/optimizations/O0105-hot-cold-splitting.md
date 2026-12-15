@@ -33,8 +33,10 @@ NEXT
 ## Implementation
 
 Late machine branch cleanup recognizes known runtime diagnostics on exactly one
-side of a conditional guard. A forward, single-entry, explicitly terminated
-block moves to the procedure tail. The guard keeps its original branch targets,
+side of a conditional guard. Forward, single-entry, explicitly terminated
+blocks along an exclusive linear arm move to the procedure tail; shared joins
+stay in place. The explicit edge-probability overload instead uses normalized
+estimates (cold at most 20%, hot at least 80%) and declines missing estimates. The guard keeps its original branch targets,
 or inverts its condition when the old fall-through was the cold arm. Block
 labels and successor lists stay intact. The ordinary assembler emits fixups
 for the final order and relaxes them after layout, including the 8086 long
@@ -51,7 +53,7 @@ Production consumption of O0104's edge probability analysis (not yet on
 main; see PR #724), and arbitrary branching cold regions. Genuine vintage-oracle validation is
 required in the full differential tier.
 
-## What it needs
+## Integration considerations
 
 - The edge probabilities from [O0104](O0104-block-placement.md) — splitting is
   the layout consequence of the inference, not a separate analysis.
@@ -88,8 +90,10 @@ Given a conditional guard, a diagnostic arm and a normal continuation, when
 optimized machine layout runs, then the diagnostic follows the normal body and
 both original branch outcomes still reach their original labels. Given an
 implicit fall-through into that arm, the inverse condition must target the
-cold arm and the hot arm must become the fall-through. Given an ambiguous or
-opaque CFG, layout must remain unchanged. Given a diagnostic arm beyond short
+cold arm and the hot arm must become the fall-through. Given an exclusive multi-block diagnostic arm, its blocks move in original
+order without moving the shared join. Given an explicit probability map, only
+strongly biased guards qualify. Given an ambiguous or opaque CFG, layout must
+remain unchanged. Given a diagnostic arm beyond short
 branch range, the assembler must encode a valid long branch.
 
 Reference: [LLVM MachineBlockPlacement](https://www.llvm.org/docs/doxygen/MachineBlockPlacement_8cpp_source.html)
