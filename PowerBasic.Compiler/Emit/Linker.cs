@@ -117,10 +117,8 @@ public sealed class Linker {
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
     if (this._postLinkProfile is { } profile) {
       var rewritten = new List<PbuFile>(participating.Count);
-      foreach (var unit in participating) {
-        var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
-        rewritten.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
-      }
+      foreach (var unit in participating)
+        rewritten.Add(PostLinkLayoutRewriter.RewriteProfiled(unit, profile));
       participating = rewritten;
       bySensitive.Clear();
       byInsensitive.Clear();

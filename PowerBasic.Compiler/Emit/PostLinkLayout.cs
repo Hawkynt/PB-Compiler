@@ -231,6 +231,26 @@ public static class PostLinkLayoutPlanner {
     return result;
   }
 
+  // O0366 only classifies observed counts. A missing sample is not proof of coldness.
+  internal static IReadOnlySet<PostLinkBlockId> PlanColdBlocks(PbuFile unit, PostLinkProfile profile) {
+    var result = new HashSet<PostLinkBlockId>();
+    foreach (var function in unit.Fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
+      if (!profile.BlockCounts.TryGetValue(new(function.Key, 0), out var entryCount) || entryCount == 0)
+        continue;
+      var cold = function
+        .Where(fragment => fragment.BlockId != 0
+          && profile.BlockCounts.TryGetValue(new(function.Key, fragment.BlockId), out var count)
+          && count <= entryCount / 100)
+        .Select(fragment => fragment.BlockId)
+        .ToHashSet();
+      if (!function.Any(fragment => !cold.Contains(fragment.BlockId) && fragment.Successors.Any(cold.Contains)))
+        continue;
+      foreach (var block in cold)
+        result.Add(new(function.Key, block));
+    }
+    return result;
+  }
+
   private static ulong FallthroughWeight(IReadOnlyList<int> order,
       IReadOnlyDictionary<(int From, int To), ulong> weights) {
     var result = 0UL;
@@ -255,10 +275,27 @@ public static class PostLinkLayoutPlanner {
 /// </summary>
 public static class PostLinkLayoutRewriter {
 
-  public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts) {
+  public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts)
+    => Rewrite(source, layouts, new HashSet<PostLinkBlockId>());
+
+  internal static PbuFile RewriteProfiled(PbuFile source, PostLinkProfile profile) {
+    var layouts = PostLinkLayoutPlanner.Plan(source, profile);
+    var coldBlocks = PostLinkLayoutPlanner.PlanColdBlocks(source, profile);
+    if (coldBlocks.Count != 0)
+      try {
+        return Rewrite(source, layouts, coldBlocks);
+      } catch (LinkException) {
+        // The extra distance can invalidate a retained, non-terminal short branch or fixup.
+        // Splitting is speculative; the ordinary O0276 policy remains the fallback.
+      }
+    return Rewrite(source, layouts);
+  }
+
+  private static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
+      IReadOnlySet<PostLinkBlockId> coldBlocks) {
     ArgumentNullException.ThrowIfNull(source);
     ArgumentNullException.ThrowIfNull(layouts);
-    if (layouts.Count == 0 || source.Fragments.Count == 0)
+    if ((layouts.Count == 0 && coldBlocks.Count == 0) || source.Fragments.Count == 0)
       return source;
 
     var functionGroups = source.Fragments
@@ -272,52 +309,29 @@ public static class PostLinkLayoutRewriter {
 
     var requested = new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal);
     foreach (var region in functionGroups) {
-      if (!layouts.TryGetValue(region.Name, out var order))
-        continue;
+      var original = region.Fragments.Select(fragment => fragment.BlockId).ToArray();
+      var order = layouts.GetValueOrDefault(region.Name, original);
       ValidateOrder(region, order);
-      if (!order.SequenceEqual(region.Fragments.Select(fragment => fragment.BlockId)))
+      if (!order.SequenceEqual(original) || original.Any(block => coldBlocks.Contains(new(region.Name, block))))
         requested.Add(region.Name, order);
     }
     if (requested.Count == 0)
       return source;
 
-    var output = new List<byte>(source.Code.Length);
+    var (placement, rewrittenRegions) = CreatePlacement(source, functionGroups, requested, coldBlocks);
+    var built = BuildPlacement(source, placement);
+    if (coldBlocks.Count != 0 && built.Bytes.Length > 0x10000)
+      throw new LinkException("hot/cold layout exceeds the 16-bit code model");
+
     var map = new OffsetMap((uint)source.Code.Length);
-    var rewrittenFragments = new Dictionary<(string Function, int BlockId), PbuFragment>();
-    var generatedRelativeFixups = new List<PbuRelativeFixup>();
-    var rewrittenRegions = new List<(uint Start, uint End)>();
-    var oldCursor = 0u;
+    foreach (var span in built.BodySpans)
+      map.AddSpan(span.OldStart, span.Length, span.NewStart);
+    foreach (var point in built.BlockStarts)
+      map.AddPoint(point.OldOffset, point.NewOffset);
+    map.SetNewEnd(checked((uint)built.Bytes.Length));
+    var rewrittenFragments = built.Fragments.ToDictionary(fragment => (fragment.Function, fragment.BlockId));
 
-    foreach (var region in functionGroups) {
-      if (oldCursor < region.Start)
-        CopyOpaque(source.Code, oldCursor, region.Start - oldCursor, output, map);
-
-      if (!requested.TryGetValue(region.Name, out var order)) {
-        var newStart = checked((uint)output.Count);
-        CopyOpaque(source.Code, region.Start, region.End - region.Start, output, map);
-        foreach (var fragment in region.Fragments)
-          rewrittenFragments.Add((fragment.Function, fragment.BlockId), fragment with {
-            Offset = checked(newStart + fragment.Offset - region.Start),
-          });
-      } else {
-        var built = BuildFunction(source, region, order, checked((uint)output.Count));
-        output.AddRange(built.Bytes);
-        foreach (var span in built.BodySpans)
-          map.AddSpan(span.OldStart, span.Length, span.NewStart);
-        foreach (var point in built.BlockStarts)
-          map.AddPoint(point.OldOffset, point.NewOffset);
-        foreach (var fragment in built.Fragments)
-          rewrittenFragments.Add((fragment.Function, fragment.BlockId), fragment);
-        generatedRelativeFixups.AddRange(built.RelativeFixups);
-        rewrittenRegions.Add((region.Start, region.End));
-      }
-      oldCursor = region.End;
-    }
-    if (oldCursor < source.Code.Length)
-      CopyOpaque(source.Code, oldCursor, checked((uint)source.Code.Length - oldCursor), output, map);
-    map.SetNewEnd(checked((uint)output.Count));
-
-    var result = CloneShell(source, output.ToArray());
+    var result = CloneShell(source, built.Bytes);
     foreach (var export in source.Exports)
       result.Exports.Add(export with { CodeOffset = map.Map(export.CodeOffset, $"export {export.Name}") });
 
@@ -351,41 +365,78 @@ public static class PostLinkLayoutRewriter {
       PatchRelative(result.Code, rewritten);
       result.RelativeFixups.Add(rewritten);
     }
-    result.RelativeFixups.AddRange(generatedRelativeFixups);
+    result.RelativeFixups.AddRange(built.RelativeFixups);
 
     foreach (var fragment in source.Fragments) {
       if (rewrittenFragments.TryGetValue((fragment.Function, fragment.BlockId), out var rewritten))
         result.Fragments.Add(rewritten);
       else
-        throw new LinkException($"fragment {fragment.Function}#{fragment.BlockId} was lost during post-link rewriting");
+        result.Fragments.Add(fragment with { Offset = map.Map(fragment.Offset, $"fragment {fragment.Function}#{fragment.BlockId}") });
     }
 
     return result;
   }
 
-  private static FunctionBuild BuildFunction(PbuFile source, FunctionRegion region,
-      IReadOnlyList<int> order, uint newRegionStart) {
-    var byId = region.Fragments.ToDictionary(fragment => fragment.BlockId);
-    var builds = order.Select(blockId => new FragmentBuild(byId[blockId])).ToArray();
+  private static (IReadOnlyList<FragmentBuild> Placement, IReadOnlyList<(uint Start, uint End)> RewrittenRegions)
+      CreatePlacement(PbuFile source, IReadOnlyList<FunctionRegion> regions,
+      IReadOnlyDictionary<string, IReadOnlyList<int>> requested, IReadOnlySet<PostLinkBlockId> coldBlocks) {
+    var placement = new List<FragmentBuild>();
+    var cold = new List<FragmentBuild>();
+    var rewritten = new List<(uint Start, uint End)>();
+    var cursor = 0u;
+
+    void AddOpaque(uint start, uint end) {
+      if (start < end)
+        placement.Add(FragmentBuild.Opaque(start, end - start));
+    }
+
+    foreach (var region in regions) {
+      AddOpaque(cursor, region.Start);
+      if (!requested.TryGetValue(region.Name, out var order))
+        AddOpaque(region.Start, region.End);
+      else {
+        var byId = region.Fragments.ToDictionary(fragment => fragment.BlockId);
+        foreach (var block in order) {
+          var destination = coldBlocks.Contains(new(region.Name, block)) ? cold : placement;
+          destination.Add(new(byId[block]));
+        }
+        rewritten.Add((region.Start, region.End));
+      }
+      cursor = region.End;
+    }
+
+    // Only the final fragment-aware function is a proven control-flow boundary.
+    // Keep trailing opaque code outside the cold region.
+    placement.AddRange(cold);
+    AddOpaque(cursor, checked((uint)source.Code.Length));
+    return (placement, rewritten);
+  }
+
+  private static FunctionBuild BuildPlacement(PbuFile source, IReadOnlyList<FragmentBuild> builds) {
     var physicalIndex = builds
-      .Select((build, index) => (build.Fragment.BlockId, Index: index))
-      .ToDictionary(item => item.BlockId, item => item.Index);
+      .Select((build, index) => (Build: build, Index: index))
+      .Where(item => !item.Build.IsOpaque)
+      .ToDictionary(item => new PostLinkBlockId(item.Build.Fragment.Function, item.Build.Fragment.BlockId),
+        item => item.Index);
     var allow386 = source.CpuFlags.HasFlag(PbuCpuFlags.Needs386);
 
-    for (var index = 0; index < builds.Length; ++index) {
-      var next = index + 1 < builds.Length ? builds[index + 1].Fragment.BlockId : -1;
-      builds[index].Control = ControlState.Create(builds[index].Fragment, next, allow386);
+    for (var index = 0; index < builds.Count; ++index) {
+      var build = builds[index];
+      var next = index + 1 < builds.Count && !builds[index + 1].IsOpaque
+        && builds[index + 1].Fragment.Function == build.Fragment.Function
+        ? builds[index + 1].Fragment.BlockId : -1;
+      build.Control = ControlState.Create(build.Fragment, next, allow386);
     }
 
     for (;;) {
-      ComputeStarts(builds, newRegionStart);
+      ComputeStarts(builds, 0);
       var changed = false;
-      for (var index = 0; index < builds.Length; ++index)
+      for (var index = 0; index < builds.Count; ++index)
         changed |= TryRelax(builds, index, physicalIndex);
       if (!changed)
         break;
     }
-    ComputeStarts(builds, newRegionStart);
+    ComputeStarts(builds, 0);
 
     var bytes = new List<byte>();
     var spans = new List<BodySpan>();
@@ -401,10 +452,12 @@ public static class PostLinkLayoutRewriter {
       var body = source.Code.AsSpan(checked((int)fragment.Offset), bodyLength);
       bytes.AddRange(body.ToArray());
       spans.Add(new(fragment.Offset, fragment.BodyLength, build.Start));
-      points.Add(new(fragment.Offset, build.Start));
+      if (build.IsOpaque)
+        continue;
 
+      points.Add(new(fragment.Offset, build.Start));
       var controlStart = checked(build.Start + fragment.BodyLength);
-      EmitControl(build.Control, controlStart, builds, physicalIndex, bytes, relativeFixups);
+      EmitControl(build.Control, fragment.Function, controlStart, builds, physicalIndex, bytes, relativeFixups);
       fragments.Add(fragment with {
         Offset = build.Start,
         Length = checked(fragment.BodyLength + (uint)build.Control.TotalLength),
@@ -423,7 +476,7 @@ public static class PostLinkLayoutRewriter {
   }
 
   private static bool TryRelax(IReadOnlyList<FragmentBuild> builds, int sourceIndex,
-      IReadOnlyDictionary<int, int> physicalIndex) {
+      IReadOnlyDictionary<PostLinkBlockId, int> physicalIndex) {
     var build = builds[sourceIndex];
     var state = build.Control;
     var changed = false;
@@ -457,8 +510,8 @@ public static class PostLinkLayoutRewriter {
   }
 
   private static long AdjustedTarget(IReadOnlyList<FragmentBuild> builds,
-      IReadOnlyDictionary<int, int> physicalIndex, int sourceIndex, int targetBlockId, int sourceLengthDelta) {
-    if (targetBlockId < 0 || !physicalIndex.TryGetValue(targetBlockId, out var targetIndex))
+      IReadOnlyDictionary<PostLinkBlockId, int> physicalIndex, int sourceIndex, int targetBlockId, int sourceLengthDelta) {
+    if (targetBlockId < 0 || !physicalIndex.TryGetValue(new(builds[sourceIndex].Fragment.Function, targetBlockId), out var targetIndex))
       throw new LinkException($"fragment control references missing target block {targetBlockId}");
     var target = (long)builds[targetIndex].Start;
     if (targetIndex > sourceIndex)
@@ -466,19 +519,19 @@ public static class PostLinkLayoutRewriter {
     return target;
   }
 
-  private static void EmitControl(ControlState state, uint start, IReadOnlyList<FragmentBuild> builds,
-      IReadOnlyDictionary<int, int> physicalIndex, List<byte> output,
+  private static void EmitControl(ControlState state, string function, uint start, IReadOnlyList<FragmentBuild> builds,
+      IReadOnlyDictionary<PostLinkBlockId, int> physicalIndex, List<byte> output,
       List<PbuRelativeFixup> relativeFixups) {
     var cursor = start;
     if (state.ConditionalLength > 0) {
-      var target = builds[physicalIndex[state.ConditionalTarget]].Start;
+      var target = builds[physicalIndex[new(function, state.ConditionalTarget)]].Start;
       EmitConditional(output, cursor, state.ConditionalCondition, state.ConditionalLength, target);
       relativeFixups.Add(new(cursor, checked((byte)state.ConditionalLength),
         PbuRelativeFixupKind.Conditional, state.ConditionalCondition, target));
       cursor += (uint)state.ConditionalLength;
     }
     if (state.JumpLength > 0) {
-      var target = builds[physicalIndex[state.JumpTarget]].Start;
+      var target = builds[physicalIndex[new(function, state.JumpTarget)]].Start;
       EmitJump(output, cursor, state.JumpLength, target);
       relativeFixups.Add(new(cursor, checked((byte)state.JumpLength), PbuRelativeFixupKind.Jump, 0, target));
     }
@@ -587,14 +640,6 @@ public static class PostLinkLayoutRewriter {
     return false;
   }
 
-  private static void CopyOpaque(byte[] source, uint oldStart, uint length, List<byte> output, OffsetMap map) {
-    if (length == 0)
-      return;
-    var newStart = checked((uint)output.Count);
-    output.AddRange(source.AsSpan(checked((int)oldStart), checked((int)length)).ToArray());
-    map.AddSpan(oldStart, length, newStart);
-  }
-
   private static void ValidateOrder(FunctionRegion region, IReadOnlyList<int> order) {
     ArgumentNullException.ThrowIfNull(order);
     var ids = region.Fragments.Select(fragment => fragment.BlockId).ToHashSet();
@@ -687,6 +732,13 @@ public static class PostLinkLayoutRewriter {
 
   private sealed class FragmentBuild(PbuFragment fragment) {
     public PbuFragment Fragment { get; } = fragment;
+    public bool IsOpaque { get; private init; }
+
+    public static FragmentBuild Opaque(uint offset, uint length)
+      => new(new("", -1, offset, length, length, PbuFragmentControlKind.Preserve, -1, -1, 0, [])) {
+        IsOpaque = true,
+      };
+
     public ControlState Control { get; set; } = null!;
     public uint Start { get; set; }
   }
