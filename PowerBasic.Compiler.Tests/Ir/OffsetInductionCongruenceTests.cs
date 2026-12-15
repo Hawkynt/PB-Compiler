@@ -106,6 +106,7 @@ public sealed class OffsetInductionCongruenceTests {
   [Test]
   public void Phis_GivenStartsAcrossSignedWrap_ThenOffsetIsComputedModuloBitWidth() {
     var loop = CreateLoop(leaderStart: 32760, offsetStart: -32766, leaderStep: 5, offsetStep: 5);
+    loop.Body.InsertBefore(new IrStore(loop.Offset, loop.Sink), loop.NextLeader);
 
     Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
 
