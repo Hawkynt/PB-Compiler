@@ -82,6 +82,51 @@ public sealed class PerfectHashDispatchCostTests {
     => Assert.That(Table(Select([16, 33, 50, 67, 84, 101, 118, 135], 86,
       speed: speed, optimize: optimize)), Is.Null);
 
+  [Test]
+  public void Select_GivenEmptySlots_ThenTheyPointToTheDefault() {
+    var table = Table(Select([17, 34, 51, 68, 85, 102, 119, 137], 86));
+    Assert.That(table, Is.Not.Null);
+    Assert.Multiple(() => {
+      Assert.That(table!.KeyMask, Is.EqualTo(15));
+      Assert.That(table.Blocks[0], Is.EqualTo("default"));
+      Assert.That(table.Keys![0], Is.Zero, "even an empty slot whose key verifies must go to default");
+      Assert.That(table.Blocks[1], Is.EqualTo("case17"));
+      Assert.That(table.Blocks[8], Is.EqualTo("default"));
+    });
+  }
+
+  [TestCase("LONG", -16, -16, "a")]
+  [TestCase("LONG", -16, 65520, "z")]
+  [TestCase("LONG", -16, -65552, "z")]
+  [TestCase("DWORD", 16, 16, "a")]
+  [TestCase("DWORD", 16, 65552, "z")]
+  public void Execute_GivenWideSubject_ThenHighWordAliasesNeverMatch(
+      string type, int firstKey, long subject, string expected) {
+    var source = $"""
+      DIM x AS {type}
+      READ x
+      SELECT CASE x
+        CASE {firstKey}: PRINT "a"
+        CASE 33: PRINT "b"
+        CASE 50: PRINT "c"
+        CASE 67: PRINT "d"
+        CASE 84: PRINT "e"
+        CASE 101: PRINT "f"
+        CASE 118: PRINT "g"
+        CASE 135: PRINT "h"
+        CASE ELSE: PRINT "z"
+      END SELECT
+      DATA {subject}
+      END
+      """;
+    var faithful = Run(source, Dialect.Pb36, optimize: false);
+    var optimized = Run(source, Dialect.Pb36, optimize: true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful));
+      Assert.That(optimized.Trim(), Is.EqualTo(expected));
+    });
+  }
+
   private static string Run(string source, Dialect dialect, bool optimize) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
     var model = Binder.Bind(unit, dialect);
@@ -94,13 +139,19 @@ public sealed class PerfectHashDispatchCostTests {
 
   [TestCase(Dialect.Tb10)]
   [TestCase(Dialect.Tb11)]
+  [TestCase(Dialect.Pb20)]
   [TestCase(Dialect.Pb21)]
   [TestCase(Dialect.Pb30)]
+  [TestCase(Dialect.Pb31)]
   [TestCase(Dialect.Pb32)]
   [TestCase(Dialect.Pb35)]
   [TestCase(Dialect.Pb36)]
   [TestCase(Dialect.Qb10)]
+  [TestCase(Dialect.Qb20)]
+  [TestCase(Dialect.Qb30)]
+  [TestCase(Dialect.Qb40)]
   [TestCase(Dialect.Qb45)]
+  [TestCase(Dialect.Qbasic)]
   [TestCase(Dialect.Pds70)]
   [TestCase(Dialect.Pds71)]
   public void Execute_GivenMembersAndHashAliases_ThenBothModesAgree(Dialect dialect) {
