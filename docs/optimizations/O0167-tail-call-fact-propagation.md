@@ -2,48 +2,46 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the tail call itself is implemented — [O0014](O0014-tail-call-optimization.md)) |
+| **Status** | ⬜ Planned — implementation in progress |
 | **Stage** | Mid-end |
 | **Related** | [O0014](O0014-tail-call-optimization.md), [O0016](O0016-value-fact-analysis.md), [O0110](O0110-general-induction-variables.md) |
 
-## The idea
+## Requirements
 
-[O0014](O0014-tail-call-optimization.md) turns a tail self-call into a jump back
-to frame entry — a loop in every respect except that no loop pass knows it. Two
-consequences:
+- Must: expose eligible self tail calls as natural SSA loops after promotion,
+  before the ordinary loop and scalar optimizers, retaining late discovery
+  of calls exposed by other transformations.
+- Must: preserve the first activation's actual argument and each tail edge's
+  argument independently. An unchanged parameter is loop invariant; a proven
+  singleton integer argument on a tail edge may be materialized as a constant.
+  Unknown or conflicting facts must never be treated as constants.
+- Must: join ranges, known bits and pointer alignment conservatively across
+  the incoming values, including the initial activation. A guard on a single
+  tail edge is not a guard on the entire loop.
+- Must: preserve the O0014 eligibility restrictions, argument evaluation,
+  wrapping arithmetic, observable effects and unoptimized behavior.
+- Should: reuse the existing natural-loop, scalar-evolution, range, constant,
+  known-bit and memory optimizers, rather than duplicate their logic.
+- Could: specialize an entry using whole-program facts already proven by
+  interprocedural constant propagation.
+- Won't: infer unproven termination, clone arbitrary recursive procedures,
+  or extend O0014 to new calling conventions (O0168 covers general recursion).
 
-1. **Facts should propagate into the tail call.** The constant, range, alignment
-   and known-bit facts holding at the call site hold at the callee's entry;
-   today the jump discards them.
-2. **The resulting loop should be optimized as one.** Once tail recursion is a
-   loop, induction-variable analysis, range narrowing, dead-store elimination
-   and conditional elimination all apply — the recursive parameter `n - 1` is an
-   induction variable like any other.
+## Observable behavior
 
-## Applies to
+- Given a self tail call whose integer argument is constrained to one value
+  by a dominating guard, when lowered to a loop, then that edge carries the
+  constant and the initial argument is still represented separately.
+- Given a parameter forwarded unchanged on every tail edge, when lowered,
+  then its users read the original invariant argument.
+- Given a guarded counted tail loop, when the normal optimizing pipeline
+  runs, then the natural-loop and range analyses see its recurrence and
+  remove only checks proven redundant.
+- Given a non-tail call or conflicting initial/backedge facts, when optimized,
+  then the call or required check survives.
 
-```basic
-$ERROR BOUNDS ON
-SUB Walk(BYVAL i%, BYVAL n%)
-  IF i% > n% THEN EXIT SUB
-  a%(i%) = i%                 ' checked, though i% is bounded by the recursion
-  CALL Walk(i% + 1, n%)       ' tail call -> jump
-END SUB
-```
-
-## Today
-
-The tail call becomes a jump, but `i%`'s range is unknown at the top of each
-"iteration", so the bounds check stays and nothing else applies.
-
-## Planned
-
-The rewritten loop is recognized as `FOR i% = i0 TO n%`, `i%` gets a range, and
-the check is dropped ([O0016](O0016-value-fact-analysis.md)).
-
-## What it needs
-
-- Recognizing the jump-to-entry as a **back edge** in the CFG the SSA mid-end
-  builds — today the builder bails on the construct entirely.
-- Recurrence classification for the arguments
-  ([O0168](O0168-recursive-argument-evolution.md)).
+Reference: [LLVM tail recursion elimination](https://llvm.org/doxygen/TailRecursionElimination_8cpp_source.html)
+and [ScalarEvolution](https://llvm.org/doxygen/classllvm_1_1ScalarEvolution.html)
+describe the corresponding SSA representation and recurrence analysis (Apache
+2.0 with LLVM exception). The implementation uses the repository's existing
+IR and analyses; no external code is imported.
