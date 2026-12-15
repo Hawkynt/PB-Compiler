@@ -129,7 +129,7 @@ internal static class Spiller {
         if (UnsettledUses(census, instr, target.VirtualId) == 0)
           continue;                              // nothing to gain, and re-doing it would never settle
         if (cost is not null) {
-          if (!IsProfitable(function, census, instr, target, source, cost))
+          if (!IsProfitable(function, census, instr, target, cost))
             continue;
           if (source is MOperand.Memory memory && HasVirtualInput(memory)
               && !HasLiveInputs(function, census, instr, target.VirtualId, memory,
@@ -171,15 +171,15 @@ internal static class Spiller {
 
   /// <summary>Price the extra code, accounting for x86's ability to fold a spill into its users.</summary>
   private static bool IsProfitable(X86MachineFunction function, ValueCensus census, MInstr definition,
-      MOperand.Register target, MOperand source, TargetCost cost) {
-    var width = StorageBytes(target.Reg.Size);
+      MReg target, TargetCost cost) {
+    var width = StorageBytes(target.Size);
     var prefix = width == 4 ? 1 : 0;
     var recipeBytes = definition.Opcode == MOpcode.Mov ? 1 + width + prefix : 4 + prefix;
     var frameMoveBytes = 3 + prefix;             // opcode, ModRM and an assumed byte displacement
-    var direct = CanSpill(function, target.Reg.VirtualId, isArgument: false);
+    var direct = CanSpill(function, target.VirtualId, isArgument: false);
     var spillDefinitionBytes = direct ? frameMoveBytes + width : recipeBytes + frameMoveBytes;
     var spillUseBytes = direct ? 1 : frameMoveBytes;
-    return cost.PreferRematerialization(census.UsesOf(target.Reg.VirtualId).Count, recipeBytes,
+    return cost.PreferRematerialization(census.UsesOf(target.VirtualId).Count, recipeBytes,
       spillDefinitionBytes, spillUseBytes);
   }
 
