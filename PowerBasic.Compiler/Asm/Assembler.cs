@@ -47,6 +47,15 @@ public sealed partial class Assembler {
   /// <summary>The named labels created so far (case-insensitive registry); trimming/optimizer support.</summary>
   public IReadOnlyCollection<Label> KnownNamedLabels => this._namedLabels.Values;
 
+  /// <summary>
+  /// Near conditional branches remaining in the assembled stream, identified by their relative-word
+  /// fixups rather than scanning arbitrary data, immediates or displacements for opcode bytes.
+  /// Read after jump relaxation to count only the surviving 386 encodings.
+  /// </summary>
+  internal int Near386ConditionalJumpCount => this._fixups.Count(f =>
+    f.Kind == FixupKind.Rel16 && f.Position >= 2
+    && this._buffer[f.Position - 2] == 0x0F && this._buffer[f.Position - 1] is >= 0x80 and <= 0x8F);
+
   #region labels
 
   /// <summary>Creates a fresh, unbound label.</summary>
