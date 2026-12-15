@@ -220,8 +220,10 @@ public sealed class BackendRuntimeCallTests {
     return (generator, Cpu8086.Run(image).Output);
   }
 
-  private static X86MachineFunction Select(string source, string function) {
-    var fn = Optimized(source).Functions.First(f => f.Name.Equals(function, StringComparison.OrdinalIgnoreCase));
+  private static X86MachineFunction Select(string source, string function, bool optimize = true) {
+    var module = optimize ? Optimized(source) : IrLowering.TryLowerModule(Bind(source));
+    Assert.That(module, Is.Not.Null, "outside the IR lowering's subset");
+    var fn = module!.Functions.First(f => f.Name.Equals(function, StringComparison.OrdinalIgnoreCase));
     var m = InstructionSelector.TrySelect(fn, out var reason);
     Assert.That(m, Is.Not.Null, $"{function} declined: {reason}");
     return m!;
@@ -672,13 +674,22 @@ public sealed class BackendRuntimeCallTests {
 
   [Test]
   public void Select_GivenStackLocalUdtComparison_ThenPassesSsForBothPointerSegments() {
-    var m = Select(_localUdtCompareProgram, "LocalMatch");
+    // Exercise the runtime ABI even when SROA can remove this comparison in optimized IR.
+    var m = Select(_localUdtCompareProgram, "LocalMatch", optimize: false);
     var stackSegments = m.AllInstructions
       .Where(instruction => instruction.Opcode == MOpcode.Mov
         && instruction.Operands is [MOperand.Register { Reg.Physical: Reg.DX or Reg.BX },
           MOperand.Register { Reg.Physical: Reg.SS }]);
 
     Assert.That(stackSegments, Has.Exactly(2).Items);
+  }
+
+  [Test]
+  public void Optimize_GivenStackLocalNumericUdtComparison_ThenEliminatesTheRuntimeComparison() {
+    var fn = Optimized(_localUdtCompareProgram).Functions.Single(f =>
+      f.Name.Equals("LocalMatch", StringComparison.OrdinalIgnoreCase));
+    Assert.That(fn.AllInstructions.OfType<IrCall>()
+      .Any(call => call.Callee is IrFunction { Name: "rt_mem_compare" }), Is.False);
   }
 
   [TestCase(false)]
