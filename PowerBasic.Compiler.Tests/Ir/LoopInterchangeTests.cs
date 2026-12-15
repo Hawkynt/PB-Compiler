@@ -30,7 +30,9 @@ public sealed class LoopInterchangeTests {
       bool addInnerCarriedPhi = false,
       IrBinaryOp? reductionOp = null,
       bool observeIntermediate = false,
-      bool lastValue = false) {
+      bool lastValue = false,
+      bool imperfect = false,
+      bool varyingPreheader = false) {
     var sink = new IrArgument(IrType.Ptr, 0, "sink");
     var fn = new IrFunction("f", IrType.Void, [sink]);
     var entry = fn.CreateBlock("entry");
@@ -51,6 +53,8 @@ public sealed class LoopInterchangeTests {
     var i = outerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "i" });
     var outerTest = outerHeader.Append(new IrCmp(IrCmpPred.Slt, i, new IrConstantInt(IrType.I16, outerTrips)));
     outerHeader.Append(new IrCondBr(outerTest, innerPreheader, exit));
+    IrValue? preheaderValue = imperfect ? innerPreheader.Append(new IrBinary(IrBinaryOp.Add,
+      varyingPreheader ? i : new IrConstantInt(IrType.I16, 1), new IrConstantInt(IrType.I16, 1))) : null;
     innerPreheader.Append(new IrBr(innerHeader));
 
     var j = innerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "j" });
@@ -59,6 +63,8 @@ public sealed class LoopInterchangeTests {
 
     var body = new IrBuilder(innerBody);
     var index = AffineIndex(body, i, j, outerCoefficient, innerCoefficient);
+    if (preheaderValue is not null)
+      index = body.Add(index, preheaderValue);
     var sourceIndex = sourceOffset == 0 ? index : body.Add(index, new IrConstantInt(IrType.I16, sourceOffset));
     var loaded = body.Load(wideAccess ? IrType.I16 : IrType.I8, body.Gep(source, sourceIndex));
     if (splitBody) {
@@ -201,6 +207,80 @@ public sealed class LoopInterchangeTests {
     var target = new TargetCost(CpuTier.P6, CostObjective.Speed);
     Assert.That(target.LoopAccessCost(2, 2, 16), Is.LessThan(target.LoopAccessCost(2, 2, 0)));
     Assert.That(target.LoopAccessCost(4, 2, 16), Is.EqualTo(target.LoopAccessCost(4, 2, 0)));
+  }
+
+  [TestCase(false, 1)]
+  [TestCase(true, 0)]
+  public void Nest_GivenImperfectPreheader_ThenOnlyInvariantWorkCanSurvive(bool varying, int expected) {
+    var fixture = CreateNest(imperfect: true, varyingPreheader: varying);
+
+    Assert.That(LoopInterchange.Run(fixture.Fn), Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [Test]
+  public void Nest_GivenThreeDimensions_ThenAdjacentSwapsMoveTheContiguousCounterInnermost() {
+    var (fn, headers) = CreateTripleNest();
+    var changes = 0;
+    for (var pass = 0; pass < 3; ++pass) {
+      changes += LoopInterchange.Run(fn);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    }
+
+    Assert.That(changes, Is.EqualTo(3));
+    Assert.That(headers.Select(header => header.Phis.Single().Name), Is.EqualTo(new[] { "k", "j", "i" }));
+    Assert.That(LoopInterchange.Run(fn), Is.Zero);
+  }
+
+  [Test]
+  public void Nest_GivenThreeDimensionsWithReversingDependence_ThenItsOrderIsRetained() {
+    var (fn, headers) = CreateTripleNest(sourceOffset: 7);
+    LoopInterchange.Run(fn);
+
+    Assert.That(headers[0].Phis.Single().Name, Is.EqualTo("i"));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  private static (IrFunction Fn, IrBasicBlock[] Headers) CreateTripleNest(int sourceOffset = 0) {
+    var fn = new IrFunction("triple", IrType.Void, []);
+    var entry = fn.CreateBlock("entry");
+    var headers = new IrBasicBlock[3];
+    var preheaders = new IrBasicBlock[3];
+    var latches = new IrBasicBlock[3];
+    var counters = new IrPhi[3];
+    preheaders[0] = entry;
+    for (var axis = 0; axis < 3; ++axis) {
+      headers[axis] = fn.CreateBlock("head" + axis);
+      if (axis < 2)
+        preheaders[axis + 1] = fn.CreateBlock("pre" + (axis + 1));
+      latches[axis] = fn.CreateBlock("latch" + axis);
+      counters[axis] = headers[axis].AppendPhi(new IrPhi(IrType.I16) { Name = new[] { "i", "j", "k" }[axis] });
+    }
+    var exit = fn.CreateBlock("exit");
+    var storage = entry.Append(new IrAlloca(IrType.I8) { Count = 512 });
+    for (var axis = 0; axis < 3; ++axis) {
+      preheaders[axis].Append(new IrBr(headers[axis]));
+      var test = headers[axis].Append(new IrCmp(IrCmpPred.Slt, counters[axis], new IrConstantInt(IrType.I16, 4)));
+      headers[axis].Append(new IrCondBr(test, axis == 2 ? latches[axis] : preheaders[axis + 1],
+        axis == 0 ? exit : latches[axis - 1]));
+    }
+
+    var body = new IrBuilder(latches[2]);
+    var index = body.Add(AffineIndex(body, counters[0], counters[1], 1, 8),
+      body.Mul(counters[2], new IrConstantInt(IrType.I16, 64)));
+    var source = sourceOffset == 0 ? index : body.Add(index, new IrConstantInt(IrType.I16, sourceOffset));
+    body.Store(body.Load(IrType.I8, body.Gep(storage, source)), body.Gep(storage, index));
+    for (var axis = 0; axis < 3; ++axis) {
+      var latch = new IrBuilder(latches[axis]);
+      var next = latch.Add(counters[axis], new IrConstantInt(IrType.I16, 1));
+      latch.Br(headers[axis]);
+      counters[axis].AddIncoming(new IrConstantInt(IrType.I16, 0), preheaders[axis]);
+      counters[axis].AddIncoming(next, latches[axis]);
+    }
+    new IrBuilder(exit).Ret();
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    return (fn, headers);
   }
 
   [Test]
