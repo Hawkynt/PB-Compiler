@@ -9,14 +9,25 @@ public static class BoundsCheckMotion {
 
   public static int Run(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
-    if (fn.Entry is null || fn.HasErrorHandler || fn.HasInlineAsm)
-      return 0;
+    return IrFunctionPassPipeline.RunStandalone(fn, "bounds-motion", Run);
+  }
 
-    // Rebuild structural facts after each edit. The original failure block has no phis.
+  /// <summary>Uses the shared analysis cache and invalidates it after each CFG rewrite.</summary>
+  public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
+    ArgumentNullException.ThrowIfNull(fn);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(fn, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
+    if (fn.Entry is null || fn.HasErrorHandler || fn.HasInlineAsm)
+      return IrPassResult.Unchanged;
+
+    // Every rewrite changes the CFG. Refresh cached facts before examining another loop.
     var changed = 0;
-    while (MergeOne(fn) || HoistOne(fn))
+    while (MergeOne(fn) || HoistOne(analyses)) {
       ++changed;
-    return changed;
+      analyses.Invalidate(IrPreservedAnalyses.None);
+    }
+    return changed == 0 ? IrPassResult.Unchanged : IrPassResult.Changed(changed);
   }
 
   private static bool IsGuard(IrCondBr branch)
@@ -70,8 +81,7 @@ public static class BoundsCheckMotion {
     };
   }
 
-  private static bool HoistOne(IrFunction fn) {
-    var analyses = new IrAnalysisManager(fn);
+  private static bool HoistOne(IrAnalysisManager analyses) {
     var dom = analyses.Get(IrAnalyses.Dominators)!;
     foreach (var loop in analyses.Get(IrAnalyses.Loops).Loops) {
       if (loop.Preheader is not { } preheader || loop.Header.IsSourceEmptyLoopHeader
