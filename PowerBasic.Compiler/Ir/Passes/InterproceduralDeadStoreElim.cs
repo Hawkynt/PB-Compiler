@@ -17,11 +17,9 @@ public static class InterproceduralDeadStoreElim {
     var removed = 0;
     var identities = new IrPointerIdentityAnalysis();
     foreach (var function in module.Functions) {
-      if (!CanInspect(function))
+      if (!CanInspect(function) || !function.AllInstructions.Any(instruction => instruction is IrCall))
         continue;
       foreach (var block in function.Blocks) {
-        if (!block.Instructions.Any(instruction => instruction is IrCall))
-          continue;
         foreach (var store in block.Instructions.OfType<IrStore>().ToArray()) {
           if (store.IsPackedMode13Write
               || TryLocation(identities.TryResolve(store.Pointer), store.Value.Type) is not { } target
@@ -65,22 +63,34 @@ public static class InterproceduralDeadStoreElim {
     private readonly HashSet<IrFunction> _active = new(ReferenceEqualityComparer.Instance) { caller };
     private int _remaining = _PROOF_BUDGET;
 
+    private bool _sawCall;
+
     public bool IsDead(IrStore candidate, IrBasicBlock block) {
-      var crossedCall = false;
-      foreach (var instruction in block.Instructions.SkipWhile(i => !ReferenceEquals(i, candidate)).Skip(1)) {
-        if (instruction is IrCall call) {
-          crossedCall = true;
-          if (IsIgnoredTemporary(candidate, call))
-            return true;
+      // Re-entering the candidate block cannot prove deadness: the very store we would remove
+      // must not serve as its own killing write on the next loop iteration.
+      var summaries = new Dictionary<IrBasicBlock, Observation>(ReferenceEqualityComparer.Instance) {
+        [block] = Observation.Unknown,
+      };
+      var result = this.SummarizeInstructions(
+        block.Instructions.SkipWhile(i => !ReferenceEquals(i, candidate)).Skip(1), null, candidate);
+      if (result == Observation.Clear)
+        result = this.SummarizeSuccessors(block, null, summaries, candidate);
+      return result == Observation.Killed && this._sawCall;
+    }
+
+    private Observation SummarizeInstructions(IEnumerable<IrInstruction> instructions,
+        Dictionary<IrArgument, IrPointerIdentity?>? bindings, IrStore? candidate) {
+      foreach (var instruction in instructions) {
+        if (candidate is not null && instruction is IrCall call) {
+          this._sawCall = true;
+          if (this.IsIgnoredTemporary(candidate, call))
+            return Observation.Killed;
         }
-        switch (this.Inspect(instruction, null)) {
-          case Observation.Killed: return crossedCall;
-          case Observation.Unknown: return false;
-        }
-        if (instruction.IsTerminator)
-          return false;
+        var result = this.Inspect(instruction, bindings);
+        if (result != Observation.Clear)
+          return result;
       }
-      return false;
+      return Observation.Clear;
     }
 
     // Only a compiler-private scalar whose sole address uses are its initialization and this
@@ -104,7 +114,9 @@ public static class InterproceduralDeadStoreElim {
 
     private bool CanEnter(IrCall call, IrFunction callee)
       => CanInspect(callee) && module.Functions.Contains(callee) && !callee.IsVarArgs
-        && call.ArgCount == callee.Parameters.Count
+        && call.ArgCount == callee.Parameters.Count && Equals(call.Type, callee.ReturnType)
+        && callee.Parameters.Select((parameter, index) => Equals(parameter.Type, call.GetOperand(index + 1).Type))
+          .All(matches => matches)
         && !this._active.Contains(callee);
 
     private Observation Inspect(IrInstruction instruction, Dictionary<IrArgument, IrPointerIdentity?>? bindings) {
@@ -146,30 +158,34 @@ public static class InterproceduralDeadStoreElim {
       }
     }
 
-    private Observation SummarizeBlock(IrBasicBlock block, Dictionary<IrArgument, IrPointerIdentity?> bindings,
-        Dictionary<IrBasicBlock, Observation> summaries) {
+    private Observation SummarizeBlock(IrBasicBlock block, Dictionary<IrArgument, IrPointerIdentity?>? bindings,
+        Dictionary<IrBasicBlock, Observation> summaries, IrStore? candidate = null) {
       if (summaries.TryGetValue(block, out var cached))
         return cached;
       // An active cycle has no established must-write fact. Never infer one from itself.
       summaries[block] = Observation.Unknown;
-      foreach (var instruction in block.Instructions) {
-        var result = this.Inspect(instruction, bindings);
-        if (result != Observation.Clear)
-          return summaries[block] = result;
-      }
+      var result = this.SummarizeInstructions(block.Instructions, bindings, candidate);
+      if (result == Observation.Clear)
+        result = this.SummarizeSuccessors(block, bindings, summaries, candidate);
+      return summaries[block] = result;
+    }
+
+    private Observation SummarizeSuccessors(IrBasicBlock block,
+        Dictionary<IrArgument, IrPointerIdentity?>? bindings,
+        Dictionary<IrBasicBlock, Observation> summaries, IrStore? candidate) {
       if (block.Terminator is IrRet)
-        return summaries[block] = Observation.Clear;
+        return Observation.Clear;
       if (block.Terminator is not (IrBr or IrCondBr or IrSwitch))
         return Observation.Unknown;
       var merged = Observation.Killed;
       foreach (var successor in block.Successors) {
-        var result = this.SummarizeBlock(successor, bindings, summaries);
+        var result = this.SummarizeBlock(successor, bindings, summaries, candidate);
         if (result == Observation.Unknown)
           return Observation.Unknown;
         if (result == Observation.Clear)
           merged = Observation.Clear;
       }
-      return summaries[block] = merged;
+      return merged;
     }
 
     private IrPointerIdentity? Resolve(IrValue pointer, Dictionary<IrArgument, IrPointerIdentity?>? bindings) {
