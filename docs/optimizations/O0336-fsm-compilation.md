@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — dense byte classifiers compile to class tables; multi-state transition tables specified below |
+| **Status** | ✅ Implemented — dense byte classifiers, bounded multi-state transition tables and native SWAR byte classification |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/SwitchFormation.cs`, `Ir/Passes/FsmCompilation.cs` |
-| **Gate** | `--optimize` |
-| **Verified by** | `FsmCompilationTests`, `StaticDispatchOptimizationTests` |
+| **Source** | `Ir/Passes/SwitchFormation.cs`, `Ir/Passes/FsmCompilation.cs`, `Ir/Passes/FsmTransitionCompilation.cs`, `Ir/Passes/FsmPackedClassification.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Gate** | `--optimize` with SPEED objective |
+| **Verified by** | `FsmCompilationTests`, `StaticDispatchOptimizationTests`, `FsmTransitionCompilationTests`, `FsmPackedClassificationTests`, `FsmSourceEquivalenceTests` |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0154](O0154-swar-search.md), [O0335](O0335-perfect-hash-data.md) |
 
 ## The idea
@@ -88,7 +88,7 @@ switch rows and 32 named byte patterns across them to amortize the static data.
 
 ## Packed byte classification
 
-**Must:** given a native SPEED counted loop over two distinct non-escaping local byte arrays, starting
+**Must:** given a native SPEED counted loop surviving earlier unrolling over two distinct non-escaping local byte arrays, starting
 at zero, with a known even trip count of at least 16, where each iteration reads one input byte and
 stores a zero/one classification at the same index, compile unsigned threshold comparisons (and
 signed sign-bit tests) two bytes at a time. Both arrays must contain the entire interval.
