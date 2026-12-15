@@ -94,6 +94,60 @@ public sealed class TaskGraphExtractionTests {
     Assert.That(main.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(2));
   }
 
+  [TestCase(2, true)]
+  [TestCase(1, false)]
+  [TestCase(4, false)]
+  [TestCase(-1, false)]
+  public void ByRefRanges_GivenKnownActuals_ThenOnlyDisjointInBoundsRangesAreBatched(int secondIndex, bool expected) {
+    var module = new IrModule("byref-tasks");
+    var data = module.AddGlobal(new IrGlobalVariable("data", IrType.I16) { Count = 5 });
+    var pointer = new IrArgument(IrType.Ptr, 0);
+    var worker = module.AddFunction(new IrFunction("worker", IrType.Void, [pointer]) { NoInline = true });
+    var body = new IrBuilder(worker.CreateBlock("entry"));
+    var value = new IrConstantInt(IrType.I16, 7);
+    body.Store(value, pointer);
+    body.Store(value, body.Gep(pointer, new IrConstantInt(IrType.I16, 1), IrType.I16));
+    body.Ret();
+    var main = module.AddFunction(new IrFunction("main", IrType.Void));
+    var caller = new IrBuilder(main.CreateBlock("entry"));
+    caller.Call(IrType.Void, worker, data);
+    var second = caller.Gep(data, new IrConstantInt(IrType.I16, secondIndex), IrType.I16);
+    caller.Call(IrType.Void, worker, second);
+    caller.Ret();
+
+    Assert.That(TaskGraphExtraction.Run(module), Is.EqualTo(expected ? 1 : 0));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    if (!expected)
+      return;
+    var dispatch = main.AllInstructions.OfType<IrCall>().Single();
+    var helper = (IrFunction)dispatch.Args.Last();
+    var calls = helper.AllInstructions.OfType<IrCall>().ToArray();
+    Assert.That(calls.Select(call => call.Callee), Is.EqualTo(new[] { worker, worker }));
+    Assert.That(calls[0].Args.Single(), Is.SameAs(data));
+    Assert.That(calls[1].Args.Single(), Is.TypeOf<IrGep>());
+    Assert.That(((IrGep)calls[1].Args.Single()).BasePtr, Is.SameAs(data));
+    Assert.That(((IrGep)calls[1].Args.Single()).Parent?.Parent, Is.SameAs(helper));
+    Assert.That(TaskGraphExtraction.Run(module), Is.Zero);
+  }
+
+  [Test]
+  public void ByRefUnknownActual_WhenExtracted_ThenKeepsOriginalCalls() {
+    var module = new IrModule("unknown-tasks");
+    var data = module.AddGlobal(new IrGlobalVariable("data", IrType.I16));
+    var pointer = new IrArgument(IrType.Ptr, 0);
+    var worker = module.AddFunction(new IrFunction("worker", IrType.Void, [pointer]));
+    var body = new IrBuilder(worker.CreateBlock("entry"));
+    body.Store(new IrConstantInt(IrType.I16, 1), pointer);
+    body.Ret();
+    var unknown = new IrArgument(IrType.Ptr, 0);
+    var caller = new IrBuilder(module.AddFunction(new IrFunction("caller", IrType.Void, [unknown])).CreateBlock("entry"));
+    caller.Call(IrType.Void, worker, data);
+    caller.Call(IrType.Void, worker, unknown);
+    caller.Ret();
+    Assert.That(TaskGraphExtraction.Run(module), Is.Zero);
+    Assert.That(module.FindFunction("rt_parallel_for"), Is.Null);
+  }
+
   [TestCase("flow")]
   [TestCase("anti")]
   [TestCase("output")]
