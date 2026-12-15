@@ -64,12 +64,13 @@ Aligned:
   Given three near pointers with equal even residues modulo the vector width,
   peel at most one vector minus one element, stopping before a full vector
   no longer fits. For MMX and SSE2 the paragraph-aligned DS base makes these
-  offset facts sufficient for physical alignment.
+  offset facts sufficient for physical alignment; wider vectors add the low
+  bits of the real-mode linear segment base (`DS << 4`) before testing.
 - **Must:** when residues differ or are odd, use an unaligned kernel rather
   than peel indefinitely. For SSE2, the unaligned version loads both operands
   with MOVDQU and uses register-register arithmetic; the aligned version may
-  use MOVDQA and an arithmetic memory operand. AVX2/AVX-512 retain unaligned
-  instructions: offset bits alone do not prove 32/64-byte linear alignment.
+  use MOVDQA and an arithmetic memory operand. AVX2/AVX-512 likewise choose aligned or unaligned moves using the
+  actual linear alignment test.
 - **Must:** before widening, reject a span whose last byte crosses the near
   segment boundary; execute the original scalar kernel instead. A zero count
   accesses nothing. Only complete vectors are loaded or stored; a scalar
