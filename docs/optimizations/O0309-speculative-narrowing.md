@@ -7,7 +7,7 @@
 | **IR** | ✅ `Ir/Passes/SpeculativeIntegerNarrowing.cs` |
 | **Source** | `Ir/Passes/SpeculativeIntegerNarrowing.cs`, `Ir/Passes/ProvenIntegerNarrowing.cs` |
 | **Gate** | `$OPTIMIZE SPEED` |
-| **Verified by** | `SpeculativeIntegerNarrowingTests`, `tests/diff/SPNARROW.BAS` |
+| **Verified by** | `SpeculativeIntegerNarrowingTests`, `BackendDialectDifferentialTests.Run_GivenWideArrayElements_ThenSpeedAndGenericProductsAgree`, `tests/diff/SPNARROW.BAS` |
 | **Related** | [O0221](O0221-operation-narrowing.md) operation narrowing, [O0057](O0057-storage-narrowing.md) storage narrowing, [O0304](O0304-guarded-specialization.md) guarded specialization |
 
 ## What it is
