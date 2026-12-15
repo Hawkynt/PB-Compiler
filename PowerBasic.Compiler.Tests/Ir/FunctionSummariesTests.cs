@@ -4,9 +4,7 @@ using PowerBasic.Compiler.Ir.Passes;
 namespace PowerBasic.Compiler.Tests.Ir;
 
 /// <summary>
-/// O0161 — per-procedure mod/ref summaries. Two bits, deliberately: a coarse fact computed correctly
-/// beats a precise one computed optimistically, and "does calling this write memory" is what the
-/// consumers actually ask.
+/// O0161 — per-procedure memory, normal-return and local parameter summaries and their consumers.
 /// </summary>
 [TestFixture]
 public sealed class FunctionSummariesTests {
@@ -229,10 +227,10 @@ public sealed class FunctionSummariesTests {
   public void Parameter_GivenAReadOrEscape_ThenTheSummaryIsConservative(bool escapes) {
     var module = new IrModule("t");
     var pointer = new IrArgument(IrType.Ptr, 0);
-    var fn = module.AddFunction(new IrFunction("Read", IrType.Ptr, [pointer]));
+    var fn = module.AddFunction(new IrFunction("Read", escapes ? IrType.Ptr : IrType.Void, [pointer]));
     var entry = fn.CreateBlock("entry");
     entry.Append(new IrLoad(IrType.I16, pointer));
-    entry.Append(new IrRet(escapes ? pointer : new IrConstantInt(IrType.Ptr, 0)));
+    entry.Append(new IrRet(escapes ? pointer : null));
 
     var summary = FunctionSummaries.Compute(module).ForParameter(fn, 0);
     Assert.That(summary.ReadsMemory, Is.True);
