@@ -57,8 +57,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("looptemp-reuse", (fn, _) => Conservative(() => LoopTemporaryReuse.Run(fn)))
     .AddAnalyzed("overflow-version", (fn, _) => Conservative(() => SpeculativeOverflowElimination.Run(fn)))
     .AddAnalyzed("ownershipbatch", (fn, _) => Conservative(() => OwnershipBatching.Run(fn)))
-    .AddAnalyzed("unroll", (fn, _) => Conservative(() => LoopUnroll.Run(fn, runtimeUnrolling: optimizeForSpeed,
-      preserveRuntimeLoop: packedVectorBytes > 0 ? header => PackedLoopVectorization.IsRuntimeCandidate(fn, header, packedVectorBytes) : null)))
+    .AddAnalyzed("unroll", (fn, _) => Conservative(() => LoopUnroll.Run(fn, runtimeUnrolling: optimizeForSpeed && packedVectorBytes == 0)))
     .InFunctionPhase(IrMiddleEndPhase.ScalarSimplification)
     .AddAnalyzed("instcombine", (fn, _) => Conservative(() => InstCombine.Run(fn)))
     .AddAnalyzed("knownbits", KnownBitsSimplify.Run)
@@ -209,11 +208,18 @@ public static class IrMiddleEndPipeline {
       ConstantInstrSpecialization.Run(module);
       // R4: the packed kernels are the DOS runtime's, sized to the target's SIMD, and a SPEED trade
       if (optimizeForSpeed && packedVectorBytes > 0)
-        foreach (var function in module.Functions.ToList())   // a kernel declaration joins the list
-          if (!function.IsDeclaration && PackedLoopVectorization.Run(function, packedVectorBytes) > 0) {
+        foreach (var function in module.Functions.ToList()) {  // a kernel declaration joins the list
+          if (function.IsDeclaration)
+            continue;
+          // FOR lowering initially has separate body and latch blocks. Give the packed recognizer
+          // the canonical SSA loop before runtime unrolling duplicates it.
+          var changed = PackedLoopVectorization.Run(function, packedVectorBytes);
+          changed += LoopUnroll.RunRuntime(function);
+          if (changed > 0) {
             SimplifyCfg.Run(function);
             Dce.Run(function);
           }
+        }
       // stepped addresses are what this target's addressing modes want; after R4, which matches the
       // counter-indexed loop they replace
       foreach (var function in module.Functions)
