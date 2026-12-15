@@ -466,7 +466,7 @@ Conventions used on every page:
 | ⬜ | [O0341](O0341-reciprocal-approximation.md) | Reciprocal approximation with refinement |
 | ⬜ | [O0342](O0342-rsqrt-approximation.md) | Reciprocal square-root approximation |
 | ⬜ | [O0343](O0343-transcendental-specialization.md) | Transcendental function specialization |
-| ⬜ | [O0344](O0344-fp-reassociation.md) | Floating-point reassociation |
+| ✅ | [O0344](O0344-fp-reassociation.md) | Floating-point reassociation |
 | ⬜ | [O0345](O0345-common-denominator-factoring.md) | Common-denominator factoring |
 | ⬜ | [O0346](O0346-fp-classification-simplification.md) | Floating-point classification simplification |
 | ⬜ | [O0347](O0347-mixed-precision.md) | Mixed-precision computation |
