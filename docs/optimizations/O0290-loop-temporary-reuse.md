@@ -77,6 +77,18 @@ early allocation failures and preserves the existing cap check on growth.
 Reference: [MLIR buffer loop hoisting](https://mlir.llvm.org/docs/Passes/#-buffer-loop-hoisting);
 the implementation is original and uses PB's existing runtime ownership model.
 
+For an acyclic branching array lifetime, allocation must execute in the unique
+work entry and free in the unique latch. Every other work block must have only
+in-region predecessors and successors; the latch is the sole back edge.
+Current-trip byte coverage is a forward definite-write analysis: a join keeps
+only the intersection of its predecessors' covered ranges. Any read lacking
+coverage on even one incoming path rejects the transformation. Conditional
+allocations that are not executed on every trip remain unchanged.
+
+Given a scratch array written on both sides of a branch, when the paths join
+and read the array, then its allocation may be moved around the loop. Given a
+path without a covering write, then the original fresh-zero allocation stays.
+
 ## Applies to
 
 The implemented case is a scratch dynamic array whose contents are completely
