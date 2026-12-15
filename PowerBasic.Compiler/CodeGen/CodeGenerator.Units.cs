@@ -155,13 +155,8 @@ public sealed partial class CodeGenerator {
       return new PbuFile { Name = name, CpuFlags = this.CpuRequirementFlags() };
 
     foreach (var proc in model.Procedures.Values)
-      if (!proc.IsExternal) {
-        var start = this.ProcLabelOf(proc);
+      if (!proc.IsExternal)
         this.EmitBackendFunction(proc);
-        var end = asm.DefineLabel();
-        asm.MarkLabel(end);
-        this.TrackPostLinkFunction(proc, backend[proc].Machine.Function, start, end);
-      }
 
     this.EmitFarThunks();
     asm.Align(2, 0x90); // word-align so the data area stays aligned wherever the code lands

@@ -1270,6 +1270,13 @@ public sealed partial class CodeGenerator {
     X86ProductionEmitter.EmitFunction(asm, machine, paramOffsets, calleeCleanupBytes, this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
       emitInlineAsm: this.EmitRoutedInlineAsm);
+    if (this._allowExternalCalls || this._isUnit) {
+      // The final machine block can contain its own anonymous table labels. Record the actual end,
+      // before emitting any generated helpers, rather than treating those data labels as boundaries.
+      var end = asm.DefineLabel();
+      asm.MarkLabel(end);
+      this.TrackPostLinkFunction(proc, machine.Function, this.ProcLabelOf(proc), end);
+    }
     this._backendEmittedNames.Add(proc.Name);
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
