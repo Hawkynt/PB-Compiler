@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — single-entry diagnostic arms; general O0104 probability-driven regions remain planned |
+| **Status** | 🟡 Partial — single-entry diagnostic regions; production O0104 probability integration remains planned |
 | **Source** | [`MachineBranchCleanup.SplitColdBlocks`](../../PowerBasic.Compiler/Backend/MachineBranchCleanup.cs) |
 | **Tests** | [`MachineColdBlockSplittingTests`](../../PowerBasic.Compiler.Tests/Backend/MachineColdBlockSplittingTests.cs) |
 | **Stage** | Assembler layout |
@@ -47,8 +47,8 @@ encodings, optimizer gating and dialect-wide output comparison.
 
 ## Still planned
 
-General multi-block cold regions and consumption of O0104's edge probability
-analysis (not yet implemented on main). Genuine vintage-oracle validation is
+Production consumption of O0104's edge probability analysis (not yet on
+main; see PR #724), and arbitrary branching cold regions. Genuine vintage-oracle validation is
 required in the full differential tier.
 
 ## What it needs
@@ -66,7 +66,7 @@ required in the full differential tier.
 
 - **Must:** identify a rare arm from a two-successor machine CFG guard using
   known error/termination or diagnostic runtime calls (not arbitrary user
-  procedure names). A single-entry cold block is moved behind the hot body,
+  procedure names). A single-entry cold block or exclusive linear region is moved behind the hot body,
   keeping the procedure entry, labels, instruction order within each block and
   CFG successor sets unchanged.
 - **Must:** never introduce a new hot-path jump. If the preceding block falls
@@ -76,9 +76,11 @@ required in the full differential tier.
 - **Must:** decline opaque inline assembly and address-taken block operands.
   Apply the move in optimized x86 machine layout, before branch straightening
   and assembler jump relaxation; the unoptimized path is unchanged.
-- **Should:** preserve relative order within hot and cold groups, and make
-  repeated late cleanup safe.
-- **Could:** consume O0104's general edge probabilities once available on main.
+- **Should:** preserve relative order within hot and cold groups, make repeated
+  late cleanup safe, and accept explicit edge probabilities (cold ≤ 20%, hot ≥ 80%)
+  without guessing missing edges. An exclusive region follows single-successor
+  links while each next block has exactly one predecessor; a shared join stays hot.
+- **Could:** wire O0104's probability producer into that interface once available on main.
 - **Won't:** outline a new function or section, invent a profile, or duplicate
   cold instructions.
 
