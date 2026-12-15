@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented on the IR path |
 | **Source** | `Ir/Passes/InterproceduralDeadStoreElim.cs` (`ip-dead-store`) |
-| **Verified by** | `InterproceduralDeadStoreTests` |
+| **Verified by** | `InterproceduralDeadStoreTests`, `SelfDifferentialTests`, `tests/diff/IPDSE.BAS` |
 | **Stage** | Whole-program analysis |
 | **Related** | [O0002](O0002-dead-code-elimination.md), [O0023](O0023-dead-global-elimination.md), [O0161](O0161-function-summaries.md) |
 
@@ -71,7 +71,7 @@ store is dead — and if `ComputeExpensive%` is pure, its call dies too
 
 The pass queries a location-specific must-overwrite summary at the call site:
 the incoming bytes are either killed on every path, may survive without an
-observation, or may be observed. May-write alone is insufficient. The implementation searches forward within the caller block and through callee CFGs
+observation, or may be observed. May-write alone is insufficient. The implementation searches forward from the store through caller and callee CFGs
 with bounded proof work. It runs only in the optimizing module pipeline.
 Reference: [LLVM MemorySSA](https://llvm.org/docs/MemorySSA.html), for the
 general alias-aware clobber/use distinction; implementation is independent.
