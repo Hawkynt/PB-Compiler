@@ -5,7 +5,7 @@ namespace PowerBasic.Compiler.Ir;
 /// <summary>
 /// Lowers memory-backed extended SSA values into the existing scalar machine vocabulary. An SSA
 /// load snapshots its bytes at the load, not at a later use; each result has its own frame cell.
-/// The source ABI is unchanged. Shapes with extended parameters, results, phis or calls must stay
+/// The source ABI is unchanged. Shapes with extended parameters, results or calls must stay
 /// in a backend supporting those values until their calling/edge conventions are defined.
 /// </summary>
 public static class IrExtendedLegalization {
@@ -65,13 +65,15 @@ public static class IrExtendedLegalization {
       IrLoad load => !load.IsDeviceRead && load.Pointer.Type.AddressSpace == 0,
       IrStore store => !store.IsPackedMode13Write && !store.IsPackedPrivateWrite && store.Pointer.Type.AddressSpace == 0,
       IrBinary binary => Enum.IsDefined(binary.Op),
+      IrPhi phi => phi.IncomingBlocks.Count != 0 && phi.IncomingBlocks.All(p => p.Terminator is not null),
+      IrSelect => true,
       IrCmp cmp => cmp.Lhs.Type.IsInteger && cmp.Pred < IrCmpPred.Foeq,
       _ => false,
     };
   }
 
   private static bool IsSupportedValue(IrValue value)
-    => Valid(value.Type) && value is IrLoad or IrBinary or IrConstantWideInt;
+    => Valid(value.Type) && value is IrLoad or IrBinary or IrPhi or IrSelect or IrConstantWideInt;
 
   private static bool Valid(IrType type)
     => type.IsVector && type.LaneType is not null && type.Bits is 64 or 128 or 256 or 512
@@ -90,13 +92,32 @@ public static class IrExtendedLegalization {
         if (IrExtendedTypes.IsExtended(instruction.Type))
           this._cells[instruction] = this.NewCell(instruction.Type.Bits / 16);
 
+      var phis = instructions.OfType<IrPhi>().Where(p => IrExtendedTypes.IsExtended(p.Type)).ToArray();
+      this.LowerPhis(phis);
       var removed = new List<IrInstruction>();
       foreach (var instruction in instructions) {
-        if (this.Rewrite(instruction))
+        if (instruction is IrPhi phi && this._cells.ContainsKey(phi) || this.Rewrite(instruction))
           removed.Add(instruction);
       }
       foreach (var instruction in removed)
         instruction.EraseFromParent();
+    }
+
+    private void LowerPhis(IReadOnlyList<IrPhi> phis) {
+      // Publish every phi before staging any next iteration. Each incoming edge writes only
+      // private staging storage, so even an untaken successor cannot clobber a live phi result.
+      var stages = new Dictionary<IrPhi, IrValue>(ReferenceEqualityComparer.Instance);
+      foreach (var phi in phis) {
+        var stage = this.NewCell(phi.Type.Bits / 16);
+        stages[phi] = stage;
+        var anchor = phi.Parent!.Instructions.First(i => i is not IrPhi);
+        this.Copy(anchor, phi.Type, this._cells[phi], stage);
+      }
+      foreach (var phi in phis)
+        for (var i = 0; i < phi.IncomingBlocks.Count; ++i) {
+          var anchor = phi.IncomingBlocks[i].Terminator!;
+          this.Copy(anchor, phi.Type, stages[phi], this.Cell(anchor, phi.GetOperand(i)));
+        }
     }
 
     private IrAlloca NewCell(int words)
@@ -164,6 +185,9 @@ public static class IrExtendedLegalization {
           else
             this.Integer(binary, binary.Type.Bits, this._cells[binary], left, right);
           return true;
+        case IrSelect select when IrExtendedTypes.IsExtended(select.Type):
+          this.Select(select);
+          return true;
         case IrCmp cmp when IrExtendedTypes.IsExtended(cmp.Lhs.Type):
           this.Compare(cmp);
           return true;
@@ -201,6 +225,17 @@ public static class IrExtendedLegalization {
           break;
         default:
           throw new InvalidOperationException($"invalid extended integer opcode {binary.Op}");
+      }
+    }
+
+    private void Select(IrSelect select) {
+      var left = this.Cell(select, select.IfTrue);
+      var right = this.Cell(select, select.IfFalse);
+      for (var offset = 0; offset < select.Type.Bits / 8; offset += 2) {
+        var a = Read(select, IrType.I16, left, offset);
+        var b = Read(select, IrType.I16, right, offset);
+        var word = Emit(select, new IrSelect(select.Condition, a, b));
+        Write(select, word, this._cells[select], offset);
       }
     }
 
