@@ -2587,6 +2587,13 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   = 4 * height / (3 * width), as specified by the QuickBASIC Language Reference.
   Explicit aspects take precedence. Preserve the existing Borland-family
   pixel-circle behavior until its original-compiler defaults are verified.
+- **Must:** CIRCLE rejects a negative raster radius, an unsupported graphics
+  mode, or an out-of-range palette attribute with Error 5 before drawing.
+  The arc form also rejects nonfinite angles, angles outside one signed
+  revolution (allow the documented single-precision approximation of 2*pi),
+  and nonpositive or nonfinite aspect ratios. An invalid invocation leaves
+  the raster cursor and framebuffer unchanged and does not leave x87 operands
+  on the stack. Preserve the existing zero-radius behavior.
 - **Should:** Implement remaining CIRCLE/WINDOW aspect and DRAW/STEP window semantics,
   exact historical text attribute/key-line behavior and remaining historical
   error behavior.
