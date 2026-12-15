@@ -18,10 +18,10 @@ internal static class SaturatingPack {
     if (predecessors.Length != 2 || counter.IncomingBlocks.Count != 2)
       return false;
     var exit = branch.IfFalse;
-    if (CollectBody(branch.IfTrue, header, exit) is not { } blocks)
+    if (ReferenceEquals(exit, header) || CollectBody(branch.IfTrue, header, exit) is not { } blocks)
       return false;
-    var latch = predecessors.SingleOrDefault(block => blocks.Contains(block));
-    if (latch is null || latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, header))
+    if (predecessors.Where(block => blocks.Contains(block)).ToArray() is not [var latch]
+        || latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, header))
       return false;
     var preheader = predecessors.Single(block => !ReferenceEquals(block, latch));
     if (preheader.Terminator is not IrBr jump
@@ -29,8 +29,8 @@ internal static class SaturatingPack {
         || counter.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } next
         || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(next.Parent, latch))
       return false;
-    var start = (short)initial.ZeroExtended;
-    var last = (long)(short)limit.ZeroExtended - (compare.Pred == IrCmpPred.Slt ? 1 : 0);
+    var start = unchecked((short)initial.ZeroExtended);
+    var last = (long)unchecked((short)limit.ZeroExtended) - (compare.Pred == IrCmpPred.Slt ? 1 : 0);
     var trip = last - start + 1;
     if (last >= short.MaxValue || trip < Math.Max(8, Math.Min(vectorBytes, 16)) || trip > short.MaxValue
         || !IsClosed(function, header, branch.IfTrue, blocks))
@@ -163,7 +163,8 @@ internal static class SaturatingPack {
           when Evaluate(cast.Value) is { } bit => cast.Op == IrCastOp.SExt && bit != 0 ? -1 : bit,
         IrCast { Op: IrCastOp.SExt, Value.Type.Bits: 16, Type.Bits: 32 } cast => Evaluate(cast.Value),
         IrCmp cmp when Evaluate(cmp.Lhs) is { } left && Evaluate(cmp.Rhs) is { } right
-          => Compare(cmp.Pred, left, right),
+          => cmp.Lhs.Type.Bits == 1 && cmp.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne)
+            ? null : Compare(cmp.Pred, left, right),
         IrBinary { Type.Bits: 1 } binary when Evaluate(binary.Lhs) is { } left && Evaluate(binary.Rhs) is { } right
           => binary.Op switch { IrBinaryOp.And => left & right, IrBinaryOp.Or => left | right,
             IrBinaryOp.Xor => left ^ right, _ => null },
@@ -223,7 +224,7 @@ internal static class SaturatingPack {
       return at;
     if (!value.Type.IsInteger || value.Type.Bits is < 1 or > 32)
       return null;
-    var result = value switch {
+    long? result = value switch {
       IrConstantInt constant => (long?)constant.ZeroExtended,
       IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc or IrCastOp.BitCast } cast
         when OffsetAt(cast.Value, counter, at) is { } operand

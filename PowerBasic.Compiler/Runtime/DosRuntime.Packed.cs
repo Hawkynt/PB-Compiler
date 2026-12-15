@@ -31,8 +31,6 @@ public sealed partial class DosRuntime {
   private void EmitPacked16(Assembler asm) {
     foreach (var (label, packed, scalar) in _packedKernels)
       this.EmitPackedKernel(asm, label, packed, scalar);
-    this.EmitSaturatingPack(asm, "rt_packed16_pack_unsigned", signed: false);
-    this.EmitSaturatingPack(asm, "rt_packed16_pack_signed", signed: true);
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }

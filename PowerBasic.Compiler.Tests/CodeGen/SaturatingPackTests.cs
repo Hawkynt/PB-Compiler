@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -7,11 +8,13 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class SaturatingPackTests {
 
-  private static string Program(string directives, string clamp, int n = 19) => $"""
+  private static string Program(string directives, string clamp, int n = 103, bool signed = false) => $"""
     {directives}
     DECLARE FUNCTION Opaque%(BYVAL v%)
-    DIM src%(1 TO {n}), dst(1 TO {n}) AS BYTE
+    DIM src%(1 TO {n}), dst(0 TO {n + 1}) AS {(signed ? "SBYTE" : "BYTE")}
     DIM i%, v%
+    v% = 0
+    dst(0) = 42 : dst({n + 1}) = 43
     FOR i% = 1 TO {n}
       src%(i%) = Opaque%(i% * 37 - 160)
     NEXT
@@ -28,7 +31,8 @@ public sealed class SaturatingPackTests {
       {clamp}
       dst(i%) = v%
     NEXT
-    FOR i% = 1 TO {n}
+    PRINT i%;
+    FOR i% = 0 TO {n + 1}
       PRINT dst(i%);
     NEXT
     PRINT
@@ -43,13 +47,19 @@ public sealed class SaturatingPackTests {
   private const string _IFS = "IF v% > 255 THEN v% = 255\nIF v% < 0 THEN v% = 0";
   private const string _SELECT = "SELECT CASE v%\nCASE IS > 255\n  v% = 255\nCASE IS < 0\n  v% = 0\nEND SELECT";
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source, string? expectedKernel = null) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model);
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    if (expectedKernel is not null) {
+      var main = generator.BackendModuleForTesting?.FindFunction("main");
+      Assert.That(main, Is.Not.Null);
+      Assert.That(main!.AllInstructions.OfType<IrCall>().Select(call => call.Callee.Name),
+        Does.Contain(expectedKernel), IrPrinter.Print(main));
+    }
     return image;
   }
 
@@ -61,7 +71,7 @@ public sealed class SaturatingPackTests {
   [TestCase(_IFS)]
   [TestCase(_SELECT)]
   public void GivenExactUnsignedClamp_WhenOptimized_ThenPackAndTailAgreeWithScalar(string clamp) {
-    var packed = Compile(Program("$CPU 80586 MMX\n$OPTIMIZE SPEED", clamp));
+    var packed = Compile(Program("$CPU 80586 MMX\n$OPTIMIZE SPEED", clamp), "rt_packed16_pack_unsigned");
     var scalar = Compile(Program("$CPU 80586 MMX\n$OPTIMIZE OFF", clamp));
     Assert.That(Contains(packed, 0x0F, 0x67, 0xC1), Is.True, "PACKUSWB MM0, MM1");
     Assert.That(Contains(packed, 0x0F, 0x77), Is.True, "EMMS");
@@ -71,8 +81,19 @@ public sealed class SaturatingPackTests {
 
   [Test]
   public void GivenSse2_WhenOptimized_ThenUsesXmmPack() {
-    var image = Compile(Program("$CPU 80586 SSE2\n$OPTIMIZE SPEED", _MINMAX));
+    var image = Compile(Program("$CPU 80586 SSE2\n$OPTIMIZE SPEED", _MINMAX), "rt_packed16_pack_unsigned");
     Assert.That(Contains(image, 0x66, 0x0F, 0x67, 0xC1), Is.True);
+  }
+
+  [Test]
+  public void GivenSignedClamp_WhenOptimized_ThenSignedPackAgreesWithScalar() {
+    const string clamp = "v% = MIN%(127, MAX%(-128, v%))";
+    var packed = Compile(Program("$CPU 80586 MMX\n$OPTIMIZE SPEED", clamp, signed: true),
+      "rt_packed16_pack_signed");
+    var scalar = Compile(Program("$CPU 80586 MMX\n$OPTIMIZE OFF", clamp, signed: true));
+    Assert.That(Contains(packed, 0x0F, 0x63, 0xC1), Is.True);
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
 
   [TestCase("$CPU 80586\n$OPTIMIZE SPEED", _MINMAX)]
