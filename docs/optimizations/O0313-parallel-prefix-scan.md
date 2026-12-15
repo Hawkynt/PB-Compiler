@@ -106,6 +106,10 @@ be recognized without that recovery.
 - Given a runtime with one worker or without OpenMP, then the sequential
   alternative runs. Given several workers and uneven chunks, every element
   still receives the same bit pattern as in the serial recurrence.
+- Given the portable numbered BASIC XOR scan in any advertised dialect, the
+  C backend's faithful and optimized hosted outputs must agree byte-for-byte
+  and each printed prefix must match an independent integer reference. This
+  supplements, rather than replaces, the vintage DOS compiler oracle.
 
 ## References
 

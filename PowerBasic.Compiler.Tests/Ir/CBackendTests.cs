@@ -239,6 +239,76 @@ public sealed class CBackendTests {
     }
   }
 
+  private static readonly Dialect[] _scanDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_scanDialects))]
+  public void Emit_GivenPortablePrefixScan_ThenEveryDialectAndOptimizerModeMatchesSerialOutput(Dialect dialect) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    const int trips = 1025;
+    // The line-numbered subset also runs in BASICA/GW. XOR has exact integer
+    // semantics in both families and does not rely on FP rounding or overflow.
+    const string source = """
+      10 DIM A%(1025), T%(1025)
+      20 FOR I% = 1 TO 1025
+      30 A%(I%) = I%
+      40 NEXT I%
+      50 T%(0) = 7
+      60 FOR I% = 1 TO 1025
+      70 T%(I%) = T%(I% - 1) XOR A%(I%)
+      80 NEXT I%
+      90 FOR I% = 0 TO 1025
+      100 PRINT T%(I%)
+      110 NEXT I%
+      120 END
+      """;
+    var work = Directory.CreateTempSubdirectory("pbc-dialect-scan-").FullName;
+    try {
+      var csource = Path.Combine(work, "scan.c");
+      var executable = Path.Combine(work, "scan.exe");
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      // Probe OpenMP support before selecting compiler flags, as in the
+      // dedicated runtime tests. The non-OpenMP build exercises the guard.
+      File.WriteAllText(csource, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+      var probe = Run(_cc!, $"-std=c99 -fopenmp -o \"{executable}\" \"{csource}\"", work, null);
+      var flags = probe.ExitCode == 0 ? "-fopenmp" : "";
+      string Execute(bool optimize, bool parallel) {
+        var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "SCAN.BAS", dialect),
+          "SCAN.BAS", dialect), dialect);
+        Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+        var compiled = IrBackendModule.TryCompile(model, new() {
+          Target = IrBackendTarget.C,
+          Optimize = optimize,
+          RecoverIntegerArithmetic = optimize,
+          PrepareParallelLoops = parallel,
+        }, out var why);
+        Assert.That(compiled, Is.Not.Null, why);
+        File.WriteAllText(csource, CEmitter.Emit(compiled!.Module));
+        var build = Run(_cc!, $"-std=c99 -O2 {flags} -I \"{runtime}\" -o \"{executable}\" \"{csource}\" "
+          + $"\"{Path.Combine(runtime, "pbc_rt.c")}\" \"{Path.Combine(runtime, "pbc_parallel.c")}\" -lm",
+          work, null);
+        Assert.That(build.ExitCode, Is.Zero, build.Output);
+        var run = Run(executable, "", work, null, openMpThreads: 3);
+        Assert.That(run.ExitCode, Is.Zero, run.Output);
+        return run.Output;
+      }
+
+      var serial = Execute(optimize: false, parallel: false);
+      var expected = new int[trips + 1];
+      expected[0] = 7;
+      for (var i = 1; i <= trips; ++i)
+        expected[i] = expected[i - 1] ^ i;
+      Assert.That(Normalize(serial).Split('\n').Select(line =>
+        int.Parse(line, System.Globalization.CultureInfo.InvariantCulture)), Is.EqualTo(expected),
+        "the faithful output must itself agree with the independent prefix calculation");
+      Assert.That(Execute(optimize: false, parallel: true), Is.EqualTo(serial),
+        "parallel preparation changed the faithful output");
+      Assert.That(Execute(optimize: true, parallel: true), Is.EqualTo(serial),
+        "optimized hosted output differs byte-for-byte from faithful output");
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCase(false)]
   [TestCase(true)]
   public void Emit_GivenVersionedPrefixScan_ThenBothPathsMatchEverySerialPrefix(bool openMp) {
@@ -415,7 +485,7 @@ public sealed class CBackendTests {
     return model;
   }
 
-  private static (int ExitCode, string Output) Run(string file, string arguments, string workingDirectory, string? input) {
+  private static (int ExitCode, string Output) Run(string file, string arguments, string workingDirectory, string? input, int? openMpThreads = null) {
     var psi = new ProcessStartInfo(file, arguments) {
       WorkingDirectory = workingDirectory,
       RedirectStandardOutput = true,
@@ -423,6 +493,10 @@ public sealed class CBackendTests {
       RedirectStandardInput = input is not null,
       UseShellExecute = false,
     };
+    if (openMpThreads is { } threads) {
+      psi.Environment["OMP_NUM_THREADS"] = threads.ToString(System.Globalization.CultureInfo.InvariantCulture);
+      psi.Environment["OMP_DYNAMIC"] = "FALSE";
+    }
     using var process = Process.Start(psi)!;
     if (input is not null) {
       process.StandardInput.Write(input);
