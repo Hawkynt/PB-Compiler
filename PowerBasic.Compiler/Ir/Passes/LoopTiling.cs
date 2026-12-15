@@ -6,7 +6,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <summary>O0124 — cache blocking of independent rectangular two-level counted nests.</summary>
 public static class LoopTiling {
 
-  private sealed record Tile(IrBasicBlock Header, IrPhi Start, IrValue End);
+  private sealed record Tile(IrPhi Start, IrValue End);
 
   /// <summary>Blocks profitable nests for the selected target; returns the number changed.</summary>
   public static int Run(IrFunction fn, TargetCost cost) {
@@ -19,8 +19,10 @@ public static class LoopTiling {
     var addressTaken = fn.AddressTakenBlocks();
     foreach (var header in fn.Blocks.ToArray()) {
       if (LoopInterchange.TryMatch(fn, header) is not { } nest
-          || !IsLegal(nest, addressTaken)
-          || TileSize(nest, cost) is not var edge || edge <= 1)
+          || !IsLegal(nest, addressTaken))
+        continue;
+      var edge = TileSize(nest, cost);
+      if (edge <= 1)
         continue;
       Apply(fn, nest, edge);
       ++changed;
@@ -144,7 +146,7 @@ public static class LoopTiling {
     header.Append(new IrCondBr(test, body, exit));
     start.AddIncoming(counter.Start, entry);
     start.AddIncoming(end, latch);
-    return new(header, start, end);
+    return new(start, end);
   }
 
   private static void RewritePointLoop(CountedLoop loop, IrCondBr branch,
