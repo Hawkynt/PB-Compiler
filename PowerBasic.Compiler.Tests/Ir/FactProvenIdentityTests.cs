@@ -83,10 +83,7 @@ public sealed class FactProvenIdentityTests {
     var guarded = function.CreateBlock("guarded");
     var other = function.CreateBlock("other");
     var builder = new IrBuilder(entry);
-    var divisor = builder.Or(builder.And(y, new IrConstantInt(IrType.I32, 3)),
-      new IrConstantInt(IrType.I32, 16));
-    // The range domain can prove the lower bound of a nonliteral sum, not a general OR.
-    var positive = builder.Binary(IrBinaryOp.Add, builder.And(divisor, new IrConstantInt(IrType.I32, 3)),
+    var positive = builder.Or(builder.And(y, new IrConstantInt(IrType.I32, 3)),
       new IrConstantInt(IrType.I32, 16));
     builder.CondBr(builder.Cmp(IrCmpPred.Sge, x, new IrConstantInt(IrType.I32, 0)), upper, other);
     builder.Position(upper);
@@ -122,6 +119,40 @@ public sealed class FactProvenIdentityTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
+  [Test]
+  public void Run_GivenChainedIdentities_ThenTheFinalUseReferencesTheLiveOriginal() {
+    var x = new IrArgument(IrType.I64, 0, "x");
+    var function = new IrFunction("f", IrType.I64, [x]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var low = new IrConstantInt(IrType.I64, 255);
+    var value = builder.And(x, low);
+    var first = builder.And(value, new IrConstantInt(IrType.I64, 65535));
+    var second = builder.Binary(IrBinaryOp.SRem, first, new IrConstantInt(IrType.I64, 1000));
+    var ret = builder.Ret(second);
+
+    KnownBitsSimplify.Run(function);
+
+    Assert.That(ret.Value, Is.SameAs(value));
+    Assert.That(first.Parent, Is.Null);
+    Assert.That(second.Parent, Is.Null);
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
+  [Test]
+  public void Run_GivenSignedOpcodeAndUnsignedHighBit_ThenRemainderIsNotAnIdentity() {
+    var x = new IrArgument(IrType.U8, 0, "x");
+    var function = new IrFunction("f", IrType.U8, [x]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var high = builder.Or(builder.And(x, new IrConstantInt(IrType.U8, 3)), new IrConstantInt(IrType.U8, 128));
+    var rem = builder.Binary(IrBinaryOp.SRem, high, new IrConstantInt(IrType.U8, 200));
+    var ret = builder.Ret(rem);
+
+    KnownBitsSimplify.Run(function);
+
+    Assert.That(ret.Value, Is.SameAs(rem));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
@@ -146,7 +177,9 @@ public sealed class FactProvenIdentityTests {
     }
 
     var faithful = Run(false);
-    Assert.That(faithful, Is.Not.Empty);
+    var expected = Enumerable.Range(1, 5).SelectMany(i => new[] { i, i | 1, i });
+    var printed = faithful.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse);
+    Assert.That(printed, Is.EqualTo(expected), "independent integer arithmetic oracle");
     Assert.That(Run(true), Is.EqualTo(faithful));
   }
 }
