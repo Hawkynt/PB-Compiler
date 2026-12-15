@@ -31,3 +31,34 @@ DIM handlers(0 TO 15) AS FUNCTION(LONG) AS LONG      ' pb36 delegate array
   needs the same refinement).
 - Placement weights from the profile, since a 16-entry table usually has two hot
   entries.
+
+## Placement contract
+
+- **Must:** group explicit procedure-address assignments by their bound destination
+  variable (all elements of a table share one identity). Include implicit CODEPTR32
+  rewrites and lifted lambdas. The census is a locality hint, not a closed-world
+  proof: it must never change reachability, call targets or pointer values.
+- **Must:** in optimized standalone DOS images, emit surviving members of each
+  group together, including their far-entry thunks. Merge overlapping groups
+  transitively; preserve source order for unrelated procedures and use it to
+  break ties. Never duplicate a procedure or resurrect a removed definition.
+- **Should:** use existing post-link profile entry-block counts to put hotter
+  members first within a group, without inventing heat for missing counts.
+- **Must not:** change unoptimized, separately linked or unit emission order.
+- **Could:** refine indirect candidates through interprocedural pointer copies
+  and target-specific call-site profiles in a later extension. No devirtualization
+  or new profiling format is part of this layout pass.
+
+## Behaviour
+
+Given interleaved definitions assigned to different callback variables, when
+optimized standalone code is emitted, then each group's surviving bodies and
+far thunks are contiguous and calls produce the same output as before.
+Given missing or tied profile counts, then source order is stable within a
+group; given unequal counts, then hotter targets precede colder ones.
+Given disabled optimization, then original emission order is retained.
+
+Background: LLVM BOLT's function-ordering documentation
+(https://llvm.org/docs/CommandGuide/llvm-bolt.html) motivates profile-weighted
+code locality. This is an independent placement policy over existing compiler
+symbols, not a port of LLVM code.
