@@ -119,17 +119,37 @@ public sealed class LoopPrefixEvaluationTests {
     Assert.That(Run(rendered, optimize: false), Is.EqualTo(expected));
     Assert.That(Run(rendered, optimize: true), Is.EqualTo(expected));
     Assert.That(Run(source, optimize: true), Is.EqualTo(expected));
+    Assert.That(Run(source, optimize: true, speed: true), Is.EqualTo(expected));
   }
 
-  private static SemanticModel Bind(string source) {
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void GivenPortableRuntimeBounds_WhenCompiledForSpeed_ThenOutputMatchesBothOptimizerModes(Dialect dialect) {
+    const string source = """
+      10 FOR N% = -1 TO 6
+      20 S% = 1
+      30 FOR I% = 1 TO N%
+      40 S% = S% * I%
+      50 NEXT I%
+      60 PRINT N%; S%; I%
+      70 NEXT N%
+      80 END
+      """;
+    var expected = Run(source, optimize: false, dialect: dialect);
+    Assert.That(Run(source, optimize: true, dialect: dialect), Is.EqualTo(expected));
+    Assert.That(Run(source, optimize: true, dialect: dialect, speed: true), Is.EqualTo(expected));
+  }
+
+  private static SemanticModel Bind(string source, Dialect dialect = Dialect.Pb36) {
     var model = Binder.Bind(
-      Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+      Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     return model;
   }
 
-  private static string Run(string source, bool optimize) {
-    var cg = new CodeGenerator(Bind(source)) { Optimize = optimize };
+  private static string Run(string source, bool optimize, Dialect dialect = Dialect.Pb36, bool speed = false) {
+    var cg = new CodeGenerator(Bind(source, dialect)) { Optimize = optimize, OptimizeSpeed = speed };
     var image = cg.EmitExecutable();
     Assert.That(cg.Errors, Is.Empty, string.Join("; ", cg.Errors));
     return Cpu8086.Run(image).Output;
