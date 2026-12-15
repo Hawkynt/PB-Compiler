@@ -484,4 +484,56 @@ public sealed class PlanarGraphicsDosBoxTests {
       """;
     Assert.That(Run(source, isOptimized, Dialect.Qb45), Is.EqualTo(new[] { 4, 9, 0, 4, 9 }));
   }
+
+  [TestCase(1, 3, 1, 2, "CHR$(&H66)+CHR$(&H99)", false)]
+  [TestCase(2, 1, 1, 0, "CHR$(&HAA)+CHR$(&H55)", true)]
+  [TestCase(7, 15, 1, 2, "CHR$(&HAA)+CHR$(&H55)+CHR$(0)+CHR$(0)+CHR$(&H55)+CHR$(&HAA)+CHR$(0)+CHR$(0)", false)]
+  [TestCase(12, 15, 1, 2, "CHR$(&HAA)+CHR$(&H55)+CHR$(0)+CHR$(0)+CHR$(&H55)+CHR$(&HAA)+CHR$(0)+CHR$(0)", true)]
+  [TestCase(13, 15, 1, 1, "CHR$(1)+CHR$(2)", true)]
+  public void Paint_GivenATile_WhenFilling_ThenRepeatsPhysicalPatternWithinBorder(
+      int mode, int border, int first, int second, string tile, bool isOptimized) {
+    var source = $"""
+      SCREEN {mode}
+      VIEW (5,5)-(25,25)
+      LINE (0,0)-(20,20),{border},B
+      t$={tile}
+      PAINT (6,6),t$,{border}
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(3,3);POINT(4,3);POINT(3,4);POINT(4,4);POINT(0,0)
+      VIEW
+      PRINT #1,POINT(4,8)
+      CLOSE #1
+      END
+      """;
+    var otherRow = first == second ? 2 : second;
+    var otherColumn = first == second ? 2 : first;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { first, second, otherRow, otherColumn, border, 0 }));
+  }
+
+  [TestCase(1, 4)]
+  [TestCase(2, 2)]
+  [TestCase(12, 16)]
+  [TestCase(13, 256)]
+  public void Paint_GivenInvalidPaletteOrTile_WhenResumed_ThenReportsErrorBeforePainting(int mode, int invalid) {
+    var source = $"""
+      SCREEN {mode}
+      VIEW (0,0)-(8,8)
+      ON ERROR RESUME NEXT
+      PAINT (3,3),{invalid},1
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,ERR;POINT(3,3)
+      ERRCLEAR
+      PAINT (3,3),0,{invalid}
+      PRINT #1,ERR;POINT(3,3)
+      ERRCLEAR
+      PAINT (3,3),"",1
+      PRINT #1,ERR;POINT(3,3)
+      ERRCLEAR
+      PAINT (3,3),CHR$(1),1,""
+      PRINT #1,ERR;POINT(3,3)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, true), Is.EqualTo(new[] { 5, 0, 5, 0, 5, 0, 5, 0 }));
+  }
 }
