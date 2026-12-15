@@ -84,9 +84,14 @@ internal static class OptimizationBatteryCycles {
     var op = bytes[0];
     var word = wide ? 4 : 2;
     var immediate = (op & 1) == 0 ? 1 : word;
+    // The emitter's frame clear materializes CX, zeros AX, then uses REP STOSW.
+    // Charge all three instructions and the known number of memory writes. An arbitrary REP
+    // remains unsupported: its iteration count is not recoverable from the opcode alone.
+    if (prefix == 0 && bytes is [0xB9, var lo, var hi, 0x31 or 0x33, 0xC0, 0xF3, 0xAB, ..])
+      return (7, 3 * simple + (lo | hi << 8) * (simple + memory));
     var (length, price) = op switch {
-      >= 0x40 and <= 0x4F or 0x90 or 0x98 or 0x99 or 0xF8 or 0xF9 or 0xFC or 0xFD => (1, simple),
-      >= 0x50 and <= 0x5F or 0x06 or 0x07 or 0x0E or 0x16 or 0x17 or 0x1E or 0x1F => (1, simple + memory),
+      >= 0x40 and <= 0x4F or 0x90 or 0x98 or 0x99 or 0xF8 or 0xF9 or 0xFC or 0xFD or 0x9E or 0x9F => (1, simple),
+      >= 0x50 and <= 0x5F or 0x06 or 0x07 or 0x0E or 0x16 or 0x17 or 0x1E or 0x1F or 0x9C or 0x9D => (1, simple + memory),
       >= 0xB0 and <= 0xB7 => (2, simple),
       >= 0xB8 and <= 0xBF => (1 + word, simple),
       >= 0xA0 and <= 0xA3 => (3, simple + memory),
@@ -101,6 +106,10 @@ internal static class OptimizationBatteryCycles {
         => (2 + word, transfer),
       0x0F when bytes.Length >= 2 && bytes[1] == 0xAF && !wide && cost.Tier >= CpuTier.I80386
         => _ModRm(bytes[1..], 0, cost.Mul16Cycles, memory, 1, 1),
+      0x0F when bytes.Length >= 2 && bytes[1] is 0xB6 or 0xB7 or 0xBE or 0xBF && cost.Tier >= CpuTier.I80386
+        => _ModRm(bytes[1..], 0, simple, memory, 1, 1),
+      0x0F when bytes.Length >= 2 && bytes[1] is >= 0x90 and <= 0x9F && cost.Tier >= CpuTier.I80386
+        => _ModRm(bytes[1..], 0, simple, memory, 1, 1),
       0x69 or 0x6B when !wide && cost.Tier >= CpuTier.I80286
         => _ModRm(bytes, op == 0x69 ? 2 : 1, cost.Mul16Cycles, memory, 1),
       <= 0x3D when (op & 7) <= 3 => _ModRm(bytes, 0, simple, memory, (op & 0x38) == 0x38 || (op & 2) != 0 ? 1 : 2),
@@ -114,6 +123,11 @@ internal static class OptimizationBatteryCycles {
       0xA8 or 0xA9 => (1 + immediate, simple),
       0xF6 or 0xF7 when bytes.Length >= 2 => _Unary(bytes, cost, immediate, wide),
       0xD0 or 0xD1 => _ModRm(bytes, 0, simple, memory, 2),
+      0xC0 or 0xC1 when cost.Tier >= CpuTier.I80286 => _ModRm(bytes, 1, simple, memory, 2),
+      0x8F when bytes.Length >= 2 && (bytes[1] & 0x38) == 0
+        => _ModRm(bytes, 0, simple + memory, memory, 1),
+      0xFF when bytes.Length >= 2 && (bytes[1] & 0x38) == 0x30
+        => _ModRm(bytes, 0, simple + memory, memory, 1),
       0xFE or 0xFF when bytes.Length >= 2 && (bytes[1] & 0x38) <= 8 => _ModRm(bytes, 0, simple, memory, 2),
       _ => default,
     };
