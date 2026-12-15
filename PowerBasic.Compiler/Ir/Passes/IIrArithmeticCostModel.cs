@@ -18,4 +18,7 @@ public interface IIrArithmeticCostModel {
   /// external/custom cost models do not silently acquire a new target assumption when this query is added.
   /// </summary>
   bool PreferExistingReciprocalUse(IrType type, int divisionCount) => false;
+  /// <summary>Whether eliminating a complete integer table pays for its replacement operations.</summary>
+  bool PreferLookupTableFormula(int tableBytes, int loads, int operations, int multiplies, int casts)
+    => operations <= 1 && multiplies == 0 && casts <= loads;
 }
