@@ -76,6 +76,11 @@ staged separately from result storage so loop-carried swaps and untaken edges
 cannot overwrite a live SSA value. An extended value remains a snapshot even
 if the memory it came from is subsequently modified.
 
+**Should:** pb36 binary add/subtract/multiply and bitwise operators use typed
+wide SSA operations before target legalization. Keep BASIC's error-raising
+division and saturating shift-count semantics explicit in the existing helpers
+rather than replacing them with LLVM's undefined cases.
+
 **Could:** add lane extraction/insertion, lane-mask comparisons and shuffle
 operations as consumers require them.
 
