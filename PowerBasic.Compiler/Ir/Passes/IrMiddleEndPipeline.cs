@@ -113,6 +113,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("tailrec", (fn, _) => Conservative(() => TailRecursion.Run(fn)))
     .AddAnalyzed("console-setters", ConsoleSetterCoalescing.Run)
     .AddAnalyzed("switchform", (fn, _) => Conservative(() => SwitchFormation.Run(fn)))
+    .AddAnalyzed("cold-dedup", (fn, _) => Conservative(() => ColdCodeDeduplication.Run(fn)))
     .InModulePhase(IrMiddleEndPhase.Interprocedural)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "cold-outline", ColdCodeOutlining.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "icp",

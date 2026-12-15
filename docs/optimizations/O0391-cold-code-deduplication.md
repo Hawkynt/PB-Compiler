@@ -2,7 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
+| **Source** | `Ir/Passes/ColdCodeDeduplication.cs`, `IrMiddleEndPipeline.Standard` |
+| **Gate** | `--optimize` (all objectives) |
+| **Verified by** | `ColdCodeDeduplicationTests`, `IrPassManagerTests` |
 | **Stage** | Layout |
 | **Related** | [O0040](O0040-identical-code-folding.md), [O0095](O0095-branch-tail-merging.md), [O0399](O0399-profile-weighted-tail-merging.md) |
 
