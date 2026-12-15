@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter / assembler |
+| **Status** | ✅ Implemented — private scalar copies and immediate stores |
+| **Stage** | Late native IR + x86 machine combine / emitter |
+| **Source** | `Ir/Passes/AdjacentAccessMerging.cs`, `Ir/Passes/PrivateByteStorePacking.cs`, `Backend/MachineCombiner.cs` |
+| **Gate** | `--optimize`; DWORD accesses require 80386+ |
+| **Verified by** | `O0136AdjacentAccessMergingTests`, `PrivateByteStorePackingTests`, `O0339MemoryRoutineSpecializationTests` |
 | **Related** | [O0015](O0015-udt-zero-cost.md), [C0001](C0001-386-codegen.md), [O0137](O0137-load-widening.md) |
 | **Split into** | [O0250](O0250-adjacent-store-merging.md) |
 
@@ -31,7 +34,7 @@ DIM p AS Rgb
 p.r = 1 : p.g = 2 : p.b = 3 : p.a = 4
 ```
 
-## Today
+## Before merging
 
 ```asm
     mov     byte ptr [p], 01h
@@ -40,7 +43,7 @@ p.r = 1 : p.g = 2 : p.b = 3 : p.a = 4
     mov     byte ptr [p+3], 04h
 ```
 
-## Planned
+## Merged form
 
 ```asm
     mov     word ptr [p], 0201h      ; 8086

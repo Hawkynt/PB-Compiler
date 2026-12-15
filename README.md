@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 176 | 83 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **188** | **84** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -583,7 +583,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0133](docs/optimizations/O0133-loop-prefix-evaluation.md) | Loop prefix evaluation | Evaluate the first iterations, then start the runtime loop from that state. |
 | ✅ | [O0134](docs/optimizations/O0134-recurrence-shortening.md) | Recurrence shortening & closed forms | Replace a loop-carried recurrence with its closed form where the wrap semantics permit. |
 | ⬜ | [O0135](docs/optimizations/O0135-loop-phi-constants.md) | Loop-phi constants | A loop-carried value that never actually changes folds; a decidable back edge collapses. |
-| ⬜ | [O0136](docs/optimizations/O0136-adjacent-access-merging.md) | Adjacent access merging | Contiguous byte/word loads and stores become one wider access. |
+| ✅ | [O0136](docs/optimizations/O0136-adjacent-access-merging.md) | Adjacent access merging | Contiguous byte/word loads and stores become one wider access. |
 | ⬜ | [O0137](docs/optimizations/O0137-load-widening.md) | Load widening across iterations | One wide load feeds several unrolled bodies — profitable only if the lanes stay packed. |
 | ⬜ | [O0138](docs/optimizations/O0138-overlapping-load-combining.md) | Overlapping loads combined | A sliding window carries the previous element forward instead of re-reading it. |
 | ⬜ | [O0139](docs/optimizations/O0139-alignment-versioning.md) | Alignment peeling & versioning | Peel to a vector boundary, and only over-read where padding is provably accessible. |
