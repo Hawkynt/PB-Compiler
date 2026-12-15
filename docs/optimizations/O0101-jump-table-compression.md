@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (the byte-index-into-address-table compression is emitted under `$OPTIMIZE SIZE`; the shared range check and the byte-*offset* table are not) |
+| **Status** | 🟡 Partial (both entry encodings are implemented under `$OPTIMIZE SIZE`; shared range checks remain) |
 | **Stage** | Emitter |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0067](O0067-if-chain-jump-table.md), [P0006](P0006-header-squeeze.md) |
 | **Split into** | [O0247](O0247-jump-table-entry-compression.md) |
@@ -82,7 +82,5 @@ that the byte-index load appears under SIZE and not under SPEED.
   emit their own `SUB`/`CMP`/`JA` guard; the range fact from
   [O0016](O0016-value-fact-analysis.md) (which already narrows a `SELECT` subject
   per arm) would let a dominated second guard drop.
-- **Byte-offset tables** (targets all within 256 bytes of a base → a `db` of
-  offsets), which need the arm span known before the table is written — a second
-  layout pass, or a conservative estimate plus relaxation like
-  [O0035](O0035-jump-relaxation.md).
+
+Byte-offset tables now ship as [O0247](O0247-jump-table-entry-compression.md).
