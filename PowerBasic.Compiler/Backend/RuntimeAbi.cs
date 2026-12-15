@@ -799,6 +799,8 @@ internal static class RuntimeAbi {
     // PAINT floods from the point in rt_gx1/rt_gy1 with rt_gcolor up to rt_gpbord, so it takes its
     // arguments the way LINE does and for the same reason - the point IS the graphics cursor.
     ["rt_paint"] = new("rt_paint", [], _callerSaved),
+    ["rt_paint_pattern"] = new("rt_paint_pattern", [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.BX),
+      new(ArgKind.Word, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
     ["rt_paint_status"] = new("rt_paint_status", [], _callerSaved, Result: Reg.AX),
     // PCOPY from, to -> AX = source page, DX = destination page
     ["rt_pcopy"] = new("rt_pcopy",

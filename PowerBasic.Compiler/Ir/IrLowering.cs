@@ -1897,6 +1897,20 @@ public sealed partial class IrLowering {
       // PAINT (x,y), colour [, border]. It floods from the graphics cursor, so it takes its point
       // through the same cells LINE does; an omitted border means the paint colour itself, which is
       // what the direct emitter expresses by leaving AX alone and storing it twice.
+      case CommandStmt { Keyword: "PAINT", Arguments: [{ } tileX, { } tileY, { } tile, ..] } tileCmd
+          when tileCmd.Arguments.Count <= 5 && this._model.TypeOf(tile) is StringType or FixedStringType or FlexType or AsciizType: {
+        this._b.Store(this.GraphicsWord(tileX), this.RuntimeCell("rt_gx1", IrType.I16));
+        this._b.Store(this.GraphicsWord(tileY), this.RuntimeCell("rt_gy1", IrType.I16));
+        var pattern = this.LowerStringExpr(tile);
+        var border = tileCmd.Arguments.Count > 3 && tileCmd.Arguments[3] is { } tileBorder
+          ? this.GraphicsWord(tileBorder)
+          : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16));
+        var hasBackground = tileCmd.Arguments.Count > 4 && tileCmd.Arguments[4] is not null;
+        var background = hasBackground ? this.LowerStringExpr(tileCmd.Arguments[4]!) : new IrNullPtr();
+        this._b.Call(IrType.Void, this.RuntimeFn("rt_paint_pattern", IrType.Void, IrType.Ptr, IrType.I16, IrType.Ptr, IrType.I16),
+          pattern, border, background, new IrConstantInt(IrType.I16, hasBackground ? 1 : 0));
+        break;
+      }
       case CommandStmt { Keyword: "PAINT", Arguments: [{ } paintX, { } paintY, ..] } paintCmd
           when paintCmd.Arguments.Count <= 4: {
         this._b.Store(this.GraphicsWord(paintX), this.RuntimeCell("rt_gx1", IrType.I16));

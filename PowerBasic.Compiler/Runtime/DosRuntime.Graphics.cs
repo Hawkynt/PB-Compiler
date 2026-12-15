@@ -763,6 +763,8 @@ public sealed partial class DosRuntime {
     var inRun = asm.DefineLabel();
     var skipRun = asm.DefineLabel();
     var overflow = asm.DefineLabel();
+    var illegalColor = asm.DefineLabel();
+    var paletteReady = asm.DefineLabel();
     var adaptivePrefetch = this.EnableTargetOptimizations && this.EnableAdaptivePaintPrefetch
       ? asm.DefineLabel("rt_paint_prefetch") : null;
 
@@ -794,6 +796,16 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.BP, Reg.SP);
     asm.Sub(Reg.SP, (Imm)(_paintSpans * 4));
     asm.Mov(Mem.Word(Reg.BP, 12), (Imm)0); // Saved AX becomes the status result.
+    EmitPaintPaletteLimit(asm);
+    asm.Cmp(Reg.CX, (Imm)0xFFFF);
+    asm.Je(illegalColor);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gpbord")), Reg.CX);
+    asm.Ja(illegalColor);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_pt_segment")), (Imm)0);
+    asm.Jne(paletteReady);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gcolor")), Reg.CX);
+    asm.Ja(illegalColor);
+    asm.MarkLabel(paletteReady);
     // Cache the physical dimensions once per flood fill, including BIOS fallback modes.
     EmitGraphicsDimensions(asm);
     asm.Mov(Mem.Word(asm.Lbl("rt_paint_width")), Reg.CX);
@@ -807,6 +819,8 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Byte(asm.Lbl("rt_paint_mode12_certified")), (Imm)0);
       var packed = asm.DefineLabel();
       var afterPacked = asm.DefineLabel();
+      asm.Cmp(Mem.Word(asm.Lbl("rt_pt_segment")), (Imm)0);
+      asm.Jne(afterPacked);
       EmitPackedModeBranch(asm, packed);
       asm.Jmp(afterPacked);
       asm.MarkLabel(packed);
@@ -816,6 +830,8 @@ public sealed partial class DosRuntime {
     {
       var mode12 = asm.DefineLabel();
       var modeReady = asm.DefineLabel();
+      asm.Cmp(Mem.Word(asm.Lbl("rt_pt_segment")), (Imm)0);
+      asm.Jne(modeReady);
       EmitPlanarModeBranch(asm, mode12);
       asm.Jmp(modeReady);
       asm.MarkLabel(mode12);
@@ -891,6 +907,8 @@ public sealed partial class DosRuntime {
 
     // fill the run before scanning the neighbours, so their fillable tests see it as done
     asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_px1")));
+    asm.Cmp(Mem.Word(asm.Lbl("rt_pt_segment")), (Imm)0);
+    asm.Jne(fillRun);
     if (packedFill is not null) {
       // The scanline search normally proves this region is on-screen. Check
       // again here because a batchable A000h store must never wrap 64 KiB.
@@ -926,8 +944,16 @@ public sealed partial class DosRuntime {
     asm.Jg(fillDone);
     asm.Mov(Reg.AX, Reg.SI);
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_py")));
+    var solidPixel = asm.DefineLabel();
+    var plotted = asm.DefineLabel();
+    asm.Cmp(Mem.Word(asm.Lbl("rt_pt_segment")), (Imm)0);
+    asm.Je(solidPixel);
+    asm.Call(asm.Lbl("rt_pt_plot"));
+    asm.Jmp(plotted);
+    asm.MarkLabel(solidPixel);
     asm.Mov(Reg.DX, Mem.Word(asm.Lbl("rt_gcolor")));
     asm.Call(this.Pset);
+    asm.MarkLabel(plotted);
     asm.Inc(Reg.SI);
     asm.Jmp(fillRun);
 
@@ -1082,6 +1108,9 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(asm.Lbl("rt_pny")), Reg.AX);
     asm.Jmp(neighbourRow);
 
+    asm.MarkLabel(illegalColor);
+    asm.Mov(Mem.Word(Reg.BP, 12), (Imm)5);
+    asm.Jmp(done);
     asm.MarkLabel(overflow);
     asm.Mov(Mem.Word(Reg.BP, 12), (Imm)7); // Out of memory; restore the stack before returning.
 
@@ -1112,6 +1141,17 @@ public sealed partial class DosRuntime {
     asm.Cmp(Reg.BX, Mem.Word(asm.Lbl("rt_paint_height")));
     asm.Jge(notFillable);
     EmitViewportBoundsCheck(asm, notFillable);
+    var solidProbe = asm.DefineLabel();
+    asm.Cmp(Mem.Word(asm.Lbl("rt_pt_segment")), (Imm)0);
+    asm.Je(solidProbe);
+    asm.Call(asm.Lbl("rt_pt_seen")); // ZF is set for a new pixel.
+    asm.Jnz(notFillable);
+    asm.Call(this.Point);
+    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_gpbord")));
+    asm.Je(notFillable);
+    asm.Mov(Reg.AL, (Imm)1);
+    asm.Jmp(okDone);
+    asm.MarkLabel(solidProbe);
     if (this.EnableTargetOptimizations) {
       var normalRead = asm.DefineLabel();
       var recompute = asm.DefineLabel();
@@ -1387,6 +1427,8 @@ public sealed partial class DosRuntime {
       asm.Pop(Reg.AX);
       asm.Ret();
     }
+
+    this.EmitPaintTilePixels(asm);
 
     // The seed stack and the fill's scratch, placed here rather than in the common data block so the
     // runtime trimmer drops all of it with the graphics section when a program draws nothing.
