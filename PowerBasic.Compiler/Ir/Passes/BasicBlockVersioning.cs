@@ -47,7 +47,8 @@ public static class BasicBlockVersioning {
     => Run(fn, analyses, optimizeForSize: false, vectorBytes: 1, branchPenalty: 0);
 
   internal static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses,
-      bool optimizeForSize, int vectorBytes, int branchPenalty) {
+      bool optimizeForSize, int vectorBytes, int branchPenalty,
+      bool narrowProvenWords = false, int minimumIntegerStorageBits = 16) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(fn, analyses.Function))
@@ -66,8 +67,9 @@ public static class BasicBlockVersioning {
         continue;
       if (guard.Terminator is not IrCondBr branch || ReferenceEquals(branch.IfTrue, branch.IfFalse))
         continue;
-      var budget = GetBudget(fn, guard, branch, optimizeForSize, vectorBytes, branchPenalty);
-      if (TryMatch(guard, branch, addressed, dominators, ranges, facts, budget) is not { } match)
+      var target = new TargetEvidence(vectorBytes, branchPenalty, narrowProvenWords, minimumIntegerStorageBits);
+      var budget = GetBudget(fn, guard, branch, optimizeForSize, target);
+      if (TryMatch(guard, branch, addressed, dominators, ranges, facts, budget, target) is not { } match)
         continue;
 
       Version(fn, branch, match);
@@ -78,8 +80,11 @@ public static class BasicBlockVersioning {
 
   private readonly record struct Budget(int Blocks, int Instructions, bool? HotOutcome);
 
+  private readonly record struct TargetEvidence(
+    int VectorBytes, int BranchPenalty, bool NarrowProvenWords, int MinimumIntegerStorageBits);
+
   private static Budget GetBudget(IrFunction fn, IrBasicBlock guard, IrCondBr branch,
-      bool optimizeForSize, int vectorBytes, int branchPenalty) {
+      bool optimizeForSize, TargetEvidence target) {
     if (optimizeForSize)
       return new(2, 16, null);
     if (fn.Module?.Profile is not { } profile)
@@ -89,7 +94,8 @@ public static class BasicBlockVersioning {
     var total = (double)trueCount + falseCount;
     if (total < 1024 || Math.Max(trueCount, falseCount) / total < 0.9)
       return new(_MAX_REGION_BLOCKS, _MAX_INSTRUCTIONS, null);
-    var largeTarget = vectorBytes > 1 || branchPenalty >= 4;
+    var largeTarget = target.VectorBytes > 1 || target.BranchPenalty >= 4
+      || target.NarrowProvenWords || target.MinimumIntegerStorageBits < 64;
     return new(largeTarget ? 8 : 6, largeTarget ? 64 : 48, trueCount > falseCount);
   }
 
@@ -122,7 +128,8 @@ public static class BasicBlockVersioning {
       IrDominators dominators,
       IrRangeAnalysis ranges,
       IrValueFacts facts,
-      Budget budget) {
+      Budget budget,
+      TargetEvidence target) {
     foreach (var (trueJoin, trueEdge) in JoinCandidates(guard, branch.IfTrue))
       foreach (var (falseJoin, falseEdge) in JoinCandidates(guard, branch.IfFalse)) {
         if (!ReferenceEquals(trueJoin, falseJoin))
@@ -148,8 +155,13 @@ public static class BasicBlockVersioning {
           var (comparisons, conditionUsedAsGuard) = Facts(branch, guard, region, ranges, facts);
           var versionTrue = conditionUsedAsGuard || comparisons.Any(fact => fact.WhenTrue is not null);
           var versionFalse = conditionUsedAsGuard || comparisons.Any(fact => fact.WhenFalse is not null);
-          if (region.Count > _MAX_REGION_BLOCKS
-              || region.Sum(block => block.Instructions.Count) > _MAX_INSTRUCTIONS) {
+          var instructions = region.Sum(block => block.Instructions.Count);
+          if (region.Count > 6 || instructions > 48) {
+            if (budget.HotOutcome is not { } hot
+                || !HasUpperTierBenefit(region, guard, branch, hot ? trueEdge : falseEdge, hot, ranges, target))
+              continue;
+          }
+          if (region.Count > _MAX_REGION_BLOCKS || instructions > _MAX_INSTRUCTIONS) {
             versionTrue &= budget.HotOutcome == true;
             versionFalse &= budget.HotOutcome == false;
           }
@@ -161,6 +173,54 @@ public static class BasicBlockVersioning {
         }
       }
     return null;
+  }
+
+  private static bool HasUpperTierBenefit(
+      IReadOnlyList<IrBasicBlock> region, IrBasicBlock guard, IrCondBr branch,
+      IncomingEdge edge, bool outcome, IrRangeAnalysis ranges, TargetEvidence target) {
+    if (target.BranchPenalty >= 4)
+      return true;
+    if (branch.Condition is IrCmp assumption) {
+      foreach (var block in region)
+        foreach (var instruction in block.Instructions) {
+          var pointer = instruction switch {
+            IrLoad load => load.Pointer,
+            IrStore store => store.Pointer,
+            _ => null,
+          };
+          if (target.VectorBytes > 1 && pointer is not null
+              && IrAlignmentAnalysis.GuardedMinimumUnder(pointer, assumption, outcome) >= (ulong)target.VectorBytes)
+            return true;
+          if (target.NarrowProvenWords && instruction is IrCmp comparison
+              && !ProvenIntegerNarrowing.CanNarrowComparison(comparison, value => ranges.RangeAt(value, block))
+              && ProvenIntegerNarrowing.CanNarrowComparison(comparison,
+                value => RangeUnder(value, block, guard, assumption, outcome, ranges)))
+            return true;
+        }
+    }
+
+    foreach (var phi in region[0].Phis) {
+      if (!phi.Type.IsInteger || phi.Type.Bits <= target.MinimumIntegerStorageBits
+          || phi.HasNoUsers || phi.IncomingFrom(edge.From) is not { } selected)
+        continue;
+      var before = StorageNarrowing.NarrowestInteger(phi.Type, ranges.RangeOf(phi), target.MinimumIntegerStorageBits);
+      var after = StorageNarrowing.NarrowestInteger(phi.Type, ranges.RangeAt(selected, edge.From),
+        target.MinimumIntegerStorageBits);
+      if (after.Bits < before.Bits)
+        return true;
+    }
+    return false;
+  }
+
+  private static ValueRange RangeUnder(IrValue value, IrBasicBlock block, IrBasicBlock guard,
+      IrCmp assumption, bool outcome, IrRangeAnalysis ranges) {
+    var own = ranges.RangeAt(value, block);
+    if (NormalizeScalar(assumption) is not { } fact || !ReferenceEquals(fact.Value, value)
+        || Singleton(ranges.RangeOf(fact.Constant)) is not { } constant
+        || (outcome ? fact.Pred : Negate(fact.Pred)) is not { } pred
+        || Constrain(ranges.RangeAt(value, guard), pred, constant) is not { } constrained)
+      return own;
+    return own.Meet(constrained);
   }
 
   /// <summary>
