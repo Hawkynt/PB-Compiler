@@ -70,7 +70,42 @@ public sealed class O0243ByteRegisterPackingTests {
     var callIndex = function.AllInstructions.ToList().FindIndex(i => i.Opcode == MOpcode.Call);
     var live = LivenessAnalysis.Analyze(function).LiveAt[callIndex];
     var forbidden = clobber == Reg.DX ? new[] { Reg.DX, Reg.DL, Reg.DH } : new[] { Reg.BX, Reg.BL, Reg.BH };
-    Assert.That(live.Select(id => allocation![id]), Is.Not.Intersecting(forbidden));
+    Assert.That(live.Select(id => allocation![id]).Intersect(forbidden), Is.Empty);
+  }
+
+  [Test]
+  public void Allocate_GivenHighLaneStillLive_ThenWholeRegisterCannotBeReused() {
+    var function = BytePressure(6);
+    var instructions = function.Blocks[0].Instructions;
+    // The low DX lane dies at the third store. Keep DH live through a word definition and use.
+    instructions.Insert(9, new MInstr(MOpcode.Mov, [V(6, MRegSize.Word), new MOperand.Immediate(1234)],
+      new MInstrEffect([0], [], false, false, false, false)));
+    instructions.Insert(10, new MInstr(MOpcode.Cmp, [V(6, MRegSize.Word), new MOperand.Immediate(1234)],
+      new MInstrEffect([], [0], false, true, false, false)));
+    function.VirtualRegisterCount = 7;
+
+    var allocation = LinearScanAllocator.Allocate(function, new SelectionTarget(Optimize: true), out var reason);
+
+    Assert.That(allocation, Is.Not.Null, reason);
+    Assert.Multiple(() => {
+      Assert.That(allocation![4], Is.EqualTo(Reg.DH));
+      Assert.That(allocation[6], Is.Not.EqualTo(Reg.DX));
+    });
+  }
+
+  [Test]
+  public void Allocate_GivenByteArguments_ThenTheyKeepWholeRegisterSlots() {
+    var function = BytePressure(6);
+    // Each parameter has an implicit word definition in the prologue, not in the body.
+    function.Blocks[0].Instructions.RemoveRange(0, 6);
+    for (var id = 0; id < 6; ++id)
+      function.ArgumentLoads.Add((id, id, 0));
+
+    var allocation = LinearScanAllocator.Allocate(function, new SelectionTarget(Optimize: true), out var reason);
+
+    Assert.That(allocation, Is.Not.Null, reason);
+    foreach (var (id, _, _) in function.ArgumentLoads)
+      Assert.That(allocation![id], Is.Not.EqualTo(Reg.DH).And.Not.EqualTo(Reg.BH));
   }
 
   [Test]
