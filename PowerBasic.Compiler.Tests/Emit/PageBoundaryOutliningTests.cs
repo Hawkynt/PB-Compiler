@@ -7,11 +7,12 @@ namespace PowerBasic.Compiler.Tests.Emit;
 [TestFixture]
 public sealed class PageBoundaryOutliningTests {
 
-  [TestCase(true, "H")]
-  [TestCase(false, "C")]
-  public void Link_GivenColdBytesCrossPage_ThenHotCodeFitsAndBothPathsExecute(bool hotPath, string expected) {
-    var baseline = Link(4088, hotPath, null);
-    var optimized = Link(4088, hotPath, Profile());
+  [TestCase(4088, true, "H")]
+  [TestCase(4087, false, "C")] // odd preceding unit still word-aligns Work to 4088
+  public void Link_GivenColdBytesCrossPage_ThenHotCodeFitsAndBothPathsExecute(
+      int mainSize, bool hotPath, string expected) {
+    var baseline = Link(mainSize, hotPath, null);
+    var optimized = Link(mainSize, hotPath, Profile());
     var fragments = optimized.Fragments.OrderBy(fragment => fragment.Offset).ToArray();
 
     Assert.Multiple(() => {
@@ -33,7 +34,7 @@ public sealed class PageBoundaryOutliningTests {
     });
   }
 
-  [TestCase(4072, 4096, 1, true)] // already fits
+  [TestCase(4074, 4096, 1, true)] // last byte is exactly 4095
   [TestCase(4090, 4096, 1, true)] // hot body cannot fit
   [TestCase(4088, 4096, 100, true)] // intervening block is hot
   [TestCase(4088, 4096, 1, false)] // incomplete profile
@@ -47,6 +48,27 @@ public sealed class PageBoundaryOutliningTests {
       Assert.That(Order(linked), Is.EqualTo(Order(baseline)));
       Assert.That(linked.Code, Is.EqualTo(baseline.Code));
     });
+  }
+
+  [Test]
+  public void Link_GivenWeightedFallthroughWouldBeLost_ThenKeepsOrdinaryLayout() {
+    var profile = Profile();
+    profile.AddEdgeCount(new("Work", 0), new("Work", 1), 1);
+
+    var baseline = Link(4088, false, null);
+    var linked = Link(4088, false, profile);
+
+    Assert.That(linked.Code, Is.EqualTo(baseline.Code));
+  }
+
+  [Test]
+  public void Link_GivenLongerBranchPreventsHotFit_ThenKeepsOrdinaryLayout() {
+    // At 3962 there are 134 bytes left. The hot body plus original branch is 133
+    // bytes, but moving the cold block requires a five-byte long conditional.
+    var baseline = Link(3962, true, null, hotLength: 130);
+    var linked = Link(3962, true, Profile(), hotLength: 130);
+
+    Assert.That(linked.Code, Is.EqualTo(baseline.Code));
   }
 
   [Test]
@@ -66,7 +88,7 @@ public sealed class PageBoundaryOutliningTests {
   private static int[] Order(LinkedImage image)
     => image.Fragments.OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId).ToArray();
 
-  private static LinkedImage Link(int mainSize, bool hotPath, PostLinkProfile? profile) {
+  private static LinkedImage Link(int mainSize, bool hotPath, PostLinkProfile? profile, int hotLength = 4) {
     var main = new PbuFile { Name = "MAIN", Code = new byte[mainSize] };
     byte[] caller = [
       0xB8, (byte)(hotPath ? 0 : 1), 0x00, 0x09, 0xC0, // MOV AX, value; OR AX, AX
@@ -78,18 +100,18 @@ public sealed class PageBoundaryOutliningTests {
     main.Imports.Add(new("Work", 0));
     main.Fixups.Add(new(6, PbuFixupKind.ImportCall, 0));
 
-    var unit = new PbuFile { Name = "WORK", Code = new byte[23] };
+    var unit = new PbuFile { Name = "WORK", Code = new byte[18 + hotLength] };
     Array.Fill(unit.Code, (byte)0x90);
     unit.Code[1] = 0x74; // JE hot
-    unit.Code[2] = 16;
-    unit.Code[3] = 0xB0; unit.Code[4] = (byte)'C'; unit.Code[18] = 0xC3;
-    unit.Code[19] = 0xB0; unit.Code[20] = (byte)'H'; unit.Code[22] = 0xC3;
+    unit.Code[2] = 15;
+    unit.Code[3] = 0xB0; unit.Code[4] = (byte)'C'; unit.Code[17] = 0xC3;
+    unit.Code[18] = 0xB0; unit.Code[19] = (byte)'H'; unit.Code[^1] = 0xC3;
     unit.Exports.Add(new("Work", PbuExportKind.Function, 0, 0));
     unit.Fragments.Add(new("Work", 0, 0, 3, 1, PbuFragmentControlKind.Conditional,
       2, 1, (byte)Condition.Equal, [1, 2]));
-    unit.Fragments.Add(new("Work", 1, 3, 16, 16, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
-    unit.Fragments.Add(new("Work", 2, 19, 4, 4, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
-    unit.RelativeFixups.Add(new(1, 2, PbuRelativeFixupKind.Conditional, (byte)Condition.Equal, 19));
+    unit.Fragments.Add(new("Work", 1, 3, 15, 15, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Work", 2, 18, (uint)hotLength, (uint)hotLength, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.Add(new(1, 2, PbuRelativeFixupKind.Conditional, (byte)Condition.Equal, 18));
 
     var linker = new Linker();
     linker.AddUnit(unit);
