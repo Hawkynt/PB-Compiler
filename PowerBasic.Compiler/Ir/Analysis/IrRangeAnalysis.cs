@@ -125,6 +125,37 @@ public sealed class IrRangeAnalysis {
   }
 
   /// <summary>
+  /// Decide a comparison under an explicit guard outcome at the same program point.
+  /// Only directly shared SSA operands are narrowed; the assumption is not stored in the analysis.
+  /// </summary>
+  internal bool? DecideUnder(IrCmp comparison, IrCmp guard, bool outcome) {
+    if (!comparison.Lhs.Type.IsInteger || !comparison.Rhs.Type.IsInteger
+        || !guard.Lhs.Type.IsInteger || !guard.Rhs.Type.IsInteger)
+      return null;
+    var predicate = outcome ? guard.Pred : Negate(guard.Pred);
+    if (predicate is not { } pred)
+      return null;
+
+    // Use global operand bounds, not a later block's refinements of a previously computed value.
+    var left = this.Global(guard.Lhs);
+    var right = this.Global(guard.Rhs);
+    if (left.IsEmpty || right.IsEmpty || (IsUnsigned(pred) && (left.Lo < 0 || right.Lo < 0)))
+      return null;
+    var lhs = Narrow(comparison.Lhs);
+    var rhs = Narrow(comparison.Rhs);
+    return DecideFrom(comparison.Pred, lhs, rhs);
+
+    ValueRange Narrow(IrValue value) {
+      var known = this.Global(value);
+      if (ReferenceEquals(value, guard.Lhs) && Bound(pred, right, left) is { } leftBound)
+        known = known.Meet(leftBound);
+      if (ReferenceEquals(value, guard.Rhs) && Bound(Swap(pred), left, right) is { } rightBound)
+        known = known.Meet(rightBound);
+      return known;
+    }
+  }
+
+  /// <summary>
   /// The predicate applied to two whole intervals: true when it holds for every pair, false when it
   /// holds for none, null when the intervals overlap in a way that leaves it open.
   ///

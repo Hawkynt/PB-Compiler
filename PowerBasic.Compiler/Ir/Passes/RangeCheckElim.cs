@@ -110,8 +110,18 @@ public static class RangeCheckElim {
 
         var point = ReferenceEquals(definition, latch) ? latch : loop.Header;
         facts ??= analyses.Get(IrAnalyses.Facts);
-        if (facts.Decide(cmp, point) is { } outcome)
-          decided.Add(branch, outcome);
+        var outcome = facts.Decide(cmp, point);
+        // The range solver does not collect entry-edge facts at a header with a backedge.
+        // Query the unique guarded entry directly. Both comparisons execute in the entering
+        // block, so their shared operands describe the same dynamic SSA values.
+        if (outcome is null && loop.UniqueEnteringBlock is { Terminator: IrCondBr entry } entering
+            && ReferenceEquals(definition, entering)
+            && entry.Condition is IrCmp guard && ReferenceEquals(guard.Parent, entering)
+            && dom.EdgeDominates(entering, loop.Header, loop.Header))
+          outcome = analyses.Get(IrAnalyses.Ranges)?.DecideUnder(
+            cmp, guard, ReferenceEquals(entry.IfTrue, loop.Header));
+        if (outcome is { } known)
+          decided.Add(branch, known);
       }
     return decided;
   }
