@@ -312,6 +312,18 @@ public sealed class OptimizationBatteryTests {
     Assert.Throws<InvalidOperationException>(() => ParseScenarios(source));
   }
 
+  [Test]
+  public void Battery_GivenUnsupportedRequirement_WhenParsed_ThenItIsRejected() {
+    const string source = """
+      ' @scenario Probe
+      ' @target 8086-speed
+      ' @require vector-width 256
+      SUB Probe NOINLINE
+      END SUB
+      """;
+    Assert.Throws<InvalidOperationException>(() => ParseScenarios(source));
+  }
+
   #region annotations
 
   /// <summary>Reads the <c>' @key value</c> blocks; a block ends at the SUB/FUNCTION it describes.</summary>
@@ -336,6 +348,8 @@ public sealed class OptimizationBatteryTests {
           case "expect": expect = value; break;
           case "status": status = value; break;
           case "assert": asserts.Add(value); break;
+          case "require":
+            throw new InvalidOperationException($"unsupported @require '{value}' at line {i + 1}");
           case "target":
             if (target is not null)
               throw new InvalidOperationException($"duplicate @target at line {i + 1}");
