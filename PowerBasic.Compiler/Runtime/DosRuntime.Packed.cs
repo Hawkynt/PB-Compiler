@@ -31,6 +31,11 @@ public sealed partial class DosRuntime {
   private void EmitPacked16(Assembler asm) {
     foreach (var (label, packed, scalar) in _packedKernels)
       this.EmitPackedKernel(asm, label, packed, scalar);
+    this.EmitPackedKernel(asm, "rt_packed16_abs", null, a => {
+      a.Cwd();
+      a.Xor(Reg.AX, Reg.DX);
+      a.Sub(Reg.AX, Reg.DX);
+    });
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }
@@ -73,9 +78,9 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar) {
+  private void EmitPackedKernel(Assembler asm, string label, byte? packed, Action<Assembler> scalar) {
     asm.MarkLabel(label);
-    var width = this.Target.PackedIntegerWidthBytes;
+    var width = packed is null ? Math.Min(16, this.Target.PackedIntegerWidthBytes) : this.Target.PackedIntegerWidthBytes;
     if (width > 0) {
       var (vector, laneShift) = width switch {
         64 => (Reg.ZMM0, 5),
@@ -94,22 +99,22 @@ public sealed partial class DosRuntime {
       switch (width) {
         case 64:
           asm.Vmovdqu512(vector, Mem.At(Reg.BX));
-          asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
+          asm.EvexPacked(packed!.Value, vector, vector, Mem.At(Reg.SI));
           asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
           break;
         case 32:
           asm.Vmovdqu(vector, Mem.At(Reg.BX));
-          asm.VexPacked(packed, vector, vector, Mem.At(Reg.SI));
+          asm.VexPacked(packed!.Value, vector, vector, Mem.At(Reg.SI));
           asm.VmovdquStore(Mem.At(Reg.DI), vector);
           break;
         case 16:
           asm.Movdqu(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+          this.EmitPackedOperation(asm, packed, vector);
           asm.MovdquStore(Mem.At(Reg.DI), vector);
           break;
         default:
           asm.Movq(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+          this.EmitPackedOperation(asm, packed, vector);
           asm.MovqStore(Mem.At(Reg.DI), vector);
           break;
       }
@@ -138,5 +143,25 @@ public sealed partial class DosRuntime {
     asm.Loop(word);
     asm.MarkLabel(done);
     asm.Ret();
+  }
+
+  /// <summary>One wrapping signed word absolute value per lane, with no saturation.</summary>
+  private void EmitPackedOperation(Assembler asm, byte? packed, Reg vector) {
+    if (packed is { } opcode) {
+      asm.EmitPacked(opcode, vector, Mem.At(Reg.SI));
+      return;
+    }
+    if (this.Target.HasSsse3) {
+      asm.Pabsw(vector, vector);
+      return;
+    }
+    var mask = vector == Reg.MM0 ? Reg.MM1 : Reg.XMM1;
+    if (vector == Reg.MM0)
+      asm.Movq(mask, vector);
+    else
+      asm.Movdqa(mask, vector);
+    asm.EmitPackedShiftImm(0x71, 4, mask, 15); // PSRAW: sign mask
+    asm.EmitPacked(0xEF, vector, mask);       // PXOR
+    asm.EmitPacked(0xF9, vector, mask);       // PSUBW
   }
 }
