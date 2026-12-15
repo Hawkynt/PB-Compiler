@@ -285,4 +285,30 @@ public sealed class PrivateByteStorePackingTests {
       new TargetCost(CpuTier.I80386, CostObjective.Balanced)), Is.Zero);
     Assert.That(Writes(fn), Has.Length.EqualTo(2));
   }
+
+  [TestCase(Dialect.Pb35, false)]
+  [TestCase(Dialect.Pb35, true)]
+  [TestCase(Dialect.Pb36, false)]
+  [TestCase(Dialect.Pb36, true)]
+  public void Execute_GivenAdjacentRecordFields_ThenPreservesTheirRawValues(Dialect dialect, bool optimize) {
+    const string source = """
+      $CPU 80386
+      TYPE Pair
+        Lo AS INTEGER
+        Hi AS INTEGER
+      END TYPE
+      DIM p AS Pair
+      p.Lo = -2 : p.Hi = 12345
+      PRINT p.Lo; p.Hi
+      END
+      """;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "PAIR.BAS", dialect),
+      "PAIR.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(generator.BackendDeclines, Is.Empty);
+    Assert.That(Cpu8086.Run(image).Output.Trim(), Is.EqualTo("-2  12345"));
+  }
 }
