@@ -35,8 +35,10 @@ internal static class StaticArrayIndex {
     }
     if (delta == 0)
       return ReferenceEquals(value, counter);
-    if (value is not IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt constant } add
-        || constant.Value != delta || !MatchIndex(add.Lhs, counter, 0, work))
+    if (value is not IrBinary { Rhs: IrConstantInt constant } add
+        || !(add.Op == IrBinaryOp.Add && constant.Value == delta
+          || add.Op == IrBinaryOp.Sub && constant.Value == -delta)
+        || !MatchIndex(add.Lhs, counter, 0, work))
       return false;
     work.Add(add);
     return true;

@@ -1,11 +1,11 @@
 namespace PowerBasic.Compiler.Ir.Passes;
 
-/// <summary>O0073 — exact adjacent-swap bubble sort over a complete, ordinary static word array.</summary>
+/// <summary>O0073 — exact adjacent-swap bubble and insertion sort over a complete, ordinary static word array.</summary>
 public static class BubbleSortRecognition {
 
   private sealed record Sort(IrValue Storage, IrType Element, int Count, bool Descend);
-  private sealed record Inner(IrPhi Counter, IrCmp Test, IrBinary Limit, IrBinary Next,
-    IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Compare, IrBasicBlock Swap, IrBasicBlock Latch);
+  private sealed record Inner(IrPhi Counter, IrCmp Test, IrBinary? Limit, IrBinary Next,
+    IrBasicBlock Compare, IrBasicBlock Swap, int LeftDelta, int RightDelta);
 
   public static int Run(IrModule module) {
     ArgumentNullException.ThrowIfNull(module);
@@ -28,18 +28,20 @@ public static class BubbleSortRecognition {
     sort = null!;
     if (loop.Trips is < 1 or >= short.MaxValue || !loop.Counter.Type.Equals(IrType.I16)
         || loop.Preheader.Terminator is not IrBr entry || !ReferenceEquals(entry.Target, loop.Header)
-        || !loop.TryConstantProgression(out var start, out var step) || !start.IsZero || step.Value != 1
+        || !loop.TryConstantProgression(out var start, out var step) || start.Value is not (0 or 1) || step.Value != 1
         || loop.Exit.Phis.Any() || loop.Region.Any(function.AddressTakenBlocks().Contains)
         || loop.Region.Any(block => block.IsSourceEmptyLoopHeader)
         || !loop.RunsItsFullCount(function))
       return false;
     var count = (int)loop.Trips + 1;
-    if (!TryInner(loop, count, out var inner)
+    if (!TryInner(loop, count, insertion: start.Value == 1, out var inner)
         || !TrySwap(function, inner, count, out sort, out var work))
       return false;
 
     work.UnionWith([loop.Counter, loop.Test, (IrInstruction)loop.Counter.IncomingFrom(loop.Latch)!,
-      inner.Counter, inner.Test, inner.Limit, inner.Next]);
+      inner.Counter, inner.Test, inner.Next]);
+    if (inner.Limit is { } limit)
+      work.Add(limit);
     foreach (var block in loop.Region) {
       if (block.Predecessors.Any(pred => !loop.Region.Contains(pred)
           && !(ReferenceEquals(block, loop.Header) && ReferenceEquals(pred, loop.Preheader))))
@@ -55,36 +57,51 @@ public static class BubbleSortRecognition {
     return loop.Region.SelectMany(block => block.Instructions).All(work.Contains);
   }
 
-  private static bool TryInner(CountedLoop outer, int count, out Inner inner) {
+  private static bool TryInner(CountedLoop outer, int count, bool insertion, out Inner inner) {
     inner = null!;
-    var preheader = ((IrCondBr)outer.Header.Terminator!).IfTrue;
-    if (preheader.Terminator is not IrBr enter)
-      return false;
-    var header = enter.Target;
+    var first = ((IrCondBr)outer.Header.Terminator!).IfTrue;
+    var preheader = first.Terminator is IrBr ? first : outer.Header;
+    var header = first.Terminator is IrBr enter ? enter.Target : first;
     if (header.Terminator is not IrCondBr { Condition: IrCmp test } branch
         || !ReferenceEquals(branch.IfFalse, outer.Latch)
         || test.Lhs is not IrPhi counter || !ReferenceEquals(counter.Parent, header)
         || !counter.Type.Equals(IrType.I16)
-        || counter.IncomingFrom(preheader) is not IrConstantInt { IsZero: true }
-        || test.Rhs is not IrBinary { Op: IrBinaryOp.Sub, Lhs: IrConstantInt bound } limit
-        || !ReferenceEquals(limit.Rhs, outer.Counter)
-        || !(test.Pred == IrCmpPred.Sle && bound.Value == count - 2
-          || test.Pred == IrCmpPred.Slt && bound.Value == count - 1))
+        || !MatchInnerBounds(outer, count, insertion, counter, preheader, test, out var limit))
       return false;
     var compare = branch.IfTrue;
     if (compare.Terminator is not IrCondBr decision || decision.IfTrue.Terminator is not IrBr afterSwap)
       return false;
     var swap = decision.IfTrue;
-    var latch = decision.IfFalse;
-    if (!ReferenceEquals(afterSwap.Target, latch)
+    var latch = afterSwap.Target;
+    if ((!ReferenceEquals(decision.IfFalse, latch)
+          && !(insertion && ReferenceEquals(decision.IfFalse, outer.Latch)))
         || latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, header)
         || counter.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add } next
-        || !ReferenceEquals(next.Lhs, counter) || next.Rhs is not IrConstantInt { Value: 1 }
+        || !ReferenceEquals(next.Lhs, counter) || next.Rhs is not IrConstantInt step
+        || step.Value != (insertion ? -1 : 1)
         || !ReferenceEquals(next.Parent, latch)
         || !outer.Region.SetEquals([outer.Header, preheader, header, compare, swap, latch, outer.Latch])
-        || outer.Region.Count != 7)
+        || outer.Region.Count != (ReferenceEquals(preheader, outer.Header) ? 6 : 7))
       return false;
-    inner = new(counter, test, limit, next, preheader, header, compare, swap, latch);
+    inner = new(counter, test, limit, next, compare, swap, insertion ? -1 : 0, insertion ? 0 : 1);
+    return true;
+  }
+
+  private static bool MatchInnerBounds(CountedLoop outer, int count, bool insertion, IrPhi counter,
+      IrBasicBlock preheader, IrCmp test, out IrBinary? limit) {
+    limit = null;
+    if (insertion)
+      return ReferenceEquals(counter.IncomingFrom(preheader), outer.Counter)
+        && test.Rhs is IrConstantInt end
+        && (test.Pred == IrCmpPred.Sge && end.Value == 1
+          || test.Pred == IrCmpPred.Sgt && end.IsZero);
+    if (counter.IncomingFrom(preheader) is not IrConstantInt { IsZero: true }
+        || test.Rhs is not IrBinary { Op: IrBinaryOp.Sub, Lhs: IrConstantInt bound } difference
+        || !ReferenceEquals(difference.Rhs, outer.Counter)
+        || !(test.Pred == IrCmpPred.Sle && bound.Value == count - 2
+          || test.Pred == IrCmpPred.Slt && bound.Value == count - 1))
+      return false;
+    limit = difference;
     return true;
   }
 
@@ -99,8 +116,8 @@ public static class BubbleSortRecognition {
         || !ReferenceEquals(a.BasePtr, b.BasePtr)
         || left.Type is not { IsInteger: true, Bits: 16 } element
         || !Equals(right.Type, element)
-        || !StaticArrayIndex.Matches(a, inner.Counter, element, 0, work)
-        || !StaticArrayIndex.Matches(b, inner.Counter, element, 1, work))
+        || !StaticArrayIndex.Matches(a, inner.Counter, element, inner.LeftDelta, work)
+        || !StaticArrayIndex.Matches(b, inner.Counter, element, inner.RightDelta, work))
       return false;
     if (!IsStorage(function, a.BasePtr, element, count))
       return false;
