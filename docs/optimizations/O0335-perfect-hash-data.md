@@ -47,11 +47,42 @@ NEXT
 when the table is a unique constant integer set and the loop has no other side
 effects.
 
+## Data hash (v2) contract
+
+**Must:** For an otherwise recognized unordered integer search, consider a
+bounded collision-free bit-window hash independently of switch lowering. For
+8–256 keys, search contiguous windows of up to eight bits, smallest table first;
+use at most twice as many slots as keys. Keep the existing switch for small
+sets already served by a compact low-bit hash. Each slot contains the original
+index (empty slots contain zero). Load the candidate from the original table
+and compare the complete key before returning the candidate index. A mismatch
+takes the original failure path, including any result phi. No unverified index
+may escape. The generated index table must have a unique symbol.
+
+**Should:** Support both signed and unsigned 8/16-bit keys and original
+16-bit index results; retain a verified switch or binary search when the
+bounded search fails or the result representation is unsupported.
+
+**Could:** Extend recognition to record payloads and string keys after their
+memory and ownership contracts can be proved.
+
+**Won't:** Introduce runtime dependencies or copy external generator code.
+
+Given a static set whose low bits collide but a higher bit window separates
+its members, when the search is optimized, then each original member returns
+its original index, and every non-member (including hash collisions and empty
+slots) takes the original failure path. Given a set without a compact window,
+the existing dispatch remains available.
+
+Reference: [GNU gperf description](https://ftp.gnu.org/old-gnu/Manuals/gperf-2.7/html_node/gperf_5.html)
+for the static dictionary and membership-verification principle only; the
+bit-window search and IR construction are original, with no external code
+or dependency reused.
+
 ## Still planned
 
 - String keys such as keywords, command names and extensions.
 - Record lookup where the matched key selects a data record rather than merely
   returning the original index.
-- Dedicated data-perfect-hash cost/search logic independent of control-flow
-  switch lowering.
+- Target-specific cycle-cost calibration of the independent data hash.
 - More general verification/fallback shapes and non-canonical search loops.
