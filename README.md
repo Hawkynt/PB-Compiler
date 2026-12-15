@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -554,7 +554,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0104](docs/optimizations/O0104-block-placement.md) | Block placement | Infer edge probabilities and lay the common path out as one fall-through run. |
 | ⬜ | [O0105](docs/optimizations/O0105-hot-cold-splitting.md) | Hot/cold splitting | Error and diagnostic arms move out of the hot instruction stream. |
 | ⬜ | [O0106](docs/optimizations/O0106-trace-formation.md) | Trace formation | Tail-duplicate small joins into superblocks so scheduling and CSE reach further. |
-| 🟡 | [O0107](docs/optimizations/O0107-branch-folding-through-phi.md) | Branch folding through phi | Specialize a join where the incoming edges already decide the branch. |
+| ✅ | [O0107](docs/optimizations/O0107-branch-folding-through-phi.md) | Branch folding through phi | Specialize a join where the incoming edges already decide the branch. |
 | 🟡 | [O0108](docs/optimizations/O0108-branchless-select.md) | Branchless select / min / max / abs | Short data-dependent branches become mask arithmetic or `CMOV`. |
 | ⬜ | [O0109](docs/optimizations/O0109-macro-fusion-placement.md) | Macro-fusion placement | Keep `CMP`/`TEST` adjacent to its branch on cores that fuse them — the opposite of what an 8086 wants. |
 | ⬜ | [O0110](docs/optimizations/O0110-general-induction-variables.md) | General induction variables | Any `base + i*stride` becomes an incrementally stepped value, not only the recognized array shapes. |
