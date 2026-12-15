@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Ir.Passes;
 
@@ -26,8 +27,9 @@ public static class StringAllocationElimination {
   private const string _RIGHT = "rt_str_right";
   private const string _MID = "rt_str_mid";
   private const string _MID2 = "rt_str_mid2";
+  private const int _MAX_PROVEN_LENGTH = 255;
 
-  /// <summary>Replaces length-only substring temporaries with scalar length arithmetic; the number removed.</summary>
+  /// <summary>Eliminates proven non-escaping string trees and length-only slices; the number removed.</summary>
   public static int Run(IrModule module) {
     ArgumentNullException.ThrowIfNull(module);
 
@@ -84,11 +86,9 @@ public static class StringAllocationElimination {
 
   // A bounded tree proves both non-escape (one ownership use per node) and the absence of a
   // byte observer. Restrict its lifetime to one block with no intervening heap observations.
-  private const int _MAX_PROVEN_LENGTH = 255;
-
   private static bool TryEliminateFreshTree(IrCall consumer) {
-    if (consumer.Parent is not { } block || consumer.Callee is not IrFunction { IsDeclaration: true } observer
-        || consumer.ArgCount != 1)
+    if (consumer.Parent is not { Parent: not null } block
+        || consumer.Callee is not IrFunction { IsDeclaration: true } observer || consumer.ArgCount != 1)
       return false;
     var name = observer.Name;
     if (name is not (_LEN or "rt_str_asc" or "rt_str_free"))
@@ -98,8 +98,8 @@ public static class StringAllocationElimination {
     if (consumer.GetOperand(1) is not IrCall root)
       return false;
 
-    var producers = new List<IrCall>();
-    if (!TryDescribe(root, block, producers, 0, out var length) || !IsUnobserved(block, consumer, producers))
+    var tree = new FreshTree(block);
+    if (!tree.TryDescribe(root, 0, out _) || !IsUnobserved(block, consumer, tree.Producers))
       return false;
 
     if (name == "rt_str_asc") {
@@ -110,66 +110,125 @@ public static class StringAllocationElimination {
       var lowByte = block.InsertBefore(new IrBinary(IrBinaryOp.And, code, IrBuilder.ConstI32(255)), root);
       consumer.ReplaceAllUsesWith(lowByte);
     } else if (name == _LEN)
-      consumer.ReplaceAllUsesWith(IrBuilder.ConstI32(length));
+      consumer.ReplaceAllUsesWith(tree.EmitLength(consumer));
 
     consumer.EraseFromParent();
-    for (var i = producers.Count - 1; i >= 0; --i)
-      producers[i].EraseFromParent();
+    for (var i = tree.Producers.Count - 1; i >= 0; --i)
+      tree.Producers[i].EraseFromParent();
     return true;
   }
 
-  private static bool TryDescribe(IrValue value, IrBasicBlock block, List<IrCall> producers, int depth,
-      out int length) {
-    length = 0;
-    // Bound recursion even for adversarially deep expression trees.
-    if (depth >= 64 || value is not IrCall { Callee: IrFunction { IsDeclaration: true } callee } call
-        || !ReferenceEquals(call.Parent, block) || !call.Type.IsPointer || call.Users.Count != 1
-        || producers.Contains(call))
-      return false;
+  /// <summary>Proves the producer graph without mutating IR; only a successful proof can emit scalars.</summary>
+  private sealed class FreshTree(IrBasicBlock block) {
+    private readonly List<IrValue> _dynamicLengths = [];
+    private int _constantLength;
+    private IrRangeAnalysis? _ranges;
 
-    switch (callee.Name) {
-      case "rt_str_chr" when call.ArgCount == 1 && call.GetOperand(1).Type == IrType.I32:
-        length = 1;
-        break;
-      case "rt_str_space" when call.ArgCount == 1:
-      case "rt_str_string" when call.ArgCount == 2 && call.GetOperand(2).Type == IrType.I32:
-        if (call.GetOperand(1) is not IrConstantInt { Type: var type, Value: >= 0 and <= _MAX_PROVEN_LENGTH } count
-            || type != IrType.I32)
-          return false;
-        length = (int)count.Value;
-        break;
-      case "rt_str_ucase" or "rt_str_lcase" or "rt_str_ucase_ascii" or "rt_str_lcase_ascii"
-        when call.ArgCount == 1:
-        if (!TryDescribe(call.GetOperand(1), block, producers, depth + 1, out length))
-          return false;
-        break;
-      case "rt_str_concat" when call.ArgCount == 2:
-        if (!TryAddPieces(call, block, producers, depth, 1, out length))
-          return false;
-        break;
-      case "rt_str_concat_n" when call.ArgCount >= 3
-        && call.GetOperand(1) is IrConstantInt arity && arity.Value == call.ArgCount - 1:
-        if (!TryAddPieces(call, block, producers, depth, 2, out length))
-          return false;
-        break;
-      default:
+    public List<IrCall> Producers { get; } = [];
+
+    public bool TryDescribe(IrValue value, int depth, out int maxLength) {
+      maxLength = 0;
+      if (value is IrNullPtr)
+        return true;
+      // Bound recursion even for adversarially deep expression trees.
+      if (depth >= 64 || value is not IrCall { Callee: IrFunction { IsDeclaration: true } callee } call
+          || !ReferenceEquals(call.Parent, block) || !call.Type.IsPointer || call.Users.Count != 1
+          || this.Producers.Contains(call))
         return false;
+
+      switch (callee.Name) {
+        case "rt_str_chr" when call.ArgCount == 1 && call.GetOperand(1).Type == IrType.I32:
+          ++this._constantLength;
+          maxLength = 1;
+          break;
+        case "rt_str_space" when call.ArgCount == 1:
+        case "rt_str_string" when call.ArgCount == 2 && call.GetOperand(2).Type == IrType.I32:
+          if (!this.TryCount(call.GetOperand(1), out maxLength))
+            return false;
+          break;
+        case "rt_str_const" when call.ArgCount == 2:
+          if (!this.TryLiteral(call.GetOperand(1), call.GetOperand(2), out maxLength))
+            return false;
+          break;
+        case "rt_str_ucase" or "rt_str_lcase" or "rt_str_ucase_ascii" or "rt_str_lcase_ascii"
+          when call.ArgCount == 1:
+          if (!this.TryDescribe(call.GetOperand(1), depth + 1, out maxLength))
+            return false;
+          break;
+        case "rt_str_concat" when call.ArgCount == 2:
+          if (!this.TryAddPieces(call, depth, 1, out maxLength))
+            return false;
+          break;
+        case "rt_str_concat_n" when call.ArgCount is >= 3 and <= 65
+          && call.GetOperand(1) is IrConstantInt arity && arity.Value == call.ArgCount - 1:
+          if (!this.TryAddPieces(call, depth, 2, out maxLength))
+            return false;
+          break;
+        case "rt_str_append_lit" when call.ArgCount == 3:
+          if (!this.TryDescribe(call.GetOperand(1), depth + 1, out var left)
+              || !this.TryLiteral(call.GetOperand(2), call.GetOperand(3), out var right)
+              || right > _MAX_PROVEN_LENGTH - left)
+            return false;
+          maxLength = left + right;
+          break;
+        default:
+          return false;
+      }
+
+      this.Producers.Add(call);
+      return true;
     }
 
-    producers.Add(call);
-    return true;
-  }
-
-  private static bool TryAddPieces(IrCall call, IrBasicBlock block, List<IrCall> producers, int depth,
-      int first, out int length) {
-    length = 0;
-    for (var i = first; i <= call.ArgCount; ++i) {
-      if (!TryDescribe(call.GetOperand(i), block, producers, depth + 1, out var piece)
-          || piece > _MAX_PROVEN_LENGTH - length)
+    private bool TryCount(IrValue value, out int maximum) {
+      maximum = 0;
+      if (value.Type != IrType.I32)
         return false;
-      length += piece;
+      if (value is IrConstantInt count) {
+        if (count.Value is < 0 or > _MAX_PROVEN_LENGTH)
+          return false;
+        maximum = (int)count.Value;
+        this._constantLength += maximum;
+        return true;
+      }
+      this._ranges ??= IrRangeAnalysis.Build(block.Parent!);
+      if (this._ranges is null)
+        return false;
+      var range = this._ranges.RangeAt(value, block);
+      if (range.IsEmpty || range.Lo < 0 || range.Hi > _MAX_PROVEN_LENGTH)
+        return false;
+      maximum = (int)range.Hi;
+      this._dynamicLengths.Add(value);
+      return true;
     }
-    return true;
+
+    private bool TryLiteral(IrValue source, IrValue count, out int length) {
+      length = 0;
+      return source is IrGlobalVariable { Bytes: { } bytes }
+        && count is IrConstantInt literalCount && literalCount.Value <= bytes.Length
+        && this.TryCount(count, out length);
+    }
+
+    private bool TryAddPieces(IrCall call, int depth, int first, out int length) {
+      length = 0;
+      for (var i = first; i <= call.ArgCount; ++i) {
+        if (!this.TryDescribe(call.GetOperand(i), depth + 1, out var piece)
+            || piece > _MAX_PROVEN_LENGTH - length)
+          return false;
+        length += piece;
+      }
+      return true;
+    }
+
+    public IrValue EmitLength(IrInstruction at) {
+      if (this._dynamicLengths.Count == 0)
+        return IrBuilder.ConstI32(this._constantLength);
+      var total = this._dynamicLengths[0];
+      foreach (var next in this._dynamicLengths.Skip(1))
+        total = block.InsertBefore(new IrBinary(IrBinaryOp.Add, total, next), at);
+      if (this._constantLength != 0)
+        total = block.InsertBefore(new IrBinary(IrBinaryOp.Add, total, IrBuilder.ConstI32(this._constantLength)), at);
+      return total;
+    }
   }
 
   private static bool IsUnobserved(IrBasicBlock block, IrCall consumer, List<IrCall> producers) {
