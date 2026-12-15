@@ -202,7 +202,7 @@ public sealed class RoutedUnitTests {
     var compiler = new CodeGenerator(Bind(unitSource, "STATE.BAS")) { Optimize = true };
     var unit = compiler.EmitUnit("STATE");
     Assert.That(compiler.Errors, Is.Empty, string.Join("; ", compiler.Errors));
-    Assert.That(unit.LinkTimeIr, Is.Empty, "private native storage may not be duplicated into the main");
+    Assert.That(IrUnitFile.IsIrUnit(unit.LinkTimeIr), Is.True, "stateful unit must carry its complete graph");
     var generator = new CodeGenerator(Bind(mainSource, "MAIN.BAS")) { Optimize = true };
     var exe = generator.EmitExecutable([unit], []);
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
@@ -214,6 +214,68 @@ public sealed class RoutedUnitTests {
     var unit = CompileUnit(out _);
     unit.LinkTimeIr = "not an IR summary"u8.ToArray();
     Assert.That(LinkAndRun(unit), Is.EqualTo("5 | 38 | 42 |HI UNIT!"));
+  }
+
+  [TestCase(false, false)]
+  [TestCase(false, true)]
+  [TestCase(true, false)]
+  [TestCase(true, true)]
+  public void EmitExecutable_GivenTwoStatefulUnits_WhenLinked_ThenTheClosedGraphOwnsSeparateCells(
+      bool inLibrary, bool optimize) {
+    const string first = """
+      $COMPILE UNIT
+      DECLARE FUNCTION BumpB%(BYVAL x%)
+      FUNCTION BumpA%(BYVAL x%)
+        STATIC n%
+        n% = n% + x%
+        BumpA% = n% + BumpB%(x%)
+      END FUNCTION
+      FUNCTION Unused%()
+        Unused% = 99
+      END FUNCTION
+      """;
+    const string second = """
+      $COMPILE UNIT
+      FUNCTION BumpB%(BYVAL x%)
+        STATIC n%
+        n% = n% + 2 * x%
+        BumpB% = n%
+      END FUNCTION
+      """;
+    const string main = """
+      DECLARE FUNCTION BumpA%(BYVAL x%)
+      PRINT BumpA%(3)
+      PRINT BumpA%(4)
+      END
+      """;
+    var a = CompilePersistedUnit(first, "A");
+    var b = CompilePersistedUnit(second, "B");
+    var library = new PblFile { Units = { a, b } };
+    var generator = new CodeGenerator(Bind(main, "MAIN.BAS")) { Optimize = optimize };
+    var exe = generator.EmitExecutable(inLibrary ? [] : [a, b], inLibrary ? [library] : []);
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    var output = Cpu8086.Run(exe).Output;
+    a.LinkTimeIr = b.LinkTimeIr = [];
+    var native = new CodeGenerator(Bind(main, "MAIN.BAS")) { Optimize = false };
+    var nativeExe = native.EmitExecutable(inLibrary ? [] : [a, b], inLibrary ? [library] : []);
+    Assert.That(native.Errors, Is.Empty, string.Join("; ", native.Errors));
+    Assert.Multiple(() => {
+      Assert.That(generator.BackendModuleForTesting!.OwnsProcedureAbi, Is.EqualTo(optimize));
+      Assert.That(output, Is.EqualTo(Cpu8086.Run(nativeExe).Output));
+      Assert.That(output.Trim().Replace("\r\n", "|"), Is.EqualTo("9 | 21"));
+    });
+    if (optimize)
+      Assert.That(generator.BackendModuleForTesting!.FindFunction("Unused"), Is.Null);
+  }
+
+  private static PbuFile CompilePersistedUnit(string source, string name) {
+    var compiler = new CodeGenerator(Bind(source, name + ".BAS")) { Optimize = false };
+    var unit = compiler.EmitUnit(name);
+    Assert.That(compiler.Errors, Is.Empty, string.Join("; ", compiler.Errors));
+    using var stream = new MemoryStream();
+    unit.Write(stream);
+    stream.Position = 0;
+    return PbuFile.Read(stream);
   }
 
   /// <summary>Every procedure stays exported: routing must not change what the unit offers.</summary>
