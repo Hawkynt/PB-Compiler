@@ -200,7 +200,7 @@ Conventions used on every page:
 | 🟡 | [O0130](O0130-trip-count-versioning.md) | Trip-count versioning |
 | ⬜ | [O0131](O0131-exact-trip-count.md) | Exact trip count |
 | ⬜ | [O0132](O0132-compile-time-loop-evaluation.md) | Compile-time loop evaluation |
-| ⬜ | [O0133](O0133-loop-prefix-evaluation.md) | Loop prefix evaluation |
+| ✅ | [O0133](O0133-loop-prefix-evaluation.md) | Loop prefix evaluation |
 | ⬜ | [O0134](O0134-recurrence-shortening.md) | Recurrence shortening & closed forms |
 | ⬜ | [O0135](O0135-loop-phi-constants.md) | Loop-phi constants |
 | ⬜ | [O0136](O0136-adjacent-access-merging.md) | Adjacent access merging |
