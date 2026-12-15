@@ -297,7 +297,8 @@ public static class IrMiddleEndPipeline {
       bool enableFpLookupTables = false,
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
-      bool portableRuntime = false) {
+      bool portableRuntime = false,
+      bool optimizeForSize = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (IrExtendedTypes.Find(module) is not null) {
@@ -345,7 +346,7 @@ public static class IrMiddleEndPipeline {
         SimplifyCfg.Run(function);
         Dce.Run(function);
       }
-    if (optimizeForSpeed)
+    if (optimizeForSpeed && !optimizeForSize)
       FormSuperblocks(module);
     GlobalDce.Run(module);
     // The same final literal layout as native emission, not an emitter-local string optimization.
