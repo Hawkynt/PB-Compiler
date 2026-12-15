@@ -9,13 +9,14 @@ public sealed class LoopDeadStoreEliminationTests {
   [TestCase(false)]
   [TestCase(true)]
   public void GivenFixedStore_WhenLoopRuns_ThenOnlyExitStoreRemains(bool postTest) {
-    var (fn, body, exit, store) = CreateLoop(postTest, "none");
+    var (fn, body, _, store) = CreateLoop(postTest, "none");
+    var pointer = store.Pointer;
 
     Assert.That(LoopDeadStoreElimination.Run(fn), Is.EqualTo(1));
     Assert.Multiple(() => {
       Assert.That(body.Instructions.OfType<IrStore>(), Is.Empty);
       Assert.That(fn.AllInstructions.OfType<IrStore>(), Has.One.Items);
-      Assert.That(fn.AllInstructions.OfType<IrStore>().Single().Pointer, Is.SameAs(store.Pointer));
+      Assert.That(fn.AllInstructions.OfType<IrStore>().Single().Pointer, Is.SameAs(pointer));
       Assert.That(IrVerifier.Verify(fn), Is.Empty);
     });
     Assert.That(LoopDeadStoreElimination.Run(fn), Is.Zero);
