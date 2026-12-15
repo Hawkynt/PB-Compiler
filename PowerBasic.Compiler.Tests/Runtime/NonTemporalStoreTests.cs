@@ -1,4 +1,6 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Backend;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
@@ -42,6 +44,35 @@ public sealed class NonTemporalStoreTests {
       if (expected)
         Assert.That(fence, Is.GreaterThan(store));
     });
+  }
+
+  [TestCase(32767, true, false, false, false)]
+  [TestCase(32768, true, false, false, true)]
+  [TestCase(32769, true, false, false, true)]
+  [TestCase(32768, false, false, false, false)]
+  [TestCase(32768, true, true, false, false)]
+  [TestCase(32768, true, false, true, false)]
+  public void Select_GivenMemset_ThenOnlyLargeNonvolatileZeroOfKnownRamStreams(
+      int bytes, bool sse, bool isVolatile, bool unknown, bool expected) {
+    var memset = new IrFunction("llvm.memset.p0.i32", IrType.Void, [
+      new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I8, 1),
+      new IrArgument(IrType.I32, 2), new IrArgument(IrType.I1, 3),
+    ]);
+    var fn = new IrFunction("fill", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
+    var entry = fn.CreateBlock("entry");
+    IrValue pointer = unknown ? fn.Parameters[0] : new IrGlobalVariable("g.buffer", IrType.I8) { Count = bytes };
+    entry.Append(new IrCall(IrType.Void, memset, [
+      pointer, new IrConstantInt(IrType.I8, 0), new IrConstantInt(IrType.I32, bytes),
+      new IrConstantInt(IrType.I1, isVolatile ? 1 : 0),
+    ]));
+    entry.Append(new IrRet());
+    var target = new SelectionTarget(Optimize: true, OptimizeSpeed: true,
+      Cost: new TargetCost(CpuTier.P6, CostObjective.Speed), CpuLevel: 686) { HasSse = sse };
+    var machine = InstructionSelector.TrySelect(fn, out var reason, target);
+    Assert.That(machine, Is.Not.Null, reason);
+    var label = expected ? "rt_memset_stream" : "rt_memset";
+    Assert.That(machine!.AllInstructions.Any(i => i.Opcode == MOpcode.Call
+      && i.Operands is [MOperand.LabelRef targetLabel] && targetLabel.Name == label), Is.True);
   }
 
   [Test]

@@ -28,6 +28,32 @@ public sealed class LibraryAndMemoryIdiomTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(17001, 17001, 0, true)]
+  [TestCase(17001, 17000, 0, false)]
+  [TestCase(17001, 17001, 7, false)]
+  public void WordFill_GivenContiguousKnownStorage_ThenOnlyInBoundsZeroBecomesMemset(
+      int trips, int capacity, int value, bool expected) {
+    var module = new IrModule("wordfill");
+    var fn = module.AddFunction(new IrFunction("fill", IrType.Void));
+    var pre = fn.CreateBlock("pre");
+    var target = pre.Append(new IrAlloca(IrType.I16) { Count = capacity });
+    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, trips);
+    var index = body.Append(new IrCast(IrCastOp.SExt, counter, IrType.I32));
+    var offset = body.Append(new IrBinary(IrBinaryOp.Shl, index, new IrConstantInt(IrType.I32, 1)));
+    var address = body.Append(new IrGep(target, offset));
+    body.Append(new IrStore(new IrConstantInt(IrType.I16, value), address));
+    body.Append(new IrBr(latch));
+    FinishLoop(header, latch, exit, counter, pre, trips);
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var call = fn.AllInstructions.OfType<IrCall>().Single();
+      Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo("llvm.memset.p0.i32"));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(2L * trips));
+    }
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [Test]
   public void FillLoop_GivenConditionalStore_ThenItIsNotPromotedToMemset() {
     var module = new IrModule("test");
