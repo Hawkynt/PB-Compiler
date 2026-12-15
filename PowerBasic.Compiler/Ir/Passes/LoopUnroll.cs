@@ -50,7 +50,7 @@ public static class LoopUnroll {
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
-  public static int Run(IrFunction fn, bool runtimeUnrolling = true) {
+  public static int Run(IrFunction fn, bool runtimeUnrolling = true, bool deferPackedRuntime = false) {
     if (fn.HasErrorHandler)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
 
@@ -65,11 +65,35 @@ public static class LoopUnroll {
         ++unrolled;
         continue;
       }
-      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
+      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime
+          && !(deferPackedRuntime && MayBePacked(runtime)) && TryRuntimeUnroll(fn, runtime))
         ++unrolled;
     }
     return unrolled;
   }
+
+  /// <summary>
+  /// Native SIMD candidates were kept intact until the late packed pass, so address and arithmetic
+  /// simplification can expose the elementwise operation. Version the survivors here, where adding
+  /// a runtime declaration cannot invalidate the ordinary function-pass enumeration.
+  /// </summary>
+  internal static int RunDeferredRuntimeVersions(IrFunction fn, int vectorBytes) {
+    if (fn.HasErrorHandler || fn.HasInlineAsm || fn.Module is null)
+      return 0;
+    var changed = 0;
+    foreach (var header in fn.Blocks.ToList())
+      if (!header.IsSourceEmptyLoopHeader && MatchRuntime(fn, header) is { } loop && MayBePacked(loop)
+          && TryRuntimeUnroll(fn, loop, PackedLoopVectorization.PlanRuntime(loop.Counter, loop.Init,
+            loop.Body, vectorBytes)))
+        ++changed;
+    return changed;
+  }
+
+  private static bool MayBePacked(RuntimeLoop loop)
+    => loop.Ascending && loop.Test.Pred == IrCmpPred.Sle && loop.Counter.Type == IrType.I16
+      && loop.Phis.Count == 1 && IsCompileTimeConstant(loop.Init)
+      && loop.Body.SelectMany(b => b.Instructions).Any(i => i is IrStore)
+      && loop.Body.SelectMany(b => b.Instructions).OfType<IrLoad>().Any();
 
   /// <summary>A recognized constant-trip counted loop.</summary>
   private sealed record Loop(
@@ -385,7 +409,8 @@ public static class LoopUnroll {
   /// each copy.
   /// </para>
   /// </summary>
-  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop) {
+  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop,
+      PackedLoopVectorization.RuntimeVersion? packed = null) {
     if (loop.Header.Terminator is not IrCondBr headerBranch)
       return false;
 
@@ -449,7 +474,26 @@ public static class LoopUnroll {
     // avoids overflow for the full-width range.
     var longEnough = dispatch.Append(new IrCmp(IrCmpPred.Uge, distance,
       new IrConstantInt(loop.Counter.Type, _RUNTIME_FACTOR - 1)));
-    dispatch.Append(new IrCondBr(longEnough, setup, scalarHeader));
+    var packedExit = packed is null ? null : fn.CreateBlock($"{stem}.packed");
+    var packedDispatch = packed is null ? setup : fn.CreateBlock($"{stem}.packed.guard");
+    dispatch.Append(new IrCondBr(longEnough, packedDispatch, scalarHeader));
+    IrValue? packedCounter = null;
+    if (packed is not null && packedExit is not null) {
+      // The unsigned distance is already exact. A bounded interval proves the kernel's
+      // count, address ranges and final increment; all other counts keep the scalar versions.
+      var min = packedDispatch.Append(new IrCmp(IrCmpPred.Uge, distance,
+        new IrConstantInt(loop.Counter.Type, packed.MinimumCount - 1)));
+      var max = packedDispatch.Append(new IrCmp(IrCmpPred.Ule, distance,
+        new IrConstantInt(loop.Counter.Type, packed.MaximumCount - 1)));
+      var canPack = packedDispatch.Append(new IrBinary(IrBinaryOp.And, min, max));
+      packedDispatch.Append(new IrCondBr(canPack, packedExit, setup));
+      var count = packedExit.Append(new IrBinary(IrBinaryOp.Add, distance,
+        new IrConstantInt(loop.Counter.Type, 1)));
+      packedCounter = packedExit.Append(new IrBinary(IrBinaryOp.Add, loop.Limit,
+        new IrConstantInt(loop.Counter.Type, 1)));
+      var jump = packedExit.Append(new IrBr(merge));
+      PackedLoopVectorization.EmitRuntime(fn.Module!, packedExit, jump, packed, count);
+    }
     var trips = setup.Append(new IrBinary(IrBinaryOp.Add, distance, new IrConstantInt(loop.Counter.Type, 1)));
     var remainder = setup.Append(new IrBinary(IrBinaryOp.And, trips, new IrConstantInt(loop.Counter.Type, 3)));
     var prologueEnd = setup.Append(new IrBinary(
@@ -510,6 +554,8 @@ public static class LoopUnroll {
       merged.AddIncoming(entry[phi], guard);
       merged.AddIncoming((IrPhi)scalarValues[phi], scalarHeader);
       merged.AddIncoming(mainPhis[phi], main);
+      if (packedExit is not null)
+        merged.AddIncoming(packedCounter!, packedExit);
       exitState[phi] = merged;
     }
     merge.Append(new IrBr(loop.Exit));
