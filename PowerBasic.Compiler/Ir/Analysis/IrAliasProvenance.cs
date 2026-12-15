@@ -61,8 +61,8 @@ internal static class IrAliasProvenance {
           return AddLocation(slot, offset, width, (long)bytes * slot.Count, slot.Allocated, locations);
 
         case IrGlobalVariable global when IrAliasAnalysis.StorageBytes(global.ValueType) is { } bytes:
-          var extent = global.Bytes is { } blob ? blob.LongLength : (long)bytes * global.Count;
-          return AddLocation(global, offset, width, extent, global.Bytes is null ? global.ValueType : null, locations);
+          var globalExtent = global.Bytes is { } blob ? blob.LongLength : (long)bytes * global.Count;
+          return AddLocation(global, offset, width, globalExtent, global.Bytes is null ? global.ValueType : null, locations);
 
         case IrCall call when TryAllocationSize(call) is { } extent:
           return this.IsConfinedAllocation(call)
