@@ -99,8 +99,44 @@ public sealed class ParallelPrefixScanTests {
     Assert.That(IrVerifier.Verify(fixture.Function), Is.Empty);
   }
 
+  [TestCase(IrBinaryOp.Add)]
+  [TestCase(IrBinaryOp.Mul)]
+  [TestCase(IrBinaryOp.And)]
+  [TestCase(IrBinaryOp.Or)]
+  [TestCase(IrBinaryOp.Xor)]
+  public void LargeScan_GivenHostedOptIn_ThenVersionsAndPreservesSequentialLoop(IrBinaryOp op) {
+    var fixture = BuildScan(op, trips: 1025);
+    var module = new IrModule("scan-test");
+    module.AddFunction(fixture.Function);
+
+    Assert.That(ParallelPrefixScan.RunHosted(module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var branch = (IrCondBr)fixture.Entry.Terminator!;
+    Assert.That(branch.IfFalse, Is.SameAs(fixture.Head));
+    Assert.That(fixture.Previous.Parent, Is.SameAs(fixture.Body));
+    Assert.That(branch.IfTrue.Instructions.OfType<IrCall>().Single().Callee,
+      Is.SameAs(module.FindFunction("rt_parallel_scan")));
+    Assert.That(ParallelPrefixScan.RunHosted(module), Is.Zero);
+    Assert.That(CEmitter.Emit(module), Does.Contain("rt_parallel_scan("));
+    Assert.That(LlvmEmitter.Emit(module), Does.Contain("@rt_parallel_scan("));
+  }
+
+  [TestCase(IrBinaryOp.Add, 1023, false)]
+  [TestCase(IrBinaryOp.Sub, 1025, false)]
+  [TestCase(IrBinaryOp.Add, 1025, true)]
+  public void UnsupportedScan_GivenHostedOptIn_ThenKeepsOriginalLoop(
+      IrBinaryOp op, int trips, bool secondScan) {
+    var fixture = BuildScan(op, addSecondScan: secondScan, trips: trips);
+    var module = new IrModule("scan-test");
+    module.AddFunction(fixture.Function);
+
+    Assert.That(ParallelPrefixScan.RunHosted(module), Is.Zero);
+    Assert.That(module.FindFunction("rt_parallel_scan"), Is.Null);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static Fixture BuildScan(IrBinaryOp op, IrType? valueType = null,
-      bool previousOnRight = false, bool addSecondScan = false) {
+      bool previousOnRight = false, bool addSecondScan = false, int trips = 15) {
     valueType ??= IrType.I16;
     var fn = new IrFunction("scan", IrType.Void);
     var entry = fn.CreateBlock("entry");
@@ -108,13 +144,13 @@ public sealed class ParallelPrefixScanTests {
     var body = fn.CreateBlock("body");
     var exit = fn.CreateBlock("exit");
 
-    var output = entry.Append(new IrAlloca(valueType) { Count = 64 });
-    var input = entry.Append(new IrAlloca(valueType) { Count = 64 });
-    var other = addSecondScan ? entry.Append(new IrAlloca(valueType) { Count = 64 }) : null;
+    var output = entry.Append(new IrAlloca(valueType) { Count = trips + 2 });
+    var input = entry.Append(new IrAlloca(valueType) { Count = trips + 2 });
+    var other = addSecondScan ? entry.Append(new IrAlloca(valueType) { Count = trips + 2 }) : null;
     entry.Append(new IrBr(head));
 
     var counter = head.AppendPhi(new IrPhi(IrType.I16) { Name = "i" });
-    var test = head.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, 16)));
+    var test = head.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, trips + 1)));
     head.Append(new IrCondBr(test, body, exit));
 
     var builder = new IrBuilder(body);
