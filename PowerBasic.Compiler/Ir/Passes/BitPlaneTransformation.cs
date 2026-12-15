@@ -47,7 +47,8 @@ public static class BitPlaneTransformation {
   }
 
   private static bool CanChangeLayout(IrModule module)
-    => module.OwnsGlobalStorageLayout && module.ProcedureLoweringDeclines.Count == 0
+    => (module.OwnsGlobalStorageLayout || module.OwnsFrameStorageLayout)
+       && module.ProcedureLoweringDeclines.Count == 0
        && !module.Functions.Any(fn => fn.HasErrorHandler || fn.HasInlineAsm);
 
   /// <summary>Transforms qualifying loops; the returned count is the number of loops replaced.</summary>
@@ -186,12 +187,14 @@ public static class BitPlaneTransformation {
 
   private static bool Eligible(IrValue array, IrFunction function)
     => Count(array) is >= _WORD_BITS and <= short.MaxValue && (array switch {
-      IrGlobalVariable global => global.ValueType == IrType.I16 && global.IsZeroInitialized
+      IrGlobalVariable global => function.Module?.OwnsGlobalStorageLayout == true
+        && global.ValueType == IrType.I16 && global.IsZeroInitialized
         && !global.HasConstantInitializer && !StorageNarrowing.IsRuntimeName(global.Name)
         && !global.Name.StartsWith(".", StringComparison.Ordinal),
       // The closed native program's prologue zeroes source variables, including their packed
       // replacement. Compiler temporaries, by contrast, have no such initialization contract.
-      IrAlloca slot => slot.Allocated == IrType.I16 && slot.IsSourceVariable
+      IrAlloca slot => function.Module?.OwnsFrameStorageLayout == true
+        && slot.Allocated == IrType.I16 && slot.IsSourceVariable
         && slot.EnvRole == ClosureEnvRole.None && slot.Parent == function.Entry,
       _ => false,
     });

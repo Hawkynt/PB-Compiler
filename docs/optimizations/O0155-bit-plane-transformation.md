@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial — private Boolean globals and source frame arrays, counted 16-bit kernels |
 | **Stage** | Mid-end + emitter |
 | **Source** | `Ir/Passes/BitPlaneTransformation.cs`, `Ir/Passes/BitsetSubstitution.cs` |
-| **Gate** | `--optimize`, closed x86-32/x64 native layout |
+| **Gate** | `--optimize`, owned native frame or global layout |
 | **Verified by** | `BitPlaneTransformationTests` (scalar oracle), `DataRepresentationOptimizationTests` (scalar bitset conversion), `BitPlaneDialectTests` (source output parity) |
 | **Related** | [O0153](O0153-swar-arithmetic.md), [R0002](R0002-fast-graphics.md), [O0073](O0073-algorithmic-idiom-catalog.md) |
 
@@ -94,7 +94,8 @@ code is reused.
 
 The current implementation handles straight-line counted loops over private
 globals and zero-initialized source frame arrays on closed x86-32/x64 native
-targets. Small kernels expand into ordinary IR operations; larger kernels use
+targets, and private source frame arrays on the routed DOS backend. DOS globals
+retain their independently defined source layout. Small kernels expand into ordinary IR operations; larger kernels use
 a counted word loop with masked leading and trailing words. Adjacent-cell reads
 merge carries from neighboring words. The existing scalar bitset pass supplies
 the individual cell boundary conversions.
@@ -102,7 +103,7 @@ the individual cell boundary conversions.
 Recognition also runs before the ordinary loop unrolling and induction passes,
 after promoting scalar slots and folding proven checks in candidate functions.
 The source-level activation fixture requires two 1000-cell arrays to shrink to
-63 words on both supported native targets.
+63 words on x86-32, x64, and the routed 8086 backend.
 
 The source-level tests compare the scalar oracle with executable output in both
 optimizer modes across the compiling dialects and the two flat native targets.

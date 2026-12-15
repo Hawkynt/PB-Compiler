@@ -249,6 +249,14 @@ public sealed partial class CodeGenerator {
       && !this._isUnit && !this._allowExternalCalls
       && model.ProcedureList.All(p => p.IsExternal || p.Body is null
         || module.FindFunction(Ir.IrLowering.IrNameOf(p)) is { IsDeclaration: false });
+    // The routed selector allocates and zeroes private frame slots from IR. DOS global storage,
+    // on the other hand, still has the binder's layout; do not grant ownership of it.
+    module.OwnsFrameStorageLayout = module.OwnsProcedureAbi
+      && module.ProcedureLoweringDeclines.Count == 0
+      && module.Functions.All(function =>
+        (!function.IsDeclaration || StorageNarrowing.IsRuntimeName(function.Name)
+          || function.Name == "llvm.memset.p0.i32")
+        && !StorageNarrowing.HasRawAddressObservation(function));
     // The routed path honours the optimizer flag like every other part of the compiler. Without this
     // a --no-optimize build of a routed function was still fully optimized, which made the two builds
     // of a size comparison ONE build and made "optimizer off means vintage behaviour" - the promise

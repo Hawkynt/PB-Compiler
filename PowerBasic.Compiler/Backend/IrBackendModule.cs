@@ -70,6 +70,8 @@ public sealed class IrBackendModule {
       && module.Functions.All(function =>
         (!function.IsDeclaration || StorageNarrowing.IsRuntimeName(function.Name))
         && !StorageNarrowing.HasRawAddressObservation(function));
+    // The same closed native consumer also allocates and zeroes private source frame slots.
+    module.OwnsFrameStorageLayout = module.OwnsGlobalStorageLayout;
     // x86 inline assembly as IR, for every target that does not assemble x86 text itself: x86-16
     // assembles and emulates it, and the BASIC writer gives the text back as it was
     if (options.Target is not (IrBackendTarget.X86_16 or IrBackendTarget.PowerBasic35)
