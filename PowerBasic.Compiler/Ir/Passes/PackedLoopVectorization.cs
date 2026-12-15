@@ -48,7 +48,7 @@ public static class PackedLoopVectorization {
       return 0;
     var made = 0;
     foreach (var header in function.Blocks.ToList())
-      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes / 2))
+      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes))
         ++made;
     return made;
   }
@@ -56,13 +56,20 @@ public static class PackedLoopVectorization {
   /// <summary>The preflight scan is a second walk over the arrays; below this many elements it does not pay.</summary>
   private const int MinimumCheckedTrip = 32;
 
-  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
-    if (MatchChecked(function, header) is { } checkedLoop)
-      return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
-    if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
+  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int vectorBytes) {
+    if (MatchChecked(function, header) is { } checkedLoop) {
+      var checkedWidth = ProfileGuidedLoopOptimization.ChooseVectorWidth(header, vectorBytes, checkedLoop.Trip, true);
+      return checkedWidth > 0 && checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, checkedWidth)
+        && RewriteChecked(module, checkedLoop with { Kernel = WidthKernel(checkedLoop.Kernel, checkedWidth, vectorBytes) });
+    }
+    if (Match(function, header) is not { } loop)
+      return false;
+    var width = ProfileGuidedLoopOptimization.ChooseVectorWidth(header, vectorBytes, loop.Trip, false);
+    if (width == 0 || loop.Trip < Math.Max(MinimumTrip, width / 2))
       return false;
 
-    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
+    var kernelName = WidthKernel(loop.Kernel, width, vectorBytes);
+    var kernel = module.FindFunction(kernelName) ?? module.AddFunction(new IrFunction(kernelName, IrType.Void,
       [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
        new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
     var preheader = loop.Preheader;
@@ -96,6 +103,9 @@ public static class PackedLoopVectorization {
     function.RemoveBlock(header);
     return true;
   }
+
+  private static string WidthKernel(string kernel, int width, int maximumBytes)
+    => width == maximumBytes ? kernel : $"{kernel}_w{width}";
 
   private sealed record Element(IrValue Base, long Offset);
 
