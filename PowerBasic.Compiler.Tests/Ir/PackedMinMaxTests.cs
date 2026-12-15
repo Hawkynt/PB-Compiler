@@ -22,8 +22,8 @@ public sealed class PackedMinMaxTests {
     }
     Assert.That(calls, Has.Length.EqualTo(1));
     Assert.That(((IrFunction)calls[0].Callee).Name, Is.EqualTo(expected));
-    Assert.That(((IrConstantInt)calls[0].Args[1]).Value, Is.EqualTo(-123));
-    Assert.That(((IrConstantInt)calls[0].Args[2]).Value, Is.EqualTo(13));
+    Assert.That(((IrConstantInt)calls[0].Args.ElementAt(1)).Value, Is.EqualTo(-123));
+    Assert.That(((IrConstantInt)calls[0].Args.ElementAt(2)).Value, Is.EqualTo(13));
     Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrRet>().Single().Value,
       Is.SameAs(calls[0]));
   }
