@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 
@@ -23,6 +24,38 @@ public sealed class DosSampleCapture {
     hash.AppendData(image.Code);
     hash.AppendData(image.Data);
     return Convert.ToHexString(hash.GetHashAndReset());
+  }
+
+  /// <summary>Reads either an external text capture or a native binary capture from a seekable stream.</summary>
+  public static DosSampleCapture Read(Stream stream) {
+    ArgumentNullException.ThrowIfNull(stream);
+    if (!stream.CanSeek)
+      throw new ArgumentException("sample capture stream must be seekable", nameof(stream));
+    var start = stream.Position;
+    Span<byte> prefix = stackalloc byte[8];
+    var length = stream.ReadAtLeast(prefix, prefix.Length, throwIfEndOfStream: false);
+    stream.Position = start;
+    if (length == prefix.Length && prefix.SequenceEqual("PBCSMP2\0"u8))
+      return _ReadBinary(stream);
+    using var reader = new StreamReader(stream, leaveOpen: true);
+    return Read(reader);
+  }
+
+  private static DosSampleCapture _ReadBinary(Stream stream) {
+    Span<byte> header = stackalloc byte[44];
+    if (stream.ReadAtLeast(header, header.Length, throwIfEndOfStream: false) != header.Length)
+      throw new InvalidDataException("truncated binary sample header");
+    var loadSegment = BinaryPrimitives.ReadUInt16LittleEndian(header[40..]);
+    var byteCount = BinaryPrimitives.ReadUInt16LittleEndian(header[42..]);
+    if ((byteCount & 1) != 0 || byteCount > DosSampleLauncher.BufferBytes || (loadSegment == 0 && byteCount != 0))
+      throw new InvalidDataException("invalid binary sample count or load segment");
+    var bytes = new byte[byteCount];
+    if (stream.ReadAtLeast(bytes, byteCount, throwIfEndOfStream: false) != byteCount || stream.ReadByte() != -1)
+      throw new InvalidDataException("binary sample length does not match the header");
+    var samples = new (ushort, ushort)[byteCount / 2];
+    for (var index = 0; index < samples.Length; ++index)
+      samples[index] = (loadSegment, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(index * 2)));
+    return new(Convert.ToHexString(header[8..40]), loadSegment, samples);
   }
 
   /// <summary>Reads the versioned text capture; malformed lines are never silently discarded.</summary>
