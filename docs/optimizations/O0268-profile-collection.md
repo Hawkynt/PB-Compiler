@@ -122,6 +122,24 @@ profile reports the traversed sites. Given its snapshot, when the same
 source is recompiled with profile input, then the native counters are
 available through the existing IR representation.
 
+## C64 native instrumentation contract
+
+**Must:** accept `--platform 6502 --profile-generate <name>` for PRG
+executables. The destination is a 1541 device-8 sequential file name, not a
+host path (1–16 ASCII letters, digits, dots, hyphens or underscores).
+Capture the same original site identities and write the same native snapshot
+format as Linux. Counters start at zero each time the program is entered.
+Flush after closing the program's own files but before restoring BASIC's
+machine state. Use the existing KERNAL-backed file implementation and treat
+a drive or channel error as best-effort collection failure.
+
+Given a program that prints and loops, when the instrumented PRG returns to
+BASIC, then the emulator's screen, stack and zero page agree with the
+uninstrumented program and the virtual disk contains a readable snapshot.
+
+Reference: [Commodore 64 Programmer's Reference Guide, KERNAL routines](https://www.devili.iki.fi/Computers/Commodore/C64/Programmers_Reference/Chapter_5/page_272.html).
+The existing runtime owns the ABI; no external implementation is imported.
+
 ## Still planned
 
 - target-runtime counter emission/flush for DOS and C64 images;
