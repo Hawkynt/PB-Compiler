@@ -269,7 +269,9 @@ public sealed class MachineEmitter {
       asm.MarkLabel(start);
       foreach (var instr in block.Instructions)
         if (instr.Opcode == MOpcode.Ret)
-          if (onReturn is not null)
+          if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
+            emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
+          else if (onReturn is not null)
             onReturn(asm);                           // the module body leaves through the runtime's exit
           else if (elideFrame)
             emitter.EmitReturn(paramBytes);          // no BP state exists; return straight to the caller
@@ -343,6 +345,9 @@ public sealed class MachineEmitter {
   private static bool CanElideFrame(X86MachineFunction function, int frameBytes, bool requested) {
     if (!requested || frameBytes != 0)
       return false;
+    if (function.AllInstructions.Any(i => i.Opcode == MOpcode.Ret
+        && i.Operands is [MOperand.LabelRef, MOperand.Immediate]))
+      return false; // a tail transfer needs the original saved BP and return address
     foreach (var instruction in function.AllInstructions) {
       if (instruction.Opcode == MOpcode.InlineAsm)
         return false;
@@ -366,6 +371,28 @@ public sealed class MachineEmitter {
         if (positions.TryGetValue(successor, out var target) && target <= index)
           headers.Add(successor);
     return headers;
+  }
+
+  /// <summary>
+  /// Move the staged arguments up to the original caller's stack boundary, then enter the target
+  /// with the original return address. Both procedures use a near callee-clean stack convention.
+  /// </summary>
+  private void EmitTailTransfer(string target, int incomingBytes, int outgoingBytes) {
+    var asm = this._asm;
+    var returnOffset = 2 + incomingBytes - outgoingBytes;
+    // Save these first: a larger outgoing signature can overwrite both of their old slots.
+    asm.Mov(Asm.Reg.DX, Asm.Mem.Word(Asm.Reg.BP, 0));
+    asm.Mov(Asm.Reg.CX, Asm.Mem.Word(Asm.Reg.BP, 2));
+    // The staged words sit below the fixed frame. Destination is always above source;
+    // copying backwards is safe even when the ranges overlap.
+    for (var offset = outgoingBytes - 2; offset >= 0; offset -= 2) {
+      asm.Mov(Asm.Reg.AX, Asm.Mem.Word(Asm.Reg.BP, -this._frameBytes - outgoingBytes + offset));
+      asm.Mov(Asm.Mem.Word(Asm.Reg.BP, returnOffset + 2 + offset), Asm.Reg.AX);
+    }
+    asm.Mov(Asm.Mem.Word(Asm.Reg.BP, returnOffset), Asm.Reg.CX);
+    asm.Lea(Asm.Reg.SP, Asm.Mem.Word(Asm.Reg.BP, returnOffset));
+    asm.Mov(Asm.Reg.BP, Asm.Reg.DX);
+    asm.Jmp(this.ResolveCallee(target));
   }
 
   private void EmitEpilogue(int paramBytes) {

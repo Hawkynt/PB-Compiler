@@ -33,6 +33,11 @@ public static partial class X86NativeCompiler {
 
   public static Program? TryCompile(IrModule module, X86Machine machine, out string? declined) {
     ArgumentNullException.ThrowIfNull(module);
+    if (IrExtendedTypes.Find(module) is { } extended) {
+      declined = $"native x86: no lowering for extended IR type {extended}";
+      return null;
+    }
+
     return TryCompile(module, machine, null, null, out declined);
   }
 
