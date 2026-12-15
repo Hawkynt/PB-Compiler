@@ -29,11 +29,11 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     return module;
   }
 
-  private static string Run(string source) {
-    var cg = new CodeGenerator(Bind(source)) { Optimize = true };
+  private static string Run(string source, bool optimize = true) {
+    var cg = new CodeGenerator(Bind(source)) { Optimize = optimize };
     var image = cg.EmitExecutable();
     Assert.That(cg.Errors, Is.Empty, string.Join("; ", cg.Errors));
-    return Cpu8086.Run(image).Output.Trim().Replace("\r\n", "|");
+    return Cpu8086.Run(image).Output;
   }
 
   private static IrBasicBlock LoopHeader(IrFunction fn) => fn.Blocks.Single(block =>
@@ -202,7 +202,8 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     Assert.That(LoopUnroll.Run(main), Is.GreaterThanOrEqualTo(1));
     Assert.That(main.Blocks.Any(block => block.Label.StartsWith("unroll8.c7.", StringComparison.Ordinal)), Is.True);
     Assert.That(IrVerifier.Verify(main), Is.Empty);
-    Assert.That(Run(IrBasicWriter.Write(module)), Is.EqualTo(Run(source)));
+    foreach (var optimize in new[] { false, true })
+      Assert.That(Run(IrBasicWriter.Write(module), optimize), Is.EqualTo(Run(source, optimize)));
   }
 
   [TestCase(0)]
@@ -219,7 +220,8 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     Assert.That(LoopUnroll.Run(main), Is.EqualTo(1));
     Assert.That(main.Blocks.Any(block => block.Label.StartsWith("unroll8.scalar.", StringComparison.Ordinal)), Is.True);
     Assert.That(IrVerifier.Verify(main), Is.Empty);
-    Assert.That(Run(IrBasicWriter.Write(module)), Is.EqualTo(Run(source)));
+    foreach (var optimize in new[] { false, true })
+      Assert.That(Run(IrBasicWriter.Write(module), optimize), Is.EqualTo(Run(source, optimize)));
   }
 
   [Test]
@@ -244,12 +246,14 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     Assert.That(ProfileGuidedLoopOptimization.ChooseVectorWidth(header, 64, 100, false), Is.EqualTo(width));
   }
 
-  [TestCase(false)]
-  [TestCase(true)]
-  public void Vectorizer_GivenAProfileFavoringNarrowerVectors_ThenCallsTheNarrowKernel(bool runtime) {
+  [TestCase(false, false)]
+  [TestCase(true, false)]
+  [TestCase(true, true)]
+  public void Vectorizer_GivenAProfileFavoringNarrowerVectors_ThenOnlyLegalLoopsUseTheNarrowKernel(
+      bool runtime, bool shiftedAlias) {
     var module = new IrModule("test");
     var bound = new IrArgument(IrType.I16, 0, "bound");
-    var fn = module.AddFunction(new IrFunction("main", IrType.Void, runtime ? [bound] : []));
+    var fn = module.AddFunction(new IrFunction("main", IrType.I16, runtime ? [bound] : []));
     var entry = fn.CreateBlock("entry");
     var header = fn.CreateBlock("header");
     var body = fn.CreateBlock("body");
@@ -265,7 +269,9 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     var offset = body.Append(new IrBinary(IrBinaryOp.Mul, counter, new IrConstantInt(IrType.I16, 2)));
     var pa = body.Append(new IrGep(a, offset));
     var pb = body.Append(new IrGep(b, offset));
-    var pc = body.Append(new IrGep(c, offset));
+    var destinationOffset = shiftedAlias
+      ? body.Append(new IrBinary(IrBinaryOp.Add, offset, new IrConstantInt(IrType.I16, 2))) : offset;
+    var pc = body.Append(new IrGep(shiftedAlias ? a : c, destinationOffset));
     var left = body.Append(new IrLoad(IrType.I16, pa));
     var right = body.Append(new IrLoad(IrType.I16, pb));
     var sum = body.Append(new IrBinary(IrBinaryOp.Add, left, right));
@@ -273,8 +279,13 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     var next = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
     body.Append(new IrBr(header));
     counter.AddIncoming(next, body);
-    exit.Append(new IrRet());
+    exit.Append(new IrRet(counter));
     Attach(header, (8, 95), (100, 5));
+    if (shiftedAlias) {
+      Assert.That(PackedLoopVectorization.Run(fn, 64), Is.Zero, "shifted in-place accesses may overlap across lanes");
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+      return;
+    }
 
     Assert.That(PackedLoopVectorization.Run(fn, 64), Is.EqualTo(1));
     Assert.That(module.FindFunction("rt_packed16_add_w16"), Is.Not.Null);
@@ -286,6 +297,7 @@ public sealed class ProfileGuidedLoopOptimizationTests {
         cmp.Pred == IrCmpPred.Sge && cmp.Rhs is IrConstantInt { Value: 8 }), Is.True);
       Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCmp>().Any(cmp =>
         cmp.Pred == IrCmpPred.Sle && cmp.Rhs is IrConstantInt { Value: 100 }), Is.True);
+      Assert.That(exit.Phis.Single().IncomingBlocks, Has.Count.EqualTo(2), "publish the final counter on both paths");
       Assert.That(PackedLoopVectorization.Run(fn, 64), Is.Zero, "the fallback must not be versioned twice");
     }
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
@@ -297,12 +309,14 @@ public sealed class ProfileGuidedLoopOptimizationTests {
   [TestCase(0, 31, false)]
   public void Alignment_GivenTripProfile_ThenMachineSelectionCarriesColdLoopHint(
       int trips, int samples, bool suppress) {
-    var fn = new IrFunction("alignment", IrType.Void);
+    var condition = new IrArgument(IrType.I16, 0);
+    var fn = new IrFunction("alignment", IrType.Void, [condition]);
     var entry = fn.CreateBlock("entry");
     var header = fn.CreateBlock("header");
     var exit = fn.CreateBlock("exit");
     entry.Append(new IrBr(header));
-    header.Append(new IrBr(exit));
+    var test = header.Append(new IrCmp(IrCmpPred.Ne, condition, new IrConstantInt(IrType.I16, 0)));
+    header.Append(new IrCondBr(test, header, exit));
     exit.Append(new IrRet());
     Attach(header, (trips, (ulong)samples));
 

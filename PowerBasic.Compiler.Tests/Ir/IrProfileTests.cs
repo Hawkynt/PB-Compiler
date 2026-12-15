@@ -150,4 +150,14 @@ public sealed class IrProfileTests {
     var header = function.CreateBlock("header");
     Assert.That(IrProfile.Load(stream).TryGetLoopTrips(header, out _), Is.False);
   }
+
+  [TestCase("""{"function":"main","header":0,"trips":-1,"count":1}""")]
+  [TestCase("""{"function":"main","header":0,"trips":0,"count":1},{"function":"main","header":0,"trips":0,"count":2}""")]
+  public void LoopTrips_GivenMalformedBuckets_ThenLoadRejectsThem(string buckets) {
+    var json = $$"""
+      {"format":"pb-ir-profile","version":1,"blocks":[],"edges":[],"calls":[],"loopTrips":[{{buckets}}]}
+      """;
+    using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+    Assert.That(() => IrProfile.Load(stream), Throws.TypeOf<InvalidDataException>());
+  }
 }

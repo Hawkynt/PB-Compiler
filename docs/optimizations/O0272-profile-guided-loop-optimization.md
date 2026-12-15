@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial — loop trip collection from ordered IR edge traces, persistence, guarded peeling, adaptive unrolling, scalar/grouped versioning, guarded packed kernels and cold-loop alignment implemented; native training integration and full oracle verification remain |
 | **Stage** | Mid-end policy |
 | **Source** | `Ir/IrProfileMetadata.cs`, `Ir/Profiling/IrProfile.cs`, `Ir/Profiling/IrLoopTripCollector.cs`, `Ir/Passes/ProfileGuidedLoopOptimization.cs`, `Ir/Passes/LoopUnroll.cs`, `Ir/Passes/PackedLoopVectorization.cs`, `Runtime/DosRuntime.Packed.cs`, `Backend/MachineEmitter.cs` — collection, persistence and optimization policy |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ProfileGuidedLoopOptimizationTests.cs`, `PowerBasic.Compiler.Tests/Ir/IrProfileTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ProfileGuidedLoopOptimizationTests.cs`, `PowerBasic.Compiler.Tests/Ir/IrProfileTests.cs`, `PowerBasic.Compiler.Tests/Ir/IrLoopTripCollectorTests.cs` |
 | **Related** | [O0129](O0129-unroll-factor-cost-model.md), [O0130](O0130-trip-count-versioning.md), [O0268](O0268-profile-collection.md) |
 
 ## The idea
