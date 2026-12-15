@@ -79,13 +79,11 @@ public sealed partial class DosRuntime {
     var tail = asm.DefineLabel();
     if (width > 0) {
       EmitSegmentGuard(asm, tail);
-      if (width is 8 or 16) {
-        var unaligned = asm.DefineLabel();
-        EmitAlignmentPeel(asm, width, scalar, unaligned, tail);
-        if (width == 16)
-          EmitWholeVectors(asm, width, packed, true, tail);
-        asm.MarkLabel(unaligned);
-      }
+      var unaligned = asm.DefineLabel();
+      EmitAlignmentPeel(asm, width, scalar, unaligned, tail);
+      if (width > 8)
+        EmitWholeVectors(asm, width, packed, true, tail);
+      asm.MarkLabel(unaligned);
 
       EmitWholeVectors(asm, width, packed, false, tail);
     }
@@ -131,11 +129,18 @@ public sealed partial class DosRuntime {
       asm.Jnz(unaligned);
     }
 
-    // DS is paragraph-aligned in real mode, so these offset bits prove linear alignment.
+    // DS is paragraph-aligned in real mode. For widths beyond a paragraph,
+    // include the low bits of DS * 16 instead of testing the offset alone.
     var top = asm.DefineLabel();
     var aligned = asm.DefineLabel();
     asm.MarkLabel(top);
-    asm.Test(Reg.BX, mask);
+    if (width > 16) {
+      asm.Mov(Reg.AX, Reg.DS);
+      asm.Shl(Reg.AX, 4);
+      asm.Add(Reg.AX, Reg.BX);
+      asm.Test(Reg.AX, mask);
+    } else
+      asm.Test(Reg.BX, mask);
     asm.Jz(aligned);
     asm.Cmp(Reg.CX, width / 2);
     asm.Jb(tail);
@@ -161,10 +166,20 @@ public sealed partial class DosRuntime {
     asm.Jz(finish);
     asm.MarkLabel(top);
     switch (width) {
+      case 64 when isAligned:
+        asm.Vmovdqa512(vector, Mem.At(Reg.BX));
+        asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
+        asm.Vmovdqa512Store(Mem.At(Reg.DI), vector);
+        break;
       case 64:
         asm.Vmovdqu512(vector, Mem.At(Reg.BX));
         asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
         asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
+        break;
+      case 32 when isAligned:
+        asm.Vmovdqa(vector, Mem.At(Reg.BX));
+        asm.VexPacked(packed, vector, vector, Mem.At(Reg.SI));
+        asm.VmovdqaStore(Mem.At(Reg.DI), vector);
         break;
       case 32:
         asm.Vmovdqu(vector, Mem.At(Reg.BX));
