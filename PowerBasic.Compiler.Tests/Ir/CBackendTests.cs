@@ -153,6 +153,75 @@ public sealed class CBackendTests {
     }
   }
 
+  [TestCase(false, false)]
+  [TestCase(true, false)]
+  [TestCase(false, true)]
+  [TestCase(true, true)]
+  public void Emit_GivenIndependentTasks_WhenExecutedAsC_ThenMatchesSequentialOutput(bool optimize, bool openMp) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var work = Directory.CreateTempSubdirectory("pbc-task-graph-").FullName;
+    try {
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var flags = openMp ? "-fopenmp" : "";
+      if (openMp) {
+        var probe = Path.Combine(work, "probe.c");
+        File.WriteAllText(probe, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+        var probeResult = Run(_cc!, $"-fopenmp -o \"{Path.Combine(work, "probe.exe")}\" \"{probe}\"", work, null);
+        Assume.That(probeResult.ExitCode, Is.Zero, "host C compiler does not provide OpenMP");
+      }
+
+      string? expected = null;
+      foreach (var enabled in new[] { false, true }) {
+        var (module, main, _, _) = TaskGraphExtractionTests.Create();
+        var cells = module.FindGlobal("cells")!;
+        var observe = module.AddFunction(new IrFunction("observe", IrType.Void,
+          [new IrArgument(IrType.I16, 0), new IrArgument(IrType.I16, 1)]));
+        var entry = main.Entry!;
+        var end = entry.Terminator!;
+        var first = entry.InsertBefore(new IrLoad(IrType.I16, cells), end);
+        var secondPtr = entry.InsertBefore(new IrGep(cells, new IrConstantInt(IrType.I16, 1), IrType.I16), end);
+        var second = entry.InsertBefore(new IrLoad(IrType.I16, secondPtr), end);
+        entry.InsertBefore(new IrCall(IrType.Void, observe, [first, second]), end);
+
+        IrMiddleEndPipeline.RunHostedModule(module, optimize, parallelLoops: enabled);
+        Assert.That(IrVerifier.Verify(module), Is.Empty);
+        Assert.That(module.FindFunction("rt_parallel_for") is not null, Is.EqualTo(enabled));
+
+        var source = Path.Combine(work, "tasks.c");
+        File.WriteAllText(source, CEmitter.Emit(module) + """
+          
+          #include <stdio.h>
+          #ifdef _OPENMP
+          #include <omp.h>
+          #endif
+          void observe(int16_t first, int16_t second) {
+            printf("%d %d\n", (int)first, (int)second);
+          }
+          int main(void) {
+          #ifdef _OPENMP
+            omp_set_dynamic(0);
+            omp_set_num_threads(2);
+          #endif
+            pb_main();
+            pb_main();
+            return 0;
+          }
+          """);
+        var executable = Path.Combine(work, enabled ? "parallel.exe" : "serial.exe");
+        var build = Run(_cc!, $"-std=c99 -O2 {flags} -I \"{runtime}\" -o \"{executable}\" \"{source}\" " +
+          $"\"{Path.Combine(runtime, "pbc_parallel.c")}\"", work, null);
+        Assert.That(build.ExitCode, Is.Zero, build.Output);
+        var run = Run(executable, "", work, null);
+        Assert.That(run.ExitCode, Is.Zero, run.Output);
+        Assert.That(Normalize(run.Output), Is.EqualTo("1 2\n2 4"));
+        expected ??= run.Output;
+        Assert.That(run.Output, Is.EqualTo(expected), "parallel output must be byte-identical to serial");
+      }
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCaseSource(nameof(Programs))]
   public void Emit_GivenBatteryProgram_WhenBuiltThroughCBackend_ThenPrintsTheDosGoldenOutput(string program) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH - C back-end test skipped");

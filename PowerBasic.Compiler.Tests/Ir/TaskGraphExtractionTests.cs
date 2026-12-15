@@ -7,7 +7,7 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class TaskGraphExtractionTests {
 
-  private static (IrModule Module, IrFunction Main, IrFunction Left, IrFunction Right) Create(
+  internal static (IrModule Module, IrFunction Main, IrFunction Left, IrFunction Right) Create(
       string dependence = "none", Dialect dialect = Dialect.Pb35) {
     var module = new IrModule("task-graph", dialect);
     var cells = module.AddGlobal(new IrGlobalVariable("cells", IrType.I16) { Count = 3 });
@@ -22,8 +22,8 @@ public sealed class TaskGraphExtractionTests {
     var second = b.Gep(cells, dependence == "output" ? zero : one, IrType.I16);
     var inputA = a.Load(IrType.I16, a.Gep(cells, dependence == "anti" ? one : two, IrType.I16));
     var inputB = b.Load(IrType.I16, b.Gep(cells, dependence == "flow" ? zero : two, IrType.I16));
-    a.Store(a.Add(inputA, one), first);
-    b.Store(b.Add(inputB, two), second);
+    a.Store(a.Add(a.Add(a.Load(IrType.I16, first), inputA), one), first);
+    b.Store(b.Add(b.Add(b.Load(IrType.I16, second), inputB), two), second);
     if (dependence == "external") {
       var unknown = module.AddFunction(new IrFunction("unknown", IrType.Void));
       b.Call(IrType.Void, unknown);
@@ -61,6 +61,36 @@ public sealed class TaskGraphExtractionTests {
     Assert.That(TaskGraphExtraction.Run(module), Is.Zero);
     Assert.That(CEmitter.Emit(module), Does.Contain("rt_parallel_for("));
     Assert.That(LlvmEmitter.Emit(module), Does.Contain("@rt_parallel_for("));
+  }
+
+  [Test]
+  public void ThreeDisjointTasks_WhenExtracted_ThenOneBatchContainsAllThree() {
+    var (module, main, _, _) = Create();
+    var thirdCell = module.AddGlobal(new IrGlobalVariable("thirdCell", IrType.I16));
+    var third = module.AddFunction(new IrFunction("third", IrType.Void));
+    var builder = new IrBuilder(third.CreateBlock("entry"));
+    builder.Store(new IrConstantInt(IrType.I16, 3), thirdCell);
+    builder.Ret();
+    main.Entry!.InsertBefore(new IrCall(IrType.Void, third, []), main.Entry.Terminator!);
+
+    Assert.That(TaskGraphExtraction.Run(module), Is.EqualTo(1));
+    var dispatch = main.AllInstructions.OfType<IrCall>().Single();
+    Assert.That(((IrConstantInt)dispatch.Args.ElementAt(2)).Value, Is.EqualTo(3));
+    Assert.That(((IrFunction)dispatch.Args.Last()).AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(3));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void TransitiveWriteDependence_WhenExtracted_ThenCallsRemainSequential() {
+    var (module, main, left, right) = Create();
+    var nested = module.AddFunction(new IrFunction("nested", IrType.Void));
+    var b = new IrBuilder(nested.CreateBlock("entry"));
+    b.Call(IrType.Void, left);
+    b.Ret();
+    right.Entry!.InsertBefore(new IrCall(IrType.Void, nested, []), right.Entry.Terminator!);
+
+    Assert.That(TaskGraphExtraction.Run(module), Is.Zero);
+    Assert.That(main.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(2));
   }
 
   [TestCase("flow")]
