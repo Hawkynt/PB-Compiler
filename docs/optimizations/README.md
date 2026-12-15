@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -311,7 +311,7 @@ Conventions used on every page:
 | ✅ | [O0236](O0236-long-shift-rotate-collapse.md) | 32-bit shift/rotate collapse |
 | ⬜ | [O0237](O0237-movzx-movsx-loads.md) | `MOVZX`/`MOVSX` byte loads |
 | ⬜ | [O0238](O0238-setcc-relationals.md) | `SETcc` relational results |
-| 🟡 | [O0239](O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill |
+| ✅ | [O0239](O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill |
 | ⬜ | [O0240](O0240-stosd-loop-fill.md) | `REP STOSD` constant loop fill |
 | ✅ | [O0241](O0241-dword-string-copy.md) | DWORD-wide string copy |
 | 🟡 | [O0242](O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` |
