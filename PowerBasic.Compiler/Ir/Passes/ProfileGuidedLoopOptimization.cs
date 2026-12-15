@@ -140,7 +140,8 @@ public static class ProfileGuidedLoopOptimization {
     if (phis.Count == 0
         || header.Instructions.Count != phis.Count + 2
         || !ReferenceEquals(header.Instructions[^2], test)
-        || !ReferenceEquals(header.Instructions[^1], branch))
+        || !ReferenceEquals(header.Instructions[^1], branch)
+        || test.Users.Count != 1 || !ReferenceEquals(test.Users[0], branch))
       return null;
 
     var exit = branch.IfFalse;
@@ -150,7 +151,7 @@ public static class ProfileGuidedLoopOptimization {
       if (ReferenceEquals(at, header) || ReferenceEquals(at, exit) || body.Contains(at))
         return null;
       body.Add(at);
-      if (at.Terminator is not IrBr next)
+      if (at.Phis.Any() || at.Terminator is not IrBr next)
         return null;
       if (ReferenceEquals(next.Target, header))
         latch = at;
@@ -178,6 +179,12 @@ public static class ProfileGuidedLoopOptimization {
         foreach (var successor in terminator.Successors)
           if (body.Contains(successor))
             return null;
+
+    foreach (var block in body)
+      foreach (var instruction in block.Instructions)
+        if (instruction.Users.Any(user => user.Parent is { } where && !body.Contains(where)
+            && !ReferenceEquals(where, header)))
+          return null;
 
     var addressTaken = fn.AddressTakenBlocks();
     if (addressTaken.Contains(preheader) || addressTaken.Contains(header) || addressTaken.Overlaps(body))
@@ -208,12 +215,16 @@ public static class ProfileGuidedLoopOptimization {
       latchValues[phi] = phi.IncomingFrom(loop.Latch)!;
     }
 
+    var stem = "pgo.peel";
+    for (var suffix = 1; fn.Blocks.Any(block => block.Label.StartsWith(stem, StringComparison.Ordinal)); ++suffix)
+      stem = $"pgo.{suffix}.peel";
+
     var guardIncomings = new List<(IrBasicBlock Guard, Dictionary<IrPhi, IrValue> Values)>(peelCount);
     IrBasicBlock? firstGuard = null;
     IrBasicBlock? previousLatch = null;
 
     for (var trip = 0; trip < peelCount; ++trip) {
-      var guard = fn.CreateBlock($"pgo.peel{trip}.guard");
+      var guard = fn.CreateBlock($"{stem}{trip}.guard");
       firstGuard ??= guard;
       if (previousLatch is not null)
         Retarget(previousLatch, guard);
@@ -223,7 +234,7 @@ public static class ProfileGuidedLoopOptimization {
       foreach (var phi in loop.Phis)
         seed[phi] = current[phi];
 
-      var clones = IrCloner.Clone(fn, loop.Body, seed, $"pgo.peel{trip}.");
+      var clones = IrCloner.Clone(fn, loop.Body, seed, $"{stem}{trip}.");
       var clonedEntry = clones[loop.Body[0]];
       var clonedLatch = clones[loop.Latch];
 
