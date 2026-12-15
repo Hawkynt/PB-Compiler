@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — interval and known-bits analyses are implemented as separate IR analyses behind one query facade; the congruence domain and the reduced product are not implemented on the IR path (storage narrowing is [O0057](O0057-storage-narrowing.md)) |
+| **Status** | 🟡 Partial — interval and known-bits analyses are implemented as separate IR analyses behind one query facade; demand-driven congruence queries serve O0223, but a general congruence domain and the reduced product are not implemented on the IR path (storage narrowing is [O0057](O0057-storage-narrowing.md)) |
 | **Stage** | IR middle end (analyses) |
 | **Source** | `Ir/Analysis/IrRangeAnalysis.cs` — `RangeAt`, `Decide`; `Ir/Analysis/ValueRange.cs`; `Ir/Analysis/IrKnownBitsAnalysis.cs` — `For`; `Ir/Analysis/IrValueFacts.cs` |
 | **Gate** | `--optimize` |
@@ -28,8 +28,10 @@ intact otherwise.
 
 The retired syntax-level lattice also carried a congruence domain
 (`v ≡ r (mod m)`) and combined all three as a reduced product, with facts
-flowing between domains. Not implemented on the IR path; the syntax-level
-version was retired with the direct emitter.
+flowing between domains. The syntax-level version was retired with the direct emitter. The IR now has
+`IrCongruenceAnalysis`, a bounded demand-driven residue query for O0223 which
+uses ranges to prove arithmetic and casts exact. It is not a general cyclic
+congruence solver or reduced product.
 
 **This page covers the analyses themselves.** What the facts are *used for* is
 a set of separate entries (see *Split into* above): bounds, overflow and
