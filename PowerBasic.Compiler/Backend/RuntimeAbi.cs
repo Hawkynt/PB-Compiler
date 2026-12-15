@@ -596,6 +596,8 @@ internal static class RuntimeAbi {
     // Refill a private string without changing its descriptor or its allocation.
     ["rt_str_refill"] = new("rt_str_refill",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.LowWord, Reg.DX)], _callerSaved),
+    ["rt_str_reuse_i32"] = new("rt_str_reuse_i32",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Pair, Reg.BX, Reg.CX)], _callerSaved, Result: Reg.AX),
     ["rt_str_reuse_fill"] = new("rt_str_reuse_fill",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.LowWord, Reg.CX), new(ArgKind.LowWord, Reg.DX)],
       _callerSaved, Result: Reg.AX),

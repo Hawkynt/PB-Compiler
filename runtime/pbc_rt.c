@@ -445,6 +445,28 @@ static void *rt_str_int(long long v) {
   return rt_str_num(b);
 }
 
+/* Private capacity-bearing STR$ handle; pb_str remains its initial member. */
+typedef struct { pb_str value; int32_t capacity; } rt_reuse_number;
+
+void *rt_str_reuse_i32(void *old, int32_t v) {
+  char text[32];
+  int32_t n = (int32_t)snprintf(text, sizeof text, "% lld", (long long)v);
+  rt_reuse_number *s = (rt_reuse_number *)old;
+  if (!s) {
+    s = (rt_reuse_number *)rt_xalloc(sizeof *s);
+    s->capacity = 0;
+    s->value.data = NULL;
+  }
+  if (n > s->capacity) {
+    free(s->value.data);
+    s->value.data = (char *)rt_xalloc((size_t)n + 1);
+    s->capacity = n;
+  }
+  s->value.len = n;
+  memcpy(s->value.data, text, (size_t)n + 1);
+  return &s->value;
+}
+
 void *rt_str_from_i8(int8_t v) { return rt_str_int(v); }
 void *rt_str_from_u8(uint8_t v) { return rt_str_int(v); }
 void *rt_str_from_i16(int16_t v) { return rt_str_int(v); }

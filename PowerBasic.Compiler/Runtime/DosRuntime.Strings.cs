@@ -1910,6 +1910,7 @@ public sealed partial class DosRuntime {
 
   /// <summary>STR$ via capture mode: routes the print formatters into rt_capbuf, strips the trailing space.</summary>
   private void EmitStrFromNumber(Assembler asm) {
+    this.EmitReuseIntegerString(asm);
     this.StrI16 = asm.MarkLabel("rt_str_i16");
     asm.Cwd();
     // falls through into rt_str_i32
@@ -1943,6 +1944,54 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.SI);
     asm.Pop(Reg.DX);
     asm.Pop(Reg.CX);
+    asm.Ret();
+  }
+
+  /// <summary>Formats into private storage whose block header retains physical capacity.</summary>
+  private void EmitReuseIntegerString(Assembler asm) {
+    asm.MarkLabel("rt_str_reuse_i32");
+    var grow = asm.DefineLabel();
+    var copy = asm.DefineLabel();
+    asm.Push(Reg.AX);
+    asm.Mov(Reg.AX, Reg.BX);
+    asm.Mov(Reg.DX, Reg.CX);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)1);
+    asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), (Imm)0);
+    asm.Call(this.PrintInt32);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)0);
+    asm.Pop(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.SI);
+    asm.Push(Reg.DI);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_caplen")));
+    asm.Dec(Reg.CX);
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(grow);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.Cmp(Reg.CX, Mem.Word(Reg.DI, -2).Es());
+    asm.Jbe(copy);
+    asm.Call(this.StrFree);
+    asm.MarkLabel(grow);
+    asm.Call(this.StrAlloc);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.MarkLabel(copy);
+    // Compaction walks the block header; ordinary readers see only the descriptor length.
+    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.CX);
+    asm.Mov(Reg.SI, Imm.OffsetOf(asm.Lbl("rt_capbuf")));
+    asm.Rep();
+    asm.Movsb();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.SI);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
     asm.Ret();
   }
 

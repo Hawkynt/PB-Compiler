@@ -895,6 +895,10 @@ public sealed class IrBasicWriter {
       if (callee.Name is "rt_str_free" or "rt_str_coalesce_begin" or "rt_str_coalesce_end")
         return;
       // The capacity is unobservable in BASIC source; rebuild only the logical value.
+      if (callee.Name == "rt_str_reuse_i32" && call.ArgCount == 2) {
+        this.Line($"  {this.Define(call)} = STR$({this.Ref(call.GetOperand(2))})");
+        return;
+      }
       if (callee.Name == "rt_str_reuse_fill" && call.ArgCount == 3) {
         var count = this.Ref(call.GetOperand(2));
         var character = this.Ref(call.GetOperand(3));

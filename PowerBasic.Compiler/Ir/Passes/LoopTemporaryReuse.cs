@@ -233,6 +233,15 @@ public static class LoopTemporaryReuse {
         || (branching is null && body.TakeWhile(instruction => !ReferenceEquals(instruction, allocation))
           .Any(instruction => !IsSafeBeforeFill(instruction))))
       return false;
+    if (!TryPrintConsumer(allocation, calls, branching is not null, out var print, out var file))
+      return false;
+    var exitAnchor = loop.Exit.Instructions.FirstOrDefault(instruction => instruction is not IrPhi);
+    if (exitAnchor is null)
+      return false;
+
+    if (IsIntegerFormatter(allocation, out var signed))
+      return ReuseFormattedNumber(module, loop, allocation, print, exitAnchor, file, branching, signed);
+
     // O0287 already eliminates the allocation for direct PRINT CHR$; do not preempt it.
     var isSpace = IsCall(allocation, "rt_str_space", 1);
     if (!isSpace && !IsCall(allocation, "rt_str_string", 2))
@@ -244,35 +253,6 @@ public static class LoopTemporaryReuse {
       return false;
     var fixedLength = TryConstantInteger(request, out var length);
     if (fixedLength ? length is <= 0 or > 32750 : !IsWordCount(request, loop))
-      return false;
-
-    // The usual source-level PRINT consumes the result. Its full-range view is equivalent
-    // because this producer's exact length is known and every byte is freshly overwritten.
-    if (allocation.Users.ToList() is not [IrCall print] || !calls.Any(call => ReferenceEquals(call, print)))
-      return false;
-    var file = IsCall(print, "rt_fprint_strvar", 2);
-    if ((!file && !IsCall(print, "rt_print_strvar", 1))
-        || !ReferenceEquals(print.GetOperand(file ? 2 : 1), allocation)
-        || (file && (!Equals(print.GetOperand(1).Type, IrType.I32)
-          || ReferenceEquals(print.GetOperand(1), allocation))))
-      return false;
-    if (branching is not null && calls.Any(call => !ReferenceEquals(call.Parent, allocation.Parent)))
-      return false;
-    var printed = false;
-    foreach (var call in calls) {
-      if (ReferenceEquals(call, allocation))
-        continue;
-      if (ReferenceEquals(call, print)) {
-        printed = true;
-        continue;
-      }
-      if (!printed || (file
-          ? !IsCall(call, "rt_fprint_nl", 1) || !SameFile(call.GetOperand(1), print.GetOperand(1))
-          : !IsCall(call, "rt_print_nl", 0)))
-        return false;
-    }
-    var exitAnchor = loop.Exit.Instructions.FirstOrDefault(instruction => instruction is not IrPhi);
-    if (exitAnchor is null)
       return false;
 
     if (!fixedLength || branching is not null)
@@ -291,6 +271,72 @@ public static class LoopTemporaryReuse {
     return true;
   }
 
+  private static bool TryPrintConsumer(IrCall allocation, List<IrCall> calls, bool branching,
+      out IrCall print, out bool file) {
+    // The usual source-level PRINT consumes the result. Its full-range view is equivalent
+    // because this producer's exact length is known and every byte is freshly overwritten.
+    print = null!;
+    file = false;
+    if (allocation.Users.ToList() is not [IrCall consumer] || !calls.Any(call => ReferenceEquals(call, consumer)))
+      return false;
+    print = consumer;
+    file = IsCall(print, "rt_fprint_strvar", 2);
+    if ((!file && !IsCall(print, "rt_print_strvar", 1))
+        || !ReferenceEquals(print.GetOperand(file ? 2 : 1), allocation)
+        || (file && (!Equals(print.GetOperand(1).Type, IrType.I32)
+          || ReferenceEquals(print.GetOperand(1), allocation))))
+      return false;
+    if (branching && calls.Any(call => !ReferenceEquals(call.Parent, allocation.Parent)))
+      return false;
+    var printed = false;
+    foreach (var call in calls) {
+      if (ReferenceEquals(call, allocation))
+        continue;
+      if (ReferenceEquals(call, consumer)) {
+        printed = true;
+        continue;
+      }
+      if (!printed || (file
+          ? !IsCall(call, "rt_fprint_nl", 1) || !SameFile(call.GetOperand(1), print.GetOperand(1))
+          : !IsCall(call, "rt_print_nl", 0)))
+        return false;
+    }
+    return true;
+  }
+
+  private static bool IsIntegerFormatter(IrCall allocation, out bool signed) {
+    signed = true;
+    if (allocation.ArgCount != 1 || allocation.Callee is not IrFunction { IsDeclaration: true } callee)
+      return false;
+    var type = allocation.GetOperand(1).Type;
+    signed = callee.Name is "rt_str_from_i8" or "rt_str_from_i16" or "rt_str_from_i32";
+    return callee.Name switch {
+      "rt_str_from_i8" or "rt_str_from_u8" => type.IsInteger && type.Bits == 8,
+      "rt_str_from_i16" or "rt_str_from_u16" => type.IsInteger && type.Bits == 16,
+      "rt_str_from_i32" => type.IsInteger && type.Bits == 32,
+      _ => false,
+    };
+  }
+
+  private static bool ReuseFormattedNumber(IrModule module, CountedLoop loop, IrCall allocation,
+      IrCall print, IrInstruction exitAnchor, bool file, List<IrBasicBlock>? branching, bool signed) {
+    var reuse = Declare(module, "rt_str_reuse_i32", IrType.Ptr, IrType.Ptr, IrType.I32);
+    var len = Declare(module, "rt_str_len_borrow", IrType.I32, IrType.Ptr);
+    var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
+    var value = allocation.GetOperand(1);
+    if (value.Type.Bits < 32)
+      value = allocation.Parent!.InsertBefore(new IrCast(signed ? IrCastOp.SExt : IrCastOp.ZExt,
+        value, IrType.I32), allocation);
+    var capacity = loop.Header.AppendPhi(new IrPhi(IrType.Ptr));
+    capacity.AddIncoming(new IrNullPtr(), loop.Preheader);
+    var result = CarryCapacity(loop, branching, capacity, allocation, reuse, [value]);
+    var length = print.Parent!.InsertBefore(new IrCall(IrType.I32, len, [result]), print);
+    ReplacePrintWithView(module, print, result, length, file);
+    allocation.EraseFromParent();
+    loop.Exit.InsertBefore(new IrCall(IrType.Void, free, [capacity]), exitAnchor);
+    return true;
+  }
+
   /// <summary>A changing count may use a capacity descriptor, never as the logical string itself.</summary>
   private static bool ReuseCapacity(IrModule module, CountedLoop loop, IrCall allocation, IrCall print,
       IrValue request, IrValue character, IrInstruction exitAnchor, bool file, List<IrBasicBlock>? branching) {
@@ -298,11 +344,7 @@ public static class LoopTemporaryReuse {
     var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
     var capacity = loop.Header.AppendPhi(new IrPhi(IrType.Ptr));
     capacity.AddIncoming(new IrNullPtr(), loop.Preheader);
-    var result = branching is null
-      ? allocation.Parent!.InsertBefore(new IrCall(IrType.Ptr, reuse, [capacity, request, character]), allocation)
-      : CarryConditionalCapacity(loop, branching, capacity, allocation, reuse, request, character);
-    if (branching is null)
-      capacity.AddIncoming(result, loop.Latch);
+    var result = CarryCapacity(loop, branching, capacity, allocation, reuse, [request, character]);
 
     var zero = IrBuilder.ConstI32(0);
     var positive = print.Parent!.InsertBefore(new IrCmp(IrCmpPred.Sgt, request, zero), print);
@@ -313,8 +355,17 @@ public static class LoopTemporaryReuse {
     return true;
   }
 
+  private static IrCall CarryCapacity(CountedLoop loop, List<IrBasicBlock>? branching,
+      IrPhi capacity, IrCall allocation, IrFunction reuse, IReadOnlyList<IrValue> arguments) {
+    if (branching is not null)
+      return CarryConditionalCapacity(loop, branching, capacity, allocation, reuse, arguments);
+    var result = allocation.Parent!.InsertBefore(new IrCall(IrType.Ptr, reuse, [capacity, .. arguments]), allocation);
+    capacity.AddIncoming(result, loop.Latch);
+    return result;
+  }
+
   private static IrCall CarryConditionalCapacity(CountedLoop loop, List<IrBasicBlock> blocks,
-      IrPhi capacity, IrCall allocation, IrFunction reuse, IrValue request, IrValue character) {
+      IrPhi capacity, IrCall allocation, IrFunction reuse, IReadOnlyList<IrValue> arguments) {
     var outgoing = new Dictionary<IrBasicBlock, IrValue>(ReferenceEqualityComparer.Instance) {
       [loop.Header] = capacity,
     };
@@ -329,7 +380,7 @@ public static class LoopTemporaryReuse {
         incoming = join;
       }
       if (ReferenceEquals(block, allocation.Parent)) {
-        result = block.InsertBefore(new IrCall(IrType.Ptr, reuse, [incoming, request, character]), allocation);
+        result = block.InsertBefore(new IrCall(IrType.Ptr, reuse, [incoming, .. arguments]), allocation);
         incoming = result;
       }
       outgoing[block] = incoming;

@@ -154,7 +154,7 @@ public static class IrEffects {
         => _consumeAndAllocateString,
       "rt_str_space" or "rt_str_string" or "rt_str_chr" => _allocate,
       "rt_str_refill" => _readWrite,
-      "rt_str_reuse_fill" => _reallocate,
+      "rt_str_reuse_fill" or "rt_str_reuse_i32" => _reallocate,
 
       // Raw memory helpers. memcpy/memset have a volatile operand at the call site; the declaration-level
       // fact is conservatively volatile because this overload cannot inspect that operand.
