@@ -840,7 +840,30 @@ word pairs and runtime helpers, but unsigned divide/remainder and general 64-bit
 machine representation. Widening that integer tier and parameterizing the selector comes before
 vectors.
 
-### Facts about strings and arrays, not only numbers - not started
+### Facts about strings and arrays, not only numbers - in progress (#611)
+
+Acceptance contract:
+
+- **Must:** expose shared, conservative byte-string facts beside integer ranges. Given literals,
+  bounded fill counts, concatenations, slices or alternative SSA definitions, when queried, then
+  length bounds, emptiness and common known prefix/suffix bytes describe every possible result.
+- **Must:** only spend facts at a valid observation of an owned handle; consuming folds must
+  preserve ownership and observable errors. Given an exact length or known first byte, when
+  LEN/ASC is optimized, then the scalar result is constant and the handle is still consumed.
+- **Must:** derive array bounds and element facts from actual reaching definitions, not symbol
+  names or a stale DIM. Given a REDIM, aliasing write, opaque call or incompatible incoming
+  definition, when a later access is queried, then stale facts cannot justify removing a check.
+- **Should:** feed proven descriptor and element intervals to existing integer check folding,
+  and use known bytes to fold LEFT$/RIGHT$/MID$ and select existing fixed-length runtime paths.
+- **Could:** refine facts after successful MID$ assignment and dominating length checks, and
+  extend the domain with ordering properties.
+- **Won't:** introduce a new runtime representation or treat an unproven length/index as safe.
+
+Design references: [LLVM MemorySSA](https://llvm.org/docs/MemorySSA.html) for reaching memory
+definitions; [Abstracting Strings for Model Checking of C Programs](https://www.mdpi.com/2076-3417/10/21/7853)
+for the prefix/suffix domain. The implementation uses the repository's IR and runtime contracts;
+no external implementation code is imported.
+
 
 `IrRangeAnalysis` tracks what a numeric value can be, constant or not, and passes already spend it:
 proven-word narrowing, range-check elimination, the loop counters' widening. Strings and arrays get
