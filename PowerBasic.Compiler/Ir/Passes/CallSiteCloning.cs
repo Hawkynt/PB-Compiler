@@ -113,10 +113,7 @@ public static class CallSiteCloning {
           outcomes[i] = Decide(comparisons[i], call, block, facts);
         for (var i = 0; i < reloads.Count; ++i) {
           var reload = reloads[i];
-          disjoint[i] = IrAliasAnalysis.Alias(
-            ArgumentAt(call, reload.First.Pointer)!, reload.First.Type,
-            ArgumentAt(call, reload.Store.Pointer)!, reload.Store.Value.Type,
-            analyses.Get(IrAnalyses.PointerIdentity)) == IrAliasResult.NoAlias;
+          disjoint[i] = IsDisjoint(call, reload, analyses.Get(IrAnalyses.PointerIdentity));
         }
       }
 
@@ -192,14 +189,14 @@ public static class CallSiteCloning {
   private static bool TryCloneGuarded(IrModule module, IrFunction source, IReadOnlyList<IrCall> calls,
       IReadOnlyList<IrCmp> comparisons, IReadOnlyList<Reload> reloads, int size) {
     // A runtime guard is not worth a single straight-line reload. A natural loop gives a
-    // static reuse opportunity; charge ten operations for the guard and one body copy.
+    // static reuse opportunity; charge fourteen operations for the guard and one body copy.
     var loops = new IrAnalysisManager(source).Get(IrAnalyses.Loops);
     for (var index = 0; index < reloads.Count; ++index) {
       var reload = reloads[index];
       if (!loops.Loops.Any(loop => loop.Blocks.Contains(reload.Last.Parent!)))
         continue;
       var guarded = calls.Where(call => ReferenceEquals(call.Callee, source) && CanGuard(call, reload)).ToList();
-      if (guarded.Count == 0 || 16 * guarded.Count < 10 * guarded.Count + size - 1)
+      if (guarded.Count == 0 || 24 * guarded.Count < 14 * guarded.Count + size - 1)
         continue;
       var disjoint = new bool[reloads.Count];
       disjoint[index] = true;
@@ -210,6 +207,29 @@ public static class CallSiteCloning {
       return true;
     }
     return false;
+  }
+
+  private static bool IsDisjoint(IrCall call, Reload reload, IrPointerIdentityAnalysis identities) {
+    var left = ArgumentAt(call, reload.First.Pointer)!;
+    var right = ArgumentAt(call, reload.Store.Pointer)!;
+    if (left.Type.AddressSpace != 0 || right.Type.AddressSpace != 0
+        || IrAliasAnalysis.Alias(left, reload.First.Type, right, reload.Store.Value.Type, identities)
+          != IrAliasResult.NoAlias)
+      return false;
+    if (identities.TryResolve(left) is not { IsUniqueObject: true } a
+        || identities.TryResolve(right) is not { IsUniqueObject: true } b)
+      return false;
+    if (!ReferenceEquals(a.Root, b.Root))
+      return true;
+    if (a.ByteOffset is not { } offsetA || b.ByteOffset is not { } offsetB
+        || IrAliasAnalysis.StorageBytes(reload.First.Type) is not { } widthA
+        || IrAliasAnalysis.StorageBytes(reload.Store.Value.Type) is not { } widthB)
+      return false;
+    // A mathematical GEP displacement can wrap in a near address. Reject distances
+    // whose modular interpretation could overlap the other access on a 16-bit target.
+    var distance = (Int128)offsetB - offsetA;
+    return distance >= widthA && distance <= 65536 - widthB
+      || distance <= -widthB && distance >= widthA - 65536;
   }
 
   private static bool CanGuard(IrCall call, Reload reload) {
