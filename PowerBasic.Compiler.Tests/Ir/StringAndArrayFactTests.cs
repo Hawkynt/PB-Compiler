@@ -51,6 +51,45 @@ public sealed class StringAndArrayFactTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [Test]
+  public void Bounds_GivenRedimensionedDescriptor_ThenReportsLatestBounds() {
+    var function = new IrFunction("test", IrType.Void);
+    var entry = function.CreateBlock("entry");
+    var lower = entry.Append(new IrAlloca(IrType.I32));
+    var extent = entry.Append(new IrAlloca(IrType.I32));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I32, -2), lower));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I32, 5), extent));
+    var oldLower = entry.Append(new IrLoad(IrType.I32, lower));
+    var oldExtent = entry.Append(new IrLoad(IrType.I32, extent));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I32, 3), lower));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I32, 9), extent));
+    var newLower = entry.Append(new IrLoad(IrType.I32, lower));
+    var newExtent = entry.Append(new IrLoad(IrType.I32, extent));
+    entry.Append(new IrRet());
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Arrays);
+
+    Assert.Multiple(() => {
+      Assert.That(facts.DimensionBounds(oldLower, oldExtent), Is.EqualTo(new ValueRange(-2, 2)));
+      Assert.That(facts.DimensionBounds(newLower, newExtent), Is.EqualTo(new ValueRange(3, 11)));
+    });
+  }
+
+  [TestCase("rt_arr_alloc", true)]
+  [TestCase("rt_arr_alloc_nz", false)]
+  public void Element_GivenFreshAllocation_ThenOnlyZeroingAllocatorProvesZero(string name, bool zeroed) {
+    var module = new IrModule("test");
+    var allocator = module.AddFunction(new IrFunction(name, IrType.FarPtr, [new IrArgument(IrType.I32, 0)]));
+    var function = module.AddFunction(new IrFunction("main", IrType.I32));
+    var entry = function.CreateBlock("entry");
+    var data = entry.Append(new IrCall(IrType.FarPtr, allocator, [new IrConstantInt(IrType.I32, 16)]));
+    var element = entry.Append(new IrGep(data, new IrConstantInt(IrType.I32, 3), IrType.I32));
+    var load = entry.Append(new IrLoad(IrType.I32, element));
+    entry.Append(new IrRet(load));
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Arrays);
+
+    Assert.That(facts.ElementRange(load), Is.EqualTo(zeroed ? ValueRange.Of(0) : ValueRange.OfType(IrType.I32)));
+  }
+
   [TestCase(false)]
   [TestCase(true)]
   public void Element_GivenReachingStore_ThenOnlyUnclobberedLoadHasExactValue(bool clobber) {
