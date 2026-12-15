@@ -2493,8 +2493,15 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   one-pixel exterior outline respectively, clipped to the physical screen.
   GET/PUT must fit entirely inside the viewport; PAINT must not cross its edges.
   Disable direct packed/planar raster specialization while a viewport is active.
-- **Should:** Implement active/visual page semantics, viewport-sensitive CLS,
-  WINDOW mapping, and remaining historical error behavior.
+- **Must:** On a 256 KiB VGA adapter, SCREEN 7, 8 and 9 expose 8, 4 and 2
+  graphics pages respectively; the other supported graphics modes expose
+  only page zero. The active page selects pixel reads and writes, including
+  GET/PUT, LINE and PAINT; the visual page selects the BIOS display page
+  independently. Changing pages in the same mode preserves pixels. An
+  omitted page retains its selection; an actual mode change resets both
+  to zero. Reject a supplied page outside the supported range with Error 5.
+- **Should:** Implement graphics PCOPY, active-page text output, viewport-sensitive
+  CLS, WINDOW mapping, and remaining historical error behavior.
 - **Could:** Extend direct-memory acceleration to additional modes after
   independent hardware and original-compiler comparisons.
 - **Won't:** Introduce new dependencies or change the proven mode-12 image
