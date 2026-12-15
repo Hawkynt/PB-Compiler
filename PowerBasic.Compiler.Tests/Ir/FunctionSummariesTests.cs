@@ -72,7 +72,9 @@ public sealed class FunctionSummariesTests {
     entry.Append(new IrCall(IrType.I16, fn, [new IrConstantInt(IrType.I16, 1)]));
     entry.Append(new IrRet(new IrConstantInt(IrType.I16, 0)));
 
-    Assert.That(FunctionSummaries.Compute(module).For(fn).IsPure, Is.True);
+    var summary = FunctionSummaries.Compute(module).For(fn);
+    Assert.That(summary.IsPure, Is.True);
+    Assert.That(summary.CanDiscard, Is.False);
   }
 
   [Test]
@@ -171,5 +173,54 @@ public sealed class FunctionSummariesTests {
 
     Assert.That(FunctionSummaries.RemoveDeadPureCalls(module), Is.Zero);
     Assert.That(call.Parent, Is.Not.Null);
+  }
+
+  [Test]
+  public void DeadPureCall_GivenACyclicCallee_ThenTheCallStays() {
+    var module = new IrModule("t");
+    var spin = module.AddFunction(new IrFunction("Spin", IrType.Void));
+    var start = spin.AddBlock(new IrBasicBlock("entry"));
+    var loop = spin.AddBlock(new IrBasicBlock("loop"));
+    start.Append(new IrBr(loop));
+    loop.Append(new IrBr(loop));
+    var main = Add(module, "main", (entry, _) => entry.Append(new IrCall(IrType.Void, spin, [])));
+
+    Assert.That(FunctionSummaries.Compute(module).For(spin).IsPure, Is.True);
+    Assert.That(FunctionSummaries.RemoveDeadPureCalls(module), Is.Zero);
+    Assert.That(main.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(1));
+  }
+
+  [Test]
+  public void DeadPureCall_GivenARecursiveWrapper_ThenTheCallStays() {
+    var module = new IrModule("t");
+    var spin = module.AddFunction(new IrFunction("Spin", IrType.Void));
+    var entry = spin.AddBlock(new IrBasicBlock("entry"));
+    entry.Append(new IrCall(IrType.Void, spin, []));
+    entry.Append(new IrRet());
+    Add(module, "main", (block, _) => block.Append(new IrCall(IrType.Void, spin, [])));
+
+    Assert.That(FunctionSummaries.RemoveDeadPureCalls(module), Is.Zero);
+  }
+
+  [TestCase(false, 1)]
+  [TestCase(true, 2)]
+  public void MemoryForwarding_GivenAnInternalCall_ThenOnlyWritingCallsInvalidate(bool writes, int loads) {
+    var module = new IrModule("t");
+    var global = module.AddGlobal(new IrGlobalVariable("g.x", IrType.I16));
+    var callee = Add(module, "Work", (entry, _) => {
+      if (writes)
+        entry.Append(new IrStore(new IrConstantInt(IrType.I16, 5), global));
+    });
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
+    var block = main.AddBlock(new IrBasicBlock("entry"));
+    var first = block.Append(new IrLoad(IrType.I16, global));
+    block.Append(new IrCall(IrType.I16, callee, []));
+    var second = block.Append(new IrLoad(IrType.I16, global));
+    var sum = block.Append(new IrBinary(IrBinaryOp.Add, first, second));
+    block.Append(new IrRet(sum));
+
+    new IrPassManager().AddAnalyzed("memopt", RedundantMemory.Run).RunOnModule(module);
+
+    Assert.That(main.AllInstructions.OfType<IrLoad>().Count(), Is.EqualTo(loads));
   }
 }
