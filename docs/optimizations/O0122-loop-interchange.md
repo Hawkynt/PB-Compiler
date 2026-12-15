@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — conservative two-level IR interchange implemented; general dependence-direction vectors and richer nests remain |
+| **Status** | 🟡 Partial — two-level affine direction analysis; richer nests and general reduction handling remain |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LoopInterchange.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopInterchangeTests.cs` |
@@ -65,18 +65,40 @@ The pass forms a two-counter affine byte address for each body load/store:
 Every intermediate integer expression must stay within its signed IR type for
 the whole rectangle; a potentially wrapping expression declines.
 
-O0171 is used first for distinct-object disambiguation. Read/read pairs do not
-constrain execution order. This first O0122 slice is deliberately stricter than
-the full O0172 design for writes:
+O0171 disambiguates distinct underlying objects; read/read pairs impose no
+ordering. For a common root, normalize each address to zero-based iteration
+ordinals, including the initial counters in the constant term. An overlapping
+byte range with at least one write imposes an order. The only direction
+reversed by a two-loop interchange is `(<, >)` (or its reverse before
+normalizing source/sink order). Same-iteration statement order is unchanged.
 
-- if a write may alias a *different* access site, interchange declines until
-  nested direction vectors are available;
-- a write's own two-dimensional address must be injective over the rectangle;
-- the GCD of the two byte strides must be at least the access width, so distinct
-  starts cannot partially overlap.
+O0172 computes conservative two-dimensional direction facts: for each
+direction pair it bounds the possible difference of affine byte addresses,
+including both access widths. Equal-stride pairs use a bounded exact integer
+test, falling back to conservative interval reasoning when the work budget is
+exhausted. Unequal strides use direction-constrained interval bounds. A
+possible reversed dependence blocks interchange; unknown roots also block it.
+The test includes self-pairs, so partial overlap is not ignored.
 
-This proves the supported copy/fill/elementwise shapes without treating an
-unknown dependence as independence.
+### Requirements and observable behavior
+
+- **Must:** preserve byte-level memory ordering for every potentially
+  conflicting access pair; decline unknown or reversing directions.
+- **Must:** retain the existing non-wrapping counter and address proofs,
+  post-loop counter semantics and strict profitability gate.
+- **Should:** accept same-root elementwise operations and loop-carried
+  dependences whose direction remains forward after permutation.
+- **Could:** refine conservative unequal-stride answers and extend the same
+  analysis to more dimensions.
+- **Won't:** reorder an unproved side effect or invent independence from
+  incomplete facts.
+
+Given a profitable rectangular nest with same-cell loads and stores, when
+interchange runs, then it swaps the counters and the verifier accepts the IR.
+Given a dependence carried in opposite directions by the two counters, then
+the pass must leave the nest unchanged, including when only part of a word
+overlaps. Given a dependence carried by only one counter, then the order is
+preserved by swapping the dimensions.
 
 ### Profitability
 
@@ -118,10 +140,7 @@ contain storage not originating from a BASIC array.
 
 ## Still planned
 
-- Extend O0172 from one-level distances to full nested dependence direction
-  vectors, then use the standard lexicographic-permutation legality rule.
-- Support multiple potentially-aliasing access sites when those direction
-  vectors prove the swapped order legal.
+- Extend O0172 beyond two dimensions and refine unequal-stride direction bounds.
 - Support larger/multi-block perfect nests and selected imperfect nests.
 - Preserve general LCSSA/reduction values rather than declining when a body
   result escapes.
@@ -129,6 +148,8 @@ contain storage not originating from a BASIC array.
   cache-line/vector-width-aware profitability rather than byte stride alone.
 
 ## References / design basis
+
+Wolf and Lam, [A loop transformation theory and an algorithm to maximize parallelism](https://suif.stanford.edu/papers/wolf91b.pdf), establish the lexicographic dependence criterion. No external implementation code is reused.
 
 LLVM's LoopInterchange implementation uses the standard rule for a perfect
 nest: after permuting dependence-vector columns, no row may have `>` as its
