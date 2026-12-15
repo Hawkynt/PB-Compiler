@@ -1,0 +1,74 @@
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
+
+namespace PowerBasic.Compiler.Tests.Ir;
+
+[TestFixture]
+public sealed class RangeComparisonFoldingTests {
+
+  [TestCase(IrCmpPred.Eq, 24, false, 0)]
+  [TestCase(IrCmpPred.Ne, 24, true, 1)]
+  [TestCase(IrCmpPred.Eq, 20, false, -1)]
+  [TestCase(IrCmpPred.Slt, 71, false, 1)]
+  [TestCase(IrCmpPred.Slt, 70, false, -1)]
+  public void Fold_GivenBoundedMultiples_WhenCompared_ThenOnlyInvariantValuesFold(
+      IrCmpPred predicate, int candidate, bool reverse, int expected) {
+    var argument = new IrArgument(IrType.I16, 0, "n");
+    var function = new IrFunction("f", IrType.I1, [argument]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var bounded = builder.And(argument, new IrConstantInt(IrType.I16, 7));
+    var product = builder.Mul(bounded, new IrConstantInt(IrType.I16, 10));
+    var constant = new IrConstantInt(IrType.I16, candidate);
+    var comparison = builder.Cmp(predicate, reverse ? constant : product, reverse ? product : constant);
+    var ret = builder.Ret(comparison);
+
+    RangeCheckElim.Run(function);
+
+    AssertResult(ret, comparison, expected);
+  }
+
+  [TestCase(4, -1)] // 6554 * 10 wraps to 4, although 4 is not divisible by ten.
+  [TestCase(25, 0)] // Wraparound cannot change parity.
+  [TestCase(-6, -1)]
+  public void Fold_GivenPotentialWrap_WhenCompared_ThenOnlyWidthCompatibleFactsSurvive(
+      int candidate, int expected) {
+    var argument = new IrArgument(IrType.I16, 0, "n");
+    var function = new IrFunction("f", IrType.I1, [argument]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var product = builder.Mul(argument, new IrConstantInt(IrType.I16, 10));
+    var comparison = builder.Cmp(IrCmpPred.Eq, product, new IrConstantInt(IrType.I16, candidate));
+    var ret = builder.Ret(comparison);
+
+    RangeCheckElim.Run(function);
+
+    AssertResult(ret, comparison, expected);
+  }
+
+  [TestCase(-24, 0)]
+  [TestCase(-21, -1)]
+  public void Fold_GivenAnOffsetNegativeCongruence_WhenCompared_ThenResiduesAreRespected(
+      int candidate, int expected) {
+    var argument = new IrArgument(IrType.I16, 0, "n");
+    var function = new IrFunction("f", IrType.I1, [argument]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var bounded = builder.And(argument, new IrConstantInt(IrType.I16, 7));
+    var product = builder.Mul(bounded, new IrConstantInt(IrType.I16, -10));
+    var shifted = builder.Sub(product, new IrConstantInt(IrType.I16, 1));
+    var extended = builder.SExt(shifted, IrType.I32);
+    var comparison = builder.Cmp(IrCmpPred.Eq, extended, new IrConstantInt(IrType.I32, candidate));
+    var ret = builder.Ret(comparison);
+
+    RangeCheckElim.Run(function);
+
+    AssertResult(ret, comparison, expected);
+  }
+
+  private static void AssertResult(IrRet ret, IrCmp comparison, int expected) {
+    if (expected < 0) {
+      Assert.That(ret.Value, Is.SameAs(comparison));
+      return;
+    }
+    Assert.That(ret.Value, Is.TypeOf<IrConstantInt>());
+    Assert.That(((IrConstantInt)ret.Value!).ZeroExtended, Is.EqualTo((ulong)expected));
+  }
+}
