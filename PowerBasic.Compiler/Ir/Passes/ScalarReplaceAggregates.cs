@@ -22,10 +22,9 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </para>
 ///
 /// <para>
-/// Overlap is a hard boundary rather than an optimization opportunity. UNION fields deliberately
-/// alias the same bytes, so two distinct accessed regions that intersect keep their shared backing
-/// store. Likewise, a dynamic offset, an escaping pointer, a remaining whole-object operation, or an
-/// access outside the allocation makes the object ineligible.
+/// UNION fields deliberately alias the same bytes, so intersecting regions keep their shared backing
+/// store while disjoint fields can still move to typed slots. A dynamic offset, an escaping pointer,
+/// a remaining whole-object operation, or an access outside the allocation makes the object ineligible.
 /// </para>
 /// </summary>
 public static class ScalarReplaceAggregates {
@@ -39,7 +38,7 @@ public static class ScalarReplaceAggregates {
       foreach (var instruction in block.Instructions.ToList())
         if (instruction is IrAlloca { Allocated: var allocated, Count: > 1 } alloca
             && allocated == IrType.I8
-            && TryDescribe(alloca, null, out var accesses, out var addresses)
+            && TryDescribe(alloca, null, out var accesses, out var addresses, allowOverlap: true)
             && accesses.Count > 0
             && Split(alloca, accesses, addresses))
           ++split;
@@ -60,7 +59,9 @@ public static class ScalarReplaceAggregates {
     if (at < 0)
       return false;
 
-    var regions = GetRegions(accesses);
+    var regions = GetIndependentRegions(accesses);
+    if (regions.Count == 0)
+      return false;
     var slots = new Dictionary<Region, IrAlloca>();
     for (var i = 0; i < regions.Count; ++i) {
       var region = regions[i];
@@ -72,15 +73,16 @@ public static class ScalarReplaceAggregates {
     }
 
     foreach (var access in accesses)
-      access.Instruction.SetOperand(access.Instruction is IrLoad ? 0 : 1, slots[access.Region]);
+      if (slots.TryGetValue(access.Region, out var slot))
+        access.Instruction.SetOperand(access.Instruction is IrLoad ? 0 : 1, slot);
 
-    // Discovery visits each parent before its children, so reverse order removes all uses first.
+    // Discovery visits parents before children; keep addresses still used by overlapping views.
     for (var i = addresses.Count - 1; i >= 0; --i)
-      addresses[i].EraseFromParent();
+      if (addresses[i].HasNoUsers)
+        addresses[i].EraseFromParent();
 
-    if (!alloca.HasNoUsers)
-      return false;                               // TryDescribe makes this unreachable; fail closed
-    alloca.EraseFromParent();
+    if (alloca.HasNoUsers)
+      alloca.EraseFromParent();
     return true;
   }
 }

@@ -1,7 +1,7 @@
 namespace PowerBasic.Compiler.Ir.Analysis;
 
 /// <summary>
-/// Proves the complete use graph of a byte-backed local consists of independent typed regions.
+/// Proves the complete use graph of a byte-backed local consists of bounded typed regions.
 /// Clients may additionally admit exact root-level block operations; derived addresses never escape.
 /// </summary>
 internal static class AggregateRegionAnalysis {
@@ -13,7 +13,7 @@ internal static class AggregateRegionAnalysis {
   internal readonly record struct Access(IrInstruction Instruction, Region Region);
 
   internal static bool TryDescribe(
-      IrAlloca alloca, Func<IrCall, bool>? acceptsWholeCall, out List<Access> accesses, out List<IrInstruction> addresses) {
+      IrAlloca alloca, Func<IrCall, bool>? acceptsWholeCall, out List<Access> accesses, out List<IrInstruction> addresses, bool allowOverlap = false) {
     accesses = [];
     addresses = [];
     var identities = new IrPointerIdentityAnalysis();
@@ -47,6 +47,8 @@ internal static class AggregateRegionAnalysis {
       }
     }
 
+    if (allowOverlap)
+      return true;
     var regions = GetRegions(accesses);
     for (var i = 1; i < regions.Count; ++i)
       if (regions[i].Offset < regions[i - 1].End)
@@ -56,6 +58,24 @@ internal static class AggregateRegionAnalysis {
 
   internal static List<Region> GetRegions(IEnumerable<Access> accesses)
     => accesses.Select(access => access.Region).Distinct().OrderBy(region => region.Offset).ToList();
+
+  /// <summary>Returns singleton components of the interval-overlap graph in offset order.</summary>
+  internal static List<Region> GetIndependentRegions(IEnumerable<Access> accesses) {
+    var regions = GetRegions(accesses);
+    var independent = new List<Region>();
+    for (var first = 0; first < regions.Count;) {
+      var end = regions[first].End;
+      var next = first + 1;
+      while (next < regions.Count && regions[next].Offset < end) {
+        end = Math.Max(end, regions[next].End);
+        ++next;
+      }
+      if (next == first + 1)
+        independent.Add(regions[first]);
+      first = next;
+    }
+    return independent;
+  }
 
   private static bool TryAccess(
       IrInstruction instruction, IrValue pointer, long offset, int allocationSize, out Region region) {
