@@ -243,9 +243,13 @@ public static class LoopTemporaryReuse {
 
     // The usual source-level PRINT consumes the result. Its full-range view is equivalent
     // because this producer's exact length is known and every byte is freshly overwritten.
-    if (allocation.Users.ToList() is not [IrCall print] || !IsCall(print, "rt_print_strvar", 1)
-        || !ReferenceEquals(print.GetOperand(1), allocation)
-        || !calls.Any(call => ReferenceEquals(call, print)))
+    if (allocation.Users.ToList() is not [IrCall print] || !calls.Any(call => ReferenceEquals(call, print)))
+      return false;
+    var file = IsCall(print, "rt_fprint_strvar", 2);
+    if ((!file && !IsCall(print, "rt_print_strvar", 1))
+        || !ReferenceEquals(print.GetOperand(file ? 2 : 1), allocation)
+        || (file && (!Equals(print.GetOperand(1).Type, IrType.I32)
+          || ReferenceEquals(print.GetOperand(1), allocation))))
       return false;
     var printed = false;
     foreach (var call in calls) {
@@ -255,7 +259,9 @@ public static class LoopTemporaryReuse {
         printed = true;
         continue;
       }
-      if (!printed || !IsCall(call, "rt_print_nl", 0))
+      if (!printed || (file
+          ? !IsCall(call, "rt_fprint_nl", 1) || !SameFile(call.GetOperand(1), print.GetOperand(1))
+          : !IsCall(call, "rt_print_nl", 0)))
         return false;
     }
     var exitAnchor = loop.Exit.Instructions.FirstOrDefault(instruction => instruction is not IrPhi);
@@ -263,9 +269,8 @@ public static class LoopTemporaryReuse {
       return false;
 
     if (!fixedLength)
-      return ReuseCapacity(module, loop, allocation, print, request, character, exitAnchor);
+      return ReuseCapacity(module, loop, allocation, print, request, character, exitAnchor, file);
     var refill = Declare(module, "rt_str_refill", IrType.Void, IrType.Ptr, IrType.I32);
-    var view = Declare(module, "rt_print_strview", IrType.Void, IrType.Ptr, IrType.I32, IrType.I32);
     var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
     if (!isSpace) {
       allocation.Parent!.InsertBefore(new IrCall(IrType.Void, refill, [allocation, character]), allocation);
@@ -274,18 +279,15 @@ public static class LoopTemporaryReuse {
     allocation.SetOperand(1, IrBuilder.ConstI32((int)length));
     allocation.Parent!.Remove(allocation);
     loop.Preheader.InsertBefore(allocation, preBranch);
-    print.Parent!.InsertBefore(new IrCall(IrType.Void, view,
-      [allocation, IrBuilder.ConstI32(1), IrBuilder.ConstI32((int)length)]), print);
-    print.EraseFromParent();
+    ReplacePrintWithView(module, print, allocation, IrBuilder.ConstI32((int)length), file);
     loop.Exit.InsertBefore(new IrCall(IrType.Void, free, [allocation]), exitAnchor);
     return true;
   }
 
   /// <summary>A changing count may use a capacity descriptor, never as the logical string itself.</summary>
   private static bool ReuseCapacity(IrModule module, CountedLoop loop, IrCall allocation, IrCall print,
-      IrValue request, IrValue character, IrInstruction exitAnchor) {
+      IrValue request, IrValue character, IrInstruction exitAnchor, bool file) {
     var reuse = Declare(module, "rt_str_reuse_fill", IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I32);
-    var view = Declare(module, "rt_print_strview", IrType.Void, IrType.Ptr, IrType.I32, IrType.I32);
     var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
     var capacity = loop.Header.AppendPhi(new IrPhi(IrType.Ptr));
     capacity.AddIncoming(new IrNullPtr(), loop.Preheader);
@@ -296,12 +298,25 @@ public static class LoopTemporaryReuse {
     var zero = IrBuilder.ConstI32(0);
     var positive = print.Parent!.InsertBefore(new IrCmp(IrCmpPred.Sgt, request, zero), print);
     var logicalLength = print.Parent!.InsertBefore(new IrSelect(positive, request, zero), print);
-    print.Parent!.InsertBefore(new IrCall(IrType.Void, view,
-      [result, IrBuilder.ConstI32(1), logicalLength]), print);
-    print.EraseFromParent();
+    ReplacePrintWithView(module, print, result, logicalLength, file);
     allocation.EraseFromParent();
     loop.Exit.InsertBefore(new IrCall(IrType.Void, free, [capacity]), exitAnchor);
     return true;
+  }
+
+  private static bool SameFile(IrValue left, IrValue right)
+    => ReferenceEquals(left, right) || left is IrConstantInt a && right is IrConstantInt b && a.Value == b.Value;
+
+  private static void ReplacePrintWithView(IrModule module, IrCall print, IrValue handle,
+      IrValue length, bool file) {
+    var view = file
+      ? Declare(module, "rt_fprint_strview", IrType.Void, IrType.I32, IrType.Ptr, IrType.I32, IrType.I32)
+      : Declare(module, "rt_print_strview", IrType.Void, IrType.Ptr, IrType.I32, IrType.I32);
+    IrValue[] arguments = file
+      ? [print.GetOperand(1), handle, IrBuilder.ConstI32(1), length]
+      : [handle, IrBuilder.ConstI32(1), length];
+    print.Parent!.InsertBefore(new IrCall(IrType.Void, view, arguments), print);
+    print.EraseFromParent();
   }
 
   private static bool IsWordCount(IrValue value, CountedLoop loop) {

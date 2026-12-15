@@ -180,7 +180,8 @@ public sealed class O0290LoopTemporaryReuseTests {
     var bb = new IrBuilder(body);
     IrValue[] arguments = [changingLength ? counter : IrBuilder.ConstI32(length), counter];
     var allocation = bb.Call(IrType.Ptr, make, arguments);
-    bb.Call(IrType.Void, print, file ? [fileNumber, allocation] : [allocation]);
+    IrValue[] printArguments = file ? [fileNumber, allocation] : [allocation];
+    bb.Call(IrType.Void, print, printArguments);
     var next = bb.Add(counter, IrBuilder.ConstI32(1));
     bb.Br(header);
     counter.AddIncoming(next, body);
