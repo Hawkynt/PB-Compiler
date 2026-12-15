@@ -190,6 +190,41 @@ public sealed class O0286ScalarObservationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(false, false)]
+  [TestCase(true, false)]
+  [TestCase(false, true)]
+  public void Lifetime_GivenUniqueEdge_WhenOptimized_ThenOnlyProvenPathsEliminate(bool observe, bool fork) {
+    var module = new IrModule("test");
+    var chr = Runtime(module, "rt_str_chr", IrType.Ptr, IrType.I32);
+    var asc = Runtime(module, "rt_str_asc", IrType.I32, IrType.Ptr);
+    var opaque = Runtime(module, "observe", IrType.Void);
+    var code = new IrArgument(IrType.I32, 0);
+    var flag = new IrArgument(IrType.I1, 1);
+    var fn = module.AddFunction(new IrFunction("f", IrType.I32, [code, flag]));
+    var entry = fn.CreateBlock("entry");
+    var tail = fn.CreateBlock("tail");
+    var builder = new IrBuilder(entry);
+    var value = builder.Call(IrType.Ptr, chr, code);
+    if (observe)
+      builder.Call(IrType.Void, opaque);
+    if (fork) {
+      var exit = fn.CreateBlock("exit");
+      entry.Append(new IrCondBr(flag, tail, exit));
+      new IrBuilder(exit).Ret(IrBuilder.ConstI32(0));
+    } else
+      builder.Br(tail);
+    var end = new IrBuilder(tail);
+    end.Ret(end.Call(IrType.I32, asc, value));
+
+    var eliminates = !observe && !fork;
+    Assert.That(StringAllocationElimination.Run(module), Is.EqualTo(eliminates ? 1 : 0));
+    if (eliminates) {
+      Assert.That(fn.AllInstructions.OfType<IrCall>(), Is.Empty);
+      Assert.That(((IrBinary)((IrRet)tail.Terminator!).Value!).Parent, Is.SameAs(entry));
+    }
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction Runtime(IrModule module, string name, IrType result, params IrType[] parameters)
     => module.AddFunction(new IrFunction(name, result,
       parameters.Select((type, index) => new IrArgument(type, index)).ToArray()));
