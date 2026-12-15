@@ -440,6 +440,9 @@ public sealed class PlanarGraphicsDosBoxTests {
       CLS
       OPEN "RESULT.TXT" FOR OUTPUT AS #1
       PRINT #1,POINT(0,0);POINT(10,10);POINT(-1,0)
+      VIEW
+      PRINT #1,POINT(5,5);POINT(9,10)
+      VIEW (10,10)-(20,20)
       PSET (3,3),7
       CLS 1
       PRINT #1,POINT(3,3)
@@ -450,7 +453,7 @@ public sealed class PlanarGraphicsDosBoxTests {
       CLOSE #1
       END
       """;
-    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 0, 0, -1, 0, 0, -1, 0, 0 }));
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 0, 0, -1, 4, 5, 0, 0, -1, 0, 0 }));
   }
 
   [TestCase(false)]
