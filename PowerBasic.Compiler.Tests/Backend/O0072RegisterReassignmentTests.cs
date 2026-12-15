@@ -69,6 +69,36 @@ public sealed class O0072RegisterReassignmentTests {
     });
   }
 
+  [TestCase(true, false, true)]
+  [TestCase(true, true, false)]
+  [TestCase(false, false, false)]
+  public void Schedule_GivenGlobalCells_ThenOnlyProvenDistinctStorageInterleaves(
+      bool hasProof, bool aliases, bool interleaves) {
+    var a = new MOperand.DataCell("g.a", 0, MRegSize.Word);
+    var x = new MOperand.DataCell("g.x", 0, MRegSize.Word);
+    var b = new MOperand.DataCell("g.b", 0, MRegSize.Word);
+    var y = new MOperand.DataCell("g.y", 0, MRegSize.Word);
+    var function = Chains(b);
+    var instructions = function.Blocks[0].Instructions;
+    instructions[0] = Load(0, a);
+    instructions[2] = new(MOpcode.Mov, [x, V(0)], new MInstrEffect([], [1], false, false, false, true));
+    instructions[5] = new(MOpcode.Mov, [y, V(1)], new MInstrEffect([], [1], false, false, false, true));
+    var store = instructions[2];
+    var load = instructions[3];
+    var proof = new Dictionary<string, int> {
+      ["g.a"] = 0, ["g.x"] = 1, ["g.b"] = aliases ? 1 : 2, ["g.y"] = 3
+    };
+
+    MachineScheduler.Schedule(function, _speed with { IndependentWordCells = hasProof ? proof : null });
+
+    Assert.That(instructions.IndexOf(load) < instructions.IndexOf(store), Is.EqualTo(interleaves));
+    if (interleaves) {
+      var allocation = LinearScanAllocator.Allocate(function, _speed, out var reason);
+      Assert.That(allocation, Is.Not.Null, reason);
+      Assert.That(allocation![0], Is.Not.EqualTo(allocation[1]));
+    }
+  }
+
   [TestCase(1, 0, TestName = "Schedule_GivenSameSlot_ThenStorePrecedesLoad")]
   [TestCase(2, 2, TestName = "Schedule_GivenAccessOutsideItsSlot_ThenStorePrecedesLoad")]
   public void Schedule_GivenUnprovenFrameIndependence_ThenStorePrecedesLoad(int slot, int disp) {
