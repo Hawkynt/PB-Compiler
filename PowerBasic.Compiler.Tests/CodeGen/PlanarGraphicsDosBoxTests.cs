@@ -331,4 +331,39 @@ public sealed class PlanarGraphicsDosBoxTests {
       """;
     Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 4, 5, 5, 0, 5, 5, 4 }));
   }
+
+  [TestCase(7, 7, false)]
+  [TestCase(7, 7, true)]
+  [TestCase(8, 3, true)]
+  [TestCase(9, 1, false)]
+  [TestCase(9, 1, true)]
+  public void Screen_GivenSeparateActiveAndVisualPages_WhenDrawing_ThenPagesRemainIndependent(
+      int mode, int lastPage, bool isOptimized) {
+    var source = $"""
+      SCREEN {mode},0,0,0
+      DIM s%(100)
+      PSET (5,5),4
+      SCREEN {mode},0,{lastPage},0
+      PSET (5,5),7
+      LINE (10,10)-(14,14),3,B
+      PAINT (12,12),6,3
+      GET (5,5)-(5,5),s%(0)
+      SCREEN {mode},0,0,{lastPage}
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,POINT(5,5);POINT(12,12)
+      DEF SEG = &H40
+      PRINT #1,PEEK(&H62)
+      DEF SEG
+      PUT (6,5),s%(0),PSET
+      PRINT #1,POINT(6,5)
+      SCREEN {mode},0,{lastPage},0
+      PRINT #1,POINT(5,5);POINT(12,12);POINT(6,5)
+      ON ERROR RESUME NEXT
+      SCREEN {mode},0,{lastPage + 1},0
+      PRINT #1,ERR;POINT(5,5)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 4, 0, lastPage, 7, 7, 6, 0, 5, 7 }));
+  }
 }
