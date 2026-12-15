@@ -67,7 +67,7 @@ public sealed class IrFunctionPassPipeline {
       int maxIterations = 16) {
     ArgumentNullException.ThrowIfNull(function);
     this.LastFixpointDiagnostic = null;
-    if (maxIterations <= 0 || function.HasErrorHandler || function.HasInlineAsm)
+    if (maxIterations <= 0 || function.HasErrorHandler || function.HasInlineAsm || IrExtendedTypes.Find(function) is not null)
       return 0;
 
     var analyses = new IrAnalysisManager(function, moduleAnalyses);
@@ -88,7 +88,7 @@ public sealed class IrFunctionPassPipeline {
   }
 
   private int Run(IrFunction function, IrAnalysisManager analyses) {
-    if (function.HasErrorHandler || function.HasInlineAsm)
+    if (function.HasErrorHandler || function.HasInlineAsm || IrExtendedTypes.Find(function) is not null)
       return 0;
 
     var total = 0;
