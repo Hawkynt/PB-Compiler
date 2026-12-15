@@ -12,8 +12,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </para>
 ///
 /// <para>
-/// The array proof is deliberately strict: one straight-line counted work path, one <c>rt_arr_alloc</c>/<c>rt_arr_free</c> pair, a constant byte
-/// size, no other calls, and no pointer escape. Those restrictions do two jobs. They make the
+/// The array proof is deliberately strict: one straight-line counted work path, one
+/// <c>rt_arr_alloc</c>/<c>rt_arr_free</c> pair, a constant byte size, no other calls, and no pointer escape. Those restrictions do two jobs. They make the
 /// allocation execute on every iteration, and they keep the array block topmost in PB's bump allocator,
 /// so hoisting the allocation and sinking the free changes neither the address-space lifetime nor the
 /// allocator's rollback behaviour.
@@ -73,14 +73,17 @@ public static class LoopTemporaryReuse {
         || !TryConstantInteger(free.GetOperand(2), out var freedSize) || freedSize != size)
       return false;
 
-    // Keyed by identity: two structurally equal instructions are still two different positions in
-    // the block, which is the whole point of an ordering index.
+    // Keyed by identity: two structurally equal instructions are still two different positions on
+    // the path, which is the whole point of an ordering index.
     var positions = new Dictionary<IrInstruction, int>(ReferenceEqualityComparer.Instance);
     for (var i = 0; i < body.Count; ++i)
       positions[body[i]] = i;
     var allocationIndex = positions[allocation];
     var freeIndex = positions[free];
-    if (allocationIndex >= freeIndex || !PrivateWithinLifetime(allocation, free, positions, allocationIndex, freeIndex)
+    if (allocationIndex >= freeIndex
+        || body.Take(allocationIndex).Any(instruction => !ReferenceEquals(instruction.Parent, allocation.Parent)
+          && instruction is not (IrPhi or IrBr))
+        || !PrivateWithinLifetime(allocation, free, positions, allocationIndex, freeIndex)
         || !ReadsSeeCurrentIterationWrites(allocation, body, allocationIndex, freeIndex, size))
       return false;
 
@@ -149,7 +152,7 @@ public static class LoopTemporaryReuse {
         return false;
     }
     if (allocation.Users.Any(user => !ReferenceEquals(user, free)
-          && (user is not IrCall call || !calls.Contains(call) || !IsStringBorrow(call, allocation))))
+          && (user is not IrCall call || !calls.Any(candidate => ReferenceEquals(candidate, call)) || !IsStringBorrow(call, allocation))))
       return false;
 
     var exitAnchor = loop.Exit.Instructions.FirstOrDefault(instruction => instruction is not IrPhi);
@@ -176,7 +179,8 @@ public static class LoopTemporaryReuse {
         => call.GetOperand(1).Type.IsInteger && call.GetOperand(2).Type.IsInteger
           && Invariant(call.GetOperand(1)) && Invariant(call.GetOperand(2)),
       "rt_str_dup" when call.ArgCount == 1
-        => Invariant(call.GetOperand(1)) && !body.Any(instruction => instruction is IrStore),
+        => Equals(call.GetOperand(1).Type, IrType.Ptr) && Invariant(call.GetOperand(1))
+          && !body.Any(instruction => instruction is IrStore),
       "rt_str_const" when call.ArgCount == 2
         => call.GetOperand(1) is IrGlobalVariable { Bytes: { } bytes }
           && call.GetOperand(2) is IrConstantInt length && length.Value >= 0 && length.Value <= bytes.Length
