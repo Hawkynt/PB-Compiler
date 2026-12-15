@@ -34,4 +34,24 @@ public sealed class BranchlessMinMaxTests {
         Assert.That(opcodes, Does.Not.Contain("Jcc"), pred.ToString());
     }
   }
+  [TestCase(486, "Sbb")]
+  [TestCase(686, "Cmovcc")]
+  public void Select_GivenLongMinMax_ThenAFullDwordFoldIsBranchless(int cpu, string expected) {
+    var a = new IrArgument(IrType.I32, 0);
+    var b = new IrArgument(IrType.I32, 1);
+    var fn = new IrFunction("FoldLong", IrType.I32, [a, b]);
+    var entry = fn.CreateBlock("entry");
+    var cmp = entry.Append(new IrCmp(IrCmpPred.Slt, a, b));
+    entry.Append(new IrRet(entry.Append(new IrSelect(cmp, b, a))));
+
+    var target = new SelectionTarget(Optimize: true, OptimizeSpeed: true,
+      Cost: TargetCost.For(cpu, true, false), CpuLevel: cpu);
+    var machine = InstructionSelector.TrySelect(fn, target);
+    Assert.That(machine, Is.Not.Null);
+    var instructions = machine!.AllInstructions.ToArray();
+    Assert.That(instructions.Select(i => i.Opcode.ToString()), Does.Contain(expected));
+    Assert.That(instructions.Select(i => i.Opcode), Does.Not.Contain(MOpcode.Jcc));
+    Assert.That(instructions.Where(i => i.Opcode.ToString() == expected)
+      .Select(i => ((MOperand.Register)i.Operands[0]).Reg.Size), Is.All.EqualTo(MRegSize.Dword));
+  }
 }
