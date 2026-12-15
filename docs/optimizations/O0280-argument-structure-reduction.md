@@ -118,13 +118,16 @@ Must:
 - Preserve the closed ABI, all-call-site extent and BYREF mod/ref proofs. A
   dynamic GEP is eligible only when its whole proven displacement interval
   fits the concrete object, including the selected fields or full BYVAL copy.
-- Recover a pointer loaded from an unescaped local pointer cell with a unique
-  preceding store in the same block and no intervening memory definition.
+- Recover a pointer loaded from an unescaped local pointer cell when MemorySSA
+  identifies a unique whole-cell reaching store, including across blocks and
+  intervening disjoint stores. Unknown clobbers and uninitialized paths decline.
   Pointer selections and acyclic phi nodes may merge proven offsets of the same object.
   Exact unsigned 64-bit pointer/integer round-trips preserve ordinary near
   pointer provenance; narrowing or address-space changes do not.
-- Recognize constant typed field GEPs and fixed-size typed aggregate storage
-  when their byte extent is target-independent. Never guess pointer width.
+- Recognize nested constant typed field GEPs and fixed-size typed aggregate storage.
+  When a concrete target layout supplies a pointer width, also accept flat
+  pointer-array descriptors and pointer-valued fields using that width. Without
+  a concrete layout, leave target-dependent descriptors intact.
 - For nonvolatile LLVM memcpy/memset and the documented `rt_mem_copy` declaration,
   use the destination and constant byte count to reject overlapping writes but
   permit disjoint, in-bounds writes. An out-of-object writer is not evidence of
@@ -163,6 +166,10 @@ Won't: implement writable aggregate return-channel reconstruction here (O0281).
 - The full dialect/optimizer oracle matrix still needs validation.
 
 ## References and licensing
+
+- [LLVM MemorySSA](https://llvm.org/docs/MemorySSA.html): reaching memory definitions and conservative clobber queries.
+- [LLVM GEP](https://llvm.org/docs/GetElementPtr.html) and [DataLayout](https://llvm.org/docs/doxygen/classllvm_1_1DataLayout.html): typed address offsets depend on the target storage size. These are behavioral references, not reused source code.
+
 
 The implementation is original C# over PB-Compiler's IR. The in-repository
 `IrRangeAnalysis`, `IrEffects`, `IIrCallCostModel`, `TargetCost`, and runtime
