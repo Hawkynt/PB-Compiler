@@ -157,7 +157,7 @@ public static class MachineBranchCleanup {
 
   private static int SplitColdBlocksCore(X86MachineFunction function,
     IReadOnlyDictionary<(string Source, string Target), double>? probabilities) {
-    if (function.Blocks.Count < 3 || function.AllInstructions.Any(instr =>
+    if (function.Blocks.Count < 3 || probabilities is { Count: 0 } || function.AllInstructions.Any(instr =>
           instr.Opcode is MOpcode.InlineAsm or MOpcode.JmpIndirect
           || instr.Operands.Any(operand => operand is MOperand.BlockOffset or MOperand.BlockAddressTable)))
       return 0;
@@ -167,17 +167,26 @@ public static class MachineBranchCleanup {
     var incoming = blocks.SelectMany(block => block.Successors.Distinct().Select(label => (label, block)))
       .ToLookup(edge => edge.label, edge => edge.block, StringComparer.Ordinal);
     var positions = blocks.Select((block, index) => (block, index)).ToDictionary(x => x.block, x => x.index);
+    var nonBranchReferences = function.AllInstructions.Where(instr => instr.Opcode is not (MOpcode.Jmp or MOpcode.Jcc))
+      .SelectMany(instr => instr.Operands.OfType<MOperand.LabelRef>()).Select(label => label.Name)
+      .ToHashSet(StringComparer.Ordinal);
     var heads = new Dictionary<MBlock, (MBlock Guard, MBlock Hot)>();
     var coldBlocks = blocks.Where(block => block.IsCold).ToHashSet();
     foreach (var guard in blocks) {
       if (coldBlocks.Contains(guard) || guard.Successors is not [var first, var second] || first == second
           || !byLabel.TryGetValue(first, out var a) || !byLabel.TryGetValue(second, out var b))
         continue;
-      var armA = CollectArm(function, guard, a, b, byLabel, incoming, positions);
-      var armB = CollectArm(function, guard, b, a, byLabel, incoming, positions);
       var (aCold, bCold) = probabilities is null
-        ? (IsDiagnosticArm(a) || armA.Any(IsDiagnosticArm), IsDiagnosticArm(b) || armB.Any(IsDiagnosticArm))
+        ? (false, false)
         : EstimateColdEdges(probabilities, guard.Label, first, second);
+      if (probabilities is not null && aCold == bCold)
+        continue;
+      List<MBlock> armA = probabilities is null || aCold ? CollectArm(function, guard, a, b, byLabel, incoming, positions, nonBranchReferences) : [];
+      List<MBlock> armB = probabilities is null || bCold ? CollectArm(function, guard, b, a, byLabel, incoming, positions, nonBranchReferences) : [];
+      if (probabilities is null) {
+        aCold = IsDiagnosticArm(a) || armA.Any(IsDiagnosticArm);
+        bCold = IsDiagnosticArm(b) || armB.Any(IsDiagnosticArm);
+      }
       if (aCold == bCold)
         continue;
       var cold = aCold ? a : b;
@@ -207,12 +216,13 @@ public static class MachineBranchCleanup {
   }
 
   private static List<MBlock> CollectArm(X86MachineFunction function, MBlock guard, MBlock start, MBlock other,
-    Dictionary<string, MBlock> byLabel, ILookup<string, MBlock> incoming, Dictionary<MBlock, int> positions) {
+    Dictionary<string, MBlock> byLabel, ILookup<string, MBlock> incoming, Dictionary<MBlock, int> positions,
+    HashSet<string> nonBranchReferences) {
     var hot = Reachable(other, guard, byLabel);
     var region = Reachable(start, guard, byLabel);
     region.ExceptWith(hot);
     region.RemoveWhere(block => positions[block] <= positions[guard]
-      || NamedOutsideBranches(function, block.Label)
+      || nonBranchReferences.Contains(block.Label)
       || (FallsThrough(block) && (positions[block] + 1 >= function.Blocks.Count
         || !block.Successors.Contains(function.Blocks[positions[block] + 1].Label))));
 
