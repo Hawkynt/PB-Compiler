@@ -138,22 +138,22 @@ public static class PackedLoopVectorization {
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
     var stores = body.Instructions.OfType<IrStore>().ToList();
-    if (stores is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 16 } } operation } store]
-        || KernelFor(operation.Op) is not { } kernel
-        || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
+    if (stores is not [{ Value: { Type: { IsInteger: true, Bits: 16 } } operation } store]
+        || MatchOperation(operation) is not { } packed
+        || packed.Left is not IrLoad left || packed.Right is not IrLoad right
         || body.Instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
       return null;
     foreach (var instruction in body.Instructions) {
       if (ReferenceEquals(instruction, store) || instruction is IrBr)
         continue;
-      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep))
+      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp))
         return null;
       // nothing computed in the loop may be read after it
       if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, counter)))
         return null;
     }
     if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
-        || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 })
+        || left.Type is not { IsInteger: true, Bits: 16 } || right.Type is not { IsInteger: true, Bits: 16 })
       return null;
     if (ElementAt(store.Pointer, counter, start) is not { } c
         || ElementAt(left.Pointer, counter, start) is not { } a
@@ -163,7 +163,11 @@ public static class PackedLoopVectorization {
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
 
-    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b);
+    // A shifted overlap would observe earlier stores in the original loop.
+    if (packed.IsComparison && (OverlapsShifted(c, a, trip) || OverlapsShifted(c, b, trip)))
+      return null;
+
+    return new(preheader, body, exit, counter, trip, last + 1, packed.Kernel, c, a, b);
   }
 
   private sealed record CheckedLoop(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Exit,
@@ -282,6 +286,26 @@ public static class PackedLoopVectorization {
     preheader.Append(new IrCondBr(done, loop.Exit, loop.Header));
     return true;
   }
+
+  private sealed record PackedOperation(string Kernel, IrValue Left, IrValue Right, bool IsComparison);
+
+  private static PackedOperation? MatchOperation(IrValue value) {
+    if (value is IrBinary binary && KernelFor(binary.Op) is { } arithmetic)
+      return new(arithmetic, binary.Lhs, binary.Rhs, false);
+    // BASIC sign-extends the one-bit result: every true word is FFFF, not 0001.
+    if (value is not IrCast { Op: IrCastOp.SExt, Value: IrCmp compare })
+      return null;
+    return compare.Pred switch {
+      IrCmpPred.Eq => new("rt_packed16_eq", compare.Lhs, compare.Rhs, true),
+      IrCmpPred.Sgt => new("rt_packed16_gt", compare.Lhs, compare.Rhs, true),
+      IrCmpPred.Slt => new("rt_packed16_gt", compare.Rhs, compare.Lhs, true),
+      _ => null,
+    };
+  }
+
+  private static bool OverlapsShifted(Element destination, Element source, long trip)
+    => ReferenceEquals(destination.Base, source.Base) && destination.Offset != source.Offset
+       && Math.Abs(destination.Offset - source.Offset) < trip * 2;
 
   private static string? KernelFor(IrBinaryOp op) => op switch {
     IrBinaryOp.Add => "rt_packed16_add",

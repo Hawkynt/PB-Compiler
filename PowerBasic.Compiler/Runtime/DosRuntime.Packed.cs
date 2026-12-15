@@ -30,9 +30,30 @@ public sealed partial class DosRuntime {
   /// </summary>
   private void EmitPacked16(Assembler asm) {
     foreach (var (label, packed, scalar) in _packedKernels)
-      this.EmitPackedKernel(asm, label, packed, scalar);
+      this.EmitPackedKernel(asm, label, packed, scalar, this.Target.PackedIntegerWidthBytes);
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
+  }
+
+  /// <summary>O0150: packed comparisons produce BASIC's sign-extended truth words.</summary>
+  private void EmitPacked16Compare(Assembler asm) {
+    // AVX-512 comparisons target mask registers rather than vector registers. SSE2 still
+    // provides the exact word-mask representation without requiring AVX-512BW mask expansion.
+    var width = this.Target.PackedIntegerWidthBytes == 64 ? 16 : this.Target.PackedIntegerWidthBytes;
+    this.EmitPackedKernel(asm, "rt_packed16_eq", 0x75, a => EmitScalarComparison(a, true), width);
+    this.EmitPackedKernel(asm, "rt_packed16_gt", 0x65, a => EmitScalarComparison(a, false), width);
+  }
+
+  private static void EmitScalarComparison(Assembler asm, bool equality) {
+    var done = asm.DefineLabel();
+    asm.Cmp(Reg.AX, Mem.Word(Reg.SI));
+    asm.Mov(Reg.AX, 0); // MOV preserves the comparison flags.
+    if (equality)
+      asm.Jne(done);
+    else
+      asm.Jle(done);
+    asm.Mov(Reg.AX, -1);
+    asm.MarkLabel(done);
   }
 
   /// <summary>
@@ -73,9 +94,8 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar) {
+  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar, int width) {
     asm.MarkLabel(label);
-    var width = this.Target.PackedIntegerWidthBytes;
     if (width > 0) {
       var (vector, laneShift) = width switch {
         64 => (Reg.ZMM0, 5),
@@ -104,7 +124,12 @@ public sealed partial class DosRuntime {
           break;
         case 16:
           asm.Movdqu(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+          if (packed is 0x75 or 0x65) {
+            // Legacy SSE2 arithmetic memory operands require alignment; BASIC arrays need not be aligned.
+            asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+            asm.EmitPacked(packed, vector, Reg.XMM1);
+          } else
+            asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
           asm.MovdquStore(Mem.At(Reg.DI), vector);
           break;
         default:
