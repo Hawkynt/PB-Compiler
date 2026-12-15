@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ✅ Implemented (same-width integer affine SSA expressions; native near-pointer stepping) |
-| **Source** | `Ir/Passes/InductionVariableSimplification.cs`, `Ir/Analysis/IrScalarEvolution.cs`, `Ir/Passes/AddressInduction.cs` |
-| **Gate** | `--optimize`; unique entering edge and latch, loop-invariant operands |
+| **Status** | 🟡 Partial — stored/returned same-width integer affine values with runtime start, step, base and stride, including decrementing counters; native near-pointer stepping. Runtime-stride address trees and values feeding comparisons remain |
+| **Source** | `Ir/Passes/InductionVariableSimplification.cs` (O0062 constant path), `Ir/Passes/SymbolicInductionVariableSimplification.cs` (runtime coefficients, decrementing counters), `Ir/Analysis/IrScalarEvolution.cs`, `Ir/Passes/AddressInduction.cs` |
+| **Gate** | `--optimize`; preheader and single latch, operands available in the preheader |
 | **Verified by** | `GeneralInductionVariableTests`, `InductionVariableSimplificationTests`, `BackendDialectDifferentialTests`, `tests/diff/AFFINE.BAS` |
 | **Stage** | Mid-end + emitter |
 | **Related** | [O0030](O0030-induction-variable-strength-reduction.md), [O0111](O0111-redundant-induction-variables.md), [O0004](O0004-strength-reduction.md) |
@@ -52,19 +52,35 @@ Top:
 
 ## Implementation
 
-The shared SSA pass extends the constant-trip fast path using the natural-loop
-forest and scalar-evolution facts. It expands an affine arithmetic tree into
-its entry value and invariant delta, then inserts an auxiliary header phi and
-latch add. It works on 8-, 16-, 32- and 64-bit integer values and needs no exact
-trip count. The existing constant counted-loop path retains its recurrence
-sharing; general roots are considered first to avoid hiding runtime bases
-behind a partially reduced expression.
+There is no separate O0110 pass; the work is shared with
+[O0062](O0062-loop-restructuring.md) inside `ivsimplify`:
 
-The original counter and its exit value are unchanged. The native
-[O0030](O0030-induction-variable-strength-reduction.md) pass still handles
-near-pointer induction after offset narrowing; the general scalar pass
-does not move pointer-base calculations or accesses and does not assume
-that an array allocation is stable across a call.
+- `InductionVariableSimplification` reduces constant counted loops with
+  constant coefficients, sharing recurrences between roots.
+- `SymbolicInductionVariableSimplification` handles runtime start, step, base
+  and stride. It expands the affine tree into an entry value and a delta,
+  emits both once in the preheader, and carries the value in a new header phi
+  advanced by one add in the latch. No trip count is needed: the identity holds
+  modulo 2^w. Truncation is accepted; widening needs a proven non-wrapping
+  range.
+- Counters are taken from shared scalar evolution (`i = i + step`) or, for a
+  decrement by a runtime amount that stays a subtraction in the IR
+  (`i = i - step`), recognized locally with delta `0 - step`.
+
+The original counter, its exit value and all loop exits are unchanged, so
+early-exit and zero-trip loops keep their behaviour. The symbolic path rewrites
+only complete values that are stored or returned. Counter-indexed address
+trees stay intact for packed-loop recognition, native address induction
+([O0030](O0030-induction-variable-strength-reduction.md)) and BASIC subscript
+reconstruction; partial trees stay for idioms such as multiply-high division.
+
+## Still planned
+
+- Runtime-stride address arithmetic, which today relies on the native
+  near-pointer transform and its invariant-base gates.
+- Affine values whose users include comparisons or other non-store uses.
+- Fusing a runtime base with a constant-path recurrence into one phi; today
+  `basis + i*6` keeps one add next to the reduced `i*6` recurrence.
 
 ## Requirements and acceptance
 
@@ -76,7 +92,7 @@ that an array allocation is stable across a call.
   required.
 - **Must:** preserve all original counter updates, loop exits and observable
   checks, loads, stores and calls. Do not speculate trapping operations,
-  widen/narrow arithmetic across casts, or hoist memory loads.
+  widen across casts without a non-wrapping proof, or hoist memory loads.
 - **Should:** leave one-add offsets alone when replacing them would add
   register pressure for no arithmetic saving; retain the existing constant
   recurrence sharing and native near-pointer stepping.
@@ -90,8 +106,9 @@ Both the initial value and delta must have the original integer type.
 Only addition, subtraction, multiplication by a loop-invariant operand and
 in-range constant left shifts participate in the affine expression tree.
 An invariant SSA operand must already be available at the entering edge.
-An expression using two varying factors, an unsupported operation or a phi
-edge use is left alone. Functions with error handlers or opaque inline
+An expression using two varying factors, an unsupported operation, a phi
+edge use, or (on the symbolic path) any use other than a store or return is
+left alone. Functions with error handlers or opaque inline
 assembly retain the existing conservative gate.
 
 The computation may be prepared even for a zero-trip loop because it is

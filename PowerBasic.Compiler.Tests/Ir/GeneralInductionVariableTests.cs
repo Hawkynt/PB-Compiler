@@ -34,7 +34,9 @@ public sealed class GeneralInductionVariableTests {
     var derived = body.Append(new IrBinary(IrBinaryOp.Add, basis, scaled) { Name = "derived" });
     var store = body.Append(new IrStore(derived, sink));
     if (earlyExit) {
-      var stop = body.Append(new IrCmp(IrCmpPred.Eq, derived, basis));
+      // The early exit tests the counter: O0062 rewrites only complete value roots (stored or
+      // returned), so a derived value that also feeds a comparison is deliberately left alone.
+      var stop = body.Append(new IrCmp(IrCmpPred.Eq, counter, basis));
       body.Append(new IrCondBr(stop, exit, latch));
     } else {
       body.Append(new IrBr(latch));
