@@ -13,6 +13,9 @@ public sealed record ExecutableLayoutMeasurement(
   int MappedLongBranches,
   long KnownPaddingBytesInHotSpan);
 
+public sealed record ExecutableLayoutLocalityEstimate(
+  ulong EstimatedInstructionCacheMisses, ulong EstimatedInstructionTlbMisses);
+
 public static class ExecutableLayoutMetrics {
 
   public static ExecutableLayoutMeasurement Replay(LinkedImage image, PostLinkProfile profile,
@@ -67,7 +70,7 @@ public static class ExecutableLayoutMetrics {
       && (left.End == right.Start || right.End == left.Start);
   }
 
-  /// <summary>True only when every mapped block in the function is explicitly profiled as cold.</summary>
+  /// <summary>Tests a contiguous, explicitly cold function outside the profiled hot span.</summary>
   public static bool IsCold(LinkedImage image, PostLinkProfile profile, string function) {
     ArgumentNullException.ThrowIfNull(image);
     ArgumentNullException.ThrowIfNull(profile);
@@ -76,7 +79,56 @@ public static class ExecutableLayoutMetrics {
     var blocks = BuildMap(image).Keys.Where(id => id.Function == function).ToArray();
     if (blocks.Length == 0)
       throw new InvalidDataException($"function {function} has no linked fragments");
-    return blocks.All(id => profile.BlockCounts.TryGetValue(id, out var count) && count == 0);
+    if (!blocks.All(id => profile.BlockCounts.TryGetValue(id, out var count) && count == 0))
+      return false;
+    var hot = HotRanges(map, profile);
+    var range = FunctionRange(map, function);
+    return hot.Length != 0 && range.IsContiguous
+      && (range.End <= hot[0].Offset || range.Start >= (long)hot[^1].Offset + hot[^1].Length);
+  }
+
+  /// <summary>Replays ordered block visits in a fully associative, cold-start LRU model.</summary>
+  public static ExecutableLayoutLocalityEstimate ReplayTrace(LinkedImage image,
+      IEnumerable<PostLinkBlockId> trace, int pageSize, int cacheLineSize, int pageCapacity, int lineCapacity) {
+    ArgumentNullException.ThrowIfNull(image);
+    ArgumentNullException.ThrowIfNull(trace);
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cacheLineSize);
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageCapacity);
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(lineCapacity);
+
+    var map = BuildMap(image);
+    var pages = new Lru(pageCapacity);
+    var lines = new Lru(lineCapacity);
+    foreach (var id in trace) {
+      var fragment = Resolve(map, id);
+      pages.Visit(fragment, pageSize);
+      lines.Visit(fragment, cacheLineSize);
+    }
+    return new(lines.Misses, pages.Misses);
+  }
+
+  private sealed class Lru(int capacity) {
+    private readonly LinkedList<long> _order = new();
+    private readonly Dictionary<long, LinkedListNode<long>> _resident = [];
+    public ulong Misses { get; private set; }
+
+    public void Visit(LinkedFragment fragment, int size) {
+      var last = ((long)fragment.Offset + fragment.Length - 1) / size;
+      for (var index = (long)fragment.Offset / size; index <= last; ++index) {
+        if (this._resident.TryGetValue(index, out var node)) {
+          this._order.Remove(node);
+          this._order.AddLast(node);
+          continue;
+        }
+        this.Misses = checked(this.Misses + 1);
+        if (this._resident.Count == capacity) {
+          this._resident.Remove(this._order.First!.Value);
+          this._order.RemoveFirst();
+        }
+        this._resident.Add(index, this._order.AddLast(index));
+      }
+    }
   }
 
   private static long CountPadding(LinkedImage image, LinkedFragment[] hot) {
