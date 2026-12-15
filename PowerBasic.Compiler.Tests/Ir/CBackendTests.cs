@@ -124,8 +124,8 @@ public sealed class CBackendTests {
       var runtime = Path.Combine(_repoRoot, "runtime");
       var source = Path.Combine(work, "reduction.c");
       var executable = Path.Combine(work, "reduction.exe");
-      var driver = $"""
-        
+      var driver = """
+
         #include <stdio.h>
         #include <inttypes.h>
         #ifdef _OPENMP
@@ -137,10 +137,10 @@ public sealed class CBackendTests {
           omp_set_num_threads(2);
           if (!rt_parallel_should_run(2048)) return 3;
         #endif
-          printf("%" PRIu64 "\n", (uint64_t)(uint{{bits}}_t)reduction());
+          printf("%" PRIu64 "\n", (uint64_t)(uintWIDTH_t)reduction());
           return 0;
         }
-        """;
+        """.Replace("WIDTH", bits.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
       var arguments = $"-std=c99 -O2 -I \"{runtime}\" -o \"{executable}\" \"{source}\" \"{Path.Combine(runtime, "pbc_parallel.c")}\"";
       File.WriteAllText(source, sequential + driver);
       var build = Run(_cc!, arguments, work, null);
