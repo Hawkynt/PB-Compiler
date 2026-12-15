@@ -102,7 +102,11 @@ base of an eliminated slice is not released. Console and file PRINT borrow the
 same range. The portable runtime shares its unsigned byte comparison loop
 between owned and borrowed ranges; only the owned entry releases its arguments.
 The ordinary materialized substring remains the fallback when the borrow is
-not proven safe. No faithful DOS runtime bytes are changed by the portable fix.
+not proven safe. The portable fix does not change the faithful DOS runtime. The differential tests
+also exposed a pre-existing BASCOM rounding bug: `rt_rndaway` wrote its status
+word past the 16-byte core scratch buffer, overwriting the string segment in
+the faithful layout. Rounding must use in-bounds scratch storage so live string
+handles remain valid, independently of optimization mode.
 
 `StringSliceViewTests` pins the generated IR and opaque-call fallback.
 `SubstringViewExecutionTests` compares raw output between optimizer modes for
