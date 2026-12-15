@@ -263,6 +263,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/RANGES.BAS",
     "pb36/SHAREDG.BAS",
     "pb36/STRHEAP.BAS",
+    "pb36/TILING.BAS",
     "pds70/DIFF02.BAS",
     "pds71/DIFF02.BAS",
     "qb10/DIFF02.BAS",
