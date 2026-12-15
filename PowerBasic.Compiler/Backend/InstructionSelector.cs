@@ -3824,10 +3824,19 @@ public sealed partial class InstructionSelector {
             global = blob;
             displacement = (int)index.Value;
           }
-          if (global is null)
+          MOperand address;
+          if (global is not null)
+            address = new MOperand.DataOffset(global.Name, displacement);
+          else if (callee.Name is "rt_print_str" or "rt_fprint_str"
+              && arg is IrGep { BasePtr: IrGlobalVariable staging }
+              && IsAddressableGlobal(staging) && !arg.Type.IsFarPointer) {
+            // O0303's field converter fills a DS buffer backwards. SI must name the
+            // computed offset, not its contents, and an SS or far pointer is not interchangeable.
+            if (!this.TryRuntimePointer(arg, callee.Name, out address, out _))
+              return false;
+          } else
             return this.Decline($"call: {callee.Name} wants the address of a global, not {arg.GetType().Name}");
           var dest = new MOperand.Register(MReg.Physical_(slot.Register, MRegSize.Word));
-          var address = new MOperand.DataOffset(global.Name, displacement);
           this._current.Instructions.Add(new MInstr(MOpcode.Mov, [dest, address], MovEffect(dest, address),
             condition: null, clobbers: stagedRegisters[i]));
           break;
