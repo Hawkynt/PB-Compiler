@@ -139,7 +139,7 @@ public sealed class IrRangeAnalysis {
   /// answering from its endpoints would be exactly the unsound step this whole class exists to avoid.
   /// </para>
   /// </summary>
-  private static bool? DecideFrom(IrCmpPred pred, ValueRange l, ValueRange r) {
+  internal static bool? DecideFrom(IrCmpPred pred, ValueRange l, ValueRange r) {
     if (l.IsEmpty || r.IsEmpty || l.IsTop || r.IsTop)
       return null;
     switch (pred) {
