@@ -6,15 +6,15 @@ namespace PowerBasic.Compiler.Ir.Passes;
 public static class BitPlaneTransformation {
 
   private const int _WORD_BITS = 16;
-  // Bound compile time and straight-line code growth; larger loops retain their original representation.
-  private const int _MAX_WORDS = 64;
+  // A few words are cheaper as straight-line IR. Larger kernels use a counted word loop.
+  private const int _UNROLL_WORDS = 4;
 
-  private sealed record Cell(IrGlobalVariable Array, int Delta);
+  private sealed record Cell(IrValue Array, int Delta);
   private sealed record Kernel(CountedLoop Loop, IrStore Store, IrLoad LeftLoad, IrLoad RightLoad,
     Cell Destination, Cell Left, Cell Right, IrBinaryOp Operation, int First, int Last);
-  private sealed record ScalarAccess(IrInstruction Instruction, IrGlobalVariable Array, IrValue Index);
+  private sealed record ScalarAccess(IrInstruction Instruction, IrValue Array, IrValue Index);
   private sealed record Layout(List<ScalarAccess> Accesses, List<IrGep> Geps,
-    List<(IrCall Call, IrGlobalVariable Array)> ZeroFills);
+    List<(IrCall Call, IrValue Array)> ZeroFills);
 
   /// <summary>Transforms qualifying loops; the returned count is the number of loops replaced.</summary>
   public static int Run(IrModule module) {
@@ -26,7 +26,8 @@ public static class BitPlaneTransformation {
     var changed = 0;
     foreach (var function in module.Functions)
       foreach (var header in function.Blocks.ToList())
-        if (header.Parent == function && Match(function, header) is { } kernel
+        if (header.Parent == function && !StorageNarrowing.HasRawAddressObservation(function)
+            && Match(function, header) is { } kernel
             && ProveLayout(kernel) is { } layout) {
           Rewrite(module, function, kernel, layout);
           ++changed;
@@ -38,6 +39,7 @@ public static class BitPlaneTransformation {
     if (header.Instructions.Count != 3
         || header.Terminator is not IrCondBr { Condition: IrCmp { Pred: IrCmpPred.Slt or IrCmpPred.Sle } test } branch
         || test.Lhs is not IrPhi { Type: { Signed: true, Bits: 16 or 32 } } counter
+        || header.Instructions[0] != counter || header.Instructions[1] != test
         || test.Rhs is not IrConstantInt limit
         || limit.Value is < 0 or > short.MaxValue - 1
         || counter.IncomingBlocks.Count != 2
@@ -47,7 +49,7 @@ public static class BitPlaneTransformation {
         || loop.Latch.Predecessors.Count() != 1
         || loop.Preheader.Terminator is not IrBr
         || !loop.TryConstantProgression(out var start, out var step) || step.Value != 1
-        || start.Value < 0 || loop.Trips < _WORD_BITS || loop.Trips > _MAX_WORDS * _WORD_BITS
+        || start.Value < 0 || loop.Trips < _WORD_BITS
         || start.Value + loop.Trips > short.MaxValue
         || loop.Exit.Phis.Any() || test.Users.Any(user => user != branch)
         || function.AddressTakenBlocks().Overlaps(loop.Region))
@@ -55,14 +57,13 @@ public static class BitPlaneTransformation {
 
     var first = (int)start.Value;
     var last = first + (int)loop.Trips - 1;
-    if (last / _WORD_BITS - first / _WORD_BITS + 1 > _MAX_WORDS)
-      return null;
     var body = loop.Latch;
     if (body.Instructions.OfType<IrStore>().ToList() is not
           [{ Value: IrBinary { Op: IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor } operation } store]
         || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
         || store.Value.Type != IrType.I16 || left.Type != IrType.I16 || right.Type != IrType.I16
         || operation.Parent != body || left.Parent != body || right.Parent != body
+        || left.IsDeviceRead || right.IsDeviceRead || store.IsPackedMode13Write || store.IsPackedPrivateWrite
         || ElementAt(store.Pointer, counter, first, last) is not { Delta: 0 } destination
         || ElementAt(left.Pointer, counter, first, last) is not { } a
         || ElementAt(right.Pointer, counter, first, last) is not { } b
@@ -91,58 +92,81 @@ public static class BitPlaneTransformation {
       && body.Instructions.All(instruction => instruction.Users.All(user => user.Parent == body || user == loop.Counter));
   }
 
-  // Check every iteration of the bounded loop, including the arithmetic width of its index
-  // expression. Sampling a few iterations would not prove affine indexing or rule out wraparound.
+  // A linear expression stays within its fixed-width range iff both endpoints do. Reject
+  // non-affine expressions rather than sampling a few iterations and guessing their stride.
   private static Cell? ElementAt(IrValue pointer, IrPhi counter, int first, int last) {
-    if (pointer is not IrGep { BasePtr: IrGlobalVariable array } gep
-        || !Eligible(array) || gep.ElementType is { } element && element != IrType.I16)
+    if (pointer is not IrGep { BasePtr: var array } gep
+        || !Eligible(array, counter.Parent!.Parent!) || gep.ElementType is { } element && element != IrType.I16)
       return null;
     var stride = gep.ElementType is null ? 2 : 1;
-    if (Evaluate(gep.ByteOffset, counter, first, 16) is not { } initial || initial % stride != 0)
+    if (Evaluate(gep.ByteOffset, counter, first, last, 16) is not { } address || address.Start % stride != 0)
       return null;
-    var delta = initial / stride - first;
-    if (delta is < -1 or > 1 || first + delta < 0 || last + delta >= array.Count)
+    var delta = address.Start / stride - first;
+    if (delta is < -1 or > 1 || first + delta < 0 || last + delta >= Count(array)
+        || address.End != (last + delta) * stride)
       return null;
-    for (var i = first + 1; i <= last; ++i)
-      if (Evaluate(gep.ByteOffset, counter, i, 16) != (i + delta) * stride)
-        return null;
     return new(array, (int)delta);
   }
 
-  private static long? Evaluate(IrValue value, IrPhi counter, int index, int depth) {
+  private readonly record struct Endpoints(long Start, long End) {
+    public bool IsConstant => this.Start == this.End;
+  }
+
+  private static Endpoints? Evaluate(IrValue value, IrPhi counter, int first, int last, int depth) {
     if (depth == 0 || value.Type is not { IsInteger: true, Signed: true, Bits: 16 or 32 })
       return null;
     if (value == counter)
-      return index;
-    long? result = value switch {
-      IrConstantInt constant => CountedLoop.Truncate(constant.Type, constant.Value),
-      IrCast { Op: IrCastOp.SExt } cast => Evaluate(cast.Value, counter, index, depth - 1),
-      IrBinary binary when Evaluate(binary.Lhs, counter, index, depth - 1) is { } left
-          && Evaluate(binary.Rhs, counter, index, depth - 1) is { } right => binary.Op switch {
-        IrBinaryOp.Add => left + right,
-        IrBinaryOp.Sub => left - right,
-        IrBinaryOp.Mul => left * right,
-        IrBinaryOp.Shl when right is >= 0 and < 32 => left << (int)right,
-        _ => null,
-      },
+      return new(first, last);
+    Endpoints? result = value switch {
+      IrConstantInt constant => new(CountedLoop.Truncate(constant.Type, constant.Value),
+        CountedLoop.Truncate(constant.Type, constant.Value)),
+      IrCast { Op: IrCastOp.SExt or IrCastOp.Trunc } cast
+        => Evaluate(cast.Value, counter, first, last, depth - 1),
+      IrCast { Op: IrCastOp.ZExt } cast
+        when Evaluate(cast.Value, counter, first, last, depth - 1) is { Start: >= 0, End: >= 0 } endpoints
+        => endpoints,
+      IrBinary binary when Evaluate(binary.Lhs, counter, first, last, depth - 1) is { } left
+          && Evaluate(binary.Rhs, counter, first, last, depth - 1) is { } right
+        => Combine(binary.Op, left, right),
       _ => null,
     };
-    return result is { } n && CountedLoop.Truncate(value.Type, n) == n ? n : null;
+    return result is { } n && CountedLoop.Truncate(value.Type, n.Start) == n.Start
+      && CountedLoop.Truncate(value.Type, n.End) == n.End ? n : null;
   }
 
-  private static bool Eligible(IrGlobalVariable array)
-    => array.ValueType == IrType.I16 && array.Count is >= _WORD_BITS and <= short.MaxValue
-       && array.IsZeroInitialized && !array.HasConstantInitializer
-       && !array.Name.StartsWith("rt_", StringComparison.Ordinal)
-       && !array.Name.StartsWith("rt.", StringComparison.Ordinal)
-       && !array.Name.StartsWith(".", StringComparison.Ordinal);
+  private static Endpoints? Combine(IrBinaryOp op, Endpoints left, Endpoints right) => op switch {
+    IrBinaryOp.Add => new(left.Start + right.Start, left.End + right.End),
+    IrBinaryOp.Sub => new(left.Start - right.Start, left.End - right.End),
+    IrBinaryOp.Mul when left.IsConstant || right.IsConstant => new(left.Start * right.Start, left.End * right.End),
+    IrBinaryOp.Shl when right.IsConstant && right.Start is >= 0 and < 32
+      => new(left.Start << (int)right.Start, left.End << (int)right.Start),
+    _ => null,
+  };
+
+  private static int Count(IrValue array) => array switch {
+    IrGlobalVariable global => global.Count,
+    IrAlloca slot => slot.Count,
+    _ => 0,
+  };
+
+  private static bool Eligible(IrValue array, IrFunction function)
+    => Count(array) is >= _WORD_BITS and <= short.MaxValue && array switch {
+      IrGlobalVariable global => global.ValueType == IrType.I16 && global.IsZeroInitialized
+        && !global.HasConstantInitializer && !StorageNarrowing.IsRuntimeName(global.Name)
+        && !global.Name.StartsWith(".", StringComparison.Ordinal),
+      // The closed native program's prologue zeroes source variables, including their packed
+      // replacement. Compiler temporaries, by contrast, have no such initialization contract.
+      IrAlloca slot => slot.Allocated == IrType.I16 && slot.IsSourceVariable
+        && slot.EnvRole == ClosureEnvRole.None && slot.Parent == function.Entry,
+      _ => false,
+    };
 
   private static Layout? ProveLayout(Kernel kernel) {
     var layout = new Layout([], [], []);
     var ranges = new Dictionary<IrFunction, IrRangeAnalysis?>();
     foreach (var array in Arrays(kernel)) {
       foreach (var user in array.Users) {
-        if (user is IrCall call && BitsetSubstitution.WholeArrayZero(call, array)) {
+        if (user is IrCall call && BitsetSubstitution.WholeArrayZero(call, array, Count(array))) {
           layout.ZeroFills.Add((call, array));
           continue;
         }
@@ -160,19 +184,21 @@ public static class BitPlaneTransformation {
     return layout;
   }
 
-  private static IEnumerable<IrGlobalVariable> Arrays(Kernel kernel)
+  private static IEnumerable<IrValue> Arrays(Kernel kernel)
     => new[] { kernel.Destination.Array, kernel.Left.Array, kernel.Right.Array }.Distinct();
 
   private static bool CollectAccess(Kernel kernel, Layout layout, Dictionary<IrFunction, IrRangeAnalysis?> ranges,
-      IrGlobalVariable array, IrValue pointer, IrInstruction access) {
+      IrValue array, IrValue pointer, IrInstruction access) {
     if (access == kernel.Store || access == kernel.LeftLoad || access == kernel.RightLoad)
       return true;
-    if (access.Parent?.Parent is not { } fn || access.Parent == kernel.Loop.Latch)
+    if (access.Parent?.Parent is not { } fn || access.Parent == kernel.Loop.Latch
+        || array is IrAlloca slot && slot.Parent?.Parent != fn)
       return false;
-    if (access is not IrLoad { Type: { } } && access is not IrStore)
+    if (access is not (IrLoad or IrStore))
       return false;
-    if (access is IrLoad load && (load.Pointer != pointer || load.Type != IrType.I16)
+    if (access is IrLoad load && (load.Pointer != pointer || load.Type != IrType.I16 || load.IsDeviceRead)
         || access is IrStore store && (store.Pointer != pointer || store.Value.Type != IrType.I16
+          || store.IsPackedMode13Write || store.IsPackedPrivateWrite
           || !BitsetSubstitution.BooleanStore(store, ranges)))
       return false;
     if (ScalarIndex(array, pointer, access, fn, ranges) is not { } index)
@@ -181,7 +207,7 @@ public static class BitPlaneTransformation {
     return true;
   }
 
-  private static IrValue? ScalarIndex(IrGlobalVariable array, IrValue pointer, IrInstruction access,
+  private static IrValue? ScalarIndex(IrValue array, IrValue pointer, IrInstruction access,
       IrFunction function, Dictionary<IrFunction, IrRangeAnalysis?> ranges) {
     if (pointer == array)
       return new IrConstantInt(IrType.I16, 0);
@@ -204,7 +230,7 @@ public static class BitPlaneTransformation {
     if (index.Type is not { IsInteger: true, Signed: true, Bits: 16 or 32 })
       return null;
     if (index is IrConstantInt literal)
-      return literal.Value >= 0 && literal.Value < array.Count ? literal : null;
+      return literal.Value >= 0 && literal.Value < Count(array) ? literal : null;
     if (!ranges.TryGetValue(function, out var analysis)) {
       analysis = IrRangeAnalysis.Build(function);
       ranges.Add(function, analysis);
@@ -212,14 +238,22 @@ public static class BitPlaneTransformation {
     if (analysis is null)
       return null;
     var range = analysis.RangeAt(index, access.Parent!);
-    return !range.IsEmpty && range.Lo >= 0 && range.Hi < array.Count ? index : null;
+    return !range.IsEmpty && range.Lo >= 0 && range.Hi < Count(array) ? index : null;
+  }
+
+  private static IrValue CreatePacked(IrValue original) {
+    var count = (Count(original) + _WORD_BITS - 1) / _WORD_BITS;
+    return original switch {
+      IrGlobalVariable global => new IrGlobalVariable(global.Name, IrType.I16) { Count = count },
+      IrAlloca slot => slot.Parent!.InsertBefore(new IrAlloca(IrType.I16) {
+        Count = count, Name = slot.Name, IsSourceVariable = true,
+      }, slot),
+      _ => throw new InvalidOperationException("unrecognized array storage"),
+    };
   }
 
   private static void Rewrite(IrModule module, IrFunction function, Kernel kernel, Layout layout) {
-    var packed = Arrays(kernel).ToDictionary(array => array, array => new IrGlobalVariable(array.Name, IrType.I16) {
-      Count = (array.Count + _WORD_BITS - 1) / _WORD_BITS,
-      IsZeroInitialized = true,
-    });
+    var packed = Arrays(kernel).ToDictionary(array => array, CreatePacked);
     foreach (var access in layout.Accesses)
       if (access.Instruction is IrLoad load)
         BitsetSubstitution.RewriteLoad(load, packed[access.Array], access.Index);
@@ -228,17 +262,13 @@ public static class BitPlaneTransformation {
     foreach (var (call, array) in layout.ZeroFills)
       BitsetSubstitution.RewriteZeroFill(call, packed[array]);
 
-    var block = kernel.Loop.Preheader;
-    var jump = (IrBr)block.Terminator!;
-    for (var word = kernel.First / _WORD_BITS; word <= kernel.Last / _WORD_BITS; ++word)
-      EmitWord(block, jump, kernel, packed, word);
-
     var counter = kernel.Loop.Counter;
     var final = new IrConstantInt(counter.Type, kernel.Last + 1);
     foreach (var user in counter.Users.ToList())
       if (!kernel.Loop.Region.Contains(user.Parent!))
         user.ReplaceOperand(counter, final);
-    jump.Target = kernel.Loop.Exit;
+
+    EmitKernel(function, kernel, packed);
     function.RemoveBlock(kernel.Loop.Latch);
     function.RemoveBlock(kernel.Loop.Header);
 
@@ -247,21 +277,71 @@ public static class BitPlaneTransformation {
         gep.EraseFromParent();
     foreach (var (original, replacement) in packed) {
       System.Diagnostics.Debug.Assert(original.HasNoUsers, "every access must be accounted for");
-      module.RemoveGlobal(original);
-      module.AddGlobal(replacement);
+      if (original is IrGlobalVariable global) {
+        module.RemoveGlobal(global);
+        module.AddGlobal((IrGlobalVariable)replacement);
+      } else
+        ((IrAlloca)original).EraseFromParent();
     }
   }
 
+  private static void EmitKernel(IrFunction function, Kernel kernel, Dictionary<IrValue, IrValue> packed) {
+    var preheader = kernel.Loop.Preheader;
+    var jump = (IrBr)preheader.Terminator!;
+    var firstWord = kernel.First / _WORD_BITS;
+    var lastWord = kernel.Last / _WORD_BITS;
+    if (lastWord - firstWord < _UNROLL_WORDS) {
+      for (var word = firstWord; word <= lastWord; ++word)
+        EmitWord(preheader, jump, kernel, packed, WordIndex(word), Mask(kernel, word));
+      jump.Target = kernel.Loop.Exit;
+      return;
+    }
+
+    var firstFull = (kernel.First + _WORD_BITS - 1) / _WORD_BITS;
+    var endFull = (kernel.Last + 1) / _WORD_BITS;
+    if (firstWord < firstFull)
+      EmitWord(preheader, jump, kernel, packed, WordIndex(firstWord), Mask(kernel, firstWord));
+
+    var header = function.CreateBlock(UniqueLabel(function, kernel.Loop.Header.Label + ".bitplane"));
+    var body = function.CreateBlock(UniqueLabel(function, header.Label + ".body"));
+    var exit = kernel.Loop.Exit;
+    if (lastWord >= endFull) {
+      var tail = function.CreateBlock(UniqueLabel(function, header.Label + ".tail"));
+      var toExit = tail.Append(new IrBr(exit));
+      EmitWord(tail, toExit, kernel, packed, WordIndex(lastWord), Mask(kernel, lastWord));
+      exit = tail;
+    }
+
+    var index = header.AppendPhi(new IrPhi(IrType.I32));
+    index.AddIncoming(WordIndex(firstFull), preheader);
+    var test = header.Append(new IrCmp(IrCmpPred.Slt, index, WordIndex(endFull)));
+    header.Append(new IrCondBr(test, body, exit));
+    var back = body.Append(new IrBr(header));
+    EmitWord(body, back, kernel, packed, index, 0xffff);
+    var next = body.InsertBefore(new IrBinary(IrBinaryOp.Add, index, WordIndex(1)), back);
+    index.AddIncoming(next, body);
+    jump.Target = header;
+  }
+
+  private static string UniqueLabel(IrFunction function, string stem) {
+    var name = stem;
+    for (var ordinal = 1; function.Blocks.Any(block => block.Label == name); ++ordinal)
+      name = $"{stem}.{ordinal}";
+    return name;
+  }
+
+  private static int Mask(Kernel kernel, int word) {
+    var lo = Math.Max(0, kernel.First - word * _WORD_BITS);
+    var hi = Math.Min(_WORD_BITS - 1, kernel.Last - word * _WORD_BITS);
+    return ((1 << (hi - lo + 1)) - 1) << lo;
+  }
+
   private static void EmitWord(IrBasicBlock block, IrInstruction anchor, Kernel kernel,
-      Dictionary<IrGlobalVariable, IrGlobalVariable> packed, int word) {
+      Dictionary<IrValue, IrValue> packed, IrValue word, int mask) {
     var left = ReadPlane(block, anchor, packed[kernel.Left.Array], word, kernel.Left.Delta);
     var right = ReadPlane(block, anchor, packed[kernel.Right.Array], word, kernel.Right.Delta);
     IrValue result = block.InsertBefore(new IrBinary(kernel.Operation, left, right), anchor);
     var target = Address(block, anchor, packed[kernel.Destination.Array], word);
-
-    var lo = Math.Max(0, kernel.First - word * _WORD_BITS);
-    var hi = Math.Min(_WORD_BITS - 1, kernel.Last - word * _WORD_BITS);
-    var mask = ((1 << (hi - lo + 1)) - 1) << lo;
     if (mask != 0xffff) {
       var old = block.InsertBefore(new IrLoad(IrType.I16, target), anchor);
       var keep = block.InsertBefore(new IrBinary(IrBinaryOp.And, old, Constant(0xffff ^ mask)), anchor);
@@ -271,25 +351,28 @@ public static class BitPlaneTransformation {
     block.InsertBefore(new IrStore(result, target), anchor);
   }
 
-  private static IrValue ReadPlane(IrBasicBlock block, IrInstruction anchor, IrGlobalVariable packed,
-      int word, int delta) {
-    IrValue Read(int at) => at < 0 || at >= packed.Count ? Constant(0)
-      : block.InsertBefore(new IrLoad(IrType.I16, Address(block, anchor, packed, at)), anchor);
+  private static IrValue ReadPlane(IrBasicBlock block, IrInstruction anchor, IrValue packed,
+      IrValue word, int delta) {
+    IrValue Read(IrValue at) => at is IrConstantInt c && (c.Value < 0 || c.Value >= Count(packed))
+      ? Constant(0) : block.InsertBefore(new IrLoad(IrType.I16, Address(block, anchor, packed, at)), anchor);
     var current = Read(word);
     if (delta == 0)
       return current;
-    // LSB is the lowest cell. At a partial edge a missing adjacent word contributes no live bit:
-    // ElementAt already proved every requested source cell lies inside its array.
+    // LSB is the lowest cell. At a partial edge a missing adjacent word contributes no live bit.
+    // In the full-word loop, ElementAt's bound proves that both words are in storage.
+    IrValue adjacent = word is IrConstantInt constant ? WordIndex((int)constant.Value + delta)
+      : block.InsertBefore(new IrBinary(IrBinaryOp.Add, word, WordIndex(delta)), anchor);
     var primary = block.InsertBefore(new IrBinary(delta < 0 ? IrBinaryOp.Shl : IrBinaryOp.LShr,
       current, Constant(1)), anchor);
     var carry = block.InsertBefore(new IrBinary(delta < 0 ? IrBinaryOp.LShr : IrBinaryOp.Shl,
-      Read(word + delta), Constant(_WORD_BITS - 1)), anchor);
+      Read(adjacent), Constant(_WORD_BITS - 1)), anchor);
     return block.InsertBefore(new IrBinary(IrBinaryOp.Or, primary, carry), anchor);
   }
 
-  private static IrValue Address(IrBasicBlock block, IrInstruction anchor, IrGlobalVariable array, int word)
-    => word == 0 ? array
-      : block.InsertBefore(new IrGep(array, new IrConstantInt(IrType.I32, word), IrType.I16), anchor);
+  private static IrValue Address(IrBasicBlock block, IrInstruction anchor, IrValue array, IrValue word)
+    => word is IrConstantInt { IsZero: true } ? array
+      : block.InsertBefore(new IrGep(array, word, IrType.I16), anchor);
 
+  private static IrConstantInt WordIndex(int value) => new(IrType.I32, value);
   private static IrConstantInt Constant(int value) => new(IrType.I16, value);
 }

@@ -130,7 +130,10 @@ public static class BitsetSubstitution {
     return !range.IsEmpty && range.Lo >= -1 && range.Hi <= 0;
   }
 
-  internal static bool WholeArrayZero(IrCall call, IrGlobalVariable global) {
+  private static bool WholeArrayZero(IrCall call, IrGlobalVariable global)
+    => WholeArrayZero(call, global, global.Count);
+
+  internal static bool WholeArrayZero(IrCall call, IrValue global, int count) {
     if (call.Callee is not IrFunction { Name: _MEMSET } || !call.Type.IsVoid || call.ArgCount != 4)
       return false;
 
@@ -138,44 +141,58 @@ public static class BitsetSubstitution {
     return ReferenceEquals(args[0], global)
            && args[1] is IrConstantInt fill && fill.Type.SameStorage(IrType.I8) && fill.IsZero
            && args[2] is IrConstantInt bytes && bytes.Type.SameStorage(IrType.I32)
-              && bytes.ZeroExtended == (ulong)global.Count * 2UL
+              && bytes.ZeroExtended == (ulong)count * 2UL
            && args[3] is IrConstantInt volatility && volatility.Type.IsBool && volatility.IsZero;
   }
 
   private static bool Opaque(IrInstruction instruction)
     => instruction.Parent?.Parent is { HasErrorHandler: true } or { HasInlineAsm: true };
 
-  internal static void RewriteLoad(IrLoad load, IrGlobalVariable packed, IrValue index) {
+  private static IrType PackedType(IrValue packed) => packed switch {
+    IrGlobalVariable global => global.ValueType,
+    IrAlloca slot => slot.Allocated,
+    _ => throw new ArgumentException("expected packed array storage", nameof(packed)),
+  };
+
+  private static int PackedCount(IrValue packed) => packed switch {
+    IrGlobalVariable global => global.Count,
+    IrAlloca slot => slot.Count,
+    _ => throw new ArgumentException("expected packed array storage", nameof(packed)),
+  };
+
+  internal static void RewriteLoad(IrLoad load, IrValue packed, IrValue index) {
     var block = load.Parent!;
     var (address, mask) = AddressAndMask(block, load, packed, index);
-    var bits = block.InsertBefore(new IrLoad(packed.ValueType, address), load);
+    var type = PackedType(packed);
+    var bits = block.InsertBefore(new IrLoad(type, address), load);
     var selected = block.InsertBefore(new IrBinary(IrBinaryOp.And, bits, mask), load);
-    var set = block.InsertBefore(new IrCmp(IrCmpPred.Ne, selected, new IrConstantInt(packed.ValueType, 0)), load);
+    var set = block.InsertBefore(new IrCmp(IrCmpPred.Ne, selected, new IrConstantInt(type, 0)), load);
     var widened = block.InsertBefore(new IrCast(IrCastOp.ZExt, set, load.Type), load);
     var boolean = block.InsertBefore(new IrBinary(IrBinaryOp.Sub, new IrConstantInt(load.Type, 0), widened), load);
     load.ReplaceAllUsesWith(boolean);
     load.EraseFromParent();
   }
 
-  internal static void RewriteStore(IrStore store, IrGlobalVariable packed, IrValue index) {
+  internal static void RewriteStore(IrStore store, IrValue packed, IrValue index) {
     var block = store.Parent!;
     var (address, mask) = AddressAndMask(block, store, packed, index);
-    var old = block.InsertBefore(new IrLoad(packed.ValueType, address), store);
+    var type = PackedType(packed);
+    var old = block.InsertBefore(new IrLoad(type, address), store);
     IrValue value;
     if (store.Value is IrConstantInt constant) {
       value = constant.ZeroExtended != 0
         ? block.InsertBefore(new IrBinary(IrBinaryOp.Or, old, mask), store)
         : block.InsertBefore(new IrBinary(IrBinaryOp.And, old,
-            block.InsertBefore(new IrBinary(IrBinaryOp.Xor, mask, new IrConstantInt(packed.ValueType, (1L << packed.ValueType.Bits) - 1)), store)), store);
+            block.InsertBefore(new IrBinary(IrBinaryOp.Xor, mask, new IrConstantInt(type, (1L << type.Bits) - 1)), store)), store);
     } else {
       var invertedMask = block.InsertBefore(
-        new IrBinary(IrBinaryOp.Xor, mask, new IrConstantInt(packed.ValueType, (1L << packed.ValueType.Bits) - 1)), store);
+        new IrBinary(IrBinaryOp.Xor, mask, new IrConstantInt(type, (1L << type.Bits) - 1)), store);
       var cleared = block.InsertBefore(new IrBinary(IrBinaryOp.And, old, invertedMask), store);
-      IrValue narrowed = store.Value.Type == packed.ValueType
+      IrValue narrowed = store.Value.Type == type
         ? store.Value
-        : store.Value.Type.Bits == packed.ValueType.Bits
-          ? block.InsertBefore(new IrCast(IrCastOp.BitCast, store.Value, packed.ValueType), store)
-          : block.InsertBefore(new IrCast(IrCastOp.Trunc, store.Value, packed.ValueType), store);
+        : store.Value.Type.Bits == type.Bits
+          ? block.InsertBefore(new IrCast(IrCastOp.BitCast, store.Value, type), store)
+          : block.InsertBefore(new IrCast(IrCastOp.Trunc, store.Value, type), store);
       var selected = block.InsertBefore(new IrBinary(IrBinaryOp.And, narrowed, mask), store);
       value = block.InsertBefore(new IrBinary(IrBinaryOp.Or, cleared, selected), store);
     }
@@ -183,21 +200,22 @@ public static class BitsetSubstitution {
     store.EraseFromParent();
   }
 
-  internal static void RewriteZeroFill(IrCall call, IrGlobalVariable packed) {
+  internal static void RewriteZeroFill(IrCall call, IrValue packed) {
     call.SetOperand(1, packed);                       // operand zero is the callee
-    call.SetOperand(3, new IrConstantInt(call.GetOperand(3).Type, (long)packed.Count * (packed.ValueType.Bits / 8)));
+    call.SetOperand(3, new IrConstantInt(call.GetOperand(3).Type, (long)PackedCount(packed) * (PackedType(packed).Bits / 8)));
   }
 
   private static (IrValue Address, IrValue Mask) AddressAndMask(IrBasicBlock block, IrInstruction anchor,
-      IrGlobalVariable packed, IrValue index) {
-    var width = packed.ValueType.Bits;
+      IrValue packed, IrValue index) {
+    var type = PackedType(packed);
+    var width = type.Bits;
     var shift = width == 16 ? 4 : 3;
     if (index is IrConstantInt constant) {
       var element = constant.ZeroExtended;
       return (
         element < (ulong)width ? packed : block.InsertBefore(new IrGep(packed,
-          new IrConstantInt(index.Type, (long)(element >> shift)), packed.ValueType), anchor),
-        new IrConstantInt(packed.ValueType, 1 << (int)(element & (ulong)(width - 1)))
+          new IrConstantInt(index.Type, (long)(element >> shift)), type), anchor),
+        new IrConstantInt(type, 1 << (int)(element & (ulong)(width - 1)))
       );
     }
 
@@ -206,7 +224,7 @@ public static class BitsetSubstitution {
     var wideMask = block.InsertBefore(new IrBinary(IrBinaryOp.Shl, new IrConstantInt(index.Type, 1), bitIndex), anchor);
     IrValue mask = index.Type.Bits == width
       ? wideMask
-      : block.InsertBefore(new IrCast(IrCastOp.Trunc, wideMask, packed.ValueType), anchor);
-    return (block.InsertBefore(new IrGep(packed, wordIndex, packed.ValueType), anchor), mask);
+      : block.InsertBefore(new IrCast(IrCastOp.Trunc, wideMask, type), anchor);
+    return (block.InsertBefore(new IrGep(packed, wordIndex, type), anchor), mask);
   }
 }
