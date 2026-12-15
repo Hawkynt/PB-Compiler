@@ -2,48 +2,62 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the width is currently taken from the `$CPU` flags alone) |
-| **Stage** | Emitter policy |
+| **Status** | ⬜ Planned |
+| **Stage** | Native IR + emitter policy |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0174](O0174-target-cost-models.md), [O0130](O0130-trip-count-versioning.md) |
 
-## The idea
+## Specification
 
-Today the vectorizer emits the **widest** width the `$CPU` feature set allows —
-MMX → SSE2 → AVX2 → AVX-512, four lanes to thirty-two. Wider is not always
-better:
+**Must:** Under the existing O0026 optimizer and SPEED gates, choose a legal
+packed INTEGER width independently for every recognized constant-trip loop.
+Keep the existing legality checks, scalar remainder, checked-overflow preflight
+and scalar fallback. No optimization or ISA permission is inferred from the
+host. AVX512F alone does not permit the 512-bit word arithmetic: AVX512BW is
+required. AVX2 implies SSE2; MMX is used on MMX-only targets, avoiding x87 state
+transitions when an XMM or wider register is available.
 
-- **transition costs**: mixing MMX and x87 needs `EMMS`; mixing VEX and legacy
-  SSE costs a penalty on several microarchitectures;
-- **frequency throttling**: AVX-512 code can lower the clock on some parts, so a
-  short loop finishes later at 512 bits than at 256;
-- **register pressure and spill traffic** grow with the width;
-- **problem size**: a 20-element loop cannot fill a 32-lane vector, and the
-  prologue/tail dominate.
+**Must:** Price each candidate with a deterministic relative cost, not a claim
+of measured cycles. For width 8/16/32/64 bytes respectively, use a fixed
+transition/setup charge of 4/0/5/10 and a whole-vector cost of 7/7/8/10.
+The latter includes the increasing footprint of the one live vector register;
+the 64-byte setup charge also models potential frequency effects. Charge five
+units per scalar remainder element. Minimize
+`setup + floor(trips / lanes) * vectorCost + (trips % lanes) * 5`,
+where lanes = width / 2. Prefer the narrower width on ties. The model
+returns zero when no candidate fits: at least eight trips and one full vector,
+or at least 32 trips and two full vectors for a checked loop. Keep unknown
+trip counts scalar. Use wide-register cleanup after executing AVX vectors.
 
-## Applies to
+**Should:** Preserve the existing runtime call ABI and reuse the packed kernels;
+trim unused width variants from optimized executables.
 
-```basic
-$CPU 80586 AVX512
-$OPTIMIZE SPEED
-DIM i%, a%(0 TO 19), b%(0 TO 19), c%(0 TO 19)
-FOR i% = 0 TO 19             ' 20 elements: one 32-lane vector plus a tail
-  c%(i%) = a%(i%) + b%(i%)
-NEXT
-```
+**Could:** Calibrate these relative costs against specific microarchitectures
+when the target model can identify them.
 
-## Today
+**Won't:** Add runtime CPU detection, variable-trip versioning or new loop
+shapes. The current kernels hold only one vector temporary and have no vector
+spills; the footprint charge is a conservative proxy, not a spill estimator.
 
-The widest available register is used regardless of trip count.
+## Observable behavior
 
-## Planned
+- Given an AVX512BW target and 20 trips, when optimized for speed, then the
+  loop selects YMM, not ZMM, and handles four scalar elements.
+- Given the same target and eight trips, then it selects XMM; given 64
+  trips, it selects ZMM. Different loops in one executable may use different widths.
+- Given AVX512F without BW, then no 512-bit word kernel is selected.
+- Given an MMX-only target, then eligible loops use MMX and EMMS.
+- Given a checked loop, then the selected width still requires two full
+  vectors and the preflight retains the original error behavior.
+- Given no SIMD, a short loop, or optimization disabled, then the existing
+  scalar path is retained. Observable output must equal the scalar oracle.
 
-The width is chosen per loop from lanes-versus-trips, transition cost and
-register pressure — here, 8 or 16 lanes with a short tail beats 32 lanes that
-are half empty.
+## References
 
-## What it needs
-
-- [O0174](O0174-target-cost-models.md), with per-microarchitecture transition
-  and throttling data.
-- Trip-count information ([O0131](O0131-exact-trip-count.md)), and the option to
-  version the loop by size ([O0130](O0130-trip-count-versioning.md)).
+- [LLVM loop vectorizer documentation](https://llvm.org/docs/Vectorizers.html)
+  (cost-based vector factor; Apache-2.0 with LLVM exception).
+- [GCC x86 options](https://gcc.gnu.org/onlinedocs/gcc-15.1.0/gcc/x86-Options.html)
+  (vector width preference and AVX/SSE cleanup).
+- Intel 64 and IA-32 Architectures Optimization Reference Manual, AVX/SSE
+  transitions; Intel instruction reference, VPADDW (AVX512BW).
+  These are behavioral references; no external implementation code or
+  measured timing tables are imported.
