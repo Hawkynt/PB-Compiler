@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
@@ -76,5 +77,20 @@ public sealed class BranchlessMinMaxTests {
       if (expected)
         Assert.That(ops, Does.Not.Contain("Jcc"));
     }
+  }
+
+  [Test]
+  public void Encode_GivenP6ConditionalMoves_ThenInstructionBytesMatchIntelEncoding() {
+    var asm = new Assembler();
+    asm.Cmovcc(Condition.GreaterOrEqual, Reg.AX, Reg.BX);
+    asm.Cmovcc(Condition.GreaterOrEqual, Reg.EAX, Reg.EBX);
+    asm.Fcmovcc(Condition.AboveOrEqual, St.St1);
+    asm.Fcmovcc(Condition.BelowOrEqual, St.St1);
+    Assert.That(asm.ToArray(), Is.EqualTo(new byte[] {
+      0x0F, 0x4D, 0xC3,
+      0x66, 0x0F, 0x4D, 0xC3,
+      0xDB, 0xC1,
+      0xDA, 0xD1
+    }));
   }
 }
