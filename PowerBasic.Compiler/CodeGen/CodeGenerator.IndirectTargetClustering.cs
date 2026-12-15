@@ -26,6 +26,11 @@ internal sealed class IndirectTargetClustering {
   private readonly Dictionary<ProcedureSymbol, ulong> _heat = new(ReferenceEqualityComparer.Instance);
 
   internal IndirectTargetClustering(SemanticModel model, PostLinkProfile? profile) {
+    // Most programs never take a procedure address. Do not walk their bodies a second time.
+    if (model.LambdaProcs.Count == 0 && !model.IntrinsicBindings.Values.Any(intrinsic =>
+        intrinsic.Name is "CODEPTR" or "CODEPTR32"))
+      return;
+
     var uniqueNames = model.ProcedureList.GroupBy(proc => proc.Name, StringComparer.OrdinalIgnoreCase)
       .Where(group => group.Count() == 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
     for (var index = 0; index < model.ProcedureList.Count; ++index) {
@@ -87,6 +92,12 @@ internal sealed class IndirectTargetClustering {
   }
 
   internal IEnumerable<ProcedureSymbol> Order(IEnumerable<ProcedureSymbol> procedures) {
+    if (this._groups.Count == 0) {
+      foreach (var procedure in procedures)
+        yield return procedure;
+      yield break;
+    }
+
     var original = procedures.ToArray();
     var available = new HashSet<ProcedureSymbol>(original, ReferenceEqualityComparer.Instance);
     foreach (var procedure in original) {

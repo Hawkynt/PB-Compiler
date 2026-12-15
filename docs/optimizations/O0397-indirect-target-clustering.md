@@ -39,9 +39,12 @@ DIM handlers(0 TO 15) AS FUNCTION(LONG) AS LONG      ' pb36 delegate array
 - **Must:** group explicit procedure-address assignments by their bound destination
   variable (all elements of a table share one identity). Include implicit CODEPTR32
   rewrites and lifted lambdas. The census is a locality hint, not a closed-world
-  proof: it must never change reachability, call targets or pointer values.
+  proof: it must never change reachability or the procedure identity denoted
+  by a code pointer. Its numeric address can change with physical layout.
 - **Must:** in optimized standalone DOS images, emit surviving members of each
-  group together, including their far-entry thunks. Merge overlapping groups
+  group together in the source-procedure order and cluster their far-entry
+  thunks independently. Runtime and generated helper emission is unchanged.
+  Merge overlapping groups
   transitively; preserve source order for unrelated procedures and use it to
   break ties. Never duplicate a procedure or resurrect a removed definition.
 - **Should:** use existing post-link profile entry-block counts to put hotter
