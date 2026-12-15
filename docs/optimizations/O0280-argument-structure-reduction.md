@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — read-only aggregate arguments are scalarized across local/global/forwarded provenance, BYVAL copy-in, and mod/ref-safe non-leaf callees |
+| **Status** | 🟡 Partial — bounded provenance, typed storage, location-sensitive runtime writes and target profitability; opaque descriptor layouts remain conservative |
 | **Stage** | Whole-program IR |
 | **Source** | `Ir/Passes/ArgumentStructureReduction.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ArgumentStructureReductionTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ArgumentStructureReductionTests.cs`, `PowerBasic.Compiler.Tests/Ir/ArgumentStructureReductionExtensionTests.cs` |
 | **Related** | [O0069](O0069-dead-parameter-elimination.md), [O0059](O0059-scalar-replacement.md), [O0161](O0161-function-summaries.md), [O0171](O0171-alias-analysis.md), [O0281](O0281-return-structure-reduction.md), [O0282](O0282-internal-calling-convention.md) |
 
 ## The idea
@@ -45,9 +45,9 @@ non-overlapping byte regions and the function address has not escaped.
 Aggregate provenance is reconstructed interprocedurally instead of inferred from
 `ptr` alone:
 
-- direct `alloca i8, N` storage is accepted;
-- mutable `IrGlobalVariable` byte storage is accepted;
-- constant byte/typed GEPs preserve the root and reduce the remaining extent;
+- direct fixed-size `alloca` and mutable `IrGlobalVariable` arrays with target-independent scalar widths are accepted;
+- constant byte/typed GEPs and range-proven dynamic GEPs preserve the root and reduce the remaining extent;
+- pointer selections and acyclic phi merges of one root, unique local pointer reloads and lossless 64-bit round-trips preserve provenance;
 - a forwarded pointer formal is accepted only when the compiler sees every call
   to its owner and every incoming actual recursively resolves to concrete
   aggregate storage;
@@ -89,7 +89,8 @@ that per visible call site using concrete roots and byte ranges.
 - Writable direct internal callees are inspected recursively with their pointer
   formals bound to the caller's concrete locations. This permits, for example, a
   helper that writes only to a separate scratch local or a different global.
-- Indirect calls, opaque/external writers, error-handler bodies, inline assembly,
+- Nonvolatile memcpy/memset and `rt_mem_copy` can be discharged when their explicit destination and constant length prove an in-bounds disjoint write.
+- Indirect calls, other opaque/external writers, error-handler bodies, inline assembly,
   unresolved pointer provenance, and writable recursive cycles remain barriers.
 
 The check is deliberately stronger than necessary: it rejects a possible write
@@ -103,8 +104,10 @@ so visible forwarding chains collapse without depending on function order.
 
 Repeated loads of one field share one scalar formal. Unchanged formals are
 re-created with their new positional indices, call convention/result identity is
-preserved, and at most three scalar pieces replace one aggregate parameter. The
-three-piece cap is PB-Compiler's current target-neutral profitability policy;
+preserved, and scalar expansion is admitted by the call cost model. Targetless callers retain a
+three-piece cap; native targets price the fields in machine-width slots. SIZE admits two slots,
+SPEED on 386+ admits four, and other native objectives admit three. These are conservative
+heuristics, not measured cycle estimates;
 LLVM likewise exposes a configurable aggregate-expansion limit, although LLVM
 24's `ArgumentPromotionPass` constructor currently defaults `MaxElements` to two
 (the source-file overview still describes the historical three-operand default).
@@ -146,21 +149,24 @@ addresses, unknown loads and target-dependent descriptor layouts conservative.
 Could: improve precision through richer reaching-definition and range facts.
 Won't: implement writable aggregate return-channel reconstruction here (O0281).
 
-## Still planned
+## Remaining limits
 
-- Pointer provenance through dynamic GEPs, loaded pointers, integer/pointer
-  round-trips, far pointers, and other opaque address-producing forms.
-- Richer per-external-call memory effects so an impure runtime call that provably
-  cannot touch the selected object need not remain a wall.
-- Descriptor forms whose lowering is not a byte aggregate with constant field
-  offsets.
-- Writable aggregate fields / return-channel reconstruction, which belongs to
+- Loaded pointers without a unique local reaching store, cross-root or cyclic
+  phi nodes, unbounded GEPs, narrowing integer casts and explicit segment:offset
+  addresses are not evidence of valid ordinary aggregate storage.
+- Other external runtime effects need individual, checked location contracts.
+- Descriptor fields with target-dependent pointer widths and nonconstant field
+  offsets are not promoted. Explicit far pointers are not interchangeable with
+  near aggregate arguments; the IR restricts them to direct loads/stores.
+- Writable aggregate fields / return-channel reconstruction belongs to
   [O0281](O0281-return-structure-reduction.md).
-- Target-aware profitability beyond the current fixed three-piece cap.
+- The full dialect/optimizer oracle matrix still needs validation.
 
 ## References and licensing
 
-The implementation is original C# over PB-Compiler's IR. External material was
+The implementation is original C# over PB-Compiler's IR. The in-repository
+`IrRangeAnalysis`, `IrEffects`, `IIrCallCostModel`, `TargetCost`, and runtime
+memory contracts supply the implementation-specific facts. External material was
 used only to establish behavior and safety requirements; no implementation code,
 comments, naming, or control flow was copied or translated.
 
