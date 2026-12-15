@@ -54,4 +54,34 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenFactProvenRemainders_ThenBothModesPrintTheSameBytes(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 1 TO 3
+      20 READ N%
+      30 PRINT ((N% AND 255) * 10) MOD 5; (((N% AND 255) * 10) + 2) MOD 5
+      40 NEXT I%
+      50 DATA 13, -6, 32767
+      60 END
+      """;
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var result = Cpu8086.Run(image);
+      Assert.That(result.ExitCode, Is.Zero);
+      return result.Output;
+    }
+
+    var faithful = Run(false);
+    var optimized = Run(true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful));
+      Assert.That(faithful.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "0", "2", "0", "2", "0", "2" }));
+    });
+  }
 }
