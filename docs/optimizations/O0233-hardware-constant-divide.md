@@ -53,3 +53,25 @@ The `|d| >= 2` gate rules out both hardware traps: divide-by-zero and the
 `MININT \ -1` overflow. So the runtime path is dropped **only** where it could
 not have trapped, and the Error-11 guard is unnecessary by construction.
 Variable divisors keep `rt_ldiv`/`rt_lmod`.
+
+## Requirements and acceptance
+
+- **Must:** Given optimized x86-16 code targeting 386 or later and a remaining
+  signed i32 divide or remainder by a constant in the signed LONG range
+  excluding -1, 0 and 1, when selecting instructions, emit CDQ and dword IDIV
+  without a long-division runtime call. Take the quotient from EAX or remainder
+  from EDX and preserve the complete 32-bit result in the existing word-pair ABI.
+- **Must:** Given a variable divisor, an excluded constant, an older processor
+  or optimization disabled, retain the runtime path and its error/wrap semantics.
+- **Must:** Preserve values live across division, including overlapping 16-bit
+  register aliases. Test selection, scheduling, allocation and execution with
+  both signs of operands and LONG extrema.
+- **Should:** Retain existing strength reductions that eliminate the division
+  before instruction selection.
+- **Won't:** Change unsigned DWORD division, QUAD division, runtime ABI or
+  other targets as part of this pass.
+
+Instruction semantics: Intel 80386 Programmer's Reference Manual,
+[section 3.2](https://pdos.csail.mit.edu/6.828/2004/readings/i386/s03_02.htm).
+The implementation uses the existing assembler and selector conventions;
+no external implementation code is imported.
