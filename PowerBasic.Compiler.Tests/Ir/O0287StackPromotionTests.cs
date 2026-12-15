@@ -1,5 +1,7 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -187,6 +189,36 @@ public sealed class O0287StackPromotionTests {
       Assert.That(Callees(function), Does.Contain("rt_str_from_i16"));
       Assert.That(entry.Instructions.OfType<IrAlloca>(), Is.Empty);
       Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void NativePipeline_GivenPrivateLocalStr_WhenCompiled_ThenOnlyOptimizedIrUsesAFrame(bool optimize) {
+    var unit = Parser.Parse(Lexer.Tokenize("""
+      DECLARE SUB FormatValue(BYVAL n&)
+      CALL FormatValue(42)
+      END
+      SUB FormatValue(BYVAL n&) NOINLINE
+        LOCAL t$
+        t$ = STR$(n&)
+        PRINT t$
+        PRINT t$
+      END SUB
+      """, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var module = IrLowering.TryLowerModule(model, out var why);
+    Assert.That(module, Is.Not.Null, why);
+
+    IrMiddleEndPipeline.RunNativeModule(module!, optimize);
+
+    var calls = Callees(module!.FindFunction("FormatValue")!);
+    Assert.Multiple(() => {
+      Assert.That(calls.Count(name => name == "rt_str_i32_frame"), Is.EqualTo(optimize ? 1 : 0));
+      Assert.That(calls.Count(name => name == "rt_print_frame_str"), Is.EqualTo(optimize ? 2 : 0));
+      Assert.That(calls.Count(name => name == "rt_str_from_i32"), Is.EqualTo(optimize ? 0 : 1));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
     });
   }
 
