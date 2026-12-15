@@ -139,8 +139,8 @@ O0025 produces the canonical signed spelling of the integer bit pattern.
 argument produced by the same direct integer-to-IEEE conversion at every dynamic call),
 when every reachable operation has an exact result at its declared precision and
 the returned binary32/binary64 values fit typed storage, then emit the typed lookup
-table and replace the calls. Intermediate binary80 values must be exactly representable
-as binary64; no approximation is introduced by the interpreter's value representation.
+table and replace the calls. Intermediate binary80 values retain their full sign/exponent and significand; no
+approximation is introduced by the interpreter's value representation.
 The existing Extended80 arithmetic is used with both directed rounding modes to
 prove arithmetic exactness. Reject rounded intermediate results, subnormals, negative
 zero, ambiguous arithmetic zero, NaN/infinity, division by zero, unsupported operations,
@@ -164,8 +164,9 @@ under round-to-nearest-even, then use that pattern at the operation's declared
 width. This is a proof of correct rounding, including nonterminating binary
 fractions, without assuming that rounding binary80 to a narrower format twice
 is equivalent to rounding directly. If the bounds disagree, preserve the calls.
-Other targets retain the exact-operation policy. Float conversions, exceptional
-values, and binary80 arithmetic keep their existing conservative restrictions.
+Other targets retain the exact-operation policy. Float conversions and exceptional values keep their existing conservative restrictions.
+Binary80 arithmetic on LLVM rounds directly using Extended80. Other targets require
+identical directed bounds.
 
 **BDD:** given a byte domain and a division by three followed by successive
 additions, compare every generated element bit-for-bit with independent
@@ -174,6 +175,22 @@ function. Given division by zero, reject it under either policy.
 
 Reference: [LLVM Language Reference — floating-point environment](https://llvm.org/docs/LangRef.html#floating-point-environment).
 No external implementation code is reused.
+
+## Full-width extended values
+
+**Must:** given an eligible LLVM function with a binary80 intermediate or result,
+when evaluation succeeds, preserve its full architectural sign/exponent word and
+64-bit significand without conversion through binary64. Store binary80 table
+results in a typed array of IrFloat80, serialize in IR unit version 5 (versions
+2–4 remain readable), clone on linking, and emit LLVM x86_fp80 hexadecimal
+constants. Reject noncanonical, nonfinite, subnormal and negative-zero values
+in this optimization. Backends without an exact binary80 array contract must
+decline such storage rather than silently zero-fill or narrow it.
+
+**BDD:** given an extended value one significand bit above 1 and a byte-domain
+function that preserves that bit, check every table element, serialization,
+linking and LLVM emission against the raw architectural pattern. Verify that
+unsupported result storage cannot generate a table without the LLVM policy.
 
 ## Observable dialect behavior
 
@@ -186,7 +203,7 @@ A passing self-differential test is not a substitute for the genuine dialect ora
 
 ## Still planned
 
-- General rounded floating-point functions outside the proven LLVM subset, wider binary80 result storage, MBF
+- General rounded floating-point functions outside the proven LLVM subset, MBF
   semantics and finite floating domains beyond direct integer conversions.
 - Enable exact floating tables on additional targets after their routing and
   runtime precision contracts are verified.
