@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Analysis;
+using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Backend;
 
@@ -238,7 +239,11 @@ public sealed partial class InstructionSelector {
 
     var mblocks = new Dictionary<string, MBlock>();
     var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
-    foreach (var block in SelectionOrder(fn)) {
+    var cold = this._target is { Optimize: true, OptimizeSpeed: true, OptimizeSize: false }
+      ? UnlikelyCaseArmOutlining.FindColdBlocks(fn, this._target.CaseArmProfile)
+      : null;
+    foreach (var block in SelectionOrder(fn, cold)) {
+      var firstMachineBlock = this._function.Blocks.Count;
       var mblock = new MBlock(block.Label);
       this._function.Blocks.Add(mblock);
       this._current = mblock;
@@ -271,6 +276,9 @@ public sealed partial class InstructionSelector {
       // a split leaves the cursor on a later block; the phi copies for this predecessor must be
       // inserted there, since that is the block control actually leaves from
       mblocks[block.Label] = this._current;
+      if (cold?.Contains(block) == true)
+        for (var i = firstMachineBlock; i < this._function.Blocks.Count; ++i)
+          this._function.Blocks[i].IsColdCaseArm = true;
     }
 
     if (!this.InsertPhiCopies(fn, mblocks)) {
@@ -313,13 +321,18 @@ public sealed partial class InstructionSelector {
   /// than a linear scan of the list, so the order is a layout choice and not a correctness one.
   /// </para>
   /// </summary>
-  private static IEnumerable<IrBasicBlock> SelectionOrder(IrFunction fn) {
+  private static IEnumerable<IrBasicBlock> SelectionOrder(IrFunction fn, IReadOnlySet<IrBasicBlock>? cold) {
     if (IrDominators.Build(fn) is not { } dominators)
       return fn.Blocks;
     var reachable = new HashSet<IrBasicBlock>(dominators.ReversePostorder, ReferenceEqualityComparer.Instance);
+    // O0368 owns the entire dominated arm, so this stable partition cannot put a definition
+    // after a non-phi use. The dispatch still selects against the original labelled destinations.
+    IEnumerable<IrBasicBlock> order = cold is { Count: > 0 }
+      ? dominators.ReversePostorder.OrderBy(cold.Contains)
+      : dominators.ReversePostorder;
     return reachable.Count == fn.Blocks.Count
-      ? dominators.ReversePostorder
-      : [.. dominators.ReversePostorder, .. fn.Blocks.Where(b => !reachable.Contains(b))];
+      ? order
+      : order.Concat(fn.Blocks.Where(b => !reachable.Contains(b)));
   }
 
   /// <summary>
