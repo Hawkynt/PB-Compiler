@@ -51,7 +51,9 @@ public static class X87StackOptimizer {
   public static int Run(X86MachineFunction function) {
     ArgumentNullException.ThrowIfNull(function);
 
-    var total = RetainMultiUseValues(function, out var residentBlocks);
+    var residentBlocks = new HashSet<MBlock>();
+    var total = RetainLoopValues(function, residentBlocks);
+    total += RetainMultiUseValues(function, residentBlocks);
     for (var round = 0; round < 16; ++round) {
       var uses = SlotUses(function);
       var made = 0;
@@ -68,8 +70,163 @@ public static class X87StackOptimizer {
     return total;
   }
 
-  private static int RetainMultiUseValues(X86MachineFunction function, out HashSet<MBlock> residentBlocks) {
-    residentBlocks = [];
+  // A changing phi has two definitions, unlike the immutable values handled by the other pass.
+  private static int RetainLoopValues(X86MachineFunction function, HashSet<MBlock> occupied) {
+    if (function.Blocks.Count == 0 || function.AllInstructions.Any(i =>
+        i.Opcode is MOpcode.InlineAsm or MOpcode.JmpIndirect or MOpcode.JmpIndexed
+        || i.Operands.Any(operand => operand is MOperand.BlockOffset)))
+      return 0; // the loop proof needs a complete, explicit CFG
+
+    var graph = FlowGraph.Build(function);
+    var made = 0;
+    foreach (var accesses in SlotReferences(function).Values) {
+      if (accesses.Any(a => a.Slot is not { Size: MRegSize.Tbyte, Disp: 0 }
+          || !IsStoreOf(a.Instruction, a.Slot) && !IsLoadOf(a.Instruction, a.Slot)))
+        continue;
+      var writers = accesses.Where(a => IsStoreOf(a.Instruction, a.Slot)).ToArray();
+      if (writers.Length != 2 || writers[0].Block == writers[1].Block)
+        continue;
+      foreach (var entry in writers) {
+        var update = entry.Equals(writers[0]) ? writers[1] : writers[0];
+        if (!TryLoopRegion(graph, entry.Block, update.Block, out var loop, out var exits)
+            || !accesses.Any(a => loop.Contains(a.Block) && IsLoadOf(a.Instruction, a.Slot))
+            || accesses.Any(a => a.Block == entry.Block && IsLoadOf(a.Instruction, a.Slot)))
+          continue;
+        var blocks = new HashSet<MBlock>(loop) { entry.Block };
+        blocks.UnionWith(exits);
+        if (blocks.Overlaps(occupied)
+            || !TryPlanLoop(entry.Block, entry.Instruction, update.Instruction, entry.Slot,
+              loop, exits, out var plan))
+          continue;
+        foreach (var (block, instructions) in plan) {
+          block.Instructions.Clear();
+          block.Instructions.AddRange(instructions);
+        }
+        occupied.UnionWith(blocks);
+        ++made;
+        break;
+      }
+    }
+    return made;
+  }
+
+  private static bool TryLoopRegion(FlowGraph graph, MBlock entry, MBlock latch,
+      out HashSet<MBlock> loop, out HashSet<MBlock> exits) {
+    loop = [];
+    exits = [];
+    if (!graph.Reachable.Contains(entry) || graph.Successors[entry] is not [var header]
+        || header == entry || !graph.Successors[latch].Contains(header)
+        || !graph.Dominates(entry, header) || !graph.Dominates(header, latch))
+      return false;
+
+    // Only the header may be entered from outside, and only through the initializing edge.
+    loop = graph.ForwardFrom(header);
+    loop.IntersectWith(graph.BackwardFrom([latch]));
+    if (loop.Contains(entry))
+      return false;
+    foreach (var block in loop) {
+      if (!graph.Dominates(header, block) || !HasDirectExit(graph, block))
+        return false;
+      foreach (var predecessor in graph.Predecessors[block])
+        if (!loop.Contains(predecessor) && (block != header || predecessor != entry))
+          return false;
+      foreach (var successor in graph.Successors[block])
+        if (!loop.Contains(successor))
+          exits.Add(successor);
+    }
+
+    if (!HasDirectExit(graph, entry) || exits.Count == 0)
+      return false;
+    // Inserting a store at an exit is sound only when every incoming edge carries ST(0).
+    foreach (var exit in exits)
+      foreach (var predecessor in graph.Predecessors[exit])
+        if (!loop.Contains(predecessor))
+          return false;
+    return true;
+  }
+
+  private static bool HasDirectExit(FlowGraph graph, MBlock block) {
+    if (graph.Successors[block].Count == 0
+        || graph.Successors[block].Count != block.Successors.Distinct(StringComparer.Ordinal).Count())
+      return false;
+    var branching = false;
+    foreach (var instruction in block.Instructions) {
+      if (!instruction.IsTerminator) {
+        if (branching)
+          return false;
+        continue;
+      }
+      if (instruction.Opcode is not (MOpcode.Jmp or MOpcode.Jcc)
+          || instruction.Operands is not [MOperand.LabelRef target]
+          || !block.Successors.Contains(target.Name))
+        return false;
+      branching = true;
+    }
+    return branching;
+  }
+
+  private static bool TryPlanLoop(MBlock entry, MInstr initial, MInstr update, MOperand.StackSlot slot,
+      HashSet<MBlock> loop, HashSet<MBlock> exits, out Dictionary<MBlock, List<MInstr>> plan) {
+    plan = [];
+    if (!TryRewriteLoopBlock(entry, slot, initial, update, false, out var prefix))
+      return false;
+    plan.Add(entry, prefix);
+    foreach (var block in loop) {
+      if (!TryRewriteLoopBlock(block, slot, initial, update, true, out var instructions))
+        return false;
+      plan.Add(block, instructions);
+    }
+    foreach (var exit in exits)
+      plan.Add(exit, [initial, .. exit.Instructions]);
+    return true;
+  }
+
+  private static bool TryRewriteLoopBlock(MBlock block, MOperand.StackSlot slot, MInstr initial, MInstr update,
+      bool resident, out List<MInstr> replacement) {
+    replacement = [];
+    var depth = 0;
+    foreach (var instruction in block.Instructions) {
+      if (instruction.Opcode is MOpcode.Call or MOpcode.CallFar or MOpcode.InlineAsm
+          || instruction.Clobbers.Count > 0)
+        return false;
+      if (instruction.IsTerminator && depth != 0)
+        return false;
+      if (ReferenceEquals(instruction, initial) || ReferenceEquals(instruction, update)) {
+        if (depth != 1 || resident != ReferenceEquals(instruction, update))
+          return false;
+        if (resident) {
+          // ST(0)=next, ST(1)=old. Exchange then discard old; next becomes the new ST(0).
+          replacement.Add(Op(MOpcode.Fxch));
+          replacement.Add(Op(MOpcode.FstpSt0));
+        }
+        resident = true;
+        depth = 0;
+        continue;
+      }
+      if (IsLoadOf(instruction, slot)) {
+        if (!resident || depth + 2 > _X87_DEPTH)
+          return false;
+        replacement.Add(DuplicateResident(depth));
+        ++depth;
+        continue;
+      }
+      if (MOpcodes.UsesX87(instruction.Opcode)) {
+        // A narrow transient store must still execute: its rounding is not a spill.
+        var effect = instruction is { Opcode: MOpcode.Fstp,
+          Operands: [MOperand.StackSlot { Size: MRegSize.Dword or MRegSize.Qword }] }
+          ? new X87Effect(1, -1) : StackEffect(instruction);
+        if (effect is not { } known || known.Required > depth)
+          return false;
+        depth += known.Delta;
+        if (depth < 0 || depth + (resident ? 1 : 0) > _X87_DEPTH)
+          return false;
+      }
+      replacement.Add(instruction);
+    }
+    return resident && depth == 0;
+  }
+
+  private static int RetainMultiUseValues(X86MachineFunction function, HashSet<MBlock> residentBlocks) {
     if (function.Blocks.Count == 0)
       return 0;
 
@@ -86,13 +243,18 @@ public static class X87StackOptimizer {
     return made;
   }
 
-  private static List<Candidate> MultiUseCandidates(X86MachineFunction function) {
+  private static Dictionary<int, List<(MBlock Block, MInstr Instruction, MOperand.StackSlot Slot)>>
+      SlotReferences(X86MachineFunction function) {
     var refs = new Dictionary<int, List<(MBlock Block, MInstr Instruction, MOperand.StackSlot Slot)>>();
     foreach (var block in function.Blocks)
       foreach (var instruction in block.Instructions)
         foreach (var slot in instruction.Operands.OfType<MOperand.StackSlot>())
           (refs.TryGetValue(slot.Index, out var found) ? found : refs[slot.Index] = []).Add((block, instruction, slot));
+    return refs;
+  }
 
+  private static List<Candidate> MultiUseCandidates(X86MachineFunction function) {
+    var refs = SlotReferences(function);
     var result = new List<Candidate>();
     foreach (var accesses in refs.Values) {
       if (accesses.Any(access => access.Slot is not { Size: MRegSize.Tbyte, Disp: 0 }))
