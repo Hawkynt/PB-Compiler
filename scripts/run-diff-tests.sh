@@ -232,7 +232,11 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     name=$(basename "$t"); name="${name%.*}"
 
     # --- genuine oracle: compile AND run inside DOSBox ----------------------
-    cp "$t" "build/diff/$label/real/T.BAS"
+    if [ "$name" = MIXPREC ] && [ -n "$interp" ]; then
+      sed 's/^100 END$/100 SYSTEM/' "$t" > "build/diff/$label/real/T.BAS"
+    else
+      cp "$t" "build/diff/$label/real/T.BAS"
+    fi
     rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE"
     {
       echo "[sdl]"
@@ -268,7 +272,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     fi
 
     # --- our compiler: compile on host, run inside DOSBox -------------------
-    cp "$t" "build/diff/$label/ours/T.BAS"
+    cp "build/diff/$label/real/T.BAS" "build/diff/$label/ours/T.BAS"
     rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
@@ -302,6 +306,28 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "FAIL  $label/$name (output differs from genuine $label)"
       { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
       fail=1
+    fi
+
+    # O0347: compare this portable expression fixture against the same oracle in both explicit modes.
+    if [ "$name" = MIXPREC ]; then
+      local mode od="build/diff/$label/ours"
+      for mode in --no-optimize --optimize; do
+        rm -f "$od/RESULT.TXT" "$od/T.EXE"
+        if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "$mode" "$od/T.BAS" -O "$od/T.EXE" > "$od/pbcout.txt" 2>&1; then
+          echo "FAIL  $label/$name ($mode compile)"; sed 's/^/      /' "$od/pbcout.txt"; fail=1; continue
+        fi
+        if ! run_dosbox "build/diff/$label/ours.conf" "$od" || [ ! -f "$od/RESULT.TXT" ]; then
+          echo "FAIL  $label/$name ($mode produced no RESULT.TXT)"
+          diff_capture_failure "$diagnosticsRoot/$label/$name/${mode#--}" "$od" "build/diff/$label/ours.conf"
+          fail=1; continue
+        fi
+        if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") >/dev/null; then
+          echo "PASS  $label/$name ($mode identical to genuine $label)"
+        else
+          echo "FAIL  $label/$name ($mode output differs from genuine $label)"
+          fail=1
+        fi
+      done
     fi
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
@@ -367,6 +393,8 @@ for dir in tests/diff/*/; do
   var="$(echo "$dialect" | tr '[:lower:]' '[:upper:]')_DIR"
   oracle="${!var:-tools/$dialect}"
   dtests=( "$dir"*.BAS "$dir"*.bas )
+  # The mixed-precision probe uses the common syntax subset of every oracle dialect.
+  [ -f tests/diff/MIXPREC.BAS ] && dtests+=( tests/diff/MIXPREC.BAS )
   [ ${#dtests[@]} -gt 0 ] || continue
   if [ -f "$oracle/PBC.EXE" ] \
      || { [ -f "$dir/oracle.conf" ] && [ -d "$oracle" ]; } \
