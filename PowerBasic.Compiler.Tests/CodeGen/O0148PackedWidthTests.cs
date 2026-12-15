@@ -32,7 +32,7 @@ public sealed class O0148PackedWidthTests {
     END FUNCTION
     """;
 
-  private static (byte[] Image, string[] Calls) Compile(string source) {
+  private static (byte[] Image, string[] Calls, string Ir) Compile(string source) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
@@ -42,7 +42,7 @@ public sealed class O0148PackedWidthTests {
     var calls = generator.BackendModuleForTesting?.FindFunction("main")?.Blocks
       .SelectMany(block => block.Instructions).OfType<IrCall>()
       .Select(call => call.Callee).OfType<IrFunction>().Select(fn => fn.Name).ToArray() ?? [];
-    return (image, calls);
+    return (image, calls, generator.BackendModuleForTesting is { } module ? IrPrinter.Print(module) : "No backend IR");
   }
 
   [TestCase("(a(i%) \\ 2) + (b(i%) \\ 2)", "rt_packed8_half_add", false)]
@@ -51,7 +51,7 @@ public sealed class O0148PackedWidthTests {
   public void Execute_GivenByteLoopWithTail_ThenMatchesScalar(string expression, string kernel, bool inPlace) {
     var packed = Compile(Loop("MMX", "SPEED", expression, 103, inPlace));
     var scalar = Compile(Loop("MMX", "OFF", expression, 103, inPlace));
-    Assert.That(packed.Calls, Does.Contain(kernel));
+    Assert.That(packed.Calls, Does.Contain(kernel), packed.Ir);
     Assert.That(scalar.Calls, Does.Not.Contain(kernel));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed.Image)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar.Image))));
@@ -61,7 +61,7 @@ public sealed class O0148PackedWidthTests {
   [TestCase("a(i%) + b(i%)", "rt_packed8_add_wide", 0x67)]
   public void Compile_GivenSse2ByteLoop_ThenSelectsExpectedKernel(string expression, string kernel, byte opcode) {
     var packed = Compile(Loop("SSE2", "SPEED", expression, 103, false));
-    Assert.That(packed.Calls, Does.Contain(kernel));
+    Assert.That(packed.Calls, Does.Contain(kernel), packed.Ir);
     Assert.That(Enumerable.Range(0, packed.Image.Length - 2)
       .Any(i => packed.Image[i] == 0x66 && packed.Image[i + 1] == 0x0F && packed.Image[i + 2] == opcode), Is.True);
   }
