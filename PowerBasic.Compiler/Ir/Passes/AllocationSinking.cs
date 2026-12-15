@@ -46,6 +46,13 @@ public static class AllocationSinking {
     if (releaseName is null || allocation.Type != IrType.Ptr)
       return false;
     var isArray = releaseName != _FREE;
+    IrValue? consumedInput = null;
+    if (IsSubstring(allocation) && allocation.GetOperand(1) is not IrNullPtr) {
+      consumedInput = allocation.GetOperand(1);
+      if (!IsUniqueOwnedInput(consumedInput))
+        return false;
+    }
+
     var users = allocation.Users.Distinct().ToArray();
     var releases = users.OfType<IrCall>().Where(call => IsRelease(call, allocation, releaseName)).ToArray();
     if (releases.Length != 1)
@@ -77,10 +84,10 @@ public static class AllocationSinking {
       if (!CanMove(region, source, merge, destination, dom, isArray, readers))
         continue;
 
-      var cleanupBlock = FindCleanupBlock(region, destination, merge, dom);
+      var cleanupBlock = consumedInput is null ? FindCleanupBlock(region, destination, merge, dom) : null;
       if (isArray && cleanupBlock is null)
         continue; // DOS array release is not a null-handle no-op
-      Move(source, allocation, free, destination, merge, cleanupBlock, region);
+      Move(source, allocation, free, destination, merge, cleanupBlock, region, consumedInput);
       return true;
     }
 
@@ -162,7 +169,7 @@ public static class AllocationSinking {
   }
 
   private static void Move(IrBasicBlock source, IrCall allocation, IrCall free, IrBasicBlock destination,
-      IrBasicBlock merge, IrBasicBlock? cleanupBlock, List<IrBasicBlock> region) {
+      IrBasicBlock merge, IrBasicBlock? cleanupBlock, List<IrBasicBlock> region, IrValue? consumedInput) {
     source.Remove(allocation);
     destination.InsertAt(destination.Phis.Count(), allocation);
 
@@ -176,10 +183,22 @@ public static class AllocationSinking {
     // join can have both kinds of incoming edge, so repair SSA there rather than using a block
     // dominance test as a substitute for edge-specific liveness.
     var empty = new IrNullPtr();
-    var values = new Dictionary<IrBasicBlock, IrValue> { [source] = empty };
+    free.SetOperand(1, MergeLifetimeValue(region, source, destination, merge, empty, allocation));
+    if (consumedInput is null)
+      return;
+
+    // Substring producers consume their input. The original owner must also die on a path
+    // that skips the producer. No heap operation can intervene on such a path.
+    var bypassInput = MergeLifetimeValue(region, source, destination, merge, consumedInput, empty);
+    merge.InsertBefore(new IrCall(IrType.Void, free.Callee, [bypassInput], free.Convention), free);
+  }
+
+  private static IrValue MergeLifetimeValue(List<IrBasicBlock> region, IrBasicBlock source,
+      IrBasicBlock destination, IrBasicBlock merge, IrValue skipped, IrValue taken) {
+    var values = new Dictionary<IrBasicBlock, IrValue> { [source] = skipped };
     foreach (var block in region.Skip(1)) {
       if (ReferenceEquals(block, destination)) {
-        values[block] = allocation;
+        values[block] = taken;
         continue;
       }
       var predecessors = block.Predecessors.ToArray();
@@ -188,12 +207,12 @@ public static class AllocationSinking {
         values[block] = first;
         continue;
       }
-      var phi = block.AppendPhi(new IrPhi(allocation.Type));
+      var phi = block.AppendPhi(new IrPhi(taken.Type));
       foreach (var pred in predecessors)
         phi.AddIncoming(values[pred], pred);
       values[block] = phi;
     }
-    free.SetOperand(1, values[merge]);
+    return values[merge];
   }
 
   private static string? ReleaseName(IrCall call) {
@@ -201,12 +220,21 @@ public static class AllocationSinking {
       return null;
     return (callee.Name, call.ArgCount) switch {
       ("rt_str_const", 2) or ("rt_str_dup", 1) or ("rt_str_chr", 1)
-        or ("rt_str_space", 1) or ("rt_str_string", 2) => _FREE,
+        or ("rt_str_space", 1) or ("rt_str_string", 2)
+        or ("rt_str_left" or "rt_str_right" or "rt_str_mid2", 2) or ("rt_str_mid", 3) => _FREE,
       ("rt_arr_alloc" or "rt_arr_alloc_nz", 1) => "rt_arr_free",
       ("rt_arr_alloc_ptr", 1) => "rt_arr_free_ptr",
       _ => null,
     };
   }
+
+  private static bool IsSubstring(IrCall call)
+    => call.Callee is IrFunction { Name: "rt_str_left" or "rt_str_right" or "rt_str_mid" or "rt_str_mid2" };
+
+  private static bool IsUniqueOwnedInput(IrValue value)
+    => value.Users.Count == 1
+      && value is IrCall { Callee: IrFunction { IsDeclaration: true, Name:
+        "rt_str_const" or "rt_str_dup" or "rt_str_chr" or "rt_str_space" or "rt_str_string" } };
 
   private static bool IsRelease(IrCall call, IrCall allocation, string name) {
     if (call.Callee is not IrFunction { IsDeclaration: true } callee || callee.Name != name
@@ -223,7 +251,7 @@ public static class AllocationSinking {
 
   private static bool CollectReaders(IrValue value, IrCall free, bool isArray, HashSet<IrInstruction> readers) {
     foreach (var user in value.Users.Distinct()) {
-      if (ReferenceEquals(user, free) || readers.Contains(user))
+      if (ReferenceEquals(user, free))
         continue;
       if (isArray) {
         switch (user) {
@@ -232,11 +260,10 @@ public static class AllocationSinking {
                                                                && !ReferenceEquals(store.Value, value):
             readers.Add(user);
             break;
-          case IrGep gep when ReferenceEquals(gep.BasePtr, value):
+          case IrGep gep when ReferenceEquals(gep.BasePtr, value) && !ReferenceEquals(gep.ByteOffset, value):
           case IrCast { Op: IrCastOp.BitCast } cast when ReferenceEquals(cast.Value, value)
                                                        && cast.Type.IsPointer:
-            readers.Add(user);
-            if (!CollectReaders(user, free, true, readers))
+            if (readers.Add(user) && !CollectReaders(user, free, true, readers))
               return false;
             break;
           default:
