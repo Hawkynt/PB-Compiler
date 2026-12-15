@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — two-level affine direction analysis, acyclic multi-block bodies and closed integer reductions; deeper nests remain |
+| **Status** | 🟡 Partial — two-level affine direction analysis, acyclic multi-block bodies, closed reductions and target-aware locality; deeper nests remain |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LoopInterchange.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopInterchangeTests.cs` |
@@ -52,7 +52,7 @@ when the dependence facts permit it.
   instruction whose ordering may expose a trap or side effect outside the
   memory model;
 - body-produced SSA values do not escape the nest, except through a proven
-  closed reduction.
+  closed reduction or last-value carrier.
 
 The CFG does **not** need to be cloned. A perfect canonical nest already has the
 same block topology after interchange. The pass keeps the blocks and body in
@@ -114,8 +114,19 @@ byte displacement produced by advancing the current inner counter with the
 one produced by advancing the current outer counter. Interchange happens only
 when the summed proposed inner displacement is strictly smaller.
 
-That makes the optimization target-independent and prevents a second swap on
-the next pass-manager fixpoint iteration.
+Targetless callers retain the byte-displacement comparison. When a target
+cost model is available, O0174 prices each access using representative cache
+line widths and the explicitly available packed vector width. A stride at or
+beyond a line consumes a line per access in this locality estimate; adjacent
+elements gain a vector-lane discount only when a packed width is supplied.
+This is a heuristic, not a cache simulator or a promise to vectorize. Both
+orders are compared with the same model, and ties decline, so the next
+fixpoint iteration cannot swap back.
+
+Given equally costly cache-line-strided accesses, a cached target declines
+an interchange even when one raw byte stride is smaller. Given the same
+addresses without a target model, the previous strict stride comparison
+still applies.
 
 ### Post-loop counters
 
@@ -139,7 +150,14 @@ semantics, for which these operations are associative and commutative.
 The accumulator phis stay in their control positions when the counters swap:
 they still fold exactly the same set of terms. Floating-point reductions,
 subtraction, observable intermediate values, and other carried SSA state
-decline. Given a closed integer sum alongside a profitable memory walk,
+decline. A last-value carrier with the same outer/inner phi topology may instead
+replace its inner accumulator unconditionally on each iteration. If no
+intermediate value has a user, the final tuple of a nonempty rectangle is
+identical in both loop orders, so the final value is preserved. Control tests
+and increments themselves must have no users other than their own branch or
+counter phi.
+
+Given a closed integer sum alongside a profitable memory walk,
 interchange preserves the reduction's final SSA result and rewires its term
 to the swapped counter; given an order-sensitive recurrence it declines.
 
@@ -162,8 +180,7 @@ contain storage not originating from a BASIC array.
 - Support deeper perfect nests and selected imperfect nests.
 - Preserve general LCSSA values and other proven reductions beyond the closed
   wrapping integer pattern.
-- Combine the legality result with [O0174](O0174-target-cost-models.md) for
-  cache-line/vector-width-aware profitability rather than byte stride alone.
+- Refine the cache and vector locality estimates with measured costs.
 
 ## References / design basis
 
