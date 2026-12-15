@@ -239,6 +239,84 @@ public sealed class CBackendTests {
     }
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void ParallelScan_GivenUnevenChunksAndNonzeroSeed_ThenEveryPrefixMatchesSerial(bool openMp) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var work = Directory.CreateTempSubdirectory("pbc-c-scan-").FullName;
+    try {
+      var source = Path.Combine(work, "scan.c");
+      var executable = Path.Combine(work, "scan.exe");
+      var flags = openMp ? "-fopenmp" : "";
+      if (openMp) {
+        File.WriteAllText(source, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+        var probe = Run(_cc!, $"-std=c99 {flags} -o \"{executable}\" \"{source}\"", work, null);
+        Assume.That(probe.ExitCode, Is.Zero, "host C compiler lacks OpenMP: " + probe.Output);
+      }
+
+      File.WriteAllText(source, """
+        #include <stdint.h>
+        #ifdef _OPENMP
+        #include <omp.h>
+        #endif
+
+        extern int32_t rt_parallel_should_run(int64_t);
+        extern void rt_parallel_scan(void *, void *, int64_t, int32_t, int32_t);
+        enum { trips = 1025 };
+
+        static uint64_t serial(int op, uint64_t prefix, uint64_t value) {
+          if (op == 0) return prefix + value;
+          if (op == 1) return prefix * value;
+          if (op == 2) return prefix & value;
+          if (op == 3) return prefix | value;
+          return prefix ^ value;
+        }
+
+        #define CHECK(T) do { \
+          T input[trips + 2], output[trips + 2]; \
+          for (int i = 0; i < trips + 2; ++i) input[i] = (T)(UINT64_MAX - 2 * (uint64_t)i); \
+          for (int op = 0; op < 5; ++op) { \
+            T seed = (T)(UINT64_MAX - 6), expected = seed; \
+            output[0] = seed; output[trips + 1] = (T)123; \
+            rt_parallel_scan(input + 2, output + 1, trips, sizeof(T), op); \
+            for (int i = 0; i < trips; ++i) { \
+              expected = (T)serial(op, expected, input[i + 2]); \
+              if (output[i + 1] != expected) return 1; \
+            } \
+            if (output[0] != seed || output[trips + 1] != (T)123) return 2; \
+          } \
+        } while (0)
+
+        int main(void) {
+        #ifdef _OPENMP
+          omp_set_dynamic(0);
+          omp_set_num_threads(3);
+          if (!rt_parallel_should_run(trips)) return 3;
+          omp_set_num_threads(1);
+          if (rt_parallel_should_run(trips)) return 4;
+          omp_set_num_threads(3);
+        #else
+          if (rt_parallel_should_run(trips)) return 5;
+        #endif
+          if (rt_parallel_should_run(1023)) return 6;
+          CHECK(uint8_t);
+          CHECK(uint16_t);
+          CHECK(uint32_t);
+          CHECK(uint64_t);
+          return 0;
+        }
+        """);
+      var runtime = Path.Combine(_repoRoot, "runtime", "pbc_parallel.c");
+      var build = Run(_cc!, $"-std=c99 -O2 {flags} -o \"{executable}\" \"{source}\" \"{runtime}\"",
+        work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(executable, "", work, null);
+      Assert.That(run.ExitCode, Is.Zero, run.Output);
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   private static SemanticModel Bind(string path) {
     var name = Path.GetFileName(path);
     var text = File.ReadAllText(path);
