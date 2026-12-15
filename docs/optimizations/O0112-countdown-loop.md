@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned — the IR counts every FOR up; the counting-only loop that ran down to zero with `DEC`/`JNZ` went with the direct emitter |
-| **Stage** | — |
-| **Verified by** | none: `OptimizerTests.Emit_GivenCountOnlyFor_*` only checks that no `CMP SI` appears, which any register allocation satisfies |
-| **Source** | — |
+| **Status** | ✅ Implemented — proven fixed-trip signed INTEGER countdown in optimized x86 selection |
+| **Stage** | x86 instruction selection |
+| **Verified by** | [`CountdownLoopTests`](../../PowerBasic.Compiler.Tests/Backend/CountdownLoopTests.cs), [`COUNTDOWN.BAS`](../../tests/diff/COUNTDOWN.BAS) via `scripts/run-diff-tests.sh` |
+| **Source** | [`InstructionSelector.Countdown.cs`](../../PowerBasic.Compiler/Backend/InstructionSelector.Countdown.cs) and [`InstructionSelector.cs`](../../PowerBasic.Compiler/Backend/InstructionSelector.cs) |
 | **Related** | [O0005](O0005-register-residency.md), [O0111](O0111-redundant-induction-variables.md), [O0113](O0113-loop-bounds-hoisted.md) |
 
 ## The idea
@@ -24,7 +24,7 @@ FOR i% = 1 TO 100
 NEXT
 ```
 
-## Today
+## Before
 
 ```asm
     mov     si, 0001h
@@ -38,7 +38,7 @@ Done:
     mov     [i], si
 ```
 
-## Planned
+## After
 
 ```asm
     mov     cx, 0064h
