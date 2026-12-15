@@ -24,7 +24,7 @@ A small, target-independent first-class type lattice (`IrType`):
 | Kind  | Spelling                        | Notes                                        |
 |-------|---------------------------------|----------------------------------------------|
 | Void  | `void`                          | stores, void calls, `ret void`               |
-| Int   | `i1 i8 i16 i32 i64` / `u8 u16 u32 u64` | width in bits **and** signedness      |
+| Int   | `i1 i8 i16 i32 i64 i128 i256 i512` / unsigned equivalents | width in bits **and** signedness      |
 | Float | `f32 f64 f80` / `mbf32 mbf64`   | IEEE / x87 extended, or Microsoft Binary Format |
 | Ptr   | `ptr` / `ptr addrspace(n)`      | opaque; pointee travels on the mem op        |
 
@@ -32,6 +32,43 @@ PB scalar types map directly (`IrTypeMapper`): INTEGER→`i16` and WORD→`u16`,
 LONG→`i32` and DWORD→`u32`, QUAD→`i64` and QWORD→`u64`, BYTE→`u8` and SBYTE→`i8`,
 SINGLE/DOUBLE/EXT→`f32/f64/f80`. Non-scalars (strings, UDTs, dynamic arrays) are
 not yet mapped.
+
+### Wide integers and fixed vectors (#610)
+
+**Must:** given a 64-, 128-, 256- or 512-bit integer SSA value, its type retains
+width and signedness. A literal wider than 64 bits retains its complete unsigned
+bit pattern (modulo 2^width), not just its low machine word. Existing narrow
+constants keep their representation.
+
+**Must:** given a fixed vector with integer lanes of 8/16/32/64 bits or IEEE
+binary32/binary64 lanes and total width 64/128/256/512 bits, constructing it
+retains the lane type and count. Shape and lane encoding determine storage
+compatibility; integer lane signedness is interpretation only. Reject invalid
+shapes, nested vectors, pointers and MBF lanes. Vectors are not scalars.
+
+**Must:** given two storage-compatible vectors, a binary instruction performs
+the existing opcode independently on each lane, including wrapping integer
+arithmetic and bitwise operations. Floating opcodes require IEEE float lanes;
+integer opcodes require integer lanes. Scalar comparisons do not accept vector
+operands (a lane-mask comparison is a separate operation). Vector types and wide
+literals survive printing and IR unit round-trips.
+
+**Should:** LLVM emission renders fixed-length vectors and arbitrary-width
+integer literals directly, following the [LLVM Language Reference](https://llvm.org/docs/LangRef.html).
+Until a native selector or scalar legalization supports a shape, it must decline
+rather than silently narrow it. Existing scalar-only optimization passes must
+not transform a function/module carrying unsupported extended values.
+
+**Should:** legalize wide scalar operations to the existing portable word
+helpers and vectors to scalar lanes or target-specific SIMD operations at the
+backend boundary; select native instructions only when the target permits them.
+Preserve existing 64-bit support and unsigned 32-bit divide/remainder.
+
+**Could:** add lane extraction/insertion, lane-mask comparisons and shuffle
+operations as consumers require them.
+
+**Won't:** introduce new BASIC syntax, external dependencies or change the
+existing public ABI in this work.
 
 ### Address spaces
 
