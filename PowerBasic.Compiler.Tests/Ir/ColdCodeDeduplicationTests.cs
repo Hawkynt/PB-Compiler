@@ -6,14 +6,15 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class ColdCodeDeduplicationTests {
 
-  [TestCase(6, 6, 1)]
-  [TestCase(9, 9, 1)]
-  [TestCase(6, 9, 0)]
+  [TestCase(6, 6, 1, false)]
+  [TestCase(9, 9, 1, false)]
+  [TestCase(6, 9, 0, false)]
+  [TestCase(6, 6, 0, true)]
   public void Run_GivenTwoErrorStubs_WhenCompared_ThenOnlyIdenticalErrorsShareCode(
-      int firstCode, int secondCode, int expected) {
+      int firstCode, int secondCode, int expected, bool hasErrorHandler) {
     var a = new IrArgument(IrType.I1, 0, "a");
     var b = new IrArgument(IrType.I1, 1, "b");
-    var fn = new IrFunction("f", IrType.Void, [a, b]);
+    var fn = new IrFunction("f", IrType.Void, [a, b]) { HasErrorHandler = hasErrorHandler };
     var error = new IrFunction("rt_error", IrType.Void, [new IrArgument(IrType.I32, 0)]);
     var entry = fn.CreateBlock("entry");
     var first = fn.CreateBlock("first");
@@ -65,14 +66,6 @@ public sealed class ColdCodeDeduplicationTests {
       Assert.That(fn.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(2 - expected));
       Assert.That(IrVerifier.Verify(fn), Is.Empty);
     });
-  }
-
-  [Test]
-  public void Run_GivenHiddenErrorControlFlow_WhenCompared_ThenNoBlocksAreChanged() {
-    var fn = new IrFunction("f", IrType.Void, []) { HasErrorHandler = true };
-    var entry = fn.CreateBlock("entry");
-    new IrBuilder(entry).Ret();
-    Assert.That(ColdCodeDeduplication.Run(fn), Is.Zero);
   }
 
   [TestCase(false)]
