@@ -7,12 +7,15 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class StringSearchRecognitionTests {
 
-  [TestCase(false)]
-  [TestCase(true)]
-  public void SortedStringSearch_GivenBorrowedViews_ThenTheTreePreservesResultsAndLifetime(bool tableFirst) {
+  [TestCase(false, false)]
+  [TestCase(true, false)]
+  [TestCase(false, true)]
+  [TestCase(true, true)]
+  public void SortedStringSearch_GivenBorrowedViews_ThenTheTreePreservesResultsAndLifetime(
+      bool tableFirst, bool equalityOnly) {
     byte[] data = [1, 255, 2, 0, 3, 255, 4, 0, 127, 0, 128, 0, 254, 1, 255, 0];
     var module = new IrModule("strings");
-    var fn = BuildSearch(module, data, tableFirst, false);
+    var fn = BuildSearch(module, data, tableFirst, false, equalityOnly);
     var calls = fn.AllInstructions.OfType<IrCall>().ToArray();
     var allocation = calls.Single(call => ((IrFunction)call.Callee).Name == "rt_str_const");
     var release = calls.Single(call => ((IrFunction)call.Callee).Name == "rt_str_free");
@@ -51,13 +54,14 @@ public sealed class StringSearchRecognitionTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
-  private static IrFunction BuildSearch(IrModule module, byte[] data, bool tableFirst, bool escape) {
+  private static IrFunction BuildSearch(IrModule module, byte[] data, bool tableFirst, bool escape,
+      bool equalityOnly = false) {
     var literal = module.AddGlobal(new IrGlobalVariable("literal", IrType.U8) {
       Bytes = data, Count = data.Length, IsZeroInitialized = false,
     });
     var allocate = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
       [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
-    var compare = module.AddFunction(new IrFunction("rt_str_compare_view", IrType.I32,
+    var compare = module.AddFunction(new IrFunction(equalityOnly ? "rt_str_compare_eq_view" : "rt_str_compare_view", IrType.I32,
       [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1), new IrArgument(IrType.I32, 2),
        new IrArgument(IrType.Ptr, 3), new IrArgument(IrType.I32, 4), new IrArgument(IrType.I32, 5)]));
     var free = module.AddFunction(new IrFunction("rt_str_free", IrType.Void, [new IrArgument(IrType.Ptr, 0)]));
@@ -114,6 +118,7 @@ public sealed class StringSearchRecognitionTests {
           block = branch.Target;
           break;
         case IrCondBr { Condition: IrCmp { Lhs: IrCall call } cmp } branch:
+          Assert.That(((IrFunction)call.Callee).Name, Is.EqualTo("rt_str_compare_view"));
           var start = (int)((IrConstantInt)call.GetOperand(5)).Value;
           var order = key.AsSpan().SequenceCompareTo(data.AsSpan(start - 1, 2));
           var takeTrue = cmp.Pred switch {
