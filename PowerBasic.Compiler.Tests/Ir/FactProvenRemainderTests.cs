@@ -93,4 +93,43 @@ public sealed class FactProvenRemainderTests {
       Assert.That(IrVerifier.Verify(function), Is.Empty);
     });
   }
+
+  [TestCase(true, -2)]
+  [TestCase(false, null)]
+  public void Fold_GivenNonzeroResidue_WhenDividendSignIsKnownOrUnknown_ThenRespectsSignedRemainder(
+      bool negative, int? expected) {
+    var type = IrType.I16;
+    var x = new IrArgument(IrType.I8, 0, "x");
+    var function = new IrFunction("f", type, [x]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var extended = builder.SExt(x, type);
+    IrValue factor = negative
+      ? builder.Binary(IrBinaryOp.Sub, new IrConstantInt(type, -256), extended)
+      : extended;
+    var product = builder.Binary(IrBinaryOp.Mul, factor, new IrConstantInt(type, 10));
+    var dividend = builder.Binary(IrBinaryOp.Sub, product, new IrConstantInt(type, 2));
+    var remainder = builder.Binary(IrBinaryOp.SRem, dividend, new IrConstantInt(type, 5));
+    var ret = builder.Ret(remainder);
+
+    KnownBitsSimplify.Run(function);
+
+    if (expected is { } result)
+      Assert.That(ret.Value, Is.TypeOf<IrConstantInt>().With.Property("Value").EqualTo((long)result));
+    else
+      Assert.That(ret.Value, Is.SameAs(remainder));
+  }
+
+  [Test]
+  public void Fold_GivenWrappingMultipleOfPowerOfTwo_ThenRemainderIsZero() {
+    var type = IrType.I16;
+    var x = new IrArgument(type, 0, "x");
+    var function = new IrFunction("f", type, [x]);
+    var builder = new IrBuilder(function.CreateBlock("entry"));
+    var product = builder.Binary(IrBinaryOp.Mul, x, new IrConstantInt(type, 12));
+    var ret = builder.Ret(builder.Binary(IrBinaryOp.SRem, product, new IrConstantInt(type, 4)));
+
+    KnownBitsSimplify.Run(function);
+
+    Assert.That(ret.Value, Is.TypeOf<IrConstantInt>().With.Property("Value").EqualTo(0L));
+  }
 }
