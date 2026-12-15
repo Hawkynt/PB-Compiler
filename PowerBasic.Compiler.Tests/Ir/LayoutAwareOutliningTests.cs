@@ -67,6 +67,41 @@ public sealed class LayoutAwareOutliningTests {
       Is.Zero, "the original span extends beyond the representable byte address");
   }
 
+  [Test]
+  public void Run_GivenTwoCandidates_WhenFirstIsExtracted_ThenSecondSeesUpdatedFunction() {
+    var (module, function, cold, x) = CreateCandidate();
+    var sink = module.FindFunction("sink")!;
+    var hot = function.Blocks.Single(block => block.Name == "hot");
+    var second = function.CreateBlock("second.cold");
+    var exit = function.CreateBlock("exit");
+    hot.Terminator!.EraseFromParent();
+    var cmp = hot.Append(new IrCmp(IrCmpPred.Eq, x, new IrConstantInt(x.Type, 0)));
+    hot.Append(new IrCondBr(cmp, second, exit));
+    second.Append(new IrCall(IrType.Void, sink, [x]));
+    second.Append(new IrCall(IrType.Void, sink, [x]));
+    second.Append(new IrRet());
+    exit.Append(new IrRet());
+
+    var predictions = 0;
+    var count = LayoutAwareOutlining.Run(module, 32, (caller, blocks, _) => {
+      ++predictions;
+      Assert.That(caller, Is.SameAs(function));
+      if (ReferenceEquals(blocks[0], cold))
+        return new IrOutlineLayout(new IrCodeSpan(0, 40), new IrCodeSpan(0, 32));
+
+      Assert.That(blocks[0], Is.SameAs(second));
+      Assert.That(cold.Instructions, Has.Count.EqualTo(2), "the first extraction must already be visible");
+      return new IrOutlineLayout(new IrCodeSpan(0, 32), new IrCodeSpan(0, 24));
+    });
+
+    Assert.Multiple(() => {
+      Assert.That(predictions, Is.EqualTo(2));
+      Assert.That(count, Is.EqualTo(1));
+      Assert.That(second.Instructions, Has.Count.EqualTo(3));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+  }
+
   private static (IrModule Module, IrFunction Function, IrBasicBlock Cold, IrArgument Argument)
       CreateCandidate(int sentinel = 0) {
     var module = new IrModule("T");
