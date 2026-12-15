@@ -1,5 +1,7 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -88,6 +90,37 @@ public sealed class ParallelLoopCollapseTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
     Assert.That(CEmitter.Emit(module), Does.Contain("rt_parallel_for("));
     Assert.That(LlvmEmitter.Emit(module), Does.Contain("@rt_parallel_for"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void LoweredSharedArrayNest_GivenHostedOptIn_ThenSchedulesCombinedTrips(bool optimize) {
+    const string source = """
+      DIM SHARED A%(0 TO 31, 0 TO 31)
+      DIM I%, J%
+      FOR I% = 0 TO 31
+        FOR J% = 0 TO 31
+          A%(I%, J%) = I%
+        NEXT J%
+      NEXT I%
+      CALL Show
+      END
+      SUB Show
+        PRINT A%(31, 31)
+      END SUB
+      """;
+    var dialect = Dialect.Qb45;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var module = IrLowering.TryLowerModule(model, out var why);
+    Assert.That(module, Is.Not.Null, why);
+
+    IrMiddleEndPipeline.RunHostedModule(module!, optimize, parallelLoops: true);
+
+    Assert.That(IrVerifier.Verify(module!), Is.Empty);
+    Assert.That(module!.FindFunction("rt_parallel_for"), Is.Not.Null);
+    Assert.That(module.Functions.Any(function => function.Name.StartsWith("pb_parallel_body_",
+      StringComparison.Ordinal)), Is.True);
   }
 
   [TestCase(31, 32, false, false)]
