@@ -23,6 +23,7 @@ public sealed class ReductionTreeBalancingTests {
     Assert.That(ReductionTreeBalancing.Run(fn, _speed), Is.EqualTo(1));
     var balanced = ret.GetOperand(0);
     Assert.Multiple(() => {
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
       Assert.That(Depth(balanced, op), Is.EqualTo(depth));
       Assert.That(Leaves(balanced, op), Is.EqualTo(fn.Parameters));
       Assert.That(fn.AllInstructions.OfType<IrBinary>().Count(), Is.EqualTo(count - 1));
@@ -73,6 +74,35 @@ public sealed class ReductionTreeBalancingTests {
     ReductionTreeBalancing.Run(fn, _speed);
     Assert.That(shared.Parent, Is.Not.Null);
     Assert.That(shared.Users.Count, Is.GreaterThanOrEqualTo(2));
+  }
+
+  [TestCase(IrBinaryOp.Add)]
+  [TestCase(IrBinaryOp.Mul)]
+  public void Chain_GivenWrappingOperands_ThenBalancedResultMatchesSerialOracle(IrBinaryOp op) {
+    var (fn, root) = Chain(IrType.I16, op, 8);
+    short[] values = [32767, 2, -32768, 3, 5, -7, 11, 13];
+    var expected = Evaluate(root, values);
+    Assert.That(ReductionTreeBalancing.Run(fn, _speed), Is.EqualTo(1));
+    Assert.That(Evaluate(fn.AllInstructions.OfType<IrRet>().Single().GetOperand(0), values),
+      Is.EqualTo(expected));
+  }
+
+  [Test]
+  public void Chain_GivenExplicitErrorPath_ThenOriginalTreeSurvives() {
+    var (fn, root) = Chain(IrType.I16, IrBinaryOp.Add, 8);
+    var error = new IrFunction("rt_error", IrType.Void, [new IrArgument(IrType.I32, 0)]);
+    var ret = fn.AllInstructions.OfType<IrRet>().Single();
+    root.Parent!.InsertBefore(new IrCall(IrType.Void, error, [new IrConstantInt(IrType.I32, 6)]), ret);
+    Assert.That(ReductionTreeBalancing.Run(fn, _speed), Is.Zero);
+  }
+
+  private static short Evaluate(IrValue value, short[] inputs) {
+    if (value is IrArgument arg)
+      return inputs[arg.Index];
+    var binary = (IrBinary)value;
+    var left = Evaluate(binary.Lhs, inputs);
+    var right = Evaluate(binary.Rhs, inputs);
+    return unchecked((short)(binary.Op == IrBinaryOp.Add ? left + right : left * right));
   }
 
   private static (IrFunction Fn, IrBinary Root) Chain(IrType type, IrBinaryOp op, int count) {
