@@ -89,4 +89,64 @@ public sealed class PartialEvaluationTests {
     calls[^1].SetOperand(1, Const(1));
     Assert.That(PartialEvaluation.Run(module), Is.Zero);
   }
+
+  [Test]
+  public void Calls_GivenEquivalentIntegerPatterns_ThenTheyShareOneResidual() {
+    var (module, source, calls) = Program(-1, 65535);
+    Assert.That(PartialEvaluation.Run(module), Is.EqualTo(1));
+    Assert.That(calls[0].Callee, Is.Not.SameAs(source));
+    Assert.That(calls[1].Callee, Is.SameAs(calls[0].Callee));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Calls_GivenDistinctFloatingZeros_ThenTheirBindingsAreNotMerged() {
+    var module = new IrModule("t") { OwnsProcedureAbi = true };
+    var mode = new IrArgument(IrType.F32, 0, "mode");
+    var value = new IrArgument(IrType.I16, 1, "value");
+    var source = module.AddFunction(new IrFunction("f", IrType.F32, [mode, value]));
+    source.CreateBlock("entry").Append(new IrRet(mode));
+    var outside = new IrArgument(IrType.I16, 0, "outside");
+    var main = module.AddFunction(new IrFunction("main", IrType.Void, [outside]));
+    var entry = main.CreateBlock("entry");
+    var positive = entry.Append(new IrCall(IrType.F32, source, [new IrConstantFloat(IrType.F32, 0.0), outside]));
+    var negative = entry.Append(new IrCall(IrType.F32, source, [new IrConstantFloat(IrType.F32, -0.0), outside]));
+    entry.Append(new IrRet());
+
+    Assert.That(PartialEvaluation.Run(module), Is.EqualTo(2));
+    Assert.That(positive.Callee, Is.Not.SameAs(negative.Callee));
+    var positiveValue = (IrConstantFloat)((IrRet)((IrFunction)positive.Callee).Entry!.Terminator!).Value!;
+    var negativeValue = (IrConstantFloat)((IrRet)((IrFunction)negative.Callee).Entry!.Terminator!).Value!;
+    Assert.That(positiveValue.SameBits(negativeValue), Is.False);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Calls_GivenARecursiveEdge_ThenTheCopyCallsTheGeneralDefinition() {
+    var (module, source, calls) = Program(1);
+    source.Entry!.InsertAt(0, new IrCall(IrType.I16, source, [Const(0), source.Parameters[1]]));
+    Assert.That(PartialEvaluation.Run(module), Is.EqualTo(1));
+    var residual = (IrFunction)calls[0].Callee;
+    Assert.That(residual.AllInstructions.OfType<IrCall>().Single().Callee, Is.SameAs(source));
+    Assert.That(PartialEvaluation.Run(module), Is.Zero);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Calls_GivenAnOversizedBody_ThenTheModuleBudgetDeclinesIt() {
+    var (module, source, calls) = Program(1);
+    for (var i = 0; i < 1024; ++i)
+      source.Entry!.InsertAt(0, new IrBinary(IrBinaryOp.Add, source.Parameters[0], Const(i)));
+
+    Assert.That(PartialEvaluation.Run(module), Is.Zero);
+    Assert.That(calls[0].Callee, Is.SameAs(source));
+  }
+
+  [Test]
+  public void Calls_GivenAMismatchedActualType_ThenTheProcedureIsNotSpecialized() {
+    var (module, source, calls) = Program(1, 2);
+    calls[1].SetOperand(1, new IrConstantInt(IrType.I32, 2));
+    Assert.That(PartialEvaluation.Run(module), Is.Zero);
+    Assert.That(calls.All(call => ReferenceEquals(call.Callee, source)), Is.True);
+  }
 }
