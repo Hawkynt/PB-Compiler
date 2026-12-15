@@ -151,19 +151,17 @@ public sealed class TaskGraphExtractionTests {
     Assert.That(LlvmEmitter.Emit(module), Does.Contain("@rt_parallel_for("));
   }
 
-  [TestCase(2, true)]
-  [TestCase(1, false)]
-  [TestCase(4, false)]
-  [TestCase(-1, false)]
-  public void ByRefRanges_GivenKnownActuals_ThenOnlyDisjointInBoundsRangesAreBatched(int secondIndex, bool expected) {
+  internal static (IrModule Module, IrFunction Main, IrFunction Worker, IrGlobalVariable Data) CreateByRef(
+      int secondIndex = 2) {
     var module = new IrModule("byref-tasks");
     var data = module.AddGlobal(new IrGlobalVariable("data", IrType.I16) { Count = 5 });
     var pointer = new IrArgument(IrType.Ptr, 0);
     var worker = module.AddFunction(new IrFunction("worker", IrType.Void, [pointer]) { NoInline = true });
     var body = new IrBuilder(worker.CreateBlock("entry"));
-    var value = new IrConstantInt(IrType.I16, 7);
-    body.Store(value, pointer);
-    body.Store(value, body.Gep(pointer, new IrConstantInt(IrType.I16, 1), IrType.I16));
+    var value = new IrConstantInt(IrType.I16, 1);
+    var next = body.Gep(pointer, new IrConstantInt(IrType.I16, 1), IrType.I16);
+    body.Store(body.Add(body.Load(IrType.I16, pointer), value), pointer);
+    body.Store(body.Add(body.Load(IrType.I16, next), value), next);
     body.Ret();
     var main = module.AddFunction(new IrFunction("main", IrType.Void));
     var caller = new IrBuilder(main.CreateBlock("entry"));
@@ -171,7 +169,15 @@ public sealed class TaskGraphExtractionTests {
     var second = caller.Gep(data, new IrConstantInt(IrType.I16, secondIndex), IrType.I16);
     caller.Call(IrType.Void, worker, second);
     caller.Ret();
+    return (module, main, worker, data);
+  }
 
+  [TestCase(2, true)]
+  [TestCase(1, false)]
+  [TestCase(4, false)]
+  [TestCase(-1, false)]
+  public void ByRefRanges_GivenKnownActuals_ThenOnlyDisjointInBoundsRangesAreBatched(int secondIndex, bool expected) {
+    var (module, main, worker, data) = CreateByRef(secondIndex);
     Assert.That(TaskGraphExtraction.Run(module), Is.EqualTo(expected ? 1 : 0));
     Assert.That(IrVerifier.Verify(module), Is.Empty);
     if (!expected)
