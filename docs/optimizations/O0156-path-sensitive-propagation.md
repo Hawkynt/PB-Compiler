@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded incoming-edge propagation and guard versioning; full dialect oracle validation pending |
-| **Source** | `Ir/Analysis/IrRangeAnalysis.cs`, `Ir/Passes/BasicBlockVersioning.cs` |
-| **Tests** | `PathSensitivePropagationTests`, `BackendDialectDifferentialTests` |
+| **Status** | 🟡 Partial — bounded path queries, consensus folding and guard versioning; execution/oracle validation pending |
+| **Source** | `Ir/Analysis/IrRangeAnalysis.cs`, `Ir/Passes/BasicBlockVersioning.cs`, `Ir/Passes/RangeCheckElim.cs` |
+| **Tests** | `PathSensitivePropagationTests`, `BackendDialectDifferentialTests`, `tests/diff/**/PATHPROP.BAS` |
 | **Stage** | SSA mid-end |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0045](O0045-ir-correlated-value-propagation.md), [O0107](O0107-branch-folding-through-phi.md) |
 
@@ -34,8 +34,23 @@ The shared range solver still computes the joined `[5,100]` interval. At a
 versionable reconvergence, a separate memoized query resolves the phi to 5
 on one edge and 100 on the other. The existing versioner materializes the
 proven comparison result in each copy and ordinary CFG cleanup folds the
-constant branch. Unknown contexts keep the original join. The existing
-widened fixpoint remains the fallback for cyclic or out-of-budget regions.
+constant branch. Unknown contexts keep the original join.
+
+When every retained predecessor context proves the same result, rangefold
+can replace the comparison directly without cloning anything. Each path
+resolves all its phi inputs consistently, evaluates bounded integer arithmetic,
+and refines values using constant predicates on its selected edges. Separate
+states are memoized per query, not cached in the global value lattice. A
+backward walk stops before a reverse-postorder back edge and uses the
+existing widened interval state at that boundary, so local diamonds within a
+loop can benefit without unrolling or treating a loop-carried phi as constant.
+An exhausted context or expression budget abandons the proof.
+
+The native-dialect execution fixture compares optimizer modes, and the
+PATHPROP programs exercise both branch outcomes and a correlated arithmetic
+check in the staged vintage oracle batteries. PB36 uses the PB35 oracle;
+no separate PB32 oracle is staged. Full oracle comparison still requires the
+repository's full validation tier.
 
 ## Specification
 
@@ -61,7 +76,7 @@ do not enumerate iterations or carry path-local facts across a back edge.
 
 **Must:** when a comparison has the same proven result on all retained paths,
 fold it directly via rangefold without cloning. Walk backwards through at most
-four complete predecessor contexts and sixteen blocks per context; retain the
+four predecessor contexts and sixteen blocks per context; retain the
 correlation of every selected phi edge across successive merges. Refine scalar
 integer ranges with constant comparisons on the selected conditional edges,
 using the same signedness guards as the ordinary interval domain. If the context
