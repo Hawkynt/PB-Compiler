@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -130,6 +131,48 @@ public sealed class WorkingSetMinimizationTests {
       Assert.That(candidate.Code, Is.EqualTo(baseline.Code));
       Assert.That(candidate.Fragments.Single(fragment => fragment.Function == "Tail").Offset, Is.EqualTo(4098u));
     });
+  }
+
+  [Test]
+  public void Execute_GivenProfiledNearCallAcrossColdRegion_ThenOutputMatchesUnprofiledExecutable() {
+    var unit = ScatteredUnit(4096);
+    unit.Code[0] = 0x42; // INC DX: observable effect of the entry block.
+    var main = new PbuFile {
+      Name = "MAIN",
+      Code = [
+        0xBA, 0x41, 0x00, // MOV DX,'A'
+        0xE8, 0, 0,       // CALL Work (linker fixup)
+        0xB4, 0x02, 0xCD, 0x21, // DOS character output
+        0xB8, 0, 0x4C, 0xCD, 0x21, // terminate successfully
+      ],
+    };
+    main.Imports.Add(new("Work", 0));
+    main.Fixups.Add(new(4, PbuFixupKind.ImportCall, 0));
+    var profile = new PostLinkProfile();
+    profile.AddBlockCount(new("Work", 0), 1);
+    profile.AddBlockCount(new("Work", 2), 1);
+    var linker = new Linker();
+    linker.AddUnit(unit);
+    var baseline = linker.Link(main);
+    linker.UsePostLinkProfile(profile);
+    var packed = linker.Link(main);
+
+    var reference = Execute(baseline);
+    var optimized = Execute(packed);
+    Assert.Multiple(() => {
+      Assert.That(reference.Output, Is.EqualTo("B"));
+      Assert.That(optimized.Output, Is.EqualTo(reference.Output));
+      Assert.That(optimized.ExitCode, Is.EqualTo(reference.ExitCode).And.EqualTo(0));
+      Assert.That(PostLinkWorkingSet.Measure(packed.Fragments, profile).PagesTouched,
+        Is.LessThan(PostLinkWorkingSet.Measure(baseline.Fragments, profile).PagesTouched));
+    });
+  }
+
+  private static Cpu8086 Execute(LinkedImage image) {
+    var writer = new MzExeWriter([.. image.Code, .. image.Data]);
+    writer.AddRelocations(image.SegmentRelocationSites);
+    writer.SetStackAfterImage(256);
+    return Cpu8086.Run(writer.ToArray());
   }
 
   private static LinkedImage Link(PbuFile unit, int mainLength, PostLinkProfile? profile) {
