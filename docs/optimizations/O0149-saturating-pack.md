@@ -52,10 +52,19 @@ words using XMM registers. Wider targets currently use the SSE2 kernel
 because wider VPACK instructions interleave independent 128-bit lanes.
 A scalar tail handles any remaining elements; MMX exits with EMMS.
 
-The dedicated saturating add/sub idioms are not selected separately:
-wrapping word arithmetic before a clamp is not generally equivalent.
+A same-signedness BYTE or SBYTE source widened to INTEGER can instead
+use one vector load, one packed saturating add/sub and one vector store.
+For unsigned input the bias magnitude must fit in 0..255; for signed
+input the add/sub operand must fit in -128..127. For example, signed
+addition by 128 can use PSUBSB with -128. Both kernels use a scalar
+tail with the same signedness and arithmetic. A word source still uses
+wrapping PADDW followed by PACK; substituting saturation for its wrapping
+add would change the result at the signed-word limits.
+
 The recognizer falls back to the original loop when it cannot prove
-the exact clamp, memory layout or control flow.
+the exact clamp, memory layout, representable byte bias or control flow.
+PowerBASIC relational SELECT CASE arms spell `CASE > 255` and
+`CASE < 0` (without IS).
 
 ## Acceptance specification
 
