@@ -57,7 +57,7 @@ doc opens with:
   is owned by `IIrCallCostModel`/`TargetCost`. Targetless callers use
   `IrDefaultCallCostModel`, which deliberately preserves that same threshold.
 
-Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
+Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`, `PartialUnrollFactor`,
 `PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties
 feed the reciprocal query internally rather than being second pass-level policy
@@ -65,8 +65,8 @@ entry points. Other answers below remain ready for their planned consumers.
 
 Read the "backs O00xx" lines above as *what each answer is for*, not as wiring that
 necessarily exists — the passes they name (O0058's sub-register packing, O0109's
-fusion placement, the branchless halves of O0094/O0108/O0248, the partial-unroll
-factor of O0129) bring their own consumer when they land. The model is not the
+fusion placement and the branchless halves of O0094/O0108/O0248) bring their
+own consumer when they land. The model is not the
 blocker it is sometimes taken for: it is built, tested (`TargetCostTests`) and
 ready.
 
@@ -79,7 +79,9 @@ replaces on every tier. An idiom that wins everywhere needs no cost question.
 - `PreferLoopInstruction` — avoids the microcoded `LOOP` from the 486 up unless
   size-bound.
 - `UnrollFactor(trip, bodyBytes)` — scales with the tier, clamps to the fetch
-  window, and prefers a factor dividing the trip count. Backs O0129.
+  window, and prefers a factor dividing the trip count. The scalar
+  `PartialUnrollFactor(trip, bodyBytes, liveValues, latencyCycles)` query adds
+  pressure and latency limits and returns only powers of two for O0129's mask.
 - `AlignHotLoops` — the 16-byte hot-loop pad asks the model (speed objective on a
   486+) instead of hard-coding `OptimizeSpeed && (Cpu486 || Cpu586)`.
 

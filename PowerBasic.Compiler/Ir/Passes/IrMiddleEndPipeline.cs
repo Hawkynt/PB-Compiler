@@ -185,7 +185,6 @@ public static class IrMiddleEndPipeline {
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
           narrowProvenWords: minimumIntegerStorageBits <= 16,
-          optimizeForSize: optimizeForSize,
           targetCost: targetCost)
       : () => Legalize(recoverIntegerArithmetic);
 

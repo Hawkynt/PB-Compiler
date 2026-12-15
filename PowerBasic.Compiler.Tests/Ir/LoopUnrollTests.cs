@@ -413,6 +413,42 @@ public sealed class LoopUnrollTests {
     Assert.That(IrVerifier.Verify(main), Is.Empty);
   }
 
+  [TestCase(CpuTier.I8086, true)]
+  [TestCase(CpuTier.I80486, false)]
+  public void Unroll_GivenSixConstantTrips_ThenFullBudgetDependsOnTarget(CpuTier tier, bool partial) {
+    var module = Lowered("""
+      DIM i AS INTEGER, s AS INTEGER
+      FOR i = 1 TO 6
+        s = s + i
+      NEXT i
+      PRINT s; i
+      END
+      """);
+    var main = module.FindFunction("main")!;
+    Assert.That(LoopUnroll.Run(main, targetCost: new TargetCost(tier, CostObjective.Speed)), Is.EqualTo(1));
+    Assert.That(main.Blocks.Any(b => b.Label == "unroll2.main"), Is.EqualTo(partial));
+    Assert.That(main.Blocks.Any(b => b.Label.StartsWith("unroll0.", StringComparison.Ordinal)), Is.EqualTo(!partial));
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+  }
+
+  [Test]
+  public void Unroll_GivenNativeSpeedPipeline_ThenTargetCostReachesThePass() {
+    var module = Lowered("""
+      DIM i AS INTEGER, n AS INTEGER, s AS INTEGER
+      INPUT n
+      FOR i = 1 TO n
+        s = s + i
+      NEXT i
+      PRINT s; i
+      END
+      """);
+    IrMiddleEndPipeline.Standard(optimizeForSpeed: true,
+      targetCost: new TargetCost(CpuTier.I8086, CostObjective.Speed)).RunOnModule(module);
+    var main = module.FindFunction("main")!;
+    Assert.That(main.Blocks.Any(b => b.Label.StartsWith("unroll2.", StringComparison.Ordinal)), Is.True);
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+  }
+
   /// <summary>Too many constant iterations to be worth copying: correct to decline, and it must.</summary>
   [Test]
   public void Unroll_GivenALongLoop_ThenItDeclinesRatherThanExplode() {

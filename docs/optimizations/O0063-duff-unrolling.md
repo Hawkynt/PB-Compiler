@@ -4,18 +4,19 @@
 |---|---|
 | **Status** | ✅ Implemented for canonical unit-stride integer loops |
 | **Stage** | IR middle-end |
-| **IR** | `Ir/Passes/LoopUnroll.cs` — factor-4 runtime unrolling: a remainder prologue plus a fourfold main loop |
+| **IR** | `Ir/Passes/LoopUnroll.cs` — runtime unrolling: a remainder prologue plus a main loop with the target-selected factor (four for targetless callers) |
 | **Related** | [O0007](O0007-loop-unrolling.md), [O0026](O0026-auto-vectorization.md), [O0066](O0066-unrolled-counter-propagation.md) |
 
 ## What it does
 
 [O0007](O0007-loop-unrolling.md) fully unrolls loops whose trip count is a small compile-time
 constant. O0063 handles the complementary canonical `FOR` shape when the count is only known at run
-time: `trips MOD 4` iterations run first in the original loop, and everything after that runs four
-iterations per loop test.
+time: `trips MOD factor` iterations run first in the original loop, and everything after that runs
+`factor` iterations per loop test. [O0129](O0129-unroll-factor-cost-model.md) selects the factor
+(2, 4 or 8) under native SPEED; targetless callers retain four.
 
 The gain is the same one Duff's device is famous for — the per-iteration test and back edge
-disappear for three iterations out of four — but it is reached without Duff's computed jump into the
+disappear for all but one iteration per group — but it is reached without Duff's computed jump into the
 middle of the body. That matters here rather than being a matter of taste: a shared entry gives one
 cycle four entry points, and every pass downstream that reasons from a single loop header (LICM
 above all) then declines the loop, so invariant work stays inside and is recomputed in each copy.
@@ -42,14 +43,14 @@ The implemented safe core accepts:
 - the canonical straight-line body/latch shape produced by `IrLowering`,
 - body growth within the existing unroll instruction budget.
 
-Constant-trip loops remain O0007's responsibility, including the ones O0007 itself declines as too
-long to copy out; the test looks through the width casts the lowering wraps literals in, so a `LONG`
-bound arriving as `sext i16 100 to i32` still counts as a constant. Non-unit modular steps
+Constant-trip loops remain O0007's first responsibility; under native SPEED, O0129 can partially
+unroll the ones O0007 declines if shared scalar evolution proves their trip count. The test looks
+through width casts so an unproved constant is not treated as an unknown runtime value. Non-unit modular steps
 deliberately remain scalar:
 a step larger than one can jump across the comparison boundary, wrap, and become true again, so the
 usual mathematical quotient is not necessarily PB's machine-level trip count.
 
-## IR shape (factor 4)
+## IR shape (example factor 4)
 
 Conceptually the transformed loop is:
 
@@ -90,9 +91,9 @@ The PB **increment-then-test counter end value** (QUIRK 2.28) is preserved exact
 replace the loop counter with a mathematical wide counter: every cloned increment remains in the
 counter's original fixed width, including wrap.
 
-For unit stride, the finite distance to the comparison boundary is exact. `trips MOD 4` is computed
-in that same width; this is safe even at the signed edge because wrapping is modulo `2^bits` and
-`2^bits` is divisible by four. A separate copy of the original header comparison guards the entry, so
+For unit stride, the finite distance to the comparison boundary is exact. `trips MOD factor` is
+computed in that same width; this is safe even at the signed edge because wrapping is modulo
+`2^bits` and `2^bits` is divisible by the chosen power of two. A separate copy of the original header comparison guards the entry, so
 a zero-trip loop still executes no body at all, and the main loop reuses the original comparison, so
 it stops exactly where the loop always stopped.
 
@@ -100,7 +101,7 @@ it stops exactly where the loop always stopped.
 
 `PowerBasic.Compiler.Tests/Ir/LoopUnrollTests.cs` covers:
 
-- all four runtime remainders plus the zero-trip path,
+- all runtime remainders for factors two, four and eight plus the zero-trip path,
 - loop-carried accumulator state,
 - descending `STEP -1`,
 - single-entry prologue and main loops,

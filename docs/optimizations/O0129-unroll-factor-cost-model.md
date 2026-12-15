@@ -45,7 +45,7 @@ remainder is `trips AND (factor - 1)` in the original counter width.
 The original O0063 prologue and main loop retain single entry points and
 publish the same exit state. No source-visible reordering is permitted.
 
-The policy uses a conservative IR estimate (four bytes per body instruction,
+The policy uses a conservative IR estimate (four bytes per non-terminator body instruction,
 a live-value pressure estimate, and representative target arithmetic latency)
 rather than pretending to know final machine encodings before selection.
 The existing 128-byte fetch window and 192-IR-instruction growth ceiling
