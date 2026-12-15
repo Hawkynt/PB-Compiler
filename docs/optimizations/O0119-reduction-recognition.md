@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the sum shape is recognized for register residency and pointer stepping — [O0005](O0005-register-residency.md), [O0030](O0030-induction-variable-strength-reduction.md)) |
+| **Status** | ✅ Implemented (recognition; no reassociation) |
 | **Stage** | Mid-end |
+| **IR** | `Ir/Analysis/IrReductionAnalysis.cs`, `IrAnalyses.Reductions`; consumer: `Ir/Passes/ParallelReduction.cs` |
+| **Verified by** | `IrReductionAnalysisTests`, `ParallelReductionTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0005](O0005-register-residency.md), [O0120](O0120-multiple-accumulators.md), [O0145](O0145-vector-reduction.md), [O0073](O0073-algorithmic-idiom-catalog.md) |
 
 ## The idea
@@ -37,7 +39,7 @@ NEXT
 ## Specification
 
 **Must:** expose a read-only SSA analysis of natural loops with a unique entry
-and latch. For each integer header phi, identify its initial value, update,
+and latch. For each integer header phi of width 1–64 bits, identify its initial value, update,
 independent input, reduction kind and width-correct identity. Recognize addition
 (including counts), multiplication, AND, OR and XOR with either operand order.
 Recognize signed and unsigned minimum/maximum using a compare/select or a
@@ -81,3 +83,11 @@ Reference: [LLVM loop vectorizer documentation](https://llvm.org/docs/Vectorizer
 describes the same associative integer operator families. The implementation is
 derived from the repository's SSA and existing O0312 matcher, without external
 source reuse.
+
+## Implementation
+
+`IrAnalyses.Reductions` caches descriptors keyed by header phi and natural loop.
+The existing parallel-reduction consumer uses the descriptors for its binary
+fold subset; its counted-loop and use restrictions remain in place. Conditional
+extrema are reported as facts, not rewritten. Register residency and packed
+vectorization retain their existing legality and profitability checks.
