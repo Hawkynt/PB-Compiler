@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -21,14 +22,16 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source) => CompileProgram(source).Image;
+
+  private static (byte[] Image, CodeGenerator Generator) CompileProgram(string source) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
-    return exe;
+    return (exe, generator);
   }
 
   private static int Count(byte[] image, params byte[] pattern) {
@@ -160,10 +163,18 @@ public sealed class AutoVectorizeTests {
     });
   }
 
-  [Test]
-  public void Compile_GivenAvx512BwWithOptimizerOff_ThenDoesNotEmitWordMask() {
-    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE OFF", n: 63));
-    Assert.That(Count(image, 0xC5, 0xFB, 0x92, 0xC8), Is.Zero);
+  [TestCase("SPEED", true)]
+  [TestCase("OFF", false)]
+  public void Compile_GivenAvx512Bw_ThenPackedKernelCallsDependOnOptimizer(string objective, bool expected) {
+    var (_, generator) = CompileProgram(Loop($"$CPU 80586 AVX512BW\n$OPTIMIZE {objective}", n: 63));
+    var main = generator.BackendModuleForTesting?.FindFunction("main");
+    Assert.That(main, Is.Not.Null, "the loop must have been lowered through the production IR backend");
+
+    // OFF includes the entire untrimmed runtime, including all six unused packed kernels.
+    // Test the caller, not the mere presence of instruction bytes in the executable.
+    var callsPackedKernel = main!.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>()
+      .Any(call => call.Callee is IrFunction { Name: "rt_packed16_add" or "rt_packed16_add_checked" });
+    Assert.That(callsPackedKernel, Is.EqualTo(expected));
   }
 
   [Test]
