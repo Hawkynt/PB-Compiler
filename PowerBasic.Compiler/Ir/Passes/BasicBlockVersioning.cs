@@ -125,7 +125,7 @@ public static class BasicBlockVersioning {
           if (HasParallelBoundaryEdges(region))
             continue;                                // phis are predecessor-indexed, not parallel-edge-indexed
 
-          var (comparisons, conditionUsedAsGuard) = Facts(branch, guard, region, ranges, facts);
+          var (comparisons, conditionUsedAsGuard) = Facts(branch, guard, region, trueEdge.From, falseEdge.From, ranges, facts, addressed.Count == 0);
           var versionTrue = conditionUsedAsGuard || comparisons.Any(fact => fact.WhenTrue is not null);
           var versionFalse = conditionUsedAsGuard || comparisons.Any(fact => fact.WhenFalse is not null);
           if (!versionTrue && !versionFalse)
@@ -183,8 +183,11 @@ public static class BasicBlockVersioning {
       IrCondBr branch,
       IrBasicBlock guard,
       IReadOnlyList<IrBasicBlock> region,
+      IrBasicBlock truePredecessor,
+      IrBasicBlock falsePredecessor,
       IrRangeAnalysis ranges,
-      IrValueFacts facts) {
+      IrValueFacts facts,
+      bool allowPathFacts) {
     var inside = BlockSet(region);
     var conditionUsedAsGuard = branch.Condition.Users.Any(user =>
       user.Parent is { } block && inside.Contains(block) && user is IrCondBr or IrSelect);
@@ -195,6 +198,10 @@ public static class BasicBlockVersioning {
         continue;
       var whenTrue = Decide(branch, comparison, guard, ranges, facts, outcome: true);
       var whenFalse = Decide(branch, comparison, guard, ranges, facts, outcome: false);
+      if (allowPathFacts) {
+        whenTrue ??= ranges.DecideOnPath(comparison, region, truePredecessor);
+        whenFalse ??= ranges.DecideOnPath(comparison, region, falsePredecessor);
+      }
       if (whenTrue is not null || whenFalse is not null)
         comparisons.Add(new(comparison, whenTrue, whenFalse));
     }

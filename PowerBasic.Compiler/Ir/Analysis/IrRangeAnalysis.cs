@@ -130,6 +130,83 @@ public sealed class IrRangeAnalysis {
   }
 
   /// <summary>
+  /// Decide a guard in one incoming context of an acyclic single-entry forward region. Unlike the
+  /// global phi transfer, this query keeps all phi operands correlated by the same incoming edge.
+  /// The caller owns CFG legality and the region budget; the query itself bounds expression work.
+  /// </summary>
+  internal bool? DecideOnPath(IrCmp cmp, IReadOnlyList<IrBasicBlock> region, IrBasicBlock predecessor) {
+    var type = cmp.Lhs.Type;
+    if (!type.IsInteger || type.Bits is <= 1 or >= 64 || !type.Equals(cmp.Rhs.Type))
+      return null;
+    if (!type.Signed && cmp.Pred is IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge)
+      return null;
+    var state = new IncomingPathState(this, region, predecessor);
+    var left = state.Range(cmp.Lhs);
+    var right = state.Range(cmp.Rhs);
+    return state.HasPhi && !state.IsExhausted ? DecideFrom(cmp.Pred, left, right) : null;
+  }
+
+  /// <summary>One bounded partition; no path-local result is stored in the global lattice.</summary>
+  private sealed class IncomingPathState(
+      IrRangeAnalysis ranges, IReadOnlyList<IrBasicBlock> region, IrBasicBlock predecessor) {
+    private const int _MAX_QUERIES = 32;
+    private readonly Dictionary<IrValue, ValueRange> _cache = new(ReferenceEqualityComparer.Instance);
+    private int _remaining = _MAX_QUERIES;
+
+    public bool HasPhi { get; private set; }
+    public bool IsExhausted => this._remaining < 0;
+
+    public ValueRange Range(IrValue value) {
+      if (this._cache.TryGetValue(value, out var cached))
+        return cached;
+      if (--this._remaining < 0)
+        return ValueRange.Top;
+      var result = this.Evaluate(value);
+      this._cache[value] = result;
+      return result;
+    }
+
+    private ValueRange Evaluate(IrValue value) {
+      var type = value.Type;
+      if (!type.IsInteger || type.Bits is <= 1 or >= 64)
+        return ValueRange.Top;
+      if (value is IrConstantInt constant)
+        return ValueRange.Of(type.Signed
+          ? IrConstFold.Wrap(constant.Value, type) : (long)constant.ZeroExtended);
+      if (value is not IrInstruction { Parent: { } block } instruction || !region.Contains(block))
+        return this.ExternalRange(value);
+      if (instruction is IrPhi phi) {
+        this.HasPhi = true;
+        var index = 0;
+        while (!ReferenceEquals(region[index], block))
+          ++index;
+        var from = index == 0 ? predecessor : region[index - 1];
+        if (phi.IncomingFrom(from) is not { } incoming || !type.Equals(incoming.Type))
+          return ValueRange.Top;
+        // An entry operand defined within the region would require a previous iteration's state.
+        if (index == 0 && incoming is IrInstruction { Parent: { } source } && region.Contains(source))
+          return ValueRange.Top;
+        return this.Range(incoming);
+      }
+      if (instruction is not IrBinary binary || !type.Equals(binary.Lhs.Type) || !type.Equals(binary.Rhs.Type))
+        return ValueRange.Top;
+      if (binary.Op is not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul))
+        return ValueRange.Top;
+      return ranges.EvaluateBinary(binary, this.Range(binary.Lhs), this.Range(binary.Rhs)).Fit(type);
+    }
+
+    private ValueRange ExternalRange(IrValue value) {
+      if (value is IrInstruction { Parent: { } block }
+          && !ranges.Dominators.Dominates(block, predecessor))
+        return ValueRange.Top;
+      // The signed interval domain is used as-is for signed inputs. Unsigned external
+      // inputs are conservatively type-bounded rather than interpreting signed guard facts.
+      return value.Type.Signed && ranges.Dominators.IsReachable(predecessor)
+        ? ranges.RangeAt(value, predecessor) : ValueRange.OfType(value.Type);
+    }
+  }
+
+  /// <summary>
   /// The predicate applied to two whole intervals: true when it holds for every pair, false when it
   /// holds for none, null when the intervals overlap in a way that leaves it open.
   ///
