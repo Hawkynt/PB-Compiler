@@ -49,6 +49,53 @@ public sealed class InterproceduralBlockPlacementTests {
     Assert.That(Link(unit, profile).Code, Is.EqualTo(Link(unit, null).Code));
   }
 
+  [Test]
+  public void Link_GivenIdenticalLocalIdsInDifferentProcedures_ThenNoCrossProcedureFallthroughIsCreated() {
+    var unit = new PbuFile { Name = "MAIN", Code = [0x90, 0xEB, 0xFD, 0xC3, 0xC3] };
+    unit.Fragments.Add(new("A", 0, 0, 3, 1, PbuFragmentControlKind.Unconditional, 0, -1, 0, [0]));
+    unit.Fragments.Add(new("A", 1, 3, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("B", 0, 4, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.Add(new(1, 2, PbuRelativeFixupKind.Jump, 0, 0));
+    var image = Link(unit, Profile());
+
+    Assert.Multiple(() => {
+      Assert.That(image.Fragments.Select(fragment => (fragment.Function, fragment.BlockId)),
+        Is.EqualTo(new[] { ("A", 0), ("B", 0), ("A", 1) }));
+      Assert.That(image.Code[..3], Is.EqualTo(new byte[] { 0x90, 0xEB, 0xFD }));
+    });
+  }
+
+  [Test]
+  public void Link_GivenAnUnreachableRetainedShortBranch_ThenKeepsTheSafeLayout() {
+    var unit = BuildUnit();
+    // An opaque prefix jumps to A's cold block. The large hot B tail would
+    // place that target beyond the signed-byte range of the retained jump.
+    unit.Code = [0xEB, 5, .. unit.Code[..^1], .. Enumerable.Repeat((byte)0x90, 200), 0xC3];
+    for (var i = 0; i < unit.Fragments.Count; ++i) {
+      var fragment = unit.Fragments[i];
+      var growth = fragment.Function == "B" && fragment.BlockId == 2 ? 200u : 0u;
+      unit.Fragments[i] = fragment with {
+        Offset = fragment.Offset + 2, Length = fragment.Length + growth, BodyLength = fragment.BodyLength + growth,
+      };
+    }
+    for (var i = 0; i < unit.RelativeFixups.Count; ++i) {
+      var fixup = unit.RelativeFixups[i];
+      unit.RelativeFixups[i] = fixup with {
+        InstructionOffset = fixup.InstructionOffset + 2, TargetOffset = fixup.TargetOffset + 2,
+      };
+    }
+    for (var i = 0; i < unit.Exports.Count; ++i)
+      unit.Exports[i] = unit.Exports[i] with { CodeOffset = unit.Exports[i].CodeOffset + 2 };
+    unit.Data[0] = 7;
+    unit.RelativeFixups.Add(new(0, 2, PbuRelativeFixupKind.Jump, 0, 7));
+
+    var baseline = Link(unit, null);
+    var optimized = Link(unit, Profile());
+
+    Assert.That(optimized.Code, Is.EqualTo(baseline.Code));
+    Assert.That(optimized.Fragments, Is.EqualTo(baseline.Fragments));
+  }
+
   private static LinkedImage Link(PbuFile unit, PostLinkProfile? profile) {
     var linker = new Linker();
     if (profile is not null)
