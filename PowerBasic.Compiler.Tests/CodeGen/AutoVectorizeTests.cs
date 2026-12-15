@@ -170,6 +170,37 @@ public sealed class AutoVectorizeTests {
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
 
+  private static string Reduction(string directives, string op, int n = 103) => $"""
+    {directives}
+    DECLARE FUNCTION Opaque%(BYVAL v%)
+    DIM a%(1 TO {n}), i%, s%
+    FOR i% = 1 TO {n}
+      a%(i%) = Opaque%(i% * 379 - 20000)
+    NEXT
+    s% = Opaque%(123)
+    FOR i% = 1 TO {n}
+      s% = s% {op} a%(i%)
+    NEXT
+    PRINT s%; i%
+    END
+    FUNCTION Opaque%(BYVAL v%) NOINLINE
+      ! nop
+      Opaque% = v%
+    END FUNCTION
+    """;
+
+  [TestCase("+")]
+  [TestCase("AND")]
+  [TestCase("OR")]
+  [TestCase("XOR")]
+  public void Execute_GivenWordReductionWithSeedAndTail_ThenMatchesScalar(string op) {
+    var vectorized = Compile(Reduction("$CPU 80586 MMX\n$OPTIMIZE SPEED", op));
+    var scalar = Compile(Reduction("$CPU 80586 MMX\n$OPTIMIZE OFF", op));
+    Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
   /// <summary>
   /// The packed kernels compute what the loop computes, for every operator, including the scalar tail:
   /// 103 elements are 25 MMX vectors and three words. The unoptimized build is the reference.
