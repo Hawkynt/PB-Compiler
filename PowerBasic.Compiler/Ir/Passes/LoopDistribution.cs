@@ -47,7 +47,8 @@ public static class LoopDistribution {
     try {
       var final = checked(start.Value + checked(step.Value * loop.Trips));
       var range = ValueRange.OfType(loop.Counter.Type);
-      if (!range.Contains(start.Value) || !range.Contains(step.Value) || !range.Contains(final))
+      if (loop.Test.Rhs is not IrConstantInt limit || !range.Contains(limit.Value)
+          || !range.Contains(start.Value) || !range.Contains(step.Value) || !range.Contains(final))
         return null;
     } catch (OverflowException) {
       return null;
