@@ -137,14 +137,17 @@ public sealed class Linker {
       codeSize = (codeSize + 1) & ~1u;
       codeBase[unit] = codeSize;
       codeSize += (uint)unit.Code.Length;
+      EnsureNearSegmentSize(codeSize);
     }
     codeSize = (codeSize + 1) & ~1u; // the data area starts word-aligned behind the code
+    EnsureNearSegmentSize(codeSize);
     var dataSize = 0u;
     var bssSize = 0u;
     foreach (var unit in participating) {
       dataSize = (dataSize + 1) & ~1u;
       dataBase[unit] = dataSize;
       dataSize += (uint)unit.Data.Length;
+      EnsureNearSegmentSize(codeSize + dataSize);
       bssSize += unit.BssSize;
     }
 
@@ -189,8 +192,9 @@ public sealed class Linker {
             if (fixup.Kind == PbuFixupKind.ImportOffset)
               Patch16(blob, site, (ushort)(Read16(blob, site) + target)); // site keeps its addend
             else
-              // near-call displacement is relative to the byte after the 16-bit operand
-              Patch16(blob, site, (ushort)(target - (uint)(imageOffset + 2)));
+              // E8 rel16 reaches every offset in this segment: IP wraps modulo 65536.
+              // External relative jumps use the same fixup arithmetic.
+              Patch16(blob, site, unchecked((ushort)(target - (uint)(imageOffset + 2))));
             break;
           }
 
@@ -214,6 +218,11 @@ public sealed class Linker {
       .OrderBy(fragment => fragment.Offset)
       .ToArray();
     return new(code, data, bssSize, segmentSites, resolved) { Fragments = fragments };
+  }
+
+  private static void EnsureNearSegmentSize(uint size) {
+    if (size > 0x10000)
+      throw new LinkException($"linked image is {size} bytes - the single-segment model allows at most 64 KiB");
   }
 
   private static ushort Read16(byte[] image, int site) => (ushort)(image[site] | (image[site + 1] << 8));
