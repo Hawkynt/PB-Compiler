@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (no effect before the Core-era targets) |
+| **Status** | ✅ Implemented (target-gated, dependency-safe placement) |
 | **Stage** | Assembler scheduling |
+| **Source** | `Asm/Assembler.Schedule.cs` — `FindFusionProducer`, `ScheduleWithLast`; `CodeGen/TargetCost.cs` — `CanMacroFuse` |
+| **Verified by** | `MacroFusionPlacementTests`, `TargetCostTests`; differential oracle validation pending |
 | **Related** | [O0038](O0038-instruction-scheduling.md), [O0081](O0081-flag-reuse.md), [O0174](O0174-target-cost-models.md) |
 
 ## Contract
