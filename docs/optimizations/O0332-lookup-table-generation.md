@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | 🟡 Partial — range-aware integer LUT generation is implemented; wider result storage and FP tables remain |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/LookupTableGeneration.cs` |
+| **Source** | `Ir/Passes/LookupTableGeneration.cs`, `Ir/Passes/IIrCallCostModel.cs`, `CodeGen/TargetCost.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
 | **Verified by** | `DataRepresentationOptimizationTests`, `LookupTableGenerationTests` |
 | **Related** | [O0025](O0025-pure-function-folding.md), [O0132](O0132-compile-time-loop-evaluation.md), [O0333](O0333-lookup-table-elimination.md) |
@@ -106,7 +106,5 @@ are deliberately heuristic cost units, not measured cycle counts or runtime prof
 - Floating-point tables once the evaluator can reproduce the runtime's exact FP
   semantics for arbitrary user functions; O0343 already owns its narrower
   proven-domain FP specialization path.
-- A target cost model instead of the current conservative body/call/table-size
-  thresholds.
 - Share the bounded integer evaluator with O0025 after reconciling its folding
   semantics; support additional operations only with equivalent runtime behavior.
