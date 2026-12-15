@@ -832,30 +832,37 @@ public sealed class OptimizerTests {
 
   [Test]
   public void Emit_GivenScalarSwap_WhenPb36_ThenInlineXchgNotRuntimeCall() {
-    // O0020: SWAP of two scalars is exchanged inline, so the rt_swap byte-loop routine is never
-    // referenced and the runtime trimmer leaves it out of the image entirely. A SWAP whose operands are
-    // whole UDTs is the shape that genuinely needs the byte loop, and it links rt_swap in - which is what
-    // makes the absence above a measurement rather than an accident of trimming.
+    // O0020: SWAP of two scalars is exchanged inline, so neither block routine is referenced.
+    // O0059 can also eliminate a local UDT swap whose only observable regions are scalar fields.
+    // BYREF records are the positive control: the caller's whole storage is observable, and
+    // the swap must still move its bytes.
     //
-    // The claim is the ABSENCE OF THE CALL, which is what the name says, not the presence of one
-    // particular exchange encoding. The old assertion looked for a lone 0x87 byte anywhere in the image:
-    // that is the direct emitter's `xchg r16,r/m16` and proves nearly nothing on its own (the same byte
-    // occurs 16 times in any image that links the number parser), and an exchange done by RENAMING the
-    // two values - which needs no instruction at all - is strictly better and would fail it.
-    //
-    // The scalars come from BYVAL parameters with two differing call sites: constants would be folded and
-    // one call site would let interprocedural constant propagation fold them anyway.
+    // The claim is absence of the call, not the presence of a particular XCHG encoding.
+    // Register renaming is strictly better than requiring an exchange instruction.
     const string head = "$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL a%, BYVAL b%)\nS 1, 2\nS 7, 9\nEND\n";
+    const string type = "TYPE P\n  a AS INTEGER\n  b AS INTEGER\n  c AS INTEGER\n  d AS INTEGER\nEND TYPE\n";
     var scalar = RuntimeSurface(head + "SUB S(BYVAL a%, BYVAL b%) NOINLINE\nSWAP a, b\nPRINT a; b\nEND SUB");
-    var record = RuntimeSurface("TYPE P\n  a AS INTEGER\n  b AS INTEGER\n  c AS INTEGER\n  d AS INTEGER\nEND TYPE\n"
+    var localRecord = RuntimeSurface(type
       + head + "SUB S(BYVAL a%, BYVAL b%) NOINLINE\nDIM u AS P, v AS P\nu.a = a% : v.a = b%\nSWAP u, v\nPRINT u.a; v.a\nEND SUB");
-    // A record SWAP genuinely moves bytes: the direct emitter linked its rt_swap loop, the routed path
-    // copies through a temporary with rt_memcpy. Either block routine is what makes the scalar case's
-    // absence a measurement.
+    var record = RuntimeSurface(type + """
+      $OPTIMIZE SPEED
+      DECLARE SUB Exchange(u AS P, v AS P)
+      DIM u AS P, v AS P
+      u.a = 1 : u.d = 3
+      v.a = 2 : v.d = 4
+      Exchange u, v
+      PRINT u.a; u.d; v.a; v.d
+      END
+      SUB Exchange(u AS P, v AS P) NOINLINE
+        SWAP u, v
+      END SUB
+      """);
+
     string[] blockMoves = ["rt_swap", "rt_memcpy"];
     Assert.Multiple(() => {
-      Assert.That(scalar.Intersect(blockMoves), Is.Empty, "a scalar SWAP is exchanged inline - no byte loop is linked in");
-      Assert.That(record.Intersect(blockMoves), Is.Not.Empty, "a UDT SWAP does move bytes - otherwise the absence above proves nothing");
+      Assert.That(scalar.Intersect(blockMoves), Is.Empty, "scalar SWAP needs no byte loop");
+      Assert.That(localRecord.Intersect(blockMoves), Is.Empty, "a non-escaping local record SWAP can scalarize");
+      Assert.That(record.Intersect(blockMoves), Is.Not.Empty, "BYREF records retain observable whole storage");
     });
   }
 
