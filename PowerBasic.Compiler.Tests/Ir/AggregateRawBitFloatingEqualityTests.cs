@@ -94,6 +94,76 @@ public sealed class AggregateRawBitFloatingEqualityTests {
     });
   }
 
+  [TestCase(80, false)]
+  [TestCase(32, true)]
+  [TestCase(64, true)]
+  public void Run_GivenWideOrNonIeeeStorage_WhenCompared_ThenEveryStoredByteIsObserved(int bits, bool mbf) {
+    var type = IrType.Floating(bits, mbf ? IrFloatFormat.Mbf : IrFloatFormat.Ieee);
+    var size = bits / 8;
+    var function = new IrFunction("probe", IrType.I1, [new IrArgument(type, 0), new IrArgument(type, 1)]);
+    var entry = function.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var left = entry.Append(new IrAlloca(IrType.I8) { Count = size });
+    var right = entry.Append(new IrAlloca(IrType.I8) { Count = size });
+    builder.Store(function.Parameters[0], left);
+    builder.Store(function.Parameters[1], right);
+    var compare = new IrFunction("rt_mem_compare", IrType.I16, [
+      new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1), new IrArgument(IrType.I32, 2),
+    ]);
+    var result = builder.Call(IrType.I16, compare, left, right, IrBuilder.ConstI32(size));
+    builder.Ret(builder.Cmp(IrCmpPred.Ne, result, new IrConstantInt(IrType.I16, 0)));
+
+    Assert.That(AggregateBlockScalarization.Run(function), Is.EqualTo(1));
+    var loads = function.AllInstructions.OfType<IrLoad>().ToList();
+    Assert.Multiple(() => {
+      Assert.That(function.AllInstructions.OfType<IrCall>(), Is.Empty);
+      Assert.That(function.AllInstructions.OfType<IrCast>(), Is.Empty);
+      Assert.That(loads.All(load => load.Type == IrType.U8), Is.True);
+      Assert.That(loads.Where(load => ReferencesBase(load.Pointer, left)).Select(load => Offset(load.Pointer)),
+        Is.EqualTo(Enumerable.Range(0, size).Select(i => (long)i)));
+      Assert.That(loads.Where(load => ReferencesBase(load.Pointer, right)).Select(load => Offset(load.Pointer)),
+        Is.EqualTo(Enumerable.Range(0, size).Select(i => (long)i)));
+      Assert.That(function.AllInstructions.OfType<IrCmp>().Count(cmp => cmp.Pred == IrCmpPred.Eq), Is.EqualTo(size));
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void Run_GivenExtendedCopy_WhenScalarized_ThenRawSnapshotPrecedesEveryDestinationStore() {
+    var function = new IrFunction("probe", IrType.F80, [new IrArgument(IrType.F80, 0)]);
+    var entry = function.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var source = entry.Append(new IrAlloca(IrType.I8) { Count = 10 });
+    var destination = entry.Append(new IrAlloca(IrType.I8) { Count = 10 });
+    builder.Store(function.Parameters[0], source);
+    var copy = new IrFunction("llvm.memcpy.p0.p0.i32", IrType.Void, [
+      new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1),
+      new IrArgument(IrType.I32, 2), new IrArgument(IrType.I1, 3),
+    ]);
+    builder.Call(IrType.Void, copy, destination, source, IrBuilder.ConstI32(10), IrBuilder.ConstBool(false));
+    builder.Ret(builder.Load(IrType.F80, destination));
+
+    Assert.That(AggregateBlockScalarization.Run(function), Is.EqualTo(1));
+    var instructions = function.AllInstructions.ToList();
+    var loads = instructions.OfType<IrLoad>().Where(load => ReferencesBase(load.Pointer, source)).ToList();
+    var stores = instructions.OfType<IrStore>().Where(store => ReferencesBase(store.Pointer, destination)).ToList();
+    Assert.Multiple(() => {
+      Assert.That(instructions.OfType<IrCall>(), Is.Empty);
+      Assert.That(loads.All(load => load.Type == IrType.U8), Is.True);
+      Assert.That(stores.All(store => store.Value.Type == IrType.U8), Is.True);
+      Assert.That(loads.Select(load => Offset(load.Pointer)), Is.EqualTo(Enumerable.Range(0, 10).Select(i => (long)i)));
+      Assert.That(stores.Select(store => Offset(store.Pointer)), Is.EqualTo(Enumerable.Range(0, 10).Select(i => (long)i)));
+      Assert.That(loads.Max(load => instructions.IndexOf(load)), Is.LessThan(stores.Min(store => instructions.IndexOf(store))));
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  private static bool ReferencesBase(IrValue pointer, IrValue expected)
+    => ReferenceEquals(pointer, expected) || pointer is IrGep gep && ReferenceEquals(gep.BasePtr, expected);
+
+  private static long Offset(IrValue pointer)
+    => pointer is IrGep { ByteOffset: IrConstantInt offset } ? offset.Value : 0;
+
   [Test]
   public void Pipeline_GivenMixedIntegerAndSingleRecordEquality_WhenOptimized_ThenBackingAndMemCompareDisappear() {
     // Given a complete mixed layout: ordinary integer equality and raw-bit SINGLE equality can be
