@@ -90,6 +90,45 @@ public sealed class ColdReturnPathOutliningTests {
   }
 
   [Test]
+  public void Guard_GivenPartialCounts_WhenOptimized_ThenNoColdnessIsInferred() {
+    var (function, guard, cold, hot) = GuardedReturn(false);
+    hot.ExecutionCount = 100;
+
+    Assert.That(MachineBranchCleanup.OutlineColdReturns(function), Is.Zero);
+    Assert.That(function.Blocks, Is.EqualTo(new[] { guard, cold, hot }));
+  }
+
+  [Test]
+  public void Guard_GivenAnAddressTakenExit_WhenOptimized_ThenItIsNotMoved() {
+    var (function, guard, cold, hot) = GuardedReturn(false);
+    hot.Instructions.Insert(0, new MInstr(MOpcode.Push, [new MOperand.BlockOffset(cold.Label)], MInstrEffect.None));
+
+    Assert.That(MachineBranchCleanup.OutlineColdReturns(function), Is.Zero);
+    Assert.That(function.Blocks, Is.EqualTo(new[] { guard, cold, hot }));
+  }
+
+  [Test]
+  public void Guard_GivenAnExitWithAnotherPredecessor_WhenOptimized_ThenItIsNotMoved() {
+    var (function, guard, cold, hot) = GuardedReturn(false);
+    var other = new MBlock("other");
+    other.Successors.Add(cold.Label);
+    other.Instructions.Add(Jump(cold.Label));
+    function.Blocks.Add(other);
+
+    Assert.That(MachineBranchCleanup.OutlineColdReturns(function), Is.Zero);
+    Assert.That(function.Blocks, Is.EqualTo(new[] { guard, cold, hot, other }));
+  }
+
+  [Test]
+  public void Guard_GivenAnImplicitFunctionEnd_WhenOptimized_ThenNoFallthroughIsIntroduced() {
+    var (function, guard, cold, hot) = GuardedReturn(false);
+    hot.Instructions.RemoveAt(hot.Instructions.Count - 1);
+
+    Assert.That(MachineBranchCleanup.OutlineColdReturns(function), Is.Zero);
+    Assert.That(function.Blocks, Is.EqualTo(new[] { guard, cold, hot }));
+  }
+
+  [Test]
   public void Guard_GivenUnoptimizedFunction_WhenPostAllocationRuns_ThenLayoutIsUnchanged() {
     var (function, guard, cold, hot) = GuardedReturn(false);
 
