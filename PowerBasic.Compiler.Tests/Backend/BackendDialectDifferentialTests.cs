@@ -81,4 +81,31 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenIndependentStringsAndSwap_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 A$ = "LEFT"
+      20 B$ = "RIGHT"
+      30 C$ = A$
+      40 SWAP A$, B$
+      50 PRINT A$; B$; C$
+      60 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("RIGHTLEFTLEFT"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
 }
