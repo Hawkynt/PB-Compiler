@@ -94,8 +94,64 @@ public sealed class O0290LoopTemporaryReuseTests {
     });
   }
 
+  [TestCase(false, 1)]
+  [TestCase(true, 0)]
+  public void Run_GivenArrayLifetimeSpansStraightLineBlocks_ThenRequiresCurrentTripWrites(bool readFirst,
+      int expected) {
+    var fixture = BuildLoop(readBeforeWrite: readFirst, escape: false, allocationBytes: 2,
+      readType: IrType.I16, splitLifetime: true);
+    var oldFreeBlock = fixture.Free.Parent;
+
+    Assert.Multiple(() => {
+      Assert.That(LoopTemporaryReuse.Run(fixture.Function), Is.EqualTo(expected));
+      Assert.That(fixture.Allocation.Parent, Is.SameAs(expected == 1 ? fixture.Preheader : fixture.Body));
+      Assert.That(fixture.Free.Parent, Is.SameAs(expected == 1 ? fixture.Exit : oldFreeBlock));
+      Assert.That(IrVerifier.Verify(fixture.Function), Is.Empty);
+    });
+  }
+
+  [TestCase(false, false, 1)]
+  [TestCase(true, false, 0)]
+  [TestCase(false, true, 0)]
+  public void Run_GivenStringTemporary_ThenOnlyInvariantBorrowedLifetimeIsReused(bool variant,
+      bool consumes, int expected) {
+    var function = new IrFunction("f", IrType.Void, [new IrArgument(IrType.I32, 0)]);
+    var preheader = function.CreateBlock("preheader");
+    var header = function.CreateBlock("header");
+    var body = function.CreateBlock("body");
+    var exit = function.CreateBlock("exit");
+    new IrBuilder(preheader).Br(header);
+    var bh = new IrBuilder(header);
+    var counter = header.AppendPhi(new IrPhi(IrType.I32));
+    counter.AddIncoming(new IrConstantInt(IrType.I32, 1), preheader);
+    bh.CondBr(bh.Cmp(IrCmpPred.Sle, counter, new IrConstantInt(IrType.I32, 4)), body, exit);
+
+    var make = new IrFunction("rt_str_space", IrType.Ptr, [new IrArgument(IrType.I32, 0)]);
+    var read = new IrFunction(consumes ? "rt_str_len" : "rt_str_len_borrow", IrType.I32,
+      [new IrArgument(IrType.Ptr, 0)]);
+    var free = new IrFunction("rt_str_free", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
+    var bb = new IrBuilder(body);
+    var allocation = bb.Call(IrType.Ptr, make, variant ? counter : function.Parameters[0]);
+    var observation = bb.Call(IrType.I32, read, allocation);
+    var release = consumes ? null : bb.Call(IrType.Void, free, allocation);
+    var next = bb.Add(counter, new IrConstantInt(IrType.I32, 1));
+    bb.Br(header);
+    counter.AddIncoming(next, body);
+    new IrBuilder(exit).Ret();
+
+    Assert.Multiple(() => {
+      Assert.That(LoopTemporaryReuse.Run(function), Is.EqualTo(expected));
+      Assert.That(allocation.Parent, Is.SameAs(expected == 1 ? preheader : body));
+      Assert.That(observation.Parent, Is.SameAs(body));
+      if (release is not null)
+        Assert.That(release.Parent, Is.SameAs(expected == 1 ? exit : body));
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+      Assert.That(LoopTemporaryReuse.Run(function), Is.Zero);
+    });
+  }
+
   private static Fixture BuildLoop(bool readBeforeWrite, bool escape, int allocationBytes, IrType readType,
-      IrType? storedType = null) {
+      IrType? storedType = null, bool splitLifetime = false) {
     storedType ??= readType;
     var allocate = new IrFunction("rt_arr_alloc", IrType.FarPtr, [new IrArgument(IrType.I32, 0)]);
     var free = new IrFunction("rt_arr_free", IrType.Void,
@@ -105,6 +161,7 @@ public sealed class O0290LoopTemporaryReuseTests {
     var preheader = function.CreateBlock("preheader");
     var header = function.CreateBlock("loop.header");
     var body = function.CreateBlock("loop.body");
+    var continuation = splitLifetime ? function.CreateBlock("loop.continuation") : body;
     var exit = function.CreateBlock("exit");
 
     new IrBuilder(preheader).Br(header);
@@ -121,12 +178,16 @@ public sealed class O0290LoopTemporaryReuseTests {
     if (readBeforeWrite)
       bb.Load(readType, allocation);
     bb.Store(ValueFor(storedType), allocation);
+    if (splitLifetime) {
+      bb.Br(continuation);
+      bb = new IrBuilder(continuation);
+    }
     if (!readBeforeWrite)
       bb.Load(readType, allocation);
     var next = bb.Add(counter, new IrConstantInt(IrType.I16, 1));
     var release = bb.Call(IrType.Void, free, allocation, new IrConstantInt(IrType.I32, allocationBytes));
     bb.Br(header);
-    counter.AddIncoming(next, body);
+    counter.AddIncoming(next, continuation);
     new IrBuilder(exit).Ret();
 
     return new(function, preheader, body, exit, allocation, release);
