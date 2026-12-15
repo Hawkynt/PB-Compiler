@@ -34,21 +34,23 @@ One policy, driven by weight, instead of one global switch.
 
 - **Must:** with an explicit post-link profile, share congruent cold tails within a
   function, retain hot and unknown tails, and preserve all observable effects.
-  A tail is cold when its observed block count (or incident edge count, whichever
-  is greater) is at most one percent of the greatest observed block heat in that
+  A tail is cold when the maximum of its observed block count, total incoming edge
+  count and total outgoing edge count is at most one percent of the greatest observed block heat in that
   function. A zero count is evidence only when explicitly supplied; absent
   observations and all-zero functions do not justify merging.
 - **Must:** use the earliest eligible cold copy as survivor in final physical
   order. Keep the duplicate's stable block ID and entry as a forwarding jump.
   Require a strict reduction in final code size and leave the input unit intact.
-- **Must:** compare complete machine-block bodies and relocation semantics, not
-  just bytes. Only non-entry terminal blocks (return or unconditional branch to
-  the same successor) are eligible. Reject references into a removed interior,
-  unsupported/opaque code and bodies that cannot pay for a three-byte near jump.
+- **Must:** compare machine-block suffix bytes and relocation semantics, not just
+  bytes. Candidate starts are block entries or recorded control-transfer
+  instruction boundaries. Only non-entry terminal blocks (return or
+  unconditional branch to the same successor) are eligible. Reject references
+  into removed bytes, unsupported/opaque code and suffixes that cannot pay for
+  a three-byte near jump. Preserve distinct prefix instructions.
   Let the existing linker rewriter rebuild and relax branches and remap offsets.
 - **Should:** run after profile-guided placement and before final link fixups,
   with the same stable block IDs; no profile means no change.
-- **Could:** split a common suffix inside a machine block once instruction-boundary
+- **Could:** discover additional suffix boundaries once complete instruction-boundary
   metadata is available.
 - **Won't:** proactively clone shared hot code here (O0392); keeping separate hot
   copies is the other side of this policy. No new profile or object format.
@@ -58,6 +60,9 @@ One policy, driven by weight, instead of one global switch.
 - Given two equivalent, explicitly cold tails and a hotter block, when linking
   with the profile, then the later tail forwards to the earlier one and the
   image shrinks without changing the result of either path.
+- Given different prefixes followed by the same relocation-described suffix,
+  when linking with a cold profile, then both prefixes remain and the later
+  block jumps to the surviving suffix.
 - Given hot or unobserved tails, conflicting fixups, an interior reference or
   no positive profile evidence, when linking, then those copies remain separate.
 - Given the same original unit and profile, when linking repeatedly, then the
