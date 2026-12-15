@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Mid-end |
+| **Status** | ✅ Implemented (target-gated; execution validation pending) |
+| **Stage** | Late native mid-end |
+| **Source** | `Ir/Passes/ReductionTreeBalancing.cs`, `IrMiddleEndPipeline.RunNativeModule`, `CodeGen/TargetCost.cs` |
+| **Tests** | `ReductionTreeBalancingTests`, `ReductionTreeDialectTests` |
+| **Gate** | Optimizer on, SPEED, Pentium or later |
 | **Related** | [O0061](O0061-reassociation.md), [O0119](O0119-reduction-recognition.md), [O0120](O0120-multiple-accumulators.md) |
 
 ## The idea
@@ -20,20 +23,22 @@ is real.
 ## Applies to
 
 ```basic
+$CPU 80586
+$OPTIMIZE SPEED
 DIM a%, b%, c%, d%, e%, f%, g%, h%, t%
 t% = a% + b% + c% + d% + e% + f% + g% + h%
 ```
 
-## Today
+## Before
 
 A strictly serial chain of seven adds through the accumulator.
 
-## Planned
+## After
 
-Four independent adds, then two, then one — same value, one third of the
+Four independent adds, then two, then one — same value, three of the original seven levels of
 dependency depth.
 
-## What it needs
+## Legality and profitability
 
 - [O0061](O0061-reassociation.md)'s legality argument, which is the binding
   constraint: reassociation of integer `+`/`*` is exact modulo 2ⁿ, but it changes
