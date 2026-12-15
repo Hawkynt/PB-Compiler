@@ -58,6 +58,46 @@ NEXT
 — exactly the case where one static choice is wrong for one of the two
 populations.
 
+## Requirements (MoSCoW)
+
+- **Must:** persist measured trip-count buckets by stable function/header identity in
+  the shared IR profile. Preserve zero-trip observations, deterministic serialization,
+  merging and compatibility with existing version-1 files without loop observations.
+- **Must:** given a matching histogram, consume it directly from the module profile;
+  explicit object metadata takes precedence. A transformed header must not consume
+  the original observations again. Missing, insufficient or unrepresentable data
+  must leave static policy in place.
+- **Must:** given at least 32 samples, choose runtime unroll factors from the
+  distribution, not its mean. Try 8, 4 and 2 in descending order; a factor must fit
+  the existing instruction budget and at least 90% of invocations must reach it.
+  Otherwise leave the runtime loop rolled. Without sufficient observations keep
+  the existing factor-four policy. All runtime guards and fixed-width arithmetic
+  remain unchanged except for the power-of-two remainder mask.
+- **Must:** preserve program semantics with inaccurate profiles, including zero,
+  short and long actual trips. Runtime unrolling remains SPEED-only in production.
+- **Should:** select a scalar/large-loop version for genuinely bimodal distributions
+  and feed trip distributions into vector-width and loop alignment decisions.
+- **Could:** refine thresholds using target cost measurements.
+- **Won't (in this slice):** invent a native runtime profile producer or a new SIMD
+  kernel ABI; these depend on O0268 and the target vector-tail infrastructure.
+
+The histogram records completed invocations, not total back-edge traversals; an
+aggregate edge count cannot reconstruct a distribution. The optional JSON
+`loopTrips` array has entries with `function`, `header`, `trips`, and `count`.
+Each bucket is a nonnegative signed 64-bit trip count and unsigned 64-bit sample
+count; duplicate entries are rejected on load. Merging saturates each bucket;
+a histogram whose total cannot fit in 64 bits is ignored by policy.
+
+## Behaviour to verify
+
+- Given a persisted histogram, when loaded on the matching module and the early
+  loop pass runs, then the same peeling decision is made as for object metadata.
+- Given a large distribution, when runtime unrolling is enabled, then the
+  selected factor reflects the observed population and the actual loop result
+  is unchanged even when its actual bound differs.
+- Given predominantly zero/one trips, then no runtime-unrolled body is emitted.
+- Given missing observations or fewer than 32 samples, then static policy remains.
+
 ## Remaining work
 
 - Populate the IR metadata from real profile collection/loading ([O0268](O0268-profile-collection.md)).
@@ -70,4 +110,4 @@ populations.
 The implementation is original and uses the profile only as a profitability oracle.
 The policy was cross-checked against LLVM's profile-aware loop peeling/unrolling and
 estimated-trip-count metadata, and GCC's documented profile-use loop optimizations.
-No third-party implementation code was copied or translated.
+No third-party implementation code was copied or translated. References: [LLVM LangRef, loop estimated trip count](https://llvm.org/docs/LangRef.html#llvm-loop-estimated-trip-count-metadata) and [GCC optimization options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html). The implementation is original (documentation/reference behaviour only; no external dependency or license transfer).
