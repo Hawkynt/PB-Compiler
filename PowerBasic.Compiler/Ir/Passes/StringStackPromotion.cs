@@ -24,8 +24,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// The first slice handles the bounded builders whose exact byte count is already explicit in IR:
 /// <c>CHR$</c>, pooled literals, pairwise concatenation, O0352 literal append, and O0024 multi-concat.
 /// Stack objects are capped at 64 bytes on the 16-bit target. Signed numeric <c>STR$</c> also
-/// supports private SSA lifetimes through branches and loops with proven PRINT/free ownership. Other dynamic
-/// lengths and handle-visible string variables remain heap handles.
+/// supports private SSA lifetimes through branches and loops with proven PRINT/free ownership.
+/// Bounded variable-length concatenations and slices of frame-backed values carry actual lengths.
 /// </para>
 ///
 /// <para>
@@ -74,7 +74,8 @@ public static class StringStackPromotion {
         continue;
 
       foreach (var consumer in function.AllInstructions.OfType<IrCall>().ToList())
-        if ((allowNumeric && TryPromoteNumeric(module, function, consumer)) || TryPromote(module, function, consumer))
+        if ((allowNumeric && TryPromoteNumeric(module, function, consumer)) || TryPromote(module, function, consumer)
+            || (allowNumeric && TryPromoteTree(module, function, consumer)))
           ++changed;
     }
     return changed;
@@ -194,6 +195,194 @@ public static class StringStackPromotion {
     IrValue[] arguments = file ? [read.GetOperand(1), frame, length] : [frame, length];
     block.InsertBefore(new IrCall(IrType.Void, raw, arguments), read);
     read.EraseFromParent();
+  }
+
+  private sealed record BoundedTree(IrCall Call, int Capacity, bool IsDynamic,
+      BoundedTree[] Children, LiteralPiece? Literal = null);
+  private readonly record struct FrameValue(IrValue Pointer, IrValue Length);
+
+  private static bool TryPromoteTree(IrModule module, IrFunction function, IrCall print) {
+    if (print.Parent is not { } block || function.Entry is not { } entry
+        || print.Callee is not IrFunction { IsDeclaration: true } callee)
+      return false;
+    var file = callee.Name == _FPRINT_VAR;
+    if ((!file || print.ArgCount != 2) && (file || callee.Name != _PRINT_VAR || print.ArgCount != 1))
+      return false;
+    var value = print.GetOperand(file ? 2 : 1);
+    var seen = new HashSet<IrCall>(ReferenceEqualityComparer.Instance);
+    if (!IsPrintOf(print, value)
+        || DescribeBounded(value, block, seen) is not { IsDynamic: true } tree)
+      return false;
+
+    var frame = MaterializeTree(module, entry, block, tree);
+    ReplaceNumericPrint(module, block, print, frame.Pointer, frame.Length);
+    EraseTree(tree);
+    return true;
+  }
+
+  private static BoundedTree? DescribeBounded(IrValue value, IrBasicBlock block, HashSet<IrCall> seen) {
+    if (value is not IrCall { Callee: IrFunction { IsDeclaration: true } callee } call
+        || !call.Type.IsPointer || call.Parent != block || call.Users.Count != 1 || !seen.Add(call))
+      return null;
+    switch (callee.Name) {
+      case _CHR when call.ArgCount == 1:
+        return new(call, 1, false, []);
+      case _CONST when call.ArgCount == 2:
+        return Literal(call.GetOperand(1), call.GetOperand(2), out var bytes, out var length)
+            && length <= MaxStackBytes
+          ? new(call, length, false, [], new(bytes, length)) : null;
+      case "rt_str_from_i16" when call.ArgCount == 1 && call.GetOperand(1).Type.SameStorage(IrType.I16):
+      case "rt_str_from_i32" when call.ArgCount == 1 && call.GetOperand(1).Type.SameStorage(IrType.I32):
+        return new(call, _NUMBER_BYTES, true, []);
+      case "rt_str_left" or "rt_str_right" or "rt_str_mid2" when call.ArgCount == 2:
+      case "rt_str_mid" when call.ArgCount == 3:
+        if (!TryWord(call.GetOperand(2), out _)
+            || (call.ArgCount == 3 && !TryWord(call.GetOperand(3), out _))
+            || DescribeBounded(call.GetOperand(1), block, seen) is not { } source)
+          return null;
+        return new(call, source.Capacity, true, [source]);
+      case _CONCAT when call.ArgCount == 2:
+      case _APPEND_LIT when call.ArgCount == 3:
+      case _CONCAT_N when call.ArgCount >= 3:
+        return DescribeConcat(call, callee.Name, block, seen);
+      default:
+        return null;
+    }
+  }
+
+  private static BoundedTree? DescribeConcat(IrCall call, string name, IrBasicBlock block, HashSet<IrCall> seen) {
+    var first = name == _CONCAT_N ? 2 : 1;
+    var end = name == _APPEND_LIT ? 2 : call.ArgCount + 1;
+    if (name == _CONCAT_N && (call.GetOperand(1) is not IrConstantInt count || count.Value != call.ArgCount - 1))
+      return null;
+    var children = new List<BoundedTree>();
+    var capacity = 0;
+    for (var index = first; index < end; ++index) {
+      if (DescribeBounded(call.GetOperand(index), block, seen) is not { } child
+          || child.Capacity > MaxStackBytes - capacity)
+        return null;
+      capacity += child.Capacity;
+      children.Add(child);
+    }
+    LiteralPiece? suffix = null;
+    if (name == _APPEND_LIT) {
+      if (!Literal(call.GetOperand(2), call.GetOperand(3), out var bytes, out var length)
+          || length > MaxStackBytes - capacity)
+        return null;
+      capacity += length;
+      suffix = new(bytes, length);
+    }
+    return new(call, capacity, children.Any(child => child.IsDynamic), [.. children], suffix);
+  }
+
+  // The DOS string ABI consumes a signed word. Do not silently narrow an arbitrary LONG.
+  private static bool TryWord(IrValue value, out IrValue word) {
+    word = value;
+    if (value.Type.SameStorage(IrType.I16))
+      return true;
+    if (value is IrConstantInt { Value: >= short.MinValue and <= short.MaxValue } constant) {
+      word = new IrConstantInt(IrType.I16, constant.Value);
+      return true;
+    }
+    if (value is IrCast { Op: IrCastOp.SExt } cast && cast.Value.Type.SameStorage(IrType.I16)) {
+      word = cast.Value;
+      return true;
+    }
+    return false;
+  }
+
+  private static IrAlloca AllocateFrame(IrBasicBlock entry, int capacity) {
+    var at = 0;
+    while (at < entry.Instructions.Count && entry.Instructions[at] is IrPhi or IrAlloca)
+      ++at;
+    return entry.InsertAt(at, new IrAlloca(IrType.I8) { Count = Math.Max(1, capacity) });
+  }
+
+  private static FrameValue MaterializeTree(IrModule module, IrBasicBlock entry, IrBasicBlock block,
+      BoundedTree tree) {
+    var call = tree.Call;
+    var name = ((IrFunction)call.Callee).Name;
+    var children = tree.Children.Select(child => MaterializeTree(module, entry, block, child)).ToArray();
+    if (name is "rt_str_left" or "rt_str_right" or "rt_str_mid" or "rt_str_mid2")
+      return SliceFrame(block, call, name, children[0]);
+
+    var frame = AllocateFrame(entry, tree.Capacity);
+    if (name is "rt_str_from_i16" or "rt_str_from_i32") {
+      var argument = call.GetOperand(1);
+      var number = name == "rt_str_from_i16"
+        ? block.InsertBefore(new IrCast(IrCastOp.SExt, argument, IrType.I32), call) : argument;
+      var format = Declare(module, "rt_str_i32_frame", IrType.I16, IrType.I32, IrType.Ptr);
+      return new(frame, block.InsertBefore(new IrCall(IrType.I16, format, [number, frame]), call));
+    }
+    if (name == _CHR) {
+      var argument = call.GetOperand(1);
+      var one = argument.Type.SameStorage(IrType.I8) ? argument
+        : block.InsertBefore(new IrCast(IrCastOp.Trunc, argument, IrType.I8), call);
+      block.InsertBefore(new IrStore(one, frame), call);
+      return new(frame, Word(1));
+    }
+
+    // Child slots are disjoint from their parent's destination, so memcpy is sufficient. The
+    // running offset is the actual byte count, not the conservative capacity.
+    IrValue length = Word(0);
+    foreach (var child in children)
+      length = AppendFrame(module, block, call, frame, length, child);
+    if (tree.Literal is { } literal)
+      length = AppendFrame(module, block, call, frame, length, new(literal.Bytes, Word(literal.Count)));
+    return new(frame, length);
+  }
+
+  private static IrValue AppendFrame(IrModule module, IrBasicBlock block, IrCall anchor,
+      IrValue frame, IrValue length, FrameValue source) {
+    if (source.Length is IrConstantInt { Value: 0 })
+      return length;
+    var destination = OffsetFrame(block, anchor, frame, length);
+    var copy = Declare(module, "rt_copy_frame_bytes", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I16);
+    block.InsertBefore(new IrCall(IrType.Void, copy, [destination, source.Pointer, source.Length]), anchor);
+    return length is IrConstantInt { Value: 0 } ? source.Length
+      : block.InsertBefore(new IrBinary(IrBinaryOp.Add, length, source.Length), anchor);
+  }
+
+  private static FrameValue SliceFrame(IrBasicBlock block, IrCall anchor, string name, FrameValue source) {
+    TryWord(anchor.GetOperand(2), out var first);
+    IrValue offset = Word(0);
+    IrValue length;
+    if (name is "rt_str_left" or "rt_str_right") {
+      length = ClampWord(block, anchor, first, source.Length);
+      if (name == "rt_str_right")
+        offset = block.InsertBefore(new IrBinary(IrBinaryOp.Sub, source.Length, length), anchor);
+    } else {
+      // Normalize the one-based index before subtracting one, then clamp to the end of the source.
+      var beforeOne = block.InsertBefore(new IrCmp(IrCmpPred.Slt, first, Word(1)), anchor);
+      var start = block.InsertBefore(new IrSelect(beforeOne, Word(1), first), anchor);
+      var zeroBased = block.InsertBefore(new IrBinary(IrBinaryOp.Sub, start, Word(1)), anchor);
+      offset = ClampWord(block, anchor, zeroBased, source.Length);
+      var remaining = block.InsertBefore(new IrBinary(IrBinaryOp.Sub, source.Length, offset), anchor);
+      length = remaining;
+      if (name == "rt_str_mid") {
+        TryWord(anchor.GetOperand(3), out var count);
+        length = ClampWord(block, anchor, count, remaining);
+      }
+    }
+    return new(OffsetFrame(block, anchor, source.Pointer, offset), length);
+  }
+
+  private static IrValue ClampWord(IrBasicBlock block, IrInstruction anchor, IrValue count, IrValue limit) {
+    var negative = block.InsertBefore(new IrCmp(IrCmpPred.Slt, count, Word(0)), anchor);
+    var nonNegative = block.InsertBefore(new IrSelect(negative, Word(0), count), anchor);
+    var tooLarge = block.InsertBefore(new IrCmp(IrCmpPred.Ugt, nonNegative, limit), anchor);
+    return block.InsertBefore(new IrSelect(tooLarge, limit, nonNegative), anchor);
+  }
+
+  private static IrConstantInt Word(int value) => new(IrType.I16, value);
+
+  private static IrValue OffsetFrame(IrBasicBlock block, IrInstruction anchor, IrValue frame, IrValue offset)
+    => offset is IrConstantInt { Value: 0 } ? frame : block.InsertBefore(new IrGep(frame, offset), anchor);
+
+  private static void EraseTree(BoundedTree tree) {
+    tree.Call.EraseFromParent();
+    foreach (var child in tree.Children)
+      EraseTree(child);
   }
 
   private static bool TryPromote(IrModule module, IrFunction function, IrCall consumer) {
