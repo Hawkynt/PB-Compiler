@@ -166,7 +166,8 @@ public static class IrMiddleEndPipeline {
       TargetCost? targetCost = null,
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
-      bool packVideoStores = true) {
+      bool packVideoStores = true,
+      bool legalizeQwords = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     // The target-neutral IR can carry operations wider than the scalar machine. The DOS target
@@ -175,6 +176,9 @@ public static class IrMiddleEndPipeline {
       CompleteSsaBoundary(module);
       return;
     }
+
+    if (legalizeQwords)
+      IrExtendedLegalization.RunQwordFallbacks(module);
 
     // A complete block of compiler-owned MOV-immediate stores contains no
     // hidden flag or register dependencies. Promote it before SSA formation

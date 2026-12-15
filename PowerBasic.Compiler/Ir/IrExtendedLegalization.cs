@@ -31,35 +31,65 @@ public static class IrExtendedLegalization {
 
     foreach (var function in module.Functions.ToArray())
       if (IrExtendedTypes.Find(function) is not null)
-        new Lowerer(module, function, packedVectorBytes).Run();
+        new Lowerer(module, function, packedVectorBytes, IrExtendedTypes.IsExtended).Run();
     return true;
   }
 
   private static string? Validate(IrModule module) {
     if (module.Globals.Any(g => IrExtendedTypes.IsExtended(g.ValueType)))
       return "extended IR global storage has no portable lowering";
-    foreach (var function in module.Functions) {
-      if (IrExtendedTypes.IsExtended(function.ReturnType)
-          || function.Parameters.Any(p => IrExtendedTypes.IsExtended(p.Type)))
-        return $"extended IR signature of '{function.Name}' has no portable calling convention";
-      foreach (var instruction in function.AllInstructions)
-        if (!Supported(instruction))
-          return $"extended IR in '{function.Name}': no portable lowering for {instruction.GetType().Name}";
-    }
+    foreach (var function in module.Functions)
+      if (ValidateFunction(function, IrExtendedTypes.IsExtended) is { } error)
+        return error;
     return null;
   }
 
-  private static bool Supported(IrInstruction instruction) {
-    if (instruction is IrAlloca alloca && IrExtendedTypes.IsExtended(alloca.Allocated))
+  /// <summary>
+  /// Supplies four-word machine storage for 64-bit local arithmetic on x86-16.
+  /// Preserve the vintage ABI and existing float conversions: functions that need these
+  /// continue to use their existing selector paths, rather than rewriting their signatures.
+  /// </summary>
+  public static int RunQwordFallbacks(IrModule module) {
+    ArgumentNullException.ThrowIfNull(module);
+    static bool IsQword(IrType type) => type.IsInteger && type.Bits == 64;
+    var changed = 0;
+    foreach (var function in module.Functions.ToArray()) {
+      if (function.IsDeclaration || !function.AllInstructions.Any(i =>
+          i is IrBinary or IrPhi or IrSelect && IsQword(i.Type)
+          || i is IrCmp cmp && IsQword(cmp.Lhs.Type)
+          || i.Type.IsUnsigned && IsQword(i.Type)
+          || i.Operands.Any(o => o.Type.IsUnsigned && IsQword(o.Type))))
+        continue;
+      if (IrExtendedTypes.Find(function) is not null
+          || ValidateFunction(function, IsQword) is not null
+          || IrVerifier.Verify(function).Count != 0)
+        continue;
+      new Lowerer(module, function, 0, IsQword).Run();
+      ++changed;
+    }
+    return changed;
+  }
+
+  private static string? ValidateFunction(IrFunction function, Func<IrType, bool> matches) {
+    if (matches(function.ReturnType) || function.Parameters.Any(p => matches(p.Type)))
+      return $"extended IR signature of '{function.Name}' has no portable calling convention";
+    foreach (var instruction in function.AllInstructions)
+      if (!Supported(instruction, matches))
+        return $"extended IR in '{function.Name}': no portable lowering for {instruction.GetType().Name}";
+    return null;
+  }
+
+  private static bool Supported(IrInstruction instruction, Func<IrType, bool> matches) {
+    if (instruction is IrAlloca alloca && matches(alloca.Allocated))
       return Valid(alloca.Allocated) && alloca.Count > 0 && alloca.Count <= int.MaxValue / (alloca.Allocated.Bits / 16);
-    if (instruction is IrGep { ElementType: { } element } && IrExtendedTypes.IsExtended(element))
+    if (instruction is IrGep { ElementType: { } element } && matches(element))
       return false;
-    if (!IrExtendedTypes.IsExtended(instruction.Type)
-        && !instruction.Operands.Any(o => IrExtendedTypes.IsExtended(o.Type)))
+    if (!matches(instruction.Type)
+        && !instruction.Operands.Any(o => matches(o.Type)))
       return true;
-    if (IrExtendedTypes.IsExtended(instruction.Type) && !Valid(instruction.Type))
+    if (matches(instruction.Type) && !Valid(instruction.Type))
       return false;
-    if (instruction.Operands.Any(o => IrExtendedTypes.IsExtended(o.Type) && !IsSupportedValue(o)))
+    if (instruction.Operands.Any(o => matches(o.Type) && !IsSupportedValue(o)))
       return false;
     return instruction switch {
       IrLoad load => !load.IsDeviceRead && load.Pointer.Type.AddressSpace == 0,
@@ -73,13 +103,14 @@ public static class IrExtendedLegalization {
   }
 
   private static bool IsSupportedValue(IrValue value)
-    => Valid(value.Type) && value is IrLoad or IrBinary or IrPhi or IrSelect or IrConstantWideInt;
+    => Valid(value.Type) && (value is IrLoad or IrBinary or IrPhi or IrSelect or IrConstantWideInt
+      || value is IrConstantInt && value.Type.Bits == 64);
 
   private static bool Valid(IrType type)
     => type.IsVector && type.LaneType is not null && type.Bits is 64 or 128 or 256 or 512
-      || type.IsInteger && type.Bits is 128 or 256 or 512;
+      || type.IsInteger && type.Bits is 64 or 128 or 256 or 512;
 
-  private sealed class Lowerer(IrModule module, IrFunction function, int packedVectorBytes) {
+  private sealed class Lowerer(IrModule module, IrFunction function, int packedVectorBytes, Func<IrType, bool> matches) {
     private readonly Dictionary<IrValue, IrValue> _cells = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<IrInstruction> _elided = new(ReferenceEqualityComparer.Instance);
     private int _nextSlot;
@@ -91,10 +122,10 @@ public static class IrExtendedLegalization {
       this.FindLocalBinaryBuffers();
       // Allocate every definition before rewriting: block storage order need not be dominance order.
       foreach (var instruction in instructions)
-        if (IrExtendedTypes.IsExtended(instruction.Type) && !this._cells.ContainsKey(instruction))
+        if (matches(instruction.Type) && !this._cells.ContainsKey(instruction))
           this._cells[instruction] = this.NewCell(instruction.Type.Bits / 16);
 
-      var phis = instructions.OfType<IrPhi>().Where(p => IrExtendedTypes.IsExtended(p.Type)).ToArray();
+      var phis = instructions.OfType<IrPhi>().Where(p => matches(p.Type)).ToArray();
       this.LowerPhis(phis);
       var removed = new List<IrInstruction>();
       foreach (var instruction in instructions) {
@@ -117,7 +148,7 @@ public static class IrExtendedLegalization {
         for (var i = 0; i + 3 < instructions.Count; ++i) {
           if (instructions[i] is not IrLoad left || instructions[i + 1] is not IrLoad right
               || instructions[i + 2] is not IrBinary binary || instructions[i + 3] is not IrStore store
-              || !binary.Type.IsInteger || binary.Type.Bits <= 64
+              || !binary.Type.IsInteger || !matches(binary.Type)
               || binary.Op is not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul
                 or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor)
               || !ReferenceEquals(binary.Lhs, left) || !ReferenceEquals(binary.Rhs, right)
@@ -176,11 +207,15 @@ public static class IrExtendedLegalization {
       => Emit(before, new IrCall(callee.ReturnType, callee, arguments));
 
     private IrValue Cell(IrInstruction before, IrValue value) {
-      if (value is not IrConstantWideInt constant)
+      if (value is not (IrConstantWideInt or IrConstantInt))
         return this._cells[value];
       var cell = this.NewCell(value.Type.Bits / 16);
-      for (var i = 0; i < value.Type.Bits / 16; ++i)
-        Write(before, Word(unchecked((short)(int)((constant.BitPattern >> (16 * i)) & 0xFFFF))), cell, i * 2);
+      for (var i = 0; i < value.Type.Bits / 16; ++i) {
+        var word = value is IrConstantWideInt constant
+          ? (int)((constant.BitPattern >> (16 * i)) & 0xFFFF)
+          : (int)((((IrConstantInt)value).ZeroExtended >> (16 * i)) & 0xFFFF);
+        Write(before, Word(unchecked((short)word)), cell, i * 2);
+      }
       return cell;
     }
 
@@ -197,7 +232,7 @@ public static class IrExtendedLegalization {
 
     private bool Rewrite(IrInstruction instruction) {
       switch (instruction) {
-        case IrAlloca alloca when IrExtendedTypes.IsExtended(alloca.Allocated):
+        case IrAlloca alloca when matches(alloca.Allocated):
           var replacement = Emit(alloca, new IrAlloca(IrType.I16) {
             Count = alloca.Count * (alloca.Allocated.Bits / 16),
             IsSourceVariable = alloca.IsSourceVariable,
@@ -206,13 +241,13 @@ public static class IrExtendedLegalization {
           });
           alloca.ReplaceAllUsesWith(replacement);
           return true;
-        case IrLoad load when IrExtendedTypes.IsExtended(load.Type):
+        case IrLoad load when matches(load.Type):
           this.Copy(load, load.Type, this._cells[load], load.Pointer);
           return true;
-        case IrStore store when IrExtendedTypes.IsExtended(store.Value.Type):
+        case IrStore store when matches(store.Value.Type):
           this.Copy(store, store.Value.Type, store.Pointer, this.Cell(store, store.Value));
           return true;
-        case IrBinary binary when IrExtendedTypes.IsExtended(binary.Type):
+        case IrBinary binary when matches(binary.Type):
           var left = this.Cell(binary, binary.Lhs);
           var right = this.Cell(binary, binary.Rhs);
           if (binary.Type.IsVector)
@@ -220,10 +255,10 @@ public static class IrExtendedLegalization {
           else
             this.Integer(binary, binary.Type.Bits, this._cells[binary], left, right);
           return true;
-        case IrSelect select when IrExtendedTypes.IsExtended(select.Type):
+        case IrSelect select when matches(select.Type):
           this.Select(select);
           return true;
-        case IrCmp cmp when IrExtendedTypes.IsExtended(cmp.Lhs.Type):
+        case IrCmp cmp when matches(cmp.Lhs.Type):
           this.Compare(cmp);
           return true;
         default:

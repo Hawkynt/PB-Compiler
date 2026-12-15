@@ -130,6 +130,15 @@ public sealed partial class InstructionSelector {
       declineReason = $"x86-16: no lowering for extended IR {(extended.IsVector ? "vector" : "integer")} type {extended}";
       return null;
     }
+    static bool UnsupportedQword(IrType type) => type.IsInteger && type.Bits == 64 && type.IsUnsigned;
+    if (UnsupportedQword(fn.ReturnType) || fn.Parameters.Any(a => UnsupportedQword(a.Type))
+        || fn.AllInstructions.Any(i => UnsupportedQword(i.Type) || i.Operands.Any(o => UnsupportedQword(o.Type))
+          || i is IrPhi or IrSelect && IsQuad(i.Type)
+          || i is IrCmp c && IsQuad(c.Lhs.Type) && c.Pred is IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge
+          || i is IrBinary b && IsQuad(b.Type) && b.Op is IrBinaryOp.UDiv or IrBinaryOp.URem)) {
+      declineReason = "x86-16: 64-bit value requires word-buffer legalization";
+      return null;
+    }
     var selector = new InstructionSelector(target);
     var selected = selector.Run(fn);
     if (selected is null)

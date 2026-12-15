@@ -81,7 +81,8 @@ public sealed class IrBackendModule {
     else if (options.Target is IrBackendTarget.X86_16 or IrBackendTarget.Mos6502)
       IrMiddleEndPipeline.RunNativeModule(module, options.Optimize, options.OptimizeForSpeed,
         options.OptimizeForSize, minimumIntegerStorageBits: 16,
-        recoverIntegerArithmetic: options.RecoverIntegerArithmetic);
+        recoverIntegerArithmetic: options.RecoverIntegerArithmetic,
+        legalizeQwords: options.Target == IrBackendTarget.X86_16);
     else {
       declinedBecause = $"target '{options.Target}' has no emitter yet";
       return null;
