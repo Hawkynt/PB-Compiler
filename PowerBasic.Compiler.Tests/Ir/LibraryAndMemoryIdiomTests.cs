@@ -149,6 +149,50 @@ public sealed class LibraryAndMemoryIdiomTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(0, 100, 100, 2, false, true)]
+  [TestCase(3, 10, 12, 2, false, true)]
+  [TestCase(3, 10, 9, 2, false, false)]
+  [TestCase(0, 10, 20, 4, false, false)]
+  [TestCase(0, 10, 20, 2, true, false)]
+  [TestCase(10, 10, 20, 2, false, false)]
+  public void WordCopy_GivenCountedRanges_ThenOnlySafeCopiesBecomeMemcpy(
+      int start, int end, int capacity, int stride, bool alias, bool expected) {
+    var module = new IrModule("wordcopy");
+    var fn = module.AddFunction(new IrFunction("copy", IrType.Void));
+    var pre = fn.AddBlock(new IrBasicBlock("pre"));
+    var source = pre.Append(new IrAlloca(IrType.I16) { Count = capacity });
+    var target = alias ? source : pre.Append(new IrAlloca(IrType.I16) { Count = capacity });
+    var result = pre.Append(new IrAlloca(IrType.I16));
+    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, end);
+    var index = body.Append(new IrCast(IrCastOp.SExt, counter, IrType.I32));
+    var offset = body.Append(new IrBinary(IrBinaryOp.Mul, index, new IrConstantInt(IrType.I32, stride)));
+    var sourceAt = body.Append(new IrGep(source, offset));
+    var value = body.Append(new IrLoad(IrType.I16, sourceAt));
+    var targetAt = body.Append(new IrGep(target, offset));
+    body.Append(new IrStore(value, targetAt));
+    body.Append(new IrBr(latch));
+    FinishLoop(header, latch, exit, counter, pre, end);
+    counter.RemoveIncoming(pre);
+    counter.AddIncoming(new IrConstantInt(IrType.I16, start), pre);
+    var liveOut = exit.InsertBefore(new IrStore(counter, result), exit.Terminator!);
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var call = fn.AllInstructions.OfType<IrCall>().Single();
+      Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo("llvm.memcpy.p0.p0.i32"));
+      Assert.That(call.Args.ElementAt(2), Is.TypeOf<IrConstantInt>());
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(2 * (end - start)));
+      Assert.That(((IrConstantInt)liveOut.Value).Value, Is.EqualTo(end));
+      if (start != 0)
+        foreach (var address in call.Args.Take(2).Cast<IrGep>())
+          Assert.That(((IrConstantInt)address.ByteOffset).Value, Is.EqualTo(2 * start));
+    } else {
+      Assert.That(module.FindFunction("llvm.memcpy.p0.p0.i32"), Is.Null);
+      Assert.That(liveOut.Value, Is.SameAs(counter));
+    }
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [Test]
   public void CopyLoop_GivenTheSourceLoadInTheTestHeader_ThenItIsNotPromotedToMemcpy() {
     var module = new IrModule("test");
