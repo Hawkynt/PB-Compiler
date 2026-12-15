@@ -94,6 +94,63 @@ public sealed class TaskGraphExtractionTests {
     Assert.That(main.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(2));
   }
 
+  internal static (IrModule Module, IrFunction Main) CreateLoops(int secondStart = 4, bool liveCounter = false) {
+    var module = new IrModule("loop-tasks");
+    var data = module.AddGlobal(new IrGlobalVariable("data", IrType.I16) { Count = 12 });
+    var main = module.AddFunction(new IrFunction("main", IrType.Void));
+    var preheader = main.CreateBlock("entry");
+    AddLoop(0);
+    var secondCounter = AddLoop(secondStart);
+    if (liveCounter)
+      preheader.Append(new IrStore(secondCounter, data));
+    preheader.Append(new IrRet());
+    return (module, main);
+
+    IrPhi AddLoop(int start) {
+      var header = main.CreateBlock("header");
+      var body = main.CreateBlock("body");
+      var exit = main.CreateBlock("exit");
+      preheader.Append(new IrBr(header));
+      var counter = header.AppendPhi(new IrPhi(IrType.I16));
+      counter.AddIncoming(new IrConstantInt(IrType.I16, start), preheader);
+      var condition = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, start + 4)));
+      header.Append(new IrCondBr(condition, body, exit));
+      var builder = new IrBuilder(body);
+      var cell = builder.Gep(data, counter, IrType.I16);
+      builder.Store(builder.Add(builder.Load(IrType.I16, cell), new IrConstantInt(IrType.I16, 1)), cell);
+      counter.AddIncoming(builder.Add(counter, new IrConstantInt(IrType.I16, 1)), body);
+      builder.Br(header);
+      preheader = exit;
+      return counter;
+    }
+  }
+
+  [TestCase(4, false, true)]
+  [TestCase(2, false, false)]
+  [TestCase(9, false, false)]
+  [TestCase(4, true, false)]
+  public void AdjacentLoops_WhenExtracted_ThenOnlyIndependentClosedRegionsAreOutlined(
+      int secondStart, bool liveCounter, bool expected) {
+    var (module, main) = CreateLoops(secondStart, liveCounter);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    Assert.That(TaskGraphExtraction.Run(module), Is.EqualTo(expected ? 1 : 0));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    if (!expected) {
+      Assert.That(main.Blocks.Count, Is.EqualTo(7));
+      return;
+    }
+    var dispatch = main.AllInstructions.OfType<IrCall>().Single();
+    Assert.That(dispatch.Callee, Is.SameAs(module.FindFunction("rt_parallel_for")));
+    var helper = (IrFunction)dispatch.Args.Last();
+    var tasks = helper.AllInstructions.OfType<IrCall>().Select(call => (IrFunction)call.Callee).ToArray();
+    Assert.That(tasks, Has.Length.EqualTo(2));
+    Assert.That(tasks.All(task => task.AllInstructions.OfType<IrPhi>().Count() == 1), Is.True);
+    Assert.That(main.AllInstructions.OfType<IrPhi>(), Is.Empty);
+    Assert.That(TaskGraphExtraction.Run(module), Is.Zero);
+    Assert.That(CEmitter.Emit(module), Does.Contain("rt_parallel_for("));
+    Assert.That(LlvmEmitter.Emit(module), Does.Contain("@rt_parallel_for("));
+  }
+
   [TestCase(2, true)]
   [TestCase(1, false)]
   [TestCase(4, false)]
