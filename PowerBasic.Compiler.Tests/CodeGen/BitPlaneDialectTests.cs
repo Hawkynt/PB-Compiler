@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using PowerBasic.Compiler.Cli;
+using PowerBasic.Compiler.Backend;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
@@ -30,6 +32,42 @@ public sealed class BitPlaneDialectTests {
     NEXT j%
     END
     """;
+
+  [TestCase(IrBackendTarget.X86_32)]
+  [TestCase(IrBackendTarget.X64)]
+  public void BooleanNeighbours_GivenBasicSource_ThenNativePipelinePacksItsArrays(IrBackendTarget target) {
+    const string source = """
+      DIM a%(0 TO 999), b%(0 TO 999)
+      a%(0) = -1
+      a%(16) = -1
+      a%(999) = -1
+      FOR i% = 1 TO 998
+        b%(i%) = a%(i%-1) XOR a%(i%+1)
+      NEXT i%
+      PRINT b%(15); b%(17); b%(998); i%
+      END
+      """;
+    IrModule Compile(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", Dialect.Pb36),
+        "TEST.BAS", Dialect.Pb36), Dialect.Pb36);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
+        Target = target, Optimize = optimize, RecoverIntegerArithmetic = true,
+        PortableRuntimeHeapBytes = 1 << 16,
+      }, out var declined);
+      Assert.That(compiled, Is.Not.Null, declined);
+      return compiled!.Module;
+    }
+    var baseline = Compile(false).FindFunction("main")!;
+    var optimized = Compile(true).FindFunction("main")!;
+    Assert.Multiple(() => {
+      Assert.That(baseline.AllInstructions.OfType<IrAlloca>().Count(a => a.Count == 1000), Is.EqualTo(2));
+      Assert.That(optimized.AllInstructions.OfType<IrAlloca>().Count(a => a.Count == 63 && a.Allocated == IrType.I16),
+        Is.EqualTo(2), "the optimizer must change the representation, not merely preserve output");
+      Assert.That(optimized.AllInstructions.OfType<IrAlloca>().Any(a => a.Count == 1000), Is.False);
+      Assert.That(IrVerifier.Verify(optimized), Is.Empty);
+    });
+  }
 
   private static int[] Expected() {
     var values = new int[35];
