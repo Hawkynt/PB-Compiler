@@ -55,6 +55,12 @@ public static class InlineAsmScheduler {
   /// post-codegen scheduler (which sees the fully unrolled / inlined / const-folded instruction stream).
   /// </summary>
   public static int[]? ScheduleByDependency(int count, System.Func<int, int, bool> conflicts, System.Func<int, bool> touchesMemory) {
+    return ScheduleByDependency(count, conflicts, touchesMemory, null, null);
+  }
+
+  /// <summary>Optional ready-node priority (lower is better) and notification when a node issues.</summary>
+  internal static int[]? ScheduleByDependency(int count, Func<int, int, bool> conflicts,
+      Func<int, bool> touchesMemory, Func<int, int>? priority, Action<int>? issued) {
     if (count < 3)
       return null;
 
@@ -79,13 +85,21 @@ public static class InlineAsmScheduler {
     var lastTouchedMemory = true;   // prefer issuing memory (loads) first to hide their latency, then ALU
     while (ready.Count > 0) {
       var pick = -1;
-      foreach (var c in ready)
-        if (pick < 0
+      var bestPriority = int.MaxValue;
+      foreach (var c in ready) {
+        var rank = priority?.Invoke(c) ?? 0;
+        if (pick >= 0 && rank > bestPriority)
+          continue;
+        if (pick < 0 || rank < bestPriority
             || (touchesMemory(c) == lastTouchedMemory && touchesMemory(pick) != lastTouchedMemory)
-            || (touchesMemory(c) == touchesMemory(pick) && c < pick))
+            || (touchesMemory(c) == touchesMemory(pick) && c < pick)) {
           pick = c;
+          bestPriority = rank;
+        }
+      }
       ready.Remove(pick);
       order.Add(pick);
+      issued?.Invoke(pick);
       lastTouchedMemory = touchesMemory(pick);
       foreach (var k in after[pick])
         if (--indeg[k] == 0)
