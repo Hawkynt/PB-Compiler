@@ -29,10 +29,38 @@ public sealed class SilentFixedPointTests {
     Assert.That(SilentFixedPoint.Run(fn), Is.Zero);
   }
 
+  [Test]
+  public void Chain_GivenSharedIntermediateAcrossBlocks_ThenOnlyObservationsAreReconstructed() {
+    var a = new IrArgument(IrType.I16, 0);
+    var address = new IrArgument(IrType.Ptr, 1);
+    var fn = new IrFunction("f", IrType.F32, [a, address]);
+    var entry = fn.CreateBlock("entry");
+    var exit = fn.CreateBlock("exit");
+    var input = entry.Append(new IrCast(IrCastOp.SIToFP, a, IrType.F32));
+    var product = entry.Append(new IrBinary(IrBinaryOp.FMul, input, new IrConstantFloat(IrType.F32, 0.25)));
+    entry.Append(new IrBr(exit));
+    var store = exit.Append(new IrStore(product, address));
+    var sum = exit.Append(new IrBinary(IrBinaryOp.FAdd, product, product));
+    var quotient = exit.Append(new IrBinary(IrBinaryOp.FDiv, sum, new IrConstantFloat(IrType.F32, 2)));
+    var ret = exit.Append(new IrRet(quotient));
+
+    Assert.That(SilentFixedPoint.Run(fn), Is.GreaterThan(0));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(product.Parent, Is.Null);
+    Assert.That(sum.Parent, Is.Null);
+    Assert.That(quotient.Parent, Is.Null);
+    var add = exit.Instructions.OfType<IrBinary>().Single(i => i.Op == IrBinaryOp.Add);
+    Assert.That(add.Lhs, Is.SameAs(add.Rhs), "the shared numerator is computed once");
+    Assert.That(store.Value.Type, Is.EqualTo(IrType.F32));
+    Assert.That(ret.Value!.Type, Is.EqualTo(IrType.F32));
+    Assert.That(SilentFixedPoint.Run(fn), Is.Zero);
+  }
+
   [TestCase(100, true)]
   [TestCase(100, false)]
   public void Accumulator_GivenCountedLoop_ThenOnlyExactRecurrencesAreRecovered(int trips, bool exact) {
-    var fn = new IrFunction("f", IrType.F32);
+    var address = new IrArgument(IrType.Ptr, 0);
+    var fn = new IrFunction("f", IrType.F32, [address]);
     var entry = fn.CreateBlock("entry");
     var head = fn.CreateBlock("head");
     var body = fn.CreateBlock("body");
@@ -44,6 +72,7 @@ public sealed class SilentFixedPointTests {
     head.Append(new IrCondBr(test, body, exit));
     var next = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
     var sum = body.Append(new IrBinary(IrBinaryOp.FAdd, total, new IrConstantFloat(IrType.F32, exact ? 0.25 : 0.01)));
+    var observation = body.Append(new IrStore(sum, address));
     body.Append(new IrBr(head));
     counter.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
     counter.AddIncoming(next, body);
@@ -55,5 +84,6 @@ public sealed class SilentFixedPointTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
     Assert.That(head.Phis.Any(p => p.Type.IsIeeeFloat), Is.EqualTo(!exact));
     Assert.That(ret.Value!.Type, Is.EqualTo(IrType.F32));
+    Assert.That(observation.Value.Type, Is.EqualTo(IrType.F32));
   }
 }
