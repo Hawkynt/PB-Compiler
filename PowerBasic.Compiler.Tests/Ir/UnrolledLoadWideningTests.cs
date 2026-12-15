@@ -1,0 +1,118 @@
+using PowerBasic.Compiler.Backend;
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
+
+namespace PowerBasic.Compiler.Tests.Ir;
+
+[TestFixture]
+public sealed class UnrolledLoadWideningTests {
+  private static TargetCost Speed => new(CpuTier.I80386, CostObjective.Speed);
+
+  private static IrFunction Create(int bits, int count, IrBinaryOp? op = null,
+      int shift = 0, bool gap = false, bool barrier = false, bool extraUse = false) {
+    var fn = new IrFunction("f", IrType.Void);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var type = IrType.Integer(bits);
+    var a = b.Block!.Append(new IrAlloca(type) { Count = count + 1 });
+    var right = b.Block!.Append(new IrAlloca(type) { Count = count + 1 });
+    var dest = shift == 0 ? b.Block!.Append(new IrAlloca(type) { Count = count + 1 }) : a;
+    var opaque = new IrFunction("opaque", IrType.Void);
+    IrValue At(IrValue root, int lane) => b.Gep(root, new IrConstantInt(IrType.I32, lane * bits / 8));
+    for (var i = 0; i < count; ++i) {
+      var index = gap && i == count - 1 ? i + 1 : i;
+      var left = b.Load(type, At(a, index));
+      var value = op is { } operation ? (IrValue)b.Binary(operation, left, b.Load(type, At(right, i))) : left;
+      b.Store(value, At(dest, i + shift));
+      if (extraUse && i == 0)
+        b.Store(left, At(right, i));
+      if (barrier && i == 0)
+        b.Call(IrType.Void, opaque);
+    }
+    b.Ret();
+    return fn;
+  }
+
+  [TestCase(8, 4)]
+  [TestCase(16, 2)]
+  public void Run_GivenFullCopyPacket_ThenOneNativeDwordLoadAndStore(int bits, int lanes) {
+    var fn = Create(bits, lanes);
+    Assert.That(UnrolledLoadWidening.Run(fn, Speed), Is.EqualTo(1));
+    Assert.That(fn.AllInstructions.OfType<IrLoad>().Single().Type.Bits, Is.EqualTo(32));
+    Assert.That(fn.AllInstructions.OfType<IrStore>().Single().Value.Type.Bits, Is.EqualTo(32));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    var machine = InstructionSelector.TrySelect(fn, out var decline,
+      new SelectionTarget(Optimize: true, CpuLevel: 386, OptimizeSpeed: true));
+    Assert.That(machine, Is.Not.Null, decline);
+    Assert.That(machine!.AllInstructions.Count(i => i.Opcode == MOpcode.Mov
+      && i.Operands is [MOperand.Register, MOperand.Memory { Size: MRegSize.Dword }]), Is.EqualTo(1));
+    Assert.That(UnrolledLoadWidening.Run(fn, Speed), Is.Zero);
+  }
+
+  [TestCase(IrBinaryOp.And)]
+  [TestCase(IrBinaryOp.Or)]
+  [TestCase(IrBinaryOp.Xor)]
+  public void Run_GivenBitwisePacketAndTail_ThenKeepsLanesPacked(IrBinaryOp op) {
+    var fn = Create(8, 5, op);
+    Assert.That(UnrolledLoadWidening.Run(fn, Speed), Is.EqualTo(1));
+    Assert.That(fn.AllInstructions.OfType<IrLoad>().Select(x => x.Type.Bits),
+      Is.EqualTo(new[] { 32, 32, 8, 8 }));
+    Assert.That(fn.AllInstructions.OfType<IrBinary>().Select(x => x.Type.Bits), Is.EqualTo(new[] { 32, 8 }));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(1, false, false, false)]
+  [TestCase(0, true, false, false)]
+  [TestCase(0, false, true, false)]
+  [TestCase(0, false, false, true)]
+  public void Run_GivenUnprovenPacket_ThenLeavesScalar(int shift, bool gap, bool barrier, bool extraUse) {
+    var fn = Create(8, 4, shift: shift, gap: gap, barrier: barrier, extraUse: extraUse);
+    Assert.That(UnrolledLoadWidening.Run(fn, Speed), Is.Zero);
+    Assert.That(fn.AllInstructions.OfType<IrLoad>().All(x => x.Type.Bits == 8), Is.True);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Run_GivenCarryOrShortPacketOrUnsupportedTarget_ThenLeavesScalar() {
+    Assert.That(UnrolledLoadWidening.Run(Create(8, 4, IrBinaryOp.Add), Speed), Is.Zero);
+    Assert.That(UnrolledLoadWidening.Run(Create(8, 3), Speed), Is.Zero);
+    Assert.That(UnrolledLoadWidening.Run(Create(8, 4),
+      new TargetCost(CpuTier.I8086, CostObjective.Speed)), Is.Zero);
+    Assert.That(UnrolledLoadWidening.Run(Create(8, 4),
+      new TargetCost(CpuTier.I80386, CostObjective.Balanced)), Is.Zero);
+  }
+
+  [Test]
+  public void Execute_GivenShortWordLoop_ThenBothOptimizerModesPrintIdenticalBytes() {
+    const string source = """
+      $CPU 80386
+      $OPTIMIZE SPEED
+      DIM a%(0 TO 3), b%(0 TO 3), c%(0 TO 3), i%
+      FOR i% = 0 TO 3
+        a%(i%) = i% * 1234 - 32000
+        b%(i%) = i% * 2345 + 300
+      NEXT
+      FOR i% = 0 TO 3
+        c%(i%) = a%(i%) XOR b%(i%)
+      NEXT
+      FOR i% = 0 TO 3
+        PRINT c%(i%);
+      NEXT
+      PRINT
+      END
+      """;
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
+        "T.BAS", Dialect.Pb36), Dialect.Pb36);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var compiler = new CodeGenerator(model) { Optimize = optimize };
+      var image = compiler.EmitExecutable();
+      Assert.That(compiler.Errors, Is.Empty, string.Join("; ", compiler.Errors));
+      return Cpu8086.Run(image).Output;
+    }
+    Assert.That(Run(true), Is.EqualTo(Run(false)));
+  }
+}
