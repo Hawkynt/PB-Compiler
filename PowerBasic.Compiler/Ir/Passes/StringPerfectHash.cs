@@ -105,15 +105,18 @@ internal static class StringPerfectHash {
     if (lengthFits && DataPerfectHash.TryCreate(lengths, 16, isStringFeature: true) is { } lengthHash)
       return new(-1, lengthHash, lengths);
 
-    var common = Math.Min(_MAX_POSITION, arms.Min(arm => arm.Bytes.Length));
-    var columns = new long[common][];
-    for (var position = 0; position < common; ++position) {
-      var values = columns[position] = arms.Select(arm => (long)arm.Bytes[position]).ToArray();
+    // The runtime character read returns zero past the end, so short keys do not
+    // prevent using a later position to discriminate longer keys.
+    var positions = Math.Min(_MAX_POSITION, arms.Max(arm => arm.Bytes.Length));
+    var columns = new long[positions][];
+    for (var position = 0; position < positions; ++position) {
+      var values = columns[position] = arms.Select(arm => position < arm.Bytes.Length ? (long)arm.Bytes[position] : 0)
+        .ToArray();
       if (DataPerfectHash.TryCreate(values, 8, isStringFeature: true) is { } hash)
         return new(position, hash, values);
     }
 
-    var pairLimit = Math.Min(common, _MAX_PAIR_POSITION);
+    var pairLimit = Math.Min(positions, _MAX_PAIR_POSITION);
     for (var right = 0; right < pairLimit; ++right)
       if (lengthFits && Mix(-1, lengths, right, columns[right]) is { } lengthPair)
         return lengthPair;
