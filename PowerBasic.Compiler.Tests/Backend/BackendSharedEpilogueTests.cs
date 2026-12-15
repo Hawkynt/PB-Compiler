@@ -72,6 +72,39 @@ public sealed class BackendSharedEpilogueTests {
     Assert.That(code[^2], Is.EqualTo(0xEB), "the third return shares the nearby second return");
   }
 
+  [TestCase(0, 0)]
+  [TestCase(2, 2)]
+  public void Emit_GivenPrefetchBoundSpeed_ThenOnlyLargeTeardownsShare(int cleanup, int jumps) {
+    var function = Exits(3, false);
+    MachineOptimizationState.Mark(function, preferLocalSmallEpilogues: true);
+    var asm = new Assembler();
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], cleanup);
+
+    Assert.That(asm.LabelReferences().Count(), Is.EqualTo(jumps));
+    Assert.That(asm.ToArray(), Is.Not.Empty);
+  }
+
+  [Test]
+  public void Emit_GivenTailTransferAfterOrdinaryReturns_ThenItIsNotTheSharedTarget() {
+    var function = Exits(3, true);
+    function.Blocks[2].Instructions[0] = new MInstr(MOpcode.Ret,
+      [new MOperand.LabelRef("callee"), new MOperand.Immediate(0)], MInstrEffect.None);
+    var asm = new Assembler();
+    var callee = asm.DefineLabel("callee");
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0, _ => callee);
+    asm.MarkLabel(callee);
+    asm.Ret();
+    var references = asm.LabelReferences().ToArray();
+    var code = asm.ToArray();
+
+    Assert.Multiple(() => {
+      Assert.That(references, Has.Length.EqualTo(2));
+      Assert.That(references[1].Target, Is.SameAs(callee));
+      Assert.That(references[0].Target, Is.Not.SameAs(callee));
+      Assert.That(code[references[0].Target.Position + 3], Is.EqualTo(0xC3));
+    });
+  }
+
   [Test]
   public void Emit_GivenModuleExitCallback_ThenEveryExitKeepsItsCallback() {
     var asm = new Assembler();
