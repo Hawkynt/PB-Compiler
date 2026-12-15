@@ -325,10 +325,16 @@ public static class PostLinkLayoutPlanner {
 /// </summary>
 public static class PostLinkLayoutRewriter {
 
-  public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts) {
+  public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts)
+    => Rewrite(source, layouts, null);
+
+  internal static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
+      PostLinkProfile? phaseProfile) {
     ArgumentNullException.ThrowIfNull(source);
     ArgumentNullException.ThrowIfNull(layouts);
-    if (layouts.Count == 0 || source.Fragments.Count == 0)
+    var hasPhaseEvidence = phaseProfile is not null && phaseProfile.StartupBlockCounts.Count != 0
+      && phaseProfile.SteadyStateBlockCounts.Count != 0 && !source.Foreign;
+    if (source.Fragments.Count == 0 || layouts.Count == 0 && !hasPhaseEvidence)
       return source;
 
     var functionGroups = source.Fragments
@@ -348,7 +354,10 @@ public static class PostLinkLayoutRewriter {
       if (!order.SequenceEqual(region.Fragments.Select(fragment => fragment.BlockId)))
         requested.Add(region.Name, order);
     }
-    if (requested.Count == 0)
+    var placement = hasPhaseEvidence
+      ? ClusterFunctions(source, functionGroups, phaseProfile!)
+      : functionGroups;
+    if (requested.Count == 0 && placement.SequenceEqual(functionGroups))
       return source;
 
     var output = new List<byte>(source.Code.Length);
@@ -358,9 +367,12 @@ public static class PostLinkLayoutRewriter {
     var rewrittenRegions = new List<(uint Start, uint End)>();
     var oldCursor = 0u;
 
-    foreach (var region in functionGroups) {
-      if (oldCursor < region.Start)
-        CopyOpaque(source.Code, oldCursor, region.Start - oldCursor, output, map);
+    for (var index = 0; index < functionGroups.Length; ++index) {
+      var slot = functionGroups[index];
+      var region = placement[index];
+      // The permutation never crosses a gap: consume the original slots while emitting their new occupants.
+      if (oldCursor < slot.Start)
+        CopyOpaque(source.Code, oldCursor, slot.Start - oldCursor, output, map);
 
       if (!requested.TryGetValue(region.Name, out var order)) {
         var newStart = checked((uint)output.Count);
@@ -381,7 +393,7 @@ public static class PostLinkLayoutRewriter {
         generatedRelativeFixups.AddRange(built.RelativeFixups);
         rewrittenRegions.Add((region.Start, region.End));
       }
-      oldCursor = region.End;
+      oldCursor = slot.End;
     }
     if (oldCursor < source.Code.Length)
       CopyOpaque(source.Code, oldCursor, checked((uint)source.Code.Length - oldCursor), output, map);
@@ -431,6 +443,67 @@ public static class PostLinkLayoutRewriter {
     }
 
     return result;
+  }
+
+  // O0370: compact startup-only procedures within contiguous runs of independently returning
+  // functions. The first region stays anchored so entry/fall-through from preceding opaque code
+  // does not change. Opaque bytes, non-returning regions and unit boundaries are barriers.
+  private static FunctionRegion[] ClusterFunctions(PbuFile source, FunctionRegion[] regions,
+      PostLinkProfile profile) {
+    var placement = regions.ToArray();
+    for (var start = 0; start < regions.Length;) {
+      if (!EndsInReturn(source, regions[start])) {
+        ++start;
+        continue;
+      }
+
+      var end = start + 1;
+      while (end < regions.Length && regions[end - 1].End == regions[end].Start
+          && EndsInReturn(source, regions[end]))
+        ++end;
+
+      var run = regions[start..end];
+      if (run.Length > 2 && run.Any(region => HasPhase(region, profile.SteadyStateBlockCounts))
+          && !HasCrossingShortTransfer(source, run)) {
+        bool StartupOnly(FunctionRegion region) => HasPhase(region, profile.StartupBlockCounts)
+          && !HasPhase(region, profile.SteadyStateBlockCounts);
+
+        var movable = run.Skip(1);
+        var ordered = movable.Where(StartupOnly).Concat(movable.Where(region => !StartupOnly(region))).ToArray();
+        ordered.CopyTo(placement, start + 1);
+      }
+      start = end;
+    }
+    return placement;
+  }
+
+  private static bool HasPhase(FunctionRegion region, IReadOnlyDictionary<PostLinkBlockId, ulong> counts)
+    => region.Fragments.Any(fragment => counts.GetValueOrDefault(new(region.Name, fragment.BlockId)) > 0);
+
+  private static bool EndsInReturn(PbuFile source, FunctionRegion region) {
+    var last = region.Fragments[^1];
+    if (last.Control != PbuFragmentControlKind.Preserve || last.Successors.Count != 0
+        || last.Length == 0 || region.End > source.Code.Length)
+      return false;
+    var end = checked((int)region.End);
+    // The complete CFG has no successor and the recorded terminal block ends in RET/RETF.
+    return source.Code[end - 1] is 0xC3 or 0xCB
+      || last.Length >= 3 && source.Code[end - 3] is 0xC2 or 0xCA;
+  }
+
+  private static bool HasCrossingShortTransfer(PbuFile source, FunctionRegion[] run) {
+    // Retained short branches cannot be widened by the existing rewriter. Moving a whole region
+    // leaves its internal displacements unchanged but may invalidate an inter-region short edge.
+    foreach (var fixup in source.RelativeFixups) {
+      if (fixup.EncodedLength != 2)
+        continue;
+      var from = Array.FindIndex(run, region => fixup.InstructionOffset >= region.Start
+        && fixup.InstructionOffset < region.End);
+      var to = Array.FindIndex(run, region => fixup.TargetOffset >= region.Start && fixup.TargetOffset < region.End);
+      if (from != to)
+        return true;
+    }
+    return false;
   }
 
   private static FunctionBuild BuildFunction(PbuFile source, FunctionRegion region,
