@@ -247,4 +247,40 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+  [TestCase(">")]
+  [TestCase("=")]
+  public void Execute_GivenIndependentSelectArms_ThenBlendsDifferentArrays(string op) {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, op, 103,
+      "IF a%(i%) {0} b%(i%) THEN c%(i%) = d%(i%) ELSE c%(i%) = e%(i%)")
+      .Replace("c%(1 TO 103)", "c%(1 TO 103), d%(1 TO 103), e%(1 TO 103)")
+      .Replace("b%(i%) = Opaque%(i% * 101 + 7)",
+        "b%(i%) = Opaque%(i% * 37 - 900 + (i% MOD 3 - 1) * 100)\n"
+        + "  d%(i%) = Opaque%(i% * 2)\n  e%(i%) = Opaque%(-i%)");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0xDF), Is.GreaterThan(0), "the independent arms must blend");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [Test]
+  public void Execute_GivenShiftedAlias_ThenRetainsScalarDependence() {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103,
+      body: "a%(i% + 1) = (a%(i%) > b%(i%))")
+      .Replace("a%(1 TO 103)", "a%(1 TO 104)")
+      .Replace("XOR c%(i%)", "XOR a%(i%)")
+      .Replace("c%(1); c%(103)", "a%(1); a%(104)");
+    var optimized = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(optimized, 0x0F, 0x77), Is.Zero, "a shifted overlap must not vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(optimized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [Test]
+  public void Compile_GivenConditionalCall_ThenDoesNotSpeculateArm() {
+    var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", body:
+      "IF a%(i%) > b%(i%) THEN c%(i%) = Opaque%(a%(i%)) ELSE c%(i%) = b%(i%)"));
+    Assert.That(Count(image, 0x0F, 0x77), Is.Zero, "a call in an arm is not a packed select");
+  }
 }
