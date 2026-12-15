@@ -64,6 +64,7 @@ populations.
 - **Must:** persist measured trip-count buckets by stable function/header identity in
   the shared IR profile. Preserve zero-trip observations, deterministic serialization,
   merging and compatibility with existing version-1 files without loop observations.
+- **Must:** expose the shared profile input to the production DOS code generator before optimization, with the same API as O0268. Compile and execute identical source with and without a loaded histogram across every advertised dialect and both optimizer modes; compare complete stdout and exit status.
 - **Must:** given a matching histogram, consume it directly from the module profile;
   explicit object metadata takes precedence. A transformed header must not consume
   the original observations again. Missing, insufficient or unrepresentable data
