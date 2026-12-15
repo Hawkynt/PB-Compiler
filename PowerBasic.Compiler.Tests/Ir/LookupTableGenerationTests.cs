@@ -359,9 +359,10 @@ public sealed class LookupTableGenerationTests {
     var fn = module.AddFunction(new IrFunction("extended", IrType.F80, [x]));
     var body = fn.CreateBlock("entry");
     IrValue v = body.Append(new IrCast(IrCastOp.UIToFP, x, IrType.F80));
-    // Keep an input dependency without rounding away the lowest significand bit.
-    v = body.Append(new IrBinary(IrBinaryOp.FMul, v, new IrConstantFloat(IrType.F80, 0)));
-    v = body.Append(new IrBinary(IrBinaryOp.FAdd, v, IrConstantFloat.FromFloat80Bits(0x3fff, 0x8000000000000001UL)));
+    // 1 + (x + 1) * 2^-63 uses the extra significand bits of binary80.
+    v = body.Append(new IrBinary(IrBinaryOp.FAdd, v, new IrConstantFloat(IrType.F80, 1)));
+    v = body.Append(new IrBinary(IrBinaryOp.FMul, v, new IrConstantFloat(IrType.F80, Math.ScaleB(1, -63))));
+    v = body.Append(new IrBinary(IrBinaryOp.FAdd, v, new IrConstantFloat(IrType.F80, 1)));
     for (var i = 0; i < 3; ++i)
       v = body.Append(new IrBinary(IrBinaryOp.FMul, v, new IrConstantFloat(IrType.F80, 1)));
     body.Append(new IrRet(v));
@@ -377,11 +378,11 @@ public sealed class LookupTableGenerationTests {
     if (!llvmPolicy)
       return;
     var table = module.FindGlobal(".lut.extended")!;
-    var expected = new IrFloat80(0x3fff, 0x8000000000000001UL);
+    var expected = Enumerable.Range(1, 256).Select(i => new IrFloat80(0x3fff, 0x8000000000000000UL + (ulong)i));
     var restored = IrUnitFile.Read(IrUnitFile.Write(module)).FindGlobal(table.Name)!;
     var linked = IrModuleLinker.Link(module, []).FindGlobal(table.Name)!;
     Assert.Multiple(() => {
-      Assert.That(table.ExtendedValues, Is.EqualTo(Enumerable.Repeat(expected, 256)));
+      Assert.That(table.ExtendedValues, Is.EqualTo(expected));
       Assert.That(restored.ExtendedValues, Is.EqualTo(table.ExtendedValues));
       Assert.That(linked.ExtendedValues, Is.EqualTo(table.ExtendedValues));
       Assert.That(LlvmEmitter.Emit(module), Does.Contain("x86_fp80 0xK3FFF8000000000000001").IgnoreCase);
