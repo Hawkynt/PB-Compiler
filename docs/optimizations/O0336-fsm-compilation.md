@@ -86,9 +86,33 @@ switch rows and 32 named byte patterns across them to amortize the static data.
 
 **Could:** compress equivalent input columns when a target cost model justifies the extra load.
 
-**Won't:** speculate on aliasing, input bounds, or side effects. General vector/SWAR classification
-of loop input is a separate remaining part of O0336; it must prove independent lanes and avoid
-reading beyond the original loop bounds.
+## Packed byte classification
+
+**Must:** given a native SPEED counted loop over two distinct non-escaping local byte arrays, starting
+at zero, with a known even trip count of at least 16, where each iteration reads one input byte and
+stores a zero/one classification at the same index, compile unsigned threshold comparisons (and
+signed sign-bit tests) two bytes at a time. Both arrays must contain the entire interval.
+No other loop work, escapes, address-taken blocks, or loop-carried state beyond the index is allowed.
+Retain the scalar loop if any proof fails, including an odd trip count or an unrecognized predicate.
+
+For two packed input lanes, mask their low seven bits with `0x7f7f`, then add a replicated bias.
+For threshold K below 128 the bias is 128-K and the result is ORed with the original high bits;
+above 128 the bias is 256-K and the result is ANDed with the original high bits. Each lane's
+sum is at most 254, so carries cannot cross lanes. Mask with `0x8080` and shift right seven
+to obtain independent zero/one results; for K=128 only the mask and shift are needed. Invert
+with `0x0101` for the complementary relation. Use one word load/store and advance the counter
+by two, preserving the original final counter.
+
+**Given** a qualifying loop, **when** compiling for native speed, **then** the packed expression
+must agree with both independent scalar classifications for all 65,536 possible input pairs.
+**Given** a short, odd, aliased or out-of-bounds loop, **then** retain the scalar path.
+
+**Won't:** speculate on aliasing, input bounds or side effects, widen memory-mapped/device accesses,
+or parallelize a state-dependent transition recurrence. General SIMD gathers, scalar tails for odd
+trip counts and other classification functions are future extensions.
+
+The packed arithmetic is derived independently from the per-lane unsigned comparison identity;
+see also [Daniel Lemire's SWAR classification discussion](https://lemire.me/blog/2025/04/13/detect-control-characters-quotes-and-backslashes-efficiently-using-swar/).
 
 Reference: the table-driven DFA and alphabet equivalence-class model in the
 [flex manual](https://android.googlesource.com/platform/external/flex/+/refs/heads/build-tools-release/doc/flex.texi).
