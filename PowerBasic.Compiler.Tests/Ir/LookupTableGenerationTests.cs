@@ -391,6 +391,48 @@ public sealed class LookupTableGenerationTests {
     });
   }
 
+  [TestCase(IrCastOp.FPToSI, false, false)]
+  [TestCase(IrCastOp.FPToSI, true, false)]
+  [TestCase(IrCastOp.FPToSIRound, true, false)]
+  [TestCase(IrCastOp.FPToUI, true, false)]
+  [TestCase(IrCastOp.FPToUIRound, true, false)]
+  [TestCase(IrCastOp.FPToSIRound, true, true)]
+  public void RoundedConversion_GivenHalfIntegers_ThenTheDestinationRoundingAndBoundsAreHonored(
+      IrCastOp op, bool rounded, bool fault) {
+    var module = new IrModule("test");
+    var unsigned = op is IrCastOp.FPToUI or IrCastOp.FPToUIRound;
+    var type = unsigned ? IrType.U16 : IrType.I16;
+    var x = new IrArgument(IrType.U8, 0, "x");
+    var fn = module.AddFunction(new IrFunction("convert", type, [x]));
+    var body = fn.CreateBlock("entry");
+    IrValue v = body.Append(new IrCast(IrCastOp.UIToFP, x, IrType.F64));
+    var offset = fault ? 32768.5 : unsigned ? 0.5 : -127.5;
+    v = body.Append(new IrBinary(IrBinaryOp.FAdd, v, new IrConstantFloat(IrType.F64, offset)));
+    for (var i = 0; i < 4; ++i)
+      v = body.Append(new IrBinary(IrBinaryOp.FMul, v, new IrConstantFloat(IrType.F64, 1)));
+    body.Append(new IrRet(body.Append(new IrCast(op, v, type))));
+    var input = new IrArgument(IrType.U8, 0, "input");
+    var caller = module.AddFunction(new IrFunction("caller", type, [input]));
+    var entry = caller.CreateBlock("entry");
+    var first = entry.Append(new IrCall(type, fn, [input]));
+    var second = entry.Append(new IrCall(type, fn, [input]));
+    entry.Append(new IrRet(entry.Append(new IrBinary(IrBinaryOp.Add, first, second))));
+
+    var expected = rounded && !fault;
+    Assert.That(LookupTableGeneration.Run(module, null, true, rounded), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var oracle = Enumerable.Range(0, 256).Select(i => {
+        var number = i + offset;
+        var integer = op is IrCastOp.FPToSIRound or IrCastOp.FPToUIRound
+          ? Math.Round(number, MidpointRounding.ToEven) : Math.Truncate(number);
+        return (long)unchecked((ushort)(long)integer);
+      });
+      Assert.That(module.FindGlobal(".lut.convert")!.IntegerValues, Is.EqualTo(oracle));
+    }
+    Assert.That(caller.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(expected ? 0 : 2));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction AddByteTransform(IrModule module, string name) {
     var x = new IrArgument(IrType.U8, 0, "x");
     var transform = module.AddFunction(new IrFunction(name, IrType.U8, [x]));
