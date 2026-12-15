@@ -207,7 +207,8 @@ public sealed partial class CodeGenerator {
     var registers = ConventionRegisters(convention);
     if (convention == CallConvention.Watcall)
       return X86CallAbi.PlanWatcallArguments(
-        procedure.Parameters.Select(WatcallArgumentWords).ToArray());
+        procedure.Parameters.Select(parameter => WatcallArgumentWords(parameter,
+          allowPrivateFloats: procedure.CallConv == CallConvention.Basic)).ToArray());
 
     var count = Math.Min(registers.Length, procedure.Parameters.Count);
     var placements = Enumerable.Range(0, count)
@@ -216,9 +217,11 @@ public sealed partial class CodeGenerator {
     return new(placements, count);
   }
 
-  private static int? WatcallArgumentWords(VariableSymbol parameter) {
+  private static int? WatcallArgumentWords(VariableSymbol parameter, bool allowPrivateFloats) {
     if (ParamSlotSize(parameter) == 2)
       return 1;
+    if (allowPrivateFloats && parameter is { ByVal: true, Type: ScalarType { IsFloat: true, ByteSize: 4 or 8 } })
+      return ParamSlotSize(parameter) / 2;
     return parameter is { ByVal: true, Type: ScalarType { IsFloat: false, ByteSize: 4 } }
       ? 2
       : null;

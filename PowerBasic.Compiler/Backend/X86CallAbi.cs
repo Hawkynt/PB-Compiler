@@ -82,7 +82,8 @@ public sealed record X86CallAbi(
   /// <summary>
   /// Applies Watcom's documented 16-bit register allocator. One-word values take the first free
   /// register from AX,DX,BX,CX. Two-word values take DX:AX or CX:BX (high:low); they never take an
-  /// arbitrary adjacent pair. Once a value cannot use a legal register or pair, it and every later
+  /// arbitrary adjacent pair. Four-word values require the entire DX,CX,BX,AX quartet (low first).
+  /// Once a value cannot use a legal register or group, it and every later
   /// argument use the stack. A null word count marks a shape whose register rule is not modelled.
   /// </summary>
   public static X86RegisterArgumentLayout PlanWatcallArguments(IReadOnlyList<int?> argumentWordCounts) {
@@ -104,6 +105,9 @@ public sealed record X86CallAbi(
           selected = [0, 1];
         else if (available[2] && available[3])
           selected = [2, 3];
+      } else if (wordCount == 4) {
+        if (available.All(value => value))
+          selected = [1, 3, 2, 0]; // DX, CX, BX, AX: low to high per the typed Watcom fpc ABI
       } else
         return new(placements, i, i);
 
@@ -149,7 +153,7 @@ public sealed record X86CallAbi(
       registerLayout = PlanWatcallArguments(function.Parameters
         .Select(parameter => WatcallWordCount(parameter.Type)).ToArray());
       if (registerLayout.UnsupportedRegisterArgumentIndex is { } unsupported) {
-        declineReason = $"register parameter {unsupported} is not a word or LONG "
+        declineReason = $"register parameter {unsupported} has an unsupported WATCALL shape "
           + $"({function.Parameters[unsupported].Type})";
         return false;
       }
@@ -189,10 +193,12 @@ public sealed record X86CallAbi(
     return true;
   }
 
-  private static int? WatcallWordCount(IrType type) => type switch {
+  /// <summary>Word count for a typed register value; IEEE reals use the private raw-word channel.</summary>
+  internal static int? WatcallWordCount(IrType type) => type switch {
     { IsInteger: true, Bits: 8 or 16 } => 1,
-    { IsPointer: true, IsFarPointer: false } => 1,
-    { IsInteger: true, Bits: 32 } => 2,
+    { IsPointer: true, AddressSpace: 0 } => 1,
+    { IsInteger: true, Bits: 32 } or { IsIeeeFloat: true, Bits: 32 } => 2,
+    { IsIeeeFloat: true, Bits: 64 } => 4,
     _ => null,
   };
 

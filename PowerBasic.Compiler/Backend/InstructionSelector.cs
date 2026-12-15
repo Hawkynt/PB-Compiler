@@ -3359,10 +3359,10 @@ public sealed partial class InstructionSelector {
     X86RegisterArgumentLayout registerLayout;
     if (call.Convention == IrCallConvention.Watcall) {
       registerLayout = X86CallAbi.PlanWatcallArguments(
-        callArguments.Select(argument => WatcallRegisterWords(argument.Type)).ToArray());
+        callArguments.Select(argument => X86CallAbi.WatcallWordCount(argument.Type)).ToArray());
       if (registerLayout.UnsupportedRegisterArgumentIndex is { } unsupportedIndex)
         return this.Decline($"call: {calleeName} uses {call.Convention} register arguments "
-          + $"(word or LONG arguments only; got {callArguments[unsupportedIndex].Type})");
+          + $"(unsupported argument shape {callArguments[unsupportedIndex].Type})");
     } else {
       var registerArgumentCount = Math.Min(abi.ArgumentRegisters.Count, callArguments.Count);
       // ...and only of the arguments that ACTUALLY travel in a register. Asking it of all of them
@@ -3518,7 +3518,15 @@ public sealed partial class InstructionSelector {
     foreach (var placement in layout.RegisterArguments) {
       var argument = arguments[placement.ArgumentIndex];
       MOperand[] sources;
-      if (placement.WordRegisters.Count == 1) {
+      if (argument.Type.IsIeeeFloat) {
+        // Use the same rounding boundary as the stack ABI before moving the raw little-endian words.
+        if (!this.TryStageFloatCallArgument(argument, out var slot, out var bytes))
+          return false;
+        if (bytes != placement.WordRegisters.Count * 2)
+          return this.Decline($"call: {calleeName} has an invalid real register placement");
+        sources = [.. Enumerable.Range(0, bytes / 2)
+          .Select(word => (MOperand)new MOperand.StackSlot(slot, MRegSize.Word, word * 2))];
+      } else if (placement.WordRegisters.Count == 1) {
         if (!this.TryWordOperand(argument,
               $"{calleeName} register argument {placement.ArgumentIndex + 1}", out var source))
           return false;
@@ -3546,28 +3554,26 @@ public sealed partial class InstructionSelector {
     => type.IsInteger && type.Bits is 8 or 16
       || type.IsPointer && !type.IsFarPointer;
 
-  private static int? WatcallRegisterWords(IrType type) => type switch {
-    { IsInteger: true, Bits: 8 or 16 } => 1,
-    { IsPointer: true, IsFarPointer: false } => 1,
-    { IsInteger: true, Bits: 32 } => 2,
-    _ => null,
-  };
+  private bool TryStageFloatCallArgument(IrValue argument, out int staged, out int bytes) {
+    staged = -1;
+    bytes = argument.Type.Bits / 8;
+    if (bytes is not (4 or 8 or 10))
+      return this.Decline($"call: unsupported floating argument {argument.Type}");
+    if (!this.TryFloatOperand(argument, out var source))
+      return false;
+    // Intermediates live in 80-bit cells. The declared-width store is the ABI rounding boundary.
+    staged = this._function.StackSlots.Count;
+    this._function.StackSlots.Add(bytes);
+    this.EmitX87(MOpcode.Fld, source, reads: true);
+    this.EmitX87(MOpcode.Fstp, new MOperand.StackSlot(staged, RegSize(argument.Type)), reads: false);
+    return true;
+  }
 
   private bool PushStackCallArgument(IrValue argument, string calleeName, out int bytes) {
     bytes = 0;
     if (argument.Type.IsIeeeFloat) {
-      if (!this.TryFloatOperand(argument, out var source))
+      if (!this.TryStageFloatCallArgument(argument, out var staged, out bytes))
         return false;
-      bytes = argument.Type.Bits / 8;
-      if (bytes is not (4 or 8 or 10))
-        return this.Decline($"call: {calleeName} takes {argument.Type} (only SINGLE/DOUBLE/EXT arguments)");
-      // Intermediates live in 80-bit cells. Storing to the parameter's declared width is both the
-      // ABI representation and its required rounding boundary; pushing words from the TBYTE cell
-      // itself would pass the x87 encoding as though it were IEEE bits.
-      var staged = this._function.StackSlots.Count;
-      this._function.StackSlots.Add(bytes);
-      this.EmitX87(MOpcode.Fld, source, reads: true);
-      this.EmitX87(MOpcode.Fstp, new MOperand.StackSlot(staged, RegSize(argument.Type)), reads: false);
       for (var offset = bytes - 2; offset >= 0; offset -= 2)
         this._current.Instructions.Add(PushOf(
           new MOperand.StackSlot(staged, MRegSize.Word, offset)));

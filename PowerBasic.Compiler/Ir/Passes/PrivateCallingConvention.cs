@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -14,9 +16,9 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// far entry for a delegate, or any use that is not the callee of a direct call), an explicit
 /// convention in its declaration, the module entry, a unit or linked object whose callers are not in
 /// this module (<see cref="IrModule.OwnsProcedureAbi"/>), inline assembly anywhere (a text
-/// <c>CALL</c> is a caller the IR cannot see), or an indirect call anywhere (its target set is not
-/// known, so no candidate can be proven out of it). Word parameters use one register; a 32-bit
-/// integer uses one of Watcom's legal DX:AX or CX:BX pairs.
+/// <c>CALL</c> is a caller the IR cannot see), or an indirect call whose complete target set is not
+/// known. A complete set only fences its possible targets. Word parameters use one register; a 32-bit
+/// integer or SINGLE uses a legal pair, and a DOUBLE requires all four registers.
 /// </para>
 /// <para>
 /// A SPEED trade: it removes pushes and frame reads, and on a callee that was a leaf it can remove
@@ -34,18 +36,23 @@ public static class PrivateCallingConvention {
     if (bodies.Any(function => function.HasInlineAsm))
       return 0;
     var calls = bodies.SelectMany(function => function.AllInstructions).OfType<IrCall>().ToList();
-    if (calls.Any(call => call.Callee is not IrFunction))
-      return 0;
-
+    var analyses = new IrModuleAnalysisManager(module);
+    var graph = analyses.Get(IrModuleAnalyses.CallGraph);
     var escaped = GlobalDce.FarEntryTargets(module);
+    var indirectTargets = new HashSet<IrFunction>(ReferenceEqualityComparer.Instance);
+    foreach (var call in calls.Where(call => call.Callee is not IrFunction)) {
+      var targets = analyses.Get(IrModuleAnalyses.FunctionTargets).Resolve(call.Callee);
+      if (!targets.IsComplete)
+        return 0;
+      indirectTargets.UnionWith(targets.Functions);
+    }
     var changed = 0;
     foreach (var function in bodies) {
-      if (!IsEligible(function) || function.MayGainCallers || escaped.Contains(function)
-          || function.Users.Any(user => user is not IrCall direct || !ReferenceEquals(direct.Callee, function)
-               || direct.Args.Any(argument => ReferenceEquals(argument, function))))
+      if (!IsEligible(function) || !graph.IsFullyVisible(function) || escaped.Contains(function)
+          || indirectTargets.Contains(function))
         continue;
-      var sites = calls.Where(call => ReferenceEquals(call.Callee, function)).ToList();
-      if (sites.Count == 0)
+      var sites = graph.DirectCallsTo(function);
+      if (sites.Count == 0 || sites.Any(site => !SignatureMatches(function, site)))
         continue;
       function.SpecializeConvention(IrCallConvention.Watcall);
       foreach (var site in sites)
@@ -58,10 +65,19 @@ public static class PrivateCallingConvention {
   private static bool IsEligible(IrFunction function)
     => function.Convention == IrCallConvention.Basic
        && !GlobalDce.IsEntry(function)
+       && !function.IsVarArgs
        && function.Parameters.Count > 0
        && function.Parameters.All(parameter => IsWatcallValue(parameter.Type));
 
   private static bool IsWatcallValue(IrType type)
     => type is { IsInteger: true, Bits: 16 or 32 }
-      || type is { IsPointer: true, IsFarPointer: false };
+      || type is { IsPointer: true, AddressSpace: 0 }
+      || type is { IsIeeeFloat: true, Bits: 32 or 64 };
+
+  private static bool SignatureMatches(IrFunction function, IrCall site)
+    => site.Convention == function.Convention
+      && site.ArgCount == function.Parameters.Count
+      && site.Type.SameStorage(function.ReturnType)
+      && site.Args.Zip(function.Parameters).All(pair => pair.First.Type.SameStorage(pair.Second.Type)
+        && pair.First.Type.AddressSpace == pair.Second.Type.AddressSpace);
 }
