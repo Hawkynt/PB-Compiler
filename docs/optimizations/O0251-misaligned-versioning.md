@@ -79,3 +79,8 @@ the wider paths are covered by encoding and IR tests; the alignment guard
 itself is executed by the CPU8086 interpreter against segment/offset cases.
 The SIMD bodies remain pending execution on a
 suitable target and comparison with the dialect oracles.
+
+The eligibility tests inspect actual calls in the lowered program, not the mere
+presence of packed opcodes in its executable: with optimization disabled the
+untrimmed runtime still contains unused packed routines. Alignment analysis is
+owned by the function-pass executor and invalidated after each rewritten loop.

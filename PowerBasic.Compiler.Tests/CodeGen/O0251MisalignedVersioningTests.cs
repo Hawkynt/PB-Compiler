@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Runtime;
 using PowerBasic.Compiler.Tests.Exec;
 using PowerBasic.Compiler.Semantics;
@@ -10,7 +11,10 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class O0251MisalignedVersioningTests {
 
-  private static byte[] Compile(string feature, string optimize = "SPEED", int count = 103) {
+  private static byte[] Compile(string feature, string optimize = "SPEED", int count = 103)
+    => CompileProgram(feature, optimize, count).Image;
+
+  private static (byte[] Image, CodeGenerator Generator) CompileProgram(string feature, string optimize, int count) {
     var source = AutoVectorizeTests.Loop($"$CPU 80586 {feature}\n$OPTIMIZE {optimize}", n: count);
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
@@ -18,7 +22,7 @@ public sealed class O0251MisalignedVersioningTests {
     var generator = new CodeGenerator(model);
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
-    return image;
+    return (image, generator);
   }
 
   private static bool Contains(byte[] image, params byte[] bytes)
@@ -64,10 +68,20 @@ public sealed class O0251MisalignedVersioningTests {
     });
   }
 
-  [TestCase("OFF", 103)]
-  [TestCase("SPEED", 4)]
-  public void GivenIneligibleLoop_WhenCompiled_ThenNoAlignedKernel(string optimize, int count) {
-    Assert.That(Contains(Compile("SSE2", optimize, count), 0x66, 0x0F, 0x6F, 0x07), Is.False);
+  [TestCase("OFF", 103, false)]
+  [TestCase("SPEED", 4, false)]
+  [TestCase("SPEED", 103, true)]
+  public void GivenOptimizationModeAndTripCount_WhenCompiled_ThenOnlyEligibleLoopsCallPackedKernel(
+      string optimize, int count, bool eligible) {
+    var (image, generator) = CompileProgram("SSE2", optimize, count);
+    var main = generator.BackendModuleForTesting?.FindFunction("main");
+    Assert.That(main, Is.Not.Null, "the program must lower through the production backend");
+    // OFF emits the entire runtime, including unused packed kernels. Check the caller instead.
+    var calls = main!.AllInstructions.OfType<IrCall>().Count(call =>
+      call.Callee is IrFunction { Name: "rt_packed16_add" or "rt_packed16_add_aligned" });
+    Assert.That(calls, Is.EqualTo(eligible ? 1 : 0));
+    if (eligible || optimize == "SPEED")
+      Assert.That(Contains(image, 0x66, 0x0F, 0x6F, 0x07), Is.EqualTo(eligible));
   }
 
   [TestCase(16, 1, 0, 16, 32, true)]
