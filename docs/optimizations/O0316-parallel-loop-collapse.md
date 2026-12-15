@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented — conservative two-level hosted slice, explicit O0311 opt-in |
 | **Stage** | Mid-end, alongside O0311 |
 | **Source** | `Ir/Passes/ParallelLoopVersioning.cs`, `Ir/Passes/LoopInterchange.cs` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelLoopCollapseTests.cs`, `PowerBasic.Compiler.Tests/Ir/CBackendTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelLoopCollapseTests.cs`, `PowerBasic.Compiler.Tests/Ir/CBackendTests.cs`, `PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs` |
 | **Related** | [O0122](O0122-loop-interchange.md), [O0311](O0311-parallel-loop-versioning.md), [O0172](O0172-loop-dependence-analysis.md) |
 
 ## The idea
@@ -77,4 +77,6 @@ no external implementation code is copied.
 The hosted opt-in pipeline removes unused mem2reg carriers before matching.
 The C execution regression compares the sequential bytes and final counters
 against the guarded fallback and a test scheduler invoking callbacks in reverse
-ordinal order. It does not claim to measure OpenMP speedup or thread scaling.
+ordinal order. The native dialect fixture compares the output in both optimizer modes and
+checks final counters against a constructed expected result. The tests do not
+claim to measure OpenMP speedup or thread scaling.
