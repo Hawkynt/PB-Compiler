@@ -134,9 +134,18 @@ public static class LoopUnroll {
       foreach (var inst in block.Instructions) {
         if (inst is IrBr)
           continue;
+        // A select does not require the value of its unchosen operand. An opaque runtime
+        // argument on that arm can become relevant later without preventing earlier snapshots.
+        if (inst is IrSelect choice) {
+          if (!IsPrefixInteger(choice.Type) || Resolve(choice.Condition, values) is not { } condition
+              || Resolve(condition.IsZero ? choice.IfFalse : choice.IfTrue, values) is not { } selected)
+            return null;
+          values.Add(inst, selected);
+          continue;
+        }
         var operands = new List<IrConstantInt>();
         foreach (var operand in inst.Operands) {
-          if ((values.GetValueOrDefault(operand) ?? ResolvePrefixConstant(operand, 8)) is not { } known)
+          if ((Resolve(operand, values)) is not { } known)
             return null;
           operands.Add(known);
         }
@@ -148,12 +157,15 @@ public static class LoopUnroll {
     var next = new Dictionary<IrValue, IrConstantInt>(ReferenceEqualityComparer.Instance);
     foreach (var phi in loop.Phis) {
       var incoming = phi.IncomingFrom(loop.Latch)!;
-      if ((values.GetValueOrDefault(incoming) ?? ResolvePrefixConstant(incoming, 8)) is not { } known)
+      if ((Resolve(incoming, values)) is not { } known)
         return null;
       next.Add(phi, known);
     }
     return next;
   }
+
+  private static IrConstantInt? Resolve(IrValue value, Dictionary<IrValue, IrConstantInt> values)
+    => values.GetValueOrDefault(value) ?? ResolvePrefixConstant(value, 8);
 
   private static IrConstantInt? FoldPrefixInstruction(IrInstruction inst, IReadOnlyList<IrConstantInt> operands) {
     if (!IsPrefixInteger(inst.Type))
