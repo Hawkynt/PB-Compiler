@@ -47,6 +47,8 @@ public sealed partial class DosRuntime {
     foreach (var (label, packed, scalar) in _packedKernels) {
       this.EmitPackedKernel(asm, label, packed, scalar);
       this.EmitPackedKernel(asm, label + "_scalar", packed, a => EmitWordScalar(a, packed), broadcast: true);
+      if (packed is 0xFD or 0xDB or 0xEB or 0xEF)
+        this.EmitPackedReduction(asm, label + "_reduce", packed);
     }
     foreach (var (suffix, byteOpcode, dwordOpcode, byteOp, lowOp, highOp) in _widePackedKernels) {
       this.EmitPackedKernel(asm, $"rt_packed8_{suffix}", byteOpcode, byteOp, 1);
@@ -103,6 +105,96 @@ public sealed partial class DosRuntime {
       case 0xEF: asm.Xor(Reg.AX, Reg.SI); break;
       case 0xD5: asm.Imul(Reg.SI); break;
       default: throw new ArgumentOutOfRangeException(nameof(opcode));
+    }
+  }
+
+  // BX -> source, DI = initial accumulator, CX = element count, AX = result.
+  private void EmitPackedReduction(Assembler asm, string label, byte packed) {
+    asm.MarkLabel(label);
+    asm.Mov(Reg.AX, Reg.DI);
+    var width = this.Target.PackedIntegerWidthBytes;
+    if (width > 0) {
+      var (vector, other) = width switch {
+        64 => (Reg.ZMM0, Reg.ZMM1),
+        32 => (Reg.YMM0, Reg.YMM1),
+        16 => (Reg.XMM0, Reg.XMM1),
+        _ => (Reg.MM0, Reg.MM1),
+      };
+      var tail = asm.DefineLabel();
+      var fold = asm.DefineLabel();
+      var top = asm.DefineLabel();
+      asm.Push(Reg.CX);
+      for (var lanes = width / 2; lanes > 1; lanes >>= 1)
+        asm.Shr(Reg.CX, 1);
+      asm.Or(Reg.CX, Reg.CX);
+      asm.Jz(tail);
+      // The first complete vector supplies the initial partial lanes, even for AND.
+      LoadVector(asm, width, vector, Mem.At(Reg.BX));
+      asm.Add(Reg.BX, width);
+      asm.Dec(Reg.CX);
+      asm.Jz(fold);
+      asm.MarkLabel(top);
+      LoadVector(asm, width, other, Mem.At(Reg.BX));
+      if (width == 64)
+        asm.EvexPacked(packed, vector, vector, other);
+      else if (width == 32)
+        asm.VexPacked(packed, vector, vector, other);
+      else
+        asm.EmitPacked(packed, vector, other);
+      asm.Add(Reg.BX, width);
+      asm.Loop(top);
+      asm.MarkLabel(fold);
+      asm.Push(Reg.BP);
+      asm.Sub(Reg.SP, width);
+      asm.Mov(Reg.BP, Reg.SP);
+      StoreVector(asm, width, Mem.At(Reg.BP), vector);
+      for (var offset = 0; offset < width; offset += 2)
+        FoldWord(asm, packed, Mem.Word(Reg.BP, offset));
+      asm.Add(Reg.SP, width);
+      asm.Pop(Reg.BP);
+      if (width == 8)
+        asm.Emms();
+      asm.MarkLabel(tail);
+      asm.Pop(Reg.CX);
+      asm.And(Reg.CX, width / 2 - 1);
+    }
+    var done = asm.DefineLabel();
+    var word = asm.DefineLabel();
+    asm.Or(Reg.CX, Reg.CX);
+    asm.Jz(done);
+    asm.MarkLabel(word);
+    FoldWord(asm, packed, Mem.Word(Reg.BX));
+    asm.Add(Reg.BX, 2);
+    asm.Loop(word);
+    asm.MarkLabel(done);
+    asm.Ret();
+  }
+
+  private static void FoldWord(Assembler asm, byte opcode, Mem source) {
+    switch (opcode) {
+      case 0xFD: asm.Add(Reg.AX, source); break;
+      case 0xDB: asm.And(Reg.AX, source); break;
+      case 0xEB: asm.Or(Reg.AX, source); break;
+      case 0xEF: asm.Xor(Reg.AX, source); break;
+      default: throw new ArgumentOutOfRangeException(nameof(opcode));
+    }
+  }
+
+  private static void LoadVector(Assembler asm, int width, Reg destination, Mem source) {
+    switch (width) {
+      case 64: asm.Vmovdqu512(destination, source); break;
+      case 32: asm.Vmovdqu(destination, source); break;
+      case 16: asm.Movdqu(destination, source); break;
+      default: asm.Movq(destination, source); break;
+    }
+  }
+
+  private static void StoreVector(Assembler asm, int width, Mem destination, Reg source) {
+    switch (width) {
+      case 64: asm.Vmovdqu512Store(destination, source); break;
+      case 32: asm.VmovdquStore(destination, source); break;
+      case 16: asm.MovdquStore(destination, source); break;
+      default: asm.MovqStore(destination, source); break;
     }
   }
 
