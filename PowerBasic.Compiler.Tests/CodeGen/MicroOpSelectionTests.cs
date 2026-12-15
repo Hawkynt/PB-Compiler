@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
 
@@ -96,5 +97,55 @@ public sealed class MicroOpSelectionTests {
     Assert.That(Contains(image, [0x30, 0xE4, 0x89, 0xC7, 0x8A, 0x01]), Is.EqualTo(expanded), "MOV AL,[BX+DI]");
     var output = Cpu8086.Run(image).Output.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
     Assert.That(output, Is.EqualTo(new[] { "3", "0" }));
+  }
+  [TestCase(CpuTier.I8086, CostObjective.Size, false)]
+  [TestCase(CpuTier.I80286, CostObjective.Size, true)]
+  [TestCase(CpuTier.I80486, CostObjective.Speed, false)]
+  [TestCase(CpuTier.P6, CostObjective.Speed, false)]
+  [TestCase(CpuTier.P6, CostObjective.Size, true)]
+  [TestCase(CpuTier.P6, CostObjective.Balanced, false)]
+  public void GivenFrameAndBalancedSave_WhenPriced_ThenRespectLegalityAndObjective(
+      CpuTier tier, CostObjective objective, bool compact) {
+    var cost = new TargetCost(tier, objective);
+    Assert.Multiple(() => {
+      Assert.That(cost.PreferLeaveInstruction, Is.EqualTo(compact));
+      Assert.That(cost.PreferAllRegisterSave, Is.EqualTo(compact));
+    });
+  }
+
+  [TestCase("8086", "SIZE", true, false)]
+  [TestCase("80486", "SIZE", true, true)]
+  [TestCase("80486", "SPEED", true, false)]
+  [TestCase("80486", "SIZE", false, false)]
+  public void GivenFixedFieldRset_WhenCompiled_ThenSelectsBalancedSave(
+      string cpu, string objective, bool optimize, bool compact) {
+    var image = Compile(cpu, objective, optimize, """
+      DIM fs AS STRING * 8
+      RSET fs = "xy"
+      PRINT "["; fs; "]"
+      RSET fs = "123456789"
+      PRINT "["; fs; "]"
+      END
+      """);
+    Assert.Multiple(() => {
+      Assert.That(Contains(image, [0x60, 0x06, 0x8E, 0xC2]), Is.EqualTo(compact),
+        "PUSHA / PUSH ES / MOV ES,DX");
+      Assert.That(Cpu8086.Run(image).Output.Trim().Replace("\r\n", "|"), Is.EqualTo("[      xy]|[12345678]"));
+    });
+  }
+
+  [TestCase(CpuTier.I8086, CostObjective.Size, false)]
+  [TestCase(CpuTier.I80486, CostObjective.Size, true)]
+  [TestCase(CpuTier.P6, CostObjective.Speed, false)]
+  public void GivenWordFrame_WhenEmitted_ThenSelectsFrameExit(
+      CpuTier tier, CostObjective objective, bool compact) {
+    var asm = new Assembler { PreferLeaveInstruction = new TargetCost(tier, objective).PreferLeaveInstruction };
+    var function = new X86MachineFunction("frame");
+    var block = new MBlock("entry");
+    block.Instructions.Add(new MInstr(MOpcode.Ret, [], new MInstrEffect()));
+    function.Blocks.Add(block);
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg>(), [], 0);
+    var expected = compact ? new byte[] { 0xC9, 0xC3 } : new byte[] { 0x89, 0xEC, 0x5D, 0xC3 };
+    Assert.That(asm.ToArray()[^expected.Length..], Is.EqualTo(expected));
   }
 }
