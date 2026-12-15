@@ -90,7 +90,7 @@ internal static class OptimizationBatteryCycles {
     if (prefix == 0 && bytes is [0xB9, var lo, var hi, 0x31 or 0x33, 0xC0, 0xF3, 0xAB, ..])
       return (7, 3 * simple + (lo | hi << 8) * (simple + memory));
     var (length, price) = op switch {
-      >= 0x40 and <= 0x4F or 0x90 or 0x98 or 0x99 or 0xF8 or 0xF9 or 0xFC or 0xFD or 0x9E or 0x9F => (1, simple),
+      >= 0x40 and <= 0x4F or >= 0x90 and <= 0x97 or 0x98 or 0x99 or 0xF8 or 0xF9 or 0xFC or 0xFD or 0x9E or 0x9F => (1, simple),
       >= 0x50 and <= 0x5F or 0x06 or 0x07 or 0x0E or 0x16 or 0x17 or 0x1E or 0x1F or 0x9C or 0x9D => (1, simple + memory),
       >= 0xB0 and <= 0xB7 => (2, simple),
       >= 0xB8 and <= 0xBF => (1 + word, simple),
@@ -99,6 +99,8 @@ internal static class OptimizationBatteryCycles {
       0xE9 => (1 + word, transfer),
       0xE8 => (1 + word, transfer + memory),
       0xC3 => (1, transfer + memory),
+      0x9B => (1, cost.X87WaitCycles),
+      >= 0xD8 and <= 0xDF when !wide => _X87(bytes, cost),
       0xC2 => (3, transfer + memory),
       0x68 when cost.Tier >= CpuTier.I80286 => (1 + word, simple + memory),
       0x6A when cost.Tier >= CpuTier.I80286 => (2, simple + memory),
@@ -132,6 +134,49 @@ internal static class OptimizationBatteryCycles {
       _ => default,
     };
     return length == 0 || length + prefix > 15 ? default : (length + prefix, price);
+  }
+
+  private static (int Length, int Cycles) _X87(ReadOnlySpan<byte> bytes, TargetCost cost) {
+    if (bytes.Length < 2)
+      return default;
+    var op = bytes[0];
+    var modrm = bytes[1];
+    var field = (modrm >> 3) & 7;
+    // The D8/DC real and DA/DE integer memory arithmetic groups share the same operation field.
+    int Arithmetic() => field switch {
+      0 or 4 or 5 => cost.X87AddCycles,
+      1 => cost.X87MultiplyCycles,
+      2 or 3 => cost.X87CompareCycles,
+      6 or 7 => cost.X87DivideCycles,
+      _ => 0,
+    };
+    if (modrm >= 0xC0) {
+      // Register arithmetic and the pop variants; reserved encodings are not arithmetic.
+      var cycles = (op, modrm) switch {
+        (0xD8, _) => Arithmetic(),
+        (0xDC, _) when field is not (2 or 3) => Arithmetic(),
+        (0xDE, 0xD9) => cost.X87CompareCycles,
+        (0xDE, _) when field is not (2 or 3) => Arithmetic(),
+        (0xD9, >= 0xC0 and <= 0xCF) => cost.X87StackCycles,
+        (0xD9, >= 0xE8 and <= 0xEE) => cost.X87StackCycles,
+        (0xD9, 0xE0 or 0xE1) => cost.X87StackCycles,
+        (0xD9, 0xE4) => cost.X87CompareCycles,
+        (0xDD, >= 0xD0 and <= 0xDF) => cost.X87StackCycles,
+        (0xDF, 0xE0) => cost.X87StackCycles,
+        _ => 0,
+      };
+      return cycles == 0 ? default : (2, cycles);
+    }
+    var price = (op, field) switch {
+      (0xD8 or 0xDA or 0xDC or 0xDE, _) => Arithmetic(),
+      (0xD9 or 0xDD, 0) or (0xDB, 5) => cost.X87RealLoadCycles,
+      (0xD9 or 0xDD, 2 or 3) or (0xDB, 7) => cost.X87RealStoreCycles,
+      (0xDB or 0xDF, 0) or (0xDF, 5) => cost.X87IntegerLoadCycles,
+      (0xDB or 0xDF, 2 or 3) or (0xDF, 7) => cost.X87IntegerStoreCycles,
+      (0xD9, 5 or 7) or (0xDD, 7) => cost.X87StackCycles,
+      _ => 0,
+    };
+    return price == 0 ? default : _ModRm(bytes, 0, price, cost.ScalarMemoryAccessCycles, 1);
   }
 
   private static (int Length, int Cycles) _Unary(ReadOnlySpan<byte> bytes, TargetCost cost, int immediate, bool wide)

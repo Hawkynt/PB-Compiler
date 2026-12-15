@@ -168,6 +168,46 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     _ => 39,
   };
 
+  /// <summary>Representative x87 real memory load, excluding the scalar address/access charge.</summary>
+  public int X87RealLoadCycles => this.Tier switch {
+    <= CpuTier.I80286 => 55, CpuTier.I80386 => 35, CpuTier.I80486 => 5, _ => 3,
+  };
+
+  /// <summary>Representative x87 real memory store, excluding the scalar address/access charge.</summary>
+  public int X87RealStoreCycles => this.Tier switch {
+    <= CpuTier.I80286 => 85, CpuTier.I80386 => 50, CpuTier.I80486 => 8, _ => 3,
+  };
+
+  /// <summary>Representative FILD conversion cost across operand sizes.</summary>
+  public int X87IntegerLoadCycles => this.Tier switch {
+    <= CpuTier.I80286 => 55, CpuTier.I80386 => 60, CpuTier.I80486 => 15, CpuTier.Pentium => 3, _ => 5,
+  };
+
+  /// <summary>Representative FIST/FISTP conversion cost across operand sizes.</summary>
+  public int X87IntegerStoreCycles => this.Tier switch {
+    <= CpuTier.I80286 => 90, CpuTier.I80386 => 90, CpuTier.I80486 => 32, CpuTier.Pentium => 6, _ => 5,
+  };
+
+  /// <summary>Representative FADD/FSUB latency, with the same serial convention as multiply.</summary>
+  public int X87AddCycles => this.Tier switch {
+    <= CpuTier.I80286 => 95, CpuTier.I80386 => 35, CpuTier.I80486 => 15, _ => 3,
+  };
+
+  /// <summary>Representative compare latency (FCOM/FCOMP/FCOMPP).</summary>
+  public int X87CompareCycles => this.Tier switch {
+    <= CpuTier.I80286 => 55, CpuTier.I80386 => 26, CpuTier.I80486 => 5, _ => 4,
+  };
+
+  /// <summary>Representative x87 stack transfer or simple control operation.</summary>
+  public int X87StackCycles => this.Tier switch {
+    <= CpuTier.I80286 => 20, CpuTier.I80386 => 18, CpuTier.I80486 => 4, _ => 2,
+  };
+
+  /// <summary>Serial FWAIT overhead, without counting outstanding arithmetic a second time.</summary>
+  public int X87WaitCycles => this.Tier switch {
+    CpuTier.I8086 => 4, CpuTier.I80286 => 3, CpuTier.I80386 => 6, _ => 2,
+  };
+
   /// <summary>Representative cost of a shift/add pair, the currency multiply decomposition trades a
   /// <c>MUL</c> for. One cycle on everything from the 386 up; the 8086's barrel-less shifter makes even this
   /// several cycles, but still an order below its multiply.</summary>
