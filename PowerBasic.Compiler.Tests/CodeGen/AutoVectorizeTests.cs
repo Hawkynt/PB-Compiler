@@ -174,4 +174,32 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+  [TestCase("ABS(a%(i%))")]
+  [TestCase("MAX(a%(i%), b%(i%))")]
+  [TestCase("MIN(a%(i%), b%(i%))")]
+  public void Execute_GivenPackedIntrinsic_ThenMatchesScalar(string expression) {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103,
+      body: "c%(i%) = " + expression)
+      .Replace("i% * 37 - 900", "(i% - 1) * 317 - 32768")
+      .Replace("i% * 101 + 7", "i% * 37 - 900");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x77), Is.GreaterThan(0), "the intrinsic must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [Test]
+  public void Execute_GivenConditionalInPlaceAbs_ThenMatchesScalarIncludingMinValue() {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103,
+      body: "IF a%(i%) < 0 THEN a%(i%) = -a%(i%)")
+      .Replace("i% * 37 - 900", "(i% - 1) * 317 - 32768")
+      .Replace("XOR c%(i%)", "XOR a%(i%)")
+      .Replace("c%(1); c%(103)", "a%(1); a%(103)");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x77), Is.GreaterThan(0), "the in-place abs must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
 }
