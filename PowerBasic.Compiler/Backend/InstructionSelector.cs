@@ -238,7 +238,9 @@ public sealed partial class InstructionSelector {
 
     var mblocks = new Dictionary<string, MBlock>();
     var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
+    var coldBlocks = this._target.Optimize ? ExceptionHandlerOutlining.Classify(fn) : [];
     foreach (var block in SelectionOrder(fn)) {
+      var firstMachineBlock = this._function.Blocks.Count;
       var mblock = new MBlock(block.Label);
       this._function.Blocks.Add(mblock);
       this._current = mblock;
@@ -271,6 +273,9 @@ public sealed partial class InstructionSelector {
       // a split leaves the cursor on a later block; the phi copies for this predecessor must be
       // inserted there, since that is the block control actually leaves from
       mblocks[block.Label] = this._current;
+      if (coldBlocks.Contains(block))
+        for (var index = firstMachineBlock; index < this._function.Blocks.Count; ++index)
+          this._function.Blocks[index].IsExceptionCold = true;
     }
 
     if (!this.InsertPhiCopies(fn, mblocks)) {

@@ -384,6 +384,9 @@ public sealed class MBlock(string label) {
   /// </summary>
   public ulong? ExecutionCount { get; set; }
 
+  /// <summary>Whether this block belongs to a statically identified exception-only region (O0367).</summary>
+  public bool IsExceptionCold { get; set; }
+
   /// <summary>
   /// Every label control can leave this block for: its CFG successors PLUS the BASIC labels an
   /// inline-assembly block jumps to.
@@ -488,7 +491,7 @@ public sealed class X86MachineFunction(string name) {
       copy.IncomingParameterOffsets.Add(argument, offset);
     copy.MovedValues.UnionWith(this.MovedValues);
     foreach (var block in this.Blocks) {
-      var cloned = new MBlock(block.Label) { ExecutionCount = block.ExecutionCount };
+      var cloned = new MBlock(block.Label) { ExecutionCount = block.ExecutionCount, IsExceptionCold = block.IsExceptionCold };
       cloned.Instructions.AddRange(block.Instructions);
       cloned.Successors.AddRange(block.Successors);
       copy.Blocks.Add(cloned);

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — intra-function exception-only placement for routed x86-16 machine code |
 | **Stage** | Layout |
 | **Source** | `Backend/ExceptionHandlerOutlining.cs`, `Backend/InstructionSelector.cs`, `Backend/MachineBranchCleanup.cs` |
 | **Tests** | `Backend/ExceptionHandlerOutliningTests.cs`, `Backend/BackendErrorHandlerTests.cs`, `Backend/BackendProcedureErrorHandlerRoutingTests.cs`, `Backend/BackendErrorTrapTests.cs` |
