@@ -21,6 +21,70 @@ public sealed class StaticDispatchOptimizationTests {
     });
   }
 
+  [TestCase(1, 2, 18, false)]
+  [TestCase(17, -2, 0, false)]
+  [TestCase(2, 1, 17, true)]
+  public void SortedConstantSearch_GivenAnInBoundsProgression_ThenEveryKeyReturnsItsOriginalIndex(
+      int start, int step, int limit, bool byteAddressed) {
+    var module = new IrModule("test");
+    var keys = Enumerable.Range(0, 20).Select(i => (byte)(2 * i + 1)).ToArray();
+    var fn = BuildSearch(module, "progression", IrType.U8, IrType.U8, keys,
+      start: start, step: step, limit: limit, byteAddressed: byteAddressed);
+    var visited = new List<int>();
+    for (var i = start; step > 0 ? i < limit : i > limit; i += step)
+      visited.Add(i);
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(HasCycle(fn), Is.False);
+      Assert.That(fn.AllInstructions.OfType<IrLoad>(), Is.Empty);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+      for (var key = 0; key <= byte.MaxValue; ++key) {
+        var expected = visited.FindIndex(i => keys[i] == key);
+        Assert.That(EvaluateTree(fn, key), Is.EqualTo(expected < 0 ? -1 : visited[expected]),
+          $"key {key}");
+      }
+    });
+  }
+
+  [TestCase(-1, 1, 10)]
+  [TestCase(1, 2, 20)]
+  public void SortedConstantSearch_GivenAnOutOfBoundsProgression_ThenTheLoopRemains(
+      int start, int step, int limit) {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "out-of-bounds", IrType.U8, IrType.U8,
+      [1, 3, 5, 7, 9, 11, 13, 15, 17, 19], start: start, step: step, limit: limit);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.Zero);
+    Assert.That(HasCycle(fn), Is.True);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  private static long EvaluateTree(IrFunction fn, int key) {
+    var block = fn.Blocks[0];
+    for (var i = 0; i < fn.Blocks.Count; ++i) {
+      switch (block.Terminator) {
+        case IrRet { Value: IrConstantInt value }:
+          return value.Value;
+        case IrBr branch:
+          block = branch.Target;
+          break;
+        case IrCondBr { Condition: IrCmp { Rhs: IrConstantInt constant } cmp } branch:
+          var takeTrue = cmp.Pred switch {
+            IrCmpPred.Eq => key == constant.Value,
+            IrCmpPred.Ult => key < constant.Value,
+            _ => throw new InvalidOperationException("Unexpected tree predicate"),
+          };
+          block = takeTrue ? branch.IfTrue : branch.IfFalse;
+          break;
+        default:
+          throw new InvalidOperationException("Unexpected search tree terminator");
+      }
+    }
+    throw new InvalidOperationException("Search tree did not terminate");
+  }
+
   [Test]
   public void SortedConstantSearch_GivenASignedTableAndUnsignedCompatibleKey_ThenOrderingStaysSigned() {
     var module = new IrModule("test");
@@ -141,7 +205,7 @@ public sealed class StaticDispatchOptimizationTests {
     => BuildSearch(module, name, IrType.U8, IrType.U8, keys);
 
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys,
-      bool invertedEquality = false) {
+      bool invertedEquality = false, int start = 0, int step = 1, int? limit = null, bool byteAddressed = false) {
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,
       Count = keys.Length,
@@ -158,16 +222,17 @@ public sealed class StaticDispatchOptimizationTests {
 
     pre.Append(new IrBr(header));
     var counter = header.AppendPhi(new IrPhi(IrType.I16));
-    var inRange = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, keys.Length)));
+    var inRange = header.Append(new IrCmp(step < 0 ? IrCmpPred.Sgt : IrCmpPred.Slt, counter,
+      new IrConstantInt(IrType.I16, limit ?? keys.Length)));
     header.Append(new IrCondBr(inRange, body, exit));
-    var at = body.Append(new IrGep(table, counter, tableType));
+    var at = body.Append(byteAddressed ? new IrGep(table, counter) : new IrGep(table, counter, tableType));
     var current = body.Append(new IrLoad(tableType, at));
     var comparison = body.Append(new IrCmp(invertedEquality ? IrCmpPred.Ne : IrCmpPred.Eq, current, key));
     body.Append(invertedEquality ? new IrCondBr(comparison, latch, found) : new IrCondBr(comparison, found, latch));
     found.Append(new IrRet(counter));
-    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, step)));
     latch.Append(new IrBr(header));
-    counter.AddIncoming(new IrConstantInt(IrType.I16, 0), pre);
+    counter.AddIncoming(new IrConstantInt(IrType.I16, start), pre);
     counter.AddIncoming(next, latch);
     exit.Append(new IrRet(new IrConstantInt(IrType.I16, -1)));
     return fn;
