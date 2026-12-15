@@ -13,6 +13,7 @@ public sealed class BackendCrossProcedureTailCallTests {
   [TestCase(1, 3, true, true, false)]
   [TestCase(3, 1, true, true, false)]
   [TestCase(2, 2, true, true, false)]
+  [TestCase(0, 6, true, true, false)]
   [TestCase(1, 3, false, false, false)]
   [TestCase(1, 3, true, false, true)]
   public void Execute_GivenDirectSubCall_ThenOnlyOptimizedTailCallsReuseTheBoundary(
@@ -89,6 +90,38 @@ public sealed class BackendCrossProcedureTailCallTests {
     var image = new MzExeWriter(asm.ToArray());
     image.SetStackAfterImage(2048);
     Assert.That(Cpu8086.Run(image.ToArray()).ExitCode, Is.Zero);
+  }
+
+  [TestCase("ordinary")]
+  [TestCase("handler")]
+  [TestCase("assembly")]
+  [TestCase("noinline")]
+  [TestCase("external")]
+  [TestCase("self")]
+  [TestCase("caller-clean-growth")]
+  public void Analyze_GivenFrameOrAbiConstraint_ThenOnlySafeSiblingCallIsAccepted(string constraint) {
+    var module = new IrModule("tail");
+    var convention = constraint == "caller-clean-growth" ? IrCallConvention.Cdecl : IrCallConvention.Basic;
+    var caller = module.AddFunction(new IrFunction("A", IrType.Void) {
+      Convention = convention,
+      HasErrorHandler = constraint == "handler",
+      HasInlineAsm = constraint == "assembly",
+    });
+    var callee = constraint == "self" ? caller : module.AddFunction(new IrFunction("B", IrType.Void,
+      Parameters(constraint == "caller-clean-growth" ? 1 : 0)) {
+      Convention = convention,
+      NoInline = constraint == "noinline",
+    });
+    if (callee != caller && constraint != "external")
+      callee.CreateBlock("b").Append(new IrRet());
+    var entry = caller.CreateBlock("entry");
+    var arguments = constraint == "caller-clean-growth"
+      ? new IrValue[] { new IrConstantInt(IrType.I16, 1) } : [];
+    var call = new IrCall(IrType.Void, callee, arguments, convention);
+    entry.Append(call);
+    entry.Append(new IrRet());
+
+    Assert.That(CrossProcedureTailCall.Analyze(caller).ContainsKey(call), Is.EqualTo(constraint == "ordinary"));
   }
 
   private static IrArgument[] Parameters(int count)
