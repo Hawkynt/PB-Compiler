@@ -149,6 +149,7 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses, "global-storage-narrow",
       module => StorageNarrowing.RunGlobals(module, minimumIntegerStorageBits))
     .AddModuleAnalyzedWhen(includeModulePasses, "devirt", WholeProgramDevirtualization.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "partial-evaluation", PartialEvaluation.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "ipconstprop", IpConstantProp.Run)
     .AddModuleConservativeWhen(includeModulePasses, "pure-calls", PureCallEvaluation.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "dead-pure-calls", FunctionSummaries.RemoveDeadPureCalls)
