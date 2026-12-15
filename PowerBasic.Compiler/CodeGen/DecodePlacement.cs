@@ -16,7 +16,8 @@ internal sealed class DecodePlacement(
     if (length is < 1 or > 7)
       return Shape.Solo;
     var isMove = opcode is >= 0x88 and <= 0x8B or >= 0xA0 and <= 0xA3 or >= 0xB0 and <= 0xBF;
-    var isAlu = (opcode <= 0x3B && (opcode & 7) <= 3) || opcode is 0x84 or 0x85;
+    var isAlu = (opcode <= 0x3B && opcode is not (>= 0x10 and <= 0x1B) && (opcode & 7) <= 3)
+      || opcode is 0x84 or 0x85;
     if (!isMove && !isAlu)
       return Shape.Solo;
     if (!memRead && !memWrite)
