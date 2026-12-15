@@ -132,12 +132,14 @@ public sealed class BackendCrossProcedureTailCallTests {
       Assert.That(machine!.Function.AllInstructions.Any(i => i.Opcode == MOpcode.Ret
         && i.Operands is [MOperand.LabelRef, MOperand.Immediate]),
         Is.EqualTo(optimize && !ReferenceEquals(function, padding)));
-      machines.Add(machine);
+      machines.Add(machine!);
     }
     var order = TailCallLayout.Order(machines, machine => machine.Function, optimize);
-    if (optimize)
-      Assert.That(Math.Abs(Array.IndexOf(order.ToArray(), machines[0])
-        - Array.IndexOf(order.ToArray(), machines[2])), Is.EqualTo(1));
+    if (optimize) {
+      var placed = order.ToArray();
+      Assert.That(Math.Abs(Array.IndexOf(placed, machines[0]) - Array.IndexOf(placed, machines[2])),
+        Is.EqualTo(1));
+    }
     else
       Assert.That(order, Is.EqualTo(machines));
     foreach (var machine in order) {
