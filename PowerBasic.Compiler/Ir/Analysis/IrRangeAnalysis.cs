@@ -318,6 +318,8 @@ public sealed class IrRangeAnalysis {
   private static ValueRange Widened(IrCast cast, ValueRange inner) {
     var source = cast.Value.Type;
     return cast.Op switch {
+      // i1's range is in boolean space (0..1), but SEXT reads the true bit as -1.
+      IrCastOp.SExt when source.IsBool => inner.IsEmpty ? inner : new ValueRange(-inner.Hi, -inner.Lo),
       IrCastOp.SExt when source.Signed => inner,
       IrCastOp.SExt => SignedSpan(source),
       IrCastOp.ZExt when inner.Lo >= 0 => inner,
