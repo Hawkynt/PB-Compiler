@@ -29,8 +29,10 @@ public sealed partial class DosRuntime {
   /// </para>
   /// </summary>
   private void EmitPacked16(Assembler asm) {
-    foreach (var (label, packed, scalar) in _packedKernels)
+    foreach (var (label, packed, scalar) in _packedKernels) {
       this.EmitPackedKernel(asm, label, packed, scalar);
+      EmitSegmentKernel(asm, label);
+    }
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }
@@ -70,6 +72,17 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.SI);
     asm.Pop(Reg.BX);
     asm.Mov(Reg.AX, 1);
+    asm.Ret();
+  }
+
+  // The caller has proved that all three ranges are in the same segment and do not wrap.
+  // The existing packed kernel only touches its three streams; stack operations still use SS.
+  private static void EmitSegmentKernel(Assembler asm, string plain) {
+    asm.MarkLabel(plain + "_segment");
+    asm.Push(Reg.DS);
+    asm.Mov(Reg.DS, Reg.DX);
+    asm.Call(asm.Lbl(plain));
+    asm.Pop(Reg.DS);
     asm.Ret();
   }
 
