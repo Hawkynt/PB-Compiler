@@ -1372,6 +1372,20 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Ret();
 
+    this.Chr = asm.MarkLabel("rt_chr");
+    asm.Push(Reg.CX);
+    asm.Mov(Reg.CX, 1);
+    asm.Call(this.StrFill);
+    asm.Pop(Reg.CX);
+    asm.Ret();
+  }
+
+  private void EmitStringReuseProcedures(Assembler asm) {
+    this.EmitReuseFill(asm);
+    this.EmitReuseIntegerString(asm);
+  }
+
+  private void EmitReuseFill(Assembler asm) {
     asm.MarkLabel("rt_str_refill");
     var refillDone = asm.DefineLabel();
     asm.Test(Reg.AX, Reg.AX);
@@ -1436,13 +1450,6 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
     asm.MarkLabel(reuseDone);
-    asm.Ret();
-
-    this.Chr = asm.MarkLabel("rt_chr");
-    asm.Push(Reg.CX);
-    asm.Mov(Reg.CX, 1);
-    asm.Call(this.StrFill);
-    asm.Pop(Reg.CX);
     asm.Ret();
   }
 
@@ -1910,7 +1917,6 @@ public sealed partial class DosRuntime {
 
   /// <summary>STR$ via capture mode: routes the print formatters into rt_capbuf, strips the trailing space.</summary>
   private void EmitStrFromNumber(Assembler asm) {
-    this.EmitReuseIntegerString(asm);
     this.StrI16 = asm.MarkLabel("rt_str_i16");
     asm.Cwd();
     // falls through into rt_str_i32

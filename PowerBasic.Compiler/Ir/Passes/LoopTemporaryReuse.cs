@@ -27,7 +27,21 @@ public static class LoopTemporaryReuse {
   private const string _FREE_PTR = "rt_arr_free_ptr";
 
   /// <summary>Reuses qualifying loop temporaries; returns the number of allocation/free pairs moved.</summary>
-  public static int Run(IrFunction function) {
+  public static int Run(IrFunction function) => Run(function, stringsOnly: false);
+
+  /// <summary>Expose private string lifetimes before portable runtime declarations gain bodies.</summary>
+  internal static void RunBeforePortableRuntime(IrModule module) {
+    foreach (var function in module.Functions.ToList()) {
+      if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
+          || !function.AllInstructions.OfType<IrCall>().Any(call =>
+            IsCall(call, "rt_str_string", 2) || IsCall(call, "rt_str_space", 1) || IsIntegerFormatter(call, out _)))
+        continue;
+      Mem2Reg.Run(function);
+      Run(function, stringsOnly: true);
+    }
+  }
+
+  private static int Run(IrFunction function, bool stringsOnly) {
     ArgumentNullException.ThrowIfNull(function);
     if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm || function.Entry is null)
       return 0;
@@ -36,13 +50,13 @@ public static class LoopTemporaryReuse {
     foreach (var header in function.Blocks.ToList()) {
       if (header.Parent is null || CountedLoop.Match(function, header) is not { Trips: > 1 } loop)
         continue;
-      if (TryReuse(loop))
+      if (TryReuse(loop, stringsOnly))
         ++changed;
     }
     return changed;
   }
 
-  private static bool TryReuse(CountedLoop loop) {
+  private static bool TryReuse(CountedLoop loop, bool stringsOnly) {
     if (loop.Preheader.Terminator is not IrBr preBranch || !ReferenceEquals(preBranch.Target, loop.Header)
         || loop.Header.Terminator is not IrCondBr branch || !ReferenceEquals(branch.IfFalse, loop.Exit))
       return false;
@@ -62,7 +76,7 @@ public static class LoopTemporaryReuse {
       var calls = body.OfType<IrCall>().ToList();
       if (TryReuseFilledString(loop, body, calls, preBranch) || TryReuseString(loop, body, calls, preBranch))
         return true;
-      return TryReuseArray(loop, body, calls, preBranch, branching: null);
+      return !stringsOnly && TryReuseArray(loop, body, calls, preBranch, branching: null);
     }
 
     if (!TryBranchRegion(loop, branch, out var branching))
@@ -70,7 +84,7 @@ public static class LoopTemporaryReuse {
     body = branching.SelectMany(block => block.Instructions).ToList();
     var branchCalls = body.OfType<IrCall>().ToList();
     return TryReuseFilledString(loop, body, branchCalls, preBranch, branching)
-      || TryReuseArray(loop, body, branchCalls, preBranch, branching);
+      || !stringsOnly && TryReuseArray(loop, body, branchCalls, preBranch, branching);
   }
 
   private static bool TryReuseArray(CountedLoop loop, List<IrInstruction> body, List<IrCall> calls,

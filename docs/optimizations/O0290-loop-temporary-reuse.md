@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — fixed-size numeric arrays in straight-line and acyclic branching counted loops; invariant and bounded fill-string temporaries reuse storage; arbitrary string producers remain open |
+| **Status** | 🟡 Partial — fixed-size numeric and pointer-element arrays, invariant strings, conditional fill strings and integer STR$ reuse storage; arbitrary string producers remain open |
 | **Stage** | IR middle end and runtime |
 | **Source** | `Ir/Passes/LoopTemporaryReuse.cs` (`looptemp-reuse`); `Ir/Passes/StringByteRead.cs` (`strbyte`) |
 | **Tests** | `PowerBasic.Compiler.Tests/Ir/O0290LoopTemporaryReuseTests.cs`; `PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs` |
@@ -148,12 +148,12 @@ covers one exact-trip append-builder shape without changing that ABI.
   heap operations, external entries, early exits and unsafe motion.
 - **Should:** accept straight-line and acyclic branching array lifetimes with
   current-trip overwrite coverage.
-- **Could:** support conditional allocation and arbitrary string producers.
+- **Could:** support conditional array allocation and arbitrary string producers.
 - **Won't:** infer pointer widths; mixed byte and pointer indexing is declined.
 
 Given an invariant private string, when the counted loop runs multiple times,
 then its borrowed readers share one handle. Given changing constructor operands or consuming users outside the explicit
-fill/PRINT contract, then the original lifetime remains. Given an array written
+fill/STR$/PRINT contract, then the original lifetime remains. Given an array written
 and read across consecutive blocks, then one allocation suffices only when
 every read is covered by writes from that trip.
 
@@ -169,4 +169,4 @@ tests additionally verify the transformation and both optimization modes.
   string producers (including floating-point STR$ and concatenation), and to other consumers
   whose ownership and logical-length semantics can be proven.
 - Extend conditional reuse to array allocation sites; the current lazy path
-  covers fill-string temporaries only.
+  covers fill-string and integer STR$ temporaries.
