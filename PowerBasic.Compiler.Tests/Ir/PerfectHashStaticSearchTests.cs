@@ -97,6 +97,45 @@ public sealed class PerfectHashStaticSearchTests {
     });
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void StaticSearch_GivenParallelRecordPayload_ThenOnlyReadAfterVerification(bool mutable) {
+    byte[] keys = [0x50, 0x10, 0x70, 0x30, 0x20, 0x60, 0x40, 0x00];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "record", IrType.U8, IrType.U8, keys);
+    var payload = module.AddGlobal(new IrGlobalVariable("records.values", IrType.I16) {
+      Bytes = [10, 0, 20, 0, 30, 0, 40, 0, 50, 0, 60, 0, 70, 0, 80, 0],
+      Count = keys.Length,
+      IsZeroInitialized = false,
+    });
+    var found = fn.Blocks.Single(block => block.Label == "found");
+    var originalReturn = (IrRet)found.Terminator!;
+    var address = found.InsertBefore(new IrGep(payload, originalReturn.Value!, IrType.I16), originalReturn);
+    var value = found.InsertBefore(new IrLoad(IrType.I16, address), originalReturn);
+    originalReturn.EraseFromParent();
+    found.Append(new IrRet(value));
+
+    if (mutable) {
+      var pre = fn.Blocks.Single(block => block.Label == "pre");
+      var writable = pre.InsertBefore(new IrGep(payload, new IrConstantInt(IrType.I16, 0), IrType.I16),
+        pre.Terminator!);
+      pre.InsertBefore(new IrStore(new IrConstantInt(IrType.I16, 99), writable), pre.Terminator!);
+      Assert.That(StaticSearchRecognition.Run(module), Is.Zero);
+      return;
+    }
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var branch = (IrCondBr)fn.Blocks.Single(block => block.Label == "pre").Terminator!;
+    var payloadLoad = fn.AllInstructions.OfType<IrLoad>()
+      .Single(load => load.Pointer is IrGep gep && ReferenceEquals(gep.BasePtr, payload));
+    Assert.Multiple(() => {
+      Assert.That(payloadLoad.Parent, Is.SameAs(branch.IfTrue));
+      Assert.That(((IrRet)branch.IfTrue.Terminator!).Value, Is.SameAs(payloadLoad));
+      Assert.That(((IrConstantInt)((IrRet)branch.IfFalse.Terminator!).Value!).Value, Is.EqualTo(-1));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys) {
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,
