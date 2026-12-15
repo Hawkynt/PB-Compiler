@@ -75,6 +75,7 @@ phi or a direct return.
 
 - **Must:** preserve the actual matching counter value and failure path for a constant, non-wrapping progression (including a nonzero start, positive stride and descending traversal). All visited indices must lie within the initialized table. An unvisited element must never become a hit.
 - **Must:** prove that all deleted instructions have no surviving uses except the rewritten result phi, and that no other control-flow exit or table mutation is possible.
+- **Should:** accept unsigned ordered loop predicates when the start, bound, every visited counter and the terminating counter remain nonnegative and exactly representable in the signed storage width. If the progression crosses the sign bit or wraps, keep the loop. Other counted-loop consumers retain their existing contract.
 - **Should:** accept element-indexed and scaled byte-addressed tables, including a losslessly widened counter. Reuse the counted-loop progression proof and shared integer type ranges to prove exact offsets. Share global read-only use traversal with O0165; address escape, device reads, writes and opaque assembly/error-handler users must prevent recognition.
 - **Should:** recognize fixed-width raw record searches using the existing non-consuming `rt_mem_compare` contract. The initialized byte buffer must be a whole number of records; the index is multiplied by the record width without wrapping. The visited records must be strictly ordered by unsigned byte lexicographic comparison (ascending or descending); the key address must be loop invariant. Reuse the comparison result for the equality and ordering tests at each node.
 - **Should:** when the native x86 target cost is known, retain the original loop below the target's search break-even, delegate dense or low-bit perfect-hash candidates to `IrSwitch`, and otherwise use a balanced tree for ordered keys. Use the existing dispatch feasibility rules, not a second hash algorithm. The fetch-bound tiers keep a higher threshold than cached/predicted tiers; the cost model is a conservative heuristic, not measured cycle counts. The target-neutral entry retains its historical behavior.
@@ -83,10 +84,10 @@ phi or a direct return.
 
 Given a sorted immutable table and a constant in-bounds progression, when SPEED recognition replaces the scan, then hits return the original index, misses retain the original failure value, and the replacement has no search loop (integer keys need no table load; raw records use bounded comparisons). Given an out-of-bounds or wrapping progression, a mutable table, or an externally used deleted value, the original CFG must be retained.
 
-Reference: [NIST DADS, binary search](https://xlinux.nist.gov/dads/HTML/binarySearch.html). The implementation extends the existing repository decision tree; no external implementation code is imported.
+Reference: [NIST DADS, binary search](https://xlinux.nist.gov/dads/HTML/binarySearch.html). The implementation extends the existing repository decision tree; no external implementation code is imported. Unsigned comparison semantics follow the [LLVM integer comparison reference](https://llvm.org/docs/LangRef.html#icmp-instruction).
 
 ## Still planned
 
 - Dynamic string-handle searches. The existing string compare consumes its operands; eliminating or moving those calls requires a separate lifetime and allocation/error proof. Raw fixed-record equality is supported only when lowered to the non-consuming memory comparator.
-- Additional non-constant or unsigned induction predicates and runtime-initialized tables not covered by the exact counted-loop proof.
+- Additional non-constant or full-range unsigned induction progressions and runtime-initialized tables not covered by the exact counted-loop proof.
 - Execution/oracle parity across all dialects and both optimizer modes; the constructed IR tests cover recognized shapes and hit/miss behavior but do not establish corpus-wide equivalence.
