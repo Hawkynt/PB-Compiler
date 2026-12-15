@@ -81,4 +81,36 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenPathDependentValues_ThenBothOptimizationModesPrintTheSameBranches(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 1 TO 2
+      20 IF I% = 1 THEN 50
+      30 X% = 100
+      40 GOTO 60
+      50 X% = 5
+      60 IF X% < 50 THEN 90
+      70 PRINT "high"
+      80 GOTO 100
+      90 PRINT "low"
+      100 NEXT I%
+      110 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Replace("\r", "").Trim(), Is.EqualTo("low\nhigh"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
 }
