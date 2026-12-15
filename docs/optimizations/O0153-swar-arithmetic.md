@@ -51,3 +51,40 @@ Two elements per iteration on an 8086; four under `$CPU 80386`.
   ([O0139](O0139-alignment-versioning.md)), and a tail for the odd element.
 - Byte-order care: the low lane is the low address, so the packed result must be
   stored back in the same orientation.
+
+## Acceptance contract
+
+- **Must:** with speed optimization on, replace an observable constant-trip, unit-stride
+  byte-array loop for AND, OR, XOR, NOT, wrapping addition or subtraction with a DOS
+  packed-byte kernel. Use two lanes on 8086/286 and four on 386+; no SIMD is required.
+- **Must:** preserve each low eight-bit result independently, including carries and
+  borrows, signed byte bit patterns, the final counter and any odd tail. Only widen
+  ordinary near storage with provably in-range contiguous accesses and no harmful
+  destination/source overlap. Keep checked, unsupported or uncertain loops scalar.
+- **Should:** reuse the existing packed-loop recognizer and runtime calling convention.
+- **Could:** use range facts to omit correction in future.
+- **Won't:** version unknown aliases or implement reductions, multiply, search or SIMD
+  gather/scatter here.
+
+Given two byte arrays containing high-bit values and adjacent lanes that overflow or
+borrow, when a qualifying loop runs with speed optimization, then every resulting
+byte and the final loop counter equal the scalar execution. Given an odd length,
+the final byte is handled without touching a following byte. Given shifted overlapping
+ranges or an unproven address, the original scalar loop remains.
+
+### Lane arithmetic
+
+For each packed word, let H be the repeated 0x80 mask and L the repeated 0x7f
+mask. For addition, add the two low-seven-bit fields and XOR the original high-bit
+parity back in. The low fields sum to at most 254, so no carry can leave a byte.
+For subtraction, set every minuend high bit before subtracting the low seven bits
+of the subtrahend. Each guarded field is at least 128, so no borrow can leave it.
+XOR the result with the original high-bit parity and H to restore the desired high
+bits. Bitwise operations require no correction. x86 stores the low byte at the
+lowest address, and wide unaligned accesses are permitted on these DOS targets
+provided the entire access is within the object.
+
+References: [SWAR arithmetic proposal](https://discourse.llvm.org/t/rfc-simd-within-a-register-swar-loop-vectorization/74179)
+and [Intel 80386 Programmer's Reference Manual, section 17.1](https://www.ardent-tool.com/CPU/docs/Intel/386/manuals/prref386/s17_01.htm).
+Only mathematical identities and documented instruction semantics are used; no
+third-party implementation is incorporated.
