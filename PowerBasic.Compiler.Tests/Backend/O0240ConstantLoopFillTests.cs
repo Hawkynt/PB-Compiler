@@ -53,7 +53,8 @@ public sealed class O0240ConstantLoopFillTests {
       }
       var kernel = Kernel(image, generator);
       Assert.That(Contains(kernel, [0xF3, 0x66, 0xAB]), Is.True, "REP STOSD in the fill kernel");
-      Assert.That(Contains(kernel, [0xAB]), Is.True, "word tail is present");
+      Assert.That(kernel.Count(value => value == 0xAB), Is.EqualTo(2),
+        "the dword store and the separate word tail are both present");
     });
   }
 
