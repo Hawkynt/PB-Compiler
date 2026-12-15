@@ -98,15 +98,16 @@ public sealed class BranchlessMinMaxTests {
     }));
   }
 
-  [TestCase("m = MAX%(a, b)")]
-  [TestCase("IF a > b THEN m = a ELSE m = b")]
-  [TestCase("SELECT CASE a\nCASE IS > b\n m = a\nCASE ELSE\n m = b\nEND SELECT")]
-  [TestCase("m = IF(a > b, a, b)")]
-  public void Select_GivenPureSourceSpelling_ThenTheP6MaximumUsesCmov(string statement) {
+  [TestCase(Dialect.Pb36, "m = MAX%(a, b)")]
+  [TestCase(Dialect.Pb36, "IF a > b THEN m = a ELSE m = b")]
+  [TestCase(Dialect.Pb36, "SELECT CASE a\nCASE > b\n m = a\nCASE ELSE\n m = b\nEND SELECT")]
+  [TestCase(Dialect.Qb45, "SELECT CASE a\nCASE IS > b\n m = a\nCASE ELSE\n m = b\nEND SELECT")]
+  [TestCase(Dialect.Pb36, "m = IF(a > b, a, b)")]
+  public void Select_GivenPureSourceSpelling_ThenTheP6MaximumUsesCmov(Dialect dialect, string statement) {
     var source = "DIM a AS INTEGER, b AS INTEGER, m AS INTEGER\nINPUT a\nINPUT b\n"
       + statement + "\nPRINT m\nEND\n";
-    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
-    var model = Binder.Bind(unit, Dialect.Pb36);
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+    var model = Binder.Bind(unit, dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var module = IrLowering.TryLowerModule(model, out var why);
     Assert.That(module, Is.Not.Null, $"lowering declined: {why}");
@@ -115,7 +116,8 @@ public sealed class BranchlessMinMaxTests {
       Cost: TargetCost.For(686, true, false), CpuLevel: 686);
     var machine = InstructionSelector.TrySelect(module!.FindFunction("main")!, target);
     Assert.That(machine, Is.Not.Null);
-    Assert.That(machine!.AllInstructions.Select(i => i.Opcode), Does.Contain(MOpcode.Cmovcc));
+    Assert.That(machine!.AllInstructions.Select(i => i.Opcode), Does.Contain(MOpcode.Cmovcc),
+      IrPrinter.Print(module!.FindFunction("main")!));
   }
 
   [TestCase("INTEGER", "MIN%", "MAX%", "-32768,32767\r\n32767,-32768\r\n-1,-1\r\n-1,0\r\n0,-1\r\n")]
