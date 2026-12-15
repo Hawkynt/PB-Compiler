@@ -54,7 +54,11 @@ SINGLE or DOUBLE accumulator updated only by one FAdd or FMul per iteration,
 split at most one reduction into two independent accumulators across the four
 existing body copies. The running accumulator must not be observed within
 the loop except by its own update, and the update must feed only its latch phi.
-The second operand must be independent of that accumulator. The original seed
+The second operand must be independent of that accumulator. The direct SSA
+update and the BASIC extended-precision form (FPExt, arithmetic, FPTrunc)
+are both eligible; every cloned iteration retains its original storage-width
+rounding, and the final combine uses the same arithmetic and storage widths.
+Shared or observable conversion intermediates are not eligible. The original seed
 and remainder belong to the first lane; the second starts at +0 or +1.
 Combine once on the main-loop exit edge; the zero-trip guard bypasses the
 combine. No extra body copies, calls or memory accesses are introduced.
