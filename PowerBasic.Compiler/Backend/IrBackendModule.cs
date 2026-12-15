@@ -97,6 +97,15 @@ public sealed class IrBackendModule {
       PortableRuntime.Define(module, lateHeap, cleanUp: true, options.PortableRuntimeIndexBits, options.PortableRuntimeSoftMath);
     FlattenFarPointers(module, options.Target);
 
+    // VEX gather is not executable in DOS real-address mode. Only the flat x64 emitter
+    // implements the guarded AVX2 lookup kernel; other consumers keep the scalar IR.
+    if (options.Target == IrBackendTarget.X64 && options.Optimize && options.OptimizeForSpeed)
+      foreach (var function in module.Functions.ToList())
+        if (!function.IsDeclaration && PackedLoopVectorization.RunGather(function) > 0) {
+          SimplifyCfg.Run(function);
+          Dce.Run(function);
+        }
+
     var errors = IrVerifier.Verify(module);
     if (errors.Count != 0) {
       declinedBecause = "optimized IR failed verification: " + string.Join("; ", errors);
