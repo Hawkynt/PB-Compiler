@@ -123,17 +123,12 @@ public sealed class IrCloner {
         dstPhis[i].AddIncoming(this.Map(srcPhis[i].GetOperand(j)), this.MapBlock(srcPhis[i].IncomingBlocks[j]));
   }
 
-  private IrInstruction CloneInstruction(IrInstruction inst) => inst switch {
-    IrFNeg neg => new IrFNeg(this.Map(neg.Value)),
-    IrBinary b => new IrBinary(b.Op, this.Map(b.Lhs), this.Map(b.Rhs)),
-    IrCmp c => new IrCmp(c.Pred, this.Map(c.Lhs), this.Map(c.Rhs)) { IsSourceCondition = c.IsSourceCondition },
-    IrCast x => new IrCast(x.Op, this.Map(x.Value), x.Type),
+  private IrInstruction CloneInstruction(IrInstruction inst) => CloneScalar(inst, this.Map) ?? (inst switch {
     IrAlloca a => new IrAlloca(a.Allocated) { Count = a.Count, IsSourceVariable = a.IsSourceVariable },
     IrLoad l => new IrLoad(l.Type, this.Map(l.Pointer)),
     IrStore s => new IrStore(this.Map(s.Value), this.Map(s.Pointer)),
     IrGep g => g.ElementType is { } et ? new IrGep(this.Map(g.BasePtr), this.Map(g.ByteOffset), et) : new IrGep(this.Map(g.BasePtr), this.Map(g.ByteOffset)),
     IrFarPtr f => new IrFarPtr(this.Map(f.Segment), this.Map(f.Offset)),
-    IrSelect sel => new IrSelect(this.Map(sel.Condition), this.Map(sel.IfTrue), this.Map(sel.IfFalse)),
     IrCall call => new IrCall(call.Type, this.Map(call.Callee),
       call.Args.Select(this.Map).ToList(), call.Convention),
     IrRet r => new IrRet(r.HasValue ? this.Map(r.Value!) : null),
@@ -143,6 +138,16 @@ public sealed class IrCloner {
     IrIndirectBr ib => new IrIndirectBr(this.Map(ib.Address), ib.Targets.Select(this.MapBlock)),
     IrUnreachable => new IrUnreachable(),
     _ => throw new InvalidOperationException($"cannot clone {inst.GetType().Name}"),
+  });
+
+  /// <summary>Copies scalar work with caller-supplied operand substitutions, or declines other instructions.</summary>
+  internal static IrInstruction? CloneScalar(IrInstruction inst, Func<IrValue, IrValue> map) => inst switch {
+    IrFNeg neg => new IrFNeg(map(neg.Value)),
+    IrBinary b => new IrBinary(b.Op, map(b.Lhs), map(b.Rhs)),
+    IrCmp c => new IrCmp(c.Pred, map(c.Lhs), map(c.Rhs)) { IsSourceCondition = c.IsSourceCondition },
+    IrCast x => new IrCast(x.Op, map(x.Value), x.Type),
+    IrSelect sel => new IrSelect(map(sel.Condition), map(sel.IfTrue), map(sel.IfFalse)),
+    _ => null,
   };
 
   private IrSwitch CloneSwitch(IrSwitch sw) {
