@@ -150,8 +150,7 @@ public sealed partial class CodeGenerator {
       // can use the copy-in convention: a foreign aggregate's stack representation is unknown.
       if (!parameter.ByVal && parameter.Type is UdtType)
         continue;
-      if (!proc.IsExternal && proc.CallConv is (CallConvention.Basic or CallConvention.Pascal)
-          && parameter is { ByVal: true, Type: UdtType { IsUnion: false } })
+      if (IsBackendRecordCopyParameter(proc, parameter))
         continue;
       // An array parameter is one near pointer to the caller's descriptor, exactly as it is for the
       // direct emitter. The descriptor's own layout crosses the boundary, not the element storage.
@@ -351,10 +350,10 @@ public sealed partial class CodeGenerator {
         this._backendDeclines.Add((proc.Name, this.UnaddressableGlobal(unaddressable)));
         continue;
       }
-      // A rewritten signature makes the IR the only description of this frame, as does a BYVAL
-      // record: its source size is the copy size, not the size of the incoming pointer slot.
-      // Derive offsets and RET cleanup from the actual IR arguments, before selection/emission.
-      if (irFn.SignatureRewritten || proc.Parameters.Any(p => p is { ByVal: true, Type: UdtType })) {
+      // A rewritten signature makes the IR the only description of this frame, so it takes the same
+      // definition layout a generated body does. Asked HERE, where failing to express one is still a
+      // decline that costs one procedure: by emission time the offsets array is simply indexed.
+      if (irFn.SignatureRewritten) {
         if (!X86CallAbi.TryDefinitionStackLayout(irFn, out var rewrittenLayout, out var layoutDecline)) {
           this._backendDeclines.Add((proc.Name,
             "filter: " + (layoutDecline ?? "the rewritten IR signature has no routed stack layout")));
