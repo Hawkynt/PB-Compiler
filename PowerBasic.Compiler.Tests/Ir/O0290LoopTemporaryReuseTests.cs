@@ -153,7 +153,7 @@ public sealed class O0290LoopTemporaryReuseTests {
   [TestCase(1, false, 1)]
   [TestCase(4, false, 1)]
   [TestCase(0, false, 0)]
-  [TestCase(4, true, 0)]
+  [TestCase(4, true, 1)]
   public void Run_GivenChangingFillByte_ThenOnlyStablePositiveLengthIsRefilled(int length,
       bool changingLength, int expected) {
     var module = new IrModule("test");
@@ -184,7 +184,18 @@ public sealed class O0290LoopTemporaryReuseTests {
     new IrBuilder(exit).Ret();
 
     Assert.That(LoopTemporaryReuse.Run(function), Is.EqualTo(expected));
-    if (expected == 1) {
+    if (expected == 1 && changingLength) {
+      Assert.Multiple(() => {
+        Assert.That(preheader.Instructions.OfType<IrCall>(), Is.Empty);
+        var reuse = body.Instructions.OfType<IrCall>().First();
+        Assert.That(((IrFunction)reuse.Callee).Name, Is.EqualTo("rt_str_reuse_fill"));
+        Assert.That(reuse.GetOperand(1), Is.InstanceOf<IrPhi>());
+        Assert.That(((IrPhi)reuse.GetOperand(1)).IncomingFrom(body), Is.SameAs(reuse));
+        Assert.That(reuse.GetOperand(2), Is.SameAs(counter));
+        Assert.That(body.Instructions.OfType<IrCall>().Last().GetOperand(3), Is.Not.SameAs(reuse));
+        Assert.That(exit.Instructions.OfType<IrCall>().Single().GetOperand(1), Is.SameAs(reuse.GetOperand(1)));
+      });
+    } else if (expected == 1) {
       Assert.Multiple(() => {
         Assert.That(preheader.Instructions.OfType<IrCall>().Count(), Is.EqualTo(1));
         Assert.That(body.Instructions.OfType<IrCall>().Select(c => ((IrFunction)c.Callee).Name),
