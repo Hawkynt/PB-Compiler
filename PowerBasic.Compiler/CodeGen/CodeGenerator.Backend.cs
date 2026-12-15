@@ -34,6 +34,7 @@ public sealed partial class CodeGenerator {
   /// false to true, which is what bounds the re-decision at one repeat.
   /// </summary>
   private bool _backendAbiRewriteDenied;
+  private IReadOnlyDictionary<IrFunction, IrCmpPred>? _returnedConditions;
 
   /// <summary>
   /// What the x86-16 selector is compiling for: the instruction set the directives declared and the
@@ -44,7 +45,8 @@ public sealed partial class CodeGenerator {
   private Backend.SelectionTarget SelectionTarget => new(
     Optimize: this.Optimize,
     OptimizeSpeed: this.OptimizeSpeed, OptimizeSize: this.OptimizeSize,
-    Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel);
+    Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel,
+    ReturnedConditions: this._returnedConditions);
 
   /// <summary>The module body compiled by the x86-16 back end, when the whole of it selects and allocates.</summary>
   private IrMachineFunction? _backendMain;
@@ -290,6 +292,9 @@ public sealed partial class CodeGenerator {
 
     // O0284 on native x86 uses ABI-preserving entry thunks. The source-visible procedures keep their
     // original signatures while private helpers carry the one varying context parameter.
+    // SIZE can create ABI-preserving thunks during routing; keep their convention numeric.
+    this._returnedConditions = this.Optimize && this.OptimizeSpeed && !this.OptimizeSize
+      ? ReturnedConditionPlan.Build(module) : null;
     this.PrepareBackendSemanticMerges(module);
 
     var byName = new Dictionary<string, IrFunction>(System.StringComparer.OrdinalIgnoreCase);
@@ -499,6 +504,7 @@ public sealed partial class CodeGenerator {
     this._backendAbiRewriteDenied |= abiSplit;
     this._backendProcs = null;
     this._backendRewrittenFrames = null;
+    this._returnedConditions = null;
     this.ResetBackendGenerated();
     this._backendModule = null;
     this._backendMain = null;
@@ -534,8 +540,9 @@ public sealed partial class CodeGenerator {
   private bool RewrittenSignaturesRouteTogether() {
     if (this._backendModule is null || this._backendProcs is null)
       return true;
-    if (!model.ProcedureList.Any(proc => !proc.IsExternal && proc.Body is not null
-        && this._backendModule.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { IsDeclaration: false, SignatureRewritten: true }))
+    if (this._returnedConditions is not { Count: > 0 }
+        && !model.ProcedureList.Any(proc => !proc.IsExternal && proc.Body is not null
+          && this._backendModule.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { IsDeclaration: false, SignatureRewritten: true }))
       return true;
     return this._backendMain is not null
       && model.ProcedureList.All(proc => proc.IsExternal || proc.Body is null

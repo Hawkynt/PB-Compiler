@@ -10,13 +10,16 @@ namespace PowerBasic.Compiler.Backend;
 /// <param name="OptimizeSize">whether size is preferred</param>
 /// <param name="Cost">optional target instruction cost model</param>
 /// <param name="CpuLevel">normalized x86 generation: 86, 186, 286, 386, 486, 586 or 686</param>
+/// <param name="TargetFamily">machine target family</param>
+/// <param name="ReturnedConditions">shared private result convention, if the native caller owns the module</param>
 public readonly record struct SelectionTarget(
   bool Optimize = false,
   bool OptimizeSpeed = false,
   bool OptimizeSize = false,
   CodeGen.TargetCost? Cost = null,
   int CpuLevel = 86,
-  MachineTargetFamily TargetFamily = MachineTargetFamily.X86_16) {
+  MachineTargetFamily TargetFamily = MachineTargetFamily.X86_16,
+  IReadOnlyDictionary<PowerBasic.Compiler.Ir.IrFunction, PowerBasic.Compiler.Ir.IrCmpPred>? ReturnedConditions = null) {
 
   /// <summary>Whether 80186 instructions may be selected.</summary>
   public bool Cpu186OrLater => this.CpuLevel >= 186;
