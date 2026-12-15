@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for profiled PBU2 x86-16 units |
 | **Stage** | Layout |
+| **Source** | `Emit/PostLinkLayout.cs` (`PostLinkLayoutPlanner`, `PostLinkLayoutRewriter`), `Emit/Linker.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Emit/HotColdFunctionSplittingTests.cs`, `PowerBasic.Compiler.Tests/Emit/PostLinkLayoutTests.cs` |
 | **Related** | [O0105](O0105-hot-cold-splitting.md), [O0275](O0275-cold-code-outlining.md), [O0363](O0363-interprocedural-block-placement.md) |
 
 ## The idea
@@ -65,7 +67,11 @@ format metadata in this pass.
 - Given missing counts, an unsampled entry, or no qualifying cold arm,
   when linked, then no split is introduced.
 
-Reference: LLVM BOLT's documented profile-guided two-fragment function
-splitting (https://llvm.org/docs/), used as design background only; the
-implementation uses the repository's existing PBU2 representation and
-branch rewriter.
+The split is speculative: a retained short branch whose displacement no
+longer fits or a linked image exceeding the 64 KiB segment budget triggers
+unsplit O0276 layout. The existing PBU2 representation is unchanged; the
+final linked map retains the original function and block IDs even when their
+byte ranges are separated.
+
+Reference: [LLVM BOLT's command-line reference (`profile2` splitting)](https://llvm.googlesource.com/llvm-project/+/570e09047c23108d5498326cb259e4b79288ddc4/bolt/docs/CommandLineArgumentReference.md),
+used as design background only. No external implementation code is reused.
