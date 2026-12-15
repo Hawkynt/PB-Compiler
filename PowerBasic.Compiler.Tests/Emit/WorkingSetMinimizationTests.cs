@@ -66,6 +66,7 @@ public sealed class WorkingSetMinimizationTests {
     LinkedFragment[] packed = [
       new("U", "Work", 0, 0, 2, []),
       new("U", "Work", 1, 2, 2, []),
+      new("U", "Work", 2, 8192, 1, []), // larger image, unobserved cold code
     ];
 
     Assert.That(PostLinkWorkingSet.Measure(packed, profile).PagesTouched,
@@ -104,6 +105,31 @@ public sealed class WorkingSetMinimizationTests {
     profile.AddBlockCount(new("Work", 2), 20);
 
     Assert.That(Link(unit, 2, profile).Code, Is.EqualTo(baseline.Code));
+  }
+
+  [Test]
+  public void Link_GivenPackingShiftsFollowingObservedUnitAcrossBoundary_ThenRejectsEqualPageCandidate() {
+    var unit = ScatteredUnit(4090);
+    var tail = new PbuFile { Name = "TAIL", Code = [0x90, 0x90, 0x90, 0xC3] };
+    tail.Fragments.Add(new("Tail", 0, 0, 4, 4, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    var profile = new PostLinkProfile();
+    profile.AddBlockCount(new("Work", 0), 20);
+    profile.AddBlockCount(new("Work", 2), 20);
+    profile.AddBlockCount(new("Tail", 0), 20);
+    var linker = new Linker();
+    linker.AddUnit(unit);
+    linker.AddUnit(tail);
+    var main = new PbuFile { Name = "MAIN", Code = [0xC3, 0x90] };
+    var baseline = linker.Link(main);
+    linker.UsePostLinkProfile(profile);
+
+    var candidate = linker.Link(main);
+
+    Assert.Multiple(() => {
+      Assert.That(PostLinkWorkingSet.Measure(baseline.Fragments, profile).PagesTouched, Is.EqualTo(2UL));
+      Assert.That(candidate.Code, Is.EqualTo(baseline.Code));
+      Assert.That(candidate.Fragments.Single(fragment => fragment.Function == "Tail").Offset, Is.EqualTo(4098u));
+    });
   }
 
   private static LinkedImage Link(PbuFile unit, int mainLength, PostLinkProfile? profile) {
