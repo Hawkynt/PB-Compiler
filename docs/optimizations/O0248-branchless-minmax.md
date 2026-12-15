@@ -85,3 +85,40 @@ and off) in the battery.
 - Profitability: on an 8086 a predictable branch beats mask arithmetic, so the
   cost model decides ([O0174](O0174-target-cost-models.md)).
 - Signed versus unsigned selection, and the `-32768` edge for the negated forms.
+
+## Routed backend specification
+
+The current implementation lives in `IrLowering.LowerMinMax` and
+`InstructionSelector`, not the retired direct emitter.
+
+### Requirements (MoSCoW)
+
+- **Must:** identify integer selects whose arms are the two operands of an
+  ordering comparison, including the already canonical intrinsic form.
+  Preserve signed/unsigned ordering, including opposite-sign extrema and ties.
+- **Must:** ask `TargetCost.PreferBranchless` and retain the existing selection
+  when optimization is disabled, the cost model declines, or SIZE is selected.
+- **Must:** select CMP/CMOVcc on P6, without an immediate CMOV source; before
+  P6 use a carry-derived mask where the model approves. A signed carry comparison
+  biases both words by XOR 8000h before the unsigned comparison. Never infer signed
+  order from the sign of a wrapping subtraction.
+- **Should:** extend the same rule to LONG and eligible SELECT CASE / conditional
+  expression spellings, using the existing IR and preserving evaluation order.
+- **Could:** use an equivalent floating-point conditional move only if its
+  ordered/unordered and tie semantics are established.
+- **Won't:** speculatively evaluate effectful arms or introduce packed vector
+  lowering outside O0257.
+
+### Observable behavior
+
+- Given a runtime INTEGER min/max, when optimized for a profitable P6 target,
+  then its selected word fold contains CMOVcc and no conditional jump.
+- Given the same fold on a profitable pre-P6 target, then a carry mask selects the
+  same word without a conditional jump; signed minimum/maximum and unsigned
+  boundary values must agree with the original comparison.
+- Given an early CPU, SIZE, or faithful build, then the existing branching form
+  remains available and no unsupported instruction is emitted.
+- Given a non-min/max select, then this rule does not alter it.
+
+Instruction semantics reference: Intel SDM, [CMOVcc](https://intel.github.io/SDM/instruction/CMOVcc.html),
+CMP and SBB. No external implementation code is reused.
