@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — fixed-size numeric and pointer-element arrays, invariant strings, conditional fill strings and integer STR$ reuse storage; arbitrary string producers remain open |
+| **Status** | 🟡 Partial — fixed-size and conditional arrays, invariant and conditional fill strings, integer STR$ and private literal-prefix assignments reuse storage; full oracle verification pending and arbitrary producers remain open |
 | **Stage** | IR middle end and runtime |
 | **Source** | `Ir/Passes/LoopTemporaryReuse.cs` (`looptemp-reuse`); `Ir/Passes/StringByteRead.cs` (`strbyte`) |
 | **Tests** | `PowerBasic.Compiler.Tests/Ir/O0290LoopTemporaryReuseTests.cs`; `PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs` |
@@ -179,12 +179,16 @@ every read is covered by writes from that trip.
 The differential fixture `O0290.BAS` writes to RESULT.TXT so the existing
 vintage-compiler oracle batteries compare the observable output, including the
 optimized BASIC round trip. It covers fixed-length refills, descending and
-ascending capacity requests, and a zero request. The direct IR and dialect
-tests additionally verify the transformation and both optimization modes.
+ascending capacity requests, a zero request, integer sign/digit boundaries,
+and private literal-prefix assignment. The harness explicitly invokes both
+optimizer modes for this fixture, and also checks the optimized BASIC round
+trip. The direct IR and dialect tests verify the transformation and expected
+output. Full vintage-compiler oracle results must be recorded before marking
+this page implemented.
 
 ## What remains
 
-- Extend the private capacity contract beyond direct fill/PRINT to arbitrary
+- Extend the private capacity contract beyond the proven fill, STR$ and literal-prefix forms to arbitrary
   string producers (including floating-point STR$ and arbitrary concatenation), and to other consumers
   whose ownership and logical-length semantics can be proven.
 - Extend conditional array lifetimes beyond a single allocation/release block.
