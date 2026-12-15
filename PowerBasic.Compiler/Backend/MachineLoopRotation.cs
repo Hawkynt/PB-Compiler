@@ -50,6 +50,10 @@ public static class MachineLoopRotation {
       latch.Instructions.Add(Clone(fallback));
       latch.Successors.Clear();
       latch.Successors.AddRange(header.Successors);
+      if (header.SuppressLoopAlignment) {
+        var loopTop = reachesConditional ? conditionalTarget.Name : fallbackTarget.Name;
+        function.Blocks.Single(block => block.Label == loopTop).SuppressLoopAlignment = true;
+      }
       ++changed;
     }
     return changed;
