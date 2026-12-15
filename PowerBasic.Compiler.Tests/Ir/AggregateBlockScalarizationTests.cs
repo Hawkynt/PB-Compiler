@@ -130,6 +130,70 @@ public sealed class AggregateBlockScalarizationTests {
   }
 
   [Test]
+  public void BlockScalarization_GivenNestedAlignedRecord_WhenCompared_ThenPaddingIsPreserved() {
+    var module = Lower("""
+      TYPE Inner ALIGN 4
+        A AS BYTE
+        B AS LONG
+      END TYPE
+      TYPE Outer
+        Tag AS BYTE
+        Item AS Inner
+      END TYPE
+      PRINT Probe%(3, 4)
+      END
+      FUNCTION Probe%(BYVAL x%, BYVAL y&)
+        DIM a AS Outer
+        DIM b AS Outer
+        a.Tag = x%
+        a.Item.A = x%
+        a.Item.B = y&
+        b = a
+        IF a = b THEN Probe% = 1 ELSE Probe% = 0
+      END FUNCTION
+      """, Dialect.Pb36);
+    var probe = module.Functions.Single(f => f.Name.Equals("Probe", StringComparison.OrdinalIgnoreCase));
+    var records = probe.AllInstructions.OfType<IrAlloca>().Where(a => a.Count == 9).ToList();
+    Assert.That(records, Has.Count.EqualTo(2));
+    Assert.That(records.All(a => a.AggregatePadding.SequenceEqual(new[] { (2, 5) })), Is.True);
+    Assert.That(AggregateBlockScalarization.Run(probe), Is.EqualTo(2));
+    Assert.That(IrVerifier.Verify(probe), Is.Empty);
+    Assert.That(ScalarReplaceAggregates.Run(probe), Is.EqualTo(2));
+    Assert.That(probe.AllInstructions.OfType<IrAlloca>().Any(a => a.Count == 9), Is.False);
+    Assert.That(IrVerifier.Verify(probe), Is.Empty);
+  }
+
+  [Test]
+  public void BlockScalarization_GivenOverlaidNestedPadding_WhenCompared_ThenGapIsNotAssumed() {
+    var module = Lower("""
+      TYPE Inner ALIGN 4
+        A AS BYTE
+        B AS LONG
+      END TYPE
+      TYPE Outer
+        Item AS Inner
+        AliasByte AS BYTE AT 1
+      END TYPE
+      PRINT Probe%(3, 4)
+      END
+      FUNCTION Probe%(BYVAL x%, BYVAL y&)
+        DIM a AS Outer
+        DIM b AS Outer
+        a.Item.A = x%
+        a.Item.B = y&
+        b = a
+        IF a = b THEN Probe% = 1 ELSE Probe% = 0
+      END FUNCTION
+      """, Dialect.Pb36);
+    var probe = module.Functions.Single(f => f.Name.Equals("Probe", StringComparison.OrdinalIgnoreCase));
+    var records = probe.AllInstructions.OfType<IrAlloca>().Where(a => a.Count == 8).ToList();
+    Assert.That(records, Has.Count.EqualTo(2));
+    Assert.That(records.All(a => a.AggregatePadding.Count == 0), Is.True);
+    Assert.That(AggregateBlockScalarization.Run(probe), Is.Zero);
+    Assert.That(IrVerifier.Verify(probe), Is.Empty);
+  }
+
+  [Test]
   public void BlockScalarization_GivenLargeDeclaredGap_WhenCompared_ThenBlockOperationRemains() {
     var module = Lower("""
       TYPE Reserved SIZE 64
