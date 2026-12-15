@@ -46,6 +46,37 @@ internal static class OptimizationBatteryNativeMetrics {
     return new(cycles, loads, width, element == 0 ? 1 : width / element, names);
   }
 
+  public static (bool Ok, string Detail) EvaluateLoop(string verb, string argument,
+      OptimizationBatteryTarget profile, Metrics measured, Metrics? plain = null) {
+    switch (verb) {
+      case "vectorized-loop" or "no-scalar-main-loop" when argument.Length == 0:
+        return (measured.VectorBits > 0, $"observed vector arithmetic width: {measured.VectorBits} bits");
+      case "require": {
+        var parts = argument.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 || parts[0] != "vector-width" || !int.TryParse(parts[1], out var bits)
+            || bits is not (128 or 256 or 512))
+          return (false, $"unknown native requirement '{argument}'");
+        if (bits > profile.VectorBits)
+          return (false, $"target budget {profile.VectorBits} bits cannot satisfy {bits} bits");
+        return (measured.VectorBits == bits, $"required {bits}-bit arithmetic, observed {measured.VectorBits} bits");
+      }
+      case "max-loads-per-iteration": {
+        if (!double.TryParse(argument, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var limit) || !double.IsFinite(limit) || limit < 0)
+          return (false, $"'{argument}' is not a finite nonnegative load count");
+        return (measured.LoadsPerElement <= limit,
+          FormattableString.Invariant($"{measured.LoadsPerElement:G} loads per element (limit {limit:G})"));
+      }
+      case "estimated-throughput-better-than-unoptimized" when argument.Length == 0:
+        if (plain is null || plain.VectorBits != 0)
+          return (false, "expected a scalar unoptimized loop");
+        return (measured.CyclesPerElement < plain.CyclesPerElement,
+          FormattableString.Invariant($"{plain.CyclesPerElement:G} -> {measured.CyclesPerElement:G} estimated cycles/element"));
+      default:
+        return (false, $"unsupported loop assertion '{verb} {argument}'");
+    }
+  }
+
   private static Instruction _Decode(ReadOnlySpan<byte> bytes, OptimizationBatteryTarget profile, bool allowCalls) {
     if (bytes.IsEmpty)
       return default;
@@ -57,8 +88,8 @@ internal static class OptimizationBatteryNativeMetrics {
     if (bytes[prefix] is 0x66 or 0xF2 or 0xF3) {
       if (bytes.Length < 2)
         return default;
-      if (bytes[1] == 0x0F && bytes[prefix] is 0x66 or 0xF3
-          && bytes.Length >= 3 && bytes[2] is 0xFC or 0xFD or 0xFE or 0xD4 or 0x6F or 0x7F)
+      if (bytes[1] == 0x0F && (bytes[prefix] is 0x66 or 0xF3)
+          && bytes.Length >= 3 && (bytes[2] is 0xFC or 0xFD or 0xFE or 0xD4 or 0x6F or 0x7F))
         return _DecodeVector(bytes, profile);
       if (bytes[prefix] != 0x66)
         return default;
@@ -148,8 +179,12 @@ internal static class OptimizationBatteryNativeMetrics {
       return default;
     var op = bytes[prefix];
     var element = pp == 1 ? op switch { 0xFC => 8, 0xFD => 16, 0xFE => 32, 0xD4 => 64, _ => 0 } : 0;
-    // EVEX byte/word moves need AVX512BW; the profile's AVX512 feature is the budget for these fixtures.
-    var isMove = op is 0x6F or 0x7F && (pp == 2 || family == 512 && pp == 3);
+    // The AVX-512 profile requires F, not the optional BW or VL extensions.
+    if (family == 512 && (width != 512 || element is 8 or 16 || pp == 3))
+      return default;
+    if (family == 512 && element != 0 && ((bytes[2] & 0x80) != 0) != (element == 64))
+      return default;
+    var isMove = (op is 0x6F or 0x7F) && pp == 2;
     if (element == 0 && !isMove)
       return default;
     var name = element switch {
