@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -105,6 +106,50 @@ public sealed class ReturnContinuationClusteringTests {
     var profile = new PostLinkProfile();
     profile.AddReturnCount(new("Work", 0), new("Hot", 0), 0, 100);
     Assert.That(ReturnContinuationClustering.Run(unit, profile), Is.SameAs(unit));
+  }
+
+  [Test]
+  public void Run_GivenExecutableWithSharedCallee_ThenBothContinuationsPrintIdenticalBytes() {
+    var padding = Enumerable.Repeat((byte)0x90, 32).ToArray();
+    padding[^1] = 0xC3;
+    var unit = new PbuFile {
+      Name = "MAIN",
+      Code = [
+        0xE8, 0x0B, 0, 0xE8, 0x30, 0, 0xB8, 0, 0x4C, 0xCD, 0x21,
+        0xB2, 0x58, 0xC3,
+        0xE8, 0xFA, 0xFF, 0xB4, 2, 0xCD, 0x21, 0xC3,
+        .. padding,
+        0xE8, 0xD2, 0xFF, 0xB4, 2, 0xCD, 0x21, 0xC3,
+      ],
+    };
+    foreach (var (name, offset, length) in new (string, uint, uint)[] {
+      ("Main", 0, 11), ("Work", 11, 3), ("Cold", 14, 8), ("Padding", 22, 32), ("Hot", 54, 8),
+    })
+      unit.Fragments.Add(new(name, 0, offset, length, length, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.AddRange([
+      new(0, 3, PbuRelativeFixupKind.Call, 0, 14),
+      new(3, 3, PbuRelativeFixupKind.Call, 0, 54),
+      new(14, 3, PbuRelativeFixupKind.Call, 0, 11),
+      new(54, 3, PbuRelativeFixupKind.Call, 0, 11),
+    ]);
+    var profile = new PostLinkProfile();
+    profile.AddReturnCount(new("Work", 0), new("Hot", 0), 0, 100);
+
+    static Cpu8086 Execute(PbuFile source) {
+      var writer = new MzExeWriter(source.Code);
+      writer.SetStackAfterImage(256);
+      return Cpu8086.Run(writer.ToArray());
+    }
+
+    var baseline = Execute(unit);
+    var rewritten = ReturnContinuationClustering.Run(unit, profile);
+    var optimized = Execute(rewritten);
+    Assert.Multiple(() => {
+      Assert.That(rewritten, Is.Not.SameAs(unit));
+      Assert.That(baseline.Output, Is.EqualTo("XX"));
+      Assert.That(optimized.Output, Is.EqualTo(baseline.Output));
+      Assert.That(optimized.ExitCode, Is.EqualTo(baseline.ExitCode));
+    });
   }
 
   private static long WeightedDistance(PbuFile unit, ulong cold, ulong hot)
