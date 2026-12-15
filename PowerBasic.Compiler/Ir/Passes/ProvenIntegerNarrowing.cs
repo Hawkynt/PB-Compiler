@@ -99,7 +99,7 @@ public static class ProvenIntegerNarrowing {
   private static bool IsWordFactor(IrValue value) => IsWidenedWord(value) || value is IrConstantInt;
 
   /// <summary><paramref name="value"/> as its low word widened back - the same number, given its range.</summary>
-  private static IrValue AsWidenedWord(IrInstruction at, IrValue value, IrCastOp widen) {
+  internal static IrValue AsWidenedWord(IrInstruction at, IrValue value, IrCastOp widen) {
     if (IsWordFactor(value))
       return value;
     var block = at.Parent!;
