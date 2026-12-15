@@ -203,11 +203,27 @@ bounded region rewrite.
   and address-taken/back-edge exclusions. Every specialized copy must still prove a guard.
 - **Should:** share the SSA repair with future region-cloning passes using the existing dominance
   frontier infrastructure, placing phis only where the logical value is live.
-- **Could:** use target/profile evidence to increase the budget, and consume further proven facts.
+- **Must:** use target/profile evidence for bounded growth and keep the default limits without it.
 - **Must:** only infer nullness from explicit pointer null tests, and decompose true conjunctions
   and false disjunctions of I1 comparisons. Other outcomes do not establish both operands.
 - **Won't in this slice:** infer machine access alignment from pointer facts, invent alias guarantees,
   or alter the target cost model. Those requirements remain open below.
+
+### Profitability and profile policy
+
+The default limit remains four blocks and 32 instructions per copy. SIZE limits
+the search to two blocks and 16 instructions. A measured guard with at least
+1024 edge traversals and a dominant outcome (at least 90%) may search six blocks
+and 48 instructions, or eight blocks and 64 instructions if the target has a
+vector width above one byte or a branch misprediction penalty of at least four
+cycles. Only the measured dominant outcome may justify exceeding the default
+budget, and it must independently prove a guard. A profile never supplies a
+semantic fact. The enlarged candidate retains the other outcome as fallback.
+
+Given a large join whose measured dominant outcome proves a later comparison,
+when versioning runs with a non-SIZE objective, then a bounded hot copy is
+allowed. Given no profile, insufficient samples, a cold profitable outcome, or
+SIZE, then the larger candidate is rejected.
 
 ### Observable acceptance criteria
 
