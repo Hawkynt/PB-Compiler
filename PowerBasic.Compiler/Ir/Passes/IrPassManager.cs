@@ -139,6 +139,10 @@ public sealed class IrPassManager {
   public void RunOnModule(IrModule module) {
     ArgumentNullException.ThrowIfNull(module);
     module.OptimizeForSpeed = this.OptimizeForSpeed;
+    // Scalar analyses and transforms currently assume at most 64 bits. Leave the extended
+    // module untouched, including interprocedural transforms that could expose those values.
+    if (IrExtendedTypes.Find(module) is not null)
+      return;
     var moduleAnalyses = new IrModuleAnalysisManager(module);
     this._earlyModulePasses.Run(module, moduleAnalyses);
     RunFunctions();
