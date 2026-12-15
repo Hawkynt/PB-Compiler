@@ -209,6 +209,23 @@ public sealed class InterproceduralBlockPlacementTests {
     return writer.ToArray();
   }
 
+  [Test]
+  public void Link_GivenGrowthBeyondTheSingleSegmentLimit_ThenKeepsTheSafeLayout() {
+    var unit = new PbuFile { Name = "MAIN", Code = [0x90, 0xC3, 0xC3, 0xC3, 0xC3], Data = new byte[65530] };
+    unit.Fragments.Add(new("A", 0, 0, 1, 1, PbuFragmentControlKind.Unconditional, 1, -1, 0, [1]));
+    unit.Fragments.Add(new("A", 1, 1, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("A", 2, 2, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("B", 0, 3, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("B", 1, 4, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+
+    var baseline = Link(unit, null);
+    var optimized = Link(unit, Profile());
+
+    Assert.That(baseline.Code.Length + baseline.Data.Length, Is.EqualTo(65536));
+    Assert.That(optimized.Code, Is.EqualTo(baseline.Code));
+    Assert.That(optimized.Fragments, Is.EqualTo(baseline.Fragments));
+  }
+
   private static LinkedImage Link(PbuFile unit, PostLinkProfile? profile) {
     var linker = new Linker();
     if (profile is not null)
