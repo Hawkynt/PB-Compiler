@@ -201,11 +201,40 @@ public sealed partial class DosRuntime {
     }
 
     this.Cls = asm.MarkLabel("rt_cls");
+    asm.Push(Reg.AX);
+    asm.Mov(Reg.AX, 1);
+    asm.Call(asm.Lbl("rt_cls_mode"));
+    asm.Pop(Reg.AX);
+    asm.Ret();
+    asm.MarkLabel("rt_cls_mode");
     {
+      var text = asm.DefineLabel();
+      var invalid = asm.DefineLabel();
+      var done = asm.DefineLabel();
       asm.Push(Reg.AX);
       asm.Push(Reg.BX);
       asm.Push(Reg.CX);
       asm.Push(Reg.DX);
+      asm.Cmp(Reg.AX, (Imm)2);
+      asm.Ja(invalid);
+      asm.Mov(Reg.CX, Reg.AX);
+      asm.Mov(Reg.AH, (Imm)0x0F);
+      asm.Int(0x10);
+      asm.And(Reg.AL, (Imm)0x7F);
+      asm.Cmp(Reg.AL, (Imm)3);
+      asm.Jbe(text);
+      asm.Cmp(Reg.AL, (Imm)7);
+      asm.Je(text);
+      asm.Cmp(Reg.CX, (Imm)2);
+      asm.Je(text);
+      asm.Mov(Reg.AX, Reg.CX);
+      asm.Call(asm.Lbl("rt_cls_graphics"));
+      asm.Jmp(done);
+      asm.MarkLabel(invalid);
+      asm.Mov(Reg.AX, 5);
+      asm.Call(this.Raise);
+      asm.Jmp(done);
+      asm.MarkLabel(text);
       asm.Mov(Reg.AX, 0x0600);             // scroll the whole window blank
       asm.Mov(Reg.BH, (Imm)7);
       asm.Xor(Reg.CX, Reg.CX);
@@ -216,6 +245,7 @@ public sealed partial class DosRuntime {
       asm.Xor(Reg.DX, Reg.DX);
       asm.Int(0x10);
       asm.Mov(Mem.Word(asm.Lbl("rt_col")), (Imm)0);
+      asm.MarkLabel(done);
       asm.Pop(Reg.DX);
       asm.Pop(Reg.CX);
       asm.Pop(Reg.BX);
@@ -337,35 +367,135 @@ public sealed partial class DosRuntime {
   /// </summary>
   private void EmitPCopy(Assembler asm) {
     this.PCopy = asm.MarkLabel("rt_pcopy");
+    var invalid = asm.DefineLabel();
+    var graphics = asm.DefineLabel();
+    var row = asm.DefineLabel();
+    var column = asm.DefineLabel();
+    var done = asm.DefineLabel();
     asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
     asm.Push(Reg.CX);
+    asm.Push(Reg.DX);
     asm.Push(Reg.SI);
     asm.Push(Reg.DI);
     asm.Push(Reg.DS);
     asm.Push(Reg.ES);
-    asm.Cld();
-
-    asm.Mov(Reg.CL, (Imm)12);            // page number to byte offset: 4096 bytes each
-    asm.Shl(Reg.AX, Reg.CL);
+    EmitGraphicsPageLimit(asm);
+    asm.Cmp(Reg.AX, Reg.CX);
+    asm.Ja(invalid);
+    asm.Cmp(Reg.DX, Reg.CX);
+    asm.Ja(invalid);
+    asm.Cmp(Reg.AX, Reg.DX);
+    asm.Je(done);
     asm.Mov(Reg.SI, Reg.AX);
-    asm.Mov(Reg.AX, Reg.DX);
-    asm.Shl(Reg.AX, Reg.CL);
-    asm.Mov(Reg.DI, Reg.AX);
+    asm.Mov(Reg.DI, Reg.DX);
+    asm.Call(asm.Lbl("rt_graphics_mode"));
+    asm.Cmp(Reg.AL, (Imm)3);
+    asm.Jne(graphics);
 
+    asm.Cld();
+    asm.Mov(Reg.CL, (Imm)12);
+    asm.Shl(Reg.SI, Reg.CL);
+    asm.Shl(Reg.DI, Reg.CL);
     asm.Mov(Reg.AX, 0xB800);
     asm.Mov(Reg.DS, Reg.AX);
     asm.Mov(Reg.ES, Reg.AX);
-    asm.Mov(Reg.CX, (Imm)2048);          // 4096 bytes, a word at a time
+    asm.Mov(Reg.CX, (Imm)2048);
     asm.Rep();
     asm.Movsw();
+    asm.Jmp(done);
 
+    // BIOS pixel services operate on explicit pages, independently of VIEW.
+    asm.MarkLabel(graphics);
+    EmitGraphicsDimensions(asm);
+    asm.Mov(Mem.Word(asm.Lbl("rt_pc_width")), Reg.CX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_pc_height")), Reg.DX);
+    asm.Xor(Reg.DX, Reg.DX);
+    asm.MarkLabel(row);
+    asm.Xor(Reg.CX, Reg.CX);
+    asm.MarkLabel(column);
+    asm.Mov(Reg.BX, Reg.SI);
+    asm.Mov(Reg.BH, Reg.BL);
+    asm.Mov(Reg.AH, (Imm)0x0D);
+    asm.Int(0x10);
+    asm.Mov(Reg.BX, Reg.DI);
+    asm.Mov(Reg.BH, Reg.BL);
+    asm.Mov(Reg.AH, (Imm)0x0C);
+    asm.Int(0x10);
+    asm.Inc(Reg.CX);
+    asm.Cmp(Reg.CX, Mem.Word(asm.Lbl("rt_pc_width")));
+    asm.Jb(column);
+    asm.Inc(Reg.DX);
+    asm.Cmp(Reg.DX, Mem.Word(asm.Lbl("rt_pc_height")));
+    asm.Jb(row);
+    asm.Jmp(done);
+    asm.MarkLabel(invalid);
+    asm.Mov(Reg.AX, 5);
+    asm.Call(this.Raise);
+    asm.MarkLabel(done);
     asm.Pop(Reg.ES);
     asm.Pop(Reg.DS);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.SI);
+    asm.Pop(Reg.DX);
     asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
     asm.Ret();
+    asm.MarkLabel("rt_pc_width");
+    asm.Dw(0);
+    asm.MarkLabel("rt_pc_height");
+    asm.Dw(0);
+  }
+
+  private static void EmitGraphicsClear(Assembler asm) {
+    asm.MarkLabel("rt_cls_graphics"); // AX = 0 full active page, 1 current viewport.
+    var full = asm.DefineLabel();
+    var ready = asm.DefineLabel();
+    var row = asm.DefineLabel();
+    var column = asm.DefineLabel();
+    asm.Cmp(Reg.AX, (Imm)0);
+    asm.Je(full);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Je(full);
+    foreach (var (source, offset, target) in new[] {
+      ("rt_view_left", "rt_view_x", "rt_clear_left"),
+      ("rt_view_right", "rt_view_x", "rt_clear_right"),
+      ("rt_view_top", "rt_view_y", "rt_clear_top"),
+      ("rt_view_bottom", "rt_view_y", "rt_clear_bottom"),
+    }) {
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl(source)));
+      asm.Add(Reg.AX, Mem.Word(asm.Lbl(offset)));
+      asm.Mov(Mem.Word(asm.Lbl(target)), Reg.AX);
+    }
+    asm.Jmp(ready);
+    asm.MarkLabel(full);
+    EmitGraphicsDimensions(asm);
+    asm.Dec(Reg.CX);
+    asm.Dec(Reg.DX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_clear_left")), (Imm)0);
+    asm.Mov(Mem.Word(asm.Lbl("rt_clear_top")), (Imm)0);
+    asm.Mov(Mem.Word(asm.Lbl("rt_clear_right")), Reg.CX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_clear_bottom")), Reg.DX);
+    asm.MarkLabel(ready);
+    asm.Mov(Reg.DX, Mem.Word(asm.Lbl("rt_clear_top")));
+    asm.MarkLabel(row);
+    asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_clear_left")));
+    asm.MarkLabel(column);
+    asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
+    asm.Mov(Reg.AX, 0x0C00);
+    asm.Int(0x10);
+    asm.Inc(Reg.CX);
+    asm.Cmp(Reg.CX, Mem.Word(asm.Lbl("rt_clear_right")));
+    asm.Jbe(column);
+    asm.Inc(Reg.DX);
+    asm.Cmp(Reg.DX, Mem.Word(asm.Lbl("rt_clear_bottom")));
+    asm.Jbe(row);
+    asm.Ret();
+    foreach (var cell in new[] { "rt_clear_left", "rt_clear_top", "rt_clear_right", "rt_clear_bottom" }) {
+      asm.MarkLabel(cell);
+      asm.Dw(0);
+    }
   }
 
   public Label Pset { get; private set; } = null!;
@@ -384,6 +514,7 @@ public sealed partial class DosRuntime {
     this.EmitPixelProcedures(asm);
     this.EmitPCopy(asm);
     this.EmitGraphicsPages(asm);
+    EmitGraphicsClear(asm);
     this.ScreenMode = asm.MarkLabel("rt_screenmode");
     {
       // AX = PB SCREEN number -> BIOS video mode (QB-compatible mapping)

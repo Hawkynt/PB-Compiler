@@ -1780,6 +1780,10 @@ public sealed partial class IrLowering {
       case CommandStmt { Keyword: "CLS", Arguments.Count: 0 }:
         this._b.Call(IrType.Void, this.RuntimeFn("rt_cls", IrType.Void));
         break;
+      case CommandStmt { Keyword: "CLS", Arguments: [{ } region] }:
+        this._b.Call(IrType.Void, this.RuntimeFn("rt_cls_mode", IrType.Void, IrType.I16),
+          this.GraphicsWord(region));
+        break;
       // ERRCLEAR: forget the last fault, so a later ERR read sees zero rather than a stale code
       case CommandStmt { Keyword: "ERRCLEAR" }:
         this._b.Store(new IrConstantInt(IrType.I16, 0), this.RuntimeCell("rt_err", IrType.I16));
