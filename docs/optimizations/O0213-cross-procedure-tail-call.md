@@ -6,7 +6,7 @@
 | **Stage** | IR middle end |
 | **Source** | `Ir/Passes/Inliner.cs` + `Ir/Passes/TailRecursion.cs`; no back-end tail jump to another procedure |
 | **Gate** | `--optimize` |
-| **Verified by** | `tests/diff/DIFF87.BAS` (mutual recursion, differing argument counts, a deliberately non-tail call) |
+| **Verified by** | `tests/diff/DIFF88.BAS` (mutual recursion, differing argument counts, a deliberately non-tail call) |
 | **Split from** | [O0014](O0014-tail-call-optimization.md) (which is now the self-call form) |
 
 ## What it is
@@ -48,3 +48,29 @@ The inliner's gates of [O0006](O0006-inlining.md) and the self-call gates of
 [O0014](O0014-tail-call-optimization.md) apply: the call must be in tail
 position, no frame address may escape, and a procedure with an error handler or
 inline assembly is left alone.
+
+## Acceptance contract
+
+- Must: with optimization enabled, a direct near callee-clean SUB call in tail
+  position to another defined SUB uses a jump, not a call followed by return.
+  Follow empty unconditional return blocks; do not skip cleanup or other work.
+- Must: stage all outgoing argument words before moving them to their final
+  locations. Copy overlapping ranges from high to low, preserving the old BP
+  and return address before overwriting either. The final SP is
+  `BP + 2 + callerBytes - calleeBytes`, independently of local frame size.
+- Must: retain ordinary calls when optimization is disabled, the frame can
+  escape, an error/unwind handler or opaque assembly may observe it, a target
+  is external/indirect or NOINLINE, or the ABI cannot be proved compatible.
+- Should: retain existing inlining and self-tail recursion optimizations;
+  only the DOS x86-16 frame-reusing jump is specified here.
+- Could: support additional calling conventions when their stack and register
+  contracts permit it. Won't: change other target ABIs or source semantics.
+
+Given a tail call with fewer, equal or more outgoing argument bytes, when
+optimized, then the callee receives the original argument values and returns
+directly to the original caller with the same SP. Given post-call work or an
+ineligible frame, when optimized, then the ordinary call remains. Given the
+same program with optimization disabled, then the output is unchanged.
+
+References (behavior only, no external code): [LLVM call constraints](https://llvm.org/docs/LangRef.html#call-instruction)
+and [GCC sibling-call target constraints](https://gcc.gnu.org/onlinedocs/gccint/Tail-Calls.html).
