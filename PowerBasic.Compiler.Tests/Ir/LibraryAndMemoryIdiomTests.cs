@@ -347,6 +347,44 @@ public sealed class LibraryAndMemoryIdiomTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(16, 16, false, true)]
+  [TestCase(32, 20, false, true)]
+  [TestCase(16, 15, false, false)]
+  [TestCase(16, 16, true, false)]
+  [TestCase(16, 0, false, false)]
+  public void PowerLoop_GivenInvariantIntegerFactor_ThenOnlyUnobservedLongRecurrencesUsePower(
+      int bits, int trips, bool observeIntermediate, bool expected) {
+    var module = new IrModule("test");
+    var type = bits == 16 ? IrType.I16 : IrType.I32;
+    var factor = new IrArgument(type, 0);
+    var fn = module.AddFunction(new IrFunction("power", type, [factor]));
+    var pre = fn.AddBlock(new IrBasicBlock("pre"));
+    var output = pre.Append(new IrAlloca(type));
+    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, trips);
+    var accumulator = header.AppendPhi(new IrPhi(type));
+    var product = body.Append(new IrBinary(IrBinaryOp.Mul, accumulator, factor));
+    if (observeIntermediate)
+      body.Append(new IrStore(product, output));
+    body.Append(new IrBr(latch));
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    latch.Append(new IrBr(header));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, 0), pre);
+    counter.AddIncoming(next, latch);
+    accumulator.AddIncoming(new IrConstantInt(type, 3), pre);
+    accumulator.AddIncoming(product, latch);
+    exit.Append(new IrRet(accumulator));
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var call = fn.AllInstructions.OfType<IrCall>().Single();
+      Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo("pb_o0330_mul_pow"));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(trips));
+      Assert.That(fn.Blocks, Has.Count.EqualTo(2));
+    } else
+      Assert.That(module.FindFunction("pb_o0330_mul_pow"), Is.Null);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   [Test]
   public void Memcpy_GivenSixConstantBytesOn8086_ThenTheCallUsesThreeWordMoves() {
     var fn = MemcpyFunction(6);
