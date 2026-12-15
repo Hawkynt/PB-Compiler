@@ -256,15 +256,17 @@ public static partial class PackedLoopVectorization {
         && onTrue.Value is IrBinary { Op: IrBinaryOp.Sub, Lhs: IrConstantInt { Value: 0 }, Rhs: IrLoad negative }
         && c == a && At(negative.Pointer) == a)
       operation = new("rt_packed16_abs", c, a, a);
+    else if (onFalse is not null && At(onFalse.Pointer) == c
+        && MatchZeroSelection(comparison, onTrue.Value, onFalse.Value) is { } zeroSelect
+        && zeroSelect.Right is IrLoad selected && At(selected.Pointer) is { } selectedElement)
+      operation = new(zeroSelect.Kernel, c, a, selectedElement);
     else if (onFalse is not null && comparison.Rhs is IrLoad right
         && At(right.Pointer) is { } b && At(onFalse.Pointer) == c
         && onTrue.Value is IrLoad trueValue && onFalse.Value is IrLoad falseValue
         && At(trueValue.Pointer) is { } t && At(falseValue.Pointer) is { } f
         && (t == a && f == b || t == b && f == a)
-        && comparison.Pred is IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle) {
-      var greater = comparison.Pred is IrCmpPred.Sgt or IrCmpPred.Sge;
-      operation = new(greater == (t == a) ? "rt_packed16_max" : "rt_packed16_min", c, a, b);
-    }
+        && MinMaxKernel(comparison.Pred, t == a) is { } minMax)
+      operation = new(minMax, c, a, b);
     if (operation is null || OverlapsShifted(c, a, trip) || OverlapsShifted(c, operation.B, trip))
       return null;
     return IsPureConditional(bodies, counter, choice, comparison, onTrue, onFalse, operation, At) ? operation : null;
@@ -420,13 +422,13 @@ public static partial class PackedLoopVectorization {
         && (ReferenceEquals(inverted.Lhs, mask) && ReferenceEquals(inverted.Rhs, mask.Lhs)
             || ReferenceEquals(inverted.Rhs, mask) && ReferenceEquals(inverted.Lhs, mask.Lhs)))
       return new("rt_packed16_abs", mask.Lhs, mask.Lhs, true);
-    if (value is IrSelect select && SourceComparison(select.Condition) is { } condition
-        && condition.Pred is IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle
-        && (ReferenceEquals(select.IfTrue, condition.Lhs) && ReferenceEquals(select.IfFalse, condition.Rhs)
-            || ReferenceEquals(select.IfTrue, condition.Rhs) && ReferenceEquals(select.IfFalse, condition.Lhs))) {
-      var greater = condition.Pred is IrCmpPred.Sgt or IrCmpPred.Sge;
-      return new(greater == ReferenceEquals(select.IfTrue, condition.Lhs) ? "rt_packed16_max" : "rt_packed16_min",
-        condition.Lhs, condition.Rhs, true);
+    if (value is IrSelect select && SourceComparison(select.Condition) is { } condition) {
+      if (MatchZeroSelection(condition, select.IfTrue, select.IfFalse) is { } zeroSelect)
+        return zeroSelect;
+      if ((ReferenceEquals(select.IfTrue, condition.Lhs) && ReferenceEquals(select.IfFalse, condition.Rhs)
+          || ReferenceEquals(select.IfTrue, condition.Rhs) && ReferenceEquals(select.IfFalse, condition.Lhs))
+          && MinMaxKernel(condition.Pred, ReferenceEquals(select.IfTrue, condition.Lhs)) is { } minMax)
+        return new(minMax, condition.Lhs, condition.Rhs, true);
     }
     if (value is IrBinary binary && KernelFor(binary.Op) is { } arithmetic)
       return new(arithmetic, binary.Lhs, binary.Rhs, false);
@@ -437,8 +439,50 @@ public static partial class PackedLoopVectorization {
       IrCmpPred.Eq => new("rt_packed16_eq", compare.Lhs, compare.Rhs, true),
       IrCmpPred.Sgt => new("rt_packed16_gt", compare.Lhs, compare.Rhs, true),
       IrCmpPred.Slt => new("rt_packed16_gt", compare.Rhs, compare.Lhs, true),
+      IrCmpPred.Ne => new("rt_packed16_ne", compare.Lhs, compare.Rhs, true),
+      IrCmpPred.Sle => new("rt_packed16_le", compare.Lhs, compare.Rhs, true),
+      IrCmpPred.Sge => new("rt_packed16_ge", compare.Lhs, compare.Rhs, true),
+      IrCmpPred.Ugt => new("rt_packed16_ugt", compare.Lhs, compare.Rhs, true),
+      IrCmpPred.Uge => new("rt_packed16_uge", compare.Lhs, compare.Rhs, true),
+      IrCmpPred.Ult => new("rt_packed16_ult", compare.Lhs, compare.Rhs, true),
+      IrCmpPred.Ule => new("rt_packed16_ule", compare.Lhs, compare.Rhs, true),
       _ => null,
     };
+  }
+
+  private static string? MinMaxKernel(IrCmpPred predicate, bool trueIsLeft) {
+    var signed = predicate is IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle;
+    var unsigned = predicate is IrCmpPred.Ugt or IrCmpPred.Uge or IrCmpPred.Ult or IrCmpPred.Ule;
+    if (!signed && !unsigned)
+      return null;
+    var greater = predicate is IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Ugt or IrCmpPred.Uge;
+    return (unsigned, greater == trueIsLeft) switch {
+      (false, true) => "rt_packed16_max",
+      (false, false) => "rt_packed16_min",
+      (true, true) => "rt_packed16_umax",
+      _ => "rt_packed16_umin",
+    };
+  }
+
+  private static PackedOperation? MatchZeroSelection(IrCmp comparison, IrValue ifTrue, IrValue ifFalse) {
+    if (comparison.Rhs is not IrConstantInt { Value: 0 }
+        || comparison.Lhs is not IrLoad condition)
+      return null;
+    var trueIsValue = ifTrue is IrLoad && ifFalse is IrConstantInt { Value: 0 };
+    var falseIsValue = ifFalse is IrLoad && ifTrue is IrConstantInt { Value: 0 };
+    if (!trueIsValue && !falseIsValue)
+      return null;
+    var suffix = (comparison.Pred, trueIsValue) switch {
+      (IrCmpPred.Eq or IrCmpPred.Ule, true) or (IrCmpPred.Ne or IrCmpPred.Ugt, false) => "eq",
+      (IrCmpPred.Ne or IrCmpPred.Ugt, true) or (IrCmpPred.Eq or IrCmpPred.Ule, false) => "ne",
+      (IrCmpPred.Sgt, true) or (IrCmpPred.Sle, false) => "gt",
+      (IrCmpPred.Sle, true) or (IrCmpPred.Sgt, false) => "le",
+      (IrCmpPred.Slt, true) or (IrCmpPred.Sge, false) => "lt",
+      (IrCmpPred.Sge, true) or (IrCmpPred.Slt, false) => "ge",
+      _ => null,
+    };
+    return suffix is null ? null : new("rt_packed16_select0_" + suffix,
+      condition, trueIsValue ? ifTrue : ifFalse, true);
   }
 
   // Unlike the historical arithmetic matcher, these speculative loads require a full affine

@@ -144,7 +144,15 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar, int width) {
+  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar, int width)
+    => this.EmitPackedKernel(asm, label, packed, scalar, width, null);
+
+  private void EmitPackedKernel(Assembler asm, string label, Action<Assembler> scalar, int width,
+      Action<Assembler, Reg> vectorOperation)
+    => this.EmitPackedKernel(asm, label, 0, scalar, width, vectorOperation);
+
+  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar, int width,
+      Action<Assembler, Reg>? vectorOperation) {
     asm.MarkLabel(label);
     if (width > 0) {
       var (vector, laneShift) = width switch {
@@ -174,7 +182,9 @@ public sealed partial class DosRuntime {
           break;
         case 16:
           asm.Movdqu(vector, Mem.At(Reg.BX));
-          if (packed == 0)
+          if (vectorOperation is not null)
+            vectorOperation(asm, vector);
+          else if (packed == 0)
             EmitVectorAbs(asm, vector, Reg.XMM1);
           else if (packed is 0x75 or 0x65 or 0xEA or 0xEE) {
             // Legacy SSE2 arithmetic memory operands require alignment; BASIC arrays need not be aligned.
@@ -186,7 +196,9 @@ public sealed partial class DosRuntime {
           break;
         default:
           asm.Movq(vector, Mem.At(Reg.BX));
-          if (packed == 0)
+          if (vectorOperation is not null)
+            vectorOperation(asm, vector);
+          else if (packed == 0)
             EmitVectorAbs(asm, vector, Reg.MM1);
           else if (packed is 0xEA or 0xEE)
             EmitMmxMinMax(asm, packed == 0xEE);
