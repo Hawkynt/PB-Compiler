@@ -49,10 +49,24 @@ public static class ParallelReduction {
   /// <summary>Finds every worker-privatizable reduction in <paramref name="fn"/>.</summary>
   public static IReadOnlyList<IrParallelReduction> Analyze(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
+    IReadOnlyList<IrParallelReduction> result = [];
+    IrFunctionPassPipeline.RunStandalone(fn, "parallel-reduction", (function, analyses) => {
+      result = Analyze(function, analyses);
+      return IrPassResult.Unchanged;
+    });
+    return result;
+  }
+
+  /// <summary>Finds worker-privatizable reductions using the caller's shared function analyses.</summary>
+  public static IReadOnlyList<IrParallelReduction> Analyze(IrFunction fn, IrAnalysisManager analyses) {
+    ArgumentNullException.ThrowIfNull(fn);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(fn, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return [];
 
-    var reductions = new IrAnalysisManager(fn).Get(IrAnalyses.Reductions);
+    var reductions = analyses.Get(IrAnalyses.Reductions);
     var result = new List<IrParallelReduction>();
     foreach (var header in fn.Blocks)
       if (CountedLoop.Match(fn, header) is { } loop)

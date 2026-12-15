@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Tests.Ir;
@@ -94,6 +95,28 @@ public sealed class ParallelReductionTests {
   [Test]
   public void Analyze_GivenNull_ThenItThrows() {
     Assert.That(() => ParallelReduction.Analyze(null!), Throws.ArgumentNullException);
+  }
+
+  [Test]
+  public void Analyze_GivenSharedManager_ThenReusesCachedReductionFacts() {
+    var fixture = Build(IrBinaryOp.Add);
+    var analyses = new IrAnalysisManager(fixture.Fn);
+    var shared = analyses.Get(IrAnalyses.Reductions);
+    var result = ParallelReduction.Analyze(fixture.Fn, analyses).Single();
+
+    Assert.Multiple(() => {
+      Assert.That(result.Identity, Is.SameAs(shared.ReductionFor(fixture.Accumulator)!.Identity));
+      Assert.That(analyses.Get(IrAnalyses.Reductions), Is.SameAs(shared));
+      Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void Analyze_GivenManagerForAnotherFunction_ThenRejectsIt() {
+    var fixture = Build(IrBinaryOp.Add);
+    var analyses = new IrAnalysisManager(Build(IrBinaryOp.Add).Fn);
+
+    Assert.That(() => ParallelReduction.Analyze(fixture.Fn, analyses), Throws.ArgumentException);
   }
 
   private static Fixture Build(IrBinaryOp op, IrType? type = null, bool commute = false,
