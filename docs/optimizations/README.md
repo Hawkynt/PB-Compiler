@@ -188,7 +188,7 @@ Conventions used on every page:
 | ⬜ | [O0118](O0118-loop-dead-store-elimination.md) | Loop dead stores |
 | ⬜ | [O0119](O0119-reduction-recognition.md) | Reduction recognition |
 | ⬜ | [O0120](O0120-multiple-accumulators.md) | Multiple accumulators |
-| ⬜ | [O0121](O0121-reduction-tree-balancing.md) | Reduction tree balancing |
+| ✅ | [O0121](O0121-reduction-tree-balancing.md) | Reduction tree balancing |
 | ⬜ | [O0122](O0122-loop-interchange.md) | Loop interchange |
 | ⬜ | [O0123](O0123-loop-distribution.md) | Loop distribution / fission |
 | ⬜ | [O0124](O0124-loop-tiling.md) | Loop tiling |
