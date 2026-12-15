@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.Intrinsics.X86;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.X86Native;
+using PowerBasic.Compiler.Cli;
 using PowerBasic.Compiler.Emit.Elf;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
@@ -124,6 +125,44 @@ public sealed class ScatterStoresTests {
     Assert.That(HasScatter(fast), Is.True);
     var scalar = Compile(module, X86Machine.Amd64, optimize: false);
     Assert.That(Run(fast), Is.EqualTo(Run(scalar)));
+  }
+
+  [TestCase("x86-32")]
+  [TestCase("x64")]
+  public void Compile_GivenBasicLongScatter_ThenCpuAndOptimizationSelectTheFastPath(string machine) {
+    const string source = """
+      DIM i&, idx&(0 TO 34), src&(0 TO 34), dst&(0 TO 69)
+      FOR i& = 0 TO 34
+        idx&(i&) = 2 * i& + 1
+        src&(i&) = i& * 13 - 400
+      NEXT i&
+      FOR i& = 0 TO 34
+        dst&(idx&(i&)) = src&(i&)
+      NEXT i&
+      PRINT i&
+      FOR i& = 0 TO 69
+        PRINT dst&(i&)
+      NEXT i&
+      END
+      """;
+    var work = Directory.CreateTempSubdirectory("pbc-scatter-source-");
+    try {
+      var input = Path.Combine(work.FullName, "scatter.bas");
+      var output = Path.Combine(work.FullName, "scatter");
+      byte[] Build(string cpu, string optimization) {
+        File.WriteAllText(input, $"$CPU 80586 {cpu}\n$OPTIMIZE {optimization}\n$ERROR BOUNDS OFF\n" + source);
+        using var errors = new StringWriter();
+        Assert.That(Driver.Run(["--dialect", "pb36", "--platform", machine, "-O", output, input],
+          TextWriter.Null, errors), Is.Zero, errors.ToString());
+        return File.ReadAllBytes(output);
+      }
+      byte[] opcode = [0x62, 0xF2, 0x7D, 0x49, 0xA0, 0x0C, 0x83];
+      Assert.That(Build("AVX512", "SPEED").AsSpan().IndexOf(opcode), Is.GreaterThanOrEqualTo(0));
+      Assert.That(Build("AVX2", "SPEED").AsSpan().IndexOf(opcode), Is.EqualTo(-1));
+      Assert.That(Build("AVX512", "OFF").AsSpan().IndexOf(opcode), Is.EqualTo(-1));
+    } finally {
+      work.Delete(recursive: true);
+    }
   }
 
   private static byte[] Run(X86NativeCompiler.Program program) {
