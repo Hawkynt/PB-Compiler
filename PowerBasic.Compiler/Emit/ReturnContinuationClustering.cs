@@ -17,9 +17,22 @@ public static class ReturnContinuationClustering {
 
     var runs = new List<List<PbuFragment>>();
     foreach (var fragment in unit.Fragments.OrderBy(f => f.Offset)) {
-      if (runs.Count == 0 || (ulong)runs[^1][^1].Offset + runs[^1][^1].Length != fragment.Offset)
+      var end = runs.Count == 0 ? 0UL : (ulong)runs[^1][^1].Offset + runs[^1][^1].Length;
+      if (fragment.Length == 0 || fragment.Offset < end
+          || (ulong)fragment.Offset + fragment.Length > (ulong)unit.Code.Length)
+        return unit;
+      if (runs.Count == 0 || end != fragment.Offset)
         runs.Add([]);
       runs[^1].Add(fragment);
+    }
+
+    // The existing rewriter can only regenerate branches whose targets are in the same region.
+    foreach (var run in runs) {
+      var ids = run.Select(f => new PostLinkBlockId(f.Function, f.BlockId)).ToHashSet();
+      if (run.Any(f => f.Successors.Any(id => !ids.Contains(new(f.Function, id)))
+          || f.PrimaryTargetBlockId >= 0 && !ids.Contains(new(f.Function, f.PrimaryTargetBlockId))
+          || f.SecondaryTargetBlockId >= 0 && !ids.Contains(new(f.Function, f.SecondaryTargetBlockId))))
+        return unit;
     }
 
     var orders = runs.Select(run => Plan(run, sites)).ToArray();
