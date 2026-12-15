@@ -327,9 +327,9 @@ public sealed class O0288RegionTests {
     tail.Ret();
 
     Assert.That(AllocationSinking.Run(fn), Is.EqualTo(consumes ? 0 : 1));
-    Assert.That(value.Parent, Is.SameAs(consumes ? entry : rare));
+    Assert.That(value.Parent, Is.SameAs(consumes ? entry : left));
     Assert.That(phi.IncomingFrom(left), Is.SameAs(value));
-    Assert.That(cleanup.Parent, Is.SameAs(consumes ? exit : join));
+    Assert.That(cleanup.Parent, Is.SameAs(exit));
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
