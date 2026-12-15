@@ -63,11 +63,13 @@ fill/copy members of the catalog rather than `strlen`.
 
 ## Implemented extension — counted contiguous memory
 
-Must: given a positive, wrap-free constant counted loop, with a single
+Must: given a wrap-free constant counted loop with unit step in either direction, with a single
 unconditional integer load/store pair (8, 16, 32 or 64 bits), or an invariant
 integer fill whose bytes are all identical, recognize a contiguous range in
 ordinary compiler-owned storage. The index may be an element-indexed GEP or a
-byte offset equal to the counter multiplied by the element width. Both endpoints
+byte offset equal to the counter multiplied by the element width. Constant
+additive offsets before or after scaling are allowed only when each intermediate
+integer operation and the final allocation range are proved wrap-free. Both endpoints
 must fit their allocation and the byte count must fit the portable targets' signed 16-bit index
 (and thus also the DOS runtime's unsigned word count). An empty loop, an out-of-range access, an extra
 instruction (including a bounds check), a noncontiguous stride, or a possibly
@@ -80,14 +82,16 @@ test of the existing `rt_mem_compare` routine. Require known ordinary storage,
 a positive exact bound, no extra effects and no other loop live-outs. Do not
 substitute a comparison of signed or floating values for raw byte equality.
 
-Must: recognize a forward copy between constant-offset ranges of the same
-allocation when the destination begins below the source. If the ranges overlap,
-use the existing `rt_mem_copy` (memmove on the hosted C runtime, forward copy on
-portable and DOS targets). The proof makes forward copying equivalent to a
-snapshot; disjoint ranges may use memcpy. A forward copy to a higher overlapping
-destination must remain a loop because it may propagate previously stored bytes.
-Identical addresses remain unchanged. No general overlapping pointer contract is
-introduced for the DOS runtime.
+Must: recognize direction-compatible copying between constant-offset ranges
+of the same allocation. Overlap is permitted only when a forward traversal
+moves bytes toward lower addresses or a backward traversal moves bytes toward
+higher addresses. The directional `rt_memmove_forward` / `rt_memmove_backward`
+entries have that explicit precondition: C reuses `memmove`, portable targets
+copy in the proved direction, and DOS uses the existing forward kernel or a
+backward `REP MOVSB` kernel that restores the direction flag. Disjoint ranges
+may use memcpy in either direction. The opposite traversal may propagate
+previously stored bytes and must remain a loop. Identical addresses remain
+unchanged. No generic overlap contract is introduced for existing `rt_mem_copy`.
 
 Must: recognize a bounded byte scan that exits at the first matching byte or
 returns the end index on exhaustion. The result is the original induction
