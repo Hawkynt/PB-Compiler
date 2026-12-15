@@ -35,10 +35,39 @@ CALL Plot(319, 199)
 
 The checks stay: no single call site value dominates.
 
-## Planned
+## Required behavior
 
 `x% ∈ [10,319]`, `y% ∈ [20,199]` from the three call sites — both inside the
 array bounds, so both checks are dropped.
+
+## Acceptance contract
+
+- **Must:** Given a fully visible procedure with same-typed integer arguments at
+  every direct call, when those arguments have distinct but bounded ranges,
+  then comparisons and checks proved by their convex hull fold in the callee.
+- **Must:** Given a chain of forwarding calls, when the caller's entry facts
+  tighten, then its outgoing argument ranges are reconsidered until stable.
+- **Must:** Given an unknown, missing or differently typed argument, an
+  escaped/exported callee, an entry point or an opaque error/assembly context,
+  then no unsupported entry fact is used. A possibly failing check remains.
+- **Must:** Preserve signatures, call effects, fixed-width arithmetic and
+  observable output in both optimizer modes. Empty ranges are not entry facts.
+- **Should:** Use the existing range transfer functions at each call's block;
+  make the facts available to existing comparison and target-gated narrowing
+  passes rather than duplicate their logic.
+- **Could:** Retain precision through recursive calls when the existing range
+  domain can prove it. Start from full type ranges and descend conservatively;
+  bounded iteration may leave recursive or very deep chains imprecise.
+- **Won't:** Infer pointer/BYREF contents, clone call contexts or propagate return
+  ranges as part of this optimization.
+
+## References
+
+GCC's [IPA VRP documentation](https://gcc.gnu.org/onlinedocs/gcc-13.1.0/gcc/Optimize-Options.html)
+and LLVM's [IPSCCP interface](https://llvm.org/docs/doxygen/IPO_2SCCP_8h_source.html)
+describe the corresponding interprocedural optimization. The implementation is
+independent, using PB's existing interval and call-visibility infrastructure;
+no GCC (GPL) or LLVM (Apache-2.0 with LLVM exceptions) code is reused.
 
 ## What it needs
 
