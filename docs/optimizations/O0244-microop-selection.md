@@ -16,7 +16,8 @@ count. For 8086–386 and SIZE keep the compact counted branch; under SPEED on
 486 and later prefer the decomposed branch when flags are dead on both edges.
 The 486/Pentium entries estimate execution work (not literal decoded micro-ops);
 P6 entries estimate decoded micro-ops. Numbers are relative costs, not a cycle
-prediction for a particular stepping. Equal costs keep the compact form.
+prediction for a particular stepping. Equal work keeps the compact branch/lookup; for frame exit, SPEED
+keeps the existing separately schedulable explicit sequence.
 
 | Equivalent sequence | 8086–386 | 486 | Pentium | P6 |
 |---|---|---|---|---|
@@ -66,7 +67,10 @@ entry counts eleven decoded micro-ops versus two for DEC/JNZ.
   but the explicit sequence permits separate scheduling. ENTER with no locals
   is four bytes versus three for PUSH BP / MOV BP,SP; with locals it is not
   generally equivalent to the SUB-based prologue (flags and register spills).
-  Keep explicit entry code until these differences are proved unobservable.
+  For a nonempty frame without register spills, SIZE may select ENTER n,0
+  when the existing zero-start region guarantees a subsequent independent XOR
+  AX,AX before the body, making the SUB flags unobservable. Other entries
+  stay explicit.
 - A balanced save/restore region with no stack-relative access may use
   PUSHA/POPA under SIZE on 286+. For the six registers saved by fixed-field RSET,
   P6 PUSHA/POPA cost 18+10 micro-ops versus 6*(3+2)=30, but the compact pair
@@ -84,7 +88,9 @@ entry counts eleven decoded micro-ops versus two for DEC/JNZ.
 
 ### Additional observable behaviour
 
-- Given a real word frame on a 286+ SIZE target, emit LEAVE; for SPEED,
+- Given a real word frame on a 286+ SIZE target, emit LEAVE, and emit
+  ENTER n,0 only when nonempty, no register spills and a zero-start fill
+  kills the SUB flags; for SPEED,
   an older target or the faithful path retain MOV SP,BP / POP BP. Preserve
   the return address, BP, SP and flags.
 - Given fixed-field RSET with a balanced register save, select PUSHA/POPA
@@ -103,7 +109,7 @@ entry counts eleven decoded micro-ops versus two for DEC/JNZ.
   address-generation interlocks, chapters 12–13:
   https://www.ngpaws.com/downloads/dosvault/abrash/80x86%20Optimizations.html
 - Agner Fog, *Instruction tables*, Pentium and Pentium Pro/II/III sections (instruction tables for XLAT,
-  LOOP and the simple replacement instructions):
+  LOOP, stack and memory instructions; pp. 182–184 in the Pentium II/III section):
   https://www.agner.org/optimize/instruction_tables.pdf
 
 Independent implementation from timing/ISA facts; no external source code or
