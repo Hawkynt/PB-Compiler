@@ -41,7 +41,7 @@ public static class IrAnalyses {
   /// <summary>Reaching array element and descriptor definitions, shared with integer ranges.</summary>
   public static IrAnalysisKey<IrArrayFactAnalysis> Arrays { get; } =
     new("array-facts", static (function, analyses) => new IrArrayFactAnalysis(function,
-      analyses.Get(MemorySsa), analyses.Get(PointerIdentity), analyses.Get(Dominators)));
+      analyses.Get(MemorySsa), analyses.Get(PointerIdentity), analyses.Get(Dominators), analyses.Get(PointerEscape)));
 
   // Range solving may consume definition-only string facts, but not the range-refined version
   // below: that version in turn depends on the completed integer range solution.

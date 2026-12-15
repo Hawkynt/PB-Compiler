@@ -257,6 +257,7 @@ public sealed class IrRangeAnalysis {
   private ValueRange Evaluate(IrInstruction instruction) => instruction switch {
     IrPhi phi => this.EvaluatePhi(phi),
     IrLoad load when this._arrays?.StoredValue(load) is { } stored => this.Global(stored),
+    IrLoad load when this._arrays is not null => this._arrays.ElementRange(load),
     IrCmp => new ValueRange(0, 1),
     IrCast cast => this.EvaluateCast(cast),
     IrBinary bin => this.EvaluateBinary(bin, this.Global(bin.Lhs), this.Global(bin.Rhs)),

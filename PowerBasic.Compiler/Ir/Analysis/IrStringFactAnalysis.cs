@@ -199,7 +199,7 @@ public sealed class IrStringFactAnalysis {
 
     var source = this.At(call.GetOperand(4), call, depth);
     var offset = Math.Max(0, (int)start.Value - 1);
-    var count = limit.Value == -1 ? short.MaxValue : (int)limit.Value;
+    var count = limit.Value == -1 ? int.MaxValue : (int)limit.Value;
     if (count == 0 || source.IsEmpty || target.Length.Hi <= offset)
       return target;
 
