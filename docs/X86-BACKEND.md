@@ -2478,6 +2478,11 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   transferring pixels. The same rectangle validation applies to four-plane
   images. The single-plane format follows the GW-BASIC size formula; original
   compiler byte vectors for CGA/monochrome remain to be captured.
+- **Must:** GET and PUT check the remaining numeric array capacity from
+  the selected element (or whole-array origin), including the four-byte
+  header, all padded rows and planes, before transferring any pixels or
+  header bytes. Reject insufficient storage or a 64 KiB segment crossing
+  with Error 5. Array subscripts are evaluated once and bounds-checked.
 - **Must:** Given a supported graphics mode, when solid PAINT reaches the
   physical edge, terminate the scan there, not at a fixed mode-13 boundary.
   Existing mode-12 and mode-13 acceleration remains restricted to its
