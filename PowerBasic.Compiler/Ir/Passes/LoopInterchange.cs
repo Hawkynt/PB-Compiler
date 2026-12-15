@@ -3,7 +3,7 @@ using PowerBasic.Compiler.Ir.Analysis;
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// O0122 — interchange a rectangular two-level counted-loop nest when doing so makes the innermost
+/// O0122 — interchange adjacent levels of a rectangular counted-loop nest when doing so makes the innermost
 /// memory walk cheaper and the current IR proves reordering safe.
 ///
 /// <para>
@@ -39,7 +39,9 @@ public static class LoopInterchange {
     CounterInfo OuterCounter,
     CounterInfo InnerCounter,
     IReadOnlyList<IrPhi> InnerExitCarriers,
-    IReadOnlyList<MemoryAccess> Accesses);
+    IReadOnlyList<MemoryAccess> Accesses,
+    long[] Trips,
+    int SwapAxis);
 
   private readonly record struct CounterInfo(
     IrConstantInt Start,
@@ -49,22 +51,19 @@ public static class LoopInterchange {
     long Maximum,
     IrConstantInt Final);
 
-  private readonly record struct Affine2(long Outer, long Inner, long Constant);
+  private sealed record Dimension(CountedLoop Loop, CounterInfo Counter);
+
+  private readonly record struct AffineExpression(long[] Coefficients, long Constant);
 
   private sealed record MemoryAccess(
     IrInstruction Instruction,
     IrValue Pointer,
     IrType AccessType,
     bool Writes,
-    Address2 Address);
+    NestedAddress Address);
 
-  private readonly record struct Address2(
-    IrValue Root,
-    long OuterStride,
-    long InnerStride,
-    long Constant,
-    int Bytes) {
-    public IrNestedAffineAddress Affine => new(OuterStride, InnerStride, Constant, Bytes);
+  private readonly record struct NestedAddress(IrValue Root, long[] Strides, long Constant, int Bytes) {
+    public IrNestedAffineAddress Affine => new(Strides, Constant, Bytes);
   }
 
   /// <summary>Interchanges all profitable canonical nests in <paramref name="fn"/>; returns the number changed.</summary>
@@ -78,23 +77,24 @@ public static class LoopInterchange {
       return 0;
 
     var changed = 0;
+    // Interchange preserves CFG topology, so the natural-loop forest remains valid across swaps.
+    var loops = new IrAnalysisManager(fn).Get(IrAnalyses.Loops);
     foreach (var header in fn.Blocks.ToList())
-      if (header.Parent is not null && TryMatch(fn, header) is { } nest && IsLegal(nest) && IsProfitable(nest, costModel, vectorBytes)) {
+      if (header.Parent is not null && TryMatch(fn, header, loops) is { } nest && IsLegal(nest) && IsProfitable(nest, costModel, vectorBytes)) {
         Apply(nest);
         ++changed;
       }
     return changed;
   }
 
-  private static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader) {
+  private static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader, IrLoopAnalysis loops) {
     if (CountedLoop.Match(fn, outerHeader) is not { } outer
         || outer.Header.Terminator is not IrCondBr outerBranch
-        || outerBranch.IfTrue.Instructions is not { Count: 1 } innerPreheaderInstructions
-        || innerPreheaderInstructions[0] is not IrBr innerEntry
+        || outerBranch.IfTrue.Terminator is not IrBr innerEntry
         || CountedLoop.Match(fn, innerEntry.Target) is not { } inner
         || !ReferenceEquals(inner.Preheader, outerBranch.IfTrue)
         || inner.Header.Terminator is not IrCondBr innerBranch
-        || !TryPerfectBody(fn, outer, inner))
+        || !IsPerfectPair(fn, outer, inner))
       return null;
 
     if (!TryCounter(outer, out var outerCounter, out var outerNext)
@@ -116,10 +116,9 @@ public static class LoopInterchange {
     if (!TryClassifyCarriedValues(outer, inner, out var carriers))
       return null;
 
-    var body = fn.Blocks.Where(block => inner.Region.Contains(block) && !ReferenceEquals(block, inner.Header))
-      .SelectMany(block => block.Instructions)
-      .Where(instruction => !instruction.IsTerminator && !ReferenceEquals(instruction, innerNext))
-      .ToList();
+    if (!TryCollectDimensions(fn, loops, new(outer, outerCounter), new(inner, innerCounter), innerNext,
+          out var dimensions, out var swapAxis, out var body))
+      return null;
     if (body.Any(instruction => !IsReorderableBodyInstruction(instruction)))
       return null;
 
@@ -129,15 +128,15 @@ public static class LoopInterchange {
         .Any(instruction => instruction.Users.Any(user => user.Parent is not { } parent || !outer.Region.Contains(parent))))
       return null;
 
-    if (!CollectMemoryAccesses(body, outer, inner, outerCounter, innerCounter, out var accesses))
+    if (!CollectMemoryAccesses(body, outer, dimensions, out var accesses))
       return null;
 
     return new(outer, inner, outerBranch, innerBranch, outerNext, innerNext,
-      outerCounter, innerCounter, carriers, accesses);
+      outerCounter, innerCounter, carriers, accesses, dimensions.Select(d => d.Loop.Trips).ToArray(), swapAxis);
   }
 
-  /// <summary>Recognizes a perfect nest with an acyclic inner body and no alternate entries or exits.</summary>
-  private static bool TryPerfectBody(IrFunction fn, CountedLoop outer, CountedLoop inner) {
+  /// <summary>Checks adjacent control positions and their enclosing region, independently of leaf shape.</summary>
+  private static bool IsPerfectPair(IrFunction fn, CountedLoop outer, CountedLoop inner) {
     var expected = new HashSet<IrBasicBlock>(inner.Region, ReferenceEqualityComparer.Instance) {
       outer.Header, inner.Preheader, outer.Latch,
     };
@@ -148,7 +147,8 @@ public static class LoopInterchange {
       expected.Add(inner.Exit);
     }
 
-    if (!outer.Region.SetEquals(expected)
+    if (!IsInvariantPreheader(outer, inner.Preheader)
+        || !outer.Region.SetEquals(expected)
         || inner.Region.Contains(outer.Header) || inner.Region.Contains(outer.Latch)
         || inner.Region.Contains(inner.Preheader)
         || outer.Latch.Terminator is not IrBr outerBack || !ReferenceEquals(outerBack.Target, outer.Header))
@@ -162,7 +162,68 @@ public static class LoopInterchange {
         return false;
     }
 
-    return IsAcyclicBody(inner);
+    return true;
+  }
+
+  private static bool IsInvariantPreheader(CountedLoop outer, IrBasicBlock preheader) {
+    var invariant = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance);
+    foreach (var instruction in preheader.Instructions) {
+      if (instruction.IsTerminator)
+        continue;
+      if (instruction is not (IrBinary or IrCmp or IrCast or IrGep or IrSelect or IrFarPtr)
+          || !IrEffects.ForInstruction(instruction).CanSpeculate
+          || instruction.Operands.Any(operand => operand is IrInstruction def && def.Parent is { } parent
+            && outer.Region.Contains(parent) && !invariant.Contains(def))
+          || instruction.Users.Any(user => user.Parent is not { } parent || !outer.Region.Contains(parent)))
+        return false;
+      invariant.Add(instruction);
+    }
+    return true;
+  }
+
+  private static bool TryCollectDimensions(
+      IrFunction fn, IrLoopAnalysis loops, Dimension outer, Dimension inner, IrBinary innerNext,
+      out List<Dimension> dimensions, out int swapAxis, out List<IrInstruction> body) {
+    dimensions = [];
+    body = [];
+    // Earlier natural-loop counters are invariant for this swap, but their values still contribute
+    // to affine address bounds and same-prefix dependence queries.
+    var ancestors = new Stack<Dimension>();
+    for (var ancestor = loops.LoopFor(outer.Loop.Header)?.Parent; ancestor is not null; ancestor = ancestor.Parent)
+      if (CountedLoop.Match(fn, ancestor.Header) is { } counted && TryCounter(counted, out var info, out _))
+        ancestors.Push(new(counted, info));
+    dimensions.AddRange(ancestors);
+    swapAxis = dimensions.Count;
+    dimensions.Add(outer);
+    dimensions.Add(inner);
+
+    var leaf = inner.Loop;
+    var leafNext = innerNext;
+    while (!IsAcyclicBody(leaf)) {
+      if (!LatchIsControlOnly(leaf.Latch, leafNext)
+          || leaf.Header.Terminator is not IrCondBr branch
+          || branch.IfTrue.Terminator is not IrBr entry
+          || CountedLoop.Match(fn, entry.Target) is not { } child
+          || !ReferenceEquals(child.Preheader, branch.IfTrue)
+          || !IsPerfectPair(fn, leaf, child)
+          || !TryCounter(child, out var counter, out var next)
+          || !HeaderIsControlOnly(child) || child.Header.Phis.Count() != 1
+          || !ReferenceEquals(next.Parent, child.Latch)
+          || child.Latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, child.Header)
+          || child.Test.Users.Any(user => !ReferenceEquals(user, child.Header.Terminator))
+          || next.Users.Any(user => !ReferenceEquals(user, child.Counter))
+          || child.Counter.Users.Any(user => user.Parent is not { } parent || !child.Region.Contains(parent)))
+        return false;
+      dimensions.Add(new(child, counter));
+      leaf = child;
+      leafNext = next;
+    }
+
+    body = fn.Blocks.Where(block => leaf.Region.Contains(block) && !ReferenceEquals(block, leaf.Header))
+      .SelectMany(block => block.Instructions)
+      .Where(instruction => !instruction.IsTerminator && !ReferenceEquals(instruction, leafNext))
+      .ToList();
+    return true;
   }
 
   private static bool IsAcyclicBody(CountedLoop inner) {
@@ -333,9 +394,7 @@ public static class LoopInterchange {
   private static bool CollectMemoryAccesses(
       IReadOnlyList<IrInstruction> body,
       CountedLoop outer,
-      CountedLoop inner,
-      CounterInfo outerCounter,
-      CounterInfo innerCounter,
+      IReadOnlyList<Dimension> dimensions,
       out IReadOnlyList<MemoryAccess> accesses) {
     var result = new List<MemoryAccess>();
     foreach (var instruction in body) {
@@ -356,7 +415,7 @@ public static class LoopInterchange {
           continue;
       }
 
-      if (!TryAddress(pointer, type, outer, inner, outerCounter, innerCounter, out var address)) {
+      if (!TryAddress(pointer, type, outer, dimensions, out var address)) {
         accesses = [];
         return false;
       }
@@ -367,28 +426,23 @@ public static class LoopInterchange {
   }
 
   private static bool TryAddress(
-      IrValue pointer,
-      IrType accessType,
-      CountedLoop outer,
-      CountedLoop inner,
-      CounterInfo outerCounter,
-      CounterInfo innerCounter,
-      out Address2 address) {
+      IrValue pointer, IrType accessType, CountedLoop outer, IReadOnlyList<Dimension> dimensions,
+      out NestedAddress address) {
     address = default;
     if (IrAliasAnalysis.StorageBytes(accessType) is not { } bytes || bytes <= 0)
       return false;
 
     var root = pointer;
-    var total = new Affine2(0, 0, 0);
+    var total = new AffineExpression(new long[dimensions.Count], 0);
     while (root is IrGep gep) {
-      if (!TryAffine(gep.ByteOffset, outer, inner, outerCounter, innerCounter, _MAX_AFFINE_DEPTH, out var displacement))
+      if (!TryAffine(gep.ByteOffset, dimensions, _MAX_AFFINE_DEPTH, out var displacement))
         return false;
       if (gep.ElementType is { } elementType) {
         if (IrAliasAnalysis.StorageBytes(elementType) is not { } elementBytes
             || !TryScale(displacement, elementBytes, out displacement))
           return false;
       }
-      if (!TryAdd(total, displacement, out total))
+      if (!TryCombine(total, displacement, false, out total))
         return false;
       root = gep.BasePtr;
     }
@@ -397,12 +451,13 @@ public static class LoopInterchange {
       return false;
 
     try {
-      address = new(root,
-        checked(total.Outer * outerCounter.Step),
-        checked(total.Inner * innerCounter.Step),
-        checked(checked(total.Outer * Signed(outerCounter.Start))
-          + checked(total.Inner * Signed(innerCounter.Start)) + total.Constant),
-        bytes);
+      var strides = new long[dimensions.Count];
+      var constant = total.Constant;
+      for (var i = 0; i < strides.Length; ++i) {
+        strides[i] = checked(total.Coefficients[i] * dimensions[i].Counter.Step);
+        constant = checked(constant + checked(total.Coefficients[i] * Signed(dimensions[i].Counter.Start)));
+      }
+      address = new(root, strides, constant, bytes);
       return true;
     } catch (OverflowException) {
       return false;
@@ -410,55 +465,43 @@ public static class LoopInterchange {
   }
 
   private static bool TryAffine(
-      IrValue value,
-      CountedLoop outer,
-      CountedLoop inner,
-      CounterInfo outerCounter,
-      CounterInfo innerCounter,
-      int depth,
-      out Affine2 affine) {
+      IrValue value, IReadOnlyList<Dimension> dimensions, int depth, out AffineExpression affine) {
     affine = default;
     if (depth <= 0 || !value.Type.IsInteger || !value.Type.Signed)
       return false;
 
-    if (ReferenceEquals(value, outer.Counter)) {
-      affine = new(1, 0, 0);
-      return Fits(affine, value.Type, outerCounter, innerCounter);
-    }
-    if (ReferenceEquals(value, inner.Counter)) {
-      affine = new(0, 1, 0);
-      return Fits(affine, value.Type, outerCounter, innerCounter);
-    }
+    for (var i = 0; i < dimensions.Count; ++i)
+      if (ReferenceEquals(value, dimensions[i].Loop.Counter)) {
+        var coefficients = new long[dimensions.Count];
+        coefficients[i] = 1;
+        affine = new(coefficients, 0);
+        return Fits(affine, value.Type, dimensions);
+      }
     if (value is IrConstantInt constant) {
-      affine = new(0, 0, Signed(constant));
-      return Fits(affine, value.Type, outerCounter, innerCounter);
+      affine = new(new long[dimensions.Count], Signed(constant));
+      return Fits(affine, value.Type, dimensions);
     }
 
     if (value is IrCast cast) {
-      if (!TryAffine(cast.Value, outer, inner, outerCounter, innerCounter, depth - 1, out var source))
+      if (!TryAffine(cast.Value, dimensions, depth - 1, out var source))
         return false;
-      if (cast.Op == IrCastOp.SExt && cast.Value.Type.Signed) {
-        affine = source;
-        return Fits(affine, cast.Type, outerCounter, innerCounter);
-      }
-      if (cast.Op == IrCastOp.Trunc && cast.Type.Signed && Fits(source, cast.Type, outerCounter, innerCounter)) {
-        affine = source;
-        return true;
-      }
-      return false;
+      if (cast.Op is not (IrCastOp.SExt or IrCastOp.Trunc) || !cast.Value.Type.Signed)
+        return false;
+      affine = source;
+      return Fits(affine, cast.Type, dimensions);
     }
 
     if (value is not IrBinary binary
-        || !TryAffine(binary.Lhs, outer, inner, outerCounter, innerCounter, depth - 1, out var left)
-        || !TryAffine(binary.Rhs, outer, inner, outerCounter, innerCounter, depth - 1, out var right))
+        || !TryAffine(binary.Lhs, dimensions, depth - 1, out var left)
+        || !TryAffine(binary.Rhs, dimensions, depth - 1, out var right))
       return false;
 
     switch (binary.Op) {
       case IrBinaryOp.Add:
-        if (!TryAdd(left, right, out affine)) return false;
+        if (!TryCombine(left, right, false, out affine)) return false;
         break;
       case IrBinaryOp.Sub:
-        if (!TrySubtract(left, right, out affine)) return false;
+        if (!TryCombine(left, right, true, out affine)) return false;
         break;
       case IrBinaryOp.Mul when IsConstant(left):
         if (!TryScale(right, left.Constant, out affine)) return false;
@@ -466,14 +509,14 @@ public static class LoopInterchange {
       case IrBinaryOp.Mul when IsConstant(right):
         if (!TryScale(left, right.Constant, out affine)) return false;
         break;
-      case IrBinaryOp.Shl when IsConstant(right) && right.Constant is >= 0 and <= 62:
+      case IrBinaryOp.Shl when IsConstant(right) && right.Constant >= 0 && right.Constant < binary.Type.Bits:
         if (!TryScale(left, 1L << (int)right.Constant, out affine)) return false;
         break;
       default:
         return false;
     }
 
-    return Fits(affine, binary.Type, outerCounter, innerCounter);
+    return Fits(affine, binary.Type, dimensions);
   }
 
   private static bool IsLegal(Nest nest) {
@@ -491,12 +534,10 @@ public static class LoopInterchange {
           continue;
         }
 
-        // Test both orientations: a pair is unordered here, and either site may execute first.
-        // Equal or same-sign directions retain their relative order under the permutation.
-        if (IrNestedLoopDependenceAnalysis.MayOverlap(first.Address.Affine, second.Address.Affine,
-              nest.Outer.Trips, nest.Inner.Trips, IrDependenceDirection.Less, IrDependenceDirection.Greater)
-            || IrNestedLoopDependenceAnalysis.MayOverlap(first.Address.Affine, second.Address.Affine,
-              nest.Outer.Trips, nest.Inner.Trips, IrDependenceDirection.Greater, IrDependenceDirection.Less))
+        // Earlier dimensions stay equal and later dimensions are unrestricted. Only opposite
+        // nonzero directions at the swapped positions reverse lexicographic order.
+        if (IrNestedLoopDependenceAnalysis.MayReverseAdjacent(
+              first.Address.Affine, second.Address.Affine, nest.Trips, nest.SwapAxis))
           return false;
       }
     return true;
@@ -506,8 +547,8 @@ public static class LoopInterchange {
     ulong current = 0;
     ulong interchanged = 0;
     foreach (var access in nest.Accesses) {
-      var inner = Magnitude(access.Address.InnerStride);
-      var outer = Magnitude(access.Address.OuterStride);
+      var inner = Magnitude(access.Address.Strides[nest.SwapAxis + 1]);
+      var outer = Magnitude(access.Address.Strides[nest.SwapAxis]);
       current = SaturatingAdd(current, costModel?.LoopAccessCost(inner, access.Address.Bytes, vectorBytes) ?? inner);
       interchanged = SaturatingAdd(interchanged,
         costModel?.LoopAccessCost(outer, access.Address.Bytes, vectorBytes) ?? outer);
@@ -582,63 +623,58 @@ public static class LoopInterchange {
     }
   }
 
-  private static bool Fits(Affine2 affine, IrType type, CounterInfo outer, CounterInfo inner) {
-    if (!type.IsInteger || !type.Signed || type.Bits >= 64 || !TryRange(affine, outer, inner, out var lo, out var hi))
+  private static bool Fits(AffineExpression affine, IrType type, IReadOnlyList<Dimension> dimensions) {
+    if (!type.IsInteger || !type.Signed || type.Bits >= 64)
       return false;
-    var allowed = ValueRange.OfType(type);
-    return lo >= allowed.Lo && hi <= allowed.Hi;
-  }
-
-  private static bool TryRange(Affine2 affine, CounterInfo outer, CounterInfo inner, out long lo, out long hi) {
-    lo = long.MaxValue;
-    hi = long.MinValue;
-    foreach (var outerValue in new[] { outer.Minimum, outer.Maximum })
-      foreach (var innerValue in new[] { inner.Minimum, inner.Maximum }) {
-        long value;
-        try {
-          value = checked(checked(affine.Outer * outerValue)
-            + checked(affine.Inner * innerValue)
-            + affine.Constant);
-        } catch (OverflowException) {
-          return false;
-        }
-        lo = Math.Min(lo, value);
-        hi = Math.Max(hi, value);
+    try {
+      var lo = affine.Constant;
+      var hi = affine.Constant;
+      for (var i = 0; i < dimensions.Count; ++i) {
+        var counter = dimensions[i].Counter;
+        var a = checked(affine.Coefficients[i] * counter.Minimum);
+        var b = checked(affine.Coefficients[i] * counter.Maximum);
+        lo = checked(lo + Math.Min(a, b));
+        hi = checked(hi + Math.Max(a, b));
       }
-    return true;
+      var allowed = ValueRange.OfType(type);
+      return lo >= allowed.Lo && hi <= allowed.Hi;
+    } catch (OverflowException) {
+      return false;
+    }
   }
 
-  private static bool TryAdd(Affine2 left, Affine2 right, out Affine2 result) {
+  private static bool TryCombine(AffineExpression left, AffineExpression right, bool subtract,
+      out AffineExpression result) {
     result = default;
     try {
-      result = new(checked(left.Outer + right.Outer), checked(left.Inner + right.Inner), checked(left.Constant + right.Constant));
+      var coefficients = new long[left.Coefficients.Length];
+      for (var i = 0; i < coefficients.Length; ++i)
+        coefficients[i] = subtract
+          ? checked(left.Coefficients[i] - right.Coefficients[i])
+          : checked(left.Coefficients[i] + right.Coefficients[i]);
+      result = new(coefficients, subtract
+        ? checked(left.Constant - right.Constant)
+        : checked(left.Constant + right.Constant));
       return true;
     } catch (OverflowException) {
       return false;
     }
   }
 
-  private static bool TrySubtract(Affine2 left, Affine2 right, out Affine2 result) {
+  private static bool TryScale(AffineExpression value, long factor, out AffineExpression result) {
     result = default;
     try {
-      result = new(checked(left.Outer - right.Outer), checked(left.Inner - right.Inner), checked(left.Constant - right.Constant));
+      var coefficients = new long[value.Coefficients.Length];
+      for (var i = 0; i < coefficients.Length; ++i)
+        coefficients[i] = checked(value.Coefficients[i] * factor);
+      result = new(coefficients, checked(value.Constant * factor));
       return true;
     } catch (OverflowException) {
       return false;
     }
   }
 
-  private static bool TryScale(Affine2 value, long factor, out Affine2 result) {
-    result = default;
-    try {
-      result = new(checked(value.Outer * factor), checked(value.Inner * factor), checked(value.Constant * factor));
-      return true;
-    } catch (OverflowException) {
-      return false;
-    }
-  }
-
-  private static bool IsConstant(Affine2 value) => value.Outer == 0 && value.Inner == 0;
+  private static bool IsConstant(AffineExpression value) => value.Coefficients.All(coefficient => coefficient == 0);
 
   private static ulong Magnitude(long value)
     => value == long.MinValue ? 1UL << 63 : (ulong)Math.Abs(value);
