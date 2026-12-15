@@ -580,7 +580,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0130](docs/optimizations/O0130-trip-count-versioning.md) | Trip-count versioning | Scalar, unrolled and vector variants of a loop, selected at run time by the count. |
 | ⬜ | [O0131](docs/optimizations/O0131-exact-trip-count.md) | Exact trip count | One analysis deriving the iteration count from start, end, step and PB's wrap semantics. |
 | ✅ | [O0132](docs/optimizations/O0132-compile-time-loop-evaluation.md) | Compile-time loop evaluation | A finite pure loop runs at compile time and becomes initialized data. |
-| ⬜ | [O0133](docs/optimizations/O0133-loop-prefix-evaluation.md) | Loop prefix evaluation | Evaluate the first iterations, then start the runtime loop from that state. |
+| ✅ | [O0133](docs/optimizations/O0133-loop-prefix-evaluation.md) | Loop prefix evaluation | Evaluate the first iterations, then start the runtime loop from that state. |
 | ✅ | [O0134](docs/optimizations/O0134-recurrence-shortening.md) | Recurrence shortening & closed forms | Replace a loop-carried recurrence with its closed form where the wrap semantics permit. |
 | ⬜ | [O0135](docs/optimizations/O0135-loop-phi-constants.md) | Loop-phi constants | A loop-carried value that never actually changes folds; a decidable back edge collapses. |
 | ⬜ | [O0136](docs/optimizations/O0136-adjacent-access-merging.md) | Adjacent access merging | Contiguous byte/word loads and stores become one wider access. |
