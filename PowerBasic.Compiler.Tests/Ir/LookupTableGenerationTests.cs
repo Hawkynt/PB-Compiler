@@ -204,6 +204,63 @@ public sealed class LookupTableGenerationTests {
     });
   }
 
+  [TestCase(16, true)]
+  [TestCase(32, false)]
+  [TestCase(64, true)]
+  [TestCase(64, false)]
+  public void WideIntegerFunction_GivenAByteDomain_ThenItPreservesEveryResultBit(int bits, bool signed) {
+    var module = new IrModule("test");
+    var type = IrType.Integer(bits, signed);
+    var x = new IrArgument(IrType.U8, 0, "x");
+    var transform = module.AddFunction(new IrFunction("wide", type, [x]));
+    var body = transform.AddBlock(new IrBasicBlock("entry"));
+    var high = 1L << (bits - 1);
+    IrValue value = body.Append(new IrCast(IrCastOp.ZExt, x, type));
+    value = body.Append(new IrBinary(IrBinaryOp.Mul, value, new IrConstantInt(type, 257)));
+    value = body.Append(new IrBinary(IrBinaryOp.Xor, value, new IrConstantInt(type, high)));
+    for (var i = 1; i <= 3; ++i)
+      value = body.Append(new IrBinary(IrBinaryOp.Add, value, new IrConstantInt(type, i)));
+    body.Append(new IrRet(value));
+
+    var input = new IrArgument(IrType.U8, 0, "input");
+    var caller = module.AddFunction(new IrFunction("caller", type, [input]));
+    var entry = caller.AddBlock(new IrBasicBlock("entry"));
+    var first = entry.Append(new IrCall(type, transform, [input]));
+    var second = entry.Append(new IrCall(type, transform, [input]));
+    entry.Append(new IrRet(entry.Append(new IrBinary(IrBinaryOp.Add, first, second))));
+
+    Assert.That(LookupTableGeneration.Run(module), Is.EqualTo(1));
+    var table = module.FindGlobal(".lut.wide")!;
+    var expected = Enumerable.Range(0, 256).Select(i =>
+      unchecked((long)new IrConstantInt(type, unchecked((i * 257L ^ high) + 6)).ZeroExtended)).ToArray();
+    var serialized = IrUnitFile.Read(IrUnitFile.Write(module)).FindGlobal(table.Name)!;
+    var linked = IrModuleLinker.Link(module, []).FindGlobal(table.Name)!;
+    Assert.Multiple(() => {
+      Assert.That(table.IntegerValues, Is.EqualTo(expected));
+      Assert.That(table.Bytes, Is.Null);
+      Assert.That(table.Count, Is.EqualTo(256));
+      Assert.That(table.ValueType, Is.EqualTo(type));
+      Assert.That(serialized.IntegerValues, Is.EqualTo(expected));
+      Assert.That(linked.IntegerValues, Is.EqualTo(expected));
+      Assert.That(table.GetIntegerInitializerLittleEndian(), Has.Length.EqualTo(256 * (bits / 8)));
+      Assert.That(table.GetIntegerInitializerLittleEndian()[bits / 8 - 1], Is.EqualTo(128));
+      Assert.That(caller.AllInstructions.OfType<IrGep>().All(gep => gep.ElementType == type), Is.True);
+      Assert.That(caller.AllInstructions.OfType<IrLoad>().Count(), Is.EqualTo(2));
+      Assert.That(LlvmEmitter.Emit(module), Does.Contain($"private constant [256 x i{bits}]"));
+      Assert.That(CEmitter.Emit(module), Does.Contain($"static const int{bits}_t _lut_wide[256]"));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void TypedInitializer_GivenWrongCount_ThenVerificationRejectsIt() {
+    var module = new IrModule("test");
+    module.AddGlobal(new IrGlobalVariable("bad", IrType.U16) {
+      IntegerValues = [1, 2], Count = 1, IsZeroInitialized = false,
+    });
+    Assert.That(IrVerifier.Verify(module), Is.Not.Empty);
+  }
+
   private static IrFunction AddByteTransform(IrModule module, string name) {
     var x = new IrArgument(IrType.U8, 0, "x");
     var transform = module.AddFunction(new IrFunction(name, IrType.U8, [x]));
