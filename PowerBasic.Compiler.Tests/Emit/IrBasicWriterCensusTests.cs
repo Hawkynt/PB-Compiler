@@ -257,6 +257,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/DIFF96.BAS",
     "pb36/DIFF97.BAS",
     "pb36/DIFF99.BAS",
+    "pb36/DIFF128.BAS", // O0059 resolves nested constant aggregate addresses
     "pb36/DIFF134.BAS",
     "pb36/DIFF138.BAS",
     "pb36/HELLO.BAS",
@@ -266,6 +267,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
     "pb36/SHAREDG.BAS",
+    "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/STRHEAP.BAS",
     "pb36/SKEW125.BAS",
     "pds70/DIFF02.BAS",
