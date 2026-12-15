@@ -53,6 +53,7 @@ public static class IrAliasAnalysis {
     var second = Decompose(secondPointer, identities);
     if (!ReferenceEquals(first.Root, second.Root))
       return first.IsUniqueObject && second.IsUniqueObject
+             || IrAliasProvenance.ProvesDisjoint(firstPointer, firstAccessType, secondPointer, secondAccessType)
         ? IrAliasResult.NoAlias
         : IrAliasResult.MayAlias;
 
