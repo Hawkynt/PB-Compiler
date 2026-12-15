@@ -13,8 +13,28 @@
 When a comparison's −1/0 value is genuinely needed, `SETcc` produces it
 **branchlessly** on a 386+, instead of the branch-and-load pair.
 
-Not implemented on the IR path; the syntax-level version was retired with the
-direct emitter. The instruction selector always uses the branch form.
+The selector must use the existing condition code after any predicate mirroring or
+signedness conversion, without introducing a branch to materialize the result.
+
+## Requirements and acceptance
+
+- **Must:** Given a materialized comparison and optimization enabled on a 386 or
+  later, when the flags are available, then use `SETcc`, zero-extension to a word
+  and negation to produce exactly -1 or 0, unless the existing shorter carry-mask
+  idiom (O0088) applies.
+- **Must:** Given a pre-386 target or disabled optimization, then retain existing
+  legal instruction selection. Given a branch-only comparison, then retain the
+  existing flag-to-branch fusion. Multiword comparisons which need multiple flag
+  tests retain their existing control flow.
+- **Should:** Given signed or unsigned inputs below, equal to or above one another,
+  including sign boundaries, then optimized and unoptimized execution agree.
+- **Could:** Extend future multiword instruction selection independently.
+- **Won't:** Change the IR truth convention, floating comparison semantics, or
+  other targets.
+
+Reference: [Intel 80386 Programmer's Reference Manual, SETcc](https://pdos.csail.mit.edu/6.828/2004/readings/i386/SETcc.htm)
+and [MOVZX](https://pdos.csail.mit.edu/6.828/2005/readings/i386/MOVZX.htm). The
+existing assembler implements these encodings; no external implementation is copied.
 
 ## Sample
 
