@@ -256,6 +256,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/DIFF128.BAS", // O0059 resolves nested constant aggregate addresses
     "pb36/DIFF134.BAS",
     "pb36/DIFF138.BAS",
+    "pb36/DIFFO368.BAS", // O0368 terminal CASE arm differential fixture
     "pb36/HELLO.BAS",
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
