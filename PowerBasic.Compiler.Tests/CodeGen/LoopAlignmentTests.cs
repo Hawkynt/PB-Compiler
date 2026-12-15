@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
@@ -13,11 +14,11 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class LoopAlignmentTests {
 
-  private static (byte[] Image, int PaddingBytes) Compile(string source) {
+  private static (byte[] Image, int PaddingBytes) Compile(string source, bool optimize = true) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    var generator = new CodeGenerator(model) { Optimize = optimize };
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     Assert.That(generator.BackendRoutedNames, Does.Contain("main"), "the alignment test must exercise routed code");
@@ -46,6 +47,26 @@ public sealed class LoopAlignmentTests {
     Assert.Multiple(() => {
       Assert.That(aligned.PaddingBytes, Is.GreaterThan(0), "the loop top is NOP-padded under 586 + SPEED");
       Assert.That(aligned.PaddingBytes, Is.GreaterThan(noSpeed.PaddingBytes), "alignment is a SPEED-gated tradeoff");
+    });
+  }
+
+  [Test]
+  public void Compile_GivenShortBasicLoopWithCpu586AndSpeed_ThenNoPaddingAndSameOutput() {
+    var source = "$CPU 80586\n$OPTIMIZE SPEED\n" + _LOOP
+      .Replace("TO 100", "TO 3", StringComparison.Ordinal)
+      .Replace("NEXT\nEND\n", "NEXT\nPRINT i%\nEND\n", StringComparison.Ordinal);
+    var optimized = Compile(source);
+    var faithful = Compile(source, optimize: false);
+    var optimizedRun = Cpu8086.Run(optimized.Image);
+    var faithfulRun = Cpu8086.Run(faithful.Image);
+
+    Assert.Multiple(() => {
+      Assert.That(optimized.PaddingBytes, Is.Zero, "a three-trip loop does not need padding");
+      Assert.That(faithful.PaddingBytes, Is.Zero, "the optimizer gate is unchanged");
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(faithfulRun.ExitCode, Is.Zero);
+      Assert.That(faithfulRun.Output.Trim(), Is.EqualTo("4"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(faithfulRun.Output));
     });
   }
 

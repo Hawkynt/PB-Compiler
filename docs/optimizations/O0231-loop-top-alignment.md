@@ -11,9 +11,9 @@
 
 ## What it is
 
-Loop tops are NOP-padded to a 16-byte boundary on eligible machine backward-edge targets so the body starts on a fresh fetch
-line. [O0379](O0379-selective-loop-alignment.md) now excludes statically short
-loops.
+Loop tops are NOP-padded to a 16-byte boundary on eligible machine backward-edge
+targets so the body starts on a fresh fetch line.
+[O0379](O0379-selective-loop-alignment.md) now excludes statically short loops.
 
 The pad sits on the fall-through entry path and is skipped by the back edge, so
 it executes at most once and is **output-invariant**.
@@ -49,5 +49,5 @@ would be pure size.
 ## Limits
 
 DWORD-aligning hot **data** slots is the remaining piece of the alignment work
-([C0002](C0002-486-codegen.md)); profile-guided refinement of the static selection in O0379 remains possible
-([O0272](O0272-profile-guided-loop-optimization.md)).
+([C0002](C0002-486-codegen.md)); profile-guided refinement of the static
+selection in O0379 remains possible ([O0272](O0272-profile-guided-loop-optimization.md)).

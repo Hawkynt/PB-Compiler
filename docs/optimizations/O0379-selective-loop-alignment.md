@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Status** | ✅ Implemented |
-| **Source** | `Backend/InstructionSelector.cs`, `Backend/MachineEmitter.cs`, `Backend/MachineLoopRotation.cs`, `Backend/MachineIr.cs` |
-| **Verified by** | `SelectiveLoopAlignmentTests`, `LoopAlignmentTests` |
+| **Source** | `Backend/InstructionSelector.cs`, `Backend/MachineEmitter.cs`, `Backend/MachineLoopRotation.cs`, `Backend/MachineBranchCleanup.cs`, `Backend/MachineIr.cs`, `Ir/Analysis/IrScalarEvolution.cs` |
+| **Verified by** | `SelectiveLoopAlignmentTests`, `LoopAlignmentTests`, `MachineLoopRotationTests`, `IrScalarEvolutionTests`, `BackendDialectDifferentialTests` |
 | **Stage** | x86-16 back end (emission) |
 | **Related** | [O0231](O0231-loop-top-alignment.md), [O0268](O0268-profile-collection.md), [O0374](O0374-hot-page-packing.md) |
 
@@ -29,7 +29,16 @@ Eight is a static profitability cutoff, not a hardware guarantee: very short
 loops are unlikely to amortize up to fifteen padding bytes. Missing evidence
 retains O0231 rather than risking a regression on a genuinely hot dynamic loop.
 Nested loops are judged individually by their own trip count, not the outer
-loop's count.
+loop's count. If multiple loop entries share a machine target, preserve the
+pad if any of them remains eligible. Scalar evolution stops at the cutoff
+instead of simulating the full trip count of a long or wrapping loop.
+
+## Applies to
+
+```basic
+FOR i% = 0 TO 2 : PRINT i% : NEXT      ' three trips: do not pad
+FOR i& = 0 TO 99999 : PRINT i& : NEXT  ' long loop: alignment eligible
+```
 
 ## Observable behavior
 
