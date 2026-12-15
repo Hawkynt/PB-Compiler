@@ -2,6 +2,9 @@ using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -105,11 +108,51 @@ public sealed class O0136AdjacentAccessMergingTests {
     Assert.That(LinearScanAllocator.Allocate(machine!, selection, out reason), Is.Not.Null, reason);
   }
 
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Execute_GivenAdjacentIntegerCopies_ThenBothOptimizerModesPreserveOutput(Dialect dialect) {
+    const string source = """
+      10 DIM A%(3), B%(3)
+      20 READ A%(0), A%(1), A%(2), A%(3)
+      30 B%(0) = A%(0)
+      40 B%(1) = A%(1)
+      50 B%(2) = A%(2)
+      60 B%(3) = A%(3)
+      70 PRINT B%(0)
+      80 PRINT B%(1)
+      90 PRINT B%(2)
+      100 PRINT B%(3)
+      110 END
+      120 DATA 4660,-123,257,-32768
+      """;
+
+    string Observe(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "COPY.BAS", dialect),
+        "COPY.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var compiler = new CodeGenerator(model) { Optimize = optimize };
+      var image = compiler.EmitExecutable();
+      Assert.That(compiler.Errors, Is.Empty, string.Join("; ", compiler.Errors));
+      Assert.That(compiler.BackendRoutedNames, Does.Contain("main"));
+      var cpu = Cpu8086.Run(image);
+      Assert.That(cpu.ExitCode, Is.Zero);
+      return cpu.Output;
+    }
+
+    var baseline = Observe(false);
+    Assert.Multiple(() => {
+      Assert.That(baseline.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "4660", "-123", "257", "-32768" }));
+      Assert.That(Observe(true), Is.EqualTo(baseline));
+    });
+  }
+
   private static (IrFunction Function, IrBuilder Builder, IrAlloca Source, IrAlloca Target) Create(int bits) {
     var fn = new IrFunction("copy", IrType.Void);
     var builder = new IrBuilder(fn.CreateBlock("entry"));
     var source = builder.Block!.Append(new IrAlloca(IrType.Integer(bits)) { Count = 8 });
-    var target = builder.Block.Append(new IrAlloca(IrType.Integer(bits)) { Count = 8 });
+    var target = builder.Block!.Append(new IrAlloca(IrType.Integer(bits)) { Count = 8 });
     source.IsSourceVariable = target.IsSourceVariable = true;
     return (fn, builder, source, target);
   }
