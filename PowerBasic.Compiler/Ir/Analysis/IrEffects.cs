@@ -178,11 +178,13 @@ public static class IrEffects {
       "rt_huge_alloc" => _allocate,
       "rt_huge_free" => _release,
       "rt_huge_zero" => _write,
+      "rt_huge_copy" => _readWrite,
       "rt_ems_alloc" => _allocate,
       "rt_ems_free" => _release,
       "rt_ems_frame" => _readWriteMayTrap,
       "rt_ems_fre" => _read,
       "rt_ems_map2" or "rt_ems_zero" => _writeMayTrap,
+      "rt_ems_copy" => _readWriteMayTrap,
 
       // Raises through ON ERROR on DOS, and terminates on hosted targets. ERR/ERL are observable state.
       "rt_error" => _runtimeError,
