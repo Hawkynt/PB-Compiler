@@ -215,6 +215,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     asm.Allow386Jcc = this.Has32BitCpu;
     // S3 SIZE: identical procedures fold to one copy (entry labels re-bound to the survivor)
     asm.EnableTailMerge = standalone && this.OptimizeSize;
+    asm.EnableBranchTailMerge = standalone && this.OptimizeSize && !this.OptimizeSpeed;
     var userMain = asm.DefineLabel("user_main");
     this._scratch = asm.DefineLabel("cg_scratch");
 
