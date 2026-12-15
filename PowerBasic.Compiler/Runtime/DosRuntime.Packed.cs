@@ -21,20 +21,25 @@ public sealed partial class DosRuntime {
   /// <para>
   /// Each runs as many whole vectors as fit through the widest register the target declares - ZMM,
   /// YMM, XMM or MMX, the same order the direct emitter's vectoriser chose - then the remaining
-  /// elements one word at a time (or as an overlapping vector for proven disjoint ranges). Every packed op is per-lane and wraps exactly like its scalar
-  /// instruction, so the result is the loop's. MMX shares the x87 register file and is released with
+  /// elements one word at a time (or as an overlapping vector for proven disjoint ranges).
+  /// Every packed op is per-lane and wraps exactly like its scalar instruction, so the result is the loop's. MMX shares the x87 register file and is released with
   /// EMMS before returning; the wider registers are not the FPU's. A target without SIMD still gets the
   /// routine, as the scalar loop alone: the section's labels have to exist for the runtime trimmer's
   /// probe, which emits the runtime for the baseline CPU.
   /// </para>
   /// </summary>
   private void EmitPacked16(Assembler asm) {
-    foreach (var (label, packed, scalar) in _packedKernels) {
+    foreach (var (label, packed, scalar) in _packedKernels)
       this.EmitPackedKernel(asm, label, packed, scalar, false);
-      this.EmitPackedKernel(asm, label + "_overlap", packed, scalar, true);
-    }
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
+  }
+
+  // Keep the new kernel family in a separate runtime section so a scalar-tail
+  // caller (including checked arithmetic) does not pay for unused overlap code.
+  private void EmitPacked16Overlap(Assembler asm) {
+    foreach (var (label, packed, scalar) in _packedKernels)
+      this.EmitPackedKernel(asm, label + "_overlap", packed, scalar, true);
   }
 
   /// <summary>
@@ -144,33 +149,33 @@ public sealed partial class DosRuntime {
   }
 
   private static void EmitPackedVector(Assembler asm, int width, Reg vector, byte packed, bool overlap) {
-  switch (width) {
-    case 64:
-      asm.Vmovdqu512(vector, Mem.At(Reg.BX));
-      asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
-      asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
-      break;
-    case 32:
-      asm.Vmovdqu(vector, Mem.At(Reg.BX));
-      asm.VexPacked(packed, vector, vector, Mem.At(Reg.SI));
-      asm.VmovdquStore(Mem.At(Reg.DI), vector);
-      break;
-    case 16:
-      asm.Movdqu(vector, Mem.At(Reg.BX));
-      // Legacy SSE2 packed memory operands require alignment; the final vector
-      // starts at an arbitrary word, so load the second operand explicitly.
-      if (overlap) {
-        asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
-        asm.EmitPacked(packed, vector, Reg.XMM1);
-      } else
+    switch (width) {
+      case 64:
+        asm.Vmovdqu512(vector, Mem.At(Reg.BX));
+        asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
+        asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
+        break;
+      case 32:
+        asm.Vmovdqu(vector, Mem.At(Reg.BX));
+        asm.VexPacked(packed, vector, vector, Mem.At(Reg.SI));
+        asm.VmovdquStore(Mem.At(Reg.DI), vector);
+        break;
+      case 16:
+        asm.Movdqu(vector, Mem.At(Reg.BX));
+        // Legacy SSE2 packed memory operands require alignment; the final vector
+        // starts at an arbitrary word, so load the second operand explicitly.
+        if (overlap) {
+          asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+          asm.EmitPacked(packed, vector, Reg.XMM1);
+        } else
+          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+        asm.MovdquStore(Mem.At(Reg.DI), vector);
+        break;
+      default:
+        asm.Movq(vector, Mem.At(Reg.BX));
         asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
-      asm.MovdquStore(Mem.At(Reg.DI), vector);
-      break;
-    default:
-      asm.Movq(vector, Mem.At(Reg.BX));
-      asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
-      asm.MovqStore(Mem.At(Reg.DI), vector);
-      break;
-  }
+        asm.MovqStore(Mem.At(Reg.DI), vector);
+        break;
+    }
   }
 }

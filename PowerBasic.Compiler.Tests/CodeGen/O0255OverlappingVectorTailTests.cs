@@ -73,6 +73,20 @@ public sealed class O0255OverlappingVectorTailTests {
   }
 
   [Test]
+  public void Execute_GivenNonzeroStart_ThenBothSentinelsAndEveryElementMatchScalar() {
+    var source = Loop("MMX", 105)
+      .Replace("FOR i% = 1 TO 105\n  c%(i%) = a%(i%) + b%(i%)",
+        "c%(1) = Opaque%(1234)\nc%(105) = Opaque%(-4321)\nFOR i% = 2 TO 104\n  c%(i%) = a%(i%) + b%(i%)");
+    Assert.That(source, Does.Contain("FOR i% = 2 TO 104"), "the fixture must use a subrange");
+    var (image, calls) = Compile(source);
+    Assert.That(calls, Does.Contain("rt_packed16_add_overlap"));
+    var (scalar, _) = Compile(source.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF"));
+    var output = DosBoxRunner.Normalize(DosBoxRunner.RunMmx(image));
+    Assert.That(output, Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+    Assert.That(output, Does.Contain("1234").And.Contain("-4321"));
+  }
+
+  [Test]
   public void Execute_GivenInPlaceAdd_ThenKeepsScalarTailAndMatchesScalar() {
     var source = Loop("MMX", 103, inPlace: true);
     var (image, calls) = Compile(source);
