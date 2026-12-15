@@ -38,10 +38,15 @@ public sealed class IndirectTargetClusteringTests {
     END FUNCTION
     """;
 
-  private static (byte[] Image, string[] Order) Emit(bool optimize, bool profiled = false) {
-    var unit = Parser.Parse(Lexer.Tokenize(Source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
-    var model = Binder.Bind(unit, Dialect.Pb36);
+  private static SemanticModel Bind(string source, Dialect dialect) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+    var model = Binder.Bind(unit, dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    return model;
+  }
+
+  private static (byte[] Image, string[] Order) Emit(bool optimize, bool profiled = false) {
+    var model = Bind(Source, Dialect.Pb36);
     var generator = new CodeGenerator(model) { Optimize = optimize };
     if (profiled) {
       var profile = new PostLinkProfile();
@@ -49,6 +54,10 @@ public sealed class IndirectTargetClusteringTests {
       profile.AddBlockCount(new(model.Procedures["FirstA"].Name, 0), 1);
       generator.PostLinkProfile = profile;
     }
+    return Emit(generator);
+  }
+
+  private static (byte[] Image, string[] Order) Emit(CodeGenerator generator) {
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     var order = generator.DescribeImage().Procedures
@@ -79,5 +88,67 @@ public sealed class IndirectTargetClusteringTests {
   public void Execute_GivenCallbackReassignment_ThenCallsKeepTheirObservableResults(bool optimize) {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(Emit(optimize).Image)),
       Is.EqualTo(" 11\n 12\n 13\n 14\n"));
+  }
+
+  [Test]
+  public void Plan_GivenOverlappingGroupsAndAnAbsentTarget_ThenOnlySurvivingMembersAppearOnce() {
+    var model = Bind(Source.Replace("b = CODEPTR32(SecondB)",
+      "b = CODEPTR32(SecondA)\nb = CODEPTR32(SecondB)"), Dialect.Pb36);
+    var plan = new IndirectTargetClustering(model, null);
+    var survivors = model.ProcedureList.Where(proc =>
+      !proc.Name.Equals("SecondA", StringComparison.OrdinalIgnoreCase));
+
+    Assert.That(plan.Order(survivors).Select(proc => proc.Name.ToUpperInvariant()),
+      Is.EqualTo(new[] { "FIRSTA", "FIRSTB", "SECONDB" }));
+  }
+
+  [TestCase(Dialect.Pb32, false)]
+  [TestCase(Dialect.Pb32, true)]
+  [TestCase(Dialect.Pb35, false)]
+  [TestCase(Dialect.Pb35, true)]
+  [TestCase(Dialect.Pb36, false)]
+  [TestCase(Dialect.Pb36, true)]
+  public void Execute_GivenTwoCodePointerTables_ThenEachTableCallsItsOwnTargets(Dialect dialect, bool optimize) {
+    const string source = """
+      DECLARE SUB FirstA()
+      DECLARE SUB FirstB()
+      DECLARE SUB SecondA()
+      DECLARE SUB SecondB()
+      DIM a(0 TO 1) AS DWORD
+      DIM b(0 TO 1) AS DWORD
+      DIM p AS DWORD
+      a(0) = CODEPTR32(FirstA)
+      b(0) = CODEPTR32(FirstB)
+      a(1) = CODEPTR32(SecondA)
+      b(1) = CODEPTR32(SecondB)
+      p = a(0)
+      CALL DWORD p BDECL()
+      p = b(0)
+      CALL DWORD p BDECL()
+      p = a(1)
+      CALL DWORD p BDECL()
+      p = b(1)
+      CALL DWORD p BDECL()
+      END
+      SUB FirstA()
+        PRINT "A1"
+      END SUB
+      SUB FirstB()
+        PRINT "B1"
+      END SUB
+      SUB SecondA()
+        PRINT "A2"
+      END SUB
+      SUB SecondB()
+        PRINT "B2"
+      END SUB
+      """;
+    var result = Emit(new CodeGenerator(Bind(source, dialect)) { Optimize = optimize });
+    Assert.Multiple(() => {
+      Assert.That(result.Order, Is.EqualTo(optimize
+        ? new[] { "FIRSTA", "SECONDA", "FIRSTB", "SECONDB" }
+        : new[] { "FIRSTA", "FIRSTB", "SECONDA", "SECONDB" }));
+      Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(result.Image)), Is.EqualTo("A1\nB1\nA2\nB2\n"));
+    });
   }
 }
