@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented for profile-reordered x86-16 fragments — bounded veneer-aware placement using final relaxed encodings |
 | **Stage** | Layout |
 | **Source** | `Emit/PostLinkLayout.cs` (PostLinkLayoutPlanner, PostLinkLayoutRewriter) |
 | **Tests** | `Emit/BranchIslandMinimizationTests.cs`, `Emit/PostLinkLayoutTests.cs` |
