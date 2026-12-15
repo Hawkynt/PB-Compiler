@@ -40,7 +40,7 @@ on, where the multiplier is large.
 - Preserve all existing legality checks, optimizer gating and instruction-count hard caps.
 - Price each otherwise eligible direct call using the estimated caller footprint before
   and after inlining, and the cumulative positive growth already accepted for the same
-  callee in this inliner sweep. Rejected calls spend nothing.
+  callee in this middle-end run. Rejected calls spend nothing.
 - Preserve the O0269 execution-count budget (including explicit zero and missing counts).
   A hot edge may earn more budget; it cannot bypass legality or the hard cap.
 - Apply the same policy to ordinary, SIZE, SPEED and context-specialized IR inlining.
@@ -51,8 +51,9 @@ on, where the multiplier is large.
 
 The default pre-selection estimate uses four bytes per IR instruction, 64-byte
 cache lines and 4096-byte pages; these are heuristic units, not machine measurements.
-A caller can supply a different positive geometry. Count the caller's current IR
-instructions (including previously accepted clones). Assume an aligned function start
+A caller can supply a different positive geometry and a function-start offset lookup
+from a candidate layout. Count the caller's current IR instructions (including previously
+accepted clones). Assume an aligned function start when the lookup has no estimate
 and estimate positive net growth as `max(0, callee instructions - 2 - argument count)`
 instructions: CALL/RET and argument transfers are the existing O0269 savings proxy.
 Do not credit removal of the original callee, which may have other callers.
@@ -60,11 +61,13 @@ Do not credit removal of the original callee, which may have other callers.
 For nonzero growth, compute the marginal number of occupied caller lines and pages
 using ceiling division before and after the estimated insertion. Also account for the
 total estimated duplicated bytes for this callee, including this candidate: count its
-rounded-up lines and its complete pages. Charge the larger of the two line counts
+complete lines and complete pages. Charge the larger of the two line counts
 and eight times the larger of the two page counts, in addition to the callee's IR
 instruction count. Accept only if the total fits the existing inline budget.
 A non-growing candidate pays no layout surcharge. Recompute the caller estimate
-on each decision; the cumulative duplication ledger is local to one sweep.
+on each decision; the cumulative duplication ledger is shared across the middle-end's repeated sweeps.
+A standalone inliner invocation owns a fresh ledger unless its pipeline supplies one.
+An incomplete duplicated unit costs nothing unless the caller crosses a unit boundary.
 Use wide arithmetic so large estimates and extreme profile counts cannot wrap.
 Capture eligible call counts before splitting a caller's blocks so its later calls
 retain their original profile lookup. SIZE takes the smaller of its static hard
