@@ -146,14 +146,25 @@ internal static partial class IrAliasProvenance {
       return null;
     }
 
+    // Range solving reads array facts, which query alias analysis, which lands here again.
+    // While a range analysis built for an extent is solving or queried, nested queries use only the
+    // context-free range: weaker, so still sound, and the recursion stays one level deep.
+    [ThreadStatic] private static bool _solvingExtentRanges;
+
     private static long? MinimumExtent(IrCall call, int operand, bool pointerCount) {
       var count = call.GetOperand(operand);
       if (count.Type != IrType.I32)
         return null;
       var range = RangeOf(count);
-      if (count is not IrConstantInt && call.Parent?.Parent is { } function
-          && IrRangeAnalysis.Build(function) is { } ranges)
-        range = ranges.RangeAt(count, call.Parent!);
+      if (count is not IrConstantInt && !_solvingExtentRanges && call.Parent?.Parent is { } function) {
+        _solvingExtentRanges = true;
+        try {
+          if (IrRangeAnalysis.Build(function) is { } ranges)
+            range = ranges.RangeAt(count, call.Parent!);
+        } finally {
+          _solvingExtentRanges = false;
+        }
+      }
       // The narrowest supported pointer is two bytes. A wider target may allocate
       // more, but never less. Reject sizes exceeding the DOS heap's representable span.
       var stride = pointerCount ? 2 : 1;
