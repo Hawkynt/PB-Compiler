@@ -8,7 +8,8 @@ public static partial class RecurrenceClosedForm {
   private static bool TryCloseGeometric(IrFunction fn, CountedLoop loop, IrPhi phi, IrValue start) {
     if (phi.Type is not { IsInteger: true, Signed: true, Bits: 16 or 32 }
         || phi.IncomingFrom(loop.Latch) is not IrBinary update
-        || !ReferenceEquals(update.Parent, loop.Latch) || update.Users.Count != 1
+        || update.Parent is not { } updateBlock || !loop.Region.Contains(updateBlock)
+        || ReferenceEquals(updateBlock, loop.Header) || update.Users.Count != 1
         || !ReferenceEquals(update.Users.Single(), phi))
       return false;
 
@@ -17,7 +18,7 @@ public static partial class RecurrenceClosedForm {
     long offset = 0;
     if (update.Op == IrBinaryOp.Add) {
       if (update.Lhs is not IrBinary inner || update.Rhs is not IrConstantInt addend
-          || !ReferenceEquals(inner.Parent, loop.Latch) || inner.Users.Count != 1)
+          || !ReferenceEquals(inner.Parent, updateBlock) || inner.Users.Count != 1)
         return false;
       product = inner;
       offset = addend.Value;
@@ -35,7 +36,7 @@ public static partial class RecurrenceClosedForm {
     if (factor is null)
       return false;
     var readers = phi.Users.Where(user => user.Parent is { } block && !loop.Region.Contains(block)).ToArray();
-    if (readers.Length == 0 || !CanCloseGeometric(fn, loop))
+    if (readers.Length == 0 || !CanCloseGeometric(fn, loop, updateBlock))
       return false;
 
     var (scale, shift) = RepeatAffine(factor.Value, offset, loop.Trips);
@@ -45,8 +46,9 @@ public static partial class RecurrenceClosedForm {
     return true;
   }
 
-  private static bool CanCloseGeometric(IrFunction fn, CountedLoop loop) {
-    if (IrDominators.Build(fn) is not { } dominators || !dominators.Dominates(loop.Preheader, loop.Header))
+  private static bool CanCloseGeometric(IrFunction fn, CountedLoop loop, IrBasicBlock updateBlock) {
+    if (IrDominators.Build(fn) is not { } dominators || !dominators.Dominates(loop.Preheader, loop.Header)
+        || !dominators.Dominates(updateBlock, loop.Latch))
       return false;
     foreach (var block in loop.Region) {
       if (block.IsSourceEmptyLoopHeader
