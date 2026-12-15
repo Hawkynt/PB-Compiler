@@ -59,13 +59,20 @@ loop; refill all bytes at the original construction point using a non-consuming
 runtime entry; leave borrowed observations in place and release at the exit.
 A single consuming PRINT may instead borrow the full known-length view, provided
 no other consumer or escape exists. Other calls are rejected except the
-non-allocating PRINT newline after the observation. Zero, negative and unproven
-lengths are not candidates; the existing allocator still enforces the length cap.
+non-allocating PRINT newline after the observation. Unproven fixed lengths are not candidates for preallocation; the existing
+allocator still enforces the length cap.
 
 Given a changing byte code and a stable positive length, when the loop prints
 the temporary, then each trip prints its own byte pattern without allocating
-again. Given a changing length, then this rewrite must not reserve an oversized
-buffer or change the length/error semantics.
+again. Given a changing length, the pass may carry a private capacity handle through
+the header phi instead. For numeric STRING$ and SPACE$ printed directly, the
+logical length is the signed-word request clamped to zero, while the descriptor
+retains the capacity. The runtime allocates lazily and grows only when the
+request exceeds capacity, releasing the previous block before growth. Each
+PRINT borrows exactly the logical prefix, never stale trailing bytes; zero and
+negative requests print no bytes. The single final free releases the carried
+handle. A proven signed-word request is required on all targets. This avoids
+early allocation failures and preserves the existing cap check on growth.
 
 Reference: [MLIR buffer loop hoisting](https://mlir.llvm.org/docs/Passes/#-buffer-loop-hoisting);
 the implementation is original and uses PB's existing runtime ownership model.
@@ -103,8 +110,8 @@ covers one exact-trip append-builder shape without changing that ABI.
 - **Won't:** infer pointer widths without target data-layout information.
 
 Given an invariant private string, when the counted loop runs multiple times,
-then its borrowed readers share one handle. Given changing constructor operands
-or consuming users, then the original lifetime remains. Given an array written
+then its borrowed readers share one handle. Given changing constructor operands or consuming users outside the explicit
+fill/PRINT contract, then the original lifetime remains. Given an array written
 and read across consecutive blocks, then one allocation suffices only when
 every read is covered by writes from that trip.
 
