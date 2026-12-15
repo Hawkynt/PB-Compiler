@@ -28,13 +28,39 @@ public sealed class FsmTransitionCompilationTests {
       Assert.That(table.Count, Is.EqualTo(expected.Length));
       Assert.That(load.Pointer, Is.InstanceOf<IrGep>());
       Assert.That(fn.AllInstructions.OfType<IrSwitch>(), Is.Empty);
-      Assert.That(head.Instructions.OfType<IrSelect>(), Has.Exactly(1).Items);
+      Assert.That(head.Instructions.OfType<IrSelect>().Count(), Is.EqualTo(1));
       if (usePhi)
         Assert.That(join!.IncomingFrom(head), Is.SameAs(load));
       else
         Assert.That(((IrRet)head.Terminator!).Value, Is.SameAs(load));
       Assert.That(IrVerifier.Verify(fn), Is.Empty);
       Assert.That(FsmCompilation.Run(module, fn), Is.Zero);
+    });
+  }
+
+  [Test]
+  public void StateBranchChain_GivenTwoExplicitWordStates_ThenSwitchFormationRecoversTheMachine() {
+    var (module, fn, head, outer, _) = BuildMachine(usePhi: false, speed: true, wordState: true);
+    var state = outer.Condition;
+    var first = outer.TargetFor(0);
+    var second = outer.TargetFor(1);
+    var other = outer.DefaultTarget;
+    var test = fn.CreateBlock("state.test");
+    outer.EraseFromParent();
+    var isZero = head.Append(new IrCmp(IrCmpPred.Eq, state, new IrConstantInt(state.Type, 0)));
+    head.Append(new IrCondBr(isZero, first, test));
+    var isOne = test.Append(new IrCmp(IrCmpPred.Eq, state, new IrConstantInt(state.Type, 1)));
+    test.Append(new IrCondBr(isOne, second, other));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+
+    Assert.That(SwitchFormation.Run(fn), Is.EqualTo(2));
+    Assert.Multiple(() => {
+      Assert.That(module.Globals.Single().Bytes, Has.Length.EqualTo(768));
+      var guard = head.Instructions.OfType<IrCmp>().Single(cmp => cmp.Pred == IrCmpPred.Ult);
+      Assert.That(guard.Lhs, Is.SameAs(state));
+      Assert.That(((IrConstantInt)guard.Rhs).Value, Is.EqualTo(2));
+      Assert.That(fn.AllInstructions.OfType<IrSwitch>(), Is.Empty);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
     });
   }
 
@@ -66,9 +92,9 @@ public sealed class FsmTransitionCompilationTests {
   }
 
   private static (IrModule Module, IrFunction Function, IrBasicBlock Head, IrSwitch Outer, IrPhi? Join)
-      BuildMachine(bool usePhi, bool speed) {
+      BuildMachine(bool usePhi, bool speed, bool wordState = false) {
     var module = new IrModule("test");
-    var state = new IrArgument(IrType.U8, 0, "state");
+    var state = new IrArgument(wordState ? IrType.I16 : IrType.U8, 0, "state");
     var input = new IrArgument(IrType.I8, 1, "input");
     var fn = module.AddFunction(new IrFunction("step", IrType.U8, [state, input]));
     var head = fn.CreateBlock("head");
