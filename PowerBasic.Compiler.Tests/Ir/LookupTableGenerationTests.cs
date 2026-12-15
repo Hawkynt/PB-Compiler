@@ -477,6 +477,48 @@ public sealed class LookupTableGenerationTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(32, true, false, false)]
+  [TestCase(64, true, false, false)]
+  [TestCase(32, false, false, false)]
+  [TestCase(32, true, true, false)]
+  [TestCase(64, true, false, true)]
+  public void MbfScratch_GivenPrivatePrecisionBoundary_ThenTableMatchesMbfRounding(
+      int bits, bool native, bool uninitialized, bool overflow) {
+    var module = new IrModule("test");
+    var storage = bits == 32 ? IrType.Mbf32 : IrType.Mbf64;
+    var precision = bits == 32 ? 24 : 56;
+    var x = new IrArgument(IrType.U8, 0, "x");
+    var fn = module.AddFunction(new IrFunction("mbf", IrType.F80, [x]));
+    var body = fn.CreateBlock("entry");
+    var slot = body.Append(new IrAlloca(storage));
+    IrValue v = body.Append(new IrCast(IrCastOp.UIToFP, x, IrType.F80));
+    v = body.Append(new IrBinary(IrBinaryOp.FAdd, v, new IrConstantFloat(IrType.F80, 1)));
+    v = body.Append(new IrBinary(IrBinaryOp.FMul, v, new IrConstantFloat(IrType.F80, Math.ScaleB(1, -precision))));
+    v = body.Append(new IrBinary(IrBinaryOp.FAdd, v, new IrConstantFloat(IrType.F80, 1)));
+    if (overflow)
+      v = body.Append(new IrBinary(IrBinaryOp.FMul, v, new IrConstantFloat(IrType.F80, Math.ScaleB(1, 127))));
+    if (!uninitialized)
+      body.Append(new IrStore(body.Append(new IrCast(IrCastOp.FPToMbf, v, storage)), slot));
+    var decoded = body.Append(new IrCast(IrCastOp.MbfToFP, body.Append(new IrLoad(storage, slot)), IrType.F80));
+    body.Append(new IrRet(decoded));
+    var input = new IrArgument(IrType.U8, 0, "input");
+    var caller = module.AddFunction(new IrFunction("caller", IrType.F80, [input]));
+    var entry = caller.CreateBlock("entry");
+    var first = entry.Append(new IrCall(IrType.F80, fn, [input]));
+    var second = entry.Append(new IrCall(IrType.F80, fn, [input]));
+    entry.Append(new IrRet(entry.Append(new IrBinary(IrBinaryOp.FAdd, first, second))));
+
+    var expected = native && !uninitialized && !overflow;
+    Assert.That(LookupTableGeneration.Run(module, null, true, false, native), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var oracle = Enumerable.Range(1, 256).Select(i => new IrFloat80(0x3fff,
+        0x8000000000000000UL + ((ulong)Math.Round(i / 2.0, MidpointRounding.ToEven) << (64 - precision))));
+      Assert.That(module.FindGlobal(".lut.mbf")!.ExtendedValues, Is.EqualTo(oracle));
+    }
+    Assert.That(caller.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(expected ? 0 : 2));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction AddByteTransform(IrModule module, string name) {
     var x = new IrArgument(IrType.U8, 0, "x");
     var transform = module.AddFunction(new IrFunction(name, IrType.U8, [x]));
