@@ -191,22 +191,47 @@ public static class PackedLoopVectorization {
   // Match only the lane expressions implemented by the runtime. In particular, do not infer
   // a non-wrapping sum from the range of an already truncated result.
   private static (string Kernel, IrLoad Left, IrLoad Right)? MatchByteOperation(IrValue value) {
-    if (value is IrCast { Op: IrCastOp.Trunc } trunc)
-      value = trunc.Value;
-    if (value is not IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub } operation
-        || !operation.Type.IsInteger || operation.Type.Bits < 8)
-      return null;
-    if (operation.Op == IrBinaryOp.Add && HalfByteLoad(operation.Lhs) is { } halfLeft
-        && HalfByteLoad(operation.Rhs) is { } halfRight) {
+    IrValue lhs, rhs;
+    bool subtract;
+    if (value is IrCast { Op: IrCastOp.FPToUIRound or IrCastOp.FPToSIRound,
+          Value: IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } floating }) {
+      // PB promotes even BYTE +/- to floating point. The closing unsigned store keeps the
+      // low byte of an integer-valued result. Only recognize exact integer-to-float leaves:
+      // each is at most 255, so every intermediate sum/difference fits even binary32 exactly.
+      if (IntegerFloatLeaf(floating.Lhs) is not { } l || IntegerFloatLeaf(floating.Rhs) is not { } r)
+        return null;
+      (lhs, rhs, subtract) = (l, r, floating.Op == IrBinaryOp.FSub);
+    } else {
+      while (value is IrCast { Op: IrCastOp.Trunc, Type.Bits: >= 8 } trunc)
+        value = trunc.Value;
+      if (value is not IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub, Type: { IsInteger: true, Bits: >= 8 } } operation)
+        return null;
+      (lhs, rhs, subtract) = (operation.Lhs, operation.Rhs, operation.Op == IrBinaryOp.Sub);
+    }
+
+    if (!subtract && HalfByteLoad(lhs) is { } halfLeft && HalfByteLoad(rhs) is { } halfRight) {
       var leftRange = ValueRange.OfType(halfLeft.Type).Divide(ValueRange.Of(2));
       var rightRange = ValueRange.OfType(halfRight.Type).Divide(ValueRange.Of(2));
       var sum = leftRange.Add(rightRange);
       if (sum.Lo >= 0 && sum.Hi <= byte.MaxValue)
         return ("rt_packed8_half_add", halfLeft, halfRight);
     }
-    if (ByteLoad(operation.Lhs) is not { } left || ByteLoad(operation.Rhs) is not { } right)
+    if (ByteLoad(lhs) is not { } left || ByteLoad(rhs) is not { } right)
       return null;
-    return (operation.Op == IrBinaryOp.Add ? "rt_packed8_add_wide" : "rt_packed8_sub_wide", left, right);
+    return (subtract ? "rt_packed8_sub_wide" : "rt_packed8_add_wide", left, right);
+  }
+
+  private static IrValue? IntegerFloatLeaf(IrValue value) {
+    while (value is IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } resize)
+      value = resize.Value;
+    if (value is not IrCast { Op: IrCastOp.UIToFP or IrCastOp.SIToFP } conversion)
+      return null;
+    // SIToFP from an actual eight-bit value would interpret its high bit as a sign.
+    // Halves are at most 127 and may be interpreted either way.
+    if (conversion.Op == IrCastOp.SIToFP && conversion.Value.Type.Bits == 8
+        && HalfByteLoad(conversion.Value) is null)
+      return null;
+    return conversion.Value;
   }
 
   private static IrLoad? ByteLoad(IrValue value) {
