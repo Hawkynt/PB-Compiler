@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — total read-only byte tables are eliminated when all 256 entries are an exact constant, identity, AND-mask, OR-mask, XOR-mask or add-constant formula |
+| **Status** | ✅ Implemented — bounded byte/word tables and canonical initializer loops replaced by exact modular formulas under target cost and whole-object proofs |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LookupTableElimination.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `DataRepresentationOptimizationTests`, `LookupTableEliminationTests` |
+| **Verified by** | `DataRepresentationOptimizationTests`, `LookupTableEliminationTests`, `OptimizeAllDialectsTests`, `IrPassManagerTests` |
 | **Related** | [O0332](O0332-lookup-table-generation.md), [O0174](O0174-target-cost-models.md), [O0004](O0004-strength-reduction.md) |
 
 ## The idea
@@ -15,9 +15,9 @@ The reverse trade. Where a table's contents are a **simple function of the
 index**, recomputing can beat loading — and the table itself disappears from the
 image.
 
-## Implemented v1
+## Original v1 subset
 
-`LookupTableElimination` considers only read-only 256-byte objects whose every
+The original `LookupTableElimination` considered only read-only 256-byte objects whose every
 index is provably in the byte domain. It recognizes six exact total functions:
 constant, identity, `index AND mask`, `index OR mask`, `index XOR mask`, and
 wrapping `index + constant`.
@@ -45,7 +45,7 @@ For a byte-bounded `n`, the load can become `n` directly and the table vanishes.
 Likewise, a table containing `index AND &H5A` or `index OR &HA5` can become one
 bitwise IR operation and release the 256-byte object.
 
-## Completion specification (v2)
+## Implemented v2 — specification
 
 **Must:** Preserve exact fixed-width integer results at every eligible load; prove
 all references before mutating anything. Recognize constant, identity, masks,

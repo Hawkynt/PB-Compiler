@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -450,7 +450,7 @@ Conventions used on every page:
 | ⬜ | [O0330](O0330-library-call-recognition.md) | Library call recognition |
 | ⬜ | [O0331](O0331-bitset-substitution.md) | Bitset substitution |
 | ⬜ | [O0332](O0332-lookup-table-generation.md) | Lookup-table generation |
-| ⬜ | [O0333](O0333-lookup-table-elimination.md) | Lookup-table elimination |
+| ✅ | [O0333](O0333-lookup-table-elimination.md) | Lookup-table elimination |
 | ⬜ | [O0334](O0334-binary-search-recognition.md) | Binary-search recognition |
 | ⬜ | [O0335](O0335-perfect-hash-data.md) | Perfect-hash generation for static key sets |
 | ⬜ | [O0336](O0336-fsm-compilation.md) | Finite-state-machine compilation |
