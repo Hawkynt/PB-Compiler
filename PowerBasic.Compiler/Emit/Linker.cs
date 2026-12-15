@@ -121,7 +121,7 @@ public sealed class Linker {
         var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
         rewritten.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
       }
-      participating = rewritten;
+      participating = SteadyStateCodeClustering.Rewrite(rewritten, profile);
       bySensitive.Clear();
       byInsensitive.Clear();
       foreach (var unit in participating)

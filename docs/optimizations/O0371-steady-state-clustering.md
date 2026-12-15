@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Explicit phase-profile clustering over O0360-aware linked fragments |
+| **Source** | `Emit/SteadyStateCodeClustering.cs`, `Emit/PostLinkLayout.cs`, `Emit/Linker.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Emit/SteadyStateCodeClusteringTests.cs` |
 | **Stage** | Layout |
 | **Related** | [O0370](O0370-startup-code-clustering.md), [O0373](O0373-phase-aware-layout.md), [O0374](O0374-hot-page-packing.md) |
 
@@ -73,3 +75,22 @@ Microsoft's [profile-guided optimization documentation](https://learn.microsoft.
 describes grouping temporally related blocks into pages. This is original
 implementation from the repository's fragment contract and that design
 principle; no external implementation code or dependencies are imported.
+
+## Usage
+
+Supply phase-filtered observations using stable IDs from a baseline linked image:
+
+```csharp
+var profile = new PostLinkProfile { SteadyStatePageSize = 4096 };
+profile.AddSteadyStateBlockCount(new("Work", 1), 1000);
+profile.AddSteadyStateBlockCount(new("Work", 3), 1000);
+linker.UsePostLinkProfile(profile);
+```
+
+For address samples collected exclusively during steady state, call
+`PostLinkSampleAttribution.Attribute` on the baseline and transfer its
+`BlockCounts` to `AddSteadyStateBlockCount`. Leave the page size at zero for
+real-mode DOS. A nonzero size models code-image-relative pages, not an actual
+OS mapping or a measured page-fault rate. The implementation uses a single
+stable hot-first candidate and accepts it only on a strict global objective
+improvement; it is not an exhaustive layout search.
