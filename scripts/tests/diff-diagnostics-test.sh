@@ -73,6 +73,7 @@ printf 'NEVER_UPLOAD_COMPILER' > "$testRoot/oracle/PBC.EXE"
 printf "PRINT \"FIRST\"\n" > "$sandbox/tests/diff/FIRST.BAS"
 printf "PRINT \"MISSING\"\n" > "$sandbox/tests/diff/MISSING.BAS"
 printf "PRINT \"SECOND\"\n" > "$sandbox/tests/diff/SECOND.BAS"
+printf "PRINT \"MINMAX\"\n" > "$sandbox/tests/diff/MINMAX.BAS"
 status=0
 PATH="$testRoot/bin:$PATH" DOSBOX_EXE="$testRoot/bin/emulator" \
   PB35_DIR="$testRoot/oracle" PB_TOOLCHAIN_KEY='' RT=0 \
@@ -80,6 +81,8 @@ PATH="$testRoot/bin:$PATH" DOSBOX_EXE="$testRoot/bin/emulator" \
 [ "$status" -eq 1 ] || { echo "FAIL: expected failing harness status 1, got $status" >&2; exit 1; }
 grep -q 'PASS  pb35/SECOND' "$testRoot/harness.log"
 grep -q 'PASS  pb36/SECOND' "$testRoot/harness.log"
+grep -q 'PASS  pb35/MINMAX (optimized output identical to genuine pb35)' "$testRoot/harness.log"
+grep -q 'PASS  pb36/MINMAX (optimized output identical to genuine pb36)' "$testRoot/harness.log"
 for dialect in pb35 pb36; do
   mapfile -t captures < <(find "$sandbox/build/diff-failures" -path "*/$dialect/FIRST/oracle/DOSBOX.LOG")
   [ "${#captures[@]}" -eq 1 ] || { echo "FAIL: missing $dialect failure evidence" >&2; exit 1; }

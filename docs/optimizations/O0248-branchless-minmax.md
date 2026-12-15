@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial — scalar word/LONG carry-mask and CMOV selection, native P6 x87 FCMOV selection implemented; source spelling and oracle verification outstanding |
 | **Stage** | Emitter |
 | **Source** | [Instruction selector](../../PowerBasic.Compiler/Backend/InstructionSelector.Idioms.cs), [machine emitter](../../PowerBasic.Compiler/Backend/MachineEmitter.cs) |
-| **Tests** | [BranchlessMinMaxTests](../../PowerBasic.Compiler.Tests/Backend/BranchlessMinMaxTests.cs) |
+| **Tests** | [BranchlessMinMaxTests](../../PowerBasic.Compiler.Tests/Backend/BranchlessMinMaxTests.cs), [vintage oracle probe](../../tests/diff/MINMAX.BAS) |
 | **Related** | [O0108](O0108-branchless-select.md), [O0119](O0119-reduction-recognition.md), [O0257](O0257-vector-minmax.md) |
 | **Split from** | [O0108](O0108-branchless-select.md) |
 
@@ -121,4 +121,4 @@ PowerBASIC spells a relational case `CASE > b`; QuickBASIC also accepts `CASE IS
 The recognizer must preserve the dialect's parser semantics: in PowerBASIC `IS`
 is an identifier, not part of a relational case.
 
-The regression fixture covers target/optimization gates, INTEGER/LONG and SINGLE/DOUBLE selection, exact P6 encodings, intrinsic/IF/SELECT CASE/ternary spellings, and signed boundary pairs under DOSBox with both optimizer modes. The in-memory CPU executes the numbered INTEGER diamond in every advertised dialect and INTEGER/LONG intrinsic folds on a 486, comparing raw output between optimizer modes and checking independently calculated expected values. This fast-tier execution is distinct from the genuine vintage-compiler oracle; native P6 execution is not claimed.
+The regression fixture covers target/optimization gates, INTEGER/LONG and SINGLE/DOUBLE selection, exact P6 encodings, intrinsic/IF/SELECT CASE/ternary spellings, and signed boundary pairs under DOSBox with both optimizer modes. The in-memory CPU executes the numbered INTEGER diamond in every advertised dialect and INTEGER/LONG intrinsic folds on a 486, comparing raw output between optimizer modes and checking independently calculated expected values. This fast-tier execution is distinct from the genuine vintage-compiler oracle. `tests/diff/MINMAX.BAS` is run against each staged vintage dialect oracle by `scripts/run-diff-tests.sh`; the source is compiled explicitly with `--no-optimize` and `--optimize -OZF` in its original dialect, and both results are compared to the same oracle output. Toolchains for PB 2.0, 3.1 and 3.2 are not staged. Native P6 execution is not claimed.

@@ -270,9 +270,11 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     # --- our compiler: compile on host, run inside DOSBox -------------------
     cp "$t" "build/diff/$label/ours/T.BAS"
     rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
-    local flags=()
+    local flags=() modeFlags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
-    if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
+    # The shared min/max probe explicitly tests both optimizer modes, irrespective of dialect defaults.
+    [ "$name" = "MINMAX" ] && modeFlags=(--no-optimize)
+    if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "${modeFlags[@]}" "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
       echo "FAIL  $label/$name (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue
     fi
     {
@@ -302,6 +304,28 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "FAIL  $label/$name (output differs from genuine $label)"
       { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
       fail=1
+    fi
+
+    # O0248: run the very same source through the optimizing compiler too, under its original
+    # dialect (the round-trip lane below changes the dialect and does not replace this check).
+    if [ "$name" = "MINMAX" ]; then
+      local od="build/diff/$label/ours"
+      rm -f "$od/RESULT.TXT" "$od/T.EXE"
+      if ! $PBC_OURS ${flags[@]+"${flags[@]}"} --optimize -OZF "$od/T.BAS" -O "$od/T.EXE" > "$od/pbcout.txt" 2>&1; then
+        echo "FAIL  $label/$name (optimized compile)"; sed 's/^/      /' "$od/pbcout.txt"; fail=1; continue
+      fi
+      if ! run_dosbox "build/diff/$label/ours.conf" "$od" || [ ! -f "$od/RESULT.TXT" ]; then
+        echo "FAIL  $label/$name (optimized EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$label/$name/optimized" "$od" "build/diff/$label/ours.conf"
+        fail=1; continue
+      fi
+      if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") >/dev/null; then
+        echo "PASS  $label/$name (optimized output identical to genuine $label)"
+      else
+        echo "FAIL  $label/$name (optimized output differs from genuine $label)"
+        { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "$od/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
+        fail=1
+      fi
     fi
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
@@ -368,6 +392,8 @@ for dir in tests/diff/*/; do
   oracle="${!var:-tools/$dialect}"
   dtests=( "$dir"*.BAS "$dir"*.bas )
   [ ${#dtests[@]} -gt 0 ] || continue
+  # One portable source is shared across the staged dialect oracles, without duplicating fixtures.
+  [ -f tests/diff/MINMAX.BAS ] && dtests+=( tests/diff/MINMAX.BAS )
   if [ -f "$oracle/PBC.EXE" ] \
      || { [ -f "$dir/oracle.conf" ] && [ -d "$oracle" ]; } \
      || { [ -f "$dir/oracle.interpreter" ] && [ -d "$oracle" ] && [ -n "$(ls -A "$oracle" 2>/dev/null)" ]; }; then
