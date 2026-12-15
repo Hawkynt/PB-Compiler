@@ -870,6 +870,48 @@ public sealed class PlanarGraphicsDosBoxTests {
 
   [TestCase(false)]
   [TestCase(true)]
+  public void Screen_GivenTextColors_WhenPrintingAndScrolling_ThenPreservesPageAttributes(bool optimize) {
+    const string source = """
+      SCREEN 0,0,0,0
+      COLOR 7,0
+      CLS 0
+      PRINT "A";
+      SCREEN 0,0,1,0
+      COLOR 18,2
+      CLS 0
+      PRINT "B";
+      COLOR ,3
+      PRINT "C";
+      COLOR 4
+      PRINT "D";
+      VIEW PRINT 2 TO 3
+      LOCATE 3,1
+      PRINT "E"
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,SCREEN(1,1,1);SCREEN(1,2,1);SCREEN(1,3,1)
+      PRINT #1,SCREEN(2,1);SCREEN(2,1,1);SCREEN(3,1,1)
+      CLS 2
+      PRINT #1,SCREEN(2,1);SCREEN(2,1,1);SCREEN(1,1,1)
+      ON ERROR GOTO BadColor
+      COLOR 5,8
+      LOCATE 1,4
+      PRINT "F";
+      PRINT #1,e%;SCREEN(1,4,1)
+      SCREEN 0,0,0,0
+      PRINT #1,SCREEN(1,1);SCREEN(1,1,1)
+      CLOSE #1
+      END
+      BadColor:
+      e%=ERR
+      RESUME NEXT
+      """;
+    Assert.That(Run(source, optimize, Dialect.Qb45, console: true), Is.EqualTo(new[] {
+      162, 178, 52, 69, 52, 52, 32, 52, 162, 5, 52, 65, 7,
+    }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
   public void Screen_GivenSeparateTextPages_WhenPrintingAndClearing_ThenUsesActivePage(bool optimize) {
     const string source = """
       SCREEN 0,0,0,0
