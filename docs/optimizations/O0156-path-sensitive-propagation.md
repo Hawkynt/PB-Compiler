@@ -59,6 +59,16 @@ four forward blocks, 32 instructions per copy and a fixed expression-query
 budget; use the ordinary joined analysis outside those bounds. In particular,
 do not enumerate iterations or carry path-local facts across a back edge.
 
+**Must:** when a comparison has the same proven result on all retained paths,
+fold it directly via rangefold without cloning. Walk backwards through at most
+four complete predecessor contexts and sixteen blocks per context; retain the
+correlation of every selected phi edge across successive merges. If the context
+budget overflows or any context is undecided or disagrees, do not fold.
+At a loop/back-edge boundary, stop partitioning and use the widened shared
+interval state for the values entering the suffix. This avoids treating the
+first iteration as the only iteration, while allowing local diamonds within a
+loop to benefit from the same bounded analysis.
+
 **Could:** extend the domain to other pure integer expressions.
 
 **Won't:** enumerate arbitrary traces, speculate memory operations, or
@@ -73,6 +83,11 @@ introduce a new CFG cloning mechanism.
   can disappear after CFG cleanup without mixing the phi inputs.
 - Given an unknown incoming value, when only one context is decided, then
   the other retains the general guard.
+- Given successive diamonds, when every retained context proves the same
+  comparison, then rangefold replaces it without cloning; a fifth context or
+  disagreement keeps the original comparison.
+- Given a loop containing a local diamond, when its comparison is independent
+  of the widened loop-carried values, then rangefold can still decide it.
 - Given a cyclic entry, an unsupported expression, or a region beyond the
   budget, when the path query cannot prove a result, then it does not
   specialize that guard.
