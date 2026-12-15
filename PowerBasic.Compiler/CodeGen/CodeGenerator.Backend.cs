@@ -44,7 +44,7 @@ public sealed partial class CodeGenerator {
   private Backend.SelectionTarget SelectionTarget => new(
     Optimize: this.Optimize,
     OptimizeSpeed: this.OptimizeSpeed, OptimizeSize: this.OptimizeSize,
-    Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel);
+    Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel) { HasSse = this._rt.Target.HasSse };
 
   /// <summary>The module body compiled by the x86-16 back end, when the whole of it selects and allocates.</summary>
   private IrMachineFunction? _backendMain;
@@ -267,7 +267,8 @@ public sealed partial class CodeGenerator {
       recoverIntegerArithmetic: true,
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
-      packVideoStores: model.PackVideoStores);
+      packVideoStores: model.PackVideoStores,
+      minimumWordZeroFillBytes: this._rt.Target.HasSse ? this.SelectionCost?.NonTemporalStoreThresholdBytes : null);
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the

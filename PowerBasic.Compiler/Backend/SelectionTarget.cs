@@ -18,6 +18,9 @@ public readonly record struct SelectionTarget(
   int CpuLevel = 86,
   MachineTargetFamily TargetFamily = MachineTargetFamily.X86_16) {
 
+  /// <summary>Whether SSE instructions are explicitly available, independent of the integer floor.</summary>
+  public bool HasSse { get; init; }
+
   /// <summary>Whether 80186 instructions may be selected.</summary>
   public bool Cpu186OrLater => this.CpuLevel >= 186;
 

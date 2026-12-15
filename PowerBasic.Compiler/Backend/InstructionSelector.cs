@@ -3778,6 +3778,15 @@ public sealed partial class InstructionSelector {
     return prefixes;
   }
 
+  private bool CanStreamZeroMemset(IReadOnlyList<IrValue> args)
+    => this._target is { Optimize: true, OptimizeSpeed: true, OptimizeSize: false, HasSse: true,
+         TargetFamily: MachineTargetFamily.X86_16 }
+      && this._cost?.NonTemporalStoreThresholdBytes is { } threshold
+      && args is [var pointer, IrConstantInt { Type: { IsInteger: true, Bits: 8 }, Value: 0 },
+        IrConstantInt { Value: var bytes }, IrConstantInt { Type: { IsInteger: true, Bits: 1 }, Value: 0 }]
+      && bytes >= threshold && bytes <= ushort.MaxValue
+      && new IrPointerIdentityAnalysis().ContainsOwnedIntegerRange(pointer, 0, bytes);
+
   private bool SelectRuntimeCall(IrCall call, IrFunction callee, RuntimeAbi.Routine routine) {
     // an x87 answer arrives on the stack rather than in a named register, so it needs no Result
     if (!call.Type.IsVoid && routine.Result is null
@@ -3788,6 +3797,9 @@ public sealed partial class InstructionSelector {
     var args = call.Args.ToList();
     if (args.Count != routine.Args.Length)
       return this.Decline($"call: {callee.Name} arity disagrees with the runtime ABI table");
+
+    if (routine.Label == "rt_memset" && this.CanStreamZeroMemset(args))
+      routine = routine with { Label = "rt_memset_stream" };
 
     // PRINT #n: route the console routines at the file first. The select destroys the caller-saved
     // file, so it goes BEFORE the remaining arguments are moved into place

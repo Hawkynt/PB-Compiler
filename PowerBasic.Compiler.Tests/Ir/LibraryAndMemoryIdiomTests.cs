@@ -45,7 +45,7 @@ public sealed class LibraryAndMemoryIdiomTests {
     body.Append(new IrBr(latch));
     FinishLoop(header, latch, exit, counter, pre, trips);
 
-    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected ? 1 : 0));
+    Assert.That(LibraryCallRecognition.Run(module, 32768), Is.EqualTo(expected ? 1 : 0));
     if (expected) {
       var call = fn.AllInstructions.OfType<IrCall>().Single();
       Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo("llvm.memset.p0.i32"));

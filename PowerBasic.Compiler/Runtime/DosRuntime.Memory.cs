@@ -47,6 +47,19 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.DS);
     asm.Ret();
 
+    // The probe and faithful targets bind the streaming label at the ordinary entry without
+    // emitting extra bytes. Only an eligible native target gets the distinct RAM-only path.
+    asm.MarkLabel("rt_memset_stream");
+    if (this.EnableTargetOptimizations && this.Target.HasSse && this.NonTemporalStoreThresholdBytes is not null) {
+      asm.Push(Reg.ES);
+      asm.Mov(Reg.ES, Reg.BX);
+      this.EmitStreamingArrayZeroPrefix(asm);
+      asm.Rep();
+      asm.Stosb();
+      asm.Pop(Reg.ES);
+      asm.Ret();
+    }
+
     this.MemSet = asm.MarkLabel("rt_memset");
     asm.Push(Reg.ES);
     asm.Mov(Reg.ES, Reg.BX);
