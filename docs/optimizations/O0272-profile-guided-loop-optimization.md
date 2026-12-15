@@ -88,6 +88,16 @@ populations.
   Consider 64, 32 and 16 bytes on SSE2-or-later targets, and 8 only on MMX-only
   targets; no profile preserves the original widest-target decision. A smaller
   width selects a real width-specific DOS kernel with the same ABI and scalar tail.
+- **Must:** in the DOS SPEED pipeline, a sufficiently profiled variable-bound
+  packed loop may enter a packed kernel before the scalar unroller. Only
+  canonical signed 16-bit, unit-step loops with a nonnegative constant start,
+  invariant runtime limit, and provably affine in-range accesses to distinct
+  compiler-owned arrays (or identical in-place accesses) qualify. Emit runtime
+  lower and upper limit checks for the selected width and the proved capacity;
+  zero, short, oversized and potentially wrapping counts enter the original
+  scalar loop. The fast path passes the actual trip count to the existing
+  kernel, which executes the scalar tail, and merges the final counter.
+  Unknown legality never becomes a profile assumption.
 - **Must:** preserve the target's normal loop alignment policy when a trip
   profile is missing or sparse. With at least 32 samples, suppress alignment
   when fewer than 10% of invocations execute two or more iterations. Carry
@@ -121,7 +131,7 @@ a histogram whose total cannot fit in 64 bits is ignored by policy.
 ## Remaining work
 
 - Produce completed-invocation histograms with target-runtime instrumentation and CLI profile loading ([O0268](O0268-profile-collection.md)); the IR recording and persistence API already accepts them.
-- Extend the packed-loop matcher to runtime bounds with a proof of count/array safety; the existing packed kernels already handle scalar tails and the new width policy selects real kernels for statically legal loops ([O0129](O0129-unroll-factor-cost-model.md)).
+
 
 ## Reference behaviour
 
