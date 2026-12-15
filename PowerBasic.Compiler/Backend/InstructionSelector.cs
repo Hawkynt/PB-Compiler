@@ -225,7 +225,9 @@ public sealed partial class InstructionSelector {
 
     var mblocks = new Dictionary<string, MBlock>();
     foreach (var block in SelectionOrder(fn)) {
-      var mblock = new MBlock(block.Label);
+      var mblock = new MBlock(block.Label) {
+        SuppressLoopAlignment = Ir.Passes.ProfileGuidedLoopOptimization.SuppressLoopAlignment(block),
+      };
       this._function.Blocks.Add(mblock);
       this._current = mblock;
       var folded = FoldedCompare(block);
