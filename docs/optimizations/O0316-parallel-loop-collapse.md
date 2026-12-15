@@ -39,3 +39,34 @@ NEXT
 - The index arithmetic must not cost more than the scheduling gains — which for
   non-power-of-two extents means a divide per iteration unless
   [O0056](O0056-reciprocal-division.md) is available.
+
+## Implementation contract
+
+- **Must:** with the existing hosted parallel opt-in, recognize perfect two-level
+  rectangular constant counted nests whose individual counts are below O0311's
+  floor but whose product reaches it. Schedule the product through the existing
+  guarded runtime ABI, retaining the original sequential nest.
+- **Must:** reuse the O0122 two-counter affine memory proof; reject unknown
+  aliasing, overlapping writes, calls, trapping instructions, unsupported
+  captures, irregular control flow and wrapping counter arithmetic.
+- **Must:** reconstruct each counter from its own signed start and step and
+  preserve observable final counters (including the usual mem2reg inner carrier).
+  Decline unsupported escaping values or exit phis rather than speculate.
+- **Should:** use cheap power-of-two index decomposition; for other extents
+  compute the quotient once and derive the remainder from it.
+- **Could:** extend to deeper nests, more general dependence proofs and a
+  target-specific profitability model later.
+- **Won't:** enable threads on native targets, change the runtime ABI or add
+  dependencies.
+
+Given independent short rectangular loops, when their combined trip count
+reaches the runtime floor, then the parallel branch schedules each logical
+iteration once and the false branch still executes the original nest.
+Given overlapping writes or insufficient work, when the pass runs, then it
+leaves the nest alone. Given live final counters, both paths must expose the
+same final values.
+
+Reference: [OpenMP 5.2, collapse](https://openmp.org/spec-html/5.2/openmpsu30.html)
+and [loop iteration spaces](https://openmp.org/spec-html/5.2/openmpsu29.html).
+The logical iteration-space semantics are used as specification material;
+no external implementation code is copied.
