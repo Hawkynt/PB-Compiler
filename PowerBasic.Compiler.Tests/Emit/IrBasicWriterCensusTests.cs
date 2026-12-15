@@ -167,7 +167,9 @@ public sealed class IrBasicWriterCensusTests {
     // deferred interpreter genuinely never reads - and that line survives into the IR as a call the
     // writer renders and pb35 then rejects. The material is right now and the round trip is the gap.
     "basica/DIFF01.BAS",
+    "basica/LOOPPEEL.BAS",
     "gw/DIFF01.BAS",
+    "gw/LOOPPEEL.BAS",
     "gw/MBFSGN.BAS",
     "pb21/DIFF01.BAS",
     "pb21/DIFF02.BAS",
@@ -258,6 +260,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/HELLO.BAS",
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
+    "pb36/LOOPPEEL.BAS",
     "pb36/NARROW.BAS",
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
@@ -271,6 +274,7 @@ public sealed class IrBasicWriterCensusTests {
     "qb40/DIFF02.BAS",
     "qb45/DIFF02.BAS",
     "qbasic/DIFF01.BAS",
+    "qbasic/LOOPPEEL.BAS",
     "tb10/DIFF01.BAS",
     "tb11/DIFF01.BAS",
   ];
