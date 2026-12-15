@@ -170,7 +170,8 @@ public sealed partial class LinearScanAllocator {
         function.Adopt(candidate);
         return plain;
       }
-      if (!AdvanceSpiller(candidate, ref progress, target.Cpu386OrLater && target.TargetFamily == MachineTargetFamily.X86_16))
+      if (!AdvanceSpiller(candidate, ref progress,
+          target.Cpu386OrLater && target.TargetFamily == MachineTargetFamily.X86_16))
         return null;
       ++rounds;
     }
@@ -256,6 +257,10 @@ public sealed partial class LinearScanAllocator {
   private static readonly Func<X86MachineFunction, bool>[] _spillerMoves =
     [Spiller.RematerializeOne, Spiller.SpillOne, Spiller.SplitCrossingOne, Spiller.SplitPressureOne];
 
+  private static readonly Func<X86MachineFunction, bool>[] _callSplittingMoves =
+    [Spiller.RematerializeOne, Spiller.SplitCallRegionsOne, Spiller.SpillOne,
+      Spiller.SplitCrossingOne, Spiller.SplitPressureOne];
+
   /// <summary>
   /// Applies the first spiller move that gets the function measurably closer to an allocation, and
   /// answers whether one did. This is where the loop is made to TERMINATE.
@@ -293,10 +298,6 @@ public sealed partial class LinearScanAllocator {
   /// nothing simply never applies.
   /// </para>
   /// </summary>
-  private static readonly Func<X86MachineFunction, bool>[] _callSplittingMoves =
-    [Spiller.RematerializeOne, Spiller.SplitCallRegionsOne, Spiller.SpillOne,
-      Spiller.SplitCrossingOne, Spiller.SplitPressureOne];
-
   private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress,
       bool splitCalls = false) {
     foreach (var move in splitCalls ? _callSplittingMoves : _spillerMoves) {
