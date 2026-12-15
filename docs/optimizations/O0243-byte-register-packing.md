@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented |
 | **Source** | [`LinearScanAllocator.cs`](../../PowerBasic.Compiler/Backend/LinearScanAllocator.cs) |
-| **Tests** | [`O0243ByteRegisterPackingTests`](../../PowerBasic.Compiler.Tests/Backend/O0243ByteRegisterPackingTests.cs) |
+| **Tests** | [`O0243ByteRegisterPackingTests`](../../PowerBasic.Compiler.Tests/Backend/O0243ByteRegisterPackingTests.cs), [`O0243.BAS`](../../tests/diff/O0243.BAS) |
 | **Stage** | Register allocation |
 | **Related** | [O0058](O0058-386-register-allocation.md), [O0091](O0091-partial-register-hazards.md), [O0174](O0174-target-cost-models.md) |
 | **Split from** | [O0058](O0058-386-register-allocation.md) |
@@ -50,8 +50,7 @@ with optimization disabled. Reserve the containing word until both lanes
 expire. Never share with a word/dword value, an address, a mixed-width view,
 or a prologue argument (which is loaded as a word). Require an explicit
 argument-load plan so the legacy implicit prologue cannot name a high lane.
-Retain the existing
-whole-register clobber, pinned-operand and in-flight reservations; additionally
+Retain the existing whole-register clobber, pinned-operand and in-flight reservations; additionally
 exclude named physical uses at the endpoints of a packed interval. Do not
 pack in functions containing inline assembly.
 
