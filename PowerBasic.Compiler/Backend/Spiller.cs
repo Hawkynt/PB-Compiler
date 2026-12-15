@@ -580,6 +580,78 @@ internal static class Spiller {
   }
 
   /// <summary>
+  /// A local single-definition range can keep its register on each side of one call. The private
+  /// frame cell is needed only between the last pre-call use and the first post-call use.
+  /// Multiple definitions, control-flow edges and additional clobbers use the general spiller.
+  /// </summary>
+  internal static bool SplitLocalCallOne(X86MachineFunction function) {
+    if (function.Blocks is not [var block] || block.Successors.Count != 0
+        || block.Instructions.Any(i => i.Opcode == MOpcode.InlineAsm))
+      return false;
+    var instructions = block.Instructions;
+    foreach (var interval in LivenessAnalysis.Compute(function)) {
+      var id = interval.VirtualId;
+      if (function.MovedValues.Contains(id) || function.ArgumentLoads.Any(a => a.VirtualId == id)
+          || !TryFindDefinitions(function, id, out var definitions, out var target)
+          || definitions is not [var definition])
+        continue;
+      var from = instructions.IndexOf(definition);
+      if (from != interval.Start || definition.Condition is not null || interval.End <= from)
+        continue;
+      var call = -1;
+      var before = -1;
+      var after = -1;
+      var afterUses = 0;
+      var safe = true;
+      for (var i = from; i <= interval.End; ++i) {
+        var instruction = instructions[i];
+        if (instruction.Opcode is MOpcode.Call or MOpcode.CallFar) {
+          if (call >= 0 || Mentions(instruction, id) || instruction.Condition is not null
+              || instruction.Clobbers.Count == 0) {
+            safe = false;
+            break;
+          }
+          call = i;
+        } else if (instruction.Clobbers.Count > 0 || instruction.IsTerminator) {
+          safe = false;
+          break;
+        } else if (i != from && Mentions(instruction, id)) {
+          if (call < 0)
+            before = i;
+          else {
+            if (after < 0)
+              after = i;
+            ++afterUses;
+          }
+        }
+      }
+      if (!safe || call < 0 || before < 0 || afterUses < 2)
+        continue;
+      SplitLocalCall(function, block, target, before, after, interval.End);
+      return true;
+    }
+    return false;
+  }
+
+  private static void SplitLocalCall(X86MachineFunction function, MBlock block, MReg target,
+      int before, int after, int end) {
+    var instructions = block.Instructions;
+    var fresh = MReg.Virtual(function.VirtualRegisterCount++, target.Size);
+    var slot = function.StackSlots.Count;
+    function.StackSlots.Add(StorageBytes(target.Size));
+    var cell = new MOperand.StackSlot(slot, target.Size);
+    for (var i = after; i <= end; ++i)
+      if (Mentions(instructions[i], target.VirtualId))
+        instructions[i] = ReplaceMentions(instructions[i], target.VirtualId, fresh);
+    instructions.Insert(after, Reload(fresh, cell, WithPendingStaging(block, after, [])));
+    instructions.Insert(before + 1, new MInstr(MOpcode.Mov, [cell, new MOperand.Register(target)],
+      new MInstrEffect([], [1], false, false, false, true)));
+    // Both halves are settled for the progress measure; the old id survives on the pre-call side.
+    function.MovedValues.Add(target.VirtualId);
+    function.MovedValues.Add(fresh.VirtualId);
+  }
+
+  /// <summary>
   /// Splits a range caught across a full-register clobber. That is the pressure this target creates all
   /// by itself - one <c>CALL</c> destroys every allocatable register - and the fresh ranges a split
   /// leaves usually no longer cross the call.
