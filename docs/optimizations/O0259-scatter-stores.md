@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (AVX-512 only) |
+| **Status** | ✅ Implemented (AVX-512F, native x86 LONG stores) |
 | **Stage** | Emitter |
+| **Source** | `Ir/Analysis/ScatterLoopAnalysis.cs`, `Backend/X86Native/X86NativeCompiler.Function.cs`, `Backend/X86Native/X86Assembler.cs` |
+| **Tests** | `PowerBasic.Compiler.Tests/Backend/ScatterStoresTests.cs` |
 | **Related** | [O0151](O0151-gather-scatter.md), [O0172](O0172-loop-dependence-analysis.md) |
 | **Split from** | [O0151](O0151-gather-scatter.md) |
 
@@ -12,7 +14,7 @@
 The write counterpart of a gather: one instruction stores N lanes to N
 independent addresses, vectorizing loops that write through an index array.
 
-## Applies to
+## Conceptual example (scalar INTEGER form)
 
 ```basic
 DIM i%, idx%(0 TO 999), src%(0 TO 999), dst%(0 TO 999)
@@ -43,7 +45,7 @@ NEXT
   A read-only preflight proves every index in range and strictly increasing (hence lane-disjoint)
   before any vector store. Unknown, repeated or non-monotone indices use the unchanged scalar loop.
 - **Should:** amortize setup and preflight over at least two 16-lane vectors; reuse the original
-  loop for its remainder and observable final counter.
+  loop for its remainder and observable final counter, including strength-reduced byte-offset phis.
 - **Could:** extend the proof to non-monotone permutations, 64-bit values and better target-specific costs.
 - **Won't:** introduce an EVEX instruction into a DOS image, widen an INTEGER store into a DWORD
   store, or bypass a bounds/error check. No new dependencies.
