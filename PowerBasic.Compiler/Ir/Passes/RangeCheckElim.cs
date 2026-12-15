@@ -66,12 +66,53 @@ public static class RangeCheckElim {
         if (!cmp.HasNoUsers && ranges.Decide(cmp, block) is { } outcome)
           decided.Add((cmp, outcome));
 
+    var backedges = DecideBackedges(fn, analyses);
     foreach (var (cmp, outcome) in decided)
       cmp.ReplaceAllUsesWith(IrBuilder.ConstBool(outcome));
 
+    var changes = decided.Count;
+    foreach (var (branch, outcome) in backedges) {
+      if (branch.Condition is IrConstantInt)
+        continue; // already folded at the definition
+      branch.SetOperand(0, IrBuilder.ConstBool(outcome));
+      ++changes;
+    }
+
     // Replacing condition uses leaves CFG topology unchanged, but invalidates value-derived range facts.
-    return decided.Count == 0
+    return changes == 0
       ? IrPassResult.Unchanged
-      : IrPassResult.ChangedPreservingSets(decided.Count, IrAnalysisSets.Cfg);
+      : IrPassResult.ChangedPreservingSets(changes, IrAnalysisSets.Cfg);
+  }
+
+  /// <summary>
+  /// Decide a latch's use of a comparison under loop-entry facts, even if its definition lies
+  /// outside the loop. Never replace other uses with a fact that holds only inside the loop.
+  /// </summary>
+  private static Dictionary<IrCondBr, bool> DecideBackedges(IrFunction fn, IrAnalysisManager analyses) {
+    var decided = new Dictionary<IrCondBr, bool>();
+    // Indirect entries can bypass the guard on which a program-point proof depends.
+    if (fn.AddressTakenBlocks().Any() || analyses.Get(IrAnalyses.Dominators) is not { } dom)
+      return decided;
+
+    IrValueFacts? facts = null;
+    foreach (var loop in analyses.Get(IrAnalyses.Loops).Loops)
+      foreach (var latch in loop.Latches) {
+        if (latch.Terminator is not IrCondBr { Condition: IrCmp { Parent: { } definition } cmp } branch
+            || ReferenceEquals(branch.IfTrue, branch.IfFalse) || decided.ContainsKey(branch))
+          continue;
+        // A pre-loop comparison is stable throughout this natural loop. For a comparison
+        // computed inside it, use only facts at its actual definition (never a later iteration).
+        if (loop.Contains(definition) && !ReferenceEquals(definition, loop.Header)
+            && !ReferenceEquals(definition, latch))
+          continue;
+        if (!loop.Contains(definition) && !dom.Dominates(definition, loop.Header))
+          continue;
+
+        var point = ReferenceEquals(definition, latch) ? latch : loop.Header;
+        facts ??= analyses.Get(IrAnalyses.Facts);
+        if (facts.Decide(cmp, point) is { } outcome)
+          decided.Add(branch, outcome);
+      }
+    return decided;
   }
 }
