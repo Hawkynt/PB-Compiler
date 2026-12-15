@@ -31,7 +31,7 @@ public sealed class TaskGraphExtractionTests {
     if (dependence == "recursive")
       b.Call(IrType.Void, right);
     if (dependence == "trap")
-      b.Store(b.Emit(new IrBinary(IrBinaryOp.SDiv, inputB, zero)), second);
+      b.Store(b.SDiv(inputB, zero), second);
     if (dependence == "handler")
       right.HasErrorHandler = true;
     a.Ret();
