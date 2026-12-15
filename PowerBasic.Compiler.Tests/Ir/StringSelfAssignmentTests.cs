@@ -94,6 +94,63 @@ public sealed class StringSelfAssignmentTests {
     });
   }
 
+  [TestCase(true)]
+  [TestCase(false)]
+  public void GivenIdenticalByRefCell_WhenElided_ThenItsOriginalOwnerAndReturnRemain(bool hasRelease) {
+    var (function, entry, _) = BuildAssignment(hasRelease, false);
+
+    Assert.That(StringSelfAssignment.Run(function), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(entry.Instructions, Has.Count.EqualTo(1));
+      Assert.That(entry.Terminator, Is.TypeOf<IrRet>());
+      Assert.That(StringSelfAssignment.Run(function), Is.Zero);
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void GivenInterveningObservation_WhenOptimized_ThenTheOwnershipSequenceRemains() {
+    var (function, entry, store) = BuildAssignment(true, true);
+    var instructions = entry.Instructions.ToArray();
+
+    Assert.That(StringSelfAssignment.Run(function), Is.Zero);
+    Assert.Multiple(() => {
+      Assert.That(entry.Instructions, Is.EqualTo(instructions));
+      Assert.That(store.Parent, Is.SameAs(entry));
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  [TestCase(true, false)]
+  [TestCase(false, true)]
+  public void GivenOpaqueControlFlow_WhenOptimized_ThenTheOwnershipSequenceRemains(bool handler, bool asm) {
+    var (function, entry, _) = BuildAssignment(true, false);
+    function.HasErrorHandler = handler;
+    function.HasInlineAsm = asm;
+    var instructions = entry.Instructions.ToArray();
+
+    Assert.That(StringSelfAssignment.Run(function), Is.Zero);
+    Assert.That(entry.Instructions, Is.EqualTo(instructions));
+  }
+
+  private static (IrFunction Function, IrBasicBlock Entry, IrStore Store) BuildAssignment(
+      bool hasRelease, bool observe) {
+    var slot = new IrArgument(IrType.Ptr, 0, "slot");
+    var function = new IrFunction("test", IrType.Void, [slot]);
+    var entry = function.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var dup = new IrFunction("rt_str_dup", IrType.Ptr, [new IrArgument(IrType.Ptr, 0)]);
+    var free = new IrFunction("rt_str_free", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
+    var copy = builder.Call(IrType.Ptr, dup, builder.Load(IrType.Ptr, slot));
+    if (observe)
+      builder.Call(IrType.Void, new IrFunction("observe", IrType.Void, [new IrArgument(IrType.Ptr, 0)]), slot);
+    if (hasRelease)
+      builder.Call(IrType.Void, free, builder.Load(IrType.Ptr, slot));
+    var store = entry.Append(new IrStore(copy, slot));
+    builder.Ret();
+    return (function, entry, store);
+  }
+
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
@@ -111,12 +168,15 @@ public sealed class StringSelfAssignmentTests {
       100 S$ = "new"
       110 PRINT T$
       120 PRINT S$
-      130 END
+      130 S$ = CHR$(0) + "x"
+      140 S$ = S$
+      150 IF LEN(S$) = 2 THEN PRINT "nul"
+      160 END
       """;
     var faithful = Execute(source, dialect, false);
     var optimized = Execute(source, dialect, true);
     Assert.Multiple(() => {
-      Assert.That(faithful.Replace("\r\n", "\n").TrimEnd(), Is.EqualTo("empty\nhello\nhello\nnew"));
+      Assert.That(faithful.Replace("\r\n", "\n").TrimEnd(), Is.EqualTo("empty\nhello\nhello\nnew\nnul"));
       Assert.That(optimized, Is.EqualTo(faithful));
     });
   }
