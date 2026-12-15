@@ -23,6 +23,9 @@ public sealed class Linker {
   private PostLinkProfile? _postLinkProfile;
   private bool _crtSupportPulled;
 
+  /// <summary>Optional page geometry for O0374; null retains ordinary DOS code layout.</summary>
+  public PostLinkPageModel? PostLinkPageModel { get; set; }
+
   public void AddUnit(PbuFile unit) => this._mandatoryUnits.Add(unit);
   public void AddLibrary(PblFile library) => this._libraries.Add(library);
 
@@ -121,6 +124,8 @@ public sealed class Linker {
         var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
         rewritten.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
       }
+      if (this.PostLinkPageModel is { } pageModel)
+        HotPagePacking.Run(rewritten, profile, pageModel);
       participating = rewritten;
       bySensitive.Clear();
       byInsensitive.Clear();
