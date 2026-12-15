@@ -174,7 +174,7 @@ public static class BitsetSubstitution {
       IrValue narrowed = store.Value.Type == packed.ValueType
         ? store.Value
         : store.Value.Type.Bits == packed.ValueType.Bits
-          ? block.InsertBefore(new IrCast(IrCastOp.Bitcast, store.Value, packed.ValueType), store)
+          ? block.InsertBefore(new IrCast(IrCastOp.BitCast, store.Value, packed.ValueType), store)
           : block.InsertBefore(new IrCast(IrCastOp.Trunc, store.Value, packed.ValueType), store);
       var selected = block.InsertBefore(new IrBinary(IrBinaryOp.And, narrowed, mask), store);
       value = block.InsertBefore(new IrBinary(IrBinaryOp.Or, cleared, selected), store);
@@ -201,12 +201,12 @@ public static class BitsetSubstitution {
       );
     }
 
-    var byteIndex = block.InsertBefore(new IrBinary(IrBinaryOp.LShr, index, new IrConstantInt(index.Type, shift)), anchor);
+    var wordIndex = block.InsertBefore(new IrBinary(IrBinaryOp.LShr, index, new IrConstantInt(index.Type, shift)), anchor);
     var bitIndex = block.InsertBefore(new IrBinary(IrBinaryOp.And, index, new IrConstantInt(index.Type, width - 1)), anchor);
     var wideMask = block.InsertBefore(new IrBinary(IrBinaryOp.Shl, new IrConstantInt(index.Type, 1), bitIndex), anchor);
     IrValue mask = index.Type.Bits == width
       ? wideMask
       : block.InsertBefore(new IrCast(IrCastOp.Trunc, wideMask, packed.ValueType), anchor);
-    return (block.InsertBefore(new IrGep(packed, byteIndex, packed.ValueType), anchor), mask);
+    return (block.InsertBefore(new IrGep(packed, wordIndex, packed.ValueType), anchor), mask);
   }
 }
