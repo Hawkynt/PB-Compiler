@@ -32,12 +32,13 @@ NEXT
 
 ## Implemented slice
 
-The IR pass recognizes two-level unit-step rectangular nests and computes exact
-bounded distance vectors for equal-stride accesses. It clips each diagonal to
+The IR pass recognizes two-level rectangular nests with constant signed steps and computes exact
+bounded distance vectors for affine accesses. It clips each diagonal to
 the original rectangle, reconstructs the original coordinates and preserves
 live-out FOR counters. Only ordinary in-bounds loads and stores on compiler-owned
 objects are accepted. The proof is capped at 4096 outer iterations, 16 access
-sites and 16 bytes per access; unsupported shapes are left unchanged.
+sites, 16 bytes per access and a bounded analysis work budget; unsupported
+shapes are left unchanged.
 
 The pass accepts integer division by a proven positive constant; potentially
 trapping division or remainder is still rejected.
@@ -56,11 +57,13 @@ trapping division or remainder is still rejected.
 
 ## Specification — wavefront schedule
 
-**Must:** For a perfect, nonempty rectangular nest of two signed unit-step
+**Must:** For a perfect, nonempty rectangular nest of two signed constant-step
 counted loops, normalize the coordinates to zero-based iteration numbers
 `x, y`. Prove every loop-carried memory dependence before changing order.
 Use affine byte addresses (including access widths), distinct owned objects,
-and exact bounded distance vectors for equal-stride accesses. An unknown
+and exact bounded distance vectors for equal and unequal strides. The latter
+may use a work-bounded enumeration of source rows, sink rows and source columns;
+solve the remaining affine equation exactly rather than assume independence. An unknown
 address, possible overflow, side effect, or unresolved dependence declines.
 For each lexicographically forward distance `(dx,dy)`, choose the smallest positive integer `f` such that `f*dx+dy > 0` for
 all cross-iteration conflicts. Require at least one original inner-carried
@@ -69,7 +72,8 @@ or any generated counter or bound could overflow.
 
 Execute `s = 0 .. f*(N-1)+M-1` and
 `x = max(0,ceil((s-(M-1))/f)) .. min(N-1,floor(s/f))`;
-reconstruct the original counters from `x` and `y = s-f*x`.
+reconstruct the original counters as `start + step*index` from `x` and
+`y = s-f*x`; require the intermediate products to fit their signed type.
 The final wave is `f*(N-1)+M-1`; the exclusive test uses one more. This visits each point exactly once
 and makes each wavefront independent. Preserve the final source counters
 and all same-iteration instruction order. Reject any unproved counter or
@@ -79,8 +83,7 @@ address range, escaping body SSA value, or noncanonical control flow.
 O0122; run in the middle-end loop optimization phase. Test both direct IR
 and lowered BASIC with live-out counters and observable output.
 
-**Could:** generalize non-unit strides and unequal-stride
-dependence equations as O0172 grows.
+**Could:** extend the work budget with symbolic MIV solvers and support richer CFGs.
 
 **Won't:** promise SIMD generation for the transformed triangular loop or
 speculate about unknown aliasing.
@@ -99,8 +102,8 @@ speculate about unknown aliasing.
 
 ### Reference
 
-Wolf and Lam, *A Loop Transformation Theory and an Algorithm to Maximize
-Parallelism* (1991), and the wavefront construction described in
+Wolf and Lam, [*A Loop Transformation Theory and an Algorithm to Maximize
+Parallelism* (1991)](https://suif.stanford.edu/papers/wolf91b.pdf), and the wavefront construction described in
 [Tiling Nussinov's RNA folding loop nest with a space-time approach](https://pmc.ncbi.nlm.nih.gov/articles/PMC6480484/).
 The mathematical schedule is independently implemented for this IR; no
 external implementation code is reused.
