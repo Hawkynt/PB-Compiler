@@ -148,7 +148,12 @@ public static class PackedLoopVectorization {
     foreach (var instruction in body.Instructions) {
       if (ReferenceEquals(instruction, store) || instruction is IrBr)
         continue;
-      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp))
+      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp or IrSelect))
+        return null;
+      if (packed.RequiresProof && instruction is
+          (IrBinary { Op: not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl
+            or IrBinaryOp.AShr or IrBinaryOp.Xor) }
+           or IrCast { Op: not (IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc) }))
         return null;
       // nothing computed in the loop may be read after it
       if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, counter)))
@@ -157,25 +162,25 @@ public static class PackedLoopVectorization {
     if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
         || left.Type is not { IsInteger: true, Bits: 16 } || right.Type is not { IsInteger: true, Bits: 16 })
       return null;
-    Element? Address(IrValue pointer) => packed.IsComparison
+    Element? Address(IrValue pointer) => packed.RequiresProof
       ? ProvenElementAt(pointer, counter, start, trip) : ElementAt(pointer, counter, start);
     if (Address(store.Pointer) is not { } c
         || Address(left.Pointer) is not { } a
         || Address(right.Pointer) is not { } b
-        || packed.IsComparison && (left.IsDeviceRead || right.IsDeviceRead))
+        || packed.RequiresProof && (left.IsDeviceRead || right.IsDeviceRead))
       return null;
     // the counter itself may be read after the loop, and nothing else from the header
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
 
     // A shifted overlap would observe earlier stores in the original loop.
-    if (packed.IsComparison && (OverlapsShifted(c, a, trip) || OverlapsShifted(c, b, trip)))
+    if (packed.RequiresProof && (OverlapsShifted(c, a, trip) || OverlapsShifted(c, b, trip)))
       return null;
 
     return new(preheader, [body], exit, counter, trip, last + 1, packed.Kernel, c, a, b);
   }
 
-  /// <summary>Recognizes a signed-word min/max diamond whose arms only store the compared lanes.</summary>
+  /// <summary>Recognizes a signed-word min/max or in-place absolute-value diamond.</summary>
   private static Loop? MatchConditional(IrFunction function, IrBasicBlock header) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp bound } branch
         || header.Instructions is not [IrPhi counter, IrCmp, IrCondBr]
@@ -185,22 +190,23 @@ public static class PackedLoopVectorization {
         || bound.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt))
       return null;
     var body = branch.IfTrue;
-    if (body.Terminator is not IrCondBr { Condition: IrCmp comparison } choice
-        || comparison.Pred is not (IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle)
-        || comparison.Lhs is not IrLoad { Type: { IsInteger: true, Bits: 16 } } left
-        || comparison.Rhs is not IrLoad { Type: { IsInteger: true, Bits: 16 } } right
-        || choice.IfTrue.Terminator is not IrBr trueJump
-        || choice.IfFalse.Terminator is not IrBr falseJump
-        || !ReferenceEquals(trueJump.Target, falseJump.Target))
+    if (body.Terminator is not IrCondBr choice
+        || SourceComparison(choice.Condition) is not { } comparison
+        || choice.IfTrue.Terminator is not IrBr trueJump)
+      return null;
+    var latch = trueJump.Target;
+    var falseArm = ReferenceEquals(choice.IfFalse, latch) ? null : choice.IfFalse;
+    if (falseArm is not null && (falseArm.Terminator is not IrBr falseJump
+        || !ReferenceEquals(falseJump.Target, latch)))
       return null;
 
-    var latch = trueJump.Target;
-    var bodies = new[] { body, choice.IfTrue, choice.IfFalse, latch };
-    var blocks = new[] { header, body, choice.IfTrue, choice.IfFalse, latch };
+    IrBasicBlock[] bodies = falseArm is null ? [body, choice.IfTrue, latch]
+      : [body, choice.IfTrue, falseArm, latch];
+    IrBasicBlock[] blocks = [header, .. bodies];
     if (blocks.Distinct().Count() != blocks.Length || blocks.Contains(branch.IfFalse)
         || blocks.Any(function.AddressTakenBlocks().Contains)
         || body.Predecessors.Count() != 1 || choice.IfTrue.Predecessors.Count() != 1
-        || choice.IfFalse.Predecessors.Count() != 1 || latch.Predecessors.Count() != 2
+        || falseArm is not null && falseArm.Predecessors.Count() != 1 || latch.Predecessors.Count() != 2
         || latch.Instructions is not [IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } next,
           IrBr back] || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(back.Target, header))
       return null;
@@ -217,51 +223,73 @@ public static class PackedLoopVectorization {
     if (start < short.MinValue || last >= short.MaxValue || trip <= 0 || trip > short.MaxValue)
       return null;
 
-    if (!ConditionalElements(bodies, counter, start, trip, comparison, left, right, out var elements))
+    if (ConditionalElements(bodies, counter, start, trip, choice, comparison, falseArm) is not { } elements
+        || bound.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
     var (kernel, c, a, b) = elements;
-    if (bound.Users.Any(user => !ReferenceEquals(user, branch)))
-      return null;
     return new(preheader, bodies, branch.IfFalse, counter, trip, last + 1, kernel, c, a, b);
   }
 
-  private static bool ConditionalElements(IrBasicBlock[] bodies, IrPhi counter, long start, long trip,
-      IrCmp comparison, IrLoad left, IrLoad right, out (string Kernel, Element C, Element A, Element B) elements) {
-    elements = default;
-    if (bodies[1].Instructions.OfType<IrStore>().ToList() is not [var onTrue]
-        || bodies[2].Instructions.OfType<IrStore>().ToList() is not [var onFalse]
-        || onTrue.Value is not IrLoad trueValue || onFalse.Value is not IrLoad falseValue)
-      return false;
-    Element? At(IrValue pointer) => ProvenElementAt(pointer, counter, start, trip);
-    if (At(left.Pointer) is not { } a || At(right.Pointer) is not { } b
-        || At(onTrue.Pointer) is not { } c || At(onFalse.Pointer) != c
-        || At(trueValue.Pointer) is not { } t || At(falseValue.Pointer) is not { } f
-        || !(t == a && f == b || t == b && f == a)
-        || OverlapsShifted(c, a, trip) || OverlapsShifted(c, b, trip))
-      return false;
+  private static IrCmp? SourceComparison(IrValue value) => value switch {
+    IrCmp { Pred: IrCmpPred.Ne, Lhs: IrCast { Op: IrCastOp.SExt, Value: IrCmp inner },
+      Rhs: IrConstantInt { Value: 0 } } => inner,
+    IrCmp direct => direct,
+    _ => null,
+  };
 
+  private sealed record ConditionalOperation(string Kernel, Element C, Element A, Element B);
+
+  private static ConditionalOperation? ConditionalElements(IrBasicBlock[] bodies, IrPhi counter, long start, long trip,
+      IrCondBr choice, IrCmp comparison, IrBasicBlock? falseArm) {
+    if (choice.IfTrue.Instructions.OfType<IrStore>().ToList() is not [var onTrue]
+        || comparison.Lhs is not IrLoad { Type: { IsInteger: true, Bits: 16 } } left)
+      return null;
+    Element? At(IrValue pointer) => ProvenElementAt(pointer, counter, start, trip);
+    if (At(left.Pointer) is not { } a || At(onTrue.Pointer) is not { } c)
+      return null;
+    var falseStores = falseArm?.Instructions.OfType<IrStore>().ToList() ?? [];
+    var onFalse = falseStores.Count == 1 ? falseStores[0] : null;
+    ConditionalOperation? operation = null;
+    if (falseStores.Count == 0 && comparison is { Pred: IrCmpPred.Slt, Rhs: IrConstantInt { Value: 0 } }
+        && onTrue.Value is IrBinary { Op: IrBinaryOp.Sub, Lhs: IrConstantInt { Value: 0 }, Rhs: IrLoad negative }
+        && c == a && At(negative.Pointer) == a)
+      operation = new("rt_packed16_abs", c, a, a);
+    else if (onFalse is not null && comparison.Rhs is IrLoad right
+        && At(right.Pointer) is { } b && At(onFalse.Pointer) == c
+        && onTrue.Value is IrLoad trueValue && onFalse.Value is IrLoad falseValue
+        && At(trueValue.Pointer) is { } t && At(falseValue.Pointer) is { } f
+        && (t == a && f == b || t == b && f == a)
+        && comparison.Pred is IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle) {
+      var greater = comparison.Pred is IrCmpPred.Sgt or IrCmpPred.Sge;
+      operation = new(greater == (t == a) ? "rt_packed16_max" : "rt_packed16_min", c, a, b);
+    }
+    if (operation is null || OverlapsShifted(c, a, trip) || OverlapsShifted(c, operation.B, trip))
+      return null;
+    return IsPureConditional(bodies, counter, choice, comparison, onTrue, onFalse, operation, At) ? operation : null;
+  }
+
+  private static bool IsPureConditional(IrBasicBlock[] bodies, IrPhi counter, IrCondBr choice, IrCmp comparison,
+      IrStore onTrue, IrStore? onFalse, ConditionalOperation operation, Func<IrValue, Element?> at) {
     foreach (var instruction in bodies.SelectMany(block => block.Instructions)) {
       if (instruction is IrBr or IrCondBr)
         continue;
       if (instruction is IrStore store) {
-        if (!ReferenceEquals(store, onTrue) && !ReferenceEquals(store, onFalse))
+        if (!ReferenceEquals(store, onTrue) && !ReferenceEquals(store, onFalse)
+            || store.Value.Type is not { IsInteger: true, Bits: 16 })
           return false;
         continue;
       }
       if (instruction is IrLoad load) {
         if (load.IsDeviceRead || load.Type is not { IsInteger: true, Bits: 16 }
-            || At(load.Pointer) is not { } location || location != a && location != b)
+            || at(load.Pointer) is not { } location || location != operation.A && location != operation.B)
           return false;
       } else if (instruction is not (IrGep or IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc }
           or IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl })
-          && !ReferenceEquals(instruction, comparison))
+          && !ReferenceEquals(instruction, comparison) && !ReferenceEquals(instruction, choice.Condition))
         return false;
       if (instruction.Users.Any(user => !bodies.Contains(user.Parent!) && !ReferenceEquals(user, counter)))
         return false;
     }
-
-    var greater = comparison.Pred is IrCmpPred.Sgt or IrCmpPred.Sge;
-    elements = (greater == (t == a) ? "rt_packed16_max" : "rt_packed16_min", c, a, b);
     return true;
   }
 
@@ -382,9 +410,22 @@ public static class PackedLoopVectorization {
     return true;
   }
 
-  private sealed record PackedOperation(string Kernel, IrValue Left, IrValue Right, bool IsComparison);
+  private sealed record PackedOperation(string Kernel, IrValue Left, IrValue Right, bool RequiresProof);
 
   private static PackedOperation? MatchOperation(IrValue value) {
+    if (value is IrBinary { Op: IrBinaryOp.Sub, Lhs: IrBinary { Op: IrBinaryOp.Xor } inverted,
+          Rhs: IrBinary { Op: IrBinaryOp.AShr, Rhs: IrConstantInt { Value: 15 } } mask }
+        && (ReferenceEquals(inverted.Lhs, mask) && ReferenceEquals(inverted.Rhs, mask.Lhs)
+            || ReferenceEquals(inverted.Rhs, mask) && ReferenceEquals(inverted.Lhs, mask.Lhs)))
+      return new("rt_packed16_abs", mask.Lhs, mask.Lhs, true);
+    if (value is IrSelect select && SourceComparison(select.Condition) is { } condition
+        && condition.Pred is IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle
+        && (ReferenceEquals(select.IfTrue, condition.Lhs) && ReferenceEquals(select.IfFalse, condition.Rhs)
+            || ReferenceEquals(select.IfTrue, condition.Rhs) && ReferenceEquals(select.IfFalse, condition.Lhs))) {
+      var greater = condition.Pred is IrCmpPred.Sgt or IrCmpPred.Sge;
+      return new(greater == ReferenceEquals(select.IfTrue, condition.Lhs) ? "rt_packed16_max" : "rt_packed16_min",
+        condition.Lhs, condition.Rhs, true);
+    }
     if (value is IrBinary binary && KernelFor(binary.Op) is { } arithmetic)
       return new(arithmetic, binary.Lhs, binary.Rhs, false);
     // BASIC sign-extends the one-bit result: every true word is FFFF, not 0001.

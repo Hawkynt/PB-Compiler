@@ -50,6 +50,27 @@ public sealed partial class DosRuntime {
     this.EmitPackedKernel(asm, "rt_packed16_max", 0xEE, a => EmitScalarMinMax(a, true), width);
   }
 
+  private void EmitPacked16Abs(Assembler asm) {
+    var width = Math.Min(16, this.Target.PackedIntegerWidthBytes);
+    this.EmitPackedKernel(asm, "rt_packed16_abs", 0, EmitScalarAbs, width);
+  }
+
+  private static void EmitScalarAbs(Assembler asm) {
+    var done = asm.DefineLabel();
+    asm.Or(Reg.AX, Reg.AX);
+    asm.Jge(done);
+    asm.Neg(Reg.AX);
+    asm.MarkLabel(done);
+  }
+
+  private static void EmitVectorAbs(Assembler asm, Reg vector, Reg mask) {
+    // All-ones where x < 0, then (x XOR mask) - mask, including wrapping -32768.
+    asm.EmitPacked(0xEF, mask, mask);
+    asm.EmitPacked(0x65, mask, vector);
+    asm.EmitPacked(0xEF, vector, mask);
+    asm.EmitPacked(0xF9, vector, mask);
+  }
+
   private static void EmitScalarMinMax(Assembler asm, bool maximum) {
     var done = asm.DefineLabel();
     asm.Cmp(Reg.AX, Mem.Word(Reg.SI));
@@ -153,7 +174,9 @@ public sealed partial class DosRuntime {
           break;
         case 16:
           asm.Movdqu(vector, Mem.At(Reg.BX));
-          if (packed is 0x75 or 0x65 or 0xEA or 0xEE) {
+          if (packed == 0)
+            EmitVectorAbs(asm, vector, Reg.XMM1);
+          else if (packed is 0x75 or 0x65 or 0xEA or 0xEE) {
             // Legacy SSE2 arithmetic memory operands require alignment; BASIC arrays need not be aligned.
             asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
             asm.EmitPacked(packed, vector, Reg.XMM1);
@@ -163,7 +186,9 @@ public sealed partial class DosRuntime {
           break;
         default:
           asm.Movq(vector, Mem.At(Reg.BX));
-          if (packed is 0xEA or 0xEE)
+          if (packed == 0)
+            EmitVectorAbs(asm, vector, Reg.MM1);
+          else if (packed is 0xEA or 0xEE)
             EmitMmxMinMax(asm, packed == 0xEE);
           else
             asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
