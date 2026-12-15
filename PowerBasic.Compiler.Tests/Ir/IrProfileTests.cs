@@ -111,4 +111,43 @@ public sealed class IrProfileTests {
 
     Assert.That(action, Throws.TypeOf<InvalidDataException>());
   }
+
+  [Test]
+  public void LoopTrips_GivenMergedRuns_ThenZeroAndLongTripsSurvivePersistence() {
+    var function = new IrFunction("main", IrType.Void);
+    var header = function.CreateBlock("header");
+    var first = new IrProfile();
+    var second = new IrProfile();
+    first.RecordLoopTrips(header, 0, 3);
+    first.RecordLoopTrips(header, 12, 4);
+    second.RecordLoopTrips(header, 12, 5);
+    first.Merge(second);
+    using var stream = new MemoryStream();
+    first.Save(stream);
+    stream.Position = 0;
+    var loaded = IrProfile.Load(stream);
+    Assert.That(loaded.TryGetLoopTrips(header, out var histogram), Is.True);
+    Assert.That(histogram.Histogram[0], Is.EqualTo(3));
+    Assert.That(histogram.Histogram[12], Is.EqualTo(9));
+    Assert.That(histogram.TotalSamples, Is.EqualTo(12));
+  }
+
+  [Test]
+  public void LoopTrips_GivenUnrepresentableTotal_ThenItIsUnknown() {
+    var function = new IrFunction("main", IrType.Void);
+    var header = function.CreateBlock("header");
+    var profile = new IrProfile();
+    profile.RecordLoopTrips(header, 0, ulong.MaxValue);
+    profile.RecordLoopTrips(header, 1, 1);
+    Assert.That(profile.TryGetLoopTrips(header, out _), Is.False);
+  }
+
+  [Test]
+  public void LoopTrips_GivenLegacyProfile_ThenTheHistogramIsUnknown() {
+    using var stream = new MemoryStream(Encoding.UTF8.GetBytes(
+      "{\"format\":\"pb-ir-profile\",\"version\":1,\"blocks\":[],\"edges\":[],\"calls\":[]}"));
+    var function = new IrFunction("main", IrType.Void);
+    var header = function.CreateBlock("header");
+    Assert.That(IrProfile.Load(stream).TryGetLoopTrips(header, out _), Is.False);
+  }
 }
