@@ -203,7 +203,7 @@ public sealed class MInstr(MOpcode opcode, IReadOnlyList<MOperand> operands, MIn
   public IReadOnlyList<MOperand> Operands { get; } = operands;
   public MInstrEffect Effect { get; } = effect;
 
-  /// <summary>The condition for a <see cref="MOpcode.Jcc"/> or <see cref="MOpcode.Cmovcc"/>.</summary>
+  /// <summary>The condition for a <see cref="MOpcode.Jcc"/> or a conditional move.</summary>
   public Condition? Condition { get; } = condition;
 
   /// <summary>Physical registers this instruction destroys (a CALL's caller-saved set); a value live across it must avoid them.</summary>
@@ -232,7 +232,7 @@ public readonly record struct MInstrEffect(
 /// <summary>The x86-16 opcodes the selector targets; each maps to an <see cref="Assembler"/> method at emission.</summary>
 public enum MOpcode {
   Mov, Xchg, Lea,
-  Cmovcc,
+  Cmovcc, Fcmovcc,
   Add, Sub, And, Or, Xor, Cmp, Test,
   /// <summary>The carry-chain halves of baseline 32-bit add/subtract over a LONG register pair.</summary>
   Adc, Sbb,
@@ -368,7 +368,7 @@ public static class MOpcodes {
     or MOpcode.Fcompp or MOpcode.FstswAx
     or MOpcode.Fsqrt or MOpcode.Fabs or MOpcode.Fchs
     or MOpcode.Fsin or MOpcode.Fcos or MOpcode.Fptan or MOpcode.Fpatan or MOpcode.Fyl2x
-    or MOpcode.Fxch or MOpcode.FstpSt0 or MOpcode.FldSt
+    or MOpcode.Fxch or MOpcode.FstpSt0 or MOpcode.FldSt or MOpcode.Fcmovcc
     or MOpcode.Fld1 or MOpcode.Fldln2 or MOpcode.Fldlg2 or MOpcode.Fldl2e or MOpcode.Fldl2t;
 }
 

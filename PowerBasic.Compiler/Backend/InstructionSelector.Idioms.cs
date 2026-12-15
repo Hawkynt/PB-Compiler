@@ -150,16 +150,24 @@ public sealed partial class InstructionSelector {
   /// Jcc, MOV instead of CMP, MOV -1, Jcc, XOR, TEST, Jcc, MOV.
   /// </summary>
   private IrCmp? FlagSelectCompare(IrSelect select) {
-    if (!select.Type.IsInteger
-        || select.Condition is not IrCmp { Users.Count: 1 } compare
-        || !ReferenceEquals(compare.Parent, select.Parent)
-        || !compare.Lhs.Type.IsInteger || compare.Lhs.Type.Bits != select.Type.Bits
-        || MapPredicate(compare.Pred) is null)
+    if (select.Condition is not IrCmp { Users.Count: 1 } compare
+        || !ReferenceEquals(compare.Parent, select.Parent))
       return null;
-    if (select.Type.Bits != 16
-        && (select.Type.Bits != 32 || !this.UsesNativeDwordRegisters
-            || !this.CanSelectBranchlessMinMax(select, compare)))
-      return null;
+    if (select.Type.IsIeeeFloat) {
+      if (!this._target.Cpu686OrLater || !this._target.HardwareX87
+          || this._cost?.PreferBranchless(4, sideEffectFree: true) != true
+          || compare.Pred is not (IrCmpPred.Foge or IrCmpPred.Fole or IrCmpPred.Fogt or IrCmpPred.Folt)
+          || !HasMinMaxArms(select, compare))
+        return null;
+    } else {
+      if (!select.Type.IsInteger || !compare.Lhs.Type.IsInteger
+          || compare.Lhs.Type.Bits != select.Type.Bits || MapPredicate(compare.Pred) is null)
+        return null;
+      if (select.Type.Bits != 16
+          && (select.Type.Bits != 32 || !this.UsesNativeDwordRegisters
+              || !this.CanSelectBranchlessMinMax(select, compare)))
+        return null;
+    }
     var between = select.Parent!.Instructions
       .SkipWhile(instruction => !ReferenceEquals(instruction, compare)).Skip(1)
       .TakeWhile(instruction => !ReferenceEquals(instruction, select));
@@ -200,9 +208,11 @@ public sealed partial class InstructionSelector {
        && IsCanonicalMinMax(select, compare);
 
   private static bool IsCanonicalMinMax(IrSelect select, IrCmp compare)
-    => OrEqual(compare.Pred) is not null
-       && ((SameValue(compare.Lhs, select.IfTrue) && SameValue(compare.Rhs, select.IfFalse))
-           || (SameValue(compare.Rhs, select.IfTrue) && SameValue(compare.Lhs, select.IfFalse)));
+    => OrEqual(compare.Pred) is not null && HasMinMaxArms(select, compare);
+
+  private static bool HasMinMaxArms(IrSelect select, IrCmp compare)
+    => (SameValue(compare.Lhs, select.IfTrue) && SameValue(compare.Rhs, select.IfFalse))
+       || (SameValue(compare.Rhs, select.IfTrue) && SameValue(compare.Lhs, select.IfFalse));
 
   /// <summary>
   /// Both arms already exist as SSA values. Use the same canonical comparison as the branching

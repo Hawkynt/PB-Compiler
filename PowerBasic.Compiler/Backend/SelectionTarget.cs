@@ -9,6 +9,7 @@ namespace PowerBasic.Compiler.Backend;
 /// <param name="OptimizeSpeed">whether speed is preferred</param>
 /// <param name="OptimizeSize">whether size is preferred</param>
 /// <param name="Cost">optional target instruction cost model</param>
+/// <param name="HardwareX87">whether native x87 conditional moves are available rather than software emulation</param>
 /// <param name="CpuLevel">normalized x86 generation: 86, 186, 286, 386, 486, 586 or 686</param>
 public readonly record struct SelectionTarget(
   bool Optimize = false,
@@ -16,7 +17,8 @@ public readonly record struct SelectionTarget(
   bool OptimizeSize = false,
   CodeGen.TargetCost? Cost = null,
   int CpuLevel = 86,
-  MachineTargetFamily TargetFamily = MachineTargetFamily.X86_16) {
+  MachineTargetFamily TargetFamily = MachineTargetFamily.X86_16,
+  bool HardwareX87 = true) {
 
   /// <summary>Whether 80186 instructions may be selected.</summary>
   public bool Cpu186OrLater => this.CpuLevel >= 186;

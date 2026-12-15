@@ -589,6 +589,7 @@ public sealed class MachineEmitter {
       case MOpcode.Fyl2x: asm.Fyl2x(); break;
       case MOpcode.Fxch: asm.Fxch(); break;
       case MOpcode.FstpSt0: asm.Fstp(St.St0); break;
+      case MOpcode.Fcmovcc: asm.Fcmovcc(instr.Condition!.Value, St.St1); break;
       case MOpcode.Fld1: asm.Fld1(); break;
       case MOpcode.Fldln2: asm.Fldln2(); break;
       case MOpcode.Fldlg2: asm.Fldlg2(); break;

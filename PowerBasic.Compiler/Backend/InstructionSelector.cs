@@ -2820,6 +2820,18 @@ public sealed partial class InstructionSelector {
       : (sel.IfTrue, sel.IfFalse);
     if (!this.TryFloatOperand(whenTrue, out var ifTrue) || !this.TryFloatOperand(whenFalse, out var ifFalse))
       return false;
+    if (this._flagSelects.TryGetValue(sel, out var compare)) {
+      if (this.EmitFloatCompareFlags(compare) is not { } cc)
+        return false;
+      // Preserve the predicate and operand order, including ties and the existing unordered behavior.
+      this.EmitX87(MOpcode.Fld, ifTrue, reads: true);
+      this.EmitX87(MOpcode.Fld, ifFalse, reads: true);
+      this._current.Instructions.Add(new MInstr(MOpcode.Fcmovcc, [],
+        new MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, WritesMemory: false), cc));
+      this.EmitX87(MOpcode.Fstp, this.FloatCell(sel), reads: false);
+      this._current.Instructions.Add(new MInstr(MOpcode.FstpSt0, [], MInstrEffect.None));
+      return true;
+    }
     if (!this.TryOperand(sel.Condition, out var cond))
       return false;
     if (cond is not MOperand.Register) {
