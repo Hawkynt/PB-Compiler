@@ -4,6 +4,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// Loop unrolling in SSA IR.
 ///
 /// <para>
+/// O0130 selects a scalar version for short runtime loops before entering the O0063 prologue.
 /// O0007 fully unrolls the narrow counted-loop shape emitted for <c>FOR i = a TO b [STEP c]</c>
 /// when its trip count is a small compile-time constant. O0063 handles the complementary unit-stride
 /// case whose trip count is only known at run time: it keeps the original loop as a prologue bounded
@@ -253,9 +254,13 @@ public static class LoopUnroll {
           if (user.Parent is { } where && !bodyBlocks.Contains(where) && !ReferenceEquals(where, header))
             return null;
 
-    // the loop keeps its own body as the prologue and gains _RUNTIME_FACTOR copies on top
+    // The prologue, scalar fallback and grouped copies must all fit the growth budget.
+    var addressTaken = fn.AddressTakenBlocks();
+    if (addressTaken.Contains(header) || bodyBlocks.Any(addressTaken.Contains)
+        || counter.Type is not { IsInteger: true, Bits: >= 8 })
+      return null;
     var size = bodyBlocks.Sum(b => b.Instructions.Count);
-    if ((_RUNTIME_FACTOR + 1) * size > _MAX_INSTRUCTIONS)
+    if ((_RUNTIME_FACTOR + 2) * size > _MAX_INSTRUCTIONS)
       return null;
 
     return new(header, bodyBlocks, latch, preheader, exit, phis, counter, test, init, limit, ascending);
@@ -413,22 +418,38 @@ public static class LoopUnroll {
     var isSourceCondition = loop.Test.IsSourceCondition;
     var stem = UniqueStem(fn);
     var guard = fn.CreateBlock($"{stem}.guard");
+    var dispatch = fn.CreateBlock($"{stem}.dispatch");
     var setup = fn.CreateBlock($"{stem}.setup");
     var main = fn.CreateBlock($"{stem}.main");
     var merge = fn.CreateBlock($"{stem}.exit");
 
     // the guard is the original entry test, so a loop that never ran still never runs
     var guardTest = guard.Append(new IrCmp(pred, loop.Init, loop.Limit) { IsSourceCondition = isSourceCondition });
-    guard.Append(new IrCondBr(guardTest, setup, merge));
+    guard.Append(new IrCondBr(guardTest, dispatch, merge));
+
+    // Keep an untouched scalar version for counts smaller than one group. Clone before
+    // changing the original header to the remainder test.
+    var scalar = IrCloner.Clone(fn, [loop.Header, .. loop.Body],
+      new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance), $"{stem}.scalar.", out var scalarValues);
+    var scalarHeader = scalar[loop.Header];
+    foreach (var phi in scalarHeader.Phis)
+      phi.RenameIncomingBlock(loop.Preheader, dispatch);
+    ((IrCondBr)scalarHeader.Terminator!).IfFalse = merge;
 
     // For a unit stride the exact finite trip count is distance + 1, and computing it in the
     // counter's own width is intentional rather than sloppy: wrap is modulo 2^bits and 2^bits is
     // divisible by four, so the low two bits are the mathematical trip count modulo four even at the
     // signed edge. The prologue therefore stops at init + step * (trips MOD 4), which an equality
     // test reaches exactly - a relational one could be fooled by the same wrap.
-    var distance = setup.Append(new IrBinary(IrBinaryOp.Sub,
+    var distance = dispatch.Append(new IrBinary(IrBinaryOp.Sub,
       loop.Ascending ? loop.Limit : loop.Init,
       loop.Ascending ? loop.Init : loop.Limit));
+    // After a successful entry comparison the unsigned distance is exact, even if the
+    // signed subtraction crossed zero. Comparing distance rather than distance + 1 also
+    // avoids overflow for the full-width range.
+    var longEnough = dispatch.Append(new IrCmp(IrCmpPred.Uge, distance,
+      new IrConstantInt(loop.Counter.Type, _RUNTIME_FACTOR - 1)));
+    dispatch.Append(new IrCondBr(longEnough, setup, scalarHeader));
     var trips = setup.Append(new IrBinary(IrBinaryOp.Add, distance, new IrConstantInt(loop.Counter.Type, 1)));
     var remainder = setup.Append(new IrBinary(IrBinaryOp.And, trips, new IrConstantInt(loop.Counter.Type, 3)));
     var prologueEnd = setup.Append(new IrBinary(
@@ -487,6 +508,7 @@ public static class LoopUnroll {
     foreach (var phi in loop.Phis) {
       var merged = merge.AppendPhi(new IrPhi(phi.Type));
       merged.AddIncoming(entry[phi], guard);
+      merged.AddIncoming((IrPhi)scalarValues[phi], scalarHeader);
       merged.AddIncoming(mainPhis[phi], main);
       exitState[phi] = merged;
     }
