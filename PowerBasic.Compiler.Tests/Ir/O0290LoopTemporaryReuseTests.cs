@@ -263,6 +263,94 @@ public sealed class O0290LoopTemporaryReuseTests {
     });
   }
 
+  [TestCase(true, false, 1)]
+  [TestCase(false, false, 0)]
+  [TestCase(true, true, 0)]
+  public void Run_GivenPointerElements_ThenOnlyWholeElementWritesEstablishCoverage(
+      bool overwrite, bool mixedByteAccess, int expected) {
+    var function = new IrFunction("f", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
+    var allocate = new IrFunction("rt_arr_alloc_ptr", IrType.FarPtr, [new IrArgument(IrType.I32, 0)]);
+    var free = new IrFunction("rt_arr_free_ptr", IrType.Void,
+      [new IrArgument(IrType.FarPtr, 0), new IrArgument(IrType.I32, 1)]);
+    var preheader = function.CreateBlock("preheader");
+    var header = function.CreateBlock("header");
+    var body = function.CreateBlock("body");
+    var exit = function.CreateBlock("exit");
+    new IrBuilder(preheader).Br(header);
+    var bh = new IrBuilder(header);
+    var counter = header.AppendPhi(new IrPhi(IrType.I32));
+    counter.AddIncoming(IrBuilder.ConstI32(1), preheader);
+    bh.CondBr(bh.Cmp(IrCmpPred.Sle, counter, IrBuilder.ConstI32(4)), body, exit);
+    var bb = new IrBuilder(body);
+    var allocation = bb.Call(IrType.FarPtr, allocate, IrBuilder.ConstI32(2));
+    var element = bb.Gep(allocation, IrBuilder.ConstI32(1), IrType.Ptr);
+    if (overwrite)
+      bb.Store(function.Parameters[0], element);
+    if (mixedByteAccess)
+      bb.Store(new IrConstantInt(IrType.I8, 1), allocation);
+    bb.Load(IrType.Ptr, element);
+    var release = bb.Call(IrType.Void, free, allocation, IrBuilder.ConstI32(2));
+    var next = bb.Add(counter, IrBuilder.ConstI32(1));
+    bb.Br(header);
+    counter.AddIncoming(next, body);
+    new IrBuilder(exit).Ret();
+
+    Assert.Multiple(() => {
+      Assert.That(LoopTemporaryReuse.Run(function), Is.EqualTo(expected));
+      Assert.That(allocation.Parent, Is.SameAs(expected == 1 ? preheader : body));
+      Assert.That(release.Parent, Is.SameAs(expected == 1 ? exit : body));
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenConditionalFill_ThenSkippedPathRetainsCapacity(bool changingLength) {
+    var module = new IrModule("test");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void));
+    var make = module.AddFunction(new IrFunction("rt_str_string", IrType.Ptr,
+      [new IrArgument(IrType.I32, 0), new IrArgument(IrType.I32, 1)]));
+    var print = module.AddFunction(new IrFunction("rt_print_strvar", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0)]));
+    var preheader = function.CreateBlock("preheader");
+    var header = function.CreateBlock("header");
+    var entry = function.CreateBlock("entry");
+    var fill = function.CreateBlock("fill");
+    var latch = function.CreateBlock("latch");
+    var exit = function.CreateBlock("exit");
+    new IrBuilder(preheader).Br(header);
+    var bh = new IrBuilder(header);
+    var counter = header.AppendPhi(new IrPhi(IrType.I32));
+    counter.AddIncoming(IrBuilder.ConstI32(1), preheader);
+    bh.CondBr(bh.Cmp(IrCmpPred.Sle, counter, IrBuilder.ConstI32(4)), entry, exit);
+    var be = new IrBuilder(entry);
+    be.CondBr(be.Cmp(IrCmpPred.Sgt, counter, IrBuilder.ConstI32(2)), fill, latch);
+    var bf = new IrBuilder(fill);
+    var allocation = bf.Call(IrType.Ptr, make,
+      changingLength ? counter : IrBuilder.ConstI32(3), IrBuilder.ConstI32(88));
+    bf.Call(IrType.Void, print, allocation);
+    bf.Br(latch);
+    var bl = new IrBuilder(latch);
+    var next = bl.Add(counter, IrBuilder.ConstI32(1));
+    bl.Br(header);
+    counter.AddIncoming(next, latch);
+    new IrBuilder(exit).Ret();
+
+    Assert.That(LoopTemporaryReuse.Run(function), Is.EqualTo(1));
+    var reuse = fill.Instructions.OfType<IrCall>().First();
+    var capacity = (IrPhi)reuse.GetOperand(1);
+    var joined = (IrPhi)capacity.IncomingFrom(latch)!;
+    Assert.Multiple(() => {
+      Assert.That(preheader.Instructions.OfType<IrCall>(), Is.Empty);
+      Assert.That(capacity.IncomingFrom(preheader), Is.InstanceOf<IrNullPtr>());
+      Assert.That(joined.IncomingFrom(entry), Is.SameAs(capacity));
+      Assert.That(joined.IncomingFrom(fill), Is.SameAs(reuse));
+      Assert.That(exit.Instructions.OfType<IrCall>().Single().GetOperand(1), Is.SameAs(capacity));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+      Assert.That(LoopTemporaryReuse.Run(function), Is.Zero);
+    });
+  }
+
   private static Fixture BuildLoop(bool readBeforeWrite, bool escape, int allocationBytes, IrType readType,
       IrType? storedType = null, bool splitLifetime = false) {
     storedType ??= readType;
