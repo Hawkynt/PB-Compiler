@@ -12,7 +12,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// FUNCTION to disappear without pretending every call is harmless.
 /// </para>
 /// <para>
-/// The summary is deliberately coarse: memory reads, memory definitions and whether an unused call
+/// The memory summary is deliberately coarse: reads, definitions and whether an unused call
 /// may be discarded. Those are derived from the shared operation-effect contract and propagated to
 /// callers by fixpoint. Anything it cannot see through remains maximally conservative: an unmodeled
 /// external declaration, an indirect call, an armed error handler or inline assembly. The checked
@@ -34,6 +34,9 @@ public sealed class FunctionSummaries {
   public readonly record struct Summary(bool ReadsMemory, bool WritesMemory, bool CanDiscard) {
     /// <summary>True when the body neither reads nor writes modeled memory.</summary>
     public bool IsPure => !this.ReadsMemory && !this.WritesMemory;
+
+    /// <summary>True only when normal return is proven independently of memory purity.</summary>
+    public bool AlwaysReturns { get; init; }
   }
 
   /// <summary>
@@ -54,9 +57,33 @@ public sealed class FunctionSummaries {
 
   /// <summary>The summary for a function - maximally impure for anything not in the module.</summary>
   public Summary For(IrFunction function)
-    => this._summaries.TryGetValue(function, out var summary)
+  {
+    ArgumentNullException.ThrowIfNull(function);
+    return this._summaries.TryGetValue(function, out var summary)
       ? summary
       : FromEffects(IrEffectSummary.UnknownExternal);
+  }
+
+  /// <summary>Possible effects through a formal pointer, independent of effects on other memory.</summary>
+  public readonly record struct ParameterSummary(bool ReadsMemory, bool WritesMemory, bool MayEscape);
+
+  private readonly Dictionary<IrArgument, ParameterSummary> _parameters = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<IrFunction, IrConstantInt> _constantReturns = new(ReferenceEqualityComparer.Instance);
+
+  /// <summary>Returns conservative facts for an unknown or unsupported formal parameter.</summary>
+  public ParameterSummary ForParameter(IrFunction function, int index) {
+    ArgumentNullException.ThrowIfNull(function);
+    ArgumentOutOfRangeException.ThrowIfNegative(index);
+    ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, function.Parameters.Count);
+    return this._parameters.TryGetValue(function.Parameters[index], out var summary)
+      ? summary : new(true, true, true);
+  }
+
+  /// <summary>A literal integer common to every explicit return, or null when unknown.</summary>
+  public IrConstantInt? ConstantIntegerReturn(IrFunction function) {
+    ArgumentNullException.ThrowIfNull(function);
+    return this._constantReturns.GetValueOrDefault(function);
+  }
 
   /// <summary>Computes summaries for every function in <paramref name="module"/>.</summary>
   public static FunctionSummaries Compute(IrModule module) {
@@ -74,7 +101,7 @@ public sealed class FunctionSummaries {
         ? FromEffects(IrEffects.ForCall(function))
         : function.HasErrorHandler || function.HasInlineAsm
           ? FromEffects(IrEffectSummary.UnknownExternal)
-          : new(false, false, true);             // optimistic: only ever made worse below
+          : new(false, false, !function.NoInline); // optimistic effects, not termination
     }
 
     for (var changed = true; changed;) {
@@ -98,7 +125,124 @@ public sealed class FunctionSummaries {
         changed = true;
       }
     }
+    result.ProveReturns(module, callGraph);
+    result.RecordLocalFacts(module);
     return result;
+  }
+
+  // A separate least fixpoint: a cycle is not evidence that a call returns.
+  private void ProveReturns(IrModule module, IrCallGraph graph) {
+    var candidates = new HashSet<IrFunction>(ReferenceEqualityComparer.Instance);
+    foreach (var function in module.Functions) {
+      if (function.IsDeclaration) {
+        if (IrEffects.ForCall(function).CanCse)
+          this._summaries[function] = this.For(function) with { AlwaysReturns = true };
+      } else if (HasReturningCfg(function) && !graph.HasIndirectCallsFrom(function)
+                 && function.AllInstructions.All(i => i is IrCall { Callee: IrFunction }
+                   || (IrEffects.ForInstruction(i).Effects & (IrEffectKind.MayTrap | IrEffectKind.MayThrow
+                     | IrEffectKind.MayBlock | IrEffectKind.MaySynchronize)) == 0)) {
+        candidates.Add(function);
+      }
+    }
+
+    for (var changed = true; changed;) {
+      changed = false;
+      foreach (var function in candidates.ToArray()) {
+        if (!graph.DirectCalleesOf(function).All(callee => this.For(callee).AlwaysReturns))
+          continue;
+        this._summaries[function] = this.For(function) with { AlwaysReturns = true };
+        candidates.Remove(function);
+        changed = true;
+      }
+    }
+
+    foreach (var function in module.Functions)
+      if (!this.For(function).AlwaysReturns)
+        this._summaries[function] = this.For(function) with { CanDiscard = false };
+  }
+
+  private static bool HasReturningCfg(IrFunction function) {
+    if (function.HasErrorHandler || function.HasInlineAsm)
+      return false;
+    // Reverse topological elimination: all successors must themselves lead to a return.
+    var remaining = new Dictionary<IrBasicBlock, int>(ReferenceEqualityComparer.Instance);
+    var predecessors = new Dictionary<IrBasicBlock, List<IrBasicBlock>>(ReferenceEqualityComparer.Instance);
+    foreach (var block in function.Blocks)
+      predecessors.Add(block, []);
+    var ready = new Queue<IrBasicBlock>();
+    foreach (var block in function.Blocks) {
+      if (block.Terminator is IrRet) {
+        ready.Enqueue(block);
+        continue;
+      }
+      if (block.Terminator is not (IrBr or IrCondBr or IrSwitch))
+        return false;
+      var successors = block.Successors.ToArray();
+      if (successors.Length == 0)
+        return false;
+      remaining.Add(block, successors.Length);
+      foreach (var successor in successors) {
+        if (!predecessors.TryGetValue(successor, out var incoming))
+          return false;
+        incoming.Add(block);
+      }
+    }
+    var visited = 0;
+    while (ready.TryDequeue(out var block)) {
+      ++visited;
+      foreach (var predecessor in predecessors[block])
+        if (--remaining[predecessor] == 0)
+          ready.Enqueue(predecessor);
+    }
+    return visited == function.Blocks.Count;
+  }
+
+  private void RecordLocalFacts(IrModule module) {
+    foreach (var function in module.Functions) {
+      if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
+        continue;
+      var escape = new IrPointerEscapeAnalysis();
+      foreach (var parameter in function.Parameters)
+        if (parameter.Type.IsPointer && escape.DoesNotEscape(parameter))
+          this._parameters[parameter] = GetLocalParameterEffects(parameter);
+
+      IrConstantInt? constant = null;
+      foreach (var ret in function.AllInstructions.OfType<IrRet>()) {
+        if (ret.Value is not IrConstantInt value || !value.Type.Equals(function.ReturnType)
+            || constant is not null && constant.Value != value.Value) {
+          constant = null;
+          break;
+        }
+        constant = value;
+      }
+      if (constant is not null)
+        this._constantReturns[function] = constant;
+    }
+  }
+
+  private static ParameterSummary GetLocalParameterEffects(IrArgument parameter) {
+    var reads = false;
+    var writes = false;
+    var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    var work = new Queue<IrValue>();
+    work.Enqueue(parameter);
+    while (work.TryDequeue(out var pointer)) {
+      if (!seen.Add(pointer))
+        continue;
+      foreach (var user in pointer.Users)
+        switch (user) {
+          case IrLoad:
+            reads = true;
+            break;
+          case IrStore:
+            writes = true;
+            break;
+          case IrGep or IrCast:
+            work.Enqueue(user);
+            break;
+        }
+    }
+    return new(reads, writes, false);
   }
 
   private static Summary MergeOperation(Summary current, IrInstruction instruction)
