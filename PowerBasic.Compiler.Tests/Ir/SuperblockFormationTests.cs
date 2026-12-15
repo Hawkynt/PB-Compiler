@@ -70,7 +70,8 @@ public sealed class SuperblockFormationTests {
     });
   }
 
-  [TestCase(16, 0)]
+  [TestCase(14, 0)]
+  [TestCase(13, 1)]
   [TestCase(0, 1)]
   public void Trace_GivenInstructionBudget_ThenGrowthIsBounded(int extra, int expected) {
     var (fn, _, _, _, _, _) = Diamond(extra);
@@ -105,6 +106,51 @@ public sealed class SuperblockFormationTests {
     exit.Append(new IrRet(x));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
     Assert.That(SuperblockFormation.Run(fn), Is.Zero);
+  }
+
+  [Test]
+  public void Trace_GivenAnEscapingValueAtTheUniqueContinuation_ThenTheContinuationMergesBothDefinitions() {
+    var x = new IrArgument(IrType.I16, 0, "x");
+    var fn = new IrFunction("f", IrType.I16, [x]);
+    var entry = fn.CreateBlock("entry");
+    var hot = fn.CreateBlock("hot");
+    var cold = fn.CreateBlock("cold");
+    var join = fn.CreateBlock("join");
+    var first = fn.CreateBlock("first");
+    var second = fn.CreateBlock("second");
+    var third = fn.CreateBlock("third");
+    var exit = fn.CreateBlock("exit");
+    var condition = entry.Append(new IrCmp(IrCmpPred.Eq, x, new IrConstantInt(IrType.I16, 0)));
+    entry.Append(new IrCondBr(condition, hot, cold));
+    hot.Append(new IrBr(join));
+    cold.Append(new IrBr(join));
+    var payload = join.Append(new IrBinary(IrBinaryOp.Add, x, new IrConstantInt(IrType.I16, 1)));
+    join.Append(new IrBr(first));
+    first.Append(new IrBr(second));
+    second.Append(new IrBr(third));
+    third.Append(new IrBr(exit));
+    var ret = exit.Append(new IrRet(payload));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(SuperblockFormation.Run(fn), Is.EqualTo(1));
+    var joinCopy = ((IrBr)hot.Terminator!).Target;
+    var copyTail = fn.Blocks.Single(block => block.Label.StartsWith("sb.", StringComparison.Ordinal)
+      && ((IrBr)block.Terminator!).Target == exit);
+    var merge = exit.Phis.Single();
+    Assert.Multiple(() => {
+      Assert.That(merge.IncomingFrom(third), Is.SameAs(payload));
+      Assert.That(merge.IncomingFrom(copyTail), Is.SameAs(joinCopy.Instructions.OfType<IrBinary>().Single()));
+      Assert.That(ret.Value, Is.SameAs(merge));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void Trace_GivenSourceEmptyLoopProvenance_ThenTheCandidateIsNotCopied() {
+    var (fn, _, _, join, _, _) = Diamond();
+    join.IsSourceEmptyLoopHeader = true;
+    Assert.That(SuperblockFormation.Run(fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
   [Test]
