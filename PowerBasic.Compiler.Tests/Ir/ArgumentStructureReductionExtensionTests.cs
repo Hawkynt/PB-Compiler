@@ -1,0 +1,102 @@
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
+
+namespace PowerBasic.Compiler.Tests.Ir;
+
+[TestFixture]
+public sealed class ArgumentStructureReductionExtensionTests {
+
+  [TestCase(2, 1)]
+  [TestCase(3, 0)]
+  public void Aggregate_GivenDynamicOffset_WhenRun_ThenEveryPossibleReadMustFit(int high, int expected) {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var reader = CreateReader(module);
+    var condition = new IrArgument(IrType.I1, 0, "condition");
+    var main = module.AddFunction(new IrFunction("main", IrType.I16, [condition]));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    var index = entry.Append(new IrSelect(condition, new IrConstantInt(IrType.I32, 0),
+      new IrConstantInt(IrType.I32, high)));
+    var address = entry.Append(new IrGep(record, index));
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [address]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.EqualTo(expected));
+    Assert.That(reader.Parameters.Single().Type, Is.EqualTo(expected == 1 ? IrType.I16 : IrType.Ptr));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(false, 1)]
+  [TestCase(true, 0)]
+  public void Aggregate_GivenPointerReload_WhenRun_ThenUniqueReachingStoreIsRequired(bool overwrite, int expected) {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var reader = CreateReader(module);
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    var cell = entry.Append(new IrAlloca(IrType.Ptr));
+    entry.Append(new IrStore(record, cell));
+    if (overwrite)
+      entry.Append(new IrStore(entry.Append(new IrAlloca(IrType.I8)), cell));
+    var address = entry.Append(new IrLoad(IrType.Ptr, cell));
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [address]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Aggregate_GivenTypedStorageAndField_WhenRun_ThenScalarUsesByteOffset() {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var parameter = new IrArgument(IrType.Ptr, 0, "r");
+    var reader = module.AddFunction(new IrFunction("Read", IrType.I16, [parameter]));
+    var body = reader.CreateBlock("entry");
+    var field = body.Append(new IrGep(parameter, new IrConstantInt(IrType.I32, 1), IrType.I16));
+    body.Append(new IrRet(body.Append(new IrLoad(IrType.I16, field))));
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.I16) { Count = 2 });
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [record]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.EqualTo(1));
+    var load = (IrLoad)main.AllInstructions.OfType<IrCall>().Single().Args.Single();
+    Assert.That(((IrConstantInt)((IrGep)load.Pointer).ByteOffset).Value, Is.EqualTo(2));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(2, 0, 1)]
+  [TestCase(1, 0, 0)]
+  [TestCase(2, 1, 0)]
+  public void Aggregate_GivenMemoryIntrinsic_WhenRun_ThenOnlyDisjointNonvolatileWritesPass(
+      int offset, int isVolatile, int expected) {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var memset = module.AddFunction(new IrFunction("llvm.memset.p0.i32", IrType.Void, [
+      new IrArgument(IrType.Ptr, 0, "dst"), new IrArgument(IrType.I8, 1, "value"),
+      new IrArgument(IrType.I32, 2, "length"), new IrArgument(IrType.I1, 3, "volatile"),
+    ]));
+    var recordParameter = new IrArgument(IrType.Ptr, 0, "r");
+    var otherParameter = new IrArgument(IrType.Ptr, 1, "other");
+    var reader = module.AddFunction(new IrFunction("Read", IrType.I16, [recordParameter, otherParameter]));
+    var body = reader.CreateBlock("entry");
+    body.Append(new IrCall(IrType.Void, memset, [
+      otherParameter, new IrConstantInt(IrType.I8, 0), new IrConstantInt(IrType.I32, 2),
+      new IrConstantInt(IrType.I1, isVolatile),
+    ]));
+    body.Append(new IrRet(body.Append(new IrLoad(IrType.I16, recordParameter))));
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    var destination = entry.Append(new IrGep(record, new IrConstantInt(IrType.I32, offset)));
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [record, destination]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.EqualTo(expected));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  private static IrFunction CreateReader(IrModule module) {
+    var parameter = new IrArgument(IrType.Ptr, 0, "r");
+    var reader = module.AddFunction(new IrFunction("Read", IrType.I16, [parameter]));
+    var body = reader.CreateBlock("entry");
+    body.Append(new IrRet(body.Append(new IrLoad(IrType.I16, parameter))));
+    return reader;
+  }
+}
