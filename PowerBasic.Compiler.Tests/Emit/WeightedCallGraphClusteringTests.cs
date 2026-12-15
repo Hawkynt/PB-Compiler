@@ -1,5 +1,9 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Ir.Profiling;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.CodeGen;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -99,6 +103,36 @@ public sealed class WeightedCallGraphClusteringTests {
     var linked = linker.Link(unit);
 
     Assert.That(linked.Fragments.OrderBy(fragment => fragment.Offset).Skip(1).First().Function, Is.EqualTo(next));
+  }
+
+  [TestCase(Dialect.Pb35, false)]
+  [TestCase(Dialect.Pb35, true)]
+  [TestCase(Dialect.Pb36, false)]
+  [TestCase(Dialect.Pb36, true)]
+  [NonParallelizable]
+  public void Execute_GivenLinkedCallChain_ThenObservableOutputIsUnchanged(Dialect dialect, bool optimize) {
+    var unit = new PbuFile {
+      Name = "CHAIN",
+      Code = [0xE8, 5, 0, 0xC3, 0xB8, 7, 0, 0xC3, 0xB8, 42, 0, 0xC3],
+    };
+    unit.Exports.Add(new("Work", PbuExportKind.Function, 0, 0));
+    foreach (var (name, offset) in new[] { ("Work", 0u), ("Cold", 4u), ("Hot", 8u) })
+      unit.Fragments.Add(new(name, 0, offset, 4, 4, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.Add(new(0, 3, PbuRelativeFixupKind.Call, 0, 8));
+
+    const string source = """
+      DECLARE FUNCTION Work%()
+      PRINT Work%()
+      END
+      """;
+    var syntax = Parser.Parse(Lexer.Tokenize(source, "MAIN.BAS", dialect), "MAIN.BAS", dialect);
+    var model = Binder.Bind(syntax, dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable([unit], []);
+    Assert.That(generator.Errors, Is.Empty, "link: " + string.Join("; ", generator.Errors));
+
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(image)), Is.EqualTo(" 42\n"));
   }
 
   private static PbuFile BuildUnit() {
