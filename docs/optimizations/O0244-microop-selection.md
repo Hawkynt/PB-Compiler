@@ -20,14 +20,15 @@ prediction for a particular stepping. Equal costs keep the compact form.
 
 | Equivalent sequence | 8086–386 | 486 | Pentium | P6 |
 |---|---|---|---|---|
-| LOOP / DEC CX + JNZ (taken, short) | compact | 6 / 4 | 5 / 2 | 8 / 2 |
-| XLAT + zero AH / zero AH + copy index to DI + indexed byte MOV | compact | 5 / 4 | 5 / 4 | 2 / 3 |
+| LOOP / DEC CX + JNZ (taken, short) | compact | 6 / 4 | 5 / 2 | 11 / 2 |
+| XLAT + zero AH / zero AH + copy index to DI + indexed byte MOV | compact | 5 / 4 | 5 / 4 | 3 / 3 |
 
 The lookup's expansion is legal only with DI dead, AL containing the unsigned
 index, BX the table base in DS and AX required zero-extended afterwards. Include
 the index setup and a conservative address-generation stall on the in-order
-cores in the estimate. On P6 XLAT is cheap; do not expand just because its
-mnemonic is historically microcoded.
+cores in the estimate. On P6 XLAT itself decodes to two micro-ops, plus one for zeroing AH;
+the expansion also costs three. Do not expand on a tie. The P6 LOOP
+entry counts eleven decoded micro-ops versus two for DEC/JNZ.
 
 ### Requirements (MoSCoW)
 
@@ -74,7 +75,8 @@ legality proof. These wider encoding decisions are not implemented here.
 - Michael Abrash, *Graphics Programming Black Book*, 486 instruction timing and
   address-generation interlocks, chapters 12–13:
   https://www.ngpaws.com/downloads/dosvault/abrash/80x86%20Optimizations.html
-- Agner Fog, *Instruction tables*, Pentium and Pentium Pro/II/III sections:
+- Agner Fog, *Instruction tables*, Pentium and Pentium Pro/II/III sections (instruction tables for XLAT,
+  LOOP and the simple replacement instructions):
   https://www.agner.org/optimize/instruction_tables.pdf
 
 Independent implementation from timing/ISA facts; no external source code or

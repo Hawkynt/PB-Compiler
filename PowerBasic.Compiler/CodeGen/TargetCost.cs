@@ -244,7 +244,7 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     <= CpuTier.I80386 => (1, 2),
     CpuTier.I80486 => (6, 4),
     CpuTier.Pentium => (5, 2),
-    _ => (8, 2),
+    _ => (11, 2),
   };
 
   /// <summary>Whether to keep the two-byte LOOP rather than a three-byte DEC CX/JNZ.
@@ -253,11 +253,11 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
 
   /// <summary>O0244 cost of XLAT plus zeroing AH versus zeroing AH, copying AX to a dead DI,
   /// and loading AL from DS:BX+DI. The expansion includes an address-generation stall on the
-  /// in-order cores; on P6 the compact lookup is cheaper.</summary>
+  /// in-order cores; on P6 the costs tie and the compact lookup wins.</summary>
   private (int Compact, int Expanded) XlatWork => this.Tier switch {
     <= CpuTier.I80386 => (1, 2),
     CpuTier.I80486 or CpuTier.Pentium => (5, 4),
-    _ => (2, 3),
+    _ => (3, 3),
   };
 
   /// <summary>Whether to keep XLAT when its result must be zero-extended and DI is dead.</summary>
