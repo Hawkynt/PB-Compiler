@@ -1,5 +1,8 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
@@ -281,6 +284,48 @@ public sealed class PostLinkLayoutTests {
       Assert.That(clustered.Code, Is.EqualTo(baseline.Code));
       Assert.That(clustered.Fragments.OrderBy(fragment => fragment.Offset).Select(fragment => fragment.Function),
         Is.EqualTo(new[] { "First", "Hot", "Last" }));
+    });
+  }
+
+
+  private static IEnumerable<TestCaseData> DialectModes() {
+    foreach (var dialect in Enum.GetValues<Dialect>())
+      foreach (var optimize in new[] { false, true })
+        yield return new TestCaseData(dialect, optimize);
+  }
+
+  [TestCaseSource(nameof(DialectModes))]
+  public void Run_GivenLinkedPhaseProfileInEveryDialect_ThenObservableOutputIsUnchanged(Dialect dialect, bool optimize) {
+    // Same portable integer program as the backend dialect differential gate.
+    const string source = """
+      10 A% = 0
+      20 FOR I% = 1 TO 6
+      30 A% = A% + I%
+      40 NEXT I%
+      50 A% = A% * 2
+      60 PRINT A%
+      70 END
+      """;
+
+    byte[] Compile(PostLinkProfile? profile) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize, PostLinkProfile = profile };
+      var image = generator.EmitExecutable([PhaseFunctions()], []);
+      Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+      return image;
+    }
+
+    var baseline = Compile(null);
+    var clustered = Compile(FunctionPhaseProfile());
+    var baselineRun = Cpu8086.Run(baseline);
+    var clusteredRun = Cpu8086.Run(clustered);
+    Assert.Multiple(() => {
+      Assert.That(clustered, Is.Not.EqualTo(baseline), "phase profile must change the linked image");
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(clusteredRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("42"));
+      Assert.That(clusteredRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
 
