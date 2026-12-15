@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial (targeted cases: `LEN(LEFT$/RIGHT$/MID$)` derives the result length without a substring allocation; `ASC(MID$/LEFT$/RIGHT$)` reads the byte with no substring — [O0297](O0297-substring-view.md); `PRINT CHR$(n)` prints the byte with no 1-char string) |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/StringAllocationElimination.cs`, `Ir/Passes/StringByteRead.cs`, `Ir/Passes/StringSliceView.cs` |
-| **Tests** | `O0286AllocationEliminationTests`, `O0286PipelineTests`, `O0286ScalarObservationTests` |
+| **Tests** | `O0286AllocationEliminationTests`, `O0286PipelineTests`, `O0286ScalarObservationTests`, `SelfDifferentialTests`, `tests/diff/**/O0286.BAS` |
 | **Related** | [O0260](O0260-escape-analysis.md), [O0059](O0059-scalar-replacement.md), [O0287](O0287-stack-promotion.md), [O0009](O0009-string-temp-economy.md) |
 
 ## The idea
@@ -67,9 +67,13 @@ user is `rt_str_len`; a value with any other user still materializes normally.
 
 **Must:** given a single-use fresh string expression whose result is observed only
 by LEN, derive the result without allocating when its length can be proven
-statically. CHR$ has length one even for byte zero; SPACE$ and numeric STRING$
-with a constant count in 0..255 have that count; case conversion preserves the
-length; concatenation of proven pieces has their summed length (at most 255).
+as a scalar expression. CHR$ has length one even for byte zero; SPACE$ and
+numeric STRING$ have the count when the shared SSA range analysis proves it is
+in 0..255. A validated literal has its specified byte length; case conversion
+preserves length; concatenation (including the literal-append and multi-concat
+forms) sums the lengths when the complete upper bound is at most 255. Empty
+null-handle pieces have length zero. Negative or unbounded counts stay calls,
+including any runtime error they may raise.
 ASC(CHR$(n)) returns the unsigned low byte of n, including zero and high-bit
 bytes. A fresh proven tree immediately released without reading it can likewise
 disappear. All argument computations remain in their original order.
@@ -84,8 +88,8 @@ runtime entry, frame buffer or new allocation is introduced.
 **Should:** run at the existing optimized module pass point and simplify nested
 trees to a fixpoint; the faithful pipeline remains untouched.
 
-**Could:** extend the producer proof with target-aware dynamic length ranges and
-shared escape summaries. **Won't:** speculate about unknown calls, materialize
+**Could:** extend the producer proof with larger target-aware size bounds and
+shared cross-procedure escape summaries. **Won't:** speculate about unknown calls, materialize
 escaping objects, or remove allocations with observable heap effects. The usual
 optimization assumption of sufficient string heap applies, as for the existing
 substring rules.
