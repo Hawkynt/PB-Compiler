@@ -118,6 +118,18 @@ public static class ProfileGuidedLoopOptimization {
     return 0;
   }
 
+  /// <summary>Cold loops do not justify loop-top padding on an otherwise eligible target.</summary>
+  public static bool SuppressLoopAlignment(IrBasicBlock header) {
+    ArgumentNullException.ThrowIfNull(header);
+    if (!IrProfileMetadata.TryGetLoopTripCounts(header, out var profile) || profile.TotalSamples < _MIN_SAMPLES)
+      return false;
+    ulong repeated = 0;
+    foreach (var (trips, samples) in profile.Histogram)
+      if (trips >= 2)
+        repeated += samples;
+    return (decimal)repeated * 10 < profile.TotalSamples;
+  }
+
   private sealed record Loop(
     IrBasicBlock Header,
     IrBasicBlock Preheader,
