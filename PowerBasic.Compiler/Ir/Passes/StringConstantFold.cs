@@ -1,6 +1,5 @@
 using PowerBasic.Compiler.Ir.Analysis;
 using System.Text;
-using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Ir.Passes;
 
