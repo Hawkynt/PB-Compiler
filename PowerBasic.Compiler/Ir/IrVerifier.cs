@@ -167,6 +167,8 @@ public sealed class IrVerifier {
     // than at the width it is computed at - so the check is here rather than left to a reader.
     if (operand is IrConstantFloat && !operand.Type.IsFloat)
       this.Error($"float constant carrying the non-float type {operand.Type}");
+    if (operand is IrConstantInt && operand.Type.IsInteger && operand.Type.Bits > 64)
+      this.Error($"machine-word constant carrying wide integer type {operand.Type}");
     if (operand is not IrInstruction def)
       return true;                                   // constants, args, globals and blocks define nothing here
     if (def.Parent is not { } defBlock) {
@@ -191,14 +193,17 @@ public sealed class IrVerifier {
       case IrBinary b:
         if (!b.Lhs.Type.SameStorage(b.Rhs.Type) || !b.Type.SameStorage(b.Lhs.Type))
           this.Error($"binary '{b.Op}' operand/result types disagree ({b.Lhs.Type}, {b.Rhs.Type} -> {b.Type})");
-        if (b.IsFloatOp && !b.Type.IsFloat)
+        var scalar = b.Type.IsVector ? b.Type.LaneType : b.Type;
+        if (b.IsFloatOp && scalar is not { IsFloat: true })
           this.Error($"float op '{b.Op}' on non-float type {b.Type}");
         if (b.IsFloatOp && b.Type.IsMbf)
           this.Error($"float op '{b.Op}' on Microsoft Binary Format {b.Type} - MBF is storage only, convert with MbfToFP first");
-        if (!b.IsFloatOp && !b.Type.IsInteger)
+        if (!b.IsFloatOp && scalar is not { IsInteger: true })
           this.Error($"integer op '{b.Op}' on non-integer type {b.Type}");
         break;
       case IrCmp c:
+        if (c.Lhs.Type.IsVector || c.Rhs.Type.IsVector)
+          this.Error("scalar comparison on vector operands");
         if (!c.Lhs.Type.SameStorage(c.Rhs.Type))
           this.Error($"comparison operands disagree ({c.Lhs.Type} vs {c.Rhs.Type})");
         if (IsFloatPred(c.Pred) && !c.Lhs.Type.IsFloat)
@@ -288,6 +293,9 @@ public sealed class IrVerifier {
       IrCastOp.FPToMbf => from.IsIeeeFloat && to.IsMbf,
       IrCastOp.IntToPtr => from.IsInteger && to.IsPointer,
       IrCastOp.PtrToInt => from.IsPointer && to.IsInteger,
+      IrCastOp.BitCast when from.IsVector || to.IsVector => from.Bits == to.Bits
+        && (from.IsVector || from.IsInteger || from.IsIeeeFloat)
+        && (to.IsVector || to.IsInteger || to.IsIeeeFloat),
       IrCastOp.BitCast => true,
       _ => false,
     };
