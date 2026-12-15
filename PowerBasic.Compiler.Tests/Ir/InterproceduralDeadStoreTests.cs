@@ -27,12 +27,12 @@ public sealed class InterproceduralDeadStoreTests {
     b.Ret();
     b.Position(right);
     if (!skipsWrite)
-      b.Store(IrBuilder.ConstI16(1), global);
+      b.Store(new IrConstantInt(IrType.I16, 1), global);
     b.Ret();
 
     var main = module.AddFunction(new IrFunction("main", IrType.Void));
     b = new IrBuilder(main.CreateBlock("entry"));
-    var old = b.Store(IrBuilder.ConstI16(42), global);
+    var old = b.Store(new IrConstantInt(IrType.I16, 42), global);
     b.Call(IrType.Void, reset, new IrConstantInt(IrType.I1, 1));
     b.Ret();
 
@@ -51,7 +51,7 @@ public sealed class InterproceduralDeadStoreTests {
     var b = new IrBuilder(reset.CreateBlock("entry"));
     if (readsAlias)
       b.Load(IrType.I16, q);
-    b.Store(IrBuilder.ConstI16(0), p);
+    b.Store(new IrConstantInt(IrType.I16, 0), p);
     b.Ret();
 
     var arg = new IrArgument(IrType.Ptr, 0);
@@ -65,7 +65,7 @@ public sealed class InterproceduralDeadStoreTests {
     var slot = b.Alloca(IrType.I32);
     slot.IsSourceVariable = true;
     var address = b.Gep(slot, IrBuilder.ConstI32(2));
-    var old = b.Store(IrBuilder.ConstI16(42), address);
+    var old = b.Store(new IrConstantInt(IrType.I16, 42), address);
     b.Call(IrType.Void, wrapper, address);
     b.Ret();
 
@@ -85,7 +85,7 @@ public sealed class InterproceduralDeadStoreTests {
     var b = new IrBuilder(main.CreateBlock("entry"));
     var slot = b.Alloca(IrType.I16);
     slot.IsSourceVariable = source;
-    var old = b.Store(IrBuilder.ConstI16(42), slot);
+    var old = b.Store(new IrConstantInt(IrType.I16, 42), slot);
     b.Call(IrType.Void, sink, slot);
     b.Ret();
 
@@ -113,15 +113,14 @@ public sealed class InterproceduralDeadStoreTests {
         reset.HasErrorHandler = true;
         break;
       case "trap":
-        b.Position(reset.Entry!);
-        reset.Entry!.Append(new IrBinary(IrBinaryOp.SDiv, IrBuilder.ConstI16(1), IrBuilder.ConstI16(0)));
+        b.Binary(IrBinaryOp.SDiv, new IrConstantInt(IrType.I16, 1), new IrConstantInt(IrType.I16, 0));
         break;
     }
-    b.Store(IrBuilder.ConstI16(0), global);
+    b.Store(new IrConstantInt(IrType.I16, 0), global);
     b.Ret();
     var main = module.AddFunction(new IrFunction("main", IrType.Void));
     b = new IrBuilder(main.CreateBlock("entry"));
-    var old = b.Store(IrBuilder.ConstI16(42), global);
+    var old = b.Store(new IrConstantInt(IrType.I16, 42), global);
     b.Call(IrType.Void, reset);
     b.Ret();
 
@@ -135,7 +134,7 @@ public sealed class InterproceduralDeadStoreTests {
     var global = module.AddGlobal(new IrGlobalVariable("g", IrType.I16));
     var reset = module.AddFunction(new IrFunction("reset", IrType.Void));
     var b = new IrBuilder(reset.CreateBlock("entry"));
-    b.Store(IrBuilder.ConstI16(0), global);
+    b.Store(new IrConstantInt(IrType.I16, 0), global);
     b.Ret();
     var main = module.AddFunction(new IrFunction("main", IrType.Void));
     b = new IrBuilder(main.CreateBlock("entry"));
