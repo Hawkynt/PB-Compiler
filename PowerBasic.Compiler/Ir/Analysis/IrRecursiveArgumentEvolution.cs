@@ -7,7 +7,13 @@ public sealed class IrRecursiveArgumentEvolution {
   public sealed record Recurrence(IrArgument Parameter, IrValue? Step, bool IsSubtraction, bool IsPointer);
 
   /// <summary>A bound on consecutive self-call edges, not on all work done by the procedure.</summary>
-  public sealed record DepthBound(IrArgument Parameter, long Delta, long Limit) {
+  public sealed record DepthBound(IrArgument Parameter, long Delta, long Limit, ValueRange EntryRange) {
+    /// <summary>Maximum recursive edges over all possible entries known to the analysis.</summary>
+    public long MaximumEdges => this.MaxEdges(this.Delta < 0 ? this.EntryRange.Hi : this.EntryRange.Lo);
+
+    /// <summary>Maximum activation depth, including the initial activation.</summary>
+    public long MaximumActivations => this.MaximumEdges + 1;
+
     /// <summary>Maximum recursive edges starting at a representable entry value.</summary>
     public long MaxEdges(long start) {
       if (!ValueRange.OfType(this.Parameter.Type).Contains(start))
@@ -72,17 +78,17 @@ public sealed class IrRecursiveArgumentEvolution {
         this._ranges.Add(parameter, seed);
         continue;
       }
-      if (TryBound(recurrence, calls, dom, out var bound)) {
+      if (TryBound(recurrence, calls, dom, seed, out var bound)) {
         this._ranges.Add(parameter, EvolvedRange(seed, bound));
         if (!this._depths.ContainsKey(function)
-            || MaxDepth(bound, seed) < MaxDepth(this._depths[function], initial[this._depths[function].Parameter]))
+            || bound.MaximumEdges < this._depths[function].MaximumEdges)
           this._depths[function] = bound;
       }
     }
 
     if (!this._depths.TryGetValue(function, out var depth))
       return;
-    var edges = MaxDepth(depth, initial[depth.Parameter]);
+    var edges = depth.MaximumEdges;
     foreach (var (parameter, seed) in initial) {
       if (this._ranges.ContainsKey(parameter) || !Supported(parameter.Type))
         continue;
@@ -107,7 +113,7 @@ public sealed class IrRecursiveArgumentEvolution {
     if (parameter.Type.IsPointer && value is IrGep { ElementType: null } gep
         && ReferenceEquals(gep.BasePtr, parameter) && IsStep(gep.ByteOffset, function))
       return new(parameter, gep.ByteOffset, false, true);
-    if (!Supported(parameter.Type) || value is not IrBinary binary)
+    if (!IsScalarInteger(parameter.Type) || value is not IrBinary binary)
       return null;
     if (binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub && ReferenceEquals(binary.Lhs, parameter)
         && Equals(binary.Rhs.Type, parameter.Type) && IsStep(binary.Rhs, function))
@@ -119,7 +125,7 @@ public sealed class IrRecursiveArgumentEvolution {
   }
 
   private static bool IsStep(IrValue value, IrFunction function)
-    => Supported(value.Type) && (value is IrConstantInt
+    => IsScalarInteger(value.Type) && (value is IrConstantInt
       || value is IrArgument argument && function.Parameters.Any(p => ReferenceEquals(p, argument)));
 
   private static bool Agrees(Recurrence first, Recurrence? other)
@@ -127,6 +133,8 @@ public sealed class IrRecursiveArgumentEvolution {
       && (ReferenceEquals(first.Step, other.Step)
         || first.Step is IrConstantInt a && other.Step is IrConstantInt b
           && Equals(a.Type, b.Type) && a.ZeroExtended == b.ZeroExtended);
+
+  private static bool IsScalarInteger(IrType type) => type.IsInteger && type.Bits is > 1 and <= 64;
 
   private static bool Supported(IrType type) => type.IsInteger && type.Bits is > 1 and <= 32;
 
@@ -150,10 +158,11 @@ public sealed class IrRecursiveArgumentEvolution {
     return range;
   }
 
-  private static bool TryBound(Recurrence recurrence, IrCall[] calls, IrDominators dom, out DepthBound bound) {
+  private static bool TryBound(Recurrence recurrence, IrCall[] calls, IrDominators dom,
+      ValueRange seed, out DepthBound bound) {
     bound = null!;
     var parameter = recurrence.Parameter;
-    if (recurrence.IsPointer || recurrence.Step is not IrConstantInt step)
+    if (recurrence.IsPointer || !Supported(parameter.Type) || recurrence.Step is not IrConstantInt step)
       return false;
     var delta = Number(step) * (recurrence.IsSubtraction ? -1 : 1);
     if (delta == 0)
@@ -171,7 +180,7 @@ public sealed class IrRecursiveArgumentEvolution {
         return false; // a modular update is not a mathematical decrease/increase at the wrap boundary
       guards = guards.Join(guard);
     }
-    bound = new(parameter, delta, delta < 0 ? guards.Lo : guards.Hi);
+    bound = new(parameter, delta, delta < 0 ? guards.Lo : guards.Hi, seed);
     return true;
   }
 
@@ -201,6 +210,8 @@ public sealed class IrRecursiveArgumentEvolution {
       var signed = parameter.Type.Signed;
       ValueRange constraint = pred switch {
         IrCmpPred.Eq => ValueRange.Of(limit),
+        IrCmpPred.Ne when limit == range.Lo => new(limit + 1, long.MaxValue),
+        IrCmpPred.Ne when limit == range.Hi => new(long.MinValue, limit - 1),
         IrCmpPred.Sgt when signed => new(limit + 1, long.MaxValue),
         IrCmpPred.Sge when signed => new(limit, long.MaxValue),
         IrCmpPred.Slt when signed => new(long.MinValue, limit - 1),
@@ -233,11 +244,8 @@ public sealed class IrRecursiveArgumentEvolution {
     _ => pred,
   };
 
-  private static long MaxDepth(DepthBound bound, ValueRange seed)
-    => bound.MaxEdges(bound.Delta < 0 ? seed.Hi : seed.Lo);
-
   private static ValueRange EvolvedRange(ValueRange seed, DepthBound bound) {
-    if (MaxDepth(bound, seed) == 0)
+    if (bound.MaximumEdges == 0)
       return seed;
     return bound.Delta < 0
       ? new(Math.Min(seed.Lo, bound.Limit + bound.Delta), seed.Hi)
