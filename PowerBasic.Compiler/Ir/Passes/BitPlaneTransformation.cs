@@ -24,14 +24,16 @@ public static class BitPlaneTransformation {
       return 0;
 
     var changed = 0;
-    foreach (var function in module.Functions)
+    foreach (var function in module.Functions) {
+      if (StorageNarrowing.HasRawAddressObservation(function))
+        continue;
       foreach (var header in function.Blocks.ToList())
-        if (header.Parent == function && !StorageNarrowing.HasRawAddressObservation(function)
-            && Match(function, header) is { } kernel
+        if (header.Parent == function && Match(function, header) is { } kernel
             && ProveLayout(kernel) is { } layout) {
           Rewrite(module, function, kernel, layout);
           ++changed;
         }
+    }
     return changed;
   }
 
@@ -127,18 +129,18 @@ public static class BitPlaneTransformation {
         => endpoints,
       IrBinary binary when Evaluate(binary.Lhs, counter, first, last, depth - 1) is { } left
           && Evaluate(binary.Rhs, counter, first, last, depth - 1) is { } right
-        => Combine(binary.Op, left, right),
+        => Combine(binary.Op, binary.Type.Bits, left, right),
       _ => null,
     };
     return result is { } n && CountedLoop.Truncate(value.Type, n.Start) == n.Start
       && CountedLoop.Truncate(value.Type, n.End) == n.End ? n : null;
   }
 
-  private static Endpoints? Combine(IrBinaryOp op, Endpoints left, Endpoints right) => op switch {
+  private static Endpoints? Combine(IrBinaryOp op, int bits, Endpoints left, Endpoints right) => op switch {
     IrBinaryOp.Add => new(left.Start + right.Start, left.End + right.End),
     IrBinaryOp.Sub => new(left.Start - right.Start, left.End - right.End),
     IrBinaryOp.Mul when left.IsConstant || right.IsConstant => new(left.Start * right.Start, left.End * right.End),
-    IrBinaryOp.Shl when right.IsConstant && right.Start is >= 0 and < 32
+    IrBinaryOp.Shl when right.IsConstant && right.Start >= 0 && right.Start < bits
       => new(left.Start << (int)right.Start, left.End << (int)right.Start),
     _ => null,
   };
@@ -150,7 +152,7 @@ public static class BitPlaneTransformation {
   };
 
   private static bool Eligible(IrValue array, IrFunction function)
-    => Count(array) is >= _WORD_BITS and <= short.MaxValue && array switch {
+    => Count(array) is >= _WORD_BITS and <= short.MaxValue && (array switch {
       IrGlobalVariable global => global.ValueType == IrType.I16 && global.IsZeroInitialized
         && !global.HasConstantInitializer && !StorageNarrowing.IsRuntimeName(global.Name)
         && !global.Name.StartsWith(".", StringComparison.Ordinal),
@@ -159,7 +161,7 @@ public static class BitPlaneTransformation {
       IrAlloca slot => slot.Allocated == IrType.I16 && slot.IsSourceVariable
         && slot.EnvRole == ClosureEnvRole.None && slot.Parent == function.Entry,
       _ => false,
-    };
+    });
 
   private static Layout? ProveLayout(Kernel kernel) {
     var layout = new Layout([], [], []);
