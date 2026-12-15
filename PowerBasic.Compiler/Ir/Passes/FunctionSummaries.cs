@@ -56,8 +56,7 @@ public sealed class FunctionSummaries {
   private readonly Dictionary<IrFunction, Summary> _summaries = new(ReferenceEqualityComparer.Instance);
 
   /// <summary>The summary for a function - maximally impure for anything not in the module.</summary>
-  public Summary For(IrFunction function)
-  {
+  public Summary For(IrFunction function) {
     ArgumentNullException.ThrowIfNull(function);
     return this._summaries.TryGetValue(function, out var summary)
       ? summary
@@ -101,7 +100,9 @@ public sealed class FunctionSummaries {
         ? FromEffects(IrEffects.ForCall(function))
         : function.HasErrorHandler || function.HasInlineAsm
           ? FromEffects(IrEffectSummary.UnknownExternal)
-          : new(false, false, !function.NoInline); // optimistic effects, not termination
+          : new(false, false, true); // optimistic effects, not termination
+      if (function.NoInline)
+        result._summaries[function] = result._summaries[function] with { CanDiscard = false };
     }
 
     for (var changed = true; changed;) {
@@ -199,7 +200,8 @@ public sealed class FunctionSummaries {
 
   private void RecordLocalFacts(IrModule module) {
     foreach (var function in module.Functions) {
-      if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
+      if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
+          || function.AllInstructions.Any(i => i is IrInlineAsm))
         continue;
       var escape = new IrPointerEscapeAnalysis();
       foreach (var parameter in function.Parameters)
@@ -265,8 +267,8 @@ public sealed class FunctionSummaries {
   /// without a summary there is no way to tell it from one that prints.
   ///
   /// <para>
-  /// A <c>NOINLINE</c> callee is exempt. Dropping the call is SOUND - nothing observable changes - but
-  /// the modifier's contract is that the call survives, and the shape it most often guards is a
+  /// A <c>NOINLINE</c> callee is exempt, including when reached through a wrapper. The modifier's
+  /// contract is that the call survives, and the shape it most often guards is a
   /// procedure that exists only to be a barrier: an empty <c>SUB</c> taking a variable BYREF so the
   /// optimizer cannot know its value. Removing that call removes the barrier, and everything the
   /// programmer wanted to inspect folds away behind it.
