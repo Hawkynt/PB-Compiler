@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 176 | 83 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **188** | **84** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -565,7 +565,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0115](docs/optimizations/O0115-loop-peeling.md) | Loop peeling | Peel the first iteration to remove its special-case branch from the rest. |
 | ✅ | [O0116](docs/optimizations/O0116-loop-guard-hoisting.md) | Loop guard hoisting | Test the zero-trip case once, then run a bottom-tested loop with no separate back-edge jump. |
 | ⬜ | [O0117](docs/optimizations/O0117-bounds-check-merging.md) | Bounds-check merging & hoisting | Several accesses on one index need one check; a loop-invariant check hoists to the preheader. |
-| ⬜ | [O0118](docs/optimizations/O0118-loop-dead-store-elimination.md) | Loop dead stores | A store the next iteration overwrites happens once, after the loop. |
+| ✅ | [O0118](docs/optimizations/O0118-loop-dead-store-elimination.md) | Loop dead stores | A store the next iteration overwrites happens once, after the loop. |
 | ⬜ | [O0119](docs/optimizations/O0119-reduction-recognition.md) | Reduction recognition | Sum, product, min, max, `AND`, `OR`, `XOR` folds are classified as reductions, not arbitrary dependencies. |
 | ⬜ | [O0120](docs/optimizations/O0120-multiple-accumulators.md) | Multiple accumulators | Split a reduction into independent chains on pipelined targets (a loss on an 8086). |
 | ⬜ | [O0121](docs/optimizations/O0121-reduction-tree-balancing.md) | Reduction tree balancing | A long associative chain becomes a balanced tree, a third of the dependency depth. |
