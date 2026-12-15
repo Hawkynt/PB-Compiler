@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Implemented for bounded independent word loops; execution validation pending |
+| **Source** | `Ir/Passes/SoftwarePipelining.cs`, `Ir/Analysis/IrLoopDependenceAnalysis.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Tests** | `SoftwarePipeliningTests`, `SoftwarePipelineExecutionTests` |
 | **Stage** | Scheduler |
 | **Related** | [O0127](O0127-loop-interleaving.md), [O0038](O0038-instruction-scheduling.md), [O0174](O0174-target-cost-models.md) |
 | **Split into** | [O0267](O0267-modulo-scheduling.md) |
@@ -36,7 +38,7 @@ kernel:     load a(n+1),b(n+1) ; mul n ; store c(n-1)
 epilogue:   mul 999 ; store c(998) ; store c(999)
 ```
 
-## What it needs
+## General scheduling requirements (O0267)
 
 - A **resource model** (which units, how many, what latency) — that is the whole
   content of the transformation, and it is per target
@@ -82,8 +84,9 @@ or claim cycle gains without hardware measurements.
 - Given the same program in each compiler dialect, when compiled in either
   optimizer mode, then its observable bytes agree with the scalar reference.
 
-Reference: B. R. Rau, *Iterative Modulo Scheduling: An Algorithm for Software
-Pipelining Loops*, MICRO 1994 (algorithmic description only); TI C7000
-Optimization Guide, section 5.1 (pipeline fill/kernel/drain). The transformation
+Reference: [B. R. Rau, *Iterative Modulo Scheduling: An Algorithm for Software
+Pipelining Loops*, MICRO 1994](https://web.eecs.umich.edu/~mahlke/courses/583f12/reading/rau_micro94.pdf)
+(algorithmic description only); [TI C7000 Optimization Guide](https://software-dl.ti.com/codegen/docs/c7000/optimization_guide/5_understand_opt/compopt_under_pipelining.html)
+(pipeline fill/kernel/drain). The transformation
 is independently implemented in the repository's SSA model; no external
 implementation code is incorporated.
