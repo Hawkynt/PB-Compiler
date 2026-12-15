@@ -31,6 +31,9 @@ public sealed partial class DosRuntime {
   private void EmitPacked16(Assembler asm) {
     foreach (var (label, packed, scalar) in _packedKernels)
       this.EmitPackedKernel(asm, label, packed, scalar);
+    this.EmitPackedByteKernel(asm, "rt_packed8_half_add", subtract: false, half: true);
+    this.EmitPackedByteKernel(asm, "rt_packed8_add_wide", subtract: false, half: false);
+    this.EmitPackedByteKernel(asm, "rt_packed8_sub_wide", subtract: true, half: false);
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }
@@ -139,4 +142,116 @@ public sealed partial class DosRuntime {
     asm.MarkLabel(done);
     asm.Ret();
   }
+
+  /// <summary>O0148: unsigned byte lanes, with a wrap-correct word path and a byte scalar tail.</summary>
+  private void EmitPackedByteKernel(Assembler asm, string label, bool subtract, bool half) {
+    asm.MarkLabel(label);
+    // AVX-512F alone does not provide byte/word EVEX instructions. Use the existing SSE2 subset.
+    var width = Math.Min(16, this.Target.PackedIntegerWidthBytes);
+    if (width > 0) {
+      var tail = asm.DefineLabel();
+      var top = asm.DefineLabel();
+      asm.Push(Reg.CX);
+      for (var k = 0; k < (width == 16 ? 4 : 3); ++k)
+        asm.Shr(Reg.CX, 1);
+      asm.Or(Reg.CX, Reg.CX);
+      asm.Jz(tail);
+      var registers = width == 16
+        ? new[] { Reg.XMM0, Reg.XMM1, Reg.XMM2, Reg.XMM3, Reg.XMM4, Reg.XMM5 }
+        : new[] { Reg.MM0, Reg.MM1, Reg.MM2, Reg.MM3, Reg.MM4, Reg.MM5 };
+      var mask = registers[4];
+      var zero = registers[5];
+      asm.EmitPacked(0x74, mask, mask);             // PCMPEQB: all ones
+      if (half)
+        asm.EmitPacked(0xFC, mask, mask);           // PADDB: FE in every byte
+      else {
+        asm.EmitPackedShiftImm(0x71, 2, mask, 8);  // PSRLW: 00FF in every word
+        asm.EmitPacked(0xEF, zero, zero);           // PXOR
+      }
+      asm.MarkLabel(top);
+      if (width == 16) {
+        asm.Movdqu(registers[0], Mem.At(Reg.BX));
+        asm.Movdqu(registers[1], Mem.At(Reg.SI));
+      } else {
+        asm.Movq(registers[0], Mem.At(Reg.BX));
+        asm.Movq(registers[1], Mem.At(Reg.SI));
+      }
+      if (half)
+        EmitHalfByteAdd(asm, registers[0], registers[1], mask);
+      else
+        EmitWidenedByteArithmetic(asm, registers, subtract, width == 16);
+      if (width == 16)
+        asm.MovdquStore(Mem.At(Reg.DI), registers[0]);
+      else
+        asm.MovqStore(Mem.At(Reg.DI), registers[0]);
+      asm.Add(Reg.BX, width);
+      asm.Add(Reg.SI, width);
+      asm.Add(Reg.DI, width);
+      asm.Loop(top);
+      if (width == 8)
+        asm.Emms();
+      asm.MarkLabel(tail);
+      asm.Pop(Reg.CX);
+      asm.And(Reg.CX, width - 1);
+    }
+    EmitByteTail(asm, subtract, half);
+  }
+
+  private static void EmitHalfByteAdd(Assembler asm, Reg left, Reg right, Reg mask) {
+    // A word shift would otherwise move the upper byte's low bit into the lower byte.
+    asm.EmitPacked(0xDB, left, mask);
+    asm.EmitPacked(0xDB, right, mask);
+    asm.EmitPackedShiftImm(0x71, 2, left, 1);
+    asm.EmitPackedShiftImm(0x71, 2, right, 1);
+    asm.EmitPacked(0xFC, left, right);
+  }
+
+  private static void EmitWidenedByteArithmetic(Assembler asm, Reg[] registers, bool subtract, bool xmm) {
+    var (left, right, highLeft, highRight, mask, zero) =
+      (registers[0], registers[1], registers[2], registers[3], registers[4], registers[5]);
+    if (xmm) {
+      asm.Movdqa(highLeft, left);
+      asm.Movdqa(highRight, right);
+    } else {
+      asm.Movq(highLeft, left);
+      asm.Movq(highRight, right);
+    }
+    asm.EmitPacked(0x60, left, zero);              // PUNPCKLBW
+    asm.EmitPacked(0x60, right, zero);
+    asm.EmitPacked(0x68, highLeft, zero);          // PUNPCKHBW
+    asm.EmitPacked(0x68, highRight, zero);
+    byte opcode = subtract ? (byte)0xF9 : (byte)0xFD;
+    asm.EmitPacked(opcode, left, right);
+    asm.EmitPacked(opcode, highLeft, highRight);
+    // Modulo 256 before the saturating pack: carry and borrow must not clamp.
+    asm.EmitPacked(0xDB, left, mask);
+    asm.EmitPacked(0xDB, highLeft, mask);
+    asm.EmitPacked(0x67, left, highLeft);
+  }
+
+  private static void EmitByteTail(Assembler asm, bool subtract, bool half) {
+    var done = asm.DefineLabel();
+    var top = asm.DefineLabel();
+    asm.Or(Reg.CX, Reg.CX);
+    asm.Jz(done);
+    asm.MarkLabel(top);
+    asm.Mov(Reg.AL, Mem.Byte(Reg.BX));
+    asm.Mov(Reg.DL, Mem.Byte(Reg.SI));
+    if (half) {
+      asm.Shr(Reg.AL, 1);
+      asm.Shr(Reg.DL, 1);
+    }
+    if (subtract)
+      asm.Sub(Reg.AL, Reg.DL);
+    else
+      asm.Add(Reg.AL, Reg.DL);
+    asm.Mov(Mem.Byte(Reg.DI), Reg.AL);
+    asm.Inc(Reg.BX);
+    asm.Inc(Reg.SI);
+    asm.Inc(Reg.DI);
+    asm.Loop(top);
+    asm.MarkLabel(done);
+    asm.Ret();
+  }
+
 }
