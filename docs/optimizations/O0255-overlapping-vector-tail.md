@@ -30,3 +30,38 @@ NEXT
 - The array must be long enough for one full vector; shorter loops keep the
   scalar path.
 - No `$ERROR` checking, since an element would be checked twice.
+
+## Requirements (MoSCoW)
+
+- **Must:** for an eligible constant-trip packed INTEGER loop with `n >= lanes` and
+  `n MOD lanes != 0`, process the ordinary full vectors and then the vector
+  starting at `n - lanes`. Never access bytes outside the original element range.
+- **Must:** prove that the complete destination range is disjoint from both input
+  ranges in ordinary allocated storage; the input ranges may coincide. Repeated
+  stores of the same value are then unobservable. In-place, unknown, checked
+  (with surviving element checks), and non-idempotent loops retain their existing
+  path; exact multiples need no extra vector.
+- **Must:** preserve the existing SIMD width, optimizer/CPU gates, FOR exit
+  value, and MMX state cleanup. A target without SIMD retains its scalar path.
+- **Should:** use unaligned-safe loads for the overlapping vector, and reuse
+  the packed instruction emission rather than introduce new arithmetic.
+- **Could:** extend the proof to runtime trip counts and runtime alias checks
+  when O0146/O0152 support them.
+- **Won't:** introduce masked stores, speculative overreads, or new vectorizable
+  loop shapes here.
+
+## Observable behaviour (Given / When / Then)
+
+- Given disjoint arrays and a nonzero remainder, when SPEED vectorization is
+  enabled, then the overlapping kernel is selected and the entire destination
+  and final counter agree with the unoptimized program.
+- Given an exact multiple, a trip shorter than one vector, checked arithmetic,
+  or an input that is also the destination, when compiled, then the overlapping
+  kernel is not selected and the observable output remains unchanged.
+- Given MMX, SSE2, AVX2 or AVX-512, when the overlapping kernel is emitted, then
+  its final vector stays within the original range and uses the selected width.
+
+The algorithm is derived from the range arithmetic above, independently of
+external implementation code. See also the
+[Highway SIMD tutorial](https://google.github.io/highway/en/master/tutorial.html)
+on reprocessing a final full vector for idempotent operations.
