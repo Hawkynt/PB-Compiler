@@ -568,7 +568,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0118](docs/optimizations/O0118-loop-dead-store-elimination.md) | Loop dead stores | A store the next iteration overwrites happens once, after the loop. |
 | ⬜ | [O0119](docs/optimizations/O0119-reduction-recognition.md) | Reduction recognition | Sum, product, min, max, `AND`, `OR`, `XOR` folds are classified as reductions, not arbitrary dependencies. |
 | ⬜ | [O0120](docs/optimizations/O0120-multiple-accumulators.md) | Multiple accumulators | Split a reduction into independent chains on pipelined targets (a loss on an 8086). |
-| ⬜ | [O0121](docs/optimizations/O0121-reduction-tree-balancing.md) | Reduction tree balancing | A long associative chain becomes a balanced tree, a third of the dependency depth. |
+| ✅ | [O0121](docs/optimizations/O0121-reduction-tree-balancing.md) | Reduction tree balancing | Balances private wrapping integer chains on Pentium-or-later SPEED targets after canonicalization. |
 | 🟡 | [O0122](docs/optimizations/O0122-loop-interchange.md) | Loop interchange | Swap the nesting so the inner loop walks contiguous memory. |
 | ⬜ | [O0123](docs/optimizations/O0123-loop-distribution.md) | Loop distribution / fission | Split a loop to enable vectorization or to relieve register pressure. |
 | ⬜ | [O0124](docs/optimizations/O0124-loop-tiling.md) | Loop tiling | Process multidimensional arrays in cache-sized blocks (386+ only — an 8086 has no cache). |
