@@ -2675,8 +2675,8 @@ public sealed partial class InstructionSelector {
 
   /// <summary>
   /// A <c>select</c> - what the IR's if-conversion pass leaves where the source had
-  /// <c>IF c THEN x = a ELSE x = b</c>. There is no <c>CMOV</c> before the Pentium Pro, so on this
-  /// target it goes back to a branch over the two values:
+  /// <c>IF c THEN x = a ELSE x = b</c>. Profitable integer choices use O0108; otherwise the
+  /// baseline form branches over the two values:
   /// <code>
   ///   CMP cond, 0
   ///   MOV dest, ifTrue
@@ -2729,14 +2729,21 @@ public sealed partial class InstructionSelector {
       destOp = new MOperand.Register(dest);
     }
 
-    var falseBlock = new MBlock($"{this._current.Label}.selfalse{this._splitCount}");
-    var doneBlock = new MBlock($"{this._current.Label}.seldone{this._splitCount}");
-    ++this._splitCount;
-
     var zero = new MOperand.Immediate(0);
     this._current.Instructions.Add(new MInstr(MOpcode.Cmp, [cond, zero],
       new MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
         ReadsMemory: false, WritesMemory: false)));
+    if (this.PreferBranchlessSelect(sel, ifTrue, ifFalse, wide ? ifTrueHi : null, wide ? ifFalseHi : null)) {
+      this.EmitBranchlessSelect(Condition.NotEqual, destOp, ifTrue, ifFalse);
+      if (wide)
+        this.EmitBranchlessSelect(Condition.NotEqual, destHi, ifTrueHi, ifFalseHi);
+      return true;
+    }
+
+    var falseBlock = new MBlock($"{this._current.Label}.selfalse{this._splitCount}");
+    var doneBlock = new MBlock($"{this._current.Label}.seldone{this._splitCount}");
+    ++this._splitCount;
+
     this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destOp, ifTrue], MovEffect(destOp, ifTrue)));
     if (wide)
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destHi, ifTrueHi], MovEffect(destHi, ifTrueHi)));
@@ -2758,8 +2765,8 @@ public sealed partial class InstructionSelector {
   }
 
   /// <summary>
-  /// The word diamond on the compare's own flags (see <c>FlagSelectCompare</c>): CMP, the true arm's
-  /// MOV - which leaves the flags alone - and one Jcc over the false arm's.
+  /// The word choice on the compare's own flags (see <c>FlagSelectCompare</c>), without
+  /// materializing the comparison's truth value separately.
   /// </summary>
   private bool SelectFlagSelect(IrSelect sel, IrCmp compare, MOperand ifTrue, MOperand ifFalse) {
     if (this.EmitCompareForFlags(compare, this.PredicateOf(compare)) is not { } cc)
@@ -2767,6 +2774,10 @@ public sealed partial class InstructionSelector {
     var dest = this.FreshVreg(sel.Type);
     this._vregs[sel] = dest;
     var destOp = new MOperand.Register(dest);
+    if (this.PreferBranchlessSelect(sel, ifTrue, ifFalse)) {
+      this.EmitBranchlessSelect(cc, destOp, ifTrue, ifFalse);
+      return true;
+    }
 
     var falseBlock = new MBlock($"{this._current.Label}.selfalse{this._splitCount}");
     var doneBlock = new MBlock($"{this._current.Label}.seldone{this._splitCount}");
