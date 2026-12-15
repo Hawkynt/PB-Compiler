@@ -13,6 +13,7 @@ public static class MachineBranchCleanup {
   public static int Run(X86MachineFunction function) {
     ArgumentNullException.ThrowIfNull(function);
     var made = ThreadJumpOnlyBlocks(function);
+    made += SplitColdBlocks(function);
     made += PlaceJumpTargets(function);
     made += SplitColdBlocks(function);
     made += StraightenBranches(function);
@@ -144,7 +145,8 @@ public static class MachineBranchCleanup {
   public static int SplitColdBlocks(X86MachineFunction function) {
     ArgumentNullException.ThrowIfNull(function);
     if (function.Blocks.Count < 3 || function.AllInstructions.Any(instr =>
-          instr.Opcode == MOpcode.InlineAsm || instr.Operands.Any(operand => operand is MOperand.BlockOffset)))
+          instr.Opcode is MOpcode.InlineAsm or MOpcode.JmpIndirect
+          || instr.Operands.Any(operand => operand is MOperand.BlockOffset or MOperand.BlockAddressTable)))
       return 0;
 
     var blocks = function.Blocks;
