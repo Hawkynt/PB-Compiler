@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (check *removal* when provably safe is done — [O0016](O0016-value-fact-analysis.md)) |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented for the conservative SSA forms described below |
+| **Stage** | IR middle end |
+| **Source** | `Ir/Passes/BoundsCheckMotion.cs`, `IrMiddleEndPipeline.Standard` |
+| **Gate** | `--optimize` |
+| **Verified by** | `O0117BoundsCheckTests`, `IrPassManagerTests` |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0010](O0010-redundant-statement-elimination.md), [O0068](O0068-array-zero-fill-elision.md) |
 
 ## The idea
@@ -32,11 +35,11 @@ FOR i% = 0 TO n%             ' n% is not a constant, so O0016 cannot drop the ch
 NEXT
 ```
 
-## Today
+## Before optimization
 
 Three checks per iteration — one per subscript occurrence.
 
-## Planned
+## Endpoint widening (when legal)
 
 ```asm
     ; preheader: check the endpoints once
@@ -46,7 +49,11 @@ Top:
     ...                      ; no per-access checks at all
 ```
 
-## What it needs
+The illustrative assignment above may retain its per-iteration guard when
+its stores or other effects cannot be proven unobservable; an unknown inclusive
+limit can also wrap. Equivalent dominated guards may still merge in that case.
+
+## Legality requirements
 
 - A **dominance** argument for merging (the second check is dominated by the
   first with no write to the index in between) — the same invalidation set the
@@ -71,7 +78,7 @@ would reach it before any observable or potentially trapping instruction.
 A guard in the first body block of a pretested loop needs the initial entry
 predicate in the preheader; a zero-trip loop must not raise.
 
-**Should** widen a unit-step, monotonic, non-wrapping counted loop guard to
+**Must** widen a unit-step, monotonic, non-wrapping counted loop guard to
 its first and last indices only when all intervening operations are proven
 effect-free and the guard cannot be skipped by an early exit. Otherwise keep
 the original guard. In particular, output, unknown calls, observable stores,
