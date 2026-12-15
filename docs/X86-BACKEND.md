@@ -2562,6 +2562,15 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   page. Ordinary printing outside the text viewport remains permitted.
   Explicit-page glyph writes use BIOS page addressing; scrolling temporarily
   selects the active page and restores the previous visible page.
+- **Must:** In SCREEN 0, COLOR foreground (0–31, including blink) and
+  background (0–7) determine the attribute of subsequent console glyphs
+  and blanks written by CLS or scrolling. Omitted fields retain their value;
+  invalid supplied fields raise Error 5 without changing the attribute.
+  The active page selects the destination, not the visible page. Existing
+  glyphs retain their attributes until overwritten, and redirected/file
+  PRINT continues to write bytes. An actual mode change restores the default
+  text attribute. Border and graphics palette handling remain separate.
+  See the QuickBASIC Language Reference and Microsoft KB29943.
 - **Must:** Given a CIRCLE arc with explicit nonnegative start and end angles
   within a full turn, when the end precedes the start, continue through angle
   zero to the end counterclockwise. Include both endpoints, retain the center
