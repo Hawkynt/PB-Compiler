@@ -366,6 +366,8 @@ public static class LoopVersioning {
     check = null!;
     if (condition is IrConstantInt { IsZero: true })
       return false;
+    if (TryWidenedOverflowCheck(branch, condition, counter, region, out check))
+      return true;
 
     var candidates = branch.Parent!.Instructions
       .OfType<IrBinary>()
@@ -387,6 +389,57 @@ public static class LoopVersioning {
 
     check = new(branch, expression, operation.Type);
     return true;
+  }
+
+  // CheckedMultiply extends both operands to twice their native signed width and checks the
+  // exact product against that native width. Only multiplication by a constant is affine.
+  private static bool TryWidenedOverflowCheck(
+      IrCondBr branch,
+      IrValue condition,
+      IrPhi counter,
+      IReadOnlyCollection<IrBasicBlock> region,
+      out OverflowCheck check) {
+    check = null!;
+    if (condition is not IrBinary { Op: IrBinaryOp.Or } outside)
+      return false;
+    var low = outside.Lhs as IrCmp;
+    var high = outside.Rhs as IrCmp;
+    if (low?.Pred == IrCmpPred.Sgt)
+      (low, high) = (high, low);
+    if (low is not { Pred: IrCmpPred.Slt, IsSourceCondition: false,
+          Lhs: IrBinary { Op: IrBinaryOp.Mul } product, Rhs: IrConstantInt minimum }
+        || high is not { Pred: IrCmpPred.Sgt, IsSourceCondition: false, Rhs: IrConstantInt maximum }
+        || !ReferenceEquals(high.Lhs, product)
+        || !product.Type.IsInteger || !product.Type.Signed || product.Type.Bits is not (16 or 32 or 64))
+      return false;
+    var native = IrType.Integer(product.Type.Bits / 2, signed: true);
+    if (Signed(minimum) != SignedMin(native.Bits) || Signed(maximum) != SignedMax(native.Bits)
+        || !TryNarrowProductOperand(product.Lhs, native, out var left)
+        || !TryNarrowProductOperand(product.Rhs, native, out var right))
+      return false;
+    if (left is not IrConstantInt)
+      (left, right) = (right, left);
+    if (left is not IrConstantInt factor || !TryLinear(right, counter, region, out var operand)
+        || !TryScale(operand, Signed(factor), out var expression)
+        || !CanEvaluateWide(expression, counter.Type))
+      return false;
+    check = new(branch, expression, native);
+    return true;
+  }
+
+  private static bool TryNarrowProductOperand(IrValue value, IrType native, out IrValue operand) {
+    if (value is IrCast { Op: IrCastOp.SExt } extension && extension.Value.Type.Equals(native)) {
+      operand = extension.Value;
+      return true;
+    }
+    // Constant folding may already have evaluated the extension.
+    if (value is IrConstantInt constant && Signed(constant) >= SignedMin(native.Bits)
+        && Signed(constant) <= SignedMax(native.Bits)) {
+      operand = new IrConstantInt(native, Signed(constant));
+      return true;
+    }
+    operand = null!;
+    return false;
   }
 
   // Match CheckedArithmetic's sign rule, not just any condition that uses the result.
