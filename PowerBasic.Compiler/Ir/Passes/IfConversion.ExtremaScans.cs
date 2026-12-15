@@ -36,7 +36,7 @@ public static partial class IfConversion {
         return false;
     }
     if (ReferenceEquals(block, merge) || ReferenceEquals(block, arm)
-        || arm.IsSourceEmptyLoopHeader || !SinglePred(arm, block)
+        || arm.IsSourceEmptyLoopHeader || fn.AddressTakenBlocks().Contains(arm) || !SinglePred(arm, block)
         || merge.Predecessors.Count() != 2 || !merge.Predecessors.Contains(block)
         || !merge.Predecessors.Contains(arm)
         || merge.Phis.ToList() is not [var phi]

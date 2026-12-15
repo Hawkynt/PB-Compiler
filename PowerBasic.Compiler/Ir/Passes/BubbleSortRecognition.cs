@@ -5,7 +5,7 @@ public static class BubbleSortRecognition {
 
   private sealed record Sort(IrValue Storage, IrType Element, int Count, bool Descend);
   private sealed record Inner(IrPhi Counter, IrCmp Test, IrBinary? Limit, IrBinary Next,
-    IrBasicBlock Compare, IrBasicBlock Swap, int LeftDelta, int RightDelta);
+    IrBasicBlock Compare, IrBasicBlock Swap, int LeftDelta, int RightDelta, bool SwapOnTrue);
 
   public static int Run(IrModule module) {
     ArgumentNullException.ThrowIfNull(module);
@@ -69,12 +69,16 @@ public static class BubbleSortRecognition {
         || !MatchInnerBounds(outer, count, insertion, counter, preheader, test, out var limit))
       return false;
     var compare = branch.IfTrue;
-    if (compare.Terminator is not IrCondBr decision || decision.IfTrue.Terminator is not IrBr afterSwap)
+    if (compare.Terminator is not IrCondBr decision)
       return false;
-    var swap = decision.IfTrue;
+    var swapOnTrue = decision.IfTrue.Instructions.OfType<IrStore>().Any();
+    var swap = swapOnTrue ? decision.IfTrue : decision.IfFalse;
+    var ordered = swapOnTrue ? decision.IfFalse : decision.IfTrue;
+    if (swap.Terminator is not IrBr afterSwap)
+      return false;
     var latch = afterSwap.Target;
-    if ((!ReferenceEquals(decision.IfFalse, latch)
-          && !(insertion && ReferenceEquals(decision.IfFalse, outer.Latch)))
+    if ((!ReferenceEquals(ordered, latch)
+          && !(insertion && ReferenceEquals(ordered, outer.Latch)))
         || latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, header)
         || counter.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add } next
         || !ReferenceEquals(next.Lhs, counter) || next.Rhs is not IrConstantInt step
@@ -83,7 +87,7 @@ public static class BubbleSortRecognition {
         || !outer.Region.SetEquals([outer.Header, preheader, header, compare, swap, latch, outer.Latch])
         || outer.Region.Count != (ReferenceEquals(preheader, outer.Header) ? 6 : 7))
       return false;
-    inner = new(counter, test, limit, next, compare, swap, insertion ? -1 : 0, insertion ? 0 : 1);
+    inner = new(counter, test, limit, next, compare, swap, insertion ? -1 : 0, insertion ? 0 : 1, swapOnTrue);
     return true;
   }
 
@@ -111,6 +115,7 @@ public static class BubbleSortRecognition {
     work = new(ReferenceEqualityComparer.Instance);
     if (inner.Compare.Terminator is not IrCondBr { Condition: IrCmp condition }
         || condition.Lhs is not IrLoad left || condition.Rhs is not IrLoad right
+        || !ReferenceEquals(left.Parent, inner.Compare) || !ReferenceEquals(right.Parent, inner.Compare)
         || left.IsDeviceRead || right.IsDeviceRead
         || left.Pointer is not IrGep a || right.Pointer is not IrGep b
         || !ReferenceEquals(a.BasePtr, b.BasePtr)
@@ -121,17 +126,72 @@ public static class BubbleSortRecognition {
       return false;
     if (!IsStorage(function, a.BasePtr, element, count))
       return false;
-    var descend = condition.Pred == (element.IsUnsigned ? IrCmpPred.Ult : IrCmpPred.Slt);
-    if (!descend && condition.Pred != (element.IsUnsigned ? IrCmpPred.Ugt : IrCmpPred.Sgt))
+    var predicate = inner.SwapOnTrue ? condition.Pred : condition.Pred switch {
+      IrCmpPred.Sle => IrCmpPred.Sgt, IrCmpPred.Slt => IrCmpPred.Sge,
+      IrCmpPred.Sge => IrCmpPred.Slt, IrCmpPred.Sgt => IrCmpPred.Sle,
+      IrCmpPred.Ule => IrCmpPred.Ugt, IrCmpPred.Ult => IrCmpPred.Uge,
+      IrCmpPred.Uge => IrCmpPred.Ult, IrCmpPred.Ugt => IrCmpPred.Ule,
+      _ => condition.Pred,
+    };
+    var descend = element.IsUnsigned
+      ? predicate is IrCmpPred.Ult or IrCmpPred.Ule
+      : predicate is IrCmpPred.Slt or IrCmpPred.Sle;
+    var ascend = element.IsUnsigned
+      ? predicate is IrCmpPred.Ugt or IrCmpPred.Uge
+      : predicate is IrCmpPred.Sgt or IrCmpPred.Sge;
+    if (!descend && !ascend)
       return false;
-    if (inner.Swap.Instructions is not [IrStore first, IrStore second, IrBr]
-        || first.IsPackedMode13Write || second.IsPackedMode13Write
-        || !ReferenceEquals(first.Pointer, a) || !ReferenceEquals(first.Value, right)
-        || !ReferenceEquals(second.Pointer, b) || !ReferenceEquals(second.Value, left))
+    if (!ProvesSwap(inner, a.BasePtr, element, left, right, work))
       return false;
-    work.UnionWith([condition, left, right, a, b, first, second]);
+    work.UnionWith([condition, left, right, a, b]);
     sort = new(a.BasePtr, element, count, descend);
     return true;
+  }
+
+  // The comparison has read both original words. Track those two symbolic values
+  // through repeated reads and the two writes in the swap arm, in execution order.
+  private static bool ProvesSwap(Inner inner, IrValue storage, IrType element,
+      IrLoad left, IrLoad right, HashSet<IrInstruction> work) {
+    var values = new Dictionary<IrValue, int>(ReferenceEqualityComparer.Instance) {
+      [left] = 0, [right] = 1,
+    };
+    int[] contents = [0, 1];
+    var written = new HashSet<int>();
+    foreach (var instruction in inner.Swap.Instructions) {
+      switch (instruction) {
+        case IrLoad load:
+          if (load.IsDeviceRead || !Equals(load.Type, element)
+              || !TryCell(load.Pointer, out var read))
+            return false;
+          values[load] = contents[read];
+          work.Add(load);
+          break;
+        case IrStore store:
+          if (store.IsPackedMode13Write || !Equals(store.Value.Type, element)
+              || !TryCell(store.Pointer, out var cell) || !written.Add(cell)
+              || !values.TryGetValue(store.Value, out var value))
+            return false;
+          contents[cell] = value;
+          work.Add(store);
+          break;
+      }
+    }
+    // The caller subsequently rejects every instruction not in the proof's work set.
+    return written.Count == 2 && contents is [1, 0];
+
+    bool TryCell(IrValue pointer, out int index) {
+      index = -1;
+      if (pointer is not IrGep gep || !ReferenceEquals(gep.BasePtr, storage))
+        return false;
+      if (StaticArrayIndex.Matches(gep, inner.Counter, element, inner.LeftDelta, work))
+        index = 0;
+      else if (StaticArrayIndex.Matches(gep, inner.Counter, element, inner.RightDelta, work))
+        index = 1;
+      else
+        return false;
+      work.Add(gep);
+      return true;
+    }
   }
 
   private static bool IsStorage(IrFunction function, IrValue storage, IrType element, int count)

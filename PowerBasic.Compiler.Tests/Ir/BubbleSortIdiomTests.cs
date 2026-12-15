@@ -38,6 +38,26 @@ public sealed class BubbleSortIdiomTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Sort_GivenReloadedValuesAndEitherBranchPolarity_ThenRecognizesTheSwap(bool inverted) {
+    var (module, fn, _) = Build(false, false, false, false, reload: true, inverted: inverted);
+
+    Assert.That(BubbleSortRecognition.Run(module), Is.EqualTo(1));
+    Assert.That(fn.AllInstructions.OfType<IrCall>().Select(call => call.Callee.Name),
+      Does.Contain("rt_array_sort_num"));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Sort_GivenAReadOfTheOverwrittenElement_ThenDoesNotMistakeItForASwap() {
+    var (module, fn, store) = Build(false, false, false, false, reload: true, overwritten: true);
+
+    Assert.That(BubbleSortRecognition.Run(module), Is.Zero);
+    Assert.That(store.Parent, Is.Not.Null);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [TestCase(true, false)]
   [TestCase(false, true)]
   public void Sort_GivenObservedCounterOrWrongOrdering_ThenDeclines(bool observed, bool wrongSignedness) {
@@ -49,7 +69,8 @@ public sealed class BubbleSortIdiomTests {
   }
 
   private static (IrModule Module, IrFunction Function, IrStore Store) Build(
-      bool unsigned, bool descend, bool observed, bool wrongSignedness, bool insertion = false, bool earlyStop = false) {
+      bool unsigned, bool descend, bool observed, bool wrongSignedness, bool insertion = false,
+      bool earlyStop = false, bool reload = false, bool inverted = false, bool overwritten = false) {
     const int count = 20;
     var type = unsigned ? IrType.U16 : IrType.I16;
     var module = new IrModule("sort");
@@ -83,9 +104,17 @@ public sealed class BubbleSortIdiomTests {
       (false, true) => IrCmpPred.Slt,
       _ => IrCmpPred.Sgt,
     };
-    compare.Append(new IrCondBr(compare.Append(new IrCmp(predicate, a, b)), swap, earlyStop ? outerLatch : innerLatch));
-    var store = swap.Append(new IrStore(b, left));
-    swap.Append(new IrStore(a, right));
+    if (inverted)
+      predicate = IrCmpPred.Sle;
+    var condition = compare.Append(new IrCmp(predicate, a, b));
+    var ordered = earlyStop ? outerLatch : innerLatch;
+    compare.Append(inverted ? new IrCondBr(condition, ordered, swap) : new IrCondBr(condition, swap, ordered));
+    var originalLeft = reload ? swap.Append(new IrLoad(type, left)) : (IrValue)a;
+    var originalRight = reload ? swap.Append(new IrLoad(type, right)) : (IrValue)b;
+    var store = swap.Append(new IrStore(originalRight, left));
+    if (overwritten)
+      originalLeft = swap.Append(new IrLoad(type, left));
+    swap.Append(new IrStore(originalLeft, right));
     swap.Append(new IrBr(innerLatch));
     var nextJ = innerLatch.Append(new IrBinary(IrBinaryOp.Add, j, Word(insertion ? -1 : 1)));
     innerLatch.Append(new IrBr(inner));

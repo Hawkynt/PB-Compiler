@@ -130,6 +130,11 @@ runtime in the matching direction. Both counters and all swap temporaries
 must be unobserved after the loops. Every instruction in the region must
 belong to the proven shape; checked arithmetic, side entrances, unrelated
 effects, escaping values, and mismatched element signedness decline.
+An inverted comparison/branch and repeated loads in the swap arm are accepted
+only when symbolic evaluation of the two addressed elements proves that the
+original left and right values are exchanged. Reading an overwritten element
+instead of the original value is not a swap. Address-taken blocks may not be
+removed.
 
 The proof is the ordinary bubble-sort invariant: after each full pass, the
 largest (or smallest for descending order) remaining element occupies its
