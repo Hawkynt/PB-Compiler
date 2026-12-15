@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Basic width-aware IR analysis implemented; type-based and allocation-site layers remain planned |
+| **Status** | 🟡 Basic and shared Mod/Ref/Memory SSA infrastructure implemented; conservative provenance extension specified |
 | **Stage** | Analysis infrastructure |
-| **Source** | `Ir/Analysis/IrAliasAnalysis.cs` |
+| **Source** | `Ir/Analysis/IrAliasAnalysis.cs`, `Ir/Analysis/IrPointerIdentityAnalysis.cs`, `Ir/Analysis/IrAliasProvenance.cs` (provenance extension) |
+| **Verified by** | `AliasAnalysisTests`, `AliasProvenanceTests`, `MemorySsaTests`, `GvnTests` |
 | **Related** | [O0060](O0060-memory-ssa.md), [O0140](O0140-load-store-motion.md), [O0152](O0152-vector-alias-versioning.md), [O0161](O0161-function-summaries.md), [O0172](O0172-loop-dependence-analysis.md) |
 | **Split into** | [O0262](O0262-type-based-alias.md), [O0263](O0263-allocation-site-alias.md) |
 
@@ -60,11 +61,57 @@ subscript equations has any meaning. Once that exists, loop interchange, tiling,
 distribution/fusion and vector alias versioning can share the same legality facts
 instead of each inventing a syntactic proxy.
 
-## Still planned
+## Provenance extension requirements
 
-- Escape-aware allocation-site provenance for dynamic arrays, strings and heap
-  objects.
-- PB-safe type-based alias rules, with explicit `UNION` exclusions.
-- Call Mod/Ref facts from [O0161](O0161-function-summaries.md).
-- A memory-SSA consumer layer ([O0060](O0060-memory-ssa.md)) so alias facts can
-  drive motion and elimination across basic blocks.
+**Must**
+
+- Keep existing exact-address and byte-range answers authoritative. Only refine
+  MayAlias to NoAlias when all possible storage roots and in-object ranges are
+  proven disjoint.
+- Recognize fresh, positive-sized byte-array allocations from the declared
+  runtime allocation ABI. Follow constant offsets, pointer-preserving casts,
+  and copies through private, single-definition descriptor slots. Do not treat
+  a release, reallocation, escaped descriptor, arbitrary call, integer cast
+  or raw far pointer as a fresh allocation.
+- Use storage element types only when backed by actual typed storage
+  provenance. Different access types alone do not prove disjointness: UNION,
+  DIM AT, FIELD, LSET, explicit pointer dereferences and raw address operations
+  can all overlay storage. Signedness is not a storage distinction.
+- Reuse the existing Mod/Ref and Memory SSA analyses: read-only or memory-free
+  calls do not define memory; unknown calls and lifetime effects remain barriers.
+
+**Should** recognize finite alternatives in pointer select/phi values and
+reject cyclic or incomplete provenance conservatively.
+
+**Could** extend the proof to dynamically bounded ranges and multi-definition
+descriptors once range and lifetime proofs exist.
+
+**Won't** treat DOS string handles as byte addresses: the runtime represents
+them as indices into a compacting descriptor table, including the shared empty
+handle. A separate owned-handle/lifetime proof is needed for string data.
+
+### Observable behavior
+
+- Given two distinct positive-sized fresh array allocations with confined uses,
+  when queried for in-bounds accesses, then they are NoAlias.
+- Given a copied private descriptor, when its single dominating store is
+  known, then a load retains the original allocation's provenance.
+- Given a choice of typed storage objects, when every alternative is disjoint
+  from the other access, then the query is NoAlias.
+- Given overlapping differently typed accesses, an escaped allocation,
+  a rewritten descriptor, zero or unknown allocation size, or an unknown
+  displacement, then no new NoAlias fact is inferred.
+- Given an intervening proven-disjoint store, when Memory SSA walks a load's
+  clobber chain, then that store does not clobber the load.
+
+### Reference and scope
+
+The public [LLVM Alias Analysis model](https://llvm.org/docs/AliasAnalysis.html)
+and [MemorySSA model](https://llvm.org/docs/MemorySSA.html) supply the conceptual
+reference (documentation only). PB's runtime ABI and the existing IR are the
+authoritative storage contracts; implementation is independent managed C#.
+
+Full completion also requires conservative provenance for general dynamic
+descriptors, string data and other heap objects, plus dialect-oracle validation
+in both optimizer modes. The existing Mod/Ref and Memory SSA infrastructure is
+already present on main.
