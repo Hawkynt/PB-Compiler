@@ -24,6 +24,9 @@ public sealed partial class DosRuntime {
   /// </summary>
   public bool EnableTargetOptimizations { get; set; }
 
+  /// <summary>O0142: minimum byte count permitted by the target cost model, or null to disable.</summary>
+  internal int? NonTemporalStoreThresholdBytes { get; set; }
+
   /// <summary>Permit the conditional 32/80-byte planar PAINT prefetch, independently of other optimizations.</summary>
   public bool EnableAdaptivePaintPrefetch { get; set; } = true;
 
@@ -88,6 +91,47 @@ public sealed partial class DosRuntime {
     this.RestoreVector(asm, vector, width);
 
     asm.MarkLabel(scalarTail);
+  }
+
+  /// <summary>Streams complete aligned vectors of zeroes into newly allocated array RAM.
+  /// AL is zero on entry; CX/DI describe the remaining ordinary byte tail on exit.</summary>
+  private void EmitStreamingArrayZeroPrefix(Assembler asm) {
+    if (!this.EnableTargetOptimizations || !this.Target.HasSse
+        || this.NonTemporalStoreThresholdBytes is not { } threshold)
+      return;
+
+    var scalar = asm.DefineLabel();
+    var peel = asm.DefineLabel();
+    var aligned = asm.DefineLabel();
+    var loop = asm.DefineLabel();
+    asm.Cmp(Reg.CX, (Imm)threshold);
+    asm.Jb(scalar);
+
+    // In real mode ES has a paragraph-aligned base. The threshold guarantees enough
+    // bytes to peel at most fifteen before entering the complete-vector loop.
+    asm.MarkLabel(peel);
+    asm.Test(Reg.DI, (Imm)15);
+    asm.Jz(aligned);
+    asm.Stosb();
+    asm.Dec(Reg.CX);
+    asm.Jmp(peel);
+    asm.MarkLabel(aligned);
+
+    // Legacy SSE encodings preserve the upper lanes on AVX targets as well.
+    const Reg vector = Reg.XMM0;
+    this.SpillVector(asm, vector, 16);
+    asm.VectorZeroTarget(vector);
+    asm.MarkLabel(loop);
+    asm.MovntpsTargetStore(Mem.At(Reg.DI).Es(), vector);
+    asm.Add(Reg.DI, 16);
+    asm.Sub(Reg.CX, 16);
+    asm.Cmp(Reg.CX, 16);
+    asm.Jae(loop);
+    asm.Sfence();
+    this.RestoreVector(asm, vector, 16);
+
+    asm.MarkLabel(scalar);
+    asm.Xor(Reg.AL, Reg.AL); // restore the legacy flags before the ordinary tail
   }
 
   /// <summary>Zero-fills CX bytes at ES:DI, using vector, DWORD, then byte stores as available.</summary>

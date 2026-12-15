@@ -18,6 +18,21 @@ public sealed partial class Assembler {
     this.EmitModRmMemory(source.Index(), destination);
   }
 
+  /// <summary>SSE1 non-temporal store to a 16-byte-aligned destination, with segment override.</summary>
+  public void MovntpsTargetStore(Mem destination, Reg source) {
+    this.EmitSegmentPrefix(destination);
+    this.EmitByte(0x0F);
+    this.EmitByte(0x2B);
+    this.EmitModRmMemory(source.Index(), destination);
+  }
+
+  /// <summary>Orders preceding streaming stores before subsequent stores.</summary>
+  public void Sfence() {
+    this.EmitByte(0x0F);
+    this.EmitByte(0xAE);
+    this.EmitByte(0xF8);
+  }
+
   /// <summary>MOVDQU with an explicit memory-segment prefix when present.</summary>
   public void MovdquTarget(Reg destination, Mem source) {
     this.EmitSegmentPrefix(source);

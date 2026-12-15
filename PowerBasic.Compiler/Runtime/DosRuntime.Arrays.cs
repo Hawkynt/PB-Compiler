@@ -58,6 +58,7 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_arrseg")));
     asm.Mov(Reg.DI, Reg.BX);
     asm.Xor(Reg.AL, Reg.AL);
+    this.EmitStreamingArrayZeroPrefix(asm);
     asm.Rep();
     asm.Stosb();
     asm.Mov(Reg.AX, Reg.BX);

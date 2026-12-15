@@ -78,6 +78,11 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// </summary>
   public int MemoryScalarBits => this.Tier >= CpuTier.I80386 ? 32 : 16;
 
+  /// <summary>O0142: twice the representative Pentium III L1 data cache. The caller must separately
+  /// prove native SSE support and ordinary RAM; this is a conservative policy, not a hardware probe.</summary>
+  public int? NonTemporalStoreThresholdBytes =>
+    this.Tier >= CpuTier.P6 && this.Objective == CostObjective.Speed ? 32 * 1024 : null;
+
   /// <summary>
   /// Maximum scalar stores an inlined constant-size memcpy may spend (O0339). This is deliberately a
   /// STORE count, matching LLVM TargetLowering's contract; memcpy's paired loads are priced implicitly.
