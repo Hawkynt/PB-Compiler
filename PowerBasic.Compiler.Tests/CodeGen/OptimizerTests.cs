@@ -835,9 +835,9 @@ public sealed class OptimizerTests {
     var record = RuntimeSurface("TYPE P\n  a AS INTEGER\n  b AS INTEGER\n  c AS INTEGER\n  d AS INTEGER\nEND TYPE\n"
       + head + "SUB S(BYVAL a%, BYVAL b%) NOINLINE\nDIM u AS P, v AS P\nu.a = a% : v.a = b%\nSWAP u, v\nPRINT u.a; v.a\nEND SUB");
     // A record SWAP genuinely moves bytes: the direct emitter linked its rt_swap loop, the routed path
-    // copies through a temporary with rt_memcpy. Either block routine is what makes the scalar case's
-    // absence a measurement.
-    string[] blockMoves = ["rt_swap", "rt_memcpy"];
+    // copies through a temporary with rt_memcpy or O0339's counted rt_memcpy_units. All three are
+    // block moves, so the positive control must recognize each and the scalar case must exclude each.
+    string[] blockMoves = ["rt_swap", "rt_memcpy", "rt_memcpy_units"];
     Assert.Multiple(() => {
       Assert.That(scalar.Intersect(blockMoves), Is.Empty, "a scalar SWAP is exchanged inline - no byte loop is linked in");
       Assert.That(record.Intersect(blockMoves), Is.Not.Empty, "a UDT SWAP does move bytes - otherwise the absence above proves nothing");
