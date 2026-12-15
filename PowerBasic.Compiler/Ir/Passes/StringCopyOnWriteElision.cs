@@ -57,6 +57,10 @@ public static class StringCopyOnWriteElision {
   }
 
   private static bool TryElide(IrCall copy, IrValue source) {
+    // Loads and unproven pointer producers may name storage released through a different SSA value.
+    if (!source.Type.IsPointer || !IsOwnedSource(source))
+      return false;
+
     var function = copy.Parent!.Parent!;
     var uses = new Dictionary<IrInstruction, (Owner Owner, bool IsRelease)>(ReferenceEqualityComparer.Instance);
     if (!TryCollectUses(function, source, Owner.Source, uses)
@@ -72,6 +76,11 @@ public static class StringCopyOnWriteElision {
         release.EraseFromParent();
     return true;
   }
+
+  private static bool IsOwnedSource(IrValue source)
+    => source is IrArgument or IrNullPtr
+       || source is IrCall { Callee: IrFunction callee }
+       && (callee.Name == _DUP || StringAppendInPlace.IsFreshStringAllocation(callee.Name));
 
   private static bool TryCollectUses(IrFunction function, IrValue value, Owner owner,
       Dictionary<IrInstruction, (Owner Owner, bool IsRelease)> uses) {
@@ -157,5 +166,4 @@ public static class StringCopyOnWriteElision {
     argument = call.GetOperand(1);
     return true;
   }
-
 }

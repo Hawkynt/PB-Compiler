@@ -71,9 +71,10 @@ runtime ABI. O0293 uses the path-sensitive SSA alternative.
 
 The proof follows reachable CFG edges from entry using the four possible sets
 of live owners: neither, source, copy, or both. It keeps distinct states at
-joins and visits each (block, state) at most once. A source argument or other
-non-instruction value starts live; an SSA instruction definition establishes
-the source lifetime. The candidate duplicate requires a live source and no
+joins and visits each (block, state) at most once. A source argument or null handle starts
+live; a known owned-string producer establishes the source lifetime. Loads,
+PHI/select results and unknown producers are not ownership evidence: a
+separate alias may release their storage without appearing in the use list. The candidate duplicate requires a live source and no
 live previous copy. A repeated source definition is allowed only after both
 previous lifetimes have ended. Every raw use must be a one-argument
 `rt_str_dup` borrow or `rt_str_free` release of the respective live owner;
@@ -106,7 +107,8 @@ mutation. No runtime uniqueness checks are needed for the accepted cases.
   source, then the copy and per-iteration alias drop disappear, but the
   source's final release remains.
 - Given a repeated copy with a still-live previous copy, a repeated release,
-  or an opaque/escaping raw use, then the candidate remains unchanged.
+  an opaque/escaping raw use, or a source obtained from mutable storage or
+  an unknown producer, then the candidate remains unchanged.
 - Given a subsequent mutation of either BASIC name, then existing owned
   reads still detach before mutation and observable output is unchanged.
 
@@ -130,7 +132,7 @@ the duplicate which O0293 deliberately delayed to that point.
 ## Scope boundary
 
 The static proof is conservative: it does not correlate branch predicates,
-split edges to insert conditional releases, or optimize escaped handles.
+prove ownership transfer through PHI/select sources, split edges to insert conditional releases, or optimize escaped handles.
 Those cases retain the ordinary eager duplication. Runtime shared ownership
 is not required for this optimization and remains outside its scope.
 

@@ -221,6 +221,44 @@ public sealed class StringCopyOnWriteElisionTests {
   }
 
   [Test]
+  public void Run_GivenAHandleLoadedFromMutableStorage_ThenTheCopyRemainsIndependent() {
+    var fixture = BuildFixture();
+    var exit = fixture.Function.CreateBlock("exit");
+    var slot = fixture.Entry.Append(new IrAlloca(IrType.Ptr));
+    fixture.Entry.Append(new IrStore(fixture.Function.Parameters[0], slot));
+    var source = fixture.Entry.Append(new IrLoad(IrType.Ptr, slot));
+    var copy = fixture.Entry.Append(new IrCall(IrType.Ptr, fixture.Dup, [source]));
+    fixture.Entry.Append(new IrBr(exit));
+    var sameHandle = exit.Append(new IrLoad(IrType.Ptr, slot));
+    exit.Append(new IrCall(IrType.Void, fixture.Free, [sameHandle]));
+    var read = exit.Append(new IrCall(IrType.Ptr, fixture.Dup, [copy]));
+    exit.Append(new IrCall(IrType.Void, fixture.Sink, [read]));
+    exit.Append(new IrCall(IrType.Void, fixture.Free, [copy]));
+    exit.Append(new IrRet());
+
+    Assert.That(IrVerifier.Verify(fixture.Function), Is.Empty);
+    Assert.That(StringCopyOnWriteElision.Run(fixture.Function), Is.Zero);
+    Assert.Multiple(() => {
+      Assert.That(copy.Parent, Is.SameAs(fixture.Entry));
+      Assert.That(read.GetOperand(1), Is.SameAs(copy));
+      Assert.That(IrVerifier.Verify(fixture.Function), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void Run_GivenAnUnknownPointerProducer_ThenTheCopyRemainsIndependent() {
+    var fixture = BuildFixture();
+    var opaque = fixture.Module.AddFunction(new IrFunction("opaque_pointer", IrType.Ptr));
+    var source = fixture.Entry.Append(new IrCall(IrType.Ptr, opaque, []));
+    var copy = fixture.Entry.Append(new IrCall(IrType.Ptr, fixture.Dup, [source]));
+    fixture.Entry.Append(new IrCall(IrType.Void, fixture.Free, [copy]));
+    fixture.Entry.Append(new IrRet());
+
+    Assert.That(StringCopyOnWriteElision.Run(fixture.Function), Is.Zero);
+    Assert.That(copy.Parent, Is.SameAs(fixture.Entry));
+  }
+
+  [Test]
   public void LoweredAssignment_GivenTheDestinationMutatesLater_ThenDuplicationIsDelayedToThatMutation() {
     var unit = Parser.Parse(Lexer.Tokenize("""
       a$ = "one"
