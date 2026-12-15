@@ -54,4 +54,50 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenPortableTranspose_ThenBothOptimizerModesPreserveEveryElement(Dialect dialect) {
+    const string source = """
+      10 DIM A%(18,20)
+      20 DIM B%(20,18)
+      30 FOR I% = 0 TO 18
+      40 FOR J% = 0 TO 20
+      50 A%(I%,J%) = I% * 100 + J%
+      60 NEXT J%
+      70 NEXT I%
+      80 FOR I% = 0 TO 18
+      90 FOR J% = 0 TO 20
+      100 B%(J%,I%) = A%(I%,J%)
+      110 NEXT J%
+      120 NEXT I%
+      130 E% = 0
+      140 IF I% <> 19 THEN E% = E% + 1
+      150 IF J% <> 21 THEN E% = E% + 1
+      160 FOR I% = 0 TO 18
+      170 FOR J% = 0 TO 20
+      180 IF B%(J%,I%) <> I% * 100 + J% THEN E% = E% + 1
+      190 NEXT J%
+      200 NEXT I%
+      210 PRINT E%
+      220 END
+      """;
+
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var result = Cpu8086.Run(image);
+      Assert.That(result.ExitCode, Is.Zero);
+      return result.Output;
+    }
+
+    var unoptimized = Run(false);
+    var optimized = Run(true);
+    Assert.Multiple(() => {
+      Assert.That(unoptimized.Trim(), Is.EqualTo("0"), "analytical oracle: every element and counter is correct");
+      Assert.That(optimized, Is.EqualTo(unoptimized), "byte-identical console output");
+    });
+  }
 }
