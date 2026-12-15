@@ -44,8 +44,10 @@ public sealed partial class DosRuntime {
   /// </para>
   /// </summary>
   private void EmitPacked16(Assembler asm) {
-    foreach (var (label, packed, scalar) in _packedKernels)
+    foreach (var (label, packed, scalar) in _packedKernels) {
       this.EmitPackedKernel(asm, label, packed, scalar);
+      this.EmitPackedKernel(asm, label + "_scalar", packed, a => EmitWordScalar(a, packed), broadcast: true);
+    }
     foreach (var (suffix, byteOpcode, dwordOpcode, byteOp, lowOp, highOp) in _widePackedKernels) {
       this.EmitPackedKernel(asm, $"rt_packed8_{suffix}", byteOpcode, byteOp, 1);
       this.EmitPackedKernel(asm, $"rt_packed32_{suffix}", dwordOpcode, lowOp, 4, highOp);
@@ -92,8 +94,20 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
+  private static void EmitWordScalar(Assembler asm, byte opcode) {
+    switch (opcode) {
+      case 0xFD: asm.Add(Reg.AX, Reg.SI); break;
+      case 0xF9: asm.Sub(Reg.AX, Reg.SI); break;
+      case 0xDB: asm.And(Reg.AX, Reg.SI); break;
+      case 0xEB: asm.Or(Reg.AX, Reg.SI); break;
+      case 0xEF: asm.Xor(Reg.AX, Reg.SI); break;
+      case 0xD5: asm.Imul(Reg.SI); break;
+      default: throw new ArgumentOutOfRangeException(nameof(opcode));
+    }
+  }
+
   private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar,
-    int elementBytes = 2, Action<Assembler>? high = null) {
+    int elementBytes = 2, Action<Assembler>? high = null, bool broadcast = false) {
     asm.MarkLabel(label);
     var width = this.Target.PackedIntegerWidthBytes;
     if (width > 0) {
@@ -105,6 +119,15 @@ public sealed partial class DosRuntime {
       };
       var tail = asm.DefineLabel();
       var top = asm.DefineLabel();
+      // A word repeated on the stack gives every target the same broadcast without newer instructions.
+      // BP addresses SS, and the original frame pointer is restored before the scalar tail.
+      if (broadcast) {
+        asm.Push(Reg.BP);
+        for (var k = 0; k < width / 2; ++k)
+          asm.Push(Reg.SI);
+        asm.Mov(Reg.BP, Reg.SP);
+      }
+      var rhs = Mem.At(broadcast ? Reg.BP : Reg.SI);
       asm.Push(Reg.CX);                            // the element count, for the tail
       laneShift += elementBytes == 1 ? 1 : elementBytes == 4 ? -1 : 0;
       for (var k = 0; k < laneShift; ++k)
@@ -115,34 +138,39 @@ public sealed partial class DosRuntime {
       switch (width) {
         case 64:
           asm.Vmovdqu512(vector, Mem.At(Reg.BX));
-          asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
+          asm.EvexPacked(packed, vector, vector, rhs);
           asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
           break;
         case 32:
           asm.Vmovdqu(vector, Mem.At(Reg.BX));
-          asm.VexPacked(packed, vector, vector, Mem.At(Reg.SI));
+          asm.VexPacked(packed, vector, vector, rhs);
           asm.VmovdquStore(Mem.At(Reg.DI), vector);
           break;
         case 16:
           asm.Movdqu(vector, Mem.At(Reg.BX));
-          asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+          asm.Movdqu(Reg.XMM1, rhs);
           asm.EmitPacked(packed, vector, Reg.XMM1);
           asm.MovdquStore(Mem.At(Reg.DI), vector);
           break;
         default:
           asm.Movq(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+          asm.EmitPacked(packed, vector, rhs);
           asm.MovqStore(Mem.At(Reg.DI), vector);
           break;
       }
       asm.Add(Reg.BX, width);
-      asm.Add(Reg.SI, width);
+      if (!broadcast)
+        asm.Add(Reg.SI, width);
       asm.Add(Reg.DI, width);
       asm.Loop(top);
       if (width == 8)
         asm.Emms();                                 // MMX aliases the x87 stack
       asm.MarkLabel(tail);
       asm.Pop(Reg.CX);
+      if (broadcast) {
+        asm.Add(Reg.SP, width);
+        asm.Pop(Reg.BP);
+      }
       asm.And(Reg.CX, (width / elementBytes) - 1);             // the elements no whole vector covered
     }
 
@@ -166,7 +194,8 @@ public sealed partial class DosRuntime {
         asm.Mov(Mem.Word(Reg.DI, 2), Reg.DX);
     }
     asm.Add(Reg.BX, elementBytes);
-    asm.Add(Reg.SI, elementBytes);
+    if (!broadcast)
+      asm.Add(Reg.SI, elementBytes);
     asm.Add(Reg.DI, elementBytes);
     asm.Loop(word);
     asm.MarkLabel(done);
