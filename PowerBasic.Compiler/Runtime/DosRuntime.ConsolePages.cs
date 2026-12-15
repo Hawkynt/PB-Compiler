@@ -109,7 +109,7 @@ public sealed partial class DosRuntime {
     asm.Jmp(viewDone);
     asm.MarkLabel(invalid);
     asm.Mov(Reg.AX, 5);
-    asm.Call(this.Raise);
+    asm.Call(asm.Lbl("rt_raise")); // Forward reference: low-level runtime is emitted later.
     asm.MarkLabel(viewDone);
     asm.Pop(Reg.SI);
     asm.Pop(Reg.DX);
