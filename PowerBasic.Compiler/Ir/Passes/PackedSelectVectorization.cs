@@ -15,6 +15,8 @@ internal static class PackedSelectVectorization {
         || test.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt)
         || test.Rhs is not IrConstantInt { Value: var limit }
         || limit is < short.MinValue or > short.MaxValue
+        || test.Pred == IrCmpPred.Sle && limit == short.MaxValue
+        || !ReferenceEquals(test, branch.Condition)
         || CountedLoop.Match(function, header) is not { } loop
         || !loop.TryConstantProgression(out var start, out var step) || step.Value != 1
         || start.Value is < short.MinValue or > short.MaxValue
@@ -73,8 +75,8 @@ internal static class PackedSelectVectorization {
       return null;
     var stores = loop.Region.SelectMany(b => b.Instructions).OfType<IrStore>().ToList();
     if (stores.Count == 2
-        && branch.IfTrue.Instructions.OfType<IrStore>().SingleOrDefault() is { } yes
-        && branch.IfFalse.Instructions.OfType<IrStore>().SingleOrDefault() is { } no)
+        && branch.IfTrue.Instructions.OfType<IrStore>().ToList() is [var yes]
+        && branch.IfFalse.Instructions.OfType<IrStore>().ToList() is [var no])
       return new(branch.Condition, yes.Value, no.Value, yes, no);
     if (stores is [{ Value: IrPhi phi } joined] && ReferenceEquals(joined.Parent, loop.Latch)
         && ReferenceEquals(phi.Parent, loop.Latch)
@@ -123,7 +125,7 @@ internal static class PackedSelectVectorization {
     var f = no is IrLoad falseLoad ? Read(falseLoad) : t;
     if (b is null || f is null)
       return false;
-    var sources = new[] { a, b, t, f };
+    Range[] sources = [a, b, t, f];
     var bytes = loop.Trips * 2;
     if (sources.Any(source => ReferenceEquals(source.Root, destination.Root)
         && source.Offset != destination.Offset && Math.Abs(source.Offset - destination.Offset) < bytes))
