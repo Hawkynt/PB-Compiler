@@ -199,6 +199,18 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   public bool PreferIndirectCallPromotion(ulong targetCount, ulong totalCount)
     => IrDefaultCallCostModel.Instance.PreferIndirectCallPromotion(targetCount, totalCount);
 
+  /// <summary>Price O0280 scalar arguments in native integer-width slots rather than raw field count.</summary>
+  public bool PreferArgumentStructureReduction(IReadOnlyList<IrType> pieces) {
+    ArgumentNullException.ThrowIfNull(pieces);
+    var budget = this.Objective switch {
+      CostObjective.Size => 2,
+      CostObjective.Speed when this.Tier >= CpuTier.I80386 => 4,
+      _ => 3,
+    };
+    return pieces.Count > 0 && pieces.Sum(piece =>
+      Math.Max(1L, ((long)piece.Bits + this.MemoryScalarBits - 1) / this.MemoryScalarBits)) <= budget;
+  }
+
   /// <summary>
   /// O0338's target-specific break-even: <c>N * FDIV</c> versus one reciprocal <c>FDIV</c> plus
   /// <c>N * FMUL</c>. Only SPEED asks to trade numerical reproducibility/code shape for cycles; strict

@@ -20,9 +20,6 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </summary>
 public static class ArgumentStructureReduction {
 
-  /// <summary>Conservative per-aggregate signature-growth cap for this target-neutral pass.</summary>
-  private const int _MAX_SCALAR_PARAMETERS = 3;
-
   private readonly record struct ConcreteLocation(IrValue Root, ValueRange Offsets);
 
   private sealed record FieldRegion(long Offset, IrType Type, int Size) {
@@ -50,7 +47,11 @@ public static class ArgumentStructureReduction {
   }
 
   /// <summary>Analysis-aware module entry using the shared call graph and function summaries.</summary>
-  public static IrModulePassResult Run(IrModule module, IrModuleAnalysisManager analyses) {
+  public static IrModulePassResult Run(IrModule module, IrModuleAnalysisManager analyses)
+    => Run(module, analyses, null);
+
+  /// <summary>Analysis-aware entry with target-specific signature profitability.</summary>
+  public static IrModulePassResult Run(IrModule module, IrModuleAnalysisManager analyses, IIrCallCostModel? costModel) {
     ArgumentNullException.ThrowIfNull(module);
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(module, analyses.Module))
@@ -62,13 +63,14 @@ public static class ArgumentStructureReduction {
     if (!module.OwnsProcedureAbi)
       return IrModulePassResult.Unchanged;
 
+    costModel ??= IrDefaultCallCostModel.Instance;
     var changed = 0;
     for (var progress = true; progress;) {
       progress = false;
       var callGraph = analyses.Get(IrModuleAnalyses.CallGraph);
       var summaries = analyses.Get(IrModuleAnalyses.FunctionSummaries);
       foreach (var function in module.Functions.ToList()) {
-        if (BuildPlan(module, function, callGraph, summaries) is not { } plan)
+        if (BuildPlan(module, function, callGraph, summaries, costModel) is not { } plan)
           continue;
 
         Rewrite(plan);
@@ -88,7 +90,8 @@ public static class ArgumentStructureReduction {
       IrModule module,
       IrFunction function,
       IrCallGraph callGraph,
-      FunctionSummaries summaries) {
+      FunctionSummaries summaries,
+      IIrCallCostModel costModel) {
     if (function.IsDeclaration || function.IsVarArgs || function.HasErrorHandler || function.HasInlineAsm
         || function.Name.Equals("main", StringComparison.OrdinalIgnoreCase)
         || !callGraph.IsFullyVisible(function))
@@ -100,7 +103,7 @@ public static class ArgumentStructureReduction {
 
     var parameters = new List<ParameterPlan>();
     for (var i = 0; i < function.Parameters.Count; ++i)
-      if (TryPlanParameter(module, function, function.Parameters[i], calls, callGraph, summaries) is { } parameter)
+      if (TryPlanParameter(module, function, function.Parameters[i], calls, callGraph, summaries, costModel) is { } parameter)
         parameters.Add(parameter);
 
     return parameters.Count == 0 ? null : new(function, calls, parameters);
@@ -112,7 +115,8 @@ public static class ArgumentStructureReduction {
       IrArgument parameter,
       IReadOnlyList<IrCall> calls,
       IrCallGraph callGraph,
-      FunctionSummaries summaries) {
+      FunctionSummaries summaries,
+      IIrCallCostModel costModel) {
     if (!parameter.Type.IsPointer)
       return null;
 
@@ -128,7 +132,8 @@ public static class ArgumentStructureReduction {
     }
 
     if (!TryCollectRegions(readRoot, copyIn, out var regions)
-        || regions.Count is 0 or > _MAX_SCALAR_PARAMETERS)
+        || regions.Count == 0
+        || !costModel.PreferArgumentStructureReduction(regions.Select(region => region.Type).ToArray()))
       return null;
 
     regions.Sort((left, right) => left.Offset.CompareTo(right.Offset));
