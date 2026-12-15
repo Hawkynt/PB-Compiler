@@ -55,7 +55,8 @@ FOR i% = 0 TO 999 : CALL Log(c%(i%)) : NEXT
 
 - **Must:** preserve execution order of every RAW, WAR and WAW dependence; only
   distribute when O0172 reports complete memory facts and no dependence points
-  from the second partition back into the first. Preserve the final counter and
+  from the second partition back into the first. Packed vectorization must also
+  reject shifted overlapping lanes in a partition containing a recurrence. Preserve the final counter and
   exit phi edges. Require a single-entry, straight-line, constant-trip integer
   loop with a counter-only header and no additional loop-carried SSA state.
 - **Must:** reject unknown calls, observable I/O, device memory, traps, additional
@@ -64,7 +65,7 @@ FOR i% = 0 TO 999 : CALL Log(c%(i%)) : NEXT
 - **Should:** split two or more stores when a resulting partition has the
   two-load, word-operation shape useful to the packed vectorizer, or when
   peak live body SSA values decrease from at least five. Require at least
-  eight iterations; do not pay for extra loop control under a size objective.
+  eight iterations; production runs this size-growing pass only under the speed objective.
 - **Could:** duplicate shared deterministic, effect-free address/arithmetic
   instructions; never duplicate loads or other effects.
 - **Won't:** speculate through opaque effects, expand scalar recurrences into
