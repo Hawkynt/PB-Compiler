@@ -82,6 +82,30 @@ public sealed class O0264LiveRangeSplittingTests {
     Assert.That(function.StackSlots, Has.Count.EqualTo(3));
   }
 
+  [Test]
+  public void Allocate_GivenErrorHandler_ThenRetainsExistingSpillingPolicy() {
+    var function = CreateFunction(MOpcode.Call, MRegSize.Word, 2);
+    function.HasErrorHandler = true;
+
+    var allocation = LinearScanAllocator.Allocate(function, _target, out var reason);
+
+    Assert.That(allocation, Is.Not.Null, reason);
+    Assert.That(function.HasErrorHandler, Is.True);
+    Assert.That(function.AllInstructions.Count(i => IsLoad(i, 3)), Is.EqualTo(2));
+  }
+
+  [Test]
+  public void Allocate_GivenTwoCallsWithoutInterveningWrite_ThenDoesNotSaveAgain() {
+    var function = CreateFunction(MOpcode.Call, MRegSize.Word, 2);
+    function.Blocks[0].Instructions.Insert(4, Call(MOpcode.Call));
+
+    var allocation = LinearScanAllocator.Allocate(function, _target, out var reason);
+
+    Assert.That(allocation, Is.Not.Null, reason);
+    Assert.That(function.AllInstructions.Count(i => IsStore(i, 3)), Is.EqualTo(1));
+    Assert.That(function.AllInstructions.Count(i => IsLoad(i, 3)), Is.EqualTo(2));
+  }
+
   private static X86MachineFunction CreateFunction(MOpcode call, MRegSize size, int bytes) {
     var value = MReg.Virtual(0, size);
     var function = new X86MachineFunction("F") { VirtualRegisterCount = 1 };
