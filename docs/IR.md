@@ -64,6 +64,18 @@ helpers and vectors to scalar lanes or target-specific SIMD operations at the
 backend boundary; select native instructions only when the target permits them.
 Preserve existing 64-bit support and unsigned 32-bit divide/remainder.
 
+**Must:** given a wide integer constant expression, constant evaluation uses the
+entire fixed-width bit pattern, not a host `long`. Signed division/comparison
+and arithmetic right shift interpret the high bit as a sign; unsigned operations
+interpret it as magnitude. Decline undefined division or out-of-range shifts.
+Integer extension and truncation retain exactly the requested bits.
+
+**Must:** given an extended phi or scalar-conditioned select, portable
+legalization preserves the complete chosen value. Phi incoming values are
+staged separately from result storage so loop-carried swaps and untaken edges
+cannot overwrite a live SSA value. An extended value remains a snapshot even
+if the memory it came from is subsequently modified.
+
 **Could:** add lane extraction/insertion, lane-mask comparisons and shuffle
 operations as consumers require them.
 
