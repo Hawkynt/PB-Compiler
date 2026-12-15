@@ -253,7 +253,7 @@ public static class PostLinkLayoutPlanner {
 /// complete, remaps every linker-visible code offset, rebuilds layout-dependent terminal control flow,
 /// and then relaxes generated branches monotonically to the shortest valid 16-bit x86 spelling.
 /// </summary>
-public static class PostLinkLayoutRewriter {
+public static partial class PostLinkLayoutRewriter {
 
   public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts) {
     ArgumentNullException.ThrowIfNull(source);
@@ -317,7 +317,14 @@ public static class PostLinkLayoutRewriter {
       CopyOpaque(source.Code, oldCursor, checked((uint)source.Code.Length - oldCursor), output, map);
     map.SetNewEnd(checked((uint)output.Count));
 
-    var result = CloneShell(source, output.ToArray());
+    return RemapImage(source, output.ToArray(), map, rewrittenFragments, generatedRelativeFixups, rewrittenRegions);
+  }
+
+  private static PbuFile RemapImage(PbuFile source, byte[] code, OffsetMap map,
+      Dictionary<(string Function, int BlockId), PbuFragment> rewrittenFragments,
+      IReadOnlyList<PbuRelativeFixup> generatedRelativeFixups,
+      IReadOnlyList<(uint Start, uint End)> rewrittenRegions) {
+    var result = CloneShell(source, code);
     foreach (var export in source.Exports)
       result.Exports.Add(export with { CodeOffset = map.Map(export.CodeOffset, $"export {export.Name}") });
 
