@@ -47,7 +47,7 @@ public sealed class LoopVersioningTests {
     }
   }
 
-  private static (IrFunction Function, IrLoad Load, IrStore Store) RuntimeAliasingLoop(bool repeatLoad = false, bool checkAlignment = false, bool headerRead = false) {
+  private static (IrFunction Function, IrLoad Load, IrStore Store) RuntimeAliasingLoop(bool repeatLoad = false, bool checkAlignment = false, bool headerRead = false, bool singleRoot = false) {
     var source = new IrArgument(IrType.Ptr, 0, "source");
     var destination = new IrArgument(IrType.Ptr, 1, "destination");
     var limit = new IrArgument(IrType.I16, 2, "limit");
@@ -74,7 +74,7 @@ public sealed class LoopVersioningTests {
       new IrConstantInt(IrType.I16, 2)));
     var sourceAddress = body.Append(new IrGep(source, byteOffset));
     var load = body.Append(new IrLoad(IrType.I16, sourceAddress));
-    var destinationAddress = body.Append(new IrGep(destination, byteOffset));
+    var destinationAddress = body.Append(new IrGep(singleRoot ? source : destination, byteOffset));
     var store = body.Append(new IrStore(load, destinationAddress));
     if (repeatLoad)
       body.Append(new IrLoad(IrType.I16, sourceAddress));
@@ -545,6 +545,25 @@ public sealed class LoopVersioningTests {
     var load = fastHeader.Instructions.OfType<IrLoad>().Single();
     Assert.That(LoopVersioningMemoryFacts.NoAliasGroupOf(load), Is.Zero);
     Assert.That(LoopVersioningMemoryFacts.AlignmentOf(load), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+  [Test]
+  public void FastMemory_GivenSingleRootAlignmentCheck_ThenItIsVersionedWithoutAliasFacts() {
+    var (fn, originalLoad, _) = RuntimeAliasingLoop(checkAlignment: true, singleRoot: true);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var fastBody = fn.Blocks.Single(block => block.Label.StartsWith("ver.fast.loop.body", StringComparison.Ordinal));
+    var fastLoad = fastBody.Instructions.OfType<IrLoad>().Single();
+    Assert.That(LoopVersioningMemoryFacts.AlignmentOf(fastLoad), Is.EqualTo(2));
+    Assert.That(LoopVersioningMemoryFacts.NoAliasGroupOf(fastLoad), Is.Zero);
+    Assert.That(((IrCondBr)fastBody.Terminator!).Condition, Is.TypeOf<IrConstantInt>());
+    Assert.That(((IrCondBr)originalLoad.Parent!.Terminator!).Condition, Is.TypeOf<IrCmp>());
+    var chooser = (IrCondBr)fn.Entry!.Terminator!;
+    var arguments = new Dictionary<IrValue, long>(ReferenceEqualityComparer.Instance) {
+      [fn.Parameters[0]] = 4096, [fn.Parameters[1]] = 4096, [fn.Parameters[2]] = 3,
+    };
+    Assert.That(EvaluateGuard(chooser.Condition, arguments).IsZero, Is.False, "no disjointness test is required");
+    arguments[fn.Parameters[0]] = 4097;
+    Assert.That(EvaluateGuard(chooser.Condition, arguments).IsZero, Is.True);
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 }
