@@ -6,7 +6,7 @@
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LookupTableGeneration.cs`, `Ir/Passes/IrCompileTimeEvaluator.cs`, `Ir/Passes/IrCompileTimeEvaluator.Float.cs`, `Ir/IrGlobalValue.cs`, `Ir/Passes/IIrCallCostModel.cs`, `CodeGen/TargetCost.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
-| **Verified by** | `DataRepresentationOptimizationTests`, `LookupTableGenerationTests`, `PureCallEvaluationTests`, `BackendArrayElementTests` |
+| **Verified by** | `DataRepresentationOptimizationTests`, `LookupTableGenerationTests`, `PureCallEvaluationTests`, `BackendArrayElementTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0025](O0025-pure-function-folding.md), [O0132](O0132-compile-time-loop-evaluation.md), [O0333](O0333-lookup-table-elimination.md) |
 
 ## The idea
@@ -155,10 +155,20 @@ O0343's explicitly approximate SPEED transcendental specialization remains indep
 General rounded x87/MBF semantics and arbitrary floating domains are not assumed by
 this pass.
 
+## Observable dialect behavior
+
+**Must:** given a portable integer `DEF FN` with repeated calls over a bounded
+runtime domain, when compiled in either optimizer mode for every advertised
+BASIC dialect, then the executed stdout streams must agree byte for byte and
+match independently calculated character values. The test covers the compiler's
+own executable path; the IR fixtures separately assert actual table generation.
+A passing self-differential test is not a substitute for the genuine dialect oracle.
+
 ## Still planned
 
 - General rounded floating-point functions, wider binary80 result storage, MBF
   semantics and finite floating domains beyond direct integer conversions.
 - Enable exact floating tables on additional targets after their routing and
   runtime precision contracts are verified.
+- Verify output against genuine dialect oracles in both optimizer modes.
 - Support additional operations only with equivalent runtime behavior.
