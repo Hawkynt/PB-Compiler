@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -54,6 +55,23 @@ public sealed class SilentFixedPointTests {
     Assert.That(store.Value.Type, Is.EqualTo(IrType.F32));
     Assert.That(ret.Value!.Type, Is.EqualTo(IrType.F32));
     Assert.That(SilentFixedPoint.Run(fn), Is.Zero);
+  }
+
+  [Test]
+  public void Chain_GivenBoundedLongAndExactDecimalLiteralBits_ThenUsesSharedRangeProof() {
+    var a = new IrArgument(IrType.I32, 0);
+    var fn = new IrFunction("f", IrType.F32, [a]);
+    var block = fn.CreateBlock("entry");
+    var bounded = block.Append(new IrBinary(IrBinaryOp.And, a, new IrConstantInt(IrType.I32, 1)));
+    var input = block.Append(new IrCast(IrCastOp.SIToFP, bounded, IrType.F32));
+    var product = block.Append(new IrBinary(IrBinaryOp.FMul, input, new IrConstantFloat(IrType.F32, 0.01)));
+    var half = block.Append(new IrBinary(IrBinaryOp.FDiv, product, new IrConstantFloat(IrType.F32, 2)));
+    block.Append(new IrRet(half));
+
+    Assert.That(SilentFixedPoint.Run(fn, new IrAnalysisManager(fn)).Changes, Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(product.Parent, Is.Null);
+    Assert.That(half.Parent, Is.Null);
   }
 
   [TestCase(100, true)]
