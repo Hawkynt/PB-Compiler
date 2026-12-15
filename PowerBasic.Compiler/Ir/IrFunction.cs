@@ -126,6 +126,16 @@ public sealed class IrFunction : IrGlobalValue {
   /// <summary>The comparison predicate carried by flags at an owned native procedure's return.</summary>
   public IrCmpPred? PrivateReturnCondition { get; internal set; }
 
+  /// <summary>Explicit segment:offset arguments whose native ABI carries two words.</summary>
+  internal IReadOnlySet<int>? PrivateFarParameters { get; set; }
+
+  /// <summary>Byte offsets of the written aggregate words returned in the private register channel.</summary>
+  public IReadOnlyList<int>? PrivateResultWordOffsets { get; internal set; }
+
+  internal int PrivateAbiParameterCount => this.Parameters.Count - (this.PrivateResultWordOffsets is null ? 0 : 1);
+
+  internal bool HasPrivateFarParameter(int index) => this.PrivateFarParameters?.Contains(index) == true;
+
   /// <summary>
   /// The name of the body this one was COPIED from, when a pass cloned it, or null for an original.
   ///
