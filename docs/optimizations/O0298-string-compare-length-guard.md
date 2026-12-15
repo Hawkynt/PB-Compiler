@@ -61,6 +61,37 @@ same-length, unequal different-length (the guard path), prefix (`"hello"` vs
 plus a regression test that the `=` routine begins with the length guard while an
 ordering `<` keeps the min computation.
 
+## Completion requirements (O0298)
+
+**Must:** given two owned string handles, when an optimized standalone DOS program
+compares them for ordering, then compare the common prefix in complete words and
+resolve a mismatching word by comparing its first and, if necessary, second byte.
+If the common prefix agrees, order by unsigned descriptor lengths. Empty strings
+must not cause a memory read. All six relational operators and ordering SELECT CASE
+arms retain their existing observable results; both handles are consumed exactly once.
+
+**Must:** given an equal-length comparison on an optimized 386-or-later target,
+when at least four bytes remain, then use REPE CMPSD and compare the remaining
+zero to three bytes without reading beyond either descriptor. On older targets
+retain REPE CMPSW and the odd byte. Different lengths still bypass the scan.
+
+**Must:** given optimization disabled, preserve the existing runtime bytes and call
+targets. Emit the new ordering entry only for optimized runtimes, and keep the
+legacy entry available for separately compiled units and mixed-mode linkage.
+
+**Should:** exercise empty, prefix, equal, odd/even and dword-tail boundaries,
+mismatch at either byte of a word, and unsigned byte ordering with executable
+regressions and code-shape assertions. Compare optimized output to faithful output.
+
+**Could:** profile representative programs on actual 8086/8088/386 hardware.
+The estimated mismatch overhead makes widening a trade-off, not a universal speedup.
+
+**Won't:** change the portable runtime ABI, string ownership or faithful code layout,
+or claim measured timing without hardware measurements.
+
+Reference: Intel 80386 Programmer's Reference Manual, [CMPS](https://pdos.csail.mit.edu/6.828/2018/readings/i386/CMPS.htm)
+(instruction semantics only; no external implementation code).
+
 ## Still planned
 
 - The ordering forms `<` / `>` comparing the common prefix wide. Worked out but not
