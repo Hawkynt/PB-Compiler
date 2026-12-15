@@ -1,4 +1,8 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
+using PowerBasic.Compiler.Ir.Profiling;
+using PowerBasic.Compiler.Tests.Exec;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -21,14 +25,16 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source) => Compile(source, null).Image;
+
+  private static (byte[] Image, CodeGenerator Generator) Compile(string source, IrProfile? profile) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    var generator = new CodeGenerator(model) { Profile = profile };
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
-    return exe;
+    return (exe, generator);
   }
 
   private static int Count(byte[] image, params byte[] pattern) {
@@ -147,6 +153,86 @@ public sealed class AutoVectorizeTests {
     var scalar = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE OFF", op, 103));
     Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "the optimized build must actually use the MMX kernel");
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  private static IrProfile MiddleLoopProfile(string source, int trips) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
+      "T.BAS", Dialect.Pb36), Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var module = IrLowering.TryLowerModule(model, out var why);
+    Assert.That(module, Is.Not.Null, why);
+    var main = module!.FindFunction("main")!;
+    var loops = IrLoopAnalysis.Build(main, IrDominators.Build(main)).Loops;
+    Assert.That(loops, Has.Count.EqualTo(3), "initialization, packed computation and checksum");
+    var profile = new IrProfile();
+    // Broad enough not to select dominant-count peeling; stale on purpose.
+    profile.RecordLoopTrips(loops[1].Header, trips, 60);
+    profile.RecordLoopTrips(loops[1].Header, trips + 1, 35);
+    profile.RecordLoopTrips(loops[1].Header, 103, 5);
+    using var stream = new MemoryStream();
+    profile.Save(stream);
+    stream.Position = 0;
+    return IrProfile.Load(stream);
+  }
+
+  private static void AssertPackedCall(CodeGenerator generator, string kernel) {
+    Assert.That(generator.BackendEmittedNamesForTesting, Does.Contain("main"), "production machine emission");
+    var calls = generator.BackendModuleForTesting!.FindFunction("main")!.Blocks
+      .SelectMany(block => block.Instructions).OfType<IrCall>();
+    Assert.That(calls.Any(call => call.Callee is IrFunction callee && callee.Name == kernel), Is.True,
+      $"expected actual call to {kernel}");
+  }
+
+  [TestCase(8, 16)]
+  [TestCase(16, 32)]
+  public void Compile_GivenMediumTripProfileOnAvx512_ThenEmitsOnlyTheSelectedNarrowerKernel(int trips, int width) {
+    var source = Loop("$CPU 80586 AVX512\n$OPTIMIZE SPEED", n: 103);
+    var (image, generator) = Compile(source, MiddleLoopProfile(source, trips));
+    AssertPackedCall(generator, $"rt_packed16_add_w{width}");
+
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0x66, 0x0F, 0xFD), width == 16 ? Is.GreaterThan(0) : Is.Zero);
+      Assert.That(Count(image, 0xC5, 0xFD, 0xFD), width == 32 ? Is.GreaterThan(0) : Is.Zero);
+      Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.Zero);
+    });
+  }
+
+  private static string RuntimeLoop(int bound, string optimize) {
+    var source = Loop($"$CPU 80586 MMX\n$OPTIMIZE {optimize}\n$ERROR BOUNDS OFF\n$ERROR OVERFLOW OFF", n: 103);
+    var original = "FOR i% = 1 TO 103\n  c%(i%)";
+    Assert.That(source, Does.Contain(original));
+    return source.Replace(original, $"FOR i% = 1 TO Opaque%({bound})\n  c%(i%)", StringComparison.Ordinal);
+  }
+
+  [Test]
+  public void Compile_GivenProfiledVariableBound_ThenEmitsTheGuardedPackedCall() {
+    var source = RuntimeLoop(103, "SPEED");
+    var (image, generator) = Compile(source, MiddleLoopProfile(source, 8));
+    AssertPackedCall(generator, "rt_packed16_add");
+    Assert.That(Count(image, 0x0F, 0xFD), Is.GreaterThan(0));
+    var calls = generator.BackendModuleForTesting!.FindFunction("main")!.Blocks
+      .SelectMany(block => block.Instructions).OfType<IrCall>();
+    var call = calls.Single(call => call.Callee is IrFunction { Name: "rt_packed16_add" });
+    Assert.That(call.Args.ElementAt(3), Is.Not.InstanceOf<IrConstantInt>(), "use the runtime count, not the profile");
+  }
+
+  [TestCase(0)]
+  [TestCase(7)]
+  [TestCase(8)]
+  [TestCase(103)]
+  public void Execute_GivenProfiledRuntimeLoop_ThenTheGuardsAndPackedTailMatchTheScalarOutput(int bound) {
+    var source = RuntimeLoop(bound, "SPEED");
+    var (packed, generator) = Compile(source, MiddleLoopProfile(source, 8));
+    AssertPackedCall(generator, "rt_packed16_add");
+    Assert.That(Count(packed, 0x0F, 0xFD), Is.GreaterThan(0));
+    var scalar = Compile(RuntimeLoop(bound, "OFF"));
+    if (bound < 8) {
+      // The short path must not execute a packed instruction, even when the binary contains one.
+      Assert.That(Cpu8086.Run(packed).Output, Is.EqualTo(Cpu8086.Run(scalar).Output));
+      return;
+    }
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
 }
