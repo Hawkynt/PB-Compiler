@@ -1,7 +1,6 @@
 using System.Text;
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Emit;
-using PowerBasic.Compiler.Ir.Profiling;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -44,10 +43,10 @@ public sealed class ScenarioLayoutTests {
   [Test]
   public void Link_GivenSpanningFragmentAndSharedPage_ThenCountsDistinctPagesAtAlignedUnitBase() {
     var unit = BranchUnit();
-    var profile = new IrProfile();
-    profile.AddBlockCount("Work", 0, ulong.MaxValue);
-    profile.AddBlockCount("Work", 1, 1);
-    profile.AddBlockCount("Unknown", 42, 1);
+    var profile = new PostLinkProfile();
+    profile.AddBlockCount(new("Work", 0), ulong.MaxValue);
+    profile.AddBlockCount(new("Work", 1), 1);
+    profile.AddBlockCount(new("Unknown", 42), 1);
     var linker = new Linker();
     linker.AddUnit(unit);
     linker.UseScenarioLayout(new([new("single", 1, profile)]), 4);
@@ -75,12 +74,13 @@ public sealed class ScenarioLayoutTests {
       Assert.That(loaded.Scenarios.Select(scenario => scenario.Name), Is.EqualTo(new[] { "batch", "interactive" }));
       Assert.That(loaded.Scenarios[0].Weight, Is.EqualTo(uint.MaxValue));
       Assert.That(loaded.Scenarios[0].Profile.BlockCounts[new("Work", 2)], Is.EqualTo(1));
+      Assert.That(loaded.Scenarios[0].Profile.EdgeCounts[new(new("Work", 0), new("Work", 2))], Is.EqualTo(1));
     });
   }
 
   [Test]
   public void Construct_GivenInvalidScenario_ThenRejectsInput() {
-    var profile = new IrProfile();
+    var profile = new PostLinkProfile();
     Assert.Multiple(() => {
       Assert.Throws<ArgumentException>(() => new ScenarioLayoutProfile([new("same", 1, profile),
         new("same", 2, profile)]));
@@ -98,12 +98,9 @@ public sealed class ScenarioLayoutTests {
   }
 
   private static ScenarioLayoutProfile Profiles(uint first, uint second) {
-    var interactive = new IrProfile();
-    interactive.AddBlockCount("Work", 0, 1);
-    interactive.AddBlockCount("Work", 1, 1);
-    var batch = new IrProfile();
-    batch.AddBlockCount("Work", 0, 1);
-    batch.AddBlockCount("Work", 2, 1);
+    var baseline = new Linker().Link(BranchUnit());
+    var interactive = PostLinkSampleAttribution.Attribute(baseline, [new(0), new(3)]);
+    var batch = PostLinkSampleAttribution.Attribute(baseline, [new(0), new(4)]);
     return new([new("interactive", first, interactive), new("batch", second, batch)]);
   }
 
