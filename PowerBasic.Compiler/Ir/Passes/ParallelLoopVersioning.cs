@@ -45,6 +45,7 @@ public static class ParallelLoopVersioning {
     var changed = 0;
     IrFunction? shouldRun = null;
     IrFunction? parallelFor = null;
+    IrFunction? numaFor = null;
     var helperOrdinal = 0;
 
     foreach (var fn in module.Functions.Where(function => !function.IsDeclaration).ToList()) {
@@ -62,9 +63,12 @@ public static class ParallelLoopVersioning {
           continue;
 
         shouldRun ??= GetOrCreateShouldRun(module);
-        parallelFor ??= GetOrCreateParallelFor(module);
+        var numa = IrLoopDependenceAnalysis.FindNumaArray(fn, candidate.Loop);
+        var runtime = numa is null
+          ? parallelFor ??= GetOrCreateParallelFor(module)
+          : numaFor ??= GetOrCreateNumaFor(module);
         var helper = OutlineIteration(module, candidate, ref helperOrdinal);
-        Apply(candidate, helper, shouldRun, parallelFor);
+        Apply(candidate, helper, shouldRun, runtime, numa);
         ++changed;
       }
     }
@@ -181,7 +185,8 @@ public static class ParallelLoopVersioning {
       Candidate candidate,
       IrFunction helper,
       IrFunction shouldRun,
-      IrFunction parallelFor) {
+      IrFunction parallelFor,
+      (IrGlobalVariable Global, int ElementBytes)? numa) {
     var loop = candidate.Loop;
     var preheader = loop.Preheader;
     preheader.Terminator!.EraseFromParent();
@@ -192,12 +197,17 @@ public static class ParallelLoopVersioning {
     var parallel = preheader.Parent!.CreateBlock(loop.Header.Label + ".parallel");
     preheader.Append(new IrCondBr(condition, parallel, loop.Header));
 
-    parallel.Append(new IrCall(IrType.Void, parallelFor, [
+    List<IrValue> arguments = [
       new IrConstantInt(IrType.I64, Signed(candidate.Start)),
       new IrConstantInt(IrType.I64, Signed(candidate.Step)),
       trips,
-      helper,
-    ]));
+    ];
+    if (numa is { } partition) {
+      arguments.Add(partition.Global);
+      arguments.Add(new IrConstantInt(IrType.I64, partition.ElementBytes));
+    }
+    arguments.Add(helper);
+    parallel.Append(new IrCall(IrType.Void, parallelFor, arguments));
     parallel.Append(new IrBr(loop.Exit));
   }
 
@@ -215,6 +225,18 @@ public static class ParallelLoopVersioning {
         new IrArgument(IrType.I64, 0, "first"),
         new IrArgument(IrType.I64, 1, "step"),
         new IrArgument(IrType.I64, 2, "trips"),
+      ]) { IsVarArgs = true });
+
+  private static IrFunction GetOrCreateNumaFor(IrModule module)
+    => module.FindFunction("rt_parallel_for_numa") ?? module.AddFunction(new IrFunction(
+      "rt_parallel_for_numa",
+      IrType.Void,
+      [
+        new IrArgument(IrType.I64, 0, "first"),
+        new IrArgument(IrType.I64, 1, "step"),
+        new IrArgument(IrType.I64, 2, "trips"),
+        new IrArgument(IrType.Ptr, 3, "base"),
+        new IrArgument(IrType.I64, 4, "elementBytes"),
       ]) { IsVarArgs = true });
 
   private static long Signed(IrConstantInt value) => value.Type.Bits switch {
