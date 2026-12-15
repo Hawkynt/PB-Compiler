@@ -1,154 +1,312 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// Sinks a string-literal allocation into the single-entry conditional arm that is its only reader.
-///
-/// <para>
-/// This is intentionally narrower than generic code sinking. A PowerBASIC string allocation changes
-/// the compacting string heap, so moving it across another call, load or store can change observable
-/// allocation order. The first O0288 slice therefore accepts only <c>rt_str_const</c>, crosses only
-/// pure non-trapping scalar work (plus the lowering's provable <c>rt_str_free(null)</c> no-op), and
-/// requires the matching lifetime-ending free to be the first real instruction at the arm's join.
-/// On the taken path, no heap operation is reordered; on the untaken path the allocation/free pair is
-/// avoided entirely.
-/// </para>
-///
-/// <para>
-/// The CFG shape is the ordinary no-else IF produced by lowering: the allocation is before a
-/// conditional branch, one successor is a single-entry body whose non-phi users consume the value,
-/// that body branches to the join, and the join immediately frees the owned handle. The other
-/// successor is the join itself or an empty block that only branches to it - the lowering emits that
-/// empty arm and SimplifyCfg has not necessarily removed it yet - so the untaken path executes no
-/// work either way. Restricting the destination to one predecessor also keeps the sunk allocation
-/// singly executed and avoids introducing a value that would fail to dominate a phi edge.
-/// </para>
+/// Sinks owned allocation lifetimes into single-execution conditional regions. The allocation
+/// must dominate its original cleanup; the cleanup must post-dominate the allocation. Any path
+/// crossed by the move or bypassing the allocation is restricted to non-trapping scalar work.
 /// </summary>
 public static class AllocationSinking {
 
-  private const string _ALLOC = "rt_str_const";
   private const string _FREE = "rt_str_free";
 
   /// <summary>Sinks qualifying allocations; returns the number moved.</summary>
   public static int Run(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
-    if (fn.Entry is null || fn.HasErrorHandler || fn.HasInlineAsm)
+    if (fn.Entry is null || fn.HasErrorHandler || fn.HasInlineAsm || HasHeapObserver(fn))
       return 0;
 
+    var dominators = IrDominators.Build(fn)!;
+    var postDominators = IrPostDominators.Build(fn)!;
+    var addressTaken = fn.AddressTakenBlocks();
     var changed = 0;
     bool progress;
     do {
       progress = false;
-      foreach (var block in fn.Blocks.ToList()) {
-        if (block.Terminator is not IrCondBr branch)
-          continue;
-
-        // Work backwards. If several allocations precede one IF, moving a later one can expose the
-        // earlier one without ever moving an allocation across another allocation.
-        foreach (var allocation in block.Instructions.OfType<IrCall>().Reverse().ToArray()) {
-          if (!TrySink(block, branch, allocation))
+      foreach (var source in dominators.ReversePostorder) {
+        foreach (var allocation in source.Instructions.OfType<IrCall>().Reverse().ToArray()) {
+          if (!TrySink(source, allocation, dominators, postDominators, addressTaken))
             continue;
           ++changed;
           progress = true;
           break;
         }
         if (progress)
-          break; // ownership and CFG placement changed; restart from a fresh structural view
+          break; // ownership and placement changed, but the CFG did not
       }
     } while (progress);
 
     return changed;
   }
 
-  private static bool TrySink(IrBasicBlock source, IrCondBr branch, IrCall allocation) {
-    if (allocation.Callee is not IrFunction { Name: _ALLOC } || allocation.ArgCount != 2)
+  private static bool TrySink(IrBasicBlock source, IrCall allocation, IrDominators dom,
+      IrPostDominators postDom, HashSet<IrBasicBlock> addressTaken) {
+    var releaseName = ReleaseName(allocation);
+    if (releaseName is null || allocation.Type != IrType.Ptr)
       return false;
-    if (!SafeToCross(source, allocation, branch))
-      return false;
-
+    var isArray = releaseName != _FREE;
     var users = allocation.Users.Distinct().ToArray();
-    var frees = users.Where(user => IsFreeOf(user, allocation)).Cast<IrCall>().ToArray();
-    if (frees.Length != 1)
+    var releases = users.OfType<IrCall>().Where(call => IsRelease(call, allocation, releaseName)).ToArray();
+    if (releases.Length != 1)
+      return false;
+    var free = releases[0];
+    if (free.Parent is not { } merge || ReferenceEquals(source, merge)
+        || !dom.Dominates(source, merge) || !postDom.PostDominates(merge, source)
+        || !ReferenceEquals(merge.Instructions.FirstOrDefault(i => i is not IrPhi), free)
+        || !source.Instructions.SkipWhile(i => !ReferenceEquals(i, allocation)).Skip(1).All(IsTransparent))
+      return false;
+    if (!TryBuildRegion(source, merge, dom, addressTaken, out var region))
       return false;
 
-    var free = frees[0];
-    var readers = users.Where(user => !ReferenceEquals(user, free)).ToArray();
-    if (readers.Length == 0 || readers.Any(user => user is IrPhi || user.Parent is null))
+    var readers = new HashSet<IrInstruction>();
+    if (!CollectReaders(allocation, free, isArray, readers) || readers.Count == 0)
+      return false;
+    var useBlocks = readers.SelectMany(reader => UseBlocks(reader, allocation)).Distinct().ToArray();
+    if (useBlocks.Length == 0 || useBlocks.Any(block => block is null || !region.Contains(block)
+                                                       || ReferenceEquals(block, merge)))
       return false;
 
-    var destination = readers[0].Parent!;
-    if (readers.Any(user => !ReferenceEquals(user.Parent, destination)))
-      return false;
-    if (!ReferenceEquals(destination, branch.IfTrue) && !ReferenceEquals(destination, branch.IfFalse))
-      return false;
+    // Reverse dominator RPO considers a descendant before its ancestors. If the deepest
+    // common dominator would cross a barrier, a less ambitious destination may still work.
+    foreach (var destination in region.AsEnumerable().Reverse()) {
+      if (ReferenceEquals(destination, source) || ReferenceEquals(destination, merge)
+          || postDom.PostDominates(destination, source)
+          || useBlocks.Any(block => !dom.Dominates(destination, block!)))
+        continue;
+      if (!CanMove(region, source, merge, destination, dom, isArray, readers))
+        continue;
 
-    var predecessors = destination.Predecessors.ToArray();
-    if (predecessors.Length != 1 || !ReferenceEquals(predecessors[0], source))
-      return false;
-    if (destination.Terminator is not IrBr tail)
-      return false;
+      var cleanupBlock = FindCleanupBlock(region, destination, merge, dom);
+      if (isArray && cleanupBlock is null)
+        continue; // DOS array release is not a null-handle no-op
+      Move(source, allocation, free, destination, merge, cleanupBlock, region);
+      return true;
+    }
 
-    var other = ReferenceEquals(destination, branch.IfTrue) ? branch.IfFalse : branch.IfTrue;
-    var merge = tail.Target;
-    if (!ReferenceEquals(SkipEmptyArm(other), merge) || !ReferenceEquals(free.Parent, merge))
-      return false;
+    return false;
+  }
 
-    var firstRealInstruction = merge.Instructions.FirstOrDefault(instruction => instruction is not IrPhi);
-    if (!ReferenceEquals(firstRealInstruction, free))
-      return false;
+  /// <summary>
+  /// Collects the complete source-to-cleanup region, in topological order. Rejecting outside
+  /// entries, address-taken blocks and cycles also rejects destinations that could be entered
+  /// again without re-executing the original allocation.
+  /// </summary>
+  private static bool TryBuildRegion(IrBasicBlock source, IrBasicBlock merge, IrDominators dom,
+      HashSet<IrBasicBlock> addressTaken, out List<IrBasicBlock> ordered) {
+    ordered = [];
+    var region = new HashSet<IrBasicBlock>();
+    var pending = new Stack<IrBasicBlock>();
+    pending.Push(source);
+    while (pending.TryPop(out var block)) {
+      if (!region.Add(block))
+        continue;
+      if (!dom.Dominates(source, block) || addressTaken.Contains(block))
+        return false;
+      if (ReferenceEquals(block, merge))
+        continue;
+      if (block.IsSourceEmptyLoopHeader || block.Terminator is not (IrBr or IrCondBr or IrSwitch))
+        return false;
+      foreach (var successor in block.Successors)
+        pending.Push(successor);
+    }
 
-    source.Remove(allocation);
-    destination.InsertAt(destination.Phis.Count(), allocation);
-    merge.Remove(free);
-    destination.InsertBefore(free, destination.Terminator!);
+    if (!region.Contains(merge))
+      return false;
+    var indegree = new Dictionary<IrBasicBlock, int>();
+    foreach (var block in region) {
+      if (!ReferenceEquals(block, source) && block.Predecessors.Any(pred => !region.Contains(pred)))
+        return false;
+      // The cleanup ends the region; its outgoing edges do not participate in the sort.
+      indegree[block] = block.Predecessors.Count(pred => region.Contains(pred) && !ReferenceEquals(pred, merge));
+      if (!ReferenceEquals(block, source) && block.Predecessors.Contains(merge))
+        return false;
+    }
+
+    if (indegree[source] != 0)
+      return false;
+    var ready = new Queue<IrBasicBlock>();
+    ready.Enqueue(source);
+    while (ready.TryDequeue(out var block)) {
+      ordered.Add(block);
+      if (ReferenceEquals(block, merge))
+        continue;
+      foreach (var successor in block.Successors.Distinct())
+        if (--indegree[successor] == 0)
+          ready.Enqueue(successor);
+    }
+    return ordered.Count == region.Count && ReferenceEquals(ordered[^1], merge);
+  }
+
+  private static bool CanMove(List<IrBasicBlock> region, IrBasicBlock source, IrBasicBlock merge,
+      IrBasicBlock destination, IrDominators dom, bool isArray, HashSet<IrInstruction> readers) {
+    foreach (var block in region) {
+      if (ReferenceEquals(block, source) || ReferenceEquals(block, merge))
+        continue;
+      if (!dom.Dominates(destination, block)) {
+        if (!block.Instructions.All(IsTransparent))
+          return false;
+      } else if (isArray && block.Instructions.Any(i => !IsTransparent(i) && !readers.Contains(i)))
+        return false; // a DOS bump allocation must still be topmost at release
+    }
     return true;
   }
 
-  private static bool SafeToCross(IrBasicBlock block, IrCall allocation, IrCondBr branch) {
-    var start = IndexOf(block.Instructions, allocation);
-    var end = IndexOf(block.Instructions, branch);
-    if (start < 0 || end <= start)
-      return false;
+  private static IrBasicBlock? FindCleanupBlock(List<IrBasicBlock> region, IrBasicBlock destination,
+      IrBasicBlock merge, IrDominators dom) {
+    var exits = region.Where(block => !ReferenceEquals(block, merge) && dom.Dominates(destination, block))
+      .Where(block => block.Successors.Any(next => ReferenceEquals(next, merge)
+                                                 || !dom.Dominates(destination, next))).ToArray();
+    return exits is [var exit] && exit.Terminator is IrBr branch && ReferenceEquals(branch.Target, merge)
+      ? exit : null;
+  }
 
-    for (var i = start + 1; i < end; ++i) {
-      var instruction = block.Instructions[i];
-      if (IsFreeNull(instruction))
+  private static void Move(IrBasicBlock source, IrCall allocation, IrCall free, IrBasicBlock destination,
+      IrBasicBlock merge, IrBasicBlock? cleanupBlock, List<IrBasicBlock> region) {
+    source.Remove(allocation);
+    destination.InsertAt(destination.Phis.Count(), allocation);
+
+    if (cleanupBlock is not null) {
+      merge.Remove(free);
+      cleanupBlock.InsertBefore(free, cleanupBlock.Terminator!);
+      return;
+    }
+
+    // Propagate the owned handle only along paths that executed the allocation. An intermediate
+    // join can have both kinds of incoming edge, so repair SSA there rather than using a block
+    // dominance test as a substitute for edge-specific liveness.
+    var empty = new IrNullPtr();
+    var values = new Dictionary<IrBasicBlock, IrValue> { [source] = empty };
+    foreach (var block in region.Skip(1)) {
+      if (ReferenceEquals(block, destination)) {
+        values[block] = allocation;
         continue;
-      if (instruction is IrBinary {
-          Op: IrBinaryOp.SDiv or IrBinaryOp.UDiv or IrBinaryOp.SRem or IrBinaryOp.URem or IrBinaryOp.FDiv,
-        })
-        return false;
-      if (instruction is not (IrBinary or IrCmp or IrCast or IrGep or IrSelect))
+      }
+      var predecessors = block.Predecessors.ToArray();
+      var first = values[predecessors[0]];
+      if (predecessors.All(pred => ReferenceEquals(values[pred], first))) {
+        values[block] = first;
+        continue;
+      }
+      var phi = block.AppendPhi(new IrPhi(allocation.Type));
+      foreach (var pred in predecessors)
+        phi.AddIncoming(values[pred], pred);
+      values[block] = phi;
+    }
+    free.SetOperand(1, values[merge]);
+  }
+
+  private static string? ReleaseName(IrCall call) {
+    if (call.Callee is not IrFunction { IsDeclaration: true } callee)
+      return null;
+    return (callee.Name, call.ArgCount) switch {
+      ("rt_str_const", 2) or ("rt_str_dup", 1) or ("rt_str_chr", 1)
+        or ("rt_str_space", 1) or ("rt_str_string", 2) => _FREE,
+      ("rt_arr_alloc" or "rt_arr_alloc_nz", 1) => "rt_arr_free",
+      ("rt_arr_alloc_ptr", 1) => "rt_arr_free_ptr",
+      _ => null,
+    };
+  }
+
+  private static bool IsRelease(IrCall call, IrCall allocation, string name) {
+    if (call.Callee is not IrFunction { IsDeclaration: true } callee || callee.Name != name
+        || call.ArgCount != (name == _FREE ? 1 : 2) || !ReferenceEquals(call.GetOperand(1), allocation))
+      return false;
+    if (name == _FREE)
+      return true;
+    var allocatedCount = allocation.GetOperand(1);
+    var releasedCount = call.GetOperand(2);
+    return ReferenceEquals(allocatedCount, releasedCount)
+      || allocatedCount is IrConstantInt a && releasedCount is IrConstantInt b
+        && a.Type == b.Type && a.Value == b.Value;
+  }
+
+  private static bool CollectReaders(IrValue value, IrCall free, bool isArray, HashSet<IrInstruction> readers) {
+    foreach (var user in value.Users.Distinct()) {
+      if (ReferenceEquals(user, free) || readers.Contains(user))
+        continue;
+      if (isArray) {
+        switch (user) {
+          case IrLoad { IsDeviceRead: false } load when ReferenceEquals(load.Pointer, value):
+          case IrStore { IsPackedMode13Write: false } store when ReferenceEquals(store.Pointer, value)
+                                                               && !ReferenceEquals(store.Value, value):
+            readers.Add(user);
+            break;
+          case IrGep gep when ReferenceEquals(gep.BasePtr, value):
+          case IrCast { Op: IrCastOp.BitCast } cast when ReferenceEquals(cast.Value, value)
+                                                       && cast.Type.IsPointer:
+            readers.Add(user);
+            if (!CollectReaders(user, free, true, readers))
+              return false;
+            break;
+          default:
+            return false; // address identity, capture or an unmodelled use
+        }
+      } else if (IsStringReader(user, value)) {
+        readers.Add(user);
+      } else
         return false;
     }
     return true;
   }
 
-  /// <summary>
-  /// The join a do-nothing arm leads to. A no-else IF lowers with an empty second arm holding one
-  /// unconditional branch; following it through recognizes the shape before SimplifyCfg folds it,
-  /// and an arm that does nothing but branch still executes no allocation.
-  /// </summary>
-  private static IrBasicBlock SkipEmptyArm(IrBasicBlock block)
-    => block.Instructions is [IrBr forward] ? forward.Target : block;
-
-  private static int IndexOf(IReadOnlyList<IrInstruction> instructions, IrInstruction target) {
-    for (var i = 0; i < instructions.Count; ++i)
-      if (ReferenceEquals(instructions[i], target))
-        return i;
-    return -1;
+  private static IEnumerable<IrBasicBlock?> UseBlocks(IrInstruction reader, IrValue allocation) {
+    if (reader is not IrPhi phi) {
+      yield return reader.Parent;
+      yield break;
+    }
+    for (var i = 0; i < phi.IncomingBlocks.Count; ++i)
+      if (ReferenceEquals(phi.GetOperand(i), allocation))
+        yield return phi.IncomingBlocks[i];
   }
 
-  private static bool IsFreeNull(IrInstruction instruction)
-    => instruction is IrCall {
-        Callee: IrFunction { Name: _FREE },
-        ArgCount: 1,
-      } call
-      && call.GetOperand(1) is IrNullPtr;
+  private static bool IsStringReader(IrInstruction user, IrValue value)
+    => user is IrCall { Callee: IrFunction { IsDeclaration: true } callee } call
+      && call.ArgCount > 0 && ReferenceEquals(call.GetOperand(1), value)
+      && callee.Name is "rt_str_dup" or "rt_str_len" or "rt_str_len_borrow" or "rt_str_char_at_borrow";
 
-  private static bool IsFreeOf(IrInstruction instruction, IrValue allocation)
-    => instruction is IrCall {
-        Callee: IrFunction { Name: _FREE },
-        ArgCount: 1,
-      } call
-      && ReferenceEquals(call.GetOperand(1), allocation);
+  private static bool IsTransparent(IrInstruction instruction) {
+    if (instruction is IrCall { Callee: IrFunction { Name: _FREE, IsDeclaration: true }, ArgCount: 1 } call
+        && call.GetOperand(1) is IrNullPtr)
+      return true;
+    return instruction is IrBinary or IrCmp or IrCast or IrGep or IrSelect or IrPhi or IrBr or IrCondBr or IrSwitch
+      && IrEffects.ForInstruction(instruction).IsEffectFree;
+  }
+
+  /// <summary>
+  /// The available module is the observation boundary. Explicit free-space queries, current
+  /// and potential in-place growth, opaque calls and bodies with hidden control/memory effects
+  /// conservatively prevent sinking even when they are outside the immediate lifetime.
+  /// </summary>
+  private static bool HasHeapObserver(IrFunction fn) {
+    if (fn.Module is { ProcedureLoweringDeclines.Count: > 0 })
+      return true;
+    var functions = fn.Module?.Functions ?? [fn];
+    foreach (var function in functions) {
+      if (function.HasInlineAsm || function.HasErrorHandler || function.MayGainCallers)
+        return true;
+      foreach (var call in function.AllInstructions.OfType<IrCall>()) {
+        if (call.Callee is not IrFunction callee)
+          return true;
+        if (!callee.IsDeclaration) {
+          if (!functions.Contains(callee))
+            return true;
+          continue;
+        }
+        if (callee.Name is "rt_ems_fre" or "rt_str_append_lit" or "rt_str_append_var"
+            or "rt_str_concat" or "rt_str_concat_n" or "rt_str_coalesce_begin"
+            or "rt_str_coalesce_end")
+          return true;
+        if (IrEffects.ForCall(call) == IrEffectSummary.UnknownExternal && !IsKnownOutput(callee.Name))
+          return true;
+      }
+    }
+    return false;
+  }
+
+  private static bool IsKnownOutput(string name) => name is
+    "rt_print_str" or "rt_print_strvar" or "rt_print_strview" or "rt_print_nl" or "rt_print_comma"
+    or "rt_print_i8" or "rt_print_i16" or "rt_print_i32" or "rt_print_i64"
+    or "rt_print_u8" or "rt_print_u16" or "rt_print_u32" or "rt_print_u64"
+    or "rt_print_single" or "rt_print_double" or "rt_print_ext" or "rt_print_tab" or "rt_print_spc";
 }
