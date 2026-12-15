@@ -43,7 +43,11 @@ public static class BasicBlockVersioning {
   }
 
   /// <summary>Runs BBV through the shared range/alignment fact infrastructure.</summary>
-  public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
+  public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses)
+    => Run(fn, analyses, optimizeForSize: false, vectorBytes: 1, branchPenalty: 0);
+
+  internal static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses,
+      bool optimizeForSize, int vectorBytes, int branchPenalty) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(fn, analyses.Function))
@@ -62,13 +66,31 @@ public static class BasicBlockVersioning {
         continue;
       if (guard.Terminator is not IrCondBr branch || ReferenceEquals(branch.IfTrue, branch.IfFalse))
         continue;
-      if (TryMatch(guard, branch, addressed, dominators, ranges, facts) is not { } match)
+      var budget = GetBudget(fn, guard, branch, optimizeForSize, vectorBytes, branchPenalty);
+      if (TryMatch(guard, branch, addressed, dominators, ranges, facts, budget) is not { } match)
         continue;
 
       Version(fn, branch, match);
       return IrPassResult.Changed(1);
     }
     return IrPassResult.Unchanged;
+  }
+
+  private readonly record struct Budget(int Blocks, int Instructions, bool? HotOutcome);
+
+  private static Budget GetBudget(IrFunction fn, IrBasicBlock guard, IrCondBr branch,
+      bool optimizeForSize, int vectorBytes, int branchPenalty) {
+    if (optimizeForSize)
+      return new(2, 16, null);
+    if (fn.Module?.Profile is not { } profile)
+      return new(_MAX_REGION_BLOCKS, _MAX_INSTRUCTIONS, null);
+    var trueCount = profile.GetEdgeCount(guard, branch.IfTrue);
+    var falseCount = profile.GetEdgeCount(guard, branch.IfFalse);
+    var total = (double)trueCount + falseCount;
+    if (total < 1024 || Math.Max(trueCount, falseCount) / total < 0.9)
+      return new(_MAX_REGION_BLOCKS, _MAX_INSTRUCTIONS, null);
+    var largeTarget = vectorBytes > 1 || branchPenalty >= 4;
+    return new(largeTarget ? 8 : 6, largeTarget ? 64 : 48, trueCount > falseCount);
   }
 
   private sealed record IncomingEdge(IrBasicBlock From, bool IsDirect);
@@ -99,7 +121,8 @@ public static class BasicBlockVersioning {
       IReadOnlySet<IrBasicBlock> addressed,
       IrDominators dominators,
       IrRangeAnalysis ranges,
-      IrValueFacts facts) {
+      IrValueFacts facts,
+      Budget budget) {
     foreach (var (trueJoin, trueEdge) in JoinCandidates(guard, branch.IfTrue))
       foreach (var (falseJoin, falseEdge) in JoinCandidates(guard, branch.IfFalse)) {
         if (!ReferenceEquals(trueJoin, falseJoin))
@@ -118,13 +141,18 @@ public static class BasicBlockVersioning {
             || dominators.Dominates(join, predecessor)))
           continue;                                  // no loop-header/back-edge versioning in this slice
 
-        foreach (var region in RegionPrefixes(join, addressed, dominators)) {
+        foreach (var region in RegionPrefixes(join, addressed, dominators, budget)) {
           if (HasParallelBoundaryEdges(region))
             continue;                                // phis are predecessor-indexed, not parallel-edge-indexed
 
           var (comparisons, conditionUsedAsGuard) = Facts(branch, guard, region, ranges, facts);
           var versionTrue = conditionUsedAsGuard || comparisons.Any(fact => fact.WhenTrue is not null);
           var versionFalse = conditionUsedAsGuard || comparisons.Any(fact => fact.WhenFalse is not null);
+          if (region.Count > _MAX_REGION_BLOCKS
+              || region.Sum(block => block.Instructions.Count) > _MAX_INSTRUCTIONS) {
+            versionTrue &= budget.HotOutcome == true;
+            versionFalse &= budget.HotOutcome == false;
+          }
           if (!versionTrue && !versionFalse)
             continue;                                // every copy must buy a concrete guard simplification
 
@@ -143,8 +171,9 @@ public static class BasicBlockVersioning {
   private static IEnumerable<IReadOnlyList<IrBasicBlock>> RegionPrefixes(
       IrBasicBlock entry,
       IReadOnlySet<IrBasicBlock> addressed,
-      IrDominators dominators) {
-    if (entry.Instructions.Count > _MAX_INSTRUCTIONS)
+      IrDominators dominators,
+      Budget budget) {
+    if (entry.Instructions.Count > budget.Instructions)
       yield break;
 
     var order = new Dictionary<IrBasicBlock, int>(ReferenceEqualityComparer.Instance);
@@ -156,7 +185,7 @@ public static class BasicBlockVersioning {
 
     while (pending.TryDequeue(out var region)) {
       yield return region;
-      if (region.Count >= _MAX_REGION_BLOCKS)
+      if (region.Count >= budget.Blocks)
         continue;
       var inside = BlockSet(region);
       var instructions = region.Sum(block => block.Instructions.Count);
@@ -164,7 +193,7 @@ public static class BasicBlockVersioning {
           .SelectMany(block => block.Successors)) {
         if (inside.Contains(next) || addressed.Contains(next) || !dominators.IsReachable(next)
             || next.Successors.Any(inside.Contains) || !next.Predecessors.All(inside.Contains)
-            || instructions + next.Instructions.Count > _MAX_INSTRUCTIONS)
+            || instructions + next.Instructions.Count > budget.Instructions)
           continue;
         var extended = region.Append(next).ToArray();
         var key = string.Join(",", extended.Select(block => order[block]).OrderBy(index => index));
