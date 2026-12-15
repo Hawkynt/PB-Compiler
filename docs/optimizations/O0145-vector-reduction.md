@@ -95,13 +95,16 @@ Top:
 
 - Given a sufficiently long word sum with a nonzero seed, negative inputs
   and wraparound, when optimized for speed, then a packed sum is emitted and
-  the final sum and FOR counter agree with the scalar build.
+  the final sum and FOR counter agree byte-for-byte with the scalar build
+  and with a separately calculated mathematical result.
 - Given exact-vector and remainder lengths, when lowered, then only complete
   vectors are read and all remaining elements contribute exactly once.
 - Given a short loop, a non-unit address stride, an observed running total,
   or a loop carrying a surviving trap, when optimized, then it stays scalar.
 - Given no SIMD feature or no SPEED optimization, when compiled, then the
-  packed reduction kernel is not selected.
+  packed reduction kernel is not selected. A portable array reduction must
+  produce identical stdout and exit code in both optimizer modes for every
+  dialect, and agree with its fixed mathematical result.
 
 References: [LLVM loop vectorizer reductions](https://llvm.org/docs/Vectorizers.html)
 and [Intel packed integer addition](https://intel.github.io/SDM/instruction/PADDB-PADDW-PADDD-PADDQ.html).
