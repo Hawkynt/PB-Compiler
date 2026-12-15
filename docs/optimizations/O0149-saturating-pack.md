@@ -75,8 +75,13 @@ unprofitable loops and any uncertain address, alias, side effect, overflow
 check, non-exact bounds or escaping intermediate. Without SPEED and a
 supported SIMD target retain scalar behavior.
 
-**Could:** use a dedicated saturating add/sub instruction where range facts
-prove that the operation has the same semantics.
+**Must also:** recognize the same exact clamp after adding or subtracting a
+constant from a same-signedness byte source widened to a word. Select
+`PADDUSB`/`PSUBUSB` for unsigned lanes or `PADDSB`/`PSUBSB` for signed lanes
+when the constant is representable in the instruction's byte operand and
+word arithmetic cannot wrap. Otherwise keep the scalar loop.
+
+**Could:** extend the proven idiom to variable addends or wider operands.
 
 **Won't:** reinterpret unsigned source words as signed, change checked
 arithmetic, speculate potentially trapping work, or introduce a new BASIC
@@ -92,6 +97,9 @@ syntax.
   then its scalar tail writes precisely the remaining bytes.
 - Given wrapping arithmetic before the clamp, when a word overflows,
   then the wrapped word is clamped, not the mathematical unbounded sum.
+- Given a byte source and a representable constant bias, when the exact
+  widened clamp is narrowed, then the saturated byte add/sub kernel is used
+  and every output byte agrees with the scalar result.
 - Given different bounds, overlapping storage, observable extra work,
   unsupported targets or optimization disabled, when compiling,
   then the original behavior is retained.
