@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Syntax;
 
 namespace PowerBasic.Compiler.Emit;
@@ -86,7 +87,9 @@ public sealed class IrBasicWriter {
 
   /// <summary>Renders one function on its own (the common case in tests).</summary>
   public static string Write(IrFunction function) {
-    var writer = new IrBasicWriter();
+    var writer = new IrBasicWriter {
+      _inlineFloatPrints = function.Module?.EffectiveDialect.IsPbAtLeast(Dialect.Pb20) ?? true,
+    };
     writer.Function(function);
     return writer._out.ToString();
   }
@@ -140,7 +143,8 @@ public sealed class IrBasicWriter {
     this._seq = 0;
 
     var isMain = function.Name.Equals("main", StringComparison.OrdinalIgnoreCase);
-    var body = new IrBasicWriter { _seq = 0, _inlineFloatPrints = this._inlineFloatPrints };   // rendered first, so the DIMs it needs are known
+    // Render the body first so the DIMs it needs are known.
+    var body = new IrBasicWriter { _seq = 0, _inlineFloatPrints = this._inlineFloatPrints };
     foreach (var (argument, index) in function.Parameters.Select((a, i) => (a, i)))
       body._names[argument] = argument.Name is { Length: > 0 } n ? Sanitize(n) : $"p{index}";
     body.Body(function);
@@ -340,7 +344,8 @@ public sealed class IrBasicWriter {
   /// <summary>
   /// The print entry selects the display type, not a conversion. Recover an expression at that
   /// type, retaining the actual x87-width calculation. Only move a single-use arithmetic tree
-  /// within its own block, in execution order; the other SSA definitions remain materialized.
+  /// within its own block, in execution order. Shared pure calculations may be expressed again,
+  /// while their original SSA definitions remain materialized.
   /// </summary>
   private void PlanFloatPrints(IrBasicBlock block) {
     foreach (var call in block.Instructions.OfType<IrCall>()) {
@@ -348,8 +353,14 @@ public sealed class IrBasicWriter {
       if (width == 0 || call.ArgCount == 0)
         continue;
       var arithmetic = new List<IrInstruction>();
-      var expression = this.FloatPrintExpression(call.Args.Last(), width, block, arithmetic);
-      if (expression is null || !CanMoveFloatArithmetic(block, call, arithmetic))
+      var expression = this.FloatPrintExpression(call.Args.Last(), width, block, arithmetic, allowMove: true);
+      if (expression is not null && !CanMoveFloatArithmetic(block, call, arithmetic)) {
+        // Keep the original evaluation where it was; only deterministic, non-trapping arithmetic
+        // may be repeated at the print site.
+        arithmetic.Clear();
+        expression = this.FloatPrintExpression(call.Args.Last(), width, block, arithmetic, allowMove: false);
+      }
+      if (expression is null)
         continue;
       this._floatPrints.Add(call, expression);
       this._inlineFloat.UnionWith(arithmetic);
@@ -372,7 +383,7 @@ public sealed class IrBasicWriter {
         continue;
       }
       if (instruction is IrCast { Op: IrCastOp.FPExt or IrCastOp.SIToFP or IrCastOp.UIToFP }
-          or IrLoad { Pointer: IrAlloca { Count: 1 } or IrGlobalVariable { Count: 1 } })
+          or IrLoad { IsDeviceRead: false, Pointer: IrAlloca { Count: 1 } or IrGlobalVariable { Count: 1 } })
         continue;
       return false;
     }
@@ -384,7 +395,7 @@ public sealed class IrBasicWriter {
   /// Retyping an already rounded operand is exact; retyping an arbitrary f80 result is not.
   /// </summary>
   private Func<string>? FloatPrintExpression(IrValue value, int width, IrBasicBlock block,
-      List<IrInstruction> arithmetic) {
+      List<IrInstruction> arithmetic, bool allowMove) {
     if (value is IrConstantFloat constant)
       return FloatPrintLiteral(constant, width) is { } literal ? () => literal : null;
     if (value.Type.IsFloat && !value.Type.IsMbf && value.Type.Bits <= width
@@ -393,27 +404,44 @@ public sealed class IrBasicWriter {
         || value is IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP } integral
           && integral.Value.Type.Bits <= (width == 32 ? 16 : 32))
       return () => $"{(width == 32 ? "CSNG" : "CDBL")}({this.Ref(value)})";
-    if (value is not IrInstruction { Type: var type, Users.Count: 1 } instruction
-        || type != IrType.F80 || !ReferenceEquals(instruction.Parent, block))
+    if (value is not IrInstruction { Type: var type } instruction
+        || type != IrType.F80 || !ReferenceEquals(instruction.Parent, block)
+        || instruction is not (IrBinary { IsFloatOp: true } or IrFNeg))
+      return null;
+    var move = allowMove && instruction.Users.Count == 1;
+    if (!move && !CanReplayFloatArithmetic(instruction))
       return null;
     switch (instruction) {
-      case IrBinary binary when binary.Op is IrBinaryOp.FAdd or IrBinaryOp.FSub or IrBinaryOp.FMul or IrBinaryOp.FDiv:
-        var left = this.FloatPrintExpression(binary.Lhs, width, block, arithmetic);
-        var right = this.FloatPrintExpression(binary.Rhs, width, block, arithmetic);
+      case IrBinary binary:
+        var left = this.FloatPrintExpression(binary.Lhs, width, block, arithmetic, move);
+        var right = this.FloatPrintExpression(binary.Rhs, width, block, arithmetic, move);
         if (left is null || right is null)
           return null;
-        arithmetic.Add(binary);
+        if (move)
+          arithmetic.Add(binary);
         var op = binary.Op switch {
           IrBinaryOp.FAdd => "+", IrBinaryOp.FSub => "-", IrBinaryOp.FMul => "*", _ => "/",
         };
         return () => $"({left()} {op} {right()})";
-      case IrFNeg neg when this.FloatPrintExpression(neg.Value, width, block, arithmetic) is { } operand:
-        arithmetic.Add(neg);
+      case IrFNeg neg when this.FloatPrintExpression(neg.Value, width, block, arithmetic, move) is { } operand:
+        if (move)
+          arithmetic.Add(neg);
         return () => $"-({operand()})";
       default:
         return null;
     }
   }
+
+  /// <summary>
+  /// A shared SSA result may be re-expressed only when the IR says it is deterministic and
+  /// effect-free. Division is normally a trap boundary; a finite, nonzero binary64 divisor and
+  /// a finite binary64 constant numerator cannot overflow or underflow the much wider x87 range.
+  /// </summary>
+  private static bool CanReplayFloatArithmetic(IrInstruction instruction) =>
+    IrEffects.ForInstruction(instruction).CanCse
+    || instruction is IrBinary { Op: IrBinaryOp.FDiv, Lhs: IrConstantFloat left, Rhs: IrConstantFloat right }
+      && left.TryGetDoubleExact(out var l) && double.IsFinite(l)
+      && right.TryGetDoubleExact(out var r) && double.IsFinite(r) && r != 0;
 
   private static string PrintLiteral(double value, int width) {
     var text = value.ToString("R", CultureInfo.InvariantCulture);
