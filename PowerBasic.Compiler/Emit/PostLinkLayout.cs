@@ -21,7 +21,10 @@ public sealed record LinkedFragment(
   int BlockId,
   uint Offset,
   uint Length,
-  IReadOnlyList<int> Successors);
+  IReadOnlyList<int> Successors) {
+  /// <summary>Original CFG successors for profile attribution when physical tail sharing adds an edge.</summary>
+  public IReadOnlyList<int>? ProfileSuccessors { get; init; }
+}
 
 /// <summary>
 /// Sample/profile data consumed by O0276. Counts use stable block identities rather than addresses;
@@ -106,10 +109,9 @@ public static class PostLinkSampleAttribution {
       foreach (var source in function) {
         var sourceId = new PostLinkBlockId(source.Function, source.BlockId);
         var count = profile.BlockCounts.GetValueOrDefault(sourceId);
-        if (count == 0 || source.Successors.Count == 0)
+        var successors = (source.ProfileSuccessors ?? source.Successors).Distinct().ToArray();
+        if (count == 0 || successors.Length == 0)
           continue;
-
-        var successors = source.Successors.Distinct().ToArray();
         foreach (var successor in successors)
           if (!byId.ContainsKey(successor))
             throw new InvalidDataException($"linked fragment {sourceId} names missing successor {successor}");

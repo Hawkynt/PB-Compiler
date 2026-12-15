@@ -51,15 +51,24 @@ internal static class ProfileWeightedTailMerging {
       if (profile.BlockCounts.TryGetValue(key, out var count))
         result.Add(block.BlockId, count);
     }
+    var ids = blocks.Select(block => block.BlockId).ToHashSet();
+    var incoming = new Dictionary<int, ulong>();
+    var outgoing = new Dictionary<int, ulong>();
     foreach (var (edge, count) in profile.EdgeCounts) {
-      Add(edge.Source, count);
-      Add(edge.Target, count);
+      Add(outgoing, edge.Source, count);
+      Add(incoming, edge.Target, count);
     }
+    foreach (var (id, count) in incoming)
+      result[id] = Math.Max(result.GetValueOrDefault(id), count);
+    foreach (var (id, count) in outgoing)
+      result[id] = Math.Max(result.GetValueOrDefault(id), count);
     return result;
 
-    void Add(PostLinkBlockId key, ulong count) {
-      if (key.Function == blocks[0].Function && blocks.Any(block => block.BlockId == key.BlockId))
-        result[key.BlockId] = Math.Max(result.GetValueOrDefault(key.BlockId), count);
+    void Add(Dictionary<int, ulong> counts, PostLinkBlockId key, ulong count) {
+      if (key.Function != blocks[0].Function || !ids.Contains(key.BlockId))
+        return;
+      var previous = counts.GetValueOrDefault(key.BlockId);
+      counts[key.BlockId] = ulong.MaxValue - previous < count ? ulong.MaxValue : previous + count;
     }
   }
 

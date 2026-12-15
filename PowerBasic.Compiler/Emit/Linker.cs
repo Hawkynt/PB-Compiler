@@ -115,12 +115,23 @@ public sealed class Linker {
     // O0276 runs only after library extraction has fixed the program's actual unit set. Rewriting
     // changes code offsets but never symbol names/signatures/imports, so selection above remains valid;
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
+    var profileSuccessors = new Dictionary<(PbuFile Unit, PostLinkBlockId Block), IReadOnlyList<int>>();
     if (this._postLinkProfile is { } profile) {
       var rewritten = new List<PbuFile>(participating.Count);
       foreach (var unit in participating) {
         var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
         var placed = layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts);
-        rewritten.Add(ProfileWeightedTailMerging.Run(placed, profile));
+        var merged = ProfileWeightedTailMerging.Run(placed, profile);
+        if (!ReferenceEquals(placed, merged)) {
+          var original = placed.Fragments.ToDictionary(fragment => new PostLinkBlockId(fragment.Function, fragment.BlockId));
+          foreach (var fragment in merged.Fragments) {
+            var id = new PostLinkBlockId(fragment.Function, fragment.BlockId);
+            var successors = original[id].Successors;
+            if (!successors.SequenceEqual(fragment.Successors))
+              profileSuccessors.Add((merged, id), successors);
+          }
+        }
+        rewritten.Add(merged);
       }
       participating = rewritten;
       bySensitive.Clear();
@@ -211,7 +222,9 @@ public sealed class Linker {
         fragment.BlockId,
         codeBase[unit] + fragment.Offset,
         fragment.Length,
-        fragment.Successors)))
+        fragment.Successors) {
+          ProfileSuccessors = profileSuccessors.GetValueOrDefault((unit, new(fragment.Function, fragment.BlockId))),
+        }))
       .OrderBy(fragment => fragment.Offset)
       .ToArray();
     return new(code, data, bssSize, segmentSites, resolved) { Fragments = fragments };
