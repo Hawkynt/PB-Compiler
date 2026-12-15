@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented — proven ordinary RAM stores, unconditional joins and dominated dedicated loop exits |
 | **Stage** | Mid-end / scheduler |
 | **Source** | `Ir/Passes/StoreSinking.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
-| **Verified by** | `StoreSinkingTests`, `IrPassManagerTests` |
+| **Verified by** | `StoreSinkingTests`, `IrPassManagerTests`, `BackendDialectDifferentialTests`, `IrPassObservableEquivalenceTests` |
 | **Related** | [O0140](O0140-load-store-motion.md), [O0118](O0118-loop-dead-store-elimination.md), [O0060](O0060-memory-ssa.md) |
 | **Split from** | [O0140](O0140-load-store-motion.md) |
 
@@ -45,7 +45,8 @@ Must:
 - Given a join with two or more unconditional predecessors, when every incoming
   edge ends in a store to the same location and of the same type, then replace
   the stores with one at the join, merging differing values with an SSA phi.
-  The address must be available at the join; no extra path may execute the store.
+  The address must be available at the join or reconstructible from the common
+  object and proven constant byte offset; no extra path may execute the store.
 - Given a natural loop with a non-escaping frame location, when one store
   dominates every exit and its address is loop invariant, and the rest of the
   loop cannot observe or overwrite it or trap, then emit the final value at

@@ -37,13 +37,16 @@ public static class StoreSinking {
     if (block.IsSourceEmptyLoopHeader || block.Terminator is null)
       return 0;
     var changes = 0;
-    foreach (var store in block.Instructions.OfType<IrStore>().Reverse().ToArray()) {
-      if (!IsOrdinaryStore(store, identities))
+    // Moving an instruction later leaves all earlier indices unchanged.
+    for (var index = block.Instructions.Count - 2; index >= 0; --index) {
+      if (block.Instructions[index] is not IrStore store || !IsOrdinaryStore(store, identities))
         continue;
-      var tail = block.Instructions.SkipWhile(inst => !ReferenceEquals(inst, store)).Skip(1).ToArray();
-      var barrier = tail.First(inst => !CanCross(store, inst, identities));
-      if (ReferenceEquals(barrier, tail[0]))
+      var next = index + 1;
+      while (CanCross(store, block.Instructions[next], identities))
+        ++next;
+      if (next == index + 1)
         continue;
+      var barrier = block.Instructions[next];
       block.Remove(store);
       block.InsertBefore(store, barrier);
       ++changes;
@@ -69,8 +72,16 @@ public static class StoreSinking {
     }
 
     var first = stores[0];
-    if (stores.Any(store => !ReferenceEquals(store.Pointer, first.Pointer) || store.Value.Type != first.Value.Type)
-        || first.Pointer is IrInstruction def && (def.Parent is null || !dom.Dominates(def.Parent, join)))
+    var location = identities.TryResolve(first.Pointer)!.Value;
+    if (stores.Any(store => store.Value.Type != first.Value.Type
+        || identities.TryResolve(store.Pointer) != location))
+      return 0;
+
+    // Prefer the existing dominating address. If arms computed their own equivalent addresses,
+    // reconstruct the known byte displacement from the common object, not an arbitrary arm's SSA value.
+    var reuseAddress = IsAvailableAtEntry(first.Pointer, join, dom);
+    if (!reuseAddress && (!IsAvailableAtEntry(location.Root, join, dom)
+        || location.ByteOffset is not (>= 0 and <= int.MaxValue)))
       return 0;
 
     IrValue value = first.Value;
@@ -80,11 +91,19 @@ public static class StoreSinking {
         phi.AddIncoming(store.Value, store.Parent!);
       value = phi;
     }
-    join.InsertAt(join.Phis.Count(), new IrStore(value, first.Pointer));
+    var index = join.Phis.Count();
+    var pointer = reuseAddress ? first.Pointer : location.Root;
+    if (!reuseAddress && location.ByteOffset is > 0)
+      pointer = join.InsertAt(index++, new IrGep(pointer, IrBuilder.ConstI32((int)location.ByteOffset.Value)));
+    join.InsertAt(index, new IrStore(value, pointer));
     foreach (var store in stores)
       store.EraseFromParent();
     return 1;
   }
+
+  private static bool IsAvailableAtEntry(IrValue value, IrBasicBlock block, IrDominators dom)
+    => value is not IrInstruction def
+       || def.Parent is { } parent && !ReferenceEquals(parent, block) && dom.Dominates(parent, block);
 
   private static int SinkLoopStore(IrLoopAnalysis.Loop loop, IrDominators dom,
       IrPointerIdentityAnalysis identities, IrPointerEscapeAnalysis escape) {

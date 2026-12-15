@@ -77,6 +77,33 @@ public sealed class StoreSinkingTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [Test]
+  public void Join_GivenEquivalentArmLocalAddresses_ThenRebuildsTheAddressAtTheJoin() {
+    var condition = new IrArgument(IrType.I1, 0, "condition");
+    var fn = new IrFunction("f", IrType.I16, [condition]);
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    var b = new IrBuilder(entry);
+    var slot = b.Alloca(IrType.I32);
+    b.CondBr(condition, left, right);
+    b.Position(left);
+    b.Store(new IrConstantInt(IrType.I16, 1), b.Gep(slot, IrBuilder.ConstI32(2)));
+    b.Br(join);
+    b.Position(right);
+    b.Store(new IrConstantInt(IrType.I16, 2), b.Gep(slot, IrBuilder.ConstI32(2)));
+    b.Br(join);
+    b.Position(join);
+    b.Ret(b.Load(IrType.I16, b.Gep(slot, IrBuilder.ConstI32(2))));
+
+    Assert.That(StoreSinking.Run(fn), Is.EqualTo(1));
+    var store = fn.AllInstructions.OfType<IrStore>().Single();
+    Assert.That(store.Parent, Is.SameAs(join));
+    Assert.That(((IrGep)store.Pointer).BasePtr, Is.SameAs(slot));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [TestCase(false, false)]
   [TestCase(true, false)]
   [TestCase(false, true)]
