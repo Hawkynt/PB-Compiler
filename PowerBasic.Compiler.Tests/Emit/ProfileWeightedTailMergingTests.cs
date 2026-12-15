@@ -72,6 +72,42 @@ public sealed class ProfileWeightedTailMergingTests {
     }));
   }
 
+  [Test]
+  public void Link_GivenSampledMergedImage_WhenRecompiled_ThenSyntheticEdgesAreNotProfiled() {
+    var unit = ReturnTails();
+    var linked = Link(unit, Profile(1, 1));
+    var fragments = linked.Fragments.ToDictionary(fragment => fragment.BlockId);
+    var sampled = PostLinkSampleAttribution.Attribute(linked, [
+      new(fragments[0].Offset, 100),
+      new(fragments[1].Offset, 1),
+      new(fragments[2].Offset, 1),
+    ]);
+    Assert.Multiple(() => {
+      Assert.That(sampled.EdgeCounts.ContainsKey(new(new("Work", 2), new("Work", 1))), Is.False);
+      Assert.DoesNotThrow(() => Link(unit, sampled));
+    });
+  }
+
+  [Test]
+  public void Link_GivenUnconditionalTailsToSameSuccessor_WhenCold_ThenLaterTailForwards() {
+    var unit = ReturnTails();
+    unit.Code = [0x74, 0x07, 0xB8, 7, 0, 0x90, 0x90, 0xEB, 5,
+      0xB8, 7, 0, 0x90, 0x90, 0xC3];
+    unit.Fragments[1] = new("Work", 1, 2, 7, 5, PbuFragmentControlKind.Unconditional, 3, -1, 0, [3]);
+    unit.Fragments[2] = new("Work", 2, 9, 5, 5, PbuFragmentControlKind.Unconditional, 3, -1, 0, [3]);
+    unit.Fragments.Add(new("Work", 3, 14, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups[0] = new(0, 2, PbuRelativeFixupKind.Conditional, (byte)Condition.Equal, 9);
+    unit.RelativeFixups.Add(new(7, 2, PbuRelativeFixupKind.Jump, 0, 14));
+
+    var linked = Link(unit, Profile(1, 1));
+    Assert.Multiple(() => {
+      Assert.That(linked.Code, Is.EqualTo(new byte[] {
+        0x74, 0x07, 0xB8, 7, 0, 0x90, 0x90, 0xEB, 2, 0xEB, 0xF7, 0xC3,
+      }));
+      Assert.That(linked.Fragments.Single(fragment => fragment.BlockId == 2).Successors, Is.EqualTo(new[] { 1 }));
+    });
+  }
+
   private static LinkedImage Link(PbuFile unit, PostLinkProfile profile) {
     var linker = new Linker();
     linker.UsePostLinkProfile(profile);
