@@ -462,7 +462,8 @@ public sealed class MachineEmitter {
       or MOpcode.Neg or MOpcode.Not or MOpcode.Inc or MOpcode.Dec
       or MOpcode.Shl or MOpcode.Shr or MOpcode.Sar or MOpcode.Shld or MOpcode.Shrd
       or MOpcode.Rcl or MOpcode.Rcr)
-    && !instr.Operands.OfType<MOperand.Register>().Any(operand => this.Resolve(operand.Reg).IsSegment());
+    && !instr.Operands.OfType<MOperand.Register>().Any(operand => this.Resolve(operand.Reg).IsSegment())
+    && !instr.Operands.OfType<MOperand.DataCell>().Any(cell => cell.Name == "rt_defseg");
 
   private void ForgetChangedSegment(MInstr instr) {
     if (this._residentSegmentRegister is { } held)
