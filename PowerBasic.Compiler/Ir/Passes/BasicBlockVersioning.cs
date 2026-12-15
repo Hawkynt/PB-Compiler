@@ -27,10 +27,10 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </summary>
 public static class BasicBlockVersioning {
 
-  /// <summary>Hard code-growth budget for the whole source region copied for one context.</summary>
+  /// <summary>Default instruction budget for the whole source region copied for one context.</summary>
   private const int _MAX_INSTRUCTIONS = 32;
 
-  /// <summary>Maximum number of blocks in one acyclic versioned region.</summary>
+  /// <summary>Default maximum number of blocks in one acyclic versioned region.</summary>
   private const int _MAX_REGION_BLOCKS = 4;
 
   /// <summary>
@@ -63,7 +63,7 @@ public static class BasicBlockVersioning {
 
     var addressed = fn.AddressTakenBlocks();
     foreach (var guard in fn.Blocks.ToList()) {
-      if (!dominators.IsReachable(guard))
+      if (!dominators.IsReachable(guard) || addressed.Contains(guard))
         continue;
       if (guard.Terminator is not IrCondBr branch || ReferenceEquals(branch.IfTrue, branch.IfFalse))
         continue;
@@ -137,7 +137,8 @@ public static class BasicBlockVersioning {
 
         var join = trueJoin;
         if (ReferenceEquals(join, guard) || ReferenceEquals(trueEdge.From, falseEdge.From)
-            || ReferenceEquals(join, guard.Parent?.Entry) || addressed.Contains(join))
+            || ReferenceEquals(join, guard.Parent?.Entry) || addressed.Contains(join)
+            || addressed.Contains(trueEdge.From) || addressed.Contains(falseEdge.From))
           continue;
 
         var predecessors = join.Predecessors.ToList();
