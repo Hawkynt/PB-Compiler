@@ -61,15 +61,14 @@ public sealed class IrLoopTripCountProfile {
 /// source loop's observations.
 ///
 /// <para>
-/// O0268 will eventually populate this table from instrumented/profile files. O0272 only consumes
-/// the representation, so tests and future loaders can attach measured histograms without coupling
-/// the middle-end to profile collection or file formats.
+/// Explicit object metadata overrides persisted observations from the module profile. A consumed
+/// marker prevents reapplying a persisted histogram to the rewritten header.
 /// </para>
 /// </summary>
 public static class IrProfileMetadata {
 
-  private sealed class Box(IrLoopTripCountProfile value) {
-    public IrLoopTripCountProfile Value { get; } = value;
+  private sealed class Box(IrLoopTripCountProfile? value) {
+    public IrLoopTripCountProfile? Value { get; } = value;
   }
 
   private static readonly ConditionalWeakTable<IrBasicBlock, Box> _loopTrips = new();
@@ -89,9 +88,12 @@ public static class IrProfileMetadata {
   public static bool TryGetLoopTripCounts(IrBasicBlock header, out IrLoopTripCountProfile profile) {
     ArgumentNullException.ThrowIfNull(header);
     if (_loopTrips.TryGetValue(header, out var box)) {
-      profile = box.Value;
-      return true;
+      profile = box.Value!;
+      return box.Value is not null;
     }
+
+    if (header.ProfileId is not null && header.Parent?.Module?.Profile is { } stored)
+      return stored.TryGetLoopTrips(header, out profile);
 
     profile = null!;
     return false;
@@ -99,7 +101,9 @@ public static class IrProfileMetadata {
 
   /// <summary>Consumes profile metadata after a transform so a fixpoint sweep does not apply it twice.</summary>
   internal static void RemoveLoopTripCounts(IrBasicBlock header) {
-    lock (_gate)
+    lock (_gate) {
       _loopTrips.Remove(header);
+      _loopTrips.Add(header, new(null));
+    }
   }
 }
