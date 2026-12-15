@@ -102,6 +102,7 @@ public sealed partial class DosRuntime {
       asm.Mov(Reg.ES, Reg.DX);
       asm.Xor(Reg.DI, Reg.DI);
       asm.Mov(Reg.CX, Reg.AX);
+      asm.Inc(Reg.CX);                          // odd byte counts still fit in the allocated paragraph
       asm.Shr(Reg.CX, 1);
       this.EmitRepStoswZeroWidened(asm);          // R3: DWORD-wide under $CPU 80386
       asm.Pop(Reg.CX);
@@ -297,6 +298,120 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
     asm.Ret();
+  }
+
+  // AX = source, DX = destination, CX:BX = number of bytes to retain.
+  private void EmitPagedCopyProcedures(Assembler asm) {
+    asm.MarkLabel("rt_hugecopy");
+    this.EmitHugeCopy(asm);
+    asm.MarkLabel("rt_emscopy");
+    this.EmitEmsCopy(asm);
+  }
+
+  private static void EmitHugeCopy(Assembler asm) {
+    var loop = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.Push(Reg.DS);
+    asm.Push(Reg.ES);
+    asm.MarkLabel(loop);
+    asm.Mov(Reg.DI, Reg.CX);
+    asm.Or(Reg.DI, Reg.BX);
+    asm.Jz(done);
+    EmitCopyChunkCount(asm, 0x8000);
+    asm.Push(Reg.CX);
+    asm.Mov(Reg.CX, Reg.DI);
+    asm.Mov(Reg.DS, Reg.AX);
+    asm.Mov(Reg.ES, Reg.DX);
+    asm.Xor(Reg.SI, Reg.SI);
+    asm.Xor(Reg.DI, Reg.DI);
+    asm.Rep();
+    asm.Movsb();
+    asm.Pop(Reg.CX);
+    asm.Add(Reg.AX, 0x800);
+    asm.Add(Reg.DX, 0x800);
+    asm.Jmp(loop);
+    asm.MarkLabel(done);
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DS);
+    asm.Ret();
+  }
+
+  private void EmitEmsCopy(Assembler asm) {
+    // Map the destination at physical page zero and the source at page one. The
+    // next ordinary map starts with page zero, so it sees the last copied page.
+    asm.Mov(Mem.Word(asm.Lbl("rt_ems_curhnd")), 0xFFFF);
+    asm.Push(Reg.ES);
+    asm.Push(Reg.AX);
+    asm.Call(this.EmsFrame);
+    asm.Mov(Reg.ES, Reg.AX);
+    asm.Pop(Reg.AX);
+    asm.Xor(Reg.SI, Reg.SI);
+    var loop = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.MarkLabel(loop);
+    asm.Mov(Reg.DI, Reg.CX);
+    asm.Or(Reg.DI, Reg.BX);
+    asm.Jz(done);
+
+    asm.Push(Reg.AX);
+    asm.Push(Reg.DX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Mov(Reg.DI, Reg.DX);
+    asm.Mov(Reg.DX, Reg.AX);
+    asm.Mov(Reg.BX, Reg.SI);
+    EmitCopyPageMapping(asm, 0x4401);
+    asm.Mov(Reg.DX, Reg.DI);
+    asm.Mov(Reg.BX, Reg.SI);
+    EmitCopyPageMapping(asm, 0x4400);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
+    asm.Pop(Reg.DX);
+    asm.Pop(Reg.AX);
+
+    EmitCopyChunkCount(asm, 0x4000);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.SI);
+    asm.Mov(Reg.CX, Reg.DI);
+    asm.Push(Reg.DS);
+    asm.Push(Reg.ES);
+    asm.Pop(Reg.DS);
+    asm.Mov(Reg.SI, 0x4000);
+    asm.Xor(Reg.DI, Reg.DI);
+    asm.Rep();
+    asm.Movsb();
+    asm.Pop(Reg.DS);
+    asm.Pop(Reg.SI);
+    asm.Pop(Reg.CX);
+    asm.Inc(Reg.SI);
+    asm.Jmp(loop);
+    asm.MarkLabel(done);
+    asm.Pop(Reg.ES);
+    asm.Ret();
+  }
+
+  private static void EmitCopyPageMapping(Assembler asm, ushort function) {
+    var ok = asm.DefineLabel();
+    asm.Mov(Reg.AX, (Imm)function);
+    asm.Int(0x67);
+    asm.Test(Reg.AH, Reg.AH);
+    asm.Jz(ok);
+    asm.Jmp(asm.Lbl("rt_err_arr"));
+    asm.MarkLabel(ok);
+  }
+
+  /// <summary>DI = min(CX:BX, limit), subtract that many bytes from the remaining count.</summary>
+  private static void EmitCopyChunkCount(Assembler asm, ushort limit) {
+    var subtract = asm.DefineLabel();
+    asm.Mov(Reg.DI, (Imm)limit);
+    asm.Test(Reg.CX, Reg.CX);
+    asm.Jnz(subtract);
+    asm.Cmp(Reg.BX, (Imm)limit);
+    asm.Jae(subtract);
+    asm.Mov(Reg.DI, Reg.BX);
+    asm.MarkLabel(subtract);
+    asm.Sub(Reg.BX, Reg.DI);
+    asm.Sbb(Reg.CX, (Imm)0);
   }
 
   private void EmitEmsData(Assembler asm) {

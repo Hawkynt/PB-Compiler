@@ -4004,13 +4004,12 @@ public sealed partial class IrLowering {
     if (operation.ArrayClass == ArrayClass.Absolute)
       throw new IrLoweringException($"REDIM of the ABSOLUTE array {symbol.Name}");
 
-    // a memory-model array re-DIMs through its own allocator, not the far array heap. PRESERVE has
-    // no meaning there - the direct emitter refuses it too, and for the same reason: the copy would
-    // have to walk two segment-stepped or page-mapped blocks at once.
+    // Memory-model arrays retain their own allocator and addressing scheme during a resize.
     if (this.IsPaged(operation.ArrayClass)) {
       if (operation.Preserve)
-        throw new IrLoweringException($"REDIM PRESERVE on the {operation.ArrayClass} array {symbol.Name}");
-      this.LowerPagedAllocation(symbol, arr, dims);
+        this.LowerPagedPreserve(symbol, arr, dims);
+      else
+        this.LowerPagedAllocation(symbol, arr, dims);
       return;
     }
 
