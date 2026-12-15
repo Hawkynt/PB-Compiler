@@ -161,9 +161,11 @@ public sealed class AutoVectorizeTests {
     });
   }
 
-  [TestCase(9, false)]
-  [TestCase(16, false)]
-  [TestCase(17, false)]
+  // Small constant loops can be unrolled before the packed-loop matcher sees them.
+  // Exercise the runtime's short-count boundaries directly in PackedAlignmentTests.
+  [TestCase(100, false)]
+  [TestCase(101, false)]
+  [TestCase(102, false)]
   [TestCase(104, false)]
   [TestCase(104, true)]
   public void Execute_GivenShiftedPackedLoop_ThenHeadAndTailMatchScalar(int n, bool shiftSource) {
