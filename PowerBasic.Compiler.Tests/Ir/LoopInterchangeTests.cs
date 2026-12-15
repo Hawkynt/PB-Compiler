@@ -25,7 +25,7 @@ public sealed class LoopInterchangeTests {
       int outerTrips = 32,
       int innerTrips = 32,
       bool transpose = false,
-      int storageCount = storageCount,
+      int storageCount = 4096,
       int outerStart = 0, int innerStart = 0,
       int outerStep = 1, int innerStep = 1) {
     var sink = new IrArgument(IrType.Ptr, 0, "sink");
