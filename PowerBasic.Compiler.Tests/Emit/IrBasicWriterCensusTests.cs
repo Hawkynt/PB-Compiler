@@ -156,6 +156,7 @@ public sealed class IrBasicWriterCensusTests {
   /// was written in, 95 with the TYPE-variable render fixed - and then back to 94 when an
   /// optimization-battery scenario using MIN%/MAX% was added, which is why this is a set now.
   /// O0303 adds PRTUSING once constant USING fields become ordinary literal prints.
+  /// O0037 adds 15 fractional FOR fixtures confirmed to render and re-bind.
   ///
   /// Add a name when a program starts re-binding. Removing one is a regression and needs a reason.
   /// </summary>
@@ -167,11 +168,15 @@ public sealed class IrBasicWriterCensusTests {
     // deferred interpreter genuinely never reads - and that line survives into the IR as a call the
     // writer renders and pb35 then rejects. The material is right now and the round trip is the gap.
     "basica/DIFF01.BAS",
+    "basica/O0037.BAS",
     "gw/DIFF01.BAS",
     "gw/MBFSGN.BAS",
+    "gw/O0037.BAS",
     "pb21/DIFF01.BAS",
     "pb21/DIFF02.BAS",
+    "pb21/O0037.BAS",
     "pb30/QUIRK30.BAS",
+    "pb30/O0037.BAS",
     "pb36/ARITH.BAS",
     "pb36/CTRL.BAS",
     "pb36/DIFF01.BAS",
@@ -263,16 +268,27 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/RANGES.BAS",
     "pb36/SHAREDG.BAS",
     "pb36/STRHEAP.BAS",
+    "pb36/O0037.BAS",
     "pds70/DIFF02.BAS",
+    "pds70/O0037.BAS",
     "pds71/DIFF02.BAS",
+    "pds71/O0037.BAS",
     "qb10/DIFF02.BAS",
+    "qb10/O0037.BAS",
     "qb20/DIFF02.BAS",
+    "qb20/O0037.BAS",
     "qb30/DIFF02.BAS",
+    "qb30/O0037.BAS",
     "qb40/DIFF02.BAS",
+    "qb40/O0037.BAS",
     "qb45/DIFF02.BAS",
+    "qb45/O0037.BAS",
     "qbasic/DIFF01.BAS",
+    "qbasic/O0037.BAS",
     "tb10/DIFF01.BAS",
+    "tb10/O0037.BAS",
     "tb11/DIFF01.BAS",
+    "tb11/O0037.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,
