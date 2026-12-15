@@ -26,9 +26,9 @@ internal static partial class IrCompileTimeEvaluator {
     return type.Bits != 32 || (double)(float)number == number && (number == 0 || float.IsNormal((float)number));
   }
 
-  // Directed rounding bounds the exact result. Only identical finite, nonzero bounds are accepted;
-  // then prove the declared storage format preserves the same value.
-  private static bool TryFloatBinary(IrBinary binary, long left, long right, out long result) {
+  // Directed rounding bounds the exact result. The exact-only policy requires equal bounds;
+  // the LLVM policy additionally accepts bounds that round to the same declared-width pattern.
+  private static bool TryFloatBinary(IrBinary binary, long left, long right, out long result, bool roundedIeee) {
     result = 0;
     var l = Extended80.FromDouble(BitConverter.Int64BitsToDouble(left));
     var r = Extended80.FromDouble(BitConverter.Int64BitsToDouble(right));
@@ -36,7 +36,17 @@ internal static partial class IrCompileTimeEvaluator {
       return false;
     var low = EvaluateFloat(binary.Op, l, r, FloatRounding.Down);
     var high = EvaluateFloat(binary.Op, l, r, FloatRounding.Up);
-    if (!low.IsFinite || !high.IsFinite || low.IsZero || !low.Equals(high))
+    if (!low.IsFinite || !high.IsFinite || low.IsZero || high.IsZero)
+      return false;
+    if (roundedIeee && binary.Type.Bits is 32 or 64) {
+      // The exact result lies between the directed bounds. Nearest-even rounding is monotone;
+      // agreement at the destination width proves the answer without a double-rounding assumption.
+      var lower = binary.Type.Bits == 32 ? (double)low.ToSingle() : low.ToDouble();
+      var upper = binary.Type.Bits == 32 ? (double)high.ToSingle() : high.ToDouble();
+      return BitConverter.DoubleToInt64Bits(lower) == BitConverter.DoubleToInt64Bits(upper)
+        && TryEncodeFloat(binary.Type, lower, out result);
+    }
+    if (!low.Equals(high))
       return false;
     var number = low.ToDouble();
     return low.Equals(Extended80.FromDouble(number)) && TryEncodeFloat(binary.Type, number, out result);

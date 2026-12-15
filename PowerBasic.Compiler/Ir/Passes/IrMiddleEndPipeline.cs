@@ -26,7 +26,7 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
+      bool narrowProvenWords = false, bool roundedIeeeLookupTables = false)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -128,7 +128,7 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses, "bitsets", BitsetSubstitution.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen",
-      module => LookupTableGeneration.Run(module, callCostModel, enableFpLookupTables))
+      module => LookupTableGeneration.Run(module, callCostModel, enableFpLookupTables, roundedIeeeLookupTables))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "fpdomain",
       module => FpDomainSpecialization.Run(module, enableFpLookupTables))
     .AddModuleConservativeWhen(includeModulePasses, "lutelim", LookupTableElimination.Run)
@@ -281,12 +281,13 @@ public static class IrMiddleEndPipeline {
       bool enableFpLookupTables = false,
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
-      bool portableRuntime = false) {
+      bool portableRuntime = false,
+      bool roundedIeeeLookupTables = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
-          recoverIntegerArithmetic: recoverIntegerArithmetic)
+          recoverIntegerArithmetic: recoverIntegerArithmetic, roundedIeeeLookupTables: roundedIeeeLookupTables)
       : Legalize();
 
     if (parallelLoops) {

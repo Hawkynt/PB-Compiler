@@ -73,7 +73,7 @@ internal static partial class IrCompileTimeEvaluator {
 
   internal static bool SupportedInteger(IrType type) => type.IsInteger && type.Bits is >= 1 and <= 64;
 
-  internal static bool TryEvaluate(IrFunction function, long[] arguments, ref int steps, int depth, int maxDepth, out long result) {
+  internal static bool TryEvaluate(IrFunction function, long[] arguments, ref int steps, int depth, int maxDepth, out long result, bool roundedIeee = false) {
     result = 0;
     if (function.Entry is not { } block || depth >= maxDepth || arguments.Length != function.Parameters.Count)
       return false;
@@ -102,7 +102,7 @@ internal static partial class IrCompileTimeEvaluator {
           return false;
 
         switch (instruction) {
-          case IrBinary binary when TryBinary(binary, values, out var binaryValue):
+          case IrBinary binary when TryBinary(binary, values, out var binaryValue, roundedIeee):
             values[binary] = binaryValue;
             break;
           case IrFNeg neg when ValueOf(neg.Value, values, out var operand)
@@ -120,7 +120,7 @@ internal static partial class IrCompileTimeEvaluator {
             values[select] = Wrap(select.Type, selected);
             break;
           case IrCall { Callee: IrFunction callee } call
-              when TryEvaluateCall(call, callee, values, ref steps, depth, maxDepth, out var callValue):
+              when TryEvaluateCall(call, callee, values, ref steps, depth, maxDepth, out var callValue, roundedIeee):
             values[call] = Wrap(call.Type, callValue);
             break;
           case IrBr branch:
@@ -152,22 +152,22 @@ internal static partial class IrCompileTimeEvaluator {
   }
 
   private static bool TryEvaluateCall(IrCall call, IrFunction callee, Dictionary<IrValue, long> values,
-      ref int steps, int depth, int maxDepth, out long result) {
+      ref int steps, int depth, int maxDepth, out long result, bool roundedIeee) {
     result = 0;
     var arguments = new long[call.ArgCount];
     var index = 0;
     foreach (var argument in call.Args)
       if (!ValueOf(argument, values, out arguments[index++]))
         return false;
-    return TryEvaluate(callee, arguments, ref steps, depth + 1, maxDepth, out result);
+    return TryEvaluate(callee, arguments, ref steps, depth + 1, maxDepth, out result, roundedIeee);
   }
 
-  private static bool TryBinary(IrBinary binary, Dictionary<IrValue, long> values, out long result) {
+  private static bool TryBinary(IrBinary binary, Dictionary<IrValue, long> values, out long result, bool roundedIeee) {
     result = 0;
     if (!ValueOf(binary.Lhs, values, out var left) || !ValueOf(binary.Rhs, values, out var right))
       return false;
     if (SupportedFloat(binary.Type))
-      return TryFloatBinary(binary, left, right, out result);
+      return TryFloatBinary(binary, left, right, out result, roundedIeee);
     if (!SupportedInteger(binary.Type))
       return false;
 

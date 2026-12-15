@@ -27,17 +27,17 @@ public static class LookupTableGeneration {
   public static int Run(IrModule module, IIrCallCostModel? costModel) => Run(module, costModel, false);
 
   /// <summary>Generates typed floating tables as well when the backend supports them.</summary>
-  public static int Run(IrModule module, IIrCallCostModel? costModel, bool allowFloating) {
+  public static int Run(IrModule module, IIrCallCostModel? costModel, bool allowFloating, bool roundedIeee = false) {
     ArgumentNullException.ThrowIfNull(module);
     costModel ??= IrDefaultCallCostModel.Instance;
     var generated = 0;
     foreach (var function in module.Functions.Where(function => !function.IsDeclaration).ToList())
-      if (TryGenerate(module, function, costModel, allowFloating))
+      if (TryGenerate(module, function, costModel, allowFloating, roundedIeee))
         ++generated;
     return generated;
   }
 
-  private static bool TryGenerate(IrModule module, IrFunction function, IIrCallCostModel costModel, bool allowFloating) {
+  private static bool TryGenerate(IrModule module, IrFunction function, IIrCallCostModel costModel, bool allowFloating, bool roundedIeee) {
     if (function.Parameters.Count != 1
         || !IsSupportedResult(function.ReturnType, allowFloating)
         || !IrCompileTimeEvaluator.IsPureGraph(module, function, allowFloating))
@@ -63,7 +63,7 @@ public static class LookupTableGeneration {
           && !IrCompileTimeEvaluator.TryFloatCast(cast, sourceType, parameterType, input, out input))
         return false;
       var steps = _MAX_EVAL_STEPS;
-      if (!IrCompileTimeEvaluator.TryEvaluate(function, [input], ref steps, 0, _MAX_EVAL_DEPTH, out var result))
+      if (!IrCompileTimeEvaluator.TryEvaluate(function, [input], ref steps, 0, _MAX_EVAL_DEPTH, out var result, roundedIeee))
         return false;                                // includes a path that traps, loops too long, or leaves the pure subset
       results[index] = result;
     }
