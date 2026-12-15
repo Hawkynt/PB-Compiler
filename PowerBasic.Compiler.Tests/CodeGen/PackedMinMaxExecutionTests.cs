@@ -2,11 +2,58 @@ using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
 [TestFixture]
 public sealed class PackedMinMaxExecutionTests {
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Execute_GivenPortableExtremaLoop_ThenBothModesMatchKnownAnswer(Dialect dialect) {
+    // All dialects accept this common subset. The last two elements supply the exact extrema.
+    const string source = """
+      10 DIM A%(103)
+      20 FOR I% = 1 TO 103
+      30 A%(I%) = I% * 37 - 2000
+      40 NEXT I%
+      50 A%(102) = -32767
+      60 A%(103) = 32767
+      70 M% = -123
+      80 N% = 123
+      90 FOR I% = 1 TO 103
+      100 IF A%(I%) > M% THEN M% = A%(I%)
+      110 NEXT I%
+      120 FOR I% = 1 TO 103
+      130 IF A%(I%) < N% THEN N% = A%(I%)
+      140 NEXT I%
+      150 PRINT M%
+      160 PRINT N%
+      170 PRINT I%
+      180 END
+      """;
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect),
+        "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, $"{dialect} bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, $"{dialect} codegen: " + string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var baseline = Run(false);
+    var optimized = Run(true);
+    Assert.Multiple(() => {
+      Assert.That(baseline.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "32767", "-32767", "104" }));
+      Assert.That(optimized, Is.EqualTo(baseline));
+    });
+  }
+
   private static (byte[] Image, CodeGenerator Generator) Compile(string cpu, string mode, bool isMax,
       bool conditional, int seed, int count) {
     var op = isMax ? "MAX" : "MIN";
