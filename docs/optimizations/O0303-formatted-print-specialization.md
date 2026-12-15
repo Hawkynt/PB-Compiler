@@ -2,9 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (constant IR fields become pooled literal output; dynamic fields still use `rt_usefmt`) |
+| **Status** | ✅ Implemented for literal numeric formats within the supported runtime bounds |
 | **Stage** | Emitter |
-| **IR** | `PowerBasic.Compiler/Ir/Passes/FormattedPrintSpecialization.cs` |
+| **IR** | `PowerBasic.Compiler/Ir/Passes/FormattedPrintSpecialization.cs` (late `strfold`) |
+| **Source** | `Ir/Passes/FormattedPrintSpecialization.cs`, `Runtime/Portable/PortableRuntime.cs` |
+| **Verified by** | `O0303MiddleEndTests`, `BackendPrintUsingTests` |
 | **Related** | [P0007](P0007-trivial-io-lowering.md), [P0001](P0001-runtime-trimming.md), [R0003](R0003-string-engine.md) |
 
 ## The idea
@@ -80,11 +82,20 @@ The repository's existing runtime is the compatibility contract. The
 describes the broader historical syntax; it is not a reason to introduce features
 that the current runtime does not support. No external implementation code is used.
 
+The generated converter fills the staging buffer backwards: extract the known
+number of fractional digits, prepend a decimal point if needed, emit at least
+one integer digit, insert a comma every three integer digits only for grouped
+fields, and prepend the sign and remaining spaces. It uses unsigned magnitude
+arithmetic so the minimum signed LONG does not overflow. The last call prints
+the contiguous byte run with its actual length, never truncating field overflow.
+The portable runtime leaves the two generic field declarations available until
+the middle end runs, just as it does for other rewritten runtime calls.
+
 ## Validation contract
 
 The middle-end regression tests pin the formatter-sensitive cases independently:
 fractional alignment, negative values, thousands grouping, leading fractional
 zeroes, values wider than their fields, the full signed-32-bit magnitude, file
-routing, dynamic specialization, helper reuse, and the unknown-specification fallback. The existing backend `PRINT USING` oracle tests
-continue to cover routed-vs-direct output including x87 ties-to-even rounding,
-printer output and USING$ capture.
+routing, dynamic specialization, helper reuse, and the unknown-specification fallback. The backend `PRINT USING` tests compare optimized and unoptimized output bytes
+for every advertised dialect and check file, printer, and USING$ capture with
+runtime values. The existing constant cases cover ties-to-even rounding.
