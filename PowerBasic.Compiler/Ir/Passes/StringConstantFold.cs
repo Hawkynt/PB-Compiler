@@ -312,8 +312,23 @@ public static class StringConstantFold {
 
   /// <summary>CHR$(ASC(literal)) is its first byte, but empty ASC is target-dependent.</summary>
   private static bool FoldCharacterLiteral(IrModule module, IrCall call) {
-    if (!call.Type.Equals(IrType.Ptr)
-        || call.GetOperand(1) is not IrCall { Callee: IrFunction { Name: _ASC }, ArgCount: 1, Users.Count: 1 } asc
+    if (!call.Type.Equals(IrType.Ptr))
+      return false;
+
+    var code = call.GetOperand(1);
+    IrCast? widened = null;
+    IrCast? narrowed = null;
+    // ASC returns INTEGER at the BASIC boundary; CHR$ widens it back to the runtime's i32 ABI.
+    // The bridge is lossless for a proven non-empty literal, whose first byte is in 0..255.
+    if (code is IrCast { Op: IrCastOp.SExt, Users.Count: 1 } extend
+        && extend.Type.Equals(IrType.I32)
+        && extend.Value is IrCast { Op: IrCastOp.Trunc, Users.Count: 1 } truncate
+        && truncate.Type.Equals(IrType.I16)) {
+      widened = extend;
+      narrowed = truncate;
+      code = truncate.Value;
+    }
+    if (code is not IrCall { Callee: IrFunction { Name: _ASC }, ArgCount: 1, Users.Count: 1 } asc
         || !asc.Type.Equals(IrType.I32)
         || LiteralOperand(asc, 1) is not { Bytes.Length: > 0 } literal)
       return false;
@@ -322,6 +337,8 @@ public static class StringConstantFold {
       [module.AddStringConstant([literal.Bytes[0]]), new IrConstantInt(IrType.I32, 1)]), call);
     call.ReplaceAllUsesWith(character);
     call.EraseFromParent();
+    widened?.EraseFromParent();
+    narrowed?.EraseFromParent();
     asc.EraseFromParent();
     literal.Call.EraseFromParent();
     return true;
