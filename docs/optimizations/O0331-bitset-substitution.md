@@ -27,6 +27,9 @@ the logical INTEGER values observed by the program.
   whose first accesses are dominated by an exact whole-array initialization.
   Keep the original layout for escaping addresses, opaque functions, unknown
   initialization, incompatible access widths and unaligned byte offsets.
+  The DOS native pipeline retains source-bound global and STATIC layouts:
+  the direct emitter allocates these cells independently of the IR. Global
+  packing also declines modules containing opaque inline assembly.
 - **Must:** preserve exact non-volatile full-array byte fills of 0 or 255
   (logical 0 or -1); decline partial, volatile or other byte fills and unknown
   bulk operations. Padding bits are not observable.
