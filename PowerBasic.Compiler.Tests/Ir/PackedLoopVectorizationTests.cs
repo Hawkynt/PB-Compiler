@@ -1,0 +1,86 @@
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
+
+namespace PowerBasic.Compiler.Tests.Ir;
+
+[TestFixture]
+public sealed class PackedLoopVectorizationTests {
+  private static (IrFunction Function, IrBasicBlock Entry, IrBasicBlock Header, IrBasicBlock Exit) Loop(
+      IrType lane, string shape, bool runtime = false, int shift = 0, int extent = 128) {
+    var module = new IrModule("packed");
+    var fn = module.AddFunction(new IrFunction("f", IrType.I16, [new IrArgument(IrType.I16, 0, "n")]));
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("header");
+    var body = fn.CreateBlock("body");
+    var exit = fn.CreateBlock("exit");
+    var a = entry.Append(new IrAlloca(lane) { Count = extent });
+    var b = entry.Append(new IrAlloca(lane) { Count = extent });
+    var c = shift == 0 ? entry.Append(new IrAlloca(lane) { Count = extent }) : a;
+    var ir = new IrBuilder(entry);
+    ir.Br(header);
+    ir.Position(header);
+    var counter = ir.Phi(IrType.I16);
+    var accumulator = shape == "reduce" ? ir.Phi(lane) : null;
+    var limit = runtime ? (IrValue)fn.Parameters[0] : new IrConstantInt(IrType.I16, 63);
+    ir.CondBr(ir.Cmp(IrCmpPred.Sle, counter, limit), body, exit);
+    ir.Position(body);
+    var index = ir.Cast(IrCastOp.SExt, counter, IrType.I32);
+    var offset = ir.Binary(IrBinaryOp.Mul, index, new IrConstantInt(IrType.I32, lane.Bits / 8));
+    var left = ir.Load(lane, ir.Gep(a, offset));
+    if (accumulator is not null) {
+      var sum = ir.Binary(IrBinaryOp.Add, accumulator, left);
+      accumulator.AddIncoming(new IrConstantInt(lane, 123), entry);
+      accumulator.AddIncoming(sum, body);
+    } else {
+      IrValue right = shape == "scalar" ? fn.Parameters[0] : ir.Load(lane, ir.Gep(b, offset));
+      var value = shape == "max"
+        ? (IrValue)ir.Select(ir.Cmp(IrCmpPred.Sgt, left, right), left, right)
+        : ir.Binary(IrBinaryOp.Add, left, right);
+      var destination = shift == 0 ? (IrValue)offset
+        : ir.Binary(IrBinaryOp.Add, offset, new IrConstantInt(IrType.I32, shift));
+      ir.Store(value, ir.Gep(c, destination));
+    }
+    var next = ir.Binary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1));
+    ir.Br(header);
+    counter.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
+    counter.AddIncoming(next, body);
+    ir.Position(exit);
+    ir.Ret(accumulator ?? counter);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    return (fn, entry, header, exit);
+  }
+
+  [TestCase(8, "binary", "rt_packed8_add")]
+  [TestCase(16, "binary", "rt_packed16_add")]
+  [TestCase(32, "binary", "rt_packed32_add")]
+  [TestCase(16, "scalar", "rt_packed16_add_scalar")]
+  [TestCase(16, "reduce", "rt_packed16_add_reduce")]
+  [TestCase(16, "max", "rt_packed16_max")]
+  public void Run_GivenLegalLoop_ThenCallsExactKernel(int bits, string shape, string kernel) {
+    var lane = bits == 8 ? IrType.I8 : bits == 16 ? IrType.I16 : IrType.I32;
+    var (fn, _, _, _) = Loop(lane, shape);
+    Assert.That(PackedLoopVectorization.Run(fn, 8), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>()
+      .Select(call => ((IrFunction)call.Callee).Name), Is.EqualTo(new[] { kernel }));
+  }
+
+  [Test]
+  public void Run_GivenRuntimeBound_ThenRetainsScalarFallbackAndMergesCounter() {
+    var (fn, entry, header, exit) = Loop(IrType.I16, "binary", runtime: true);
+    Assert.That(PackedLoopVectorization.Run(fn, 16), Is.EqualTo(1));
+    Assert.That(entry.Terminator, Is.TypeOf<IrCondBr>());
+    Assert.That(((IrCondBr)entry.Terminator!).IfFalse, Is.SameAs(header));
+    Assert.That(exit.Phis.Single().IncomingBlocks.Count, Is.EqualTo(2));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(2, 128)]
+  [TestCase(0, 32)]
+  public void Run_GivenUnsafeExtentOrOverlap_ThenKeepsScalar(int shift, int extent) {
+    var (fn, _, header, _) = Loop(IrType.I16, "binary", shift: shift, extent: extent);
+    Assert.That(PackedLoopVectorization.Run(fn, 8), Is.Zero);
+    Assert.That(fn.Blocks, Does.Contain(header));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+}
