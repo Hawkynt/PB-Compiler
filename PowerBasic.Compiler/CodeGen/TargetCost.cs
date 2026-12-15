@@ -1,5 +1,7 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Runtime;
 
 namespace PowerBasic.Compiler.CodeGen;
 
@@ -31,7 +33,7 @@ public enum CostObjective {
 /// O0174 - the per-target cost model. An optimization is only an optimization on a particular machine,
 /// and the targets this compiler emits for span four decades of contradictory rules (docs/optimizations/O0174):
 /// 8-bit sub-register packing wins on an 8086 and stalls a P6; keeping a CMP adjacent to its branch is
-/// required on a Pentium and wasted on an 8086. This is the single query interface the profitability-gated
+/// profitable on Core-era targets and wasted on an 8086. This is the single query interface the profitability-gated
 /// passes call instead of hard-coding a threshold - <see cref="PreferBranchless"/>, <see cref="Mul16Cycles"/>,
 /// <see cref="SubRegisterPackingProfitable"/> and friends - parameterised by the <see cref="CpuTier"/> floor
 /// and the <see cref="CostObjective"/>.
@@ -46,9 +48,14 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   public CpuTier Tier { get; }
   public CostObjective Objective { get; }
 
-  public TargetCost(CpuTier tier, CostObjective objective) {
+  private readonly RuntimeCpuFeatures _features;
+
+  public TargetCost(CpuTier tier, CostObjective objective) : this(tier, objective, RuntimeCpuFeatures.None) { }
+
+  private TargetCost(CpuTier tier, CostObjective objective, RuntimeCpuFeatures features) {
     this.Tier = tier;
     this.Objective = objective;
+    this._features = features;
   }
 
   /// <summary>True while the machine has no dynamic branch predictor - every conditional branch resolves the
@@ -227,10 +234,20 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// P6 the partial-register write introduces a false dependency / merge stall that costs more than it saves.</summary>
   public bool SubRegisterPackingProfitable => this.Tier < CpuTier.P6;
 
-  /// <summary>True when the <c>CMP</c> that feeds a conditional branch should be kept physically adjacent to
-  /// it (macro-fusion / avoiding an AGI-style stall, O0109): required from the Pentium on, and counterproductive
-  /// on an 8086 where the slot is better filled with independent work while the bus catches up.</summary>
-  public bool MacroFusionMatters => this.Tier >= CpuTier.Pentium;
+  /// <summary>Core-era feature proxy for macro-fusion (O0109). A numeric P6 floor alone is not enough.</summary>
+  public bool MacroFusionMatters => this.Objective == CostObjective.Speed
+    && (this._features & (RuntimeCpuFeatures.Ssse3 | RuntimeCpuFeatures.Sse42 | RuntimeCpuFeatures.Avx)) != 0;
+
+  /// <summary>Conservative Intel Core / later compare-and-branch fusion policy.
+  /// ISA features are tuning proxies, not guarantees of fusion on every CPU implementing them.</summary>
+  public bool CanMacroFuse(bool isTest, bool hasMemory, bool hasImmediate, Condition condition) {
+    if (!this.MacroFusionMatters || (hasMemory && hasImmediate) || (byte)condition > 15)
+      return false;
+    if (isTest || (byte)condition is >= 2 and <= 7)
+      return true;
+    return (byte)condition >= 12
+      && (this._features & (RuntimeCpuFeatures.Sse42 | RuntimeCpuFeatures.Avx)) != 0;
+  }
 
   /// <summary>True when a hot loop's top is worth NOP-padding to a 16-byte instruction-fetch boundary (O0104
   /// block placement / C2): a speed objective on a core with a cache line to align to. The early parts fetch
@@ -294,8 +311,12 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
 
   /// <summary>The cost model implied by a <c>$CPU</c> floor and an <c>$OPTIMIZE</c> objective. The four
   /// metastatement CPU spellings map to their tier; anything else is the 8086 default.</summary>
-  public static TargetCost For(int cpuLevel, bool optimizeSpeed, bool optimizeSize) {
-    var tier = cpuLevel switch {
+  public static TargetCost For(int cpuLevel, bool optimizeSpeed, bool optimizeSize)
+    => For(new RuntimeTarget(cpuLevel, RuntimeCpuFeatures.None), optimizeSpeed, optimizeSize);
+
+  /// <summary>Preserves the normalized ISA features needed by microarchitecture-sensitive queries.</summary>
+  public static TargetCost For(RuntimeTarget target, bool optimizeSpeed, bool optimizeSize) {
+    var tier = target.CpuLevel switch {
       >= 686 => CpuTier.P6,
       >= 586 => CpuTier.Pentium,
       >= 486 => CpuTier.I80486,
@@ -307,6 +328,6 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
       optimizeSize ? CostObjective.Size :
       optimizeSpeed ? CostObjective.Speed :
       CostObjective.Balanced;
-    return new TargetCost(tier, objective);
+    return new TargetCost(tier, objective, target.Features);
   }
 }
