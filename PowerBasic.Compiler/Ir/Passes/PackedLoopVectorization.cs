@@ -64,7 +64,8 @@ public static class PackedLoopVectorization {
 
     var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
       [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
-       new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
+       new IrArgument(loop.Scalar is null ? IrType.Ptr : IrType.I16, 2, "b"),
+       new IrArgument(IrType.I16, 3, "n")]));
     var preheader = loop.Preheader;
     var jump = preheader.Terminator!;
     IrValue Start(IrValue basePtr, long offset) {
@@ -74,7 +75,7 @@ public static class PackedLoopVectorization {
     }
     var destination = Start(loop.C.Base, loop.C.Offset);
     var left = Start(loop.A.Base, loop.A.Offset);
-    var right = Start(loop.B.Base, loop.B.Offset);
+    var right = loop.Scalar ?? Start(loop.B!.Base, loop.B.Offset);
     preheader.InsertBefore(new IrCall(IrType.Void, kernel,
       [destination, left, right, new IrConstantInt(IrType.I16, loop.Trip)]), jump);
 
@@ -100,7 +101,7 @@ public static class PackedLoopVectorization {
   private sealed record Element(IrValue Base, long Offset);
 
   private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
-    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B, int ElementBytes);
+    long Trip, long ExitValue, string Kernel, Element C, Element A, Element? B, int ElementBytes, IrValue? Scalar);
 
   private static Loop? Match(IrFunction function, IrBasicBlock header) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
@@ -140,7 +141,7 @@ public static class PackedLoopVectorization {
     var stores = body.Instructions.OfType<IrStore>().ToList();
     if (stores is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 8 or 16 or 32 } } operation } store]
         || KernelFor(operation.Op, operation.Type.Bits) is not { } kernel
-        || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
+        || operation.Lhs is not IrLoad left
         || body.Instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
       return null;
     foreach (var instruction in body.Instructions) {
@@ -152,20 +153,36 @@ public static class PackedLoopVectorization {
       if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, counter)))
         return null;
     }
-    if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
-        || left.Type != operation.Type || right.Type != operation.Type)
+    var right = operation.Rhs as IrLoad;
+    var arrayRight = right is not null && ReferenceEquals(right.Parent, body);
+    if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left)
+          && !(arrayRight && ReferenceEquals(load, right)))
+        || left.Type != operation.Type || operation.Rhs.Type != operation.Type)
       return null;
     var elementBytes = operation.Type.Bits / 8;
     if (ElementAt(store.Pointer, counter, start, elementBytes) is not { } c
         || ElementAt(left.Pointer, counter, start, elementBytes) is not { } a
-        || ElementAt(right.Pointer, counter, start, elementBytes) is not { } b
-        || !Independent(c, a, trip * elementBytes) || !Independent(c, b, trip * elementBytes))
+        || !Independent(c, a, trip * elementBytes))
       return null;
+    Element? b = null;
+    IrValue? scalar = null;
+    if (arrayRight) {
+      b = ElementAt(right!.Pointer, counter, start, elementBytes);
+      if (b is null || !Independent(c, b, trip * elementBytes))
+        return null;
+    } else {
+      // An SSA value defined before the loop is stable even if the original variable is mutable.
+      if (elementBytes != 2 || operation.Rhs is not (IrConstantInt or IrArgument)
+          && !(operation.Rhs is IrInstruction invariant && ReferenceEquals(invariant.Parent, preheader)))
+        return null;
+      scalar = operation.Rhs;
+      kernel += "_scalar";
+    }
     // the counter itself may be read after the loop, and nothing else from the header
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
 
-    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, elementBytes);
+    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, elementBytes, scalar);
   }
 
   private sealed record CheckedLoop(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Exit,
