@@ -104,7 +104,7 @@ public sealed class BitPlaneDialectTests {
   [TestCaseSource(nameof(_dialects))]
   public void BooleanNeighbours_GivenAnyDialect_ThenBothModesMatchTheScalarOracle(Dialect dialect) {
     // Numbered statements and implicit zero lower bounds are portable to BASICA and GW-BASIC.
-    var source = string.Join("\n", Source.Replace("0 TO ", "").Split('\n')
+    var source = string.Join("\n", Source.Replace("(0 TO ", "(").Split('\n')
       .Select((line, index) => $"{(index + 1) * 10} {line.TrimStart()}"));
     string Run(bool optimize) {
       var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", dialect), "TEST.BAS", dialect), dialect);
