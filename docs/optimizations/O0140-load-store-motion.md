@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented — bounded non-speculative RAM motion |
 | **Source** | `Ir/Passes/LoadStoreMotion.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
-| **Verified by** | `LoadStoreMotionTests`, `IrPassManagerTests`, `OptimizeSpeedCorpusTests` |
+| **Verified by** | `LoadStoreMotionTests`, `IrPassManagerTests`, `OptimizeSpeedCorpusTests`, `BackendDialectDifferentialTests` |
 | **Stage** | Mid-end / scheduler |
 | **Related** | [O0060](O0060-memory-ssa.md), [O0038](O0038-instruction-scheduling.md), [O0173](O0173-speculative-load-hoisting.md) |
 | **Split into** | [O0253](O0253-store-sinking.md) |
@@ -43,7 +43,7 @@ NEXT
   and across a straight-line block edge (unconditional branch, sole predecessor,
   not a back edge). Prefer hoisting the load if its address is already available;
   otherwise sink the store past the load. Never speculate an access onto a new path.
-- **Could:** use range facts to prove bounded dynamic array indices.
+- **Could:** use range facts to prove bounded dynamic array indices (implemented for one dynamic GEP).
 - **Won't:** speculate through branches, merge conditional stores, or sink stores
   out of loops; those are O0173 and O0253. No new runtime or dependency.
 
