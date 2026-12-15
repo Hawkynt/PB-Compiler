@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — structural x86-16 shutdown placement, with whole-image separation for standalone native DOS images |
+| **Status** | ✅ Implemented — structural shutdown isolation for standalone native x86-16 DOS images; shared and opaque code stays ordinary |
 | **Stage** | Layout |
 | **Source** | `Backend/ShutdownCodeIsolation.cs`, `Backend/InstructionSelector.cs`, `Backend/MachineEmitter.cs`, `Backend/Targets/X86ProductionEmitter.cs`, `Runtime/DosRuntime.Core.cs`, `CodeGen/CodeGenerator.cs` |
 | **Tests** | `ShutdownCodeIsolationTests`; `tests/diff/**/SHUTDOWN.BAS` in `scripts/run-diff-tests.sh` |
@@ -17,13 +17,16 @@ the end**. They belong on cold pages that never pollute normal execution.
 For a trimmed image ([P0001](P0001-runtime-trimming.md)) this also groups the
 runtime's own teardown with the program's, which is the natural pairing.
 
-## What it needs
+## Implementation
 
-- The phase signal ([O0370](O0370-startup-code-clustering.md)) — and the
-  structural shortcut that any block reachable only from `END`, `SYSTEM` or the
-  runtime's exit is by definition shutdown code.
-- Placeable fragments, including for the **runtime**, which today is emitted as
-  whole sections ([P0001](P0001-runtime-trimming.md)) rather than as blocks.
+Structural phase evidence comes from process termination and the final machine
+control-flow and direct-call graphs. Native user blocks and whole exclusive
+helpers become deferred emission fragments. Runtime sections are already
+independently placeable through [P0001](P0001-runtime-trimming.md); two closure
+passes over actual assembler references separate ordinary dependencies from
+shutdown-only sections without duplicating any shared code. Temporal phase
+profiles ([O0370](O0370-startup-code-clustering.md)) can refine this proof in
+future.
 
 ## Structural implementation contract
 
