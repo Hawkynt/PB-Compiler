@@ -1,5 +1,9 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -50,6 +54,58 @@ public sealed class LoopDeadStoreEliminationTests {
     Assert.Multiple(() => {
       Assert.That(LoopDeadStoreElimination.Run(fn), Is.Zero);
       Assert.That(store.Parent, Is.SameAs(body));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void GivenPortableLoop_WhenBothOptimizerModesExecute_ThenOutputIsByteIdentical(Dialect dialect) {
+    const string source = """
+      10 DIM A%(10)
+      20 A%(1) = 77
+      30 FOR I% = 1 TO 5
+      40 A%(1) = I%
+      50 NEXT I%
+      60 PRINT A%(1)
+      70 FOR I% = 2 TO 1
+      80 A%(1) = 99
+      90 NEXT I%
+      100 PRINT A%(1)
+      110 END
+      """;
+    var faithful = Execute(false);
+    var optimized = Execute(true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful));
+      Assert.That(optimized.TrimStart(), Does.StartWith("5"));
+    });
+
+    string Execute(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+  }
+
+  [Test]
+  public void GivenExitPhi_WhenGuardIsInserted_ThenBothNewEdgesCarryTheOriginalValue() {
+    var (fn, _, exit, _) = CreateLoop(false, "none");
+    var header = fn.Blocks.Single(block => block.Label == "header");
+    var counter = header.Phis.Single();
+    var phi = exit.AppendPhi(new IrPhi(IrType.I16));
+    phi.AddIncoming(counter, header);
+
+    Assert.That(LoopDeadStoreElimination.Run(fn), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(phi.IncomingBlocks, Is.EquivalentTo(exit.Predecessors));
+      Assert.That(phi.Operands, Is.All.SameAs(counter));
       Assert.That(IrVerifier.Verify(fn), Is.Empty);
     });
   }
