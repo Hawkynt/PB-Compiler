@@ -217,10 +217,11 @@ public static class StaticSearchRecognition {
         || literal.Callee is not IrFunction { Name: "rt_str_const", IsDeclaration: true }
         || literal.ArgCount != 2 || !literal.Type.IsPointer
         || literal.GetOperand(1) is not IrGlobalVariable { ValueType.Bits: 8, Bytes: { } data } global
-        || !global.ValueType.IsInteger || data.Length != global.Count || data.Length > short.MaxValue
+        || !global.ValueType.IsInteger || data.Length > short.MaxValue
         || literal.GetOperand(2) is not IrConstantInt { Type.Bits: 32 } length || length.Value != data.Length)
       return false;
 
+    // Literal blobs carry their extent in Bytes and the allocation length, not in the typed Count.
     // The allocation remains in the preheader and exactly one release remains in the common exit.
     // No other reader or writer can change the literal's handle before or during the search.
     var users = literal.Users.Where(user => !ReferenceEquals(user, compare)).ToArray();
