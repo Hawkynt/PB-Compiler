@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -104,7 +104,7 @@ Conventions used on every page:
 | ✅ | [O0034](O0034-redundant-load-elimination.md) | Redundant-load elimination |
 | ✅ | [O0035](O0035-jump-relaxation.md) | Jump relaxation & threading |
 | ✅ | [O0036](O0036-constant-subscript-folding.md) | Constant subscript folding |
-| ⬜ | [O0037](O0037-fixed-point-for-counters.md) | Fixed-point FOR counters |
+| ✅ | [O0037](O0037-fixed-point-for-counters.md) | Fixed-point FOR counters |
 | ✅ | [O0038](O0038-instruction-scheduling.md) | Instruction scheduling |
 | ✅ | [O0039](O0039-inline-asm-scheduling.md) | Inline-asm scheduling |
 | ✅ | [O0040](O0040-identical-code-folding.md) | Identical-code folding |
@@ -596,7 +596,7 @@ Binder → IrLowering (bound model → typed SSA IR)
                            check elimination (O0351, O0352) → overflow coalescing (O0350)
                          → scalar replacement (O0059, O0182) → mem2reg again
                          → reassociation (O0061) → equality saturation (O0354)
-                         → float demotion (O0012) → IV simplification (O0111)
+                         → fixed-point FOR counters (O0037, SPEED) → float demotion (O0012) → IV simplification (O0111)
                          → GVN (O0003, O0046) → redundant memory (O0047)
                          → dead store (O0048) → interchange (O0122)
                          → LICM (O0028, O0049) → unswitch / versioning (O0114, O0306)

@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Not implemented on the IR path |
-| **Stage** | IR middle end (planned) |
-| **Source** | None today. `Ir/IrLowering.cs` — `LowerFloatFor` lowers a float counter as an x87 loop; `Ir/Passes/FloatDemotion.cs` ([O0012](O0012-float-demotion.md)) demotes only integral init/step/limit, not a power-of-two-fraction grid |
+| **Status** | ✅ Implemented on the IR path |
+| **Stage** | IR middle end |
+| **Source** | [`FixedPointForCounters`](../../PowerBasic.Compiler/Ir/Passes/FixedPointForCounters.cs), registered in [`IrMiddleEndPipeline`](../../PowerBasic.Compiler/Ir/Passes/IrMiddleEndPipeline.cs) |
+| **Tests** | [`FixedPointForCountersTests`](../../PowerBasic.Compiler.Tests/Ir/FixedPointForCountersTests.cs), [`FixedPointForExecutionTests`](../../PowerBasic.Compiler.Tests/Backend/FixedPointForExecutionTests.cs), `tests/diff/**/O0037.BAS` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
 | **Related** | [O0012](O0012-float-demotion.md), [O0075](O0075-silent-fixed-point.md) |
 
@@ -16,8 +17,8 @@ loop compare and increment become plain `CMP`/`ADD`, and the float value is
 materialized only where the body actually reads it (one `FILD` plus a multiply
 by the exact power-of-two `2⁻ᵏ`).
 
-The smallest `k ≤ 16` putting `from`, `to` and `step` exactly on the grid is
-chosen; if no such `k` exists, or any scaled value would leave 16 bits, the pass
+For fractional counters, the smallest `1 ≤ k ≤ 16` putting `from`, `to` and `step` exactly on the grid is
+chosen; if no such `k` exists, or any scaled value (including the first failing iterate) would leave signed 16 bits, the pass
 declines.
 
 The IR pass matches a two-input IEEE SINGLE/DOUBLE SSA phi, a constant
@@ -111,7 +112,7 @@ NEXT
 ## Why it is safe
 
 Bit-exactness is provable, not assumed: every iterate `i × 2⁻ᵏ` is exactly
-representable (|i| < 2¹⁵ here, far inside SINGLE's 2²⁴ exact-integer window) and
+representable (|i| ≤ 2¹⁵ here, far inside SINGLE's 2²⁴ exact-integer window) and
 equals the genuine `FADD` chain `from + n × step`, while `FILD` followed by
 `FMUL` by a power of two introduces no rounding. The counter cell ends on the
 first failing value, matching the genuine `FOR`'s increment-then-test semantics.
