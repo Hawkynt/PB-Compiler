@@ -253,12 +253,37 @@ public static class BasicBlockVersioning {
       IrRangeAnalysis ranges,
       IrValueFacts facts,
       bool outcome) {
-    if (branch.Condition is not IrCmp branchComparison)
+    var pending = new Stack<IrValue>();
+    var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    pending.Push(branch.Condition);
+    while (pending.TryPop(out var condition)) {
+      if (!seen.Add(condition))
+        continue;
+      if (condition is IrBinary binary && binary.Type.Equals(IrType.I1)
+          && (outcome ? binary.Op == IrBinaryOp.And : binary.Op == IrBinaryOp.Or)) {
+        pending.Push(binary.Lhs);
+        pending.Push(binary.Rhs);
+        continue;
+      }
+      if (condition is not IrCmp branchComparison)
+        continue;
+      if (SameComparison(branchComparison, comparison))
+        return outcome;
+      var decision = DecideRange(branchComparison, comparison, guard, ranges, outcome)
+        ?? facts.DecideAlignmentUnder(comparison, branchComparison, outcome, guard)
+        ?? DecideNullness(branchComparison, comparison, outcome);
+      if (decision is not null)
+        return decision;
+    }
+    return null;
+  }
+
+  private static bool? DecideNullness(IrCmp assumption, IrCmp comparison, bool outcome) {
+    if (!IrNullnessAnalysis.TryNullTest(assumption, out var guarded, out var assumptionMeansNull)
+        || !IrNullnessAnalysis.TryNullTest(comparison, out var tested, out var comparisonMeansNull)
+        || !ReferenceEquals(guarded, tested))
       return null;
-    if (SameComparison(branchComparison, comparison))
-      return outcome;
-    return DecideRange(branchComparison, comparison, guard, ranges, outcome)
-           ?? facts.DecideAlignmentUnder(comparison, branchComparison, outcome, guard);
+    return (outcome == assumptionMeansNull) == comparisonMeansNull;
   }
 
   private static bool SameComparison(IrCmp left, IrCmp right)
