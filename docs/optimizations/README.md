@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -239,7 +239,7 @@ Conventions used on every page:
 | ⬜ | [O0169](O0169-returned-condition-propagation.md) | Returned conditions |
 | ⬜ | [O0170](O0170-leaf-register-save-elision.md) | Leaf save/restore elision |
 | ⬜ | [O0171](O0171-alias-analysis.md) | Alias analysis |
-| ⬜ | [O0172](O0172-loop-dependence-analysis.md) | Loop dependence analysis |
+| ✅ | [O0172](O0172-loop-dependence-analysis.md) | Loop dependence analysis |
 | ⬜ | [O0173](O0173-speculative-load-hoisting.md) | Speculative load hoisting |
 | 🟡 | [O0174](O0174-target-cost-models.md) | Per-target cost models |
 | ⬜ | [O0175](O0175-critical-path-scheduling.md) | Latency & port scheduling |

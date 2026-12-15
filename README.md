@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 85 | 152 | 410 |
+| O — optimization passes | 174 | 84 | 152 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **86** | **153** | **424** |
+| **all** | **186** | **85** | **153** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -619,7 +619,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0169](docs/optimizations/O0169-returned-condition-propagation.md) | Returned conditions | A Boolean-returning function leaves its answer in the flags instead of materializing −1/0. |
 | ⬜ | [O0170](docs/optimizations/O0170-leaf-register-save-elision.md) | Leaf save/restore elision | Do not save callee-stable registers the selected code demonstrably never writes. |
 | 🟡 | [O0171](docs/optimizations/O0171-alias-analysis.md) | Alias analysis | One oracle over storage kinds, types and allocation sites — PB's aliasing entry points are few and explicit. |
-| 🟡 | [O0172](docs/optimizations/O0172-loop-dependence-analysis.md) | Loop dependence analysis | The direction vectors that gate every loop restructuring and vectorization decision. |
+| ✅ | [O0172](docs/optimizations/O0172-loop-dependence-analysis.md) | Loop dependence analysis | The direction vectors that gate every loop restructuring and vectorization decision. |
 | ⬜ | [O0173](docs/optimizations/O0173-speculative-load-hoisting.md) | Speculative load hoisting | Hoist a load past a store under a runtime guard or a no-fault proof. |
 | 🟡 | [O0174](docs/optimizations/O0174-target-cost-models.md) | Per-target cost models | The prerequisite for most of the above: 8086 instruction bytes and P6 micro-ops are opposite objectives. |
 | ⬜ | [O0175](docs/optimizations/O0175-critical-path-scheduling.md) | Latency & port scheduling | Order by dependency depth and port pressure instead of one fixed heuristic. |
