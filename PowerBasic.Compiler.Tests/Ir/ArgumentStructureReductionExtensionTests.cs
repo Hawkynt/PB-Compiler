@@ -223,6 +223,52 @@ public sealed class ArgumentStructureReductionExtensionTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [Test]
+  public void Aggregate_GivenLateByValCopyAfterAliasingWrite_WhenRun_ThenEntrySnapshotIsNotInvented() {
+    var module = new IrModule("test") { OwnsProcedureAbi = true };
+    var memcpy = module.AddFunction(new IrFunction("llvm.memcpy.p0.p0.i32", IrType.Void, [
+      new IrArgument(IrType.Ptr, 0, "dst"), new IrArgument(IrType.Ptr, 1, "src"),
+      new IrArgument(IrType.I32, 2, "length"), new IrArgument(IrType.I1, 3, "volatile"),
+    ]));
+    var parameter = new IrArgument(IrType.Ptr, 0, "r");
+    var alias = new IrArgument(IrType.Ptr, 1, "alias");
+    var reader = module.AddFunction(new IrFunction("Read", IrType.I16, [parameter, alias]));
+    var body = reader.CreateBlock("entry");
+    var local = body.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    body.Append(new IrStore(new IrConstantInt(IrType.I16, 9), alias));
+    body.Append(new IrCall(IrType.Void, memcpy, [
+      local, parameter, new IrConstantInt(IrType.I32, 4), new IrConstantInt(IrType.I1, 0),
+    ]));
+    body.Append(new IrRet(body.Append(new IrLoad(IrType.I16, local))));
+    var main = module.AddFunction(new IrFunction("main", IrType.I16));
+    var entry = main.CreateBlock("entry");
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = 4 });
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, reader, [record, record]))));
+
+    Assert.That(ArgumentStructureReduction.Run(module), Is.Zero);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Aggregate_GivenFlatDescriptorDataPointer_WhenRun_ThenPointerAddressSpaceSurvives() {
+    var module = new IrModule("test") { OwnsProcedureAbi = true, FlatArrayDescriptors = true };
+    var parameter = new IrArgument(IrType.Ptr, 0, "desc");
+    var reader = module.AddFunction(new IrFunction("Read", IrType.FarPtr, [parameter]));
+    var body = reader.CreateBlock("entry");
+    body.Append(new IrRet(body.Append(new IrLoad(IrType.FarPtr, parameter))));
+    var main = module.AddFunction(new IrFunction("main", IrType.FarPtr));
+    var entry = main.CreateBlock("entry");
+    var descriptor = entry.Append(new IrAlloca(IrType.Ptr) { Count = 9 });
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.FarPtr, reader, [descriptor]))));
+
+    var result = ArgumentStructureReduction.Run(module, new IrModuleAnalysisManager(module), null,
+      new IrDataLayoutTarget(64));
+    Assert.That(result.Changes, Is.EqualTo(1));
+    Assert.That(reader.Parameters.Single().Type, Is.EqualTo(IrType.FarPtr));
+    Assert.That(main.AllInstructions.OfType<IrCall>().Single().Args.Single().Type, Is.EqualTo(IrType.FarPtr));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   private static IrFunction CreateReader(IrModule module) {
     var parameter = new IrArgument(IrType.Ptr, 0, "r");
     var reader = module.AddFunction(new IrFunction("Read", IrType.I16, [parameter]));
