@@ -81,13 +81,43 @@ public sealed class RecursiveArgumentEvolutionTests {
   }
 
   [Test]
+  public void Analyze_GivenConflictingSelfCalls_ThenTheParameterHasNoRecurrence() {
+    var (module, fn, n, acc, ptr, body) = Build(5);
+    body.InsertBefore(new IrCall(IrType.Void, fn, [n, acc, ptr]), body.Terminator!);
+    var facts = new IrModuleAnalysisManager(module).Get(IrModuleAnalyses.RecursiveArgumentEvolution);
+    Assert.That(facts.RecurrenceFor(n), Is.Null);
+    Assert.That(facts.DepthFor(fn), Is.Null);
+    Assert.That(facts.RangeFor(n), Is.EqualTo(ValueRange.OfType(n.Type)));
+  }
+
+  [Test]
+  public void Analyze_GivenAnExportedFunction_ThenLiteralCallsCannotRestrictItsEntryRange() {
+    var (module, fn, n, _, _, _) = Build(5);
+    fn.MayGainCallers = true;
+    var facts = new IrModuleAnalysisManager(module).Get(IrModuleAnalyses.RecursiveArgumentEvolution);
+    Assert.That(facts.DepthFor(fn)?.MaxEdges(5), Is.EqualTo(4));
+    Assert.That(facts.RangeFor(n), Is.EqualTo(ValueRange.OfType(n.Type)));
+  }
+
+  [Test]
+  public void Analyze_GivenCallGraphInvalidation_ThenEntryFactsAreRecomputed() {
+    var (module, fn, n, _, _, _) = Build(5);
+    var analyses = new IrModuleAnalysisManager(module);
+    Assert.That(analyses.Get(IrModuleAnalyses.RecursiveArgumentEvolution).RangeFor(n),
+      Is.EqualTo(new ValueRange(1, 5)));
+    fn.MayGainCallers = true;
+    analyses.Invalidate(IrModulePreservedAnalyses.None);
+    Assert.That(analyses.Get(IrModuleAnalyses.RecursiveArgumentEvolution).RangeFor(n),
+      Is.EqualTo(ValueRange.OfType(n.Type)));
+  }
+
+  [Test]
   public void Fold_GivenProvedRecursiveRange_ThenExistingRangeConsumerFoldsComparison() {
     var (module, fn, n, _, _, _) = Build(5);
     var entry = fn.Entry!;
     var cmp = entry.Instructions.OfType<IrCmp>().Single();
     var safe = entry.InsertBefore(new IrCmp(IrCmpPred.Sge, n, new IrConstantInt(n.Type, 1)), cmp);
-    var use = entry.InsertBefore(new IrBinary(IrBinaryOp.And, cmp, safe), entry.Terminator!);
-    entry.Terminator!.SetOperand(0, use);
+    entry.InsertBefore(new IrBinary(IrBinaryOp.And, cmp, safe), entry.Terminator!);
     var analyses = new IrAnalysisManager(fn, new IrModuleAnalysisManager(module));
     Assert.That(analyses.Get(IrAnalyses.Ranges)!.RangeOf(n), Is.EqualTo(new ValueRange(1, 5)));
     Assert.That(analyses.Get(IrAnalyses.Ranges)!.Decide(cmp, entry), Is.Null);
