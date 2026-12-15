@@ -58,6 +58,42 @@ changing O0276.
 fails closed on stale/nonexistent block edges before those counts can change
 layout.
 
+## Sample capture ingestion contract
+
+Must: preserve the baseline image's identity when converting DOS CS:IP samples
+to stable block counts; reject stale captures, malformed records and incompatible
+output modes. The capture input is plain ASCII text:
+
+    PBCSAMPLE1 <64 hexadecimal SHA-256 digits>
+    BASE <four hexadecimal digits>
+    <CS hex> <IP hex>
+    <CS hex> <IP hex>
+
+The header fingerprint is SHA-256 of the baseline linked code followed by its
+data. BASE is the actual load segment of the MZ image, not its PSP. Each
+subsequent line records one interrupt observation; repeats count repeatedly.
+Only observations in the program's near code segment and within its image
+are attributed; DOS, BIOS and other segments are ignored. Empty captures are
+valid and must leave the baseline layout unchanged. The profile is applied
+only after rebuilding the exact baseline; no address from a different build
+may be guessed at.
+
+Given a baseline emitted with `--sample-map FILE`, the file contains the
+fingerprint header. When the load segment and observations from an external
+sampler are appended and the same build is repeated with `--sample-use FILE`,
+the linker attributes the samples and applies its existing layout policy.
+These switches are mutually exclusive and require DOS MZ executable output.
+Without either switch, compilation retains its existing behavior.
+
+Should: collect samples with a bounded DOS timer hook and restore the old
+interrupt vector before exit. Could: improve global inference for loops and
+joins. Stale structural matching is tracked separately in O0404; exact-image
+capture matching must fail closed until then.
+
+Reference: LLVM BOLT's documented build-ID checking and sample mapping
+(https://llvm.org/docs/AdvancedBuilds.html). This is an original text format
+and implementation; no external source code is reused.
+
 ## Still planned
 
 - the DOS timer/PIT sampling hook and bounded target-side sample buffer;
