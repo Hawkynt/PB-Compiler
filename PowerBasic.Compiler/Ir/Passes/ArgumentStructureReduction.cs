@@ -23,7 +23,7 @@ public static class ArgumentStructureReduction {
   /// <summary>Conservative per-aggregate signature-growth cap for this target-neutral pass.</summary>
   private const int _MAX_SCALAR_PARAMETERS = 3;
 
-  private readonly record struct ConcreteLocation(IrValue Root, long Offset);
+  private readonly record struct ConcreteLocation(IrValue Root, ValueRange Offsets);
 
   private sealed record FieldRegion(long Offset, IrType Type, int Size) {
     public List<IrLoad> Loads { get; } = [];
@@ -180,11 +180,11 @@ public static class ArgumentStructureReduction {
             return false;
           break;
 
-        case IrGep { ElementType: null, ByteOffset: IrConstantInt offset } address when offset.Value >= 0:
+        case IrGep address when TryGepOffset(address, out var offset) && offset >= 0:
           if (address.Users.Count == 0)
             return false;
           foreach (var addressUser in address.Users.ToList()) {
-            if (addressUser is not IrLoad fieldLoad || !TryAddRegion(regions, offset.Value, fieldLoad, address))
+            if (addressUser is not IrLoad fieldLoad || !TryAddRegion(regions, offset, fieldLoad, address))
               return false;
           }
           break;
@@ -198,7 +198,7 @@ public static class ArgumentStructureReduction {
 
   private static bool TryAddRegion(List<FieldRegion> regions, long offset, IrLoad load, IrGep? address) {
     var size = SizeOf(load.Type);
-    if (size == 0 || offset < 0 || offset > long.MaxValue - size)
+    if (load.IsDeviceRead || size == 0 || offset < 0 || offset > int.MaxValue - size)
       return false;
     var end = offset + size;
 
@@ -256,7 +256,7 @@ public static class ArgumentStructureReduction {
         return false;
 
       foreach (var region in regions) {
-        if (!TryOffsetLocations(bases, region.Offset, out var targets))
+        if (!TryOffsetLocations(bases, ValueRange.Of(region.Offset), out var targets))
           return false;
         if (MayModifyLocations(module, function, bindings, targets, region.Type, summaries,
               new HashSet<IrFunction>(ReferenceEqualityComparer.Instance)))
@@ -299,7 +299,7 @@ public static class ArgumentStructureReduction {
       foreach (var instruction in function.AllInstructions)
         switch (instruction) {
           case IrStore store:
-            if (!TryResolveInContext(function, store.Pointer, bindings, out var writes)
+            if (store.IsPackedMode13Write || !TryResolveInContext(function, store.Pointer, bindings, out var writes)
                 || LocationsMayOverlap(writes, store.Value.Type, targets, targetType))
               return true;
             break;
@@ -308,6 +308,11 @@ public static class ArgumentStructureReduction {
             if (!MayCallModifyLocations(module, function, call, bindings, targets, targetType, summaries, active))
               continue;
             return true;
+
+          default:
+            if (IrEffects.ForInstruction(instruction).DefinesMemory)
+              return true;
+            break;
         }
       return false;
     } finally {
@@ -323,7 +328,9 @@ public static class ArgumentStructureReduction {
       return true;
     if (!summaries.For(callee).WritesMemory)
       return false;
-    if (callee.IsDeclaration || callee.HasErrorHandler || callee.HasInlineAsm || !module.Functions.Contains(callee))
+    if (callee.IsDeclaration)
+      return MayExternalCallModifyLocations(caller, call, callerBindings, targets, targetType);
+    if (callee.HasErrorHandler || callee.HasInlineAsm || !module.Functions.Contains(callee))
       return true;
 
     var nested = new Dictionary<IrArgument, IReadOnlyList<ConcreteLocation>>(ReferenceEqualityComparer.Instance);
@@ -335,6 +342,22 @@ public static class ArgumentStructureReduction {
         nested[parameter] = locations;
     }
     return MayModifyLocations(module, callee, nested, targets, targetType, summaries, active);
+  }
+
+  private static bool MayExternalCallModifyLocations(IrFunction caller, IrCall call,
+      IReadOnlyDictionary<IrArgument, IReadOnlyList<ConcreteLocation>> bindings,
+      IReadOnlyList<ConcreteLocation> targets, IrType targetType) {
+    // These intrinsics write exactly the explicit destination range. No name-based assumptions
+    // are made about other declarations or about volatile operations.
+    if (call.Callee is not IrFunction { Name: "llvm.memcpy.p0.p0.i32" or "llvm.memset.p0.i32" }
+        || call.ArgCount != 4 || call.GetOperand(4) is not IrConstantInt { Value: 0 }
+        || call.GetOperand(3) is not IrConstantInt length || length.Value < 0
+        || length.Value > int.MaxValue || IrAliasAnalysis.StorageBytes(targetType) is not { } targetBytes)
+      return true;
+    if (length.Value == 0)
+      return false;
+    return !TryResolveInContext(caller, call.GetOperand(1), bindings, out var writes)
+           || LocationsMayOverlap(writes, length.Value, targets, targetBytes);
   }
 
   private static bool TryResolveInContext(IrFunction function, IrValue value,
@@ -406,22 +429,83 @@ public static class ArgumentStructureReduction {
     }
   }
 
-  private static bool TryDecomposePointer(IrValue value, out IrValue root, out long offset) {
+  private static bool TryDecomposePointer(IrValue value, out IrValue root, out ValueRange offset,
+      int depth = 0) {
     root = value;
-    offset = 0;
-    while (true)
-      switch (root) {
-        case IrCast { Op: IrCastOp.BitCast } cast when cast.Type.IsPointer && cast.Value.Type.IsPointer:
-          root = cast.Value;
-          continue;
-        case IrGep gep:
-          if (!TryGepOffset(gep, out var displacement) || !TryAdd(offset, displacement, out offset))
-            return false;
-          root = gep.BasePtr;
-          continue;
-        default:
-          return root.Type.IsPointer;
-      }
+    offset = ValueRange.Of(0);
+    if (!value.Type.IsPointer || value.Type.AddressSpace != 0 || depth >= 32)
+      return false;
+
+    switch (value) {
+      case IrCast { Op: IrCastOp.BitCast } cast when cast.Value.Type.Equals(cast.Type):
+        return TryDecomposePointer(cast.Value, out root, out offset, depth + 1);
+      case IrGep gep:
+        if (!TryDecomposePointer(gep.BasePtr, out root, out var basis, depth + 1)
+            || !TryGepRange(gep, out var displacement))
+          return false;
+        offset = basis.Add(displacement);
+        return IsBoundedOffset(offset);
+      case IrLoad load when TryFindPointerDefinition(load, out var definition):
+        return TryDecomposePointer(definition, out root, out offset, depth + 1);
+      case IrSelect select:
+        if (!TryDecomposePointer(select.IfTrue, out root, out var first, depth + 1)
+            || !TryDecomposePointer(select.IfFalse, out var other, out var second, depth + 1)
+            || !ReferenceEquals(root, other))
+          return false;
+        offset = first.Join(second);
+        return IsBoundedOffset(offset);
+      default:
+        return value is IrAlloca or IrGlobalVariable or IrArgument;
+    }
+  }
+
+  private static bool IsBoundedOffset(ValueRange range)
+    => !range.IsEmpty && range.Lo >= int.MinValue && range.Hi <= int.MaxValue;
+
+  private static bool TryGepRange(IrGep gep, out ValueRange range) {
+    range = ValueRange.Top;
+    if (TryGepOffset(gep, out var constant)) {
+      range = ValueRange.Of(constant);
+      return IsBoundedOffset(range);
+    }
+    if (gep.ByteOffset is IrConstantInt || gep.Parent is not { Parent: { } function } block
+        || IrRangeAnalysis.Build(function) is not { } analysis)
+      return false;
+    var stride = gep.ElementType is null ? 1 : IrAliasAnalysis.StorageBytes(gep.ElementType);
+    if (stride is not { } bytes)
+      return false;
+    range = analysis.RangeAt(gep.ByteOffset, block).Multiply(ValueRange.Of(bytes));
+    return IsBoundedOffset(range);
+  }
+
+  private static bool TryFindPointerDefinition(IrLoad load, out IrValue definition) {
+    definition = null!;
+    if (load.IsDeviceRead || load.Pointer is not IrAlloca { Count: 1 } cell
+        || !cell.Allocated.Equals(load.Type) || load.Parent is not { } block
+        || !ReferenceEquals(cell.Parent?.Parent, block.Parent))
+      return false;
+    IrStore? store = null;
+    foreach (var user in cell.Users) {
+      if (user is IrLoad read && ReferenceEquals(read.Pointer, cell))
+        continue;
+      if (user is not IrStore write || !ReferenceEquals(write.Pointer, cell)
+          || !write.Value.Type.Equals(load.Type) || write.IsPackedMode13Write || store is not null)
+        return false;
+      store = write;
+    }
+    if (store is null || !ReferenceEquals(store.Parent, block))
+      return false;
+    var seen = false;
+    foreach (var instruction in block.Instructions) {
+      if (ReferenceEquals(instruction, store))
+        seen = true;
+      else if (ReferenceEquals(instruction, load)) {
+        definition = store.Value;
+        return seen;
+      } else if (seen && IrEffects.ForInstruction(instruction).DefinesMemory)
+        return false;
+    }
+    return false;
   }
 
   private static bool TryGepOffset(IrGep gep, out long offset) {
@@ -443,44 +527,50 @@ public static class ArgumentStructureReduction {
   }
 
   private static bool IsValidAggregateLocation(ConcreteLocation location, long requiredBytes) {
-    if (location.Offset < 0 || requiredBytes <= 0 || !TryAdd(location.Offset, requiredBytes, out var end))
+    if (location.Offsets.Lo < 0 || requiredBytes <= 0
+        || !TryAdd(location.Offsets.Hi, requiredBytes, out var end))
       return false;
     return location.Root switch {
-      IrAlloca alloca => alloca.Allocated.SameStorage(IrType.I8) && alloca.Count > 1 && end <= alloca.Count,
-      IrGlobalVariable global => global.Bytes is null && global.ValueType.SameStorage(IrType.I8)
-                                 && global.Count > 1 && end <= global.Count,
+      IrAlloca { Count: > 1 } alloca when IrAliasAnalysis.StorageBytes(alloca.Allocated) is { } bytes
+        => end <= (long)alloca.Count * bytes,
+      IrGlobalVariable { Bytes: null, Count: > 1 } global
+        when IrAliasAnalysis.StorageBytes(global.ValueType) is { } bytes
+        => end <= (long)global.Count * bytes,
       _ => false,
     };
   }
 
   private static bool LocationsMayOverlap(IReadOnlyList<ConcreteLocation> writes, IrType writeType,
-      IReadOnlyList<ConcreteLocation> targets, IrType targetType) {
-    var writeBytes = IrAliasAnalysis.StorageBytes(writeType);
-    var targetBytes = IrAliasAnalysis.StorageBytes(targetType);
-    if (writeBytes is not { } w || targetBytes is not { } t)
-      return true;
+      IReadOnlyList<ConcreteLocation> targets, IrType targetType)
+    => IrAliasAnalysis.StorageBytes(writeType) is not { } w
+       || IrAliasAnalysis.StorageBytes(targetType) is not { } t
+       || LocationsMayOverlap(writes, w, targets, t);
 
+  private static bool LocationsMayOverlap(IReadOnlyList<ConcreteLocation> writes, long writeBytes,
+      IReadOnlyList<ConcreteLocation> targets, long targetBytes) {
     foreach (var write in writes)
       foreach (var target in targets) {
         if (!ReferenceEquals(write.Root, target.Root))
           continue;
-        if (!TryAdd(write.Offset, w, out var writeEnd) || !TryAdd(target.Offset, t, out var targetEnd))
+        if (!TryAdd(write.Offsets.Hi, writeBytes, out var writeEnd)
+            || !TryAdd(target.Offsets.Hi, targetBytes, out var targetEnd))
           return true;
-        if (write.Offset < targetEnd && target.Offset < writeEnd)
+        if (write.Offsets.Lo < targetEnd && target.Offsets.Lo < writeEnd)
           return true;
       }
     return false;
   }
 
-  private static bool TryOffsetLocations(IReadOnlyList<ConcreteLocation> source, long delta,
+  private static bool TryOffsetLocations(IReadOnlyList<ConcreteLocation> source, ValueRange delta,
       out List<ConcreteLocation> shifted) {
     shifted = new List<ConcreteLocation>(source.Count);
     foreach (var location in source) {
-      if (!TryAdd(location.Offset, delta, out var offset)) {
+      var offsets = location.Offsets.Add(delta);
+      if (!IsBoundedOffset(offsets)) {
         shifted = [];
         return false;
       }
-      shifted.Add(new(location.Root, offset));
+      shifted.Add(new(location.Root, offsets));
     }
     return true;
   }
