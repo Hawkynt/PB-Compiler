@@ -101,8 +101,8 @@ exclusive, and generation is rejected for other targets and non-executables
 until their runtime collectors exist.
 
 The native writer stores a versioned raw snapshot: ASCII `PBPROF01`, a
-little-endian unsigned 32-bit byte length of a version-1 JSON site map, that
-map, and one little-endian unsigned 64-bit counter per site. The existing JSON
+little-endian unsigned 32-bit site count, one little-endian unsigned 64-bit
+counter per site, and a version-1 JSON site map occupying the remainder. The existing JSON
 map fields identify each site; their count values are distinct zero-based
 indices into the counter vector. Only actually emitted sites appear in the map.
 A native snapshot is accepted by `--profile-use` and converted to the ordinary
