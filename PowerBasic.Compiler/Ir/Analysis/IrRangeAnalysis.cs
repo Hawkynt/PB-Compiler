@@ -463,7 +463,13 @@ public sealed class IrRangeAnalysis {
 
     foreach (var block in this._dom.ReversePostorder.Count > 0 ? (IEnumerable<IrBasicBlock>)this._dom.ReversePostorder : []) {
       var predecessors = block.Predecessors.ToList();
-      if (predecessors.Count != 1 || predecessors[0].Terminator is not IrCondBr { Condition: IrCmp cmp } branch)
+      if (predecessors.Count != 1 || ReferenceEquals(block, root))
+        continue;
+      if (predecessors[0].Terminator is IrSwitch sw) {
+        this.CollectSwitchFacts(sw, block);
+        continue;
+      }
+      if (predecessors[0].Terminator is not IrCondBr { Condition: IrCmp cmp } branch)
         continue;
       var holds = ReferenceEquals(branch.IfTrue, block) ? true
                 : ReferenceEquals(branch.IfFalse, block) ? false
@@ -477,6 +483,30 @@ public sealed class IrRangeAnalysis {
       this.AddFact(cmp.Lhs, block, pred.Value, cmp.Rhs);
       this.AddFact(cmp.Rhs, block, Swap(pred.Value), cmp.Lhs);
     }
+  }
+
+  // A grouped CASE edge proves a hull, not membership of every value inside the hull.
+  // Default may also reach a named arm, so it never supplies either bound.
+  private void CollectSwitchFacts(IrSwitch sw, IrBasicBlock block) {
+    var type = sw.Condition.Type;
+    if (!type.IsInteger || type.Bits is not (16 or 32) || ReferenceEquals(sw.DefaultTarget, block))
+      return;
+
+    long Normalize(long value) => (type.Bits, type.Signed) switch {
+      (16, true) => unchecked((short)value),
+      (16, false) => unchecked((ushort)value),
+      (32, true) => unchecked((int)value),
+      _ => unchecked((uint)value),
+    };
+    var values = sw.Cases.Where(c => ReferenceEquals(c.Item2, block))
+      .Select(c => Normalize(c.Item1)).ToArray();
+    if (values.Length == 0)
+      return;
+
+    this.AddFact(sw.Condition, block, type.Signed ? IrCmpPred.Sge : IrCmpPred.Uge,
+      new IrConstantInt(type, values.Min()));
+    this.AddFact(sw.Condition, block, type.Signed ? IrCmpPred.Sle : IrCmpPred.Ule,
+      new IrConstantInt(type, values.Max()));
   }
 
   private void AddFact(IrValue value, IrBasicBlock from, IrCmpPred pred, IrValue against) {
