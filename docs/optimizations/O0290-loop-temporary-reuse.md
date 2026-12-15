@@ -125,13 +125,29 @@ Given a signed value crossing a decimal digit boundary, when STR$ is printed
 on each iteration, then the existing formatter supplies the exact bytes and
 the capacity can be retained across shorter results.
 
+For a constant literal prefix of at most 48 bytes followed by a supported
+integer STR$, the two constructors and concatenation can become a single
+private capacity-bearing formatted result. The bounded prefix leaves room
+for the sign, digits and trailing formatter space in the existing DOS
+64-byte capture buffer. The same proof accepts a promoted string variable
+whose loop-carried old value is freed before replacement and whose only
+current-trip reader is a duplicate consumed by PRINT. The initial value
+must be null, and no observation may escape the loop; a final destructor
+may be replaced with the single retained-handle cleanup. No general
+descriptor ABI changes are required.
+
+Given the literal-prefix assignment and sole PRINT consumer, when the
+integer crosses a digit boundary, then the combined text has its exact
+logical length and the prior buffer is reused if it fits. A subsequent
+read of the variable outside the loop rejects this private transformation.
+
 ## Applies to
 
 The implemented case is a scratch dynamic array whose contents are completely
 written before they are read on each trip, for example a fixed-size `REDIM` /
 `ERASE` buffer used only inside a counted `FOR` loop.
 
-The broader motivating string case remains useful:
+The motivating private literal-prefix string case is also supported:
 
 ```basic
 DIM i%, line$
@@ -141,12 +157,9 @@ FOR i% = 1 TO 1000
 NEXT
 ```
 
-but PB's current dynamic-string representation stores an exact block length and
-has no spare-capacity field. Reusing a general string buffer across changing
-lengths therefore needs either a runtime/descriptor representation change or a
-specialized builder path; it cannot be implemented soundly by merely moving the
-existing `rt_str_*` calls. [O0353](O0353-string-capacity-hoisting.md) already
-covers one exact-trip append-builder shape without changing that ABI.
+The runtime uses private capacity-bearing storage for this case; general
+strings still retain their existing ownership and length representation.
+[O0353](O0353-string-capacity-hoisting.md) covers a separate append-builder shape.
 
 ## Extension requirements
 
@@ -172,6 +185,6 @@ tests additionally verify the transformation and both optimization modes.
 ## What remains
 
 - Extend the private capacity contract beyond direct fill/PRINT to arbitrary
-  string producers (including floating-point STR$ and concatenation), and to other consumers
+  string producers (including floating-point STR$ and arbitrary concatenation), and to other consumers
   whose ownership and logical-length semantics can be proven.
 - Extend conditional array lifetimes beyond a single allocation/release block.
