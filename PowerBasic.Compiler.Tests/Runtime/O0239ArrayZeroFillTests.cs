@@ -1,6 +1,9 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Runtime;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Runtime;
@@ -56,6 +59,34 @@ public sealed class O0239ArrayZeroFillTests {
     Assert.That(result.ExitCode, Is.Zero);
     for (var i = 0; i < 69; ++i)
       Assert.That(result.MemoryAt(0x0110, offset + i), Is.EqualTo(i is 0 or 68 ? 0xA5 : 0x5A));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenStaticEraseOrReallocatedArray_WhenCompiledFor386_ThenBothModesReadZeros(bool allocate) {
+    var declaration = allocate ? "REDIM a%(1 TO 67)" : "DIM a%(1 TO 67)";
+    var reallocate = allocate ? declaration : "";
+    var source = $"""
+      $CPU 80386
+      {declaration}
+      a%(1) = 11
+      a%(34) = 22
+      a%(67) = 33
+      ERASE a%
+      {reallocate}
+      PRINT a%(1); a%(34); a%(67)
+      END
+      """;
+    foreach (var optimize in new[] { false, true }) {
+      var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
+      var model = Binder.Bind(unit, Dialect.Pb36);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      Assert.That(Cpu8086.Run(image).Output, Is.EqualTo(" 0  0  0 \r\n"));
+    }
   }
 
   // Seed the actual emitted runtime entries with dirty, deliberately unaligned storage.
