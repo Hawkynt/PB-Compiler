@@ -124,7 +124,7 @@ public sealed class CBackendTests {
 
     Assert.That(IrExtendedLegalization.TryRun(module, out var error), Is.True, error);
     Assert.That(IrVerifier.Verify(module), Is.Empty);
-    var driver = $"""
+    var driver = $$"""
 
       int main(void) {
         uint16_t left[{{lanes + 1}}], right[{{lanes}}], expected[{{lanes}}];
