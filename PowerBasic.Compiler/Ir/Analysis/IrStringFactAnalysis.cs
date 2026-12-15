@@ -10,11 +10,13 @@ namespace PowerBasic.Compiler.Ir.Analysis;
 public sealed class IrStringFactAnalysis {
   private const int _MAX_DEPTH = 32;
   private readonly IrRangeAnalysis? _ranges;
+  private readonly IrMemorySsa? _memory;
   private readonly bool _enabled;
   private readonly Dictionary<IrValue, IrStringFacts> _cache = new(ReferenceEqualityComparer.Instance);
 
-  internal IrStringFactAnalysis(IrFunction function, IrRangeAnalysis? ranges) {
+  internal IrStringFactAnalysis(IrFunction function, IrRangeAnalysis? ranges, IrMemorySsa? memory = null) {
     this._ranges = ranges;
+    this._memory = memory;
     this._enabled = !function.HasErrorHandler && !function.HasInlineAsm;
   }
 
@@ -22,6 +24,55 @@ public sealed class IrStringFactAnalysis {
   public IrStringFacts For(IrValue value) {
     ArgumentNullException.ThrowIfNull(value);
     return this._enabled ? this.Evaluate(value, _MAX_DEPTH) : IrStringFacts.Unknown;
+  }
+
+  /// <summary>
+  /// String facts immediately before a runtime observation. A previous borrowed LEN can refine
+  /// the length only if it dominates the observation and no intervening memory definition can
+  /// have changed the handle. Integer branch refinement supplies the bound, not a second CFG solver.
+  /// </summary>
+  public IrStringFacts At(IrValue value, IrCall observation) {
+    ArgumentNullException.ThrowIfNull(value);
+    ArgumentNullException.ThrowIfNull(observation);
+    return this._enabled ? this.At(value, observation, _MAX_DEPTH) : IrStringFacts.Unknown;
+  }
+
+  private IrStringFacts At(IrValue value, IrCall observation, int depth) {
+    var facts = this.Evaluate(value, depth);
+    if (depth <= 0 || !value.Type.IsPointer || this._ranges is not { } ranges
+        || observation.Parent is not { } block
+        || this._memory?.AccessFor(observation) is not { } use
+        || !value.Users.Contains(observation))
+      return facts;
+
+    // The guard itself must borrow, and other uses must not consume or expose the handle.
+    // In particular a LEN that consumed a temporary cannot prove anything about a later handle.
+    if (value.Users.Any(user => !ReferenceEquals(user, observation) && user is not IrCall {
+          Callee: IrFunction { IsDeclaration: true, Name: "rt_str_len_borrow" or "rt_str_dup" }, ArgCount: 1 }))
+      return facts;
+
+    foreach (var reader in value.Users.OfType<IrCall>()) {
+      if (ReferenceEquals(reader, observation)
+          || reader.Callee is not IrFunction { IsDeclaration: true, Name: "rt_str_len_borrow" }
+          || reader.ArgCount != 1 || !reader.Type.Equals(IrType.I32)
+          || reader.Parent is not { } from || ReferenceEquals(from, block)
+          || !ranges.Dominators.Dominates(from, block)
+          || this._memory.AccessFor(reader) is not { } measured
+          || !ReferenceEquals(use.DefiningAccess, measured.DefiningAccess))
+        continue;
+
+      var global = ranges.RangeOf(reader);
+      var guarded = ranges.RangeAt(reader, block);
+      if (guarded.IsEmpty)
+        continue;
+      // Do not turn the legacy DOS LEN result cap into an unconditional bound for flat runtimes.
+      var proven = new ValueRange(guarded.Lo > global.Lo ? Math.Max(0, guarded.Lo) : 0,
+        guarded.Hi < global.Hi ? guarded.Hi : long.MaxValue);
+      var refined = facts.Length.Meet(proven);
+      if (!refined.IsEmpty)
+        facts = new(refined, facts.KnownPrefix, facts.KnownSuffix);
+    }
+    return facts;
   }
 
   private IrStringFacts Evaluate(IrValue value, int depth) {
@@ -53,7 +104,7 @@ public sealed class IrStringFactAnalysis {
     ("rt_str_const", 2) when call.GetOperand(1) is IrGlobalVariable { Bytes: { } bytes }
       && call.GetOperand(2) is IrConstantInt count && count.Value == bytes.Length
       && bytes.Length <= short.MaxValue => IrStringFacts.Literal(Encoding.Latin1.GetString(bytes)),
-    ("rt_str_dup", 1) => this.Evaluate(call.GetOperand(1), depth),
+    ("rt_str_dup", 1) => this.At(call.GetOperand(1), call, depth),
     ("rt_str_space", 1) => this.Fill(call, ' '),
     ("rt_str_string", 2) => this.Fill(call, ByteValue(call.GetOperand(2))),
     ("rt_str_chr", 1) => ByteValue(call.GetOperand(1)) is { } ch
@@ -63,6 +114,8 @@ public sealed class IrStringFactAnalysis {
     ("rt_str_left", 2) => this.Slice(call, depth, fromEnd: false),
     ("rt_str_right", 2) => this.Slice(call, depth, fromEnd: true),
     ("rt_str_mid", 3) => this.Mid(call, depth),
+    ("rt_str_mid2", 2) => this.Mid(call, depth),
+    ("rt_str_mid_assign", 4) => this.MidAssign(call, depth),
     _ => IrStringFacts.Unknown,
   };
 
@@ -102,7 +155,7 @@ public sealed class IrStringFactAnalysis {
   private IrStringFacts Slice(IrCall call, int depth, bool fromEnd) {
     if (this.Count(call, 2) is not { } count)
       return IrStringFacts.Unknown;
-    var source = this.Evaluate(call.GetOperand(1), depth);
+    var source = this.At(call.GetOperand(1), call, depth);
     var length = new ValueRange(Math.Min(source.Length.Lo, count.Lo), Math.Min(source.Length.Hi, count.Hi));
     if (length.Hi == 0)
       return IrStringFacts.Empty;
@@ -117,11 +170,14 @@ public sealed class IrStringFactAnalysis {
   }
 
   private IrStringFacts Mid(IrCall call, int depth) {
-    if (call.GetOperand(2) is not IrConstantInt { Value: >= 1 and <= short.MaxValue } start
-        || this.Count(call, 3) is not { } count)
+    if (call.GetOperand(2) is not IrConstantInt { Value: >= short.MinValue and <= short.MaxValue } start)
       return IrStringFacts.Unknown;
-    var source = this.Evaluate(call.GetOperand(1), depth);
-    var offset = (int)start.Value - 1;
+    var source = this.At(call.GetOperand(1), call, depth);
+    var requested = call.ArgCount == 3 ? this.Count(call, 3)
+      : source.Length.Hi <= short.MaxValue ? ValueRange.Of(short.MaxValue) : (ValueRange?)null;
+    if (requested is not { } count)
+      return IrStringFacts.Unknown;
+    var offset = Math.Max(0, (int)start.Value - 1);
     var length = new ValueRange(Math.Min(Math.Max(0, source.Length.Lo - offset), count.Lo),
       Math.Min(Math.Max(0, source.Length.Hi - offset), count.Hi));
     if (length.Hi == 0)
@@ -129,5 +185,36 @@ public sealed class IrStringFactAnalysis {
     var prefix = offset < source.KnownPrefix.Length
       ? source.KnownPrefix.Substring(offset, Math.Min(source.KnownPrefix.Length - offset, (int)length.Lo)) : "";
     return new(length, prefix, length.Lo == length.Hi && prefix.Length == length.Lo ? prefix : "");
+  }
+
+  private IrStringFacts MidAssign(IrCall call, int depth) {
+    var target = this.At(call.GetOperand(1), call, depth);
+    // All implementations preserve length, but clipping means successful execution alone proves
+    // neither a non-empty target nor that the requested range fitted.
+    if (target.IsEmpty)
+      return IrStringFacts.Empty;
+    if (call.GetOperand(2) is not IrConstantInt { Value: >= short.MinValue and <= short.MaxValue } start
+        || call.GetOperand(3) is not IrConstantInt { Value: >= -1 and <= short.MaxValue } limit)
+      return new(target.Length, "", "");
+
+    var source = this.At(call.GetOperand(4), call, depth);
+    var offset = Math.Max(0, (int)start.Value - 1);
+    var count = limit.Value == -1 ? short.MaxValue : (int)limit.Value;
+    if (count == 0 || source.IsEmpty || target.Length.Hi <= offset)
+      return target;
+
+    if (target.ExactBytes is { } before && source.ExactBytes is { } replacement) {
+      var written = Math.Min(Math.Min(before.Length - offset, replacement.Length), count);
+      return IrStringFacts.Literal(before[..offset] + replacement[..written] + before[(offset + written)..]);
+    }
+
+    var prefix = target.KnownPrefix[..Math.Min(offset, target.KnownPrefix.Length)];
+    if (prefix.Length == offset) {
+      var guaranteed = Math.Min(Math.Min(Math.Max(0, target.Length.Lo - offset), source.KnownPrefix.Length), count);
+      prefix += source.KnownPrefix[..(int)guaranteed];
+    }
+    var suffix = target.ExactLength is { } length && offset + (long)count <= length - target.KnownSuffix.Length
+      ? target.KnownSuffix : "";
+    return new(target.Length, prefix, suffix);
   }
 }

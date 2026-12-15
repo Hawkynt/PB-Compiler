@@ -99,7 +99,7 @@ public static class StringConstantFold {
   private static int FoldFactObservations(IrModule module, IrFunction function) {
     var candidates = function.AllInstructions.OfType<IrCall>().Where(static call =>
       call.Callee is IrFunction { IsDeclaration: true, Name: "rt_str_len" or "rt_str_len_borrow"
-        or "rt_str_asc" or "rt_str_left" or "rt_str_right" or "rt_str_mid" }).ToList();
+        or "rt_str_asc" or "rt_str_left" or "rt_str_right" or "rt_str_mid" or "rt_str_mid2" }).ToList();
     if (candidates.Count == 0)
       return 0;
     var facts = new IrAnalysisManager(function).Get(IrAnalyses.Strings);
@@ -108,7 +108,7 @@ public static class StringConstantFold {
     foreach (var call in candidates) {
       if (call.Callee is not IrFunction callee || call.ArgCount == 0)
         continue;
-      if (callee.Name is "rt_str_left" or "rt_str_right" or "rt_str_mid") {
+      if (callee.Name is "rt_str_left" or "rt_str_right" or "rt_str_mid" or "rt_str_mid2") {
         if (call.GetOperand(1) is IrNullPtr || call.GetOperand(1).Users.Count == 1)
           if (facts.For(call).ExactBytes is { } bytes)
             slices.Add((call, bytes));
@@ -116,7 +116,7 @@ public static class StringConstantFold {
       }
       if (call.ArgCount != 1 || !call.Type.IsInteger)
         continue;
-      var handle = facts.For(call.GetOperand(1));
+      var handle = facts.At(call.GetOperand(1), call);
       long? value = callee.Name == "rt_str_asc" ? handle.KnownByteAt(0) : handle.ExactLength;
       // ASC("") differs between runtime targets; without a known first byte do not fold it.
       if (value is >= 0 and <= short.MaxValue && ValueRange.OfType(call.Type).Contains(value.Value))

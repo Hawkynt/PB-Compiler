@@ -50,7 +50,8 @@ public static class IrAnalyses {
 
   /// <summary>Length and known-byte facts for owned string SSA handles.</summary>
   public static IrAnalysisKey<IrStringFactAnalysis> Strings { get; } =
-    new("string-facts", static (function, analyses) => new IrStringFactAnalysis(function, analyses.Get(Ranges)));
+    new("string-facts", static (function, analyses) => new IrStringFactAnalysis(function,
+      analyses.Get(Ranges), analyses.Get(MemorySsa)));
 
   /// <summary>Floating domains adapted from the shared integer range facts.</summary>
   public static IrAnalysisKey<FpDomainAnalysis?> FpDomains { get; } =
