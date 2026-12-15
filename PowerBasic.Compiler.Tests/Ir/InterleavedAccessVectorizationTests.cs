@@ -50,8 +50,21 @@ public sealed class InterleavedAccessVectorizationTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
+  [TestCase(null, "invert3")]
+  [TestCase(IrBinaryOp.Add, "pair0_add")]
+  [TestCase(IrBinaryOp.Sub, "pair0_sub")]
+  public void GivenExactUnsignedByteArithmeticLoweredThroughFloat_WhenPacked_ThenUseKernel(
+      IrBinaryOp? op, string suffix) {
+    var stride = op is null ? 3 : 2;
+    var (function, entry, _) = Build(stride, 0, 35, stride * 35, op, throughFloat: true);
+    Assert.That(PackedLoopVectorization.Run(function, 8), Is.EqualTo(1), IrPrinter.Print(function));
+    Assert.That(((IrFunction)entry.Instructions.OfType<IrCall>().Single().Callee).Name,
+      Is.EqualTo($"rt_interleaved8_{suffix}"));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
   private static (IrFunction Function, IrBasicBlock Entry, IrBasicBlock Exit) Build(
-      int stride, int channel, int trip, int bytes, IrBinaryOp? pairOp = null) {
+      int stride, int channel, int trip, int bytes, IrBinaryOp? pairOp = null, bool throughFloat = false) {
     var module = new IrModule("test");
     var data = module.AddGlobal(new IrGlobalVariable("data", IrType.U8) { Count = bytes });
     var fn = module.AddFunction(new IrFunction("f", IrType.I16, []));
@@ -69,7 +82,14 @@ public sealed class InterleavedAccessVectorizationTests {
     var address = Address(channel);
     var value = b.Load(IrType.U8, address);
     IrValue result;
-    if (pairOp is { } op)
+    if (throughFloat) {
+      var wide = b.Cast(IrCastOp.UIToFP, value, IrType.F80);
+      var arithmetic = pairOp is { } floatingOp
+        ? b.Binary(floatingOp == IrBinaryOp.Add ? IrBinaryOp.FAdd : IrBinaryOp.FSub, wide,
+          b.Cast(IrCastOp.UIToFP, b.Load(IrType.U8, Address(1 - channel)), IrType.F80))
+        : b.Binary(IrBinaryOp.FSub, new IrConstantFloat(IrType.F80, 255), wide);
+      result = b.Cast(IrCastOp.FPToUIRound, arithmetic, IrType.U8);
+    } else if (pairOp is { } op)
       result = b.Binary(op, value, b.Load(IrType.U8, Address(1 - channel)));
     else {
       var wide = b.Cast(IrCastOp.ZExt, value, IrType.I16);
