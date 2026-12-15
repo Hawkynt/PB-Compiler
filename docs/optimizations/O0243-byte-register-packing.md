@@ -37,3 +37,39 @@ END SUB
   registers are scarce and there is no penalty, and a partial-register **stall**
   on a P6-class core ([O0091](O0091-partial-register-hazards.md)). Exactly the
   case the cost model exists for.
+
+## Allocation contract (O0243)
+
+**Must:** In optimized x86-16 allocation, if the normal register pool cannot
+hold an overlapping byte-only live interval, offer DH/BH when the matching
+low lane holds another byte-only interval. Use the existing
+`TargetCost.SubRegisterPackingProfitable` decision; do not pack on P6 or
+with optimization disabled. Reserve the containing word until both lanes
+expire. Never share with a word/dword value, an address, a mixed-width view,
+or a prologue argument (which is loaded as a word). Retain the existing
+whole-register clobber, pinned-operand and in-flight reservations; additionally
+exclude named physical uses at the endpoints of a packed interval. Do not
+pack in functions containing inline assembly.
+
+**Should:** Keep the existing register order and copy preferences when there
+is no byte pressure; fall back to the existing spill machinery otherwise.
+
+**Could:** Reuse the now-empty low lane while its high lane remains occupied.
+
+**Won't:** Change the calling convention, promote escaping locals, allocate
+AH/CH, or alter the direct emitter.
+
+### Given / When / Then
+
+- Given six overlapping byte-only virtual registers, when allocating for an
+  optimized 8086, then all six fit without spilling, including DH and BH.
+- Given the same pressure on P6 or with optimization disabled, when allocating,
+  then no high lane is assigned.
+- Given a mixed-width value, ABI argument or fixed-register clobber, when
+  allocating, then a high lane must not overlap the reserved whole register.
+- Given two distinct lane values, when executing the emitted instructions,
+  then both retain their independent eight-bit values.
+
+Reference: Intel, *8086 Family User's Manual*, October 1979, general
+register organization (separately addressable high and low halves).
+No external implementation code is reused.
