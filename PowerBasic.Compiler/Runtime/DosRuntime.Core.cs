@@ -300,13 +300,22 @@ public sealed partial class DosRuntime {
     ("chain", this.EmitChainProcedures),
   ];
 
-  public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null) {
+  public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null)
+    => this.EmitProcedureSections(asm, this.ProcedureSections().Where(section => filter == null || filter(section.Name)),
+      onSection);
+
+  /// <summary>Emits pre-bound runtime sections in the layout chosen after trimming.</summary>
+  internal void EmitOrderedProcedures(Assembler asm, IReadOnlyList<string> order) {
+    var sections = this.ProcedureSections().ToDictionary(section => section.Name, StringComparer.OrdinalIgnoreCase);
+    this.EmitProcedureSections(asm, order.Select(name => sections[name]), null);
+  }
+
+  private void EmitProcedureSections(Assembler asm, IEnumerable<(string Name, Action<Assembler> Emit)> sections,
+      Action<string, int, int>? onSection) {
     this._numBuffer = asm.Lbl("rt_numbuf");
     this._scratch = asm.Lbl("rt_scratch");
     this._asmStrTab = asm.Lbl("rt_strtab");
-    foreach (var (name, emit) in this.ProcedureSections()) {
-      if (filter != null && !filter(name))
-        continue;
+    foreach (var (name, emit) in sections) {
       var start = asm.Position;
       emit(asm);
       onSection?.Invoke(name, start, asm.Position);
