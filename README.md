@@ -432,10 +432,10 @@ status column below cannot drift apart:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 175 | 83 | 152 | 410 |
+| O — optimization passes | 176 | 83 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **187** | **84** | **153** | **424** |
+| **all** | **188** | **84** | **152** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -557,7 +557,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0107](docs/optimizations/O0107-branch-folding-through-phi.md) | Branch folding through phi | Specialize a join where the incoming edges already decide the branch. |
 | 🟡 | [O0108](docs/optimizations/O0108-branchless-select.md) | Branchless select / min / max / abs | Short data-dependent branches become mask arithmetic or `CMOV`. |
 | ⬜ | [O0109](docs/optimizations/O0109-macro-fusion-placement.md) | Macro-fusion placement | Keep `CMP`/`TEST` adjacent to its branch on cores that fuse them — the opposite of what an 8086 wants. |
-| ⬜ | [O0110](docs/optimizations/O0110-general-induction-variables.md) | General induction variables | Any `base + i*stride` becomes an incrementally stepped value, not only the recognized array shapes. |
+| ✅ | [O0110](docs/optimizations/O0110-general-induction-variables.md) | General induction variables | Any `base + i*stride` becomes an incrementally stepped value, not only the recognized array shapes. |
 | 🟡 | [O0111](docs/optimizations/O0111-redundant-induction-variables.md) | Redundant IV elimination | Loop variables that advance in lockstep collapse to one. |
 | ⬜ | [O0112](docs/optimizations/O0112-countdown-loop.md) | Countdown loops | A fixed-trip loop counts down with `DEC`/`JNZ`, dropping the compare entirely. |
 | 🟡 | [O0113](docs/optimizations/O0113-loop-bounds-hoisted.md) | Loop bounds in registers | The limit and step are held across the loop instead of reloaded per iteration. |

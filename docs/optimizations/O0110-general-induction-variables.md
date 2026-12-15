@@ -2,15 +2,18 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (specific array shapes are done — [O0030](O0030-induction-variable-strength-reduction.md)) |
+| **Status** | ✅ Implemented (same-width integer affine SSA expressions; native near-pointer stepping) |
+| **Source** | `Ir/Passes/InductionVariableSimplification.cs`, `Ir/Analysis/IrScalarEvolution.cs`, `Ir/Passes/AddressInduction.cs` |
+| **Gate** | `--optimize`; unique entering edge and latch, loop-invariant operands |
+| **Verified by** | `GeneralInductionVariableTests`, `InductionVariableSimplificationTests`, `BackendDialectDifferentialTests`, `tests/diff/AFFINE.BAS` |
 | **Stage** | Mid-end + emitter |
 | **Related** | [O0030](O0030-induction-variable-strength-reduction.md), [O0111](O0111-redundant-induction-variables.md), [O0004](O0004-strength-reduction.md) |
 
 ## The idea
 
 [O0030](O0030-induction-variable-strength-reduction.md) recognizes named loop
-shapes: an element read, an element store, an accumulate. A **general** pass
-would instead recognize the algebraic property — any expression of the form
+shapes: an element read, an element store, an accumulate. The general pass
+recognizes the algebraic property — any expression of the form
 `base + i * stride` where `i` is a loop induction variable is itself an
 induction variable — and replace it with an incrementally updated value.
 
@@ -32,12 +35,12 @@ FOR i% = 0 TO 99
 NEXT
 ```
 
-## Today
+## Without strength reduction
 
 Each iteration recomputes `base + i * 6 + 2`, and 6 is not a power of two, so
 the multiply survives strength reduction.
 
-## Planned
+## With strength reduction
 
 ```asm
     lea     bx, [list+2]     ; base + field offset
@@ -47,22 +50,27 @@ Top:
     ...
 ```
 
-## What it needs
+## Implementation
 
-- **Induction-variable detection** over the SSA form (a phi whose back-edge
-  input is `phi ± constant`), plus derived-IV classification — the standard
-  SCEV-style analysis.
-- The loop-exit fix-ups the existing pass already handles: the counter's final
-  value must be exactly what the rolled loop leaves.
-- Alias safety: a stepped pointer is only valid while nothing can reallocate the
-  array under it ([O0060](O0060-memory-ssa.md) makes that provable in general;
-  the current pass gates on "no calls" instead).
+The shared SSA pass extends the constant-trip fast path using the natural-loop
+forest and scalar-evolution facts. It expands an affine arithmetic tree into
+its entry value and invariant delta, then inserts an auxiliary header phi and
+latch add. It works on 8-, 16-, 32- and 64-bit integer values and needs no exact
+trip count. The existing constant counted-loop path retains its recurrence
+sharing; general roots are considered first to avoid hiding runtime bases
+behind a partially reduced expression.
+
+The original counter and its exit value are unchanged. The native
+[O0030](O0030-induction-variable-strength-reduction.md) pass still handles
+near-pointer induction after offset narrowing; the general scalar pass
+does not move pointer-base calculations or accesses and does not assume
+that an array allocation is stable across a call.
 
 ## Requirements and acceptance
 
 - **Must:** recognize same-type, fixed-width integer SSA expressions over a
   header phi with a unique entering edge and latch, including additive and
-  subtractive constant updates, runtime initial values, bounds and invariant
+  subtractive invariant updates, runtime initial values, bounds and invariant
   strides. Compute the initial value and delta once on entry; carry the value
   through a phi and advance it with an add in the latch. A trip count is not
   required.
@@ -106,5 +114,5 @@ near-pointer transform retains its own invariant-base and pointer-width gates.
   then the expression is not converted into a recurrence.
 
 Reference: [LLVM scalar evolution](https://llvm.org/doxygen/classllvm_1_1ScalarEvolution.html)
-(additive recurrence model). Extend the existing repository passes
+(additive recurrence model). The implementation extends the existing repository passes
 independently; no external source code is reused.
