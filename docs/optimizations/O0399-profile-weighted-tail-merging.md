@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — profiled whole-block tails |
+| **Status** | ✅ Implemented |
 | **Stage** | Layout |
 | **Source** | [`ProfileWeightedTailMerging`](../../PowerBasic.Compiler/Emit/ProfileWeightedTailMerging.cs), [`PostLinkLayoutRewriter`](../../PowerBasic.Compiler/Emit/PostLinkLayout.cs) |
 | **Tests** | [`ProfileWeightedTailMergingTests`](../../PowerBasic.Compiler.Tests/Emit/ProfileWeightedTailMergingTests.cs) |
@@ -35,11 +35,11 @@ One policy, driven by weight, instead of one global switch.
 - **Must:** with an explicit post-link profile, share congruent cold tails within a
   function, retain hot and unknown tails, and preserve all observable effects.
   A tail is cold when the maximum of its observed block count, total incoming edge
-  count and total outgoing edge count is at most one percent of the greatest observed block heat in that
-  function. A zero count is evidence only when explicitly supplied; absent
+  count and total outgoing edge count is at most one percent of the greatest
+  observed block heat in that function. A zero count is evidence only when explicitly supplied; absent
   observations and all-zero functions do not justify merging.
 - **Must:** use the earliest eligible cold copy as survivor in final physical
-  order. Keep the duplicate's stable block ID and entry as a forwarding jump.
+  order. Keep the duplicate's stable block ID and prefix, if any, followed by a forwarding jump.
   Require a strict reduction in final code size and leave the input unit intact.
 - **Must:** compare machine-block suffix bytes and relocation semantics, not just
   bytes. Candidate starts are block entries or recorded control-transfer
@@ -66,7 +66,8 @@ One policy, driven by weight, instead of one global switch.
 - Given hot or unobserved tails, conflicting fixups, an interior reference or
   no positive profile evidence, when linking, then those copies remain separate.
 - Given the same original unit and profile, when linking repeatedly, then the
-  same bytes, fragment identities and fixups result.
+  same bytes, fragment identities and fixups result. Profile attribution uses
+  original CFG successors, not the new sharing edges.
 
 Reference: [LLVM branch folding](https://llvm.org/docs/doxygen/BranchFolding_8cpp.html)
 and [machine block placement](https://llvm.org/docs/doxygen/MachineBlockPlacement_8cpp.html)
@@ -76,8 +77,10 @@ no upstream implementation code is imported.
 
 ## Implementation status
 
-The linker now applies the policy to complete congruent cold machine-block
-tails after profile-guided placement. It preserves hot copies and keeps
-unknown temperatures unchanged. Sub-block suffix discovery and cross-dialect
-oracle verification remain outstanding; the general O0095 suffix machinery
-is not yet available.
+The linker applies the policy to complete blocks and suffixes beginning at
+recorded instruction boundaries, after profile-guided placement. It preserves
+hot and unobserved copies. The tests execute both paths in the managed 8086
+oracle and compare linked BASIC output with and without profiling across the
+dialect and optimizer-mode matrix. Additional arbitrary instruction boundaries
+are a separate O0095 opportunity; no byte-pattern disassembly is attempted.
+External vintage-oracle and full gate runs remain separate validation.

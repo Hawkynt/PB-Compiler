@@ -1,5 +1,8 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
@@ -168,6 +171,43 @@ public sealed class ProfileWeightedTailMergingTests {
     });
   }
 
+  private static IEnumerable<TestCaseData> DialectModes()
+    => Enum.GetValues<Dialect>().SelectMany(dialect => new[] { false, true }
+      .Select(optimize => new TestCaseData(dialect, optimize)));
+
+  [TestCaseSource(nameof(DialectModes))]
+  public void Compile_GivenEachDialectAndOptimizerMode_WhenLinkedWithColdTails_ThenOutputMatches(Dialect dialect, bool optimize) {
+    const string source = """
+      10 A% = 0
+      20 FOR I% = 1 TO 6
+      30 A% = A% + I%
+      40 NEXT I%
+      50 A% = A% * 2
+      60 PRINT A%
+      70 END
+      """;
+    var baseline = Compile(null);
+    var profiled = Compile(Profile(1, 1));
+    var baselineRun = Cpu8086.Run(baseline);
+    var profiledRun = Cpu8086.Run(profiled);
+    Assert.Multiple(() => {
+      Assert.That(profiled.Length, Is.LessThan(baseline.Length), "the linked unit must actually shrink");
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(profiledRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("42"));
+      Assert.That(profiledRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+
+    byte[] Compile(PostLinkProfile? profile) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize, PostLinkProfile = profile };
+      var image = generator.EmitExecutable([ReturnTails()], []);
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      return image;
+    }
+  }
+
   private static LinkedImage Link(PbuFile unit, PostLinkProfile profile) {
     var linker = new Linker();
     linker.UsePostLinkProfile(profile);
@@ -186,7 +226,7 @@ public sealed class ProfileWeightedTailMergingTests {
 
   private static PbuFile ReturnTails() {
     var unit = new PbuFile {
-      Name = "MAIN",
+      Name = "TAILS",
       Code = [0x74, 0x06, 0xB8, 7, 0, 0x90, 0x90, 0xC3,
         0xB8, 7, 0, 0x90, 0x90, 0xC3],
     };
