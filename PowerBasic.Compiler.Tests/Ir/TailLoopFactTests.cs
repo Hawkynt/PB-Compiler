@@ -70,6 +70,35 @@ public sealed class TailLoopFactTests {
     });
   }
 
+  [TestCase(IrBinaryOp.Add, 8, true)]
+  [TestCase(IrBinaryOp.Sub, 8, true)]
+  [TestCase(IrBinaryOp.Add, 3, false)]
+  public void KnownBits_GivenConstantStrideTailLoop_ThenPreservesOnlyInvariantLowBits(
+      IrBinaryOp op, int step, bool preserves) {
+    var n = new IrArgument(IrType.I16, 0, "n");
+    var function = new IrFunction("step", IrType.Void, [n]);
+    var header = function.CreateBlock("header");
+    var tail = function.CreateBlock("tail");
+    var exit = function.CreateBlock("exit");
+    var guard = new IrBuilder(header);
+    guard.CondBr(guard.Cmp(IrCmpPred.Ne, n, new IrConstantInt(IrType.I16, 0)), tail, exit);
+    var body = new IrBuilder(tail);
+    var next = body.Binary(op, n, new IrConstantInt(IrType.I16, step));
+    body.Call(IrType.Void, function, next);
+    body.Ret();
+    new IrBuilder(exit).Ret();
+
+    Assert.That(TailRecursion.Run(function), Is.EqualTo(1));
+    var phi = header.Phis.Single();
+    n.ReplaceAllUsesWith(new IrConstantInt(IrType.I16, 5));
+    var bits = new IrAnalysisManager(function).Get(IrAnalyses.KnownBits).For(phi);
+    Assert.Multiple(() => {
+      Assert.That(bits.AreOne(5), Is.EqualTo(preserves));
+      Assert.That(bits.AreZero(2), Is.EqualTo(preserves));
+      Assert.That(bits.AreZero(8), Is.False, "higher bits can change even on an aligned stride");
+    });
+  }
+
   [TestCase(true, 8)]
   [TestCase(false, 1)]
   public void Alignment_GivenPhiWithGuardedIncomingPointers_ThenAllEdgesMustProveAlignment(
