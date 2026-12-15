@@ -187,11 +187,25 @@ public sealed class O0058RegisterAllocationTests {
     var machine = InstructionSelector.TrySelect(fn, out var reason, _speed386);
 
     Assert.That(machine, Is.Not.Null, $"selection declined: {reason}");
-    var instructions = machine!.Blocks.Single(block => block.Label == "left").Instructions;
+    var predecessor = machine!.Blocks.Single(block => block.Label == "left");
+    var instructions = predecessor.Instructions;
     var bridge = instructions.FindIndex(instruction => instruction.Opcode == MOpcode.Mov
       && instruction.Operands[0] is MOperand.StackSlot { Size: MRegSize.Dword });
     Assert.That(bridge, Is.GreaterThanOrEqualTo(0));
-    Assert.That(bridge, Is.LessThan(instructions.FindIndex(instruction => instruction.IsTerminator)));
+    var end = instructions.FindIndex(instruction => instruction.IsTerminator);
+    // Selection's branch cleanup may turn the jump into a fallthrough.
+    if (end < 0) {
+      Assert.That(machine.Blocks[machine.Blocks.IndexOf(predecessor) + 1].Label, Is.EqualTo("join"));
+      end = instructions.Count;
+    }
+    Assert.That(predecessor.Successors, Does.Contain("join"));
+    Assert.That(bridge + 2, Is.LessThan(end), "both word reloads must precede the outgoing edge");
+    var cell = (MOperand.StackSlot)instructions[bridge].Operands[0];
+    Assert.That(instructions.Skip(bridge + 1).Take(end - bridge - 1)
+      .Where(instruction => instruction.Opcode == MOpcode.Mov
+        && instruction.Operands[1] is MOperand.StackSlot source && source.Index == cell.Index)
+      .Select(instruction => ((MOperand.StackSlot)instruction.Operands[1]).Disp),
+      Is.EquivalentTo(new[] { 0, 2 }));
   }
 
   [TestCase(true, false)]
@@ -234,6 +248,66 @@ public sealed class O0058RegisterAllocationTests {
     Assert.That(machine!.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.Adc), Is.True);
     Assert.That(machine.AllInstructions.SelectMany(instruction => instruction.Operands)
       .OfType<MOperand.Register>().Any(operand => operand.Reg.Size == MRegSize.Dword), Is.False);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Select_GivenNativeLongOffset_WhenAddressingNearArray_ThenUsesWordAddress(bool typedIndex) {
+    var offset = new IrArgument(IrType.I32, 0);
+    var fn = new IrFunction("F", IrType.I16, [offset]);
+    var entry = new IrBuilder(fn.CreateBlock("entry"));
+    var array = new IrGlobalVariable("g.a", IrType.I16) { Count = 16 };
+    var address = typedIndex
+      ? entry.Gep(array, offset, IrType.I16)
+      : entry.Gep(array, offset);
+    entry.Ret(entry.Load(IrType.I16, address));
+
+    var machine = InstructionSelector.TrySelect(fn, out var reason, _speed386);
+
+    Assert.That(machine, Is.Not.Null, reason);
+    var instructions = machine!.AllInstructions.ToList();
+    Assert.That(instructions.Where(instruction => instruction.Opcode is MOpcode.Mov or MOpcode.Add
+        && instruction.Operands is [MOperand.Register { Reg.Size: MRegSize.Word }, MOperand.Register])
+      .All(instruction => ((MOperand.Register)instruction.Operands[1]).Reg.Size == MRegSize.Word), Is.True,
+      "16-bit near address arithmetic consumes only the low word of a native LONG");
+    MachineScheduler.Schedule(machine);
+    Assert.That(LinearScanAllocator.Allocate(machine, _speed386, out reason), Is.Not.Null, reason);
+  }
+
+  [Test]
+  public void Select_GivenSteppedArrayPointer_When386Speed_ThenRecurrenceStaysNative() {
+    var fn = new IrFunction("F", IrType.I32, []);
+    var entry = fn.CreateBlock("entry");
+    var head = fn.CreateBlock("head");
+    var body = fn.CreateBlock("body");
+    var exit = fn.CreateBlock("exit");
+    var array = new IrGlobalVariable("g.a", IrType.I32) { Count = 4 };
+    var start = new IrBuilder(entry);
+    var first = start.Gep(array, IrBuilder.ConstInt(IrType.I16, 0));
+    start.Br(head);
+    var loop = new IrBuilder(head);
+    var address = loop.Phi(IrType.Ptr);
+    var sum = loop.Phi(IrType.I32);
+    loop.CondBr(loop.Cmp(IrCmpPred.Slt, sum, IrBuilder.ConstI32(4)), body, exit);
+    var latch = new IrBuilder(body);
+    var element = latch.Load(IrType.I32, address);
+    var next = latch.Add(sum, element);
+    var nextAddress = latch.Gep(address, IrBuilder.ConstInt(IrType.I16, 4));
+    latch.Br(head);
+    sum.AddIncoming(IrBuilder.ConstI32(0), entry);
+    sum.AddIncoming(next, body);
+    address.AddIncoming(first, entry);
+    address.AddIncoming(nextAddress, body);
+    new IrBuilder(exit).Ret(sum);
+
+    var machine = InstructionSelector.TrySelect(fn, out var reason, _speed386);
+
+    Assert.That(machine, Is.Not.Null, reason);
+    Assert.That(machine!.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.Mov
+      && instruction.Operands is [MOperand.Register { Reg.Size: MRegSize.Dword }, MOperand.Memory]), Is.True);
+    Assert.That(machine.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.Adc), Is.False);
+    MachineScheduler.Schedule(machine);
+    Assert.That(LinearScanAllocator.Allocate(machine, _speed386, out reason), Is.Not.Null, reason);
   }
 
   private static IrFunction IdentityFunction() {
