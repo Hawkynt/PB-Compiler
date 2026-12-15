@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — IR trip histograms + dominant-small-trip peeling implemented; collection, vector-width policy and bimodal versioning remain |
+| **Status** | 🟡 Partial — persisted IR histograms, guarded peeling, adaptive runtime unrolling and bimodal scalar/grouped versioning implemented; native collection and vector-width policy remain |
 | **Stage** | Mid-end policy |
-| **IR** | ✅ `Ir/IrProfileMetadata.cs`, `Ir/Passes/ProfileGuidedLoopOptimization.cs` — distribution-aware guarded prefix peeling; wired into the early loop/unroll slot |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ProfileGuidedLoopOptimizationTests.cs` |
+| **IR** | ✅ `Ir/IrProfileMetadata.cs`, `Ir/Profiling/IrProfile.cs`, `Ir/Passes/ProfileGuidedLoopOptimization.cs`, `Ir/Passes/LoopUnroll.cs` — persisted distributions, guarded peeling and adaptive runtime unrolling/versioning |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ProfileGuidedLoopOptimizationTests.cs`, `PowerBasic.Compiler.Tests/Ir/IrProfileTests.cs` |
 | **Related** | [O0129](O0129-unroll-factor-cost-model.md), [O0130](O0130-trip-count-versioning.md), [O0268](O0268-profile-collection.md) |
 
 ## The idea
@@ -43,7 +43,7 @@ The profile is therefore only a speed hint: an accurate, stale, or flat-out wron
 histogram produces the same result. The tests deliberately run a profile claiming
 three trips against loops that actually execute 0, 1, 3 and 12 iterations.
 
-A broad/bimodal distribution is declined instead of optimizing its average. For
+A broad/bimodal distribution is declined by the peeling policy instead of optimizing its average. For
 example, 50% zero-trip plus 50% eight-trip has mean four, but O0272 correctly does
 **not** treat it as a four-trip loop.
 
@@ -108,9 +108,8 @@ a histogram whose total cannot fit in 64 bits is ignored by policy.
 
 ## Remaining work
 
-- Populate the IR metadata from real profile collection/loading ([O0268](O0268-profile-collection.md)).
-- Feed distributions into the general unroll-factor/vector-width cost model ([O0129](O0129-unroll-factor-cost-model.md)).
-- Version genuinely bimodal loops once the runtime versioning machinery exists ([O0130](O0130-trip-count-versioning.md)).
+- Produce completed-invocation histograms with target-runtime instrumentation and CLI profile loading ([O0268](O0268-profile-collection.md)); the IR recording and persistence API already accepts them.
+- Feed distributions into the target vector-width policy and runtime packed-loop legality/tail lowering ([O0129](O0129-unroll-factor-cost-model.md)).
 - Use hotness to gate loop-top alignment and other target-specific choices.
 
 ## Reference behaviour
