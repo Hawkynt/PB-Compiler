@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented (low-bit AND-mask family, cost-selected) |
 | **Stage** | x86-16 instruction selection |
 | **Source** | `Backend/InstructionSelector.Dispatch.cs`, `CodeGen/TargetCost.cs`, `Backend/MachineEmitter.cs` |
-| **Tests** | `BackendSwitchTests`, `BackendSwitchDispatchTests`, `LongSubjectPerfectHashTests`, `PerfectHashDispatchCostTests` |
+| **Tests** | `BackendSwitchTests`, `BackendSwitchDispatchTests`, `LongSubjectPerfectHashTests`, `PerfectHashDispatchCostTests`, `tests/diff/HASHCOST.BAS` |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0098](O0098-balanced-decision-tree.md), [O0099](O0099-bit-test-dispatch.md) |
 
 ## The idea
@@ -18,30 +18,32 @@ an eligible dense table (O0029) and the balanced tree (O0098).
 
 ```basic
 SELECT CASE scancode%
-  CASE 72  : ...      ' up
-  CASE 80  : ...      ' down
-  CASE 75  : ...      ' left
-  CASE 77  : ...      ' right
-  CASE 71  : ...      ' home
-  CASE 79  : ...      ' end
+  CASE 16 : ...
+  CASE 33 : ...
+  CASE 50 : ...
+  CASE 67 : ...
+  CASE 84 : ...
+  CASE 101 : ...
+  CASE 118 : ...
+  CASE 135 : ...
   CASE ELSE : ...
 END SELECT
 ```
 
-Six values spread over 71..80 — dense enough today, but the same shape with
-extended keys (`&H4700`, `&H4B00`, …) is not.
+Eight keys over 16..135 have distinct low three bits; the dense table is
+ineligible and the compact eight-slot hash wins over the tree.
 
 ## Shape
 
 ```asm
-    mov     ax, [scancode]
-    mov     bx, ax
-    and     ax, 000Fh        ; the chosen perfect hash for this value set
+    ; AX holds the subject
+    mov     cx, ax
+    and     ax, 0007h
     shl     ax, 1
-    mov     si, ax
-    cmp     bx, [KeyTable+si]   ; verify: the hash is not injective on all inputs
+    mov     bx, ax
+    cmp     cx, [KeyTable+bx]
     jne     Default
-    jmp     word ptr [JumpTable+si]
+    jmp     word ptr [JumpTable+bx]
 ```
 
 ## Specification
@@ -72,7 +74,8 @@ hash retains the existing high/low equality dispatch. Keep live registers safe.
 
 **Should:** cover shape and execution with deterministic tests, including all
 members, non-members, empty slots, wide aliases, both optimizer modes and all
-executable dialects. **Could:** refine estimates with measurements in future.
+SELECT-capable dialects. BASICA and GW-BASIC have no SELECT CASE construct.
+The native PB35/PB36 oracle fixture is included in the differential battery. **Could:** refine estimates with measurements in future.
 **Won't:** introduce new hash families or alter SIZE's existing table compression.
 
 ### Observable behavior
