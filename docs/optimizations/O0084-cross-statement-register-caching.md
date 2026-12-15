@@ -59,3 +59,37 @@ c% = w% - 3
   run — and it competes with the loop residency that already owns SI/DI.
 - The same clean-region proof [O0005](O0005-register-residency.md) uses (no
   call, no inline asm, no aliasing write), plus a flush at every region exit.
+
+## Acceptance contract
+
+- **Must:** with optimization and the speed objective enabled, three or more
+  plain word loads of the same direct scalar cell in a single clean machine
+  block may share a read-only virtual register. Each original destination
+  still receives the value; stores remain write-through.
+- **Must:** end a run at a control-flow boundary, call, inline assembly,
+  unknown instruction or potentially aliasing store. A later run starts with
+  a fresh memory read. Partial or indirect writes must not be assumed disjoint.
+- **Must:** leave the ordinary allocation available if the cache cannot be
+  allocated without introducing spills; never overwrite a loop resident or
+  a register reserved for an ABI or inline assembly.
+- **Should:** prefer SI/DI for the cache when the existing loop-residency
+  policy does not need them; the allocator remains responsible for safety.
+- **Could:** extend the rule to wider values and other memory operands after
+  their aliasing and profitability have been established.
+- **Won't:** cache indirect, explicitly segmented, volatile/opaque accesses,
+  carry cached values across blocks, or delay stores.
+
+Given three unchanged reads separated by independent arithmetic and stores,
+when the speed allocator runs, then only one load of that cell remains.
+Given fewer than three reads, a barrier, or an overlapping write, then no
+cache spans that boundary. Given optimization disabled or a non-speed
+objective, then allocation retains its ordinary policy. Given insufficient
+registers, then the original function remains available to the allocator.
+Given a cache exit, then memory already contains the authoritative value:
+the cache is read-only and needs no write-back.
+
+The threshold is a conservative speed policy, not a byte-size claim.
+Reference: Intel, *The 8086 Family User's Manual*, October 1979, instruction
+set reference data (MOV register/register vs. register/memory). The
+implementation is original and reuses the repository's existing machine
+IR and allocation machinery; no third-party implementation is incorporated.
