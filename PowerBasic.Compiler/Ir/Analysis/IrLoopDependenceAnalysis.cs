@@ -13,9 +13,7 @@ public enum IrDependenceKind {
 }
 
 /// <summary>
-/// One component of a dependence direction vector. O0172 currently analyzes one loop level, but the
-/// enum is deliberately the full three-way relation so nested-loop analysis can extend the result
-/// without changing consumers.
+/// One component of a dependence direction vector, comparing source and sink iteration ordinals.
 /// </summary>
 public enum IrDependenceDirection {
   Less,
@@ -29,8 +27,7 @@ public sealed record IrLoopMemoryAccess(IrInstruction Instruction, IrValue Point
 /// <summary>
 /// A proven dependence from <see cref="Source"/> to <see cref="Sink"/>. <see cref="Distance"/> is the
 /// sink iteration minus the source iteration at the analyzed loop level; it is zero for a dependence
-/// within one iteration and positive for every loop-carried dependence produced by the current
-/// single-level analysis.
+/// within one iteration and positive for every loop-carried dependence in the single-level analysis.
 /// </summary>
 public sealed record IrLoopDependence(
   IrLoopMemoryAccess Source,
@@ -52,37 +49,42 @@ public sealed record IrLoopDependenceInfo(
   public bool HasLoopCarriedDependence => this.Dependences.Any(d => d.Distance != 0);
 }
 
+/// <summary>One feasible nested dependence, in original lexicographic execution order.</summary>
+public sealed record IrLoopDirectionDependence(
+  IrLoopMemoryAccess Source,
+  IrLoopMemoryAccess Sink,
+  IrDependenceKind Kind,
+  IReadOnlyList<IrDependenceDirection> Directions);
+
+/// <summary>Dependence directions for a rectangular counted nest, ordered outermost to innermost.</summary>
+public sealed record IrLoopNestDependenceInfo(
+  IReadOnlyList<IrBasicBlock> Headers,
+  IReadOnlyList<long> Trips,
+  IReadOnlyList<IrLoopMemoryAccess> Accesses,
+  IReadOnlyList<IrLoopDirectionDependence> Dependences,
+  bool IsComplete) {
+
+  /// <summary>True when a proven conflict crosses at least one iteration boundary.</summary>
+  public bool HasLoopCarriedDependence => this.Dependences.Any(d =>
+    d.Directions.Any(direction => direction != IrDependenceDirection.Equal));
+}
+
 /// <summary>
-/// O0172 — target-independent loop memory-dependence analysis for counted loops.
-///
-/// <para>
-/// The first implemented layer deliberately answers a narrower question exactly rather than a wider
-/// one optimistically. It recognizes byte addresses that are affine in the loop's canonical counter,
-/// <c>base + stride*iteration + constant</c>, after constant add/subtract/multiply/shift and safe
-/// signed widening/truncation. Every intermediate arithmetic result must be provably wrap-free over
-/// the whole iteration domain; otherwise that access remains unknown.
-/// </para>
-/// <para>
-/// Equal-stride access pairs are solved exactly, including access width, so overlapping byte ranges
-/// produce exact dependence distances. Unequal strides use the classical GCD test plus the bounded
-/// interval test: either can prove that no integer solution exists; if both admit a solution, the
-/// bounded Diophantine problem is deliberately left unknown for the later SIV/MIV layers. Distinct
-/// underlying objects are dismissed first by <see cref="IrAliasAnalysis"/>.
-/// </para>
-/// <para>
-/// <see cref="IrLoopDependenceInfo.IsComplete"/> is the safety boundary for consumers. Unknown pointer
-/// provenance, loop-varying roots, calls with unmodelled memory effects, wrapping index arithmetic or
-/// an unresolved unequal-stride equation set it false. A transform may use the proven dependences for
-/// diagnostics or costing, but may only treat their absence as independence when the result is
-/// complete.
-/// </para>
+/// O0172 — width-aware affine memory dependence analysis for counted loops and rectangular nests.
+/// Independence requires a complete result: unknown roots, wrapping arithmetic, unknown memory
+/// effects and exhausted solver budgets must not be interpreted as absence of dependences.
 /// </summary>
 public static class IrLoopDependenceAnalysis {
 
   private const int _MAX_AFFINE_DEPTH = 16;
 
-  private readonly record struct Affine(long Stride, long Constant);
-  private readonly record struct AffineAddress(IrValue Root, long Stride, long Constant, int Bytes);
+  private const int _MAX_NEST_DEPTH = 6;
+
+  private readonly record struct Induction(IrPhi Counter, long Start, long Step, long Trips);
+  private readonly record struct Affine(long[] Strides, long Constant) {
+    public bool IsConstant => this.Strides.All(stride => stride == 0);
+  }
+  private readonly record struct AffineAddress(IrValue Root, long[] Strides, long Constant, int Bytes);
 
   /// <summary>
   /// Analyzes the counted loop headed by <paramref name="header"/>. Returns null when the header is not
@@ -99,14 +101,20 @@ public static class IrLoopDependenceAnalysis {
 
     var accesses = CollectAccesses(fn, loop);
     var complete = !HasUnknownMemoryEffect(loop);
-    if (!TryInduction(loop, out var start, out var step))
+    var natural = IrLoopAnalysis.Build(fn, IrDominators.Build(fn)).Loops
+      .FirstOrDefault(candidate => ReferenceEquals(candidate.Header, header));
+    if (natural is null || natural.SubLoops.Count != 0 || !loop.Region.SetEquals(natural.Blocks)
+        || accesses.Any(access => ReferenceEquals(access.Instruction.Parent, header))
+        || !TryInduction(loop, out var induction))
       return new(loop.Header, loop.Counter, loop.Trips, accesses, [], false);
+
+    Induction[] domain = [induction];
 
     var addresses = new Dictionary<IrLoopMemoryAccess, AffineAddress?>(ReferenceEqualityComparer.Instance);
     AffineAddress? AddressOf(IrLoopMemoryAccess access) {
       if (addresses.TryGetValue(access, out var cached))
         return cached;
-      AffineAddress? address = TryAddress(loop, access, start, step, out var matched) ? matched : null;
+      AffineAddress? address = TryAddress(loop, access, domain, out var matched) ? matched : null;
       addresses[access] = address;
       return address;
     }
@@ -145,6 +153,111 @@ public static class IrLoopDependenceAnalysis {
       .ToList(), complete);
   }
 
+  /// <summary>
+  /// Analyzes a rectangular chain of counted loops with memory accesses confined to the innermost
+  /// body. Unsupported shapes return an incomplete result; a non-counted outer header returns null.
+  /// Directions compare iteration ordinals, not counter values.
+  /// </summary>
+  public static IrLoopNestDependenceInfo? AnalyzeNest(IrFunction fn, IrBasicBlock header) {
+    ArgumentNullException.ThrowIfNull(fn);
+    ArgumentNullException.ThrowIfNull(header);
+    if (fn.HasErrorHandler || fn.HasInlineAsm || CountedLoop.Match(fn, header) is not { } outer)
+      return null;
+
+    var accesses = CollectAccesses(fn, outer);
+    var headers = new List<IrBasicBlock>();
+    var domain = new List<Induction>();
+    var dominators = IrDominators.Build(fn);
+    var current = IrLoopAnalysis.Build(fn, dominators).Loops
+      .FirstOrDefault(candidate => ReferenceEquals(candidate.Header, header));
+    IrLoopNestDependenceInfo Unknown() => new(headers.ToArray(), domain.Select(d => d.Trips).ToArray(),
+      accesses, [], false);
+
+    CountedLoop? innermost = null;
+    while (current is not null) {
+      if (headers.Count == _MAX_NEST_DEPTH || CountedLoop.Match(fn, current.Header) is not { } loop
+          || !loop.Region.SetEquals(current.Blocks) || !loop.RunsItsFullCount(fn)
+          || !TryInduction(loop, out var induction))
+        return Unknown();
+      headers.Add(loop.Header);
+      domain.Add(induction);
+      innermost = loop;
+      if (current.SubLoops.Count == 0)
+        break;
+      if (current.SubLoops.Count != 1
+          || !dominators!.Dominates(current.SubLoops[0].Header, loop.Latch))
+        return Unknown();
+      current = current.SubLoops[0];
+    }
+
+    if (innermost is null || accesses.Any(access => access.Instruction.Parent is not { } parent
+        || !innermost.Region.Contains(parent) || ReferenceEquals(parent, innermost.Header)))
+      return Unknown();
+
+    var trips = domain.Select(d => d.Trips).ToArray();
+    var addresses = accesses.Select(access =>
+      TryAddress(outer, access, domain, out var address) ? (AffineAddress?)address : null).ToArray();
+    var found = new List<IrLoopDirectionDependence>();
+    var complete = !HasUnknownMemoryEffect(outer);
+    for (var i = 0; i < accesses.Count; ++i)
+      for (var j = i; j < accesses.Count; ++j) {
+        var first = accesses[i];
+        var second = accesses[j];
+        if (!first.Writes && !second.Writes
+            || IrAliasAnalysis.Alias(first.Pointer, first.AccessType, second.Pointer, second.AccessType)
+              == IrAliasResult.NoAlias)
+          continue;
+        if (addresses[i] is not { } a || addresses[j] is not { } b || !ReferenceEquals(a.Root, b.Root)) {
+          complete = false;
+          continue;
+        }
+        FindDirections(first, second, a, b, trips, found, ref complete);
+      }
+    return new(headers.ToArray(), trips, accesses, found, complete);
+  }
+
+  private static void FindDirections(IrLoopMemoryAccess first, IrLoopMemoryAccess second,
+      AffineAddress a, AffineAddress b, long[] trips, List<IrLoopDirectionDependence> found, ref bool complete) {
+    var directions = new IrDependenceDirection[trips.Length];
+    var count = 1;
+    for (var i = 0; i < trips.Length; ++i)
+      count *= 3;
+    for (var vector = 0; vector < count; ++vector) {
+      var encoded = vector;
+      for (var i = directions.Length - 1; i >= 0; --i) {
+        directions[i] = (IrDependenceDirection)(encoded % 3);
+        encoded /= 3;
+      }
+      var leading = directions.FirstOrDefault(d => d != IrDependenceDirection.Equal, IrDependenceDirection.Equal);
+      if (ReferenceEquals(first, second) && leading != IrDependenceDirection.Less)
+        continue;
+
+      var overlap = IrAffineDependenceSolver.Test(a.Strides, b.Strides, a.Constant, b.Constant,
+        a.Bytes, b.Bytes, trips, directions);
+      if (overlap is null) {
+        complete = false;
+        continue;
+      }
+      if (!overlap.Value)
+        continue;
+      if (leading == IrDependenceDirection.Equal
+          && !ReferenceEquals(first.Instruction.Parent, second.Instruction.Parent)) {
+        complete = false;
+        continue;
+      }
+      if (leading == IrDependenceDirection.Greater)
+        found.Add(new(second, first, Kind(second, first), directions.Select(Reverse).ToArray()));
+      else
+        found.Add(new(first, second, Kind(first, second), directions.ToArray()));
+    }
+  }
+
+  private static IrDependenceDirection Reverse(IrDependenceDirection direction) => direction switch {
+    IrDependenceDirection.Less => IrDependenceDirection.Greater,
+    IrDependenceDirection.Greater => IrDependenceDirection.Less,
+    _ => IrDependenceDirection.Equal,
+  };
+
   private static List<IrLoopMemoryAccess> CollectAccesses(IrFunction fn, CountedLoop loop) {
     var result = new List<IrLoopMemoryAccess>();
     foreach (var block in fn.Blocks)
@@ -170,35 +283,27 @@ public static class IrLoopDependenceAnalysis {
     return false;
   }
 
-  private static bool TryInduction(CountedLoop loop, out long start, out long step) {
-    start = step = 0;
-    if (!loop.Counter.Type.IsInteger || !loop.Counter.Type.Signed)
+  private static bool TryInduction(CountedLoop loop, out Induction induction) {
+    induction = default;
+    if (!loop.Counter.Type.IsInteger || !loop.Counter.Type.Signed
+        || !loop.TryConstantProgression(out var initial, out var increment))
       return false;
-    if (loop.Counter.IncomingFrom(loop.Preheader) is not IrConstantInt initial
-        || loop.Counter.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.Add } next
-        || !ReferenceEquals(next.Lhs, loop.Counter)
-        || next.Rhs is not IrConstantInt increment)
-      return false;
-
-    start = Signed(initial);
-    step = Signed(increment);
-    if (step == 0)
-      return false;
-
-    var values = new Affine(step, start);
-    return Fits(values, loop.Counter.Type, loop.Trips);
+    var start = Signed(initial);
+    var step = Signed(increment);
+    induction = new(loop.Counter, start, step, loop.Trips);
+    return step != 0 && Fits(new([step], start), loop.Counter.Type, [induction]);
   }
 
-  private static bool TryAddress(CountedLoop loop, IrLoopMemoryAccess access, long start, long step,
+  private static bool TryAddress(CountedLoop loop, IrLoopMemoryAccess access, IReadOnlyList<Induction> domain,
       out AffineAddress address) {
     address = default;
     if (IrAliasAnalysis.StorageBytes(access.AccessType) is not { } bytes || bytes <= 0)
       return false;
 
     var root = access.Pointer;
-    var total = new Affine(0, 0);
+    var total = new Affine(new long[domain.Count], 0);
     while (root is IrGep gep) {
-      if (!TryAffine(loop, gep.ByteOffset, start, step, _MAX_AFFINE_DEPTH, out var displacement))
+      if (!TryAffine(gep.ByteOffset, domain, _MAX_AFFINE_DEPTH, out var displacement))
         return false;
       if (gep.ElementType is { } elementType) {
         if (IrAliasAnalysis.StorageBytes(elementType) is not { } elementBytes
@@ -215,33 +320,36 @@ public static class IrLoopDependenceAnalysis {
     if (root is IrInstruction definition && definition.Parent is { } parent && loop.Region.Contains(parent))
       return false;
 
-    address = new(root, total.Stride, total.Constant, bytes);
+    address = new(root, total.Strides, total.Constant, bytes);
     return true;
   }
 
-  private static bool TryAffine(CountedLoop loop, IrValue value, long start, long step, int depth, out Affine affine) {
+  private static bool TryAffine(IrValue value, IReadOnlyList<Induction> domain, int depth, out Affine affine) {
     affine = default;
     if (depth <= 0 || !value.Type.IsInteger || !value.Type.Signed)
       return false;
 
-    if (ReferenceEquals(value, loop.Counter)) {
-      affine = new(step, start);
-      return Fits(affine, value.Type, loop.Trips);
-    }
+    for (var i = 0; i < domain.Count; ++i)
+      if (ReferenceEquals(value, domain[i].Counter)) {
+        var strides = new long[domain.Count];
+        strides[i] = domain[i].Step;
+        affine = new(strides, domain[i].Start);
+        return Fits(affine, value.Type, domain);
+      }
 
     if (value is IrConstantInt constant) {
-      affine = new(0, Signed(constant));
-      return Fits(affine, value.Type, loop.Trips);
+      affine = new(new long[domain.Count], Signed(constant));
+      return Fits(affine, value.Type, domain);
     }
 
     if (value is IrCast cast) {
-      if (!TryAffine(loop, cast.Value, start, step, depth - 1, out var source))
+      if (!TryAffine(cast.Value, domain, depth - 1, out var source))
         return false;
       switch (cast.Op) {
         case IrCastOp.SExt when cast.Value.Type.Signed:
           affine = source;
-          return Fits(affine, cast.Type, loop.Trips);
-        case IrCastOp.Trunc when cast.Type.Signed && Fits(source, cast.Type, loop.Trips):
+          return Fits(affine, cast.Type, domain);
+        case IrCastOp.Trunc when cast.Type.Signed && Fits(source, cast.Type, domain):
           affine = source;                         // the truncation provably changes no bit
           return true;
         default:
@@ -250,8 +358,8 @@ public static class IrLoopDependenceAnalysis {
     }
 
     if (value is not IrBinary binary
-        || !TryAffine(loop, binary.Lhs, start, step, depth - 1, out var left)
-        || !TryAffine(loop, binary.Rhs, start, step, depth - 1, out var right))
+        || !TryAffine(binary.Lhs, domain, depth - 1, out var left)
+        || !TryAffine(binary.Rhs, domain, depth - 1, out var right))
       return false;
 
     switch (binary.Op) {
@@ -263,15 +371,15 @@ public static class IrLoopDependenceAnalysis {
         if (!TrySubtract(left, right, out affine))
           return false;
         break;
-      case IrBinaryOp.Mul when left.Stride == 0:
+      case IrBinaryOp.Mul when left.IsConstant:
         if (!TryScale(right, left.Constant, out affine))
           return false;
         break;
-      case IrBinaryOp.Mul when right.Stride == 0:
+      case IrBinaryOp.Mul when right.IsConstant:
         if (!TryScale(left, right.Constant, out affine))
           return false;
         break;
-      case IrBinaryOp.Shl when right.Stride == 0 && right.Constant is >= 0 and <= 62:
+      case IrBinaryOp.Shl when right.IsConstant && right.Constant is >= 0 and <= 62:
         if (!TryScale(left, 1L << (int)right.Constant, out affine))
           return false;
         break;
@@ -279,80 +387,20 @@ public static class IrLoopDependenceAnalysis {
         return false;                              // non-affine or interpretation-changing operation
     }
 
-    return Fits(affine, binary.Type, loop.Trips);
+    return Fits(affine, binary.Type, domain);
   }
 
-  /// <summary>
-  /// Exact distance set for equal strides; null means an unequal-stride equation survived both cheap
-  /// disproval tests and therefore needs a stronger bounded Diophantine solver.
-  /// </summary>
+  /// <summary>Exact finite distance sets, with nearest witnesses for overlapping invariant accesses.</summary>
   private static HashSet<long>? FindDistances(AffineAddress first, AffineAddress second, long trips) {
-    if (first.Stride == second.Stride) {
-      if (first.Stride == 0) {
-        if (!RangesOverlap(first.Constant, first.Bytes, second.Constant, second.Bytes))
-          return [];
-        var constantDistances = new HashSet<long> { 0 };
-        if (trips > 1) {
-          constantDistances.Add(1);
-          constantDistances.Add(-1);
-        }
-        return constantDistances;
-      }
-
-      var distances = new HashSet<long>();
-      for (var firstByte = 0; firstByte < first.Bytes; ++firstByte)
-        for (var secondByte = 0; secondByte < second.Bytes; ++secondByte) {
-          if (!TryAdd(first.Constant, firstByte, out var firstAt)
-              || !TryAdd(second.Constant, secondByte, out var secondAt)
-              || !TrySubtract(firstAt, secondAt, out var delta))
-            return null;
-          if (delta % first.Stride != 0)
-            continue;
-          long distance;
-          try {
-            distance = checked(delta / first.Stride);
-          } catch (OverflowException) {
-            return null;
-          }
-          if (distance > -trips && distance < trips)
-            distances.Add(distance);
-        }
-      return distances;
+    var a = first.Strides[0];
+    var b = second.Strides[0];
+    if (a == 0 && b == 0) {
+      if (!RangesOverlap(first.Constant, first.Bytes, second.Constant, second.Bytes))
+        return [];
+      return trips > 1 ? [0, -1, 1] : [0];
     }
-
-    // GCD is a necessary condition for A*k - B*l = delta. The interval bound is the one-dimensional
-    // Banerjee bound for k,l in [0,trips-1]. If either disproves every byte-pair equation, the accesses
-    // are independent. If one equation survives, a later exact SIV/MIV layer must decide it.
-    for (var firstByte = 0; firstByte < first.Bytes; ++firstByte)
-      for (var secondByte = 0; secondByte < second.Bytes; ++secondByte) {
-        if (!TryAdd(second.Constant, secondByte, out var secondAt)
-            || !TryAdd(first.Constant, firstByte, out var firstAt)
-            || !TrySubtract(secondAt, firstAt, out var rhs))
-          return null;
-        if (!CouldHaveIntegerSolution(first.Stride, second.Stride, rhs, trips))
-          continue;
-        return null;
-      }
-    return [];
-  }
-
-  private static bool CouldHaveIntegerSolution(long firstStride, long secondStride, long rhs, long trips) {
-    if (!TryGcd(firstStride, secondStride, out var gcd) || gcd == 0)
-      return true;
-    if (rhs % gcd != 0)
-      return false;
-
-    try {
-      var last = checked(trips - 1);
-      var firstExtent = checked(firstStride * last);
-      var secondCoefficient = checked(-secondStride);
-      var secondExtent = checked(secondCoefficient * last);
-      var minimum = checked(Math.Min(0, firstExtent) + Math.Min(0, secondExtent));
-      var maximum = checked(Math.Max(0, firstExtent) + Math.Max(0, secondExtent));
-      return rhs >= minimum && rhs <= maximum;
-    } catch (OverflowException) {
-      return true;
-    }
+    return IrAffineDependenceSolver.FindDistances(a, b, first.Constant, second.Constant,
+      first.Bytes, second.Bytes, trips);
   }
 
   private static void AddDependence(HashSet<IrLoopDependence> found,
@@ -399,22 +447,19 @@ public static class IrLoopDependenceAnalysis {
     }
   }
 
-  private static bool Fits(Affine affine, IrType type, long trips) {
-    if (!type.IsInteger || !type.Signed || trips <= 0)
+  private static bool Fits(Affine affine, IrType type, IReadOnlyList<Induction> domain) {
+    if (!type.IsInteger || !type.Signed)
       return false;
-    if (!TryRange(affine, trips, out var lo, out var hi))
-      return false;
-    var allowed = ValueRange.OfType(type);
-    return lo >= allowed.Lo && hi <= allowed.Hi;
-  }
-
-  private static bool TryRange(Affine affine, long trips, out long lo, out long hi) {
-    lo = hi = 0;
     try {
-      var last = checked(affine.Constant + checked(affine.Stride * checked(trips - 1)));
-      lo = Math.Min(affine.Constant, last);
-      hi = Math.Max(affine.Constant, last);
-      return true;
+      var lo = affine.Constant;
+      var hi = affine.Constant;
+      for (var i = 0; i < domain.Count; ++i) {
+        var extent = checked(affine.Strides[i] * (domain[i].Trips - 1));
+        lo = checked(lo + Math.Min(0, extent));
+        hi = checked(hi + Math.Max(0, extent));
+      }
+      var allowed = ValueRange.OfType(type);
+      return lo >= allowed.Lo && hi <= allowed.Hi;
     } catch (OverflowException) {
       return false;
     }
@@ -423,7 +468,10 @@ public static class IrLoopDependenceAnalysis {
   private static bool TryAdd(Affine left, Affine right, out Affine result) {
     result = default;
     try {
-      result = new(checked(left.Stride + right.Stride), checked(left.Constant + right.Constant));
+      var strides = new long[left.Strides.Length];
+      for (var i = 0; i < strides.Length; ++i)
+        strides[i] = checked(left.Strides[i] + right.Strides[i]);
+      result = new(strides, checked(left.Constant + right.Constant));
       return true;
     } catch (OverflowException) {
       return false;
@@ -433,7 +481,10 @@ public static class IrLoopDependenceAnalysis {
   private static bool TrySubtract(Affine left, Affine right, out Affine result) {
     result = default;
     try {
-      result = new(checked(left.Stride - right.Stride), checked(left.Constant - right.Constant));
+      var strides = new long[left.Strides.Length];
+      for (var i = 0; i < strides.Length; ++i)
+        strides[i] = checked(left.Strides[i] - right.Strides[i]);
+      result = new(strides, checked(left.Constant - right.Constant));
       return true;
     } catch (OverflowException) {
       return false;
@@ -443,43 +494,14 @@ public static class IrLoopDependenceAnalysis {
   private static bool TryScale(Affine value, long factor, out Affine result) {
     result = default;
     try {
-      result = new(checked(value.Stride * factor), checked(value.Constant * factor));
+      var strides = new long[value.Strides.Length];
+      for (var i = 0; i < strides.Length; ++i)
+        strides[i] = checked(value.Strides[i] * factor);
+      result = new(strides, checked(value.Constant * factor));
       return true;
     } catch (OverflowException) {
       return false;
     }
-  }
-
-  private static bool TryAdd(long left, long right, out long result) {
-    result = 0;
-    try {
-      result = checked(left + right);
-      return true;
-    } catch (OverflowException) {
-      return false;
-    }
-  }
-
-  private static bool TrySubtract(long left, long right, out long result) {
-    result = 0;
-    try {
-      result = checked(left - right);
-      return true;
-    } catch (OverflowException) {
-      return false;
-    }
-  }
-
-  private static bool TryGcd(long left, long right, out long gcd) {
-    gcd = 0;
-    if (left == long.MinValue || right == long.MinValue)
-      return false;
-    var a = Math.Abs(left);
-    var b = Math.Abs(right);
-    while (b != 0)
-      (a, b) = (b, a % b);
-    gcd = a;
-    return true;
   }
 
   private static long Signed(IrConstantInt constant) {
