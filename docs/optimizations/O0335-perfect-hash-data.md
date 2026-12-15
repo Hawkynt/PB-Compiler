@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — unique unsorted static integer searches become verified `IrSwitch` dispatch and reuse the existing target perfect-hash selector where profitable |
+| **Status** | 🟡 Partial — unique static integer searches use verified switch or independent data-hash dispatch; scalar record fields are supported |
 | **Stage** | Mid-end + target dispatch |
-| **Source** | `Ir/Passes/StaticSearchRecognition.cs`, existing `IrSwitch` target dispatch |
+| **Source** | `Ir/Passes/StaticSearchRecognition.cs`, `Ir/Passes/DataPerfectHash.cs`, existing `IrSwitch` target dispatch |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
 | **Verified by** | `StaticDispatchOptimizationTests`, `PerfectHashStaticSearchTests` |
 | **Related** | [O0100](O0100-perfect-hash-dispatch.md), [O0334](O0334-binary-search-recognition.md), [O0336](O0336-fsm-compilation.md) |
@@ -63,8 +63,15 @@ may escape. The generated index table must have a unique symbol.
 16-bit index results; retain a verified switch or binary search when the
 bounded search fails or the result representation is unsupported.
 
-**Could:** Extend recognition to record payloads and string keys after their
-memory and ownership contracts can be proved.
+**Must:** Accept a matching scalar record field read from a parallel read-only
+constant integer table of the same count, indexed by the same counter. Return
+or merge the payload rather than the index, and only read the payload after
+full-key verification. The existing switch and binary fallback may materialize
+constant field values. Decline mismatched lengths, mutable payloads and extra
+side effects.
+
+**Could:** Extend recognition to string keys after their ownership contracts
+can be proved.
 
 **Won't:** Introduce runtime dependencies or copy external generator code.
 
@@ -82,7 +89,6 @@ or dependency reused.
 ## Still planned
 
 - String keys such as keywords, command names and extensions.
-- Record lookup where the matched key selects a data record rather than merely
-  returning the original index.
+- Full aggregate and non-parallel record layouts (scalar parallel fields supported).
 - Target-specific cycle-cost calibration of the independent data hash.
 - More general verification/fallback shapes and non-canonical search loops.
