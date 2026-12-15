@@ -61,6 +61,36 @@ LOOP                         ' this is strlen
 The example above is intentionally still future work; v1 covers the byte
 fill/copy members of the catalog rather than `strlen`.
 
+## Extension contract — counted contiguous memory
+
+Must: given a positive, wrap-free constant counted loop, with a single
+unconditional integer load/store pair (8, 16, 32 or 64 bits), or an invariant
+integer fill whose bytes are all identical, recognize a contiguous range in
+ordinary compiler-owned storage. The index may be an element-indexed GEP or a
+byte offset equal to the counter multiplied by the element width. Both endpoints
+must fit their allocation and the byte count must fit the DOS runtime's
+16-bit unsigned count. An empty loop, an out-of-range access, an extra
+instruction (including a bounds check), a noncontiguous stride, or a possibly
+overlapping copy must be left untouched. A wide fill with nonuniform bytes
+must not become memset. A dynamic byte fill remains supported.
+
+Given a bounded byte equality loop whose only side exit reports inequality
+and whose normal exit reports equality, replace its result with a zero/nonzero
+test of the existing `rt_mem_compare` routine. Require known ordinary storage,
+a positive exact bound, no extra effects and no other loop live-outs. Do not
+substitute a comparison of signed or floating values for raw byte equality.
+
+Should: recognize direction-compatible overlapping ranges as memmove and
+bounded length/search and exact math idioms; retain the original loops whenever
+their runtime contracts or proofs are unavailable. Could: extend the affine
+address matcher to additional equivalent shapes. Won't: speculate about raw
+pointers, remove bounds checks, or approximate floating results.
+
+Reference: [LLVM Language Reference — memory intrinsics](https://llvm.org/docs/LangRef.html#standard-c-c-library-intrinsics)
+and [C byte comparison semantics](https://en.cppreference.com/w/c/string/byte/memcmp).
+The implementation is derived from these semantic contracts and the existing
+repository IR/runtime; no external implementation code is reused.
+
 ## Still planned
 
 - `memcmp`, `strlen`, search and math idioms.
