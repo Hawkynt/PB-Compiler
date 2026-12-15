@@ -222,6 +222,22 @@ public sealed class BitsetSubstitutionTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase("g.values")]
+  [TestCase("static.f.values")]
+  public void SourceGlobal_GivenIndependentNativeStorage_ThenLayoutDoesNotChange(string name) {
+    var module = new IrModule("test");
+    var array = module.AddGlobal(new IrGlobalVariable(name, IrType.I16) { Count = 32 });
+    var fn = module.AddFunction(new IrFunction("f", IrType.Void));
+    var entry = fn.CreateBlock("entry");
+    var at = entry.Append(new IrGep(array, new IrConstantInt(IrType.I16, 1), IrType.I16));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I16, 3), at));
+    entry.Append(new IrRet());
+
+    Assert.That(BitsetSubstitution.Run(module, preserveSourceGlobalLayout: true), Is.Zero);
+    Assert.That(module.FindGlobal(name), Is.SameAs(array));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   private static IrFunction AddMemset(IrModule module)
     => module.AddFunction(new IrFunction("llvm.memset.p0.i32", IrType.Void, [
       new IrArgument(IrType.Ptr, 0, "destination"),
