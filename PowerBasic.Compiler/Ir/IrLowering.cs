@@ -3603,6 +3603,14 @@ public sealed partial class IrLowering {
     if (!this._labels.TryGetValue(oe.Target, out var handler))
       throw new IrLoweringException($"ON ERROR GOTO unknown label {oe.Target}");
     this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(handler));
+
+    // Like TRY, expose the non-local landing to the verifier without actually branching to it.
+    // Otherwise a handler reached only by a fault has no dominator tree, and its own values cannot
+    // flow into successor blocks (for example an EMS page remap). The actual fault edge remains
+    // implicit, so HasErrorHandler must still keep CFG-based optimization disabled.
+    var next = this.NewBlock("onerr.next");
+    this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next);
+    this._b.Position(next);
   }
 
   /// <summary>
@@ -4099,13 +4107,12 @@ public sealed partial class IrLowering {
     if (operation.ArrayClass == ArrayClass.Absolute)
       throw new IrLoweringException($"REDIM of the ABSOLUTE array {symbol.Name}");
 
-    // a memory-model array re-DIMs through its own allocator, not the far array heap. PRESERVE has
-    // no meaning there - the direct emitter refuses it too, and for the same reason: the copy would
-    // have to walk two segment-stepped or page-mapped blocks at once.
+    // Memory-model arrays retain their own allocator and addressing scheme during a resize.
     if (this.IsPaged(operation.ArrayClass)) {
       if (operation.Preserve)
-        throw new IrLoweringException($"REDIM PRESERVE on the {operation.ArrayClass} array {symbol.Name}");
-      this.LowerPagedAllocation(symbol, arr, dims);
+        this.LowerPagedPreserve(symbol, arr, dims);
+      else
+        this.LowerPagedAllocation(symbol, arr, dims);
       return;
     }
 

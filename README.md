@@ -148,6 +148,10 @@ both `pbc` and the original and asserts the outputs match byte for byte. See
 [docs/CONFORMANCE.md](docs/CONFORMANCE.md) for the positive, negative, syntax-oracle and runtime-oracle test lanes, and
 [docs/BASIC-FAMILY.md](docs/BASIC-FAMILY.md) for the cross-family lineage.
 
+Rank-one `REDIM PRESERVE` supports HUGE and VIRTUAL arrays, including EMS
+and XMS in `pb36`. VIRTUAL preservation is an extension to original PBC 3.50;
+see [the array preservation contract](docs/PB36.md#preserving-memory-model-arrays-597).
+
 ## 📦 Installation
 
 Nightly releases provide self-contained `pbc-win-x64.tar.gz` and
