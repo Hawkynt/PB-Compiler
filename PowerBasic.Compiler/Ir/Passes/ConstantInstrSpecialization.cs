@@ -1,3 +1,6 @@
+using System.Text;
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -24,15 +27,24 @@ public static class ConstantInstrSpecialization {
     ArgumentNullException.ThrowIfNull(module);
     var rewritten = 0;
     foreach (var function in module.Functions.Where(function => !function.IsDeclaration).ToList()) {
-      if (function.HasInlineAsm)
+      if (function.HasInlineAsm || function.HasErrorHandler)
         continue;
-      foreach (var call in function.AllInstructions.OfType<IrCall>().ToList())
-        rewritten += TryRewrite(module, call) ? 1 : 0;
+      var candidates = function.AllInstructions.OfType<IrCall>().Where(static call =>
+        call.Callee is IrFunction { IsDeclaration: true, Name: "rt_str_instr" or "rt_str_instr_start" }).ToList();
+      if (candidates.Count == 0)
+        continue;
+      // Each candidate is a separate transform: the executor invalidates the shared facts after
+      // a successful rewrite before the next candidate reads ownership or reaching definitions.
+      var pipeline = new IrFunctionPassPipeline();
+      foreach (var call in candidates)
+        pipeline.Add("instr-specialization", (_, analyses) =>
+          TryRewrite(module, call, analyses) ? IrPassResult.Changed(1) : IrPassResult.Unchanged);
+      rewritten += pipeline.Run(function);
     }
     return rewritten;
   }
 
-  private static bool TryRewrite(IrModule module, IrCall call) {
+  private static bool TryRewrite(IrModule module, IrCall call, IrAnalysisManager analyses) {
     if (call.Callee is not IrFunction { Name: var name })
       return false;
     var args = call.Args.ToArray();
@@ -41,12 +53,25 @@ public static class ConstantInstrSpecialization {
       ("rt_str_instr_start", [var s, var h, var n]) => (s, h, n),
       _ => (null!, null!, null!),
     };
-    if (needle is not IrCall { Callee: IrFunction { Name: "rt_str_const" } } literal
-        || literal.Args.ToArray() is not [IrGlobalVariable { Bytes: { } bytes } pooled, IrConstantInt { Value: var length }]
-        || length < 2 || length > bytes.Length || literal.Users.Count != 1)
+    if (needle is not IrInstruction { Users.Count: 1 })
       return false;
 
-    var text = bytes[..(int)length];
+    IrCall? literal = null;
+    IrGlobalVariable pooled;
+    byte[] text;
+    if (needle is IrCall { Callee: IrFunction { IsDeclaration: true, Name: "rt_str_const" } } producer
+        && producer.Args.ToArray() is [IrGlobalVariable { Bytes: { } bytes } global, IrConstantInt count]
+        && count.Value >= 2 && count.Value <= bytes.Length && count.Value <= short.MaxValue) {
+      literal = producer;
+      pooled = global;
+      text = bytes[..(int)count.Value];
+    } else if (analyses.Get(IrAnalyses.Strings).For(needle).ExactBytes is { Length: >= 2 and <= short.MaxValue } known) {
+      text = Encoding.Latin1.GetBytes(known);
+      pooled = module.AddStringConstant(text);
+    } else
+      return false;
+
+    var length = text.Length;
     IrCall search;
     if (length < HorspoolThreshold) {
       var shortSearch = Declare(module, "rt_instr_short", IrType.I32, IrType.Ptr, IrType.Ptr, IrType.I32);
@@ -56,10 +81,17 @@ public static class ConstantInstrSpecialization {
       var horspool = Declare(module, "rt_instr_horspool", IrType.I32, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.Ptr);
       search = new IrCall(IrType.I32, horspool, [start, haystack, pooled, new IrConstantInt(IrType.I32, length), table]);
     }
+    if (literal is null) {
+      // Keep computation of a nonliteral needle (including possible errors), consuming its
+      // handle at the original call site before the specialized search reads the pooled bytes.
+      var release = module.FindFunction("rt_str_free") ?? module.AddFunction(new IrFunction(
+        "rt_str_free", IrType.Void, [new IrArgument(IrType.Ptr, 0)]));
+      call.Parent!.InsertBefore(new IrCall(IrType.Void, release, [needle]), call);
+    }
     call.Parent!.InsertBefore(search, call);
     call.ReplaceAllUsesWith(search);
     call.EraseFromParent();
-    literal.EraseFromParent();
+    literal?.EraseFromParent();
     return true;
   }
 
