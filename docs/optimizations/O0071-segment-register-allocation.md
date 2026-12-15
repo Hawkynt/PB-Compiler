@@ -132,3 +132,20 @@ caller ES is saved and restored once on those paths.
 - Verify byte-identical observable output against the genuine dialect oracles
   in both optimizer modes. The regression fixture also compares both builds
   through the in-tree 8086 execution model.
+
+## Internal string-call residency
+
+Given an optimized standalone image with no ON ERROR, TRY or inline assembly,
+when two or more consecutive string-kernel calls in one machine block are
+separated only by safe register or compiler-owned cell staging, save ES once,
+load the string heap once, call private resident entries and restore ES after
+the last call. A single call, opaque memory access, stack-pointer operation,
+other call, control transfer or block boundary ends the run. The ordinary
+runtime entry points remain available and preserve their original ABI.
+
+The private entries take ES = rt_strseg, leave ES unchanged on normal return,
+and use resident allocation/free/copy helpers. Compaction reestablishes ES
+before continuing. Error-handling programs deliberately retain the public
+entries: a nonlocal rt_raise would otherwise skip the caller's saved ES.
+The allocator must not insert a stack save across code that reads SP, and the
+runtime trimmer must retain the private section only when referenced.
