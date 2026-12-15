@@ -453,7 +453,7 @@ internal static class RuntimeAbi {
        new(ArgKind.Word, Reg.CX)],
       _callerSaved, Result: Reg.AX, Answer: ResultKind.WidenedWord),
     // R4 packed kernels (PackedLoopVectorization): DI=c, BX=a, SI=b, CX=element count, all near.
-    // c(i) = a(i) OP b(i) with the target's widest SIMD, then a scalar tail; the vector registers
+    // c(i) = a(i) OP b(i) with the selected legal SIMD width, then a scalar tail; the vector registers
     // they use hold nothing of the caller's.
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
@@ -464,6 +464,22 @@ internal static class RuntimeAbi {
     // O0308: the same, after a read-only overflow scan -> AX = 0 done packed, 1 = run the checked loop
     ["rt_packed16_add_checked"] = PackedKernel("rt_packed16_add_checked") with { Result = Reg.AX },
     ["rt_packed16_sub_checked"] = PackedKernel("rt_packed16_sub_checked") with { Result = Reg.AX },
+    ["rt_packed16_add_xmm"] = PackedKernel("rt_packed16_add_xmm"),
+    ["rt_packed16_sub_xmm"] = PackedKernel("rt_packed16_sub_xmm"),
+    ["rt_packed16_and_xmm"] = PackedKernel("rt_packed16_and_xmm"),
+    ["rt_packed16_or_xmm"] = PackedKernel("rt_packed16_or_xmm"),
+    ["rt_packed16_xor_xmm"] = PackedKernel("rt_packed16_xor_xmm"),
+    ["rt_packed16_mul_xmm"] = PackedKernel("rt_packed16_mul_xmm"),
+    ["rt_packed16_add_checked_xmm"] = PackedKernel("rt_packed16_add_checked_xmm") with { Result = Reg.AX },
+    ["rt_packed16_sub_checked_xmm"] = PackedKernel("rt_packed16_sub_checked_xmm") with { Result = Reg.AX },
+    ["rt_packed16_add_ymm"] = PackedKernel("rt_packed16_add_ymm"),
+    ["rt_packed16_sub_ymm"] = PackedKernel("rt_packed16_sub_ymm"),
+    ["rt_packed16_and_ymm"] = PackedKernel("rt_packed16_and_ymm"),
+    ["rt_packed16_or_ymm"] = PackedKernel("rt_packed16_or_ymm"),
+    ["rt_packed16_xor_ymm"] = PackedKernel("rt_packed16_xor_ymm"),
+    ["rt_packed16_mul_ymm"] = PackedKernel("rt_packed16_mul_ymm"),
+    ["rt_packed16_add_checked_ymm"] = PackedKernel("rt_packed16_add_checked_ymm") with { Result = Reg.AX },
+    ["rt_packed16_sub_checked_ymm"] = PackedKernel("rt_packed16_sub_checked_ymm") with { Result = Reg.AX },
     ["llvm.memcpy.p0.p0.i32"] = new("rt_memcpy",
       [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
        new(ArgKind.Word, Reg.CX), new(ArgKind.VolatileFlag, default)],

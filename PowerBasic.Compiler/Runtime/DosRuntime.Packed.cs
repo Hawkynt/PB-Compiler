@@ -19,8 +19,8 @@ public sealed partial class DosRuntime {
   /// <c>c(i) = a(i) OP b(i)</c> for CX 16-bit elements, DI -&gt; c, BX -&gt; a, SI -&gt; b, all in DS.
   ///
   /// <para>
-  /// Each runs as many whole vectors as fit through the widest register the target declares - ZMM,
-  /// YMM, XMM or MMX, the same order the direct emitter's vectoriser chose - then the remaining
+  /// Each runs as many whole vectors as fit through the selected register - ZMM, YMM, XMM or MMX -
+  /// then the remaining
   /// elements one word at a time. Every packed op is per-lane and wraps exactly like its scalar
   /// instruction, so the result is the loop's. MMX shares the x87 register file and is released with
   /// EMMS before returning; the wider registers are not the FPU's. A target without SIMD still gets the
@@ -28,11 +28,21 @@ public sealed partial class DosRuntime {
   /// probe, which emits the runtime for the baseline CPU.
   /// </para>
   /// </summary>
-  private void EmitPacked16(Assembler asm) {
+  private void EmitPacked16(Assembler asm)
+    => this.EmitPacked16AtWidth(asm, "", this.Target.PackedIntegerWidthBytes);
+
+  private void EmitPacked16AtWidth(Assembler asm, string suffix, int width) {
+    // The baseline optimized probe must bind every variant; unsupported variants are scalar there.
+    // Unoptimized images never call the narrower variants and need not carry them.
+    if (suffix.Length != 0 && !this.EnableTargetOptimizations)
+      return;
+    width = Math.Min(width, this.Target.PackedIntegerWidthBytes);
     foreach (var (label, packed, scalar) in _packedKernels)
-      this.EmitPackedKernel(asm, label, packed, scalar);
-    EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
-    EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
+      EmitPackedKernel(asm, label + suffix, packed, scalar, width);
+    EmitCheckedKernel(asm, "rt_packed16_add_checked" + suffix, "rt_packed16_add" + suffix,
+      a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
+    EmitCheckedKernel(asm, "rt_packed16_sub_checked" + suffix, "rt_packed16_sub" + suffix,
+      a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }
 
   /// <summary>
@@ -73,9 +83,8 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar) {
+  private static void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar, int width) {
     asm.MarkLabel(label);
-    var width = this.Target.PackedIntegerWidthBytes;
     if (width > 0) {
       var (vector, laneShift) = width switch {
         64 => (Reg.ZMM0, 5),
@@ -104,7 +113,9 @@ public sealed partial class DosRuntime {
           break;
         case 16:
           asm.Movdqu(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+          // Legacy SSE2 packed arithmetic requires an aligned memory operand; BASIC arrays need not be aligned.
+          asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+          asm.EmitPacked(packed, vector, Reg.XMM1);
           asm.MovdquStore(Mem.At(Reg.DI), vector);
           break;
         default:
@@ -119,6 +130,8 @@ public sealed partial class DosRuntime {
       asm.Loop(top);
       if (width == 8)
         asm.Emms();                                 // MMX aliases the x87 stack
+      else if (width >= 32)
+        asm.VzeroUpper();                           // avoid a transition into legacy SSE
       asm.MarkLabel(tail);
       asm.Pop(Reg.CX);
       asm.And(Reg.CX, (width / 2) - 1);             // the elements no whole vector covered

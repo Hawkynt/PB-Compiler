@@ -267,6 +267,8 @@ public sealed partial class DosRuntime {
     ("long_helpers", this.EmitLongHelpers),
     ("memory", this.EmitMemoryProcedures),
     ("packed16", this.EmitPacked16),
+    ("packed16_xmm", asm => this.EmitPacked16AtWidth(asm, "_xmm", 16)),
+    ("packed16_ymm", asm => this.EmitPacked16AtWidth(asm, "_ymm", 32)),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),
     ("strviews", this.EmitStringViewProcedures),

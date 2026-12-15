@@ -211,7 +211,8 @@ public static class IrMiddleEndPipeline {
       // R4: the packed kernels are the DOS runtime's, sized to the target's SIMD, and a SPEED trade
       if (optimizeForSpeed && packedVectorBytes > 0)
         foreach (var function in module.Functions.ToList())   // a kernel declaration joins the list
-          if (!function.IsDeclaration && PackedLoopVectorization.Run(function, packedVectorBytes) > 0) {
+          if (!function.IsDeclaration && PackedLoopVectorization.Run(function, packedVectorBytes,
+                targetCost ?? new TargetCost(CpuTier.P6, CostObjective.Speed)) > 0) {
             SimplifyCfg.Run(function);
             Dce.Run(function);
           }
