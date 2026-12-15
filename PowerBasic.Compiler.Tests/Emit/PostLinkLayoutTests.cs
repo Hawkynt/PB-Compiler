@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -202,6 +203,54 @@ public sealed class PostLinkLayoutTests {
     profile.AddPhaseBlockCount(new("Work", 99), PostLinkPhase.Startup, 1);
     Assert.That(() => PostLinkLayoutPlanner.Plan(DiamondUnit(), profile),
       Throws.TypeOf<LinkException>().With.Message.Contains("stale post-link phase block"));
+  }
+
+
+  [TestCase(0, "A")]
+  [TestCase(1, "B")]
+  public void Run_GivenReorderedStartupDiamond_ThenBothPathsPrintTheSameBytes(int input, string expected) {
+    // AL selects either arm. Each arm writes a different character through the shared DOS exit tail.
+    var unit = new PbuFile {
+      Name = "MAIN",
+      Code = [0xB0, (byte)input, 0x3C, 0x00, 0x74, 0x04, 0xB2, 0x42, 0xEB, 0x02,
+        0xB2, 0x41, 0xB4, 0x02, 0xCD, 0x21, 0xB8, 0x00, 0x4C, 0xCD, 0x21],
+    };
+    unit.Fragments.Add(new("main", 0, 0, 6, 4, PbuFragmentControlKind.Conditional,
+      2, 1, (byte)Condition.Equal, [1, 2]));
+    unit.Fragments.Add(new("main", 1, 6, 4, 2, PbuFragmentControlKind.Unconditional, 3, -1, 0, [3]));
+    unit.Fragments.Add(new("main", 2, 10, 2, 2, PbuFragmentControlKind.Unconditional, 3, -1, 0, [3]));
+    unit.Fragments.Add(new("main", 3, 12, 9, 9, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.Add(new(4, 2, PbuRelativeFixupKind.Conditional, (byte)Condition.Equal, 10));
+    unit.RelativeFixups.Add(new(8, 2, PbuRelativeFixupKind.Jump, 0, 12));
+
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("main", 0), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("main", 2), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("main", 1), PostLinkPhase.SteadyState, 100);
+    profile.AddPhaseBlockCount(new("main", 3), PostLinkPhase.SteadyState, 100);
+
+    var baseline = new Linker().Link(unit);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+    var clustered = linker.Link(unit);
+
+    var referenceRun = Cpu8086.Run(ToExecutable(baseline));
+    var clusteredRun = Cpu8086.Run(ToExecutable(clustered));
+    Assert.Multiple(() => {
+      Assert.That(clustered.Fragments.OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId),
+        Is.EqualTo(new[] { 0, 2, 1, 3 }));
+      Assert.That(referenceRun.ExitCode, Is.Zero);
+      Assert.That(clusteredRun.ExitCode, Is.Zero);
+      Assert.That(referenceRun.Output, Is.EqualTo(expected));
+      Assert.That(clusteredRun.Output, Is.EqualTo(referenceRun.Output));
+    });
+  }
+
+  private static byte[] ToExecutable(LinkedImage image) {
+    var writer = new MzExeWriter([.. image.Code, .. image.Data]);
+    writer.SetStackAfterImage(256);
+    writer.AddRelocations(image.SegmentRelocationSites);
+    return writer.ToArray();
   }
 
   private static PbuFile DiamondUnit() {
