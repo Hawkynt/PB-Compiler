@@ -1310,8 +1310,9 @@ capture comes from genuine QuickBASIC 4.50 under DOSBox Staging 0.83; compiler
 and library fingerprints are retained beside the source.
 
 This is a packed mode-13 slice, not general graphics conformance. Other modes
-keep the mode-aware `rt_pset` fallback described below. Direct planar specialization,
-clipping, viewport/page semantics and complete error behavior remain open.
+keep the mode-aware `rt_pset` fallback described below. The graphics fidelity contract
+covers later physical clipping and planar sprite handling; viewport/page semantics
+and complete historical error behavior remain open.
 
 ### IR-proven DRAW text
 
@@ -2491,7 +2492,8 @@ current BIOS video mode, not by the dimensions of the last accelerated path.
   representation as part of extending its fallback to other four-plane modes.
 
 Reference material: [Microsoft QuickBASIC 4.5 Language Reference](https://www.pcjs.org/documents/books/mspl13/basic/qblang/)
-(GET/PUT, SCREEN, VIEW and PAINT); use its documented mode geometry and
+(GET/PUT, SCREEN, VIEW and PAINT) and [Microsoft KB51412](https://legacyupdate.net/kb/article/51412/how-basics-graphics-get-statement-stores-graphics-in-an-array)
+(four-plane data layout); use the documented mode geometry and
 logical operations as behavioral reference, not as implementation code.
 The precise existing word-padded image layout is a repository compatibility
 contract; original-compiler byte-for-byte comparison in additional modes

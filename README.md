@@ -88,8 +88,8 @@ real optimization pipeline and a lean backend — that existing programs opt int
 - DOS `DRAW` uses a typed-IR parser and shared scale/angle/colour/cursor operations; known complete
   text and safe leading spans of mixed strings inline after string folding. Arbitrary fragment
   boundaries stay interpreted. Four-plane `GET/PUT` uses the existing sprite layout in SCREEN 7/8/9/12;
-  solid `PAINT` uses physical mode dimensions. Clipping, viewport/page and remaining historical graphics
-  fidelity are still open
+  solid `PAINT` uses physical mode dimensions. Physical pixel clipping and sprite rectangle validation
+  protect framebuffer access; viewport/page and remaining historical graphics fidelity are still open
 - Whole-function, private MOV-immediate inline ASM can become ordinary SSA stores after an explicit
   no-escape proof; unrecognized instructions and register/flag dependencies remain opaque
 - Default QuickBASIC 1–3 uses MBF32/MBF64 storage, including numeric string codecs, near static arrays,

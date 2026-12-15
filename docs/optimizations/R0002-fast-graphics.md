@@ -14,7 +14,7 @@
 In `SCREEN 13` the frame buffer is a flat 320 × 200 byte array at `A000:0000`,
 so a pixel is a single byte store at `y * 320 + x`. `PSET`, `PRESET` and `POINT`
 use direct segment accesses for that layout. Generic calls first query the active BIOS mode;
-non-packed layouts use BIOS pixel services. When the IR proves mode 13, its inlineable pixel body
+non-packed layouts use BIOS pixel services. When the IR proves mode 13 and in-range coordinates, its inlineable pixel body
 avoids that mode query and exposes the offset calculation to the ordinary loop optimizers.
 Final native lowering forms direct far loads/stores. Only compiler-certified packed stores may
 fuse; the numeric address A000h alone is not proof. POINT loads carry a non-discardable device
@@ -87,10 +87,11 @@ POKE y% * 320& + x%, c%
 
 ## Why it is safe
 
-Mode 13h's linear address formula is used only with a proven mode or the runtime's mode dispatch.
-Unknown calls, assembly and raw memory invalidate the mode proof. Pixel readback and explicit
-COM/MZ execution are checked against captured genuine QuickBASIC files. This does not prove
-clipping, pages, viewports or complete graphics error semantics.
+Mode 13h's linear address formula requires a mode and bounds proof in the IR, or the runtime's
+mode dispatch and coordinate checks. Unknown calls, assembly and raw memory invalidate the mode
+proof. Pixel readback and explicit COM/MZ execution are checked against captured genuine
+QuickBASIC files. Physical pixel clipping is enforced; pages, viewports and complete graphics
+error semantics remain open.
 
 ## Independently disabling VRAM store packing
 
