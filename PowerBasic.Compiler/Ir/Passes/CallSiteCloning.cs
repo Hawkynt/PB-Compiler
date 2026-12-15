@@ -47,10 +47,10 @@ public static class CallSiteCloning {
       var shapes = FindShapes(source, calls, comparisons, reloads, loopParameters);
       // Keep at least one group on the original. Static call frequency is a deliberately
       // conservative proxy: require the number of eliminated operations to pay for the body.
-      var ranked = shapes.OrderByDescending(shape => shape.Score * shape.Calls.Count).ToList();
+      var ranked = shapes.OrderByDescending(shape => (long)shape.Score * shape.Calls.Count).ToList();
       var clones = 0;
       foreach (var shape in ranked.Take(Math.Min(_MAX_CLONES, Math.Max(0, ranked.Count - 1)))) {
-        if (shape.Score == 0 || size > budget || shape.Score * shape.Calls.Count < size - shape.Benefit)
+        if (shape.Score == 0 || size > budget || (long)shape.Score * shape.Calls.Count < size - shape.Benefit)
           continue;
         var clone = Clone(module, source, shape, comparisons, reloads);
         foreach (var call in shape.Calls)
@@ -71,7 +71,8 @@ public static class CallSiteCloning {
   private static bool CanClone(IrModule module, IrFunction source)
     => !source.IsDeclaration && !source.NoInline && !source.IsVarArgs && !source.ReturnsClosure
        && !source.HasErrorHandler && !source.HasInlineAsm && !source.MayGainCallers
-       && source.ClonedFrom is null && !source.Name.Equals("main", StringComparison.OrdinalIgnoreCase)
+       && source.ClonedFrom is null && !ContextSensitiveCloning.IsGeneratedClone(source)
+       && !source.Name.Equals("main", StringComparison.OrdinalIgnoreCase)
        && !source.Name.Contains(_MARKER, StringComparison.Ordinal)
        && !module.Functions.Any(function => function.Name.StartsWith(source.Name + _MARKER, StringComparison.Ordinal))
        && source.AddressTakenBlocks().Count == 0
@@ -109,7 +110,8 @@ public static class CallSiteCloning {
       var disjoint = new bool[reloads.Count];
       var bounds = new IrConstantInt?[source.Parameters.Count];
       if (call.Parent is { Parent: { } caller } block && !ReferenceEquals(caller, source)
-          && !caller.HasErrorHandler && !caller.HasInlineAsm && caller.ClonedFrom is null) {
+          && !caller.HasErrorHandler && !caller.HasInlineAsm && caller.ClonedFrom is null
+          && !ContextSensitiveCloning.IsGeneratedClone(caller)) {
         if (!callerAnalyses.TryGetValue(caller, out var analyses))
           callerAnalyses.Add(caller, analyses = new IrAnalysisManager(caller));
         var facts = analyses.Get(IrAnalyses.Facts);
@@ -157,7 +159,7 @@ public static class CallSiteCloning {
   private static bool? Decide(IrCmp comparison, IrCall call, IrBasicBlock block, IrValueFacts facts) {
     if (comparison.Lhs.Type.IsInteger && comparison.Rhs.Type.IsInteger
         && ArgumentAt(call, comparison.Lhs) is { } left && ArgumentAt(call, comparison.Rhs) is { } right
-        && left.Type.Bits < 64 && right.Type.Bits < 64) {
+        && Equals(left.Type, right.Type) && left.Type.Bits is > 1 and < 64) {
       var l = facts.RangeAt(left, block);
       var r = facts.RangeAt(right, block);
       // Signed ordering of an unsigned mathematical interval is valid only below its sign bit.
@@ -217,7 +219,7 @@ public static class CallSiteCloning {
       if (!loops.Loops.Any(loop => loop.Blocks.Contains(reload.Last.Parent!)))
         continue;
       var guarded = calls.Where(call => ReferenceEquals(call.Callee, source) && CanGuard(call, reload)).ToList();
-      if (guarded.Count == 0 || 24 * guarded.Count < 14 * guarded.Count + size - 1)
+      if (guarded.Count == 0 || 24L * guarded.Count < 14L * guarded.Count + size - 1)
         continue;
       var disjoint = new bool[reloads.Count];
       disjoint[index] = true;
@@ -256,7 +258,8 @@ public static class CallSiteCloning {
   private static bool CanGuard(IrCall call, Reload reload) {
     if (call.Parent is not { Parent: { } caller, Terminator: not null }
         || ReferenceEquals(caller, call.Callee) || caller.HasErrorHandler || caller.HasInlineAsm
-        || caller.ClonedFrom is not null || caller.AddressTakenBlocks().Count != 0)
+        || caller.ClonedFrom is not null || ContextSensitiveCloning.IsGeneratedClone(caller)
+        || caller.AddressTakenBlocks().Count != 0)
       return false;
     var left = ArgumentAt(call, reload.First.Pointer)!;
     var right = ArgumentAt(call, reload.Store.Pointer)!;
