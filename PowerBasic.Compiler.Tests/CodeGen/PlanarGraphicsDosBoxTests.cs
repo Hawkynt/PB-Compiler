@@ -397,4 +397,35 @@ public sealed class PlanarGraphicsDosBoxTests {
       widthInBits, 2, unchecked((short)word), 1, second, mask, 1, mask, mask ^ 1, mask ^ second, 0,
     }));
   }
+
+  [TestCase(13, false)]
+  [TestCase(13, true)]
+  [TestCase(12, false)]
+  [TestCase(12, true)]
+  public void GetPut_GivenInsufficientRemainingArrayStorage_ThenRejectsBeforeAnyTransfer(
+      int mode, bool isOptimized) {
+    var width = mode == 13 ? 16 : 2;
+    var source = $"""
+      SCREEN {mode}
+      DIM s%(4)
+      s%(3)=123
+      s%(4)=456
+      ON ERROR RESUME NEXT
+      GET (0,0)-(1,0),s%(3)
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1,ERR;s%(3);s%(4)
+      ERRCLEAR
+      s%(3)={width}
+      s%(4)=1
+      PSET (5,5),3
+      PUT (5,5),s%(3),PSET
+      PRINT #1,ERR;POINT(5,5)
+      ERRCLEAR
+      PUT (5,5),s%(4),PSET
+      PRINT #1,ERR;POINT(5,5)
+      CLOSE #1
+      END
+      """;
+    Assert.That(Run(source, isOptimized), Is.EqualTo(new[] { 5, 123, 456, 5, 3, 5, 3 }));
+  }
 }
