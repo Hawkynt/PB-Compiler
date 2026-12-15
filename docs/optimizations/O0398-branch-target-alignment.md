@@ -2,7 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
+| **Source** | `Emit/PostLinkLayout.BranchAlignment.cs`, `Emit/Linker.cs`, `CodeGen/TargetCost.cs` |
+| **Verified by** | `BranchTargetAlignmentTests` (link addresses, relocations, dispatch, gating, short branch and image capacity boundaries) |
+| **Gate** | Explicit `PostLinkProfile` + optimized SPEED x86-16 link targeting 486+ |
 | **Stage** | Layout |
 | **Related** | [O0231](O0231-loop-top-alignment.md), [O0378](O0378-cache-line-block-placement.md), [O0397](O0397-indirect-target-clustering.md) |
 
@@ -60,3 +63,14 @@ The policy is consistent with the documented GCC
 [`-falign-jumps`](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)
 optimization (jump-only targets, not fall-through labels). The implementation
 uses the existing PBU relocation model; no external implementation code is reused.
+
+## Integration and limits
+
+The linked-image path consumes the existing `CodeGenerator.PostLinkProfile`
+hook. It aligns only fragment-aware code with an explicit terminal jump
+record or preserved indexed dispatch metadata; unprofiled, opaque and
+fall-through code is left alone. Padding is not included in fragment ranges.
+A retained short branch whose displacement would overflow causes the unit's
+alignment to be declined; no re-encoding is attempted at this final stage.
+The standalone COM/EXE path and automatic profile collection are outside the
+current post-link profile infrastructure.
