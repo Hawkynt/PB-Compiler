@@ -471,7 +471,7 @@ Conventions used on every page:
 | ⬜ | [O0346](O0346-fp-classification-simplification.md) | Floating-point classification simplification |
 | ⬜ | [O0347](O0347-mixed-precision.md) | Mixed-precision computation |
 | ⬜ | [O0348](O0348-x87-stack-scheduling.md) | x87 stack scheduling |
-| ⬜ | [O0349](O0349-x87-value-retention.md) | x87 value retention across expressions |
+| ✅ | [O0349](O0349-x87-value-retention.md) | x87 value retention across expressions |
 
 ### O — checked-operation elimination
 

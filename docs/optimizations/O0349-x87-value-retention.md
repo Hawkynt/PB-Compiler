@@ -2,10 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — single-use and multi-use TBYTE residency are retained (`RetainMultiUseValues`); loop-carried residency remains planned |
+| **Status** | ✅ Implemented — private TBYTE single-use, multi-use and changing loop-carried residency |
 | **Stage** | Machine IR, after selection and before scheduling/allocation |
 | **Gate** | Optimizer (`MachineOptimizationState`) |
-| **Source** | `Backend/X87StackOptimizer.cs` |
+| **Source** | `Backend/X87StackOptimizer.cs` (`RetainMultiUseValues`, `RetainLoopValues`) |
+| **Tests** | `X87StackOptimizerTests`, `BackendFloatPhiTests`, `BackendDialectDifferentialTests` |
 | **Related** | [C0003](C0003-x87-scheduling.md), [O0348](O0348-x87-stack-scheduling.md), [O0005](O0005-register-residency.md) |
 
 ## What is implemented
