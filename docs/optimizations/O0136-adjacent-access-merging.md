@@ -59,3 +59,46 @@ p.r = 1 : p.g = 2 : p.b = 3 : p.a = 4
 - No intervening barrier that could observe the partial state (a call, inline
   asm, an interrupt-visible cell). Volatile-ish storage — hardware registers
   reached through `DIM … AT` or `PEEK`/`POKE` — must be excluded entirely.
+
+## Acceptance contract
+
+- **Must:** with native optimization enabled, merge contiguous scalar
+  integer copies between two distinct, non-escaping frame objects. Two byte
+  copies become one word copy on all x86 targets; four byte copies or two
+  word copies become one dword copy on 386+. The original loads must have
+  exactly one use each, namely their corresponding store.
+- **Must:** combine adjacent constant word stores into a dword on 386+ in
+  little-endian order, even when the words differ. Existing private byte
+  store packing handles byte constants.
+- **Must:** require exact in-object bounds, constant offsets, ascending
+  consecutive lanes, ordinary near memory, and a single basic block.
+  Calls, inline assembly, device accesses, unknown pointers, overlapping
+  objects, additional uses and intervening effects are barriers.
+- **Should:** prefer the widest legal profitable access and leave any tail
+  scalar. Require naturally aligned offsets within the object. Absolute
+  frame alignment is not represented in IR; the real-mode x86 target
+  permits unaligned MOV, so this is a profitability filter, not an absolute
+  address alignment claim. No new access may extend outside the object.
+- **Could:** extend provenance and profitability proofs to other storage
+  classes in future.
+- **Won't:** widen volatile/absolute accesses, introduce lane extraction
+  for independently consumed loads, or move computation/traps across stores.
+  Computed independent stores belong to O0250; loop widening to O0137.
+
+### Observable behavior
+
+Given two private byte buffers, when two consecutive scalar loads feed
+their corresponding stores, then the native optimizing pipeline emits one
+word transfer, with the same bytes in memory. Given four such lanes on a
+386, then it emits one dword transfer; on an 8086 it emits two word
+transfers. Given two different adjacent constant words, then the low word
+occupies the low half of the merged immediate. Given an escaped pointer,
+a gap, a misaligned object-relative offset, an observation between copies,
+or a load with another consumer, then the original accesses remain.
+
+The existing 386 machine copy combine is reused for native dword emission.
+Reference: [Intel 80386 Programmer's Reference Manual, MOV](https://www.ardent-tool.com/CPU/docs/Intel/386/manuals/prref386/MOV.htm)
+and [operand-size prefixes](https://pdos.lcs.mit.edu/6.828/2016/readings/i386/s16_02.htm).
+The ISA behavior is used as reference material (rung 3); this is an
+independent extension of the repository's existing code, not an external
+implementation port.
