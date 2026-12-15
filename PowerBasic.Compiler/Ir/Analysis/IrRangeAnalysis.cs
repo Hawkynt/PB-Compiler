@@ -31,8 +31,8 @@ namespace PowerBasic.Compiler.Ir.Analysis;
 ///
 /// <para>
 /// <b>Everything over-approximates.</b> An unknown leaf is its type's whole range, an unmodelled
-/// operation is <see cref="ValueRange.Top"/>, and a value read out of memory is never assumed to be
-/// anything but its type. A consumer may act only when the whole interval qualifies - eliding a trap
+/// operation is <see cref="ValueRange.Top"/>, and a value read out of memory is bounded by its type unless the shared array/descriptor analysis
+/// proves a reaching definition. A consumer may act only when the whole interval qualifies - eliding a trap
 /// that could fire is a silent miscompile, and no answer here is worth that.
 /// </para>
 /// </summary>
@@ -60,6 +60,7 @@ public sealed class IrRangeAnalysis {
   private const int _REFINE_DEPTH = 10;
 
   private readonly IrDominators _dom;
+  private readonly IrArrayFactAnalysis? _arrays;
   private readonly Dictionary<IrValue, ValueRange> _global = new(ReferenceEqualityComparer.Instance);
   /// <summary>Every branch fact, by the value it constrains, with the block where it starts to hold.</summary>
   private readonly Dictionary<IrValue, List<(IrBasicBlock From, IrCmpPred Pred, IrValue Against)>> _facts =
@@ -69,8 +70,9 @@ public sealed class IrRangeAnalysis {
   private readonly Dictionary<IrBasicBlock, (int Enter, int Exit)> _treeOrder = new(ReferenceEqualityComparer.Instance);
   private bool _solved;
 
-  private IrRangeAnalysis(IrDominators dom) {
+  private IrRangeAnalysis(IrDominators dom, IrArrayFactAnalysis? arrays) {
     this._dom = dom;
+    this._arrays = arrays;
     this.CollectFacts();
     this.Solve();
     this._solved = true;
@@ -79,13 +81,13 @@ public sealed class IrRangeAnalysis {
   /// <summary>Builds the analysis for a function with a body; null for a declaration.</summary>
   public static IrRangeAnalysis? Build(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
-    return Build(fn, IrDominators.Build(fn));
+    return new IrAnalysisManager(fn).Get(IrAnalyses.Ranges);
   }
 
   /// <summary>Builds the analysis while reusing an already computed dominator result.</summary>
-  internal static IrRangeAnalysis? Build(IrFunction fn, IrDominators? dominators) {
+  internal static IrRangeAnalysis? Build(IrFunction fn, IrDominators? dominators, IrArrayFactAnalysis? arrays) {
     ArgumentNullException.ThrowIfNull(fn);
-    return fn.Entry is null || dominators is null ? null : new IrRangeAnalysis(dominators);
+    return fn.Entry is null || dominators is null ? null : new IrRangeAnalysis(dominators, arrays);
   }
 
   /// <summary>The dominator tree the refinements were derived from, so a consumer need not rebuild it.</summary>
@@ -251,12 +253,13 @@ public sealed class IrRangeAnalysis {
   /// <summary>One transfer step: what an instruction computes from what its operands are known to be.</summary>
   private ValueRange Evaluate(IrInstruction instruction) => instruction switch {
     IrPhi phi => this.EvaluatePhi(phi),
+    IrLoad load when this._arrays?.StoredValue(load) is { } stored => this.Global(stored),
     IrCmp => new ValueRange(0, 1),
     IrCast cast => this.EvaluateCast(cast),
     IrBinary bin => this.EvaluateBinary(bin, this.Global(bin.Lhs), this.Global(bin.Rhs)),
     IrCall { Callee: IrFunction { IsDeclaration: true, Name: var name } } when RuntimeResult(name) is { } bounded
       => bounded.Meet(ValueRange.OfType(instruction.Type)),
-    // a load, a call, a select over unknowns: nothing beyond the type
+    // an unknown load, a call, a select over unknowns: nothing beyond the type
     _ => ValueRange.OfType(instruction.Type),
   };
 

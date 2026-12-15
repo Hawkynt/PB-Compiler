@@ -33,7 +33,14 @@ public static class IrAnalyses {
   /// <summary>Branch-refined integer range facts derived from SSA and dominance.</summary>
   public static IrAnalysisKey<IrRangeAnalysis?> Ranges { get; } =
     new("ranges", static (function, analyses) =>
-      IrRangeAnalysis.Build(function, analyses.Get(Dominators)));
+      IrRangeAnalysis.Build(function, analyses.Get(Dominators),
+        function.AllInstructions.Any(static instruction => instruction is IrLoad { Type.IsInteger: true })
+          && !function.HasErrorHandler && !function.HasInlineAsm ? analyses.Get(Arrays) : null));
+
+  /// <summary>Reaching array element and descriptor definitions, shared with integer ranges.</summary>
+  public static IrAnalysisKey<IrArrayFactAnalysis> Arrays { get; } =
+    new("array-facts", static (function, analyses) => new IrArrayFactAnalysis(function,
+      analyses.Get(MemorySsa), analyses.Get(PointerIdentity), analyses.Get(Dominators)));
 
   /// <summary>Length and known-byte facts for owned string SSA handles.</summary>
   public static IrAnalysisKey<IrStringFactAnalysis> Strings { get; } =
