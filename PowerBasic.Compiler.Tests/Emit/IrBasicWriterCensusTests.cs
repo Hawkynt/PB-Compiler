@@ -273,6 +273,22 @@ public sealed class IrBasicWriterCensusTests {
     "qbasic/DIFF01.BAS",
     "tb10/DIFF01.BAS",
     "tb11/DIFF01.BAS",
+    // O0150: every new portable word-conditional fixture rendered and rebound in CI.
+    "basica/VECWORD.BAS",
+    "gw/VECWORD.BAS",
+    "pb21/VECWORD.BAS",
+    "pb30/VECWORD.BAS",
+    "pb36/VECWORD.BAS",
+    "pds70/VECWORD.BAS",
+    "pds71/VECWORD.BAS",
+    "qb10/VECWORD.BAS",
+    "qb20/VECWORD.BAS",
+    "qb30/VECWORD.BAS",
+    "qb40/VECWORD.BAS",
+    "qb45/VECWORD.BAS",
+    "qbasic/VECWORD.BAS",
+    "tb10/VECWORD.BAS",
+    "tb11/VECWORD.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,
