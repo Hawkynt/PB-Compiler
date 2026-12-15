@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | ✅ Implemented |
-| **Source** | `Ir/Passes/IpRangeProp.cs`, `Ir/Analysis/IrRangeAnalysis.cs` — entry ranges |
+| **Source** | `Ir/Analysis/IrInterproceduralRangeAnalysis.cs`, `Ir/Passes/IpRangeProp.cs` — entry ranges |
 | **Gate** | `--optimize`, whole-module passes; word narrowing only on the native word target |
 | **Verified by** | `IpRangePropTests`, `IrPassObservableEquivalenceTests`, `tests/diff/O0158.BAS` |
 | **Stage** | Whole-program analysis |
@@ -85,7 +85,8 @@ no GCC (GPL) or LLVM (Apache-2.0 with LLVM exceptions) code is reused.
 - Unmodelled inputs, mismatched call operands, opaque callers and empty
   local answers contribute the whole type range. The existing lattice cannot
   represent every unsigned 64-bit value, so 64-bit parameters are not seeded.
-- Seeded analysis managers exist only during the module pass. They feed
+- The module analysis manager owns the entry snapshot; the function-pass
+  pipeline owns the seeded function caches. They feed
   `RangeCheckElim`, `ConversionRangeCheckElim` and target-gated
   `ProvenIntegerNarrowing`; no fact survives a later call-graph mutation.
   The normal function pipeline then collects dead branches and traps.
