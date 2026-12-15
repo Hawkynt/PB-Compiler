@@ -11,7 +11,6 @@ public static class LookupTableGeneration {
 
   private const int _MAX_DOMAIN = 256;
   private const int _MAX_PARAMETER_BITS = 16;
-  private const int _MIN_BODY_COST = 6;
   private const int _MAX_EVAL_STEPS = 4096;
   private const int _MAX_EVAL_DEPTH = 64;
 
@@ -22,21 +21,24 @@ public static class LookupTableGeneration {
   }
 
   /// <summary>Generates profitable byte lookup tables; returns the number of functions tabled.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, null);
+
+  /// <summary>Generates tables using the specified target profitability policy.</summary>
+  public static int Run(IrModule module, IIrCallCostModel? costModel) {
     ArgumentNullException.ThrowIfNull(module);
+    costModel ??= IrDefaultCallCostModel.Instance;
     var generated = 0;
     foreach (var function in module.Functions.Where(function => !function.IsDeclaration).ToList())
-      if (TryGenerate(module, function))
+      if (TryGenerate(module, function, costModel))
         ++generated;
     return generated;
   }
 
-  private static bool TryGenerate(IrModule module, IrFunction function) {
+  private static bool TryGenerate(IrModule module, IrFunction function, IIrCallCostModel costModel) {
     if (function.Parameters.Count != 1
         || !SupportedInteger(function.Parameters[0].Type)
         || function.Parameters[0].Type.Bits > _MAX_PARAMETER_BITS
         || !function.ReturnType.IsInteger || function.ReturnType.Bits != 8
-        || BodyCost(function) < _MIN_BODY_COST
         || !IsPureGraph(module, function))
       return false;
 
@@ -50,7 +52,8 @@ public static class LookupTableGeneration {
     if (dynamicCalls.Count < 2)
       return false;                                  // static data has to replace repeated runtime work, not a literal call
 
-    if (!TryDomain(function.Parameters[0].Type, dynamicCalls, out var domain))
+    if (!TryDomain(function.Parameters[0].Type, dynamicCalls, out var domain)
+        || !costModel.PreferLookupTable(BodyCost(function), dynamicCalls.Count, domain.Count))
       return false;
 
     var bytes = new byte[domain.Count];
