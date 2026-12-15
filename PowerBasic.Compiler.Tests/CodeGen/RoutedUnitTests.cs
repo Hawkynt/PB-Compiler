@@ -183,6 +183,39 @@ public sealed class RoutedUnitTests {
     });
   }
 
+  [Test]
+  public void EmitExecutable_GivenStatefulUnit_WhenOptimized_ThenNativeStorageRemainsShared() {
+    const string unitSource = """
+      $COMPILE UNIT
+      FUNCTION NextValue%()
+        STATIC n%
+        n% = n% + 1
+        NextValue% = n%
+      END FUNCTION
+      """;
+    const string mainSource = """
+      DECLARE FUNCTION NextValue%()
+      PRINT NextValue%()
+      PRINT NextValue%()
+      END
+      """;
+    var compiler = new CodeGenerator(Bind(unitSource, "STATE.BAS")) { Optimize = true };
+    var unit = compiler.EmitUnit("STATE");
+    Assert.That(compiler.Errors, Is.Empty, string.Join("; ", compiler.Errors));
+    Assert.That(unit.LinkTimeIr, Is.Empty, "private native storage may not be duplicated into the main");
+    var generator = new CodeGenerator(Bind(mainSource, "MAIN.BAS")) { Optimize = true };
+    var exe = generator.EmitExecutable([unit], []);
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(Cpu8086.Run(exe).Output.Trim().Replace("\r\n", "|"), Is.EqualTo("1 | 2"));
+  }
+
+  [Test]
+  public void EmitExecutable_GivenUnreadableSemanticSummary_WhenOptimized_ThenNativeCodeStillLinks() {
+    var unit = CompileUnit(out _);
+    unit.LinkTimeIr = "not an IR summary"u8.ToArray();
+    Assert.That(LinkAndRun(unit), Is.EqualTo("5 | 38 | 42 |HI UNIT!"));
+  }
+
   /// <summary>Every procedure stays exported: routing must not change what the unit offers.</summary>
   [Test]
   public void EmitUnit_GivenTheBackEnd_ThenEveryProcedureIsExported() {
