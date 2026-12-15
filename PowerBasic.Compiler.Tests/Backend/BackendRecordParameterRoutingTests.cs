@@ -81,9 +81,9 @@ public sealed class BackendRecordParameterRoutingTests {
     q.a = 2
     q.b = 3
     q.c = 200
-    DIM result AS INTEGER
-    result = Change(4, q, 7)
-    PRINT result
+    DIM answer AS INTEGER
+    answer = Change(4, q, 7)
+    PRINT answer
     PRINT q.a; q.b; q.c
     Separate q, q
     PRINT q.a; q.b; q.c
@@ -115,7 +115,7 @@ public sealed class BackendRecordParameterRoutingTests {
       TYPE T
         a AS INTEGER
       END TYPE
-      SUB S {{convention}} (BYVAL p AS T)
+      SUB S {convention} (BYVAL p AS T)
         PRINT p.a
       END SUB
       """);
