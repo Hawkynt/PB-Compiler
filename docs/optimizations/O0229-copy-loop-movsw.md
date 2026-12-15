@@ -14,11 +14,30 @@
 is a block move, including the near/far segment dance, with the counter's end
 value preserved.
 
-Not implemented on the IR path; the syntax-level version was retired with the
-direct emitter. `LibraryCallRecognition` turns a counted copy loop into an
-`llvm.memcpy` (`rt_memcpy`, which runs `REP MOVSB`, or `REP MOVSD` plus a byte
-tail on an optimized 386+ target) only when each element is one byte and the
-index steps the byte offset by one, so a 16-bit array copy stays a loop.
+## Requirements (MoSCoW)
+
+- Must: recognize a positive unit-step counted copy of 16-bit integers between
+  distinct compiler-owned arrays, with constant bounds and no additional effects.
+  Prove both byte ranges in bounds, contiguous and free of arithmetic wrap.
+  Preserve the final SSA counter value when it is read after the loop.
+- Must: leave uncertain aliasing, empty/descending loops, bounds checks that
+  cannot be removed, side exits and extra effects unchanged.
+- Should: handle nonzero lower bounds, sign extension and scaled byte GEPs.
+- Could: specialize short copies using the existing scalar memory cost policy.
+- Won't: infer non-overlap for dynamic, absolute or parameter arrays.
+
+Given a provably safe loop, when SPEED optimization recognizes it, then the
+IR contains one nonvolatile `llvm.memcpy` of twice the trip count in bytes,
+with both starting offsets correct. The DOS segmented ABI passes DS/SS-derived
+segments to `rt_memcpy`; optimized pre-386 copies use MOVSW plus any odd byte,
+and 386+ retains the existing wider path. Small copies may scalarize.
+
+Given an unproven range or storage identity, when recognition runs, then
+the original loop remains intact. Given either optimizer mode, execution
+must preserve the destination, untouched elements and the final counter.
+
+Semantic reference: [LLVM memcpy](https://llvm.org/docs/LangRef.html#llvm-memcpy-intrinsic).
+The implementation extends the existing in-tree matcher; no external code is reused.
 
 ## Sample
 
