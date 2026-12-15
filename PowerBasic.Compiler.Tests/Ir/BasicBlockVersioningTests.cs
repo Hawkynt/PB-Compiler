@@ -536,6 +536,42 @@ public sealed class BasicBlockVersioningTests {
     });
   }
 
+  [TestCase(true, false, 1)]
+  [TestCase(false, false, 0)]
+  [TestCase(true, true, 0)]
+  public void Branch_GivenDistinctPointerGuard_ThenOnlyByteDependenceIsDisproved(
+      bool linearAddresses, bool wide, int forwarded) {
+    var p = new IrArgument(IrType.Ptr, 0, "p");
+    var q = new IrArgument(IrType.Ptr, 1, "q");
+    var type = wide ? IrType.I16 : IrType.I8;
+    var fn = new IrFunction("f", type, [p, q]);
+    var entry = fn.CreateBlock("entry");
+    var whenTrue = fn.CreateBlock("when.true");
+    var whenFalse = fn.CreateBlock("when.false");
+    var join = fn.CreateBlock("join");
+    var guard = entry.Append(new IrCmp(IrCmpPred.Ne, p, q));
+    entry.Append(new IrCondBr(guard, whenTrue, whenFalse));
+    whenTrue.Append(new IrBr(join));
+    whenFalse.Append(new IrBr(join));
+    join.Append(new IrStore(new IrConstantInt(type, 10), p));
+    join.Append(new IrStore(new IrConstantInt(type, 20), q));
+    var loaded = join.Append(new IrLoad(type, p));
+    var repeated = join.Append(new IrCmp(IrCmpPred.Eq, q, p));
+    var selected = join.Append(new IrSelect(repeated, new IrConstantInt(type, 30), loaded));
+    join.Append(new IrRet(selected));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(BasicBlockVersioning.Run(fn), Is.EqualTo(1));
+    Assert.That(RedundantMemory.Run(fn, linearAddresses), Is.EqualTo(forwarded));
+    var distinct = fn.Blocks.Single(block => block.Label == "bbv.t.join");
+    var equal = fn.Blocks.Single(block => block.Label == "bbv.f.join");
+    Assert.Multiple(() => {
+      Assert.That(distinct.Instructions.OfType<IrLoad>().Count(), Is.EqualTo(1 - forwarded));
+      Assert.That(equal.Instructions.OfType<IrLoad>().Count(), Is.EqualTo(1));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
   [Test]
   public void Branch_GivenAlignmentGuardAndMemoryAccess_ThenOnlyFlatTargetUsesTheContract() {
     var p = new IrArgument(IrType.Ptr, 0, "p");
