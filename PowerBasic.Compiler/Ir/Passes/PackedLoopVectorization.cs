@@ -141,25 +141,27 @@ public static class PackedLoopVectorization {
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
     var stores = body.Instructions.OfType<IrStore>().ToList();
-    if (stores is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 8 or 16 or 32 } } operation } store]
-        || KernelFor(operation.Op, operation.Type.Bits) is not { } kernel
-        || operation.Lhs is not IrLoad left
+    if (stores is not [var store] || MatchOperation(store.Value) is not { } operation
+        || operation.Left is not IrLoad left || left.IsDeviceRead
+        || !ReferenceEquals(left.Parent, body)
         || body.Instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
       return null;
+    var kernel = operation.Kernel;
     foreach (var instruction in body.Instructions) {
       if (ReferenceEquals(instruction, store) || instruction is IrBr)
         continue;
-      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep))
+      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp or IrSelect))
         return null;
       // nothing computed in the loop may be read after it
       if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, counter)))
         return null;
     }
-    var right = operation.Rhs as IrLoad;
+    var right = operation.Right as IrLoad;
     var arrayRight = right is not null && ReferenceEquals(right.Parent, body);
     if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left)
           && !(arrayRight && ReferenceEquals(load, right)))
-        || left.Type != operation.Type || operation.Rhs.Type != operation.Type)
+        || left.Type != operation.Type || operation.Right.Type != operation.Type
+        || right?.IsDeviceRead == true)
       return null;
     var elementBytes = operation.Type.Bits / 8;
     if (ElementAt(store.Pointer, counter, start, elementBytes) is not { } c
@@ -174,10 +176,10 @@ public static class PackedLoopVectorization {
         return null;
     } else {
       // An SSA value defined before the loop is stable even if the original variable is mutable.
-      if (elementBytes != 2 || operation.Rhs is not (IrConstantInt or IrArgument)
-          && !(operation.Rhs is IrInstruction invariant && ReferenceEquals(invariant.Parent, preheader)))
+      if (elementBytes != 2 || operation.IsSelection || operation.Right is not (IrConstantInt or IrArgument)
+          && !(operation.Right is IrInstruction invariant && ReferenceEquals(invariant.Parent, preheader)))
         return null;
-      scalar = operation.Rhs;
+      scalar = operation.Right;
       kernel += "_scalar";
     }
     // the counter itself may be read after the loop, and nothing else from the header
@@ -185,6 +187,25 @@ public static class PackedLoopVectorization {
       return null;
 
     return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, elementBytes, scalar);
+  }
+
+  private sealed record Operation(IrValue Left, IrValue Right, IrType Type, string Kernel, bool IsSelection = false);
+
+  private static Operation? MatchOperation(IrValue value) {
+    if (value is IrBinary { Type: { IsInteger: true, Bits: 8 or 16 or 32 } } binary
+        && KernelFor(binary.Op, binary.Type.Bits) is { } kernel)
+      return new(binary.Lhs, binary.Rhs, binary.Type, kernel);
+    if (value is not IrSelect { Type: { IsInteger: true, Signed: true, Bits: 16 },
+          Condition: IrCmp compare } select
+        || compare.Pred is not (IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Slt or IrCmpPred.Sle)
+        || compare.Lhs.Type != select.Type || compare.Rhs.Type != select.Type)
+      return null;
+    var forward = ReferenceEquals(select.IfTrue, compare.Lhs) && ReferenceEquals(select.IfFalse, compare.Rhs);
+    var reverse = ReferenceEquals(select.IfTrue, compare.Rhs) && ReferenceEquals(select.IfFalse, compare.Lhs);
+    if (!forward && !reverse)
+      return null;
+    var maximum = forward == (compare.Pred is IrCmpPred.Sgt or IrCmpPred.Sge);
+    return new(compare.Lhs, compare.Rhs, select.Type, maximum ? "rt_packed16_max" : "rt_packed16_min", true);
   }
 
   private sealed record Reduction(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Body,
