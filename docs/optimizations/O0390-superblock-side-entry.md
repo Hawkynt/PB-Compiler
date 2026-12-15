@@ -44,7 +44,11 @@ allocation and value propagation may treat it as straight-line code.
   fixpoint or SIZE/faithful pipelines.
 - **Should:** select a deterministic forward trace using physical order as a
   static preference until production block-edge profiles are available.
-  Prefer the longest legal suffix within the budget.
+  Prefer the longest legal suffix within the budget. Without measured edge
+  frequencies, the production SPEED sweep requires at least two copied
+  blocks and a further side entry into the interior of that suffix. A lone
+  shared block is not evidence of a profitable trace; leave it to O0392.
+  The explicit structural transform can still copy a single block.
 - **Could:** use observed edge weights in future cross-function trace selection.
 - **Won't:** schedule across side exits, speculate effects, or implement a
   general multi-exit SSA updater in this pass.
@@ -57,6 +61,10 @@ other still reaches the original. Given predecessor-specific phi values and
 exit phis, each path receives its own value and the verifier accepts the
 result. Given an unsupported escape, a back edge, an opaque transfer or a
 suffix exceeding the budget, the pass leaves that candidate alone.
+Given a lone shared block (including a reconverged bit-test or shared return),
+when the unprofiled production SPEED sweep runs, then it leaves the block
+shared; given consecutive joins with an interior side entry, it can form
+one private multi-block trace.
 A unique continuation with a single original predecessor can instead merge
 escaping definitions using one phi per escaping value (charged to the budget).
 

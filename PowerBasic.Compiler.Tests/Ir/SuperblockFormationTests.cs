@@ -31,6 +31,20 @@ public sealed class SuperblockFormationTests {
   }
 
   [Test]
+  public void SpeedPolicy_GivenAnIsolatedJoin_ThenItRemainsShared() {
+    var (fn, hot, cold, join, _, _) = Diamond();
+    var blocks = fn.Blocks.ToArray();
+
+    Assert.That(SuperblockFormation.RunForSpeed(fn), Is.Zero);
+    Assert.Multiple(() => {
+      Assert.That(fn.Blocks, Is.EqualTo(blocks));
+      Assert.That(((IrBr)hot.Terminator!).Target, Is.SameAs(join));
+      Assert.That(((IrBr)cold.Terminator!).Target, Is.SameAs(join));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [Test]
   public void Trace_GivenTwoConsecutiveJoins_ThenBothCopiedBlocksHaveSingleEntries() {
     var x = new IrArgument(IrType.I16, 0, "x");
     var fn = new IrFunction("f", IrType.I16, [x]);
@@ -57,7 +71,7 @@ public sealed class SuperblockFormationTests {
     tail.Append(new IrRet(second));
 
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
-    Assert.That(SuperblockFormation.Run(fn), Is.EqualTo(1));
+    Assert.That(SuperblockFormation.RunForSpeed(fn), Is.EqualTo(1));
     var copy = ((IrBr)hot.Terminator!).Target;
     var tailCopy = ((IrBr)copy.Terminator!).Target;
     Assert.Multiple(() => {
