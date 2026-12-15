@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — compiler-owned counted branches and Horspool lookup |
+| **Status** | 🟡 Partial — compiler-owned counted branches, lookup, frame exit, register saves and short copies |
 | **Stage** | Emitter / assembler |
 | **Source** | `CodeGen/TargetCost.cs`, `Runtime/DosRuntime.Targeting.cs`, `Runtime/DosRuntime.Strings2.cs`, `Runtime/DosRuntime.ConstantInstr.cs` |
 | **Verified by** | `MicroOpSelectionTests` |
@@ -58,15 +58,42 @@ entry counts eleven decoded micro-ops versus two for DEC/JNZ.
 - Given literal LOOP or XLAT in inline assembly, when assembling it, then keep
   the requested instruction (including LOOP's flag preservation).
 
-## Other candidates
+## Frame, register-save and copy selection
 
-ENTER/LEAVE and PUSHA/POPA are not emitted as compiler-owned competing forms:
-the frame and live-register saves are already explicit. PUSHA/POPA also have
-stack-layout effects that cannot be removed merely from an instruction count.
-Short constant memory copies already use scalar load/store specialization
-([O0242](O0242-movsd-block-copy.md)); the runtime REP MOVSB tail has a dynamic
-count. Do not unroll an unknown count without a separate profitability and
-legality proof. These wider encoding decisions are not implemented here.
+- A word frame exit has a one-byte LEAVE alternative on 186+; the existing
+  target model conservatively enables it from the 286 tier under SIZE only.
+  SPEED retains explicit MOV SP,BP / POP BP: on P6 both cost three micro-ops
+  but the explicit sequence permits separate scheduling. ENTER with no locals
+  is four bytes versus three for PUSH BP / MOV BP,SP; with locals it is not
+  generally equivalent to the SUB-based prologue (flags and register spills).
+  Keep explicit entry code until these differences are proved unobservable.
+- A balanced save/restore region with no stack-relative access may use
+  PUSHA/POPA under SIZE on 286+. For the six registers saved by fixed-field RSET,
+  P6 PUSHA/POPA cost 18+10 micro-ops versus 6*(3+2)=30, but the compact pair
+  also writes extra stack words. For a smaller live set the explicit pair costs
+  less work; SPEED keeps the existing individual saves to avoid extra memory
+  traffic and fixed stack layout. Do not alter regions with stack-relative
+  accesses or an observable saved-SP slot.
+- Short constant memory copies already use scalar load/store specialization
+  ([O0242](O0242-movsd-block-copy.md), O0339). A P6 scalar copy costs three
+  micro-ops (one load, two store); REP MOVS costs about six per byte for short
+  counts. The existing eight-store SPEED budget corresponds to 24 scalar
+  micro-ops; SIZE retains its four-store cap. Preserve the existing legality
+  checks (nonvolatile, nonoverlapping, constant size and valid pointers).
+  The dynamic REP MOVSB remainder is not a fixed count and stays REP.
+
+### Additional observable behaviour
+
+- Given a real word frame on a 286+ SIZE target, emit LEAVE; for SPEED,
+  an older target or the faithful path retain MOV SP,BP / POP BP. Preserve
+  the return address, BP, SP and flags.
+- Given fixed-field RSET with a balanced register save, select PUSHA/POPA
+  only under SIZE on 286+; the copied and padded bytes stay identical.
+- Given a constant P6 copy, the existing target-aware scalar specialization
+  uses the micro-op budget; the first copy exceeding the budget remains a call.
+- Given a filename base/extension counted loop or shell tail copy whose
+  successors independently overwrite flags, use the same counted-branch
+  selection as REMOVE$.
 
 ## References
 
