@@ -2,8 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
 | **Stage** | Whole-program analysis |
+| **IR** | `Ir/Analysis/IrRecursiveArgumentEvolution.cs` — cached module analysis, consumed by `IrRangeAnalysis` and `RangeCheckElim`; verified by `RecursiveArgumentEvolutionTests` and `BackendDialectDifferentialTests.Run_GivenRecursiveArguments_ThenBothOptimizationModesProduceIdenticalOutput` |
 | **Related** | [O0167](O0167-tail-call-fact-propagation.md), [O0110](O0110-general-induction-variables.md), [O0134](O0134-recurrence-shortening.md) |
 
 ## The idea
@@ -30,24 +31,33 @@ FUNCTION Fact&(BYVAL n%)
 END FUNCTION
 ```
 
-## Today
+## Implementation
 
-`OptPureFold` interprets this call **only when `n%` is a literal**; with a
-variable argument nothing is known about the recursion at all.
+`IrModuleAnalyses.RecursiveArgumentEvolution` reuses the direct-call graph.
+A recurrence is recorded only when every self-call agrees on the corresponding
+parameter update. Dominating conditional edges supply the guard interval;
+the mathematical step must fit the declared type on the entire guarded interval.
 
-## Planned
+For the factorial above, the recursive edge has `n > 1` and step -1. For an
+entry value of 5 there are at most four recursive edges, or five activations.
+With visible literal entries in [1,5], all activations are confined to [1,5].
+If a runtime caller can supply a value below 1, the initial activation is
+included and the analysis does not assume positivity.
 
-`n%` is recognized as decreasing by 1 with a base case at 1, giving a depth bound
-of `n%` and a range of `[1, n%]` for every activation — which lets the checks
-inside the body be dropped and the recursion be converted to a loop.
+`IrRangeAnalysis` uses proven parameter intervals as SSA seeds, so the existing
+comparison-folding and check-elision passes consume the same facts without a
+second check-elimination mechanism. Tail calls continue to be lowered by the
+existing tail-recursion pass; non-tail factorial still needs its frames.
 
-## What it needs
+### Limits
 
-- Matching the recursive call's arguments against the parameters of the current
-  activation, which is a small pattern match once the call graph is available.
-- A **termination** argument for the recurrence (monotone toward the base case),
-  which is also the fact [O0161](O0161-function-summaries.md) wants to record.
-- The wrap check, as everywhere: `n - 1` stops being monotone once it wraps.
+Integer recurrence shapes cover scalar widths through 64 bits; the mathematical
+depth and range proofs are restricted to widths through 32 bits to keep interval
+and depth arithmetic representable. Byte-offset GEP recurrence shapes are
+reported without assuming pointer bounds or address no-wrap. Mutual recursion,
+non-additive evolution, unknown steps, and guards that cannot establish a
+non-wrapping direction do not yield a depth proof. The result is a bound on a
+chain of direct recursive activations, not a proof of total function termination.
 
 ## Specification
 
