@@ -107,7 +107,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("closed-form", (fn, _) => Conservative(() => RecurrenceClosedForm.Run(fn, includeGeometric: optimizeForSpeed)))
     .AddAnalyzedWhen(optimizeForSpeed, "deadloop", (fn, _) => Conservative(() => DeadLoopElimination.Run(fn)))
     .InFunctionPhase(IrMiddleEndPhase.LateScalarCleanup)
-    .AddAnalyzed("ifconv", (fn, _) => Conservative(() => IfConversion.Run(fn)))
+    .AddAnalyzed("ifconv", (fn, _) => Conservative(() =>
+      (optimizeForSpeed ? IfConversion.RunExtremaScans(fn) : 0) + IfConversion.Run(fn)))
     .AddAnalyzed("simplifycfg", (fn, _) => Conservative(() => SimplifyCfg.Run(fn)))
     .AddAnalyzed("tailrec", (fn, _) => Conservative(() => TailRecursion.Run(fn)))
     .AddAnalyzed("console-setters", ConsoleSetterCoalescing.Run)

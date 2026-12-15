@@ -2,7 +2,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
 /// O0334/O0335 — recognizes a counted linear search over a read-only constant integer table. A
-/// strictly sorted unique table becomes a balanced binary-search CFG; any other unique fixed set
+/// strictly sorted unique table becomes a balanced binary-search CFG; any other fixed set
 /// becomes an <see cref="IrSwitch"/>, whose target-specific lowering already includes the perfect-hash
 /// dispatcher. The switch default is the mandatory verification/failure path.
 /// </summary>
@@ -48,7 +48,7 @@ public static class StaticSearchRecognition {
       if (!TryLoadAndKey(comparison, loop.Counter, out var table, out var gep, out var load, out var key)
           || key is IrInstruction { Parent: { } keyBlock } && loop.Region.Contains(keyBlock)
           || table.Bytes is null || table.Count != loop.Trips || !ReadOnly(table)
-          || !TryKeys(table, out var keys) || keys.Length < _MIN_STATIC_KEYS || keys.Distinct().Count() != keys.Length)
+          || !TryKeys(table, out var keys) || keys.Distinct().Count() < _MIN_STATIC_KEYS)
         continue;
 
       var equalMeansFound = comparison.Pred == IrCmpPred.Eq;
@@ -195,8 +195,10 @@ public static class StaticSearchRecognition {
     } else {
       var dispatchKey = DispatchKey(loop.Preheader, search);
       var dispatch = new IrSwitch(dispatchKey, failure);
+      var seen = new HashSet<long>();
       for (var i = 0; i < search.Keys.Length; ++i)
-        dispatch.AddCase(search.Keys[i], Hit(function, search.Result, i));
+        if (seen.Add(search.Keys[i]))
+          dispatch.AddCase(search.Keys[i], Hit(function, search.Result, i));
       loop.Preheader.Terminator!.EraseFromParent();
       loop.Preheader.Append(dispatch);
     }
