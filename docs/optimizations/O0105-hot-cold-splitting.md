@@ -48,3 +48,36 @@ contiguous run.
 - Care with short-form branches: a relocated arm may exceed the ±127-byte range,
   so relaxation must run after the move
   ([O0035](O0035-jump-relaxation.md)).
+
+## Requirements and acceptance
+
+- **Must:** identify a rare arm from a two-successor machine CFG guard using
+  known error/termination or diagnostic runtime calls (not arbitrary user
+  procedure names). A single-entry cold block is moved behind the hot body,
+  keeping the procedure entry, labels, instruction order within each block and
+  CFG successor sets unchanged.
+- **Must:** never introduce a new hot-path jump. If the preceding block falls
+  into the cold arm, the guard must be invertible to fall into its other arm
+  instead. Otherwise leave the layout alone. A cold block must already end in
+  an explicit transfer; never move a block that depends on its old neighbour.
+- **Must:** decline opaque inline assembly and address-taken block operands.
+  Apply the move in optimized x86 machine layout, before branch straightening
+  and assembler jump relaxation; the unoptimized path is unchanged.
+- **Should:** preserve relative order within hot and cold groups, and make
+  repeated late cleanup safe.
+- **Could:** consume O0104's general edge probabilities once available on main.
+- **Won't:** outline a new function or section, invent a profile, or duplicate
+  cold instructions.
+
+Given a conditional guard, a diagnostic arm and a normal continuation, when
+optimized machine layout runs, then the diagnostic follows the normal body and
+both original branch outcomes still reach their original labels. Given an
+implicit fall-through into that arm, the inverse condition must target the
+cold arm and the hot arm must become the fall-through. Given an ambiguous or
+opaque CFG, layout must remain unchanged. Given a diagnostic arm beyond short
+branch range, the assembler must encode a valid long branch.
+
+Reference: [LLVM MachineBlockPlacement](https://www.llvm.org/docs/doxygen/MachineBlockPlacement_8cpp_source.html)
+(Apache-2.0 with LLVM exceptions), consulted for the CFG/probability-based
+layout principle only. This pass uses the existing machine CFG and branch
+cleanup, not upstream implementation code.
