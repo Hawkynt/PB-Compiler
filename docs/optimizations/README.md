@@ -191,7 +191,7 @@ Conventions used on every page:
 | ⬜ | [O0121](O0121-reduction-tree-balancing.md) | Reduction tree balancing |
 | ⬜ | [O0122](O0122-loop-interchange.md) | Loop interchange |
 | ⬜ | [O0123](O0123-loop-distribution.md) | Loop distribution / fission |
-| ⬜ | [O0124](O0124-loop-tiling.md) | Loop tiling |
+| ✅ | [O0124](O0124-loop-tiling.md) | Loop tiling |
 | ⬜ | [O0125](O0125-loop-skewing.md) | Loop skewing |
 | ⬜ | [O0126](O0126-unroll-and-jam.md) | Unroll and jam |
 | ⬜ | [O0127](O0127-loop-interleaving.md) | Loop interleaving |
