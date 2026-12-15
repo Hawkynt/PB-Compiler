@@ -76,10 +76,18 @@ public static class AllocationSinking {
     var readers = new HashSet<IrInstruction>();
     if (!CollectReaders(allocation, free, isArray, readers) || readers.Count == 0)
       return false;
-    // Phi operands are read on incoming edges, not at the phi's position. All of
-    // those edges must remain inside the allocating region as well as its readers.
-    var useBlocks = readers.Select(reader => reader.Parent)
-      .Concat(readers.OfType<IrPhi>().SelectMany(phi => phi.IncomingBlocks)).Distinct().ToArray();
+    // All transitive readers must execute before cleanup. Only the original handle's
+    // uses constrain its SSA definition: a phi reads it on the specific incoming
+    // edge, and its own SSA value can subsequently be read at a mixed join.
+    if (readers.Any(reader => reader.Parent is not { } block || !region.Contains(block)
+                              || ReferenceEquals(block, merge)))
+      return false;
+    var useBlocks = isArray
+      ? readers.Select(reader => reader.Parent).Distinct().ToArray()
+      : readers.Where(reader => reader is not IrPhi && reader.Operands.Contains(allocation))
+        .Select(reader => reader.Parent)
+        .Concat(readers.OfType<IrPhi>().SelectMany(phi => phi.IncomingBlocks
+          .Where(pred => ReferenceEquals(phi.IncomingFrom(pred), allocation)))).Distinct().ToArray();
     if (useBlocks.Length == 0 || useBlocks.Any(block => block is null || !region.Contains(block)
                                                        || ReferenceEquals(block, merge)))
       return false;
@@ -99,7 +107,8 @@ public static class AllocationSinking {
         return true;
       }
       var exits = FindCleanupExits(region, destination, merge, dom);
-      var cleanupBlocks = consumedInput is null && exits.Length == 1 ? exits : [];
+      var cleanupBlocks = consumedInput is null && exits.Length == 1
+        && readers.All(reader => dom.Dominates(destination, reader.Parent!)) ? exits : [];
       Move(source, allocation, free, destination, merge, cleanupBlocks, region, consumedInput);
       return true;
     }
@@ -164,7 +173,8 @@ public static class AllocationSinking {
       if (ReferenceEquals(block, source) || ReferenceEquals(block, merge))
         continue;
       if (!dom.Dominates(destination, block)) {
-        if (!block.Instructions.All(IsTransparent))
+        if (!block.Instructions.All(instruction => IsTransparent(instruction)
+              || (!isArray && readers.Contains(instruction) && IsBorrowedPhiRead(instruction))))
           return false;
       } else if (isArray && block.Instructions.Any(i => !IsTransparent(i) && !readers.Contains(i)))
         return false; // a DOS bump allocation must still be topmost at release
@@ -351,8 +361,7 @@ public static class AllocationSinking {
         if (readers.Add(phi) && !CollectReaders(phi, free, false, readers, borrowedOnly: true))
           return false;
       } else if (IsStringReader(user, value)
-                 && (!borrowedOnly || user is IrCall { Callee: IrFunction { Name:
-                   "rt_str_len_borrow" or "rt_str_char_at_borrow" } })) {
+                 && (!borrowedOnly || IsBorrowedPhiRead(user))) {
         readers.Add(user);
       } else
         return false;
@@ -363,7 +372,12 @@ public static class AllocationSinking {
   private static bool IsStringReader(IrInstruction user, IrValue value)
     => user is IrCall { Callee: IrFunction { IsDeclaration: true } callee } call
       && call.ArgCount > 0 && ReferenceEquals(call.GetOperand(1), value)
-      && callee.Name is "rt_str_dup" or "rt_str_len" or "rt_str_len_borrow" or "rt_str_char_at_borrow";
+      && callee.Name is "rt_str_dup" or "rt_str_len_borrow" or "rt_str_char_at_borrow";
+
+  private static bool IsBorrowedPhiRead(IrInstruction instruction)
+    => instruction is IrCall { Callee: IrFunction { IsDeclaration: true, Name:
+        "rt_str_len_borrow" or "rt_str_char_at_borrow" }, ArgCount: > 0 } call
+      && call.GetOperand(1) is IrPhi;
 
   private static bool IsTransparent(IrInstruction instruction) {
     if (instruction is IrCall { Callee: IrFunction { Name: _FREE, IsDeclaration: true }, ArgCount: 1 } call

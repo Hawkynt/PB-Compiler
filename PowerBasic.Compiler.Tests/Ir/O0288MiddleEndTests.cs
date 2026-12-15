@@ -17,7 +17,7 @@ public sealed class O0288MiddleEndTests {
       new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1),
     ]);
     var free = new IrFunction("rt_str_free", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
-    var length = new IrFunction("rt_str_len", IrType.I32, [new IrArgument(IrType.Ptr, 0)]);
+    var length = new IrFunction("rt_str_len_borrow", IrType.I32, [new IrArgument(IrType.Ptr, 0)]);
     var entry = fn.CreateBlock("entry");
     var rare = fn.CreateBlock("rare");
     var exit = fn.CreateBlock("exit");
@@ -38,7 +38,7 @@ public sealed class O0288MiddleEndTests {
     Assert.That(changed, Is.EqualTo(1));
     Assert.That(entry.Instructions.OfType<IrCall>().Select(CallName), Is.EqualTo(new[] { "rt_str_free" }));
     Assert.That(rare.Instructions.OfType<IrCall>().Select(CallName),
-      Is.EqualTo(new[] { "rt_str_const", "rt_str_len", "rt_str_free" }));
+      Is.EqualTo(new[] { "rt_str_const", "rt_str_len_borrow", "rt_str_free" }));
     Assert.That(exit.Instructions.OfType<IrCall>(), Is.Empty);
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
@@ -67,7 +67,7 @@ public sealed class O0288MiddleEndTests {
     Assert.That(AllocationSinking.Run(fn), Is.EqualTo(1));
     Assert.That(entry.Instructions.OfType<IrCall>(), Is.Empty);
     Assert.That(rare.Instructions.OfType<IrCall>().Select(CallName),
-      Is.EqualTo(new[] { "rt_str_const", "rt_str_len", "rt_str_free" }));
+      Is.EqualTo(new[] { "rt_str_const", "rt_str_len_borrow", "rt_str_free" }));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
@@ -214,7 +214,7 @@ public sealed class O0288MiddleEndTests {
     => new("rt_str_free", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
 
   private static IrFunction StringLength()
-    => new("rt_str_len", IrType.I32, [new IrArgument(IrType.Ptr, 0)]);
+    => new("rt_str_len_borrow", IrType.I32, [new IrArgument(IrType.Ptr, 0)]);
 
   private static string CallName(IrCall call) => ((IrFunction)call.Callee).Name;
 }
