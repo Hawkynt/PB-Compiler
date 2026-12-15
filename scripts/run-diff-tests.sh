@@ -233,6 +233,10 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
 
     # --- genuine oracle: compile AND run inside DOSBox ----------------------
     cp "$t" "build/diff/$label/real/T.BAS"
+    # The shared O0390 fixture uses END for compilers; interpreters must return to DOS.
+    if [ "$name" = O0390 ] && [ -n "$interp" ]; then
+      sed 's/^100 END$/100 SYSTEM/' "$t" > "build/diff/$label/real/T.BAS"
+    fi
     rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE"
     {
       echo "[sdl]"
@@ -269,6 +273,9 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
 
     # --- our compiler: compile on host, run inside DOSBox -------------------
     cp "$t" "build/diff/$label/ours/T.BAS"
+    if [ "$name" = O0390 ] && [ -n "$interp" ]; then
+      sed 's/^100 END$/100 SYSTEM/' "$t" > "build/diff/$label/ours/T.BAS"
+    fi
     rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
     local flags=()
     [ -n "$dialect" ] && flags=(--dialect "$dialect")
@@ -302,6 +309,35 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "FAIL  $label/$name (output differs from genuine $label)"
       { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
       fail=1
+    fi
+
+    # O0390 is SPEED-only. Exercise both explicit optimization modes against the
+    # same genuine oracle output, including file termination and line endings.
+    if [ "$name" = O0390 ]; then
+      local od="build/diff/$label/ours" mode
+      local modeFlags=()
+      for mode in faithful speed; do
+        modeFlags=(--no-optimize)
+        [ "$mode" != speed ] || modeFlags=(--optimize -OZF)
+        rm -f "$od/RESULT.TXT" "$od/T.EXE"
+        if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "${modeFlags[@]}" "$od/T.BAS" -O "$od/T.EXE" > "$od/pbcout.txt" 2>&1; then
+          echo "FAIL  $label/$name ($mode compile)"
+          sed 's/^/      /' "$od/pbcout.txt"
+          fail=1; continue
+        fi
+        if ! run_dosbox "build/diff/$label/ours.conf" "$od" || [ ! -f "$od/RESULT.TXT" ]; then
+          echo "FAIL  $label/$name ($mode execution)"
+          diff_capture_failure "$diagnosticsRoot/$label/$name/$mode" "$od" "build/diff/$label/ours.conf"
+          fail=1; continue
+        fi
+        if cmp -s "build/diff/$label/real/RESULT.TXT" "$od/RESULT.TXT"; then
+          echo "PASS  $label/$name ($mode byte-identical to genuine $label)"
+        else
+          echo "FAIL  $label/$name ($mode output differs from genuine $label)"
+          diff_capture_failure "$diagnosticsRoot/$label/$name/$mode" "$od" "build/diff/$label/ours.conf"
+          fail=1
+        fi
+      done
     fi
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
@@ -368,6 +404,7 @@ for dir in tests/diff/*/; do
   oracle="${!var:-tools/$dialect}"
   dtests=( "$dir"*.BAS "$dir"*.bas )
   [ ${#dtests[@]} -gt 0 ] || continue
+  dtests+=( tests/diff/O0390.BAS )
   if [ -f "$oracle/PBC.EXE" ] \
      || { [ -f "$dir/oracle.conf" ] && [ -d "$oracle" ]; } \
      || { [ -f "$dir/oracle.interpreter" ] && [ -d "$oracle" ] && [ -n "$(ls -A "$oracle" 2>/dev/null)" ]; }; then
