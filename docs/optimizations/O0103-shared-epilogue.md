@@ -2,19 +2,17 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Not implemented on the IR path (every exit gets its own copy of the epilogue; there is no sharing and no per-exit cost choice) |
+| **Status** | ⬜ Planned |
 | **Stage** | x86 back end (emission) |
-| **Source** | None. `Ir/IrLowering.cs` — `ReturnFromFunction` ends each `EXIT` with its own `ret`; `Backend/MachineEmitter.cs` expands every `Ret` in place (`EmitEpilogue`, or `EmitReturn` when the frame is elided) |
+| **Source** | `Backend/MachineEmitter.cs` |
+| **Verifying tests** | `Backend/BackendSharedEpilogueTests.cs`, `Backend/BackendStringLifetimeTests.cs`, `Backend/BackendCrossProcedureTailCallTests.cs` |
 | **Related** | [O0095](O0095-branch-tail-merging.md), [O0102](O0102-return-value-forwarding.md), [O0070](O0070-leaf-frame-elision.md), [O0230](O0230-jump-to-next-removal.md) |
 
 ## The idea
 
-A procedure with several `EXIT SUB`/`EXIT FUNCTION` points either duplicates the
-epilogue at each one, or routes them all through one epilogue with a jump. The
-right answer is *both*, chosen per exit: a block that already falls into the
-epilogue needs no jump, while a distant one should share rather than duplicate.
-
-## Applies to
+A procedure with several `EXIT SUB`/`EXIT FUNCTION` points can route its
+ordinary returns through one stack teardown. The exit whose teardown is
+already adjacent to its body falls straight into it.
 
 ```basic
 SUB Process(BYVAL k%)
@@ -24,43 +22,57 @@ SUB Process(BYVAL k%)
 END SUB
 ```
 
-## Today
-
-Either three copies of the frame teardown, or three jumps to one — including a
-jump from the block physically adjacent to it.
-
-## Planned
-
 ```asm
     cmp     ax, 0000h
-    jl      Epilogue         ; shared
+    jl      Epilogue
     je      Epilogue
     ...                      ; PRINT k%
-Epilogue:                    ; the fall-through path needs no jump at all
+Epilogue:
     mov     sp, bp
     pop     bp
     ret     2
 ```
 
-## Now
+## Requirements
 
-Not implemented on the IR path; the syntax-level version was retired with the
-direct emitter. The lowering ends every `EXIT SUB`/`EXIT FUNCTION`/`EXIT DEF`
-with its own `ret` (after any owned-string release), and `MachineEmitter` expands
-each `Ret` into a full teardown (`MOV SP,BP` / `POP BP` / `RET n`) where it
-stands, so the three-exit `Process` example carries three copies. When the frame
-is elided ([O0070](O0070-leaf-frame-elision.md)) each copy is just `RET n`.
+- **Must** share only the ordinary x86-16 ABI teardown, after selection,
+  register allocation and the final frame-elision decision. Every exit keeps
+  its own result-register preparation and owned-string/FLEX cleanup.
+- **Must** preserve callee cleanup bytes, caller-clean conventions, BP and SP,
+  and all result registers. Tail transfers and module-exit callbacks keep their
+  existing emission. With optimization off, keep all original teardowns.
+- **Must** use a procedure-local label at the last ordinary return for a
+  profitable shared framed teardown. Other ordinary exits jump directly to
+  it, and the anchor emits the teardown without a jump or block reordering.
+- **Must** compare encoding costs: a framed teardown is 4 or 6 bytes, a
+  frameless return is 1 or 3 bytes, a near jump is 3 bytes and a short jump
+  is 2. Prefer duplication on equal cost. For a frameless RET n, a previous
+  return within short-jump range can save a byte; otherwise keep a local RET n.
+- **Should** keep small (at most four bytes) teardowns local under SPEED on
+  prefetch-bound 8086–286 targets, avoiding a taken jump for a marginal size
+  saving. Larger teardowns remain shared.
+- **Could** combine earlier cleanup sequences through general tail merging.
+- **Won't** move blocks, share across procedures, or merge arbitrary cleanup
+  instructions as part of this pass.
 
-The retired emitter used one `_epilogue` label per procedure: every `EXIT` jumped
-to it, the body fell through into it, and a `JMP`-to-next was deleted by
-[O0230](O0230-jump-to-next-removal.md).
+## Observable behaviour
 
-## Still planned
+- Given several framed exits, when optimized, then only the last ordinary
+  exit emits the full teardown and earlier exits jump to that exact location.
+- Given a single exit, a one-byte RET or an unprofitable jump, then the
+  original local return remains. Given optimization disabled, all exits keep
+  their original teardown.
+- Given an early or final return, then the caller observes the same return
+  value, restored BP/SP and output as without optimization; owned resources
+  are released on each path before reaching the teardown.
+- Given a tail transfer or a module-exit callback, then its distinct exit
+  semantics are unchanged.
 
-- **Sharing** the epilogue between exits (the "Planned" listing above).
-- The per-exit **duplicate-vs-share** cost choice. The doc's "the right answer is
-  both, chosen per exit" — duplicating a small teardown at some exits to save the
-  jump on a fetch-bound target, sharing a large (string/FLEX-freeing) one — has no
-  code; every exit duplicates unconditionally. This is coupled to exit-block
-  **placement** ([O0104](O0104-block-placement.md)): choosing *which* exit falls
-  through is the same layout question.
+## Reference
+
+The byte costs are the x86 near/short JMP and RET encodings (Intel 8086 Family
+User's Manual, instruction set reference). GCC documents the general
+tail-merging/cross-jumping transformation in its
+[optimization options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html).
+This pass is an independent implementation using the existing assembler and ABI,
+not a port of external code.
