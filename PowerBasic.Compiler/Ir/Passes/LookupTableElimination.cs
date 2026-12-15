@@ -54,18 +54,27 @@ public static class LookupTableElimination {
     foreach (var global in module.Globals.ToList())
       if (TryEliminate(module, global, costModel))
         ++eliminated;
-    foreach (var function in module.Functions.Where(function => !function.IsDeclaration
-        && !function.HasErrorHandler && !function.HasInlineAsm))
-      foreach (var storage in function.AllInstructions.OfType<IrAlloca>().ToList())
-        if (TryEliminateStorage(storage, storage.Allocated, storage.Count, null, costModel))
-          ++eliminated;
+    foreach (var function in module.Functions)
+      eliminated += RunLocal(function, costModel);
+    return eliminated;
+  }
+
+  /// <summary>Eliminates private frame tables before loop transforms obscure their initializer.</summary>
+  internal static int RunLocal(IrFunction function, IIrArithmeticCostModel? costModel) {
+    if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
+      return 0;
+    var eliminated = 0;
+    foreach (var storage in function.AllInstructions.OfType<IrAlloca>().ToList())
+      if (TryEliminateStorage(storage, storage.Allocated, storage.Count, null, costModel))
+        ++eliminated;
     return eliminated;
   }
 
   private static bool TryEliminate(IrModule module, IrGlobalVariable global, IIrArithmeticCostModel? costModel) {
     if (global.Name.StartsWith(".lut.", StringComparison.Ordinal)
         || global.Name.StartsWith("rt_", StringComparison.Ordinal)
-        || global.FloatingValues is not null || global.Bytes is null && !global.IsZeroInitialized
+        || global.FloatingValues is not null
+        || global.Bytes is null && (!global.IsZeroInitialized || !module.OwnsProcedureAbi)
         || !TryEliminateStorage(global, global.ValueType, global.Count, global.Bytes, costModel))
       return false;
     module.RemoveGlobal(global);
@@ -147,19 +156,19 @@ public static class LookupTableElimination {
 
   // Numeric BASIC arrays lower to byte-offset GEPs; typed GEPs already carry an element index.
   private static bool TryElementIndex(IrGep gep, IrType type, out IrValue index) {
-    index = gep.ByteOffset;
+    index = StripIdentity(gep.ByteOffset);
     if (gep.ElementType is { } element)
       return element.SameStorage(type);
     if (type.Bits == 8)
       return true;
     if (index is IrBinary { Op: IrBinaryOp.Mul, Rhs: IrConstantInt { Value: 2 } } multiply
         && multiply.Type.Bits >= 16) {
-      index = multiply.Lhs;
+      index = StripIdentity(multiply.Lhs);
       return true;
     }
     if (index is IrBinary { Op: IrBinaryOp.Shl, Rhs: IrConstantInt { Value: 1 } } shift
         && shift.Type.Bits >= 16) {
-      index = shift.Lhs;
+      index = StripIdentity(shift.Lhs);
       return true;
     }
     if (index is IrConstantInt literal && literal.Value >= 0 && literal.Value % 2 == 0
@@ -168,6 +177,14 @@ public static class LookupTableElimination {
       return true;
     }
     return false;
+  }
+
+  private static IrValue StripIdentity(IrValue value) {
+    while (value is IrBinary binary && binary.Rhs is IrConstantInt literal
+        && (binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub && literal.IsZero
+          || binary.Op == IrBinaryOp.Mul && literal.Value == 1))
+      value = binary.Lhs;
+    return value;
   }
 
   private static bool TryIndex(IrValue offset, IrLoad load, int count,
@@ -284,14 +301,13 @@ public static class LookupTableElimination {
         || StripWidening(offset) is not IrPhi counter
         || counter.Parent is not { } header || header.Terminator is not IrCondBr branch
         || branch.Condition is not IrCmp { Pred: IrCmpPred.Slt or IrCmpPred.Sle, Rhs: IrConstantInt limit }
-        || limit.Value < 0 || limit.Value > count || counter.Type.Bits is not (16 or 32)
-        || !ReferenceEquals(branch.IfTrue, body) || body.Terminator is not IrBr back
-        || !ReferenceEquals(back.Target, header))
+        || limit.Value < 0 || limit.Value > count || counter.Type.Bits is not (16 or 32))
       return false;
 
     var loop = CountedLoop.Match(function, header);
     if (loop is null || !ReferenceEquals(loop.Counter, counter) || loop.Trips != count
-        || loop.Region.Count != 2 || !loop.RunsItsFullCount(function)
+        || !loop.Region.Contains(body) || !IsStraightLine(loop, branch.IfTrue)
+        || !loop.RunsItsFullCount(function)
         || loop.Preheader.Terminator is not IrBr enter || !ReferenceEquals(enter.Target, header)
         || !loop.TryConstantProgression(out var start, out var step) || !start.IsZero || step.Value != 1)
       return false;
@@ -300,7 +316,8 @@ public static class LookupTableElimination {
     if (accesses.Any(access => access.Load.Parent?.Parent != function
         || !dominators.EdgeDominates(header, loop.Exit, access.Load.Parent!)))
       return false;
-    if (body.Instructions.Any(instruction => instruction != store && instruction is not (IrBinary or IrCast or IrGep or IrBr))
+    if (loop.Region.Where(block => block != header).SelectMany(block => block.Instructions)
+          .Any(instruction => instruction != store && instruction is not (IrBinary or IrCast or IrGep or IrBr))
         || header.Instructions.Any(instruction => instruction != counter && instruction != branch.Condition
           && instruction != branch))
       return false;
@@ -315,10 +332,26 @@ public static class LookupTableElimination {
     return true;
   }
 
+  private static bool IsStraightLine(CountedLoop loop, IrBasicBlock first) {
+    var previous = loop.Header;
+    var block = first;
+    var visited = new HashSet<IrBasicBlock>();
+    while (block != loop.Header) {
+      if (!loop.Region.Contains(block) || !visited.Add(block)
+          || block.Predecessors.Count() != 1 || block.Predecessors.Single() != previous
+          || block.Terminator is not IrBr branch)
+        return false;
+      previous = block;
+      block = branch.Target;
+    }
+    return previous == loop.Latch && visited.Count == loop.Region.Count - 1;
+  }
+
   private static IrValue StripWidening(IrValue value) {
+    value = StripIdentity(value);
     while (value is IrCast { Op: IrCastOp.ZExt or IrCastOp.SExt } cast
         && cast.Type.Bits > cast.Value.Type.Bits)
-      value = cast.Value;
+      value = StripIdentity(cast.Value);
     return value;
   }
 
