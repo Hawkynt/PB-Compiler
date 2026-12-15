@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Passes;
+
 namespace PowerBasic.Compiler.Ir.Analysis;
 
 /// <summary>
@@ -37,6 +39,13 @@ public sealed class IrAlignmentAnalysis {
     var alignment = StructuralAlignment(value, new HashSet<IrValue>(ReferenceEqualityComparer.Instance));
     if (this._dominators is not { } dom)
       return alignment;
+
+    // The full selecting guard may be a conjunction of range and alignment tests.
+    // Access facts carry the additional affine offset proof for this exact pointer.
+    foreach (var instruction in block.Instructions)
+      if (instruction is IrLoad load && ReferenceEquals(load.Pointer, value)
+          || instruction is IrStore store && ReferenceEquals(store.Pointer, value))
+        alignment = Math.Max(alignment, (ulong)LoopVersioningMemoryFacts.AlignmentOf(instruction, dom));
 
     for (var at = dom.ImmediateDominatorOf(block); at is not null; at = dom.ImmediateDominatorOf(at)) {
       if (at.Terminator is IrCondBr branch
