@@ -27,17 +27,17 @@ public static class RedundantMemory {
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(fn, analyses.Function))
       throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
-    var removed = RunCore(fn, analyses.Get(IrAnalyses.PointerIdentity));
+    var removed = RunCore(fn, analyses.Get(IrAnalyses.PointerIdentity), analyses.Get(IrAnalyses.Dominators));
     return removed == 0
       ? IrPassResult.Unchanged
       : IrPassResult.ChangedPreservingSets(removed, IrAnalysisSets.Cfg);
   }
 
-  private static int RunCore(IrFunction fn, IrPointerIdentityAnalysis identities) {
+  private static int RunCore(IrFunction fn, IrPointerIdentityAnalysis identities, IrDominators? dominators) {
     var removed = 0;
     foreach (var block in fn.Blocks) {
-      var stored = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);   // *ptr currently holds
-      var loaded = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);   // a value already read from *ptr
+      var stored = new Dictionary<IrValue, IrInstruction>(ReferenceEqualityComparer.Instance); // last store
+      var loaded = new Dictionary<IrValue, IrInstruction>(ReferenceEqualityComparer.Instance); // last load
 
       foreach (var inst in block.Instructions.ToList()) {
         switch (inst) {
@@ -48,8 +48,8 @@ public static class RedundantMemory {
             if (load.Type.IsMbf)
               break;
             var p = load.Pointer;
-            if (stored.TryGetValue(p, out var sv) && sv.Type.Equals(load.Type)) {
-              load.ReplaceAllUsesWith(sv);
+            if (stored.TryGetValue(p, out var sv) && ValueOf(sv).Type.Equals(load.Type)) {
+              load.ReplaceAllUsesWith(ValueOf(sv));
               load.EraseFromParent();
               ++removed;
             } else if (loaded.TryGetValue(p, out var lv) && lv.Type.Equals(load.Type)) {
@@ -63,10 +63,10 @@ public static class RedundantMemory {
           }
           case IrStore store: {
             var p = store.Pointer;
-            Invalidate(stored, p, store.Value.Type, identities);
-            Invalidate(loaded, p, store.Value.Type, identities);
+            Invalidate(stored, store, identities, dominators);
+            Invalidate(loaded, store, identities, dominators);
             if (!store.Value.Type.IsMbf)
-              stored[p] = store.Value;
+              stored[p] = store;
             break;
           }
           case IrCall:
@@ -79,14 +79,17 @@ public static class RedundantMemory {
     return removed;
   }
 
+  private static IrValue ValueOf(IrInstruction access)
+    => access is IrStore store ? store.Value : access;
+
   private static void Invalidate(
-      Dictionary<IrValue, IrValue> cache,
-      IrValue writtenPointer,
-      IrType writtenType,
-      IrPointerIdentityAnalysis identities) {
+      Dictionary<IrValue, IrInstruction> cache,
+      IrStore store,
+      IrPointerIdentityAnalysis identities,
+      IrDominators? dominators) {
     foreach (var key in cache.Keys.ToList())
-      if (IrAliasAnalysis.MayAlias(
-            key, cache[key].Type, writtenPointer, writtenType, identities))
+      if (IrAliasAnalysis.MayAlias(key, ValueOf(cache[key]).Type, store.Pointer, store.Value.Type, identities)
+          && !LoopVersioningMemoryFacts.AreDisjoint(cache[key], store, dominators))
         cache.Remove(key);
   }
 }
