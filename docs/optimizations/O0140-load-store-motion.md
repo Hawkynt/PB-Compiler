@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — bounded non-speculative RAM motion |
+| **Source** | `Ir/Passes/LoadStoreMotion.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Verified by** | `LoadStoreMotionTests`, `IrPassManagerTests`, `OptimizeSpeedCorpusTests` |
 | **Stage** | Mid-end / scheduler |
 | **Related** | [O0060](O0060-memory-ssa.md), [O0038](O0038-instruction-scheduling.md), [O0173](O0173-speculative-load-hoisting.md) |
 | **Split into** | [O0253](O0253-store-sinking.md) |
