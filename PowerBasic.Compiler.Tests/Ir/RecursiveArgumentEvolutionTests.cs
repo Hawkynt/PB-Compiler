@@ -156,6 +156,17 @@ public sealed class RecursiveArgumentEvolutionTests {
   }
 
   [Test]
+  public void Analyze_GivenFarEntryEscape_ThenLiteralCallsCannotRestrictItsEntryRange() {
+    var (module, fn, n, _, _, _) = Build(5);
+    var caller = module.Functions.Single(function => function.Name == "main").Entry!;
+    var slot = caller.InsertBefore(new IrAlloca(IrType.Ptr), caller.Terminator!);
+    caller.InsertBefore(new IrStore(new IrFarEntry(fn), slot), caller.Terminator!);
+    var facts = new IrModuleAnalysisManager(module).Get(IrModuleAnalyses.RecursiveArgumentEvolution);
+    Assert.That(facts.DepthFor(fn)?.MaxEdges(5), Is.EqualTo(4));
+    Assert.That(facts.RangeFor(n), Is.EqualTo(ValueRange.OfType(n.Type)));
+  }
+
+  [Test]
   public void Analyze_GivenCallGraphInvalidation_ThenEntryFactsAreRecomputed() {
     var (module, fn, n, _, _, _) = Build(5);
     var analyses = new IrModuleAnalysisManager(module);
