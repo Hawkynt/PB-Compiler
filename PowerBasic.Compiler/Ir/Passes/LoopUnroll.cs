@@ -67,7 +67,7 @@ public static class LoopUnroll {
         ++unrolled;
         continue;
       }
-      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime
+      if (runtimeUnrolling && MatchRuntime(fn, header, fpReductionFlags) is { } runtime
           && TryRuntimeUnroll(fn, runtime, fpReductionFlags))
         ++unrolled;
     }
@@ -80,7 +80,7 @@ public static class LoopUnroll {
     IrBasicBlock Preheader, IrBasicBlock Exit, IrPhi Counter,
     IrConstantInt CounterInit, IrConstantInt CounterStep, int Trips);
 
-  /// <summary>A recognized unit-stride loop whose initial trip count is not a compile-time constant.</summary>
+  /// <summary>A recognized unit-stride loop eligible for bounded four-copy unrolling.</summary>
   private sealed record RuntimeLoop(
     IrBasicBlock Header, IReadOnlyList<IrBasicBlock> Body, IrBasicBlock Latch,
     IrBasicBlock Preheader, IrBasicBlock Exit, IReadOnlyList<IrPhi> Phis,
@@ -175,7 +175,7 @@ public static class LoopUnroll {
   /// preserved because both the trip remainder and the counter itself are computed in their original
   /// integer width.
   /// </summary>
-  private static RuntimeLoop? MatchRuntime(IrFunction fn, IrBasicBlock header) {
+  private static RuntimeLoop? MatchRuntime(IrFunction fn, IrBasicBlock header, IrFastMathFlags fpReductionFlags) {
     if (header.Terminator is not IrCondBr branch || branch.Condition is not IrCmp test)
       return null;
 
@@ -240,11 +240,10 @@ public static class LoopUnroll {
     if (!ascending && !descending)
       return null;
 
-    // O0007 owns constant-trip loops. In particular this keeps a long constant loop from quietly
-    // changing policy just because full unrolling declined its code-size budget. The test has to see
-    // through the width casts the lowering wraps literals in - a LONG bound arrives as
-    // `sext i16 100 to i32`, which is every bit as much a compile-time constant as the literal.
-    if (IsCompileTimeConstant(init) && IsCompileTimeConstant(limit))
+    // O0007 normally owns constant-trip loops. O0344 may use the bounded four-copy form for a long
+    // constant loop, but only after proving both the reduction and the complete trip count below.
+    var constantBound = IsCompileTimeConstant(init) && IsCompileTimeConstant(limit);
+    if (constantBound && fpReductionFlags == IrFastMathFlags.None)
       return null;
 
     foreach (var phi in phis)
@@ -262,7 +261,15 @@ public static class LoopUnroll {
     if ((_RUNTIME_FACTOR + 1) * size > _MAX_INSTRUCTIONS)
       return null;
 
-    return new(header, bodyBlocks, latch, preheader, exit, phis, counter, test, init, limit, ascending);
+    var match = new RuntimeLoop(header, bodyBlocks, latch, preheader, exit, phis, counter, test, init, limit, ascending);
+    if (constantBound) {
+      var inside = new HashSet<IrBasicBlock>(bodyBlocks, ReferenceEqualityComparer.Instance) { header };
+      if (FindFpReduction(fn, match, inside, fpReductionFlags) is null
+          || CountedLoop.Match(fn, header) is not { Trips: > _MAX_TRIPS } counted
+          || !counted.RunsItsFullCount(fn))
+        return null;
+    }
+    return match;
   }
 
   /// <summary>Whether the value is a literal, including one the lowering wrapped in width casts.</summary>
