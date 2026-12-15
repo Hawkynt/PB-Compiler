@@ -91,6 +91,40 @@ public sealed class AggregateNestedAddressTests {
     Assert.That(fn.AllInstructions.Contains(backing), Is.True);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenTransitiveOverlapAndSeparateField_WhenScalarized_ThenOnlyIndependentFieldMoves(bool escapes) {
+    var fn = new IrFunction("probe", IrType.I16);
+    var entry = fn.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var backing = entry.Append(new IrAlloca(IrType.I8) { Count = 12 });
+    var middle = builder.Gep(backing, IrBuilder.ConstI32(2));
+    var last = builder.Gep(backing, IrBuilder.ConstI32(5));
+    var separate = builder.Gep(backing, IrBuilder.ConstI32(8));
+    builder.Store(new IrConstantInt(IrType.I32, 7), backing);
+    builder.Store(new IrConstantInt(IrType.I32, 9), middle);
+    builder.Store(new IrConstantInt(IrType.I16, 11), last);
+    builder.Store(new IrConstantInt(IrType.I16, 13), separate);
+    if (escapes) {
+      var observer = new IrFunction("observe", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
+      builder.Call(IrType.Void, observer, middle);
+    }
+    var load = builder.Load(IrType.I16, separate);
+    builder.Ret(load);
+
+    Assert.That(ScalarReplaceAggregates.Run(fn), Is.EqualTo(escapes ? 0 : 1));
+    Assert.Multiple(() => {
+      Assert.That(fn.AllInstructions.Contains(backing), Is.True);
+      Assert.That(fn.AllInstructions.Contains(middle), Is.True);
+      Assert.That(fn.AllInstructions.Contains(last), Is.True);
+      Assert.That(fn.AllInstructions.Contains(separate), Is.EqualTo(escapes));
+      if (!escapes)
+        Assert.That(load.Pointer, Is.TypeOf<IrAlloca>().And.Property("Allocated").EqualTo(IrType.I16));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+      Assert.That(ScalarReplaceAggregates.Run(fn), Is.Zero);
+    });
+  }
+
   [Test]
   public void BlockScalarization_GivenNestedDestinationRead_WhenRun_ThenOnlyThatRegionIsCopied() {
     var fn = new IrFunction("probe", IrType.I16);
