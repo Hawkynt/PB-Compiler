@@ -75,10 +75,10 @@ public static class IrUnitFile {
     if (version is < 2 or > Version)
       throw new InvalidDataException($"IR library version {version}; this compiler reads version {Version}");
     var members = new List<(string, byte[])>();
-    var count = r.ReadInt32();
+    var count = ReadCount(r, 5);
     for (var i = 0; i < count; ++i) {
       var name = r.ReadString();
-      members.Add((name, r.ReadBytes(r.ReadInt32())));
+      members.Add((name, r.ReadBytes(ReadCount(r, 1))));
     }
     return members;
   }
@@ -373,6 +373,14 @@ public static class IrUnitFile {
     }
   }
 
+  // Counts in persisted IR are untrusted; every item occupies at least one byte.
+  private static int ReadCount(BinaryReader reader, int minimumBytes) {
+    var count = reader.ReadInt32();
+    if (count < 0 || count > (reader.BaseStream.Length - reader.BaseStream.Position) / minimumBytes)
+      throw new InvalidDataException($"Impossible IR collection count: {count}.");
+    return count;
+  }
+
   private sealed class UnitReader(BinaryReader r, int version) {
 
     private readonly List<IrGlobalVariable> _globals = [];
@@ -384,16 +392,16 @@ public static class IrUnitFile {
       var effective = (Dialect)r.ReadInt32();
       var module = new IrModule(name, dialect, effective) { AsciiOnly = r.ReadBoolean() };
 
-      var globals = r.ReadInt32();
+      var globals = ReadCount(r, 1);
       for (var i = 0; i < globals; ++i) {
         var globalName = r.ReadString();
         var type = ReadType(r);
         var zero = r.ReadBoolean();
         var count = r.ReadInt32();
-        var bytes = r.ReadBoolean() ? r.ReadBytes(r.ReadInt32()) : null;
+        var bytes = r.ReadBoolean() ? r.ReadBytes(ReadCount(r, 1)) : null;
         double[]? values = null;
         if (r.ReadBoolean()) {
-          values = new double[r.ReadInt32()];
+          values = new double[ReadCount(r, sizeof(double))];
           for (var j = 0; j < values.Length; ++j)
             values[j] = r.ReadDouble();
         }
@@ -402,12 +410,12 @@ public static class IrUnitFile {
         }));
       }
 
-      var functions = r.ReadInt32();
+      var functions = ReadCount(r, 1);
       for (var i = 0; i < functions; ++i) {
         var functionName = r.ReadString();
         var returnType = ReadType(r);
         var parameters = new List<IrArgument>();
-        var count = r.ReadInt32();
+        var count = ReadCount(r, 1);
         for (var j = 0; j < count; ++j)
           parameters.Add(new IrArgument(ReadType(r), j, ReadOptionalString(r)));
         var hasConvention = r.ReadBoolean();
@@ -450,13 +458,13 @@ public static class IrUnitFile {
     private void ReadBody(IrFunction function) {
       this._function = function;
       this._blocks = [];
-      var blocks = r.ReadInt32();
+      var blocks = ReadCount(r, 1);
       for (var i = 0; i < blocks; ++i) {
         var block = function.CreateBlock(r.ReadString());
         block.IsSourceEmptyLoopHeader = version >= 3 && r.ReadBoolean();
         this._blocks.Add(block);
       }
-      var instructions = r.ReadInt32();
+      var instructions = ReadCount(r, 1);
       this._types = new IrType[instructions];
       for (var i = 0; i < instructions; ++i)
         this._types[i] = ReadType(r);
@@ -467,7 +475,9 @@ public static class IrUnitFile {
       var id = 0;
       var phis = new List<(IrPhi Phi, int[] Blocks, IrValue[] Values)>();
       foreach (var block in this._blocks) {
-        var count = r.ReadInt32();
+        var count = ReadCount(r, 1);
+        if (count > instructions - id)
+          throw new InvalidDataException("IR block exceeds declared instruction count.");
         for (var i = 0; i < count; ++i, ++id) {
           var instruction = this.ReadInstruction(id, phis);
           if (instruction is IrPhi phi)
@@ -477,6 +487,8 @@ public static class IrUnitFile {
           this._built[id] = instruction;
         }
       }
+      if (id != instructions)
+        throw new InvalidDataException("IR body does not match declared instruction count.");
       foreach (var (user, operand, target) in this._forward)
         user.SetOperand(operand, this._built[target]!);
       foreach (var (phi, incomingBlocks, values) in phis)
@@ -535,7 +547,7 @@ public static class IrUnitFile {
         case Op.InlineAsm: {
           var text = r.ReadString();
           var routable = r.ReadBoolean();
-          var names = new string[r.ReadInt32()];
+          var names = new string[ReadCount(r, 5)];
           var sizes = new int[names.Length];
           for (var i = 0; i < names.Length; ++i) {
             names[i] = r.ReadString();
@@ -558,7 +570,7 @@ public static class IrUnitFile {
           build = operands => new IrFarPtr(operands[0], operands[1]);
           break;
         case Op.Phi: {
-          phiBlocks = new int[r.ReadInt32()];
+          phiBlocks = new int[ReadCount(r, sizeof(int))];
           for (var i = 0; i < phiBlocks.Length; ++i)
             phiBlocks[i] = r.ReadInt32();
           build = _ => new IrPhi(type);
@@ -588,7 +600,7 @@ public static class IrUnitFile {
         }
         case Op.Switch: {
           var fallback = this._blocks[r.ReadInt32()];
-          var cases = new (long, IrBasicBlock)[r.ReadInt32()];
+          var cases = new (long, IrBasicBlock)[ReadCount(r, sizeof(long) + sizeof(int))];
           for (var i = 0; i < cases.Length; ++i)
             cases[i] = (r.ReadInt64(), this._blocks[r.ReadInt32()]);
           build = operands => {
@@ -600,7 +612,7 @@ public static class IrUnitFile {
           break;
         }
         case Op.IndirectBr: {
-          var targets = new IrBasicBlock[r.ReadInt32()];
+          var targets = new IrBasicBlock[ReadCount(r, sizeof(int))];
           for (var i = 0; i < targets.Length; ++i)
             targets[i] = this._blocks[r.ReadInt32()];
           build = operands => new IrIndirectBr(operands[0], targets);
@@ -615,7 +627,7 @@ public static class IrUnitFile {
 
       var name = ReadOptionalString(r);
       var fastMath = (IrFastMathFlags)r.ReadInt32();
-      var operandCount = r.ReadInt32();
+      var operandCount = ReadCount(r, 1);
       var operands = new IrValue[operandCount];
       var forward = new List<(int Operand, int Target)>();
       for (var i = 0; i < operandCount; ++i) {
