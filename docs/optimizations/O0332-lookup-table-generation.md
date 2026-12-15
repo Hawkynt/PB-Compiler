@@ -155,6 +155,26 @@ O0343's explicitly approximate SPEED transcendental specialization remains indep
 General rounded x87/MBF semantics and arbitrary floating domains are not assumed by
 this pass.
 
+## Rounded IEEE arithmetic on LLVM
+
+**Must:** given an LLVM target using its default floating-point environment and
+the explicit rounded-IEEE policy, when an arithmetic operation's two directed
+binary80 bounds round to the same finite normal binary32 or binary64 pattern
+under round-to-nearest-even, then use that pattern at the operation's declared
+width. This is a proof of correct rounding, including nonterminating binary
+fractions, without assuming that rounding binary80 to a narrower format twice
+is equivalent to rounding directly. If the bounds disagree, preserve the calls.
+Other targets retain the exact-operation policy. Float conversions, exceptional
+values, and binary80 arithmetic keep their existing conservative restrictions.
+
+**BDD:** given a byte domain and a division by three followed by successive
+additions, compare every generated element bit-for-bit with independent
+declared-width IEEE arithmetic. Given the exact-only policy, reject the same
+function. Given division by zero, reject it under either policy.
+
+Reference: [LLVM Language Reference — floating-point environment](https://llvm.org/docs/LangRef.html#floating-point-environment).
+No external implementation code is reused.
+
 ## Observable dialect behavior
 
 **Must:** given a portable integer `DEF FN` with repeated calls over a bounded
@@ -166,7 +186,7 @@ A passing self-differential test is not a substitute for the genuine dialect ora
 
 ## Still planned
 
-- General rounded floating-point functions, wider binary80 result storage, MBF
+- General rounded floating-point functions outside the proven LLVM subset, wider binary80 result storage, MBF
   semantics and finite floating domains beyond direct integer conversions.
 - Enable exact floating tables on additional targets after their routing and
   runtime precision contracts are verified.
