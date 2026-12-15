@@ -53,3 +53,38 @@ loop iteration to compute one bit of information.
   hand-written implementation usually gets it wrong.
 - It overlaps [R0002](R0002-fast-graphics.md)'s planar EGA/VGA work, where the
   hardware layout is *already* bit-planed.
+
+## Implementation contract
+
+- **Must:** only change compiler-owned, zero-initialized INTEGER arrays whose
+  complete visible access set proves 0/-1 values and excludes escaping addresses.
+  An unsupported access or a non-Boolean store keeps the original layout.
+- **Must:** recognize a straight-line counted unit-step loop with one destination
+  store and two Boolean source loads combined by AND, OR or XOR. The destination
+  must not alias either source. Support same-index and adjacent-cell reads.
+- **Must:** pack cells in increasing bit order, 16 cells per word; preserve
+  destination bits outside the loop, carry neighbor bits across word boundaries,
+  and never access a word beyond the allocated packed array. Scalar reads return
+  INTEGER 0 or -1; scalar writes update only their cell.
+- **Must:** leave unproven loops (bounds, side effects, aliasing, opaque code,
+  external storage) untouched and preserve the final FOR counter.
+- **Should:** run only in the optimizing middle end, using ordinary integer IR
+  so no SIMD or new runtime dependency is needed.
+- **Could:** generalize to larger Boolean circuits, 32-bit words and multi-plane
+  integer representations.
+- **Won't:** change externally observable array ABIs or assume arbitrary
+  INTEGER values are Boolean.
+
+### Observable scenarios
+
+Given distinct private Boolean arrays and a counted XOR neighbor loop, when
+optimized, then the arrays use one bit per cell and the loop uses word Boolean
+operations with cross-word carries. The scalar oracle and packed computation
+agree at the first and last cells and across each word boundary.
+
+Given a third stored value, a pointer escape, an in-place neighbor update or
+unproven bounds, when optimized, then the transformation declines.
+
+Reference: Stephen Wolfram, [Bitwise optimizations of cellular automata](https://www.wolframscience.com/nks/notes-2-1--bitwise-optimizations-of-cellular-automata/).
+The word equations follow directly from the bit positions; no external source
+code is reused.
