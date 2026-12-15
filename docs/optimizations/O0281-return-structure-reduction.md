@@ -15,7 +15,7 @@ structure-return buffer. When callers only ever read one or two fields, stores
 to the remaining regions are unnecessary. Once those stores disappear, ordinary
 DCE can also remove the pure computations that existed only to produce them.
 
-Returning the surviving fields in registers is deliberately separate and implemented for small straight-line hidden-buffer producers. That
+Returning the surviving fields in registers is deliberately separate and implemented for small hidden-buffer producers with every transported word written on every returning path. That
 changes the internal ABI and belongs to [O0282](O0282-internal-calling-convention.md).
 O0281 keeps the existing `$sret` convention intact and reduces the work done
 behind it.
@@ -86,7 +86,7 @@ result parameter, but target-neutral IR lowering of those source functions is a
 separate prerequisite before ordinary BASIC source can exercise this pass end to
 end.
 
-Multi-register return of surviving word/LONG regions is performed separately by [O0282](O0282-internal-calling-convention.md) for proven small straight-line producers.
+Multi-register return of surviving word/LONG regions is performed separately by [O0282](O0282-internal-calling-convention.md) for proven small producers with all-path initialization.
 
 ## Reference model
 
