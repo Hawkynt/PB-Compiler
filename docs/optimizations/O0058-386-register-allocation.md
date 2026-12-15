@@ -64,3 +64,41 @@ The hard parts are the ones every real allocator has: **spilling**, the **call
 ABI** (calls clobber AX/BX/CX/DX), **`ON ERROR` re-entry** (a handler must see
 memory, not registers), and **string/FLEX locals** whose handles the epilogue
 must free. Gate conservatively, exactly as the 8086 tier does.
+
+## Requirements and acceptance (issue #429)
+
+- **Must:** Under optimized 386/486 SPEED selection, independent LONG/DWORD
+  loop recurrences may share the existing six physical allocation slots with
+  INTEGER values. A native dword and its word/byte aliases must never overlap
+  another allocated value.
+- **Must:** A recurrence fed by a LONG element loaded from a compiler-owned
+  near array (stack or static/module storage) can keep its arithmetic whole.
+  The element is captured at the original load, not reread at a later use.
+  Unknown pointers, far/device reads and runtime pair results remain on the
+  conservative path.
+- **Must:** Baseline, optimization-off and non-SPEED selection retain word
+  pairs. Pair-only ABI consumers and phi edges preserve both halves; any
+  conversion on a phi edge executes in its predecessor before the copies.
+- **Should:** Prefer register residency over spills where the live set fits;
+  reuse the existing clobber, spill and coalescing machinery.
+- **Could:** Extend native leaves to other independently proven RAM reads.
+- **Won't:** Change the calling convention, widen arbitrary device accesses,
+  or introduce a second allocator. High/low byte packing is tracked separately
+  by [O0243](O0243-byte-register-packing.md).
+
+### Observable behavior
+
+- Given two loop-carried LONG accumulators fed by one near array element,
+  when selected for 386/486 SPEED, then the element is loaded once at dword
+  width and both updates are dword operations (no ADD/ADC pair).
+- Given the same recurrence outside the gate, then its loads and updates
+  remain word pairs.
+- Given a native value entering a word-pair phi, when the edge is lowered,
+  then its bridge and both copies occur before the predecessor terminator.
+- Given an unknown or device address, then no new native load is introduced.
+
+Architecture reference: Intel 80386 Programmer's Reference Manual (1986),
+[section 2.5](https://casys-kaist.github.io/jos/ref/i386/s02_05.htm)
+and section 14.2 (real-address mode operand-size override). The existing
+linear scan, liveness and ABI are reused; no external implementation is
+incorporated.
