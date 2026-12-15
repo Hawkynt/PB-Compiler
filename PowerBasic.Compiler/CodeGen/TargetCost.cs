@@ -173,6 +173,20 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// several cycles, but still an order below its multiply.</summary>
   public int ShiftAddCycles => this.Tier <= CpuTier.I80286 ? 4 : 2;
 
+  /// <summary>Representative scalar ALU cost in the serial estimate; a shift/add pair uses two.</summary>
+  public int ScalarAluCycles => this.ShiftAddCycles / 2;
+
+  /// <summary>Additional serial cost per scalar memory access; no cache misses or alignment assumed.</summary>
+  public int ScalarMemoryAccessCycles => this.PrefetchBound ? 8 : this.Tier == CpuTier.I80386 ? 4 : 2;
+
+  /// <summary>Representative taken transfer cost in the serial estimate (no dynamic prediction).</summary>
+  public int TakenTransferCycles => this.Tier switch {
+    CpuTier.I8086 => 16,
+    CpuTier.I80286 or CpuTier.I80386 => 7,
+    CpuTier.I80486 => 3,
+    _ => 1,
+  };
+
   /// <summary>True when a constant multiplier with <paramref name="setBits"/> one-bits is cheaper as a
   /// shift/add chain than a hardware <c>IMUL</c> on this tier (O0078). The chain emits roughly a shift and an
   /// add per set bit, so it wins where the multiply is expensive (the 8086's ~124-cycle microcoded <c>MUL</c>)
