@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented for the scalar counted-loop unroller |
 | **Stage** | Mid-end policy |
 | **Source** | `CodeGen/TargetCost.cs`, `Ir/Passes/LoopUnroll.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
-| **Verified by** | `TargetCostTests`, `LoopUnrollTests`, `PipelineSoundnessTests` and the differential oracle gate |
+| **Verified by** | `TargetCostTests`, `LoopUnrollTests`, `PipelineSoundnessTests` and `tests/diff/DIFF26.BAS` (differential oracle gate) |
 | **Related** | [O0007](O0007-loop-unrolling.md), [O0063](O0063-duff-unrolling.md), [O0174](O0174-target-cost-models.md) |
 
 ## Requirements

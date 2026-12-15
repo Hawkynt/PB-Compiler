@@ -373,7 +373,10 @@ public sealed class LoopUnrollTests {
     Assert.That(emit.Blocks.Any(b => b.Label.StartsWith($"unroll{factor}.c{factor}.", StringComparison.Ordinal)),
       Is.False);
     Assert.That(IrVerifier.Verify(emit), Is.Empty);
-    Assert.That(Run(IrBasicWriter.Write(module), optimize: false), Is.EqualTo(Run(source, optimize: false)));
+    var expected = Run(source, optimize: false);
+    Assert.That(Run(IrBasicWriter.Write(module), optimize: false), Is.EqualTo(expected));
+    if (tier == CpuTier.I8086)
+      Assert.That(Run("$OPTIMIZE SPEED\n" + source), Is.EqualTo(expected));
   }
 
   [TestCase(CpuTier.I8086, 2)]
