@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -295,7 +295,7 @@ Conventions used on every page:
 | ✅ | [O0220](O0220-divide-guard-elimination.md) | Divide-by-zero guard elimination |
 | ✅ | [O0221](O0221-operation-narrowing.md) | 32-bit operation narrowing |
 | 🟡 | [O0222](O0222-identity-operation-removal.md) | Fact-proven identity removal |
-| 🟡 | [O0223](O0223-constant-result-folding.md) | Fact-proven constant result |
+| ✅ | [O0223](O0223-constant-result-folding.md) | Fact-proven constant result |
 | ✅ | [O0224](O0224-bounded-multiply-off-fpu.md) | Bounded multiply stays off the FPU |
 | ✅ | [O0225](O0225-ssa-construction.md) | SSA construction (CFG, dominators, phi placement) |
 | ✅ | [O0226](O0226-proven-constant-reads.md) | Cross-block proven-constant reads |
