@@ -19,13 +19,11 @@ public sealed class SwarPackedArithmeticExecutionTests {
   public void Execute_GivenHighBitsAndOddTail_ThenEveryByteMatchesScalar(string cpu, string expression, string kernel) {
     var packed = Compile(Program(cpu, "SPEED", expression));
     var scalar = Compile(Program(cpu, "OFF", expression));
-    Assert.Multiple(() => {
-      Assert.That(Calls(packed.Generator), Does.Contain("rt_packed8_" + kernel),
-        "the optimized program must exercise the packed kernel");
-      Assert.That(Calls(scalar.Generator), Does.Not.Contain("rt_packed8_" + kernel));
-      Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(packed.Image)),
-        Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.Run(scalar.Image))));
-    });
+    Assert.That(Calls(packed.Generator), Does.Contain("rt_packed8_" + kernel),
+      "the optimized program must exercise the packed kernel");
+    Assert.That(Calls(scalar.Generator), Does.Not.Contain("rt_packed8_" + kernel));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(packed.Image)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.Run(scalar.Image))));
   }
 
   private static string[] Calls(CodeGenerator generator) => generator.BackendModuleForTesting!.Functions

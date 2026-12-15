@@ -6,7 +6,7 @@
 | **Stage** | IR middle end + DOS runtime |
 | **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Ir/Passes/PackedLoopVectorization.Swar.cs`, `Runtime/DosRuntime.Swar.cs`, `Backend/RuntimeAbi.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED`, at least eight byte iterations |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/SwarPackedArithmeticTests.cs`, `PowerBasic.Compiler.Tests/CodeGen/SwarPackedArithmeticExecutionTests.cs` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/SwarPackedArithmeticTests.cs`, `PowerBasic.Compiler.Tests/CodeGen/SwarPackedArithmeticExecutionTests.cs`, `PowerBasic.Compiler.Tests/Runtime/SwarRuntimeTests.cs` |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0137](O0137-load-widening.md), [O0154](O0154-swar-search.md) |
 
 ## The idea

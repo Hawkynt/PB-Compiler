@@ -884,6 +884,14 @@ public sealed partial class Cpu8086 {
       }
       return;
     }
+    if (opcode <= 0x3D && (opcode & 7) == 5 && repeat == 0) { // ALU EAX,imm32
+      var operation = opcode >> 3;
+      var immediate = this.FetchWord() | ((uint)this.FetchWord() << 16);
+      var result = this.Alu32(operation, this.Reg32(_AX), immediate);
+      if (operation != 7)
+        this.SetReg32(_AX, result);
+      return;
+    }
     if (opcode is 0x81 or 0x83 && repeat == 0) {       // ALU r/m32,imm32/sign-extended imm8
       var (mode, operation, address) = this.ModRm();
       var immediate = opcode == 0x83
