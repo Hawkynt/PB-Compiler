@@ -1,6 +1,9 @@
+using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -20,6 +23,47 @@ public sealed class StaticDispatchOptimizationTests {
       Assert.That(HasCycle(fn), Is.False, "the search loop should have become an acyclic decision tree");
       Assert.That(IrVerifier.Verify(fn), Is.Empty);
     });
+  }
+
+  [Test]
+  public void NativeTree_GivenSignedKeys_ThenEmittedCodeAgreesWithLinearSearch() {
+    short[] keys = [-32768, -1000, -10, -1, 0, 10, 1000, 32767];
+    var data = keys.SelectMany(key => new byte[] { unchecked((byte)key), unchecked((byte)(key >> 8)) }).ToArray();
+    var module = new IrModule("native-search");
+    var fn = BuildSearch(module, "search", IrType.I16, IrType.I16, data);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(IrMachinePipeline.TryLowerFunction(fn, new SelectionTarget(Optimize: true),
+      out var machine, out var error), Is.True, error);
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(fn, out var layout, out error), Is.True, error);
+
+    var asm = new Assembler();
+    var search = asm.DefineLabel("search");
+    var fail = asm.DefineLabel("fail");
+    asm.Mov(Reg.SP, (Imm)0x4000);
+    foreach (var key in keys.SelectMany(key => new[] { (int)key - 1, key, key + 1 })
+        .Where(key => key is >= short.MinValue and <= short.MaxValue).Distinct()) {
+      var expected = Array.IndexOf(keys, (short)key);
+      asm.Mov(Reg.AX, (Imm)key);
+      asm.Push(Reg.AX);
+      asm.Call(search);
+      asm.Cmp(Reg.AX, (Imm)expected);
+      asm.J(Condition.NotEqual, fail);
+      asm.Cmp(Reg.SP, (Imm)0x4000);
+      asm.J(Condition.NotEqual, fail);
+    }
+    asm.Mov(Reg.AX, (Imm)0x4C00);
+    asm.Int(0x21);
+    asm.MarkLabel(fail);
+    asm.Mov(Reg.AX, (Imm)0x4C01);
+    asm.Int(0x21);
+    asm.MarkLabel(search);
+    MachineEmitter.EmitFunction(asm, machine!.Function, machine.Allocation,
+      layout.ParameterOffsets, layout.ParameterBytes, allowFrameElision: true);
+
+    Assert.That(Cpu8086.Run(asm.ToArray()).ExitCode, Is.Zero,
+      "all hits and neighboring misses must agree with the linear oracle, without leaking stack space");
   }
 
   [TestCase(CpuTier.I8086, CostObjective.Speed, 0)]
