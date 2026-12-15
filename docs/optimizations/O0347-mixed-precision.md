@@ -34,13 +34,56 @@ rewrite; division also avoids the exceptional zero-divisor cases. Because the
 accepted subset is bit-result preserving for ordinary IEEE values, it belongs in
 normal optimization and does not require `$OPTIMIZE SPEED`.
 
+## Requirements (MoSCoW)
+
+- **Must:** preserve each observable IEEE result bit-for-bit, including signed
+  zero, with ordinary optimization; the admissible error budget is zero.
+- **Must:** propagate exactness through bounded dyadic expression trees and
+  narrow eligible binary64 to binary32 and binary80 to binary64 operations.
+  Keep the original result type at every external use by exact widening.
+- **Must:** decline a node unless its operands and its result are proven
+  representable at the narrower precision; do not assume cancellation of
+  rounding errors or infer exactness from an interval alone.
+- **Should:** use integer range facts and exact dyadic constants; support
+  addition, subtraction, multiplication and division by a constant power of two.
+- **Won't:** introduce an approximate error tolerance, change evaluation order,
+  narrow arbitrary division, calls, loads, phis or unknown floating inputs, or
+  change MBF storage or error-handler/inline-assembly functions.
+
+## Expression proof
+
+A value fact is a non-negative integer bound B and a binary exponent E:
+the value is an integer multiple of 2^E with absolute value at most B * 2^E.
+Integer conversions seed the fact from their integer range (or type bounds);
+finite constants seed it from their exact binary representation. For addition
+and subtraction, align the two exponents and add absolute coefficient bounds.
+Multiplication multiplies bounds and adds exponents. Division by an exact
+nonzero power of two shifts the exponent. Exact widening retains the fact.
+
+The fact fits a format with p significand bits if B <= 2^p, E is not below
+its minimum subnormal exponent, and the bound's leading bit is within its
+maximum exponent. This is sufficient, not necessary: every integer coefficient
+in that interval is exactly representable. Zero has no exponent restriction.
+Every intermediate must fit its declared format as well as the candidate
+narrow format. Rewriting an operation does not move it across a rounding
+boundary, and preserving the operator and its operand signs preserves signed
+zero. A failed proof leaves the original operation untouched. The proof uses
+integer arithmetic, not host floating-point estimates.
+
+Given a bounded integer-derived expression with exactly representable dyadic
+intermediates, when the pass runs, then eligible wide arithmetic is replaced by
+narrow arithmetic and exact widening for the original consumers. Given an
+intermediate outside the precision budget, unknown floating input, or a
+non-power-of-two divisor, when it runs, then that operation retains its width.
+Given an EXT expression satisfying the binary64 proof, when it runs, then its
+arithmetic uses DOUBLE without changing the externally visible EXT value.
+
 ## Deliberate boundary
 
-This does **not** narrow arbitrary expression trees. Once a rounded intermediate
-feeds another operation, changing its precision changes the next operation's
-input and the one-operation double-rounding result no longer proves the whole tree
-equivalent. Accumulators, chained operations and arbitrary `DOUBLE -> SINGLE`
-demotion therefore still need propagated error/exactness analysis.
+The single-operation theorem does **not** justify narrowing arbitrary expression
+trees. The separate zero-error proof above must establish each intermediate;
+accumulators with unknown loop-carried values and nonzero error budgets remain
+outside the accepted domain.
 
 The same theorem does not justify `DOUBLE` arithmetic through x87 `EXT`: binary80
 has 64 significand bits, far short of the roughly twice-binary64 precision needed
