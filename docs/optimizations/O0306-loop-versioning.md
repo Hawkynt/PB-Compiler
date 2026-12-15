@@ -29,7 +29,7 @@ optimized and unoptimized loop versions.
 - **Must:** require nonzero step and a conservative no-wrap termination bound; preserve SSA exit values and observable errors.
 - **Must:** use half-open disjoint byte ranges and alignment predicates for supported near-pointer accesses. Only the fast clone receives memory facts.
 - **Must:** expose guarded memory facts to the existing memory and alignment analyses only within the proven loop body and while the selecting edge dominates the access. Both alias facts must belong to the same guard scope. A header can execute once after the last body iteration, so header accesses never inherit the body's range proof.
-- **Must:** specialize canonical alignment comparisons in the fast body when the guarded access proves their outcome; leave the fallback untouched.
+- **Must:** specialize canonical alignment comparisons in the fast body when the guarded access proves their outcome; leave the fallback untouched. An alignment-only loop does not need a second pointer or a write to qualify, and an alignment-only guard does not establish no-alias facts.
 - **Should:** accept affine subscripts and non-unit or runtime signed strides when their guard is representable.
 - **Could:** refine conservative endpoint or duplication budgets in a later optimization.
 - **Won't:** speculate through error handlers, inline assembly, unsupported types or CFGs, or unproved checks.
@@ -42,6 +42,7 @@ optimized and unoptimized loop versions.
 - Given safe signed affine arithmetic, when the single preheader guard succeeds, then the generated checks may be removed from the clone and the original loop remains checked.
 - Given overlapping or misaligned near-pointer ranges, when the preheader guard fails, then execution uses the original loop without fast-path memory facts.
 - Given a repeated load separated by a store to a different guarded root, when redundant-memory elimination runs, then only the fast copy may forward the load. Alignment analysis must likewise distinguish the fast access from its fallback, and a canonical alignment comparison must fold only in the fast body.
+- Given a loop with only one pointer root and a removable alignment comparison, when versioned, then the aligned clone has no alias group and the unaligned fallback retains the comparison.
 - Given a memory access in the loop header, when the final header test can execute outside the body interval, then no guarded memory fact is attached to that access.
 - Given unsupported or statically impossible guards, when the pass runs, then it declines without cloning.
 
