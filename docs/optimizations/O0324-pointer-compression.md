@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — same-region pointer-array compression implemented |
+| **Status** | ✅ Implemented for private, proven same-region IR pointer storage |
 | **Stage** | Whole-program data layout |
-| **IR** | 🟡 `Ir/Passes/DataLayoutTransforms.cs` — when an explicit target pointer width is greater than 16 bits, a private pointer array whose non-null values are all typed GEPs into one proven region is stored as `u16` encoded indices (`0` = null, `index + 1` = pointer) and reconstructed on load |
+| **IR** | ✅ `Ir/Passes/DataLayoutTransforms.cs` — compresses private typed pointer arrays and exact packed pointer fields with bounded region provenance; zero represents null and other values encode `index + 1` |
+| **Verified by** | `PointerCompressionTests`, `PointerFieldCompressionTests`, `DataLayoutTransformsTests`, `CBackendTests.Emit_GivenPrivatePointerField_ThenDereferenceAndNullMatchOracle` |
 | **Related** | [O0323](O0323-structure-packing-by-range.md), [O0057](O0057-storage-narrowing.md), [docs/FORMATS.md](../FORMATS.md) |
 
 ## The idea
@@ -39,7 +40,11 @@ END TYPE
 The IR array encoding reserves zero for null and stores a non-null element index
 as `index + 1`. This is slightly more arithmetic than reserving `65535`, but it
 preserves the language/runtime invariant that zero-initialized pointer storage is
-null. The largest compressible region index is therefore `65534`.
+null. The largest compressible region index is therefore `65534`. Byte GEPs encode a byte displacement; typed GEPs encode an element index, retaining the scale at reconstruction.
+
+For packed byte buffers, the pass uses the actual pointer type on memory instructions, not a guessed source field type. Every reachable storage use must be classified. It recovers exact, non-overlapping fields from constant or affine byte offsets, proves each address and remapped address in bounds, and rebuilds the record at the smaller stride. A mixed or unproven pointer field makes the whole record decline. A region allocation must dominate every reconstructed load.
+
+The production DOS path has near pointers and does not supply wider target layout facts; the optimization is not active there. Source UDT pointer fields outside the IR lowering subset retain their existing direct-backend behavior. Wider-target source lowering and dialect-wide oracle verification remain separate from the IR transformation.
 
 ## Requirements
 
