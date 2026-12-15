@@ -48,10 +48,10 @@ public sealed class GatherSelectionTests {
     var fn = module.FindFunction("main")!;
     Assert.That(PackedLoopVectorization.RunGather(fn), Is.EqualTo(1));
     Assert.Multiple(() => {
-      Assert.That(fn.AllInstructions.OfType<IrCall>().Single().Args[3],
+      Assert.That(fn.AllInstructions.OfType<IrCall>().Single().Args.ElementAt(3),
         Is.TypeOf<IrConstantInt>().With.Property("Value").EqualTo(259L));
-      Assert.That(fn.AllInstructions.OfType<IrStore>().Single().Value,
-        Is.TypeOf<IrCast>().With.Property("Value").TypeOf<IrConstantInt>());
+      Assert.That(((IrCast)fn.AllInstructions.OfType<IrStore>().Single().Value).Value,
+        Is.TypeOf<IrConstantInt>().With.Property("Value").EqualTo(259L));
       Assert.That(IrVerifier.Verify(module), Is.Empty);
     });
   }
