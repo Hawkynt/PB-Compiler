@@ -1,6 +1,5 @@
 ' O0124: transpose a rectangle larger than the 486 L1, with partial edge tiles.
-$CPU 80486
-$OPTIMIZE SPEED
+' Keep this fixture in the PB 3.5 grammar for the genuine compiler oracle.
 DIM a%(0 TO 64, 0 TO 66)
 DIM b%(0 TO 66, 0 TO 64)
 DIM i%, j%, bad%
