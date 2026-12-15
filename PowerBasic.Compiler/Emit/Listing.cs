@@ -50,6 +50,13 @@ public static class Listing {
       }
     text.AppendLine();
 
+    if (info.Fragments is { Count: > 0 }) {
+      text.AppendLine("Basic blocks (offset, length, unit:procedure#block)");
+      foreach (var fragment in info.Fragments.OrderBy(fragment => fragment.Offset))
+        text.AppendLine($"  {fragment.Offset:X4}  {fragment.Length:X4}  {fragment.Unit}:{fragment.Function}#{fragment.BlockId}");
+      text.AppendLine();
+    }
+
     // bound runtime labels (the program's runtime surface)
     text.AppendLine("Runtime");
     if (info.RuntimeLabels.Count == 0)
