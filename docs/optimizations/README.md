@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 175 | 84 | 151 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **187** | **85** | **152** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -138,7 +138,7 @@ Conventions used on every page:
 | 🟡 | [O0068](O0068-array-zero-fill-elision.md) | Array zero-fill elision |
 | ⬜ | [O0069](O0069-dead-parameter-elimination.md) | Dead parameters & call-shape cloning |
 | 🟡 | [O0070](O0070-leaf-frame-elision.md) | Leaf-frame elision |
-| ⬜ | [O0071](O0071-segment-register-allocation.md) | Segment-register allocation |
+| 🟡 | [O0071](O0071-segment-register-allocation.md) | Segment-register allocation |
 | ⬜ | [O0072](O0072-register-reassignment.md) | Register reassignment |
 | ⬜ | [O0073](O0073-algorithmic-idiom-catalog.md) | Wider idiom catalog |
 | ⬜ | [O0074](O0074-wider-vectorization.md) | Wider auto-vectorization |

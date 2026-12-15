@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | 🟡 Partial — call-free machine blocks and string self-append fast paths |
 | **Stage** | Emitter |
+| **Source** | [MachineEmitter.cs](../../PowerBasic.Compiler/Backend/MachineEmitter.cs), [Assembler.Schedule.cs](../../PowerBasic.Compiler/Asm/Assembler.Schedule.cs), [DosRuntime.Strings.cs](../../PowerBasic.Compiler/Runtime/DosRuntime.Strings.cs) |
+| **Tests** | [SegmentRegisterAllocationTests](../../PowerBasic.Compiler.Tests/Backend/SegmentRegisterAllocationTests.cs) |
 | **Related** | [O0005](O0005-register-residency.md), [O0015](O0015-udt-zero-cost.md), [R0003](R0003-string-engine.md) |
 
 ## The idea
@@ -25,7 +27,7 @@ a$ = a$ + "x"
 a$ = a$ + b$
 ```
 
-## Today
+## Without optimization
 
 Each string operation reloads the heap segment before its `REP MOVSB`:
 
@@ -38,7 +40,7 @@ Each string operation reloads the heap segment before its `REP MOVSB`:
     rep     movsb
 ```
 
-## Planned
+## Target shape across string statements
 
 ```asm
     mov     ax, [rt_strseg]
@@ -100,3 +102,33 @@ DEF SEG runtime calls retain their own segment setup.
 Reference: Intel 8086 Family User's Manual (October 1979), segment registers,
 MOV and string instructions. This is an original implementation based on the
 existing machine operand/effect model, not a port of external code.
+
+## Implemented
+
+In the optimized x86-16 emitter, two accesses to the array heap within a
+machine block now need only one setup:
+
+```asm
+    mov     es, [rt_arrseg]
+    mov     ax, es:[si]
+    mov     es:[si+2], ax
+    mov     dx, es:[si+4]
+```
+
+The same rule applies to far addresses with a segment held in an unchanged
+general register. With optimization disabled, each access still emits its
+own segment load. The literal and variable string self-append routines also
+hold ES between copying the bytes and updating the heap block header;
+caller ES is saved and restored once on those paths.
+
+## Still planned
+
+- Pin the string heap across separate BASIC string runtime calls. The runtime
+  currently saves/restores ES at its public entries. A dedicated internal
+  calling convention and an error-exit restoration proof are needed before
+  those calls may share a residency window; the existing ABI is unchanged.
+- Extend residency to hand-written graphics and DEF SEG runtime loops where
+  the required segment can be proved across their internal control flow.
+- Verify byte-identical observable output against the genuine dialect oracles
+  in both optimizer modes. The regression fixture also compares both builds
+  through the in-tree 8086 execution model.
