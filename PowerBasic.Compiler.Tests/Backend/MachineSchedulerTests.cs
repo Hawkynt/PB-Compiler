@@ -138,4 +138,26 @@ public sealed class MachineSchedulerTests {
     Assert.That(fn.Blocks[0].Instructions, Is.EqualTo(new[] { lea, arrayStore, setSi, setCx, call }),
       "virtual work must not enter a physical-register ABI setup window before allocation");
   }
+
+  [Test]
+  public void Schedule_Given386SpeedAndExcessLoads_ThenPartiallyHoistsWithinTheRegisterFile() {
+    var accumulator = MReg.Virtual(0);
+    var instructions = new List<MInstr> { LoadVirtual(accumulator, 0) };
+    for (var step = 1; step <= 8; ++step) {
+      instructions.Add(LoadVirtual(MReg.Virtual(step), 2 * step));
+      instructions.Add(AccumulateVirtual(accumulator, MReg.Virtual(step)));
+    }
+    var fn = OneBlock([.. instructions]);
+    fn.VirtualRegisterCount = 9;
+
+    MachineScheduler.Schedule(fn, new SelectionTarget(Optimize: true, OptimizeSpeed: true, CpuLevel: 386));
+
+    var ops = fn.Blocks[0].Instructions;
+    Assert.That(ops, Is.Not.EqualTo(instructions), "a useful partial hoist must survive");
+    Assert.That(ops.Take(6).Select(i => i.Opcode), Is.All.EqualTo(MOpcode.Mov));
+    Assert.That(ops[6].Opcode, Is.EqualTo(MOpcode.Add), "consume a value before issuing another load");
+    Assert.That(LivenessAnalysis.Analyze(fn).LiveAt.Max(live => live.Count), Is.LessThanOrEqualTo(6));
+    Assert.That(LinearScanAllocator.Allocate(fn), Is.Not.Null);
+    Assert.That(fn.StackSlots, Is.Empty, "scheduling must not create spills");
+  }
 }
