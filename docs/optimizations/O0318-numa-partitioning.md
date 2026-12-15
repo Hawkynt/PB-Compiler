@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned — hosted C/LLVM only, via O0311 |
+| **Status** | ✅ Implemented — conservative hosted C/LLVM slice, via O0311 |
 | **Stage** | Runtime + mid-end |
 | **Source** | `Ir/Analysis/IrLoopDependenceAnalysis.cs`, `Ir/Passes/ParallelLoopVersioning.cs`, `runtime/pbc_parallel.c` |
 | **Tests** | `ParallelLoopVersioningTests`, `CBackendTests` |
@@ -30,7 +30,7 @@ outlined helper, opt-in and sequential version; DOS never invokes it.
   touch previously unallocated pages under the host's local allocation policy.
   Never zero, migrate or otherwise modify existing storage outside the callback.
 - **Must:** fall back to ordinary O0311 scheduling on unsupported hosts,
-  disabled affinity, incompatible alignment, insufficient pages or allocation
+  disabled affinity, incompatible alignment, insufficient pages, more than 65,536 pages or allocation
   failure. Without OpenMP the sequential version remains selected.
 - **Should:** use OpenMP's affinity policy and Linux's page-location query
   without a new link-time dependency. Locality is advisory, not a guarantee
