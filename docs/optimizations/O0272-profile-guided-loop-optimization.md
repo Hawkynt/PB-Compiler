@@ -75,8 +75,14 @@ populations.
   remain unchanged except for the power-of-two remainder mask.
 - **Must:** preserve program semantics with inaccurate profiles, including zero,
   short and long actual trips. Runtime unrolling remains SPEED-only in production.
-- **Should:** select a scalar/large-loop version for genuinely bimodal distributions
-  and feed trip distributions into vector-width and loop alignment decisions.
+- **Must:** when no single unroll factor is profitable, recognize two separated
+  populations: at least 20% each below a candidate factor and at or above four
+  times that factor, with at least 90% combined coverage. In SPEED mode, select
+  the largest factor fitting the budget including an additional scalar copy.
+  Use the original entry comparison and unsigned runtime distance to select the
+  scalar loop for counts below the factor, otherwise the existing remainder
+  prologue and grouped loop. Both paths merge all loop-carried values.
+- **Should:** feed trip distributions into vector-width and loop alignment decisions.
 - **Could:** refine thresholds using target cost measurements.
 - **Won't (in this slice):** invent a native runtime profile producer or a new SIMD
   kernel ABI; these depend on O0268 and the target vector-tail infrastructure.
@@ -96,6 +102,8 @@ a histogram whose total cannot fit in 64 bits is ignored by policy.
   selected factor reflects the observed population and the actual loop result
   is unchanged even when its actual bound differs.
 - Given predominantly zero/one trips, then no runtime-unrolled body is emitted.
+- Given separated short and long populations, then runtime dispatch selects a scalar
+  or grouped version; stale profiles still preserve the source result.
 - Given missing observations or fewer than 32 samples, then static policy remains.
 
 ## Remaining work
