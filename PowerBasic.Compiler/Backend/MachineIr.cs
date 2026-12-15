@@ -203,7 +203,7 @@ public sealed class MInstr(MOpcode opcode, IReadOnlyList<MOperand> operands, MIn
   public IReadOnlyList<MOperand> Operands { get; } = operands;
   public MInstrEffect Effect { get; } = effect;
 
-  /// <summary>The branch condition for a <see cref="MOpcode.Jcc"/> (null for every other opcode).</summary>
+  /// <summary>The condition for a <see cref="MOpcode.Jcc"/> or <see cref="MOpcode.Setcc"/> (null otherwise).</summary>
   public Condition? Condition { get; } = condition;
 
   /// <summary>Physical registers this instruction destroys (a CALL's caller-saved set); a value live across it must avoid them.</summary>
@@ -232,6 +232,10 @@ public readonly record struct MInstrEffect(
 /// <summary>The x86-16 opcodes the selector targets; each maps to an <see cref="Assembler"/> method at emission.</summary>
 public enum MOpcode {
   Mov, Xchg, Lea,
+  /// <summary>386 byte result (0/1) from the current flags, without changing them.</summary>
+  Setcc,
+  /// <summary>386 zero-extension of a byte into a word register.</summary>
+  Movzx,
   Add, Sub, And, Or, Xor, Cmp, Test,
   /// <summary>The carry-chain halves of baseline 32-bit add/subtract over a LONG register pair.</summary>
   Adc, Sbb,

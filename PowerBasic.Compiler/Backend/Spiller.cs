@@ -869,6 +869,7 @@ internal static class Spiller {
       var legal = instr.Opcode switch {
         var op when _memoryCapable.Contains(op) => true,
         MOpcode.Push => at == 0,
+        MOpcode.Movzx => at == 1,            // zero-extension requires a register destination
         MOpcode.Imul => at == 1,             // the destination of IMUL r16, r/m16 must be a register
         MOpcode.Idiv => at == 0,             // IDIV takes its divisor from memory as readily
         MOpcode.Shl or MOpcode.Shr or MOpcode.Sar => at == 0,   // shift a frame cell in place

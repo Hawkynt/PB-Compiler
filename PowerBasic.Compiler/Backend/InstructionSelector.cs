@@ -2700,6 +2700,22 @@ public sealed partial class InstructionSelector {
       return true;
     }
 
+    if (this._target is { Optimize: true, Cpu386OrLater: true }) {
+      // SETcc is byte-only. A separate byte virtual lets allocation choose a legal low-byte
+      // register without restricting the word result, which may need to live in SI or DI.
+      var bit = new MOperand.Register(MReg.Virtual(this._nextVreg++, MRegSize.Byte));
+      this._current.Instructions.Add(new MInstr(MOpcode.Setcc, [bit],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: true, WritesFlags: false,
+          ReadsMemory: false, WritesMemory: false), cc));
+      this._current.Instructions.Add(new MInstr(MOpcode.Movzx, [destOp, bit],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [1], ReadsFlags: false, WritesFlags: false,
+          ReadsMemory: false, WritesMemory: false)));
+      this._current.Instructions.Add(new MInstr(MOpcode.Neg, [destOp],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
+          ReadsMemory: false, WritesMemory: false)));
+      return true;
+    }
+
     var falseBlock = new MBlock($"{this._current.Label}.cmpfalse{this._splitCount}");
     var doneBlock = new MBlock($"{this._current.Label}.cmpdone{this._splitCount}");
     ++this._splitCount;
