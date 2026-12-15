@@ -2,19 +2,19 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned; the former raw-byte artifact shortcut was retired |
+| **Status** | ✅ Implemented (closed, linear DOS console output; ordinary runtime write) |
 | **Stage** | Whole-program IR plus target machine lowering |
-| **Source** | — |
+| **Source** | `Ir/Passes/TrivialIoLowering.cs` — `Run`; `Ir/Passes/IrMiddleEndPipeline.cs` — `RunNativeModule`; `CodeGen/CodeGenerator.Backend.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | not implemented |
+| **Verified by** | `TrivialIoLoweringTests` (IR shape, decline cases, executed dialect parity) |
 | **Related** | [P0001](P0001-runtime-trimming.md), [P0005](P0005-com-output.md), [R0001](R0001-fast-text-output.md) |
 
-## What it should be
+## What it is
 
 When a program's complete observable behavior is writing compile-time text and exiting,
-the middle end can combine those effects into one target-independent operation. The
-x86-16 backend may then select a compact DOS write and exit sequence through the normal
-machine pipeline.
+the middle end combines those effects into one ordinary length-delimited print. The
+x86-16 backend selects the existing runtime call and exit through the normal machine
+pipeline; it does not bypass the runtime's device checks or cleanup.
 
 The whole output includes PowerBASIC number formatting, fourteen-column comma zones and
 CRLFs. A correct implementation must stop specializing as soon as column state, `USING`,
