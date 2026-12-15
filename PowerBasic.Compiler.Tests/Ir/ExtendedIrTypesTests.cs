@@ -164,4 +164,120 @@ public sealed class ExtendedIrTypesTests {
     b.Ret();
     return module;
   }
+
+  [TestCase(128)]
+  [TestCase(256)]
+  [TestCase(512)]
+  public void Fold_GivenWideOperands_ThenUsesEveryBit(int bits) {
+    var type = IrType.Integer(bits);
+    var top = BigInteger.One << (bits - 1);
+    var mask = (top << 1) - 1;
+    IrConstantWideInt W(BigInteger value) => new(type, value);
+    BigInteger? Fold(IrBinaryOp op, BigInteger a, BigInteger b)
+      => (IrConstFold.TryFold(new IrBinary(op, W(a), W(b))) as IrConstantWideInt)?.BitPattern;
+    Assert.Multiple(() => {
+      Assert.That(Fold(IrBinaryOp.Add, mask, 1), Is.EqualTo(BigInteger.Zero));
+      Assert.That(Fold(IrBinaryOp.Mul, top + 3, 5), Is.EqualTo(top + 15));
+      Assert.That(Fold(IrBinaryOp.UDiv, top, 2), Is.EqualTo(top >> 1));
+      Assert.That(Fold(IrBinaryOp.SDiv, top, 2), Is.EqualTo(top + (top >> 1)));
+      Assert.That(Fold(IrBinaryOp.AShr, top, bits - 1), Is.EqualTo(mask));
+      Assert.That(Fold(IrBinaryOp.LShr, top, bits - 1), Is.EqualTo(BigInteger.One));
+      Assert.That(Fold(IrBinaryOp.Shl, 1, bits), Is.Null);
+      Assert.That(Fold(IrBinaryOp.UDiv, 1, 0), Is.Null);
+      Assert.That(Fold(IrBinaryOp.SDiv, top, mask), Is.Null);
+      Assert.That((IrConstFold.TryFold(new IrCmp(IrCmpPred.Slt, W(top), W(0))) as IrConstantInt)?.Value, Is.EqualTo(1));
+      Assert.That((IrConstFold.TryFold(new IrCmp(IrCmpPred.Ult, W(top), W(0))) as IrConstantInt)?.Value, Is.EqualTo(0));
+    });
+  }
+
+  [Test]
+  public void Fold_GivenWideCasts_ThenRetainsSignAndLowBits() {
+    var negative = new IrConstantInt(IrType.I8, -2);
+    var signed = IrConstFold.TryFold(new IrCast(IrCastOp.SExt, negative, IrType.I128)) as IrConstantWideInt;
+    var unsigned = IrConstFold.TryFold(new IrCast(IrCastOp.ZExt, negative, IrType.U128)) as IrConstantWideInt;
+    Assert.Multiple(() => {
+      Assert.That(signed?.BitPattern, Is.EqualTo((BigInteger.One << 128) - 2));
+      Assert.That(unsigned?.BitPattern, Is.EqualTo(new BigInteger(254)));
+      Assert.That((IrConstFold.TryFold(new IrCast(IrCastOp.Trunc,
+        new IrConstantWideInt(IrType.I512, (BigInteger.One << 511) + 0xFFFF), IrType.I16)) as IrConstantInt)?.Value,
+        Is.EqualTo(-1));
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Legalize_GivenExtendedJoinAndSelect_ThenRemovesExtendedOperations(bool vector) {
+    var type = vector ? IrType.Vector(IrType.I16, 8) : IrType.I128;
+    var module = new IrModule("join");
+    var fn = module.AddFunction(new IrFunction("f", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1), new IrArgument(IrType.Ptr, 2),
+       new IrArgument(IrType.I1, 3)]));
+    var entry = fn.CreateBlock("entry");
+    var left = fn.CreateBlock("left");
+    var right = fn.CreateBlock("right");
+    var join = fn.CreateBlock("join");
+    var b = new IrBuilder(entry);
+    var a = b.Load(type, fn.Parameters[0]);
+    var c = b.Load(type, fn.Parameters[1]);
+    b.CondBr(fn.Parameters[3], left, right);
+    b.Position(left);
+    b.Br(join);
+    b.Position(right);
+    b.Br(join);
+    b.Position(join);
+    var p = b.Phi(type);
+    p.AddIncoming(a, left);
+    p.AddIncoming(c, right);
+    b.Store(b.Select(fn.Parameters[3], p, c), fn.Parameters[2]);
+    b.Ret();
+
+    Assert.That(IrExtendedLegalization.TryRun(module, out var error), Is.True, error);
+    Assert.Multiple(() => {
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+      Assert.That(fn.AllInstructions.OfType<IrPhi>(), Is.Empty);
+      Assert.That(fn.AllInstructions.OfType<IrSelect>().All(i => i.Type == IrType.I16), Is.True);
+      Assert.That(fn.AllInstructions.Any(i => i.Type == type || i.Operands.Any(o => o.Type == type)), Is.False);
+    });
+  }
+
+  [Test]
+  public void Legalize_GivenLoopCarriedSwap_ThenStagesPhiInputsBeforePublishingResults() {
+    var type = IrType.Vector(IrType.I16, 4);
+    var module = new IrModule("swap");
+    var fn = module.AddFunction(new IrFunction("f", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1), new IrArgument(IrType.Ptr, 2),
+       new IrArgument(IrType.I1, 3)]));
+    var entry = fn.CreateBlock("entry");
+    var loop = fn.CreateBlock("loop");
+    var exit = fn.CreateBlock("exit");
+    var b = new IrBuilder(entry);
+    var a = b.Load(type, fn.Parameters[0]);
+    var c = b.Load(type, fn.Parameters[1]);
+    b.Br(loop);
+    b.Position(loop);
+    var p = b.Phi(type);
+    var q = b.Phi(type);
+    p.AddIncoming(a, entry);
+    q.AddIncoming(c, entry);
+    p.AddIncoming(q, loop);
+    q.AddIncoming(p, loop);
+    b.CondBr(fn.Parameters[3], loop, exit);
+    b.Position(exit);
+    b.Store(p, fn.Parameters[2]);
+    b.Ret();
+
+    Assert.That(IrExtendedLegalization.TryRun(module, out var error), Is.True, error);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    // One publication and one staging copy per phi, each four words. The buffers must not be shared.
+    var stores = loop.Instructions.OfType<IrStore>().ToArray();
+    IrValue Base(IrValue value) => value is IrGep gep ? gep.BasePtr : value;
+    var published = stores.Take(8).Select(s => Base(s.Pointer)).Distinct().ToArray();
+    var staged = stores.Skip(8).Select(s => Base(s.Pointer)).Distinct().ToArray();
+    Assert.Multiple(() => {
+      Assert.That(stores, Has.Length.EqualTo(16));
+      Assert.That(published, Has.Length.EqualTo(2));
+      Assert.That(staged, Has.Length.EqualTo(2));
+      Assert.That(staged.Intersect(published), Is.Empty);
+    });
+  }
 }
