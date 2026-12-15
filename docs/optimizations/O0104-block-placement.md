@@ -3,51 +3,76 @@
 | | |
 |---|---|
 | **Status** | ⬜ Planned (the by-construction shape is done — [O0041](O0041-branch-layout.md)) |
-| **Stage** | Emitter / assembler |
-| **Related** | [O0041](O0041-branch-layout.md), [O0094](O0094-branch-inversion.md), [O0105](O0105-hot-cold-splitting.md) |
+| **Stage** | SSA CFG analysis / x86-16 emitter |
+| **Related** | [O0041](O0041-branch-layout.md), [O0094](O0094-branch-inversion.md), [O0105](O0105-hot-cold-splitting.md), [O0274](O0274-profile-guided-code-layout.md) |
 
-## The idea
+## Specification
 
-[O0041](O0041-branch-layout.md) lays every `IF` and every loop out for the
-static predictor by construction. The next step is to *infer* which edges are
-likely and lay out the common path as one contiguous fall-through trace:
+**Must:** Infer relative probabilities for distinct conditional CFG edges without
+changing the IR. Prefer a natural-loop continuation over an exit, and prefer
+ordinary continuation over a non-returning error/END arm or an early return.
+Unconditional edges are certain; ambiguous conditional edges are equiprobable.
+A constant-bound loop comparison is covered by the natural-loop rule, independent
+of comparison polarity. The weights (90/10 for loop continuation, 80/20 for early
+return, 99/1 for non-returning paths) are estimates, not measured profile counts.
 
-- a loop back-edge is taken almost always;
-- an early `EXIT SUB` guard is usually not taken;
-- an error path (`ON ERROR`, a `PRINT "error"` arm, an `END` arm) is cold;
-- a comparison against a constant boundary in a loop is usually the continue
-  case.
+**Must:** Under the x86 SPEED objective only, place a preferred successor
+immediately after its branch if it has not already been placed, then extend the
+trace through unconditional edges and further preferred edges. Keep the entry
+first, retain every block exactly once, and preserve instructions and successor
+labels. The existing branch straightener removes the jump to the new neighbour
+or inverts the condition so that the preferred edge falls through. Layout happens
+after selection and phi copies, before branch straightening and assembly, so
+ordinary assembler fixups and jump relaxation resolve the new distances.
 
-Without profile data these are heuristics — the same ones LLVM ships as
-`BranchProbabilityInfo`.
+**Must:** Leave disabled, SIZE and balanced selections unchanged. Decline
+functions with opaque control flow (ON ERROR handlers, inline assembly, or
+address-taken blocks), and machine layouts with implicit fall-through or
+unmatched branch targets. Never move an error handler whose incoming transfers
+are absent from the CFG. Tied probabilities are not evidence for a new layout.
 
-## Applies to
+**Should:** Preserve the original order of blocks not selected for a trace and
+use the existing target cost model to express the SPEED tradeoff. This helps the
+8086 prefetch queue as well as later instruction caches and predictors.
+
+**Could:** Use measured edge counts in a subsequent layout decision
+([O0274](O0274-profile-guided-code-layout.md)).
+
+**Won't:** Relocate assembled byte ranges, guess from arbitrary PRINT text,
+split sections, duplicate blocks, or alter control flow.
+
+## Observable behaviour
+
+- Given a loop with a conditional exit, when probabilities are inferred,
+  then its continuing edge is more likely than its exiting edge.
+- Given a guard leading to an early return or explicit non-returning error arm,
+  when optimized for speed, then the ordinary continuation falls through
+  and the cold arm follows the hot trace.
+- Given equally likely arms, an opaque transfer, or a non-SPEED selection,
+  when selected, then this pass leaves the original layout unchanged.
+- Given either branch polarity, when a preferred successor is placed next,
+  then the same original condition still selects the same successor.
+
+## Example
 
 ```basic
 SUB Work(BYVAL n%)
   IF n% < 0 THEN
-    PRINT "bad argument"      ' cold
+    PRINT "bad argument"
     EXIT SUB
   END IF
-  ...                          ' hot
+  PRINT n%
 END SUB
 ```
 
-## Today
+A structured IF arm that returns while the other arm is the IF continuation is
+an early-exit hint even when the continuation itself eventually returns. A PRINT
+alone is not evidence that a path is cold; a diagnostic followed by an exit is.
+The inference is independent of the actual string contents.
 
-Both arms are laid out in source order, so the cold diagnostic sits in the
-middle of the hot instruction stream.
+## Reference
 
-## Planned
-
-The cold arm moves after the procedure's hot body, and the guard becomes a
-forward not-taken branch to it — the hot path is one straight run of bytes.
-
-## What it needs
-
-- An edge-probability pass over the CFG the SSA mid-end already builds.
-- Block reordering in the assembler, which currently emits in source order;
-  jumps must be re-relaxed afterwards ([O0035](O0035-jump-relaxation.md)).
-- On an 8086 the payoff is prefetch-queue locality rather than branch
-  prediction — which is exactly why the decision belongs to a per-target cost
-  model ([O0174](O0174-target-cost-models.md)).
+[LLVM BranchProbabilityInfo](https://llvm.org/docs/doxygen/classllvm_1_1BranchProbabilityInfo.html)
+describes loop and cold-path heuristics. The implementation uses the repository's
+own natural-loop analysis and machine branch cleanup, not upstream code or
+probability constants.
