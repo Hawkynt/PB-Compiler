@@ -4,7 +4,7 @@ namespace PowerBasic.Compiler.Runtime;
 
 public sealed partial class DosRuntime {
   /// <summary>
-  /// Mode 12h GET uses the Microsoft BASIC four-plane image representation:
+  /// Four-plane GET uses the existing mode-12 image representation:
   /// [width in pixels:word][height:word], then, for each scanline, one
   /// left-aligned bitstream per plane. Each plane row is padded to a 16-bit
   /// boundary; unused low bits and the optional pad byte are zero.
@@ -56,14 +56,15 @@ public sealed partial class DosRuntime {
 
     // GET never clips. Microsoft BASIC raises Error 5 when the requested
     // rectangle is not wholly inside the current graphics area.
+    EmitGraphicsDimensions(asm);
     asm.Cmp(Mem.Word(asm.Lbl("rt_gbx1")), (Imm)0);
     asm.Jl(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gbx2")), (Imm)639);
-    asm.Jg(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gbx2")), Reg.CX);
+    asm.Jge(invalid);
     asm.Cmp(Mem.Word(asm.Lbl("rt_gby1")), (Imm)0);
     asm.Jl(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gby2")), (Imm)479);
-    asm.Jg(invalid);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gby2")), Reg.DX);
+    asm.Jge(invalid);
     asm.Jmp(valid);
     asm.MarkLabel(invalid);
     asm.Mov(Reg.AX, (Imm)5);
@@ -285,7 +286,7 @@ public sealed partial class DosRuntime {
   }
 
   /// <summary>
-  /// Mode 12h PUT reconstructs one four-bit palette value from the four
+  /// Four-plane PUT reconstructs one four-bit palette value from the four
   /// per-row plane streams, then performs the original five logical verbs
   /// through the existing POINT/PSET primitives. Rendering is deliberately
   /// in the original row/pixel order; a later fast plane-major writer may
@@ -337,14 +338,15 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(asm.Lbl("rt_pp_row")), (Imm)0);
 
     // PUT does not clip either. Reject malformed dimensions and any placement
-    // that would make even one source pixel land outside SCREEN 12.
+    // that would make even one source pixel land outside the physical surface.
+    EmitGraphicsDimensions(asm);
     asm.Cmp(Mem.Word(asm.Lbl("rt_gpw")), (Imm)0);
     asm.Je(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gpw")), (Imm)640);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gpw")), Reg.CX);
     asm.Ja(invalid);
     asm.Cmp(Mem.Word(asm.Lbl("rt_gph")), (Imm)0);
     asm.Je(invalid);
-    asm.Cmp(Mem.Word(asm.Lbl("rt_gph")), (Imm)480);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_gph")), Reg.DX);
     asm.Ja(invalid);
     asm.Cmp(Mem.Word(asm.Lbl("rt_gx1")), (Imm)0);
     asm.Jl(invalid);
@@ -352,11 +354,11 @@ public sealed partial class DosRuntime {
     asm.Jl(invalid);
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gx1")));
     asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gpw")));
-    asm.Cmp(Reg.AX, (Imm)640);
+    asm.Cmp(Reg.AX, Reg.CX);
     asm.Ja(invalid);
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_gy1")));
     asm.Add(Reg.AX, Mem.Word(asm.Lbl("rt_gph")));
-    asm.Cmp(Reg.AX, (Imm)480);
+    asm.Cmp(Reg.AX, Reg.DX);
     asm.Ja(invalid);
     asm.Jmp(valid);
     asm.MarkLabel(invalid);

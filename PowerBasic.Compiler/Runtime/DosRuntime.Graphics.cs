@@ -417,7 +417,7 @@ public sealed partial class DosRuntime {
     var planarGet = asm.DefineLabel();
     var planarPut = asm.DefineLabel();
     this.GGet = asm.MarkLabel("rt_gget");
-    EmitPlanarModeBranch(asm, planarGet);
+    EmitFourPlaneModeBranch(asm, planarGet);
     {
       var rowLoop = asm.DefineLabel();
       var colLoop = asm.DefineLabel();
@@ -497,7 +497,7 @@ public sealed partial class DosRuntime {
     this.EmitPlanarGet(asm, planarGet);
 
     this.GPut = asm.MarkLabel("rt_gput");
-    EmitPlanarModeBranch(asm, planarPut);
+    EmitFourPlaneModeBranch(asm, planarPut);
     {
       var rowLoop = asm.DefineLabel();
       var colLoop = asm.DefineLabel();
@@ -668,8 +668,10 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.BP, Reg.SP);
     asm.Sub(Reg.SP, (Imm)(_paintSpans * 4));
     asm.Mov(Mem.Word(Reg.BP, 12), (Imm)0); // Saved AX becomes the status result.
-    // Flood-fill bounds must match the actual BIOS mode, even in unoptimized
-    // builds; the original 320x200 limit incorrectly clipped SCREEN 12.
+    // Cache the physical dimensions once per flood fill, including BIOS fallback modes.
+    EmitGraphicsDimensions(asm);
+    asm.Mov(Mem.Word(asm.Lbl("rt_paint_width")), Reg.CX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_paint_height")), Reg.DX);
     asm.Mov(Mem.Byte(asm.Lbl("rt_paint_mode12")), (Imm)0);
     if (this.EnableTargetOptimizations) {
       // PAINT performs no user callbacks that could change the video mode.
@@ -979,23 +981,10 @@ public sealed partial class DosRuntime {
     asm.Jl(notFillable);
     asm.Cmp(Reg.BX, (Imm)0);
     asm.Jl(notFillable);
-    {
-      var mode12 = asm.DefineLabel();
-      var inBounds = asm.DefineLabel();
-      asm.Cmp(Mem.Byte(asm.Lbl("rt_paint_mode12")), (Imm)1);
-      asm.Je(mode12);
-      asm.Cmp(Reg.AX, (Imm)320);
-      asm.Jge(notFillable);
-      asm.Cmp(Reg.BX, (Imm)200);
-      asm.Jge(notFillable);
-      asm.Jmp(inBounds);
-      asm.MarkLabel(mode12);
-      asm.Cmp(Reg.AX, (Imm)640);
-      asm.Jge(notFillable);
-      asm.Cmp(Reg.BX, (Imm)480);
-      asm.Jge(notFillable);
-      asm.MarkLabel(inBounds);
-    }
+    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_paint_width")));
+    asm.Jge(notFillable);
+    asm.Cmp(Reg.BX, Mem.Word(asm.Lbl("rt_paint_height")));
+    asm.Jge(notFillable);
     if (this.EnableTargetOptimizations) {
       var normalRead = asm.DefineLabel();
       var recompute = asm.DefineLabel();
@@ -1274,6 +1263,10 @@ public sealed partial class DosRuntime {
 
     // The seed stack and the fill's scratch, placed here rather than in the common data block so the
     // runtime trimmer drops all of it with the graphics section when a program draws nothing.
+    asm.MarkLabel("rt_paint_width");
+    asm.Dw(0);
+    asm.MarkLabel("rt_paint_height");
+    asm.Dw(0);
     asm.MarkLabel("rt_paint_mode12");
     asm.Db(0);
     if (this.EnableTargetOptimizations) {

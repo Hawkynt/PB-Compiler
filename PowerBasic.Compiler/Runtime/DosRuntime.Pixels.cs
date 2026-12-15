@@ -13,6 +13,60 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
+  // CX = physical width, DX = physical height. Preserve AX/BX.
+  // Keep the previous 320x200 fallback for unrecognized modes; callers
+  // requiring a graphics mode must validate that separately.
+  private static void EmitGraphicsDimensions(Assembler asm) {
+    var wide = asm.DefineLabel();
+    var tall = asm.DefineLabel();
+    var medium = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.Push(Reg.AX);
+    asm.Call(asm.Lbl("rt_graphics_mode"));
+    asm.And(Reg.AL, (Imm)0x7F);
+    asm.Mov(Reg.CX, 320);
+    asm.Mov(Reg.DX, 200);
+    asm.Cmp(Reg.AL, (Imm)0x06);
+    asm.Je(wide);
+    asm.Cmp(Reg.AL, (Imm)0x0E);
+    asm.Je(wide);
+    asm.Cmp(Reg.AL, (Imm)0x10);
+    asm.Je(medium);
+    asm.Cmp(Reg.AL, (Imm)0x11);
+    asm.Je(tall);
+    asm.Cmp(Reg.AL, (Imm)0x12);
+    asm.Je(tall);
+    asm.Jmp(done);
+    asm.MarkLabel(medium);
+    asm.Mov(Reg.DX, 350);
+    asm.Jmp(wide);
+    asm.MarkLabel(tall);
+    asm.Mov(Reg.DX, 480);
+    asm.MarkLabel(wide);
+    asm.Mov(Reg.CX, 640);
+    asm.MarkLabel(done);
+    asm.Pop(Reg.AX);
+  }
+
+  // This is a format dispatch, not a certificate for direct VGA writes.
+  private static void EmitFourPlaneModeBranch(Assembler asm, Label planar) {
+    var matched = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.Push(Reg.AX);
+    asm.Call(asm.Lbl("rt_graphics_mode"));
+    asm.And(Reg.AL, (Imm)0x7F);
+    foreach (var mode in new[] { 0x0D, 0x0E, 0x10, 0x12 }) {
+      asm.Cmp(Reg.AL, (Imm)mode);
+      asm.Je(matched);
+    }
+    asm.Pop(Reg.AX);
+    asm.Jmp(done);
+    asm.MarkLabel(matched);
+    asm.Pop(Reg.AX);
+    asm.Jmp(planar);
+    asm.MarkLabel(done);
+  }
+
   private static void EmitPackedModeBranch(Assembler asm, Label packed) {
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
