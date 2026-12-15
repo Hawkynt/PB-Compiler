@@ -185,7 +185,7 @@ public sealed class AutoVectorizeTests {
     Assert.That(calls, Has.Length.EqualTo(1), "the runtime bound must still admit a packed version");
     Assert.That(calls[0].Callee, Is.TypeOf<IrFunction>());
     Assert.That(((IrFunction)calls[0].Callee).Name, Is.EqualTo("rt_packed16_add"));
-    Assert.That(calls[0].Args[3], Is.Not.InstanceOf<IrConstantInt>(), "the count must be computed at run time");
+    Assert.That(calls[0].Args.ElementAt(3), Is.Not.InstanceOf<IrConstantInt>(), "the count must be computed at run time");
     Assert.That(PackedCalls(scalarGenerator), Is.Empty, "optimization OFF must keep the original scalar loop");
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(optimized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
