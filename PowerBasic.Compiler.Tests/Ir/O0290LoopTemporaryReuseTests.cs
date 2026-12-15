@@ -351,6 +351,48 @@ public sealed class O0290LoopTemporaryReuseTests {
     });
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenIntegerStrTemporary_ThenFormatsIntoPrivateCapacity(bool file) {
+    var module = new IrModule("test");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void));
+    var make = module.AddFunction(new IrFunction("rt_str_from_i16", IrType.Ptr,
+      [new IrArgument(IrType.I16, 0)]));
+    var print = module.AddFunction(new IrFunction(file ? "rt_fprint_strvar" : "rt_print_strvar", IrType.Void,
+      file ? [new IrArgument(IrType.I32, 0), new IrArgument(IrType.Ptr, 1)] : [new IrArgument(IrType.Ptr, 0)]));
+    var preheader = function.CreateBlock("preheader");
+    var header = function.CreateBlock("header");
+    var body = function.CreateBlock("body");
+    var exit = function.CreateBlock("exit");
+    new IrBuilder(preheader).Br(header);
+    var bh = new IrBuilder(header);
+    var counter = header.AppendPhi(new IrPhi(IrType.I16));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, -12), preheader);
+    bh.CondBr(bh.Cmp(IrCmpPred.Sle, counter, new IrConstantInt(IrType.I16, 12)), body, exit);
+    var bb = new IrBuilder(body);
+    var allocation = bb.Call(IrType.Ptr, make, counter);
+    IrValue[] printArguments = file ? [IrBuilder.ConstI32(1), allocation] : [allocation];
+    bb.Call(IrType.Void, print, printArguments);
+    var next = bb.Add(counter, new IrConstantInt(IrType.I16, 1));
+    bb.Br(header);
+    counter.AddIncoming(next, body);
+    new IrBuilder(exit).Ret();
+
+    Assert.That(LoopTemporaryReuse.Run(function), Is.EqualTo(1));
+    var calls = body.Instructions.OfType<IrCall>().ToList();
+    var reuse = calls[0];
+    Assert.Multiple(() => {
+      Assert.That(calls.Select(call => ((IrFunction)call.Callee).Name),
+        Is.EqualTo(new[] { "rt_str_reuse_i32", "rt_str_len_borrow", file ? "rt_fprint_strview" : "rt_print_strview" }));
+      Assert.That(reuse.GetOperand(1), Is.InstanceOf<IrPhi>());
+      Assert.That(reuse.GetOperand(2), Is.InstanceOf<IrCast>());
+      Assert.That(calls[1].GetOperand(1), Is.SameAs(reuse));
+      Assert.That(calls[2].GetOperand(file ? 4 : 3), Is.SameAs(calls[1]));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+      Assert.That(LoopTemporaryReuse.Run(function), Is.Zero);
+    });
+  }
+
   private static Fixture BuildLoop(bool readBeforeWrite, bool escape, int allocationBytes, IrType readType,
       IrType? storedType = null, bool splitLifetime = false) {
     storedType ??= readType;
