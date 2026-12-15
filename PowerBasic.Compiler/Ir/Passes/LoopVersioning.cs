@@ -841,12 +841,20 @@ public static class LoopVersioning {
       for (var j = i + 1; j < plan.Roots.Count; ++j) {
         var left = ranges[plan.Roots[i].Root];
         var right = ranges[plan.Roots[j].Root];
-        var leftBefore = loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, left.End, right.Start), anchor);
-        var rightBefore = loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, right.End, left.Start), anchor);
-        var disjoint = loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.Or, leftBefore, rightBefore), anchor);
-        var valid = loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.And, left.Valid, right.Valid), anchor);
-        conditions.Add(loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.And, valid, disjoint), anchor));
+        conditions.Add(BuildDisjointRangeGuard(loop.Preheader, anchor, left, right));
       }
+  }
+
+  /// <summary>Two valid half-open ranges may touch but must not overlap (O0306/O0152).</summary>
+  internal static IrValue BuildDisjointRangeGuard(IrBasicBlock block, IrInstruction anchor,
+      (IrValue Start, IrValue End, IrValue Valid) left,
+      (IrValue Start, IrValue End, IrValue Valid) right) {
+    var predicate = left.Start.Type.IsUnsigned ? IrCmpPred.Ule : IrCmpPred.Sle;
+    var leftBefore = block.InsertBefore(new IrCmp(predicate, left.End, right.Start), anchor);
+    var rightBefore = block.InsertBefore(new IrCmp(predicate, right.End, left.Start), anchor);
+    var disjoint = block.InsertBefore(new IrBinary(IrBinaryOp.Or, leftBefore, rightBefore), anchor);
+    var valid = block.InsertBefore(new IrBinary(IrBinaryOp.And, left.Valid, right.Valid), anchor);
+    return block.InsertBefore(new IrBinary(IrBinaryOp.And, valid, disjoint), anchor);
   }
 
   private static (IrValue Start, IrValue End, IrValue Valid) BuildMemoryRange(
