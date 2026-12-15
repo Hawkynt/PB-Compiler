@@ -11,6 +11,7 @@ which `smoke.yml` calls directly.
 | `smoke.yml`                    | push to any branch except `main`          | Fast tier: one OS, fast tests, minutes                |
 | `ci.yml`                       | pull request + `workflow_call` + dispatch | Syntax oracle, then the full matrix and every battery |
 | `nightly.yml`                  | push to `main` + dispatch                 | Publish the `nightly-yyyyMMdd` prerelease             |
+| `generate.yml`                 | dispatch (merge train, after a landing)   | Regenerate README optimization status from the pages  |
 | `release.yml`                  | **manual dispatch**                       | Run CI, package, publish, tag `vyyyyMMdd`             |
 | `_build.yml`                   | `workflow_call` (internal)                | The single publish/packaging block                    |
 | `scripts/version.pl`           | invoked by `_build.yml`                   | Stamp each csproj's own `<Version>`                   |
