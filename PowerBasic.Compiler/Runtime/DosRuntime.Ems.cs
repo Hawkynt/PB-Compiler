@@ -303,7 +303,7 @@ public sealed partial class DosRuntime {
   // AX = source, DX = destination, CX:BX = number of bytes to retain.
   private void EmitPagedCopyProcedures(Assembler asm) {
     asm.MarkLabel("rt_hugecopy");
-    this.EmitHugeCopy(asm);
+    EmitHugeCopy(asm);
     asm.MarkLabel("rt_emscopy");
     this.EmitEmsCopy(asm);
   }
