@@ -56,6 +56,35 @@ public sealed class BackendArrayElementTests {
       .OfType<MOperand.DataOffset>().Any(offset => offset.Name == table.Name), Is.True);
   }
 
+  [TestCase(32)]
+  [TestCase(64)]
+  [TestCase(80)]
+  public void TrySelect_GivenATypedFloatingLookupTable_ThenTheRawDataIsAddressable(int bits) {
+    var module = new IrModule("test");
+    var type = IrType.Floating(bits);
+    var table = module.AddGlobal(new IrGlobalVariable(".lut.floats", type) {
+      FloatingValues = bits == 80 ? null : [1, 2],
+      ExtendedValues = bits == 80 ? [new IrFloat80(0x3fff, 0x8000000000000001UL), new IrFloat80(0x4000, 0x8000000000000000UL)] : null,
+      Count = 2, IsZeroInitialized = false,
+    });
+    byte[] expected = bits switch {
+      32 => [0, 0, 0x80, 0x3f, 0, 0, 0, 0x40],
+      64 => [0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x40],
+      _ => [1, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x80, 0, 0x40],
+    };
+    Assert.That(table.HasLookupTableInitializer, Is.True);
+    Assert.That(table.GetLookupTableInitializerLittleEndian(), Is.EqualTo(expected));
+    var index = new IrArgument(IrType.I16, 0);
+    var fn = module.AddFunction(new IrFunction("F", type, [index]));
+    var entry = fn.CreateBlock("entry");
+    var address = entry.Append(new IrGep(table, index, type));
+    entry.Append(new IrRet(entry.Append(new IrLoad(type, address))));
+    var selected = InstructionSelector.TrySelect(fn, out var reason);
+    Assert.That(selected, Is.Not.Null, reason);
+    Assert.That(selected!.AllInstructions.SelectMany(instruction => instruction.Operands)
+      .OfType<MOperand.DataOffset>().Any(offset => offset.Name == table.Name), Is.True);
+  }
+
   private static SemanticModel Bind(string source) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
