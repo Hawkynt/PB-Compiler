@@ -67,8 +67,11 @@ bounded search fails or the result representation is unsupported.
 constant integer table of the same count, indexed by the same counter. Return
 or merge the payload rather than the index, and only read the payload after
 full-key verification. The existing switch and binary fallback may materialize
-constant field values. Decline mismatched lengths, mutable payloads and extra
-side effects.
+constant field values. Decline mismatched lengths and mutable payloads for this constant-field fold.
+For a hit block that computes a strided record address, retain the original
+block, supply a verified index through a phi, and execute its original record
+loads and other operations only on a hit. Accept a return or a branch to a
+phi-free common exit; decline dependencies on other removed loop values.
 
 **Must:** Recognize a chain of at least four equality comparisons against
 distinct non-empty string literals, all reading the same dominating borrowed
@@ -108,6 +111,6 @@ or dependency reused.
 ## Still planned
 
 - Dynamic string-array searches and literal sets with no compact single-feature hash.
-- Full aggregate and non-parallel record layouts (scalar parallel fields supported).
+- Record continuations spanning multiple basic blocks or carrying unrelated loop values.
 - Target-specific cycle-cost calibration of the independent data hash.
 - More general verification/fallback shapes and non-canonical search loops.
