@@ -214,6 +214,7 @@ public sealed class OptimizationBatteryTests {
   private static readonly IReadOnlyDictionary<string, int> _forcedBackendUnmet =
     new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) {
       ["CODEGEN.BAS"] = 3,
+      ["CYCLES.BAS"] = 0,
       ["RANGES.BAS"] = 0,
     };
 
