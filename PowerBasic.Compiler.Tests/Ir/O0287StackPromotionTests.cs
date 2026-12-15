@@ -282,6 +282,53 @@ public sealed class O0287StackPromotionTests {
     });
   }
 
+  [TestCase("concat", true)]
+  [TestCase("left", true)]
+  [TestCase("right", true)]
+  [TestCase("mid", true)]
+  [TestCase("mid2", true)]
+  [TestCase("oversize", false)]
+  [TestCase("escape", false)]
+  public void Run_GivenBoundedVariableLengthTree_WhenPrinted_ThenItUsesRawBytes(string shape, bool expected) {
+    var module = new IrModule("test");
+    var format = Declare(module, "rt_str_from_i32", IrType.Ptr, IrType.I32);
+    var literal = Declare(module, "rt_str_const", IrType.Ptr, IrType.Ptr, IrType.I32);
+    var concat = Declare(module, "rt_str_concat", IrType.Ptr, IrType.Ptr, IrType.Ptr);
+    var print = Declare(module, "rt_print_strvar", IrType.Void, IrType.Ptr);
+    var value = new IrArgument(IrType.I32, 0, "value");
+    var count = new IrArgument(IrType.I16, 1, "count");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void, [value, count]));
+    var entry = function.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var number = builder.Call(IrType.Ptr, format, value);
+    IrValue root;
+    if (shape is "concat" or "oversize" or "escape") {
+      var bytes = module.AddStringConstant(Enumerable.Repeat((byte)'x', shape == "oversize" ? 64 : 1).ToArray());
+      var suffix = builder.Call(IrType.Ptr, literal, bytes, IrBuilder.ConstI32(shape == "oversize" ? 64 : 1));
+      root = builder.Call(IrType.Ptr, concat, number, suffix);
+    } else {
+      var slice = shape == "mid"
+        ? Declare(module, "rt_str_mid", IrType.Ptr, IrType.Ptr, IrType.I16, IrType.I16)
+        : Declare(module, "rt_str_" + shape, IrType.Ptr, IrType.Ptr, IrType.I16);
+      root = shape == "mid"
+        ? builder.Call(IrType.Ptr, slice, number, new IrConstantInt(IrType.I16, 2), count)
+        : builder.Call(IrType.Ptr, slice, number, count);
+    }
+    if (shape == "escape")
+      builder.Call(IrType.Void, Declare(module, "observe", IrType.Void, IrType.Ptr), root);
+    builder.Call(IrType.Void, print, root);
+    builder.Ret();
+
+    Assert.That(StringStackPromotion.Run(module), Is.EqualTo(expected ? 1 : 0));
+    Assert.Multiple(() => {
+      Assert.That(Callees(function).Contains("rt_str_from_i32"), Is.EqualTo(!expected));
+      Assert.That(Callees(function).Contains("rt_print_frame_str"), Is.EqualTo(expected));
+      Assert.That(entry.Instructions.OfType<IrAlloca>().All(slot => slot.Count <= 64), Is.True);
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+      Assert.That(StringStackPromotion.Run(module), Is.Zero);
+    });
+  }
+
   private static IReadOnlyList<string> Callees(IrFunction function)
     => function.AllInstructions.OfType<IrCall>()
       .Select(call => (call.Callee as IrFunction)?.Name ?? string.Empty)
