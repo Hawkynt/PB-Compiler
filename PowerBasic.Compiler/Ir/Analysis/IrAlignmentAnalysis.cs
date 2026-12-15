@@ -42,10 +42,10 @@ public sealed class IrAlignmentAnalysis {
 
     // The full selecting guard may be a conjunction of range and alignment tests.
     // Access facts carry the additional affine offset proof for this exact pointer.
-    foreach (var instruction in block.Instructions)
+    foreach (var instruction in value.Users)
       if (instruction is IrLoad load && ReferenceEquals(load.Pointer, value)
           || instruction is IrStore store && ReferenceEquals(store.Pointer, value))
-        alignment = Math.Max(alignment, (ulong)LoopVersioningMemoryFacts.AlignmentOf(instruction, dom));
+        alignment = Math.Max(alignment, (ulong)LoopVersioningMemoryFacts.AlignmentAt(instruction, block, dom));
 
     for (var at = dom.ImmediateDominatorOf(block); at is not null; at = dom.ImmediateDominatorOf(at)) {
       if (at.Terminator is IrCondBr branch
