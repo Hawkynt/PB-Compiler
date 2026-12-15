@@ -377,6 +377,9 @@ public sealed class MBlock(string label) {
   public List<MInstr> Instructions { get; } = [];
   public List<string> Successors { get; } = [];
 
+  /// <summary>Whether late layout has placed this block in the procedure's cold partition.</summary>
+  internal bool IsCold { get; set; }
+
   /// <summary>
   /// Measured executions of this block for profile-guided register allocation. A null value means no
   /// profile is attached; O0273 deliberately requires every block to have a count before it changes
@@ -413,6 +416,9 @@ public sealed class X86MachineFunction(string name) {
   public object? TargetAllocation { get; set; }
   public List<MBlock> Blocks { get; } = [];
   public int VirtualRegisterCount { get; set; }
+
+  /// <summary>Static SSA edge estimates projected onto selected machine exits; empty means no usable evidence.</summary>
+  internal IReadOnlyDictionary<(string Source, string Target), double>? LayoutEdgeProbabilities { get; set; }
 
   /// <summary>The frame stack slots (allocas + register spills), as byte sizes; frame offsets are assigned at emission.</summary>
   public List<int> StackSlots { get; } = [];
@@ -480,6 +486,7 @@ public sealed class X86MachineFunction(string name) {
       VirtualRegisterCount = this.VirtualRegisterCount,
       HasArgumentPlan = this.HasArgumentPlan,
       TargetFamily = this.TargetFamily,
+      LayoutEdgeProbabilities = this.LayoutEdgeProbabilities,
       ZeroStartSlots = this.ZeroStartSlots is null ? null : [.. this.ZeroStartSlots],
     };
     copy.StackSlots.AddRange(this.StackSlots);
@@ -488,7 +495,7 @@ public sealed class X86MachineFunction(string name) {
       copy.IncomingParameterOffsets.Add(argument, offset);
     copy.MovedValues.UnionWith(this.MovedValues);
     foreach (var block in this.Blocks) {
-      var cloned = new MBlock(block.Label) { ExecutionCount = block.ExecutionCount };
+      var cloned = new MBlock(block.Label) { ExecutionCount = block.ExecutionCount, IsCold = block.IsCold };
       cloned.Instructions.AddRange(block.Instructions);
       cloned.Successors.AddRange(block.Successors);
       copy.Blocks.Add(cloned);
@@ -502,6 +509,7 @@ public sealed class X86MachineFunction(string name) {
     this.VirtualRegisterCount = other.VirtualRegisterCount;
     this.HasArgumentPlan = other.HasArgumentPlan;
     this.TargetFamily = other.TargetFamily;
+    this.LayoutEdgeProbabilities = other.LayoutEdgeProbabilities;
     this.ZeroStartSlots = other.ZeroStartSlots is null ? null : [.. other.ZeroStartSlots];
     this.StackSlots.Clear();
     this.StackSlots.AddRange(other.StackSlots);
