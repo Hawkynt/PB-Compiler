@@ -1,0 +1,36 @@
+name: Generate
+
+# The derived files, regenerated on main after every merge-train landing: the train dispatches this
+# (train.yml, `refresh-workflows`), and whatever changed comes back as a `generated` pull request
+# that rides the next train. See RepositoryTemplate's CONTRIBUTING.md, "The merge train".
+#
+# Unlike the template this does NOT run on working-branch pushes. The README's optimization status
+# icons and tally are the derived file here, and every optimization pull request would then carry its
+# own copy of the same tally line: any two of them conflict, and the train can land only one per run.
+# Pull requests change their docs/optimizations page; main catches up one landing later.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: generate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  optimization-status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Regenerate the README optimization status from the pages
+        run: python3 scripts/gen-optimization-status.py
+
+      - uses: Hawkynt/RepositoryTemplate/commit-generated-file@v1
+        with:
+          file: README.md
+          message: '* docs: regenerate the README optimization status'
