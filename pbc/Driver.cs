@@ -149,14 +149,20 @@ public static class Driver {
     }
 
     if (profileOutput is not null && (profilePath is not null || optimize == true || optimizeSpeed
-        || platform is not (Platform.X86_32 or Platform.X64 or Platform.Mos6502) || dumpStage != "")) {
-      stderr.WriteLine("pbc: --profile-generate requires a native Linux or C64 executable without optimization or profile input");
+        || dumpStage is not ("" or "--emit-com") || (dumpStage == "--emit-com" && platform != Platform.X86_16))) {
+      stderr.WriteLine("pbc: --profile-generate requires a native executable without optimization or profile input");
       return 1;
     }
 
     if (profileOutput is not null && platform == Platform.Mos6502
         && !Mos6502Compiler.IsProfileFileName(profileOutput)) {
       stderr.WriteLine("pbc: --profile-generate expects a 1–16 character C64 disk file name");
+      return 1;
+    }
+
+    if (profileOutput is not null && platform == Platform.X86_16
+        && !CodeGenerator.IsDosProfilePath(profileOutput)) {
+      stderr.WriteLine("pbc: --profile-generate expects an ASCII DOS path");
       return 1;
     }
 
@@ -228,8 +234,12 @@ public static class Driver {
         return 0;
       }
 
-      if (profileOutput is not null && (IsUnitCompile(model) || IsComCompile(model))) {
-        stderr.WriteLine("pbc: --profile-generate requires an executable, not a unit or COM image");
+      if (profileOutput is not null && (IsUnitCompile(model)
+          || (platform != Platform.X86_16 && IsComCompile(model))
+          || (platform == Platform.X86_16 && model.MetaStatements.Any(meta => meta.Command == "LINK"
+            || (meta.Command == "COMPILE" && meta.Arguments is [{ } target, ..]
+              && target.Text.Equals("CHAIN", StringComparison.OrdinalIgnoreCase)))))) {
+        stderr.WriteLine("pbc: --profile-generate requires a supported standalone executable");
         return 1;
       }
 
@@ -274,6 +284,7 @@ public static class Driver {
         CheckStack = checkStack,
         OptimizeSpeed = optimizeSpeed,
         Profile = profile,
+        ProfileOutput = profileOutput,
       };
       if (optimize is { } opt)
         generator.Optimize = opt;
@@ -886,7 +897,7 @@ public static class Driver {
     w.WriteLine("  --optimize     enable the optimizer for any dialect");
     w.WriteLine("  --no-optimize  disable optimization even for pb36 / $OPTIMIZE SPEED");
     w.WriteLine("  --profile-use <file> load PB IR execution counts before optimization");
-    w.WriteLine("  --profile-generate <file> build an unoptimized Linux x86 or C64 training executable");
+    w.WriteLine("  --profile-generate <file> build an unoptimized native training executable");
     w.WriteLine("  --parallel-loops opt in to O0311 for hosted C/LLVM; link runtime/pbc_parallel.c with OpenMP");
     w.WriteLine("  --dump-tokens  stop after lexing/preprocessing and list tokens");
     w.WriteLine("  --dump-ast     stop after parsing");

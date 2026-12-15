@@ -63,6 +63,13 @@ public sealed partial class CodeGenerator {
   /// <summary>Optional execution counts attached to the lowered DOS module before optimization.</summary>
   public IrProfile? Profile { get; init; }
 
+  /// <summary>Optional ASCII DOS pathname for a training executable's counter snapshot.</summary>
+  public string? ProfileOutput { get; init; }
+  private byte[]? _profileSnapshot;
+
+  public static bool IsDosProfilePath(string path) => path is { Length: >= 1 and <= 127 }
+    && path.All(character => character is >= ' ' and <= '~');
+
   internal IrModule? BackendModuleForTesting => this._backendModule;
 
   /// <summary>
@@ -245,6 +252,8 @@ public sealed partial class CodeGenerator {
     }
     module.Profile = this.Profile;
     this._backendModule = module;
+    if (this.ProfileOutput is not null)
+      this._profileSnapshot = IrDosInstrumentation.Insert(module);
     // Whether the middle end may change a SOURCE procedure's ABI. It may only do so when every call
     // to that procedure is built from THIS module. A $COMPILE UNIT exports its procedures to callers
     // that are not here at all, and a linked object may DECLARE one of ours. Either case means the IR

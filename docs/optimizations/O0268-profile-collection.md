@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — stable IR identities, block/edge/direct-call counts, merge and versioned persistence are implemented; profile input and Linux x86 and C64 instrumentation are implemented; DOS collection and sampling remain |
+| **Status** | 🟡 Partial — stable IR identities, block/edge/direct-call counts, merge and versioned persistence are implemented; profile input and Linux x86, DOS and C64 instrumentation are implemented; DOS timer sampling remains |
 | **Stage** | Compiler + runtime infrastructure |
 | **IR** | ✅ `Ir/Profiling/IrProfile.cs`; blocks receive monotonic function-local `ProfileId`s when attached to an `IrFunction`, and `IrModule.Profile` is the shared consumer hook |
 | **Verified by** | `IrProfileTests` — identity stability, object-based block/edge/call lookup, deterministic round-trip persistence, saturating merge, malformed-version rejection; `ProfileInputTests` — CLI loading, diagnostics, module attachment and empty-profile parity; `NativeProfileTests` — Linux executable training, profile loading and output parity |
@@ -93,12 +93,11 @@ These are design references, not source or binary-format dependencies.
 ## Linux native instrumentation contract
 
 **Must:** `--profile-generate <file>` builds a training executable for x86-32
-or x64 (C64 support is described below). Training disables discretionary optimization, captures site identities
+or x64 (C64 and DOS support are described below). Training disables discretionary optimization, captures site identities
 before runtime definition and legalization, and instruments only surviving
 original sites. Both Linux process exit paths flush a separate profile file;
 BASIC stdout and the exit code are unchanged. Generation and use are mutually
-exclusive, and generation is rejected for other targets and non-executables
-until their runtime collectors exist.
+exclusive, and generation is rejected for non-executable artifacts.
 
 The native writer stores a versioned raw snapshot: ASCII `PBPROF01`, a
 little-endian unsigned 32-bit site count, one little-endian unsigned 64-bit
@@ -162,7 +161,6 @@ Only the public ABI is used; no reference implementation code is imported.
 
 ## Still planned
 
-- target-runtime counter emission/flush for DOS images;
 - sampled collection (DOS timer/PIT hook) and address-to-block mapping;
 - stale-profile structural matching after source changes
   ([O0404](O0404-stale-profile-matching.md));

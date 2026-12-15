@@ -132,6 +132,13 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       return [];
     }
     var optimizeMeta = this.ResolveOptimizeMetastatement();
+    if (this.ProfileOutput is not null) {
+      if (this._allowExternalCalls || !IsDosProfilePath(this.ProfileOutput)) {
+        this.Errors.Add(new(default, "profile generation requires a standalone image and an ASCII DOS pathname"));
+        return [];
+      }
+      this.Optimize = false;
+    }
     this.ValidateRegisterConventions();
     if (this.Errors.Count > 0)
       return [];
@@ -168,12 +175,23 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // summary already promised "before backend selection and emission"; this is that promise.
     //
     this.ResolveOptimizeObjective(optimizeMeta);
+    if (this.ProfileOutput is not null) {
+      this.OptimizeSpeed = false;
+      this.OptimizeSize = false;
+    }
 
     // Asked HERE, after the optimizer has had its say about calling conventions and before a single
     // byte is emitted, because the routing's answer depends on both. Production routing is mandatory:
     // a decline is a compile failure and cannot reach artifact emission.
-    if (this.RaiseWhenRoutingIsMandatoryAndSomethingDeclined())
+    try {
+      if (this.RaiseWhenRoutingIsMandatoryAndSomethingDeclined())
+        return [];
+    } catch (InvalidDataException exception) when (this.ProfileOutput is not null) {
+      this.Errors.Add(new(default, exception.Message));
       return [];
+    }
+    this._rt.ProfileSnapshot = this._profileSnapshot;
+    this._rt.ProfileOutput = this.ProfileOutput;
 
     var asm = this._asm;
     // Model COM's PSP:0100h load origin inside the assembler itself. The prefix is not written to
@@ -472,6 +490,12 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this.EmitStringLiterals(asm);
 
     this.EmitBackendDataPool(asm);
+    if (this._profileSnapshot is { } snapshot) {
+      asm.MarkLabel("rt_profile_data");
+      asm.Db(snapshot);
+      asm.MarkLabel("rt_profile_path");
+      asm.Db(System.Text.Encoding.ASCII.GetBytes(this.ProfileOutput + "\0"));
+    }
 
     if (!this._isUnit) {
       // The DOS runtime still contains the public READ/RESTORE compatibility entry points. Production
