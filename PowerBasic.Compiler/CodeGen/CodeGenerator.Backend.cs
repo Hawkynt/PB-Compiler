@@ -140,7 +140,8 @@ public sealed partial class CodeGenerator {
   private static string? BackendAbiShapeReason(ProcedureSymbol proc) {
     // a FUNCTION with no resolved return type is refused along with the rest, exactly as the pattern
     // this replaced did - `null is not ScalarType{...}` was true, and the shape has no ABI either way
-    if (proc.IsFunction && (proc.ReturnType is not { } returnType
+    // A bound structure return is a void machine return; its trailing BYREF parameter carries the result.
+    if (proc.IsFunction && !(proc.HasSretParam && proc.ReturnType is UdtType) && (proc.ReturnType is not { } returnType
         || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)))
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
