@@ -80,6 +80,15 @@ public sealed class PackedLoopVersioningTests {
     Assert.That(((IrBr)entry.Terminator!).Target, Is.SameAs(header));
   }
 
+  [Test]
+  public void GivenPackedCandidate_WhenGenericVersioningRuns_ThenNativeVectorizerOwnsTheGuard() {
+    var (fn, entry, header, _) = MakeLoop();
+    Assert.That(LoopVersioning.Run(fn, 8), Is.Zero);
+    Assert.That(((IrBr)entry.Terminator!).Target, Is.SameAs(header));
+    Assert.That(PackedLoopVectorization.Run(fn, 8), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   // Evaluate the emitted guard, not a separately implemented range formula.
   private static long Evaluate(IrValue value, int[] arguments) {
     long Of(IrValue operand) => Evaluate(operand, arguments);
