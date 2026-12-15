@@ -110,3 +110,20 @@ this pass instead of first cloning them in O0306. No new runtime ABI or
 external dependency is introduced. Checked overflow kernels retain their
 existing statically safe path; segmented addresses and nonconstant trips are
 still excluded.
+
+## Segmented and variable-trip extension
+
+- Given three explicit segment:offset element streams with invariant segments
+  and affine 16-bit offsets, when their segments agree and the destination's
+  complete range is disjoint from both sources, then call a packed kernel in
+  that common segment and restore DS before returning. Different segments
+  select the scalar path (different segment words alone do not prove
+  physical non-aliasing).
+- Given an invariant signed INTEGER limit and constant initial counter,
+  when the mathematical trip count is at least the existing vector threshold
+  and at most 32767, and the final counter fits INTEGER, then use that
+  runtime count for the range guard, packed kernel and scalar tail.
+  Zero/short trips and counter wrap select the unchanged scalar loop.
+- Only invariant values already available at the entry edge may be used to
+  reconstruct the first offset. No descriptor loads are speculatively hoisted
+  across stores, calls, checks or other observable operations.
