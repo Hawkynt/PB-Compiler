@@ -77,6 +77,7 @@ public sealed class SimplifyCfgPhiThreadingTests {
   }
 
   [TestCase(1, true, true)]
+  [TestCase(4, true, true)]
   [TestCase(5, true, false)]
   [TestCase(1, false, false)]
   public void Run_GivenNonconstantScalarWork_ThenDuplicationRespectsBudget(
@@ -184,8 +185,10 @@ public sealed class SimplifyCfgPhiThreadingTests {
     });
   }
 
-  [Test]
-  public void Run_GivenDivisionTheFolderDeclines_ThenItStillExecutesOnItsOriginalEdge() {
+  [TestCase(10L, 0L, 5L)]
+  [TestCase(-2147483648L, -1L, -1073741824L)]
+  public void Run_GivenPotentialDivisionTrap_ThenItStillExecutesOnItsOriginalEdge(
+      long numerator, long badDivisor, long expectedQuotient) {
     var fn = new IrFunction("f", IrType.I32, [new IrArgument(IrType.I1, 0, "c")]);
     var entry = fn.CreateBlock("entry");
     var left = fn.CreateBlock("left");
@@ -196,10 +199,10 @@ public sealed class SimplifyCfgPhiThreadingTests {
     new IrBuilder(left).Br(join);
     var j = new IrBuilder(join);
     var divisor = j.Phi(IrType.I32);
-    divisor.AddIncoming(IrBuilder.ConstI32(0), entry);
+    divisor.AddIncoming(IrBuilder.ConstI32(badDivisor), entry);
     divisor.AddIncoming(IrBuilder.ConstI32(2), left);
-    var quotient = j.SDiv(IrBuilder.ConstI32(10), divisor);
-    j.CondBr(j.Cmp(IrCmpPred.Eq, divisor, IrBuilder.ConstI32(0)), yes, no);
+    var quotient = j.SDiv(IrBuilder.ConstI32(numerator), divisor);
+    j.CondBr(j.Cmp(IrCmpPred.Eq, divisor, IrBuilder.ConstI32(badDivisor)), yes, no);
     new IrBuilder(yes).Ret(quotient);
     new IrBuilder(no).Ret(quotient);
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
@@ -212,7 +215,7 @@ public sealed class SimplifyCfgPhiThreadingTests {
       var divide = fn.AllInstructions.OfType<IrBinary>().Single();
       Assert.That(divide.Op, Is.EqualTo(IrBinaryOp.SDiv));
       Assert.That(divide.Parent, Is.SameAs(branch.IfTrue));
-      Assert.That(IrPrinter.Print(fn), Does.Contain("ret i32 5"));
+      Assert.That(IrPrinter.Print(fn), Does.Contain($"ret i32 {expectedQuotient}"));
     });
   }
 }

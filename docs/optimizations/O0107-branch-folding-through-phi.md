@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — implementation and oracle validation in progress |
+| **Status** | ✅ Implemented — scalar expression folding, edge splitting and bounded join duplication; full oracle verification pending |
 | **Stage** | SSA mid-end |
 | **Source** | `PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs`, `SimplifyCfg.PhiThreading.cs` |
-| **Tests** | `SimplifyCfgPhiThreadingTests`, `SimplifyCfgTests` |
+| **Tests** | `SimplifyCfgPhiThreadingTests`, `PhiBranchFoldingTests`, `SimplifyCfgTests`, `BackendDialectDifferentialTests`, `tests/diff/O0107.BAS` |
 | **Related** | [O0017](O0017-sccp.md), [O0045](O0045-ir-correlated-value-propagation.md), [O0106](O0106-trace-formation.md) |
 
 ## The idea
@@ -20,7 +20,8 @@ unknown predecessors retain the original branch.
 - **Must:** Substitute all leading phi operands simultaneously for the incoming
   predecessor, then evaluate scalar arithmetic, comparisons, casts and selects
   in execution order. Use the existing IR constant folder and preserve any
-  operation it cannot fold; never infer a branch outcome from an unknown value.
+  operation it cannot fold (including potentially trapping signed division or
+  remainder); never infer a branch outcome from an unknown value.
 - **Must:** Redirect unconditional, conditional and switch predecessor edges.
   If a predecessor already reaches the chosen successor, use a distinct edge
   block so the successor phi can distinguish the two incoming values. For
@@ -57,3 +58,13 @@ No external implementation code or dependencies are imported.
   unsupported path remains intact and SSA verifies.
 - Given a BASIC program compiled with either optimizer mode, when its output
   is compared with the dialect oracle, then observable output is byte-identical.
+
+## Validation
+
+The structural tests verify SSA after threading and cover constant expressions,
+critical/parallel switch edges, unknown paths, direct uses, the duplication
+boundary, calls, and potential division traps. The existing loop regression
+continues to require intact loop-carried state. The all-dialect execution test
+compares the two optimizer modes, and the differential fixture exercises the
+historical PB35/PB36 oracle battery. Full external-oracle verification remains
+a CI gate; trace-frequency integration awaits O0106.

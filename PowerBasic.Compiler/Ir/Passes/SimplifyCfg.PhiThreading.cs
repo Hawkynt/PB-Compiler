@@ -10,6 +10,7 @@ public static partial class SimplifyCfg {
     var addressed = fn.AddressTakenBlocks();
     foreach (var block in fn.Blocks.ToList()) {
       if (block.Terminator is not IrCondBr branch || !block.Phis.Any()
+          || branch.Condition is not IrInstruction decision || !ReferenceEquals(decision.Parent, block)
           || addressed.Contains(block) || block.IsSourceEmptyLoopHeader
           || addressed.Contains(branch.IfTrue) || addressed.Contains(branch.IfFalse)
           || Reaches(branch.IfTrue, block) || Reaches(branch.IfFalse, block))
@@ -98,6 +99,7 @@ public static partial class SimplifyCfg {
     }
 
     IrValue Map(IrValue value) => values.GetValueOrDefault(value, value);
+    Func<IrValue, IrValue> map = Map;
     foreach (var inst in block.Instructions) {
       if (inst is IrPhi || inst.IsTerminator)
         continue;
@@ -108,10 +110,10 @@ public static partial class SimplifyCfg {
         values.Add(inst, Map(condition.IsZero ? select.IfFalse : select.IfTrue));
         continue;
       }
-      if (IrCloner.CloneScalar(inst, Map) is not { } copy)
+      if (IrCloner.CloneScalar(inst, map) is not { } copy)
         return false;                                // memory, calls and allocation are not speculated
       copy.FastMathFlags = inst.FastMathFlags;
-      if (IrConstFold.TryFold(copy) is { } constant) {
+      if (!IsPotentialSignedDivideTrap(copy) && IrConstFold.TryFold(copy) is { } constant) {
         copy.DropOperandUses();
         values.Add(inst, constant);
       } else {
@@ -122,6 +124,17 @@ public static partial class SimplifyCfg {
       }
     }
     return true;
+  }
+
+  // A signed division/remainder with a zero divisor or an unrepresentable signed quotient may trap.
+  // Check the typed patterns, not their spelling, before asking the shared constant folder.
+  private static bool IsPotentialSignedDivideTrap(IrInstruction inst) {
+    if (inst is not IrBinary { Op: IrBinaryOp.SDiv or IrBinaryOp.SRem, Lhs: IrConstantInt left,
+        Rhs: IrConstantInt right })
+      return false;
+    var minimum = inst.Type.Bits == 64 ? long.MinValue : -(1L << (inst.Type.Bits - 1));
+    return right.IsZero || (IrConstFold.Wrap(left.Value, left.Type) == minimum
+      && IrConstFold.Wrap(right.Value, right.Type) == -1);
   }
 
   private static bool TryRepairUses(
