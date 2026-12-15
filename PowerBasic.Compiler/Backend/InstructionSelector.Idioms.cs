@@ -154,7 +154,7 @@ public sealed partial class InstructionSelector {
         || !ReferenceEquals(compare.Parent, select.Parent))
       return null;
     if (select.Type.IsIeeeFloat) {
-      if (!this._target.Cpu686OrLater || !this._target.HardwareX87
+      if (!this._target.Cpu686OrLater || !this._target.HardwareX87 || this._target.OptimizeSize
           || this._cost?.PreferBranchless(4, sideEffectFree: true) != true
           || compare.Pred is not (IrCmpPred.Foge or IrCmpPred.Fole or IrCmpPred.Fogt or IrCmpPred.Folt)
           || !HasMinMaxArms(select, compare))
@@ -171,6 +171,9 @@ public sealed partial class InstructionSelector {
     var between = select.Parent!.Instructions
       .SkipWhile(instruction => !ReferenceEquals(instruction, compare)).Skip(1)
       .TakeWhile(instruction => !ReferenceEquals(instruction, select));
+    // Moving an x87 comparison across another floating operation can reorder observable exceptions.
+    if (select.Type.IsIeeeFloat)
+      return between.Any() ? null : compare;
     return between.All(instruction => instruction is IrBinary or IrCast or IrCmp or IrGep or IrSelect) ? compare : null;
   }
 
