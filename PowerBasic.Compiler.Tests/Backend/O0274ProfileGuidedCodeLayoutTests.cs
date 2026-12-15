@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
@@ -28,9 +29,16 @@ public sealed class O0274ProfileGuidedCodeLayoutTests {
       foreach (var block in baseline.Blocks) {
         var actual = selected.Blocks.Single(candidate => candidate.Label == block.Label);
         Assert.That(actual.Successors, Is.EqualTo(block.Successors), block.Label);
-        Assert.That(actual.Instructions.Select(instruction => instruction.Opcode),
-          Is.EqualTo(block.Instructions.Select(instruction => instruction.Opcode)), block.Label);
+        Assert.That(actual.Instructions.Where(instruction => instruction.Opcode is not (MOpcode.Jmp or MOpcode.Jcc))
+            .Select(instruction => instruction.Opcode),
+          Is.EqualTo(block.Instructions.Where(instruction => instruction.Opcode is not (MOpcode.Jmp or MOpcode.Jcc))
+            .Select(instruction => instruction.Opcode)), block.Label);
       }
+      var branch = selected.Blocks[0].Instructions[^1];
+      Assert.That(branch.Opcode, Is.EqualTo(MOpcode.Jcc));
+      Assert.That(branch.Condition, Is.EqualTo(Condition.Equal));
+      Assert.That(((MOperand.LabelRef)branch.Operands[0]).Name, Is.EqualTo("cold"));
+      Assert.That(selected.Blocks[1].Instructions.Any(instruction => instruction.Opcode == MOpcode.Jmp), Is.False);
     });
   }
 
