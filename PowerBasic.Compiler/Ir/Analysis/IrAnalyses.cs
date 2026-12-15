@@ -36,7 +36,7 @@ public static class IrAnalyses {
       IrRangeAnalysis.Build(function, analyses.Get(Dominators),
         function.AllInstructions.Any(static instruction => instruction is IrLoad { Type.IsInteger: true })
           && !function.HasErrorHandler && !function.HasInlineAsm ? analyses.Get(Arrays) : null,
-        analyses.Get(StringDefinitions)));
+        analyses.Get(StringDefinitions), analyses.EntryRanges));
 
   /// <summary>Reaching array element and descriptor definitions, shared with integer ranges.</summary>
   public static IrAnalysisKey<IrArrayFactAnalysis> Arrays { get; } =
