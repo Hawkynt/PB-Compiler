@@ -181,12 +181,25 @@ public static class LibraryCallRecognition {
         || store.Pointer is not IrGep gep || initial.Value < 0
         || loop.Counter.Type is not { IsInteger: true, Signed: true, Bits: 16 or 32 }
         || loop.Trips * 2 < minimumBytes || loop.Trips * 2 > ushort.MaxValue
+        || initial.Value + loop.Trips > ushort.MaxValue / 2
         || initial.Value + loop.Trips > (loop.Counter.Type.Bits == 16 ? short.MaxValue : int.MaxValue)
         || !new IrPointerIdentityAnalysis().ContainsOwnedIntegerRange(gep.BasePtr, initial.Value * 2, loop.Trips * 2))
       return false;
 
     var index = gep.ByteOffset;
-    if (gep.ElementType is null) {
+    if (gep.ElementType is null && index is IrPhi carried) {
+      // Induction-variable simplification may already have turned the byte scaling into a
+      // second recurrence. Both first value and step must agree with the original counter.
+      if (!ReferenceEquals(carried.Parent, loop.Header) || carried.Type is not { IsInteger: true, Bits: >= 32 }
+          || carried.IncomingFrom(loop.Preheader) is not IrConstantInt first || first.Value != initial.Value * 2
+          || carried.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.Add } advance
+          || !ReferenceEquals(advance.Lhs, carried) || advance.Rhs is not IrConstantInt { Value: 2 }
+          || !DefinedInside(advance, loop.Region))
+        return false;
+      addressInstructions.Add(carried);
+      addressInstructions.Add(advance);
+      index = loop.Counter;
+    } else if (gep.ElementType is null) {
       if (index is not IrBinary { Type: { IsInteger: true, Bits: >= 32 } } scale)
         return false;
       index = scale switch {
