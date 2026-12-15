@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented (AVX-512BW packed 16-bit kernel; native execution not verified) |
 | **Stage** | Emitter |
 | **Source** | `Runtime/DosRuntime.Packed.cs`, `Runtime/RuntimeTarget.cs`, `Asm/Assembler.Simd.cs` |
 | **Tests** | `AutoVectorizeTests`, `AssemblerSimdTests`, `RuntimeTargetFeatureTests` |
