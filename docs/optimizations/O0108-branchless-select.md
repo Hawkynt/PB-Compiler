@@ -2,14 +2,16 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — branchless ABS and SGN ship; general integer select specification below |
+| **Status** | ✅ Implemented — target-gated INTEGER selection and P6 LONG pair selection; ABS and SGN idioms retained |
 | **Stage** | x86-16 instruction selection and emission |
+| **Source** | `Backend/InstructionSelector.BranchlessSelect.cs`, `Backend/InstructionSelector.cs`, `Backend/MachineEmitter.cs` |
+| **Tests** | `BackendBranchlessSelectTests`, `BackendIdiomTests`, `IfConversionTests` |
 | **Related** | [O0051](O0051-ir-if-conversion.md), [O0088](O0088-boolean-materialization-sbb.md), [O0174](O0174-target-cost-models.md), [C0001](C0001-386-codegen.md) |
 | **Split into** | [O0248](O0248-branchless-minmax.md), [O0249](O0249-branchless-abs.md) |
 
 ## Specification
 
-**Must:** given an integer `IrSelect` whose arms are already available SSA values (including
+**Must:** given an INTEGER-width `IrSelect` (or a LONG result on P6+) whose arms are already available SSA values (including
 constants), when optimization is enabled and the target cost model favors executing both arms,
 select the same bit pattern as the original diamond without a conditional jump for the choice.
 For a single-use word comparison, consume its flags directly, including the mirrored predicate
@@ -23,7 +25,7 @@ legality proof remains authoritative. No new IR operation is needed.
 
 **Should:** reuse the same selection for word min/max and LONG results, keeping the existing
 word-pair representation of LONG. Condition evaluation (including a multiword comparison) is
-separate from the choice. Floating-point, pointer and other unsupported result representations
+separate from the choice. Byte, floating-point, pointer and other unsupported result representations
 retain their existing lowering. Existing ABS and SGN idioms remain unchanged.
 
 **Could:** improve the profitability estimates with measured costs; not a prerequisite.
@@ -32,7 +34,7 @@ retain their existing lowering. Existing ABS and SGN idioms remain unchanged.
 ## Lowering
 
 On a pipelined 486/Pentium target, a profitable word select can form a full-width mask from
-`SETcc` (0/1) and negation (0/-1). Blend with
+`SETcc AL; NEG AL; CBW` (0/-1 in AX). Blend with
 `false XOR ((true XOR false) AND mask)`, at the result width. Constant arms can precompute
 their XOR. On P6 and later, initialize the destination with the false arm and use
 `CMOVcc` for the true arm; a LONG pair needs two moves using the same flags.
@@ -66,5 +68,5 @@ or +1 even for MININT without a branch or x87 round trip. INTEGER ABS uses
 `cwd; xor ax,dx; sub ax,dx`, preserving the existing MININT behavior.
 The existing integer min/max recognition and canonicalization are retained.
 
-P6 CMOV is encoding-verified rather than executed by DOSBox; keep runtime differential
+P6 CMOV has an allocated-machine encoding test rather than execution by DOSBox; keep runtime differential
 coverage on the supported SETcc targets and retain the faithful golden gate.
