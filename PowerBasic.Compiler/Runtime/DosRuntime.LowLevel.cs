@@ -423,8 +423,11 @@ public sealed partial class DosRuntime {
     // Shared with the console, pixel and SCREEN routines. Keep these
     // state bytes in common data rather than importing graphics code
     // into an otherwise text-only trimmed executable.
+    asm.MarkLabel("rt_text_attr");
+    asm.Db(7);
     foreach (var cell in new[] {
       "rt_graphics_page", "rt_page_explicit", "rt_text_view_active", "rt_text_view_top", "rt_text_view_bottom",
+      "rt_text_color_explicit",
     }) {
       asm.MarkLabel(cell);
       asm.Db(0);

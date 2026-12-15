@@ -33,6 +33,88 @@ public sealed partial class DosRuntime {
   public Label UseFmt { get; private set; } = null!;
   public Label ReadData { get; private set; } = null!;
 
+  private void EmitColorFields(Assembler asm) {
+    asm.MarkLabel("rt_color_fg");
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DX);
+    asm.Mov(Reg.CX, 1);
+    asm.Call(asm.Lbl("rt_color_fields"));
+    asm.Pop(Reg.DX);
+    asm.Pop(Reg.CX);
+    asm.Ret();
+
+    // AX=foreground, DX=background, CX=presence bits.
+    asm.MarkLabel("rt_color_fields");
+    var text = asm.DefineLabel();
+    var foregroundValid = asm.DefineLabel();
+    var backgroundValid = asm.DefineLabel();
+    var foregroundReady = asm.DefineLabel();
+    var backgroundReady = asm.DefineLabel();
+    var invalid = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.SI);
+    asm.Mov(Reg.SI, Reg.AX); // BIOS AH=0F changes BH.
+    asm.Mov(Reg.AH, (Imm)0x0F);
+    asm.Int(0x10);
+    asm.And(Reg.AL, (Imm)0x7F);
+    asm.Cmp(Reg.AL, (Imm)3);
+    asm.Jbe(text);
+    asm.Cmp(Reg.AL, (Imm)7);
+    asm.Je(text);
+    // Keep existing foreground behavior in graphics modes.
+    asm.Test(Reg.CX, (Imm)1);
+    asm.Jz(done);
+    foreach (var mode in new[] { 4, 5, 6, 0x11 }) {
+      asm.Cmp(Reg.AL, (Imm)mode);
+      asm.Je(done);
+    }
+    asm.Mov(Mem.Word(asm.Lbl("rt_fgcolor")), Reg.SI);
+    asm.Jmp(done);
+
+    asm.MarkLabel(text);
+    asm.Test(Reg.CX, (Imm)1);
+    asm.Jz(foregroundValid);
+    asm.Cmp(Reg.SI, (Imm)31);
+    asm.Ja(invalid);
+    asm.MarkLabel(foregroundValid);
+    asm.Test(Reg.CX, (Imm)2);
+    asm.Jz(backgroundValid);
+    asm.Cmp(Reg.DX, (Imm)7);
+    asm.Ja(invalid);
+    asm.MarkLabel(backgroundValid);
+    asm.Mov(Reg.BL, Mem.Byte(asm.Lbl("rt_text_attr")));
+    asm.Test(Reg.CX, (Imm)1);
+    asm.Jz(foregroundReady);
+    asm.Mov(Reg.AX, Reg.SI);
+    asm.And(Reg.BL, (Imm)0x70); // retain background, replace ink and blink
+    asm.And(Reg.AL, (Imm)0x0F);
+    asm.Or(Reg.BL, Reg.AL);
+    asm.Test(Reg.SI, (Imm)16);
+    asm.Jz(foregroundReady);
+    asm.Or(Reg.BL, (Imm)0x80);
+    asm.MarkLabel(foregroundReady);
+    asm.Test(Reg.CX, (Imm)2);
+    asm.Jz(backgroundReady);
+    asm.Mov(Reg.AL, Reg.DL);
+    asm.Shl(Reg.AL, 4);
+    asm.And(Reg.BL, (Imm)0x8F);
+    asm.Or(Reg.BL, Reg.AL);
+    asm.MarkLabel(backgroundReady);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_text_attr")), Reg.BL);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_text_color_explicit")), (Imm)1);
+    asm.Jmp(done);
+    asm.MarkLabel(invalid);
+    asm.Mov(Reg.AX, 5);
+    asm.Call(asm.Lbl("rt_raise"));
+    asm.MarkLabel(done);
+    asm.Pop(Reg.SI);
+    asm.Pop(Reg.BX);
+    asm.Pop(Reg.AX);
+    asm.Ret();
+  }
+
   private void EmitMiscProcedures(Assembler asm) {
     this.InKey = asm.MarkLabel("rt_inkey");
     {
@@ -560,6 +642,8 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Byte(asm.Lbl("rt_graphics_page")), (Imm)0);
       asm.Mov(Mem.Byte(asm.Lbl("rt_page_explicit")), (Imm)0);
       asm.Mov(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_text_attr")), (Imm)7);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_text_color_explicit")), (Imm)0);
       asm.Mov(Mem.Byte(asm.Lbl("rt_window_active")), (Imm)0);
 
       // QuickBASIC establishes a mode-specific default foreground whenever SCREEN changes mode.
@@ -603,30 +687,7 @@ public sealed partial class DosRuntime {
       asm.Ret();
     }
 
-    asm.MarkLabel("rt_color_fg");
-    {
-      // AX = COLOR's first argument. SCREEN 1 uses that field as BACKGROUND, while 2 and 11
-      // do not define a foreground COLOR at all, so those modes must not corrupt the drawing
-      // foreground used by subsequent primitives. Range/error fidelity stays with the fallback
-      // semantics; this routine only owns the persistent foreground state.
-      var done = asm.DefineLabel();
-      asm.Push(Reg.AX);
-      asm.Push(Reg.BX);
-      asm.Mov(Reg.BX, Reg.AX);
-      asm.Mov(Reg.AH, (Imm)0x0F);
-      asm.Int(0x10);
-      asm.Cmp(Reg.AL, (Imm)0x04); // PB SCREEN 1 -> BIOS mode 4: first COLOR field is background.
-      asm.Je(done);
-      asm.Cmp(Reg.AL, (Imm)0x06); // PB SCREEN 2 -> BIOS mode 6: no foreground COLOR field.
-      asm.Je(done);
-      asm.Cmp(Reg.AL, (Imm)0x11);
-      asm.Je(done);
-      asm.Mov(Mem.Word(asm.Lbl("rt_fgcolor")), Reg.BX);
-      asm.MarkLabel(done);
-      asm.Pop(Reg.BX);
-      asm.Pop(Reg.AX);
-      asm.Ret();
-    }
+    this.EmitColorFields(asm);
 
     this.Spc = asm.MarkLabel("rt_spc");
     {

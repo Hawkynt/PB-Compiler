@@ -322,7 +322,7 @@ public sealed class Binder {
 
     if (cmd.Keyword == "COLOR") {
       this.Warn(cmd.Position,
-        "COLOR foreground is implemented where the active screen mode defines it; background/palette/border behavior remains partial");
+        "COLOR foreground and text background are implemented; graphics background/palette and border behavior remain partial");
       return;
     }
 

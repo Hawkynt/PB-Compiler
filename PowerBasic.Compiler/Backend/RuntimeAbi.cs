@@ -268,6 +268,8 @@ internal static class RuntimeAbi {
     // COLOR's foreground field is mode-sensitive (SCREEN 1 uses its first field differently), so
     // lowering calls the runtime rather than blindly storing a global.
     ["rt_color_foreground"] = new("rt_color_fg", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_color_fields"] = new("rt_color_fields",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
     // rt_shl32/rt_shr32(value, count) -> DX:AX = the value, CX = the count, answer in DX:AX. The
     // registers ARE the loop's operands, so the routine is the loop and a return.
     ["rt_shl32"] = new("rt_shl32",

@@ -2083,19 +2083,29 @@ public sealed partial class IrLowering {
       // timer does it the way TIMER.SUB does, with an interrupt vector and inline assembly.
       case OnEventStmt or EventControlStmt:
         break;
-      // COLOR's first field is now real graphics state: in the VGA modes it is the default
-      // foreground used by PSET/LINE/CIRCLE/PAINT/DRAW and by graphics PRINT. Remaining fields are
-      // still evaluated for side effects but their mode-specific background/palette/border effects
-      // are deliberately left to later work (the binder reports that partial support).
+      // Text foreground/background are a single attribute transaction.
+      // Graphics modes retain their existing foreground-only behavior.
       case CommandStmt { Keyword: "COLOR" } color: {
+        IrValue foreground = new IrConstantInt(IrType.I16, 0);
+        IrValue background = new IrConstantInt(IrType.I16, 0);
+        var presence = 0;
         for (var i = 0; i < color.Arguments.Count; ++i) {
           if (color.Arguments[i] is not { } argument)
             continue;
           var value = this.GraphicsWord(argument);
-          if (i == 0)
-            this._b.Call(IrType.Void,
-              this.RuntimeFn("rt_color_foreground", IrType.Void, IrType.I16), value);
+          if (i == 0) {
+            foreground = value;
+            presence |= 1;
+          } else if (i == 1) {
+            background = value;
+            presence |= 2;
+          }
         }
+        if (presence == 1)
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_color_foreground", IrType.Void, IrType.I16), foreground);
+        else if (presence != 0)
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_color_fields", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
+            foreground, background, new IrConstantInt(IrType.I16, presence));
         break;
       }
       // The statements this runtime accepts and does nothing for. That is not a gap in the lowering:

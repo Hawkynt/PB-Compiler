@@ -130,7 +130,7 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.SI);
     asm.Mov(Reg.SI, Reg.AX);
     asm.Call(asm.Lbl("rt_console_dimensions"));
-    asm.Mov(Reg.BH, (Imm)7);
+    asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_text_attr")));
     asm.Cmp(Reg.AL, (Imm)3);
     asm.Jbe(clearAttribute);
     asm.Cmp(Reg.AL, (Imm)7);
@@ -193,13 +193,17 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Byte(asm.Lbl("rt_cp_columns")), Reg.CL);
     asm.Mov(Mem.Byte(asm.Lbl("rt_cp_last")), Reg.DH);
     asm.Mov(Mem.Byte(asm.Lbl("rt_cp_blank")), (Imm)0);
+    asm.Mov(Reg.BL, Mem.Byte(asm.Lbl("rt_fgcolor")));
+    asm.Mov(Mem.Byte(asm.Lbl("rt_cp_ink")), Reg.BL);
     asm.Cmp(Reg.AL, (Imm)3);
     asm.Jbe(printAttribute);
     var graphic = asm.DefineLabel();
     asm.Cmp(Reg.AL, (Imm)7);
     asm.Jne(graphic);
     asm.MarkLabel(printAttribute);
-    asm.Mov(Mem.Byte(asm.Lbl("rt_cp_blank")), (Imm)7);
+    asm.Mov(Reg.BL, Mem.Byte(asm.Lbl("rt_text_attr")));
+    asm.Mov(Mem.Byte(asm.Lbl("rt_cp_blank")), Reg.BL);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_cp_ink")), Reg.BL);
     asm.MarkLabel(graphic);
     asm.Mov(Reg.AH, (Imm)3);
     asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
@@ -219,12 +223,7 @@ public sealed partial class DosRuntime {
     asm.Je(bell);
     asm.Mov(Reg.AH, (Imm)9);
     asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
-    asm.Mov(Reg.BL, Mem.Byte(asm.Lbl("rt_fgcolor")));
-    var inkReady = asm.DefineLabel();
-    asm.Cmp(Mem.Byte(asm.Lbl("rt_cp_blank")), (Imm)7);
-    asm.Jne(inkReady);
-    asm.Mov(Reg.BL, (Imm)7);
-    asm.MarkLabel(inkReady);
+    asm.Mov(Reg.BL, Mem.Byte(asm.Lbl("rt_cp_ink")));
     asm.Mov(Reg.CX, 1);
     asm.Push(Reg.DX);
     asm.Int(0x10);
@@ -295,7 +294,7 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.AX);
     asm.Ret();
 
-    foreach (var cell in new[] { "rt_cp_columns", "rt_cp_last", "rt_cp_blank" }) {
+    foreach (var cell in new[] { "rt_cp_columns", "rt_cp_last", "rt_cp_blank", "rt_cp_ink" }) {
       asm.MarkLabel(cell);
       asm.Db(0);
     }

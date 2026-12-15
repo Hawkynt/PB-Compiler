@@ -34,6 +34,14 @@ public sealed partial class DosRuntime {
     asm.Jne(graphicsFound);
     asm.Cmp(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
     asm.Jne(graphicsFound);
+    var graphicsModeProbe = asm.DefineLabel();
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_color_explicit")), (Imm)0);
+    asm.Je(graphicsModeProbe);
+    asm.Cmp(Reg.AL, (Imm)3);
+    asm.Jbe(graphicsFound);
+    asm.Cmp(Reg.AL, (Imm)7);
+    asm.Je(graphicsFound);
+    asm.MarkLabel(graphicsModeProbe);
     asm.Cmp(Reg.AL, (Imm)0x12);
     asm.Je(graphicsFound);
     asm.Cmp(Reg.AL, (Imm)0x13);
@@ -163,7 +171,13 @@ public sealed partial class DosRuntime {
     asm.Cmp(Mem.Byte(asm.Lbl("rt_page_explicit")), (Imm)0);
     asm.Jne(pagedConsole);
     asm.Cmp(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
+    asm.Jne(pagedConsole);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_color_explicit")), (Imm)0);
     asm.Je(standardGraphics);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_gprint_mode")), (Imm)3);
+    asm.Jbe(pagedConsole);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_gprint_mode")), (Imm)7);
+    asm.Jne(standardGraphics);
     asm.MarkLabel(pagedConsole);
     asm.Call(asm.Lbl("rt_console_paged_print"));
     asm.Jmp(done); // The page-aware writer records the actual cursor column.
