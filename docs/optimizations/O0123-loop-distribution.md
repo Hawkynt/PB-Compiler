@@ -50,3 +50,36 @@ FOR i% = 0 TO 999 : CALL Log(c%(i%)) : NEXT
   ([O0176](O0176-register-pressure-scheduling.md)).
 - The counter's post-loop value must come out the same, which is automatic when
   both loops keep the original bounds.
+
+## Implementation contract
+
+- **Must:** preserve execution order of every RAW, WAR and WAW dependence; only
+  distribute when O0172 reports complete memory facts and no dependence points
+  from the second partition back into the first. Preserve the final counter and
+  exit phi edges. Require a single-entry, straight-line, constant-trip integer
+  loop with a counter-only header and no additional loop-carried SSA state.
+- **Must:** reject unknown calls, observable I/O, device memory, traps, additional
+  entries/exits, and unknown pointer provenance. In particular the illustrative
+  `Log` call above is not legal without a sufficiently precise effect contract.
+- **Should:** split two or more stores when a resulting partition has the
+  two-load, word-operation shape useful to the packed vectorizer, or when
+  peak live body SSA values decrease from at least five. Require at least
+  eight iterations; do not pay for extra loop control under a size objective.
+- **Could:** duplicate shared deterministic, effect-free address/arithmetic
+  instructions; never duplicate loads or other effects.
+- **Won't:** speculate through opaque effects, expand scalar recurrences into
+  temporary arrays, or insert runtime alias checks in this implementation.
+
+### Observable scenarios
+
+Given independent stores in one qualifying loop, when distribution runs,
+then two consecutive loops carry the same counter progression and store the
+same values. Given a backward cross-partition dependence, an opaque call, a
+potential trap, or an unprofitable loop, when distribution runs, then the
+original loop remains. Given an exit phi or post-loop counter use, when
+distribution runs, then its incoming edge and value remain correct.
+
+Reference: [LLVM loop distribution metadata](https://llvm.org/docs/TransformMetadata.html)
+and [Clang loop distribution](https://releases.llvm.org/19.1.0/tools/clang/docs/LanguageExtensions.html).
+These document the transformation, not a source-code port; the implementation
+uses the existing IR dependence analysis and cloning primitives.
