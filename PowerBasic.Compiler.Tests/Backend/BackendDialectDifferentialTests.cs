@@ -1,4 +1,6 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -113,5 +115,16 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
       Assert.That(optimized.BackendRoutedNames, Does.Contain("main"));
     });
+    if (dialect == Dialect.Pb36) {
+      var module = IrLowering.TryLowerModule(Bind(dialect, source));
+      Assert.That(module, Is.Not.Null);
+      IrMiddleEndPipeline.RunNativeModule(module!, optimize: true, optimizeForSpeed: true);
+      Assert.That(module!.FindFunction("main")!.AllInstructions.OfType<IrCall>(),
+        Has.Some.Matches<IrCall>(call => call.Callee is IrFunction { Name: "llvm.memcpy.p0.p0.i32" }
+          && call.Args.ElementAt(2) is IrConstantInt { Value: 190 }),
+        "the source-level copy must reach the production recognizer rather than merely execute correctly");
+      Assert.That(optimizedImage.AsSpan().IndexOf(new byte[] { 0xF3, 0xA5 }), Is.GreaterThanOrEqualTo(0),
+        "the 8086 runtime must use a word-wide repeated move");
+    }
   }
 }
