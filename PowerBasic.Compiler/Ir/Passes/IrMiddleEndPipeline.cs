@@ -100,6 +100,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("interchange", (fn, _) => Conservative(() => LoopInterchange.Run(fn)))
     .AddAnalyzed("licm", Licm.Run)
     .AddAnalyzed("reciprocal-reuse", (fn, analyses) => ReciprocalSequenceReuse.Run(fn, arithmeticCostModel, analyses))
+    .AddAnalyzed("loop-peel", LoopPeeling.Run)
     .AddAnalyzed("unswitch", (fn, _) => Conservative(() => LoopUnswitch.Run(fn)))
     .AddAnalyzed("loopversion", (fn, _) => Conservative(() => LoopVersioning.Run(fn)))
     .AddAnalyzed("dce", Dce.Run)

@@ -44,6 +44,7 @@ public sealed class IrPassObservableEquivalenceTests {
     ("reassociate", Reassociate.Run),
     ("phicong", PhiCongruence.Run),
     ("demote", FloatDemotion.Run),
+    ("loop-peel", LoopPeeling.Run),
     ("unswitch", LoopUnswitch.Run),
     ("loopversion", LoopVersioning.Run),
     ("closed-form", RecurrenceClosedForm.Run),
@@ -78,6 +79,20 @@ public sealed class IrPassObservableEquivalenceTests {
         s = s + i * i
         PRINT i; s
       NEXT i
+      END
+      """),
+    ("first iteration", """
+      DIM i AS INTEGER
+      DIM s AS INTEGER
+      s = 0
+      FOR i = 1 TO 40
+        IF i = 1 THEN
+          s = s + 2
+        ELSE
+          s = s + 3
+        END IF
+      NEXT i
+      PRINT s; i
       END
       """),
     ("branches", """
