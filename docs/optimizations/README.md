@@ -78,7 +78,7 @@ Conventions used on every page:
 | ✅ | [O0008](O0008-peephole-zero-idiom.md) | Peephole / zero-idiom |
 | ✅ | [O0009](O0009-string-temp-economy.md) | String-temp economy |
 | ✅ | [O0010](O0010-redundant-statement-elimination.md) | Redundant-statement / `DEF SEG` coalescing |
-| 🟡 | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
+| ✅ | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
 | 🟡 | [O0012](O0012-float-demotion.md) | Float demotion |
 | ✅ | [O0013](O0013-promotion-lowering.md) | Promotion lowering |
 | 🟡 | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
@@ -123,7 +123,7 @@ Conventions used on every page:
 | ✅ | [O0053](O0053-ir-inliner.md) | IR: function inlining |
 | ✅ | [O0054](O0054-ir-global-dce.md) | IR: global DCE |
 | ✅ | [O0055](O0055-ir-integer-recovery.md) | IR: integer recovery |
-| 🟡 | [O0056](O0056-reciprocal-division.md) | Reciprocal-multiply division |
+| ✅ | [O0056](O0056-reciprocal-division.md) | Reciprocal-multiply division |
 | ⬜ | [O0057](O0057-storage-narrowing.md) | Storage narrowing |
 | ⬜ | [O0058](O0058-386-register-allocation.md) | 386/486 register allocation |
 | ⬜ | [O0059](O0059-scalar-replacement.md) | Scalar replacement of aggregates |
@@ -144,7 +144,7 @@ Conventions used on every page:
 | ⬜ | [O0074](O0074-wider-vectorization.md) | Wider auto-vectorization |
 | ⬜ | [O0075](O0075-silent-fixed-point.md) | Silent fixed-point arithmetic |
 | ✅ | [O0076](O0076-algebraic-identities.md) | Algebraic identities & annihilators |
-| ✅ | [O0077](O0077-negation-idioms.md) | Negation idioms |
+| 🟡 | [O0077](O0077-negation-idioms.md) | Negation idioms |
 | 🟡 | [O0078](O0078-multiply-decomposition.md) | General multiply decomposition |
 | ✅ | [O0079](O0079-shared-divide.md) | Shared divide (quotient + remainder) |
 | 🟡 | [O0080](O0080-division-special-cases.md) | Division special cases |
