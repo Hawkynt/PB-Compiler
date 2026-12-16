@@ -115,6 +115,20 @@ prefix. It lowers to the same lexical polling policy; the PB36 event declaration
 syntax is unchanged. See [Microsoft BASIC PDS EVENT statements](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_evntonr.html).
 
 `ON UEVENT GOSUB label` registers a single user event; `UEVENT ON/OFF/STOP` controls it.
+Microsoft's [KB Q33488](https://jeffpar.github.io/kbarchive/kb/033/Q33488/)
+identifies both spellings as additions in QuickBASIC 4.00b. The compiler's
+existing qb40 dialect does not distinguish 4.00 patch releases and accepts the
+4.00b form. QB 1–3, BASICA and GW-BASIC reject these event statements.
+The [original QBasic help](https://scruss.com/qbasic_hlp/T0019.html) explicitly
+excludes UEVENT despite its later release date; QBasic rejects both forms.
+QB 4.5 and PDS 7.x accept them. The Borland-family minimum is unchanged pending
+a vintage-compiler oracle. This gate concerns the event syntax, not the name
+of a user-defined procedure.
+
+Given either UEVENT control or ON UEVENT registration in a Microsoft dialect
+without the feature, then parsing rejects it with a dialect diagnostic rather
+than silently accepting an unsupported event. Given qb40, qb45, pds70 or
+pds71, then both spellings bind. No historical implementation code is reused.
 The DOS runtime exposes an assembly-callable `SetUevent` near entry point that signals
 a coalescing flag. The flag is in the code segment so an interrupt routine need not
 have the BASIC data segment loaded. Polling exchanges the flag with zero in one
