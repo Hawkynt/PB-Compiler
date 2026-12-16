@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Ir.Passes;
 
@@ -47,21 +48,42 @@ public static partial class PackedLoopVectorization {
   public static int Run(IrFunction function, int vectorBytes, TargetCost cost) {
     ArgumentNullException.ThrowIfNull(function);
     ArgumentNullException.ThrowIfNull(cost);
+    return IrFunctionPassPipeline.RunStandalone(function, "packed-vectorization",
+      (fn, analyses) => Run(fn, vectorBytes, cost, analyses));
+  }
+
+  /// <summary>Rewrites qualifying loops using the executor-owned analysis cache.</summary>
+  public static IrPassResult Run(IrFunction function, int vectorBytes, IrAnalysisManager analyses)
+    => Run(function, vectorBytes, new TargetCost(CpuTier.P6, CostObjective.Speed), analyses);
+
+  /// <summary>Rewrites qualifying loops under the target's policy, using the executor-owned analysis cache.</summary>
+  public static IrPassResult Run(IrFunction function, int vectorBytes, TargetCost cost, IrAnalysisManager analyses) {
+    ArgumentNullException.ThrowIfNull(function);
+    ArgumentNullException.ThrowIfNull(cost);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(function, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
     if (vectorBytes < 8 || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
         || function.Module is not { } module)
-      return 0;
+      return IrPassResult.Unchanged;
+
     var made = 0;
-    foreach (var header in function.Blocks.ToList())
-      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes, cost))
-        ++made;
-    return made;
+    foreach (var header in function.Blocks.ToList()) {
+      if (!ReferenceEquals(header.Parent, function) || !TryRewrite(module, header, vectorBytes, cost, analyses))
+        continue;
+      ++made;
+      // Rewriting changes the CFG, so the next loop must not use the old dominance/alignment facts.
+      analyses.Invalidate(IrPreservedAnalyses.None);
+    }
+    return made == 0 ? IrPassResult.Unchanged : IrPassResult.Changed(made);
   }
 
   private static string KernelAtWidth(string kernel, int width, int maximumBytes)
     => width == maximumBytes ? kernel : width == 16 ? kernel + "_xmm" : kernel + "_ymm";
 
-  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int maximumBytes,
-      TargetCost cost) {
+  private static bool TryRewrite(IrModule module, IrBasicBlock header, int maximumBytes,
+      TargetCost cost, IrAnalysisManager analyses) {
+    var function = analyses.Function;
     if (MatchChecked(function, header) is { } checkedLoop) {
       var checkedWidth = cost.ChoosePackedIntegerWidth((int)checkedLoop.Trip, maximumBytes, checkedLoop: true);
       return checkedWidth != 0 && RewriteChecked(module, checkedLoop with {
@@ -74,7 +96,17 @@ public static partial class PackedLoopVectorization {
     if (width == 0)
       return false;
 
-    return Rewrite(module, function, header, loop with { Kernel = KernelAtWidth(loop.Kernel, width, maximumBytes) });
+    // O0251: a real-mode segment base is a multiple of 16, not necessarily 32 or 64.
+    // Use existing congruence facts only where offset alignment proves linear alignment.
+    var kernelName = KernelAtWidth(loop.Kernel, width, maximumBytes);
+    if (width == 16) {
+      var alignment = analyses.Get(IrAnalyses.Alignment);
+      bool IsAligned(Element element) => element.Offset % 16 == 0
+        && alignment.MinimumAt(element.Base, loop.Preheader) >= 16;
+      if (IsAligned(loop.C) && IsAligned(loop.A) && IsAligned(loop.B))
+        kernelName += "_aligned";
+    }
+    return Rewrite(module, function, header, loop with { Kernel = kernelName });
   }
 
   private static bool Rewrite(IrModule module, IrFunction function, IrBasicBlock header, Loop loop) {

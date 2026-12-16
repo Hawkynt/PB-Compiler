@@ -85,56 +85,29 @@ public sealed partial class DosRuntime {
 
   private static void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar, int width) {
     asm.MarkLabel(label);
-    if (width > 0) {
-      var (vector, laneShift) = width switch {
-        64 => (Reg.ZMM0, 5),
-        32 => (Reg.YMM0, 4),
-        16 => (Reg.XMM0, 3),
-        _ => (Reg.MM0, 2),
-      };
+    if (width >= 16) {
+      var unaligned = asm.DefineLabel();
       var tail = asm.DefineLabel();
-      var top = asm.DefineLabel();
-      asm.Push(Reg.CX);                            // the element count, for the tail
-      for (var k = 0; k < laneShift; ++k)
-        asm.Shr(Reg.CX, 1);                         // whole vectors
-      asm.Or(Reg.CX, Reg.CX);
-      asm.Jz(tail);
-      asm.MarkLabel(top);
-      switch (width) {
-        case 64:
-          asm.Vmovdqu512(vector, Mem.At(Reg.BX));
-          asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
-          asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
-          break;
-        case 32:
-          asm.Vmovdqu(vector, Mem.At(Reg.BX));
-          asm.VexPacked(packed, vector, vector, Mem.At(Reg.SI));
-          asm.VmovdquStore(Mem.At(Reg.DI), vector);
-          break;
-        case 16:
-          asm.Movdqu(vector, Mem.At(Reg.BX));
-          // Legacy SSE2 packed arithmetic requires an aligned memory operand; BASIC arrays need not be aligned.
-          asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
-          asm.EmitPacked(packed, vector, Reg.XMM1);
-          asm.MovdquStore(Mem.At(Reg.DI), vector);
-          break;
-        default:
-          asm.Movq(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
-          asm.MovqStore(Mem.At(Reg.DI), vector);
-          break;
-      }
-      asm.Add(Reg.BX, width);
-      asm.Add(Reg.SI, width);
-      asm.Add(Reg.DI, width);
-      asm.Loop(top);
-      if (width == 8)
-        asm.Emms();                                 // MMX aliases the x87 stack
-      else if (width >= 32)
-        asm.VzeroUpper();                           // avoid a transition into legacy SSE
+      EmitPackedAlignmentTest(asm, width);
+      asm.Jnz(unaligned);
+      asm.MarkLabel(label + "_aligned");
+      EmitPackedVectors(asm, width, packed, aligned: true, tail);
+      asm.Jmp(tail);
+      asm.MarkLabel(unaligned);
+      EmitPackedVectors(asm, width, packed, aligned: false, tail);
       asm.MarkLabel(tail);
       asm.Pop(Reg.CX);
-      asm.And(Reg.CX, (width / 2) - 1);             // the elements no whole vector covered
+      asm.And(Reg.CX, (width / 2) - 1);
+    } else {
+      // The baseline runtime probe must see every named entry, even without SIMD.
+      asm.MarkLabel(label + "_aligned");
+      if (width == 8) {
+        var tail = asm.DefineLabel();
+        EmitPackedVectors(asm, width, packed, aligned: false, tail);
+        asm.MarkLabel(tail);
+        asm.Pop(Reg.CX);
+        asm.And(Reg.CX, (width / 2) - 1);
+      }
     }
 
     var done = asm.DefineLabel();
@@ -151,5 +124,92 @@ public sealed partial class DosRuntime {
     asm.Loop(word);
     asm.MarkLabel(done);
     asm.Ret();
+  }
+
+  /// <summary>O0251: ZF is set only when all three linear addresses are vector-aligned.</summary>
+  internal static void EmitPackedAlignmentTest(Assembler asm, int width) {
+    asm.Mov(Reg.AX, Reg.BX);
+    if (width == 16) {
+      // DS is paragraph-aligned in real mode, so only offset bits matter here.
+      asm.Or(Reg.AX, Reg.SI);
+      asm.Or(Reg.AX, Reg.DI);
+    } else {
+      // All offsets must have the same low bits, and DS:BX must be aligned.
+      // Checking offsets alone is not sufficient for YMM or ZMM.
+      asm.Xor(Reg.AX, Reg.SI);
+      asm.Mov(Reg.DX, Reg.BX);
+      asm.Xor(Reg.DX, Reg.DI);
+      asm.Or(Reg.AX, Reg.DX);
+      asm.Mov(Reg.DX, Reg.DS);
+      asm.Shl(Reg.DX, 4);
+      asm.Add(Reg.DX, Reg.BX);
+      asm.Or(Reg.AX, Reg.DX);
+    }
+    asm.Test(Reg.AX, (Imm)(width - 1));
+  }
+
+  private static void EmitPackedVectors(Assembler asm, int width, byte packed, bool aligned, Label tail) {
+    var laneShift = width switch { 64 => 5, 32 => 4, 16 => 3, _ => 2 };
+    var top = asm.DefineLabel();
+    asm.Push(Reg.CX);
+    for (var k = 0; k < laneShift; ++k)
+      asm.Shr(Reg.CX, 1);
+    asm.Or(Reg.CX, Reg.CX);
+    asm.Jz(tail);
+    asm.MarkLabel(top);
+    EmitPackedVector(asm, width, packed, aligned);
+    asm.Add(Reg.BX, width);
+    asm.Add(Reg.SI, width);
+    asm.Add(Reg.DI, width);
+    asm.Loop(top);
+    if (width == 8)
+      asm.Emms();                                 // MMX aliases the x87 stack
+    else if (width >= 32)
+      asm.VzeroUpper();                           // avoid a transition into legacy SSE
+  }
+
+  private static void EmitPackedVector(Assembler asm, int width, byte packed, bool aligned) {
+    switch (width) {
+      case 64:
+        if (aligned)
+          asm.Vmovdqa512(Reg.ZMM0, Mem.At(Reg.BX));
+        else
+          asm.Vmovdqu512(Reg.ZMM0, Mem.At(Reg.BX));
+        asm.EvexPacked(packed, Reg.ZMM0, Reg.ZMM0, Mem.At(Reg.SI));
+        if (aligned)
+          asm.Vmovdqa512Store(Mem.At(Reg.DI), Reg.ZMM0);
+        else
+          asm.Vmovdqu512Store(Mem.At(Reg.DI), Reg.ZMM0);
+        break;
+      case 32:
+        if (aligned)
+          asm.Vmovdqa(Reg.YMM0, Mem.At(Reg.BX));
+        else
+          asm.Vmovdqu(Reg.YMM0, Mem.At(Reg.BX));
+        asm.VexPacked(packed, Reg.YMM0, Reg.YMM0, Mem.At(Reg.SI));
+        if (aligned)
+          asm.VmovdqaStore(Mem.At(Reg.DI), Reg.YMM0);
+        else
+          asm.VmovdquStore(Mem.At(Reg.DI), Reg.YMM0);
+        break;
+      case 16:
+        if (aligned) {
+          asm.Movdqa(Reg.XMM0, Mem.At(Reg.BX));
+          asm.EmitPacked(packed, Reg.XMM0, Mem.At(Reg.SI));
+          asm.MovdqaStore(Mem.At(Reg.DI), Reg.XMM0);
+        } else {
+          // Legacy SSE2 packed arithmetic also requires an aligned memory operand.
+          asm.Movdqu(Reg.XMM0, Mem.At(Reg.BX));
+          asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+          asm.EmitPacked(packed, Reg.XMM0, Reg.XMM1);
+          asm.MovdquStore(Mem.At(Reg.DI), Reg.XMM0);
+        }
+        break;
+      default:
+        asm.Movq(Reg.MM0, Mem.At(Reg.BX));
+        asm.EmitPacked(packed, Reg.MM0, Mem.At(Reg.SI));
+        asm.MovqStore(Mem.At(Reg.DI), Reg.MM0);
+        break;
+    }
   }
 }
