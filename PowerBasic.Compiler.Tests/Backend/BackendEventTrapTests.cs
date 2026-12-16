@@ -189,6 +189,68 @@ public sealed class BackendEventTrapTests {
 
   [TestCase(false)]
   [TestCase(true)]
+  public void Execute_GivenEnhancedFunctionKeys_WhenPressed_ThenEachHandlerRuns(bool optimize) {
+    const string source = """
+      ON KEY(30) GOSUB FirstKey
+      ON KEY(31) GOSUB SecondKey
+      KEY(0) ON
+      a% = 1
+      PRINT "finished"
+      END
+      FirstKey:
+      KEY(30) OFF
+      PRINT "F11"
+      RETURN
+      SecondKey:
+      KEY(31) OFF
+      PRINT "F12"
+      RETURN
+      """;
+    var output = Run(source, optimize, keys: [0x8500, 0x8600], dialect: Dialect.Qb45);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "F12", "F11", "finished" }).Or.EqualTo(new[] { "F11", "F12", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenStoppedF12_WhenAllKeysEnabled_ThenPendingF12Runs(bool optimize) {
+    const string source = """
+      ON KEY(31) GOSUB Pressed
+      KEY(31) STOP
+      PRINT "stopped"
+      KEY(0) ON
+      PRINT "finished"
+      END
+      Pressed:
+      KEY(31) OFF
+      PRINT "F12"
+      RETURN
+      """;
+    var output = Run(source, optimize, keys: [0x8600], dialect: Dialect.Pds71);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "stopped", "F12", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenEnhancedCursorKey_WhenPressed_ThenCursorHandlerRuns(bool optimize) {
+    const string source = """
+      ON KEY(11) GOSUB Pressed
+      KEY(11) ON
+      PRINT "finished"
+      END
+      Pressed:
+      KEY(11) OFF
+      PRINT "up"
+      RETURN
+      """;
+    var output = Run(source, optimize, keys: [0x48E0], dialect: Dialect.Qb45);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "up", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
   public void Execute_GivenStoppedFunctionKey_WhenEnabled_ThenHandlerRunsOnce(bool optimize) {
     const string source = """
       ON KEY(1) GOSUB Pressed
