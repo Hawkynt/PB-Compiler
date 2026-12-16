@@ -74,7 +74,7 @@ printf 'NEVER_UPLOAD_COMPILER' > "$testRoot/oracle/PBC.EXE"
 printf "PRINT \"FIRST\"\n" > "$sandbox/tests/diff/FIRST.BAS"
 printf "PRINT \"MISSING\"\n" > "$sandbox/tests/diff/MISSING.BAS"
 printf "PRINT \"SECOND\"\n" > "$sandbox/tests/diff/SECOND.BAS"
-cp "$repoRoot/tests/diff/O0020.BAS" "$sandbox/tests/diff/O0020.BAS"
+cp "$repoRoot/tests/diff/O0020.BAS" "$repoRoot/tests/diff/O0020.diff" "$sandbox/tests/diff/"
 status=0
 PATH="$testRoot/bin:$PATH" DOSBOX_EXE="$testRoot/bin/emulator" \
   PB35_DIR="$testRoot/oracle" PB_TOOLCHAIN_KEY='' RT=0 DOTNET_LOG="$testRoot/dotnet.log" \
@@ -83,10 +83,10 @@ PATH="$testRoot/bin:$PATH" DOSBOX_EXE="$testRoot/bin/emulator" \
 grep -q 'PASS  pb35/SECOND' "$testRoot/harness.log"
 grep -q 'PASS  pb36/SECOND' "$testRoot/harness.log"
 for dialect in pb35 pb36; do
-  grep -q "PASS  $dialect-off/O0020" "$testRoot/harness.log"
-  grep -q "PASS  $dialect-speed/O0020" "$testRoot/harness.log"
-  grep -q -- "--no-optimize build/diff/$dialect-off/ours/T.BAS" "$testRoot/dotnet.log"
-  grep -q -- "--optimize -OZF build/diff/$dialect-speed/ours/T.BAS" "$testRoot/dotnet.log"
+  grep -q "PASS  $dialect/O0020.off" "$testRoot/harness.log"
+  grep -q "PASS  $dialect/O0020.speed" "$testRoot/harness.log"
+  grep -q -- "--no-optimize build/diff/$dialect/ours/T.BAS" "$testRoot/dotnet.log"
+  grep -q -- "--optimize -OZF build/diff/$dialect/ours/T.BAS" "$testRoot/dotnet.log"
 done
 for dialect in pb35 pb36; do
   mapfile -t captures < <(find "$sandbox/build/diff-failures" -path "*/$dialect/FIRST/oracle/DOSBOX.LOG")
