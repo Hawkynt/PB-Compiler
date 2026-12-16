@@ -1741,11 +1741,11 @@ public sealed class OptimizerTests {
 
   [Test]
   public void Emit_GivenConstantForLimitOnNestedCounter_WhenPb36_ThenComparedAgainstImmediate() {
-    // O0113 on a nested loop: the inner counter is compared against its constant limit too. The inner
-    // trip count is too large to unroll, so the compare exists, and the body reads an opaque parameter.
+    // O0113 on a nested loop: both counters are observed, so O0112 cannot remove either limit test.
+    // The inner trip count is too large to unroll, and the body reads an opaque parameter.
     const string source = "$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL k%)\nS INP(&H60)\nS 3\nEND\n"
       + "SUB S(BYVAL k%) NOINLINE\n  DIM i%, j%, s%\n  FOR i% = 1 TO 20\n    FOR j% = 1 TO 1000\n"
-      + "      s% = s% XOR (j% + k%)\n    NEXT\n  NEXT\n  PRINT s%\nEND SUB";
+      + "      s% = s% XOR (j% + k% + i%)\n    NEXT\n  NEXT\n  PRINT s%\nEND SUB";
     var code = ProcedureBytes(source, "S").ToArray();
     Assert.Multiple(() => {
       Assert.That(ComparesAgainstImmediate(code, 1000), Is.True, "the inner counter is compared against 1000");
@@ -1765,14 +1765,15 @@ public sealed class OptimizerTests {
   }
 
   [Test]
-  public void Emit_GivenConstantForLimitOnMemoryCounter_WhenPb36_ThenComparedAgainstImmediate() {
-    // O0113: the constant-limit immediate fold also fires on the memory-counter fallback path
-    // (EmitForInt16Fast) - reached here because the string-concat body clobbers SI/DI, so the loop
-    // does not qualify for SI residency. The compare against the folded limit 100 is `cmp ax, 64h`
-    // (83 F8 64) at both the entry guard and the rotated bottom test.
-    var img = Compile("$OPTIMIZE SPEED\nDIM i%, t$\nt$ = \"\"\nFOR i% = 1 TO 100\nt$ = t$ + \"x\"\nNEXT\nPRINT LEN(t$)\nEND", Dialect.Pb36);
-    Assert.That(ContainsSeq(img, 0x83, 0xF8, 0x64), Is.True,
-      "a constant limit on the memory-counter path compares AX against the immediate 100");
+  public void Emit_GivenConstantForLimitOnObservedCounterAcrossStringCalls_WhenPb36_ThenComparedAgainstImmediate() {
+    // O0113: keep the counter observable in a string-concat loop so O0112 cannot remove its test.
+    // The IR allocator, not a retired emitter's memory-counter path, chooses the register.
+    const string source = "$OPTIMIZE SPEED\nDECLARE SUB S()\nS\nEND\n"
+      + "SUB S() NOINLINE\nDIM i%, t$\nt$ = \"\"\nFOR i% = 1 TO 100\n"
+      + "t$ = t$ + CHR$(i%)\nNEXT\nPRINT LEN(t$)\nEND SUB";
+    var code = ProcedureBytes(source, "S").ToArray();
+    Assert.That(ComparesAgainstImmediate(code, 100), Is.True,
+      "an observed counter across string calls compares against the immediate 100");
   }
 
   [Test]

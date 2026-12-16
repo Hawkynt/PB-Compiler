@@ -1,0 +1,20 @@
+10 REM O0112: the iteration count and the observable final counter must agree
+20 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+30 FOR I% = 1 TO 5 STEP 2
+40 PRINT #1, "A";
+50 NEXT I%
+60 PRINT #1, I%
+70 FOR I% = 8 TO 2 STEP -3
+80 PRINT #1, "B";
+90 NEXT I%
+100 PRINT #1, I%
+110 FOR I% = 5 TO 1
+120 PRINT #1, "BAD"
+130 NEXT I%
+140 PRINT #1, I%
+150 FOR I% = 1 TO 3
+160 PRINT #1, I%;
+170 NEXT I%
+180 PRINT #1, I%
+190 CLOSE #1
+200 END

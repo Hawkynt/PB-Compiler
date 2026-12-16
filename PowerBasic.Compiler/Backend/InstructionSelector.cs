@@ -250,6 +250,8 @@ public sealed partial class InstructionSelector {
 
     this.CollectIdioms(fn);
     this.CollectByteSwapIdioms(fn);
+    if (this._target.Optimize)
+      this._countdownLoops = FindCountdownLoops(fn);
 
     var mblocks = new Dictionary<string, MBlock>();
     var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
@@ -261,6 +263,8 @@ public sealed partial class InstructionSelector {
       var mblock = new MBlock(block.Label);
       this._function.Blocks.Add(mblock);
       this._current = mblock;
+      this.EmitCountdownRestore(block);
+      var countdown = this._countdownLoops.FirstOrDefault(loop => ReferenceEquals(loop.Header, block));
       var folded = this.FoldedCompare(block);
       var tail = canTailTransfer ? FindTailTransfer(fn, block) : null;
       foreach (var instr in block.Instructions) {
@@ -272,6 +276,11 @@ public sealed partial class InstructionSelector {
         if (instr is IrPhi)
           continue;                 // phis emit no instruction - their edge copies are inserted below
         if (ReferenceEquals(instr, block.Terminator)) {
+          if (countdown is not null) {
+            this.EmitJump(countdown.Body.Label);
+            AddSuccessor(this._current, countdown.Body.Label);
+            break;
+          }
           if (!this.SelectTerminator(block.Terminator, folded, mblock)) {
             this._decline ??= $"terminator: {block.Terminator!.GetType().Name} in block '{block.Label}' could not be lowered";
             return null;
@@ -280,6 +289,8 @@ public sealed partial class InstructionSelector {
         }
         if (ReferenceEquals(instr, folded))
           continue;                 // the compare is folded into the conditional branch below
+        if (this._countdownLoops.Any(loop => ReferenceEquals(loop.Update, instr)))
+          continue;                 // the latch emits the private countdown after its phi copies
         if (this._consumed.Contains(instr))
           continue;                 // absorbed by a multi-instruction pattern that emits it later
         if (!this.SelectInstruction(instr, mblock)) {
@@ -302,6 +313,7 @@ public sealed partial class InstructionSelector {
       this.ApplyProfileLayout(layout, groups!);
 
     this.RemoveUnusedAllocaAddresses();
+    this.EmitCountdownLatches(mblocks);
     this._function.VirtualRegisterCount = this._nextVreg;
     if (this._target is { Optimize: true, OptimizeSpeed: true }
         && (this._cost?.PreferProbabilityLayout ?? true))
@@ -551,6 +563,13 @@ public sealed partial class InstructionSelector {
       foreach (var block in fn.Blocks)
         foreach (var phi in block.Phis)
           if (phi.IncomingFrom(predBlock) is { } value) {
+            var countdown = this._countdownLoops.FirstOrDefault(loop => ReferenceEquals(loop.Counter, phi));
+            if (countdown is not null) {
+              if (ReferenceEquals(predBlock, countdown.Latch))
+                continue;
+              if (ReferenceEquals(predBlock, countdown.Preheader))
+                value = new IrConstantInt(phi.Type, unchecked((short)countdown.Trips));
+            }
             if (phi.Type.IsFloat) {
               // a float edge copy goes through the x87, not a register: load the incoming cell, store
               // the phi's. There is no copy CYCLE to worry about the way there is for registers -
