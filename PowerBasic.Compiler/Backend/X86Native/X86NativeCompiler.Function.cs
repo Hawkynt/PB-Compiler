@@ -1184,6 +1184,9 @@ public static partial class X86NativeCompiler {
         ["sys_getcwd"] = (79, 183),
         ["sys_truncate"] = (77, 93),  // ftruncate: a descriptor and a length
         ["sys_dirents"] = (217, 220), // getdents64, whose record layout the runtime reads
+        ["sys_fork"] = (57, 2),
+        ["sys_execve"] = (59, 11),
+        ["sys_wait"] = (61, 7),       // wait4 on x64, waitpid on i386
         ["sys_exit"] = (231, 1),     // exit_group on x64, so no thread is left behind
       };
 
@@ -1221,8 +1224,28 @@ public static partial class X86NativeCompiler {
           this._asm.Bind(done);
           this._asm.MovImmediate(X86Width.Dword, registers[2], 0x1A4);
         }
+        if (call.Callee is IrFunction { Name: "sys_execve" }) {
+          // The environment vector follows argc, argv and its terminating null on the initial stack.
+          var noEnvironment = this.Local("noEnvironment");
+          this._asm.Mov(this.Word, X86Reg.Dx, this.Cell(module._processStack));
+          this._asm.Alu(X86Alu.Or, this.Word, X86Reg.Dx, X86Reg.Dx);
+          this._asm.Jump(X86Cond.Equal, noEnvironment);
+          this._asm.Mov(this.Word, X86Reg.Ax, X86Mem.At(X86Reg.Dx));
+          this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Ax, 2);
+          this._asm.Shift(X86Shift.Shl, this.Word, X86Reg.Ax, this.Is64 ? 3 : 2);
+          this._asm.Alu(X86Alu.Add, this.Word, X86Reg.Dx, X86Reg.Ax);
+          this._asm.Bind(noEnvironment);
+        }
+        var waits = call.Callee is IrFunction { Name: "sys_wait" };
+        if (waits) {
+          this._asm.MovImmediate(X86Width.Dword, registers[1], 0);
+          this._asm.MovImmediate(X86Width.Dword, registers[2], 0);
+        }
         this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, this.Is64 ? numbers.Amd64 : numbers.I386);
-        this._asm.SystemCall();
+        if (waits && this.Is64)
+          this._asm.SystemCallWithNullFourthArgument();
+        else
+          this._asm.SystemCall();
         if (this.Stored(call))
           this.Store(this.Place(call), X86Reg.Ax, WidthOf(module.SizeOf(call.Type)));
       }

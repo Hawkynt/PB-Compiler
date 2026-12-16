@@ -19,6 +19,7 @@ public static partial class PortableRuntime {
 
     private Action<IrWriter>? ProcessRoutine(string name) => name switch {
       // DOS hands a program its command tail as typed; here it is the words after the name, a space apart
+      "rt_shell" => this.Shell,
       "rt_command" => w => {
         var text = w.Variable(IrType.Ptr, new IrNullPtr());
         var i = w.Variable(IrType.I32, w.I32(1));
@@ -66,6 +67,53 @@ public static partial class PortableRuntime {
       },
       _ => null,
     };
+
+    /// <summary>Execute through the native shell and wait for it; the child never returns to BASIC.</summary>
+    private void Shell(IrWriter w) {
+      var text = w.Function.Parameters[0];
+      var fork = this.Declare("sys_fork", IrType.I32);
+      var exec = this.Declare("sys_execve", IrType.I32, IrType.Ptr, IrType.Ptr);
+      var wait = this.Declare("sys_wait", IrType.I32, IrType.I32);
+      var (bytes, length) = this.View(w, text, w.Ix(1), this.Length(w, text));
+      var command = w.B.Call(IrType.Ptr, this.Allocate, w.B.Add(length, w.Ix(1)), w.Ix(14));
+      w.B.Call(IrType.Void, this.CopyBytes, command, bytes, length);
+      w.SetByte(command, length, w.I8(0));
+      this.Consume(w, text);
+      var shell = this.CString(w, "/bin/sh");
+      var option = this.CString(w, "-c");
+      var argv = w.Buffer(IrType.Ptr, 4);
+      w.B.Store(shell, argv);
+      w.B.Store(option, w.B.Gep(argv, w.Ix(1), IrType.Ptr));
+      w.B.Store(command, w.B.Gep(argv, w.Ix(2), IrType.Ptr));
+      w.B.Store(new IrNullPtr(), w.B.Gep(argv, w.Ix(3), IrType.Ptr));
+      var pid = w.B.Call(IrType.I32, fork);
+      w.If(w.Cmp(IrCmpPred.Eq, pid, w.I32(0)), () => {
+        w.B.Call(IrType.I32, exec, shell, argv);
+        // execve returned: the shell could not be started. Do not execute the parent's BASIC code.
+        w.B.Call(IrType.Void, this.Exit, w.I32(127));
+        w.Return();
+      });
+      w.B.Call(IrType.Void, this.Release, command);
+      w.If(w.Cmp(IrCmpPred.Slt, pid, w.I32(0)), () => {
+        var error = w.B.Select(w.Cmp(IrCmpPred.Eq, pid, w.I32(-38)), w.I32(5), w.I32(7));
+        w.B.Call(IrType.Void, this.ErrorFunction, error);
+        w.Return();
+      });
+      var result = w.Variable(IrType.I32, w.I32(-4));
+      w.While(() => w.Cmp(IrCmpPred.Eq, result.Get(), w.I32(-4)),
+        () => result.Set(w.B.Call(IrType.I32, wait, pid)));
+      w.If(w.Cmp(IrCmpPred.Slt, result.Get(), w.I32(0)),
+        () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(57)));
+      w.B.Ret();
+    }
+
+    private IrValue CString(IrWriter w, string value) {
+      var buffer = w.Buffer(value.Length + 1);
+      for (var i = 0; i < value.Length; ++i)
+        w.SetByte(buffer, w.Ix(i), w.I8(value[i]));
+      w.SetByte(buffer, w.Ix(value.Length), w.I8(0));
+      return buffer;
+    }
 
     private void Append(IrWriter w, IrWriter.Local text, IrValue piece) {
       var previous = text.Get();

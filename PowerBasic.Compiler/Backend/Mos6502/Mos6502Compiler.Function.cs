@@ -838,6 +838,11 @@ public static partial class Mos6502Compiler {
             return;
           }
           // a program LOADed and RUN has no command line and no environment
+          case "sys_fork" or "sys_execve" or "sys_wait":
+            // No process environment or returning shell on the C64: ENOSYS.
+            if (this.Stored(call))
+              this.Copy(new ConstantOperand(-38), 4, this.Destination(call), SizeOf(call.Type));
+            return;
           case "sys_arg" or "sys_env":
             if (this.Stored(call))
               this.Copy(new ConstantOperand(0), 2, this.Destination(call), SizeOf(call.Type));
