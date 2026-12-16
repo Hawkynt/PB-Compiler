@@ -400,7 +400,7 @@ public sealed partial class Parser {
 
     if (this.Current.Kind == TokenKind.Identifier && _eventKinds.Contains(this.Current.Text)
         && (this.Peek().Kind == TokenKind.LParen || this.IsKeyword(1, "GOSUB"))) {
-      if (this.IsKeyword("UEVENT"))
+      if (this.IsKeyword(0, "UEVENT"))
         this.Require(LanguageFeature.UserEventTrapping);
       var kind = this.Advance().Text.ToUpperInvariant();
       Expression? index = null;

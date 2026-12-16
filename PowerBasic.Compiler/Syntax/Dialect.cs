@@ -40,7 +40,7 @@ public enum Dialect {
   Qb30 = 130,
   Qb40 = 140,
   Qb45 = 145,
-  /// <summary>QBasic - the interpreter shipped with MS-DOS 5.0+ (the QuickBASIC 4.5 environment minus the compiler/linker). Same language surface as <see cref="Qb45"/>, IEEE floats; cannot produce an EXE itself, so it is verified by interpreter output diff.</summary>
+  /// <summary>QBasic - the interpreter shipped with MS-DOS 5.0+ (the QuickBASIC 4.5 environment minus the compiler/linker). Mostly the language surface of <see cref="Qb45"/>, excluding compiler/library-only features such as UEVENT; IEEE floats; cannot produce an EXE itself, so it is verified by interpreter output diff.</summary>
   Qbasic = 146,
   Pds70 = 170,
   Pds71 = 171,
@@ -195,9 +195,6 @@ public enum LanguageFeature {
   /// </summary>
   ByValParameter,
 
-  /// <summary>User-defined event registration and control (UEVENT).</summary>
-  UserEventTrapping,
-
   /// <summary>
   /// The PB 3.0 machine-level wave: REG, and the SHIFT / ROTATE STATEMENTS. Not to be confused with
   /// <see cref="ShiftRotateOps"/>, which is the PB 3.6 operator spelling of the same idea
@@ -244,6 +241,8 @@ public enum LanguageFeature {
   DimMetaStatement,
   /// <summary>PB 3.6 optimizer modes, 80486+ tiers, and CPU feature flags.</summary>
   ExtendedMetaArguments,
+  /// <summary>User-defined event registration and control (UEVENT).</summary>
+  UserEventTrapping,
 }
 
 /// <summary>
