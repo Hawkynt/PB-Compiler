@@ -332,6 +332,26 @@ chip with three 8-bit registers has nothing to gain from a register allocator bu
   the assembler drops an `LDA` of what A already holds ([O0409](optimizations/O0409-6502-accumulator-load-elimination.md));
   and a branch whose true side comes next falls through to it, while a comparison kept as a value
   steps over its `LDA #1` with a one-byte `BIT` ([O0410](optimizations/O0410-6502-branch-shaping.md)).
+  Issue [#605](https://github.com/Hawkynt/PB-Compiler/issues/605) extends these size rules:
+  - **Must:** a phi may share an equally sized incoming SSA cell when the incoming value dies
+    on that edge and its conservative live interval meets the phi's only at that edge. Preserve
+    parallel-copy semantics, including cycles; never merge interfering cells, folded addresses,
+    cast aliases or cells in a function with a resumable error handler.
+  - **Must:** a one-byte integer ALU result with a single use in the immediately following
+    instruction of the same block may remain in A for a left-operand ALU consumer or in X
+    for a variable shift count. Omit its frame store and reload; preserve carry, N/Z,
+    and the shift's zero-count case. Otherwise use the ordinary frame representation.
+  - **Should:** reduce emitted bytes and frame space without changing observable output.
+  - **Won't:** global register allocation, cross-block residency, multi-byte register values
+    or changes to the hosted back ends.
+
+  Given a dying incoming cell and its non-interfering phi, when the edge is lowered, then the
+  copy is unnecessary; given a still-live incoming value or a phi swap, the old values must
+  survive. Given an adjacent eligible byte producer and consumer, the generated instructions
+  must not spill and reload the byte; given multiple uses or a clobber, the frame is retained.
+  Instruction semantics follow the [NMOS 6502 instruction reference](https://www.masswerk.at/6502/6502_instruction_set.html):
+  TAX/TXA set N and Z without changing carry. No external implementation code is reused.
+
 - **Start-up returns to BASIC cleanly.** The program's page-zero cells (`$02`-`$8F`, BASIC's own),
   the processor port that maps the BASIC ROM and the stack pointer are saved on entry and restored
   on exit, so the final `RTS` - or `END`, or a

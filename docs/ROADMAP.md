@@ -263,8 +263,8 @@ floor under how many they accept - they are this section's to-do list.
   living in one. Done: frames overlay along the call graph (the innermost in page zero), values
   whose lives never meet share a cell, a narrowing cast takes its source's cell, phi copies move
   straight to their phis, redundant accumulator loads go, and branches fall through to their true
-  side (O0408-O0410). Next: coalescing a phi's cell with an incoming value whose life ends at the
-  edge, and keeping a value in A or X across the instruction that consumes it.
+  side (O0408-O0410). Phi cells coalesce with dying, non-interfering incoming cells; single-use
+  byte ALU results stay in A for adjacent arithmetic or X for an adjacent variable shift (#605).
 
 ### Should
 - **RANDOM and BINARY files past 4 KB on the 6502** - they live in a RAM cache while open; a larger
