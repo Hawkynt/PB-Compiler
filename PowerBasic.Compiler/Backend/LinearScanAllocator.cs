@@ -297,6 +297,24 @@ public sealed partial class LinearScanAllocator {
     (function, _) => Spiller.SplitPressureOne(function),
   ];
 
+  // O0264: on 386+ x86-16 a call-crossing value may keep one register per call-free region.
+  private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _callSplittingMoves = [
+    Spiller.RematerializeOne,
+    (function, _) => Spiller.SplitCallRegionsOne(function),
+    (function, _) => Spiller.SpillOne(function),
+    (function, _) => Spiller.SplitCrossingOne(function),
+    (function, _) => Spiller.SplitPressureOne(function),
+  ];
+
+  private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _pressureCallSplittingMoves = [
+    Spiller.RematerializeOne,
+    (function, _) => Spiller.SplitLocalCallOne(function),
+    (function, _) => Spiller.SplitCallRegionsOne(function),
+    (function, _) => Spiller.SpillOne(function),
+    (function, _) => Spiller.SplitCrossingOne(function),
+    (function, _) => Spiller.SplitPressureOne(function),
+  ];
+
   /// <summary>
   /// Applies the first spiller move that gets the function measurably closer to an allocation, and
   /// answers whether one did. This is where the loop is made to TERMINATE.
@@ -336,9 +354,15 @@ public sealed partial class LinearScanAllocator {
   /// </summary>
   private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress,
       SelectionTarget target, TargetCost? cost = null) {
-    var moves = target.Optimize && target.OptimizeSpeed && target.Cpu386OrLater
-      ? _pressureSpillerMoves
-      : _spillerMoves;
+    var pressure = target.Optimize && target.OptimizeSpeed && target.Cpu386OrLater;
+    // O0264: a 386+ x86-16 target may keep one register per call-free region.
+    var splitCalls = target.Optimize && target.Cpu386OrLater && target.TargetFamily == MachineTargetFamily.X86_16;
+    var moves = (pressure, splitCalls) switch {
+      (true, true) => _pressureCallSplittingMoves,
+      (true, false) => _pressureSpillerMoves,
+      (false, true) => _callSplittingMoves,
+      _ => _spillerMoves,
+    };
     foreach (var move in moves) {
       var candidate = function.Clone();
       if (!move(candidate, cost))
