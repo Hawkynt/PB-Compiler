@@ -143,10 +143,11 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("loop-peel", LoopPeeling.Run)
     .AddAnalyzed("dce", Dce.Run)
     .AddAnalyzed("allocsink", (fn, _) => Conservative(() => AllocationSinking.Run(fn)))
-    .AddAnalyzed("closed-form", (fn, _) => Conservative(() => RecurrenceClosedForm.Run(fn)))
+    .AddAnalyzed("closed-form", (fn, _) => Conservative(() => RecurrenceClosedForm.Run(fn, includeGeometric: optimizeForSpeed)))
     .AddAnalyzedWhen(optimizeForSpeed, "deadloop", (fn, _) => Conservative(() => DeadLoopElimination.Run(fn)))
     .InFunctionPhase(IrMiddleEndPhase.LateScalarCleanup)
-    .AddAnalyzed("ifconv", (fn, _) => Conservative(() => IfConversion.Run(fn)))
+    .AddAnalyzed("ifconv", (fn, _) => Conservative(() =>
+      (optimizeForSpeed ? IfConversion.RunExtremaScans(fn) : 0) + IfConversion.Run(fn)))
     .AddAnalyzed("simplifycfg", (fn, _) => Conservative(() => SimplifyCfg.Run(fn, allowPhiThreadDuplication && !optimizeForSize)))
     .AddAnalyzed("tailrec", (fn, _) => Conservative(() => TailRecursion.Run(fn)))
     .AddAnalyzed("console-setters", ConsoleSetterCoalescing.Run)
@@ -164,6 +165,7 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-context",
       module => Inliner.Run(module, optimizeForSpeed: true))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
+    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "bubble-sort", BubbleSortRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search",
       module => StaticSearchRecognition.Run(module,
         staticSearchCost ?? arithmeticCostModel as TargetCost ?? callCostModel as TargetCost))
@@ -178,7 +180,8 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses, "draw-string-specialization", DrawStringSpecialization.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strchain", StringConcatChain.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strappend", StringAppendInPlace.Run)
-    .AddModuleConservativeWhen(includeModulePasses, "strcapacity", StringCapacityHoisting.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "strcapacity",
+      module => StringCapacityHoisting.Run(module, includeCharacterFill: optimizeForSpeed))
     .AddModuleConservativeWhen(includeModulePasses, "strcmpeq", StringCompareEquality.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strempty", StringEmptinessTest.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strslice", StringSliceLength.Run)

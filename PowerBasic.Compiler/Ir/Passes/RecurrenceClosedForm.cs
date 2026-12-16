@@ -24,21 +24,24 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// only the final one is being replaced here.
 /// </para>
 /// </summary>
-public static class RecurrenceClosedForm {
+public static partial class RecurrenceClosedForm {
 
   /// <summary>Rewrites what it can in <paramref name="fn"/>; returns how many recurrences closed.</summary>
-  public static int Run(IrFunction fn) {
+  public static int Run(IrFunction fn) => Run(fn, includeGeometric: true);
+
+  /// <summary>Includes the wider geometric catalog only under the SPEED objective.</summary>
+  public static int Run(IrFunction fn, bool includeGeometric) {
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;                                  // control can arrive where the CFG does not say
 
     var closed = 0;
     foreach (var header in fn.Blocks.ToList())
       if (header.Parent is not null)
-        closed += CloseIn(fn, header);
+        closed += CloseIn(fn, header, includeGeometric);
     return closed;
   }
 
-  private static int CloseIn(IrFunction fn, IrBasicBlock header) {
+  private static int CloseIn(IrFunction fn, IrBasicBlock header, bool includeGeometric) {
     if (CountedLoop.Match(fn, header) is not { } loop || !loop.RunsItsFullCount(fn))
       return 0;
     var (_, preheader, latch, exit, region, _, _, trips) = loop;
@@ -49,10 +52,12 @@ public static class RecurrenceClosedForm {
         continue;                                // a float accumulator rounds every step; see the note above
       if (phi.IncomingFrom(preheader) is not { } start)
         continue;
-      if (phi.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add } increment)
+      if (phi.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add } increment
+          || !ReferenceEquals(increment.Lhs, phi) || increment.Rhs is not IrConstantInt step) {
+        if (includeGeometric && TryCloseGeometric(fn, loop, phi, start))
+          ++closed;
         continue;
-      if (!ReferenceEquals(increment.Lhs, phi) || increment.Rhs is not IrConstantInt step)
-        continue;
+      }
 
       // the accumulator's only use inside the loop is its own increment - otherwise the running
       // total is observable and the final value is not the only thing being replaced
