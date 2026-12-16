@@ -98,6 +98,7 @@ public sealed partial class Binder {
     binder.CaptureArrayOptionBases();
     binder.ScanModule();
     binder.BindAllBodies();
+    binder.ValidateArenaReferences();
     binder.SpliceDimInitializers();
     return binder._model;
   }
@@ -159,6 +160,7 @@ public sealed partial class Binder {
     },
     ForStmt f => f with { Body = map(f.Body) },
     DoLoopStmt d => d with { Body = map(d.Body) },
+    ArenaStmt a => a with { Body = map(a.Body) },
     _ => s,
   };
 
@@ -1557,6 +1559,15 @@ public sealed partial class Binder {
   /// </summary>
   private void BindForEach(ForEachStmt fe, Scope scope) {
     var pos = fe.Position;
+    var array = fe.Collection switch {
+      NameExpr name => this.LookupArrayVariable(name.Name, name.Suffix, scope),
+      CallOrIndexExpr call => this.LookupArrayVariable(call.Name, call.Suffix, scope),
+      _ => null,
+    };
+    if (array?.ArrayClass == ArrayClass.Arena) {
+      this.Error(pos, "arena arrays cannot be used as whole collections");
+      return;
+    }
     Statement lowered;
     var collection = fe.Collection is CallOrIndexExpr sequence
       ? this.PrepareSequence(sequence, scope) ?? sequence
@@ -2053,7 +2064,7 @@ public sealed partial class Binder {
     // dynamic class (DYNAMIC/HUGE/VIRTUAL), or a REDIM anywhere makes the array dynamic
     var bounds = new List<(int, int)>();
     var isStatic = !this._dynamicMode
-      && arrayClass is not (ArrayClass.Dynamic or ArrayClass.Huge or ArrayClass.Virtual or ArrayClass.Absolute or ArrayClass.Ems or ArrayClass.Xms)
+      && arrayClass is not (ArrayClass.Arena or ArrayClass.Dynamic or ArrayClass.Huge or ArrayClass.Virtual or ArrayClass.Absolute or ArrayClass.Ems or ArrayClass.Xms)
       && !this._redimmedArrays.Contains(VariableKey(v.Name, v.Suffix, isArray: true));
     foreach (var (lowerExpr, upperExpr) in v.ArrayBounds) {
       var lower = lowerExpr == null ? this.ArrayOptionBase(v) : (int?)(this._folder.TryFold(lowerExpr)?.Integer);
@@ -2482,6 +2493,9 @@ public sealed partial class Binder {
       case ForEachStmt fe:
         yield return fe.Body;
         break;
+      case ArenaStmt a:
+        yield return a.Body;
+        break;
       case TryStmt t:
         yield return t.Body;
         if (t.Catch != null)
@@ -2582,6 +2596,10 @@ public sealed partial class Binder {
         // into LONG temps so runtime expressions evaluate once.
         if (a.Value is CallOrIndexExpr { Arguments: [RangeArgExpr sliceRange] } sliceSrc
             && this.LookupArrayVariable(sliceSrc.Name, sliceSrc.Suffix, scope) is { Type: ArrayType { Rank: 1 } } srcArray) {
+          if (srcArray.ArrayClass == ArrayClass.Arena) {
+            this.Error(a.Position, "arena arrays cannot be used as slices");
+            break;
+          }
           var (targetName, targetSuffix) = a.Target switch {
             NameExpr tn => (tn.Name, tn.Suffix),
             CallOrIndexExpr { Arguments.Count: 0 } tc => (tc.Name, tc.Suffix),
@@ -2767,6 +2785,15 @@ public sealed partial class Binder {
         break;
 
       case DimStmt dim:
+        if (dim.Class == ArrayClass.Arena) {
+          this.Error(dim.Position, "DIM ARENA must be a direct declaration at the start of WITH ARENA");
+          break;
+        }
+        if (dim.Class != ArrayClass.Arena && dim.Variables.Any(v =>
+            v.ArrayBounds != null && this.LookupArrayVariable(v.Name, v.Suffix, scope)?.ArrayClass == ArrayClass.Arena)) {
+          this.Error(dim.Position, "cannot redeclare an arena array");
+          break;
+        }
         this.BindDimInScope(dim, scope);
         break;
 
@@ -2786,7 +2813,9 @@ public sealed partial class Binder {
               this.Register(created, v, scope);
               this._model.RedimBindings[v] = created;
             }
-          } else if (symbol.Type is ArrayType { IsDynamic: false })
+          } else if (symbol.ArrayClass == ArrayClass.Arena)
+            this.Error(redim.Position, "cannot REDIM an arena array");
+          else if (symbol.Type is ArrayType { IsDynamic: false })
             this.Error(redim.Position, $"REDIM on static array {v.Name} (use $DYNAMIC)");
           else if (symbol.Type is ArrayType array && (v.ArrayBounds?.Count ?? 0) != array.Rank)
             this.Error(v.Position, $"REDIM of {v.Name} changes array rank from {array.Rank} to {v.ArrayBounds?.Count ?? 0}");
@@ -2802,6 +2831,8 @@ public sealed partial class Binder {
             this.Error(array.Position, $"{array.Name} is not an array");
             continue;
           }
+          if (arraySymbol.ArrayClass == ArrayClass.Arena)
+            this.Error(array.Position, "cannot ERASE an arena array");
           this._model.VariableBindings[array] = arraySymbol;
           this._model.ExpressionTypes[array] = arraySymbol.Type;
         }
@@ -2879,6 +2910,10 @@ public sealed partial class Binder {
 
       case OnErrorStmt oe when oe.Target is { } target:
         scope.PendingLabelRefs.Add((target, oe.Position));
+        break;
+
+      case ArenaStmt arena:
+        this.BindArena(arena, scope);
         break;
 
       // PB 3.6 TRY/CATCH/FINALLY: bind each block in the same scope (the front-end
@@ -3195,6 +3230,94 @@ public sealed partial class Binder {
         this.Warn(statement.Position, $"statement {statement.GetType().Name} not yet semantically checked");
         break;
     }
+  }
+
+  private bool _hasArena;
+  private readonly Dictionary<VariableSymbol, ArenaStmt> _arenaOwners = new(ReferenceEqualityComparer.Instance);
+
+  private void BindArena(ArenaStmt arena, Scope scope) {
+    this._hasArena = true;
+    var nodes = AstWalker.DescendantNodes(arena.Body).OfType<Statement>();
+    foreach (var statement in nodes)
+      if (statement is LabelStmt or GotoStmt or GotoPtrStmt or GosubStmt or GosubPtrStmt
+          or OnGotoStmt or ReturnStmt or ExitStmt or IterateStmt or ExitFarStmt or EndStmt
+          or ChainStmt or YieldStmt or OnErrorStmt or ResumeStmt or OnEventStmt or InlineAsmStmt)
+        this.Error(statement.Position, "non-local control transfer is not supported in WITH ARENA");
+
+    var declarations = true;
+    foreach (var statement in arena.Body) {
+      if (statement is DimStmt { Class: ArrayClass.Arena } dim && declarations) {
+        this.BindArenaDeclaration(arena, dim, scope);
+        continue;
+      }
+      declarations = false;
+      this.BindStatement(statement, scope);
+    }
+  }
+
+  private void BindArenaDeclaration(ArenaStmt arena, DimStmt dim, Scope scope) {
+    if (dim.SharedFlag || dim.StaticFlag || scope.Proc?.IsStatic == true
+        || dim.Variables.Any(v => v.ArrayBounds is not { Count: 1 } || v.Initializer != null)) {
+      this.Error(dim.Position, "DIM ARENA requires a non-shared rank-one numeric array with bounds");
+      return;
+    }
+    foreach (var v in dim.Variables) {
+      if (this.LookupArrayVariable(v.Name, v.Suffix, scope) != null) {
+        this.Error(v.Position, "arena array name must be unique in its procedure");
+        continue;
+      }
+      var symbol = this.CreateVariable(v, scope.Proc == null ? VariableStorage.Global : VariableStorage.Local,
+        dim.Position, ArrayClass.Arena);
+      if (symbol is not { Type: ArrayType { Element: ScalarType } }) {
+        this.Error(v.Position, "DIM ARENA requires numeric elements");
+        continue;
+      }
+      // Bind bounds before publishing the array: its descriptor is not initialized yet.
+      foreach (var (lower, upper) in v.ArrayBounds!) {
+        if (lower != null)
+          this.BindExpression(lower, scope);
+        this.BindExpression(upper, scope);
+      }
+      this.Register(symbol, v, scope);
+      this._arenaOwners.Add(symbol, arena);
+    }
+  }
+
+  private void ValidateArenaReferences() {
+    if (!this._hasArena)
+      return;
+    var all = AstWalker.DescendantNodes(this._model.MainBody)
+      .Concat(this._model.ProcedureList.Where(p => p.Body != null)
+        .SelectMany(p => AstWalker.DescendantNodes(p.Body!))).ToArray();
+    // Legacy RESUME can re-enter a cleaned region at a saved statement address; EXIT FAR can
+    // skip cleanup across a call. Neither has a lexical target that proves the boundary is safe.
+    foreach (var statement in all.OfType<Statement>())
+      if (statement is OnErrorStmt or ResumeStmt or ExitFarStmt or GotoPtrStmt or GosubPtrStmt)
+        this.Error(statement.Position, "WITH ARENA requires structured error handling and control transfers");
+    var allowed = this._arenaOwners.Values.Distinct<ArenaStmt>(ReferenceEqualityComparer.Instance)
+      .ToDictionary(a => a, a => AstWalker.DescendantNodes(a.Body).OfType<Expression>()
+        .ToHashSet<Expression>(ReferenceEqualityComparer.Instance), (IEqualityComparer<ArenaStmt>)ReferenceEqualityComparer.Instance);
+    bool IsArena(Expression e) => this._model.VariableBindings.TryGetValue(e, out var s)
+      && this._arenaOwners.ContainsKey(s);
+    bool ContainsArena(object node) => AstWalker.DescendantNodes(node).OfType<Expression>().Any(IsArena);
+    foreach (var expression in all.OfType<Expression>()) {
+      if (this._model.VariableBindings.TryGetValue(expression, out var symbol)
+          && this._arenaOwners.TryGetValue(symbol, out var owner)
+          && !allowed[owner].Contains(expression))
+        this.Error(expression.Position, "arena array used outside its owning region");
+      if (expression is CallOrIndexExpr call && !IsArena(call)
+          && !(this._model.IntrinsicBindings.ContainsKey(call)
+            && (call.Name.Equals("LBOUND", StringComparison.OrdinalIgnoreCase)
+              || call.Name.Equals("UBOUND", StringComparison.OrdinalIgnoreCase)))
+          && ContainsArena(call))
+        this.Error(call.Position, "arena array cannot be passed to a call or addressed");
+      if (expression is CallOrIndexExpr indexed && IsArena(indexed) && indexed.Arguments.Count != 1)
+        this.Error(indexed.Position, "arena array requires one element subscript");
+    }
+    foreach (var statement in all.OfType<Statement>())
+      if (statement is (CallStmt or CallPtrStmt or MemberCallStmt or CommandStmt or ArraySortStmt or ArrayScanStmt
+          or DestructureStmt) && ContainsArena(statement))
+        this.Error(statement.Position, "arena array cannot be passed to a call or command");
   }
 
   private void BindBlock(IReadOnlyList<Statement> body, Scope scope) {
@@ -3751,6 +3874,9 @@ public sealed partial class Binder {
         break;
       case ForEachStmt fe:
         yield return fe.Body;
+        break;
+      case ArenaStmt a:
+        yield return a.Body;
         break;
       case TryStmt t:
         yield return t.Body;

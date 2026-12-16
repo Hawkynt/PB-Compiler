@@ -61,7 +61,11 @@ public static partial class PortableRuntime {
         w.Return(head);
       });
       var top = w.B.Load(w.Index, this.HeapTop);
-      w.If(w.Cmp(IrCmpPred.Sgt, w.B.Add(top, block.Get()), w.Ix(heapBytes)),
+      // Compare against remaining room rather than a potentially wrapping sum on 16-bit targets.
+      var exhausted = module.FindFunction("rt_arena_mark") != null
+        ? w.Cmp(IrCmpPred.Sgt, block.Get(), w.B.Sub(this.ArenaLimit(w), top))
+        : w.Cmp(IrCmpPred.Sgt, w.B.Add(top, block.Get()), w.Ix(heapBytes));
+      w.If(exhausted,
         () => w.B.Call(IrType.Void, this.ErrorFunction, w.FromIndex(w.Function.Parameters[1], IrType.I32)));
       w.B.Store(w.B.Add(top, block.Get()), this.HeapTop);
       var payload = w.B.Gep(this.Heap, w.B.Add(top, w.Ix(BlockHeader)));

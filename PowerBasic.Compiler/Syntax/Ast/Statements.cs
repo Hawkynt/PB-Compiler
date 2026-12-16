@@ -184,7 +184,7 @@ public enum StorageClass { Dim, Local, Static, Shared, Public, Ext, Common }
 /// <summary>Array allocation class selected on DIM (see docs/DIALECTS.md). PB 3.6 adds Ems/Xms (external-memory backed).</summary>
 public enum ArrayClass { Default, Static, Dynamic, Huge, Virtual, Absolute, Ems, Xms,
   /// <summary>pb36: fixed-size local array in the procedure's stack frame - reentrant, no DGROUP footprint.</summary>
-  Stack }
+  Stack, Arena }
 
 /// <summary>
 /// DIM/LOCAL/STATIC/SHARED/PUBLIC/EXT/COMMON declaration; DIM may carry an extra SHARED flag
@@ -362,6 +362,9 @@ public sealed record ErrorStmt(SourcePosition Position, Expression Code) : State
 /// <see cref="Finally"/> always runs (normal, caught, or pre-propagation path).
 /// </summary>
 public sealed record TryStmt(SourcePosition Position, IReadOnlyList<Statement> Body, IReadOnlyList<Statement>? Catch, IReadOnlyList<Statement>? Finally) : Statement(Position);
+
+/// <summary>PB 3.6 lexical allocation region, preserving the boundary for lifetime analysis.</summary>
+public sealed record ArenaStmt(SourcePosition Position, IReadOnlyList<Statement> Body) : Statement(Position);
 
 // pb36 generator-in-TRY support: synthesized-only statements (never written by the user) that let a
 // YIELD inside a TRY body suspend and resume while the ON ERROR handler is correctly armed per

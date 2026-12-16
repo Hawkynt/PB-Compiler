@@ -52,7 +52,10 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.CX, Reg.AX);
     asm.Add(Reg.AX, Reg.BX);
     asm.Jc(oom);
-    asm.Cmp(Reg.AX, 0xFFF0);
+    if (this.EnableArena)
+      asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_arenatop")));
+    else
+      asm.Cmp(Reg.AX, 0xFFF0);
     asm.Ja(oom);
     asm.Mov(Mem.Word(asm.Lbl("rt_arrtop")), Reg.AX);
     asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_arrseg")));
@@ -71,6 +74,8 @@ public sealed partial class DosRuntime {
     asm.MarkLabel(oom);
     asm.Jmp(asm.Lbl("rt_err_arr"));
     this.EmitArrayDescriptors(asm);
+    if (this.EnableArena)
+      this.EmitArenaProcedures(asm);
   }
 
   /// <summary>
@@ -90,7 +95,10 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_arrtop")));
     asm.Add(Reg.AX, Reg.BX);
     asm.Jc(oom);
-    asm.Cmp(Reg.AX, 0xFFF0);
+    if (this.EnableArena)
+      asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_arenatop")));
+    else
+      asm.Cmp(Reg.AX, 0xFFF0);
     asm.Ja(oom);
     asm.Mov(Mem.Word(asm.Lbl("rt_arrtop")), Reg.AX);
     asm.Mov(Reg.AX, Reg.BX);
@@ -183,12 +191,62 @@ public sealed partial class DosRuntime {
     asm.Jmp(asm.Lbl("rt_arr_free"));
   }
 
+  internal bool EnableArena { get; set; }
+
+  // Region blocks grow down from the aligned upper bound, ordinary arrays grow up.
+  // The saved high boundary is a word, so nested exits are a single store.
+  private void EmitArenaProcedures(Assembler asm) {
+    asm.MarkLabel("rt_arena_mark");
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_arenatop")));
+    asm.Ret();
+
+    asm.MarkLabel("rt_arena_reset");
+    asm.Mov(Mem.Word(asm.Lbl("rt_arenatop")), Reg.AX);
+    asm.Ret();
+
+    asm.MarkLabel("rt_arena_alloc");
+    var oom = asm.DefineLabel();
+    asm.Test(Reg.DX, Reg.DX);
+    asm.Jnz(oom);
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(oom);
+    asm.Cmp(Reg.AX, 32752);
+    asm.Ja(oom);
+    asm.Mov(Reg.CX, Reg.AX);
+    asm.Add(Reg.AX, 7);
+    asm.And(Reg.AX, (Imm)0xFFF8);
+    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_arenatop")));
+    asm.Sub(Reg.BX, Reg.AX);
+    asm.Jc(oom);
+    // Same live-byte ceiling as the portable runtime, whose mark is a signed word.
+    asm.Cmp(Reg.BX, 0x8000);
+    asm.Jb(oom);
+    asm.Cmp(Reg.BX, Mem.Word(asm.Lbl("rt_arrtop")));
+    asm.Jb(oom);
+    asm.Mov(Mem.Word(asm.Lbl("rt_arenatop")), Reg.BX);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_arrseg")));
+    asm.Mov(Reg.DI, Reg.BX);
+    asm.Xor(Reg.AL, Reg.AL);
+    asm.Rep();
+    asm.Stosb();
+    asm.Pop(Reg.ES);
+    asm.Mov(Reg.AX, Reg.BX);
+    asm.Ret();
+    asm.MarkLabel(oom);
+    asm.Jmp(asm.Lbl("rt_err_arr"));
+  }
+
   private void EmitArrayData(Assembler asm) {
     asm.Align(2);
     asm.MarkLabel("rt_arrseg");
     asm.Dw(0);
     asm.MarkLabel("rt_arrtop");
     asm.Dw(0);
+    if (this.EnableArena) {
+      asm.MarkLabel("rt_arenatop");
+      asm.Dw(0xFFF0);
+    }
     EmitArrayDescriptorData(asm);
   }
 }

@@ -14,8 +14,43 @@ public static partial class PortableRuntime {
   private sealed partial class Definer {
 
     private IrFunction? _allocateArray;
+    private IrGlobalVariable? _arenaUsed;
+    private IrGlobalVariable ArenaUsed => this._arenaUsed ??= this.Shared(
+      new IrGlobalVariable("rt.arenaUsed", IrType.I16) { IsZeroInitialized = true });
+
+    private IrValue ArenaLimit(IrWriter w) => w.B.Sub(w.Ix(heapBytes & ~7),
+      w.ToIndex(w.B.Load(IrType.I16, this.ArenaUsed)));
+
+    private void AllocateArena(IrWriter w) {
+      var requested = w.Function.Parameters[0];
+      w.If(w.B.Or(w.Cmp(IrCmpPred.Slt, requested, w.I32(1)),
+        w.Cmp(IrCmpPred.Sgt, requested, w.I32(32752))),
+        () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(7)));
+      var bytes = w.ToIndex(requested);
+      var aligned = w.B.And(w.B.Add(bytes, w.Ix(7)), w.Ix(-8));
+      var used = w.ToIndex(w.B.Load(IrType.I16, this.ArenaUsed));
+      var remaining = w.B.Sub(w.Ix(32752), used);
+      var room = w.B.Sub(this.ArenaLimit(w), w.B.Load(w.Index, this.HeapTop));
+      w.If(w.B.Or(w.Cmp(IrCmpPred.Sgt, aligned, remaining), w.Cmp(IrCmpPred.Sgt, aligned, room)),
+        () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(7)));
+      var offset = w.B.Sub(this.ArenaLimit(w), aligned);
+      w.B.Store(w.FromIndex(w.B.Add(used, aligned), IrType.I16), this.ArenaUsed);
+      var block = w.B.Gep(this.Heap, offset);
+      var i = w.Variable(w.Index, w.Ix(0));
+      w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), bytes), () => {
+        w.SetByte(block, i.Get(), w.I8(0));
+        i.Set(w.B.Add(i.Get(), w.Ix(1)));
+      });
+      w.B.Ret(this.Far(w, block));
+    }
 
     private Action<IrWriter>? ArrayRoutine(string name) => name switch {
+      "rt_arena_mark" => w => w.B.Ret(w.B.Load(IrType.I16, this.ArenaUsed)),
+      "rt_arena_reset" => w => {
+        w.B.Store(w.Function.Parameters[0], this.ArenaUsed);
+        w.B.Ret();
+      },
+      "rt_arena_alloc" => this.AllocateArena,
       "rt_arr_alloc" => w => w.B.Ret(this.Far(w, w.B.Call(IrType.Ptr, this.AllocateArray, this.Fitting(w, w.Function.Parameters[0]), IrBuilder.ConstBool(true)))),
       "rt_arr_alloc_nz" => w => w.B.Ret(this.Far(w, w.B.Call(IrType.Ptr, this.AllocateArray, this.Fitting(w, w.Function.Parameters[0]), IrBuilder.ConstBool(false)))),
       "rt_arr_alloc_ptr" => w => w.B.Ret(this.Far(w, w.B.Call(IrType.Ptr, this.AllocateArray,

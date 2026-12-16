@@ -1623,7 +1623,7 @@ public sealed partial class IrLowering {
       var lo = this._b.Load(IrType.I32, descriptor.Lo[k]);
       // $ERROR BOUNDS ON over a descriptor-backed array: reconstruct the upper bound from the
       // descriptor the DIM/REDIM/caller filled in - lo + size - 1.
-      if (access.CheckBounds) {
+      if (access.CheckBounds || symbol.ArrayClass == ArrayClass.Arena) {
         var size = this._b.Load(IrType.I32, descriptor.Size[k]);
         this.EmitBoundsCheck(idx, lo, this._b.Sub(this._b.Add(lo, size), new IrConstantInt(IrType.I32, 1)));
       }
@@ -1820,6 +1820,7 @@ public sealed partial class IrLowering {
       case RestoreStmt rs: this.LowerRestore(rs); break;
       case EndStmt end: this.LowerEnd(end.ExitCode); break;
       case OnErrorStmt oe: this.LowerOnError(oe); break;
+      case ArenaStmt arena: this.LowerArena(arena); break;
       case TryStmt tryStmt: this.LowerTry(tryStmt); break;
       case HandlerSaveStmt: this.LowerGeneratorHandlerSave(); break;
       case HandlerRestoreStmt: this.LowerGeneratorHandlerRestore(); break;
@@ -3882,7 +3883,16 @@ public sealed partial class IrLowering {
   /// cells onto its own handler state.
   /// </para>
   /// </summary>
-  private void LowerTry(TryStmt stmt) {
+  private void LowerArena(ArenaStmt arena) {
+    var mark = this._entry.InsertAt(this._entryAllocaCount++,
+      new IrAlloca(IrType.I16) { Name = "arena.mark" });
+    this._b.Store(this._b.Call(IrType.I16, this.RuntimeFn("rt_arena_mark", IrType.I16)), mark);
+    this.LowerTry(new TryStmt(arena.Position, arena.Body, null, null), () =>
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_arena_reset", IrType.Void, IrType.I16),
+        this._b.Load(IrType.I16, mark)));
+  }
+
+  private void LowerTry(TryStmt stmt, Action? regionCleanup = null) {
     this._fn.HasErrorHandler = true;
     var onerr = this.RuntimeCell("rt_onerr", IrType.Ptr);
     var onerrBp = this.RuntimeCell("rt_onerr_bp", IrType.Ptr);
@@ -3940,6 +3950,7 @@ public sealed partial class IrLowering {
     }
 
     this._b.Position(cleanup);
+    regionCleanup?.Invoke();
     if (stmt.Finally is { } cleanupBody)
       this.LowerStatements(cleanupBody);
     if (this.Terminated) {
@@ -4411,6 +4422,13 @@ public sealed partial class IrLowering {
       this._b.Store(lo, descriptor.Lo[k]);
 
       var hi = this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long);
+      if (symbol.ArrayClass == ArrayClass.Arena) {
+        var min = new IrConstantInt(IrType.I32, short.MinValue);
+        var max = new IrConstantInt(IrType.I32, short.MaxValue);
+        this.RaiseWhen(this._b.Or(this._b.Cmp(IrCmpPred.Slt, lo, min),
+          this._b.Or(this._b.Cmp(IrCmpPred.Sgt, hi, max), this._b.Cmp(IrCmpPred.Slt, hi, lo))),
+          9, "arena.bounds");
+      }
       var size = this._b.Add(this._b.Sub(hi, lo), new IrConstantInt(IrType.I32, 1));
       if (preserve && k < dims.Count - 1) {
         // With the lower bound already proven identical, an identical extent is exactly an identical
@@ -4423,7 +4441,12 @@ public sealed partial class IrLowering {
     }
 
     IrValue data;
-    if (preserve) {                                  // realloc keeps the existing prefix; oldCount controls how much is copied
+    if (symbol.ArrayClass == ArrayClass.Arena) {
+      this.RaiseWhen(this._b.Cmp(IrCmpPred.Sgt, count!,
+        new IrConstantInt(IrType.I32, 32752 / Math.Max(arr.Element.Size, 1))), 7, "arena.size");
+      data = this._b.Call(IrType.FarPtr, this.RuntimeFn("rt_arena_alloc", IrType.FarPtr, IrType.I32),
+        this.ArrayBytes(count!, arr));
+    } else if (preserve) {                                  // realloc keeps the existing prefix; oldCount controls how much is copied
       data = isString
         ? this._b.Call(IrType.FarPtr, this.RuntimeFn("rt_arr_realloc_ptr", IrType.FarPtr, IrType.FarPtr, IrType.I32, IrType.I32),
             old!, oldCount!, count!)
@@ -4920,7 +4943,7 @@ public sealed partial class IrLowering {
     // them: it marks the symbol's ArrayType IsDynamic or not, and every path below asks the SYMBOL.
     // So the class needs permission to reach that path rather than a path of its own - written out,
     // the two spellings of `DIM a%(7)` and `DIM DYNAMIC a%(7)` differ in nothing this lowering does.
-    if (d.Class is not (ArrayClass.Default or ArrayClass.Dynamic or ArrayClass.Static) && !(this.FlatDescriptors && d.Class is ArrayClass.Huge or ArrayClass.Virtual or ArrayClass.Ems or ArrayClass.Xms))
+    if (d.Class is not (ArrayClass.Default or ArrayClass.Dynamic or ArrayClass.Static or ArrayClass.Arena) && !(this.FlatDescriptors && d.Class is ArrayClass.Huge or ArrayClass.Virtual or ArrayClass.Ems or ArrayClass.Xms))
       throw new IrLoweringException($"DIM {d.Class} array class");
 
     // A STATIC array is laid out at compile time and the declaration emits nothing. A DYNAMIC one -
@@ -7145,7 +7168,7 @@ public sealed partial class IrLowering {
       List<(IrValue Block, VariableSymbol Symbol, ArrayType Array)>? record = null) {
     if (!this._model.VariableBindings.TryGetValue(argument, out var symbol) || symbol.Type is not ArrayType arr)
       throw new IrLoweringException("array argument that is not an array");
-    if (this.IsPaged(symbol.ArrayClass) || symbol.ArrayClass is ArrayClass.Absolute)
+    if (this.IsPaged(symbol.ArrayClass) || symbol.ArrayClass is ArrayClass.Absolute or ArrayClass.Arena)
       throw new IrLoweringException($"an argument of the {symbol.ArrayClass} array {symbol.Name}");
 
     if (this.FlatDescriptors)

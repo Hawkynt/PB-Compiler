@@ -243,6 +243,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
 
     this._rt.EnableBss = this.Optimize && !this._allowExternalCalls && !this._isUnit;
     this._rt.EnableUmb = this.Optimize && !this._allowExternalCalls && !this._isUnit;   // C6: HUGE-array heap prefers upper memory
+    this._rt.EnableArena = AstWalker.DescendantNodes(model.MainBody).OfType<ArenaStmt>().Any()
+      || model.ProcedureList.Any(p => p.Body != null && AstWalker.DescendantNodes(p.Body).OfType<ArenaStmt>().Any());
     this._rt.EnableFastVideo = model.FastVideo;   // R1: $OPTION VIDEO direct-video console PRINT
     this._rt.ResizeComBlock = emitCom;
     this._rt.Target = this.RuntimeTargetForRuntime();

@@ -403,6 +403,9 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   ON ERROR trap; `FINALLY` runs on every exit path.
 - **`DEFER <statement>`** — scope guard: runs the statement when the enclosing block
   exits, on normal completion or while a fault unwinds; nested DEFERs run last-in-first-out.
+- **`WITH ARENA ... END ARENA`** — scoped scratch arrays (`DIM ARENA a(1 TO n) AS INTEGER`),
+  with a saved bump boundary restored on normal or fault exit. See the [arena contract](docs/PB36.md#arena-regions-622)
+  for supported types, lifetime restrictions and limits.
 - **Filtered / typed `CATCH`** — `CATCH <errnum>`, `CATCH WHEN <cond>`, or
   `CATCH <errnum> WHEN <cond>`; several filtered clauses are tried in order (the
   `WHEN` guard is evaluated only when the number matches), an unfiltered `CATCH` is

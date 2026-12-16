@@ -13,6 +13,28 @@ namespace PowerBasic.Compiler.Tests.Backend;
 public sealed class FlatTargetNonLocalJumpTests {
 
   private static readonly (string Name, string Source, string Expected)[] _programs = [
+    ("arena-nesting-and-fault", """
+      DIM DYNAMIC keep(1 TO 4) AS INTEGER
+      keep(1) = 42
+      FOR i% = 1 TO 10
+        WITH ARENA
+          DIM ARENA a(1 TO 20) AS INTEGER
+          a(1) = 12
+          TRY
+            WITH ARENA
+              DIM ARENA b(1 TO 20) AS INTEGER
+              IF b(1) <> 0 THEN ERROR 6
+              b(1) = 99
+              ERROR 5
+            END ARENA
+          CATCH
+            IF ERR <> 5 THEN ERROR 7
+          END TRY
+          IF a(1) <> 12 THEN ERROR 6
+        END ARENA
+      NEXT i%
+      PRINT keep(1)
+      """, " 42"),
     ("try-no-error", """
       TRY
         PRINT "body"
