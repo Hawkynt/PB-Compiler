@@ -901,4 +901,35 @@ public sealed class BackendDialectDifferentialTests {
     Assert.That(run.ExitCode, Is.Zero);
     return run.Output;
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenExactlyRepresentableFloatReductions_ThenBothOptimizerModesAgree(Dialect dialect) {
+    const string source = """
+      10 N% = 9
+      20 S# = 3.5
+      30 P# = 1.5
+      40 FOR I% = 1 TO N%
+      50 S# = S# + I%
+      60 P# = P# * 2
+      70 NEXT I%
+      80 PRINT S#
+      90 PRINT P#
+      100 END
+      """;
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var execution = Cpu8086.Run(image);
+      Assert.That(execution.ExitCode, Is.Zero);
+      return execution.Output;
+    }
+
+    var expected = Run(false);
+    Assert.That(expected.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+      Is.EqualTo(new[] { "48.5", "768" }));
+    Assert.That(Run(true), Is.EqualTo(expected));
+  }
 }

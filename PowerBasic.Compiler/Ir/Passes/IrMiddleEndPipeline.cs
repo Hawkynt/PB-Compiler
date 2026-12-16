@@ -31,7 +31,7 @@ public static class IrMiddleEndPipeline {
       int loopVectorBytes = 0, bool deferPackedRuntime = false,
       int packedVectorBytes = 0, bool preserveSourceGlobalLayout = false,
       bool roundedIeeeLookupTables = false, bool nativeX87LookupTables = false,
-      TargetCost? staticSearchCost = null)
+      TargetCost? staticSearchCost = null, bool enableFpReductionSplitting = false)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -65,7 +65,9 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("unroll-and-jam", (fn, _) => Conservative(() => LoopUnrollAndJam.Run(fn)))
     .AddAnalyzedWhen(optimizeForSpeed && packedVectorBytes > 0, "pgo-packed",
       (fn, _) => Conservative(() => PackedLoopVectorization.RunProfiled(fn, packedVectorBytes)))
-    .AddAnalyzed("unroll", (fn, _) => Conservative(() => LoopUnroll.Run(fn, runtimeUnrolling: optimizeForSpeed, deferPackedRuntime: deferPackedRuntime)))
+    .AddAnalyzed("unroll", (fn, _) => Conservative(() => LoopUnroll.Run(fn, runtimeUnrolling: optimizeForSpeed,
+      deferPackedRuntime: deferPackedRuntime,
+      fpReductionFlags: optimizeForSpeed && enableFpReductionSplitting ? IrFastMathFlags.Fast : IrFastMathFlags.None)))
     .InFunctionPhase(IrMiddleEndPhase.ScalarSimplification)
     .AddAnalyzed("instcombine", (fn, _) => Conservative(() => InstCombine.Run(fn)))
     .AddAnalyzed("knownbits", KnownBitsSimplify.Run)
@@ -362,7 +364,8 @@ public static class IrMiddleEndPipeline {
 
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
-          recoverIntegerArithmetic: recoverIntegerArithmetic, roundedIeeeLookupTables: roundedIeeeLookupTables, nativeX87LookupTables: nativeX87LookupTables)
+          recoverIntegerArithmetic: recoverIntegerArithmetic, roundedIeeeLookupTables: roundedIeeeLookupTables,
+          nativeX87LookupTables: nativeX87LookupTables, enableFpReductionSplitting: portableRuntime)
       : Legalize();
 
     if (parallelLoops) {

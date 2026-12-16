@@ -50,7 +50,10 @@ public static class LoopUnroll {
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
-  public static int Run(IrFunction fn, bool runtimeUnrolling = true, bool deferPackedRuntime = false) {
+  /// <param name="fpReductionFlags">Relaxed floating-point permissions, supplied only on targets
+  /// where breaking the recurrence is profitable. None keeps the original serial recurrence.</param>
+  public static int Run(IrFunction fn, bool runtimeUnrolling = true, bool deferPackedRuntime = false,
+      IrFastMathFlags fpReductionFlags = IrFastMathFlags.None) {
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
 
@@ -66,7 +69,7 @@ public static class LoopUnroll {
         continue;
       }
       if (!runtimeUnrolling || IrProfileMetadata.IsLoopTripProfileConsumed(header)
-          || MatchRuntime(fn, header) is not { } runtime
+          || MatchRuntime(fn, header, fpReductionFlags) is not { } runtime
           || deferPackedRuntime && MayBePacked(runtime))
         continue;
       // O0130 always keeps a scalar version beside the prologue and the grouped copies, so every
@@ -76,7 +79,7 @@ public static class LoopUnroll {
       if (factor == 0)
         factor = ProfileGuidedLoopOptimization.ChooseRuntimeVersionFactor(header,
           (_MAX_INSTRUCTIONS - header.Instructions.Count - 3) / size - 2);
-      if (factor > 0 && TryRuntimeUnroll(fn, runtime, factor)) {
+      if (factor > 0 && TryRuntimeUnroll(fn, runtime, factor, fpReductionFlags)) {
         IrProfileMetadata.RemoveLoopTripCounts(header);
         ++unrolled;
       }
@@ -94,9 +97,9 @@ public static class LoopUnroll {
       return 0;
     var changed = 0;
     foreach (var header in fn.Blocks.ToList())
-      if (!header.IsSourceEmptyLoopHeader && MatchRuntime(fn, header) is { } loop && MayBePacked(loop)
+      if (!header.IsSourceEmptyLoopHeader && MatchRuntime(fn, header, IrFastMathFlags.None) is { } loop && MayBePacked(loop)
           && (_DEFERRED_RUNTIME_FACTOR + 2) * loop.Body.Sum(block => block.Instructions.Count) <= _MAX_INSTRUCTIONS
-          && TryRuntimeUnroll(fn, loop, _DEFERRED_RUNTIME_FACTOR, PackedLoopVectorization.PlanRuntime(loop.Counter,
+          && TryRuntimeUnroll(fn, loop, _DEFERRED_RUNTIME_FACTOR, IrFastMathFlags.None, PackedLoopVectorization.PlanRuntime(loop.Counter,
             loop.Init, loop.Body, vectorBytes)))
         ++changed;
     return changed;
@@ -114,7 +117,7 @@ public static class LoopUnroll {
     IrBasicBlock Preheader, IrBasicBlock Exit, IrPhi Counter,
     IrConstantInt CounterInit, IrConstantInt CounterStep, int Trips);
 
-  /// <summary>A recognized unit-stride loop whose initial trip count is not a compile-time constant.</summary>
+  /// <summary>A recognized unit-stride loop eligible for bounded four-copy unrolling.</summary>
   private sealed record RuntimeLoop(
     IrBasicBlock Header, IReadOnlyList<IrBasicBlock> Body, IrBasicBlock Latch,
     IrBasicBlock Preheader, IrBasicBlock Exit, IReadOnlyList<IrPhi> Phis,
@@ -209,7 +212,7 @@ public static class LoopUnroll {
   /// preserved because both the trip remainder and the counter itself are computed in their original
   /// integer width.
   /// </summary>
-  private static RuntimeLoop? MatchRuntime(IrFunction fn, IrBasicBlock header) {
+  private static RuntimeLoop? MatchRuntime(IrFunction fn, IrBasicBlock header, IrFastMathFlags fpReductionFlags) {
     if (header.Terminator is not IrCondBr branch || branch.Condition is not IrCmp test)
       return null;
 
@@ -274,11 +277,10 @@ public static class LoopUnroll {
     if (!ascending && !descending)
       return null;
 
-    // O0007 owns constant-trip loops. In particular this keeps a long constant loop from quietly
-    // changing policy just because full unrolling declined its code-size budget. The test has to see
-    // through the width casts the lowering wraps literals in - a LONG bound arrives as
-    // `sext i16 100 to i32`, which is every bit as much a compile-time constant as the literal.
-    if (IsCompileTimeConstant(init) && IsCompileTimeConstant(limit))
+    // O0007 normally owns constant-trip loops. O0344 may use the bounded four-copy form for a long
+    // constant loop, but only after proving both the reduction and the complete trip count below.
+    var constantBound = IsCompileTimeConstant(init) && IsCompileTimeConstant(limit);
+    if (constantBound && fpReductionFlags == IrFastMathFlags.None)
       return null;
 
     foreach (var phi in phis)
@@ -297,7 +299,15 @@ public static class LoopUnroll {
       return null;
       return null;
 
-    return new(header, bodyBlocks, latch, preheader, exit, phis, counter, test, init, limit, ascending);
+    var match = new RuntimeLoop(header, bodyBlocks, latch, preheader, exit, phis, counter, test, init, limit, ascending);
+    if (constantBound) {
+      var inside = new HashSet<IrBasicBlock>(bodyBlocks, ReferenceEqualityComparer.Instance) { header };
+      if (FindFpReduction(fn, match, inside, fpReductionFlags) is null
+          || CountedLoop.Match(fn, header) is not { Trips: > _MAX_TRIPS } counted
+          || !counted.RunsItsFullCount(fn))
+        return null;
+    }
+    return match;
   }
 
   /// <summary>Whether the value is a literal, including one the lowering wrapped in width casts.</summary>
@@ -420,7 +430,7 @@ public static class LoopUnroll {
   /// </para>
   /// </summary>
   private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, int factor,
-      PackedLoopVectorization.RuntimeVersion? packed = null) {
+      IrFastMathFlags fpReductionFlags, PackedLoopVectorization.RuntimeVersion? packed = null) {
     if (loop.Header.Terminator is not IrCondBr headerBranch)
       return false;
 
@@ -437,6 +447,8 @@ public static class LoopUnroll {
     // read the merge block: the initial state on the zero-trip edge, the state after the last group
     // otherwise. The old header phi would dominate neither path once the guard is in front of it.
     var inside = new HashSet<IrBasicBlock>(loop.Body, ReferenceEqualityComparer.Instance) { loop.Header };
+    var reductionInfo = FindFpReduction(fn, loop, inside, fpReductionFlags);
+    var reduction = reductionInfo?.Accumulator;
     var outsideUses = new Dictionary<IrPhi, List<(IrInstruction User, int Operand)>>(ReferenceEqualityComparer.Instance);
     foreach (var phi in loop.Phis) {
       var uses = new List<(IrInstruction, int)>();
@@ -526,6 +538,15 @@ public static class LoopUnroll {
       carried.AddIncoming(phi, loop.Header);
       mainPhis[phi] = carried;
     }
+    IrPhi? alternatePhi = null;
+    IrValue? alternate = null;
+    if (reduction is not null) {
+      alternatePhi = main.AppendPhi(new IrPhi(reduction.Type));
+      alternatePhi.AddIncoming(new IrConstantFloat(reduction.Type,
+        reductionInfo!.Arithmetic.Op == IrBinaryOp.FMul ? 1 : 0),
+        loop.Header);
+      alternate = alternatePhi;
+    }
     var mainTest = main.Append(new IrCmp(pred, mainPhis[loop.Counter], loop.Limit) {
       IsSourceCondition = isSourceCondition,
     });
@@ -540,6 +561,10 @@ public static class LoopUnroll {
       foreach (var phi in loop.Phis)
         seed[phi] = current[phi];
 
+      // Alternate the four existing copies between two independent recurrence chains.
+      var oddLane = reduction is not null && (copy & 1) != 0;
+      if (oddLane)
+        seed[reduction!] = alternate!;
       var clones = IrCloner.Clone(fn, loop.Body, seed, $"{stem}.c{copy}.", out var values);
       firstCopy ??= clones[loop.Body[0]];
       if (previousLatch is not null)
@@ -547,15 +572,32 @@ public static class LoopUnroll {
       previousLatch = clones[loop.Latch];
 
       // what this copy hands the next one is its clone of the value the latch edge named
-      foreach (var phi in loop.Phis)
-        current[phi] = values.GetValueOrDefault(latched[phi], latched[phi]);
+      foreach (var phi in loop.Phis) {
+        var next = values.GetValueOrDefault(latched[phi], latched[phi]);
+        if (ReferenceEquals(phi, reduction)) {
+          ((IrBinary)values[reductionInfo!.Arithmetic]).FastMathFlags |= FpFastMath.ArithmeticFlags(fpReductionFlags);
+          if (oddLane) {
+            alternate = next;
+            continue;
+          }
+        }
+        current[phi] = next;
+      }
     }
     if (firstCopy is null || previousLatch is null)
       return false;
     Retarget(previousLatch, main);
     foreach (var phi in loop.Phis)
       mainPhis[phi].AddIncoming(current[phi], previousLatch);
-    main.Append(new IrCondBr(mainTest, firstCopy, merge));
+    var mainExit = merge;
+    IrValue? reduced = null;
+    if (reduction is not null) {
+      alternatePhi!.AddIncoming(alternate!, previousLatch);
+      mainExit = fn.CreateBlock($"{stem}.reduce");
+      reduced = CombineFpReduction(mainExit, reductionInfo!, mainPhis[reduction], alternatePhi!, fpReductionFlags);
+      mainExit.Append(new IrBr(merge));
+    }
+    main.Append(new IrCondBr(mainTest, firstCopy, mainExit));
 
     // the exit now sees one block, whichever way the loop finished
     var exitState = new Dictionary<IrPhi, IrPhi>(ReferenceEqualityComparer.Instance);
@@ -563,7 +605,8 @@ public static class LoopUnroll {
       var merged = merge.AppendPhi(new IrPhi(phi.Type));
       merged.AddIncoming(entry[phi], guard);
       merged.AddIncoming((IrPhi)scalarValues[phi], scalarHeader);
-      merged.AddIncoming(mainPhis[phi], main);
+      merged.AddIncoming(ReferenceEquals(phi, reduction) ? reduced! : mainPhis[phi],
+        ReferenceEquals(mainExit, merge) ? main : mainExit);
       if (packedExit is not null)
         merged.AddIncoming(packedCounter!, packedExit);
       exitState[phi] = merged;
@@ -576,6 +619,79 @@ public static class LoopUnroll {
       phi.RenameIncomingBlock(loop.Header, merge);
 
     return true;
+  }
+
+  private sealed record FpReduction(IrPhi Accumulator, IrBinary Arithmetic);
+
+  /// <summary>
+  /// O0344: one unobserved recurrence can use two lanes without increasing the body-copy count.
+  /// Only the direct update or BASIC's single-use widen/operate/narrow chain may consume the phi.
+  /// </summary>
+  private static FpReduction? FindFpReduction(IrFunction fn, RuntimeLoop loop, HashSet<IrBasicBlock> inside,
+      IrFastMathFlags flags) {
+    const IrFastMathFlags required = IrFastMathFlags.Reassociate | IrFastMathFlags.NoSignedZeros;
+    if (fn.HasInlineAsm || (flags & required) != required)
+      return null;
+    foreach (var phi in loop.Phis) {
+      if (!phi.Type.IsIeeeFloat || phi.Type.Bits is not (32 or 64)
+          || phi.IncomingFrom(loop.Latch) is not IrInstruction update
+          || !Equals(update.Type, phi.Type) || !IsBodyInstruction(update, loop)
+          || !IsOnlyUser(update, phi))
+        continue;
+
+      var arithmetic = update switch {
+        IrBinary binary => binary,
+        IrCast { Op: IrCastOp.FPTrunc, Value: IrBinary binary } when IsOnlyUser(binary, update)
+          && binary.Type.Bits > phi.Type.Bits => binary,
+        _ => null,
+      };
+      if (arithmetic is null || !arithmetic.Type.IsIeeeFloat
+          || arithmetic.Op is not (IrBinaryOp.FAdd or IrBinaryOp.FMul)
+          || !IsBodyInstruction(arithmetic, loop))
+        continue;
+
+      var left = AccumulatorUse(arithmetic.Lhs, phi, arithmetic, loop);
+      var right = AccumulatorUse(arithmetic.Rhs, phi, arithmetic, loop);
+      if ((left is null) == (right is null))
+        continue;
+      var use = left ?? right;
+      if (phi.Users.Any(user => user.Parent is { } parent && inside.Contains(parent)
+          && !ReferenceEquals(user, use)))
+        continue;
+      return new(phi, arithmetic);
+    }
+    return null;
+  }
+
+  private static bool IsBodyInstruction(IrInstruction instruction, RuntimeLoop loop)
+    => instruction.Parent is { } block && loop.Body.Contains(block);
+
+  private static bool IsOnlyUser(IrInstruction instruction, IrInstruction user)
+    => instruction.Users.Count == 1 && ReferenceEquals(instruction.Users[0], user);
+
+  private static IrInstruction? AccumulatorUse(IrValue value, IrPhi phi, IrBinary arithmetic, RuntimeLoop loop) {
+    if (ReferenceEquals(value, phi))
+      return arithmetic;
+    return value is IrCast { Op: IrCastOp.FPExt } extension
+      && ReferenceEquals(extension.Value, phi) && Equals(extension.Type, arithmetic.Type)
+      && extension.Type.Bits > phi.Type.Bits
+      && IsOnlyUser(extension, arithmetic) && IsBodyInstruction(extension, loop)
+      ? extension : null;
+  }
+
+  private static IrValue CombineFpReduction(IrBasicBlock block, FpReduction reduction, IrValue left,
+      IrValue right, IrFastMathFlags flags) {
+    var arithmeticType = reduction.Arithmetic.Type;
+    var storageType = reduction.Accumulator.Type;
+    var widened = !Equals(arithmeticType, storageType);
+    if (widened) {
+      left = block.Append(new IrCast(IrCastOp.FPExt, left, arithmeticType));
+      right = block.Append(new IrCast(IrCastOp.FPExt, right, arithmeticType));
+    }
+    var combined = block.Append(new IrBinary(reduction.Arithmetic.Op, left, right) {
+      FastMathFlags = FpFastMath.ArithmeticFlags(flags),
+    });
+    return widened ? block.Append(new IrCast(IrCastOp.FPTrunc, combined, storageType)) : combined;
   }
 
   /// <summary>
