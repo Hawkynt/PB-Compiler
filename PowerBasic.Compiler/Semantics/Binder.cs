@@ -3770,6 +3770,8 @@ public sealed class Binder {
 
   private PbType BindExpressionCore(Expression expression, Scope scope) {
     switch (expression) {
+      case WideIntegerLiteralExpr wide:
+        return new WideIntType(wide.Bits / 8, wide.Signed);
       case IntegerLiteralExpr i:
         return i.Suffix switch {
           TypeSuffix.Byte => PbType.Byte,

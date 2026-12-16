@@ -70,6 +70,17 @@ public sealed partial class IrLowering {
   /// copied, and an operation computed at its own type and then fitted the way an assignment fits it.
   /// </summary>
   private void LowerWideInto(Expression expression, IrValue destination, WideIntType wt) {
+    if (expression is WideIntegerLiteralExpr literal) {
+      var value = literal.Value;
+      var written = Math.Min(literal.Bits / 16, wt.Words);
+      for (var k = 0; k < written; ++k)
+        this._b.Store(new IrConstantInt(IrType.I16, unchecked((short)(ushort)((value >> (16 * k)) & 0xFFFF))),
+          this.WideWordAddress(destination, k));
+      if (written < wt.Words)
+        this.FillWords(destination, written, wt.Words, new IrConstantInt(IrType.I16, value.Sign < 0 ? -1 : 0));
+      return;
+    }
+
     // a compile-time integer constant writes its own words and a sign fill above them, which covers
     // any literal or equate up to 64 bits whatever type the binder gave the expression
     if (this._folder.TryFold(expression) is { Integer: { } constant }) {

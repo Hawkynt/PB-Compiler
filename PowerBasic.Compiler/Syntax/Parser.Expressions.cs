@@ -369,6 +369,9 @@ public sealed partial class Parser {
     switch (token.Kind) {
       case TokenKind.IntegerLiteral:
         return new IntegerLiteralExpr(this.Advance().Position, token.IntegerValue, token.Suffix);
+      case TokenKind.WideIntegerLiteral:
+        return new WideIntegerLiteralExpr(this.Advance().Position, token.WideIntegerValue,
+          token.WideIntegerBits, token.WideIntegerSigned);
       case TokenKind.FloatLiteral:
         return new FloatLiteralExpr(this.Advance().Position, token.FloatValue, this.InferFloatSuffix(token), token.Text);
       case TokenKind.StringLiteral:

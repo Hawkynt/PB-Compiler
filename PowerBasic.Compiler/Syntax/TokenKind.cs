@@ -84,4 +84,5 @@ public enum TokenKind {
   MinusStar,
   /// <summary><c>..</c> range/spread in collection literals (PB 3.6).</summary>
   DotDot,
+  WideIntegerLiteral,
 }
