@@ -429,7 +429,7 @@ fidelity.
 At its center is an LLVM-shaped mid-end (`Ir/Passes/IrMiddleEndPipeline.cs`) over
 that IR: SSA construction, then named phases of scalar simplification (InstCombine,
 SCCP, GVN), memory optimization (dead-store elimination), loop optimization (LICM,
-unswitching, versioning) and interprocedural passes (IPCP, pure-call evaluation,
+unswitching, versioning, peeling) and interprocedural passes (IPCP, pure-call evaluation,
 inlining, dead-procedure removal). The same IR feeds the x86-16 back end
 (`Backend/`: instruction selection, peephole, scheduling, linear-scan allocation)
 and the C and LLVM emitters, so all three get the same optimizer.

@@ -1,0 +1,18 @@
+10 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+20 S% = 0
+30 FOR I% = 1 TO 40
+40 IF I% = 1 THEN S% = S% + 2 ELSE S% = S% + 3
+50 NEXT I%
+60 PRINT #1, S%; I%
+70 S% = 0
+80 FOR I% = 40 TO 2 STEP -2
+90 IF I% <> 40 THEN S% = S% + I% ELSE S% = 7
+100 NEXT I%
+110 PRINT #1, S%; I%
+120 S% = 0
+130 FOR I% = 5 TO 5
+140 IF I% = 5 THEN S% = S% + 2 ELSE S% = S% + 3
+150 NEXT I%
+160 PRINT #1, S%; I%
+170 CLOSE #1
+180 END
