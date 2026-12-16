@@ -137,6 +137,24 @@ public sealed class SelfDifferentialTests {
         NEXT i%
         END
         """) { TestName = $"SelfDiff_{dialect}_ReducedValueFacts" };
+    // The highest mask bit is bit 31. The 8086 test CPU cannot execute the operand-size prefix,
+    // so run the actual size-selected 386 path in DOSBox against the unoptimized executable.
+    yield return new TestCaseData(Dialect.Pb36, """
+      $CPU 80386
+      $OPTIMIZE SIZE
+      DIM x AS LONG
+      FOR i% = 1 TO 12
+        READ x
+        SELECT CASE x
+          CASE -8, -4, 0, 4, 8, 12, 16, 23
+            PRINT "member"
+          CASE ELSE
+            PRINT "no"
+        END SELECT
+      NEXT i%
+      DATA -9,-8,-7,0,22,23,24,55,65528,65536,65559,-65544
+      END
+      """) { TestName = "SelfDiff_BitTestDispatch_386MaskAndFullWidthGuard" };
   }
 
   [TestCaseSource(nameof(Programs))]
