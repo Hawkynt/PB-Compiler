@@ -27,7 +27,8 @@ public static class IrMiddleEndPipeline {
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
       bool narrowProvenWords = false,
-      int? argumentPointerBits = null)
+      int? argumentPointerBits = null,
+      IIrArithmeticCostModel? lookupTableCostModel = null)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -37,6 +38,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("mem2reg", Mem2Reg.Run)
     .AddAnalyzed("storagenarrow-ssa", (fn, analyses) => StorageNarrowing.Run(fn, minimumIntegerStorageBits, analyses))
     .InFunctionPhase(IrMiddleEndPhase.DataLayout)
+    .AddAnalyzedWhen(includeModulePasses, "lutelim-local",
+      (fn, _) => Conservative(() => LookupTableElimination.RunLocal(fn, lookupTableCostModel ?? arithmeticCostModel)))
     .AddAnalyzed("structpack", (fn, _) => Conservative(() => StructurePackingByRange.Run(fn)))
     .AddAnalyzed("fieldreorder", (fn, _) => Conservative(() => FieldReordering.Run(fn)))
     .AddAnalyzed("hotcold", (fn, _) => Conservative(() => HotColdFieldSplitting.Run(fn)))
@@ -135,7 +138,8 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen", LookupTableGeneration.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "fpdomain",
       module => FpDomainSpecialization.Run(module, enableFpLookupTables))
-    .AddModuleConservativeWhen(includeModulePasses, "lutelim", LookupTableElimination.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "lutelim",
+      module => LookupTableElimination.Run(module, lookupTableCostModel ?? arithmeticCostModel))
     .AddModuleConservativeWhen(includeModulePasses, "const-data-merge", ConstantDataMerging.Run)
     .AddModuleConservativeWhen(includeModulePasses, "strfold", StringConstantFold.Run)
     .AddModuleConservativeWhen(includeModulePasses, "draw-string-specialization", DrawStringSpecialization.Run)
@@ -199,6 +203,7 @@ public static class IrMiddleEndPipeline {
       ? () => Standard(optimizeForSpeed,
           argumentPointerBits: pointerBits,
           arithmeticCostModel: arithmeticCostModel ?? targetCost,
+          lookupTableCostModel: targetCost,
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
@@ -313,6 +318,8 @@ public static class IrMiddleEndPipeline {
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
           argumentPointerBits: pointerBits,
+          lookupTableCostModel: new TargetCost(CpuTier.P6,
+            optimizeForSpeed ? CostObjective.Speed : CostObjective.Balanced),
           recoverIntegerArithmetic: recoverIntegerArithmetic)
       : Legalize();
 

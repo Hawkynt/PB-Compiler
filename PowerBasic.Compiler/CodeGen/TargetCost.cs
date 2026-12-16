@@ -242,6 +242,24 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     => this.Objective == CostObjective.Speed && divisionCount >= 1 && IsX87ArithmeticType(type)
        && this.X87MultiplyCycles < this.X87DivideCycles;
 
+  /// <summary>O0333: compare static data savings and the target's estimated indexed-load latency.</summary>
+  public bool PreferLookupTableFormula(int tableBytes, int loads, int operations, int multiplies, int casts) {
+    // Conservatively charge six bytes per IR operation/cast, without crediting the deleted load.
+    if (this.Objective == CostObjective.Size)
+      return 6L * ((long)loads * operations + casts) < tableBytes;
+    if (operations <= 1 && multiplies == 0)
+      return casts <= loads;
+    var aluCycles = this.Tier <= CpuTier.I80286 ? 4 : 1;
+    var loadCycles = this.Tier switch {
+      <= CpuTier.I80286 => 16,
+      <= CpuTier.Pentium => 5,
+      _ => 8,
+    };
+    var cycles = (long)(operations - multiplies) * aluCycles + (long)multiplies * this.Mul16Cycles;
+    return cycles * loads + (long)casts * aluCycles <= (long)loadCycles * loads
+      && 6L * ((long)loads * operations + casts) < tableBytes;
+  }
+
   private static bool IsX87ArithmeticType(IrType type)
     => type is { Kind: IrTypeKind.Float, Format: IrFloatFormat.Ieee, Bits: 32 or 64 or 80 };
 
