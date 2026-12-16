@@ -88,8 +88,10 @@ public sealed partial class Cpu8086 {
   private bool _cf, _zf, _sf, _of, _pf, _af, _df;
   private bool _halted;
 
-  /// <summary>The BIOS tick counter INT 1Ah answers with, advanced one tick per read.</summary>
+  /// <summary>The BIOS tick counter INT 1Ah answers with, advanced by a configurable step per read.</summary>
   private uint _ticks;
+  private uint _clockTicksPerRead = 1;
+  private const uint _TICKS_PER_DAY = 0x1800B0;
   private readonly Queue<ushort> _keys = new();
   private readonly Dictionary<ushort, Queue<byte>> _serialStatus = new();
   private readonly Queue<byte> _penStatus = new();
@@ -217,8 +219,8 @@ public sealed partial class Cpu8086 {
   public static Cpu8086 Run(byte[] exe, IReadOnlyDictionary<string, byte[]> disk,
       out Cpu8086Exception? fault, int maxSteps = 20_000_000, bool exactFloatingPoint = false,
       IEnumerable<ushort>? keys = null, IReadOnlyDictionary<ushort, byte[]>? serialStatus = null,
-      IEnumerable<byte>? penStatus = null, IEnumerable<byte>? joystickStatus = null) {
-    var cpu = new Cpu8086(exactFloatingPoint);
+      IEnumerable<byte>? penStatus = null, IEnumerable<byte>? joystickStatus = null, uint clockTicksPerRead = 1) {
+    var cpu = new Cpu8086(exactFloatingPoint) { _clockTicksPerRead = clockTicksPerRead };
     if (keys is not null)
       foreach (var key in keys)
         cpu._keys.Enqueue(key);
@@ -2035,17 +2037,19 @@ public sealed partial class Cpu8086 {
       case 0x67: this.Ems(); return;
       case 0x10: ++this.VideoBiosCalls; this.Bios10(); return;
       case 0x20: this._halted = true; return;
-      // The BIOS tick counter. It ADVANCES by one tick per read rather than standing at zero, which
+      // The BIOS tick counter. It ADVANCES by the configured step per read rather than standing at zero, which
       // is what makes TIMER observable here at all: a clock that never moves cannot be told apart
       // from a routine that answers a constant, so a back end that dropped the read entirely would
       // have passed. It also gives the runtime's busy-waits (rt_delay, rt_sound) a counter that
       // eventually reaches their budget instead of spinning forever.
-      case 0x1A:
-        ++this._ticks;
+      case 0x1A: {
+        var advanced = (ulong)this._ticks + this._clockTicksPerRead;
+        this._ticks = (uint)(advanced % _TICKS_PER_DAY);
         this._r[_CX] = (ushort)(this._ticks >> 16);
         this._r[_DX] = (ushort)this._ticks;
-        this.SetReg8(0, 0);                                    // AL = 0: midnight has not passed
+        this.SetReg8(0, (byte)(advanced >= _TICKS_PER_DAY ? 1 : 0));
         return;
+      }
       // Serial status reads do not consume receive data. Tests specify the observed status sequence.
       case 0x14 when this.Reg8(4) == 3:
         var status = this._serialStatus.TryGetValue(this._r[_DX], out var samples) && samples.TryDequeue(out var sample)

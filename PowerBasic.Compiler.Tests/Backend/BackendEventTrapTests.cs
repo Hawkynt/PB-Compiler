@@ -10,14 +10,14 @@ public sealed class BackendEventTrapTests {
 
   private static string Run(string source, bool optimize, IEnumerable<ushort>? keys = null,
       IReadOnlyDictionary<ushort, byte[]>? serialStatus = null, IEnumerable<byte>? penStatus = null,
-      IEnumerable<byte>? joystickStatus = null, Dialect dialect = Dialect.Pb35) {
+      IEnumerable<byte>? joystickStatus = null, Dialect dialect = Dialect.Pb35, uint clockTicksPerRead = 1) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     var cpu = Cpu8086.Run(image, new Dictionary<string, byte[]>(), out var fault, keys: keys, serialStatus: serialStatus,
-      penStatus: penStatus, joystickStatus: joystickStatus);
+      penStatus: penStatus, joystickStatus: joystickStatus, clockTicksPerRead: clockTicksPerRead);
     Assert.That(fault, Is.Null);
     return cpu.Output;
   }
@@ -116,6 +116,69 @@ public sealed class BackendEventTrapTests {
     const Dialect dialect = Dialect.Qb45;
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors.Select(error => error.Message), Has.Some.Contains("undefined label LocalHandler").IgnoreCase);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenFullDayTimer_WhenClockWraps_ThenHandlerRunsAfterOneDay(bool optimize) {
+    const string source = """
+      ON TIMER(86400) GOSUB Tick
+      TIMER ON
+      PRINT "one"
+      PRINT "two"
+      PRINT "three"
+      PRINT "four"
+      END
+      Tick:
+      TIMER OFF
+      PRINT "tick"
+      RETURN
+      """;
+    var output = Run(source, optimize, dialect: Dialect.Qb45, clockTicksPerRead: 400000);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "one", "two", "three", "tick", "four" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenStoppedFullDayTimer_WhenClockWraps_ThenDeliveryWaitsForOn(bool optimize) {
+    const string source = """
+      ON TIMER(86400) GOSUB Tick
+      TIMER STOP
+      PRINT "one"
+      PRINT "two"
+      PRINT "three"
+      PRINT "stopped"
+      TIMER ON
+      PRINT "resumed"
+      END
+      Tick:
+      TIMER OFF
+      PRINT "tick"
+      RETURN
+      """;
+    var output = Run(source, optimize, dialect: Dialect.Qb45, clockTicksPerRead: 400000);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "one", "two", "three", "stopped", "tick", "resumed" }));
+  }
+
+  [TestCase(false, 0)]
+  [TestCase(true, 0)]
+  [TestCase(false, 86401)]
+  [TestCase(true, 86401)]
+  public void Execute_GivenTimerOutsideSupportedRange_WhenRegistered_ThenRaisesErrorFive(bool optimize, int seconds) {
+    var source = $"""
+      ON ERROR GOTO Failed
+      ON TIMER({seconds}) GOSUB Tick
+      PRINT "unexpected"
+      END
+      Tick:
+      RETURN
+      Failed:
+      PRINT ERR
+      END
+      """;
+    Assert.That(Run(source, optimize, dialect: Dialect.Qb45).Trim(), Is.EqualTo("5"));
   }
 
   // The interpreter advances the BIOS clock on each read; no wall-clock assertion is needed.
