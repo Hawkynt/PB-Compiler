@@ -71,7 +71,8 @@ public sealed partial class DosRuntime {
 
   /// <summary>
   /// Target-aware forward byte copy of CX bytes (DS:SI -> ES:DI, DF clear). Long runs first consume
-  /// the widest legal vector width, then DWORDs on 386+ or words on earlier CPUs. The remaining
+  /// the widest legal vector width, then DWORDs on 386+ or words on earlier CPUs when optimizing
+  /// (O0015, O0242); every forward block-copy caller shares this path. The remaining
   /// bytes use MOVSB. Borrowed vector state is preserved by <see cref="EmitVectorCopyPrefix"/>.
   /// </summary>
   private void EmitRepMovsbWidened(Assembler asm) {

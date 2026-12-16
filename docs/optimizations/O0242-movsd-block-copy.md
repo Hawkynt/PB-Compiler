@@ -75,6 +75,6 @@ b = a
 ## Why it is safe
 
 Same bytes, wider unit, explicit tail. The source and destination of a whole-UDT
-assignment are distinct storage (a self-copy is elided outright —
+assignment are distinct storage (self-copy elision is separately tracked by
 [O0215](O0215-udt-self-copy-elision.md)), so `REP MOVSD`'s forward order is
 never observable.
