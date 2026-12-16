@@ -1,0 +1,16 @@
+10 DIM A%(7, 7), B%(7)
+20 FOR J% = 0 TO 7
+30 B%(J%) = J% + 10
+40 NEXT J%
+50 FOR I% = 0 TO 4
+60 FOR J% = 0 TO 7
+70 A%(I%, J%) = B%(J%) + I%
+80 NEXT J%
+90 NEXT I%
+100 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+110 PRINT #1, I%; J%
+120 FOR I% = 0 TO 4
+130 PRINT #1, A%(I%, 0); A%(I%, 7)
+140 NEXT I%
+150 CLOSE #1
+160 END

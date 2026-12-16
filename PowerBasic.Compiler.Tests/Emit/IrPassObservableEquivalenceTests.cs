@@ -35,6 +35,7 @@ public sealed class IrPassObservableEquivalenceTests {
     ("memopt", RedundantMemory.Run),
     ("dse", DeadStoreElim.Run),
     ("interchange", LoopInterchange.Run),
+    ("unroll-and-jam", LoopUnrollAndJam.Run),
     ("distribution", LoopDistribution.Run),
     ("licm", Licm.Run),
     ("dce", Dce.Run),
