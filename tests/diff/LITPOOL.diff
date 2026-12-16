@@ -1,0 +1,5 @@
+# O0011: both direct optimizer modes must reproduce the genuine file bytes,
+# in every dialect battery.
+modes: off on
+compare: bytes
+batteries: all
