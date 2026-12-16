@@ -122,6 +122,25 @@ public sealed class BackendEarlyQuickBasicMbfTests {
   [TestCase(Dialect.Qb20, true)]
   [TestCase(Dialect.Qb30, false)]
   [TestCase(Dialect.Qb30, true)]
+  public void Rounding_GivenLiveStringsAndNumericRead_ThenPreservesStringStorage(Dialect dialect, bool optimize) {
+    var image = Compile("""
+      READ s$, n%
+      IF n% = 3 THEN PRINT s$
+      READ n%
+      IF n% = -3 THEN PRINT LEFT$(s$, 3)
+      PRINT s$
+      DATA "abcdef", 2.5, -2.5
+      END
+      """, dialect, optimize);
+    Assert.That(Cpu8086.Run(image).Output, Is.EqualTo("abcdef\r\nabc\r\nabcdef\r\n"));
+  }
+
+  [TestCase(Dialect.Qb10, false)]
+  [TestCase(Dialect.Qb10, true)]
+  [TestCase(Dialect.Qb20, false)]
+  [TestCase(Dialect.Qb20, true)]
+  [TestCase(Dialect.Qb30, false)]
+  [TestCase(Dialect.Qb30, true)]
   public void Math_GivenMbfOperands_ThenRetainsTheirArgumentAndDisplayPrecision(Dialect dialect, bool optimize) {
     var image = Compile("""
       OPEN "MATHMBF.TXT" FOR OUTPUT AS #1

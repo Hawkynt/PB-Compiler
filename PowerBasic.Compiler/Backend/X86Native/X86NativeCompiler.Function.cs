@@ -36,6 +36,7 @@ public static partial class X86NativeCompiler {
           var block = function.Blocks[i];
           this._next = i + 1 < function.Blocks.Count ? function.Blocks[i + 1] : null;
           this._asm.Bind(this._blocks[block]);
+          module.CountProfile(block);
           var instructions = block.Instructions;
           for (var j = 0; j < instructions.Count; ++j) {
             if (instructions[j] is IrCmp compare && this.FusesWithBranch(block, compare))
@@ -883,6 +884,7 @@ public static partial class X86NativeCompiler {
       // --- calls -------------------------------------------------------------------------------
 
       private void LowerCall(IrCall call) {
+        module.CountProfile(call);
         if (call.Callee is not IrFunction callee)
           throw Decline($"'{function.Name}' calls through a pointer, which has no native lowering yet");
         if (call.Convention == IrCallConvention.BasicClosure)
@@ -1194,6 +1196,8 @@ public static partial class X86NativeCompiler {
       /// creates gets 0644.
       /// </summary>
       private void SystemCall(IrCall call, (int Amd64, int I386) numbers, IReadOnlyList<IrValue> arguments) {
+        if (call.Callee is IrFunction { Name: "sys_exit" })
+          module.FlushProfile();
         X86Reg[] registers = this.Is64 ? [X86Reg.Di, X86Reg.Si, X86Reg.Dx] : [X86Reg.Bx, X86Reg.Cx, X86Reg.Dx];
         for (var i = 0; i < arguments.Count; ++i) {
           var argument = arguments[i];
@@ -1471,6 +1475,7 @@ public static partial class X86NativeCompiler {
 
       /// <summary>The phi copies of an edge: a parallel assignment, staged when one phi reads another of the block.</summary>
       private void Edge(IrBasicBlock from, IrBasicBlock to) {
+        module.CountProfile(from, to);
         var moves = to.Phis.Select(phi => (Phi: phi, Source: phi.IncomingFrom(from)
           ?? throw Decline($"a phi in '{function.Name}' has no value for one of its edges"))).ToList();
         if (moves.Count == 0)
@@ -1501,8 +1506,8 @@ public static partial class X86NativeCompiler {
           this._asm.Jump(this._blocks[target]);
       }
 
-      private X86Label EdgeLabel(IrBasicBlock to, List<(X86Label Stub, IrBasicBlock Target)> stubs) {
-        if (!to.Phis.Any())
+      private X86Label EdgeLabel(IrBasicBlock from, IrBasicBlock to, List<(X86Label Stub, IrBasicBlock Target)> stubs) {
+        if (!to.Phis.Any() && !module.HasProfileEdge(from, to))
           return this._blocks[to];
         var stub = this.Local("edge");
         stubs.Add((stub, to));
@@ -1519,7 +1524,7 @@ public static partial class X86NativeCompiler {
 
       private void LowerConditionalBranch(IrBasicBlock block, IrCondBr branch) {
         var stubs = new List<(X86Label, IrBasicBlock)>();
-        var ifTrue = this.EdgeLabel(branch.IfTrue, stubs);
+        var ifTrue = this.EdgeLabel(block, branch.IfTrue, stubs);
         if (branch.Condition is IrCmp compare && this.FusesWithBranch(block, compare)) {
           var (condition, orderedOnly) = this.Compare(compare);
           if (orderedOnly) {
@@ -1553,7 +1558,7 @@ public static partial class X86NativeCompiler {
         foreach (var (value, target) in @switch.Cases) {
           this.Load(X86Reg.Ax, condition, width);
           this.AluWith(X86Alu.Cmp, width, X86Reg.Ax, new ConstantOperand(value));
-          this._asm.Jump(X86Cond.Equal, this.EdgeLabel(target, stubs));
+          this._asm.Jump(X86Cond.Equal, this.EdgeLabel(block, target, stubs));
         }
         this.Edge(block, @switch.DefaultTarget);
         this._asm.Jump(this._blocks[@switch.DefaultTarget]);
