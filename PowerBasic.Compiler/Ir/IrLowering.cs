@@ -48,6 +48,7 @@ public sealed partial class IrLowering {
   private readonly Stack<LoopContext> _loops = new();
   private readonly Dictionary<string, IrBasicBlock> _labels = new(StringComparer.OrdinalIgnoreCase);
   private readonly ConstantFolder _folder;
+  private readonly bool _usesGraphicsWindow;
 
   private IrFunction _fn = null!;
   private IrBasicBlock _entry = null!;
@@ -85,6 +86,9 @@ public sealed partial class IrLowering {
     this._procMap = procMap;
     this._module = module;
     this._folder = new ConstantFolder(model.Equates);
+    this._usesGraphicsWindow = AllProgramBodies(model)
+      .SelectMany(body => Syntax.Ast.AstWalker.DescendantNodes(body))
+      .Any(node => node is CommandStmt { Keyword: "WINDOW" or "WINDOW SCREEN" });
     this._armed = ArmedForProcedures(model);
     this._checkStack = this._armed.Stack;
   }
@@ -340,7 +344,9 @@ public sealed partial class IrLowering {
     var ret = IrType.Void;
     var returnsClosure = false;
     if (proc.IsFunction) {
-      if (proc.ReturnType is StringType)
+      if (proc.HasSretParam && proc.ReturnType is UdtType)
+        ret = IrType.Void;                             // the binder supplied the trailing BYREF result buffer
+      else if (proc.ReturnType is StringType)
         ret = IrType.Ptr;                              // a string result IS its runtime handle
       // A DELEGATE result is eight bytes, which the type lattice has no shape for. What crosses the IR
       // is the ADDRESS of the closure the body built; where the bytes go is an ABI fact, recorded on
@@ -693,7 +699,7 @@ public sealed partial class IrLowering {
 
   private void ReturnFromFunction() {
     this.ReleaseOwnedProcedureStrings();
-    if (this._resultVar is null) {
+    if (this._resultVar is null || this._proc?.HasSretParam == true) {
       this._b.Ret();
       return;
     }
@@ -947,7 +953,9 @@ public sealed partial class IrLowering {
         count = arr.ElementCount;
       } else
         throw new IrLoweringException("non-scalar array element");
-      alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(elem) { Count = count, Name = symbol.Name });
+      alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(elem) {
+        Count = count, Name = symbol.Name, IsNumericArray = arr.Element is ScalarType,
+      });
     } else if (symbol.Type is UdtType udt) {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I8) {
         Count = udt.Size, Name = symbol.Name, AggregatePadding = GetAggregatePadding(udt),
@@ -1575,6 +1583,25 @@ public sealed partial class IrLowering {
     // pointer and stepped with a GEP.
     var data = descriptor.Segment is null ? this._b.Load(IrType.FarPtr, descriptor.Data) : null;
 
+    var flat = this.DescriptorFlatIndex(access, descriptor);
+
+    var stride = arr.Element is StringType ? 2 : arr.Element.Size;
+    if (descriptor.Segment is { } segmentCell) {
+      // Truncated to 16 bits for the same reason AbsoluteElementAddress truncates: address arithmetic
+      // inside a segment wraps at 64 KiB on this target, and computing it wider invents a carry the
+      // machine does not have.
+      var byteOffset = this._b.Trunc(this._b.Mul(flat, new IrConstantInt(IrType.I32, Math.Max(stride, 1))), IrType.I16);
+      var address = this._b.Add(this._b.Load(IrType.I16, descriptor.Data), byteOffset);
+      return (this._b.FarPtr(this._b.Load(IrType.I16, segmentCell), address), arr.Element);
+    }
+    if (arr.Element is StringType)
+      return (this._b.Gep(data!, flat, IrType.Ptr), arr.Element);
+    return (this._b.Gep(data!, this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size))), arr.Element);
+  }
+
+  /// <summary>Flatten descriptor-backed subscripts in first-subscript-fastest order.</summary>
+  private IrValue DescriptorFlatIndex(HirArrayElementAccess access, DynArr descriptor) {
+    var arr = access.Type;
     // Preserve source-order evaluation just as the direct emitter does. Descriptor extents are read
     // afterwards for the reverse Horner fold, so changing the physical layout never reorders a call
     // nested inside a subscript expression.
@@ -1596,18 +1623,7 @@ public sealed partial class IrLowering {
     for (var k = arr.Rank - 2; k >= 0; --k)
       flat = this._b.Add(this._b.Mul(flat, this._b.Load(IrType.I32, descriptor.Size[k])), relative[k]);
 
-    var stride = arr.Element is StringType ? 2 : arr.Element.Size;
-    if (descriptor.Segment is { } segmentCell) {
-      // Truncated to 16 bits for the same reason AbsoluteElementAddress truncates: address arithmetic
-      // inside a segment wraps at 64 KiB on this target, and computing it wider invents a carry the
-      // machine does not have.
-      var byteOffset = this._b.Trunc(this._b.Mul(flat, new IrConstantInt(IrType.I32, Math.Max(stride, 1))), IrType.I16);
-      var address = this._b.Add(this._b.Load(IrType.I16, descriptor.Data), byteOffset);
-      return (this._b.FarPtr(this._b.Load(IrType.I16, segmentCell), address), arr.Element);
-    }
-    if (arr.Element is StringType)
-      return (this._b.Gep(data!, flat, IrType.Ptr), arr.Element);
-    return (this._b.Gep(data!, this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size))), arr.Element);
+    return flat;
   }
 
   /// <summary>
@@ -1636,21 +1652,7 @@ public sealed partial class IrLowering {
       throw new IrLoweringException("ABSOLUTE array HIR rank mismatch");
 
     var descriptor = this.DynDescriptor(symbol, arr.Rank);
-    var relative = new IrValue[arr.Rank];
-    for (var k = 0; k < arr.Rank; ++k) {
-      var subscript = access.Subscripts[k];
-      var idx = this.Coerce(this.LowerExpr(subscript), this._model.TypeOf(subscript), PbType.Long);
-      var lo = this._b.Load(IrType.I32, descriptor.Lo[k]);
-      if (access.CheckBounds) {
-        var size = this._b.Load(IrType.I32, descriptor.Size[k]);
-        this.EmitBoundsCheck(idx, lo, this._b.Sub(this._b.Add(lo, size), new IrConstantInt(IrType.I32, 1)));
-      }
-      relative[k] = this._b.Sub(idx, lo);
-    }
-
-    IrValue flat = relative[^1];
-    for (var k = arr.Rank - 2; k >= 0; --k)
-      flat = this._b.Add(this._b.Mul(flat, this._b.Load(IrType.I32, descriptor.Size[k])), relative[k]);
+    var flat = this.DescriptorFlatIndex(access, descriptor);
 
     var offset = this._b.Trunc(this._b.Mul(flat, new IrConstantInt(IrType.I32, Math.Max(arr.Element.Size, 1))), IrType.I16);
     return (this._b.FarPtr(this._b.Load(IrType.I16, segmentCell), offset), arr.Element);
@@ -1814,19 +1816,72 @@ public sealed partial class IrLowering {
       case CommandStmt { Keyword: "SHIFT LEFT" or "SHIFT RIGHT" } shift: this.LowerShift(shift); break;
       case CommandStmt { Keyword: "ROTATE LEFT" or "ROTATE RIGHT" } rotate: this.LowerRotate(rotate); break;
       case CommandStmt { Keyword: "LOCATE" } locate: this.LowerLocate(locate); break;
-      // SCREEN n. The PB-number-to-BIOS-mode table lives in the runtime rather than in either
-      // emitter, so this is the whole statement: one word, one call, and both paths map alike.
-      //
-      // The further arguments PB accepts - active page, visual page, burst - are IGNORED, which is
-      // what the direct emitter does with them too. This used to decline instead, on the reasoning
-      // that inheriting the gap quietly would bake it into a second path rather than leave it
-      // visible. That reasoning holds only while there IS a second path: with routing mandatory a
-      // decline is not a visible gap, it is `SCREEN 0, 0` failing to compile at all. The gap is real
-      // and belongs to the RUNTIME, which has no page switching to offer either emitter.
-      case CommandStmt { Keyword: "SCREEN", Arguments: [{ } screenMode, ..] }:
-        this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_mode", IrType.Void, IrType.I16),
-          this.Coerce(this.LowerExpr(screenMode), this._model.TypeOf(screenMode), PbType.Integer));
+      // SCREEN mode[, burst][, active page][, visual page]. Keep the mode-only ABI
+      // for existing mode proofs; the page selection call is an observable barrier.
+      case CommandStmt { Keyword: "SCREEN" } screen: {
+        if (screen.Arguments.Count > 4)
+          throw new IrLoweringException("SCREEN accepts at most four arguments");
+        var mode = screen.Arguments.Count > 0 && screen.Arguments[0] is { } screenMode
+          ? this.GraphicsWord(screenMode) : null;
+        bool HasPage(int index) => screen.Arguments.Count > index && screen.Arguments[index] is not null;
+        IrValue Page(int index) => HasPage(index)
+          ? this.GraphicsWord(screen.Arguments[index]!) : new IrConstantInt(IrType.I16, 0);
+        var presence = (HasPage(2) ? 1 : 0) | (HasPage(3) ? 2 : 0);
+        var active = Page(2);
+        var visual = Page(3);
+        var flags = new IrConstantInt(IrType.I16, presence);
+        if (mode is not null) {
+          if (presence != 0)
+            this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_validate_pages", IrType.Void,
+              IrType.I16, IrType.I16, IrType.I16, IrType.I16), mode, active, visual, flags);
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_mode", IrType.Void, IrType.I16), mode);
+        }
+        if (screen.Arguments.Count > 2)
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_screen_pages", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
+            active, visual, flags);
         break;
+      }
+      case CommandStmt { Keyword: "VIEW PRINT" or "VIEW TEXT" } textView: {
+        if (textView.Arguments.Count == 0) {
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_text_view", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
+            new IrConstantInt(IrType.I16, 0), new IrConstantInt(IrType.I16, 0), new IrConstantInt(IrType.I16, 0));
+        } else if (textView.Arguments is [{ } top, { } bottom]) {
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_text_view", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
+            this.GraphicsWord(top), this.GraphicsWord(bottom), new IrConstantInt(IrType.I16, 1));
+        } else
+          throw new IrLoweringException("VIEW PRINT requires both row bounds");
+        break;
+      }
+      case CommandStmt { Keyword: "WINDOW" or "WINDOW SCREEN" } window: {
+        var flag = window.Arguments.Count == 0 ? 0 : window.Keyword == "WINDOW SCREEN" ? 2 : 1;
+        if (flag != 0) {
+          if (window.Arguments.Count != 4 || window.Arguments.Any(arg => arg is null))
+            throw new IrLoweringException("WINDOW requires two coordinate pairs");
+          string[] cells = ["rt_window_px1", "rt_window_py1", "rt_window_px2", "rt_window_py2"];
+          for (var index = 0; index < cells.Length; ++index)
+            this.GraphicsAngle(window.Arguments[index], cells[index], 0);
+        }
+        this._b.Call(IrType.Void, this.RuntimeFn("rt_window_config", IrType.Void, IrType.I16),
+          new IrConstantInt(IrType.I16, flag));
+        break;
+      }
+      case CommandStmt { Keyword: "VIEW" or "VIEW SCREEN" } view: {
+        var flag = view.Arguments.Count == 0 ? 0 : view.Keyword == "VIEW SCREEN" ? 2 : 1;
+        if (flag != 0) {
+          if (view.Arguments.Count is < 4 or > 6 || view.Arguments.Take(4).Any(arg => arg is null))
+            throw new IrLoweringException("VIEW requires two corners and optional fill and border colors");
+          string[] cells = ["rt_view_req_x1", "rt_view_req_y1", "rt_view_req_x2", "rt_view_req_y2"];
+          for (var index = 0; index < cells.Length; ++index)
+            this._b.Store(this.GraphicsWord(view.Arguments[index]!), this.RuntimeCell(cells[index], IrType.I16));
+        }
+        bool HasColor(int index) => view.Arguments.Count > index && view.Arguments[index] is not null;
+        IrValue Color(int index) => HasColor(index)
+          ? this.GraphicsWord(view.Arguments[index]!) : new IrConstantInt(IrType.I16, -1);
+        var presence = (HasColor(4) ? 1 : 0) | (HasColor(5) ? 2 : 0);
+        this._b.Call(IrType.Void, this.RuntimeFn("rt_view", IrType.Void, IrType.I16, IrType.I16, IrType.I16, IrType.I16),
+          new IrConstantInt(IrType.I16, flag), Color(4), Color(5), new IrConstantInt(IrType.I16, presence));
+        break;
+      }
       // OUT port, value. The direct emitter writes it inline as OUT DX, AL; here it is named, because
       // the same declaration reaches --emit-c and --emit-llvm where a port write is whatever that
       // target says it is. Both operands are INTEGERs for the reason LOCATE's are: the argument slot
@@ -1849,13 +1904,14 @@ public sealed partial class IrLowering {
           this.Coerce(this.LowerExpr(outPort), this._model.TypeOf(outPort), PbType.Integer),
           this.Coerce(this.LowerExpr(outValue), this._model.TypeOf(outValue), PbType.Integer));
         break;
-      // CLS with no argument: the same argumentless runtime routine the direct emitter calls, so the
-      // two paths clear and home the cursor identically. The one-argument spelling (CLS 0/1/2, which
-      // PB reads as which region to clear) is deliberately left to decline rather than lowered to the
-      // same call: the direct emitter ignores the argument, and quietly inheriting that here would
-      // bake a suspected fidelity bug into a second path instead of leaving it visible.
+      // CLS defaults to the current graphics viewport or the text screen.
+      // An explicit region selects the runtime's corresponding clear operation.
       case CommandStmt { Keyword: "CLS", Arguments.Count: 0 }:
         this._b.Call(IrType.Void, this.RuntimeFn("rt_cls", IrType.Void));
+        break;
+      case CommandStmt { Keyword: "CLS", Arguments: [{ } region] }:
+        this._b.Call(IrType.Void, this.RuntimeFn("rt_cls_mode", IrType.Void, IrType.I16),
+          this.GraphicsWord(region));
         break;
       // ERRCLEAR: forget the last fault, so a later ERR read sees zero rather than a stale code
       case CommandStmt { Keyword: "ERRCLEAR" }:
@@ -1866,8 +1922,9 @@ public sealed partial class IrLowering {
       // graphics statement leaves that pair behind, and without it `PSET (10,10) : LINE -(20,20)`
       // draws from wherever the previous statement finished.
       case PsetStmt pset: {
-        var px = this.GraphicsWord(pset.Point.X);
-        var py = this.GraphicsWord(pset.Point.Y);
+        var px = this.GraphicsCoordinate(pset.Point.X, 0, pset.IsStep);
+        var py = this.GraphicsCoordinate(pset.Point.Y, 1, pset.IsStep);
+        this.GraphicsForgetDrawCursor();
         this._b.Call(IrType.Void,
           this.RuntimeFn("rt_pset", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
           px, py, pset.Color is { } psetColour ? this.GraphicsWord(psetColour)
@@ -1881,12 +1938,25 @@ public sealed partial class IrLowering {
       // because those cells are the graphics cursor - omitting the start point means "carry on from
       // there", so the arguments and the cursor cannot be two separate things.
       case LineStmt line: {
+        IrValue? logicalX = null, logicalY = null;
         if (line.From is { } lineFrom) {
-          this._b.Store(this.GraphicsWord(lineFrom.X), this.RuntimeCell("rt_gx1", IrType.I16));
-          this._b.Store(this.GraphicsWord(lineFrom.Y), this.RuntimeCell("rt_gy1", IrType.I16));
-        }
-        this._b.Store(this.GraphicsWord(line.To.X), this.RuntimeCell("rt_gx2", IrType.I16));
-        this._b.Store(this.GraphicsWord(line.To.Y), this.RuntimeCell("rt_gy2", IrType.I16));
+          IrValue fromX, fromY;
+          if (line.IsToStep) {
+            logicalX = this.GraphicsLogicalCoordinate(lineFrom.X, 0, line.IsFromStep);
+            logicalY = this.GraphicsLogicalCoordinate(lineFrom.Y, 1, line.IsFromStep);
+            fromX = this.MapGraphicsCoordinate(logicalX, 0);
+            fromY = this.MapGraphicsCoordinate(logicalY, 1);
+          } else {
+            fromX = this.GraphicsCoordinate(lineFrom.X, 0, line.IsFromStep);
+            fromY = this.GraphicsCoordinate(lineFrom.Y, 1, line.IsFromStep);
+          }
+          this._b.Store(fromX, this.RuntimeCell("rt_gx1", IrType.I16));
+          this._b.Store(fromY, this.RuntimeCell("rt_gy1", IrType.I16));
+          this.GraphicsForgetDrawCursor();
+        } else
+          this.GraphicsResumeLogicalCursor();
+        this._b.Store(this.GraphicsCoordinate(line.To.X, 0, line.IsToStep, logicalX), this.RuntimeCell("rt_gx2", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(line.To.Y, 1, line.IsToStep, logicalY), this.RuntimeCell("rt_gy2", IrType.I16));
         this._b.Store(line.Color is { } lineColour ? this.GraphicsWord(lineColour)
             : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16)),
           this.RuntimeCell("rt_gcolor", IrType.I16));
@@ -1904,26 +1974,32 @@ public sealed partial class IrLowering {
       // left out - a whole turn, and a ratio of one - which together make the arc walk draw exactly
       // the circle the integer midpoint walk would, so the two forms agree where they overlap.
       case CircleStmt circle: {
-        this._b.Store(this.GraphicsWord(circle.Center.X), this.RuntimeCell("rt_gcx", IrType.I16));
-        this._b.Store(this.GraphicsWord(circle.Center.Y), this.RuntimeCell("rt_gcy", IrType.I16));
-        this._b.Store(this.GraphicsWord(circle.Radius), this.RuntimeCell("rt_gr", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(circle.Center.X, 0, circle.IsStep), this.RuntimeCell("rt_gcx", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(circle.Center.Y, 1, circle.IsStep), this.RuntimeCell("rt_gcy", IrType.I16));
+        this._b.Store(this.GraphicsCoordinate(circle.Radius, 2), this.RuntimeCell("rt_gr", IrType.I16));
         this._b.Store(circle.Color is { } circleColour ? this.GraphicsWord(circleColour)
             : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16)),
           this.RuntimeCell("rt_gcolor", IrType.I16));
-        if (circle.Start is null && circle.End is null && circle.Aspect is null) {
+        var dialect = this._model.EffectiveDialect;
+        var defaultAspect = circle.Aspect is null && dialect.Family() == DialectFamily.Microsoft
+          && dialect >= Dialect.Qb40;
+        if (!defaultAspect && circle.Start is null && circle.End is null && circle.Aspect is null) {
           this._b.Call(IrType.Void, this.RuntimeFn("rt_circle", IrType.Void));
           break;
         }
         this.GraphicsAngle(circle.Start, "rt_gastart", 0.0);
         this.GraphicsAngle(circle.End, "rt_gaend", Math.PI * 2);
-        this.GraphicsAngle(circle.Aspect, "rt_gaspect", 1.0);
-        this._b.Call(IrType.Void, this.RuntimeFn("rt_arc", IrType.Void));
+        if (!defaultAspect)
+          this.GraphicsAngle(circle.Aspect, "rt_gaspect", 1.0);
+        this._b.Call(IrType.Void, this.RuntimeFn(defaultAspect ? "rt_arc_default" : "rt_arc", IrType.Void));
         break;
       }
       // Both literal and computed DRAW operands are owned strings. Runtime interpretation and static
       // specialization share the same command state, rather than assuming that literals start fresh.
       case CommandStmt { Keyword: "DRAW", Arguments: [{ } picture] }: {
-        this._b.Call(IrType.Void, this.RuntimeFn("rt_draw", IrType.Void, IrType.Ptr), this.LowerStringExpr(picture));
+        var drawPicture = this.LowerStringExpr(picture);
+        this.GraphicsSnapshotDrawCursor();
+        this._b.Call(IrType.Void, this.RuntimeFn("rt_draw", IrType.Void, IrType.Ptr), drawPicture);
         break;
       }
       // GET (x1,y1)-(x2,y2), a%() captures a rectangle of the screen into an array; PUT (x,y), a%()
@@ -1943,15 +2019,25 @@ public sealed partial class IrLowering {
         if (graphics.IsGet && graphics.To is null)
           throw new IrLoweringException("GET without both corners of the rectangle");
 
-        this._b.Store(this.GraphicsWord(graphics.From.X), this.RuntimeCell("rt_gx1", IrType.I16));
-        this._b.Store(this.GraphicsWord(graphics.From.Y), this.RuntimeCell("rt_gy1", IrType.I16));
-        if (graphics.To is { } far) {
-          this._b.Store(this.GraphicsWord(far.X), this.RuntimeCell("rt_gx2", IrType.I16));
-          this._b.Store(this.GraphicsWord(far.Y), this.RuntimeCell("rt_gy2", IrType.I16));
+        IrValue? logicalX = null, logicalY = null;
+        IrValue fromX, fromY;
+        if (graphics.IsToStep) {
+          logicalX = this.GraphicsLogicalCoordinate(graphics.From.X, 0, graphics.IsFromStep);
+          logicalY = this.GraphicsLogicalCoordinate(graphics.From.Y, 1, graphics.IsFromStep);
+          fromX = this.MapGraphicsCoordinate(logicalX, 0);
+          fromY = this.MapGraphicsCoordinate(logicalY, 1);
+        } else {
+          fromX = this.GraphicsCoordinate(graphics.From.X, 0, graphics.IsFromStep);
+          fromY = this.GraphicsCoordinate(graphics.From.Y, 1, graphics.IsFromStep);
         }
-        this._b.Store(this._b.Cast(IrCastOp.PtrToInt, this.AddressOfStorage(graphics.Array), IrType.I16),
-          this.RuntimeCell("rt_gbufofs", IrType.I16));
-        this._b.Store(this.SegmentOfStorage(graphics.Array), this.RuntimeCell("rt_gbufseg", IrType.I16));
+        this._b.Store(fromX, this.RuntimeCell("rt_gx1", IrType.I16));
+        this._b.Store(fromY, this.RuntimeCell("rt_gy1", IrType.I16));
+        this.GraphicsForgetDrawCursor();
+        if (graphics.To is { } far) {
+          this._b.Store(this.GraphicsCoordinate(far.X, 0, graphics.IsToStep, logicalX), this.RuntimeCell("rt_gx2", IrType.I16));
+          this._b.Store(this.GraphicsCoordinate(far.Y, 1, graphics.IsToStep, logicalY), this.RuntimeCell("rt_gy2", IrType.I16));
+        }
+        this.LowerGraphicsBuffer(graphics.Array);
         if (graphics.IsGet) {
           this._b.Call(IrType.Void, this.RuntimeFn("rt_gget", IrType.Void));
           break;
@@ -1973,10 +2059,30 @@ public sealed partial class IrLowering {
       // PAINT (x,y), colour [, border]. It floods from the graphics cursor, so it takes its point
       // through the same cells LINE does; an omitted border means the paint colour itself, which is
       // what the direct emitter expresses by leaving AX alone and storing it twice.
+      case CommandStmt { Keyword: "PAINT", Arguments: [{ } tileX, { } tileY, { } tile, ..] } tileCmd
+          when tileCmd.Arguments.Count <= 5 && this._model.TypeOf(tile) is StringType or FixedStringType or FlexType or AsciizType: {
+        var seedX = this.GraphicsCoordinate(tileX, 0, tileCmd.IsGraphicsStep);
+        var seedY = this.GraphicsCoordinate(tileY, 1, tileCmd.IsGraphicsStep);
+        this._b.Store(seedX, this.RuntimeCell("rt_gx1", IrType.I16));
+        this._b.Store(seedY, this.RuntimeCell("rt_gy1", IrType.I16));
+        this.GraphicsForgetDrawCursor();
+        var pattern = this.LowerStringExpr(tile);
+        var border = tileCmd.Arguments.Count > 3 && tileCmd.Arguments[3] is { } tileBorder
+          ? this.GraphicsWord(tileBorder)
+          : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16));
+        var hasBackground = tileCmd.Arguments.Count > 4 && tileCmd.Arguments[4] is not null;
+        var background = hasBackground ? this.LowerStringExpr(tileCmd.Arguments[4]!) : new IrNullPtr();
+        this._b.Call(IrType.Void, this.RuntimeFn("rt_paint_pattern", IrType.Void, IrType.Ptr, IrType.I16, IrType.Ptr, IrType.I16),
+          pattern, border, background, new IrConstantInt(IrType.I16, hasBackground ? 1 : 0));
+        break;
+      }
       case CommandStmt { Keyword: "PAINT", Arguments: [{ } paintX, { } paintY, ..] } paintCmd
           when paintCmd.Arguments.Count <= 4: {
-        this._b.Store(this.GraphicsWord(paintX), this.RuntimeCell("rt_gx1", IrType.I16));
-        this._b.Store(this.GraphicsWord(paintY), this.RuntimeCell("rt_gy1", IrType.I16));
+        var seedX = this.GraphicsCoordinate(paintX, 0, paintCmd.IsGraphicsStep);
+        var seedY = this.GraphicsCoordinate(paintY, 1, paintCmd.IsGraphicsStep);
+        this._b.Store(seedX, this.RuntimeCell("rt_gx1", IrType.I16));
+        this._b.Store(seedY, this.RuntimeCell("rt_gy1", IrType.I16));
+        this.GraphicsForgetDrawCursor();
         var paintInk = paintCmd.Arguments.Count >= 3 && paintCmd.Arguments[2] is { } paintColour
           ? this.GraphicsWord(paintColour)
           : this._b.Load(IrType.I16, this.RuntimeCell("rt_fgcolor", IrType.I16));
@@ -2077,19 +2183,29 @@ public sealed partial class IrLowering {
       // timer does it the way TIMER.SUB does, with an interrupt vector and inline assembly.
       case OnEventStmt or EventControlStmt:
         break;
-      // COLOR's first field is now real graphics state: in the VGA modes it is the default
-      // foreground used by PSET/LINE/CIRCLE/PAINT/DRAW and by graphics PRINT. Remaining fields are
-      // still evaluated for side effects but their mode-specific background/palette/border effects
-      // are deliberately left to later work (the binder reports that partial support).
+      // Text foreground/background are a single attribute transaction.
+      // Graphics modes retain their existing foreground-only behavior.
       case CommandStmt { Keyword: "COLOR" } color: {
+        IrValue foreground = new IrConstantInt(IrType.I16, 0);
+        IrValue background = new IrConstantInt(IrType.I16, 0);
+        var presence = 0;
         for (var i = 0; i < color.Arguments.Count; ++i) {
           if (color.Arguments[i] is not { } argument)
             continue;
           var value = this.GraphicsWord(argument);
-          if (i == 0)
-            this._b.Call(IrType.Void,
-              this.RuntimeFn("rt_color_foreground", IrType.Void, IrType.I16), value);
+          if (i == 0) {
+            foreground = value;
+            presence |= 1;
+          } else if (i == 1) {
+            background = value;
+            presence |= 2;
+          }
         }
+        if (presence == 1)
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_color_foreground", IrType.Void, IrType.I16), foreground);
+        else if (presence != 0)
+          this._b.Call(IrType.Void, this.RuntimeFn("rt_color_fields", IrType.Void, IrType.I16, IrType.I16, IrType.I16),
+            foreground, background, new IrConstantInt(IrType.I16, presence));
         break;
       }
       // The statements this runtime accepts and does nothing for. That is not a gap in the lowering:
@@ -2216,6 +2332,10 @@ public sealed partial class IrLowering {
     }
     // @p = v / @p[i] = v: a store through the pointer, in the target's own type
     if (a.Target is PtrDerefExpr targetDeref) {
+      if (this._model.TypeOf(targetDeref) is UdtType derefRecord) {
+        this.CopyBlock(this.DerefAddress(targetDeref), this.UdtAddress(a.Value), derefRecord.Size);
+        return;
+      }
       if (this._model.TypeOf(targetDeref) is not ScalarType derefTarget)
         throw new IrLoweringException("assignment through a pointer to a non-scalar");
       var derefAddress = this.DerefAddress(targetDeref);
@@ -2293,6 +2413,11 @@ public sealed partial class IrLowering {
     if (a.Target is MemberExpr member) {
       if (!this._model.VariableBindings.ContainsKey(member)) {
         var (fieldAddr, field) = this.MemberFieldAddress(member);
+        if (field.Type is UdtType fieldRecord) {
+          this.CopyBlock(fieldAddr, this.UdtAddress(a.Value), fieldRecord.Size);
+          return;
+        }
+
         if (field.Type is UdtType recordField) {
           this.CopyBlock(fieldAddr, this.UdtAddress(a.Value), recordField.Size);
           return;
@@ -2658,12 +2783,9 @@ public sealed partial class IrLowering {
   /// <c>ctx.Timers(i).Active</c>.
   ///
   /// <para>
-  /// The index is used RAW. A TYPE's array field is zero-based and carries no lower bound -
-  /// <see cref="UdtField"/> has only an element count - so <c>Timers(8)</c> is subscripted 0 to 7, and
-  /// the direct emitter's <c>EmitFieldArrayPlace</c> scales the subscript straight off the base. It
-  /// does not range-check one either, which is the reason none is emitted here: a check the other path
-  /// does not perform is a difference in the bytes for every program that has one, and the golden gate
-  /// holds those bytes.
+  /// Each dimension has its own inclusive bounds; the first subscript varies fastest.
+  /// Field offsets are relative to the containing record, including records in far storage.
+  /// As before, field subscripts are not range-checked.
   /// </para>
   /// </summary>
   private IrValue FieldElementAddress(IndexExpr ix, PbType element) {
@@ -2697,7 +2819,10 @@ public sealed partial class IrLowering {
     IrValue offset = this._b.Mul(index!, new IrConstantInt(IrType.I16, element.Size));
     if (field.Offset != 0)
       offset = this._b.Add(offset, new IrConstantInt(IrType.I16, field.Offset));
-    return this._b.Gep(recordBase, offset);
+    // A computed field offset must carry the segment just like a constant member offset.
+    return recordBase is IrFarPtr far
+      ? this._b.FarPtr(far.Segment, this._b.Add(far.Offset, offset))
+      : this._b.Gep(recordBase, offset);
   }
 
   #region data pointers (PB 3.2)
@@ -2758,6 +2883,63 @@ public sealed partial class IrLowering {
         arith.Op == BinaryOp.PointerAdd ? scaled : this._b.Binary(IrBinaryOp.Sub, new IrConstantInt(IrType.I16, 0), scaled));
     }
     throw new IrLoweringException($"unsupported pointer value ({e.GetType().Name})");
+  }
+
+  /// <summary>Lower the sprite's contiguous address and available byte capacity together.</summary>
+  private void LowerGraphicsBuffer(Expression expression) {
+    if (!this._model.VariableBindings.TryGetValue(expression, out var symbol)
+        || symbol.Type is not ArrayType array
+        || array.Element is not (ScalarType or MbfType or WideIntType or BcdType)
+        || symbol.ArrayClass == ArrayClass.Absolute || this.IsPaged(symbol.ArrayClass))
+      throw new IrLoweringException("GET/PUT requires an ordinary contiguous numeric array");
+
+    var isDescriptor = array.IsDynamic || symbol.Storage == VariableStorage.Parameter;
+    var subscripts = expression is CallOrIndexExpr indexed ? indexed.Arguments : [];
+    if (subscripts.Count != 0 && subscripts.Count != array.Rank)
+      throw new IrLoweringException($"GET/PUT array rank mismatch for {symbol.Name}");
+    var descriptor = isDescriptor ? this.DynDescriptor(symbol, array.Rank) : default;
+    var indices = subscripts.Select(subscript =>
+      this.Coerce(this.LowerExpr(subscript), this._model.TypeOf(subscript), PbType.Long)).ToArray();
+    IrValue count = new IrConstantInt(IrType.I32, 1);
+    IrValue flat = new IrConstantInt(IrType.I32, 0);
+    for (var k = 0; k < array.Rank; ++k) {
+      IrValue lo;
+      IrValue extent;
+      if (isDescriptor) {
+        lo = this._b.Load(IrType.I32, descriptor.Lo[k]);
+        extent = this._b.Load(IrType.I32, descriptor.Size[k]);
+      } else {
+        var bound = array.StaticBounds![k];
+        lo = new IrConstantInt(IrType.I32, bound.Lower);
+        extent = new IrConstantInt(IrType.I32, bound.Upper - bound.Lower + 1);
+      }
+      if (indices.Length != 0) {
+        var index = indices[k];
+        this.EmitBoundsCheck(index, lo, this._b.Sub(this._b.Add(lo, extent), new IrConstantInt(IrType.I32, 1)));
+        flat = this._b.Add(flat, this._b.Mul(this._b.Sub(index, lo), count));
+      }
+      count = this._b.Mul(count, extent);
+    }
+
+    var capacity = this.ArrayBytes(this._b.Sub(count, flat), array);
+    var displacement = this._b.Trunc(this.ArrayBytes(flat, array), IrType.I16);
+    IrValue baseOffset;
+    IrValue segment;
+    if (isDescriptor) {
+      if (descriptor.Segment is { } segmentCell) {
+        baseOffset = this._b.Load(IrType.I16, descriptor.Data);
+        segment = this._b.Load(IrType.I16, segmentCell);
+      } else {
+        baseOffset = this._b.Cast(IrCastOp.PtrToInt, this._b.Load(IrType.FarPtr, descriptor.Data), IrType.I16);
+        segment = this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16));
+      }
+    } else {
+      baseOffset = this._b.Cast(IrCastOp.PtrToInt, this.SlotFor(symbol), IrType.I16);
+      segment = this._b.Call(IrType.I16, this.RuntimeFn("rt_varseg", IrType.I16));
+    }
+    this._b.Store(this._b.Add(baseOffset, displacement), this.RuntimeCell("rt_gbufofs", IrType.I16));
+    this._b.Store(segment, this.RuntimeCell("rt_gbufseg", IrType.I16));
+    this._b.Store(capacity, this.RuntimeCell("rt_gbufcap", IrType.I32));
   }
 
   /// <summary>
@@ -5597,6 +5779,63 @@ public sealed partial class IrLowering {
   private IrValue GraphicsWord(Expression e)
     => this.Coerce(this.LowerExpr(e), this._model.TypeOf(e), PbType.Integer);
 
+  // The raster ABI uses viewport-pixel words. Only modules that use WINDOW
+  // need the real-coordinate transform; leave ordinary pixel proofs intact.
+  private IrValue GraphicsCoordinate(Expression e, int axis, bool isStep = false, IrValue? origin = null)
+    => !this._usesGraphicsWindow && !isStep ? this.GraphicsWord(e)
+      : this.MapGraphicsCoordinate(this.GraphicsLogicalCoordinate(e, axis, isStep, origin), axis);
+
+  private IrValue GraphicsLogicalCoordinate(Expression e, int axis, bool isStep, IrValue? origin = null) {
+    var offset = this.Coerce(this.LowerExpr(e), this._model.TypeOf(e), PbType.Double);
+    if (!isStep)
+      return offset;
+    origin ??= this._b.Call(IrType.F64, this.RuntimeFn("rt_point_cursor", IrType.F64, IrType.I16),
+      new IrConstantInt(IrType.I16, axis + 2));
+    return this._b.Binary(IrBinaryOp.FAdd, origin, offset);
+  }
+
+  private IrValue MapGraphicsCoordinate(IrValue value, int axis)
+    => this._b.Call(IrType.I16, this.RuntimeFn("rt_window_map", IrType.I16, IrType.F64, IrType.I16),
+      value, new IrConstantInt(IrType.I16, axis));
+
+  private void GraphicsForgetDrawCursor() {
+    if (this._usesGraphicsWindow)
+      this._b.Store(new IrConstantInt(IrType.I16, 0), this.RuntimeCell("rt_window_draw_pending", IrType.I16));
+  }
+
+  private void GraphicsSnapshotDrawCursor() {
+    if (!this._usesGraphicsWindow)
+      return;
+    var pending = this.RuntimeCell("rt_window_draw_pending", IrType.I16);
+    var first = this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I16, pending), new IrConstantInt(IrType.I16, 0));
+    foreach (var (cursor, saved) in new[] {
+      ("rt_gx1", "rt_window_draw_x"), ("rt_gy1", "rt_window_draw_y"),
+    }) {
+      var cell = this.RuntimeCell(saved, IrType.I16);
+      this._b.Store(this._b.Select(first, this._b.Load(IrType.I16, this.RuntimeCell(cursor, IrType.I16)),
+        this._b.Load(IrType.I16, cell)), cell);
+    }
+    this._b.Store(new IrConstantInt(IrType.I16, 1), pending);
+  }
+
+  private void GraphicsResumeLogicalCursor() {
+    if (!this._usesGraphicsWindow)
+      return;
+    var pending = this.RuntimeCell("rt_window_draw_pending", IrType.I16);
+    var hasDraw = this._b.Cmp(IrCmpPred.Ne, this._b.Load(IrType.I16, pending), new IrConstantInt(IrType.I16, 0));
+    var hasWindow = this._b.Cmp(IrCmpPred.Ne, this._b.Load(IrType.I8, this.RuntimeCell("rt_window_active", IrType.I8)),
+      new IrConstantInt(IrType.I8, 0));
+    var restore = this._b.And(hasDraw, hasWindow);
+    foreach (var (cursor, saved) in new[] {
+      ("rt_gx1", "rt_window_draw_x"), ("rt_gy1", "rt_window_draw_y"),
+    }) {
+      var cell = this.RuntimeCell(cursor, IrType.I16);
+      this._b.Store(this._b.Select(restore, this._b.Load(IrType.I16, this.RuntimeCell(saved, IrType.I16)),
+        this._b.Load(IrType.I16, cell)), cell);
+    }
+    this.GraphicsForgetDrawCursor();
+  }
+
   /// <summary>One of CIRCLE's optional angles as a double, or the default that makes the arc a whole circle.</summary>
   private void GraphicsAngle(Expression? value, string cell, double fallback)
     => this._b.Store(
@@ -5816,6 +6055,9 @@ public sealed partial class IrLowering {
           new IrConstantInt(IrType.I16, 160)),
         this._b.Binary(IrBinaryOp.Mul, this._b.Binary(IrBinaryOp.Sub, col, new IrConstantInt(IrType.I16, 1)),
           new IrConstantInt(IrType.I16, 2)));
+      var page = this._b.ZExt(this._b.Load(IrType.I8, this.RuntimeCell("rt_graphics_page", IrType.I8)), IrType.I16);
+      offset = this._b.Binary(IrBinaryOp.Add, offset,
+        this._b.Binary(IrBinaryOp.Mul, page, new IrConstantInt(IrType.I16, 4096)));
       // the attribute sits in the byte AFTER the character. Only a constant selects it, which is what
       // the direct emitter accepts too - it folds the argument and adds one when it is not zero.
       if (call.Arguments.Count == 3) {
@@ -5829,11 +6071,20 @@ public sealed partial class IrLowering {
           this._b.FarPtr(new IrConstantInt(IrType.I16, unchecked((short)0xB800)), offset)), IrType.I16),
         PbType.Integer, this._model.TypeOf(call));
     }
+    // PMAP and POINT(selector) share the real-valued inverse transform.
+    if (name.Equals("PMAP", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count == 2)
+      return this.Coerce(this._b.Call(IrType.F64,
+          this.RuntimeFn("rt_pmap", IrType.F64, IrType.F64, IrType.I16),
+          this.Coerce(this.LowerExpr(call.Arguments[0]), this._model.TypeOf(call.Arguments[0]), PbType.Double),
+          this.GraphicsWord(call.Arguments[1])), PbType.Double, this._model.TypeOf(call));
+    if (name.Equals("POINT", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count == 1)
+      return this.Coerce(this._b.Call(IrType.F64, this.RuntimeFn("rt_point_cursor", IrType.F64, IrType.I16),
+          this.GraphicsWord(call.Arguments[0])), PbType.Double, this._model.TypeOf(call));
     // POINT(x, y) reads a pixel back, and takes its pair in the same registers PSET writes with.
     if (name.Equals("POINT", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count == 2)
       return this.Coerce(
         this._b.Call(IrType.I32, this.RuntimeFn("rt_point", IrType.I32, IrType.I16, IrType.I16),
-          this.GraphicsWord(call.Arguments[0]), this.GraphicsWord(call.Arguments[1])),
+          this.GraphicsCoordinate(call.Arguments[0], 0), this.GraphicsCoordinate(call.Arguments[1], 1)),
         PbType.Long, this._model.TypeOf(call));
     // ROUND takes an optional decimal PLACE COUNT, so it is settled before the one-argument gate
     // rather than inside the switch behind it - the second spelling is the same intrinsic.
@@ -6553,10 +6804,15 @@ public sealed partial class IrLowering {
     if (e is CallOrIndexExpr indexed && this._model.VariableBindings.TryGetValue(indexed, out var arr)
         && arr.Type is ArrayType { Element: UdtType })
       return this.ElementDataAddress(indexed).Address;   // far included: the copy carries its segment
-    // and so is a record-typed FIELD of another record
+    // A nested record, an indexed record field and a typed dereference all name
+    // storage too. Reuse the same address arithmetic as their scalar field accesses.
     if (e is MemberExpr member && !this._model.VariableBindings.ContainsKey(member)
         && this.MemberFieldAddress(member) is { Field.Type: UdtType } field)
       return field.Address;
+    if (e is IndexExpr { Target: MemberExpr } fieldElement && this._model.TypeOf(e) is UdtType record)
+      return this.FieldElementAddress(fieldElement, record);
+    if (e is PtrDerefExpr deref && this._model.TypeOf(e) is UdtType)
+      return this.DerefAddress(deref);
     throw new IrLoweringException("unsupported UDT value");
   }
 
