@@ -1,9 +1,11 @@
+using PowerBasic.Compiler.CodeGen;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
 /// pb36 R4 auto-vectorisation: a counted loop <c>FOR i = lo TO hi : c(i) = a(i) OP b(i) : NEXT</c> over
 /// 16-bit elements becomes one call to a packed kernel (<c>rt_packed16_add</c> and its siblings), which
-/// the DOS runtime emits with the widest SIMD the target declares - AVX-512, AVX2, SSE2 or MMX - and a
+/// the DOS runtime emits at a cost-selected legal width - AVX-512, AVX2, SSE2 or MMX - and a
 /// scalar tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
 /// the same wrap-around as the scalar instruction, so the result is identical to the loop's.
 ///
@@ -37,32 +39,43 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </summary>
 public static class PackedLoopVectorization {
 
-  /// <summary>Loops shorter than this stay scalar, as they did in the direct emitter.</summary>
-  private const int MinimumTrip = 8;
-
   /// <summary>Rewrites qualifying loops of <paramref name="function"/>; returns how many.</summary>
-  public static int Run(IrFunction function, int vectorBytes) {
+  public static int Run(IrFunction function, int vectorBytes)
+    => Run(function, vectorBytes, new TargetCost(CpuTier.P6, CostObjective.Speed));
+
+  /// <summary>Uses the target's profitability policy after proving the exact loop trip count.</summary>
+  public static int Run(IrFunction function, int vectorBytes, TargetCost cost) {
     ArgumentNullException.ThrowIfNull(function);
+    ArgumentNullException.ThrowIfNull(cost);
     if (vectorBytes < 8 || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
         || function.Module is not { } module)
       return 0;
     var made = 0;
     foreach (var header in function.Blocks.ToList())
-      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes / 2))
+      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes, cost))
         ++made;
     return made;
   }
 
-  /// <summary>The preflight scan is a second walk over the arrays; below this many elements it does not pay.</summary>
-  private const int MinimumCheckedTrip = 32;
+  private static string KernelAtWidth(string kernel, int width, int maximumBytes)
+    => width == maximumBytes ? kernel : width == 16 ? kernel + "_xmm" : kernel + "_ymm";
 
-  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
-    if (MatchChecked(function, header) is { } checkedLoop)
-      return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
-    if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
+  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int maximumBytes,
+      TargetCost cost) {
+    if (MatchChecked(function, header) is { } checkedLoop) {
+      var checkedWidth = cost.ChoosePackedIntegerWidth((int)checkedLoop.Trip, maximumBytes, checkedLoop: true);
+      return checkedWidth != 0 && RewriteChecked(module, checkedLoop with {
+        Kernel = KernelAtWidth(checkedLoop.Kernel, checkedWidth, maximumBytes),
+      });
+    }
+    if (Match(function, header) is not { } loop)
+      return false;
+    var width = cost.ChoosePackedIntegerWidth((int)loop.Trip, maximumBytes, checkedLoop: false);
+    if (width == 0)
       return false;
 
-    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
+    var label = KernelAtWidth(loop.Kernel, width, maximumBytes);
+    var kernel = module.FindFunction(label) ?? module.AddFunction(new IrFunction(label, IrType.Void,
       [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
        new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
     var preheader = loop.Preheader;

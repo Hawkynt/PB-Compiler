@@ -400,6 +400,37 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     return byTier < 1 ? 1 : byTier;
   }
 
+  /// <summary>O0147: cheapest legal packed INTEGER width in bytes, or zero to keep the scalar loop.
+  /// Prices whole vectors, scalar remainder, transition/setup and vector register footprint in relative units.
+  /// The current packed kernels have a fixed small register working set; no spill estimate is needed.</summary>
+  public int ChoosePackedIntegerWidth(int tripCount, int maximumBytes, bool checkedLoop) {
+    if (this.Objective != CostObjective.Speed || maximumBytes is not (8 or 16 or 32 or 64)
+        || tripCount < (checkedLoop ? 32 : 8))
+      return 0;
+
+    var bestWidth = 0;
+    var bestCost = long.MaxValue;
+    // MMX is not implied by SSE2, and its x87 transition is avoidable on wider targets.
+    for (var width = maximumBytes == 8 ? 8 : 16; width <= maximumBytes; width *= 2) {
+      var lanes = width / 2;
+      var vectors = tripCount / lanes;
+      if (vectors < (checkedLoop ? 2 : 1))
+        continue;
+      var (setup, vectorCost) = width switch {
+        8 => (4, 7),
+        16 => (0, 7),
+        32 => (5, 8),
+        _ => (10, 10),
+      };
+      var cost = setup + (long)vectors * vectorCost + (tripCount % lanes) * 5L;
+      if (cost >= bestCost)
+        continue;
+      bestCost = cost;
+      bestWidth = width;
+    }
+    return bestWidth;
+  }
+
   /// <summary>The cost model implied by a <c>$CPU</c> floor and an <c>$OPTIMIZE</c> objective. The four
   /// metastatement CPU spellings map to their tier; anything else is the 8086 default.</summary>
   public static TargetCost For(int cpuLevel, bool optimizeSpeed, bool optimizeSize) {

@@ -16,6 +16,13 @@ public sealed partial class Assembler {
     this.EmitByte(0x77);
   }
 
+  /// <summary>VZEROUPPER: clear the upper vector state before returning to legacy SSE.</summary>
+  public void VzeroUpper() {
+    this.EmitByte(0xC5);
+    this.EmitByte(0xF8);
+    this.EmitByte(0x77);
+  }
+
   // 0F op /r with an MMX destination and an MMX-register or memory source
   private void MmxRegReg(byte op, Reg dest, Reg src) {
     this.EmitByte(0x0F);

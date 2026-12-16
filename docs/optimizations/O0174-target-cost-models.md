@@ -63,6 +63,10 @@ doc opens with:
   these queries before layout. P6's 16-byte fetch width is a sequence lower bound,
   not exact instruction placement.
 
+- `ChoosePackedIntegerWidth(tripCount, maximumBytes, checkedLoop)` — O0147's
+  deterministic minimum-cost legal vector width; prices whole vectors, scalar
+  remainder, transitions and vector footprint. Checked loops need two vectors.
+
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
 `PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties

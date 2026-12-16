@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented (elementwise loops over 2-byte arrays; MMX execution-verified, wider widths encoding-verified) |
 | **Stage** | IR (native pipeline, after the standard middle end) + runtime kernels |
 | **Source** | `Ir/Passes/PackedLoopVectorization.cs` (run from `IrMiddleEndPipeline.RunNativeModule`); `Runtime/DosRuntime.Packed.cs` — `EmitPackedKernel`; `Asm/Assembler.Simd.cs` |
-| **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80586 MMX` (or `SSE`, `AVX`, `AVX512`) |
+| **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80586 MMX` (or `SSE2`, `AVX2`, `AVX512BW`) |
 | **Related** | [R0004](R0004-asm-intrinsics.md), [O0074](O0074-wider-vectorization.md) |
 
 ## What it is
@@ -18,14 +18,14 @@ FOR i = lo TO hi : c(i) = a(i) OP b(i) : NEXT      ' OP is + - AND OR XOR *
 
 over near **2-byte-element** arrays is replaced by one call to a packed runtime
 kernel (`rt_packed16_add`, `_sub`, `_and`, `_or`, `_xor`, `_mul`), which the
-DOS runtime emits for the widest available vector register:
+DOS runtime emits at a legal width chosen per loop by [O0147](O0147-vector-width-cost-model.md):
 
 | `$CPU` feature | register | width | lanes | encoding |
 |---|---|---|---|---|
 | `MMX` | `MM0` | 64-bit | 4 | legacy `0F` (+ `EMMS`) |
 | `SSE2` | `XMM0` | 128-bit | 8 | `66 0F` |
 | `AVX2` | `YMM0` | 256-bit | 16 | 2-byte VEX `C5` |
-| `AVX512` | `ZMM0` | 512-bit | 32 | 4-byte EVEX `62` |
+| `AVX512BW` | `ZMM0` | 512-bit | 32 | 4-byte EVEX `62` |
 
 `PackedLoopVectorization` recognizes the loop in SSA, after inlining and
 propagation have exposed it: a header holding only the counter and its compare
@@ -36,7 +36,8 @@ the trip count, and leaves the counter at its `FOR` end value for any later
 reader. The kernel's body is `load a[i..]` · `vec = a OP b[i..]` ·
 `store c[i..]`, stepping three pointers by the vector width. MMX/SSE2 use the
 two-operand `Pxxx` form (dest = dest OP src); AVX/AVX-512 the three-operand
-`VPxxx`. A scalar loop handles the last `n MOD lanes` elements.
+`VPxxx`, followed by `VZEROUPPER`. A scalar loop handles the last `n MOD lanes`
+elements. AVX512F alone permits at most the AVX2 word kernel.
 
 ## Sample
 
