@@ -243,6 +243,26 @@ nearest meaning it can keep:
 | Paths | `\` separators | `\` taken as `/` | no directories: one that is named is not there (76) |
 | A line written to a file | `CR LF` | `LF` | `LF` |
 
+#### Segmented inline assembly (issue #603)
+
+Must: a lifted segment register is a virtual 16-bit paragraph number, not a host CPU register.
+Explicit segment overrides on numeric 16-bit effective addresses use the same address space as
+`DEF SEG`, `PEEK`, `POKE` and `DIM AT`. The offset is computed modulo 65536 before the segment
+is added; the hosted and C64 address wrapping rules above still apply. Register values survive
+between lifted blocks, independently of BASIC's default segment. A BASIC variable named directly
+in assembly retains its existing bound storage address.
+
+Given a byte written with POKE, when assembly loads the same segment and offset, then it reads
+that byte. Given assembly writes through that segment override, when BASIC reads the corresponding
+address (including an equivalent segment:offset pair), then it observes the write.
+
+Should: preserve the DOS string-manager export ABI by bridging real string handles and data;
+provide a portable directory listing for FILES and target-appropriate process transfer for CHAIN
+and SHELL. These remain open until their behavior is implemented and tested. Won't: expose actual
+host segment registers or pretend that the C64 has a DOS process environment.
+
+Reference: Intel 8086 Family User's Manual (1979), effective address and physical address generation.
+
 File errors are numbered as genuine PBC 3.50 numbers them (`docs/QUIRKS.md`): `errno` and the
 1541's status are mapped onto 53, 76, 75, 67, 61, 62, 55 and 52. What does not carry over is the
 DOS machine itself - segment registers in inline assembly, calls into the DOS runtime from it, a
