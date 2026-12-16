@@ -1,0 +1,10 @@
+10 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+20 FOR I% = -7 TO 7
+30 A% = I% * 341
+40 B% = -341 * I%
+50 C% = I% * 31
+60 D% = 23 * I%
+70 PRINT #1, A%; B%; C%; D%
+80 NEXT I%
+90 CLOSE #1
+100 END

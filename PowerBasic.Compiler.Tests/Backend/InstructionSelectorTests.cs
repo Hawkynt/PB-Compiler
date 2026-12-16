@@ -265,16 +265,40 @@ public sealed class InstructionSelectorTests {
   /// <summary>
   /// The cost model decides the four-bit chain per target: ~eight instructions beat the 8086's
   /// microcoded multiply and lose to the 386's, so the same multiplier decomposes on one and not the
-  /// other. Five set bits pay on neither.
+  /// other. The 8086 also profits from longer and signed chains.
   /// </summary>
   [TestCase(PowerBasic.Compiler.CodeGen.CpuTier.I8086, (short)23, false)]
   [TestCase(PowerBasic.Compiler.CodeGen.CpuTier.I80386, (short)23, true)]
-  [TestCase(PowerBasic.Compiler.CodeGen.CpuTier.I8086, (short)341, true)]
+  [TestCase(PowerBasic.Compiler.CodeGen.CpuTier.I8086, (short)341, false)]
+  [TestCase(PowerBasic.Compiler.CodeGen.CpuTier.I80386, (short)341, true)]
+  [TestCase(PowerBasic.Compiler.CodeGen.CpuTier.I8086, (short)-341, false)]
+  [TestCase(PowerBasic.Compiler.CodeGen.CpuTier.I8086, short.MaxValue, false)]
+  [TestCase(PowerBasic.Compiler.CodeGen.CpuTier.I8086, short.MinValue, false)]
   public void TrySelect_GivenAWideMultiplierAndACostModel_ThenTheTierDecides(
       PowerBasic.Compiler.CodeGen.CpuTier tier, short multiplier, bool keepsImul) {
     var m = InstructionSelector.TrySelect(TimesConstant(multiplier), new SelectionTarget(Cost: Speed(tier)));
 
     Assert.That(m, Is.Not.Null);
     Assert.That(m!.AllInstructions.Any(i => i.Opcode == MOpcode.Imul), Is.EqualTo(keepsImul));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void TrySelect_GivenALongConstantMultiply_ThenCarriesAcrossWords(bool constantFirst) {
+    var fn = new IrFunction("M", IrType.I32, [new IrArgument(IrType.I32, 0)]);
+    var entry = fn.CreateBlock("entry");
+    var factor = new IrConstantInt(IrType.I32, 341);
+    var operand = fn.Parameters[0];
+    var product = entry.Append(new IrBinary(IrBinaryOp.Mul,
+      constantFirst ? factor : operand, constantFirst ? operand : factor));
+    entry.Append(new IrRet(product));
+
+    var m = InstructionSelector.TrySelect(fn,
+      new SelectionTarget(Cost: Speed(PowerBasic.Compiler.CodeGen.CpuTier.I8086)));
+
+    Assert.That(m, Is.Not.Null);
+    Assert.That(m!.AllInstructions.Any(i => i.Opcode == MOpcode.Call), Is.False);
+    Assert.That(m.AllInstructions.Count(i => i.Opcode == MOpcode.Rcl), Is.EqualTo(8));
+    Assert.That(m.AllInstructions.Count(i => i.Opcode == MOpcode.Adc), Is.EqualTo(4));
   }
 }

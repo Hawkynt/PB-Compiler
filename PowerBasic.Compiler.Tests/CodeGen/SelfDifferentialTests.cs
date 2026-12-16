@@ -31,6 +31,22 @@ public sealed class SelfDifferentialTests {
         40 NEXT n%
         50 END
         """) { TestName = $"SelfDiff_O0286_ScalarStringObservations_{dialect}" };
+    // General constant multiplication, with runtime values and both operand orders.
+    foreach (var dialect in Enum.GetValues<Dialect>()) {
+      var source = """
+        10 FOR I% = -4 TO 4
+        20 A% = I% * 341
+        30 B% = -341 * I%
+        40 PRINT A%; B%
+        50 NEXT I%
+        60 END
+        """;
+      // SPEED is a PowerBASIC metastatement; the portable program still covers optimizer on/off
+      // for dialects that do not accept it.
+      if (dialect == Dialect.Pb36)
+        source = "$OPTIMIZE SPEED\n" + source;
+      yield return new TestCaseData(dialect, source) { TestName = $"SelfDiff_GeneralMultiply_{dialect}" };
+    }
 
     // A dialect of the Microsoft family wraps integer arithmetic IN PLACE, where PB 2.0+ promotes
     // it to floating point. So "(i% + i%) \ 6000" is 40000\6000 = 6 under PB's rules but

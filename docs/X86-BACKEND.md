@@ -2139,13 +2139,12 @@ is one of only three registers that can address memory on this target, and reser
 multiply left the spill loop with no way to place an address value — the allocator retried past any
 useful bound and the suite stopped finishing. Matching the register exactly is not worth that.
 
-On top of it, `InstructionSelector.TryDecomposeConstantMultiply` ports **O0078**: a constant multiplier
-of one, two or three set bits (or a contiguous run of ones) becomes shifts and adds, and four set bits
-are priced per target by `TargetCost.PreferShiftAddMultiply` — a win against the 8086's ~124-cycle
-multiply, a loss against the 386's. It only runs when the code generator hands over a cost model, which
-it does under `$OPTIMIZE SPEED` and nowhere else: the chain is *bigger* than the multiply and buys only
-cycles. Shifts are spelled as repeated `SHL r,1`, so a step needing more than four refuses outright
-rather than emitting an 80186 shift-by-immediate.
+On top of it, `InstructionSelector.TryDecomposeConstantMultiply` implements **O0078**:
+`ConstantMultiplyPlan` compares binary and signed-digit Horner chains for every native modular
+byte, word and LONG constant. `TargetCost.PreferConstantMultiplyChain` prices the actual instruction
+count, including carry-linked word-pair operations, against the target multiply. The generator
+supplies that model only under SPEED; a tie or loss retains the multiply. Repeated one-bit shifts
+remain legal on the baseline 8086, and the checked/widened word and promoted x87 paths are unchanged.
 
 ### The 80186 shift-by-immediate was reachable from three other places - CLOSED
 

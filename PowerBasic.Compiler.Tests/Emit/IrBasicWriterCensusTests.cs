@@ -267,6 +267,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
     "pb36/LITPOOL.BAS", // O0011 literal overlap oracle fixture rebinds under pb35
+    "pb36/MULCONST.BAS", // O0078 portable constant-multiply oracle fixture
     "pb36/NARROW.BAS",
     "pb36/O0090.BAS",
     "pb36/O0094.BAS",   // conditional-arm inversion differential fixture

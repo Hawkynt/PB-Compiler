@@ -997,10 +997,10 @@ public sealed partial class InstructionSelector {
     if (opcode == MOpcode.Sub && bin.Lhs is IrConstantInt { IsZero: true }
         && bin.Type.IsInteger && bin.Type.Bits is 8 or 16)
       return this.TryOperand(bin.Rhs, out var operand) && this.EmitNativeNegation(bin, operand);
-    if (IsWide(bin.Type))
-      return this.SelectWideBinary(bin, opcode, block);
     if (opcode == MOpcode.Imul && this.TryDecomposeConstantMultiply(bin))
       return true;
+    if (IsWide(bin.Type))
+      return this.SelectWideBinary(bin, opcode, block);
     if (opcode == MOpcode.Imul && bin.Type.Bits == 16)
       return this.SelectAccumulatorMultiply(bin);
 
@@ -1509,36 +1509,15 @@ public sealed partial class InstructionSelector {
   }
 
   /// <summary>
-  /// O0078 - a 16-bit multiply by a compile-time constant, decomposed into shifts and adds instead of
-  /// the multiply unit. The direct emitter does this while emitting (see
-  /// <c>CodeGenerator.TryEmitModularConstMul</c>); this is the same decomposition on the same terms,
-  /// so a routed function and a directly-emitted one make the same trade.
-  ///
-  /// <para>
-  /// <b>Why it is sound.</b> The IR's <c>mul i16</c> is modular, and every chain below reproduces the
-  /// product's low sixteen bits exactly: a power of two is one shift; <c>2^a + 2^b</c> is
-  /// <c>(x + x&lt;&lt;(a-b)) &lt;&lt; b</c>; a contiguous run of ones <c>2^a - 2^b</c> is
-  /// <c>(x&lt;&lt;(a-b) - x) &lt;&lt; b</c>; three and four set bits thread the running <c>x&lt;&lt;k</c>
-  /// through one temporary. Shifting past the width only feeds in zeroes, which is what the discarded
-  /// high bits of the multiply would have been.
-  /// </para>
-  ///
-  /// <para>
-  /// <b>What it deliberately refuses.</b> It only runs when a cost model was supplied, which the code
-  /// generator does only under <c>$OPTIMIZE SPEED</c> - the chain is BIGGER than the compact
-  /// <c>IMUL</c> and buys only cycles, so the default and SIZE keep the multiply. Four set bits are
-  /// additionally priced per target (<see cref="CodeGen.TargetCost.PreferShiftAddMultiply"/>): a win
-  /// against the 8086's ~124-cycle microcoded multiply, a loss against the 386's ten-ish. Five or more
-  /// never pay. Multipliers 0, 1 and -1 are left alone because they are <c>InstCombine</c>'s to fold
-  /// and folding them here would hide it. Negative multipliers are left alone too - the magnitude form
-  /// needs a trailing <c>NEG</c> and they are rare enough not to be worth a second shape to verify.
-  /// And any step needing a shift by more than four is refused outright, because this target is an
-  /// 8086: <c>SHL r,imm</c> above one is an 80186 encoding, so a shift is spelled as repeated
-  /// <c>SHL r,1</c> here and a long one would cost more bytes than the multiply it replaced.
-  /// </para>
+  /// O0078: select a costed signed-digit chain for a native modular integer product.
+  /// Exact widened word products and x87 QUAD/promoted arithmetic retain their own paths.
+  /// The SSA operand already denotes one evaluated value; shifts/adds use its register
+  /// without evaluating it again. The chain never requires an instruction newer than 8086.
   /// </summary>
   private bool TryDecomposeConstantMultiply(IrBinary bin) {
-    if (this._cost is not { } cost || IsWide(bin.Type) || !bin.Type.IsInteger || bin.Type.Bits != 16)
+    if (this._cost is not { } cost || !bin.Type.IsInteger || bin.Type.Bits is not (8 or 16 or 32))
+      return false;
+    if (IsWide(bin.Type) && WordProductOperands(bin) is not null)
       return false;
     IrValue variable;
     long raw;
@@ -1552,75 +1531,56 @@ public sealed partial class InstructionSelector {
       return false;
     }
 
-    var m = (short)(raw & 0xFFFF);
-    if (m <= 1)
-      return false;                                // 0/1/-1 are folds, negatives need a NEG
-    var mag = (uint)m;
-    var lo = System.Numerics.BitOperations.TrailingZeroCount(mag);
-    var setBits = System.Numerics.BitOperations.PopCount(mag);
-    var run = mag >> lo;
-
-    // the chain as (shiftOfTheRunningTerm, thenAddOrSubtractItIntoTheResult) steps, before the final
-    // <<lo that puts the factored-out power of two back
-    List<(int Shift, bool Subtract)> steps;
-    if (setBits == 1)
-      steps = [];
-    else if (setBits == 2)
-      steps = [(31 - System.Numerics.BitOperations.LeadingZeroCount(mag) - lo, false)];
-    else if (System.Numerics.BitOperations.IsPow2(run + 1))
-      steps = [(System.Numerics.BitOperations.TrailingZeroCount(run + 1), true)];
-    else if (setBits == 3 || (setBits == 4 && cost.PreferShiftAddMultiply(4)))
-      steps = [.. BitPositions(mag).Skip(1).Select(bit => (bit - lo, false))];
-    else
+    if (variable is IrConstantInt || ConstantMultiplyPlan.Choose(raw, bin.Type.Bits, cost) is not { } plan)
       return false;
+    if (IsWide(bin.Type))
+      return this.SelectWideConstantMultiply(bin, variable, plan);
 
-    // a run of ones shifts the RESULT and subtracts the original; every other shape shifts the
-    // running term. Either way no single shift may exceed four - see the remarks above.
-    var deltas = steps.Select((s, i) => i == 0 ? s.Shift : s.Shift - steps[i - 1].Shift).Append(lo);
-    if (deltas.Any(d => d > 4))
-      return false;
-
-    var dest = this.FreshVreg(bin.Type);
-    this._vregs[bin] = dest;
-    var destOp = new MOperand.Register(dest);
     if (!this.TryOperand(variable, out var source))
       return false;
-    this.Add(MOpcode.Mov, destOp, source);
-
-    if (steps is [(var width, true)]) {            // 2^a - 2^b: shift the result, subtract the original
-      var original = new MOperand.Register(this.FreshVreg(bin.Type));
-      this.Add(MOpcode.Mov, original, destOp);
-      this.ShiftLeftBy(destOp, width);
-      this.Add(MOpcode.Sub, destOp, original);
-    } else if (steps.Count > 0) {                  // a sum of powers of two: thread x<<k through one temp
-      var running = new MOperand.Register(this.FreshVreg(bin.Type));
-      this.Add(MOpcode.Mov, running, destOp);
-      var shifted = 0;
-      foreach (var (shift, _) in steps) {
-        this.ShiftLeftBy(running, shift - shifted);
-        shifted = shift;
-        this.Add(MOpcode.Add, destOp, running);
-      }
+    var dest = this.FreshVreg(bin.Type);
+    this._vregs[bin] = dest;
+    var accumulator = new MOperand.Register(dest);
+    var digits = plan.Digits;
+    this.Add(MOpcode.Mov, accumulator, digits[0] > 0 ? source : new MOperand.Immediate(0));
+    if (digits[0] < 0)
+      this.Add(MOpcode.Sub, accumulator, source);
+    for (var i = 1; i < digits.Length; ++i) {
+      this.Add(MOpcode.Shl, accumulator, new MOperand.Immediate(1));
+      if (digits[i] != 0)
+        this.Add(digits[i] > 0 ? MOpcode.Add : MOpcode.Sub, accumulator, source);
     }
-    this.ShiftLeftBy(destOp, lo);
     return true;
   }
 
-  /// <summary>The one-bit positions of <paramref name="value"/>, low to high.</summary>
-  private static IEnumerable<int> BitPositions(uint value) {
-    for (var bit = 0; bit < 32; ++bit)
-      if ((value & (1u << bit)) != 0)
-        yield return bit;
-  }
+  /// <summary>Horner evaluation on the baseline LONG word pair. Carry dependencies are explicit
+  /// so allocation and scheduling preserve the low/high operation order.</summary>
+  private bool SelectWideConstantMultiply(IrBinary bin, IrValue variable, ConstantMultiplyPlan plan) {
+    if (!this.TryOperandPair(variable, out var sourceLo, out var sourceHi))
+      return false;
+    var (lo, hi) = this.FreshPair(bin);
+    var digits = plan.Digits;
+    var zero = new MOperand.Immediate(0);
+    var one = new MOperand.Immediate(1);
+    this.Add(MOpcode.Mov, lo, digits[0] > 0 ? sourceLo : zero);
+    this.Add(MOpcode.Mov, hi, digits[0] > 0 ? sourceHi : zero);
+    if (digits[0] < 0)
+      Combine(-1);
 
-  /// <summary>
-  /// Shifts a register left by a small constant as repeated <c>SHL r,1</c> - the only left shift an
-  /// 8086 has for a count above one is through <c>CL</c>, and a pinned register in the middle of an
-  /// arithmetic chain costs the allocator more than the bytes save.
-  /// </summary>
-  private void ShiftLeftBy(MOperand.Register register, int count) {
-    for (var i = 0; i < count; ++i)
-      this.Add(MOpcode.Shl, register, new MOperand.Immediate(1));
+    for (var i = 1; i < digits.Length; ++i) {
+      this.Add(MOpcode.Shl, lo, one);
+      this._current.Instructions.Add(new MInstr(MOpcode.Rcl, [hi, one],
+        PairEffect(one, readsFlags: true, writesFlags: true)));
+      if (digits[i] != 0)
+        Combine(digits[i]);
+    }
+    return true;
+
+    void Combine(int digit) {
+      this.Add(digit > 0 ? MOpcode.Add : MOpcode.Sub, lo, sourceLo);
+      this._current.Instructions.Add(new MInstr(digit > 0 ? MOpcode.Adc : MOpcode.Sbb, [hi, sourceHi],
+        PairEffect(sourceHi, readsFlags: true, writesFlags: true)));
+    }
   }
 
   /// <summary>Copies the source before negation so its other SSA users still see the original value.</summary>
