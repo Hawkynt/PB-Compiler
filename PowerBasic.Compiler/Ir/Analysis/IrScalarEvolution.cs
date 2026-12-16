@@ -8,8 +8,6 @@ namespace PowerBasic.Compiler.Ir.Analysis;
 /// </summary>
 public sealed class IrScalarEvolution {
 
-  private const int _MAX_SIMULATED_TRIPS = 1 << 20;
-
   /// <summary>One loop-carried additive recurrence.</summary>
   public sealed record AddRecurrence(
     IrLoopAnalysis.Loop Loop,
@@ -55,12 +53,60 @@ public sealed class IrScalarEvolution {
   }
 
   /// <summary>
-  /// Exact number of body entries for the canonical header test, or null when the count is unknown or exceeds
-  /// the bounded simulation budget. Zero is a valid exact result for a loop whose first header test fails.
+  /// Exact number of body entries for the canonical header test, or null when the count is unknown or cannot
+  /// be represented as an Int64. Zero is a valid exact result for a loop whose first header test fails.
   /// </summary>
   public long? ExactTripCount(IrLoopAnalysis.Loop loop) {
     ArgumentNullException.ThrowIfNull(loop);
     return this._tripCounts.GetValueOrDefault(loop);
+  }
+
+  /// <summary>
+  /// Exact body-count expression for a single-exit canonical loop, or null when no proof is available.
+  /// The existing ExactTripCount query instead describes the header test even for loops with early exits.
+  /// </summary>
+  public IrTripCount.Result? TripCountFor(IrLoopAnalysis.Loop loop, IrValueFacts facts) {
+    ArgumentNullException.ThrowIfNull(loop);
+    ArgumentNullException.ThrowIfNull(facts);
+    if (loop.Header.Parent is { HasErrorHandler: true }
+        || loop.ExitingBlocks.Count != 1 || !ReferenceEquals(loop.ExitingBlocks[0], loop.Header)
+        || loop.UniqueEnteringBlock is not { } entry)
+      return null;
+    if (this.ExactTripCount(loop) is { } count)
+      return new IrTripCount.Constant(count);
+    if (MatchTest(loop, this.RecurrencesFor(loop)) is not { } shape)
+      return null;
+
+    var (recurrence, bound, predicate) = shape;
+    var type = recurrence.Phi.Type;
+    if (type.Bits is not (8 or 16 or 32)
+        || !Equals(recurrence.Start.Type, type) || !Equals(bound.Type, type)
+        || !Equals(recurrence.Step.Type, type))
+      return null;
+
+    var signed = predicate is IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge;
+    if (signed != type.Signed)
+      return null; // the interval domain uses the type's mathematical interpretation
+
+    var limits = ValueRange.OfType(type);
+    var startRange = facts.RangeAt(recurrence.Start, entry);
+    var boundRange = facts.RangeAt(bound, entry);
+    var stepRange = facts.RangeAt(recurrence.Step, entry);
+    if (startRange.IsEmpty || boundRange.IsEmpty || stepRange.IsEmpty
+        || startRange.Lo < limits.Lo || startRange.Hi > limits.Hi
+        || boundRange.Lo < limits.Lo || boundRange.Hi > limits.Hi
+        || stepRange.Lo < limits.Lo || stepRange.Hi > limits.Hi)
+      return null;
+
+    // Include the increment that leaves the loop; a bound at the machine edge is not enough.
+    var proven = predicate switch {
+      IrCmpPred.Slt or IrCmpPred.Ult => stepRange.Lo > 0 && boundRange.Hi + stepRange.Hi - 1 <= limits.Hi,
+      IrCmpPred.Sle or IrCmpPred.Ule => stepRange.Lo > 0 && boundRange.Hi + stepRange.Hi <= limits.Hi,
+      IrCmpPred.Sgt or IrCmpPred.Ugt => stepRange.Hi < 0 && boundRange.Lo + stepRange.Lo + 1 >= limits.Lo,
+      IrCmpPred.Sge or IrCmpPred.Uge => stepRange.Hi < 0 && boundRange.Lo + stepRange.Lo >= limits.Lo,
+      _ => false,
+    };
+    return proven ? new IrTripCount.Symbolic(recurrence.Start, bound, recurrence.Step, predicate) : null;
   }
 
   /// <summary>Whether a value is structurally loop-invariant.</summary>
@@ -99,70 +145,39 @@ public sealed class IrScalarEvolution {
   }
 
   private static long? ExactTripCount(IrLoopAnalysis.Loop loop, IReadOnlyList<AddRecurrence> recurrences) {
+    if (MatchTest(loop, recurrences) is not { } shape)
+      return null;
+    var (recurrence, bound, predicate) = shape;
+    if (recurrence.Start is not IrConstantInt start || recurrence.Step is not IrConstantInt step
+        || bound is not IrConstantInt limit
+        || !Equals(start.Type, recurrence.Phi.Type) || !Equals(step.Type, recurrence.Phi.Type)
+        || !Equals(limit.Type, recurrence.Phi.Type))
+      return null;
+    return IrTripCount.Calculate(recurrence.Phi.Type, start.Value, limit.Value, step.Value, predicate);
+  }
+
+  private static (AddRecurrence Recurrence, IrValue Bound, IrCmpPred Predicate)? MatchTest(
+      IrLoopAnalysis.Loop loop, IReadOnlyList<AddRecurrence> recurrences) {
     if (loop.Header.Terminator is not IrCondBr { Condition: IrCmp comparison } branch)
       return null;
-
     var trueInside = loop.Contains(branch.IfTrue);
     var falseInside = loop.Contains(branch.IfFalse);
     if (trueInside == falseInside)
       return null;
-
     var predicate = trueInside ? comparison.Pred : Negate(comparison.Pred);
     if (predicate is null)
       return null;
 
-    AddRecurrence? recurrence;
-    IrConstantInt limit;
     if (comparison.Lhs is IrPhi leftPhi
-        && recurrences.FirstOrDefault(candidate => ReferenceEquals(candidate.Phi, leftPhi)) is { } leftRecurrence
-        && comparison.Rhs is IrConstantInt rightLimit) {
-      recurrence = leftRecurrence;
-      limit = rightLimit;
-    } else if (comparison.Rhs is IrPhi rightPhi
-               && recurrences.FirstOrDefault(candidate => ReferenceEquals(candidate.Phi, rightPhi)) is { } rightRecurrence
-               && comparison.Lhs is IrConstantInt leftLimit) {
-      recurrence = rightRecurrence;
-      limit = leftLimit;
-      predicate = Swap(predicate.Value);
-    } else {
-      return null;
-    }
-
-    if (recurrence.Start is not IrConstantInt start
-        || recurrence.Step is not IrConstantInt step
-        || !Equals(start.Type, recurrence.Phi.Type)
-        || !Equals(step.Type, recurrence.Phi.Type)
-        || !Equals(limit.Type, recurrence.Phi.Type)
-        || step.IsZero)
-      return null;
-
-    var value = Wrap(recurrence.Phi.Type, start.Value);
-    var bound = Wrap(recurrence.Phi.Type, limit.Value);
-    var delta = Wrap(recurrence.Phi.Type, step.Value);
-    for (long trips = 0; trips <= _MAX_SIMULATED_TRIPS; ++trips) {
-      if (!Holds(predicate.Value, recurrence.Phi.Type, value, bound))
-        return trips;
-      var advanced = Wrap(recurrence.Phi.Type, unchecked(value + delta));
-      if (advanced == value)
-        return null;
-      value = advanced;
-    }
+        && recurrences.FirstOrDefault(candidate => ReferenceEquals(candidate.Phi, leftPhi)) is { } left
+        && IsLoopInvariant(comparison.Rhs, loop))
+      return (left, comparison.Rhs, predicate.Value);
+    if (comparison.Rhs is IrPhi rightPhi
+        && recurrences.FirstOrDefault(candidate => ReferenceEquals(candidate.Phi, rightPhi)) is { } right
+        && IsLoopInvariant(comparison.Lhs, loop))
+      return (right, comparison.Lhs, Swap(predicate.Value));
     return null;
   }
-
-  private static bool Holds(IrCmpPred predicate, IrType type, long left, long right) => predicate switch {
-    IrCmpPred.Eq => left == right,
-    IrCmpPred.Ne => left != right,
-    IrCmpPred.Slt => left < right,
-    IrCmpPred.Sle => left <= right,
-    IrCmpPred.Sgt => left > right,
-    IrCmpPred.Sge => left >= right,
-    IrCmpPred.Ult => Unsigned(type, left) < Unsigned(type, right),
-    IrCmpPred.Ule => Unsigned(type, left) <= Unsigned(type, right),
-    IrCmpPred.Ugt => Unsigned(type, left) > Unsigned(type, right),
-    IrCmpPred.Uge => Unsigned(type, left) >= Unsigned(type, right),
-    _ => false,
-  };
 
   private static IrCmpPred? Negate(IrCmpPred predicate) => predicate switch {
     IrCmpPred.Eq => IrCmpPred.Ne,
@@ -190,18 +205,4 @@ public sealed class IrScalarEvolution {
     _ => predicate,
   };
 
-  private static long Wrap(IrType type, long value) => type.Bits switch {
-    8 => (sbyte)value,
-    16 => (short)value,
-    32 => (int)value,
-    64 => value,
-    _ => value,
-  };
-
-  private static ulong Unsigned(IrType type, long value) => type.Bits switch {
-    8 => (byte)value,
-    16 => (ushort)value,
-    32 => (uint)value,
-    _ => unchecked((ulong)value),
-  };
 }

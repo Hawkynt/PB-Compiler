@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -132,8 +134,9 @@ public static class PackedLoopVectorization {
     var last = compare.Pred == IrCmpPred.Sle ? limit : limit - 1;
     if (last >= short.MaxValue)
       return null;
-    var trip = last - start + 1;
-    if (trip <= 0 || trip > short.MaxValue)
+    if (start is < short.MinValue or > short.MaxValue || limit is < short.MinValue or > short.MaxValue
+        || IrTripCount.Calculate(counter.Type, start, limit, 1, compare.Pred) is not { } trip
+        || trip <= 0 || trip > short.MaxValue)
       return null;
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
@@ -212,8 +215,9 @@ public static class PackedLoopVectorization {
     var last = compare.Pred == IrCmpPred.Sle ? limit : limit - 1;
     if (last >= short.MaxValue)
       return null;
-    var trip = last - start + 1;
-    if (trip <= 0 || trip > short.MaxValue)
+    if (start is < short.MinValue or > short.MaxValue || limit is < short.MinValue or > short.MaxValue
+        || IrTripCount.Calculate(counter.Type, start, limit, 1, compare.Pred) is not { } trip
+        || trip <= 0 || trip > short.MaxValue)
       return null;
 
     if (store.Value is not IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub, Type: { IsInteger: true, Bits: 16 } } operation

@@ -24,8 +24,8 @@ internal sealed record CountedLoop(
   IrPhi Counter,
   long Trips) {
 
-  /// <summary>How many iterations to simulate before giving up on finding the trip count.</summary>
-  private const int _MAX_SIMULATED = 1 << 20;
+  /// <summary>Historical consumer budget; the shared analysis itself has no simulation limit.</summary>
+  private const int _MAX_TRIPS = 1 << 20;
 
   /// <summary>Recognizes the loop headed by <paramref name="header"/>, or null when it is not one.</summary>
   public static CountedLoop? Match(IrFunction fn, IrBasicBlock header) {
@@ -44,7 +44,7 @@ internal sealed record CountedLoop(
     if (preheader is null)
       return null;
 
-    if (TripCount(header, test, preheader, latch) is not { } trips || trips == 0)
+    if (TripCount(header, test, preheader, latch) is not { } trips || trips == 0 || trips > _MAX_TRIPS)
       return null;
 
     return new(header, preheader, latch, exit, region, test, (IrPhi)test.Lhs, trips);
@@ -185,49 +185,22 @@ internal sealed record CountedLoop(
     return region.Contains(exit) ? null : region;
   }
 
-  /// <summary>
-  /// How many times the loop body runs, by simulating the counter the test looks at - or null when
-  /// that is not a terminating, wrap-free number.
-  ///
-  /// Simulation rather than a formula because the predicate, the step's sign and the wrap behaviour
-  /// all have to agree, and a formula that is right for three of the four is a formula that produces
-  /// a plausible wrong count.
-  /// </summary>
+  /// <summary>The header-test count, subject to the historical consumer budget.</summary>
   private static long? TripCount(IrBasicBlock header, IrCmp test, IrBasicBlock preheader, IrBasicBlock latch) {
-    if (test.Lhs is not IrPhi counter || !ReferenceEquals(counter.Parent, header))
+    if (!SupportsCountedPredicate(test.Pred)
+        || test.Lhs is not IrPhi counter || !ReferenceEquals(counter.Parent, header)
+        || test.Rhs is not IrConstantInt limit
+        || counter.IncomingFrom(preheader) is not IrConstantInt init
+        || counter.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add } next
+        || !ReferenceEquals(next.Lhs, counter) || next.Rhs is not IrConstantInt step || step.IsZero
+        || !Equals(init.Type, counter.Type) || !Equals(limit.Type, counter.Type)
+        || !Equals(step.Type, counter.Type))
       return null;
-    if (test.Rhs is not IrConstantInt limit)
-      return null;
-    if (counter.IncomingFrom(preheader) is not IrConstantInt init)
-      return null;
-    if (counter.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add } next
-        || !ReferenceEquals(next.Lhs, counter) || next.Rhs is not IrConstantInt step || step.Value == 0)
-      return null;
-
-    var value = init.Value;
-    for (long trips = 0; trips <= _MAX_SIMULATED; ++trips) {
-      if (!Holds(test.Pred, value, limit.Value))
-        return trips;
-      var advanced = Truncate(counter.Type, unchecked(value + step.Value));
-      if (advanced == value)
-        return null;                               // standing still: not a counted loop
-      value = advanced;
-    }
-    return null;
+    return IrTripCount.Calculate(counter.Type, init.Value, limit.Value, step.Value, test.Pred);
   }
 
   private static bool SupportsCountedPredicate(IrCmpPred predicate)
     => predicate is IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge or IrCmpPred.Eq or IrCmpPred.Ne;
-
-  private static bool Holds(IrCmpPred pred, long l, long r) => pred switch {
-    IrCmpPred.Slt => l < r,
-    IrCmpPred.Sle => l <= r,
-    IrCmpPred.Sgt => l > r,
-    IrCmpPred.Sge => l >= r,
-    IrCmpPred.Eq => l == r,
-    IrCmpPred.Ne => l != r,
-    _ => false,
-  };
 
   /// <summary>Wraps a value to its type's width, the way the machine would have.</summary>
   public static long Truncate(IrType type, long value) => type.Bits switch {
