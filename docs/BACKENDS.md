@@ -556,8 +556,24 @@ error 5, and a COMMON prologue without a handoff leaves its variables alone.
 Given a program that chains to itself with initialized COMMON variables, when the second
 instance runs, then it sees those values and the original instance does not resume.
 
-Must (remaining): preserve the DOS string-manager export ABI by bridging real string handles
-and data; implement native C64 program replacement. Won't: expose actual host segment
+Must: native flat targets expose the DOS string-manager word ABI to lifted assembly.
+A dynamic BASIC string operand reads or writes a virtual 16-bit handle rather than truncating
+the native pointer. GetStrLoc/GET$LOC and GetStrLen/GET$LEN pop one word and return the
+length in CX (also AX for GetStrLen). GetStrLoc returns DX:AX, with AX zero, naming the
+live character buffer; a write through this address changes the BASIC string. GetStrAlloc/
+GET$ALLOC pops the requested length, returns a handle in AX and leaves CX unchanged;
+RlsStrAlloc/RLS$ALLOC pops and releases the handle. Handle zero represents the empty string.
+Up to 255 live exported handles are supported; slots are reused when strings are freed.
+Segments F001h–F0FFh are reserved for these handles in assembly-ABI programs; offsets are
+byte indices, not host addresses. Invalid handles and out-of-bounds character accesses
+raise error 5. Raw writes of a handle to a BASIC string variable transfer the handle, as
+on DOS; the caller must manage ownership. Other segment values still address conventional
+memory. Given a dynamic string, when assembly calls GetStrLoc and accesses the returned
+far pointer, then its characters and length match BASIC, and writes are visible to BASIC.
+Reference: the repository's DOS runtime and DIFF20, and the PowerBASIC.GER FAQ
+(https://www.pbhq.de/pbfaq/english/pbfaq02b.html), behavioral references only.
+
+Must (remaining): implement native C64 program replacement. Won't: expose actual host segment
 registers or pretend that the C64 has a DOS process environment.
 
 Reference: Intel 8086 Family User's Manual (1979), effective address and physical address generation.
