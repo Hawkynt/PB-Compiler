@@ -284,6 +284,7 @@ public sealed partial class DosRuntime {
     ("interleaved8", this.EmitInterleaved8),
     ("packed8", this.EmitPacked8),
     ("packed16_abs", this.EmitPackedAbs16),
+    ("packed_minmax", this.EmitPackedMinMax),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),
     ("strviews", this.EmitStringViewProcedures),

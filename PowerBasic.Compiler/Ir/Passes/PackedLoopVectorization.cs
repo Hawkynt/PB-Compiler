@@ -52,7 +52,8 @@ public static partial class PackedLoopVectorization {
     var made = 0;
     foreach (var header in function.Blocks.ToList())
       if (ReferenceEquals(header.Parent, function)
-          && ((vectorBytes >= 8 && SaturatingPack.TryRewrite(module, function, header, vectorBytes))
+          && ((vectorBytes >= 8 && (SaturatingPack.TryRewrite(module, function, header, vectorBytes)
+                || TryRewriteMinMax(module, function, header, vectorBytes / 2)))
             || TryRewrite(module, function, header, vectorBytes / 2, enableSwar)))
         ++made;
     return made;
