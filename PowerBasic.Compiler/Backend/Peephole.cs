@@ -81,9 +81,11 @@ public static class Peephole {
     MOpcode.Add or MOpcode.Sub or MOpcode.And or MOpcode.Or or MOpcode.Xor;
 
   /// <summary>Rewrites the idioms above in place; the number of rewrites made.</summary>
-  public static int Run(X86MachineFunction function) {
+  public static int Run(X86MachineFunction function) => Run(function, preferLocalSmallEpilogues: false);
+
+  internal static int Run(X86MachineFunction function, bool preferLocalSmallEpilogues) {
     ArgumentNullException.ThrowIfNull(function);
-    MachineOptimizationState.Mark(function);
+    MachineOptimizationState.Mark(function, preferLocalSmallEpilogues);
     var total = 0;
     // Each rewrite removes a value, so the census changes and a pattern may only now be visible: a
     // load folded into an ADD can leave that ADD the middle of a read-modify-write. The bound is a

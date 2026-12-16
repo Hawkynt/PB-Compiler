@@ -282,33 +282,76 @@ public sealed class MachineEmitter {
     if (loadArgumentsThroughFrame)
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
-    var tails = emitter.CreateBranchTails(function);
+    emitter.EmitFunctionBody(function, paramBytes, onReturn, loopHeaders, elideFrame, observeBlock);
+  }
+
+  /// <summary>
+  /// O0103: ordinary returns all have the same final stack teardown, but their preceding result
+  /// moves and ownership cleanup belong to their own paths. Bind the shared label at the return
+  /// instruction itself, not at the start of its block. Tail transfers and custom exits are distinct.
+  /// </summary>
+  private void EmitFunctionBody(X86MachineFunction function, int paramBytes, Action<Assembler>? onReturn,
+      HashSet<string>? loopHeaders, bool elideFrame, Action<MBlock, Label, Label>? observeBlock) {
+    var asm = this._asm;
+    var epilogueBytes = (elideFrame ? 0 : 3) + (paramBytes > 0 ? 3 : 1);
+    var share = onReturn is null && MachineOptimizationState.IsMarked(function)
+      && !(epilogueBytes <= 4 && MachineOptimizationState.PreferLocalSmallEpilogues(function));
+    // A forward near JMP is three bytes even if relaxation is disabled. A backwards short JMP
+    // can save one byte over a bare RET n, but only when its already bound target is in range.
+    var remainingReturns = share && epilogueBytes > 3
+      ? function.AllInstructions.Count(IsOrdinaryReturn)
+      : 0;
+    var shared = remainingReturns > 1 ? asm.DefineLabel() : null;
+    var canShareShort = share && epilogueBytes == 3;
+    Label? shortReturn = null;
+
+    var tails = this.CreateBranchTails(function);
     for (var index = 0; index < function.Blocks.Count; ++index) {
       var block = function.Blocks[index];
-      emitter.ForgetSegment();
+      this.ForgetSegment();
       if (loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
-      var start = emitter._labels[block.Label];
+      var start = this._labels[block.Label];
       asm.MarkLabel(start);
       var segmentRunEnd = -1;
       var starts = tails is null ? null : new List<int>();
       for (var i = 0; i < block.Instructions.Count; ++i) {
         var instr = block.Instructions[i];
         starts?.Add(asm.Position);
-        if (instr.Opcode == MOpcode.Ret)
-          if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
-            emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
-          else if (onReturn is not null)
-            onReturn(asm);                           // the module body leaves through the runtime's exit
-          else if (elideFrame)
-            emitter.EmitReturn(paramBytes);          // no BP state exists; return straight to the caller
-          else
-            emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
+        if (instr.Opcode != MOpcode.Ret) {
+          this.EmitBlockInstruction(block, i, ref segmentRunEnd);
+          continue;
+        }
+        if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes]) {
+          this.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
+          continue;
+        }
+        if (onReturn is not null) {
+          onReturn(asm);                             // the module body leaves through the runtime's exit
+          continue;
+        }
+        if (shared is not null && --remainingReturns > 0) {
+          asm.Jmp(shared);
+          continue;
+        }
+        if (shortReturn is not null && asm.Position + 2 - shortReturn.Position <= 128) {
+          asm.Jmp(shortReturn);
+          continue;
+        }
+
+        if (shared is not null)
+          asm.MarkLabel(shared);
+        if (canShareShort) {
+          shortReturn = asm.DefineLabel();
+          asm.MarkLabel(shortReturn);
+        }
+        if (elideFrame)
+          this.EmitReturn(paramBytes);               // no BP state exists; return straight to the caller
         else
-          emitter.EmitBlockInstruction(block, i, ref segmentRunEnd);
+          this.EmitEpilogue(paramBytes);             // result already in AX; tear the frame down and RET n
       }
       if (starts is not null)
-        emitter.RecordBranchTail(function, index, starts, tails!);
+        this.RecordBranchTail(function, index, starts, tails!);
       if (observeBlock is not null) {
         var end = asm.DefineLabel();
         asm.MarkLabel(end);
@@ -360,6 +403,9 @@ public sealed class MachineEmitter {
   /// <summary>Maps a word in a negative ABI home to the register at that push position.</summary>
   private static int RegisterHomeIndex(int[] paramOffsets, int argumentIndex, int byteDelta)
     => -(paramOffsets[argumentIndex] + byteDelta) / 2 - 1;
+  private static bool IsOrdinaryReturn(MInstr instruction)
+    => instruction.Opcode == MOpcode.Ret
+       && instruction.Operands is not [MOperand.LabelRef, MOperand.Immediate];
 
   /// <summary>
   /// Whether a register convention's arguments can go straight from their argument registers to the
