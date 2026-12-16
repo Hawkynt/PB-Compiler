@@ -327,13 +327,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       asm.Call(asm.Lbl("rt_profile_install"));
     this.EmitBackendMain();
 
-    // Emit exactly the source definitions that survived the IR module pipeline, preserving source
-    // order except for O0397 callback clusters. A live definition that failed machine lowering was already
-    // diagnosed by mandatory routing before image emission; a missing one here is an invariant breach.
-    var backendProcedures = this.BackendProcs();
-    foreach (var proc in this.OrderIndirectTargets(model.ProcedureList
-        .Where(proc => !proc.IsExternal && backendProcedures.ContainsKey(proc))))
-      this.EmitBackendFunction(proc);
+    // Emit only the routed source definitions. O0385 may order their already-proved tail
+    // transfers into chains; the assembler still owns the final decision to delete a jump.
+    this.EmitBackendProcedures(standalone);
 
     this.EmitFarThunks();
     if (this._rt.SampleProfile && !this.EmitDosSamplingRoutines())

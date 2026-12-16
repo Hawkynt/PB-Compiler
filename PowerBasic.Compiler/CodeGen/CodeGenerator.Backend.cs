@@ -1277,14 +1277,36 @@ public sealed partial class CodeGenerator {
     return true;
   }
 
+  /// <summary>Places routed source definitions into O0385 chains only in a final standalone image.</summary>
+  private void EmitBackendProcedures(bool standalone) {
+    var backend = this.BackendProcs();
+    // O0397 first clusters callback targets; O0385 then chains already-proved tail transfers.
+    var procedures = this.OrderIndirectTargets(model.ProcedureList
+      .Where(proc => !proc.IsExternal && backend.ContainsKey(proc))).ToArray();
+    // Opaque assembly anywhere in the module may depend on the original physical procedure order.
+    var optimize = standalone && this._backendModule?.Functions.Any(function => function.HasInlineAsm) == false;
+    if (!optimize) {
+      foreach (var proc in procedures)
+        this.EmitBackendFunction(proc);
+      return;
+    }
+
+    var byMachine = procedures.ToDictionary(proc => backend[proc].Machine);
+    var plan = CrossFunctionFallthrough.Plan(procedures.Select(proc => backend[proc].Machine).ToArray(), true);
+    foreach (var (function, isFallThroughTarget) in plan)
+      this.EmitBackendFunction(byMachine[function], isFallThroughTarget);
+  }
+
   /// <summary>Emits a back-end-compiled function, eliding its BP frame only when O0070's IR and final-machine proofs both hold.</summary>
-  private void EmitBackendFunction(ProcedureSymbol proc) {
+  private void EmitBackendFunction(ProcedureSymbol proc, bool isFallThroughTarget = false) {
     var (machine, elideFrame) = this.BackendProcs()[proc];
     if (this.TryDeferShutdownFunction(machine.Function.Name, () => this.EmitBackendFunction(proc)))
       return;
     var asm = this._asm;
     var paramBytes = this.LayoutFrame(proc);       // assigns each parameter its [BP+offset]
-    this.AlignBackendFunction(IrLowering.IrNameOf(proc));
+    // Padding would separate an O0385 fall-through target from its predecessor's tail.
+    if (!isFallThroughTarget)
+      this.AlignBackendFunction(IrLowering.IrNameOf(proc));
     asm.MarkLabel(this.ProcLabelOf(proc));
     var paramOffsets = proc.Parameters.Select(p => p.Offset).ToArray();
     IReadOnlyList<Asm.Reg>? irLayoutSpills = null;   // set where the layout comes from the IR signature
