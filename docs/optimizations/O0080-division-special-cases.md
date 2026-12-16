@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR middle end |
 | **Gate** | `--optimize` (both size and speed objectives; existing unconditional identities also legalize faithful IR) |
-| **Verified by** | `DivisionSpecialCasesTests`, `DivideByMinusOneTests`, `DivisionSpecialCasesExecutionTests`, `tests/diff-shared/DIFF139.BAS` |
+| **Verified by** | `DivisionSpecialCasesTests`, `DivideByMinusOneTests`, `DivisionSpecialCasesExecutionTests`, `tests/diff/DIFF139.BAS` |
 | **Source** | `Ir/Passes/InstCombine.cs`, `Ir/Passes/DivisionSpecialCases.cs`, `Ir/IrConstFold.cs` |
 | **Related** | [O0004](O0004-strength-reduction.md), [O0016](O0016-value-fact-analysis.md), [O0056](O0056-reciprocal-division.md) |
 
