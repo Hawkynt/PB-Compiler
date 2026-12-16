@@ -85,6 +85,7 @@ public sealed partial class Cpu8086 {
   /// <summary>The BIOS tick counter INT 1Ah answers with, advanced one tick per read.</summary>
   private uint _ticks;
   private readonly Queue<ushort> _keys = new();
+  private readonly Dictionary<ushort, Queue<byte>> _serialStatus = new();
 
   private const int _AX = 0, _CX = 1, _DX = 2, _BX = 3, _SP = 4, _BP = 5, _SI = 6, _DI = 7;
 
@@ -206,11 +207,14 @@ public sealed partial class Cpu8086 {
   /// </summary>
   public static Cpu8086 Run(byte[] exe, IReadOnlyDictionary<string, byte[]> disk,
       out Cpu8086Exception? fault, int maxSteps = 20_000_000, bool exactFloatingPoint = false,
-      IEnumerable<ushort>? keys = null) {
+      IEnumerable<ushort>? keys = null, IReadOnlyDictionary<ushort, byte[]>? serialStatus = null) {
     var cpu = new Cpu8086(exactFloatingPoint);
     if (keys is not null)
       foreach (var key in keys)
         cpu._keys.Enqueue(key);
+    if (serialStatus is not null)
+      foreach (var (port, status) in serialStatus)
+        cpu._serialStatus[port] = new Queue<byte>(status);
     foreach (var (name, bytes) in disk)
       cpu._byName[name] = new MemoryFile { Name = name, Bytes = [.. bytes] };
     cpu.Load(exe);
@@ -1910,6 +1914,12 @@ public sealed partial class Cpu8086 {
         this._r[_CX] = (ushort)(this._ticks >> 16);
         this._r[_DX] = (ushort)this._ticks;
         this.SetReg8(0, 0);                                    // AL = 0: midnight has not passed
+        return;
+      // Serial status reads do not consume receive data. Tests specify the observed status sequence.
+      case 0x14 when this.Reg8(4) == 3:
+        var status = this._serialStatus.TryGetValue(this._r[_DX], out var samples) && samples.TryDequeue(out var sample)
+          ? sample : (byte)0;
+        this._r[_AX] = (ushort)(status << 8);
         return;
       // BIOS keyboard buffer: a test can provide scan/character words; a peek does not consume.
       case 0x16:

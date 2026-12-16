@@ -8,14 +8,15 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class BackendEventTrapTests {
 
-  private static string Run(string source, bool optimize, IEnumerable<ushort>? keys = null) {
+  private static string Run(string source, bool optimize, IEnumerable<ushort>? keys = null,
+      IReadOnlyDictionary<ushort, byte[]>? serialStatus = null) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35),
       Dialect.Pb35);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
-    var cpu = Cpu8086.Run(image, new Dictionary<string, byte[]>(), out var fault, keys: keys);
+    var cpu = Cpu8086.Run(image, new Dictionary<string, byte[]>(), out var fault, keys: keys, serialStatus: serialStatus);
     Assert.That(fault, Is.Null);
     return cpu.Output;
   }
@@ -163,5 +164,53 @@ public sealed class BackendEventTrapTests {
       """;
     var output = Run(source, optimize, [0x3B00]);
     Assert.That(output.Trim(), Is.EqualTo("2"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenCom2Ready_WhenPolled_ThenOnlyItsHandlerRunsOnce(bool optimize) {
+    const string source = """
+      ON COM(1) GOSUB WrongPort
+      ON COM(2) GOSUB Received
+      COM(1) ON
+      COM(2) ON
+      FOR i% = 1 TO 5
+      NEXT i%
+      PRINT "finished"
+      END
+      WrongPort:
+      PRINT "wrong"
+      RETURN
+      Received:
+      PRINT "received"
+      RETURN
+      """;
+    var output = Run(source, optimize, serialStatus: new Dictionary<ushort, byte[]> {
+      [0] = [0x80, 0x81], // timeout, including stale data-ready bit
+      [1] = Enumerable.Repeat((byte)1, 20).ToArray(),
+    });
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "received", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenStoppedCom_WhenReadyAndEnabled_ThenPendingEventIsDelivered(bool optimize) {
+    const string source = """
+      ON COM(1) GOSUB Received
+      COM(1) STOP
+      PRINT "stopped"
+      COM(1) ON
+      PRINT "finished"
+      END
+      Received:
+      PRINT "received"
+      RETURN
+      """;
+    var output = Run(source, optimize, serialStatus: new Dictionary<ushort, byte[]> {
+      [0] = [1, 0, 0, 0],
+    });
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "stopped", "received", "finished" }));
   }
 }
