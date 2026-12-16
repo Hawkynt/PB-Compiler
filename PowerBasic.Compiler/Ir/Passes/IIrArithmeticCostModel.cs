@@ -21,4 +21,7 @@ public interface IIrArithmeticCostModel {
   /// <summary>Whether eliminating a complete integer table pays for its replacement operations.</summary>
   bool PreferLookupTableFormula(int tableBytes, int loads, int operations, int multiplies, int casts)
     => operations <= 1 && multiplies == 0 && casts <= loads;
+
+  /// <summary>Whether reducing an integer producer to a supported smaller width saves target work.</summary>
+  bool PreferDemandedIntegerNarrowing(int originalBits, int narrowedBits) => false;
 }
