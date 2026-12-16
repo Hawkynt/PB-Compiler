@@ -12,6 +12,7 @@ public sealed partial class IrLowering {
   private IrValue? _timerTarget;
   private IrValue? _timerMode;
   private IrValue? _timerDepth;
+  private IrValue? _timerPending;
   private IrValue? _timerInterval;
   private IrValue? _timerStart;
 
@@ -26,6 +27,7 @@ public sealed partial class IrLowering {
     this._timerTarget = this.NewTimerSlot(IrType.I32, "timer.target", IrBuilder.ConstI32(0));
     this._timerMode = this.NewTimerSlot(IrType.I32, "timer.mode", IrBuilder.ConstI32(_TIMER_OFF));
     this._timerDepth = this.NewTimerSlot(IrType.I32, "timer.depth", IrBuilder.ConstI32(0));
+    this._timerPending = this.NewTimerSlot(IrType.I32, "timer.pending", IrBuilder.ConstI32(0));
     this._timerInterval = this.NewTimerSlot(IrType.F64, "timer.interval", IrBuilder.ConstFloat(IrType.F64, 0));
     this._timerStart = this.NewTimerSlot(IrType.F64, "timer.start", IrBuilder.ConstFloat(IrType.F64, 0));
   }
@@ -45,13 +47,14 @@ public sealed partial class IrLowering {
     var positive = this._b.Cmp(IrCmpPred.Fogt, interval, IrBuilder.ConstFloat(IrType.F64, 0));
     var belowDay = this._b.Cmp(IrCmpPred.Folt, interval, IrBuilder.ConstFloat(IrType.F64, _SECONDS_PER_DAY));
     this.RaiseWhen(this._b.Xor(this._b.And(positive, belowDay), IrBuilder.ConstBool(true)), 5, "timer.interval");
+    this._b.Store(IrBuilder.ConstI32(0), this._timerPending!);
     this._b.Store(interval, this._timerInterval!);
     this._b.Store(IrBuilder.ConstI32(this._timerTargets[registration.Target]), this._timerTarget);
     this._b.Store(this.ReadEventClock(), this._timerStart!);
   }
 
   private void ControlTimer(EventControlStmt control) {
-    if (this._timerMode is null)
+    if (this._timerMode is null || control.Index is not null)
       return;
     var mode = control.Mode switch {
       "ON" => _TIMER_ON,
@@ -61,7 +64,9 @@ public sealed partial class IrLowering {
     };
     if (mode < 0)
       return;
-    if (mode != _TIMER_OFF) {
+    if (mode == _TIMER_OFF)
+      this._b.Store(IrBuilder.ConstI32(0), this._timerPending!);
+    else {
       var restart = this.NewBlock("timer.restart");
       var next = this.NewBlock("timer.control");
       this._b.CondBr(this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I32, this._timerMode),
@@ -88,13 +93,16 @@ public sealed partial class IrLowering {
       return;
 
     var check = this.NewBlock("timer.check");
+    var ready = this.NewBlock("timer.ready");
     var dispatch = this.NewBlock("timer.dispatch");
     var next = this.NewBlock("timer.next");
     var target = this._b.Load(IrType.I32, this._timerTarget);
-    var armed = this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I32, this._timerMode!), IrBuilder.ConstI32(_TIMER_ON));
+    var mode = this._b.Load(IrType.I32, this._timerMode!);
+    var armed = this._b.Cmp(IrCmpPred.Eq, mode, IrBuilder.ConstI32(_TIMER_ON));
+    var watching = this._b.Cmp(IrCmpPred.Ne, mode, IrBuilder.ConstI32(_TIMER_OFF));
     var registered = this._b.Cmp(IrCmpPred.Ne, target, IrBuilder.ConstI32(0));
     var idle = this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I32, this._timerDepth!), IrBuilder.ConstI32(0));
-    this._b.CondBr(this._b.And(this._b.And(armed, registered), idle), check, next);
+    this._b.CondBr(this._b.And(watching, registered), check, next);
 
     this._b.Position(check);
     var now = this.ReadEventClock();
@@ -102,9 +110,17 @@ public sealed partial class IrLowering {
     var wrapped = this._b.Cmp(IrCmpPred.Folt, elapsed, IrBuilder.ConstFloat(IrType.F64, 0));
     elapsed = this._b.Binary(IrBinaryOp.FAdd, elapsed,
       this._b.Select(wrapped, IrBuilder.ConstFloat(IrType.F64, _SECONDS_PER_DAY), IrBuilder.ConstFloat(IrType.F64, 0)));
-    this._b.CondBr(this._b.Cmp(IrCmpPred.Foge, elapsed, this._b.Load(IrType.F64, this._timerInterval!)), dispatch, next);
+    var expired = this._b.Cmp(IrCmpPred.Foge, elapsed, this._b.Load(IrType.F64, this._timerInterval!));
+    var pending = this._b.Cmp(IrCmpPred.Ne, this._b.Load(IrType.I32, this._timerPending!), IrBuilder.ConstI32(0));
+    var occurred = this._b.Or(expired, pending);
+    this._b.Store(this._b.ZExt(occurred, IrType.I32), this._timerPending!);
+    this._b.CondBr(occurred, ready, next);
+
+    this._b.Position(ready);
+    this._b.CondBr(this._b.And(armed, idle), dispatch, next);
 
     this._b.Position(dispatch);
+    this._b.Store(IrBuilder.ConstI32(0), this._timerPending!);
     this._b.Store(now, this._timerStart!);
     var sp = this._b.Load(IrType.I32, this._gosubSp!);
     this.RaiseWhen(this._b.Cmp(IrCmpPred.Sge, sp, IrBuilder.ConstI32(GosubStackDepth)), 28, "timer.stack");
