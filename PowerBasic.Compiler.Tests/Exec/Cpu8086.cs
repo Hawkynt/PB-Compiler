@@ -397,7 +397,7 @@ public sealed partial class Cpu8086 {
 
   private ushort DataSegment => this._segmentOverride ?? this._ds;
 
-  private (int Mode, int Reg, int Address) ModRm() {
+  private (int Mode, int Reg, int Address) ModRm(bool effectiveOffset = false) {
     var modrm = this.Fetch();
     var mode = modrm >> 6;
     var reg = (modrm >> 3) & 7;
@@ -427,7 +427,7 @@ public sealed partial class Cpu8086 {
       else if (mode == 2)
         offset = (ushort)(offset + this.FetchWord());
     }
-    return (mode, reg, Linear(segment, offset));
+    return (mode, reg, effectiveOffset ? offset : Linear(segment, offset));
   }
 
   private ushort GetRm16(int mode, int address) => mode == 3 ? this._r[address] : this.ReadWord(address);
@@ -725,10 +725,11 @@ public sealed partial class Cpu8086 {
       case 0x8C: { var (m, r, a) = this.ModRm(); this.SetRm16(m, a, this.Segment(r)); return; }
       case 0x8E: { var (m, r, a) = this.ModRm(); this.SetSegment(r, this.GetRm16(m, a)); return; }
       case 0x8D: {                                      // LEA: the ADDRESS, not the contents
-        var (mode, reg, address) = this.ModRm();
+        // LEA uses the 16-bit effective offset, before adding any segment base.
+        var (mode, reg, offset) = this.ModRm(effectiveOffset: true);
         if (mode == 3)
           throw new Cpu8086Exception("LEA with a register operand");
-        this._r[reg] = (ushort)(address - Linear(this.DataSegment, 0));
+        this._r[reg] = (ushort)offset;
         return;
       }
 
