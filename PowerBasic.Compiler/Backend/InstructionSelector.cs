@@ -2098,6 +2098,15 @@ public sealed partial class InstructionSelector {
   private bool SelectLoad(IrLoad load, MBlock block) {
     if (load.Type.IsFloat)
       return this.Decline($"floating point: {load.Type} through the scalar path");
+    if (load.IsPackedPrivateRead && this.UsesNativeDwordRegisters && IsWide(load.Type)) {
+      if (this.PointerMemory(load.Pointer, MRegSize.Dword) is not { } cell)
+        return false;
+      var native = this.FreshVreg(load.Type);
+      this._vregs[load] = native;
+      var destination = new MOperand.Register(native);
+      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destination, cell], MovEffect(destination, cell)));
+      return true;
+    }
     if (IsWide(load.Type)) {
       if (this._nativeDwordLoopInputs.Contains(load)) {
         if (this.PointerMemory(load.Pointer, MRegSize.Dword) is not { } cell)

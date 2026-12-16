@@ -250,6 +250,8 @@ public static class IrMiddleEndPipeline {
           // This pass only touches non-escaping stack buffers, never DIM AT.
           AdjacentAccessMerging.Run(function, cost);
           PrivateByteStorePacking.Run(function, cost);
+          if (optimizeForSpeed)
+            UnrolledLoadWidening.Run(function, cost);
         }
     }
 

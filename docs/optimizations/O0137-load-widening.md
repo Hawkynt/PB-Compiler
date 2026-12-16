@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (full dword copy and bitwise packets on native 386+ SPEED) |
+| **Stage** | Late native IR / emitter |
+| **Source** | `Ir/Passes/UnrolledLoadWidening.cs`, `IrMiddleEndPipeline.RunNativeModule`, `Backend/InstructionSelector.cs` — `SelectLoad` |
+| **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80386` or later |
+| **Verified by** | `UnrolledLoadWideningTests` (unroll composition, packet shape, selection, legality, every dialect in both modes), `tests/diff/O0137.BAS` (PB oracle battery) |
 | **Related** | [O0136](O0136-adjacent-access-merging.md), [O0007](O0007-loop-unrolling.md), [O0153](O0153-swar-arithmetic.md) |
 
 ## The idea
@@ -28,11 +31,11 @@ FOR i% = 1 TO LEN(src)
 NEXT
 ```
 
-## Today
+## Scalar baseline
 
 One byte load per iteration.
 
-## Planned (packed, not extracted)
+## Motivation: a future packed reduction (not extracted)
 
 ```asm
     mov     eax, [si]        ; four bytes at once
@@ -44,7 +47,7 @@ One byte load per iteration.
     add     eax, ebx         ; two 16-bit partial sums
 ```
 
-## What it needs
+## Generalization requirements
 
 - **Alignment, bounds, aliasing, volatility and fault behavior** all have to
   permit the wide access — reading four bytes where the array has three is a
@@ -54,3 +57,63 @@ One byte load per iteration.
   ([O0174](O0174-target-cost-models.md)).
 - The packed consumption path: without
   [O0153](O0153-swar-arithmetic.md) or SIMD there is usually nothing to gain.
+
+## Implementation contract
+
+- **Must:** On the optimized native x86 SPEED path with 386 dword registers,
+  combine four consecutive byte lanes or two consecutive word lanes in a
+  straight-line unrolled body into a dword load per source and a dword store.
+  Copy and lane-wise AND/OR/XOR need no extraction or cross-lane carry.
+- **Must:** Prove every lane belongs to a bounded, ordinary, non-escaping
+  allocation or global; each stream advances by exactly its element width.
+  Reject shifted overlapping source/destination ranges, external scalar uses,
+  intervening effects, device accesses, far pointers and opaque addresses.
+  An exactly in-place stream is legal. Never read an incomplete packet.
+- **Must:** Leave disabled optimization, non-SPEED objectives, older CPUs,
+  arithmetic with cross-lane carry, and unproven patterns unchanged.
+- **Should:** Reuse pointer identity, escape analysis and native register
+  selection; do not introduce a runtime helper or an extraction sequence.
+- **Could:** Extend to SIMD-width packets and packed reductions later.
+- **Won't:** Speculatively overread, change fault order, or widen volatile I/O.
+
+### Observable scenarios
+
+Given consecutive private byte or word copy/bitwise lanes, when the native
+SPEED pass runs on a 386 or later, then each full packet has one dword
+load per source and one dword store, and the result bytes are unchanged.
+Given a tail, a gap, overlap, an intervening call, an escaped object, an
+external scalar use or an unsupported operation, when the pass runs, then
+the unsafe packet is left scalar. Given the same code with optimization off,
+then the native pipeline does not run this pass.
+
+The original string sum above motivates packed reductions; it is not a
+license to widen a string-runtime call or to extract four scalar lanes.
+Such reductions require their own lane/carry and string-bounds proof.
+Ordinary x86 near-memory accesses need no extra alignment guard on the DOS
+target (unaligned dwords are legal); the exact packet footprint must still
+fit the original object.
+
+Reference material: [LLVM vectorizers](https://llvm.org/docs/Vectorizers.html)
+for the distinction between loop widening and straight-line packing;
+[80386 operand-size rules](https://pdos.lcs.mit.edu/6.828/2016/readings/i386/s16_02.htm).
+The implementation is original and uses the existing LGPL repository
+infrastructure, not third-party source.
+
+## Implemented shape
+
+The native pass recognizes a sequence such as two unrolled word iterations of
+`c%(i%) = a%(i%) XOR b%(i%)`. Each stream covers precisely four bytes:
+
+```asm
+    mov     eax, [a]
+    mov     ebx, [b]
+    xor     eax, ebx
+    mov     [c], eax
+```
+
+The 386 selector keeps these packets in native dword registers on SPEED.
+The pass is late enough that constant counter offsets have already folded;
+only full, same-block packets are eligible. It accepts both signed and
+unsigned integer lanes because the supported operations are bitwise.
+No code or library is imported. Dynamic-offset unrolls, reductions and
+64-bit SIMD packets remain separate follow-up opportunities.
