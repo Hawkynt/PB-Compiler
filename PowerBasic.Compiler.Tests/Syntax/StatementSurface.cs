@@ -438,6 +438,8 @@ internal static class StatementSurface {
     new("com.on", "COM(1) ON"),
     new("pen.on", "PEN ON"),
     new("strig.on", "STRIG(0) ON"),
+    // Historical version floors are not established; keep the parser surface permissive.
+    new("uevent.on", "ON UEVENT GOSUB Handler\nUEVENT ON\nGOTO Past\nHandler:\nRETURN\nPast:"),
     new("reg", "REG 1, 0", Dialect.Pb30, _noMicrosoft),
     // PB 3.5 additions: DOS-handle I/O and truncation
     new("stdout", "STDOUT \"text\"", Dialect.Pb35, _noMicrosoft),
@@ -706,6 +708,7 @@ internal static class StatementSurface {
     "com.on",
     "pen.on",
     "strig.on",
+    "uevent.on",
     "sub.call",
     "sub.call.bare",
     "function.call",

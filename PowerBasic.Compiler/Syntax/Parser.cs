@@ -570,6 +570,9 @@ public sealed partial class Parser {
       case "ERROR":
         RequirePair(command, arguments, ["BOUNDS", "NUMERIC", "OVERFLOW", "STACK", "ALL"], ["ON", "OFF"]);
         return;
+      case "EVENT":
+        RequireOneOf(command, arguments, "ON", "OFF");
+        return;
       case "OPTIMIZE":
         if (arguments is [{ Kind: TokenKind.Identifier } optimize]
             && optimize.Text.Equals("OFF", StringComparison.OrdinalIgnoreCase)) {
