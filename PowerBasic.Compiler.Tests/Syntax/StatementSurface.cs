@@ -495,6 +495,7 @@ internal static class StatementSurface {
     new("union.decl", "UNION U\n  I AS INTEGER\n  L AS LONG\nEND UNION\nDIM u AS U\nu.I = 1", Dialect.Pb30, _noMicrosoft),
     new("enum.decl", "ENUM Colour\n  Red\n  Green\nEND ENUM\nc% = Red", Dialect.Pb36, _noMicrosoft),
     new("with.block", "TYPE Pt2\n  X AS INTEGER\nEND TYPE\nDIM q AS Pt2\nWITH q\n  .X = 1\nEND WITH", Dialect.Pb36, _noMicrosoft),
+    new("with.arena", "WITH ARENA\n  DIM ARENA scratch(1 TO 4) AS INTEGER\n  scratch(1) = 42\n  PRINT scratch(1)\nEND ARENA", Dialect.Pb36, _noMicrosoft, OwnExtension: true),
     new("try.catch", "TRY\n  ERROR 5\nCATCH\n  PRINT \"caught\"\nEND TRY", Dialect.Pb36, _noMicrosoft),
     // USING calls Dispose on the way out, so the type has to have one - that IS the contract
     new("using.block", "TYPE Res\n  H AS INTEGER\n  SUB Dispose()\n  END SUB\nEND TYPE\nUSING r AS Res\n  r.H = 1\nEND USING", Dialect.Pb36, _noMicrosoft),
@@ -826,6 +827,7 @@ internal static class StatementSurface {
     "for.each",
     "enum.decl",
     "with.block",
+    "with.arena",
     "try.catch",
     "using.block",
     "event.decl",
