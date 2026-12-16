@@ -91,14 +91,22 @@ signals observed while off; STOP retains one occurrence for subsequent delivery.
 An explicit UEVENT ON/STOP first observes and classifies any outstanding signal
 using the previous mode, even within an excluded polling region. Otherwise a
 signal raised while disabled could be retroactively delivered after ON.
-An existing near CALL export is supported; the historical far-call ABI and declared
-BASIC procedure linkage still require validation and implementation.
+The near CALL export and the documented `DECLARE SUB SetUevent()` / `CALL SetUevent`
+form share the same signal routine. Only an external, parameterless SUB declaration
+without an alias is treated as this runtime entry; a source-defined SUB of that name
+retains its own meaning. The historical far-call assembly ABI remains open.
+See the [QuickBASIC SetUEvent reference](https://qbasic.net/en/qb-manual/Routine/SetUEvent.htm)
+and the documented PowerBASIC example in Computer Craft, September 1994, pp. 74–78
+([article transcription](https://manuals.plus/m/b9e48400287e1430244f8a88db8067cdf92ff4bc51c6dbe2fa51d96aa17e67e8)).
 
 Given an armed timer and a region compiled with $EVENT OFF, when clock reads advance
 past its interval, then its handler is not called until the $EVENT ON region.
 Given an enabled user event, when SetUevent is called, then the next boundary invokes
 its handler and returns to the interrupted statement.
 Given a stopped user event, when signaled, then its handler waits until UEVENT ON.
+Given a declared parameterless SetUevent SUB, when invoked from BASIC, then the
+same registered handler runs at the next enabled polling boundary.
+Given a source-defined SUB named SetUevent, then calling it executes its own body.
 Given a disabled user event inside $EVENT OFF, when signaled and subsequently enabled,
 then resuming polling does not deliver the old signal.
 Given a stopped user event inside $EVENT OFF, when signaled and subsequently enabled,
