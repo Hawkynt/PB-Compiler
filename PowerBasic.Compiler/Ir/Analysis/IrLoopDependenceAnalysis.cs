@@ -202,6 +202,14 @@ public static class IrLoopDependenceAnalysis {
     return true;
   }
 
+  /// <summary>Proves that pipeline memory accesses are aligned, in-bounds typed global storage.</summary>
+  internal static bool HasBoundedPipelineAccesses(IrFunction fn, CountedLoop loop)
+    => TryFusionAddresses(fn, loop, out var addresses)
+      && addresses.All(pair => pair.Address.Root is IrGlobalVariable global
+        && global.ValueType == pair.Access.AccessType
+        && pair.Address.Stride % pair.Address.Bytes == 0
+        && pair.Address.Constant % pair.Address.Bytes == 0);
+
   private static bool TryFusionAddresses(IrFunction fn, CountedLoop loop,
       out List<(IrLoopMemoryAccess Access, AffineAddress Address)> addresses) {
     addresses = [];

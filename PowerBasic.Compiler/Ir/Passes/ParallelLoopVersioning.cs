@@ -31,7 +31,7 @@ public static class ParallelLoopVersioning {
   /// <summary>Below this many iterations the sequential loop always wins the static profitability gate.</summary>
   public const int MinimumTrips = 1024;
 
-  private sealed record Candidate(
+  internal sealed record Candidate(
     CountedLoop Loop,
     IrBasicBlock Body,
     IrBinary Next,
@@ -63,7 +63,7 @@ public static class ParallelLoopVersioning {
           parallelFor ??= GetOrCreateParallelFor(module);
           var collapsed = OutlineCollapsedIteration(module, nest, ref helperOrdinal);
           PreserveFinalCounters(nest);
-          Apply(nest.Outer, collapsed, shouldRun, parallelFor, 0, 1, nest.Outer.Trips * nest.Inner.Trips);
+          Apply(nest.Outer, [collapsed], shouldRun, parallelFor, 0, 1, nest.Outer.Trips * nest.Inner.Trips);
           ++changed;
           continue;
         }
@@ -81,7 +81,7 @@ public static class ParallelLoopVersioning {
           ? GetOrCreateParallelReduction(module, reduction.Update.Op)
           : parallelFor ??= GetOrCreateParallelFor(module);
         var helper = OutlineIteration(module, candidate, ref helperOrdinal);
-        Apply(candidate.Loop, helper, shouldRun, runtime,
+        Apply(candidate.Loop, [helper], shouldRun, runtime,
           Signed(candidate.Start), Signed(candidate.Step), candidate.Loop.Trips, candidate.Reduction);
         ++changed;
       }
@@ -159,7 +159,7 @@ public static class ParallelLoopVersioning {
     }
   }
 
-  private static Candidate? TryMatch(IrFunction fn, IrBasicBlock header) {
+  internal static Candidate? TryMatch(IrFunction fn, IrBasicBlock header) {
     if (CountedLoop.Match(fn, header) is not { } loop
         || !loop.Counter.Type.IsInteger
         || !loop.Counter.Type.Signed
@@ -304,9 +304,15 @@ public static class ParallelLoopVersioning {
     clonedBody.Append(new IrRet());
   }
 
+  /// <summary>O0315: one guarded runtime call that receives several outlined stage helpers.</summary>
+  internal static void Apply(Candidate candidate, IrFunction shouldRun, IrFunction runtime,
+      params IrFunction[] helpers)
+    => Apply(candidate.Loop, helpers, shouldRun, runtime,
+      Signed(candidate.Start), Signed(candidate.Step), candidate.Loop.Trips, candidate.Reduction);
+
   private static void Apply(
       CountedLoop loop,
-      IrFunction helper,
+      IReadOnlyList<IrFunction> helpers,
       IrFunction shouldRun,
       IrFunction runtime,
       long start, long step, long tripCount,
@@ -327,11 +333,11 @@ public static class ParallelLoopVersioning {
     ];
     if (reduction is not null) {
       args.Add(WidenReductionValue(parallel, reduction.InitialValue));
-      args.Add(helper);
+      args.Add(helpers.Single());
       var result = parallel.Append(new IrCall(IrType.U64, runtime, args));
       MergeReduction(loop, parallel, reduction, result);
     } else {
-      args.Add(helper);
+      args.AddRange(helpers);
       parallel.Append(new IrCall(IrType.Void, runtime, args));
     }
     parallel.Append(new IrBr(loop.Exit));
@@ -368,7 +374,7 @@ public static class ParallelLoopVersioning {
       ]) { IsVarArgs = true });
   }
 
-  private static IrFunction GetOrCreateShouldRun(IrModule module)
+  internal static IrFunction GetOrCreateShouldRun(IrModule module)
     => module.FindFunction("rt_parallel_should_run") ?? module.AddFunction(new IrFunction(
       "rt_parallel_should_run",
       IrType.I32,

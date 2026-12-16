@@ -67,6 +67,17 @@ public sealed class IrCloner {
     return cloner._blocks;
   }
 
+  internal static void CloneStraightLine(IrBasicBlock target, IEnumerable<IrInstruction> instructions,
+      Dictionary<IrValue, IrValue> values) {
+    var cloner = new IrCloner(values);
+    foreach (var instruction in instructions) {
+      var clone = cloner.CloneInstruction(instruction);
+      clone.FastMathFlags = instruction.FastMathFlags;
+      target.Append(clone);
+      values[instruction] = clone;
+    }
+  }
+
   /// <summary>
   /// The copy of a value. A block ADDRESS is the one constant that has to be rewritten rather than
   /// passed through: it names a block, and the copy's blocks are not the original's. Naming one

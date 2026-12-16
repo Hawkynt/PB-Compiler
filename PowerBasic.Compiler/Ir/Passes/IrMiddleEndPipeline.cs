@@ -374,6 +374,7 @@ public static class IrMiddleEndPipeline {
       }
       TaskGraphExtraction.Run(module, out var loopTasks);
       // Each outlined task already owns its loop. Do not start a nested worker team for its iterations.
+      PipelineParallelization.Run(module, loopTasks);
       ParallelLoopVersioning.Run(module, loopTasks);
     }
 

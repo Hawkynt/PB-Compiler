@@ -21,10 +21,12 @@ public sealed class ParallelLoopVersioningTests {
       int trips = 2048,
       bool loopCarriedDependence = false,
       bool captureLocal = false,
-      IrType? counterType = null) {
+      IrType? counterType = null,
+      bool transform = false,
+      bool outOfBounds = false) {
     counterType ??= IrType.I16;
     var module = new IrModule("parallel-test");
-    var source = module.AddGlobal(new IrGlobalVariable("source", IrType.I8) { Count = trips + 8 });
+    var source = module.AddGlobal(new IrGlobalVariable("source", IrType.I8) { Count = outOfBounds ? trips - 1 : trips + 8 });
     var destination = loopCarriedDependence
       ? source
       : module.AddGlobal(new IrGlobalVariable("destination", IrType.I8) { Count = trips + 8 });
@@ -52,6 +54,8 @@ public sealed class ParallelLoopVersioningTests {
       var extra = builder.Load(IrType.I8, captured);
       value = builder.Add(value, extra);
     }
+    if (transform)
+      value = builder.Xor(value, new IrConstantInt(IrType.I8, 90));
     builder.Store(value, builder.Gep(destination, counter));
     var next = builder.Add(counter, new IrConstantInt(counterType, 1));
     builder.Br(header);
@@ -151,5 +155,43 @@ public sealed class ParallelLoopVersioningTests {
 
     Assert.That(emitted, Does.Contain("declare void @rt_parallel_for(i64 %first, i64 %step, i64 %trips, ...)"));
     Assert.That(emitted, Does.Match(@"call void \(i64, i64, i64, \.\.\.\) @rt_parallel_for\(i64 0, i64 1, i64 2048, ptr @pb_parallel_body_0\)"));
+  }
+
+  internal static IrModule CreatePipelineFixture(int trips) => CreateLoop(trips: trips, transform: true).Module;
+
+  [Test]
+  public void Pipeline_GivenIndependentTransform_ThenOutlinesThreeStagesAndRetainsFallback() {
+    var fixture = CreateLoop(trips: 2051, transform: true);
+    Assert.That(PipelineParallelization.Run(fixture.Module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Module), Is.Empty);
+    var branch = (IrCondBr)fixture.Preheader.Terminator!;
+    Assert.That(branch.IfFalse, Is.SameAs(fixture.Header));
+    var call = branch.IfTrue.Instructions.OfType<IrCall>().Single();
+    Assert.That(call.Callee, Is.SameAs(fixture.Module.FindFunction("rt_parallel_pipeline")));
+    var stages = call.Args.OfType<IrFunction>().ToArray();
+    Assert.That(stages, Has.Length.EqualTo(3));
+    Assert.That(stages[0].ReturnType, Is.EqualTo(IrType.I64));
+    Assert.That(stages[1].ReturnType, Is.EqualTo(IrType.I64));
+    Assert.That(stages[2].ReturnType, Is.EqualTo(IrType.Void));
+    Assert.That(stages.SelectMany(stage => stage.Blocks).SelectMany(block => block.Instructions)
+      .OfType<IrLoad>().Count(), Is.EqualTo(1));
+    Assert.That(stages.SelectMany(stage => stage.Blocks).SelectMany(block => block.Instructions)
+      .OfType<IrStore>().Count(), Is.EqualTo(1));
+    Assert.That(CEmitter.Emit(fixture.Module), Does.Contain("rt_parallel_pipeline("));
+    Assert.That(LlvmEmitter.Emit(fixture.Module), Does.Contain("@rt_parallel_pipeline("));
+    Assert.That(PipelineParallelization.Run(fixture.Module), Is.Zero);
+  }
+
+  [TestCase(1023, false, false, true)]
+  [TestCase(2048, true, false, true)]
+  [TestCase(2048, false, true, true)]
+  [TestCase(2048, false, false, false)]
+  public void Pipeline_GivenShortDependentUnsafeOrUnstagedLoop_ThenDoesNotRewrite(
+      int trips, bool carried, bool outOfBounds, bool transform) {
+    var fixture = CreateLoop(trips: trips, loopCarriedDependence: carried,
+      transform: transform, outOfBounds: outOfBounds);
+    Assert.That(PipelineParallelization.Run(fixture.Module), Is.Zero);
+    Assert.That(fixture.Module.FindFunction("rt_parallel_pipeline"), Is.Null);
+    Assert.That(IrVerifier.Verify(fixture.Module), Is.Empty);
   }
 }
