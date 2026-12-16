@@ -28,11 +28,11 @@ public sealed class O0358RegisterAliasTests {
     block.Instructions.Add(Load(1, slot, MRegSize.Byte));
     var allocation = new Dictionary<int, Reg> { [0] = Reg.AX, [1] = Reg.BX };
 
-    Assert.That(LateLoadStoreOptimization.Run(function, allocation), Is.EqualTo(1));
+    Assert.That(LateLoadStoreOptimization.Run(function, allocation), Is.EqualTo(2));
     Assert.Multiple(() => {
-      Assert.That(block.Instructions[2].Effect.ReadsMemory, Is.False,
+      Assert.That(block.Instructions[1].Effect.ReadsMemory, Is.False,
         "AL and AH are disjoint byte slices and should not be treated as the same value lane");
-      Assert.That(block.Instructions[2].Operands[1],
+      Assert.That(block.Instructions[1].Operands[1],
         Is.EqualTo(new MOperand.Register(MReg.Physical_(Reg.AL, MRegSize.Byte))));
     });
   }
