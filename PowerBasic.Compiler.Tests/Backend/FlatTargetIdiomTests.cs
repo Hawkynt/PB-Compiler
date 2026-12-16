@@ -113,6 +113,34 @@ public sealed class FlatTargetIdiomTests {
     Assert.That(Lines(FlatTargets.Run("6502", source)), Is.EqualTo(" 5"));
   }
 
+  [TestCase("x86-32")]
+  [TestCase("x64")]
+  public void Run_GivenChainToSelf_ThenCommonSurvivesAndCallerDoesNotResume(string platform) {
+    const string source = """
+      COMMON stage%, count&, greeting$
+      IF stage% = 0 THEN
+        stage% = 1
+        count& = 123456
+        greeting$ = "hello"
+        CHAIN "./PROG"
+        PRINT "unreachable"
+      END IF
+      PRINT stage%; count&; greeting$
+      """;
+    Assert.That(Lines(FlatTargets.Run(platform, source)), Is.EqualTo(" 1  123456 hello"));
+  }
+
+  [Test]
+  public void Run_GivenChainOn6502_ThenErrorIsTrappable() {
+    const string source = """
+      ON ERROR RESUME NEXT
+      CHAIN "NEXT.PRG"
+      PRINT ERR
+      ON ERROR GOTO 0
+      """;
+    Assert.That(Lines(FlatTargets.Run("6502", source)), Is.EqualTo(" 5"));
+  }
+
   [TestCaseSource(nameof(Cases))]
   public void Run_GivenAnIdiomProgram_ThenItPrintsWhatDosPrints(string platform, string name) {
     var source = File.ReadAllText(Path.Combine(Root, name));
