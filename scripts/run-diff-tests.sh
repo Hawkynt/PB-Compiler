@@ -285,7 +285,21 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "echo ok > DONE.TXT"
       echo "exit"
     } > "build/diff/$label/real.conf"
-    if ! run_dosbox "build/diff/$label/real.conf" "build/diff/$label/real" || [ ! -f "build/diff/$label/real/RESULT.TXT" ]; then
+    # The genuine side alone is retried when it leaves no RESULT.TXT: the IDE-only
+    # oracles (pb21, tb10, tb11) are driven by autotype, and under a loaded runner a
+    # keystroke can land before the menu exists - the oracle then never compiles,
+    # which no change to OUR compiler can cause or fix. Our side is never retried,
+    # so a flaky result of ours still fails the first time.
+    local attempt oracleRan=
+    for ((attempt = 1; attempt <= ${ORACLE_ATTEMPTS:-3}; ++attempt)); do
+      if run_dosbox "build/diff/$label/real.conf" "build/diff/$label/real" && [ -f "build/diff/$label/real/RESULT.TXT" ]; then
+        oracleRan=1; break
+      fi
+      [ "$attempt" -lt "${ORACLE_ATTEMPTS:-3}" ] || break
+      echo "RETRY $label/$name (real PBC produced no RESULT.TXT, attempt $attempt)"
+      rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE" "build/diff/$label/real/PBCOUT.TXT"
+    done
+    if [ -z "$oracleRan" ]; then
       echo "FAIL  $label/$name (real PBC produced no RESULT.TXT)"
       diff_capture_failure "$diagnosticsRoot/$label/$name/oracle" \
         "build/diff/$label/real" "build/diff/$label/real.conf"
