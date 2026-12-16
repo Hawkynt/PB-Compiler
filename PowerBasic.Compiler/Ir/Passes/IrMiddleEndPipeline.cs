@@ -364,9 +364,14 @@ public static class IrMiddleEndPipeline {
       : Legalize();
 
     if (parallelLoops) {
-      foreach (var function in module.Functions)
-        if (!function.IsDeclaration)
-          Mem2Reg.Run(function);
+      foreach (var function in module.Functions) {
+        if (function.IsDeclaration)
+          continue;
+        Mem2Reg.Run(function);
+        // Promotion also creates dead carriers for the inner FOR's constant limit.
+        // Remove those before matching a perfect nest, even in the explicit no-optimize mode.
+        Dce.Run(function);
+      }
       TaskGraphExtraction.Run(module, out var loopTasks);
       // Each outlined task already owns its loop. Do not start a nested worker team for its iterations.
       ParallelLoopVersioning.Run(module, loopTasks);
