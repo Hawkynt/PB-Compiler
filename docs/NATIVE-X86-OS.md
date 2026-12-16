@@ -2,12 +2,15 @@
 
 ## Requirements (MoSCoW)
 
+The initial port covers the original roadmap's console/exit scope; this does not imply parity with
+all Linux runtime services added since the roadmap was written.
+
 - Must: select FreeBSD independently of x86 word width with `--platform freebsd-x86-32` or `--platform freebsd-x64`. Existing platform names keep their Linux behavior.
 - Must: produce a static, FreeBSD-branded ELF executable without a host assembler, linker or C library. PRINT, integer/float computations and END reuse the existing native compiler and portable runtime.
 - Must: emit the FreeBSD system-call ABI for read, write and exit; translate carry/positive errno to the portable runtime's negative-error convention. Preserve process argument/environment addressing.
 - Must: reject other OS-dependent primitives explicitly until ported, rather than emit Linux calls for a FreeBSD executable. OS-independent runtime intrinsics remain available.
 - Should: retain ELF relocatable objects and archives with the selected ABI.
-- Could: port additional file, terminal, clock and directory operations and other OSes.
+- Could: port additional file, terminal, clock and directory operations and further OSes.
 - Won't: introduce a separate BASIC compiler, external dependencies or Linux emulation.
 
 ## Observable behavior

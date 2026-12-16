@@ -273,7 +273,9 @@ floor under how many they accept - they are this section's to-do list.
 ### Could
 - **Other 6502 machines** - VIC-20, Apple II, Atari 8-bit: the code is the same, only the load
   address, the character output routine and the container differ.
-- **Other operating systems for x86-32/x64** - only `sys_write`, `sys_exit` and the container change.
+- **Further native OS runtime coverage** - FreeBSD and NetBSD console targets are implemented for
+  x86-32 and x64 (see [native OS specification](NATIVE-X86-OS.md)); port the remaining file, directory,
+  terminal and clock primitives before claiming the full Linux runtime feature set.
 
 ## Won't (for now)
 - Win16 / protected-mode targets; 32-bit OMF.
