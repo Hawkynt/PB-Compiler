@@ -241,6 +241,7 @@ public enum LanguageFeature {
   DimMetaStatement,
   /// <summary>PB 3.6 optimizer modes, 80486+ tiers, and CPU feature flags.</summary>
   ExtendedMetaArguments,
+  ForceInline,
 }
 
 /// <summary>
@@ -330,6 +331,7 @@ public static class DialectFacts {
     [LanguageFeature.Events] = (Dialect.Pb36, "events ('EVENT name AS delegate', 'name += handler', raised by invoking 'name(args)')"),
     [LanguageFeature.UsingStatement] = (Dialect.Pb36, "USING statement ('USING v AS Type' - Dispose runs on scope exit)"),
     [LanguageFeature.NoInline] = (Dialect.Pb36, "NOINLINE procedure modifier ('SUB Name(...) NOINLINE' - the optimizer keeps a real call)"),
+    [LanguageFeature.ForceInline] = (Dialect.Pb36, "FORCEINLINE procedure modifier ('SUB Name(...) FORCEINLINE' - bypasses the inlining heuristic)"),
     [LanguageFeature.IncrDecrStatements] = (Dialect.Tb10, "INCR / DECR"),
     [LanguageFeature.DelayStatement] = (Dialect.Tb10, "DELAY"),
     [LanguageFeature.SharedTypeClause] = (Dialect.Tb10, "SHARED / STATIC inside a DIM type clause ('DIM x AS SHARED type')"),

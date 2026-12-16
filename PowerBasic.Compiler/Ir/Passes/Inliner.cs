@@ -103,7 +103,28 @@ public static class Inliner {
     // wherever it sits.
     && !callee.HasInlineAsm
     && !ReferenceEquals(callee, caller)               // no direct recursion
-    && callee.AllInstructions.Count() <= maxCalleeInstructions;
+    && (callee.ForceInline
+      ? !ReachesRecursiveEdge(callee, caller)
+      : callee.AllInstructions.Count() <= maxCalleeInstructions);
+
+  // A forced body may not expand indefinitely across pipeline rounds, including mutual recursion.
+  private static bool ReachesRecursiveEdge(IrFunction callee, IrFunction caller) {
+    var seen = new HashSet<IrFunction>();
+    var pending = new Stack<IrFunction>();
+    pending.Push(callee);
+    while (pending.TryPop(out var function)) {
+      if (!seen.Add(function))
+        continue;
+      foreach (var call in function.AllInstructions.OfType<IrCall>()) {
+        if (call.Callee is not IrFunction target)
+          continue;
+        if (ReferenceEquals(target, callee) || ReferenceEquals(target, caller))
+          return true;
+        pending.Push(target);
+      }
+    }
+    return false;
+  }
 
   private static void InlineCall(IrCall call, IrFunction callee, IrFunction caller, int id) {
     var host = call.Parent!;

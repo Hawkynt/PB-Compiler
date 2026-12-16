@@ -95,6 +95,9 @@ public sealed class IrFunction : IrGlobalValue {
   /// </summary>
   public bool NoInline { get; init; }
 
+  /// <summary>Bypass the inlining profitability budget, but never the legality checks.</summary>
+  public bool ForceInline { get; init; }
+
   /// <summary>
   /// True when this function's result is a pb36 DELEGATE - eight bytes of fat closure, which is not a
   /// shape the IR's scalar type lattice has.

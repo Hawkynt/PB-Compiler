@@ -26,7 +26,7 @@ namespace PowerBasic.Compiler.Ir;
 public static class IrUnitFile {
 
   private static ReadOnlySpan<byte> Magic => "PBIRUNIT"u8;
-  private const int Version = 4;
+  private const int Version = 5;
 
   private enum Ref : byte { Instruction, Argument, Global, Function, Int, Float, Null, BlockAddress, FarEntry, Undef, WideInt }
 
@@ -205,6 +205,7 @@ public static class IrUnitFile {
         w.Write((byte)function.Convention);
         w.Write(function.IsVarArgs);
         w.Write(function.NoInline);
+        w.Write(function.ForceInline);
         w.Write(function.ReturnsClosure);
         w.Write(function.HasErrorHandler);
         w.Write(function.HasInlineAsm);
@@ -445,17 +446,18 @@ public static class IrUnitFile {
         var convention = (IrCallConvention)r.ReadByte();
         var varArgs = r.ReadBoolean();
         var noInline = r.ReadBoolean();
+        var forceInline = version >= 5 && r.ReadBoolean();
         var returnsClosure = r.ReadBoolean();
         var errorHandler = r.ReadBoolean();
         var inlineAsm = r.ReadBoolean();
         var clonedFrom = ReadOptionalString(r);
         var function = hasConvention
           ? new IrFunction(functionName, returnType, parameters) {
-            Convention = convention, IsVarArgs = varArgs, NoInline = noInline, ReturnsClosure = returnsClosure,
+            Convention = convention, IsVarArgs = varArgs, NoInline = noInline, ForceInline = forceInline, ReturnsClosure = returnsClosure,
             ClonedFrom = clonedFrom,
           }
           : new IrFunction(functionName, returnType, parameters) {
-            IsVarArgs = varArgs, NoInline = noInline, ReturnsClosure = returnsClosure, ClonedFrom = clonedFrom,
+            IsVarArgs = varArgs, NoInline = noInline, ForceInline = forceInline, ReturnsClosure = returnsClosure, ClonedFrom = clonedFrom,
           };
         function.HasErrorHandler = errorHandler;
         function.HasInlineAsm = inlineAsm;

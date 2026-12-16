@@ -304,6 +304,7 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 - **Named delegate types** — a `DECLARE`d SUB/FUNCTION name doubles as a
   procedure-pointer type, usable as a variable type or a parameter type for
   statically-checked higher-order procedures.
+- **`FORCEINLINE`** — overrides the inlining size/profile heuristic for eligible direct calls (pb36).
 - **`NOINLINE`** — a procedure modifier (next to `STATIC`/`PUBLIC`/`CDECL`) that
   keeps the optimizer from substituting the body at call sites, so the procedure
   survives as its own inspectable code.

@@ -15,6 +15,7 @@ public sealed partial class Parser {
     List<Parameter>? parameters = null;
     var isStatic = false;
     var noInline = false;
+    var forceInline = false;
     var visibility = Visibility.Default;
     string? alias = null;
     var convention = CallConvention.Basic;
@@ -23,14 +24,14 @@ public sealed partial class Parser {
         parameters = this.ParseParameterList(definition: true);
         continue;
       }
-      if (!this.TryParseProcedureModifier(ref isStatic, ref visibility, ref alias, ref convention, ref noInline))
+      if (!this.TryParseProcedureModifier(ref isStatic, ref visibility, ref alias, ref convention, ref noInline, ref forceInline))
         break;
     }
 
     var body = this.ParseBody("END SUB");
     this.Advance();
     this.Advance();
-    return new SubDecl(pos, name.Text, parameters ?? [], isStatic, visibility, alias, convention, body) { TypeParameters = typeParams, NoInline = noInline };
+    return new SubDecl(pos, name.Text, parameters ?? [], isStatic, visibility, alias, convention, body) { TypeParameters = typeParams, NoInline = noInline, ForceInline = forceInline };
   }
 
   private Statement ParseFunction() {
@@ -43,6 +44,7 @@ public sealed partial class Parser {
     TypeName? returnType = null;
     var isStatic = false;
     var noInline = false;
+    var forceInline = false;
     var visibility = Visibility.Default;
     string? alias = null;
     var convention = CallConvention.Basic;
@@ -55,7 +57,7 @@ public sealed partial class Parser {
         returnType = this.ParseTypeName();
         continue;
       }
-      if (!this.TryParseProcedureModifier(ref isStatic, ref visibility, ref alias, ref convention, ref noInline))
+      if (!this.TryParseProcedureModifier(ref isStatic, ref visibility, ref alias, ref convention, ref noInline, ref forceInline))
         break;
     }
 
@@ -66,13 +68,13 @@ public sealed partial class Parser {
       var eq = this.Advance();
       var result = new NameExpr(eq.Position, "FUNCTION", TypeSuffix.None);
       IReadOnlyList<Statement> exprBody = [new AssignStmt(eq.Position, result, this.ParseExpression())];
-      return new FunctionDecl(pos, name.Text, name.Suffix, returnType, parameters ?? [], isStatic, visibility, alias, convention, exprBody) { TypeParameters = typeParams, NoInline = noInline };
+      return new FunctionDecl(pos, name.Text, name.Suffix, returnType, parameters ?? [], isStatic, visibility, alias, convention, exprBody) { TypeParameters = typeParams, NoInline = noInline, ForceInline = forceInline };
     }
 
     var body = this.ParseBody("END FUNCTION");
     this.Advance();
     this.Advance();
-    return new FunctionDecl(pos, name.Text, name.Suffix, returnType, parameters ?? [], isStatic, visibility, alias, convention, body) { TypeParameters = typeParams, NoInline = noInline };
+    return new FunctionDecl(pos, name.Text, name.Suffix, returnType, parameters ?? [], isStatic, visibility, alias, convention, body) { TypeParameters = typeParams, NoInline = noInline, ForceInline = forceInline };
   }
 
   /// <summary>pb36 generics: an optional <c>OF T</c> / <c>OF (T1, T2)</c> type-parameter list right after a SUB/FUNCTION name. Empty when no <c>OF</c> follows.</summary>
@@ -93,13 +95,23 @@ public sealed partial class Parser {
     return typeParams;
   }
 
-  private bool TryParseProcedureModifier(ref bool isStatic, ref Visibility visibility, ref string? alias, ref CallConvention convention, ref bool noInline) {
+  private bool TryParseProcedureModifier(ref bool isStatic, ref Visibility visibility, ref string? alias, ref CallConvention convention, ref bool noInline, ref bool forceInline) {
     // pb36: NOINLINE pins the procedure as a real call - the optimizer may not substitute
     // its body at call sites (so it stays inspectable, e.g. by the optimization battery)
     if (this.IsKeyword(0, "NOINLINE")) {
       this.Require(LanguageFeature.NoInline);
+      if (forceInline)
+        throw this.Error("NOINLINE and FORCEINLINE cannot be combined");
       this.Advance();
       noInline = true;
+      return true;
+    }
+    if (this.IsKeyword(0, "FORCEINLINE")) {
+      this.Require(LanguageFeature.ForceInline);
+      if (noInline)
+        throw this.Error("NOINLINE and FORCEINLINE cannot be combined");
+      this.Advance();
+      forceInline = true;
       return true;
     }
     if (this.TryMatchKeyword("STATIC")) {
@@ -154,11 +166,12 @@ public sealed partial class Parser {
     // CDECL/ALIAS on a prototype name the external (link) symbol and convention -
     // carried through so $LINK'd objects/libraries (incl. OMF C/asm) resolve by alias
     var isStatic = false;
-    var noInline = false;   // accepted on a prototype for symmetry; the definition is what pins it
+    var noInline = false;
+    var forceInline = false;   // accepted on a prototype for symmetry; the definition controls the hint
     var visibility = Visibility.Default;
     string? alias = null;
     var convention = CallConvention.Basic;
-    while (this.TryParseProcedureModifier(ref isStatic, ref visibility, ref alias, ref convention, ref noInline)) { }
+    while (this.TryParseProcedureModifier(ref isStatic, ref visibility, ref alias, ref convention, ref noInline, ref forceInline)) { }
 
     IReadOnlyList<Parameter>? parameters = this.Current.Kind == TokenKind.LParen ? this.ParseParameterList() : null;
     TypeName? returnType = this.TryMatchKeyword("AS") ? this.ParseTypeName() : null;
@@ -911,7 +924,15 @@ public sealed partial class Parser {
           shared = true;
           continue;
         }
-        if (this.TryMatchKeyword("STATIC")) {
+        if (this.IsKeyword(0, "FORCEINLINE")) {
+      this.Require(LanguageFeature.ForceInline);
+      if (noInline)
+        throw this.Error("NOINLINE and FORCEINLINE cannot be combined");
+      this.Advance();
+      forceInline = true;
+      return true;
+    }
+    if (this.TryMatchKeyword("STATIC")) {
           this.Require(LanguageFeature.SharedTypeClause);
           statik = true;
           continue;

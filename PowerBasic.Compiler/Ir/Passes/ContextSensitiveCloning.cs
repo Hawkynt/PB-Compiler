@@ -226,6 +226,7 @@ public static class ContextSensitiveCloning {
       Convention = source.Convention,
       IsVarArgs = source.IsVarArgs,
       NoInline = source.NoInline,
+      ForceInline = source.ForceInline,
     });
     clone.HasErrorHandler = source.HasErrorHandler;
     clone.HasInlineAsm = source.HasInlineAsm;

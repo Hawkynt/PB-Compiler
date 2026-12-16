@@ -70,6 +70,8 @@ public sealed record SubDecl(SourcePosition Position, string Name, IReadOnlyList
   public IReadOnlyList<string> TypeParameters { get; init; } = [];
   /// <summary>pb36 <c>NOINLINE</c>: the optimizer may not substitute this body at call sites.</summary>
   public bool NoInline { get; init; }
+  /// <summary>pb36 <c>FORCEINLINE</c>: bypass the profitability heuristic for eligible direct calls.</summary>
+  public bool ForceInline { get; init; }
 }
 
 /// <summary>FUNCTION definition; return type from name suffix or <c>AS</c> clause.</summary>
@@ -80,6 +82,8 @@ public sealed record FunctionDecl(SourcePosition Position, string Name, TypeSuff
   public IReadOnlyList<string> TypeParameters { get; init; } = [];
   /// <summary>pb36 <c>NOINLINE</c>: the optimizer may not substitute this body at call sites.</summary>
   public bool NoInline { get; init; }
+  /// <summary>pb36 <c>FORCEINLINE</c>: bypass the profitability heuristic for eligible direct calls.</summary>
+  public bool ForceInline { get; init; }
 }
 
 /// <summary>DECLARE SUB/FUNCTION prototype.</summary>
