@@ -253,6 +253,16 @@ public sealed partial class CodeGenerator {
       return this._backendProcs;
     }
     module.Profile = this.Profile;
+    this._closedLto = false;
+    if (this._isUnit)
+      this.CaptureLinkTimeIr(module);
+    else if (this.Optimize) {
+      if (this.TryClosedLink(module) is { } linked) {
+        this._closedLto = true;
+        module = linked;
+      } else
+        this.ImportLinkTimeIr(module);
+    }
     this._backendModule = module;
     if (this.ProfileOutput is not null) {
       if (this.SampleProfile)
@@ -265,7 +275,7 @@ public sealed partial class CodeGenerator {
     // that are not here at all, and a linked object may DECLARE one of ours. Either case means the IR
     // does not own the ABI.
     module.OwnsProcedureAbi = !this._backendAbiRewriteDenied
-      && !this._isUnit && !this._allowExternalCalls
+      && !this._isUnit && (!this._allowExternalCalls || this._closedLto)
       && model.ProcedureList.All(p => p.IsExternal || p.Body is null
         || module.FindFunction(Ir.IrLowering.IrNameOf(p)) is { IsDeclaration: false });
     // The routed path honours the optimizer flag like every other part of the compiler. Without this
@@ -289,6 +299,10 @@ public sealed partial class CodeGenerator {
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
       packVideoStores: model.PackVideoStores,
       legalizeQwords: true);
+
+    if (this._closedLto)
+      foreach (var global in module.Globals.Where(global => DosIrLink.IsImportedCell(global) && global.HasNoUsers).ToArray())
+        module.RemoveGlobal(global);
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the
@@ -1044,6 +1058,8 @@ public sealed partial class CodeGenerator {
   private static readonly Asm.Mem _ProbeCell = Asm.Mem.Word(0);
 
   private Asm.Mem? ResolveDataCell(string name, bool materialize) {
+    if (this.ResolveImportedCell(name, materialize) is { } imported)
+      return imported;
     if (name.StartsWith("g.", System.StringComparison.Ordinal)) {
       var sourceName = name[2..];
       if (model.ModuleVariables.TryGetValue(sourceName, out var exact))

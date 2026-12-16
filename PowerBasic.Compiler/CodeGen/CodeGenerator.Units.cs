@@ -182,6 +182,7 @@ public sealed partial class CodeGenerator {
     this.PopulatePostLinkMetadata(unit, relocatable, codeLength);
     unit.Code = relocatable.Image[..codeLength];
     unit.Data = relocatable.Image[codeLength..];
+    unit.LinkTimeIr = this._unitLinkTimeIr;
     return unit;
   }
 

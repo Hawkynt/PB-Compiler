@@ -180,6 +180,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       this.OptimizeSize = false;
     }
 
+    this.PrepareLinkTimeInputs(units, libraries, omfLibraries);
+    this.ValidateClosedRouting();
+
     // Asked HERE, after the optimizer has had its say about calling conventions and before a single
     // byte is emitted, because the routing's answer depends on both. Production routing is mandatory:
     // a decline is a compile failure and cannot reach artifact emission.
@@ -362,7 +365,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       DosRuntime.BindComParagraphs(asm, 0x1000 + heapParagraphs);   // the whole 64 KiB segment, then the heaps
 
     RelocatableImage? comImage = null;
-    var image = this._allowExternalCalls
+    var image = this._allowExternalCalls && !this._closedLto
       ? this.LinkImage(units, libraries, omfLibraries)
       : emitCom
         ? (comImage = asm.ToRelocatable()).Image
@@ -384,7 +387,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     var residentEnd = this._rt.EnableBss
       ? Math.Max(image.Length, asm.Lbl("rt_bss_end").Position)
       : image.Length;
-    if (!this._allowExternalCalls && residentEnd > 0x10000) {
+    if ((!this._allowExternalCalls || this._closedLto) && residentEnd > 0x10000) {
       this.Errors.Add(new(default, $"EXE: standalone image plus virtual BSS is {residentEnd} bytes; "
         + "at most 65536 bytes fit in the single near segment"));
       return [];
@@ -404,7 +407,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       // conventional memory for SHELL/EXEC and DOS 48h allocations (HUGE arrays)
       MaxExtraParagraphs = extraParagraphs,
     };
-    writer.AddRelocations(this._allowExternalCalls ? this._linkedSegmentSites : asm.SegmentRelocations);
+    writer.AddRelocations(this._allowExternalCalls && !this._closedLto ? this._linkedSegmentSites : asm.SegmentRelocations);
     return writer.ToArray();
   }
 
@@ -533,6 +536,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       asm.Db(new byte[bytes]);
     }
 
+    this.EmitImportedCells();
     asm.Align(2);
     asm.MarkLabel("rt_stackmin");
     asm.Dw(0);

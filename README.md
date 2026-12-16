@@ -28,7 +28,8 @@ binaries you can run on actual DOS or in DOSBox:
 
 - **`.EXE`** — DOS MZ executables for 8086+ real mode,
 - **`.COM`** — flat tiny-model DOS executables (`$COMPILE COM` / `--emit-com`),
-- **`.PBU`** — documented PB-Compiler compiled units (`$COMPILE UNIT`) - 8086 code on DOS,
+- **`.PBU`** — documented PB-Compiler compiled units (`$COMPILE UNIT`) - 8086 code on DOS
+  (with optional semantic IR for closed-program link-time optimization),
   IR for x86-32, x64 and the 6502, where `$LINK` joins them to the program before optimization,
 - **`.PBL`** — PB-Compiler unit libraries (linkable via `$LINK`), on every platform,
 - **`.OBJ` / `.LIB`** — DOS Intel OMF objects/libraries for period-compatible linkers,
@@ -775,7 +776,7 @@ next free number rather than displacing anything.
 
 | | # | Optimization | What it does |
 |---|---|---|---|
-| 🟡 | [O0277](docs/optimizations/O0277-link-time-optimization.md) | Link-time optimization | Most of this compiler's interprocedural passes are restricted to a self-contained main. |
+| 🟡 | [O0277](docs/optimizations/O0277-link-time-optimization.md) | Link-time optimization | Merges compatible persisted unit IR before whole-program optimization; preserves native linking for opaque inputs. |
 | ✅ | [O0278](docs/optimizations/O0278-global-variable-localization.md) | Global variable localization | A `DIM SHARED` global that only one procedure ever touches is not really global. |
 | ✅ | [O0279](docs/optimizations/O0279-whole-program-devirtualization.md) | Whole-program devirtualization | When the complete set of possible targets of an indirect call is known, the call can be resolved statically. |
 | 🟡 | [O0280](docs/optimizations/O0280-argument-structure-reduction.md) | Argument structure reduction | A procedure that takes a whole `TYPE` (or a descriptor) but reads only two of its fields does not need the aggregate. |

@@ -609,6 +609,7 @@ public static class PostLinkLayoutRewriter {
       Name = source.Name,
       CpuFlags = source.CpuFlags,
       Foreign = source.Foreign,
+      LinkTimeIr = source.LinkTimeIr,
       Code = code,
       Data = source.Data.ToArray(),
       BssSize = source.BssSize,
