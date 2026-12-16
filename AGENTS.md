@@ -47,6 +47,16 @@ optional. The full house spec lives in the `Hawkynt/project-template` repo
 - **No AI traces anywhere**: no `Co-Authored-By` AI lines, no "Generated with"
   footers, no agent mentions in messages, comments, or authorship.
 
+## Differential oracle programs
+
+- A `tests/diff` program that needs other optimizer modes, a raw-byte comparison
+  or extra dialect batteries declares them in its sidecar `<NAME>.diff`
+  (`modes:`, `compare:`, `batteries:`; format in `scripts/lib/diff-sidecar.sh`).
+  Never add `$name` special cases to `scripts/run-diff-tests.sh`: every such
+  edit made the open pull requests conflict with each other.
+- A shared program ending in `<n> END` needs no SYSTEM variant: interpreter
+  batteries run it as `<n> SYSTEM` automatically.
+
 ## The loop (always, in this order)
 
 1. **Before committing**: build and run the test suite locally; iterate until
