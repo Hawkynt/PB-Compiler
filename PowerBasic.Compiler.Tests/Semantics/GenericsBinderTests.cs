@@ -112,6 +112,60 @@ public sealed class GenericsBinderTests {
   }
 
   [Test]
+  public void Bind_GivenNumericAndAnyConstraints_WhenInstantiated_ThenAllowedTypesBind() {
+    var model = Bind(
+      "TYPE Pair OF (T AS NUMERIC, U AS ANY)\n  A AS T\n  B AS U\nEND TYPE\n" +
+      "TYPE NumberAlias AS LONG\nDIM p AS Pair OF (NumberAlias, STRING)\n" +
+      "FUNCTION Identity OF T AS NUMERIC (BYVAL a AS T) AS T\n  Identity = a\nEND FUNCTION\n" +
+      "DIM n&\nn& = Identity(70000)\n");
+    Assert.That(model.Procedures.ContainsKey("Identity@Long"), Is.True);
+  }
+
+  [TestCase("TYPE Box OF T AS NUMERIC\n  V AS T\nEND TYPE\nDIM b AS Box OF STRING\n")]
+  [TestCase("SUB Check OF T AS NUMERIC (a AS T)\nEND SUB\nDIM s$\nCheck(s$)\n")]
+  [TestCase("SUB Check OF T AS NUMERIC (a AS T)\nEND SUB\nDIM s$\nCheck OF STRING(s$)\n")]
+  [TestCase("TYPE Node OF T\n  NextNode AS Node OF T\nEND TYPE\nDIM n AS Node OF LONG\n", "recursive TYPE")]
+  public void Bind_GivenInvalidInstantiation_WhenBound_ThenDiagnostic(string source, string diagnostic = "constraint NUMERIC") {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors.Any(e => e.Message.Contains(diagnostic)), Is.True);
+  }
+
+  [TestCase("TYPE Box OF T AS UNKNOWN\n  V AS T\nEND TYPE\n")]
+  [TestCase("TYPE Box OF (T, t)\n  V AS T\nEND TYPE\n")]
+  public void Parse_GivenInvalidConstraintOrDuplicate_WhenParsed_ThenRejected(string source) {
+    Assert.Throws<ParserException>(() => Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb36),
+      "t.bas", Dialect.Pb36));
+  }
+
+  [Test]
+  public void Bind_GivenRecursiveGenericPointer_WhenInstantiated_ThenFiniteLayout() {
+    var model = Bind("TYPE Node OF T\n  V AS T\n  Link AS Node OF (T) PTR\nEND TYPE\n" +
+      "DIM n AS Node OF LONG\n");
+    var node = model.Udts["Node@Long"];
+    Assert.That(node.FindField("Link")!.Type, Is.InstanceOf<PointerType>());
+    Assert.That(((PointerType)node.FindField("Link")!.Type).Target, Is.SameAs(node));
+  }
+
+  [Test]
+  public void Bind_GivenDeepNestedArgument_WhenCalled_ThenInfersLeafType() {
+    var model = Bind("TYPE Box OF T\n  V AS T\nEND TYPE\n" +
+      "FUNCTION Unwrap OF T (b AS Box OF (Box OF T)) AS T\n  Unwrap = b.V.V\nEND FUNCTION\n" +
+      "DIM inner AS Box OF LONG\nDIM outer AS Box OF (Box OF LONG)\nDIM r&\nr& = Unwrap(outer)\n");
+    Assert.That(model.Procedures["Unwrap@Long"].ReturnType, Is.EqualTo(PbType.Long));
+  }
+
+  [Test]
+  public void Bind_GivenConflictingNestedInference_WhenCalled_ThenDiagnostic() {
+    const string source = "TYPE Box OF T\n  V AS T\nEND TYPE\n" +
+      "SUB Check OF T (a AS Box OF T, b AS Box OF T)\nEND SUB\n" +
+      "DIM a AS Box OF LONG\nDIM b AS Box OF INTEGER\nCheck(a, b)\n";
+    var unit = Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors.Any(e => e.Message.Contains("conflicting inference")), Is.True);
+  }
+
+  [Test]
   public void Bind_GivenGenericsBelowPb36_WhenParsed_ThenRejected() {
     Assert.Throws<ParserException>(() =>
       Parser.Parse(Lexer.Tokenize("TYPE Box OF T\n  V AS T\nEND TYPE\n", "t.bas", Dialect.Pb35), "t.bas", Dialect.Pb35));
