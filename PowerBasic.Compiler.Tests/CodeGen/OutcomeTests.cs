@@ -80,4 +80,60 @@ public sealed class OutcomeTests {
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(exe)), Is.EqualTo(" 42\n 0\n 17\n 2\n 7\n 0\n 2\n"));
   }
+
+  [Test]
+  public void Bind_GivenOutcomeVariable_WhenPropagated_ThenSucceeds() {
+    var model = Bind("""
+      FUNCTION CopyValue(BYREF input AS Outcome OF LONG) AS Outcome OF LONG
+        CopyValue.Value = input ?
+        CopyValue.ErrorCode = 0
+      END FUNCTION
+      """);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+  }
+
+  [Test]
+  public void Bind_GivenIncorrectOutcomeArity_WhenDeclared_ThenRejected()
+    => Assert.That(Bind("DIM r AS Outcome OF (LONG, INTEGER)\n").Errors.Any(e => e.Message.Contains("Outcome")), Is.True);
+
+  [Test]
+  public void Bind_GivenPlainValueAssignedToOutcome_WhenBound_ThenRejected()
+    => Assert.That(Bind("DIM r AS Outcome OF LONG\nr = 3\n").Errors.Any(e => e.Message.Contains("Outcome")), Is.True);
+
+  private const string _CLEANUP_SOURCE = """
+    FUNCTION Fetch() AS Outcome OF LONG
+      Fetch.ErrorCode = 9
+    END FUNCTION
+    FUNCTION Wrap() AS Outcome OF LONG
+      DEFER PRINT 1
+      TRY
+        Wrap.Value = Fetch()?
+        PRINT 99
+      FINALLY
+        PRINT 2
+      END TRY
+    END FUNCTION
+    DIM result AS Outcome OF LONG
+    result = Wrap()
+    PRINT result.ErrorCode
+    """;
+
+  [Test]
+  public void Compile_GivenPropagationInsideCleanupScopes_WhenLowered_ThenSucceeds() {
+    var model = Bind(_CLEANUP_SOURCE);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model);
+    _ = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+  }
+
+  [Test, Category("Slow"), NonParallelizable]
+  public void Execute_GivenPropagationInsideNestedCleanupScopes_WhenFailed_ThenUnwindsInOrder() {
+    var model = Bind(_CLEANUP_SOURCE);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model);
+    var exe = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(exe)), Is.EqualTo(" 2\n 1\n 9\n"));
+  }
 }
