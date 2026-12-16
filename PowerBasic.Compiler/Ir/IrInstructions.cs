@@ -400,6 +400,8 @@ public sealed class IrCall : IrInstruction {
   /// </summary>
   public bool IsWholeUdtWordCompareCandidate { get; internal set; }
 
+  /// <summary>A raw record copy whose source type carries string ownership, or whose legacy type is unknown.</summary>
+  internal bool PreserveSelfCopy { get; set; }
   public IrValue Callee => this.GetOperand(0);
 
   /// <summary>The call-site half of <see cref="IrFunction.SpecializeConvention"/>.</summary>

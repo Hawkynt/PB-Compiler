@@ -140,6 +140,7 @@ public sealed class IrCloner {
     IrCall call => new IrCall(call.Type, this.Map(call.Callee),
       call.Args.Select(this.Map).ToList(), call.Convention) {
         IsWholeUdtWordCompareCandidate = call.IsWholeUdtWordCompareCandidate,
+        PreserveSelfCopy = call.PreserveSelfCopy,
       },
     IrRet r => new IrRet(r.HasValue ? this.Map(r.Value!) : null),
     IrBr br => new IrBr(this.MapBlock(br.Target)),

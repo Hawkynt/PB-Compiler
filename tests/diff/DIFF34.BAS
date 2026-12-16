@@ -24,6 +24,16 @@ grid(2).x = 5
 grid(2) = grid(2)
 PRINT #1, grid(2).x
 IF grid(2) = grid(2) THEN PRINT #1, "g-eq"
+' Different elements of one record array are not a self-copy.
+grid(1).x = 17
+grid(3).x = 29
+i% = 1
+j% = 3
+grid(j%) = grid(i%)
+PRINT #1, grid(3).x; grid(1).x
+' The same element through a variable subscript retains its record bytes.
+grid(j%) = grid(j%)
+PRINT #1, grid(3).x
 i% = 42
 i% = i%
 PRINT #1, i%
