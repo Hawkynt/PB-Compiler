@@ -137,8 +137,8 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
   EACH`); parameters and locals persist across suspensions. `YIELD` is supported in
   `FOR`/`WHILE`/`DO`/`IF`/`SELECT CASE`, a `FOR EACH` over another generator, and
   `TRY`/`CATCH`/`FINALLY` (the handler is saved in enumerator fields and re-armed per
-  resume) — all flattened to a resumable state machine; only a `TRY` that yields while
-  nested in another yielding `TRY` is not yet supported.
+  resume) — all flattened to a resumable state machine, including nested yielding `TRY`
+  blocks with the innermost active handler restored on resume.
 - Exceptions: `TRY` / `CATCH` / `FINALLY` (FINALLY on every path), with **filtered
   CATCH** — `CATCH <errnum>`, `CATCH WHEN <cond>`, `CATCH <errnum> WHEN <cond>` tried
   in order (the WHEN guard short-circuits on the number), an unfiltered `CATCH` as the

@@ -375,7 +375,7 @@ public sealed record HandlerSaveStmt(SourcePosition Position, MemberExpr OnerrFi
 public sealed record HandlerRestoreStmt(SourcePosition Position, MemberExpr OnerrField, MemberExpr BpField, MemberExpr SpField) : Statement(Position);
 
 /// <summary>Arms the generator's catch dispatcher for the current MoveNext frame: rt_onerr = OFFSET CatchLabel, rt_onerr_bp = BP, rt_onerr_sp = SP.</summary>
-public sealed record HandlerArmStmt(SourcePosition Position, string CatchLabel) : Statement(Position);
+public sealed record HandlerArmStmt(SourcePosition Position, string CatchLabel, bool PreserveError = false) : Statement(Position);
 
 /// <summary>Re-raises the still-set ERR to the (now restored) outer handler - the no-CATCH fault edge of a generator TRY.</summary>
 public sealed record HandlerReraiseStmt(SourcePosition Position) : Statement(Position);

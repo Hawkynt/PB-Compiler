@@ -53,6 +53,7 @@ public sealed partial class IrLowering {
   private IrFunction _fn = null!;
   private IrBasicBlock _entry = null!;
   private int _entryAllocaCount;
+  private (IrAlloca Handler, IrAlloca Bp, IrAlloca Sp)? _generatorHandlerSlots;
   private IrBuilder _b = null!;
   private int _seq;
   private VariableSymbol? _resultVar;
@@ -627,7 +628,7 @@ public sealed partial class IrLowering {
   private static bool ContainsErrorHandling(IReadOnlyList<Statement> statements) {
     foreach (var s in statements)
       switch (s) {
-        case OnErrorStmt or ResumeStmt: return true;
+        case OnErrorStmt or ResumeStmt or HandlerArmStmt: return true;
         case IfStmt i when ContainsErrorHandling(i.Then) || i.ElseIfs.Any(e => ContainsErrorHandling(e.Body)) || (i.Else is { } el && ContainsErrorHandling(el)):
           return true;
         case ForStmt f when ContainsErrorHandling(f.Body): return true;
@@ -1810,6 +1811,12 @@ public sealed partial class IrLowering {
       case EndStmt end: this.LowerEnd(end.ExitCode); break;
       case OnErrorStmt oe: this.LowerOnError(oe); break;
       case TryStmt tryStmt: this.LowerTry(tryStmt); break;
+      case HandlerSaveStmt: this.LowerGeneratorHandlerSave(); break;
+      case HandlerRestoreStmt: this.LowerGeneratorHandlerRestore(); break;
+      case HandlerArmStmt arm: this.LowerGeneratorHandlerArm(arm); break;
+      case HandlerReraiseStmt:
+        this.Raise(this._b.ZExt(this._b.Load(IrType.I16, this.RuntimeCell("rt_err", IrType.I16)), IrType.I32));
+        break;
       case ResumeStmt rs2: this.LowerResume(rs2); break;
       case ErrorStmt err: this.LowerErrorStatement(err); break;
       case MetaStmt meta: this.LowerMeta(meta); break;
@@ -3772,6 +3779,47 @@ public sealed partial class IrLowering {
   // "target-specific sequence", not "transfer control". Second, the function is marked
   // HasErrorHandler, which takes it out of the optimizer entirely: no CFG-based pass can be trusted
   // on a graph that is missing its most important edge.
+
+  // A generator snapshots the caller on EACH MoveNext entry and restores it before suspension.
+  // The snapshot is never needed across invocations, so pointer-sized frame slots avoid truncating
+  // a caller's addresses on flat targets and reuse the normal TRY frame model.
+  private void LowerGeneratorHandlerSave() {
+    this._fn.HasErrorHandler = true;
+    IrAlloca Slot(string name) =>
+      this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.Ptr) { Name = name });
+    var slots = (Handler: Slot("gen.onerr"), Bp: Slot("gen.bp"), Sp: Slot("gen.sp"));
+    this._generatorHandlerSlots = slots;
+    this._b.Store(this._b.Load(IrType.Ptr, this.RuntimeCell("rt_onerr", IrType.Ptr)), slots.Handler);
+    this._b.Store(this._b.Load(IrType.Ptr, this.RuntimeCell("rt_onerr_bp", IrType.Ptr)), slots.Bp);
+    this._b.Store(this._b.Load(IrType.Ptr, this.RuntimeCell("rt_onerr_sp", IrType.Ptr)), slots.Sp);
+  }
+
+  private void LowerGeneratorHandlerRestore() {
+    var slots = this._generatorHandlerSlots
+      ?? throw new IrLoweringException("generator handler restored without a caller snapshot");
+    this._b.Store(this._b.Load(IrType.Ptr, slots.Handler), this.RuntimeCell("rt_onerr", IrType.Ptr));
+    this._b.Store(this._b.Load(IrType.Ptr, slots.Bp), this.RuntimeCell("rt_onerr_bp", IrType.Ptr));
+    this._b.Store(this._b.Load(IrType.Ptr, slots.Sp), this.RuntimeCell("rt_onerr_sp", IrType.Ptr));
+  }
+
+  private void LowerGeneratorHandlerArm(HandlerArmStmt arm) {
+    this._fn.HasErrorHandler = true;
+    if (!this._labels.TryGetValue(arm.CatchLabel, out var handler))
+      throw new IrLoweringException($"generator handler to unknown label {arm.CatchLabel}");
+    // rt_onerr_arm clears ERR on normal entry. Re-arming an enclosing dispatcher after a fault
+    // must not erase the error before the CATCH can inspect it.
+    var errorCell = this.RuntimeCell("rt_err", IrType.I16);
+    var error = arm.PreserveError ? this._b.Load(IrType.I16, errorCell) : null;
+    this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr),
+      new IrBlockAddress(handler));
+    if (error is not null)
+      this._b.Store(error, errorCell);
+
+    // As with ordinary TRY, retain the otherwise implicit exceptional CFG edge.
+    var next = this.NewBlock("gen.handler.next");
+    this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next);
+    this._b.Position(next);
+  }
 
   private void LowerOnError(OnErrorStmt oe) {
     this._fn.HasErrorHandler = true;
