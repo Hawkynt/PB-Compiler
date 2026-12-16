@@ -86,6 +86,18 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     return maskCycles < tableCycles;
   }
 
+  /// <summary>
+  /// O0087: compare a one-instruction recipe per use against the original spill definition and
+  /// additional bytes at each use. On early SPEED targets, avoiding a memory access takes priority.
+  /// Otherwise prefer the smaller estimated encoding, including on a tie.
+  /// </summary>
+  public bool PreferRematerialization(int useCount, int recipeBytes, int spillDefinitionBytes, int spillUseBytes) {
+    if (useCount <= 0 || recipeBytes <= 0 || spillDefinitionBytes <= 0 || spillUseBytes <= 0)
+      return false;
+    return this.Objective == CostObjective.Speed && this.PrefetchBound
+      || (long)useCount * recipeBytes <= spillDefinitionBytes + (long)useCount * spillUseBytes;
+  }
+
   /// <summary>True while the machine has no dynamic branch predictor - every conditional branch resolves the
   /// same whether taken or not, so a not-taken branch is nearly free and branchless mask arithmetic buys
   /// nothing but extra bytes. The 8086/286/386 are all statically, cheaply mispredicted; the 486 gains a

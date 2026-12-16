@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.CodeGen;
+
 namespace PowerBasic.Compiler.Backend;
 
 /// <summary>
@@ -66,7 +68,7 @@ internal static class Spiller {
           ValueCensus.Mentioned(instruction, mentioned);
           present.UnionWith(mentioned);
           if (instruction.Operands is [MOperand.Register { Reg: { IsVirtual: true } target }, { } source]
-              && IsRecomputable(instruction.Opcode, source)
+              && IsRecomputable(instruction, source)
               && census.DefinitionsOf(target.VirtualId) == 1
               && ReadsTheSameOperandsAtEveryUse(census, instruction, target.VirtualId))
             unsettled += UnsettledUses(census, instruction, target.VirtualId);
@@ -109,15 +111,16 @@ internal static class Spiller {
   /// at a time then wants sixteen. Recomputing puts each back beside the one instruction that reads it.
   /// </para>
   /// </summary>
-  internal static bool RematerializeOne(X86MachineFunction function) {
+  internal static bool RematerializeOne(X86MachineFunction function, TargetCost? cost = null) {
     if (TryReloadAddressArgument(function))
       return true;
 
     var census = ValueCensus.Of(function);
+    LivenessAnalysis.Liveness? liveness = null;
     foreach (var block in function.Blocks)
       foreach (var instr in block.Instructions.ToList()) {
         if (instr.Operands is not [MOperand.Register { Reg: { IsVirtual: true } target }, { } source]
-            || !IsRecomputable(instr.Opcode, source))
+            || !IsRecomputable(instr, source))
           continue;
         if (census.DefinitionsOf(target.VirtualId) != 1 || census.UsesOf(target.VirtualId).Count == 0)
           continue;
@@ -125,6 +128,14 @@ internal static class Spiller {
           continue;                              // an operand is rewritten in between - see below
         if (UnsettledUses(census, instr, target.VirtualId) == 0)
           continue;                              // nothing to gain, and re-doing it would never settle
+        if (cost is not null) {
+          if (!IsProfitable(function, census, instr, target, cost))
+            continue;
+          if (source is MOperand.Memory memory && HasVirtualInput(memory)
+              && !HasLiveInputs(function, census, instr, target.VirtualId, memory,
+                liveness ??= LivenessAnalysis.Analyze(function)))
+            continue;
+        }
         Rematerialize(function, census, instr, target.VirtualId);
         return true;
       }
@@ -135,18 +146,62 @@ internal static class Spiller {
   /// Whether a two-operand definition can simply be written again wherever its value is wanted: an
   /// address form, which recomputes from the frame, or a constant, which depends on nothing at all.
   /// </summary>
-  private static bool IsRecomputable(MOpcode opcode, MOperand source) => opcode switch {
-    // ...but an address formed from TWO registers is not freely redoable on this target. 16-bit
-    // addressing pairs an index only with BX or BP, so recomputing one demands BX specifically - and
-    // the place a recomputation goes is the front of a use's preparation run, which for a call is
-    // exactly where the convention has just put an argument IN BX. Leaving it where the selector put
-    // it, above the staging, costs nothing and is what the allocator can actually satisfy: it is the
-    // whole of why GET into an element of a dynamic array declined.
-    MOpcode.Lea when source is MOperand.Memory { Base: not null, Index: not null } => false,
-    MOpcode.Lea => source is MOperand.StackSlot or MOperand.DataOffset or MOperand.Memory,
-    MOpcode.Mov => source is MOperand.Immediate,
-    _ => false,
-  };
+  private static bool IsRecomputable(MInstr definition, MOperand source) {
+    if (definition.Condition is not null || definition.Effect is {
+        ReadsFlags: true } or { WritesFlags: true } or { ReadsMemory: true } or { WritesMemory: true }
+        || definition.Effect.WrittenRegs is not [0])
+      return false;
+
+    return definition.Opcode switch {
+      // A paired address needs BX specifically, which may already hold a staged argument.
+      MOpcode.Lea when source is MOperand.Memory { Base: not null, Index: not null } => false,
+      MOpcode.Lea when source is MOperand.Memory memory => memory.Segment is null && memory.SegmentCell is null
+        && IsStableAddressRegister(memory.Base) && IsStableAddressRegister(memory.Index),
+      MOpcode.Lea => source is MOperand.StackSlot or MOperand.DataOffset,
+      MOpcode.Mov => source is MOperand.Immediate or MOperand.DataOffset,
+      _ => false,
+    };
+  }
+
+  private static bool IsStableAddressRegister(MReg? register)
+    => register is null or { IsVirtual: true } or { Physical: Asm.Reg.BP };
+
+  private static bool HasVirtualInput(MOperand.Memory memory)
+    => memory.Base is { IsVirtual: true } || memory.Index is { IsVirtual: true };
+
+  /// <summary>Price the extra code, accounting for x86's ability to fold a spill into its users.</summary>
+  private static bool IsProfitable(X86MachineFunction function, ValueCensus census, MInstr definition,
+      MReg target, TargetCost cost) {
+    var width = StorageBytes(target.Size);
+    var prefix = width == 4 ? 1 : 0;
+    var recipeBytes = definition.Opcode == MOpcode.Mov ? 1 + width + prefix : 4 + prefix;
+    var frameMoveBytes = 3 + prefix;             // opcode, ModRM and an assumed byte displacement
+    var direct = CanSpill(function, target.VirtualId, isArgument: false);
+    var spillDefinitionBytes = direct ? frameMoveBytes + width : recipeBytes + frameMoveBytes;
+    var spillUseBytes = direct ? 1 : frameMoveBytes;
+    return cost.PreferRematerialization(census.UsesOf(target.VirtualId).Count, recipeBytes,
+      spillDefinitionBytes, spillUseBytes);
+  }
+
+  /// <summary>Optional recipes must not make an otherwise dead input live again.</summary>
+  private static bool HasLiveInputs(X86MachineFunction function, ValueCensus census, MInstr definition,
+      int virtualId, MOperand.Memory memory, LivenessAnalysis.Liveness liveness) {
+    if (census.PositionOf(definition) is not { } definedAt)
+      return false;
+    var inputs = new HashSet<int>();
+    Name(inputs, memory.Base);
+    Name(inputs, memory.Index);
+    var blockStart = function.Blocks.TakeWhile(block => !ReferenceEquals(block, definedAt.Block))
+      .Sum(block => block.Instructions.Count);
+    foreach (var use in census.UsesOf(virtualId)) {
+      if (census.PositionOf(use) is not { } usedAt || !ReferenceEquals(usedAt.Block, definedAt.Block))
+        return false;
+      var at = PreparationStart(census, usedAt.Block, usedAt.Index, virtualId);
+      if (at <= definedAt.Index || !inputs.IsSubsetOf(liveness.LiveAfter[blockStart + at - 1]))
+        return false;
+    }
+    return true;
+  }
 
   /// <summary>
   /// Whether recomputing the definition in front of each of its uses would read the same operands it
@@ -183,6 +238,8 @@ internal static class Spiller {
     foreach (var use in census.UsesOf(virtualId)) {
       if (census.PositionOf(use) is not { } usedAt
           || !ReferenceEquals(usedAt.Block, definedAt.Block) || usedAt.Index <= definedAt.Index)
+        return false;
+      if (PreparationStart(census, usedAt.Block, usedAt.Index, virtualId) <= definedAt.Index)
         return false;
       for (var at = definedAt.Index + 1; at < usedAt.Index; ++at)
         if (LivenessAnalysis.RegistersOf(definedAt.Block.Instructions[at]).Writes.Any(operands.Contains))
@@ -534,13 +591,17 @@ internal static class Spiller {
         if (LivenessAnalysis.RegistersOf(instr).Writes.Contains(virtualId))
           continue;
 
+        // The census identifies uses by instruction identity. Find the preparation point before
+        // replacing that instruction, so the placement agrees with the liveness proof.
+        var at = PreparationStart(census, block, i, virtualId);
         var fresh = MReg.Virtual(function.VirtualRegisterCount++, target.Size);
         function.MovedValues.Add(fresh.VirtualId);
         block.Instructions[i] = ReplaceMentions(instr, virtualId, fresh);
         var operands = definition.Operands.ToArray();
         operands[0] = new MOperand.Register(fresh);
-        i = InsertPreparation(census, block, i, virtualId, at => new MInstr(definition.Opcode, operands,
+        block.Instructions.Insert(at, new MInstr(definition.Opcode, operands,
           definition.Effect, definition.Condition, WithPendingStaging(block, at, definition.Clobbers)));
+        i = at;
       }
 
     foreach (var block in function.Blocks)

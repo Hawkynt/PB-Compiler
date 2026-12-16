@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.CodeGen;
 
 namespace PowerBasic.Compiler.Backend;
 
@@ -155,6 +156,7 @@ public sealed partial class LinearScanAllocator {
     var candidate = function.Clone();
     CopyCoalescer.Run(candidate);
     var progress = Spiller.Progress.Of(candidate);
+    var cost = target.Cost ?? TargetCost.For(target.CpuLevel, target.OptimizeSpeed, target.OptimizeSize);
     for (var budget = moveBudget ?? BudgetFor(candidate); budget > 0; --budget) {
       // recomputed each round: coalescing and spilling both move instructions, and an asm block's
       // hold is an instruction range
@@ -168,7 +170,7 @@ public sealed partial class LinearScanAllocator {
       }
       if (TryAllocate(candidate, asmHeld, target) is { } plain)
         return AdoptWithRegisterCache(function, candidate, target, plain);
-      if (!AdvanceSpiller(candidate, ref progress))
+      if (!AdvanceSpiller(candidate, ref progress, cost))
         return null;
       ++rounds;
     }
@@ -279,8 +281,12 @@ public sealed partial class LinearScanAllocator {
   /// to memory itself. Splitting is two moves rather than one so that a rejected split of a range
   /// caught across a clobber still leaves the pressure split to be tried.
   /// </summary>
-  private static readonly Func<X86MachineFunction, bool>[] _spillerMoves =
-    [Spiller.RematerializeOne, Spiller.SpillOne, Spiller.SplitCrossingOne, Spiller.SplitPressureOne];
+  private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _spillerMoves = [
+    Spiller.RematerializeOne,
+    (function, _) => Spiller.SpillOne(function),
+    (function, _) => Spiller.SplitCrossingOne(function),
+    (function, _) => Spiller.SplitPressureOne(function),
+  ];
 
   /// <summary>
   /// Applies the first spiller move that gets the function measurably closer to an allocation, and
@@ -319,10 +325,10 @@ public sealed partial class LinearScanAllocator {
   /// nothing simply never applies.
   /// </para>
   /// </summary>
-  private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress) {
+  private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress, TargetCost? cost = null) {
     foreach (var move in _spillerMoves) {
       var candidate = function.Clone();
-      if (!move(candidate))
+      if (!move(candidate, cost))
         continue;
       var moved = Spiller.Progress.Of(candidate);
       if (!moved.IsBelow(progress))

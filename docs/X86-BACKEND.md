@@ -977,6 +977,11 @@ its frame cell, and every instruction that can legally name memory uses that cel
 - a stable `LEA` address is rematerialized with a **fresh virtual register per use**. Reusing the old
   virtual id would leave one live interval spanning every call. Chained `LEA`/GEP addresses use the
   same rule recursively;
+- O0087 also recreates immediate and symbolic-offset `MOV` values. The optimized attempt
+  compares the recipe with direct frame-cell or split spilling through `TargetCost`; dependent
+  `LEA` inputs must already be live at the insertion point. The plain fallback can extend a stable
+  input's lifetime when necessary to allocate. Neither path clones flag-writing or memory-reading
+  instructions, or addresses dependent on untracked physical registers;
 - a value that would require an illegal memory-to-memory operand is split through one shared spill
   cell. Every definition receives a fresh virtual id and stores to the cell; every use receives its
   own reload. This includes out-of-SSA phi destinations with definitions in several predecessors and
