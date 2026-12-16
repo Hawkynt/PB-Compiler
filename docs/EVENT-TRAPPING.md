@@ -38,8 +38,8 @@ handler until ON.
 Given a registered but disabled F1, when it arrives, then it remains available to INKEY$.
 
 The legacy BIOS queue only exposes its head: unrelated queued keys must be read by the
-program before a following trap can be seen. Custom scan-code and modifier assignments,
-enhanced F11/F12, and non-BIOS target acquisition remain outside this slice. Unsupported
+program before a following trap can be seen. Custom scan-code and modifier assignments and non-BIOS target acquisition remain
+outside this slice. Unsupported
 indexed forms must not be silently mapped to a different key. Bare KEY ON/OFF still controls
 the function-key display, not trapping.
 
@@ -47,6 +47,30 @@ Sources: [Microsoft PDS KEY statements](https://dos-help.soulsphere.org/bas7advr
 [ON KEY details](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_onkeyr.html), and
 [BIOS check for keystroke](https://fd.lod.bz/rbil/interrup/bios/1601.html).
 These are behavioral and hardware-interface references only.
+
+### Enhanced predefined keys
+
+QuickBASIC 4.5, QBasic and PDS 7.x additionally preassign KEY(30) to F11 and
+KEY(31) to F12. These two numbers occupy independent event-state slots, including
+when controlled via KEY(0). Numbers 15–29 are not aliases for those slots.
+For these dialects on an enhanced-keyboard BIOS, acquisition uses INT 16h
+AH=11h to peek and AH=10h to consume; unmodified F11 and F12 produce 8500h
+and 8600h. The enhanced cursor-key words with an E0h low byte map to the
+same predefined cursor traps as their keypad equivalents. Unmatched and
+disabled keys are not explicitly consumed by the trap dispatcher.
+Legacy BIOS availability and ordinary INKEY$ handling of enhanced keys remain
+outside this slice. Earlier dialects retain the existing 1–14 mapping.
+
+Given enabled KEY(30) and KEY(31) traps, when F11 and F12 arrive, then each
+invokes its own handler. Given a stopped F12 trap, when KEY(0) ON executes,
+then the pending F12 event is delivered. Given KEY(15), then it is not
+accepted as an alternative number for F11.
+
+Sources: [Microsoft PDS KEY statements](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_ketvr.html),
+[QuickBASIC 4.5 language reference](https://pcjs.jdmulloy.com/documents/books/mspl13/basic/qblang/),
+[BIOS enhanced keyboard peek](https://fd.lod.bz/rbil/interrup/bios/1611.html)
+and [read](https://fd.lod.bz/rbil/interrup/bios/1610.html).
+Only documented behavior and interface constants are used.
 
 ## Serial slice (DOS BIOS)
 
