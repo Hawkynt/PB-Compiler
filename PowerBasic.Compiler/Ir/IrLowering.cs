@@ -5048,12 +5048,14 @@ public sealed partial class IrLowering {
     this._b.Store(this.Coerce(this.LowerExpr(f.From), this._model.TypeOf(f.From), symbol.Type), slot);
     this._b.Store(this.Coerce(this.LowerExpr(f.To), this._model.TypeOf(f.To), symbol.Type), limitSlot);
 
-    // a non-constant step has an unknown direction, so keep it as a loop-invariant SSA value
+    // A non-constant step is captured once, even if a trap changes its source.
     IrValue? stepValue = null;
+    IrValue? stepSlot = null;
     if (constStep is null) {
       if (!signed)
         throw new IrLoweringException("FOR with a runtime STEP over an unsigned counter");
       stepValue = this.Coerce(this.LowerExpr(f.Step!), this._model.TypeOf(f.Step!), symbol.Type);
+      stepSlot = this.CaptureAcrossEventPoll(stepValue, symbol.Name + ".step");
     }
 
     var header = this.NewBlock("for.head");
@@ -5074,7 +5076,7 @@ public sealed partial class IrLowering {
       cond = this._b.Cmp(pred, i, limit);
     } else {
       // continue = step >= 0 ? i <= limit : i >= limit  (the sign test is loop-invariant; LICM hoists it)
-      var ascending = this._b.Cmp(IrCmpPred.Sge, stepValue!, new IrConstantInt(ty, 0));
+      var ascending = this._b.Cmp(IrCmpPred.Sge, this.ReloadAcrossEventPoll(stepValue!, stepSlot), new IrConstantInt(ty, 0));
       var inAsc = this._b.And(ascending, this._b.Cmp(IrCmpPred.Sle, i, limit));
       var notAsc = this._b.Xor(ascending, new IrConstantInt(IrType.I1, 1));
       var inDesc = this._b.And(notAsc, this._b.Cmp(IrCmpPred.Sge, i, limit));
@@ -5091,7 +5093,8 @@ public sealed partial class IrLowering {
 
     this._b.Position(inc);
     var iv = this._b.Load(ty, slot);
-    var increment = constStep is { } c2 ? (IrValue)new IrConstantInt(ty, c2) : stepValue!;
+    var increment = constStep is { } c2 ? (IrValue)new IrConstantInt(ty, c2)
+      : this.ReloadAcrossEventPoll(stepValue!, stepSlot);
     // $ERROR NUMERIC ON traps the counter's own wrap (QUIRK 2.28/2.29: a BYTE counter FOR b? = 1 TO
     // 255 wraps past 255 and loops forever without it). It is the ONLY thing NUMERIC raises, so the
     // check goes here and nowhere else - the direct emitter puts its JNO/JNC on this same increment
@@ -5135,6 +5138,7 @@ public sealed partial class IrLowering {
     // run time. In particular, an unsuffixed 0.3 is a SINGLE literal before it widens to a DOUBLE
     // counter; constructing a raw f64 constant from ConstantFolder's host double loses that boundary.
     var stepValue = this.LowerFloatForStep(f, symbol);
+    var stepSlot = this.CaptureAcrossEventPoll(stepValue, symbol.Name + ".step");
 
     var header = this.NewBlock("for.head");
     header.IsSourceEmptyLoopHeader = f.IsSourceEmpty;
@@ -5151,7 +5155,8 @@ public sealed partial class IrLowering {
     if (constStep is { } cs and not 0) {
       cond = this._b.Cmp(cs > 0 ? IrCmpPred.Fole : IrCmpPred.Foge, i, limit);
     } else {
-      var ascending = this._b.Cmp(IrCmpPred.Foge, stepValue!, new IrConstantFloat(arithmeticType, 0));
+      var ascending = this._b.Cmp(IrCmpPred.Foge, this.ReloadAcrossEventPoll(stepValue, stepSlot),
+        new IrConstantFloat(arithmeticType, 0));
       var inAsc = this._b.And(ascending, this._b.Cmp(IrCmpPred.Fole, i, limit));
       var notAsc = this._b.Xor(ascending, new IrConstantInt(IrType.I1, 1));
       var inDesc = this._b.And(notAsc, this._b.Cmp(IrCmpPred.Foge, i, limit));
@@ -5168,7 +5173,8 @@ public sealed partial class IrLowering {
 
     this._b.Position(inc);
     var iv = LoadValue(slot);
-    this._b.Store(this.Coerce(this._b.Binary(IrBinaryOp.FAdd, iv, stepValue), arithmeticPb, symbol.Type), slot);
+    var increment = this.ReloadAcrossEventPoll(stepValue, stepSlot);
+    this._b.Store(this.Coerce(this._b.Binary(IrBinaryOp.FAdd, iv, increment), arithmeticPb, symbol.Type), slot);
     this._b.Br(header);
 
     this._b.Position(exit);
@@ -5324,6 +5330,7 @@ public sealed partial class IrLowering {
     if (subjectPb is not (ScalarType or StringType))
       throw new IrLoweringException("SELECT CASE on a non-scalar subject");
     var subject = subjectPb is StringType ? this.LowerStringExpr(s.Subject) : this.LowerExpr(s.Subject);
+    var subjectSlot = this.CaptureAcrossEventPoll(subject, "select.subject");
 
     var endsel = this.NewBlock("sel.end");
     HirCaseArm? elseArm = null;
@@ -5344,7 +5351,7 @@ public sealed partial class IrLowering {
       var next = this.NewBlock("sel.next");
       IrValue? cond = null;
       foreach (var selector in arm.Selectors) {
-        var test = this.SelectorTest(subject, subjectPb, selector);
+        var test = this.SelectorTest(this.ReloadAcrossEventPoll(subject, subjectSlot), subjectPb, selector);
         cond = cond is null ? test : this._b.Or(cond, test);
       }
       this._b.CondBr(cond!, body, next);
@@ -5365,7 +5372,8 @@ public sealed partial class IrLowering {
     // nothing consumed is the subject's own - released here, where every path through the block
     // arrives. EXIT SELECT targets this block too, so the release is on that path as well.
     if (subjectPb is StringType)
-      this._b.Call(IrType.Void, this.RuntimeFn("rt_str_free", IrType.Void, IrType.Ptr), subject);
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_str_free", IrType.Void, IrType.Ptr),
+        this.ReloadAcrossEventPoll(subject, subjectSlot));
   }
 
   private IrValue SelectorTest(IrValue subject, PbType subjectPb, CaseSelector selector) {

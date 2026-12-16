@@ -117,13 +117,28 @@ public sealed partial class IrLowering {
     this.ReleaseTrapDepth(this._timerDepth, this._timerActive, sp);
   }
 
+  private bool HasLocalEventPolling => this._timerTarget is not null || this._keyTraps is not null
+    || this._comTraps is not null || this._userTraps is not null || this._penTraps is not null || this._strigTraps is not null;
+
+  // A shared poll's continuation switch adds CFG edges around the original definitions.
+  // Persist values that must survive a polling boundary in the activation's frame.
+  private IrValue? CaptureAcrossEventPoll(IrValue value, string name) {
+    if (!this.HasLocalEventPolling || value is not IrInstruction)
+      return null;
+    var slot = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(value.Type) { Name = name });
+    this._b.Store(value, slot);
+    return slot;
+  }
+
+  private IrValue ReloadAcrossEventPoll(IrValue value, IrValue? slot)
+    => slot is null ? value : this._b.Load(value.Type, slot);
+
   private void PollEventTraps() {
     if (!this._eventPolling)
       return;
     if (!this._isModuleEventDispatcher && this._moduleEventDispatcher is { } dispatcher)
       this._b.Call(IrType.Void, dispatcher, IrBuilder.ConstInt(IrType.I16, 1));
-    if (this._timerTarget is null && this._keyTraps is null && this._comTraps is null
-        && this._userTraps is null && this._penTraps is null && this._strigTraps is null)
+    if (!this.HasLocalEventPolling)
       return;
 
     // Each event handler occupies a deeper GOSUB level than its interrupted poll.
