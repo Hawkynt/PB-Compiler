@@ -28,11 +28,11 @@ optional. The full house spec lives in the `Hawkynt/project-template` repo
   else the change touches) updated to reflect latest changes/usage/issues.
 - **Optimization status is generated, never hand-edited.** Change the
   `**Status**` row of the page under `docs/optimizations/`; do **not** touch the
-  status icon column or the "Where it stands" tally in `README.md`.
-  `scripts/gen-optimization-status.py` regenerates both on `main` after every
-  merge-train landing. Every pull request editing the same tally line made any
-  two of them conflict. Names and descriptions in the README catalogue are still
-  edited by hand.
+  status icon column or the "Where it stands" tally in `README.md` or in
+  `docs/optimizations/README.md`. `scripts/gen-optimization-status.py`
+  regenerates both catalogues on `main` after every merge-train landing. Every
+  pull request editing the same tally line made any two of them conflict. Names
+  and descriptions in both catalogues are still edited by hand.
 - **Group changes semantically/logically** — one concern per commit; never one
   big "did stuff" commit. Refactorings separate from behavior changes.
 - **Every subject line starts with a prefix** (the changelog generator buckets
@@ -46,6 +46,16 @@ optional. The full house spec lives in the `Hawkynt/project-template` repo
   already says it.
 - **No AI traces anywhere**: no `Co-Authored-By` AI lines, no "Generated with"
   footers, no agent mentions in messages, comments, or authorship.
+
+## Differential oracle programs
+
+- A `tests/diff` program that needs other optimizer modes, a raw-byte comparison
+  or extra dialect batteries declares them in its sidecar `<NAME>.diff`
+  (`modes:`, `compare:`, `batteries:`; format in `scripts/lib/diff-sidecar.sh`).
+  Never add `$name` special cases to `scripts/run-diff-tests.sh`: every such
+  edit made the open pull requests conflict with each other.
+- A shared program ending in `<n> END` needs no SYSTEM variant: interpreter
+  batteries run it as `<n> SYSTEM` automatically.
 
 ## The loop (always, in this order)
 
