@@ -79,6 +79,10 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// the wider bus and caches move the bottleneck to execution.</summary>
   public bool PrefetchBound => this.Tier <= CpuTier.I80286;
 
+  /// <summary>Prefer a hot fall-through trace for SPEED, for prefetch locality on early cores
+  /// and for instruction locality and branch prediction on later ones.</summary>
+  public bool PreferProbabilityLayout => this.Objective == CostObjective.Speed;
+
   /// <summary>
   /// The widest scalar memory access O0339 may ask the x86-16 back end to open-code. The 8086/286
   /// have 16-bit general registers; the 386 introduced the operand-size-prefixed 32-bit MOV forms.

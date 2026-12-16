@@ -298,6 +298,9 @@ public sealed partial class InstructionSelector {
 
     this.RemoveUnusedAllocaAddresses();
     this._function.VirtualRegisterCount = this._nextVreg;
+    if (this._target is { Optimize: true, OptimizeSpeed: true }
+        && (this._cost?.PreferProbabilityLayout ?? true))
+      MachineBlockPlacement.Run(fn, this._function, mblocks);
     if (this._target is { Optimize: true, OptimizeSpeed: true })
       MachineLoopRotation.Run(this._function);
     // the encoding-level idioms, which only exist once every IR instruction has been given its own
