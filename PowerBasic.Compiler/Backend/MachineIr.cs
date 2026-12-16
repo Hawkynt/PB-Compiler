@@ -341,6 +341,8 @@ public enum MOpcode {
 
   /// <summary>Toggle ST(0)'s sign bit without floating arithmetic or rounding.</summary>
   Fchs,
+  /// <summary>486+ byte-order reversal of a 32-bit register, without flag changes.</summary>
+  Bswap,
 }
 
 /// <summary>Facts about opcodes that the scheduler and the selector both need to agree on.</summary>
