@@ -17,6 +17,7 @@ public sealed partial class IrLowering {
   private IrValue? _timerPending;
   private IrValue? _timerInterval;
   private IrValue? _timerStart;
+  private IrValue? _timerElapsed;
   private bool _eventPolling = true;
   private IrBasicBlock? _sharedEventPoll;
   private IrValue? _pollResumeStack;
@@ -49,6 +50,7 @@ public sealed partial class IrLowering {
     this._timerPending = this.NewEventStateSlot(IrType.I32, "timer.pending");
     this._timerInterval = this.NewEventStateSlot(IrType.F64, "timer.interval");
     this._timerStart = this.NewEventStateSlot(IrType.F64, "timer.start");
+    this._timerElapsed = this.NewEventStateSlot(IrType.F64, "timer.elapsed");
   }
 
   private IrValue NewEventSlot(IrType type, string name, IrValue initial) {
@@ -68,11 +70,13 @@ public sealed partial class IrLowering {
     var mode = (this._timerMode ?? this.ModuleEventCell("timer.mode"))!;
     var intervalCell = (this._timerInterval ?? this.ModuleEventCell("timer.interval"))!;
     var start = (this._timerStart ?? this.ModuleEventCell("timer.start"))!;
+    var elapsedCell = (this._timerElapsed ?? this.ModuleEventCell("timer.elapsed"))!;
     var interval = this.Coerce(this.LowerExpr(index), this._model.TypeOf(index), PbType.Double);
     var positive = this._b.Cmp(IrCmpPred.Fogt, interval, IrBuilder.ConstFloat(IrType.F64, 0));
-    var belowDay = this._b.Cmp(IrCmpPred.Folt, interval, IrBuilder.ConstFloat(IrType.F64, _SECONDS_PER_DAY));
-    this.RaiseWhen(this._b.Xor(this._b.And(positive, belowDay), IrBuilder.ConstBool(true)), 5, "timer.interval");
+    var withinDay = this._b.Cmp(IrCmpPred.Fole, interval, IrBuilder.ConstFloat(IrType.F64, _SECONDS_PER_DAY));
+    this.RaiseWhen(this._b.Xor(this._b.And(positive, withinDay), IrBuilder.ConstBool(true)), 5, "timer.interval");
     this._b.Store(IrBuilder.ConstI32(0), pending);
+    this._b.Store(IrBuilder.ConstFloat(IrType.F64, 0), elapsedCell);
     if (this.CancelsEventTrap(registration)) {
       this._b.Store(IrBuilder.ConstI32(0), target);
       this._b.Store(IrBuilder.ConstI32(_EVENT_OFF), mode);
@@ -91,6 +95,7 @@ public sealed partial class IrLowering {
       return;
     var pendingCell = (this._timerPending ?? this.ModuleEventCell("timer.pending"))!;
     var startCell = (this._timerStart ?? this.ModuleEventCell("timer.start"))!;
+    var elapsedCell = (this._timerElapsed ?? this.ModuleEventCell("timer.elapsed"))!;
     var mode = control.Mode switch {
       "ON" => _EVENT_ON,
       "OFF" => _EVENT_OFF,
@@ -99,15 +104,17 @@ public sealed partial class IrLowering {
     };
     if (mode < 0)
       return;
-    if (mode == _EVENT_OFF)
+    if (mode == _EVENT_OFF) {
       this._b.Store(IrBuilder.ConstI32(0), pendingCell);
-    else {
+      this._b.Store(IrBuilder.ConstFloat(IrType.F64, 0), elapsedCell);
+    } else {
       var restart = this.NewBlock("timer.restart");
       var next = this.NewBlock("timer.control");
       this._b.CondBr(this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I32, modeCell),
         IrBuilder.ConstI32(_EVENT_OFF)), restart, next);
       this._b.Position(restart);
       this._b.Store(this.ReadEventClock(), startCell);
+      this._b.Store(IrBuilder.ConstFloat(IrType.F64, 0), elapsedCell);
       this._b.Br(next);
       this._b.Position(next);
     }
@@ -210,7 +217,13 @@ public sealed partial class IrLowering {
     var wrapped = this._b.Cmp(IrCmpPred.Folt, elapsed, IrBuilder.ConstFloat(IrType.F64, 0));
     elapsed = this._b.Binary(IrBinaryOp.FAdd, elapsed,
       this._b.Select(wrapped, IrBuilder.ConstFloat(IrType.F64, _SECONDS_PER_DAY), IrBuilder.ConstFloat(IrType.F64, 0)));
-    var expired = this._b.Cmp(IrCmpPred.Foge, elapsed, this._b.Load(IrType.F64, this._timerInterval!));
+    // Keep successive deltas, not just the modulo-day distance from registration. A full
+    // day can have elapsed even if the current time of day equals the initial sample.
+    this._b.Store(now, this._timerStart!);
+    var total = this._b.Binary(IrBinaryOp.FAdd, this._b.Load(IrType.F64, this._timerElapsed!), elapsed);
+    var interval = this._b.Load(IrType.F64, this._timerInterval!);
+    var expired = this._b.Cmp(IrCmpPred.Foge, total, interval);
+    this._b.Store(this._b.Select(expired, interval, total), this._timerElapsed!);
     var pending = this._b.Cmp(IrCmpPred.Ne, this._b.Load(IrType.I32, this._timerPending!), IrBuilder.ConstI32(0));
     var occurred = this._b.Or(expired, pending);
     this._b.Store(this._b.ZExt(occurred, IrType.I32), this._timerPending!);
@@ -223,7 +236,7 @@ public sealed partial class IrLowering {
     if (this.UsesMicrosoftEventRearm)
       this._b.Store(IrBuilder.ConstI32(_EVENT_STOP), this._timerMode!);
     this._b.Store(IrBuilder.ConstI32(0), this._timerPending!);
-    this._b.Store(now, this._timerStart!);
+    this._b.Store(IrBuilder.ConstFloat(IrType.F64, 0), this._timerElapsed!);
     var sp = this._b.Load(IrType.I32, this._gosubSp!);
     this.RaiseWhen(this._b.Cmp(IrCmpPred.Sge, sp, IrBuilder.ConstI32(GosubStackDepth)), 28, "timer.stack");
     this._b.Store(this._b.Add(sp, IrBuilder.ConstI32(1)), this._timerDepth!);
