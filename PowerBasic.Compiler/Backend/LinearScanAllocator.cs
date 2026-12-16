@@ -163,18 +163,43 @@ public sealed partial class LinearScanAllocator {
       if (preferLoopResidents
           && LivenessAnalysis.LoopCarried(candidate) is { Count: > 0 } carried
           && TryAllocate(candidate, asmHeld, target, carried) is { } assignment) {
-        function.Adopt(candidate);
-        return assignment;
+        return AdoptWithRegisterCache(function, candidate, target, assignment);
       }
-      if (TryAllocate(candidate, asmHeld, target) is { } plain) {
-        function.Adopt(candidate);
-        return plain;
-      }
+      if (TryAllocate(candidate, asmHeld, target) is { } plain)
+        return AdoptWithRegisterCache(function, candidate, target, plain);
       if (!AdvanceSpiller(candidate, ref progress))
         return null;
       ++rounds;
     }
     return null;
+  }
+
+  /// <summary>
+  /// Try a read-only straight-line cache only after the ordinary optimized policy has found an
+  /// assignment. The new intervals must fit without another spill or displacing loop residents.
+  /// </summary>
+  private static IReadOnlyDictionary<int, Reg> AdoptWithRegisterCache(X86MachineFunction function,
+      X86MachineFunction candidate, SelectionTarget target, IReadOnlyDictionary<int, Reg> ordinary) {
+    if (target.OptimizeSpeed) {
+      var cached = candidate.Clone();
+      var residents = CrossStatementRegisterCache.Run(cached);
+      if (residents.Count > 0) {
+        var loopResidents = LivenessAnalysis.LoopCarried(candidate);
+        var preferred = new HashSet<int>(loopResidents);
+        preferred.UnionWith(residents);
+        var asmHeld = AsmHeldByIndex(cached, out var conflict);
+        if (conflict is null && TryAllocate(cached, asmHeld, target, preferred) is { } assignment
+            && residents.All(id => assignment.TryGetValue(id, out var reg) && reg is Reg.SI or Reg.DI)
+            && loopResidents.All(id => !ordinary.TryGetValue(id, out var before)
+              || before is not (Reg.SI or Reg.DI or Reg.ESI or Reg.EDI)
+              || assignment.TryGetValue(id, out var after) && before == after)) {
+          function.Adopt(cached);
+          return assignment;
+        }
+      }
+    }
+    function.Adopt(candidate);
+    return ordinary;
   }
 
   /// <summary>
