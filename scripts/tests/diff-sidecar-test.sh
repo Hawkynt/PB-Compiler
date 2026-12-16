@@ -27,6 +27,10 @@ cd "$sandbox"
 printf '10 PRINT 1\r\n20 END\r\n' > tests/diff/MODES.BAS
 printf '# comment\r\n\r\nmodes:  default off   speed \r\nbatteries: all pb20 !qb45\r\n' > tests/diff/MODES.diff
 printf 'PRINT 1\r\n' > tests/diff/PLAIN.BAS
+printf 'PRINT 2\r\n' > tests/diff/PB35ONLY.BAS
+printf 'batteries: !pb36\n' > tests/diff/PB35ONLY.diff
+check '!pb36 excludes the compatibility lane' diff_sidecar_excludes_pb36 tests/diff/PB35ONLY.BAS
+refute 'no sidecar retains the compatibility lane' diff_sidecar_excludes_pb36 tests/diff/PLAIN.BAS
 check 'modes are read CRLF-tolerant' [ "$(diff_sidecar_modes tests/diff/MODES.BAS | tr '\n' ' ')" = 'default off speed ' ]
 check 'a program without sidecar has one default mode' [ "$(diff_sidecar_modes tests/diff/PLAIN.BAS)" = default ]
 check 'compare defaults to text' [ "$(diff_sidecar_compare tests/diff/MODES.BAS)" = text ]
@@ -113,10 +117,11 @@ harness "$log" || { cat "$log" >&2; echo 'FAIL: harness passes' >&2; exit 1; }
 for line in 'PASS  pb35/PLAIN (identical' 'PASS  pb35/MODES (identical' 'PASS  pb35/MODES.off (identical' \
     'PASS  pb35/MODES.speed (identical' 'PASS  pb36/MODES.off (identical' 'PASS  gw/OWN (identical' \
     'PASS  gw/MODES.speed (identical' 'PASS  qb45/QBOWN (identical' 'PASS  pb20/MODES.off (identical' \
-    'PASS  gw/MODES (round-trip'; do
+    'PASS  gw/MODES (round-trip' 'PASS  pb35/PB35ONLY (identical' \
+    'SKIP  pb36/PB35ONLY (intentional dialect difference)'; do
   check "log has: $line" grep -qF "$line" "$log"
 done
-for line in 'pb35/PLAIN.' 'gw/PLAIN' 'qb45/MODES' 'pb20/PLAIN'; do
+for line in 'pb35/PLAIN.' 'gw/PLAIN' 'qb45/MODES' 'pb20/PLAIN' 'PASS  pb36/PB35ONLY'; do
   refute "log lacks: $line" grep -qF "$line" "$log"
 done
 check 'one round-trip lane per program and battery' [ "$(grep -cF 'pb35/MODES (round-trip' "$log")" = 1 ]

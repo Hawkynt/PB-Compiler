@@ -6,6 +6,10 @@ public abstract record Expression(SourcePosition Position);
 /// <summary>Integer literal, e.g. <c>42</c>, <c>&amp;H4F05</c>; suffix may force LONG.</summary>
 public sealed record IntegerLiteralExpr(SourcePosition Position, long Value, TypeSuffix Suffix) : Expression(Position);
 
+/// <summary>Exact pb36 integer literal wider than the native QUAD representation.</summary>
+public sealed record WideIntegerLiteralExpr(SourcePosition Position, System.Numerics.BigInteger Value,
+  int Bits, bool Signed) : Expression(Position);
+
 /// <summary>Floating-point literal; suffix may force SINGLE/DOUBLE/EXT.</summary>
 public sealed record FloatLiteralExpr(
   SourcePosition Position, double Value, TypeSuffix Suffix, string? SourceText = null) : Expression(Position);

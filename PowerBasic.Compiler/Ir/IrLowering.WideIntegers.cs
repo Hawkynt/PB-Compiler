@@ -29,16 +29,27 @@ public sealed partial class IrLowering {
   /// <summary>The address of word <paramref name="index"/> - the words run low to high from the base.</summary>
   private IrValue WideWordAddress(IrValue basePtr, int index) => this.OffsetWithin(basePtr, index * 2);
 
-  /// <summary>
-  /// Where a wide-typed expression's bytes live. Only a NAME has an answer: the emitter asks
-  /// <c>EmitPlace</c>, which spans more shapes, but the binder produces a wide-typed expression in no
-  /// other position yet - and declining is what keeps a construct nobody lowered from miscompiling.
-  /// </summary>
+  /// <summary>Whether the binder resolved an expression to addressable storage.</summary>
+  private bool IsWidePlace(Expression expression) => expression switch {
+    NameExpr => this._model.VariableBindings.ContainsKey(expression),
+    CallOrIndexExpr ci => this._model.VariableBindings.TryGetValue(ci, out var array) && array.Type is ArrayType,
+    MemberExpr => true,
+    IndexExpr { Target: MemberExpr } => true,
+    PtrDerefExpr => true,
+    _ => false,
+  };
+
+  /// <summary>Address of the words, independent of the kind of source storage.</summary>
   private IrValue WideAddress(Expression expression) {
-    if (expression is NameExpr && this._model.VariableBindings.TryGetValue(expression, out var symbol)
-        && symbol.Type is WideIntType)
-      return this.SlotFor(symbol);
-    throw new IrLoweringException("wide-integer value without a memory location");
+    var address = expression switch {
+      NameExpr => this.SlotFor(this.SymbolOf(expression)),
+      CallOrIndexExpr ci => this.ElementAddress(ci, farAllowed: true).Address,
+      MemberExpr m => this.MemberFieldAddress(m).Address,
+      IndexExpr ix => this.FieldElementAddress(ix, this._model.TypeOf(ix)),
+      PtrDerefExpr deref => this.DerefAddress(deref),
+      _ => throw new IrLoweringException("wide-integer value without a memory location"),
+    };
+    return address;
   }
 
   /// <summary>A wide expression computed into a cell of its own type, for a reader that needs its words.</summary>
@@ -53,12 +64,36 @@ public sealed partial class IrLowering {
   private bool IsWideAssignment(AssignStmt a, out WideIntType target)
     => (target = (this.TargetTypeOf(a.Target) as WideIntType)!) is not null;
 
-  /// <summary>The declared type of an assignment target, or null when it is not a plain name.</summary>
-  private PbType? TargetTypeOf(Expression target)
-    => target is NameExpr && this._model.VariableBindings.TryGetValue(target, out var symbol) ? symbol.Type : null;
+  /// <summary>The declared type of an assignment target.</summary>
+  private PbType TargetTypeOf(Expression target) => this._model.TypeOf(target);
 
   /// <summary><c>wide = …</c>: the value computed into the target's words.</summary>
-  private void LowerWideAssign(AssignStmt a, WideIntType wt) => this.LowerWideInto(a.Value, this.WideAddress(a.Target), wt);
+  private void LowerWideAssign(AssignStmt a, WideIntType wt) {
+    if (a.Target is NameExpr) {
+      this.LowerWideInto(a.Value, this.WideAddress(a.Target), wt);
+      return;
+    }
+    // Compute before addressing the destination: a second EMS access may remap the window.
+    var value = this.WideTemp(wt);
+    this.LowerWideInto(a.Value, value, wt);
+    this.CopyWide(this.WideAddress(a.Target), value, wt, wt);
+  }
+
+  /// <summary>A wide argument crosses as a pointer; BYVAL is copied on entry.</summary>
+  private IrValue WideArgument(Expression value, WideIntType type, bool byVal) {
+    if (!byVal && this._model.TypeOf(value) == type && this.IsWidePlace(value)) {
+      var address = this.WideAddress(value);
+      if (!IsFarWideAddress(address))
+        return address;
+      // The near BYREF ABI cannot carry a segment: copy in, with no writeback.
+      var copy = this.WideTemp(type);
+      this.CopyWide(copy, address, type, type);
+      return copy;
+    }
+    var temp = this.WideTemp(type);
+    this.LowerWideInto(value, temp, type);
+    return temp;
+  }
 
   /// <summary>A frame cell for an intermediate wide value.</summary>
   private IrValue WideTemp(WideIntType wt)
@@ -70,6 +105,17 @@ public sealed partial class IrLowering {
   /// copied, and an operation computed at its own type and then fitted the way an assignment fits it.
   /// </summary>
   private void LowerWideInto(Expression expression, IrValue destination, WideIntType wt) {
+    if (expression is WideIntegerLiteralExpr literal) {
+      var value = literal.Value;
+      var written = Math.Min(literal.Bits / 16, wt.Words);
+      for (var k = 0; k < written; ++k)
+        this._b.Store(new IrConstantInt(IrType.I16, unchecked((short)(ushort)((value >> (16 * k)) & 0xFFFF))),
+          this.WideWordAddress(destination, k));
+      if (written < wt.Words)
+        this.FillWords(destination, written, wt.Words, new IrConstantInt(IrType.I16, value.Sign < 0 ? -1 : 0));
+      return;
+    }
+
     // a compile-time integer constant writes its own words and a sign fill above them, which covers
     // any literal or equate up to 64 bits whatever type the binder gave the expression
     if (this._folder.TryFold(expression) is { Integer: { } constant }) {
@@ -88,7 +134,7 @@ public sealed partial class IrLowering {
       case ScalarType { IsFloat: false, ByteSize: <= 8 } narrow:
         this.ExtendIntoWide(destination, wt, narrow, this.LowerExpr(expression));
         return;
-      case WideIntType source when expression is NameExpr:
+      case WideIntType source when this.IsWidePlace(expression):
         this.CopyWide(destination, this.WideAddress(expression), wt, source);
         return;
       case WideIntType source: {
@@ -202,10 +248,32 @@ public sealed partial class IrLowering {
   /// from the sign of its own top word; an unsigned one fills with zeros, and a narrower destination
   /// simply stops - a wide assignment truncates exactly as a narrow one does.
   /// </summary>
-  private void CopyWide(IrValue destination, IrValue source, WideIntType wt, WideIntType sourceType)
-    => this._b.Call(IrType.Void, WideIntegerHelpers.CopyWords(this._module!), destination, source,
-      new IrConstantInt(IrType.I16, wt.Words), new IrConstantInt(IrType.I16, sourceType.Words),
-      new IrConstantInt(IrType.I16, sourceType.Signed ? 1 : 0));
+  private static bool IsFarWideAddress(IrValue address) => address is IrFarPtr || address.Type.IsFarPointer;
+
+  private void CopyWide(IrValue destination, IrValue source, WideIntType wt, WideIntType sourceType) {
+    if (!IsFarWideAddress(destination) && !IsFarWideAddress(source)) {
+      this._b.Call(IrType.Void, WideIntegerHelpers.CopyWords(this._module!), destination, source,
+        new IrConstantInt(IrType.I16, wt.Words), new IrConstantInt(IrType.I16, sourceType.Words),
+        new IrConstantInt(IrType.I16, sourceType.Signed ? 1 : 0));
+      return;
+    }
+
+    // Block copies preserve the segment, unlike ordinary procedure pointer arguments.
+    var common = Math.Min(wt.Words, sourceType.Words);
+    this.CopyBlock(destination, source, common * 2);
+    if (common == wt.Words)
+      return;
+    IrValue fill = new IrConstantInt(IrType.I16, 0);
+    if (sourceType.Signed)
+      fill = this._b.Binary(IrBinaryOp.AShr,
+        this._b.Load(IrType.I16, this.WideWordAddress(destination, common - 1)), new IrConstantInt(IrType.I16, 15));
+    if (!IsFarWideAddress(destination)) {
+      this.FillWords(destination, common, wt.Words, fill);
+      return;
+    }
+    for (var k = common; k < wt.Words; ++k)
+      this._b.Store(fill, this.WideWordAddress(destination, k));
+  }
 
   /// <summary>
   /// <c>wide = narrowExpr</c>: the native value's own words, then the extension. <c>WORD</c> and the
@@ -270,7 +338,7 @@ public sealed partial class IrLowering {
   /// truncation and never a range check, exactly as the emitter has it.
   /// </summary>
   private IrValue LowerWideTruncation(Expression wideValue, ScalarType narrow) {
-    var source = wideValue is NameExpr ? this.WideAddress(wideValue) : this.WideValue(wideValue);
+    var source = this.IsWidePlace(wideValue) ? this.WideAddress(wideValue) : this.WideValue(wideValue);
     var low = this._b.Load(IrType.I16, this.WideWordAddress(source, 0));
     if (narrow.ByteSize <= 2)
       return narrow.ByteSize == 1 ? this._b.Trunc(low, IrType.I8) : low;
