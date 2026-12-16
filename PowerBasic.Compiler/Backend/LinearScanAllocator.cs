@@ -21,6 +21,7 @@ public sealed partial class LinearScanAllocator {
   // memory (BP is reserved for the frame). BP/SP are never allocated.
   private static readonly Reg[] _pool = [Reg.AX, Reg.CX, Reg.DX, Reg.BX, Reg.SI, Reg.DI];
   private static readonly Reg[] _bytePool = [Reg.AX, Reg.CX, Reg.DX, Reg.BX];
+  private static readonly Reg[] _packedHighLanes = [Reg.DH, Reg.BH];
   /// <summary>Registers that may be a memory BASE on this target.</summary>
   private static readonly Reg[] _addressing = [Reg.BX, Reg.SI, Reg.DI];
 
@@ -402,6 +403,8 @@ public sealed partial class LinearScanAllocator {
     var inFlightAt = InFlightByIndex(function);       // ...and the ones already carrying a value to a named reader
     var sizes = RegisterSizes(function);
     var dwordInductions = DwordInductionRegisters(function);
+    var packable = PackableBytes(function, target, byteRegisters);
+    var physicalAt = packable.Count > 0 ? NamedPhysicalByIndex(function) : [];
     var copyHints = target.Optimize ? CopyHints(function) : [];
     var byIndex = copyHints.Count > 0 ? function.AllInstructions.ToList() : [];
     Dictionary<int, int>? accumulatorSavings = null;
@@ -416,8 +419,11 @@ public sealed partial class LinearScanAllocator {
       // expire every interval that ended before this one starts, returning its register to the pool
       for (var a = active.Count - 1; a >= 0; --a)
         if (active[a].End < interval.Start) {
-          ReturnToPool(free, assignment[active[a].VirtualId]);
+          var expired = WholeRegister(assignment[active[a].VirtualId]);
           active.RemoveAt(a);
+          // A packed word remains reserved until its LAST live lane expires.
+          if (!active.Any(other => WholeRegister(assignment[other.VirtualId]) == expired))
+            ReturnToPool(free, expired);
         }
 
       // registers destroyed by a CALL anywhere this value is live cannot hold it, and neither can one
@@ -475,18 +481,92 @@ public sealed partial class LinearScanAllocator {
       }
       if (slot < 0)
         slot = free.FindIndex(Usable);              // the preference is spent - take the ordinary order
-      if (slot < 0)
-        return null;                                 // no suitable register free - spill needed
-
-      var reg = free[slot];
-      free.RemoveAt(slot);
-      assignment[interval.VirtualId] = SizedRegister(reg, size);
+      if (slot >= 0) {
+        var reg = free[slot];
+        free.RemoveAt(slot);
+        assignment[interval.VirtualId] = SizedRegister(reg, size);
+      } else {
+        // O0243: the ordinary pool is exhausted. A high lane can extend it without occupying
+        // another whole register, but only alongside another independently addressable byte.
+        if (!packable.Contains(interval.VirtualId)
+            || FindPackedHighLane(interval, active, assignment, packable, unsafeRegs, physicalAt) is not { } high)
+          return null;                               // no suitable register free - spill needed
+        assignment[interval.VirtualId] = high;
+      }
 
       active.Add(interval);
       active.Sort((x, y) => x.End.CompareTo(y.End));
     }
 
     return assignment;
+  }
+
+  /// <summary>Values whose every machine operand names the byte lane, never the containing word.</summary>
+  private static HashSet<int> PackableBytes(X86MachineFunction function, SelectionTarget target,
+      HashSet<int> byteRegisters) {
+    if (!target.Optimize || !function.HasArgumentPlan
+        || !(target.Cost ?? CodeGen.TargetCost.For(target.CpuLevel, target.OptimizeSpeed, target.OptimizeSize))
+          .SubRegisterPackingProfitable)
+      return [];
+    var result = new HashSet<int>(byteRegisters);
+    foreach (var (id, _, _) in function.ArgumentLoads)
+      result.Remove(id);                           // the prologue writes the entire argument word
+    foreach (var instruction in function.AllInstructions) {
+      if (instruction.Opcode == MOpcode.InlineAsm)
+        return [];                                  // opaque register uses are not lane-safe
+      foreach (var operand in instruction.Operands)
+        switch (operand) {
+          case MOperand.Register { Reg: { IsVirtual: true, Size: not MRegSize.Byte } register }:
+            result.Remove(register.VirtualId);
+            break;
+          case MOperand.Memory memory:
+            foreach (var part in new[] { memory.Base, memory.Index, memory.Segment })
+              if (part is { IsVirtual: true } register)
+                result.Remove(register.VirtualId);
+            break;
+        }
+    }
+    return result;
+  }
+
+  /// <summary>
+  /// Whole-register claims at the actual instruction, including the endpoints of in-flight
+  /// reservations. A high lane cannot use the ordinary low-lane staging exception.
+  /// </summary>
+  private static Dictionary<int, HashSet<Reg>> NamedPhysicalByIndex(X86MachineFunction function) {
+    var map = new Dictionary<int, HashSet<Reg>>();
+    var index = 0;
+    foreach (var instruction in function.AllInstructions) {
+      var named = PhysicalReads(instruction).Concat(PhysicalWrites(instruction)).ToHashSet();
+      if (named.Count > 0)
+        map.Add(index, named);
+      ++index;
+    }
+    return map;
+  }
+
+  private static Reg? FindPackedHighLane(LivenessAnalysis.LiveInterval interval,
+      List<LivenessAnalysis.LiveInterval> active, Dictionary<int, Reg> assignment, HashSet<int> packable,
+      HashSet<Reg> unsafeRegs, Dictionary<int, HashSet<Reg>> physicalAt) {
+    foreach (var high in _packedHighLanes) {
+      var whole = WholeRegister(high);
+      if (unsafeRegs.Contains(whole))
+        continue;
+      var occupants = active.Where(other => WholeRegister(assignment[other.VirtualId]) == whole).ToArray();
+      if (occupants.Length != 1 || assignment[occupants[0].VirtualId] != whole
+          || !packable.Contains(occupants[0].VirtualId))
+        continue;
+      // The hull is conservative here: even a pinned read at the last use blocks the high lane.
+      var available = true;
+      for (var i = interval.Start; i <= interval.End; ++i)
+        if (physicalAt.TryGetValue(i, out var named) && named.Contains(whole)) {
+          available = false;
+          break;
+        }
+      if (available)
+        return high;
+    }
+    return null;
   }
 
   /// <summary>
