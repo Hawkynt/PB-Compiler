@@ -4,6 +4,7 @@ using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.Targets;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax.Ast;
 
@@ -58,6 +59,16 @@ public sealed partial class CodeGenerator {
   // the IR module the routed functions came from - a back-end reference to a string literal names the
   // IR's global (".str0"), and the bytes behind it are what map it onto this codegen's literal pool
   private IrModule? _backendModule;
+
+  /// <summary>Optional execution counts attached to the lowered DOS module before optimization.</summary>
+  public IrProfile? Profile { get; init; }
+
+  /// <summary>Optional ASCII DOS pathname for a training executable's counter snapshot.</summary>
+  public string? ProfileOutput { get; init; }
+  private byte[]? _profileSnapshot;
+
+  public static bool IsDosProfilePath(string path) => path is { Length: >= 1 and <= 127 }
+    && path.All(character => character is >= ' ' and <= '~');
 
   internal IrModule? BackendModuleForTesting => this._backendModule;
 
@@ -140,7 +151,8 @@ public sealed partial class CodeGenerator {
   private static string? BackendAbiShapeReason(ProcedureSymbol proc) {
     // a FUNCTION with no resolved return type is refused along with the rest, exactly as the pattern
     // this replaced did - `null is not ScalarType{...}` was true, and the shape has no ABI either way
-    if (proc.IsFunction && (proc.ReturnType is not { } returnType
+    // A bound structure return is a void machine return; its trailing BYREF parameter carries the result.
+    if (proc.IsFunction && !(proc.HasSretParam && proc.ReturnType is UdtType) && (proc.ReturnType is not { } returnType
         || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)))
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
@@ -240,7 +252,15 @@ public sealed partial class CodeGenerator {
         this._backendDeclines.Add((proc.Name, "lowering: " + (moduleDeclinedBecause ?? "the module did not lower to IR")));
       return this._backendProcs;
     }
+    module.Profile = this.Profile;
     this._backendModule = module;
+    if (this.ProfileOutput is not null) {
+      if (this.SampleProfile)
+        this._sampleSites = IrProfileSites.Capture(module);
+      else
+        this._profileSnapshot = IrDosInstrumentation.Insert(module);
+    }
+
     if (this.Optimize && this.LayoutProfile is { } profile)
       module.Profile = profile;
     // Whether the middle end may change a SOURCE procedure's ABI. It may only do so when every call
@@ -653,7 +673,8 @@ public sealed partial class CodeGenerator {
       asm => {
         asm.Mov(Asm.Reg.AL, (Asm.Imm)0);
         asm.Jmp(this._rt.Exit);
-      }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm);
+      }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm,
+      observeBlock: this.SampleObserver(this._backendModule?.FindFunction("main")));
     this._backendEmittedNames.Add("main");
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
@@ -1271,7 +1292,8 @@ public sealed partial class CodeGenerator {
     var spillRegs = irLayoutSpills?.ToArray() ?? RegisterSpillOrder(proc, convention);
     X86ProductionEmitter.EmitFunction(asm, machine, paramOffsets, calleeCleanupBytes, this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
-      emitInlineAsm: this.EmitRoutedInlineAsm);
+      emitInlineAsm: this.EmitRoutedInlineAsm,
+      observeBlock: this.SampleObserver(this._backendModule?.FindFunction(IrLowering.IrNameOf(proc))));
     this._backendEmittedNames.Add(proc.Name);
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
