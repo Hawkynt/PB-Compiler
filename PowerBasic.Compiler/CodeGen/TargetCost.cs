@@ -290,6 +290,9 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
   /// <summary>O0378: physical instruction-cache line size when speed can trade bytes for fetches.</summary>
   public int CacheLineEntryBytes => !this.AlignHotLoops ? 0 : this.Tier == CpuTier.I80486 ? 16 : 32;
 
+  /// <summary>Fetch granularity for profiled jump-only targets (O0398); one disables padding.</summary>
+  public int BranchTargetAlignment => this.AlignHotLoops ? 16 : 1;
+
   /// <summary>
   /// Compare only legal, equivalent forms. Fetch-bound targets and SIZE price bytes first;
   /// later SPEED prices decoder demand and execution work first. Ties preserve the incumbent.
