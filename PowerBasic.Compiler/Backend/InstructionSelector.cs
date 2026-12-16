@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Analysis;
+using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Backend;
 
@@ -243,7 +244,11 @@ public sealed partial class InstructionSelector {
 
     var mblocks = new Dictionary<string, MBlock>();
     var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
-    foreach (var block in SelectionOrder(fn)) {
+    var selectionOrder = SelectionOrder(fn);
+    var layout = this._target.Optimize ? ProfileGuidedCodeLayout.PlanForNative(fn, selectionOrder) : null;
+    var groups = layout is null ? null : new Dictionary<IrBasicBlock, (int Start, int Count)>();
+    foreach (var block in selectionOrder) {
+      var start = this._function.Blocks.Count;
       var mblock = new MBlock(block.Label);
       this._function.Blocks.Add(mblock);
       this._current = mblock;
@@ -276,12 +281,16 @@ public sealed partial class InstructionSelector {
       // a split leaves the cursor on a later block; the phi copies for this predecessor must be
       // inserted there, since that is the block control actually leaves from
       mblocks[block.Label] = this._current;
+      groups?.Add(block, (start, this._function.Blocks.Count - start));
     }
 
     if (!this.InsertPhiCopies(fn, mblocks)) {
       this._decline ??= "phi lowering: incoming values could not be materialized";
       return null;
     }
+
+    if (layout is not null)
+      this.ApplyProfileLayout(layout, groups!);
 
     this.RemoveUnusedAllocaAddresses();
     this._function.VirtualRegisterCount = this._nextVreg;
@@ -295,8 +304,22 @@ public sealed partial class InstructionSelector {
     return this._function;
   }
 
+  // Selection may split a block into a small internal CFG (comparison materialization, dispatch,
+  // etc.). Move the entire group, not just its first label; internal fall-throughs stay intact.
+  // Inter-group transfers are explicit at this boundary, and allocation/peepholes run afterwards.
+  private void ApplyProfileLayout(IReadOnlyList<IrBasicBlock> layout,
+      IReadOnlyDictionary<IrBasicBlock, (int Start, int Count)> groups) {
+    var selected = this._function.Blocks.ToArray();
+    this._function.Blocks.Clear();
+    foreach (var block in layout) {
+      var (start, count) = groups[block];
+      for (var index = start; index < start + count; ++index)
+        this._function.Blocks.Add(selected[index]);
+    }
+  }
+
   /// <summary>
-  /// The order the blocks are selected - and therefore laid out - in: REVERSE POSTORDER from the
+  /// The order the blocks are selected - and normally laid out - in: REVERSE POSTORDER from the
   /// entry, with anything unreachable left in the order the function lists it.
   ///
   /// <para>
@@ -318,7 +341,7 @@ public sealed partial class InstructionSelector {
   /// than a linear scan of the list, so the order is a layout choice and not a correctness one.
   /// </para>
   /// </summary>
-  private static IEnumerable<IrBasicBlock> SelectionOrder(IrFunction fn) {
+  private static IReadOnlyList<IrBasicBlock> SelectionOrder(IrFunction fn) {
     if (IrDominators.Build(fn) is not { } dominators)
       return fn.Blocks;
     var reachable = new HashSet<IrBasicBlock>(dominators.ReversePostorder, ReferenceEqualityComparer.Instance);

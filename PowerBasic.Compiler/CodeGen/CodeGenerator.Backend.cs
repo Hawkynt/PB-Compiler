@@ -270,6 +270,9 @@ public sealed partial class CodeGenerator {
       else
         this._profileSnapshot = IrDosInstrumentation.Insert(module);
     }
+
+    if (this.Optimize && this.LayoutProfile is { } profile)
+      module.Profile = profile;
     // Whether the middle end may change a SOURCE procedure's ABI. It may only do so when every call
     // to that procedure is built from THIS module. A $COMPILE UNIT exports its procedures to callers
     // that are not here at all, and a linked object may DECLARE one of ours. Either case means the IR
