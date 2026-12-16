@@ -31,7 +31,8 @@ public static class IrMiddleEndPipeline {
       int loopVectorBytes = 0, bool deferPackedRuntime = false,
       int packedVectorBytes = 0, bool preserveSourceGlobalLayout = false,
       bool roundedIeeeLookupTables = false, bool nativeX87LookupTables = false,
-      TargetCost? staticSearchCost = null, bool enableFpReductionSplitting = false)
+      TargetCost? staticSearchCost = null, bool enableFpReductionSplitting = false,
+      int traceDuplicationBudget = 4)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -109,6 +110,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("loopfusion", (fn, _) => Conservative(() => LoopFusion.Run(fn)))
     .AddAnalyzed("ivsimplify", InductionVariableSimplification.Run)
     .AddAnalyzed("phicong", (fn, _) => Conservative(() => PhiCongruence.Run(fn)))
+    .AddAnalyzedWhen(optimizeForSpeed && !optimizeForSize && traceDuplicationBudget > 0, "trace",
+      (fn, _) => Conservative(() => TraceFormation.Run(fn, traceDuplicationBudget)))
     .AddAnalyzed("gvn", Gvn.Run)
     .InFunctionPhase(IrMiddleEndPhase.MemoryOptimization)
     .AddAnalyzed("memopt", (fn, analyses) => RedundantMemory.Run(fn, analyses,
@@ -236,7 +239,10 @@ public static class IrMiddleEndPipeline {
           packedVectorBytes: packedVectorBytes,
           preserveSourceGlobalLayout: true,
           nativeX87LookupTables: nativeX87LookupTables,
-          staticSearchCost: targetCost)
+          staticSearchCost: targetCost,
+          traceDuplicationBudget: optimizeForSize ? 0 : (targetCost ??
+            new TargetCost(CpuTier.I8086, optimizeForSpeed ? CostObjective.Speed : CostObjective.Balanced))
+            .MaxTraceDuplicationInstructions)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);

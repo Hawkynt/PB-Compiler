@@ -52,6 +52,9 @@ doc opens with:
   `IIrArithmeticCostModel`; exact power-of-two reciprocal rewrites do not need a
   profitability permission because they preserve strict semantics and replace
   FDIV by the cheaper FMUL on every modelled tier.
+- `MaxTraceDuplicationInstructions` — O0106's SPEED-only cap on additional IR
+  operations when duplicating a trace tail; 2 on fetch-bound targets, 4 on the
+  386 and 6 on later targets. SIZE and balanced decline code growth.
 - `PreferIndirectCallPromotion(targetCount, totalCount)` — O0271's guarded-call
   code-growth decision. Legality remains in O0271, while the historical 30% policy
   is owned by `IIrCallCostModel`/`TargetCost`. Targetless callers use

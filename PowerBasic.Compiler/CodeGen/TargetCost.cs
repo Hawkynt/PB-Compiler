@@ -210,6 +210,11 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
     return hash < scan;
   }
 
+  /// <summary>O0106: maximum extra IR operations worth spending to remove a trace join.
+  /// This is a conservative proxy for encoded size, not a byte estimate.</summary>
+  public int MaxTraceDuplicationInstructions => this.Objective != CostObjective.Speed ? 0
+    : this.PrefetchBound ? 2 : this.Tier < CpuTier.I80486 ? 4 : 6;
+
   /// <summary>Representative latency of a 16-bit <c>MUL</c>/<c>IMUL</c> on this core, in cycles. The early
   /// parts pay dearly (the 8086 microcodes it into three digits), the 386 an order of magnitude less, the P6
   /// a few - which is exactly why replacing a multiply by shift/add (O0078) is a large win on an 8086 and a
