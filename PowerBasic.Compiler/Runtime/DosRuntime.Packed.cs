@@ -38,6 +38,19 @@ public sealed partial class DosRuntime {
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }
 
+  /// <summary>O0258 lives in its own trim section; unrelated binary kernels do not retain it.</summary>
+  private void EmitPackedAbs16(Assembler asm) {
+    this.EmitPackedKernel(asm, "rt_packed16_abs", null, a => {
+      // A full faithful runtime can still provide the symbol to a linked object, without
+      // embedding either the SIMD kernel or the optimized scalar ABS instruction pattern.
+      var nonNegative = a.DefineLabel();
+      a.Test(Reg.AX, Reg.AX);
+      a.Jns(nonNegative);
+      a.Neg(Reg.AX);
+      a.MarkLabel(nonNegative);
+    });
+  }
+
   /// <summary>
   /// O0308: the same registers as the plain kernel, answering AX = 0 when every element's sum or
   /// difference fits (and then computing them packed), or AX = 1 - having written nothing - when one
@@ -87,9 +100,10 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar) {
+  private void EmitPackedKernel(Assembler asm, string label, byte? packed, Action<Assembler> scalar) {
     asm.MarkLabel(label);
-    var width = this.Target.PackedIntegerWidthBytes;
+    var width = packed is not null ? this.Target.PackedIntegerWidthBytes
+      : this.EnableTargetOptimizations ? Math.Min(16, this.Target.PackedIntegerWidthBytes) : 0;
     if (width > 0) {
       var (vector, laneShift) = width switch {
         64 => (Reg.ZMM0, 5),
@@ -108,25 +122,24 @@ public sealed partial class DosRuntime {
       switch (width) {
         case 64:
           asm.Vmovdqu512(vector, Mem.At(Reg.BX));
-          asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
+          asm.EvexPacked(packed!.Value, vector, vector, Mem.At(Reg.SI));
           asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
           break;
         case 32:
           asm.Vmovdqu(vector, Mem.At(Reg.BX));
-          asm.VexPacked(packed, vector, vector, Mem.At(Reg.SI));
+          asm.VexPacked(packed!.Value, vector, vector, Mem.At(Reg.SI));
           asm.VmovdquStore(Mem.At(Reg.DI), vector);
           break;
         case 16:
           // Legacy SSE2 arithmetic memory operands require 16-byte alignment.
           // A BASIC array or record field has no such guarantee (Intel SDM, PADDW).
           asm.Movdqu(vector, Mem.At(Reg.BX));
-          asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
-          asm.EmitPacked(packed, vector, Reg.XMM1);
+          this.EmitPackedOperation(asm, packed, vector);
           asm.MovdquStore(Mem.At(Reg.DI), vector);
           break;
         default:
           asm.Movq(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+          this.EmitPackedOperation(asm, packed, vector);
           asm.MovqStore(Mem.At(Reg.DI), vector);
           break;
       }
@@ -259,5 +272,31 @@ public sealed partial class DosRuntime {
     asm.Loop(top);
     asm.MarkLabel(done);
     asm.Ret();
+  }
+
+  /// <summary>One wrapping signed word absolute value per lane, with no saturation.</summary>
+  private void EmitPackedOperation(Assembler asm, byte? packed, Reg vector) {
+    if (packed is { } opcode) {
+      if (vector == Reg.XMM0) {
+        // Legacy SSE2 arithmetic memory operands require 16-byte alignment.
+        // A BASIC array or record field has no such guarantee (Intel SDM, PADDW).
+        asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+        asm.EmitPacked(opcode, vector, Reg.XMM1);
+      } else
+        asm.EmitPacked(opcode, vector, Mem.At(Reg.SI));
+      return;
+    }
+    if (this.Target.HasSsse3) {
+      asm.Pabsw(vector, vector);
+      return;
+    }
+    var mask = vector == Reg.MM0 ? Reg.MM1 : Reg.XMM1;
+    if (vector == Reg.MM0)
+      asm.Movq(mask, vector);
+    else
+      asm.Movdqa(mask, vector);
+    asm.EmitPackedShiftImm(0x71, 4, mask, 15); // PSRAW: sign mask
+    asm.EmitPacked(0xEF, vector, mask);       // PXOR
+    asm.EmitPacked(0xF9, vector, mask);       // PSUBW
   }
 }

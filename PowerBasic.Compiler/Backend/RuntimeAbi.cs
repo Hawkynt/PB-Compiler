@@ -518,6 +518,7 @@ internal static class RuntimeAbi {
     ["rt_packed16_or"] = PackedKernel("rt_packed16_or"),
     ["rt_packed16_xor"] = PackedKernel("rt_packed16_xor"),
     ["rt_packed16_mul"] = PackedKernel("rt_packed16_mul"),
+    ["rt_packed16_abs"] = PackedKernel("rt_packed16_abs"),
     // O0308: the same, after a read-only overflow scan -> AX = 0 done packed, 1 = run the checked loop
     ["rt_packed16_add_segment"] = PackedSegmentKernel("rt_packed16_add_segment"),
     ["rt_packed16_sub_segment"] = PackedSegmentKernel("rt_packed16_sub_segment"),

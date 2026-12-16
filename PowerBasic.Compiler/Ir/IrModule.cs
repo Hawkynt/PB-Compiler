@@ -36,6 +36,9 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   /// </summary>
   public bool AsciiOnly { get; set; }
 
+  /// <summary>Whether overflow checking was armed anywhere during source lowering.</summary>
+  internal bool HasOverflowChecking { get; set; }
+
   /// <summary>The strongest representation contract established for this module so far.</summary>
   public IrRepresentationStage RepresentationStage { get; private set; } = IrRepresentationStage.Mir;
 

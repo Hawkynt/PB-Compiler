@@ -278,6 +278,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/NARROW.BAS",
     "pb36/O0090.BAS",
     "pb36/PARTIAL.BAS",  // O0164 mixed static and dynamic argument differential fixture
+    "pb36/PACKABS.BAS", // O0258 packed absolute-value differential fixture
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
     "pb36/SHAREDG.BAS",
