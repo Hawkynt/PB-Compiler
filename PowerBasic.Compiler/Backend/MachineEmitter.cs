@@ -109,13 +109,22 @@ public sealed class MachineEmitter {
   /// <summary>Emits the body of <paramref name="function"/> into <paramref name="asm"/> using the given register allocation.</summary>
   public static void Emit(Assembler asm, X86MachineFunction function, IReadOnlyDictionary<int, Reg> allocation) {
     var emitter = new MachineEmitter(asm, function, allocation);
-    foreach (var block in function.Blocks) {
+    var tails = emitter.CreateBranchTails(function);
+    for (var index = 0; index < function.Blocks.Count; ++index) {
+      var block = function.Blocks[index];
       emitter.ForgetSegment();
       asm.MarkLabel(emitter._labels[block.Label]);
       var segmentRunEnd = -1;
-      for (var i = 0; i < block.Instructions.Count; ++i)
+      var starts = tails is null ? null : new List<int>();
+      for (var i = 0; i < block.Instructions.Count; ++i) {
+        starts?.Add(asm.Position);
         emitter.EmitBlockInstruction(block, i, ref segmentRunEnd);
+      }
+      if (starts is not null)
+        emitter.RecordBranchTail(function, index, starts, tails!);
     }
+    if (tails is not null)
+      asm.MergeBranchTails(tails);
   }
 
   /// <summary>
@@ -273,15 +282,19 @@ public sealed class MachineEmitter {
     if (loadArgumentsThroughFrame)
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
-    foreach (var block in function.Blocks) {
+    var tails = emitter.CreateBranchTails(function);
+    for (var index = 0; index < function.Blocks.Count; ++index) {
+      var block = function.Blocks[index];
       emitter.ForgetSegment();
       if (loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
       var start = emitter._labels[block.Label];
       asm.MarkLabel(start);
       var segmentRunEnd = -1;
+      var starts = tails is null ? null : new List<int>();
       for (var i = 0; i < block.Instructions.Count; ++i) {
         var instr = block.Instructions[i];
+        starts?.Add(asm.Position);
         if (instr.Opcode == MOpcode.Ret)
           if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
             emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
@@ -294,12 +307,54 @@ public sealed class MachineEmitter {
         else
           emitter.EmitBlockInstruction(block, i, ref segmentRunEnd);
       }
+      if (starts is not null)
+        emitter.RecordBranchTail(function, index, starts, tails!);
       if (observeBlock is not null) {
         var end = asm.DefineLabel();
         asm.MarkLabel(end);
         observeBlock(block, start, end);
       }
     }
+    if (tails is not null)
+      asm.MergeBranchTails(tails);
+  }
+
+  private List<Assembler.BranchTail>? CreateBranchTails(X86MachineFunction function)
+    => !this._asm.EnableBranchTailMerge || function.AllInstructions.Any(instr =>
+      instr.Opcode == MOpcode.InlineAsm || instr.Operands.Any(operand => operand is MOperand.BlockOffset))
+      ? null : [];
+
+  private void RecordBranchTail(X86MachineFunction function, int index, List<int> starts,
+      List<Assembler.BranchTail> tails) {
+    var block = function.Blocks[index];
+    if (starts.Count == 0)
+      return;
+    var last = block.Instructions[^1];
+    var end = this._asm.Position;
+    var bodyEnd = end;
+    Label target;
+    var hasJump = last.Opcode == MOpcode.Jmp;
+    if (hasJump && last.Operands is [MOperand.LabelRef destination]) {
+      target = this._labels[destination.Name];
+      bodyEnd = starts[^1];
+      starts.RemoveAt(starts.Count - 1);
+    } else {
+      if (last.IsTerminator || index + 1 >= function.Blocks.Count)
+        return;
+      var next = function.Blocks[index + 1].Label;
+      if (!block.Successors.Contains(next))
+        return;
+      target = this._labels[next];
+    }
+
+    // Only the straight-line sequence after the last earlier control transfer may be shared.
+    for (var i = starts.Count - 1; i >= 0; --i)
+      if (block.Instructions[i].IsTerminator) {
+        starts.RemoveRange(0, i + 1);
+        break;
+      }
+    if (starts.Count > 0)
+      tails.Add(new([.. starts], bodyEnd, end, target, hasJump));
   }
 
   /// <summary>Maps a word in a negative ABI home to the register at that push position.</summary>

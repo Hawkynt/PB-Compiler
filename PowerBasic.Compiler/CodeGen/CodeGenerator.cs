@@ -258,6 +258,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // O0247/O0101: byte offsets survive a common image rebase but not independent post-link block
     // movement. Only the standalone SIZE image has its final target layout here.
     asm.EnableJumpTableCompression = standalone && this.Optimize && this.OptimizeSize;
+    asm.EnableBranchTailMerge = standalone && this.OptimizeSize && !this.OptimizeSpeed;
     var userMain = asm.DefineLabel("user_main");
     this._scratch = asm.DefineLabel("cg_scratch");
 
