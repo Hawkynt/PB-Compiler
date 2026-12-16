@@ -5,10 +5,12 @@ namespace PowerBasic.Compiler.Tests.Cli;
 
 [TestFixture]
 public sealed class FreeBsdPlatformTests {
-  [TestCase("freebsd-x86-32", 1, 3)]
-  [TestCase("freebsd-x64", 2, 62)]
-  public void Build_GivenFreeBsdPlatform_WhenPrinting_ThenNativeElfUsesFreeBsdAbi(
-      string platform, byte elfClass, ushort machine) {
+  [TestCase("freebsd-x86-32", 1, 3, 9)]
+  [TestCase("freebsd-x64", 2, 62, 9)]
+  [TestCase("netbsd-x86-32", 1, 3, 2)]
+  [TestCase("netbsd-x64", 2, 62, 2)]
+  public void Build_GivenBsdPlatform_WhenPrinting_ThenNativeElfUsesBsdAbi(
+      string platform, byte elfClass, ushort machine, byte osAbi) {
     var work = Directory.CreateTempSubdirectory("pbc-freebsd-");
     try {
       var source = Path.Combine(work.FullName, "PROG.BAS");
@@ -22,7 +24,7 @@ public sealed class FreeBsdPlatformTests {
       Assert.Multiple(() => {
         Assert.That(bytes[..4], Is.EqualTo("\u007fELF"u8.ToArray()));
         Assert.That(bytes[4], Is.EqualTo(elfClass));
-        Assert.That(bytes[7], Is.EqualTo(9), "ELFOSABI_FREEBSD");
+        Assert.That(bytes[7], Is.EqualTo(osAbi), "ELF OS ABI");
         Assert.That(BitConverter.ToUInt16(bytes, 18), Is.EqualTo(machine));
         Assert.That(BitConverter.ToUInt16(bytes, 16), Is.EqualTo(2));
         Assert.That(bytes.AsSpan().IndexOf(elfClass == 2
@@ -32,7 +34,8 @@ public sealed class FreeBsdPlatformTests {
           ? new byte[] { 0xB8, 1, 0, 0, 0, 0x0F, 0x05 }
           : new byte[] { 0xB8, 1, 0, 0, 0, 0xCD, 0x80 }), Is.GreaterThanOrEqualTo(0), "SYS_exit");
       });
-      if (!OperatingSystem.IsFreeBSD())
+      AssertSegments(bytes, elfClass == 2, osAbi == 2);
+      if (osAbi != 9 || !OperatingSystem.IsFreeBSD())
         return;
       using var process = Process.Start(new ProcessStartInfo(output) {
         RedirectStandardOutput = true, UseShellExecute = false,
@@ -45,9 +48,40 @@ public sealed class FreeBsdPlatformTests {
     }
   }
 
+  private static void AssertSegments(byte[] bytes, bool is64, bool netBsd) {
+    var header = is64 ? 64 : 52;
+    var size = is64 ? 56 : 32;
+    var count = BitConverter.ToUInt16(bytes, is64 ? 56 : 44);
+    Assert.That(count, Is.EqualTo(netBsd ? 3 : 2));
+    var loads = new List<uint>();
+    for (var i = 0; i < count; ++i) {
+      var at = header + size * i;
+      var type = BitConverter.ToUInt32(bytes, at);
+      var flags = BitConverter.ToUInt32(bytes, at + (is64 ? 4 : 24));
+      if (type == 1) {
+        loads.Add(flags);
+        var offset = is64 ? BitConverter.ToUInt64(bytes, at + 8) : BitConverter.ToUInt32(bytes, at + 4);
+        Assert.That(offset % 4096, Is.Zero, "PT_LOAD page alignment");
+      } else {
+        Assert.That(type, Is.EqualTo(4), "PT_NOTE");
+        var offset = checked((int)(is64 ? BitConverter.ToUInt64(bytes, at + 8) : BitConverter.ToUInt32(bytes, at + 4)));
+        Assert.Multiple(() => {
+          Assert.That(BitConverter.ToUInt32(bytes, offset), Is.EqualTo(7));
+          Assert.That(BitConverter.ToUInt32(bytes, offset + 4), Is.EqualTo(4));
+          Assert.That(BitConverter.ToUInt32(bytes, offset + 8), Is.EqualTo(1));
+          Assert.That(bytes.AsSpan(offset + 12, 8).ToArray(), Is.EqualTo("NetBSD\0\0"u8.ToArray()));
+          Assert.That(BitConverter.ToUInt32(bytes, offset + 20), Is.EqualTo(1000000000));
+        });
+      }
+    }
+    Assert.That(loads, Is.EqualTo(new uint[] { 5, 6 }), "RX text and RW data");
+  }
+
   [TestCase("freebsd-x86-32")]
   [TestCase("freebsd-x64")]
-  public void Build_GivenFreeBsdPlatform_WhenUnportedClockIsNeeded_ThenDecline(string platform) {
+  [TestCase("netbsd-x86-32")]
+  [TestCase("netbsd-x64")]
+  public void Build_GivenBsdPlatform_WhenUnportedClockIsNeeded_ThenDecline(string platform) {
     var work = Directory.CreateTempSubdirectory("pbc-freebsd-");
     try {
       var source = Path.Combine(work.FullName, "CLOCK.BAS");
