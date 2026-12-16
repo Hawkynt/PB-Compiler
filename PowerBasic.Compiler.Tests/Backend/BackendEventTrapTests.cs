@@ -372,12 +372,12 @@ public sealed class BackendEventTrapTests {
   [TestCase(true, 31, 0x8A00)]
   public void Execute_GivenModifiedFunctionKey_WhenPressed_ThenPredefinedHandlerRuns(bool optimize, int number, int key) {
     var source = $"""
-      ON KEY({{number}}) GOSUB Pressed
-      KEY({{number}}) ON
+      ON KEY({number}) GOSUB Pressed
+      KEY({number}) ON
       PRINT "finished"
       END
       Pressed:
-      KEY({{number}}) OFF
+      KEY({number}) OFF
       PRINT "pressed"
       RETURN
       """;
