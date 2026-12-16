@@ -94,7 +94,8 @@ public sealed class IrBackendModule {
         options.EnableFpLookupTables, options.RecoverIntegerArithmetic,
         options.PrepareParallelLoops && options.Target is (IrBackendTarget.C or IrBackendTarget.Llvm),
         portableRuntime: options.PortableRuntimeHeapBytes is not null,
-        gpuOffload: options.PrepareGpuOffload && options.Target is (IrBackendTarget.C or IrBackendTarget.Llvm));
+        gpuOffload: options.PrepareGpuOffload && options.Target is (IrBackendTarget.C or IrBackendTarget.Llvm),
+        optimizeForSize: options.OptimizeForSize);
     else if (options.Target is IrBackendTarget.X86_16 or IrBackendTarget.Mos6502)
       IrMiddleEndPipeline.RunNativeModule(module, options.Optimize, options.OptimizeForSpeed,
         options.OptimizeForSize, minimumIntegerStorageBits: 16,

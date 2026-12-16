@@ -301,6 +301,9 @@ public static class IrMiddleEndPipeline {
           Dce.Run(function);
         }
 
+    if (optimize && optimizeForSpeed && !optimizeForSize)
+      FormSuperblocks(module);
+
     // Whole-program dead code: a procedure nothing calls or takes the address of any more - inlined
     // into every caller, or only ever reached from code that is itself gone - is removed, and what it
     // alone kept alive with it. Only where the module owns every procedure's callers: a unit exports
@@ -345,7 +348,8 @@ public static class IrMiddleEndPipeline {
       bool parallelLoops = false,
       bool portableRuntime = false,
       Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
-      bool gpuOffload = false) {
+      bool gpuOffload = false,
+      bool optimizeForSize = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (optimize)
@@ -416,10 +420,21 @@ public static class IrMiddleEndPipeline {
         SimplifyCfg.Run(function);
         Dce.Run(function);
       }
+    if (optimizeForSpeed && !optimizeForSize)
+      FormSuperblocks(module);
     GlobalDce.Run(module, removeDeadStores: true);
     // The same final literal layout as native emission, not an emitter-local string optimization.
     LiteralPooling.Run(module);
     HotCodeDuplication.Run(module, optimizeForSpeed, optimizeForSize: false);
+  }
+
+  // This is a one-shot growth budget, not a member of the ordinary fixed-point pipeline.
+  private static void FormSuperblocks(IrModule module) {
+    foreach (var function in module.Functions)
+      if (!function.IsDeclaration && SuperblockFormation.RunForSpeed(function) > 0) {
+        SimplifyCfg.Run(function);
+        Dce.Run(function);
+      }
   }
 
   private static void CompleteSsaBoundary(IrModule module) {

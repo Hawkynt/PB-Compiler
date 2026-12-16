@@ -483,4 +483,34 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenSideEntries_WhenOptimizedForSpeed_ThenOutputMatchesFaithfulExecution(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 1 TO 3
+      20 IF I% = 2 THEN 50
+      30 A% = I% + 10
+      40 GOTO 60
+      50 A% = I% + 20
+      60 PRINT A%
+      70 NEXT I%
+      80 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var speed = new CodeGenerator(Bind(dialect, source)) { Optimize = true, OptimizeSpeed = true };
+    var baselineImage = baseline.EmitExecutable();
+    var speedImage = speed.EmitExecutable();
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(speed.Errors, Is.Empty);
+
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var speedRun = Cpu8086.Run(speedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(speedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "11", "22", "13" }));
+      Assert.That(speedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
 }
