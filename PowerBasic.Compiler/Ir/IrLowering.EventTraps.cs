@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Hir;
 using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Syntax.Ast;
 
 namespace PowerBasic.Compiler.Ir;
@@ -17,6 +18,9 @@ public sealed partial class IrLowering {
   private IrValue? _timerStart;
   private bool _eventPolling = true;
 
+  private bool CancelsEventTrap(OnEventStmt registration)
+    => registration.Target == "0" && this._model.EffectiveDialect.Family() == DialectFamily.Microsoft;
+
   private void SetupEventTraps(IReadOnlyList<HirStatement> body) {
     var registrations = AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray())
       .OfType<OnEventStmt>().ToArray();
@@ -28,9 +32,9 @@ public sealed partial class IrLowering {
       this._fn.HasErrorHandler = true;
     this.SetupIndexedEventTraps(registrations);
     foreach (var registration in registrations)
-      if (registration.EventKind == "TIMER" && registration.Index is not null)
+      if (registration.EventKind == "TIMER" && registration.Index is not null && !this.CancelsEventTrap(registration))
         this._timerTargets.TryAdd(registration.Target, this._timerTargets.Count + 1);
-    if (this._timerTargets.Count == 0)
+    if (!registrations.Any(r => r.EventKind == "TIMER" && r.Index is not null))
       return;
 
     this._timerTarget = this.NewEventSlot(IrType.I32, "timer.target", IrBuilder.ConstI32(0));
@@ -57,6 +61,11 @@ public sealed partial class IrLowering {
     var belowDay = this._b.Cmp(IrCmpPred.Folt, interval, IrBuilder.ConstFloat(IrType.F64, _SECONDS_PER_DAY));
     this.RaiseWhen(this._b.Xor(this._b.And(positive, belowDay), IrBuilder.ConstBool(true)), 5, "timer.interval");
     this._b.Store(IrBuilder.ConstI32(0), this._timerPending!);
+    if (this.CancelsEventTrap(registration)) {
+      this._b.Store(IrBuilder.ConstI32(0), this._timerTarget);
+      this._b.Store(IrBuilder.ConstI32(_EVENT_OFF), this._timerMode!);
+      return;
+    }
     this._b.Store(interval, this._timerInterval!);
     this._b.Store(IrBuilder.ConstI32(this._timerTargets[registration.Target]), this._timerTarget);
     this._b.Store(this.ReadEventClock(), this._timerStart!);
@@ -110,7 +119,7 @@ public sealed partial class IrLowering {
     this.PollUserTraps();
     this.PollPenTraps();
     this.PollStrigTraps();
-    if (this._timerTarget is null)
+    if (this._timerTarget is null || this._timerTargets.Count == 0)
       return;
 
     var check = this.NewBlock("timer.check");

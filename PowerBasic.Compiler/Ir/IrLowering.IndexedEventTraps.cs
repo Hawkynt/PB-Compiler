@@ -26,9 +26,9 @@ public sealed partial class IrLowering {
       int count, bool observeLevel, bool implicitIndex = false) {
     var targets = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
     foreach (var registration in registrations)
-      if (registration.EventKind == kind && (registration.Index is null) == implicitIndex)
+      if (registration.EventKind == kind && (registration.Index is null) == implicitIndex && !this.CancelsEventTrap(registration))
         targets.TryAdd(registration.Target, targets.Count + 1);
-    if (targets.Count == 0)
+    if (!registrations.Any(r => r.EventKind == kind && (r.Index is null) == implicitIndex))
       return null;
 
     var prefix = kind.ToLowerInvariant();
@@ -76,6 +76,11 @@ public sealed partial class IrLowering {
     if (traps is null || (registration.Index is null) != traps.ImplicitIndex)
       return;
     var key = registration.Index is { } expression ? this.EventIndex(traps, expression, false) : IrBuilder.ConstI32(1);
+    if (this.CancelsEventTrap(registration)) {
+      this._b.Store(IrBuilder.ConstI32(0), this.EventCell(traps.Target, key));
+      this.SetIndexedMode(traps, key, _EVENT_OFF);
+      return;
+    }
     this._b.Store(IrBuilder.ConstI32(traps.Targets[registration.Target]), this.EventCell(traps.Target, key));
     this._b.Store(IrBuilder.ConstI32(0), this.EventCell(traps.Pending, key));
     if (traps.Observed is { } observed)
@@ -133,6 +138,8 @@ public sealed partial class IrLowering {
   }
 
   private void DispatchPendingIndexedTrap(IndexedEventTraps traps) {
+    if (traps.Targets.Count == 0)
+      return;
     var scan = this.NewBlock(traps.Kind + ".scan");
     var inspect = this.NewBlock(traps.Kind + ".pending");
     var advance = this.NewBlock(traps.Kind + ".advance");
