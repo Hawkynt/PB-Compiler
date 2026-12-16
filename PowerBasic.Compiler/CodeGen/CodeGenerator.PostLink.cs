@@ -222,7 +222,7 @@ public sealed partial class CodeGenerator {
       if (bodyLength < 0 || bodyLength > end - start)
         return;
       staged.Add(new(
-        range.Procedure.Name,
+        Ir.IrLowering.IrNameOf(range.Procedure),
         index,
         (uint)start,
         (uint)(end - start),

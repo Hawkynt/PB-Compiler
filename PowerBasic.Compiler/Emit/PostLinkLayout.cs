@@ -253,12 +253,16 @@ public static class PostLinkLayoutPlanner {
 /// complete, remaps every linker-visible code offset, rebuilds layout-dependent terminal control flow,
 /// and then relaxes generated branches monotonically to the shortest valid 16-bit x86 spelling.
 /// </summary>
-public static class PostLinkLayoutRewriter {
+public static partial class PostLinkLayoutRewriter {
 
-  public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts) {
+  public static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts)
+    => RewriteCore(source, layouts, false, null);
+
+  private static PbuFile RewriteCore(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
+      bool clusterFunctions, Ir.Profiling.IrProfile? profile) {
     ArgumentNullException.ThrowIfNull(source);
     ArgumentNullException.ThrowIfNull(layouts);
-    if (layouts.Count == 0 || source.Fragments.Count == 0)
+    if ((!clusterFunctions && layouts.Count == 0) || source.Fragments.Count == 0)
       return source;
 
     var functionGroups = source.Fragments
@@ -278,7 +282,8 @@ public static class PostLinkLayoutRewriter {
       if (!order.SequenceEqual(region.Fragments.Select(fragment => fragment.BlockId)))
         requested.Add(region.Name, order);
     }
-    if (requested.Count == 0)
+    var orderedRegions = clusterFunctions ? PlanFunctionOrder(source, functionGroups, profile) : functionGroups;
+    if (requested.Count == 0 && orderedRegions.SequenceEqual(functionGroups))
       return source;
 
     var output = new List<byte>(source.Code.Length);
@@ -288,9 +293,11 @@ public static class PostLinkLayoutRewriter {
     var rewrittenRegions = new List<(uint Start, uint End)>();
     var oldCursor = 0u;
 
-    foreach (var region in functionGroups) {
-      if (oldCursor < region.Start)
-        CopyOpaque(source.Code, oldCursor, region.Start - oldCursor, output, map);
+    for (var index = 0; index < orderedRegions.Length; ++index) {
+      var region = orderedRegions[index];
+      var originalSlot = functionGroups[index];
+      if (oldCursor < originalSlot.Start)
+        CopyOpaque(source.Code, oldCursor, originalSlot.Start - oldCursor, output, map);
 
       if (!requested.TryGetValue(region.Name, out var order)) {
         var newStart = checked((uint)output.Count);
@@ -311,7 +318,7 @@ public static class PostLinkLayoutRewriter {
         generatedRelativeFixups.AddRange(built.RelativeFixups);
         rewrittenRegions.Add((region.Start, region.End));
       }
-      oldCursor = region.End;
+      oldCursor = originalSlot.End;
     }
     if (oldCursor < source.Code.Length)
       CopyOpaque(source.Code, oldCursor, checked((uint)source.Code.Length - oldCursor), output, map);
