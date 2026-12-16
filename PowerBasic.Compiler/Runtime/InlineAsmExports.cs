@@ -1,7 +1,7 @@
 namespace PowerBasic.Compiler.Runtime;
 
 /// <summary>
-/// The string-manager routines PowerBASIC documents as callable from inline assembly, and the
+/// The internal routines PowerBASIC documents as callable from inline assembly, and the
 /// canonical label each spelling denotes. <c>GetStrLoc</c> and <c>GET$LOC</c> are the same routine
 /// under the two names the manual uses for it.
 ///

@@ -149,6 +149,7 @@ public sealed partial class DosRuntime {
     // atomically with respect to a signal arriving from an interrupt.
     var userEvent = asm.DefineLabel();
     asm.MarkLabel("SetUevent");
+    asm.MarkLabel("rt_event_uevent_signal");
     asm.Mov(Mem.Word(userEvent).Cs(), (Imm)1);
     asm.Ret();
     asm.MarkLabel("rt_event_uevent_take");

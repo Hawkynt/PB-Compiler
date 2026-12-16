@@ -5300,6 +5300,14 @@ public sealed partial class IrLowering {
   }
 
   private void LowerCallStatement(HirDirectCall call) {
+    // A documented runtime SUB may be DECLAREd in BASIC as well as named by inline ASM.
+    // Do not intercept a user definition, an aliased import or a different signature.
+    if (call.Target is { IsExternal: true, IsFunction: false, Alias: null, Parameters.Count: 0 }
+        && call.Target.Name.Equals("SetUevent", StringComparison.OrdinalIgnoreCase)
+        && call.Arguments.Count == 0) {
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_event_uevent_signal", IrType.Void));
+      return;
+    }
     if (this._procMap is null || !this._procMap.TryGetValue(call.Target, out var callee))
       throw new IrLoweringException($"call to {call.Target.Name} outside the modelled subset");
     var result = this.EmitCall(callee, call);
