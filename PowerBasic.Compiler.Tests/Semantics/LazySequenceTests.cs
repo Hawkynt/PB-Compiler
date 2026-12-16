@@ -132,6 +132,39 @@ public sealed class LazySequenceTests {
     Assert.That(model.Errors.Any(e => e.Message.Contains("requires PowerBASIC 3.6")), Is.True);
   }
 
+  private const string _NESTED = """
+    FUNCTION Finite(BYVAL n AS INTEGER) AS INTEGER
+      FOR i% = 1 TO n
+        YIELD i%
+      NEXT
+    END FUNCTION
+    FUNCTION Twice(BYVAL n AS INTEGER) AS INTEGER
+      Twice = n * 2
+    END FUNCTION
+    FUNCTION Outer(BYVAL n AS INTEGER) AS INTEGER
+      FOR EACH x% IN TAKE(MAP(Finite(5), Twice), n)
+        YIELD x%
+      NEXT
+    END FUNCTION
+    FOR EACH x% IN Outer(3)
+      PRINT x%
+    NEXT
+    """;
+
+  [Test]
+  public void Bind_GivenYieldingPipeline_WhenBound_ThenAdapterPersistsInOuterEnumerator() {
+    var model = Bind(_NESTED);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    Assert.That(model.Udts["Outer"].FindField("$fe1")?.Type, Is.InstanceOf<UdtType>());
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  [Category("Slow")]
+  public void Execute_GivenYieldingPipeline_WhenResumed_ThenContinuesWithoutRestart(bool optimize) {
+    Assert.That(Run(_NESTED, optimize), Is.EqualTo(" 2\n 4\n 6\n"));
+  }
+
   [Test]
   public void Bind_GivenInvalidCallback_WhenMapped_ThenDiagnostic() {
     var model = Bind(_SOURCE + "DIM e = MAP(Numbers(), AppendDigit)\n");
