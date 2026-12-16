@@ -183,6 +183,9 @@ public static class IrMiddleEndPipeline {
       bool legalizeQwords = false) {
     ArgumentNullException.ThrowIfNull(module);
 
+    if (optimize)
+      DeadFieldElimination.Run(module);
+
     // The target-neutral IR can carry operations wider than the scalar machine. The DOS target
     // may use its packed kernels; otherwise legalize them before any scalar-only analysis.
     if (!IrExtendedLegalization.TryRun(module, out _, packedVectorBytes)) {
@@ -322,6 +325,9 @@ public static class IrMiddleEndPipeline {
       bool parallelLoops = false,
       bool portableRuntime = false) {
     ArgumentNullException.ThrowIfNull(module);
+
+    if (optimize)
+      DeadFieldElimination.Run(module);
 
     if (IrExtendedTypes.Find(module) is not null) {
       // LLVM can consume these values directly. Do not feed them to the scalar-only late sweeps.

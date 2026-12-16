@@ -190,6 +190,7 @@ public sealed partial class IrLowering {
     // block's contents visible through it, which prints a stale number rather than faulting.
     foreach (var symbol in ArraysPassedToProcedures(model))
       escapes.Add(symbol);
+    PrepareRecordLayouts(model, module, escapes);
     var main = new IrFunction("main", IrType.Void);
     module.AddFunction(main);
     try {
@@ -971,6 +972,7 @@ public sealed partial class IrLowering {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(MapType(symbol.Type)) { Name = symbol.Name });
     }
     alloca.IsSourceVariable = true;
+    this.RegisterRecordStorage(symbol, alloca);
     this._addr[symbol] = alloca;
     return alloca;
   }
@@ -1117,6 +1119,7 @@ public sealed partial class IrLowering {
       name = $"{name}.{++suffix}";
     var global = this._module.AddGlobal(new IrGlobalVariable(name, valueType) { Count = count });
     this._sharedStorage[symbol] = global;
+    this.RegisterRecordStorage(symbol, global);
     return global;
   }
 
@@ -1278,7 +1281,11 @@ public sealed partial class IrLowering {
     if (arr.Element is StringType)
       return (this._b.Gep(basePtr, flat, IrType.Ptr), arr.Element);   // ptr-element stride is target-dependent: typed GEP
     var byteOffset = this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size));
-    return (this._b.Gep(basePtr, byteOffset), arr.Element);
+    var address = this._b.Gep(basePtr, byteOffset);
+    if (access.CheckBounds && this._module is { } module
+        && module.RecordStorage.ContainsKey(basePtr))
+      module.CheckedRecordElements.Add(address);
+    return (address, arr.Element);
   }
 
   // A dynamic array is a runtime-allocated buffer plus a bound descriptor: the data

@@ -408,6 +408,12 @@ public sealed class Binder {
           if (t.IsReadonly)
             this._readonlyTypes.Add(t.Name);
           this.DefineUdt(t.Name, fields, isUnion: false, t.Position, t.Alignment, t.ExplicitSize);
+          if (t.Alignment == 0 && t.ExplicitSize is null && t.Members.Count == 0
+              && t.TypeParameters.Count == 0 && !t.IsReadonly && t.Fields.All(f => f.ExplicitOffset is null
+                && f.BitWidth == 0 && f.ArrayBounds is null)
+              && this._model.Udts.TryGetValue(t.Name, out var layout)
+              && layout.Fields.Count > 0 && layout.Fields.All(f => f.Type is ScalarType))
+            this._model.CompactableRecordTypes.Add(t.Name);
           this.DefineTypeMembers(t, backing.ToDictionary(b => b.Prop, b => b, StringComparer.OrdinalIgnoreCase));
           break;
         }

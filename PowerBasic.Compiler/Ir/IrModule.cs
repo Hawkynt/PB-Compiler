@@ -93,6 +93,12 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   public IReadOnlyList<IrFunction> Functions => this._functions;
   public IReadOnlyList<IrGlobalVariable> Globals => this._globals;
 
+  // Lowering-only provenance for O0163. The early middle end consumes this before any cloning,
+  // scalar replacement or address canonicalization can hide the original record layout.
+  internal HashSet<string> CompactableRecordTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
+  internal Dictionary<IrValue, (Semantics.UdtType Layout, bool IsArray)> RecordStorage { get; } = new();
+  internal HashSet<IrGep> CheckedRecordElements { get; } = [];
+
   private readonly Dictionary<string, string> _procedureLoweringDeclines = new(StringComparer.OrdinalIgnoreCase);
 
   /// <summary>
