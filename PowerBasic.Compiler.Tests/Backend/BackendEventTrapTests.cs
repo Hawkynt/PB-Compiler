@@ -640,4 +640,40 @@ public sealed class BackendEventTrapTests {
     Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
       .Select(line => line.Trim()), Is.EqualTo(new[] { "second", "finished" }));
   }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenDeclaredSetUevent_WhenCalled_ThenHandlerRuns(bool optimize) {
+    const string source = """
+      DECLARE SUB SetUevent()
+      ON UEVENT GOSUB Received
+      UEVENT ON
+      CALL SetUevent
+      PRINT "finished"
+      END
+      Received:
+      PRINT "received"
+      RETURN
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "received", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenSourceDefinedSetUevent_WhenCalled_ThenSourceBodyRuns(bool optimize) {
+    const string source = """
+      DECLARE SUB SetUevent()
+      CALL SetUevent
+      PRINT "finished"
+      END
+      SUB SetUevent
+        PRINT "user-defined"
+      END SUB
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "user-defined", "finished" }));
+  }
 }
