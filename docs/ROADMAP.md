@@ -253,9 +253,9 @@ floor under how many they accept - they are this section's to-do list.
   what each program's DOS build prints; every program is also checked against genuine PBC 3.50.
   What a flat machine makes of each DOS idiom is tabled in `docs/BACKENDS.md`. Issue #603 adds
   virtual segment-register moves and explicit numeric segment overrides, native `FILES`, and
-  hosted `CHAIN`/`RUN` and `SHELL`/`EXECUTE`, and virtual string-manager word handles and live
-  character addresses (`CALL GetStrLoc`). Still open: other segmented addressing forms, native C64
-  program replacement and full idiom/differential verification of these changes.
+  native `CHAIN`/`RUN` with COMMON handoff, hosted `SHELL`/`EXECUTE` (trappable error 5 on the C64),
+  and virtual string-manager word handles and live character addresses (`CALL GetStrLoc`). Other
+  segmented addressing forms and full idiom/differential verification remain separate work.
 - **The differential battery on the flat targets.** `tests/diff/**/*.BAS` compiled for x86-32, x64
   and the 6502 against the DOS build: what is left besides the declines above is the 6502's 46 KB -
   a program the hosted targets run can be too big for a C64, and VIRTUAL arrays of 200 KB are.
