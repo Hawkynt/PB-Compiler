@@ -11,6 +11,9 @@ public readonly record struct PostLinkEdgeId(PostLinkBlockId Source, PostLinkBlo
 /// <summary>Stable identity of a linker-visible procedure, including its owning unit.</summary>
 public readonly record struct PostLinkFunctionId(string Unit, string Function);
 
+/// <summary>A return edge attributed to one internal relative CALL in its caller block.</summary>
+public readonly record struct PostLinkReturnId(PostLinkBlockId Exit, PostLinkBlockId Caller, int CallOrdinal);
+
 /// <summary>One sampled instruction pointer in the linked code image.</summary>
 public readonly record struct PostLinkIpSample(uint Offset, ulong Count = 1);
 
@@ -62,6 +65,16 @@ public sealed class PostLinkProfile {
   private readonly Dictionary<(PostLinkFunctionId, PostLinkFunctionId), ulong> _temporalAffinity = [];
   private readonly Dictionary<(PostLinkFunctionId, PostLinkFunctionId), ulong> _callAffinity = [];
   private readonly Dictionary<PostLinkEdgeId, ulong> _calls = [];
+
+  private readonly Dictionary<PostLinkReturnId, ulong> _returns = [];
+
+  public IReadOnlyDictionary<PostLinkReturnId, ulong> ReturnCounts => this._returns;
+
+  public void AddReturnCount(PostLinkBlockId exit, PostLinkBlockId caller, int callOrdinal, ulong count) {
+    ArgumentOutOfRangeException.ThrowIfNegative(callOrdinal);
+    var edge = new PostLinkReturnId(exit, caller, callOrdinal);
+    this._returns[edge] = SaturatingAdd(this._returns.GetValueOrDefault(edge), count);
+  }
 
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;

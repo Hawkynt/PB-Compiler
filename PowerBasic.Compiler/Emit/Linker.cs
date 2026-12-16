@@ -150,6 +150,8 @@ public sealed class Linker {
             placed = PostLinkLayoutRewriter.RewriteFunctions(placed, profile);
             // O0386 then interleaves hot caller/callee paths inside contiguous procedure runs.
             placed = PostLinkLayoutRewriter.RewriteCallPaths(placed, profile);
+            // O0387 places observed return continuations after their callee exits.
+            placed = ReturnContinuationClustering.Run(placed, profile);
           }
           laidOut.Add(placed);
         }
