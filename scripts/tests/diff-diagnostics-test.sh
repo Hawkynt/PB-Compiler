@@ -6,7 +6,7 @@ testRoot=$(mktemp -d)
 trap 'rm -rf -- "$testRoot"' EXIT
 sandbox="$testRoot/repo with spaces"
 mkdir -p "$sandbox/scripts/lib" "$sandbox/tests/diff" "$testRoot/bin" "$testRoot/oracle"
-for script in scripts/run-diff-tests.sh scripts/lib/dosbox.sh scripts/lib/diff-diagnostics.sh; do
+for script in scripts/run-diff-tests.sh scripts/lib/dosbox.sh scripts/lib/diff-diagnostics.sh scripts/lib/diff-sidecar.sh; do
   tr -d '\r' < "$repoRoot/$script" > "$sandbox/$script"
 done
 . "$sandbox/scripts/lib/diff-diagnostics.sh"
