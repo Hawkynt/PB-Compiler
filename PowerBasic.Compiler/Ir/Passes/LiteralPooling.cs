@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -6,20 +8,30 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </summary>
 public static class LiteralPooling {
 
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, false);
+
+  public static int Run(IrModule module, bool placeHotLiterals) {
     ArgumentNullException.ThrowIfNull(module);
-    if (module.Functions.Any(function => function.HasInlineAsm))
+    var opaque = module.Functions.Any(function => function.HasInlineAsm);
+    if (!placeHotLiterals || opaque)
+      foreach (var global in module.Globals)
+        global.HotLiteralRegion = null;
+    if (opaque)
       return 0;
 
     var literals = module.Globals.Where(IsCandidate)
       .OrderByDescending(global => global.Bytes!.Length)
       .ThenBy(global => global.Name, StringComparer.Ordinal)
       .ToArray();
+    // O0394: a pool never spans two placement regions, so each one keeps its own island.
+    if (placeHotLiterals)
+      LiteralPoolPlacement.Classify(literals);
     var pools = new List<LiteralPool>();
     foreach (var literal in literals) {
-      var host = pools.FirstOrDefault(pool => pool.Bytes.AsSpan().IndexOf(literal.Bytes!) >= 0);
+      var host = pools.FirstOrDefault(pool => pool.Region == literal.HotLiteralRegion
+        && pool.Bytes.AsSpan().IndexOf(literal.Bytes!) >= 0);
       if (host is null)
-        pools.Add(new(literal.Bytes!, [literal]));
+        pools.Add(new(literal.Bytes!, [literal], literal.HotLiteralRegion));
       else
         host.Members.Add(literal);
     }
@@ -43,6 +55,8 @@ public static class LiteralPooling {
     var existingFirst = true;
     for (var i = 0; i < hosts.Count; ++i) {
       var host = hosts[i];
+      if (host.Region != current.Region)
+        continue;
       var saving = GetSaving(host.Bytes, current.Bytes, out var hostFirst);
       if (saving <= bestSaving)
         continue;
@@ -67,7 +81,7 @@ public static class LiteralPooling {
     }
     best.Members.AddRange(current.Members);
     hosts.RemoveAt(bestIndex);
-    merged = new(bytes, best.Members);
+    merged = new(bytes, best.Members, best.Region);
     return true;
   }
 
@@ -103,6 +117,7 @@ public static class LiteralPooling {
       Bytes = pool.Bytes,
       Count = pool.Bytes.Length,
       IsZeroInitialized = false,
+      HotLiteralRegion = pool.Region,
     };
 
     foreach (var literal in pool.Members) {
@@ -122,7 +137,7 @@ public static class LiteralPooling {
     return pool.Members.Count - 1;
   }
 
-  private sealed record LiteralPool(byte[] Bytes, List<IrGlobalVariable> Members);
+  private sealed record LiteralPool(byte[] Bytes, List<IrGlobalVariable> Members, LiteralPoolRegion? Region);
 
   private static bool IsCandidate(IrGlobalVariable global) {
     if (!global.Name.StartsWith(".str", StringComparison.Ordinal)

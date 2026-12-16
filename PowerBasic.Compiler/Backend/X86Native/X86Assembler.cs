@@ -87,6 +87,14 @@ public sealed class X86Assembler(X86Machine machine) {
     this._data.AddRange(bytes.ToArray());
   }
 
+  /// <summary>Read-only literal bytes after a non-fallthrough text block.</summary>
+  internal void TextBytes(X86Label label, ReadOnlySpan<byte> bytes) {
+    while (this._text.Count % 16 != 0)
+      this._text.Add(0);
+    this.Bind(label);
+    this._text.AddRange(bytes.ToArray());
+  }
+
   /// <summary>An address-sized word of data holding <paramref name="target"/>'s address.</summary>
   public void DataAddress(X86Label label, X86Label target) {
     var bytes = this.Machine.Word().Bytes();

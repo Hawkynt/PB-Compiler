@@ -290,7 +290,8 @@ public sealed partial class CodeGenerator {
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
       packVideoStores: model.PackVideoStores,
-      legalizeQwords: true);
+      legalizeQwords: true,
+      placeHotLiterals: module.OwnsProcedureAbi && LiteralPoolPlacement.CanPlace(module));
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the
@@ -674,7 +675,7 @@ public sealed partial class CodeGenerator {
         asm.Jmp(this._rt.Exit);
       }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm,
       observeBlock: this.SampleObserver(this._backendModule?.FindFunction("main")),
-      deferShutdown: this.ShutdownFragmentSink);
+      deferShutdown: this.ShutdownFragmentSink, afterBlock: this.HotLiteralPoolsAfter(machine));
     this._backendEmittedNames.Add("main");
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
@@ -1347,7 +1348,7 @@ public sealed partial class CodeGenerator {
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
       emitInlineAsm: this.EmitRoutedInlineAsm,
       observeBlock: this.SampleObserver(this._backendModule?.FindFunction(IrLowering.IrNameOf(proc))),
-      deferShutdown: this.ShutdownFragmentSink);
+      deferShutdown: this.ShutdownFragmentSink, afterBlock: this.HotLiteralPoolsAfter(machine));
     if (this._allowExternalCalls || this._isUnit) {
       // The final machine block can contain its own anonymous table labels. Record the actual end,
       // before emitting any generated helpers, rather than treating those data labels as boundaries.

@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Runtime.Portable;
 using static PowerBasic.Compiler.Backend.Mos6502.M6502Op;
 using Zp = PowerBasic.Compiler.Backend.Mos6502.Mos6502ZeroPage;
@@ -31,6 +32,7 @@ public static partial class Mos6502Compiler {
         this.PreserveHandler(save: true);
         foreach (var block in function.Blocks)
           this._blocks.Add(block, this._asm.NewLabel($"{function.Name}.{block.Label}"));
+        var pools = LiteralPoolPlacement.ForFunction(function, module._globals.Keys);
         for (var i = 0; i < function.Blocks.Count; ++i) {
           var block = function.Blocks[i];
           this._next = i + 1 < function.Blocks.Count ? function.Blocks[i + 1] : null;
@@ -51,6 +53,12 @@ public static partial class Mos6502Compiler {
             }
             this.Lower(block, instruction);
           }
+          if (pools.TryGetValue(block, out var literals))
+            foreach (var literal in literals) {
+              this._asm.Bind(module._globals[literal]);
+              this._asm.Bytes(literal.Bytes!);
+              module._placedLiterals.Add(literal);
+            }
         }
       }
 

@@ -156,6 +156,7 @@ public sealed class IrBasicWriterCensusTests {
   /// was written in, 95 with the TYPE-variable render fixed - and then back to 94 when an
   /// optimization-battery scenario using MIN%/MAX% was added, which is why this is a set now.
   /// O0303 adds PRTUSING once constant USING fields become ordinary literal prints.
+  /// O0394 adds LITHOT, its hot-loop literal placement oracle fixture.
   ///
   /// Add a name when a program starts re-binding. Removing one is a regression and needs a reason.
   /// </summary>
@@ -266,6 +267,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/HELLO.BAS",
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
+    "pb36/LITHOT.BAS",  // O0394 hot-loop literal placement oracle fixture
     "pb36/LITPOOL.BAS", // O0011 literal overlap oracle fixture rebinds under pb35
     "pb36/NARROW.BAS",
     "pb36/O0090.BAS",

@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Backend.X86Native;
 
@@ -33,6 +34,8 @@ public static partial class X86NativeCompiler {
         foreach (var block in function.Blocks)
           this._blocks.Add(block, this._asm.NewLabel($"{function.Name}.{block.Label}"));
         var order = module.OrderFor(function);
+        // O0394 islands must follow blocks that cannot fall through in the emitted block order.
+        var pools = LiteralPoolPlacement.ForFunction(function, order, module._globals.Keys);
         for (var i = 0; i < order.Count; ++i) {
           var block = order[i];
           this._next = i + 1 < order.Count ? order[i + 1] : null;
@@ -46,6 +49,9 @@ public static partial class X86NativeCompiler {
             this.Lower(block, instructions[j]);
           }
           module.Ranges?.Add(block, (start, this._asm.Text.Count));
+          if (pools.TryGetValue(block, out var literals))
+            foreach (var literal in literals)
+              this._asm.TextBytes(module._globals[literal], literal.Bytes!);
         }
       }
 

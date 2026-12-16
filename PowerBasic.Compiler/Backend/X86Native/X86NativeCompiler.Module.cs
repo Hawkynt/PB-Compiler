@@ -103,6 +103,8 @@ public static partial class X86NativeCompiler {
       this._asm.JumpIndirect(X86Mem.At(this._faultNext));
 
       foreach (var (global, label) in this._globals) {
+        if (this._asm.Labels.ContainsKey(label))
+          continue; // already placed after a non-fallthrough code block
         var size = this.SizeOf(global.ValueType) * global.Count;
         if (global.Bytes is null && global.FloatingValues is null) {
           this._asm.Reserve(label, Math.Max(size, 1), 16);

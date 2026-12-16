@@ -156,10 +156,11 @@ public sealed class MachineEmitter {
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
-      Action<MBlock, Label, Label>? observeBlock = null, Action<Action>? deferShutdown = null)
+      Action<MBlock, Label, Label>? observeBlock = null, Action<Action>? deferShutdown = null,
+      Action<MBlock>? afterBlock = null)
     => EmitProfiledFunction(asm, function, allocation, paramOffsets, paramBytes, null,
       resolveCallee, resolveData, onReturn, alignLoops, allowFrameElision, registerSpills, emitInlineAsm,
-      observeBlock, deferShutdown);
+      observeBlock, deferShutdown, afterBlock);
 
   internal static void EmitProfiledFunction(Assembler asm, X86MachineFunction function,
       IReadOnlyDictionary<int, Reg> allocation, int[] paramOffsets, int paramBytes, Ir.IrFunction? source,
@@ -167,7 +168,8 @@ public sealed class MachineEmitter {
       Action<Assembler>? onReturn = null, bool alignLoops = false, bool allowFrameElision = false,
       IReadOnlyList<Asm.Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
-      Action<MBlock, Label, Label>? observeBlock = null, Action<Action>? deferShutdown = null) {
+      Action<MBlock, Label, Label>? observeBlock = null, Action<Action>? deferShutdown = null,
+      Action<MBlock>? afterBlock = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // The ABI's push order is also the inverse of its negative home offsets: [BP-2] is the first
@@ -309,6 +311,8 @@ public sealed class MachineEmitter {
           asm.MarkLabel(end);
           observeBlock(block, start, end);
         }
+        // O0394 pools follow only blocks that cannot fall through, outside the observed block range.
+        afterBlock?.Invoke(block);
       }
 
       if (cold.Contains(block))

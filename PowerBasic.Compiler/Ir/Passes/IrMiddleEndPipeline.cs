@@ -171,7 +171,7 @@ public static class IrMiddleEndPipeline {
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
       bool packVideoStores = true,
-      bool legalizeQwords = false) {
+      bool legalizeQwords = false, bool placeHotLiterals = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     // The target-neutral IR can carry operations wider than the scalar machine. The DOS target
@@ -272,7 +272,7 @@ public static class IrMiddleEndPipeline {
     // Final layout follows every literal-producing fold. Earlier string transforms deliberately
     // operate on whole literal globals; consumers now receive ordinary pointer/length slices.
     if (optimize) {
-      LiteralPooling.Run(module);
+      LiteralPooling.Run(module, placeHotLiterals && !optimizeForSize);
       // Keep the hardware write as a non-discardable runtime call throughout
       // ordinary IR optimization. Only immediately before native selection do
       // we form the segmented byte store, preserving its original observation.
@@ -300,7 +300,7 @@ public static class IrMiddleEndPipeline {
       bool enableFpLookupTables = false,
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
-      bool portableRuntime = false) {
+      bool portableRuntime = false, bool placeHotLiterals = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (IrExtendedTypes.Find(module) is not null) {
@@ -350,7 +350,7 @@ public static class IrMiddleEndPipeline {
       }
     GlobalDce.Run(module, removeDeadStores: true);
     // The same final literal layout as native emission, not an emitter-local string optimization.
-    LiteralPooling.Run(module);
+    LiteralPooling.Run(module, placeHotLiterals);
   }
 
   private static void CompleteSsaBoundary(IrModule module) {

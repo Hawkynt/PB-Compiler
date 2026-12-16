@@ -233,7 +233,8 @@ public sealed partial class CodeGenerator {
       generated.StackLayout.ParameterOffsets, cleanupBytes, this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: generated.ElideFrame,
       registerSpills: [.. generated.StackLayout.Spills], emitInlineAsm: this.EmitRoutedInlineAsm,
-      observeBlock: this.SampleObserver(generated.Ir), deferShutdown: this.ShutdownFragmentSink);
+      observeBlock: this.SampleObserver(generated.Ir), deferShutdown: this.ShutdownFragmentSink,
+      afterBlock: this.HotLiteralPoolsAfter(generated.MachineProduct));
     this._backendEmittedNames.Add(generated.Ir.Name);
   }
 

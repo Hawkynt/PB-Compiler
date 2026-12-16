@@ -21,7 +21,8 @@ public static class X86ProductionEmitter {
       IReadOnlyList<Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
       Action<MBlock, Label, Label>? observeBlock = null,
-      Action<Action>? deferShutdown = null) {
+      Action<Action>? deferShutdown = null,
+      Action<MBlock>? afterBlock = null) {
     ArgumentNullException.ThrowIfNull(assembler);
     ArgumentNullException.ThrowIfNull(function);
     if (deferShutdown is not null && (function.Source.HasInlineAsm || function.Source.HasErrorHandler
@@ -43,6 +44,7 @@ public static class X86ProductionEmitter {
       registerSpills,
       emitInlineAsm,
       observeBlock,
-      deferShutdown);
+      deferShutdown,
+      afterBlock);
   }
 }
