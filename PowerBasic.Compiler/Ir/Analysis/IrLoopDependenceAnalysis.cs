@@ -82,7 +82,7 @@ public static class IrLoopDependenceAnalysis {
   private const int _MAX_AFFINE_DEPTH = 16;
 
   private readonly record struct Affine(long Stride, long Constant);
-  private readonly record struct AffineAddress(IrValue Root, long Stride, long Constant, int Bytes);
+  internal readonly record struct AffineAddress(IrValue Root, long Stride, long Constant, int Bytes);
 
   /// <summary>
   /// Analyzes the counted loop headed by <paramref name="header"/>. Returns null when the header is not
@@ -268,7 +268,7 @@ public static class IrLoopDependenceAnalysis {
     return false;
   }
 
-  private static bool TryInduction(CountedLoop loop, out long start, out long step) {
+  internal static bool TryInduction(CountedLoop loop, out long start, out long step) {
     start = step = 0;
     if (!loop.Counter.Type.IsInteger || !loop.Counter.Type.Signed)
       return false;
@@ -287,7 +287,7 @@ public static class IrLoopDependenceAnalysis {
     return Fits(values, loop.Counter.Type, loop.Trips);
   }
 
-  private static bool TryAddress(CountedLoop loop, IrLoopMemoryAccess access, long start, long step,
+  internal static bool TryAddress(CountedLoop loop, IrLoopMemoryAccess access, long start, long step,
       out AffineAddress address) {
     address = default;
     if (IrAliasAnalysis.StorageBytes(access.AccessType) is not { } bytes || bytes <= 0)

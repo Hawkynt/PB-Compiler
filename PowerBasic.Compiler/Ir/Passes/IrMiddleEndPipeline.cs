@@ -235,6 +235,10 @@ public static class IrMiddleEndPipeline {
       if (optimizeForSpeed)
         foreach (var function in module.Functions)
           FsmPackedClassification.Run(function);
+      // Forward distance-one loads while their original counter-indexed addresses are still visible.
+      foreach (var function in module.Functions)
+        if (!function.IsDeclaration && OverlappingLoadCombining.Run(function) > 0)
+          Dce.Run(function);
       // stepped addresses are what this target's addressing modes want; after R4, which matches the
       // counter-indexed loop they replace
       foreach (var function in module.Functions)
