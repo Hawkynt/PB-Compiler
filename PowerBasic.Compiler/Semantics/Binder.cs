@@ -561,10 +561,13 @@ public sealed partial class Binder {
   /// Module-level declarations remain global inside control-flow blocks. In particular,
   /// a nested union pattern hoists a payload DIM into its enclosing arm, not to the
   /// compilation unit. Register it before pass 2 can implicitly type the binding.
+  /// A WITH ARENA region's DIM ARENA arrays are scoped to the region and bound by BindArena.
   /// </summary>
   private void DeclareNestedModuleVariables(Statement statement) {
     foreach (var block in ChildBlocks(statement))
       foreach (var child in block) {
+        if (child is DimStmt { Class: ArrayClass.Arena })
+          continue;
         if (child is DimStmt dim)
           this.DeclareModuleVariables(dim);
         else
