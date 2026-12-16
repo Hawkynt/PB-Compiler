@@ -276,6 +276,7 @@ public sealed partial class DosRuntime {
     ("packed16", this.EmitPacked16),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),
+    ("strreuse", this.EmitStringReuseProcedures),
     ("strviews", this.EmitStringViewProcedures),
     ("binary_strings", this.EmitBinaryStringProcedures),
     ("strings2", this.EmitString2Procedures),

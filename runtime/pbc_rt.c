@@ -270,6 +270,28 @@ int32_t rt_rnd_range(int32_t lower, int32_t upper) {
   return lower + (int32_t)(rt_rnd_next() * span);
 }
 
+void rt_str_refill(void *s, int32_t code) {
+  if (s) {
+    pb_str *x = rt_of(s);
+    memset(x->data, (unsigned char)code, (size_t)x->len);
+  }
+}
+
+void *rt_str_reuse_fill(void *s, int32_t n, int32_t code) {
+  if (n <= 0) return s;
+  if (!s || rt_of(s)->len < n) {
+    /* The private handle never aliases other strings: keep descriptor and bytes in one allocation. */
+    rt_str_free(s);
+    pb_str *fresh = (pb_str *)rt_xalloc(sizeof *fresh + (size_t)n + 1);
+    fresh->len = n;
+    fresh->data = (char *)(fresh + 1);
+    fresh->data[n] = '\0';
+    s = fresh;
+  }
+  memset(rt_of(s)->data, (unsigned char)code, (size_t)n);
+  return s;
+}
+
 void *rt_str_chr(int32_t code) {
   char c = (char)(unsigned char)code;
   return rt_make(&c, 1);
@@ -426,6 +448,32 @@ static void *rt_str_int(long long v) {
   char b[32];
   snprintf(b, sizeof b, "%lld", v);
   return rt_str_num(b);
+}
+
+/* Private capacity-bearing STR$ handle; pb_str remains its initial member. */
+typedef struct { pb_str value; int32_t capacity; char bytes[]; } rt_reuse_number;
+
+void *rt_str_reuse_prefix_i32(void *old, int32_t v, void *prefix, int32_t length) {
+  char text[32];
+  int32_t digits = (int32_t)snprintf(text, sizeof text, "% lld", (long long)v);
+  int32_t n = length + digits;
+  rt_reuse_number *s = (rt_reuse_number *)old;
+  if (!s || n > s->capacity) {
+    /* rt_str_free releases the descriptor allocation; inline storage releases its bytes too. */
+    free(s);
+    s = (rt_reuse_number *)rt_xalloc(sizeof *s + (size_t)n + 1);
+    s->value.data = s->bytes;
+    s->capacity = n;
+  }
+  s->value.len = n;
+  if (length)
+    memcpy(s->value.data, prefix, (size_t)length);
+  memcpy(s->value.data + length, text, (size_t)digits + 1);
+  return &s->value;
+}
+
+void *rt_str_reuse_i32(void *old, int32_t v) {
+  return rt_str_reuse_prefix_i32(old, v, NULL, 0);
 }
 
 void *rt_str_from_i8(int8_t v) { return rt_str_int(v); }

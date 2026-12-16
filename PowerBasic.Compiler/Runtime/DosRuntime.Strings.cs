@@ -1380,6 +1380,79 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
+  private void EmitStringReuseProcedures(Assembler asm) {
+    this.EmitReuseFill(asm);
+    this.EmitReuseIntegerString(asm);
+  }
+
+  private void EmitReuseFill(Assembler asm) {
+    asm.MarkLabel("rt_str_refill");
+    var refillDone = asm.DefineLabel();
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(refillDone);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DI);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.Mov(Reg.CX, this.Descriptor(Reg.BX, 2));
+    asm.Mov(Reg.AL, Reg.DL);
+    asm.Rep();
+    asm.Stosb();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
+    asm.MarkLabel(refillDone);
+    asm.Ret();
+
+    // The descriptor records capacity; only the private prefix view sees logical length.
+    asm.MarkLabel("rt_str_reuse_fill");
+    var reuseDone = asm.DefineLabel();
+    var grow = asm.DefineLabel();
+    var reuse = asm.DefineLabel();
+    asm.Test(Reg.CX, Reg.CX);
+    asm.Jle(reuseDone);
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(grow);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Cmp(Reg.CX, this.Descriptor(Reg.BX, 2));
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.BX);
+    asm.Jbe(reuse);
+    asm.Call(this.StrFree);
+    asm.MarkLabel(grow);
+    asm.Call(this.StrFill);
+    asm.Ret();
+    asm.MarkLabel(reuse);
+    asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DI);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.Mov(Reg.AL, Reg.DL);
+    asm.Rep();
+    asm.Stosb();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
+    asm.Pop(Reg.AX);
+    asm.MarkLabel(reuseDone);
+    asm.Ret();
+  }
+
   private void EmitRepeat(Assembler asm) {
     this.Repeat = asm.MarkLabel("rt_repeat");
     var go = asm.DefineLabel();
@@ -1877,6 +1950,74 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.SI);
     asm.Pop(Reg.DX);
     asm.Pop(Reg.CX);
+    asm.Ret();
+  }
+
+  /// <summary>Formats into private storage whose block header retains physical capacity.</summary>
+  private void EmitReuseIntegerString(Assembler asm) {
+    var format = asm.DefineLabel();
+    var grow = asm.DefineLabel();
+    var copy = asm.DefineLabel();
+    asm.MarkLabel("rt_str_reuse_i32");
+    asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), (Imm)0);
+    asm.Jmp(format);
+    // SI=literal bytes, DI=bounded literal length. Seed capture before formatting the number.
+    asm.MarkLabel("rt_str_reuse_prefix_i32");
+    asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), Reg.DI);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.SI);
+    asm.Push(Reg.DI);
+    asm.Push(Reg.ES);
+    asm.Push(Reg.DS);
+    asm.Pop(Reg.ES);
+    asm.Mov(Reg.CX, Reg.DI);
+    asm.Mov(Reg.DI, Imm.OffsetOf(asm.Lbl("rt_capbuf")));
+    asm.Rep();
+    asm.Movsb();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.SI);
+    asm.Pop(Reg.CX);
+    asm.MarkLabel(format);
+    asm.Push(Reg.AX);
+    asm.Mov(Reg.AX, Reg.BX);
+    asm.Mov(Reg.DX, Reg.CX);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)1);
+    asm.Call(this.PrintInt32);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)0);
+    asm.Pop(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.SI);
+    asm.Push(Reg.DI);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_caplen")));
+    asm.Dec(Reg.CX);
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(grow);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.Cmp(Reg.CX, Mem.Word(Reg.DI, -2).Es());
+    asm.Jbe(copy);
+    asm.Call(this.StrFree);
+    asm.MarkLabel(grow);
+    asm.Call(this.StrAlloc);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.MarkLabel(copy);
+    // Compaction walks the block header; ordinary readers see only the descriptor length.
+    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.CX);
+    asm.Mov(Reg.SI, Imm.OffsetOf(asm.Lbl("rt_capbuf")));
+    asm.Rep();
+    asm.Movsb();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.SI);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
     asm.Ret();
   }
 

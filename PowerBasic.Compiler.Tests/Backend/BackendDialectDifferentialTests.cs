@@ -25,6 +25,48 @@ public sealed class BackendDialectDifferentialTests {
 
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenStringFillLoops_WhenOptimizedAndFaithful_ThenEveryLogicalPrefixIsPrinted(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 65 TO 68
+      20 PRINT STRING$(2, I%);
+      30 NEXT I%
+      40 PRINT "|"
+      50 FOR I% = 4 TO 1 STEP -1
+      60 PRINT STRING$(I%, 88);
+      70 NEXT I%
+      80 PRINT "|"
+      90 FOR I% = 0 TO 4
+      100 PRINT STRING$(I%, 89);
+      110 NEXT I%
+      120 PRINT "|"
+      130 FOR I% = -11 TO -9
+      140 PRINT STR$(I%);
+      150 NEXT I%
+      160 PRINT "|"
+      170 FOR I% = 8 TO 11
+      180 PRINT STR$(I%);
+      190 NEXT I%
+      200 PRINT "|"
+      210 FOR I% = 8 TO 11
+      220 S$ = "row " + STR$(I%)
+      230 PRINT S$
+      240 NEXT I%
+      250 END
+      """;
+    foreach (var optimize in new[] { false, true }) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      Assert.That(run.Output.Replace("\r\n", "\n"), Is.EqualTo("AABBCCDD|\nXXXXXXXXXX|\nYYYYYYYYYY|\n-11-10-9|\n 8 9 10 11|\nrow  8\nrow  9\nrow  10\nrow  11\n"));
+    }
+  }
+
   private static SemanticModel Bind(Dialect dialect, string source = _portableProgram) {
     var model = Binder.Bind(
       Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect),

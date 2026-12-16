@@ -212,6 +212,13 @@ public static partial class PortableRuntime {
         var result = CompareRanges(w, left, right, w.Function.Name == "rt_str_compare_eq_view");
         w.B.Ret(w.FromIndex(result, w.Function.ReturnType));
       },
+      "rt_str_reuse_fill" => this.ReuseFilled,
+      "rt_str_refill" => w => {
+        var handle = w.Function.Parameters[0];
+        var character = w.B.Trunc(w.Function.Parameters[1], IrType.I8);
+        this.Refill(w, handle, character);
+        w.B.Ret();
+      },
       "rt_str_chr" => w => {
         var buffer = w.Buffer(1);
         w.B.Store(w.B.Trunc(w.Function.Parameters[0], IrType.I8), buffer);
@@ -337,13 +344,33 @@ public static partial class PortableRuntime {
 
     private IrValue Filled(IrWriter w, IrValue count, IrValue character) {
       var handle = w.B.Call(IrType.Ptr, this.NewString, count);
-      var length = w.B.Load(w.Index, handle);
+      this.Refill(w, handle, character);
+      return handle;
+    }
+
+    private void ReuseFilled(IrWriter w) {
+      var handle = w.Variable(IrType.Ptr, w.Function.Parameters[0]);
+      var count = w.ToIndex(w.Function.Parameters[1]);
+      var character = w.B.Trunc(w.Function.Parameters[2], IrType.I8);
+      w.If(w.Cmp(IrCmpPred.Sgt, count, w.Ix(0)), () => {
+        w.If(w.Cmp(IrCmpPred.Sgt, count, this.Length(w, handle.Get())), () => {
+          w.B.Call(IrType.Void, this.Release, handle.Get());
+          handle.Set(w.B.Call(IrType.Ptr, this.NewString, count));
+        });
+        this.Refill(w, handle.Get(), character, count);
+      });
+      w.B.Ret(handle.Get());
+    }
+
+    private void Refill(IrWriter w, IrValue handle, IrValue character)
+      => this.Refill(w, handle, character, this.Length(w, handle));
+
+    private void Refill(IrWriter w, IrValue handle, IrValue character, IrValue length) {
       var i = w.Variable(w.Index, w.Ix(0));
       w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), length), () => {
         w.SetByte(Bytes(w, handle), i.Get(), character);
         i.Set(w.B.Add(i.Get(), w.Ix(1)));
       });
-      return handle;
     }
 
     private void Repeat(IrWriter w) {

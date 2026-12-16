@@ -289,6 +289,22 @@ public sealed class IrBasicWriterCensusTests {
     "tb10/O0286.BAS",
     "tb11/DIFF01.BAS",
     "tb11/O0286.BAS",
+    // The smoke census confirmed all fifteen new O0290 oracle fixtures render and rebind.
+    "basica/O0290.BAS",
+    "gw/O0290.BAS",
+    "pb21/O0290.BAS",
+    "pb30/O0290.BAS",
+    "pb36/O0290.BAS",
+    "pds70/O0290.BAS",
+    "pds71/O0290.BAS",
+    "qb10/O0290.BAS",
+    "qb20/O0290.BAS",
+    "qb30/O0290.BAS",
+    "qb40/O0290.BAS",
+    "qb45/O0290.BAS",
+    "qbasic/O0290.BAS",
+    "tb10/O0290.BAS",
+    "tb11/O0290.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,
