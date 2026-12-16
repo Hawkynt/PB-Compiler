@@ -84,6 +84,9 @@ public sealed partial class InstructionSelector {
     foreach (var block in function.Blocks) {
       foreach (var instr in block.Instructions) {
         switch (instr) {
+          case IrStore { IsPackedPrivateWrite: true } store:
+            this.CollectPackedStore(store);
+            break;
           case IrSelect select when MinMaxForm(select) is var (cmp, pred, swap):
             this._canonicalPredicate[cmp] = pred;
             if (swap)

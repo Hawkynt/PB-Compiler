@@ -2422,6 +2422,8 @@ public sealed partial class InstructionSelector {
   }
 
   private bool SelectStore(IrStore store, MBlock block) {
+    if (this._packedStores.TryGetValue(store, out var pieces))
+      return this.SelectPackedStore(store, pieces);
     if (store.Value.Type.IsFloat)
       return this.Decline($"floating point: {store.Value.Type} through the scalar path");
     if (IsWide(store.Value.Type)) {

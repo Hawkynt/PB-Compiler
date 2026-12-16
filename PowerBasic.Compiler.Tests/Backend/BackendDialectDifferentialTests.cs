@@ -164,6 +164,29 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenAdjacentIntegerStores_ThenBothOptimizerModesPreserveOutput(Dialect dialect) {
+    const string source = """
+      10 DIM A%(3)
+      20 A%(1) = -2
+      30 A%(2) = 12345
+      40 PRINT A%(1); A%(2); A%(3)
+      50 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineRun = Cpu8086.Run(baseline.EmitExecutable());
+    var optimizedRun = Cpu8086.Run(optimized.EmitExecutable());
+    Assert.Multiple(() => {
+      Assert.That(baseline.Errors, Is.Empty);
+      Assert.That(optimized.Errors, Is.Empty);
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+      Assert.That(optimizedRun.Output.Trim(), Is.EqualTo("-2  12345  0"));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenAChangingFloatAccumulator_ThenBothOptimizerModesPrintIdenticalBytes(Dialect dialect) {
     const string source = """
       10 READ N%

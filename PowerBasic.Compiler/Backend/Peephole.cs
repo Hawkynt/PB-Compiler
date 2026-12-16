@@ -369,6 +369,7 @@ public static class Peephole {
         continue;
       var user = block.Instructions[consumer];
       if (user.Opcode != MOpcode.Mov || user.Condition is not null
+          || user.Effect.ReadRegs.Contains(0) // a partial write also needs the old containing register
           || user.Operands is not [MOperand.Register { Reg: var target }, MOperand.Register { Reg: var read }]
           || !read.Equals(value) || target.Size != value.Size)
         continue;
@@ -753,6 +754,7 @@ public static class Peephole {
     for (var i = 0; i < block.Instructions.Count; ++i) {
       var instr = block.Instructions[i];
       if (instr.Opcode != MOpcode.Mov || instr.Condition is not null
+          || instr.Effect.ReadRegs.Contains(0) // preserve the rest of a partially written register
           || instr.Operands is not [MOperand.Register zero, MOperand.Immediate { Value: 0 }]
           || zero.Reg.Size is not (MRegSize.Word or MRegSize.Dword)
           || !MachineFlags.DeadAfter(function, block, i))
