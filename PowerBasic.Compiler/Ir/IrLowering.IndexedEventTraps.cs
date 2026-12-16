@@ -136,7 +136,8 @@ public sealed partial class IrLowering {
     for (var k = 1; k <= traps.Count; ++k) {
       var key = IrBuilder.ConstI32(k);
       var cell = this.EventCell(traps.Depth!, key);
-      this.ReleaseTrapDepth(cell, traps.Active is { } active ? this.EventCell(active, key) : null, sp);
+      this.ReleaseTrapDepth(cell, traps.Active is { } active ? this.EventCell(active, key) : null,
+        this.EventCell(traps.Mode, key), sp);
     }
   }
 
@@ -162,6 +163,8 @@ public sealed partial class IrLowering {
     this._b.Store(this._b.Add(key, IrBuilder.ConstI32(1)), traps.Scan!);
     this._b.Br(scan);
     this._b.Position(dispatch);
+    if (this.UsesMicrosoftEventRearm)
+      this._b.Store(IrBuilder.ConstI32(_EVENT_STOP), this.EventCell(traps.Mode, key));
     this._b.Store(IrBuilder.ConstI32(0), this.EventCell(traps.Pending, key));
     var sp = this._b.Load(IrType.I32, this._gosubSp!);
     this.RaiseWhen(this._b.Cmp(IrCmpPred.Sge, sp, IrBuilder.ConstI32(GosubStackDepth)), 28, traps.Kind + ".stack");

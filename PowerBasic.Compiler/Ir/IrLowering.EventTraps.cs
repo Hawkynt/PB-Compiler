@@ -22,8 +22,10 @@ public sealed partial class IrLowering {
   private IrValue? _pollResumeStack;
   private readonly List<IrBasicBlock> _pollContinuations = [];
 
+  private bool UsesMicrosoftEventRearm => this._model.EffectiveDialect.Family() == DialectFamily.Microsoft;
+
   private bool CancelsEventTrap(OnEventStmt registration)
-    => registration.Target == "0" && this._model.EffectiveDialect.Family() == DialectFamily.Microsoft;
+    => registration.Target == "0" && this.UsesMicrosoftEventRearm;
 
   private void SetupEventTraps(IReadOnlyList<HirStatement> body) {
     var registrations = AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray())
@@ -114,7 +116,7 @@ public sealed partial class IrLowering {
     this.ReleaseIndexedTrap(this._strigTraps, sp);
     if (this._timerDepth is null)
       return;
-    this.ReleaseTrapDepth(this._timerDepth, this._timerActive, sp);
+    this.ReleaseTrapDepth(this._timerDepth, this._timerActive, this._timerMode!, sp);
   }
 
   private bool HasLocalEventPolling => this._timerTarget is not null || this._keyTraps is not null
@@ -211,6 +213,8 @@ public sealed partial class IrLowering {
     this._b.CondBr(this._b.And(armed, idle), dispatch, next);
 
     this._b.Position(dispatch);
+    if (this.UsesMicrosoftEventRearm)
+      this._b.Store(IrBuilder.ConstI32(_EVENT_STOP), this._timerMode!);
     this._b.Store(IrBuilder.ConstI32(0), this._timerPending!);
     this._b.Store(now, this._timerStart!);
     var sp = this._b.Load(IrType.I32, this._gosubSp!);
