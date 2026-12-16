@@ -128,17 +128,21 @@ public sealed class RuntimeTargetPolicyTests {
     });
   }
 
-  [TestCase("$CPU SSE2", "PXOR XMM0, XMM0")]
-  [TestCase("$CPU SSE4.2", "PCMPEQQ XMM0, XMM0")]
-  [TestCase("$CPU SSE4.1", "PMAXUD XMM2, XMM3")]
-  public void InlinePolicy_OptimizeSpeedKeepsArchitecturallyObservableInstruction(string cpu, string instruction) {
+  [TestCase("$CPU SSE2", "PXOR XMM0, XMM0", new byte[] { 0x66, 0x0F, 0xEF, 0xC0 })]
+  [TestCase("$CPU SSE4.2", "PCMPEQQ XMM0, XMM0", new byte[] { 0x66, 0x0F, 0x38, 0x29, 0xC0 })]
+  [TestCase("$CPU SSE4.1", "PMAXUD XMM2, XMM3", new byte[] { 0x66, 0x0F, 0x38, 0x3F, 0xD3 })]
+  public void InlinePolicy_OptimizeSpeedKeepsArchitecturallyObservableInstruction(
+      string cpu, string instruction, byte[] encoding) {
     var plain = Compile($"{cpu}\n! {instruction}\nEND\n", out var plainExe);
     var speed = Compile($"{cpu}\n$OPTIMIZE SPEED\n! {instruction}\nEND\n", out var speedExe);
 
     Assert.Multiple(() => {
       Assert.That(plain.Errors, Is.Empty, string.Join("; ", plain.Errors));
       Assert.That(speed.Errors, Is.Empty, string.Join("; ", speed.Errors));
-      Assert.That(speedExe.Length, Is.GreaterThanOrEqualTo(plainExe.Length), $"$OPTIMIZE SPEED erased {instruction}, which is architecturally observable");
+      // Other legal encoding choices may shorten the surrounding executable independently.
+      Assert.That(Contains(plainExe, encoding), Is.True, $"baseline did not emit {instruction}");
+      Assert.That(Contains(speedExe, encoding), Is.True,
+        $"$OPTIMIZE SPEED erased {instruction}, which is architecturally observable");
     });
   }
 

@@ -764,8 +764,9 @@ kernel takes `BX:DI`, the fill byte in AL, and the exact byte count in CX. The i
 operand must remain a constant i1 marker and has no runtime register slot.
 
 The separately trimmable `rt_memcpy` and `rt_memset` entries install the destination segment in ES,
-use `REP MOVSB`/`REP STOSB`, and restore every segment register they change. Byte operations preserve
-odd-sized record tails instead of rounding them away. Focused tests compare optimized and unoptimized
+use byte-string operations on the baseline target, and restore every segment register they change.
+Optimized 386+ targets widen copies and zero fills to DWORDs, then write the exact byte tail;
+nonzero fills remain bytewise. Odd-sized record tails are never rounded away. Focused tests compare optimized and unoptimized
 images with the direct emitter for a seven-byte record copy and a static-array zero fill.
 
 `DIFF23` and `DIFF74` now route as whole module bodies. Selection/routing moves **228 → 230 of 240**,
@@ -1310,8 +1311,9 @@ capture comes from genuine QuickBASIC 4.50 under DOSBox Staging 0.83; compiler
 and library fingerprints are retained beside the source.
 
 This is a packed mode-13 slice, not general graphics conformance. Other modes
-keep the mode-aware `rt_pset` fallback described below. Direct planar specialization,
-clipping, viewport/page semantics and complete error behavior remain open.
+keep the mode-aware `rt_pset` fallback described below. The graphics fidelity contract
+covers physical clipping, sprite layouts, array capacity, VIEW and independent graphics pages.
+Complete historical error behavior and original-compiler comparisons remain open.
 
 ### IR-proven DRAW text
 
@@ -1352,9 +1354,9 @@ with optimization on/off and explicit COM/MZ containers. The mixed fixture also 
 DOSBox execution in all four configurations. The compatible FreeBASIC reference and license are
 recorded in `Runtime/THIRD-PARTY-NOTICE.FreeBASIC-DRAW.txt`; QB45-specific rules come from oracle runs.
 
-This is not complete historical DRAW fidelity: arbitrary-angle rounding, clipping/viewports/pages,
-foreground-colour interaction, flood-fill limits and recursive-X resource limits need broader oracle
-coverage. Binary references currently handle INTEGER/SINGLE numbers and string handles; DOUBLE/LONG
+This is not complete historical DRAW fidelity: arbitrary-angle rounding, DRAW interactions with
+the shared viewport/page state, foreground-colour interaction, flood-fill limits and recursive-X
+resource limits need broader oracle coverage. Binary references currently handle INTEGER/SINGLE numbers and string handles; DOUBLE/LONG
 and MBF reference semantics are not implemented, and source `VARPTR$` lowering remains separate work.
 Planar batching and further vertical/diagonal drawing kernels are still pending.
 
@@ -1400,9 +1402,10 @@ mode-13 edge-pixel capture remains unchanged.
 The BIOS register contract is checked against the LGPLv3
 [SeaBIOS implementation](https://github.com/qemu/seabios/blob/28aa46349b97ef0ebf742ae4fb9f9fad03578670/vgasrc/vgabios.c).
 The runtime delegates framebuffer encoding to firmware; the test CPU models
-logical mode-12 pixels and retains direct memory for mode 13. This does not
-establish planar-memory emulation, clipping, page/viewport behavior, graphics
-error semantics, or complete support for other graphics statements and modes.
+logical mode-12 pixels and retains direct memory for mode 13. The DOSBox graphics
+regressions additionally exercise physical clipping, VIEW, graphics pages and
+sprite errors. They do not establish complete historical error semantics or
+original-compiler equivalence for every adapter and graphics statement.
 
 ### Software-x87 helper state and precision execution
 
@@ -2444,3 +2447,180 @@ The three roundings stay observably distinct, which is the point of the fix, and
 which is why it was right while `FIX` was wrong. `CINT` is a different opcode — `FPToSIRound`, taken
 by `SelectFloatToInt` — and it wants precisely the nearest-with-ties-to-even that `FISTP` gives, so
 it is the one conversion here still allowed to store through one.
+
+
+### Graphics fidelity contract (S1)
+
+For VGA-compatible adapters, the physical graphics surface is selected by the
+current BIOS video mode, not by the dimensions of the last accelerated path.
+
+| BASIC SCREEN | BIOS mode | Width | Height |
+| --- | --- | ---: | ---: |
+| 1 | 04h | 320 | 200 |
+| 2 | 06h | 640 | 200 |
+| 7 | 0Dh | 320 | 200 |
+| 8 | 0Eh | 640 | 200 |
+| 9 | 10h | 640 | 350 |
+| 11 | 11h | 640 | 480 |
+| 12 | 12h | 640 | 480 |
+| 13 | 13h | 320 | 200 |
+
+- **Must:** Given a four-plane VGA mode (7, 8, 9 or 12), when GET captures
+  a rectangle and PUT consumes it, preserve the existing mode-12 image
+  contract (pixel width, pixel height, four low-to-high plane streams per
+  scanline, MSB first, zero-filled word-aligned plane rows). All five verbs
+  operate on the four-bit palette index. Reject rectangles outside the
+  physical surface with Error 5 before transferring pixels.
+- **Must:** For single-plane SCREEN 1, 2, 11 and 13, store width in bits,
+  height in pixels and byte-rounded rows of respectively 2, 1, 1 and 8 bits
+  per pixel, most significant pixel first, unused low bits zero. Preserve
+  SCREEN 13's existing byte layout. PUT applies its logical operation within
+  the mode's color mask. Reject invalid rectangles, zero dimensions and
+  widths not divisible by the mode's bits per pixel with Error 5 before
+  transferring pixels. The same rectangle validation applies to four-plane
+  images. The single-plane format follows the GW-BASIC size formula; original
+  compiler byte vectors for CGA/monochrome remain to be captured.
+- **Must:** GET and PUT check the remaining numeric array capacity from
+  the selected element (or whole-array origin), including the four-byte
+  header, all padded rows and planes, before transferring any pixels or
+  header bytes. Reject insufficient storage or a 64 KiB segment crossing
+  with Error 5. Array subscripts are evaluated once and bounds-checked.
+- **Must:** Given a supported graphics mode, when solid PAINT reaches the
+  physical edge, terminate the scan there, not at a fixed mode-13 boundary.
+  Existing mode-12 and mode-13 acceleration remains restricted to its
+  certified hardware configuration.
+- **Must:** Given physical screen coordinates outside the graphics surface,
+  PSET/PRESET and the pixel-based drawing fallbacks do not write a pixel;
+  POINT returns -1. A direct SCREEN-13 IR load or store requires proof that
+  both coordinates are in range, not just proof of the video mode. In-range
+  operations retain the existing optimized paths.
+- **Must:** `VIEW (x1,y1)-(x2,y2)` clips all pixel drawing and reads to the
+  inclusive rectangle and uses its upper-left corner as the coordinate origin.
+  `VIEW SCREEN` clips to the same rectangle but retains absolute coordinates.
+  Normalize either ordering of rectangle corners. The rectangle must be wholly
+  on screen and supplied fill/border attributes valid for the mode; otherwise
+  raise Error 5 without changing the existing viewport. `VIEW` without arguments and `SCREEN`
+  reset the viewport. Optional fill and border colors draw the interior and a
+  one-pixel exterior outline respectively, clipped to the physical screen.
+  GET/PUT must fit entirely inside the viewport; PAINT must not cross its edges.
+  Disable direct packed/planar raster specialization while a viewport is active.
+- **Must:** On a 256 KiB VGA adapter, SCREEN 7, 8 and 9 expose 8, 4 and 2
+  graphics pages respectively; the other supported graphics modes expose
+  only page zero. The active page selects pixel reads and writes, including
+  GET/PUT, LINE and PAINT; the visual page selects the BIOS display page
+  independently. Changing pages in the same mode preserves pixels. An
+  omitted page retains its selection; an actual mode change resets both
+  to zero. Reject a supplied page outside the supported range with Error 5.
+  When a supported mode and explicit pages are supplied together, validate both
+  pages against the requested mode before changing mode, page or viewport.
+  Invalid page arguments preserve the previous framebuffer and selections.
+- **Must:** In dialects supporting PCOPY, copy an entire graphics page to
+  another valid page independently of the active/visual page and viewport.
+  Preserve both selections and reject invalid page indices with Error 5.
+- **Must:** CLS 1 clears the active graphics viewport (the whole graphics
+  page if no viewport is defined); CLS 0 clears the entire active page
+  while preserving viewport geometry. Argumentless CLS prefers the active
+  graphics viewport, then the configured text viewport, then the whole
+  page. Preserve the separate visual page.
+- **Must:** Numeric PAINT accepts only palette attributes available in the
+  supported mode; invalid fill or border values raise Error 5 before painting.
+  An off-viewport seed remains a no-op.
+- **Must:** For a string PAINT tile, repeat rows aligned to physical screen
+  coordinates. SCREEN 1 has four two-bit pixels per byte; SCREEN 2/11 eight
+  one-bit pixels; SCREEN 7/8/9/12 eight pixels in four low-to-high plane
+  bytes per row; SCREEN 13 one eight-bit pixel per byte. Require 1–64
+  complete rows, and a one-byte explicit background. Reject invalid lengths
+  and three consecutive complete rows matching the background byte with
+  Error 5. Use foreground as the default border for a tile. A separate
+  temporary visited bitmap prevents repeated traversal of already processed
+  pixels. A complete horizontal span already matching its tile row stops
+  propagation into adjacent spans, unless the complete tile row equals the
+  configured background slice (default zero). Partially matching spans still
+  fill and propagate. Respect border color, active page and viewport. Release
+  temporary DOS memory and strings before raising an error. Exact traversal
+  order for irregular pre-existing patterns still needs an original-compiler oracle.
+- **Must:** WINDOW maps finite, nondegenerate real coordinate rectangles to
+  the inclusive pixel extent of the current viewport. Normalize either
+  ordering of corners. Normal WINDOW maps increasing y upward; WINDOW
+  SCREEN maps increasing y downward. WINDOW alone restores pixel
+  coordinates. Map source points before rounding/rasterization for PSET,
+  PRESET, LINE, POINT(x,y), PAINT, GET/PUT and CIRCLE centres/radii.
+  Reject a degenerate window with Error 5 without replacing the prior
+  mapping. Preserve the existing direct-pixel optimization in modules
+  that never declare WINDOW. In Cartesian mode PUT's position denotes
+  the lower-left image corner.
+- **Must:** PMAP(value,0/1) maps logical x/y to rounded viewport pixel
+  coordinates using the same transform as raster statements. PMAP(value,2/3)
+  performs the inverse transform with a real result. Without WINDOW the
+  transform is the identity (forward selectors round to pixels). POINT(0/1)
+  returns the graphics cursor in viewport pixel coordinates; POINT(2/3)
+  returns its corresponding logical coordinate. Invalid selectors raise Error 5.
+  Queries do not change the graphics cursor. A one-pixel viewport axis maps
+  its only pixel to the logical origin rather than dividing by zero.
+- **Must:** Console PRINT, LOCATE, CSRLIN and text-mode SCREEN(row,column)
+  address the selected active page, independently of the visible page.
+  File/redirection output retains the ordinary DOS handle path. VIEW PRINT
+  (or VIEW TEXT where supported) sets an inclusive scrolling row range;
+  invalid rows raise Error 5 without replacing it. CLS 2 clears just that
+  range, or all but the last text row by default. CLS 0 clears the whole
+  page. Ordinary printing outside the text viewport remains permitted.
+  Explicit-page glyph writes use BIOS page addressing; scrolling temporarily
+  selects the active page and restores the previous visible page.
+- **Must:** In SCREEN 0, COLOR foreground (0–31, including blink) and
+  background (0–7) determine the attribute of subsequent console glyphs
+  and blanks written by CLS or scrolling. Omitted fields retain their value;
+  invalid supplied fields raise Error 5 without changing the attribute.
+  The active page selects the destination, not the visible page. Existing
+  glyphs retain their attributes until overwritten, and redirected/file
+  PRINT continues to write bytes. An actual mode change restores the default
+  text attribute. Border and graphics palette handling remain separate.
+  See the QuickBASIC Language Reference and Microsoft KB29943.
+- **Must:** Given a CIRCLE arc with explicit nonnegative start and end angles
+  within a full turn, when the end precedes the start, continue through angle
+  zero to the end counterclockwise. Include both endpoints, retain the center
+  as the graphics cursor, and clip using the ordinary pixel path. This follows
+  the circular angle domain of the Microsoft QuickBASIC 4.5 Language Reference.
+- **Must:** A negative explicit CIRCLE start or end angle requests a solid
+  radius from the center to the corresponding arc endpoint. Use its absolute
+  magnitude for the angle itself, and do not draw a radius for a positive
+  endpoint or signed zero. Both radii obey the same clipping and aspect
+  rules as the arc; leave the cursor at the center.
+- **Must:** PSET, PRESET, LINE, CIRCLE, GET, PUT and PAINT accept STEP
+  before a coordinate pair. Offsets are relative to the prior graphics cursor
+  in the current coordinate system, except that a second LINE or GET pair
+  with STEP is relative to the first pair. Evaluate each offset once and map
+  logical coordinates before rasterization. Preserve STEP in source emission.
+- **Must:** With WINDOW active, DRAW moves the physical cursor without changing
+  the logical cursor reported by POINT(2/3). Consecutive DRAW statements keep
+  that logical reference until an ordinary graphics statement or a new
+  coordinate system replaces it. An omitted LINE start or STEP after DRAW
+  uses that logical reference, as documented in [Microsoft KB44352](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/44352).
+- **Must:** In QuickBASIC 4.0/4.5, QBasic and BASIC PDS, an omitted CIRCLE
+  aspect uses the active graphics mode's physical resolution: y-radius/x-radius
+  = 4 * height / (3 * width), as specified by the QuickBASIC Language Reference.
+  Explicit aspects take precedence. Preserve the existing Borland-family
+  pixel-circle behavior until its original-compiler defaults are verified.
+- **Must:** CIRCLE rejects a negative raster radius, an unsupported graphics
+  mode, or an out-of-range palette attribute with Error 5 before drawing.
+  The arc form also rejects nonfinite angles, angles outside one signed
+  revolution (allow the documented single-precision approximation of 2*pi),
+  and nonpositive or nonfinite aspect ratios. An invalid invocation leaves
+  the raster cursor, saved logical WINDOW cursor after DRAW, and framebuffer
+  unchanged and does not leave x87 operands on the stack. Only a validated
+  CIRCLE consumes the saved logical cursor. Preserve the existing zero-radius behavior.
+- **Should:** Implement remaining CIRCLE/WINDOW aspect and DRAW/STEP window semantics,
+  exact historical text key-line and border/palette behavior and remaining
+  historical error behavior.
+- **Could:** Extend direct-memory acceleration to additional modes after
+  independent hardware and original-compiler comparisons.
+- **Won't:** Introduce new dependencies or change the proven mode-12 image
+  representation as part of extending its fallback to other four-plane modes.
+
+Reference material: [Microsoft QuickBASIC 4.5 Language Reference](https://www.pcjs.org/documents/books/mspl13/basic/qblang/)
+(GET/PUT, SCREEN, VIEW, VIEW PRINT, PAINT, WINDOW, PMAP and POINT) and [Microsoft KB51412](https://legacyupdate.net/kb/article/51412/how-basics-graphics-get-statement-stores-graphics-in-an-array)
+(four-plane data layout); use the documented mode geometry and
+logical operations as behavioral reference, not as implementation code.
+The precise existing word-padded image layout is a repository compatibility
+contract; original-compiler byte-for-byte comparison in additional modes
+remains necessary. The VGA 16-color assumption for SCREEN 9 does not
+establish support for reduced-memory EGA configurations.

@@ -312,16 +312,23 @@ public sealed class BackendRuntimeCallTests {
   public void Select_GivenAStringConstant_ThenBuildsTheHandleThroughRtStrmem() {
     // rt_str_const(ptr,len) -> a string handle; the runtime spells it rt_strmem and wants the bytes
     // as DS:SI with the length in CX, which is why the segment preset exists
-    var m = Select("""
-      FUNCTION Tagged%
-        DIM s AS STRING
-        s = "ab"
-        Tagged% = 1
-      END FUNCTION
+    // Exercise instruction selection directly: O0286 removes an unused literal's allocation
+    // and release in the optimized pipeline, so that source no longer tests this ABI.
+    var module = new IrModule("t");
+    var literal = module.AddStringConstant(new byte[] { 97, 98 });
+    var allocate = module.AddFunction(new IrFunction("rt_str_const", IrType.Ptr,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    var free = module.AddFunction(new IrFunction("rt_str_free", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0)]));
+    var fn = module.AddFunction(new IrFunction("Tagged", IrType.Void));
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    var handle = builder.Call(IrType.Ptr, allocate, literal, IrBuilder.ConstI32(2));
+    builder.Call(IrType.Void, free, handle);
+    builder.Ret();
 
-      PRINT Tagged%
-      """, "Tagged");
-
+    var selected = InstructionSelector.TrySelect(fn, out var reason);
+    Assert.That(selected, Is.Not.Null, reason);
+    var m = selected!;
     var call = m.AllInstructions.First(i => i.Opcode == MOpcode.Call);
     Assert.That(((MOperand.LabelRef)call.Operands[0]).Name, Is.EqualTo("rt_strmem"));
     var preset = m.AllInstructions.TakeWhile(i => i != call)
@@ -709,6 +716,21 @@ public sealed class BackendRuntimeCallTests {
 
     Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
     Assert.That(output, Is.EqualTo("-123  987654 \r\n"));
+  }
+
+  [Test]
+  public void Execute_GivenOddSizedUdtCopyUnderCpu8086_ThenTheWordCopyAndItsTailKeepBothFields() {
+    var source = "$CPU 8086\n$OPTIMIZE SPEED\n" + _udtCopyProgram;
+    var routed = new CodeGenerator(Bind(source)) { Optimize = true };
+    var image = routed.EmitExecutable();
+
+    Assert.That(routed.Errors, Is.Empty, string.Join("; ", routed.Errors));
+    Assert.Multiple(() => {
+      Assert.That(routed.BackendRoutedNames, Does.Contain("main"));
+      Assert.That(Contains(image, 0xF3, 0xA5), Is.True,
+        "the routed rt_memcpy should copy thirty-three words and one byte");
+      Assert.That(Cpu8086.Run(image).Output.Trim().Replace(" ", ""), Is.EqualTo("-123987654"));
+    });
   }
 
   [Test]

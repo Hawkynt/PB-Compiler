@@ -177,7 +177,8 @@ public static partial class Mos6502Compiler {
       if (module.FindFunction("rt_error") is { IsDeclaration: false } error)
         this._runtime.ErrorFunction = (this._entries[error], this._frames[error].AddressOf(error.Parameters[0]));
       var uninitialized = this._asm.NewLabel("uninitialized");
-      this._runtime.EmitStartup(this._entries[main], uninitialized, this.UninitializedBytes(), closeFiles: this.UsesFiles);
+      this._runtime.EmitStartup(this._entries[main], uninitialized, this.UninitializedBytes(),
+        closeFiles: this.UsesFiles, profileReset: this._profileReset, profileFlush: this._profileFlush);
       foreach (var function in defined)
         new FunctionGenerator(this, function).Generate();
       if (this._trapsErrors) {
@@ -185,6 +186,7 @@ public static partial class Mos6502Compiler {
         this._asm.Bind(this._resumeNextStub);
         JumpThrough(this._asm, this._faultNext);
       }
+      this.EmitProfileWriter();
       this._runtime.EmitRequested();
       foreach (var (label, bytes) in this._constants.Values) {
         this._asm.Bind(label);

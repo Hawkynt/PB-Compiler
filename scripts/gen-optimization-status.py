@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""gen-optimization-status.py - regenerate the README's optimization status from the pages.
+"""gen-optimization-status.py - regenerate the optimization status views from the pages.
 
 Every page under docs/optimizations/ carries its own **Status** row, and that page is the source of
-truth. The README shows two views of it: the status icon in front of each catalogue row, and the
-"Where it stands" tally. Both are derived, so this script writes them and nothing else; the names
-and descriptions in the catalogue stay hand-written.
+truth. Two catalogues show it - the root README and the docs/optimizations/README.md index - each as
+the status icon in front of every catalogue row and as the "Where it stands" tally. Both views are
+derived, so this script writes them and nothing else; the names and descriptions stay hand-written.
 
-Pull requests do not edit those two views. Every optimization pull request used to bump the same
-tally line and its own row's icon, so any two of them conflicted and the merge train could land
+Pull requests do not edit those views. Every optimization pull request used to bump the same
+tally lines and its own rows' icons, so any two of them conflicted and the merge train could land
 only one per run. A pull request changes its page; after the train lands it, `generate.yml` runs
-this on main and proposes the refreshed README as a `generated` pull request.
+this on main and proposes the refreshed catalogues as a `generated` pull request.
 
-    gen-optimization-status.py           # rewrite README.md in place
-    gen-optimization-status.py --check   # exit 1 (and say what differs) when README.md is stale
+    gen-optimization-status.py           # rewrite both catalogues in place
+    gen-optimization-status.py --check   # exit 1 (and say what differs) when either is stale
 """
 import pathlib
 import re
@@ -20,12 +20,13 @@ import sys
 
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _PAGES = _ROOT / "docs" / "optimizations"
-_README = _ROOT / "README.md"
+_CATALOGUES = (_ROOT / "README.md", _PAGES / "README.md")
 
 _MARKERS = ("✅", "\U0001F7E1", "⬜")                     # implemented, partial, planned
 _PAGE_ID = re.compile(r"^([A-Z]\d{4})-")
 _PAGE_STATUS = re.compile(r"^\|\s*\*\*Status\*\*\s*\|\s*(\S+)", re.MULTILINE)
-_ROW = re.compile(r"^(\|\s*)(\S+)(\s*\|\s*\[([A-Z]\d{4})\]\(docs/optimizations/)", re.MULTILINE)
+# A catalogue row links its page: from the root as docs/optimizations/O0001-..., from the index as O0001-...
+_ROW = re.compile(r"^(\|\s*)(\S+)(\s*\|\s*\[([A-Z]\d{4})\]\((?:docs/optimizations/)?\4-)", re.MULTILINE)
 _FAMILY = re.compile(r"^\| ([A-Z]) — [^|]*\|[^\n]*$", re.MULTILINE)
 _ALL = re.compile(r"^\| \*\*all\*\* \|[^\n]*$", re.MULTILINE)
 
@@ -88,17 +89,22 @@ def main(argv):
   check = argv[1:] == ["--check"]
   if argv[1:] and not check:
     sys.exit(__doc__)
-  current = _README.read_text(encoding="utf-8")
-  wanted = regenerate(current, page_statuses())
-  if wanted == current:
-    return 0
-  if check:
-    stale = [line for line in wanted.splitlines() if line not in set(current.splitlines())]
-    print("README.md optimization status is stale; run scripts/gen-optimization-status.py", file=sys.stderr)
-    print("\n".join(stale[:20]), file=sys.stderr)
-    return 1
-  _README.write_text(wanted, encoding="utf-8")
-  return 0
+  statuses = page_statuses()
+  stale_any = False
+  for catalogue in _CATALOGUES:
+    current = catalogue.read_text(encoding="utf-8")
+    wanted = regenerate(current, statuses)
+    if wanted == current:
+      continue
+    if check:
+      stale = [line for line in wanted.splitlines() if line not in set(current.splitlines())]
+      name = catalogue.relative_to(_ROOT).as_posix()
+      print(f"{name} optimization status is stale; run scripts/gen-optimization-status.py", file=sys.stderr)
+      print("\n".join(stale[:20]), file=sys.stderr)
+      stale_any = True
+    else:
+      catalogue.write_text(wanted, encoding="utf-8")
+  return 1 if stale_any else 0
 
 
 if __name__ == "__main__":

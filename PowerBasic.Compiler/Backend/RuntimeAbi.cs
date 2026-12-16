@@ -258,9 +258,25 @@ internal static class RuntimeAbi {
     // SCREEN n -> AX = the PB screen number, which the routine maps onto a BIOS video mode. The
     // mapping belongs to the runtime and not to either emitter, so both paths reach the same table.
     ["rt_screen_mode"] = new("rt_screenmode", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_screen_pages"] = new("rt_screen_pages",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
+    ["rt_screen_validate_pages"] = new("rt_screen_validate_pages",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.BX), new(ArgKind.Word, Reg.DX),
+        new(ArgKind.Word, Reg.CX)], _callerSaved),
+    ["rt_view"] = new("rt_view", [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.BX),
+      new(ArgKind.Word, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
+    ["rt_window_config"] = new("rt_window_config", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_window_map"] = new("rt_window_map", [new(ArgKind.St0, default), new(ArgKind.Word, Reg.AX)],
+      _callerSaved, Result: Reg.AX),
+    ["rt_pmap"] = new("rt_pmap", [new(ArgKind.St0, default), new(ArgKind.Word, Reg.AX)],
+      _callerSaved, Answer: ResultKind.St0),
+    ["rt_point_cursor"] = new("rt_point_cursor", [new(ArgKind.Word, Reg.AX)],
+      _callerSaved, Answer: ResultKind.St0),
     // COLOR's foreground field is mode-sensitive (SCREEN 1 uses its first field differently), so
     // lowering calls the runtime rather than blindly storing a global.
     ["rt_color_foreground"] = new("rt_color_fg", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_color_fields"] = new("rt_color_fields",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
     // rt_shl32/rt_shr32(value, count) -> DX:AX = the value, CX = the count, answer in DX:AX. The
     // registers ARE the loop's operands, so the routine is the loop and a return.
     ["rt_shl32"] = new("rt_shl32",
@@ -801,6 +817,9 @@ internal static class RuntimeAbi {
     // "Cls: clears the text page and homes the cursor" - the same routine the direct emitter calls,
     // so the two paths cannot disagree about where the cursor ends up.
     ["rt_cls"] = new("rt_cls", [], _callerSaved),
+    ["rt_cls_mode"] = new("rt_cls_mode", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_text_view"] = new("rt_text_view", [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX),
+      new(ArgKind.Word, Reg.CX)], _callerSaved),
 
     // The graphics statements. PSET takes its point in registers - AX = x, BX = y, DX = colour - and
     // preserves both coordinate registers, which is what lets the caller record the last point
@@ -820,6 +839,8 @@ internal static class RuntimeAbi {
     // PAINT floods from the point in rt_gx1/rt_gy1 with rt_gcolor up to rt_gpbord, so it takes its
     // arguments the way LINE does and for the same reason - the point IS the graphics cursor.
     ["rt_paint"] = new("rt_paint", [], _callerSaved),
+    ["rt_paint_pattern"] = new("rt_paint_pattern", [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.BX),
+      new(ArgKind.Word, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
     ["rt_paint_status"] = new("rt_paint_status", [], _callerSaved, Result: Reg.AX),
     // PCOPY from, to -> AX = source page, DX = destination page
     ["rt_pcopy"] = new("rt_pcopy",
@@ -858,6 +879,7 @@ internal static class RuntimeAbi {
     ["rt_line_fill"] = new("rt_linefill", [], _callerSaved),
     ["rt_circle"] = new("rt_circle", [], _callerSaved),
     ["rt_arc"] = new("rt_arc", [], _callerSaved),
+    ["rt_arc_default"] = new("rt_arc_default", [], _callerSaved),
 
     // "RND(a, z): DX:AX=lower, CX:BX=upper -> DX:AX = lower + trunc(rnd * (upper-lower+1))"
     ["rt_rnd_range"] = new("rt_rndrange",
