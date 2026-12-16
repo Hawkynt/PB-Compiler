@@ -521,13 +521,13 @@ public sealed class OptimizerTests {
   [Test]
   public void Emit_GivenLongDivideRangeKnown_WhenPb36_ThenNarrowedTo16BitIdiv() {
     // a LONG \ whose operands the range analysis proves fit 16 bits (INP reads a byte; the divisor
-    // is at least 1) is one 16-bit IDIV; with ranges it cannot know it stays the rt_ldiv call
+    // is at least 1) is one 16-bit IDIV; a range exceeding a signed word stays an rt_ldiv call
     const string narrowed = "DECLARE SUB L()\nL\nL\nEND\nSUB L() NOINLINE\n  x& = INP(&H60)\n  y& = INP(&H61) + 1\n  PRINT x& \\ y&\nEND SUB";
-    const string wide = "DECLARE SUB L(BYVAL x&, BYVAL y&)\nL 7, 2\nL 9, 4\nEND\nSUB L(BYVAL x&, BYVAL y&) NOINLINE\n  PRINT x& \\ y&\nEND SUB";
+    const string wide = "DECLARE SUB L(BYVAL x&, BYVAL y&)\nL 70000, 2\nL 90000, 4\nEND\nSUB L(BYVAL x&, BYVAL y&) NOINLINE\n  PRINT x& \\ y&\nEND SUB";
     Assert.Multiple(() => {
       Assert.That(CountIdivAny(ProcedureBytes(narrowed, "L").ToArray()), Is.Positive, "the range-known LONG divide is one 16-bit IDIV");
       Assert.That(RuntimeSurface(narrowed), Does.Not.Contain("rt_ldiv"), "...and needs no 32-bit divide routine");
-      Assert.That(RuntimeSurface(wide), Does.Contain("rt_ldiv"), "unknown ranges keep the 32-bit routine");
+      Assert.That(RuntimeSurface(wide), Does.Contain("rt_ldiv"), "ranges exceeding a signed word keep the 32-bit routine");
     });
   }
 
@@ -712,7 +712,8 @@ public sealed class OptimizerTests {
     // TWO call sites with DIFFERENT arguments, here and in the two tests below: with one, constant
     // propagation proves x% and the whole bit test folds to the arm it selects, so the assertion would
     // be about no code at all. NOINLINE stops the body being absorbed; it does not stop the argument
-    // being known.
+    // being known. The arguments also differ in the tested bit: interprocedural ranges (O0158) give
+    // x% the hull [3, 6], and a hull whose members share bit 2 would settle the test by known bits.
     static bool Has(byte[] img, params byte[] seq) {
       for (var i = 0; i <= img.Length - seq.Length; ++i) {
         var ok = true;
@@ -721,7 +722,7 @@ public sealed class OptimizerTests {
       }
       return false;
     }
-    var img = Compile("$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL x%)\nS 5\nS 6\nEND\nSUB S(BYVAL x%) NOINLINE\nIF x% AND 4 THEN PRINT \"y\"\nEND SUB", Dialect.Pb36);
+    var img = Compile("$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL x%)\nS 3\nS 6\nEND\nSUB S(BYVAL x%) NOINLINE\nIF x% AND 4 THEN PRINT \"y\"\nEND SUB", Dialect.Pb36);
     Assert.That(Has(img, 0xA9, 0x04, 0x00), Is.True, "test ax, 4 - the bit test");
     Assert.That(Has(img, 0x83, 0xE0, 0x04), Is.False, "no and ax, 4 - the mask is not materialized");
   }
@@ -738,7 +739,7 @@ public sealed class OptimizerTests {
       }
       return false;
     }
-    const string head = "$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL x%)\nS 5\nS 6\nEND\nSUB S(BYVAL x%) NOINLINE\n";
+    const string head = "$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL x%)\nS 3\nS 6\nEND\nSUB S(BYVAL x%) NOINLINE\n";
     var eq = Compile(head + "IF (x% AND 4) = 0 THEN PRINT \"y\" ELSE PRINT \"n\"\nEND SUB", Dialect.Pb36);
     var ne = Compile(head + "IF (x% AND 4) <> 0 THEN PRINT \"y\" ELSE PRINT \"n\"\nEND SUB", Dialect.Pb36);
     Assert.That(Has(eq, 0xA9, 0x04, 0x00), Is.True, "= 0: test ax, 4");
@@ -1134,11 +1135,11 @@ public sealed class OptimizerTests {
   [Test]
   public void Emit_GivenLongCompareRangeKnown_WhenPb36_ThenNarrowedTo16BitCompare() {
     // a LONG compare of two range-known values (INP reads a byte) is one 16-bit CMP; the same compare
-    // of values it cannot bound compares both halves
+    // of values whose joined ranges exceed a signed word and overlap compares both halves
     const string narrowed = "DECLARE SUB L()\nL\nL\nEND\nSUB L() NOINLINE\n  x& = INP(&H60)\n  y& = INP(&H61)\n  IF x& < y& THEN PRINT 1\nEND SUB";
-    const string wide = "DECLARE SUB L(BYVAL x&, BYVAL y&)\nL 7, 2\nL 9, 4\nEND\nSUB L(BYVAL x&, BYVAL y&) NOINLINE\n  IF x& < y& THEN PRINT 1\nEND SUB";
+    const string wide = "DECLARE SUB L(BYVAL x&, BYVAL y&)\nL 70000, 200000\nL 900000, 40000\nEND\nSUB L(BYVAL x&, BYVAL y&) NOINLINE\n  IF x& < y& THEN PRINT 1\nEND SUB";
     Assert.That(CountRegisterCompares(ProcedureBytes(narrowed, "L")), Is.LessThan(CountRegisterCompares(ProcedureBytes(wide, "L"))),
-      "the range-known LONG compare should be one word compare, the unknown one two");
+      "the word-bounded LONG compare should use fewer compares than the wide one");
   }
 
   // CMP r/m16, r16 (39) or CMP r16, r/m16 (3B) with register or memory operands, or CMP r/m16, imm (83/81 /7)
@@ -1165,12 +1166,12 @@ public sealed class OptimizerTests {
   public void Emit_GivenDwordMultiplyRangeKnown_WhenPb36_ThenNarrowedTo16BitMul() {
     // $ERROR NUMERIC ON keeps an unsigned multiply integral (no float promotion), so it reaches the
     // 32-bit path; both factors are range-known (INP reads a byte), so it becomes one 16-bit MUL
-    // into DX:AX instead of the three-multiply rt_lmul call. Unknown factors keep the call.
+    // into DX:AX instead of the three-multiply rt_lmul call. A factor beyond a word keeps the call.
     const string narrowed = "$ERROR NUMERIC ON\nDECLARE SUB L()\nL\nL\nEND\nSUB L() NOINLINE\n  DIM c AS DWORD\n  a??? = INP(&H60)\n  b??? = INP(&H61)\n  c = a??? * b???\n  PRINT c\nEND SUB";
-    const string wide = "$ERROR NUMERIC ON\nDECLARE SUB L(BYVAL a???, BYVAL b???)\nL 7, 2\nL 9, 4\nEND\nSUB L(BYVAL a???, BYVAL b???) NOINLINE\n  DIM c AS DWORD\n  c = a??? * b???\n  PRINT c\nEND SUB";
+    const string wide = "$ERROR NUMERIC ON\nDECLARE SUB L(BYVAL a???, BYVAL b???)\nL 70000, 2\nL 90000, 4\nEND\nSUB L(BYVAL a???, BYVAL b???) NOINLINE\n  DIM c AS DWORD\n  c = a??? * b???\n  PRINT c\nEND SUB";
     // counted in the procedure: the 32-bit number printer links rt_lmul whichever way the product is made
     Assert.That(CountWordMultiplies(ProcedureBytes(narrowed, "L")), Is.GreaterThan(CountWordMultiplies(ProcedureBytes(wide, "L"))),
-      "range-known factors multiply in one 16-bit instruction; unknown ones call rt_lmul");
+      "word-bounded factors multiply in one 16-bit instruction; wide ones call rt_lmul");
   }
 
   // MUL r/m16 or IMUL r/m16 (F7 /4, F7 /5)
@@ -1442,8 +1443,8 @@ public sealed class OptimizerTests {
     // old counter measured the instruction selection rather than whether the check survived. The raise
     // is the thing the optimization removes, so the provable form can be asserted to reach ZERO.
     const string counterDiv = "$OPTIMIZE SPEED\nFOR i% = 1 TO 10\nx% = 100 \\ i%\nNEXT i%\nPRINT x%\nEND";
-    // a SUB parameter divisor (differing call args) is non-constant and not range-known
-    const string varDiv = "$OPTIMIZE SPEED\nDECLARE SUB d(BYVAL k AS INTEGER)\nd 3\nd 7\nEND\nSUB d(BYVAL k AS INTEGER) NOINLINE\nPRINT 100 \\ k\nEND SUB";
+    // A runtime input admits zero even after interprocedural range propagation.
+    const string varDiv = "$OPTIMIZE SPEED\nDECLARE SUB d(BYVAL k AS INTEGER)\nINPUT k%\nd k%\nd 7\nEND\nSUB d(BYVAL k AS INTEGER) NOINLINE\nPRINT 100 \\ k\nEND SUB";
     Assert.Multiple(() => {
       Assert.That(CountRaise11(Compile(counterDiv, Dialect.Pb36)), Is.Zero,
         "a divisor whose counter range excludes zero should drop the divide-by-zero guard");

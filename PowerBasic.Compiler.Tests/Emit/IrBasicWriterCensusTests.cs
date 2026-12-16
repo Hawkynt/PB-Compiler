@@ -270,6 +270,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/O0090.BAS",
     "pb36/O0222.BAS",
     "pb36/O0218.BAS",   // range-invariant comparison folding oracle fixture
+    "pb36/O0158.BAS",
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
     "pb36/RELRANGE.BAS", // O0157 relational range differential fixture

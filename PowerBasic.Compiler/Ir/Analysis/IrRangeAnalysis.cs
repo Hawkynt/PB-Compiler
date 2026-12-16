@@ -60,6 +60,7 @@ public sealed class IrRangeAnalysis {
   private const int _REFINE_DEPTH = 10;
 
   private readonly IrDominators _dom;
+  private readonly IReadOnlyDictionary<IrArgument, ValueRange>? _entryRanges;
   private readonly IrArrayFactAnalysis? _arrays;
   private readonly IrStringFactAnalysis _strings;
   private readonly Dictionary<IrValue, ValueRange> _global = new(ReferenceEqualityComparer.Instance);
@@ -71,8 +72,10 @@ public sealed class IrRangeAnalysis {
   private readonly Dictionary<IrBasicBlock, (int Enter, int Exit)> _treeOrder = new(ReferenceEqualityComparer.Instance);
   private bool _solved;
 
-  private IrRangeAnalysis(IrDominators dom, IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings) {
+  private IrRangeAnalysis(IrDominators dom, IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings,
+      IReadOnlyDictionary<IrArgument, ValueRange>? entryRanges) {
     this._dom = dom;
+    this._entryRanges = entryRanges;
     this._arrays = arrays;
     this._strings = strings;
     this.CollectFacts();
@@ -88,9 +91,11 @@ public sealed class IrRangeAnalysis {
 
   /// <summary>Builds the analysis while reusing an already computed dominator result.</summary>
   internal static IrRangeAnalysis? Build(IrFunction fn, IrDominators? dominators,
-      IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings) {
+      IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings,
+      IReadOnlyDictionary<IrArgument, ValueRange>? entryRanges = null) {
     ArgumentNullException.ThrowIfNull(fn);
-    return fn.Entry is null || dominators is null ? null : new IrRangeAnalysis(dominators, arrays, strings);
+    return fn.Entry is null || dominators is null
+      ? null : new IrRangeAnalysis(dominators, arrays, strings, entryRanges);
   }
 
   /// <summary>The dominator tree the refinements were derived from, so a consumer need not rebuild it.</summary>
@@ -428,6 +433,9 @@ public sealed class IrRangeAnalysis {
   private ValueRange Global(IrValue value) {
     if (value is IrConstantInt c)
       return _ConstantRange(c);
+    if (value is IrArgument argument && this._entryRanges is not null
+        && this._entryRanges.TryGetValue(argument, out var entry))
+      return entry;
     if (this._global.TryGetValue(value, out var known))
       return known;
     // During the solve an unswept instruction is optimistically empty; once it is over, a value with

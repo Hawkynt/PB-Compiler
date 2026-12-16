@@ -53,6 +53,7 @@ public sealed class IrPassObservableEquivalenceTests {
   private static readonly (string Name, Func<IrModule, int> Run)[] _modulePasses = [
     ("devirt", WholeProgramDevirtualization.Run),
     ("ipconstprop", IpConstantProp.Run),
+    ("iprangeprop", IpRangeProp.Run),
     ("readonly-globals", ReadOnlyGlobals.Run),
     ("localize-globals", LocalizeGlobals.Run),
   ];
@@ -130,6 +131,27 @@ public sealed class IrPassObservableEquivalenceTests {
       SUB Announce(BYVAL n%)
         PRINT "n="; n%
       END SUB
+      """),
+    ("interprocedural ranges", """
+      PRINT Bounded%(2)
+      PRINT Bounded%(8)
+      PRINT Variable%(9)
+      PRINT Variable%(10)
+      END
+      FUNCTION Bounded%(BYVAL n%)
+        IF n% < 10 THEN
+          Bounded% = n% + 1
+        ELSE
+          Bounded% = -1
+        END IF
+      END FUNCTION
+      FUNCTION Variable%(BYVAL n%)
+        IF n% < 10 THEN
+          Variable% = n% + 1
+        ELSE
+          Variable% = -1
+        END IF
+      END FUNCTION
       """),
     ("nested loops", """
       DIM i AS INTEGER
