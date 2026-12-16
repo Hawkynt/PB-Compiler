@@ -103,6 +103,56 @@ public sealed class CBackendTests {
     }
   }
 
+  [TestCase(64)]
+  [TestCase(128)]
+  [TestCase(256)]
+  [TestCase(512)]
+  public void Emit_GivenPackedAdditionWithOverlappingMemory_ThenUsesOriginalLanes(int width) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var lanes = width / 16;
+    var type = IrType.Vector(IrType.U16, lanes);
+    var module = new IrModule("packed");
+    var fn = module.AddFunction(new IrFunction("PackedAdd", IrType.Void,
+      [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1), new IrArgument(IrType.Ptr, 2)]));
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var left = b.Load(type, fn.Parameters[0]);
+    // The loaded SSA value must survive both an intervening write and overlapping destination.
+    b.Store(new IrConstantInt(IrType.I16, 0), fn.Parameters[0]);
+    var right = b.Load(type, fn.Parameters[1]);
+    b.Store(b.Add(left, right), fn.Parameters[2]);
+    b.Ret();
+
+    Assert.That(IrExtendedLegalization.TryRun(module, out var error), Is.True, error);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var driver = $$"""
+
+      int main(void) {
+        uint16_t left[{{lanes + 1}}], right[{{lanes}}], expected[{{lanes}}];
+        for (unsigned i = 0; i < {{lanes}}; ++i) {
+          left[i] = (uint16_t)(65535u - i);
+          right[i] = (uint16_t)(2u * i + 1u);
+          expected[i] = (uint16_t)(left[i] + right[i]);
+        }
+        PackedAdd(left, right, left + 1);
+        for (unsigned i = 0; i < {{lanes}}; ++i)
+          if (left[i + 1] != expected[i]) return 1;
+        return left[0] != 0;
+      }
+      """;
+    var work = Directory.CreateTempSubdirectory("pbc-c-packed-").FullName;
+    try {
+      var source = Path.Combine(work, "packed.c");
+      File.WriteAllText(source, CEmitter.Emit(module) + driver);
+      var executable = Path.Combine(work, "packed.exe");
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var build = Run(_cc!, $"-std=c99 -O2 -I \"{runtime}\" -o \"{executable}\" \"{source}\"", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      Assert.That(Run(executable, "", work, null).ExitCode, Is.Zero);
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCaseSource(nameof(Programs))]
   public void Emit_GivenBatteryProgram_WhenBuiltThroughCBackend_ThenPrintsTheDosGoldenOutput(string program) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH - C back-end test skipped");
@@ -161,10 +211,11 @@ public sealed class CBackendTests {
     }
   }
 
-  [Test]
-  public void Emit_GivenContainedLiterals_WhenPooledInTheMiddleEnd_ThenCPrintsTheOriginalSlices() {
+  [TestCase("PRINT \"Hallo World\":PRINT \"Test\":PRINT \"Hallo\":PRINT \"World\"", 15, "Hallo World\nTest\nHallo\nWorld")]
+  [TestCase("PRINT \"ABCDEF\":PRINT \"DEFGHI\":PRINT \"GHIX\"", 10, "ABCDEF\nDEFGHI\nGHIX")]
+  public void Emit_GivenOverlappingLiterals_WhenPooledInTheMiddleEnd_ThenCPrintsTheOriginalSlices(
+      string source, int bytes, string expected) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
-    const string source = "PRINT \"Hallo World\":PRINT \"Test\":PRINT \"Hallo\":PRINT \"World\"";
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35),
       "T.BAS", Dialect.Pb35), Dialect.Pb35);
     Assert.That(model.Errors, Is.Empty);
@@ -174,7 +225,7 @@ public sealed class CBackendTests {
     }, out var why);
     Assert.That(compiled, Is.Not.Null, why);
     var module = compiled!.Module;
-    Assert.That(module.Globals.Where(g => g.Bytes is not null).Sum(g => g.Bytes!.Length), Is.EqualTo(15));
+    Assert.That(module.Globals.Where(g => g.Bytes is not null).Sum(g => g.Bytes!.Length), Is.EqualTo(bytes));
     var work = Path.Combine(Path.GetTempPath(), "pbc-c-pool-" + Guid.NewGuid().ToString("N")[..8]);
     Directory.CreateDirectory(work);
     try {
@@ -188,7 +239,7 @@ public sealed class CBackendTests {
       Assert.That(build.ExitCode, Is.Zero, build.Output);
       var run = Run(exe, "", work, null);
       Assert.That(run.ExitCode, Is.Zero, run.Output);
-      Assert.That(Normalize(run.Output), Is.EqualTo("Hallo World\nTest\nHallo\nWorld"));
+      Assert.That(Normalize(run.Output), Is.EqualTo(expected));
     } finally {
       Directory.Delete(work, recursive: true);
     }
