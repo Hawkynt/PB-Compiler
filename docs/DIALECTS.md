@@ -222,10 +222,50 @@ multiple dimensions in first-subscript-fastest order; dynamic strings inside the
   LOCAL, flex element type, REDIM, or multiple DIMs
 - **HUGE** — dynamic, any amount of conventional memory, LONG bounds
 - **VIRTUAL** — dynamic, stored in **EMS**, LONG bounds (3.5)
-- **ABSOLUTE** — mapped at a fixed address (`AT segment`), e.g. video memory
+- **ABSOLUTE** — mapped at a fixed address (`AT segment`), e.g. video memory; an explicit
+  `DIM ABSOLUTE` without `AT segment` is a compile-time error, not an implicit
+  mapping at segment zero. An explicit `AT 0` is distinct and remains valid.
 
 Bounds: 1–8 dimensions, `lower TO upper` (or `lower:upper`), INTEGER range
 except HUGE/VIRTUAL (LONG).
+
+## Whole-record values and absolute-array edge cases (#598)
+
+**Must:** Within the existing addressable, fixed-size TYPE/UNION subset, copy
+the complete packed record, and compare equal-sized instances of the same
+declared type byte-for-byte (`=` and `<>`, returning -1 or 0). A record's
+storage may be a variable, an array element, a nested record field, an element
+of a record's array field, or a supported typed pointer dereference. The
+storage form must not change the result. Preserve the existing address-space
+and pointer restrictions.
+
+Probe programs (see `BackendUdtEdgeCaseTests`):
+
+- Given two records with distinct fields and a containing record with sentinel
+  fields, when a whole nested record is assigned and compared, then all of its
+  bytes are copied, the sentinels are unchanged, and changing a copied field
+  makes the records unequal.
+- Given a record containing a record array, when its indexed elements are used
+  as copy sources, destinations and equality operands, then the selected
+  element is used, not the containing record or a neighbouring element.
+- Given a typed pointer formed from `VARPTR32` of a record or near record array,
+  when `@p` or `@p[i]` is copied or compared, then the operation uses the
+  addressed whole record, with indexing scaled by record size.
+- Given an explicit ABSOLUTE declaration with no AT clause, when it is bound
+  at module or procedure scope, then the compiler diagnoses the missing
+  segment even if the array is never accessed. An explicit AT clause is
+  accepted as before.
+
+**Should:** Verify raw and optimized IR and the DOS backend against constructed
+expected values; retain separate oracle validation against PBC 3.50 when
+available. **Won't:** Introduce new pointer representations, change the
+existing comparison operators, or infer a missing segment.
+
+Basis: the existing packed-record and array-view contracts in this document
+and [IR.md](IR.md); the historical
+[PowerBASIC FAQ](https://www.pbhq.com/pbfaq/english/pbfaq01.html) documents TYPE
+array members and typed pointers. No external implementation code is reused.
+The exact legacy diagnostic for an omitted AT clause is not yet oracle-verified.
 
 ## PBC.EXE switches (3.5)
 
