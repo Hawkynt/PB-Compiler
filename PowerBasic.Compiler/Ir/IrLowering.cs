@@ -410,7 +410,7 @@ public sealed partial class IrLowering {
         return false;                                  // scalar parameters only
       args.Add(new IrArgument(p.ByVal ? pty : IrType.Ptr, args.Count, p.Name));  // BYREF parameters arrive as pointers
     }
-    fn = new IrFunction(IrNameOf(proc), ret, args) { NoInline = proc.NoInline, ReturnsClosure = returnsClosure };
+    fn = new IrFunction(IrNameOf(proc), ret, args) { NoInline = proc.NoInline, ForceInline = proc.ForceInline, ReturnsClosure = returnsClosure };
     return true;
   }
 

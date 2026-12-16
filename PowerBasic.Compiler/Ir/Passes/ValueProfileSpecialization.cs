@@ -182,6 +182,7 @@ public static class ValueProfileSpecialization {
     var clone = new IrFunction(name, source.ReturnType, parameters) {
       IsVarArgs = source.IsVarArgs,
       NoInline = source.NoInline,
+      ForceInline = source.ForceInline,
     };
 
     var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);

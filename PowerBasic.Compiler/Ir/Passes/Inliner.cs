@@ -75,7 +75,8 @@ public static class Inliner {
         var calleeInstructions = callee.AllInstructions.Count();
         var growth = layout.GrowthBytes(calleeInstructions, call.ArgCount);
         var priorGrowth = growthLedger.GetGrowth(callee);
-        if (!layout.Fits(fn, calleeInstructions, budget, growth, priorGrowth))
+        // FORCEINLINE overrides the size and layout budget, never the legality checks above.
+        if (!callee.ForceInline && !layout.Fits(fn, calleeInstructions, budget, growth, priorGrowth))
           continue;
         InlineCall(call, callee, fn, inlined);
         growthLedger.Record(callee, growth);
@@ -119,7 +120,27 @@ public static class Inliner {
     // HasErrorHandler already makes, and it costs nothing: the block is an optimization barrier
     // wherever it sits.
     && !callee.HasInlineAsm
-    && !ReferenceEquals(callee, caller);              // no direct recursion
+    && !ReferenceEquals(callee, caller)               // no direct recursion
+    && (!callee.ForceInline || !ReachesRecursiveEdge(callee, caller));
+
+  // A forced body may not expand indefinitely across pipeline rounds, including mutual recursion.
+  private static bool ReachesRecursiveEdge(IrFunction callee, IrFunction caller) {
+    var seen = new HashSet<IrFunction>();
+    var pending = new Stack<IrFunction>();
+    pending.Push(callee);
+    while (pending.TryPop(out var function)) {
+      if (!seen.Add(function))
+        continue;
+      foreach (var call in function.AllInstructions.OfType<IrCall>()) {
+        if (call.Callee is not IrFunction target)
+          continue;
+        if (ReferenceEquals(target, callee) || ReferenceEquals(target, caller))
+          return true;
+        pending.Push(target);
+      }
+    }
+    return false;
+  }
 
   private static void InlineCall(IrCall call, IrFunction callee, IrFunction caller, int id) {
     var host = call.Parent!;

@@ -77,12 +77,13 @@ public static class IrModuleLinker {
         .ToArray();
       // NOINLINE is a programmer contract. If any declaration carries it, the combined symbol does too.
       var noInline = group.Any(function => function.NoInline);
+      var forceInline = !noInline && group.Any(function => function.ForceInline);
       var linked = result.AddFunction(source.HasConvention
         ? new IrFunction(source.Name, source.ReturnType, parameters) {
-          Convention = source.Convention, IsVarArgs = source.IsVarArgs, NoInline = noInline, ReturnsClosure = source.ReturnsClosure,
+          Convention = source.Convention, IsVarArgs = source.IsVarArgs, NoInline = noInline, ForceInline = forceInline, ReturnsClosure = source.ReturnsClosure,
         }
         : new IrFunction(source.Name, source.ReturnType, parameters) {
-          IsVarArgs = source.IsVarArgs, NoInline = noInline, ReturnsClosure = source.ReturnsClosure,
+          IsVarArgs = source.IsVarArgs, NoInline = noInline, ForceInline = forceInline, ReturnsClosure = source.ReturnsClosure,
         });
 
       definitions[name] = defined.FirstOrDefault();
