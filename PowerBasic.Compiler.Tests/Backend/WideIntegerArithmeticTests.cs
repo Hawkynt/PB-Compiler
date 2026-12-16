@@ -106,6 +106,48 @@ public sealed class WideIntegerArithmeticTests {
     Assert.That(Lines(output), Is.EqualTo(Lines(expected)));
   }
 
+  [TestCase("8086")]
+  [TestCase("8086-optimized")]
+  [TestCase("x86-32")]
+  [TestCase("x64")]
+  [TestCase("6502")]
+  public void Run_GivenWideLiteralsAndLocations_ThenAllBitsSurvive(string target) {
+    const string source = """
+      TYPE Packet
+        Value AS INT128
+      END TYPE
+      DIM v(0 TO 1) AS INT128
+      DIM p AS Packet
+      DIM n AS INT128
+      n = 18446744073709551617
+      PRINT n
+      v(0) = n
+      v(1) = &H10000000000000002
+      p.Value = v(1)
+      PRINT v(0)
+      PRINT p.Value
+      CALL Bump(p.Value)
+      CALL LocalOnly(v(0))
+      PRINT p.Value
+      PRINT v(0)
+      SUB Bump(BYREF x AS INT128)
+        x = x + 1
+      END SUB
+      SUB LocalOnly(BYVAL x AS INT128)
+        x = x + 1
+        PRINT x
+      END SUB
+      """;
+    var output = target switch {
+      "8086" => OnThe8086(source, optimize: false),
+      "8086-optimized" => OnThe8086(source, optimize: true),
+      _ => FlatTargets.Run(target, source),
+    };
+    Assert.That(Lines(output), Is.EqualTo(Lines(
+      " 18446744073709551617\n 18446744073709551617\n 18446744073709551618\n" +
+      " 18446744073709551618\n 18446744073709551619\n 18446744073709551617\n")));
+  }
+
   [TestCase("x64")]
   [TestCase("6502")]
   public void Run_GivenAWideDivisionByZero_ThenItIsError11(string platform) {
