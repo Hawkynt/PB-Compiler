@@ -77,7 +77,10 @@ and loop-header boundaries; `$EVENT ON` restores it. Neither directive changes a
 registered handler's mode. The directive is compile-time, not a branch-dependent
 runtime command. The first subsequent enabled boundary can deliver a timer whose
 interval elapsed inside the excluded region. These rules follow the Turbo BASIC
-owner's handbook's event-code generation model.
+owner's handbook's event-code generation model. Microsoft BASIC PDS 7.0/7.1
+uses the equivalent `EVENT ON` and `EVENT OFF` statement spelling, without the dollar
+prefix. It lowers to the same lexical polling policy; the PB36 event declaration
+syntax is unchanged. See [Microsoft BASIC PDS EVENT statements](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_evntonr.html).
 
 `ON UEVENT GOSUB label` registers a single user event; `UEVENT ON/OFF/STOP` controls it.
 The DOS runtime exposes an assembly-callable `SetUevent` near entry point that signals
@@ -85,6 +88,9 @@ a coalescing flag. The flag is in the code segment so an interrupt routine need 
 have the BASIC data segment loaded. Polling exchanges the flag with zero in one
 instruction, and never invokes BASIC code from the signal routine. OFF discards
 signals observed while off; STOP retains one occurrence for subsequent delivery.
+An explicit UEVENT ON/STOP first observes and classifies any outstanding signal
+using the previous mode, even within an excluded polling region. Otherwise a
+signal raised while disabled could be retroactively delivered after ON.
 An existing near CALL export is supported; the historical far-call ABI and declared
 BASIC procedure linkage still require validation and implementation.
 
@@ -93,6 +99,12 @@ past its interval, then its handler is not called until the $EVENT ON region.
 Given an enabled user event, when SetUevent is called, then the next boundary invokes
 its handler and returns to the interrupted statement.
 Given a stopped user event, when signaled, then its handler waits until UEVENT ON.
+Given a disabled user event inside $EVENT OFF, when signaled and subsequently enabled,
+then resuming polling does not deliver the old signal.
+Given a stopped user event inside $EVENT OFF, when signaled and subsequently enabled,
+then resuming polling delivers that occurrence once.
+Given PDS EVENT OFF/ON around a timer-expiring loop, then polling resumes at the
+first statement following EVENT ON.
 
 Behavioral references: [Turbo BASIC Owner's Handbook](https://www.yumpu.com/en/document/view/4173792/borland-turbo-basic-owners-handbook-1987),
 [QuickBASIC SetUEvent](https://qbasic.net/en/qb-manual/Routine/SetUEvent.htm),
