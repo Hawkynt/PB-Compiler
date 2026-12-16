@@ -70,9 +70,38 @@ configured OPEN COM and non-BIOS serial backends require further work.
 References: [Microsoft PDS ON COM](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_oncomr.html)
 and [BIOS serial port status](https://fd.lod.bz/rbil/interrup/io_serial/1403.html).
 
+## Polling directives and user events
+
+`$EVENT OFF` suppresses compiler-generated polling at subsequent source statement
+and loop-header boundaries; `$EVENT ON` restores it. Neither directive changes any
+registered handler's mode. The directive is compile-time, not a branch-dependent
+runtime command. The first subsequent enabled boundary can deliver a timer whose
+interval elapsed inside the excluded region. These rules follow the Turbo BASIC
+owner's handbook's event-code generation model.
+
+`ON UEVENT GOSUB label` registers a single user event; `UEVENT ON/OFF/STOP` controls it.
+The DOS runtime exposes an assembly-callable `SetUevent` near entry point that signals
+a coalescing flag. The flag is in the code segment so an interrupt routine need not
+have the BASIC data segment loaded. Polling exchanges the flag with zero in one
+instruction, and never invokes BASIC code from the signal routine. OFF discards
+signals observed while off; STOP retains one occurrence for subsequent delivery.
+An existing near CALL export is supported; the historical far-call ABI and declared
+BASIC procedure linkage still require validation and implementation.
+
+Given an armed timer and a region compiled with $EVENT OFF, when clock reads advance
+past its interval, then its handler is not called until the $EVENT ON region.
+Given an enabled user event, when SetUevent is called, then the next boundary invokes
+its handler and returns to the interrupted statement.
+Given a stopped user event, when signaled, then its handler waits until UEVENT ON.
+
+Behavioral references: [Turbo BASIC Owner's Handbook](https://www.yumpu.com/en/document/view/4173792/borland-turbo-basic-owners-handbook-1987),
+[QuickBASIC SetUEvent](https://qbasic.net/en/qb-manual/Routine/SetUEvent.htm),
+and [QuickBASIC ON UEVENT](https://qbasic.net/en/qb-manual/Statement/ON%20UEVENT.htm).
+No implementation code reused.
+
 ## Remaining scope
 
-Global delivery across procedure boundaries, exact PB35 interval limits and $EVENT behavior, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY/PEN/STRIG/UEVENT acquisition and dispatch are not covered by the timer slice. S4 remains open until these requirements are met.
+Global delivery across procedure boundaries, exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY/PEN/STRIG acquisition and dispatch, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
 
 ## Sources
 
