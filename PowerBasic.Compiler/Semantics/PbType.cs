@@ -148,6 +148,16 @@ public sealed record UdtType(string Name, IReadOnlyList<UdtField> Fields, bool I
     : this.IsUnion ? this.Fields.Max(f => f.TotalSize)
     : this.Fields.Max(f => f.Offset + f.TotalSize);
 
+  /// <summary>Whether the complete inline layout contains a dynamic string handle.</summary>
+  public bool HasDynamicStringHandles => this.Fields.Any(member => HasStringHandle(member.Type));
+
+  private static bool HasStringHandle(PbType type) => type switch {
+    StringType or FlexType => true,
+    UdtType nested => nested.HasDynamicStringHandles,
+    ArrayType array => HasStringHandle(array.Element),
+    _ => false,
+  };
+
   public UdtField? FindField(string name) => this.Fields.FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 }
 

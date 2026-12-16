@@ -17,12 +17,14 @@ public sealed partial class DosRuntime {
     this.MemCompare = asm.MarkLabel("rt_memcmp");
     var done = asm.DefineLabel();
     var greater = asm.DefineLabel();
+    var compareBytes = asm.DefineLabel();
 
     asm.Push(Reg.DS);
     asm.Push(Reg.ES);
     asm.Mov(Reg.DS, Reg.DX);
     asm.Mov(Reg.ES, Reg.BX);
     asm.Xor(Reg.AX, Reg.AX);
+    asm.MarkLabel(compareBytes);
     asm.Jcxz(done);
     asm.Repe();
     asm.Cmpsb();
@@ -36,6 +38,24 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.ES);
     asm.Pop(Reg.DS);
     asm.Ret();
+
+    // O0214: CX counts WORDS here. Equal words imply equal bytes; on a mismatch, rewind
+    // just that word and compare its two bytes to retain memcmp's unsigned byte ordering.
+    // Both paths share the segment-restoring epilogue above.
+    asm.MarkLabel("rt_memcmp_words");
+    asm.Push(Reg.DS);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.DS, Reg.DX);
+    asm.Mov(Reg.ES, Reg.BX);
+    asm.Xor(Reg.AX, Reg.AX);
+    asm.Jcxz(done);
+    asm.Repe();
+    asm.Cmpsw();
+    asm.Je(done);
+    asm.Sub(Reg.SI, 2);
+    asm.Sub(Reg.DI, 2);
+    asm.Mov(Reg.CX, 2);
+    asm.Jmp(compareBytes);
 
     this.MemCopy = asm.MarkLabel("rt_memcpy");
     asm.Push(Reg.DS);
