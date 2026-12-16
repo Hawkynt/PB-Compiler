@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 174 | 84 | 152 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **186** | **85** | **153** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -78,7 +78,7 @@ Conventions used on every page:
 | ✅ | [O0008](O0008-peephole-zero-idiom.md) | Peephole / zero-idiom |
 | ✅ | [O0009](O0009-string-temp-economy.md) | String-temp economy |
 | ✅ | [O0010](O0010-redundant-statement-elimination.md) | Redundant-statement / `DEF SEG` coalescing |
-| 🟡 | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
+| ✅ | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
 | 🟡 | [O0012](O0012-float-demotion.md) | Float demotion |
 | ✅ | [O0013](O0013-promotion-lowering.md) | Promotion lowering |
 | 🟡 | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
@@ -356,7 +356,7 @@ Conventions used on every page:
 | ⬜ | [O0271](O0271-indirect-call-promotion.md) | Indirect call promotion |
 | ⬜ | [O0272](O0272-profile-guided-loop-optimization.md) | Profile-guided loop optimization |
 | ⬜ | [O0273](O0273-profile-guided-register-allocation.md) | Profile-guided register allocation |
-| ✅ | [O0274](O0274-profile-guided-code-layout.md) | Profile-guided code layout |
+| ⬜ | [O0274](O0274-profile-guided-code-layout.md) | Profile-guided code layout |
 | ⬜ | [O0275](O0275-cold-code-outlining.md) | Cold-code outlining |
 | ⬜ | [O0276](O0276-post-link-optimization.md) | Post-link optimization |
 
