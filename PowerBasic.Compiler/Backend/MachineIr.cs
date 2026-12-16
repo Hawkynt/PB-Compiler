@@ -238,6 +238,7 @@ public enum MOpcode {
   Fcmovcc,
   /// <summary>386+ SETcc AL / NEG AL / CBW, producing the full-word mask in AX.</summary>
   SetccMask,
+  /// <summary>386+ byte-to-word extending moves (O0091, O0237); the destination must be a register.</summary>
   Movzx, Movsx,
   Add, Sub, And, Or, Xor, Cmp, Test,
   /// <summary>The carry-chain halves of baseline 32-bit add/subtract over a LONG register pair.</summary>

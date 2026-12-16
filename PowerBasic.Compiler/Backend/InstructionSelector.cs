@@ -95,6 +95,7 @@ public sealed partial class InstructionSelector {
   /// <see cref="IrSwitch"/> dispatch takes.
   /// </summary>
   private readonly SelectionTarget _target;
+  private bool _canFuseByteLoads;
 
   /// <summary>
   /// The target's cost model, carried on <see cref="SelectionTarget"/> and supplied only when the
@@ -192,6 +193,8 @@ public sealed partial class InstructionSelector {
     };
     this._returnsClosure = fn.ReturnsClosure;
     this._returnsCondition = this.ReturnedPredicate(fn) is not null;
+    this._canFuseByteLoads = this._target is { Optimize: true, Cpu386OrLater: true }
+      && !fn.HasInlineAsm;
     this._needingZeroStart = this._target.Optimize ? IrSlotInitialization.NeedingZeroStart(fn) : null;
     this._defaultSegments = this._target.Optimize ? new IrDefaultSegmentAnalysis(fn) : null;
 
@@ -2245,6 +2248,32 @@ public sealed partial class InstructionSelector {
         && unused.Contains(dest.VirtualId));
   }
 
+  // Emit at the load, not at the cast: a store or call in between must not change the SSA value.
+  private bool SelectExtendingByteLoad(IrLoad load, IrCast cast) {
+    if (this.PointerMemory(load.Pointer, MRegSize.Byte) is not { } cell)
+      return false;
+    var isSigned = cast.Op == IrCastOp.SExt;
+    var opcode = isSigned ? MOpcode.Movsx : MOpcode.Movzx;
+    if (IsWide(cast.Type)) {
+      var (low, high) = this.FreshPair(cast);
+      this._current.Instructions.Add(new MInstr(opcode, [low, cell], MovEffect(low, cell)));
+      if (isSigned) {
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [high, low], MovEffect(high, low)));
+        this.Add(MOpcode.Sar, high, new MOperand.Immediate(15));
+      } else {
+        var zero = new MOperand.Immediate(0);
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [high, zero], MovEffect(high, zero)));
+      }
+    } else {
+      var result = this.FreshVreg(cast.Type);
+      var dest = new MOperand.Register(result);
+      this._current.Instructions.Add(new MInstr(opcode, [dest, cell], MovEffect(dest, cell)));
+      this._vregs[cast] = result;
+    }
+    this._consumed.Add(cast);
+    return true;
+  }
+
   private bool SelectLoad(IrLoad load, MBlock block) {
     if (load.Type.IsFloat)
       return this.Decline($"floating point: {load.Type} through the scalar path");
@@ -2268,6 +2297,10 @@ public sealed partial class InstructionSelector {
     }
     if (load.Type.Bits > 32)
       return this.Decline($"load: {load.Type} is wider than a register pair");
+    if (this._canFuseByteLoads && load.Type is { IsInteger: true, Bits: 8 }
+        && load.Users is [IrCast { Op: IrCastOp.ZExt or IrCastOp.SExt, Type: { IsInteger: true, Bits: 16 or 32 } } cast]
+        && ReferenceEquals(load.Parent, cast.Parent))
+      return this.SelectExtendingByteLoad(load, cast);
     var dest = this.FreshVreg(load.Type);
     this._vregs[load] = dest;
     var destOp = new MOperand.Register(dest);
@@ -3348,7 +3381,8 @@ public sealed partial class InstructionSelector {
       // Staged through the physical AX rather than through a byte VIEW of the destination vreg.
       // The view is what ScratchU8ToWord does; it depends on every consumer handing a mention back
       // its own size, and staging avoids the question. The earlier CPU tiers retain this sequence;
-      // O0091 selects direct extensions above for later SPEED targets.
+      // O0091 selects direct extensions above for later SPEED targets, and eligible 386+ memory
+      // loads are widened directly by SelectExtendingByteLoad (O0237).
       //
       // The 32-bit half arrived second, and its first diagnosis is kept here because it was WRONG. A
       // version of this case that also built the dword pair made five DRAW_* corpus suites fail with
