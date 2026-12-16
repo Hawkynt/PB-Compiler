@@ -121,6 +121,37 @@ public sealed class SelfDifferentialTests {
         NEXT i%
         END
         """) { TestName = $"SelfDiff_{dialect}_ReducedValueFacts" };
+    // O0162: use a procedure-capable common subset; flags are BYREF for the Microsoft dialects.
+    foreach (var dialect in new[] { Dialect.Pb35, Dialect.Pb36, Dialect.Qb45, Dialect.Pds70, Dialect.Pds71 })
+      yield return new TestCaseData(dialect, """
+        DECLARE SUB Reset(v%)
+        DECLARE SUB MaybeReset(v%, flag%)
+        DECLARE SUB ReadThenReset(a%, b%)
+        DIM x%, y%, flag%
+        x% = 42
+        CALL Reset(x%)
+        PRINT x%
+        x% = 17
+        flag% = 0
+        CALL MaybeReset(x%, flag%)
+        PRINT x%
+        flag% = 1
+        CALL MaybeReset(x%, flag%)
+        PRINT x%
+        y% = 29
+        CALL ReadThenReset(y%, y%)
+        PRINT y%
+        END
+        SUB Reset(v%)
+          v% = 0
+        END SUB
+        SUB MaybeReset(v%, flag%)
+          IF flag% <> 0 THEN v% = 3
+        END SUB
+        SUB ReadThenReset(a%, b%)
+          a% = b% + 1
+        END SUB
+        """) { TestName = $"SelfDiff_{dialect}_InterproceduralDeadStore" };
   }
 
   [TestCaseSource(nameof(Programs))]
