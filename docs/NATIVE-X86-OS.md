@@ -29,3 +29,21 @@ References (ABI facts only, independent implementation):
 - [FreeBSD system call conventions](https://john-millikin.com/unix-syscalls)
 
 The FreeBSD kernel sources are BSD-licensed; only ABI facts are used, not implementation code. The existing managed ELF writer and assembler remain the implementation.
+
+## NetBSD target
+
+- Must: `--platform netbsd-x86-32` and `--platform netbsd-x64` offer the same console subset as FreeBSD, with the same explicit declines.
+- Must: native executables carry a NetBSD identification note in a PT_NOTE program header. The name is seven bytes including NUL, padded to eight, type 1, and the four-byte version is 1000000000 (NetBSD 10.0). ELF OSABI is 2. NetBSD starts with argc at the stack pointer for either width.
+- Must: for the BSD executables, use separate page-aligned RX and RW PT_LOAD segments rather than an RWX segment, preserving zero-filled bss.
+- Should: a relocatable NetBSD object includes an allocated SHT_NOTE section named .note.netbsd.ident so a native linker can retain the branding.
+- Given a NetBSD target, when compiling a console program, then the native note, machine type, syscall sequences and separate segment permissions identify that target. The Linux output layout remains unchanged.
+
+References:
+- [NetBSD ELF notes](https://www.netbsd.org/docs/kernel/elf-notes.html)
+- [NetBSD i386 assembly examples](https://wiki.netbsd.org/examples/netbsd_assembly/)
+- [NetBSD amd64 syscall conventions](https://www.polprog.net/blog/netbsdasmprog/)
+- [NetBSD kernel syscall ABI](https://github.com/NetBSD/src/blob/trunk/sys/arch/x86/x86/syscall.c)
+- [NetBSD amd64 entry registers](https://github.com/NetBSD/src/blob/trunk/sys/arch/amd64/amd64/machdep.c)
+- [NetBSD ELF constants](https://github.com/NetBSD/src/blob/trunk/sys/sys/exec_elf.h)
+
+The NetBSD kernel references are BSD-licensed; only ABI facts and constants are reproduced.
