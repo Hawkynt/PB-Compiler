@@ -76,6 +76,11 @@ setup: rem = trips AND 3                       |
                 +--- body x4
 ```
 
+The diagram describes the grouped version. [O0130](O0130-trip-count-versioning.md)
+adds an unsigned-distance guard after the zero-trip test: counts below four
+enter an unchanged scalar clone instead of the prologue. A legal native SIMD
+loop may also take a packed path. All versions merge their final state.
+
 The prologue is the original loop, unchanged except for its bound and where it goes when it is done.
 Its `<>` test is exact: `rem` is at most three, so a counter stepping by one reaches `stop` on the
 nose, which a relational test could not promise once the subtraction is allowed to wrap.

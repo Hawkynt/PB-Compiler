@@ -692,4 +692,36 @@ public sealed class BackendDialectDifferentialTests {
         "15", "15", "9", "9", "105", "105" }));
     Assert.That(Run(true), Is.EqualTo(expected));
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenRuntimeTripCounts_ThenSpeedAndFaithfulOutputMatch(Dialect dialect) {
+    const string source = """
+      10 DATA 0,1,3,4,7,8,9,13
+      20 FOR J% = 1 TO 8
+      30 READ N%
+      40 S% = 0
+      50 FOR I% = 1 TO N%
+      60 S% = S% + I%
+      70 NEXT I%
+      80 PRINT S%; I%
+      90 NEXT J%
+      100 END
+      """;
+    Cpu8086 Execute(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      return Cpu8086.Run(image);
+    }
+    var faithful = Execute(false);
+    var speed = Execute(true);
+    Assert.Multiple(() => {
+      Assert.That(faithful.ExitCode, Is.Zero);
+      Assert.That(speed.ExitCode, Is.Zero);
+      Assert.That(speed.Output, Is.EqualTo(faithful.Output));
+    });
+  }
 }

@@ -223,15 +223,18 @@ public sealed class LoopUnrollTests {
       CALL Emit(3)
       CALL Emit(4)
       CALL Emit(5)
+      CALL Emit(7)
+      CALL Emit(8)
+      CALL Emit(9)
       END
       SUB Emit(BYVAL n AS INTEGER)
         DIM i AS INTEGER
         DIM s AS INTEGER
         s = 0
         FOR i = 1 TO n
-          s = s * 10 + i
+          s = s + i * 7
         NEXT i
-        PRINT s
+        PRINT s; i
       END SUB
       """;
     var expected = Run(source, optimize: false);
@@ -242,6 +245,14 @@ public sealed class LoopUnrollTests {
     var emit = module.Functions.Single(f => f.Name.Equals("Emit", StringComparison.OrdinalIgnoreCase));
     var guard = emit.Blocks.Single(b => b.Label == "unroll4.guard");
     Assert.That(guard.Terminator, Is.InstanceOf<IrCondBr>(), "a zero-trip loop has to be able to skip everything");
+    var dispatch = emit.Blocks.Single(b => b.Label == "unroll4.dispatch");
+    Assert.That(dispatch.Terminator, Is.InstanceOf<IrCondBr>());
+    var choice = (IrCondBr)dispatch.Terminator!;
+    Assert.That(choice.Condition, Is.InstanceOf<IrCmp>());
+    Assert.That(((IrCmp)choice.Condition).Pred, Is.EqualTo(IrCmpPred.Uge),
+      "the distance must be compared unsigned after the entry guard");
+    Assert.That(choice.IfTrue.Label, Is.EqualTo("unroll4.setup"));
+    Assert.That(choice.IfFalse.Label, Does.StartWith("unroll4.scalar."));
     for (var copy = 0; copy < 4; ++copy)
       Assert.That(emit.Blocks.Any(b => b.Label.StartsWith($"unroll4.c{copy}.", StringComparison.Ordinal)),
         Is.True, $"the main loop is missing body copy {copy}");

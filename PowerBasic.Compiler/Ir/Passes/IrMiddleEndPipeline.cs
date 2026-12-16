@@ -28,7 +28,7 @@ public static class IrMiddleEndPipeline {
       IIrCallCostModel? callCostModel = null,
       bool narrowProvenWords = false, bool allowPhiThreadDuplication = true,
       IIrLoopCostModel? loopCostModel = null,
-      int loopVectorBytes = 0)
+      int loopVectorBytes = 0, bool deferPackedRuntime = false)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -60,7 +60,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("overflow-version", (fn, _) => Conservative(() => SpeculativeOverflowElimination.Run(fn)))
     .AddAnalyzed("ownershipbatch", (fn, _) => Conservative(() => OwnershipBatching.Run(fn)))
     .AddAnalyzed("unroll-and-jam", (fn, _) => Conservative(() => LoopUnrollAndJam.Run(fn)))
-    .AddAnalyzed("unroll", (fn, _) => Conservative(() => LoopUnroll.Run(fn, runtimeUnrolling: optimizeForSpeed)))
+    .AddAnalyzed("unroll", (fn, _) => Conservative(() => LoopUnroll.Run(fn, runtimeUnrolling: optimizeForSpeed, deferPackedRuntime: deferPackedRuntime)))
     .InFunctionPhase(IrMiddleEndPhase.ScalarSimplification)
     .AddAnalyzed("instcombine", (fn, _) => Conservative(() => InstCombine.Run(fn)))
     .AddAnalyzed("knownbits", KnownBitsSimplify.Run)
@@ -208,7 +208,8 @@ public static class IrMiddleEndPipeline {
           recoverIntegerArithmetic: recoverIntegerArithmetic,
           narrowProvenWords: minimumIntegerStorageBits <= 16,
           loopCostModel: targetCost,
-          loopVectorBytes: packedVectorBytes)
+          loopVectorBytes: packedVectorBytes,
+          deferPackedRuntime: optimizeForSpeed && packedVectorBytes >= 8)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);
@@ -235,9 +236,13 @@ public static class IrMiddleEndPipeline {
       // R4: the packed kernels are the DOS runtime's, sized to the target's SIMD, and a SPEED trade
       if (optimizeForSpeed && packedVectorBytes > 0)
         foreach (var function in module.Functions.ToList())   // a kernel declaration joins the list
-          if (!function.IsDeclaration && PackedLoopVectorization.Run(function, packedVectorBytes) > 0) {
-            SimplifyCfg.Run(function, !optimizeForSize);
-            Dce.Run(function);
+          if (!function.IsDeclaration) {
+            var changed = PackedLoopVectorization.Run(function, packedVectorBytes);
+            changed += LoopUnroll.RunDeferredRuntimeVersions(function, packedVectorBytes);
+            if (changed > 0) {
+              SimplifyCfg.Run(function, !optimizeForSize);
+              Dce.Run(function);
+            }
           }
       // Independent byte classification uses ordinary native word loads/stores; dependent state
       // transitions remain scalar. Run before addresses are converted to stepped pointers.

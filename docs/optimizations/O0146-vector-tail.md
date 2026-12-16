@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the fully-unrolled constant-remainder tail exists — [O0026](O0026-auto-vectorization.md)) |
+| **Status** | 🟡 Partial — runtime scalar remainder in the native packed kernel ([O0130](O0130-trip-count-versioning.md)); masked and overlapping tails planned |
 | **Stage** | Emitter |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0130](O0130-trip-count-versioning.md), [O0139](O0139-alignment-versioning.md) |
 | **Split into** | [O0254](O0254-masked-vector-tail.md), [O0255](O0255-overlapping-vector-tail.md) |
@@ -38,14 +38,11 @@ NEXT
 
 ## Today
 
-Not vectorized at all, because the tail cannot be unrolled without a constant
-remainder.
+For the bounded fixed-object loops accepted by [O0130](O0130-trip-count-versioning.md), the packed kernel computes whole vectors and executes the dynamic scalar remainder. Other layouts stay scalar.
 
 ## Planned
 
-A runtime-computed scalar tail (strategy 1 generalized), which alone unblocks
-variable-trip vectorization — and the masked/overlapping forms where the target
-supports them.
+The masked/overlapping forms remain planned where the target supports them.
 
 ## What it needs
 
