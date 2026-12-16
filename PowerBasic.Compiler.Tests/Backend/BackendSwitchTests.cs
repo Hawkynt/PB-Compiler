@@ -228,6 +228,48 @@ public sealed class BackendSwitchTests {
     });
   }
 
+
+  [TestCase(86, 16, false)]
+  [TestCase(86, 17, true)]
+  [TestCase(186, 16, false)]
+  [TestCase(286, 8, false)]
+  [TestCase(286, 9, true)]
+  [TestCase(386, 9, true)]
+  [TestCase(486, 9, true)]
+  [TestCase(586, 16, false)]
+  [TestCase(686, 17, true)]
+  public void Select_GivenSparseSwitchWithDenseWindow_WhenSpeed_ThenPricesTheCluster(
+      int cpu, int count, bool expectedTable) {
+    var selector = new IrArgument(IrType.I16, 0, "selector");
+    var fn = new IrFunction("Cluster", IrType.Void, [selector]);
+    var entry = fn.CreateBlock("entry");
+    var fallback = fn.CreateBlock("fallback");
+    new IrBuilder(fallback).Ret();
+    var sw = new IrSwitch(selector, fallback);
+    // 0 and 1024 collide under every supported hash mask; the complete span is too wide.
+    foreach (var value in Enumerable.Range(0, count).Append(1024)) {
+      var target = fn.CreateBlock($"case{value}");
+      new IrBuilder(target).Ret();
+      sw.AddCase(value, target);
+    }
+    entry.Append(sw);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+
+    var machine = InstructionSelector.TrySelect(fn, out var reason,
+      new SelectionTarget(Optimize: true, OptimizeSpeed: true, CpuLevel: cpu));
+
+    Assert.That(machine, Is.Not.Null, reason);
+    var tables = machine!.AllInstructions.Where(i => i.Opcode == MOpcode.JmpIndexed).ToList();
+    Assert.That(tables, Has.Count.EqualTo(expectedTable ? 1 : 0));
+    if (expectedTable) {
+      var table = tables.Single().Operands.OfType<MOperand.BlockAddressTable>().Single();
+      Assert.That(table.Blocks, Is.EqualTo(Enumerable.Range(0, count).Select(i => $"case{i}")));
+      Assert.That(machine.Blocks.SelectMany(block => block.Successors), Does.Contain("case1024"));
+    }
+    MachineScheduler.Schedule(machine);
+    Assert.That(LinearScanAllocator.Allocate(machine, out var allocationReason), Is.Not.Null, allocationReason);
+  }
+
   [Test]
   public void Select_GivenFourSparseWordCasesForSpeed_ThenKeepsTheEqualityChain() {
     var selector = new IrArgument(IrType.I16, 0, "selector");

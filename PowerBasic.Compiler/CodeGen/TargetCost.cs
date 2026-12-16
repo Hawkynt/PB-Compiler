@@ -1,5 +1,7 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Runtime;
 
 namespace PowerBasic.Compiler.CodeGen;
 
@@ -27,11 +29,22 @@ public enum CostObjective {
   Speed = 2,
 }
 
+/// <summary>Execution classes distinguished by the existing instruction descriptors.</summary>
+internal enum ScheduleOperation {
+  Integer,
+  Address,
+  Multiply,
+  X87,
+}
+
+/// <summary>Representative result latency, alternative execution ports, occupancy and address demand.</summary>
+internal readonly record struct InstructionScheduleCost(int Latency, int Ports, int Occupancy, int AddressCycles);
+
 /// <summary>
 /// O0174 - the per-target cost model. An optimization is only an optimization on a particular machine,
 /// and the targets this compiler emits for span four decades of contradictory rules (docs/optimizations/O0174):
 /// 8-bit sub-register packing wins on an 8086 and stalls a P6; keeping a CMP adjacent to its branch is
-/// required on a Pentium and wasted on an 8086. This is the single query interface the profitability-gated
+/// profitable on Core-era targets and wasted on an 8086. This is the single query interface the profitability-gated
 /// passes call instead of hard-coding a threshold - <see cref="PreferBranchless"/>, <see cref="Mul16Cycles"/>,
 /// <see cref="SubRegisterPackingProfitable"/> and friends - parameterised by the <see cref="CpuTier"/> floor
 /// and the <see cref="CostObjective"/>.
@@ -53,9 +66,54 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   public CpuTier Tier { get; }
   public CostObjective Objective { get; }
 
-  public TargetCost(CpuTier tier, CostObjective objective) {
+  private readonly RuntimeCpuFeatures _features;
+
+  public TargetCost(CpuTier tier, CostObjective objective) : this(tier, objective, RuntimeCpuFeatures.None) { }
+
+  private TargetCost(CpuTier tier, CostObjective objective, RuntimeCpuFeatures features) {
     this.Tier = tier;
     this.Objective = objective;
+    this._features = features;
+  }
+
+  /// <summary>
+  /// O0099: chooses a bit-test over an eligible dense table for a scattered set reaching one arm.
+  /// The span includes holes and both endpoints; the caller checks density and destination count.
+  /// </summary>
+  public bool PreferBitTestDispatch(int span) {
+    if (span is < 5 or > 32 || (span > 16 && this.Tier < CpuTier.I80386))
+      return false;
+
+    if (this.Objective == CostObjective.Size) {
+      // Common normalization and bounds check cancel. Include the outgoing branches in the mask
+      // budget and the actual embedded data in the table budget (two slots: member and default).
+      var maskBytes = span <= 16 ? 15 : 22;
+      var tableBytes = 12 + span + 4;
+      return maskBytes < tableBytes;
+    }
+
+    if (this.Objective != CostObjective.Speed)
+      return false;
+    if (this.Tier != CpuTier.I8086)
+      return true; // later cores retain the mask preference: no indexed load or indirect transfer
+
+    // Intel 8086 timings: register SHR CL is 8 + 4 per count, and JMP [BX+disp] is 18 + 9 EA.
+    // Compare worst-case member paths after the shared guard; an early-out costs the same.
+    var maskCycles = 2 + 4 + 8 + 4 * (span - 1) + 4 + 16;
+    const int tableCycles = 2 + 2 + 18 + 9;
+    return maskCycles < tableCycles;
+  }
+
+  /// <summary>
+  /// O0087: compare a one-instruction recipe per use against the original spill definition and
+  /// additional bytes at each use. On early SPEED targets, avoiding a memory access takes priority.
+  /// Otherwise prefer the smaller estimated encoding, including on a tie.
+  /// </summary>
+  public bool PreferRematerialization(int useCount, int recipeBytes, int spillDefinitionBytes, int spillUseBytes) {
+    if (useCount <= 0 || recipeBytes <= 0 || spillDefinitionBytes <= 0 || spillUseBytes <= 0)
+      return false;
+    return this.Objective == CostObjective.Speed && this.PrefetchBound
+      || (long)useCount * recipeBytes <= spillDefinitionBytes + (long)useCount * spillUseBytes;
   }
 
   /// <summary>True while the machine has no dynamic branch predictor - every conditional branch resolves the
@@ -79,6 +137,10 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// the wider bus and caches move the bottleneck to execution.</summary>
   public bool PrefetchBound => this.Tier <= CpuTier.I80286;
 
+  /// <summary>Prefer a hot fall-through trace for SPEED, for prefetch locality on early cores
+  /// and for instruction locality and branch prediction on later ones.</summary>
+  public bool PreferProbabilityLayout => this.Objective == CostObjective.Speed;
+
   /// <summary>
   /// The widest scalar memory access O0339 may ask the x86-16 back end to open-code. The 8086/286
   /// have 16-bit general registers; the 386 introduced the operand-size-prefixed 32-bit MOV forms.
@@ -88,6 +150,10 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// <summary>Narrow only when the original spans more than one native scalar.</summary>
   public bool PreferDemandedIntegerNarrowing(int originalBits, int narrowedBits)
     => originalBits > this.MemoryScalarBits && narrowedBits < originalBits;
+  /// <summary>O0142: twice the representative Pentium III L1 data cache. The caller must separately
+  /// prove native SSE support and ordinary RAM; this is a conservative policy, not a hardware probe.</summary>
+  public int? NonTemporalStoreThresholdBytes =>
+    this.Tier >= CpuTier.P6 && this.Objective == CostObjective.Speed ? 32 * 1024 : null;
 
   /// <summary>
   /// Maximum scalar stores an inlined constant-size memcpy may spend (O0339). This is deliberately a
@@ -157,6 +223,18 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
       + Footprint(16L + 2L * denseSpan + (wide ? 8 : 0));
   }
 
+  /// <summary>
+  /// Native unit width for a medium, exact-width SPEED transfer that exceeds the scalar budget.
+  /// Return zero for the ordinary byte-count ABI. The upper bound keeps large transfers on the
+  /// existing bulk runtime (including its optional vector prefix); this is a static estimate.
+  /// </summary>
+  internal int MemoryBlockUnitBytes(int byteCount, bool fill) {
+    var width = this.MemoryScalarBits / 8;
+    var budget = fill ? this.MaxStoresPerMemset : this.MaxStoresPerMemcpy;
+    return this.Objective == CostObjective.Speed && byteCount <= 128
+      && byteCount > budget * width && byteCount % width == 0 ? width : 0;
+  }
+
   /// <summary>Representative latency of a 16-bit <c>MUL</c>/<c>IMUL</c> on this core, in cycles. The early
   /// parts pay dearly (the 8086 microcodes it into three digits), the 386 an order of magnitude less, the P6
   /// a few - which is exactly why replacing a multiply by shift/add (O0078) is a large win on an 8086 and a
@@ -210,28 +288,79 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     _ => 39,
   };
 
+  /// <summary>Representative x87 real memory load, excluding the scalar address/access charge.</summary>
+  public int X87RealLoadCycles => this.Tier switch {
+    <= CpuTier.I80286 => 55, CpuTier.I80386 => 35, CpuTier.I80486 => 5, _ => 3,
+  };
+
+  /// <summary>Representative x87 real memory store, excluding the scalar address/access charge.</summary>
+  public int X87RealStoreCycles => this.Tier switch {
+    <= CpuTier.I80286 => 85, CpuTier.I80386 => 50, CpuTier.I80486 => 8, _ => 3,
+  };
+
+  /// <summary>Representative FILD conversion cost across operand sizes.</summary>
+  public int X87IntegerLoadCycles => this.Tier switch {
+    <= CpuTier.I80286 => 55, CpuTier.I80386 => 60, CpuTier.I80486 => 15, CpuTier.Pentium => 3, _ => 5,
+  };
+
+  /// <summary>Representative FIST/FISTP conversion cost across operand sizes.</summary>
+  public int X87IntegerStoreCycles => this.Tier switch {
+    <= CpuTier.I80286 => 90, CpuTier.I80386 => 90, CpuTier.I80486 => 32, CpuTier.Pentium => 6, _ => 5,
+  };
+
+  /// <summary>Representative FADD/FSUB latency, with the same serial convention as multiply.</summary>
+  public int X87AddCycles => this.Tier switch {
+    <= CpuTier.I80286 => 95, CpuTier.I80386 => 35, CpuTier.I80486 => 15, _ => 3,
+  };
+
+  /// <summary>Representative compare latency (FCOM/FCOMP/FCOMPP).</summary>
+  public int X87CompareCycles => this.Tier switch {
+    <= CpuTier.I80286 => 55, CpuTier.I80386 => 26, CpuTier.I80486 => 5, _ => 4,
+  };
+
+  /// <summary>Representative x87 stack transfer or simple control operation.</summary>
+  public int X87StackCycles => this.Tier switch {
+    <= CpuTier.I80286 => 20, CpuTier.I80386 => 18, CpuTier.I80486 => 4, _ => 2,
+  };
+
+  /// <summary>Serial FWAIT overhead, without counting outstanding arithmetic a second time.</summary>
+  public int X87WaitCycles => this.Tier switch {
+    CpuTier.I8086 => 4, CpuTier.I80286 => 3, CpuTier.I80386 => 6, _ => 2,
+  };
+
   /// <summary>Representative cost of a shift/add pair, the currency multiply decomposition trades a
-  /// <c>MUL</c> for. One cycle on everything from the 386 up; the 8086's barrel-less shifter makes even this
+  /// <c>MUL</c> for. Two cycles on everything from the 386 up; the 8086's barrel-less shifter makes even this
   /// several cycles, but still an order below its multiply.</summary>
   public int ShiftAddCycles => this.Tier <= CpuTier.I80286 ? 4 : 2;
 
-  /// <summary>True when a constant multiplier with <paramref name="setBits"/> one-bits is cheaper as a
-  /// shift/add chain than a hardware <c>IMUL</c> on this tier (O0078). The chain emits roughly a shift and an
-  /// add per set bit, so it wins where the multiply is expensive (the 8086's ~124-cycle microcoded <c>MUL</c>)
-  /// and loses where the multiply is a handful of cycles (Pentium/P6) - the decomposition should back off to
-  /// the compact single <c>IMUL</c> there. A pure power of two (one set bit) is a single shift and always wins;
-  /// this prices the multi-term chains.</summary>
-  /// <remarks>
-  /// The <c>2 *</c> is unexplained and load-bearing, so leave it alone without measurement.
-  /// <see cref="ShiftAddCycles"/> is already a shift/add PAIR and the summary above prices the chain
-  /// at one pair per set bit, which makes the natural form <c>setBits * ShiftAddCycles</c>; the
-  /// factor doubles that. It is what keeps the four-bit chain 8086-only (its shipped behaviour), and
-  /// it is also why this query would decline the three-bit chain on the 286/386/Pentium - which is
-  /// why O0078's two- and three-bit forms are NOT wired through here, despite that being recorded as
-  /// a mechanical follow-up. See docs/optimizations/O0078 for the table.
-  /// </remarks>
+  /// <summary>Representative scalar ALU cost in the serial estimate; a shift/add pair uses two.</summary>
+  public int ScalarAluCycles => this.ShiftAddCycles / 2;
+
+  /// <summary>Additional serial cost per scalar memory access; no cache misses or alignment assumed.</summary>
+  public int ScalarMemoryAccessCycles => this.PrefetchBound ? 8 : this.Tier == CpuTier.I80386 ? 4 : 2;
+
+  /// <summary>Representative taken transfer cost in the serial estimate (no dynamic prediction).</summary>
+  public int TakenTransferCycles => this.Tier switch {
+    CpuTier.I8086 => 16,
+    CpuTier.I80286 or CpuTier.I80386 => 7,
+    CpuTier.I80486 => 3,
+    _ => 1,
+  };
+
+  /// <summary>The historical population-count approximation for O0078. Retained for callers
+  /// that price chains in those units; new selection uses the actual instruction count below.</summary>
   public bool PreferShiftAddMultiply(int setBits) =>
-    setBits >= 1 && 2 * setBits * this.ShiftAddCycles < this.Mul16Cycles;
+    setBits >= 1 && 2L * setBits * this.ShiftAddCycles < this.Mul16Cycles;
+
+  /// <summary>
+  /// O0078: price every emitted register instruction, including initialization and carry-linked
+  /// word-pair operations, conservatively at one shift/add-pair unit. Only SPEED trades code
+  /// size for cycles. Comparing to a word multiply also conservatively bounds LONG chains,
+  /// which otherwise need the wider runtime helper. A tie keeps the existing multiply.
+  /// </summary>
+  public bool PreferConstantMultiplyChain(int instructionCount) =>
+    this.Objective == CostObjective.Speed && instructionCount > 0
+    && (long)instructionCount * this.ShiftAddCycles < this.Mul16Cycles;
 
   /// <summary>
   /// O0271 indirect-call promotion profitability. The current per-target model intentionally preserves
@@ -269,10 +398,25 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// P6 the partial-register write introduces a false dependency / merge stall that costs more than it saves.</summary>
   public bool SubRegisterPackingProfitable => this.Tier < CpuTier.P6;
 
-  /// <summary>True when the <c>CMP</c> that feeds a conditional branch should be kept physically adjacent to
-  /// it (macro-fusion / avoiding an AGI-style stall, O0109): required from the Pentium on, and counterproductive
-  /// on an 8086 where the slot is better filled with independent work while the bus catches up.</summary>
-  public bool MacroFusionMatters => this.Tier >= CpuTier.Pentium;
+  /// <summary>O0091: prefer one independent wider definition over staged partial writes on later
+  /// speed targets. The Pentium saves staging instructions; the P6 also avoids register merges.</summary>
+  public bool PreferIndependentByteExtension => this.Tier >= CpuTier.Pentium
+    && this.Objective == CostObjective.Speed;
+
+  /// <summary>Core-era feature proxy for macro-fusion (O0109). A numeric P6 floor alone is not enough.</summary>
+  public bool MacroFusionMatters => this.Objective == CostObjective.Speed
+    && (this._features & (RuntimeCpuFeatures.Ssse3 | RuntimeCpuFeatures.Sse42 | RuntimeCpuFeatures.Avx)) != 0;
+
+  /// <summary>Conservative Intel Core / later compare-and-branch fusion policy.
+  /// ISA features are tuning proxies, not guarantees of fusion on every CPU implementing them.</summary>
+  public bool CanMacroFuse(bool isTest, bool hasMemory, bool hasImmediate, Condition condition) {
+    if (!this.MacroFusionMatters || (hasMemory && hasImmediate) || (byte)condition > 15)
+      return false;
+    if (isTest || (byte)condition is >= 2 and <= 7)
+      return true;
+    return (byte)condition >= 12
+      && (this._features & (RuntimeCpuFeatures.Sse42 | RuntimeCpuFeatures.Avx)) != 0;
+  }
 
   /// <summary>True when a hot loop's top is worth NOP-padding to a 16-byte instruction-fetch boundary (O0104
   /// block placement / C2): a speed objective on a core with a cache line to align to. The early parts fetch
@@ -379,10 +523,96 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     return byTier < 1 ? 1 : byTier;
   }
 
+  /// <summary>O0147: cheapest legal packed INTEGER width in bytes, or zero to keep the scalar loop.
+  /// Prices whole vectors, scalar remainder, transition/setup and vector register footprint in relative units.
+  /// The current packed kernels have a fixed small register working set; no spill estimate is needed.</summary>
+  public int ChoosePackedIntegerWidth(int tripCount, int maximumBytes, bool checkedLoop) {
+    if (this.Objective != CostObjective.Speed || maximumBytes is not (8 or 16 or 32 or 64)
+        || tripCount < (checkedLoop ? 32 : 8))
+      return 0;
+
+    var bestWidth = 0;
+    var bestCost = long.MaxValue;
+    // MMX is not implied by SSE2, and its x87 transition is avoidable on wider targets.
+    for (var width = maximumBytes == 8 ? 8 : 16; width <= maximumBytes; width *= 2) {
+      var lanes = width / 2;
+      var vectors = tripCount / lanes;
+      if (vectors < (checkedLoop ? 2 : 1))
+        continue;
+      var (setup, vectorCost) = width switch {
+        8 => (4, 7),
+        16 => (0, 7),
+        32 => (5, 8),
+        _ => (10, 10),
+      };
+      var cost = setup + (long)vectors * vectorCost + (tripCount % lanes) * 5L;
+      if (cost >= bestCost)
+        continue;
+      bestCost = cost;
+      bestWidth = width;
+    }
+    return bestWidth;
+  }
+
+  // O0175: these are abstract resource slots, not literal physical port numbers.
+  private const int _INTEGER = 1;
+  private const int _SECOND_INTEGER = 2;
+  private const int _LOAD_OR_BUS = 4;
+  private const int _STORE = 8;
+  private const int _X87 = 16;
+
+  /// <summary>
+  /// Estimates scheduling costs for an already legal instruction. Intel's early integer cores have
+  /// a single execution stream and a memory bus; Pentium can pair simple integer work with U-pipe
+  /// work; P6 has separate integer and memory resources. These coarse classes deliberately do not
+  /// assert exact pairing legality, cache latency or micro-op decomposition.
+  /// </summary>
+  internal InstructionScheduleCost GetScheduleCost(ScheduleOperation operation, bool readsMemory, bool writesMemory) {
+    var accesses = (readsMemory ? 1 : 0) + (writesMemory ? 1 : 0);
+    var early = this.Tier < CpuTier.Pentium;
+    var integerLatency = this.Tier <= CpuTier.I80286 ? 3 : 1;
+    var memoryLatency = this.Tier switch {
+      CpuTier.I8086 => 8,
+      CpuTier.I80286 => 5,
+      CpuTier.I80386 => 4,
+      _ => 3,
+    };
+    var executionLatency = operation switch {
+      ScheduleOperation.Multiply => this.Mul16Cycles,
+      ScheduleOperation.X87 => early ? 8 : 4,
+      ScheduleOperation.Address => this.Tier <= CpuTier.I80286 ? 5 : 1,
+      _ => integerLatency,
+    };
+    var latency = accesses == 0 ? executionLatency
+      : accesses * memoryLatency + (operation == ScheduleOperation.Integer ? 0 : executionLatency);
+    var ports = operation switch {
+      ScheduleOperation.X87 => early || this.Tier >= CpuTier.P6 ? _X87 : _INTEGER,
+      ScheduleOperation.Multiply => _INTEGER,
+      _ when accesses != 0 && early => _LOAD_OR_BUS,
+      _ when accesses != 0 && this.Tier == CpuTier.Pentium => _INTEGER,
+      _ when writesMemory => _STORE,
+      _ when readsMemory => _LOAD_OR_BUS,
+      _ when this.Tier >= CpuTier.Pentium => _INTEGER | _SECOND_INTEGER,
+      _ => _INTEGER,
+    };
+    var occupancy = early ? (accesses == 0 ? executionLatency : latency)
+      : operation == ScheduleOperation.Multiply && this.Tier == CpuTier.Pentium ? executionLatency
+      : 1;
+    // RMW consumes both memory-access slots; on early cores the bus is occupied for longer.
+    // LEA also consumes address capacity but does not touch memory or create an alias dependency.
+    var addressCycles = accesses != 0 ? accesses * (early ? memoryLatency : 1)
+      : operation == ScheduleOperation.Address ? 1 : 0;
+    return new(latency, ports, occupancy, addressCycles);
+  }
+
   /// <summary>The cost model implied by a <c>$CPU</c> floor and an <c>$OPTIMIZE</c> objective. The four
   /// metastatement CPU spellings map to their tier; anything else is the 8086 default.</summary>
-  public static TargetCost For(int cpuLevel, bool optimizeSpeed, bool optimizeSize) {
-    var tier = cpuLevel switch {
+  public static TargetCost For(int cpuLevel, bool optimizeSpeed, bool optimizeSize)
+    => For(new RuntimeTarget(cpuLevel, RuntimeCpuFeatures.None), optimizeSpeed, optimizeSize);
+
+  /// <summary>Preserves the normalized ISA features needed by microarchitecture-sensitive queries.</summary>
+  public static TargetCost For(RuntimeTarget target, bool optimizeSpeed, bool optimizeSize) {
+    var tier = target.CpuLevel switch {
       >= 686 => CpuTier.P6,
       >= 586 => CpuTier.Pentium,
       >= 486 => CpuTier.I80486,
@@ -394,7 +624,7 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
       optimizeSize ? CostObjective.Size :
       optimizeSpeed ? CostObjective.Speed :
       CostObjective.Balanced;
-    return new TargetCost(tier, objective);
+    return new TargetCost(tier, objective, target.Features);
   }
 }
 

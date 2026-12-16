@@ -2,22 +2,45 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — integer `-(-x)` folds to `x` and `x * -1` to `0 - x` in the IR; the x86-16 selector spells `0 - x` as a zero load plus `SUB`, not `NEG`; float negations are not folded |
-| **Stage** | IR middle end |
-| **Source** | `Ir/Passes/InstCombine.cs` (`Sub`/`Mul` identities); `Ir/IrLowering.cs` lowers unary minus to `sub 0, x` / `fsub 0.0, x` |
+| **Status** | ✅ Implemented — native integer negation and double-negation identities |
+| **Stage** | IR middle end and x86-16 instruction selection |
+| **Source** | `Ir/Passes/InstCombine.cs`, `Ir/IrLowering.cs`, `Backend/InstructionSelector.cs` |
+| **Tests** | `IrFNegTests`, `NegationIdiomTests`, `BackendFloatingNegationTests`, `tests/diff/NEGIDIOM.BAS` |
 | **Related** | [O0076](O0076-algebraic-identities.md), [O0004](O0004-strength-reduction.md), [O0033](O0033-constant-store.md) |
 
-## The idea
-
-Three rewrites around unary minus:
+## Specification
 
 | Source | Becomes |
 |---|---|
-| `0 - x` | `NEG` |
-| `x * -1` | `NEG` |
-| `-(-x)` | `x` |
+| Integer `0 - x` | `NEG` at native operand width |
+| Integer `x * -1` or `-1 * x` | `0 - x` in IR, then native `NEG` |
+| Integer `-(-x)` | `x` |
+| IEEE unary `-(-x)` | `x` via two `IrFNeg` sign flips |
 
-## Applies to
+**Must:** given an integer of native byte or word width, when selecting zero
+subtraction, then copy its operand into the destination and negate it, without
+a zero load or subtraction. Preserve all modular results, including the minimum
+signed INTEGER (`8000h`). Preserve the input if it has another use.
+Given a LONG, preserve its full 32-bit modular result, including a borrow across
+the two words and `80000000h`; use native dword negation when the existing
+386 register policy permits it. Otherwise negate the low word and subtract
+the high word from zero with the carry from that negation.
+
+**Must:** given IEEE unary negation, preserve the sign bit semantics, including
+signed zero and payloads; two sign flips cancel. Explicit floating subtraction
+from positive zero must remain arithmetic, not be replaced with a sign flip.
+
+**Should:** verify both optimizer modes and the advertised dialects against
+observable output. The shared differential fixture is exercised in both modes
+for each configured genuine compiler/interpreter; the execution fixture also
+covers every advertised dialect, including those without a separate oracle.
+
+**Could:** improve other targets using their own instruction selection rules.
+
+**Won't:** redefine checked arithmetic, floating subtraction, or QUAD runtime
+arithmetic as part of this native-width selection change.
+
+## Examples
 
 ```basic
 DIM x%, a%, b%, c%
@@ -26,29 +49,16 @@ b% = x% * -1
 c% = -(-x%)
 ```
 
-## Today
+With optimization, the first two use the equivalent of `mov ax,[x] : neg ax`;
+the last is a copy. Without the optimizer, explicit zero subtraction can still
+use the same native instruction (instruction selection, not reassociation).
+Integer identities operate modulo the IR width. Unary floating minus lowers to
+`IrFNeg`, not `fsub 0.0, x`, and the x87 selector uses `FCHS`.
 
-`0 - x%` loads the zero, stages it, and subtracts; `x% * -1` runs a multiply (or,
-under `$OPTIMIZE SPEED`, a shift chain with a trailing `NEG`); the double
-negation emits two negations.
+## References
 
-## Now — `-(-x)` folds
+- [Intel instruction set reference (NEG)](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+- [LLVM language reference (fneg)](https://llvm.org/docs/LangRef.html#fneg-instruction).
 
-```asm
-    ; c% = -(-x%)   ->   c% = x%
-    mov     ax, [x]
-    mov     [c], ax
-```
-
-The lowering spells integer unary minus as `sub 0, x`. `InstCombine` rewrites
-`0 - (0 - x)` to `x`: two modular sign flips cancel exactly, including at `-32768`
-(`NEG(NEG(8000h)) = 8000h`) and `LONG` `80000000h`. The float spelling
-(`fsub 0.0, x`) has no matching rule, so `-(-x!)` still negates twice on the FPU.
-
-## Now — `x * -1` becomes `0 - x`
-
-`InstCombine` rewrites an integer multiply by all-ones (either operand order) to
-`0 - x`, so no multiply is emitted. `0 - x` itself is already the IR's negate. The
-x86-16 selector has no `NEG` rule for it: the generic two-address path loads the
-zero into the destination and subtracts `x`, a few bytes more than
-`mov ax,[x] : neg ax`. Selecting `sub 0, x` as `NEG` is the remaining step.
+The instruction semantics are used as reference material; no external
+implementation code is incorporated.

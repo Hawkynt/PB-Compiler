@@ -95,12 +95,15 @@ public sealed class IrBackendModule {
         options.PrepareParallelLoops && options.Target is (IrBackendTarget.C or IrBackendTarget.Llvm),
         portableRuntime: options.PortableRuntimeHeapBytes is not null,
         gpuOffload: options.PrepareGpuOffload && options.Target is (IrBackendTarget.C or IrBackendTarget.Llvm),
-        optimizeForSize: options.OptimizeForSize);
+        optimizeForSize: options.OptimizeForSize,
+        prepareScatterStores: options.Target is (IrBackendTarget.X86_32 or IrBackendTarget.X64)
+          && options.RuntimeTarget.HasAvx512);
     else if (options.Target is IrBackendTarget.X86_16 or IrBackendTarget.Mos6502)
       IrMiddleEndPipeline.RunNativeModule(module, options.Optimize, options.OptimizeForSpeed,
         options.OptimizeForSize, minimumIntegerStorageBits: 16,
         recoverIntegerArithmetic: options.RecoverIntegerArithmetic,
-        legalizeQwords: options.Target == IrBackendTarget.X86_16);
+        legalizeQwords: options.Target == IrBackendTarget.X86_16,
+        enableWordFill: options.Target == IrBackendTarget.X86_16);
     else {
       declinedBecause = $"target '{options.Target}' has no emitter yet";
       return null;
@@ -109,6 +112,15 @@ public sealed class IrBackendModule {
     if (options.PortableRuntimeHeapBytes is { } lateHeap)
       PortableRuntime.Define(module, lateHeap, cleanUp: true, options.PortableRuntimeIndexBits, options.PortableRuntimeSoftMath);
     FlattenFarPointers(module, options.Target);
+
+    // VEX gather is not executable in DOS real-address mode. Only the flat x64 emitter
+    // implements the guarded AVX2 lookup kernel; other consumers keep the scalar IR.
+    if (options.Target == IrBackendTarget.X64 && options.Optimize && options.OptimizeForSpeed)
+      foreach (var function in module.Functions.ToList())
+        if (!function.IsDeclaration && PackedLoopVectorization.RunGather(function) > 0) {
+          SimplifyCfg.Run(function);
+          Dce.Run(function);
+        }
 
     var errors = IrVerifier.Verify(module);
     if (errors.Count != 0) {

@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Ir.Passes;
@@ -5,7 +6,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <summary>
 /// pb36 R4 auto-vectorisation: a counted loop <c>FOR i = lo TO hi : c(i) = a(i) OP b(i) : NEXT</c> over
 /// 16-bit elements becomes one call to a packed kernel (<c>rt_packed16_add</c> and its siblings), which
-/// the DOS runtime emits with the widest SIMD the target declares - AVX-512, AVX2, SSE2 or MMX - and a
+/// the DOS runtime emits at a cost-selected legal width - AVX-512, AVX2, SSE2 or MMX - and a
 /// scalar tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
 /// the same wrap-around as the scalar instruction, so the result is identical to the loop's.
 ///
@@ -44,23 +45,54 @@ public static partial class PackedLoopVectorization {
   private const int MinimumTrip = 8;
 
   /// <summary>Rewrites qualifying loops of <paramref name="function"/>; returns how many.</summary>
-  public static int Run(IrFunction function, int vectorBytes, bool enableSwar = false) {
+  public static int Run(IrFunction function, int vectorBytes, bool enableSwar = false)
+    => Run(function, vectorBytes, new TargetCost(CpuTier.P6, CostObjective.Speed), enableSwar);
+
+  /// <summary>Uses the target's profitability policy after proving the exact loop trip count.</summary>
+  public static int Run(IrFunction function, int vectorBytes, TargetCost cost, bool enableSwar = false) {
     ArgumentNullException.ThrowIfNull(function);
-    if ((vectorBytes < 8 && !enableSwar) || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
-        || function.Module is not { } module)
-      return 0;
-    var made = 0;
-    foreach (var header in function.Blocks.ToList())
-      if (ReferenceEquals(header.Parent, function)
-          && ((vectorBytes >= 8 && (SaturatingPack.TryRewrite(module, function, header, vectorBytes)
-                || TryRewriteMinMax(module, function, header, vectorBytes / 2)))
-            || TryRewrite(module, function, header, vectorBytes / 2, enableSwar)))
-        ++made;
-    return made;
+    ArgumentNullException.ThrowIfNull(cost);
+    return IrFunctionPassPipeline.RunStandalone(function, "packed-vectorization",
+      (fn, analyses) => Run(fn, vectorBytes, cost, analyses, enableSwar));
   }
 
-  /// <summary>The preflight scan is a second walk over the arrays; below this many elements it does not pay.</summary>
-  private const int MinimumCheckedTrip = 32;
+  /// <summary>Rewrites qualifying loops using the executor-owned analysis cache.</summary>
+  public static IrPassResult Run(IrFunction function, int vectorBytes, IrAnalysisManager analyses)
+    => Run(function, vectorBytes, new TargetCost(CpuTier.P6, CostObjective.Speed), analyses);
+
+  /// <summary>Rewrites qualifying loops under the target's policy, using the executor-owned analysis cache.</summary>
+  public static IrPassResult Run(IrFunction function, int vectorBytes, TargetCost cost, IrAnalysisManager analyses,
+      bool enableSwar = false) {
+    ArgumentNullException.ThrowIfNull(function);
+    ArgumentNullException.ThrowIfNull(cost);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(function, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
+    if ((vectorBytes < 8 && !enableSwar) || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
+        || function.Module is not { } module)
+      return IrPassResult.Unchanged;
+
+    var made = 0;
+    foreach (var header in function.Blocks.ToList()) {
+      if (!ReferenceEquals(header.Parent, function)
+          || !((vectorBytes >= 8 && (SaturatingPack.TryRewrite(module, function, header, vectorBytes)
+                || TryRewriteMinMax(module, function, header, vectorBytes / 2)))
+            || TryRewrite(module, header, vectorBytes, cost, analyses, enableSwar)))
+        continue;
+      ++made;
+      // Rewriting changes the CFG, so the next loop must not use the old dominance/alignment facts.
+      analyses.Invalidate(IrPreservedAnalyses.None);
+    }
+    return made == 0 ? IrPassResult.Unchanged : IrPassResult.Changed(made);
+  }
+
+  private static string KernelAtWidth(string kernel, int width, int maximumBytes)
+    => width == maximumBytes ? kernel : width == 16 ? kernel + "_xmm" : kernel + "_ymm";
+
+  // O0147: the DOS runtime carries narrower (and O0251 aligned) entries only for the six binary word kernels.
+  private static bool HasWidthVariants(Loop loop) => loop.A is not null && loop.B is not null
+    && loop.Kernel is "rt_packed16_add" or "rt_packed16_sub" or "rt_packed16_and" or "rt_packed16_or"
+      or "rt_packed16_xor" or "rt_packed16_mul";
 
   // Reserve only loops that this target-specific pass can actually version.
   internal static bool CanVersion(IrFunction function, IrBasicBlock header, int vectorBytes)
@@ -79,16 +111,21 @@ public static partial class PackedLoopVectorization {
     && (loop.RuntimeLimit is not null || loop.C.Segment is not null
       || !StaticallySafe(loop.C, a, loop.Trip) || !StaticallySafe(loop.C, b, loop.Trip));
 
-  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes, bool enableSwar) {
+  private static bool TryRewrite(IrModule module, IrBasicBlock header, int maximumBytes,
+      TargetCost cost, IrAnalysisManager analyses, bool enableSwar) {
+    var function = analyses.Function;
+    var lanes = maximumBytes / 2;
     if (lanes >= 4 && PackedSelectVectorization.TryRewrite(module, function, header, lanes))
       return true;
     if (lanes >= 4 && TryRewriteReduction(module, function, header, lanes))
       return true;
     if (lanes >= 4 && MatchChecked(function, header) is { } checkedLoop)
-      return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes)
-        && StaticallySafe(checkedLoop.C, checkedLoop.A, checkedLoop.Trip)
+      return StaticallySafe(checkedLoop.C, checkedLoop.A, checkedLoop.Trip)
         && StaticallySafe(checkedLoop.C, checkedLoop.B, checkedLoop.Trip)
-        && RewriteChecked(module, checkedLoop);
+        && cost.ChoosePackedIntegerWidth((int)checkedLoop.Trip, maximumBytes, checkedLoop: true) is var checkedWidth and not 0
+        && RewriteChecked(module, checkedLoop with {
+          Kernel = KernelAtWidth(checkedLoop.Kernel, checkedWidth, maximumBytes),
+        });
     var loop = lanes >= 4 ? MatchAbs(function, header) ?? Match(function, header, lanes) : null;
     // O0153: byte lanes in general registers when no packed word kernel applies
     if (loop is null && enableSwar)
@@ -98,12 +135,31 @@ public static partial class PackedLoopVectorization {
     // O0146: statically bounded runtime counts over known arrays keep a scalar remainder loop
     if (loop.Tail is { } tail)
       return RewriteRuntime(module, function, header, loop, tail);
-    if (!Profitable(loop, IsByteKernel(loop) ? MinimumTrip : Math.Max(MinimumTrip, lanes)))
+    if (loop.RuntimeLimit is null && loop.C.Segment is null && HasWidthVariants(loop)) {
+      // O0147: an exact trip selects the cheapest legal width, not necessarily the widest.
+      var width = cost.ChoosePackedIntegerWidth((int)loop.Trip, maximumBytes, checkedLoop: false);
+      if (width == 0)
+        return false;
+      var kernelName = KernelAtWidth(loop.Kernel, width, maximumBytes);
+      // O0251: a real-mode segment base is a multiple of 16, not necessarily 32 or 64.
+      // Use existing congruence facts only where offset alignment proves linear alignment.
+      if (width == 16) {
+        var alignment = analyses.Get(IrAnalyses.Alignment);
+        bool IsAligned(Element element) => element.Offset % 16 == 0
+          && alignment.MinimumAt(element.Base, loop.Preheader) >= 16;
+        if (IsAligned(loop.C) && IsAligned(loop.A!) && IsAligned(loop.B!))
+          kernelName += "_aligned";
+      }
+      loop = loop with { Kernel = kernelName };
+    } else if (!Profitable(loop, IsByteKernel(loop) ? MinimumTrip : Math.Max(MinimumTrip, lanes)))
       return false;
 
     if (NeedsVersion(loop))
       return RewriteVersioned(module, function, header, loop, Math.Max(MinimumTrip, lanes));
+    return Rewrite(module, function, header, loop);
+  }
 
+  private static bool Rewrite(IrModule module, IrFunction function, IrBasicBlock header, Loop loop) {
     var isInterleaved = loop.A is null;
     var kernel = isInterleaved
       ? module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,

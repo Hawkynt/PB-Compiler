@@ -30,7 +30,7 @@ public static class IrMiddleEndPipeline {
       Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
       IrInlineGrowthLedger? inlineGrowthLedger = null,
       int packedVectorBytes = 0,
-      TargetCost? moduloCost = null) {
+      TargetCost? moduloCost = null, int? minimumWordZeroFillBytes = null) {
     inlineGrowthLedger ??= new();
     return new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
@@ -144,7 +144,8 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-context",
       module => Inliner.Run(module, optimizeForSpeed: true, callEdgeCount: callEdgeCount,
         layout: inlineLayout, growthLedger: inlineGrowthLedger))
-    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
+    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls",
+      module => LibraryCallRecognition.Run(module, minimumWordZeroFillBytes))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses, "bit-planes", BitPlaneTransformation.Run)
     .AddModuleConservativeWhen(includeModulePasses, "bitsets", BitsetSubstitution.Run)
@@ -193,8 +194,8 @@ public static class IrMiddleEndPipeline {
       TargetCost? targetCost = null,
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
-      bool packVideoStores = true,
-      bool legalizeQwords = false,
+      bool packVideoStores = true, int? minimumWordZeroFillBytes = null,
+      bool legalizeQwords = false, bool enableWordFill = false,
       Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
       bool enableSwar = false,
       bool enableTrivialIoLowering = false) {
@@ -229,7 +230,8 @@ public static class IrMiddleEndPipeline {
           recoverIntegerArithmetic: recoverIntegerArithmetic,
           narrowProvenWords: minimumIntegerStorageBits <= 16,
           callEdgeCount: callEdgeCount, inlineLayout: inlineLayout, inlineGrowthLedger: inlineGrowthLedger,
-          packedVectorBytes: packedVectorBytes, moduloCost: targetCost)
+          packedVectorBytes: packedVectorBytes, moduloCost: targetCost,
+          minimumWordZeroFillBytes: minimumWordZeroFillBytes)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);
@@ -254,11 +256,14 @@ public static class IrMiddleEndPipeline {
       // any other runtime, so it runs here and not in Standard.
       ConstantNumericPrint.Run(module);
       ConstantInstrSpecialization.Run(module);
+      if (optimizeForSpeed && enableWordFill)
+        LibraryCallRecognition.RunWordFills(module);
       // R4: the packed kernels are the DOS runtime's, sized to the target's SIMD, and a SPEED trade
       if (optimizeForSpeed && (packedVectorBytes > 0 || enableSwar))
         foreach (var function in module.Functions.ToList())   // a kernel declaration joins the list
           if (!function.IsDeclaration) {
-            if (PackedLoopVectorization.Run(function, packedVectorBytes, enableSwar) > 0) {
+            if (PackedLoopVectorization.Run(function, packedVectorBytes,
+                targetCost ?? new TargetCost(CpuTier.P6, CostObjective.Speed), enableSwar) > 0) {
               SimplifyCfg.Run(function);
               Dce.Run(function);
             }
@@ -283,7 +288,7 @@ public static class IrMiddleEndPipeline {
       foreach (var function in module.Functions)
         if (!function.IsDeclaration) {
           var cost = targetCost ?? new TargetCost(CpuTier.I8086, CostObjective.Balanced);
-          MemoryRoutineSpecialization.Run(function, cost);
+          MemoryRoutineSpecialization.RunLate(function, cost);
           // Perform source-visible byte-store batching after the ordinary
           // optimizers have established constant values and pointer identities.
           // This pass only touches non-escaping stack buffers, never DIM AT.
@@ -354,7 +359,8 @@ public static class IrMiddleEndPipeline {
       bool portableRuntime = false,
       Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
       bool gpuOffload = false,
-      bool optimizeForSize = false) {
+      bool optimizeForSize = false,
+      bool prepareScatterStores = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (optimize)
@@ -372,6 +378,14 @@ public static class IrMiddleEndPipeline {
           recoverIntegerArithmetic: recoverIntegerArithmetic, callEdgeCount: callEdgeCount, inlineLayout: inlineLayout,
           inlineGrowthLedger: inlineGrowthLedger)
       : Legalize();
+
+    // Recognize dword scatter before scalar storage narrowing and induction rewriting
+    // destroy the original memory layout. Canonicalization supplies the same SSA contract
+    // used by the late native matcher; the prefix call is an opaque memory effect.
+    if (optimize && optimizeForSpeed && prepareScatterStores) {
+      Legalize(recoverIntegerArithmetic).RunOnModule(module);
+      ScatterStores.Run(module);
+    }
 
     if (parallelLoops || optimize && gpuOffload) {
       foreach (var function in module.Functions) {
@@ -415,7 +429,7 @@ public static class IrMiddleEndPipeline {
       var flat = new TargetCost(CpuTier.I80386, optimizeForSpeed ? CostObjective.Speed : CostObjective.Balanced);
       foreach (var function in module.Functions)
         if (!function.IsDeclaration)
-          MemoryRoutineSpecialization.Run(function, flat);
+          MemoryRoutineSpecialization.RunLate(function, flat);
     }
 
     // SELECT CASE back together as a switch, for every writer and back end: each renders IrSwitch,
@@ -431,6 +445,7 @@ public static class IrMiddleEndPipeline {
     // The same final literal layout as native emission, not an emitter-local string optimization.
     LiteralPooling.Run(module);
     HotCodeDuplication.Run(module, optimizeForSpeed, optimizeForSize: false);
+    ProfileGuidedCodeLayout.Run(module);
   }
 
   // This is a one-shot growth budget, not a member of the ordinary fixed-point pipeline.

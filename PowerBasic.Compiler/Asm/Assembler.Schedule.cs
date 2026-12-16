@@ -14,14 +14,23 @@ public sealed partial class Assembler {
   /// </summary>
   public bool EnableSchedule { get; set; }
 
+  /// <summary>Optional target profitability policy for the final instruction schedule (O0109 fusion,
+  /// O0175 latency/port costs); null retains the targetless scheduler's historical policy.</summary>
+  public TargetCost? ScheduleCost { get; set; }
+
   /// <summary>
   /// A recorded instruction's data dependencies: which word registers, flags, and memory it reads
   /// and writes.
   /// </summary>
   private readonly record struct SchedInstr(
     int Start, int Length, ushort Reads, ushort Writes, bool ReadsFlags, bool WritesFlags,
-    bool MemRead, bool MemWrite, MemoryCell? MemBase, int MemDisp, int MemBytes) {
+    bool MemRead, bool MemWrite, MemoryCell? MemBase, int MemDisp, int MemBytes,
+    ScheduleOperation Operation = ScheduleOperation.Integer) {
     public bool TouchesMemory => this.MemRead || this.MemWrite;
+
+    public InstructionScheduleCost Cost(TargetCost target) => target.GetScheduleCost(
+      ((this.Reads | this.Writes) & _FPUSTACK) != 0 ? ScheduleOperation.X87 : this.Operation,
+      this.MemRead, this.MemWrite);
   }
 
   /// <summary>
@@ -47,15 +56,18 @@ public sealed partial class Assembler {
   private bool RecordingSched => this.EnableSchedule || this.EnableLoadForwarding
     || this.EncodingCost is { Objective: CostObjective.Size or CostObjective.Speed };
 
-  private void RecordSchedReg(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags) {
+  private void RecordSchedReg(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags,
+      ScheduleOperation operation = ScheduleOperation.Integer) {
     if (this.RecordingSched)
       (this._schedInstrs ??= []).Add(new(start, this.Position - start, reads, writes, readsFlags,
-        writesFlags, false, false, null, 0, 0));
+        writesFlags, false, false, null, 0, 0, operation));
   }
 
   private void RecordSchedMem(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags,
-      bool memRead, bool memWrite, Mem mem) {
-    if (!this.RecordingSched)
+      bool memRead, bool memWrite, Mem mem, ScheduleOperation operation = ScheduleOperation.Integer) {
+    // A segment override depends on hidden segment-register state. Do not let the late
+    // scheduler or load forwarder treat it as an ordinary DS/SS access (O0071).
+    if (!this.RecordingSched || mem.Segment is not null)
       return;
     // address registers are read to form the effective address
     if (mem.Base is { } b)
@@ -72,7 +84,7 @@ public sealed partial class Assembler {
     // inventing a narrow one that could make two overlapping accesses appear independent.
     var bytes = mem.Size == OperandSize.None ? (int)OperandSize.Tbyte : (int)mem.Size;
     (this._schedInstrs ??= []).Add(new(start, this.Position - start, reads, writes, readsFlags,
-      writesFlags, memRead, memWrite, memBase, mem.Displacement, bytes));
+      writesFlags, memRead, memWrite, memBase, mem.Displacement, bytes, operation));
   }
 
   /// <summary>
@@ -110,7 +122,7 @@ public sealed partial class Assembler {
     if (!this.EnableSchedule)
       return;
     this._scheduleRan = true;
-    if (this._schedInstrs is not { Count: > 2 } recs)
+    if (this._schedInstrs is not { Count: > 1 } recs)
       return;
 
     recs.Sort((a, b) => a.Start.CompareTo(b.Start));
@@ -134,15 +146,109 @@ public sealed partial class Assembler {
         ++j;
 
       var count = j - i;
-      if (count >= 3) {
+      var fusion = this.FindFusionProducer(recs, i, j, labels);
+      if (count >= 2 || fusion >= 0) {
         var window = recs.GetRange(i, count);
-        var order = InlineAsmScheduler.ScheduleByDependency(count,
-          (a, b) => Conflicts(window[a], window[b]), a => window[a].TouchesMemory);
+        // O0109 reserves the last slot for a macro-fusion producer; O0141 clustering may not
+        // move it away from its branch, so it refines only an unreserved schedule. O0175 prices
+        // the unreserved schedule by target latency and resources under SPEED.
+        var order = fusion >= 0
+          ? ScheduleWithLast(window, fusion - i)
+          : this.ClusterMemoryAccesses(window, this.ScheduleCost is { Objective: CostObjective.Speed } target
+            ? InlineAsmScheduler.ScheduleByDependency(count,
+              (a, b) => Conflicts(window[a], window[b]), a => window[a].Cost(target))
+            : InlineAsmScheduler.ScheduleByDependency(count,
+              (a, b) => Conflicts(window[a], window[b]), a => window[a].TouchesMemory));
         if (order != null)
           this.PermuteWindow(window, order);
       }
       i = j;
     }
+  }
+
+  /// <summary>
+  /// O0141: refine the memory/ALU schedule by ordering neighboring independent frame accesses by
+  /// signed displacement. Swapping adjacent independent nodes preserves the dependency order.
+  /// Non-frame memory and instructions that cannot move act as boundaries, not sorting keys.
+  /// </summary>
+  private int[]? ClusterMemoryAccesses(List<SchedInstr> window, int[]? order) {
+    for (var i = 1; i < window.Count; ++i)
+      for (var j = i; j > 0; --j) {
+        var left = window[order?[j - 1] ?? j - 1];
+        var right = window[order?[j] ?? j];
+        if (left.MemDisp <= right.MemDisp
+            || !this.IsClusterableFrameAccess(left) || !this.IsClusterableFrameAccess(right)
+            || Conflicts(left, right))
+          break;
+
+        order ??= Enumerable.Range(0, window.Count).ToArray();
+        (order[j - 1], order[j]) = (order[j], order[j - 1]);
+      }
+
+    return order;
+  }
+
+  private bool IsClusterableFrameAccess(SchedInstr instr) =>
+    instr.TouchesMemory && IsFrameCell(instr) && !this.HasSegmentOverride(instr)
+    && instr.MemBytes > 0 && instr.MemDisp >= short.MinValue
+    && (long)instr.MemDisp + instr.MemBytes <= short.MaxValue + 1;
+
+  // Jcc itself is a fixup barrier. Reserve the last slot of the preceding window for its eligible
+  // producer, rather than trying to schedule the branch or adding an artificial forward-only edge.
+  private int FindFusionProducer(List<SchedInstr> recs, int start, int end, HashSet<int> labels) {
+    if (this.ScheduleCost is not { MacroFusionMatters: true } cost || end == recs.Count)
+      return -1;
+    var branch = recs[end];
+    if (recs[end - 1].Start + recs[end - 1].Length != branch.Start || labels.Contains(branch.Start)
+        || !branch.ReadsFlags || branch.WritesFlags)
+      return -1;
+    var opcode = this._buffer[branch.Start];
+    var condition = opcode is >= 0x70 and <= 0x7F ? opcode & 15
+      : opcode == 0x0F && branch.Length >= 4 && this._buffer[branch.Start + 1] is >= 0x80 and <= 0x8F
+        ? this._buffer[branch.Start + 1] & 15 : -1;
+    if (condition < 0)
+      return -1;
+
+    var producer = end - 1;
+    while (producer >= start && !recs[producer].WritesFlags)
+      --producer;
+    if (producer < start || !this.IsFusibleCompare(recs[producer], cost, (Condition)condition))
+      return -1;
+    for (var k = producer + 1; k < end; ++k)
+      if (Conflicts(recs[producer], recs[k]))
+        return -1;
+    return producer;
+  }
+
+  // Inspect only the opcode of a known def/use record, after shrink-only canonicalization.
+  // This also recognizes CMP reg,0 rewritten to TEST by the existing peephole.
+  private bool IsFusibleCompare(SchedInstr instruction, TargetCost cost, Condition condition) {
+    if (instruction.ReadsFlags || instruction.Writes != 0 || instruction.MemWrite)
+      return false;
+    var pos = instruction.Start;
+    var end = pos + instruction.Length;
+    while (pos < end && this._buffer[pos] is 0x26 or 0x2E or 0x36 or 0x3E or 0x64 or 0x65 or 0x66 or 0x67)
+      ++pos;
+    if (pos == end)
+      return false;
+    var opcode = this._buffer[pos++];
+    var extension = pos < end ? (this._buffer[pos] >> 3) & 7 : -1;
+    var isTest = opcode is 0x84 or 0x85 or 0xA8 or 0xA9
+      || (opcode is 0xF6 or 0xF7 && extension == 0);
+    var isCompare = opcode is >= 0x38 and <= 0x3D
+      || (opcode is 0x80 or 0x81 or 0x83 && extension == 7);
+    var immediate = opcode is 0x3C or 0x3D or 0x80 or 0x81 or 0x83 or 0xA8 or 0xA9 or 0xF6 or 0xF7;
+    return (isTest || isCompare) && cost.CanMacroFuse(isTest, instruction.MemRead, immediate, condition);
+  }
+
+  private static int[] ScheduleWithLast(List<SchedInstr> window, int last) {
+    // All original dependencies into the producer remain satisfied, and FindFusionProducer proved
+    // it has no dependency on a later instruction that requires it to remain earlier.
+    var remaining = Enumerable.Range(0, window.Count).Where(k => k != last).ToArray();
+    var order = InlineAsmScheduler.ScheduleByDependency(remaining.Length,
+      (a, b) => Conflicts(window[remaining[a]], window[remaining[b]]),
+      a => window[remaining[a]].TouchesMemory);
+    return order is null ? [.. remaining, last] : [.. order.Select(k => remaining[k]), last];
   }
 
   private static bool RangeHasFixup(HashSet<int> fixups, int start, int length) {

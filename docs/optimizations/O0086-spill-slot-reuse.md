@@ -2,67 +2,54 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Not implemented on the IR path |
+| **Status** | ✅ Implemented on the x86-16 IR path |
 | **Stage** | Frame layout |
-| **Source** | None. `Backend/Spiller.cs` gives every spilled value its own new stack slot; `Backend/MachineEmitter.cs` only drops slots nothing references any more when it lays out the frame |
+| **Source** | `Backend/SpillSlotReuse.cs`, `Backend/MachineEmitter.cs` |
+| **Tests** | `Backend/O0086SpillSlotReuseTests.cs`, backend differential suite |
 | **Related** | [O0003](O0003-common-subexpression-elimination.md), [O0019](O0019-zero-elision.md), [O0065](O0065-dead-frame-store-elimination.md) |
 
-## The idea
+## Specification
 
-Compiler temporaries — CSE slots, argument staging cells, spill locations — need
-not each own a permanent frame cell. Temporaries whose live ranges provably do
-not overlap can share one slot, shrinking the frame, shortening the prologue's
-zero fill ([O0019](O0019-zero-elision.md)) and keeping more accesses inside the
-short `[BP-disp8]` addressing form.
+Compiler-private spill cells with disjoint live ranges may share a frame cell.
+The pass runs after allocation and late load/store rewrites, before frame
+displacements are assigned, and only with optimization enabled.
 
-## Retired slice
+- **Must:** preserve selector-owned storage, incoming parameter cells, closure
+  and zero-start cells; preserve operand widths, displacements and effects.
+  A full-width MOV into a spill cell kills its old value; partial writes and
+  read-modify-write instructions conservatively keep the old value live.
+  Any reference interferes with every other cell live at that instruction,
+  including a dead store that would otherwise clobber a surviving value.
+- **Must:** account for direct branches, fallthrough and loops to a fixed point;
+  do not recycle cells live on entry or where an address/opaque control transfer
+  makes the proof unavailable. Optimizer-off output is unchanged.
+- **Should:** deterministically color compatible same-sized cells, compact the
+  spill suffix and leave source-owned frame offsets unchanged.
+- **Could:** use finer byte-lane liveness or pack differently sized cells.
+- **Won't:** recycle source/selector-owned argument staging or allocas based on
+  guessed lifetimes, or change the register allocator's spill decisions.
 
-Not implemented on the IR path; the syntax-level version was retired with the
-direct emitter. On the IR path CSE values live in SSA registers and the back end
-spills them like any other value, into slots that are never shared. What
-follows describes the retired slice.
+### Observable behavior
 
-The direct emitter's CSE analysis had an exact conservative lifetime
-boundary: a hard barrier clears the whole live-expression cache. At a top-level
-barrier no CSE value from the preceding run can be reloaded afterwards, so the
-next independent run may restart physical slot numbering at zero.
+Given two equally sized spill cells whose live ranges are disjoint, when the
+optimized frame is laid out, then their accesses use one physical cell and
+the frame shrinks. Given overlapping ranges, a back-edge carrying a value,
+a partial initialization or a read before a definition, then no live value is
+overwritten. Given opaque assembly or address-taken spill storage, or disabled
+optimization, then the original layout is retained.
 
-Thus two CSE pairs separated by a call can occupy one physical 4-byte frame
-cell even though they are different expressions. `SlotCount` is the maximum
-simultaneous slot demand of any such run rather than the sum of every structural
-CSE key seen in the procedure.
+For example, a value stored and consumed around a call and a second value
+stored and consumed around a later call need only one word of frame storage.
+The shorter frame can also shorten zero fill where required and keep more
+accesses within the short BP-relative displacement encoding.
 
-The allocator deliberately does **not** recycle a cell merely because a scalar
-write invalidated one expression inside a still-live run. Nor does a barrier in
-a nested inherited `IF`/`SELECT` analysis reset physical slots: an outer
-dominating value can still be used by a sibling path. Those cases keep monotonic
-slot assignment until a whole top-level run is proven dead.
+The underlying stack-coloring principle is described by LLVM's
+[StackSlotColoring](https://llvm.org/doxygen/StackSlotColoring_8cpp_source.html).
+This implementation uses the repository's own machine IR and an independently
+written liveness analysis; no external implementation code is incorporated.
 
-## Example
+## Scope of verification
 
-```basic
-DECLARE SUB Barrier
-
-a% = x% * 7
-b% = x% * 7               ' CSE slot 0
-Barrier                    ' hard lifetime boundary
-c% = y% * 9
-d% = y% * 9               ' reuses physical slot 0
-```
-
-Before this slice the two structural CSE keys reserved two 4-byte cells for the
-whole procedure. After it they reserve one.
-
-## Still planned
-
-- sharing backend spill slots whose live intervals do not overlap;
-- true define-to-last-use intervals for safe coloring **within** one straight-line
-  run;
-- sharing argument-staging cells and backend allocator spill locations;
-- wider packing across control-flow regions once interference/liveness is
-  explicit rather than inferred from the CSE cache;
-- measuring the secondary [O0019](O0019-zero-elision.md) win from the smaller
-  frame and its shorter initialization.
-
-The retired rule used the CSE analysis's lifetime proof instead of a parallel
-alias/control-flow model.
+Machine-level fixtures prove layout and interference; executable tests exercise
+the portable BASIC program in every dialect with both optimizer modes. The
+existing differential corpus remains the independent oracle gate.

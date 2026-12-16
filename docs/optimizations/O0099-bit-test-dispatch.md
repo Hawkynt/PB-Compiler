@@ -2,104 +2,102 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (both spellings lower to a mask — 16-bit natively, 32-bit under `$CPU 80386` for windows up to 31 — and a `LONG`/`DWORD` subject now dispatches too; a cost-model call against the jump table remains) |
-| **Stage** | Emitter |
-| **Related** | [O0029](O0029-select-jump-table.md), [O0098](O0098-balanced-decision-tree.md), [O0032](O0032-short-circuit-conditions.md) |
+| **Status** | ✅ Implemented |
+| **Stage** | IR middle end + x86-16 back end |
+| **Source** | `Ir/Passes/SwitchFormation.cs`; `Backend/InstructionSelector.Dispatch.cs`; `CodeGen/TargetCost.cs` |
+| **Gate** | `--optimize`, with SPEED or SIZE as described below |
+| **Verified by** | `BackendDialectDifferentialTests`, `BackendSwitchDispatchTests`, `SelectJumpTableTests`, `LongSubjectBitMaskTests`, `TargetCostTests`, `SelfDifferentialTests`, `tests/diff/O0099.BAS` |
+| **Related** | [O0029](O0029-select-jump-table.md), [O0098](O0098-balanced-decision-tree.md), [O0032](O0032-short-circuit-conditions.md), [O0174](O0174-target-cost-models.md) |
 
-## The idea
+## Specification
 
-Membership in a small constant set — `CASE 1, 3, 5, 9` or
-`IF k% = 1 OR k% = 3 OR k% = 5 THEN` — is a **bit mask** test, not a chain of
-comparisons: build the constant mask at compile time, shift it by the value, and
-test bit 0. On a 386+ the `BT` instruction does it directly.
+Membership in a small constant set, such as `CASE 1, 3, 5, 9` or
+`IF k% = 1 OR k% = 3 OR k% = 5 THEN`, can be answered by a compile-time mask.
 
-## Applies to
+- **Must:** preserve the first matching arm, default behavior, and observable
+  output with optimization enabled or disabled; the subject is evaluated once.
+- **Must:** consider a mask only for at least three distinct values reaching
+  one destination, with a non-contiguous window of at most 16 values (32 on
+  386+). A contiguous word set retains the range optimization.
+- **Must:** normalize by the minimum and reject out-of-window values before
+  shifting; for a 32-bit subject subtract the minimum from both words, and
+  reject a nonzero normalized high word before testing the low word.
+- **Must:** when the dense table also qualifies, ask the target cost model.
+  SIZE compares the estimated mask instructions against the actual selected
+  table form, including its embedded data. SPEED retains the mask on 286+
+  but prefers a table on the 8086 tier when its worst-case dispatch is faster.
+  Balanced retains the existing table choice. A tie favors the table.
+- **Should:** retain the existing SPEED mask for a set that does not qualify
+  for a table; other cases use the existing dispatch fallbacks.
+- **Could:** refine the representative cycle costs with profile information.
+- **Won't:** introduce multi-destination masks, new instructions, or change
+  range, hash, and decision-tree selection beyond this competition.
+
+## Observable behavior
+
+Given a runtime INTEGER selector and one arm containing 1, 3, 5, 9,
+when compiled for SIZE, then a mask replaces the indexed jump and no table
+bytes are needed. All members reach that arm; holes, negatives and values
+outside the window reach the default. Under 8086 SPEED the dense table wins;
+with optimization disabled neither optimized dispatch is selected.
+
+Given a window of 17..32 values, when compiled for SIZE on a 386 or later,
+then a 32-bit mask may replace the table. On an earlier CPU the mask is
+unavailable. Given a LONG subject, when its low word matches a member but
+its high word differs, then it must not match that arm.
+
+Given several destinations, a contiguous word range, or an unsupported
+window, when selecting dispatch, then the existing alternative remains.
+
+## Lowering
 
 ```basic
 DIM k%
-IF k% = 1 OR k% = 3 OR k% = 5 OR k% = 9 THEN PRINT "odd-ish"
+INPUT k%
+SELECT CASE k%
+  CASE 1, 3, 5, 9 : PRINT "member"
+  CASE ELSE : PRINT "other"
+END SELECT
 ```
 
-## Today
-
-Four compares and four branches (after
-[O0032](O0032-short-circuit-conditions.md) short-circuits them, which already
-helps, but the worst case is still four).
-
-## Planned
+Without optimization this is an equality chain. The mask path normalizes
+the minimum to zero and encodes bits 0, 2, 4 and 8:
 
 ```asm
-    mov     ax, [k]
-    cmp     ax, 000Fh        ; range guard: the mask covers 0..15
+    sub     ax, 1
+    cmp     ax, 8
     ja      NotMember
     mov     cx, ax
-    mov     ax, 022Ah        ; bits 1,3,5,9 set
+    mov     ax, 0115h
     shr     ax, cl
-    test    ax, 0001h
-    jz      NotMember
+    test    ax, 1
+    jnz     Member
+    jmp     NotMember
 ```
 
-Constant time, six instructions, no branches until the answer.
+The unsigned guard is essential: a wrapped negative or an oversized
+index must never turn into a valid shift count. The same membership
+representation handles OR of equalities and its AND-of-inequalities
+complement after switch formation.
 
-## Equivalent BASIC
+## Cost model
 
-```basic
-IF k% >= 0 AND k% <= 15 THEN
-  IF ((&H022A \ 2 ^ k%) AND 1) THEN PRINT "odd-ish"
-END IF
-```
+The normalization and bounds guard are common to the candidates. Budget
+15 bytes for the remaining word-mask sequence and 22 for the operand-size
+prefixed mask (including both outgoing branches); the plain table needs
+8 instruction bytes plus two bytes per value, and the compressed one
+12 instruction bytes plus one byte per value and two words for the member
+and default addresses. These are conservative instruction-size estimates,
+not a promise about final branch relaxation or allocation.
 
-## Now
+The 8086 variable shift costs 8 + 4 per count, so compare the worst case
+against the indexed memory jump; later cores retain the existing mask
+preference to avoid a data load and an indirect transfer. This is a
+representative policy, not a measured cycle guarantee on every later CPU.
 
-Both spellings the doc names lower to the mask, gated on `$OPTIMIZE SPEED` and
-INTEGER subjects:
-
-- **`SELECT CASE` arm value list** (`TryEmitArmBitMask`, `CodeGenerator.cs`): an
-  arm listing **≥ 3** single-constant point values (no ranges, no `IS`) whose
-  window fits a 16-bit mask (`max − min ≤ 15`), once the dense jump table
-  ([O0029](O0029-select-jump-table.md)) and the balanced tree
-  ([O0098](O0098-balanced-decision-tree.md)) have declined — exactly the
-  sparse-small-window shape neither of those covers.
-- **`IF k = 1 OR k = 8 OR k = 15 THEN` equality chain** (`TryEmitOrChainBitMask`,
-  in `EmitConditionalBranch` before the short-circuit lowering): the `OR` tree is
-  flattened; every leaf must be `k = const` for the same 16-bit variable. It reads
-  `k` **once** (a bare variable, no side effect), so it is equivalent to the
-  short-circuited compare chain, and branches to the `THEN`/`ELSE` target on the
-  requested truth value — both `whenFalse` polarities, so it composes inside an
-  outer `AND`/`OR`. The **De Morgan complement** `k <> 1 AND k <> 8 AND k <> 15`
-  (exclusion) is recognized by the same routine — an `AND` tree of `<>` leaves —
-  and branches on the NOT-in-set outcome, so `if k in {…}` and `if k not in {…}`
-  both cost one masked test.
-
-Each normalizes the subject to the minimum (so a window not starting at zero, or
-with negatives, still fits), emits one unsigned range guard, loads the compile-time
-mask, and does `SHR CL` + a bit-0 `TEST` (shared `MaskFor` / `EmitMaskMembership`
-helpers). A window ≤ 15 uses a native 16-bit mask; a window of 16..31 uses a 32-bit
-mask in `EAX` and so requires `$CPU 80386` (`SHR EAX, CL`) — verified by a
-self-differential run of a span-20 arm and a span-23 `OR` chain under `$CPU 80386`
-identical to `$OPTIMIZE OFF`, and a regression test that the 32-bit shift appears
-only with 386. The same arm/branch runs as the compare chain — verified by self-differential DOSBox runs over the whole subject
-range (members `1, 8, 15`, non-members, negatives, boundaries, and an `OR` chain
-nested in an `AND`) identical to `$OPTIMIZE OFF`, plus regression tests pinning the
-`MOV AX, 4081h` / `SHR AX, CL` shape for both spellings (and its decline below
-three values, and for a mixed-variable chain). Golden gate 250/250.
-
-A `LONG`/`DWORD` subject now reaches the mask. The values still have to fit an
-int16 — that is what makes a narrow window — and the mask is indexed by the
-subject's LOW WORD, so the wide subject is first proven to BE its own low word:
-`CWD` gives the sign-extension of the low half and comparing it against the real
-high word answers exactly that. It admits -5 (FFFB/FFFF) and rejects 65535
-(FFFF/0000), which correctly cannot equal any int16 case value; a subject failing
-the test takes the same not-a-member exit. Without that check 0001_0005h reads as
-5 and takes a `CASE 5` arm the program never selected.
-
-Note the per-arm mask is the LAST strategy tried — the whole-select jump table,
-perfect hash and decision tree each get first refusal, and a dense little span
-like `1, 3, 5, 9` is exactly what the jump table takes. A test meaning to exercise
-this path needs an arm those decline (a `CASE IS >` comparison will do it).
-
-## Still planned
-
-- A cost-model call against the jump table where both apply (the mask needs no
-  table bytes, so it wins on a size-constrained target even where a table fits).
-
+References: [Intel 8086 Family User's Manual, instruction set reference
+data](https://bitsavers.trailing-edge.com/components/intel/8086/9800722-03_The_8086_Family_Users_Manual_Oct79.pdf),
+[LLVM TargetLowering](https://www.llvm.org/docs/doxygen/classllvm_1_1TargetLowering.html)
+(public suitability queries for bit tests and jump tables). The policy and
+implementation are derived from the repository's existing emitted sequences;
+no external implementation code is reused.

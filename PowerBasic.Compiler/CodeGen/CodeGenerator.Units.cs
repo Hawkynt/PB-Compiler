@@ -182,6 +182,7 @@ public sealed partial class CodeGenerator {
     this.PopulatePostLinkMetadata(unit, relocatable, codeLength);
     unit.Code = relocatable.Image[..codeLength];
     unit.Data = relocatable.Image[codeLength..];
+    unit.LinkTimeIr = this._unitLinkTimeIr;
     return unit;
   }
 
@@ -210,25 +211,35 @@ public sealed partial class CodeGenerator {
     this.PopulatePostLinkMetadata(main, relocatable,
       this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length);
 
-    var linker = new Linker();
-    if (this.PostLinkProfile is { } profile)
-      linker.UsePostLinkProfile(profile);
-    foreach (var unit in units)
-      linker.AddUnit(unit);
-    foreach (var library in libraries)
-      linker.AddLibrary(library);
-    foreach (var omf in omfLibraries)
-      linker.AddOmfLibrary(omf);
+    Linker CreateLinker(PostLinkProfile? profile) {
+      var linker = new Linker();
+      if (profile is not null)
+        linker.UsePostLinkProfile(profile);
+      foreach (var unit in units)
+        linker.AddUnit(unit);
+      foreach (var library in libraries)
+        linker.AddLibrary(library);
+      foreach (var omf in omfLibraries)
+        linker.AddOmfLibrary(omf);
+      return linker;
+    }
 
     try {
-      var linked = linker.Link(main);
+      var linked = CreateLinker(this.PostLinkProfile).Link(main);
+      if (this.CapturePostLinkSamples)
+        this.PostLinkSampleFingerprint = DosSampleCapture.Fingerprint(linked);
+      if (this.PostLinkSamples is { } capture) {
+        var sampled = capture.Attribute(linked);
+        if (sampled.BlockCounts.Count != 0)
+          linked = CreateLinker(sampled).Link(main);
+      }
       if (linked.Code.Length + linked.Data.Length > 0x10000) {
         this.Errors.Add(new(default, $"linked image is {linked.Code.Length + linked.Data.Length} bytes - the single-segment model allows at most 64 KiB"));
         return [];
       }
       this._linkedSegmentSites = linked.SegmentRelocationSites;
       return [.. linked.Code, .. linked.Data];
-    } catch (LinkException e) {
+    } catch (Exception e) when (e is LinkException or InvalidDataException) {
       this.Errors.Add(new(default, $"link: {e.Message}"));
       return [];
     } catch (Emit.Omf.OmfException e) {

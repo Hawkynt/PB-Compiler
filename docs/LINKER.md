@@ -375,3 +375,14 @@ startup/DGROUP path, linking the genuine `sprintf` formatting graph (Borland/Tur
 running it under DOSBox to format an integer, and asserting MS C 6.0's startup-dependent
 `sprintf` fails honestly. Watcom's CRT is its register `watcall` convention, so we parse +
 trim its lib but do not *call* it via cdecl.
+
+## Semantic link-time optimization (PBU/PBL)
+
+Optimized DOS builds can use the optional PBU3 IR payload to reconstruct a
+closed program. Archive selection and signature validation use the native
+linker's resolver; the resulting IR graph goes through the normal optimizer
+and DOS emitter. Unit-private cells are namespaced, and native copies are not
+appended when the merged graph owns their code and storage. Opaque, incompatible
+or unsupported inputs retain native linking; mixed links may import independent
+leaf bodies without changing exported native entry points. See
+[O0277](optimizations/O0277-link-time-optimization.md) and [FORMATS](FORMATS.md).

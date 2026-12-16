@@ -138,6 +138,79 @@ public sealed class X87StackOptimizerTests {
     });
   }
 
+  private static (X86MachineFunction Function, MBlock Entry, MBlock Header, MBlock Latch, MBlock Exit)
+      ChangingLoop(int peak = 2, bool barrier = false, bool sharedExit = false, bool narrow = false) {
+    var value = Temp(0);
+    var function = new X86MachineFunction("f");
+    var entry = new MBlock("entry");
+    var header = new MBlock("header");
+    var latch = new MBlock("latch");
+    var exit = new MBlock("exit");
+    entry.Instructions.AddRange([Load(Data("initial")), Store(value), Jump("header")]);
+    entry.Successors.Add("header");
+    header.Instructions.AddRange([ConditionalJump("exit"), Jump("latch")]);
+    header.Successors.AddRange(["exit", "latch"]);
+    latch.Instructions.Add(Load(value));
+    latch.Instructions.AddRange(DeepSum("step", peak - 1));
+    latch.Instructions.Add(Op(MOpcode.Fsubp));
+    if (narrow) {
+      var rounded = new MOperand.StackSlot(2, MRegSize.Dword);
+      latch.Instructions.AddRange([Store(rounded), Load(rounded)]);
+    }
+    if (barrier)
+      latch.Instructions.Add(new MInstr(MOpcode.Call, [new MOperand.LabelRef("rt")], MInstrEffect.None));
+    latch.Instructions.AddRange([Store(value), Jump("header")]);
+    latch.Successors.Add("header");
+    exit.Instructions.AddRange([Load(value), Store(Temp(1)), Op(MOpcode.Ret)]);
+    function.Blocks.AddRange([entry, header, latch, exit]);
+    if (sharedExit) {
+      var bypass = new MBlock("bypass");
+      bypass.Instructions.AddRange([ConditionalJump("exit"), Jump("entry")]);
+      bypass.Successors.AddRange(["exit", "entry"]);
+      function.Blocks.Insert(0, bypass);
+    }
+    return (function, entry, header, latch, exit);
+  }
+
+  [TestCase(2, false)]
+  [TestCase(7, false)]
+  [TestCase(2, true)]
+  public void Retention_GivenChangingLoopPhi_ThenBackedgeReplacesResidentAndExitMaterializesIt(
+      int peak, bool narrow) {
+    var (function, entry, header, latch, exit) = ChangingLoop(peak, narrow: narrow);
+    var value = Temp(0);
+
+    Assert.That(X87StackOptimizer.Run(function), Is.EqualTo(1));
+
+    Assert.Multiple(() => {
+      Assert.That(entry.Instructions.Any(i => IsStoreOf(i, value)), Is.False);
+      Assert.That(header.Instructions.Select(i => i.Opcode), Is.EqualTo(new[] { MOpcode.Jcc, MOpcode.Jmp }));
+      Assert.That(latch.Instructions.Any(i => IsLoadOf(i, value) || IsStoreOf(i, value)), Is.False);
+      Assert.That(latch.Instructions[0], Has.Property("Opcode").EqualTo(MOpcode.FldSt));
+      Assert.That(latch.Instructions[0].Operands, Is.EqualTo(new MOperand[] { new MOperand.Immediate(0) }));
+      Assert.That(latch.Instructions.TakeLast(3).Select(i => i.Opcode),
+        Is.EqualTo(new[] { MOpcode.Fxch, MOpcode.FstpSt0, MOpcode.Jmp }));
+      Assert.That(IsStoreOf(exit.Instructions[0], value), Is.True,
+        "both zero-trip and completed-loop paths materialize the current value");
+      Assert.That(IsLoadOf(exit.Instructions[1], value), Is.True);
+      if (narrow)
+        Assert.That(latch.Instructions.Any(i => i is { Opcode: MOpcode.Fstp,
+          Operands: [MOperand.StackSlot { Size: MRegSize.Dword }] }), Is.True);
+    });
+  }
+
+  [TestCase(8, false, false)]
+  [TestCase(2, true, false)]
+  [TestCase(2, false, true)]
+  public void Retention_GivenUnsafeChangingLoopPhi_ThenOriginalStackLayoutIsPreserved(
+      int peak, bool barrier, bool sharedExit) {
+    var (function, _, _, _, _) = ChangingLoop(peak, barrier, sharedExit);
+    var original = function.AllInstructions.ToArray();
+
+    Assert.That(X87StackOptimizer.Run(function), Is.Zero);
+    Assert.That(function.AllInstructions, Is.EqualTo(original));
+  }
+
   [Test]
   public void Retention_GivenCallInsideRequiredRegion_ThenTemporaryRemainsMaterialized() {
     var temporary = Temp(0);

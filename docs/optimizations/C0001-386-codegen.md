@@ -69,8 +69,7 @@ Unchanged — same values, fewer instructions.
 
 ## What is still planned
 
-LONG add/sub stay the 2-op `ADD`/`ADC` pair (an EAX form needs four scratch
-moves without residency — slower), and scaled-`LEA` addressing needs the 32-bit
-ModRM/SIB encoder. Both belong to the 386 register substrate:
-[O0058](O0058-386-register-allocation.md) and
-[O0064](O0064-lea-fusion.md).
+LONG add/sub outside eligible native recurrences retain the 2-op `ADD`/`ADC`
+pair. Native loop residency and byte packing are described in
+[O0058](O0058-386-register-allocation.md); scaled-`LEA` addressing is tracked
+by [O0064](O0064-lea-fusion.md).

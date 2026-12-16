@@ -147,7 +147,8 @@ public sealed partial class Assembler {
     this.EmitModRmMemory(destination.Index(), source);
     // LEA computes an address only - it reads the address registers (added by RecordSchedMem) and
     // writes the destination, but does NOT access memory (memRead/memWrite false) and sets no flags.
-    this.RecordSchedMem(start, 0, RegBit(destination), false, false, false, false, source);
+    this.RecordSchedMem(start, 0, RegBit(destination), false, false, false, false, source,
+      CodeGen.ScheduleOperation.Address);
   }
 
   public void Lds(Reg destination, Mem source) => this.LoadFarPointer(0xC5, destination, source);
@@ -566,7 +567,8 @@ public sealed partial class Assembler {
     this.EmitByte(0xAF);
     this.EmitModRmRegister(destination.Index(), source);
     // the two-operand IMUL reads both operands, writes the destination and writes flags
-    this.RecordSchedReg(start, (ushort)(RegBit(destination) | RegBit(source)), RegBit(destination), false, true);
+    this.RecordSchedReg(start, (ushort)(RegBit(destination) | RegBit(source)), RegBit(destination), false, true,
+      CodeGen.ScheduleOperation.Multiply);
   }
 
   public void Imul(Reg destination, Mem source) {
@@ -578,7 +580,8 @@ public sealed partial class Assembler {
     this.EmitByte(0x0F);
     this.EmitByte(0xAF);
     this.EmitModRmMemory(destination.Index(), source);
-    this.RecordSchedMem(start, RegBit(destination), RegBit(destination), false, true, true, false, source);
+    this.RecordSchedMem(start, RegBit(destination), RegBit(destination), false, true, true, false, source,
+      CodeGen.ScheduleOperation.Multiply);
   }
 
   /// <summary>186 IMUL r16/32, r/m16/32, imm (6B sign-extended byte / 69 full width).</summary>
@@ -646,23 +649,30 @@ public sealed partial class Assembler {
   /// holds, otherwise unchanged - branchless (<c>0F 40+cc /r</c>; 0x66-prefixed for a 32-bit operand).
   /// </summary>
   public void Cmovcc(Condition condition, Reg destination, Reg source) {
-    if (destination.IsByte() || source.IsByte())
-      throw new ArgumentException("CMOVcc takes 16- or 32-bit operands.", nameof(destination));
-    if (destination.IsDword())
-      this.EmitByte(0x66);
+    RequireWordOrDword(destination, nameof(destination));
+    RequireWordOrDword(source, nameof(source));
+    RequireSameSize(destination, source);
+    var start = this.Position;
+    this.EmitOperandSizePrefixIf(destination.IsDword());
     this.EmitByte(0x0F);
     this.EmitByte((byte)(0x40 + (byte)condition));
     this.EmitModRmRegister(destination.Index(), source);
+    this.RecordSchedReg(start, (ushort)(RegBit(destination) | RegBit(source)), RegBit(destination),
+      readsFlags: true, writesFlags: false);
   }
 
   public void Cmovcc(Condition condition, Reg destination, Mem source) {
-    if (destination.IsByte())
-      throw new ArgumentException("CMOVcc takes 16- or 32-bit operands.", nameof(destination));
-    if (destination.IsDword())
-      this.EmitByte(0x66);
+    RequireWordOrDword(destination, nameof(destination));
+    RequireMatchingSize(destination, source);
+    var start = this.Position;
+    this.EmitSegmentPrefix(source);
+    this.EmitOperandSizePrefixIf(destination.IsDword());
     this.EmitByte(0x0F);
     this.EmitByte((byte)(0x40 + (byte)condition));
     this.EmitModRmMemory(destination.Index(), source);
+    if (source.Segment is null)
+      this.RecordSchedMem(start, RegBit(destination), RegBit(destination),
+        readsFlags: true, writesFlags: false, memRead: true, memWrite: false, source);
   }
 
   public void Cdq() {

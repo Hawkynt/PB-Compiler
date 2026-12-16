@@ -8,6 +8,7 @@ using PowerBasic.Compiler.Emit.Elf;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Ir.Profiling;
+using PowerBasic.Compiler.Runtime;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -34,6 +35,9 @@ public static class Driver {
     var linkPaths = new List<string>();
     var dumpStage = "";
     var listing = false;
+    string? sampleMap = null;
+    string? sampleUse = null;
+    string? sampleLauncher = null;
     var dialect = Dialect.Pb35;
     var checkBounds = false;
     var checkNumeric = false;
@@ -124,6 +128,20 @@ public static class Driver {
         case "--dump-tokens" or "--dump-ast" or "--dump-bind" or "--emit-llvm" or "--emit-c" or "--emit-obj" or "--emit-com" or "--emit-lib" or "--emit-basic":
           dumpStage = args[i];
           break;
+        case "--sample-map" or "--sample-use" or "--sample-launcher": {
+          var option = args[i];
+          if (i + 1 >= args.Length || args[i + 1].StartsWith('-')) {
+            stderr.WriteLine($"pbc: {option} requires a file path");
+            return 1;
+          }
+          if (option == "--sample-map")
+            sampleMap = args[++i];
+          else if (option == "--sample-use")
+            sampleUse = args[++i];
+          else
+            sampleLauncher = args[++i];
+          break;
+        }
         case "--list":
           listing = true;
           break;
@@ -193,6 +211,17 @@ public static class Driver {
         stderr.WriteLine($"pbc: --profile-use '{profilePath}': {e.Message}");
         return 1;
       }
+    }
+
+    if (sampleLauncher is not null && sampleMap is null) {
+      stderr.WriteLine("pbc: --sample-launcher requires --sample-map");
+      return 1;
+    }
+    var samples = sampleMap is not null || sampleUse is not null;
+    if (samples && (sampleMap is not null && sampleUse is not null
+        || platform != Platform.X86_16 || dumpStage != "" || listing)) {
+      stderr.WriteLine("pbc: sample options are mutually exclusive and require DOS MZ executable output");
+      return 1;
     }
 
     var sourceDir = Path.GetDirectoryName(Path.GetFullPath(source))!;
@@ -291,6 +320,13 @@ public static class Driver {
         return 1;
       }
 
+      if (samples && (IsUnitCompile(model) || IsComCompile(model)
+          || model.MetaStatements.Any(m => m.Command == "COMPILE"
+            && m.Arguments is [{ } target, ..] && target.Text.Equals("CHAIN", StringComparison.OrdinalIgnoreCase)))) {
+        stderr.WriteLine("pbc: sample options require DOS MZ executable output");
+        return 1;
+      }
+
       var generator = new CodeGenerator(model) {
         CheckBounds = checkBounds,
         CheckNumeric = checkNumeric,
@@ -303,6 +339,11 @@ public static class Driver {
       };
       if (optimize is { } opt)
         generator.Optimize = opt;
+      if (sampleUse is not null) {
+        using var stream = File.OpenRead(sampleUse);
+        generator.PostLinkSamples = DosSampleCapture.Read(stream);
+      }
+      generator.CapturePostLinkSamples = sampleMap is not null;
 
       if (dumpStage == "--emit-com") {
         if (model.MetaStatements.Any(m => m.Command == "LINK")) {
@@ -401,9 +442,38 @@ public static class Driver {
         return 1;
       }
 
+      byte[]? launcher = null;
+      if (samples) {
+        var samplePath = Path.GetFullPath((sampleMap ?? sampleUse)!);
+        if (string.Equals(samplePath, Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase)
+            || string.Equals(samplePath, Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase)) {
+          stderr.WriteLine("pbc: sample profile must not overwrite the source or executable");
+          return 1;
+        }
+        if (sampleLauncher is not null) {
+          var launcherPath = Path.GetFullPath(sampleLauncher);
+          var launcherName = Path.GetFileName(launcherPath);
+          var targetName = Path.GetFileName(output);
+          var captureName = Path.GetFileName(samplePath);
+          if (string.Equals(launcherPath, Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase)
+              || string.Equals(launcherName, targetName, StringComparison.OrdinalIgnoreCase)
+              || string.Equals(launcherName, captureName, StringComparison.OrdinalIgnoreCase)) {
+            stderr.WriteLine("pbc: launcher, baseline, source and capture must use distinct paths and DOS names");
+            return 1;
+          }
+          launcher = DosSampleLauncher.Build(targetName, captureName, generator.PostLinkSampleFingerprint!);
+        }
+      }
       File.WriteAllBytes(output, artifact);
+      if (sampleMap is not null)
+        File.WriteAllText(sampleMap, $"PBCSAMPLE1 {generator.PostLinkSampleFingerprint}\n");
+      if (launcher is not null)
+        File.WriteAllBytes(sampleLauncher!, launcher);
       stdout.WriteLine($"{Path.GetFileName(output)}: {artifact.Length} bytes");
       return 0;
+    } catch (Exception e) when (samples && e is (IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)) {
+      stderr.WriteLine($"error: {e.Message}");
+      return 1;
     } catch (Exception e) when (e is LexerException or PreprocessorException or ParserException) {
       stderr.WriteLine($"error: {e.Message}");
       return 1;
@@ -510,8 +580,13 @@ public static class Driver {
       return 1;
     if (!TryResolveOptimize(model, optimize, optimizeSpeed, stderr, out var effectiveOptimize, out var effectiveSpeed))
       return 1;
+    var cpu = model.MetaStatements.FirstOrDefault(meta => meta.Command.Equals("CPU", StringComparison.OrdinalIgnoreCase));
+    var runtimeTarget = cpu?.Arguments is [{ } first, ..]
+      ? RuntimeTarget.For(first.Text, cpu.Arguments.Skip(1).Select(a => a.Text))
+      : RuntimeTarget.Baseline;
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = machine == X86Machine.Amd64 ? IrBackendTarget.X64 : IrBackendTarget.X86_32,
+      RuntimeTarget = runtimeTarget,
       Optimize = effectiveOptimize && profileOutput is null,
       Profile = profile,
       CollectProfile = profileOutput is not null,
@@ -521,7 +596,7 @@ public static class Driver {
       LinkedModules = linked,
     }, out var declined);
     var program = compiled is null ? null : profileOutput is null
-      ? X86NativeCompiler.TryCompile(compiled.Module, machine, out declined)
+      ? X86NativeCompiler.TryCompile(compiled.Module, machine, compiled.Options, out declined)
       : X86NativeCompiler.TryCompile(compiled, machine, profileOutput, out declined);
     if (program is null) {
       stderr.WriteLine($"error: {name}: {declined ?? "unsupported construct"}");
@@ -927,6 +1002,9 @@ public static class Driver {
     w.WriteLine("  --emit-obj     compile to a linkable object: OMF .OBJ on DOS, ELF .o on x86-32|x64,");
     w.WriteLine("                 an IR unit .OBJ on the 6502");
     w.WriteLine("  --emit-com     compile to a flat DOS .COM image (no $LINK/segment relocations)");
+    w.WriteLine("  --sample-map FILE  emit a DOS MZ baseline and its sample fingerprint");
+    w.WriteLine("  --sample-use FILE  relink the same DOS MZ baseline using captured CS:IP samples");
+    w.WriteLine("  --sample-launcher FILE  with --sample-map, emit a DOS timer-sampling launcher");
     w.WriteLine("  --platform <p> x86-16 (DOS, default) | x86-32 | x64 | 6502: x86-32 and x64 build a static");
     w.WriteLine("                 Linux ELF executable, 6502 a C64 .PRG - all emitted by pbc itself");
     w.WriteLine("  --emit-lib     x86-32|x64: an ELF archive of the program and its runtime; 6502: an IR library");

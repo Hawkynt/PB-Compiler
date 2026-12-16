@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -5,13 +7,16 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// with existing LLVM memory intrinsics. Only positive unit stride and exactly one memory operation
 /// per iteration are accepted, with distinct storage objects for memcpy.
 /// </summary>
-public static class LibraryCallRecognition {
+public static partial class LibraryCallRecognition {
 
   private const string _MEMCPY = "llvm.memcpy.p0.p0.i32";
   private const string _MEMSET = "llvm.memset.p0.i32";
 
   /// <summary>Recognizes library idioms in the module; returns the number of loops replaced.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, null);
+
+  /// <summary>Also recognizes proven word-zero fills when a target supplies a minimum byte count.</summary>
+  public static int Run(IrModule module, int? minimumWordZeroFillBytes) {
     ArgumentNullException.ThrowIfNull(module);
     var replaced = 0;
     foreach (var function in module.Functions.Where(function => !function.IsDeclaration).ToList()) {
@@ -20,14 +25,14 @@ public static class LibraryCallRecognition {
       foreach (var header in function.Blocks.ToList()) {
         if (header.Parent is null || CountedLoop.Match(function, header) is not { } loop)
           continue;
-        if (TryReplace(module, function, loop))
+        if (TryReplace(module, function, loop, minimumWordZeroFillBytes))
           ++replaced;
       }
     }
     return replaced;
   }
 
-  private static bool TryReplace(IrModule module, IrFunction function, CountedLoop loop) {
+  private static bool TryReplace(IrModule module, IrFunction function, CountedLoop loop, int? minimumWordZeroFillBytes) {
     if (loop.Preheader.Terminator is not IrBr preBranch || !ReferenceEquals(preBranch.Target, loop.Header)
         || loop.Exit.Phis.Any() || loop.Counter.IncomingFrom(loop.Preheader) is not IrConstantInt initial
         || loop.Counter.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.Add } next
@@ -44,22 +49,30 @@ public static class LibraryCallRecognition {
     if (store.Parent is not { } storeBlock || ReferenceEquals(storeBlock, loop.Header)
         || !dominators.Dominates(storeBlock, loop.Latch))
       return false;
-    if (store.Value.Type.SameStorage(IrType.I16))
-      return TryReplaceWordCopy(module, function, loop, initial, next, store, storeBlock, dominators);
-    if (!TryIndexedByte(store.Pointer, loop.Counter, out var targetBase, out var targetGep)
-        || DefinedInside(targetBase, loop.Region))
+    // A word store is either a disjoint word copy or, below, a proven word-zero fill.
+    if (store.Value.Type.SameStorage(IrType.I16)
+        && TryReplaceWordCopy(module, function, loop, initial, next, store, storeBlock, dominators))
+      return true;
+
+    var addressInstructions = new List<IrInstruction>();
+    var wordZero = !TryIndexedByte(store.Pointer, loop.Counter, out var targetBase, out var targetGep);
+    if (wordZero && (minimumWordZeroFillBytes is not { } minimum
+        || !TryIndexedZeroWord(store, loop, initial, minimum, addressInstructions, out targetBase, out targetGep)))
+      return false;
+    if (DefinedInside(targetBase, loop.Region))
       return false;
 
     var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) {
       loop.Counter, loop.Test, next, store, targetGep,
     };
+    allowed.UnionWith(addressInstructions);
     foreach (var block in loop.Region)
       if (block.Terminator is { } terminator)
         allowed.Add(terminator);
 
     var isCopy = false;
     IrValue? sourceBase = null;
-    if (store.Value is IrLoad load && load.Parent is { } loadBlock && loop.Region.Contains(loadBlock)
+    if (!wordZero && store.Value is IrLoad load && load.Parent is { } loadBlock && loop.Region.Contains(loadBlock)
         && !ReferenceEquals(loadBlock, loop.Header) && dominators.Dominates(loadBlock, storeBlock)
         && TryIndexedByte(load.Pointer, loop.Counter, out var copyBase, out var sourceGep)
         && load.Type.IsInteger && load.Type.Bits == 8 && load.Users.Count == 1 && ReferenceEquals(load.Users[0], store)
@@ -68,7 +81,8 @@ public static class LibraryCallRecognition {
       sourceBase = copyBase;
       allowed.Add(load);
       allowed.Add(sourceGep);
-    } else if (!store.Value.Type.IsInteger || store.Value.Type.Bits != 8 || DefinedInside(store.Value, loop.Region))
+    } else if (!wordZero && (!store.Value.Type.IsInteger || store.Value.Type.Bits != 8
+        || DefinedInside(store.Value, loop.Region)))
       return false;
 
     if (loop.Region.SelectMany(block => block.Instructions).Any(instruction => !allowed.Contains(instruction)))
@@ -78,10 +92,13 @@ public static class LibraryCallRecognition {
         return false;
 
     var callee = MemoryIntrinsic(module, isCopy ? _MEMCPY : _MEMSET);
-    var target = Start(loop, targetBase, initial);
+    var target = wordZero
+      ? Start(loop, targetBase, new IrConstantInt(IrType.I32, initial.Value * 2))
+      : Start(loop, targetBase, initial);
     IrValue[] args = isCopy
       ? [target, Start(loop, sourceBase!, initial), new IrConstantInt(IrType.I32, loop.Trips), new IrConstantInt(IrType.I1, 0)]
-      : [target, store.Value, new IrConstantInt(IrType.I32, loop.Trips), new IrConstantInt(IrType.I1, 0)];
+      : [target, wordZero ? new IrConstantInt(IrType.I8, 0) : store.Value,
+        new IrConstantInt(IrType.I32, loop.Trips * (wordZero ? 2 : 1)), new IrConstantInt(IrType.I1, 0)];
     loop.Preheader.InsertBefore(new IrCall(IrType.Void, callee, args), preBranch);
     preBranch.Target = loop.Exit;
     foreach (var block in loop.Region.ToList())
@@ -269,7 +286,7 @@ public static class LibraryCallRecognition {
     if (initial.IsZero)
       return basePointer;
     return loop.Preheader.InsertBefore(new IrGep(basePointer,
-      new IrConstantInt(loop.Counter.Type, initial.Value), IrType.I8), loop.Preheader.Terminator!);
+      new IrConstantInt(initial.Type, initial.Value), IrType.I8), loop.Preheader.Terminator!);
   }
 
   private static bool TryIndexedByte(IrValue pointer, IrPhi counter, out IrValue basePointer, out IrGep gep) {
@@ -282,6 +299,66 @@ public static class LibraryCallRecognition {
     basePointer = null!;
     gep = null!;
     return false;
+  }
+
+  // Match the source lowering's byte-scaled GEP as well as a typed word GEP.
+  // Positive, non-wrapping indices and an owned range are necessary: unlike a byte loop,
+  // multiplying a narrow counter may otherwise wrap before the address is formed.
+  private static bool TryIndexedZeroWord(IrStore store, CountedLoop loop, IrConstantInt initial,
+      int minimumBytes, List<IrInstruction> addressInstructions, out IrValue targetBase, out IrGep targetGep) {
+    targetBase = null!;
+    targetGep = null!;
+    if (store.Value is not IrConstantInt { Type: { IsInteger: true, Bits: 16 }, Value: 0 }
+        || store.Pointer is not IrGep gep || initial.Value < 0
+        || loop.Counter.Type is not { IsInteger: true, Signed: true, Bits: 16 or 32 }
+        || loop.Trips * 2 < minimumBytes || loop.Trips * 2 > ushort.MaxValue
+        || initial.Value + loop.Trips > ushort.MaxValue / 2
+        || initial.Value + loop.Trips > (loop.Counter.Type.Bits == 16 ? short.MaxValue : int.MaxValue)
+        || !new IrPointerIdentityAnalysis().ContainsOwnedIntegerRange(gep.BasePtr, initial.Value * 2, loop.Trips * 2))
+      return false;
+
+    var index = gep.ByteOffset;
+    if (gep.ElementType is null && index is IrPhi carried) {
+      // Induction-variable simplification may already have turned the byte scaling into a
+      // second recurrence. Both first value and step must agree with the original counter.
+      if (!ReferenceEquals(carried.Parent, loop.Header) || carried.Type is not { IsInteger: true, Bits: >= 32 }
+          || carried.IncomingFrom(loop.Preheader) is not IrConstantInt first || first.Value != initial.Value * 2
+          || carried.IncomingFrom(loop.Latch) is not IrBinary { Op: IrBinaryOp.Add } advance
+          || !ReferenceEquals(advance.Lhs, carried) || advance.Rhs is not IrConstantInt { Value: 2 }
+          || !DefinedInside(advance, loop.Region))
+        return false;
+      addressInstructions.Add(carried);
+      addressInstructions.Add(advance);
+      index = loop.Counter;
+    } else if (gep.ElementType is null) {
+      if (index is not IrBinary { Type: { IsInteger: true, Bits: >= 32 } } scale)
+        return false;
+      index = scale switch {
+        { Op: IrBinaryOp.Mul, Rhs: IrConstantInt { Value: 2 } } => scale.Lhs,
+        { Op: IrBinaryOp.Mul, Lhs: IrConstantInt { Value: 2 } } => scale.Rhs,
+        { Op: IrBinaryOp.Shl, Rhs: IrConstantInt { Value: 1 } } => scale.Lhs,
+        _ => null!,
+      };
+      if (index is null)
+        return false;
+      addressInstructions.Add(scale);
+    } else if (!gep.ElementType.SameStorage(IrType.I16))
+      return false;
+
+    if (index is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt } cast
+        && cast.Type.Bits > cast.Value.Type.Bits) {
+      addressInstructions.Add(cast);
+      index = cast.Value;
+    }
+    if (!ReferenceEquals(index, loop.Counter))
+      return false;
+
+    // The existing region-use check must see only loop-local address arithmetic.
+    if (addressInstructions.Any(instruction => !DefinedInside(instruction, loop.Region)))
+      return false;
+    targetBase = gep.BasePtr;
+    targetGep = gep;
+    return true;
   }
 
   private static bool DefinedInside(IrValue value, HashSet<IrBasicBlock> region)

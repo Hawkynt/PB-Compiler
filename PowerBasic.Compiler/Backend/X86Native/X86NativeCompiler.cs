@@ -31,14 +31,19 @@ public static partial class X86NativeCompiler {
   /// </summary>
   public sealed record Program(X86Assembler Assembler, X86Label Start, X86Label Export);
 
-  public static Program? TryCompile(IrModule module, X86Machine machine, out string? declined) {
+  public static Program? TryCompile(IrModule module, X86Machine machine, out string? declined)
+    => TryCompile(module, machine, new IrBackendOptions(), out declined);
+
+  public static Program? TryCompile(IrModule module, X86Machine machine, IrBackendOptions options,
+      out string? declined) {
     ArgumentNullException.ThrowIfNull(module);
+    ArgumentNullException.ThrowIfNull(options);
     if (IrExtendedTypes.Find(module) is { } extended) {
       declined = $"native x86: no lowering for extended IR type {extended}";
       return null;
     }
 
-    return TryCompile(module, machine, null, null, out declined);
+    return TryCompile(module, machine, options, null, null, out declined);
   }
 
   /// <summary>Emit a training executable with the captured original IR sites.</summary>
@@ -50,13 +55,14 @@ public static partial class X86NativeCompiler {
       throw new ArgumentException("profile path contains a null character", nameof(profilePath));
     if (compilation.ProfileSites is not { } sites)
       throw new ArgumentException("compilation did not capture profile sites", nameof(compilation));
-    return TryCompile(compilation.Module, machine, sites, profilePath, out declined);
+    return TryCompile(compilation.Module, machine, compilation.Options, sites, profilePath, out declined);
   }
 
-  private static Program? TryCompile(IrModule module, X86Machine machine, IrProfileSites? sites,
+  private static Program? TryCompile(IrModule module, X86Machine machine, IrBackendOptions options, IrProfileSites? sites,
       string? profilePath, out string? declined) {
     try {
-      var generator = new ModuleGenerator(module, machine);
+      var scatter = options.Optimize && options.OptimizeForSpeed && options.RuntimeTarget.HasAvx512;
+      var generator = new ModuleGenerator(module, machine, scatter);
       if (sites is not null)
         generator.ConfigureProfile(sites, profilePath!);
       var program = generator.Generate();

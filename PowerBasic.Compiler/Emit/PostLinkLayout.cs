@@ -51,9 +51,9 @@ public sealed class PostLinkProfile {
 /// O0405 address attribution for point samples. Samples that hit opaque runtime/direct-emitter code
 /// are intentionally ignored: there is no block identity to attach them to. For a sampled block with
 /// one successor, flow conservation determines that edge exactly; for a branch, its observed outgoing
-/// flow is distributed in proportion to sampled successor heat (equally when none was sampled).
-/// Point samples cannot uniquely recover every edge at joins, so this preserves the source-side flow
-/// constraint and uses successor heat only to resolve the under-determined split.
+/// flow is initially distributed in proportion to sampled successor heat (equally when none was sampled).
+/// Residual flow reconciliation then moves ambiguous estimates between successors to reduce observed
+/// incoming discrepancies globally, without changing the source-side totals.
 /// </summary>
 public static class PostLinkSampleAttribution {
 
@@ -102,8 +102,10 @@ public static class PostLinkSampleAttribution {
 
   private static void InferEdges(IReadOnlyList<LinkedFragment> fragments, PostLinkProfile profile) {
     foreach (var function in fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
-      var byId = function.ToDictionary(fragment => fragment.BlockId);
-      foreach (var source in function) {
+      var blocks = function.ToArray();
+      var byId = blocks.ToDictionary(fragment => fragment.BlockId);
+      var edges = new Dictionary<(int Source, int Target), ulong>();
+      foreach (var source in blocks) {
         var sourceId = new PostLinkBlockId(source.Function, source.BlockId);
         var count = profile.BlockCounts.GetValueOrDefault(sourceId);
         if (count == 0 || source.Successors.Count == 0)
@@ -115,7 +117,7 @@ public static class PostLinkSampleAttribution {
             throw new InvalidDataException($"linked fragment {sourceId} names missing successor {successor}");
 
         if (successors.Length == 1) {
-          profile.AddEdgeCount(sourceId, new(source.Function, successors[0]), count);
+          edges.Add((source.BlockId, successors[0]), count);
           continue;
         }
 
@@ -139,9 +141,14 @@ public static class PostLinkSampleAttribution {
             share = remaining;
           remaining -= share;
           if (share != 0)
-            profile.AddEdgeCount(sourceId, new(source.Function, successor), share);
+            edges.Add((source.BlockId, successor), share);
         }
       }
+
+      PostLinkFlowInference.Refine(blocks, profile, edges);
+      foreach (var (edge, count) in edges)
+        if (count != 0)
+          profile.AddEdgeCount(new(function.Key, edge.Source), new(function.Key, edge.Target), count);
     }
   }
 }
@@ -609,6 +616,7 @@ public static class PostLinkLayoutRewriter {
       Name = source.Name,
       CpuFlags = source.CpuFlags,
       Foreign = source.Foreign,
+      LinkTimeIr = source.LinkTimeIr,
       Code = code,
       Data = source.Data.ToArray(),
       BssSize = source.BssSize,

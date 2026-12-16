@@ -19,8 +19,8 @@ public sealed partial class DosRuntime {
   /// <c>c(i) = a(i) OP b(i)</c> for CX 16-bit elements, DI -&gt; c, BX -&gt; a, SI -&gt; b, all in DS.
   ///
   /// <para>
-  /// Each runs as many whole vectors as fit through the widest register the target declares - ZMM,
-  /// YMM, XMM or MMX, the same order the direct emitter's vectoriser chose - then the remaining
+  /// Each runs as many whole vectors as fit through the selected register - ZMM, YMM, XMM or MMX -
+  /// then the remaining
   /// elements one word at a time. Every packed op is per-lane and wraps exactly like its scalar
   /// instruction, so the result is the loop's. MMX shares the x87 register file and is released with
   /// EMMS before returning; the wider registers are not the FPU's. A target without SIMD still gets the
@@ -30,12 +30,25 @@ public sealed partial class DosRuntime {
   /// </summary>
   private void EmitPacked16(Assembler asm) {
     this.EmitPackedSum(asm);
+    this.EmitPacked16AtWidth(asm, "", this.Target.PackedIntegerWidthBytes);
+  }
+
+  private void EmitPacked16AtWidth(Assembler asm, string suffix, int width) {
+    // The baseline optimized probe must bind every variant; unsupported variants are scalar there.
+    // Unoptimized images never call the narrower variants and need not carry them.
+    if (suffix.Length != 0 && !this.EnableTargetOptimizations)
+      return;
+    width = Math.Min(width, this.Target.PackedIntegerWidthBytes);
     foreach (var (label, packed, scalar) in _packedKernels) {
-      this.EmitPackedKernel(asm, label, packed, scalar);
-      EmitSegmentKernel(asm, label);
+      this.EmitPackedKernel(asm, label + suffix, packed, scalar, width);
+      // O0152 versions same-segment streams only at the target's full width.
+      if (suffix.Length == 0)
+        EmitSegmentKernel(asm, label);
     }
-    EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
-    EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
+    EmitCheckedKernel(asm, "rt_packed16_add_checked" + suffix, "rt_packed16_add" + suffix,
+      a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
+    EmitCheckedKernel(asm, "rt_packed16_sub_checked" + suffix, "rt_packed16_sub" + suffix,
+      a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
   }
 
   /// <summary>O0258 lives in its own trim section; unrelated binary kernels do not retain it.</summary>
@@ -48,7 +61,7 @@ public sealed partial class DosRuntime {
       a.Jns(nonNegative);
       a.Neg(Reg.AX);
       a.MarkLabel(nonNegative);
-    });
+    }, this.Target.PackedIntegerWidthBytes);
   }
 
   /// <summary>
@@ -100,58 +113,34 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitPackedKernel(Assembler asm, string label, byte? packed, Action<Assembler> scalar) {
+  private void EmitPackedKernel(Assembler asm, string label, byte? packed, Action<Assembler> scalar, int width) {
     asm.MarkLabel(label);
-    var width = packed is not null ? this.Target.PackedIntegerWidthBytes
-      : this.EnableTargetOptimizations ? Math.Min(16, this.Target.PackedIntegerWidthBytes) : 0;
-    if (width > 0) {
-      var (vector, laneShift) = width switch {
-        64 => (Reg.ZMM0, 5),
-        32 => (Reg.YMM0, 4),
-        16 => (Reg.XMM0, 3),
-        _ => (Reg.MM0, 2),
-      };
+    // O0258 ABS has no wide packed form here: XMM at most, and only in optimizing images.
+    if (packed is null)
+      width = this.EnableTargetOptimizations ? Math.Min(16, width) : 0;
+    if (width >= 16) {
+      var unaligned = asm.DefineLabel();
       var tail = asm.DefineLabel();
-      var top = asm.DefineLabel();
-      asm.Push(Reg.CX);                            // the element count, for the tail
-      for (var k = 0; k < laneShift; ++k)
-        asm.Shr(Reg.CX, 1);                         // whole vectors
-      asm.Or(Reg.CX, Reg.CX);
-      asm.Jz(tail);
-      asm.MarkLabel(top);
-      switch (width) {
-        case 64:
-          asm.Vmovdqu512(vector, Mem.At(Reg.BX));
-          asm.EvexPacked(packed!.Value, vector, vector, Mem.At(Reg.SI));
-          asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
-          break;
-        case 32:
-          asm.Vmovdqu(vector, Mem.At(Reg.BX));
-          asm.VexPacked(packed!.Value, vector, vector, Mem.At(Reg.SI));
-          asm.VmovdquStore(Mem.At(Reg.DI), vector);
-          break;
-        case 16:
-          // Legacy SSE2 arithmetic memory operands require 16-byte alignment.
-          // A BASIC array or record field has no such guarantee (Intel SDM, PADDW).
-          asm.Movdqu(vector, Mem.At(Reg.BX));
-          this.EmitPackedOperation(asm, packed, vector);
-          asm.MovdquStore(Mem.At(Reg.DI), vector);
-          break;
-        default:
-          asm.Movq(vector, Mem.At(Reg.BX));
-          this.EmitPackedOperation(asm, packed, vector);
-          asm.MovqStore(Mem.At(Reg.DI), vector);
-          break;
-      }
-      asm.Add(Reg.BX, width);
-      asm.Add(Reg.SI, width);
-      asm.Add(Reg.DI, width);
-      asm.Loop(top);
-      if (width == 8)
-        asm.Emms();                                 // MMX aliases the x87 stack
+      EmitPackedAlignmentTest(asm, width);
+      asm.Jnz(unaligned);
+      asm.MarkLabel(label + "_aligned");
+      this.EmitPackedVectors(asm, width, packed, aligned: true, tail);
+      asm.Jmp(tail);
+      asm.MarkLabel(unaligned);
+      this.EmitPackedVectors(asm, width, packed, aligned: false, tail);
       asm.MarkLabel(tail);
       asm.Pop(Reg.CX);
-      asm.And(Reg.CX, (width / 2) - 1);             // the elements no whole vector covered
+      asm.And(Reg.CX, (width / 2) - 1);
+    } else {
+      // The baseline runtime probe must see every named entry, even without SIMD.
+      asm.MarkLabel(label + "_aligned");
+      if (width == 8) {
+        var tail = asm.DefineLabel();
+        this.EmitPackedVectors(asm, width, packed, aligned: false, tail);
+        asm.MarkLabel(tail);
+        asm.Pop(Reg.CX);
+        asm.And(Reg.CX, (width / 2) - 1);
+      }
     }
 
     var done = asm.DefineLabel();
@@ -298,5 +287,94 @@ public sealed partial class DosRuntime {
     asm.EmitPackedShiftImm(0x71, 4, mask, 15); // PSRAW: sign mask
     asm.EmitPacked(0xEF, vector, mask);       // PXOR
     asm.EmitPacked(0xF9, vector, mask);       // PSUBW
+  }
+
+  /// <summary>O0251: ZF is set only when all three linear addresses are vector-aligned.</summary>
+  internal static void EmitPackedAlignmentTest(Assembler asm, int width) {
+    asm.Mov(Reg.AX, Reg.BX);
+    if (width == 16) {
+      // DS is paragraph-aligned in real mode, so only offset bits matter here.
+      asm.Or(Reg.AX, Reg.SI);
+      asm.Or(Reg.AX, Reg.DI);
+    } else {
+      // All offsets must have the same low bits, and DS:BX must be aligned.
+      // Checking offsets alone is not sufficient for YMM or ZMM.
+      asm.Xor(Reg.AX, Reg.SI);
+      asm.Mov(Reg.DX, Reg.BX);
+      asm.Xor(Reg.DX, Reg.DI);
+      asm.Or(Reg.AX, Reg.DX);
+      asm.Mov(Reg.DX, Reg.DS);
+      asm.Shl(Reg.DX, 4);
+      asm.Add(Reg.DX, Reg.BX);
+      asm.Or(Reg.AX, Reg.DX);
+    }
+    asm.Test(Reg.AX, (Imm)(width - 1));
+  }
+
+  private void EmitPackedVectors(Assembler asm, int width, byte? packed, bool aligned, Label tail) {
+    var laneShift = width switch { 64 => 5, 32 => 4, 16 => 3, _ => 2 };
+    var top = asm.DefineLabel();
+    asm.Push(Reg.CX);
+    for (var k = 0; k < laneShift; ++k)
+      asm.Shr(Reg.CX, 1);
+    asm.Or(Reg.CX, Reg.CX);
+    asm.Jz(tail);
+    asm.MarkLabel(top);
+    this.EmitPackedVector(asm, width, packed, aligned);
+    asm.Add(Reg.BX, width);
+    asm.Add(Reg.SI, width);
+    asm.Add(Reg.DI, width);
+    asm.Loop(top);
+    if (width == 8)
+      asm.Emms();                                 // MMX aliases the x87 stack
+    else if (width >= 32)
+      asm.VzeroUpper();                           // avoid a transition into legacy SSE
+  }
+
+  private void EmitPackedVector(Assembler asm, int width, byte? packed, bool aligned) {
+    switch (width) {
+      case 64:
+        if (aligned)
+          asm.Vmovdqa512(Reg.ZMM0, Mem.At(Reg.BX));
+        else
+          asm.Vmovdqu512(Reg.ZMM0, Mem.At(Reg.BX));
+        asm.EvexPacked(packed!.Value, Reg.ZMM0, Reg.ZMM0, Mem.At(Reg.SI));
+        if (aligned)
+          asm.Vmovdqa512Store(Mem.At(Reg.DI), Reg.ZMM0);
+        else
+          asm.Vmovdqu512Store(Mem.At(Reg.DI), Reg.ZMM0);
+        break;
+      case 32:
+        if (aligned)
+          asm.Vmovdqa(Reg.YMM0, Mem.At(Reg.BX));
+        else
+          asm.Vmovdqu(Reg.YMM0, Mem.At(Reg.BX));
+        asm.VexPacked(packed!.Value, Reg.YMM0, Reg.YMM0, Mem.At(Reg.SI));
+        if (aligned)
+          asm.VmovdqaStore(Mem.At(Reg.DI), Reg.YMM0);
+        else
+          asm.VmovdquStore(Mem.At(Reg.DI), Reg.YMM0);
+        break;
+      case 16:
+        if (aligned) {
+          asm.Movdqa(Reg.XMM0, Mem.At(Reg.BX));
+          if (packed is { } opcode)
+            asm.EmitPacked(opcode, Reg.XMM0, Mem.At(Reg.SI));
+          else
+            this.EmitPackedOperation(asm, null, Reg.XMM0);
+          asm.MovdqaStore(Mem.At(Reg.DI), Reg.XMM0);
+        } else {
+          // Legacy SSE2 packed arithmetic also requires an aligned memory operand.
+          asm.Movdqu(Reg.XMM0, Mem.At(Reg.BX));
+          this.EmitPackedOperation(asm, packed, Reg.XMM0);
+          asm.MovdquStore(Mem.At(Reg.DI), Reg.XMM0);
+        }
+        break;
+      default:
+        asm.Movq(Reg.MM0, Mem.At(Reg.BX));
+        this.EmitPackedOperation(asm, packed, Reg.MM0);
+        asm.MovqStore(Mem.At(Reg.DI), Reg.MM0);
+        break;
+    }
   }
 }

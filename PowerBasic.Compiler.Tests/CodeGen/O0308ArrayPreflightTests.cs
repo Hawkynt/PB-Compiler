@@ -107,12 +107,15 @@ public sealed class O0308ArrayPreflightTests {
 
   [TestCase("AVX512F", 32, new byte[] { 0xC5, 0xFD, 0xFD })]
   [TestCase("AVX512BW", 64, new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFD })]
-  public void Compile_GivenAvx512Loop_ThenRequiresTwoFullVectors(string feature, int minimum, byte[] opcode) {
+  public void Compile_GivenAvx512Loop_ThenSelectedWidthRequiresTwoFullVectors(string feature, int minimum, byte[] opcode) {
     var oneVectorAndTail = Compile(Loop(feature, minimum - 1, "+"));
     var twoVectors = Compile(Loop(feature, minimum, "+"));
 
     Assert.Multiple(() => {
       Assert.That(Count(oneVectorAndTail, opcode), Is.Zero);
+      // 31 AVX512F elements are below the checked minimum; 63 AVX512BW elements select a narrower kernel.
+      if (feature == "AVX512BW")
+        Assert.That(Count(oneVectorAndTail, 0x66, 0x0F, 0xFD), Is.GreaterThan(0), "narrower checked kernel");
       Assert.That(Count(twoVectors, opcode), Is.GreaterThan(0));
       if (feature == "AVX512F") {
         Assert.That(Count(oneVectorAndTail, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.Zero);

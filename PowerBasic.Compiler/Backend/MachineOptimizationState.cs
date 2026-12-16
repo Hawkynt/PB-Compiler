@@ -11,21 +11,25 @@ namespace PowerBasic.Compiler.Backend;
 /// </summary>
 internal static class MachineOptimizationState {
 
-  private sealed class Marker(int selectedStackSlots) {
+  private sealed class Marker(int selectedStackSlots, bool preferLocalSmallEpilogues) {
     public int SelectedStackSlots { get; } = selectedStackSlots;
+    public bool PreferLocalSmallEpilogues { get; } = preferLocalSmallEpilogues;
   }
 
   private static readonly ConditionalWeakTable<X86MachineFunction, Marker> _optimized = new();
 
-  public static void Mark(X86MachineFunction function) {
+  public static void Mark(X86MachineFunction function, bool preferLocalSmallEpilogues = false) {
     ArgumentNullException.ThrowIfNull(function);
-    _optimized.GetValue(function, fn => new Marker(fn.StackSlots.Count));
+    _optimized.GetValue(function, fn => new Marker(fn.StackSlots.Count, preferLocalSmallEpilogues));
   }
 
   public static bool IsMarked(X86MachineFunction function) {
     ArgumentNullException.ThrowIfNull(function);
     return _optimized.TryGetValue(function, out _);
   }
+
+  public static bool PreferLocalSmallEpilogues(X86MachineFunction function)
+    => _optimized.TryGetValue(function, out var marker) && marker.PreferLocalSmallEpilogues;
 
   public static bool TryGetFirstSpillSlot(X86MachineFunction function, out int firstSpillSlot) {
     ArgumentNullException.ThrowIfNull(function);

@@ -18,12 +18,15 @@ public sealed class BackendBranchlessSelectTests {
   private static IrFunction Choice(IrCmpPred predicate, bool constantArms, bool mirror = false) {
     var a = new IrArgument(IrType.I16, 0);
     var b = new IrArgument(IrType.I16, 1);
-    var fn = new IrFunction("Choice", IrType.I16, [a, b]);
+    // the register arms choose a third value: select(a > b, a, b) would be a MAX, which O0248
+    // selects through its own min/max sequence before O0108 is consulted
+    var c = new IrArgument(IrType.I16, 2);
+    var fn = new IrFunction("Choice", IrType.I16, constantArms ? [a, b] : [a, b, c]);
     var entry = fn.CreateBlock("entry");
     var lhs = mirror ? (IrValue)new IrConstantInt(IrType.I16, 3) : a;
     var condition = entry.Append(new IrCmp(predicate, lhs, b));
     IrValue whenTrue = constantArms ? new IrConstantInt(IrType.I16, short.MinValue) : a;
-    IrValue whenFalse = constantArms ? new IrConstantInt(IrType.I16, 12345) : b;
+    IrValue whenFalse = constantArms ? new IrConstantInt(IrType.I16, 12345) : c;
     entry.Append(new IrRet(entry.Append(new IrSelect(condition, whenTrue, whenFalse))));
     return fn;
   }
@@ -42,7 +45,7 @@ public sealed class BackendBranchlessSelectTests {
     var instructions = Select(Choice(IrCmpPred.Sgt, constants), Target(cpu));
     Assert.That(instructions.Select(i => i.Opcode), Does.Not.Contain(MOpcode.Jcc));
     var select = instructions.Single(i => i.Opcode == opcode);
-    Assert.That(select.Condition, Is.EqualTo(constants ? Condition.Greater : Condition.GreaterOrEqual));
+    Assert.That(select.Condition, Is.EqualTo(Condition.Greater));
     Assert.That(select.Effect.ReadsFlags, Is.True);
   }
 

@@ -127,7 +127,9 @@ per parameter.
 - **Could:** Avoid the native-dword bridge in a later target-specific optimization.
 - **Won't:** Revive the retired direct emitter (see
   [direct emitter retirement](../DIRECT-EMITTER-RETIREMENT.md)) or change the ABI.
-  Callee-stable register saves are covered separately by [O0170](O0170-leaf-register-save-elision.md).
+  [O0170](O0170-leaf-register-save-elision.md) additionally elides the BP save for an
+  optimized leaf whose final allocated instructions no longer need the IR's fixed
+  frame; SI and DI are already caller-saved in the production DOS ABI.
 
 Reference: [Open Watcom C/C++ User's Guide, 16-bit register-based calling
 conventions](https://open-watcom.github.io/open-watcom-v2-wikidocs/cguide.html).

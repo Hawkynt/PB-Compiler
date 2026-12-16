@@ -21,7 +21,7 @@ public static class FlatTargets {
 
   public static string Run(string platform, string source) => platform == "dos" ? RunOnDos(source) : RunOn(platform, source);
 
-  private static string RunOn(string platform, string source) {
+  internal static string RunOn(string platform, string source, Action<byte[]>? inspectImage = null) {
     var work = Directory.CreateTempSubdirectory("pbc-flat-");
     try {
       var path = Path.Combine(work.FullName, "PROG.BAS");
@@ -34,6 +34,7 @@ public static class FlatTargets {
         Assert.That(result.Returned, Is.True, "the program returns to BASIC");
         return result.Output;
       }
+      inspectImage?.Invoke(File.ReadAllBytes(Path.ChangeExtension(path, null)));
       Assume.That(OperatingSystem.IsLinux(), "the executables are Linux programs");
       using var process = Process.Start(new ProcessStartInfo(Path.ChangeExtension(path, null)) {
         RedirectStandardOutput = true, UseShellExecute = false, WorkingDirectory = work.FullName,

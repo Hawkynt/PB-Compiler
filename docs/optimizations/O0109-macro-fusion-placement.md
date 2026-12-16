@@ -2,40 +2,49 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (no effect before the Core-era targets) |
+| **Status** | ✅ Implemented (target-gated, dependency-safe placement) |
 | **Stage** | Assembler scheduling |
+| **Source** | `Asm/Assembler.Schedule.cs` — `FindFusionProducer`, `ScheduleWithLast`; `CodeGen/TargetCost.cs` — `CanMacroFuse` |
+| **Verified by** | `MacroFusionPlacementTests`, `TargetCostTests`; differential oracle validation pending |
 | **Related** | [O0038](O0038-instruction-scheduling.md), [O0081](O0081-flag-reuse.md), [O0174](O0174-target-cost-models.md) |
 
-## The idea
+## Contract
 
-Modern x86 cores fuse a `CMP`/`TEST` with the conditional branch that consumes
-it into a single micro-op — but only when the two are **adjacent** and only for
-certain operand forms. Two consequences for the compiler:
+- **Must:** under optimized SPEED, keep or restore an eligible CMP/TEST immediately before its
+  consuming conditional jump when the existing def/use dependencies permit it. Do not move a
+  branch or change any instruction length, flags, operands, labels or fixups in this placement step.
+- **Must:** preserve ordinary scheduling on older or unspecified CPU floors, SIZE and faithful
+  builds. The normalized target features, not the host processor, determine the policy.
+- **Must:** reject motion across a conflicting register, memory or flags access, an unrecorded
+  instruction, label or fixup. Only the last flag writer before the branch can be a candidate.
+- **Should:** use the existing CMP-register-zero to TEST canonicalization before placement; consider
+  register/register, register/immediate and register/memory forms, but not memory/immediate.
+- **Could:** refine profitability for individual processor families and fetch boundaries.
+- **Won't:** introduce a scratch register or additional memory load just to enable fusion.
 
-1. the scheduler must not insert an independent instruction between a compare
-   and its branch, even though the dependency model permits it;
-2. comparisons should be canonicalized into the operand forms the target's
-   fusion rules accept (register/immediate rather than memory/immediate on some
-   cores, and the branch condition kinds differ per generation).
+The numeric 586 and 686 floors alone do not identify a fusion-capable core. SSSE3 is used as
+a Core-era tuning proxy; SSE4.2 or AVX selects a later policy. These ISA features are not a
+guarantee of hardware fusion on every vendor or stepping. The conservative Core policy admits
+CMP with carry/zero conditions and TEST with any ordinary Jcc; the later policy also admits
+CMP with signed relational conditions. Memory/immediate is excluded in both policies.
+A label at the branch or a fixup in the comparison is a conservative barrier.
 
-This is directly at odds with what an 8086 wants, where filling the slot between
-a compare and a branch with independent work is *good* — the execution unit has
-something to do while the bus unit refills the prefetch queue. Two targets, two
-opposite rules.
+## Given / when / then
 
-## Applies to
+- Given a modern target and independent instructions around a CMP/TEST, when the final
+  stream is scheduled, then the eligible flag writer ends immediately before Jcc.
+- Given a compare whose operands are overwritten or whose flags are consumed in between,
+  when scheduling runs, then the conflicting order is preserved.
+- Given an older target, disabled scheduler, unsupported comparison/condition or a barrier,
+  when scheduling runs, then the fusion preference is not applied.
+- Given the same BASIC program, when either optimization mode is used, then its observable
+  output is unchanged against the dialect oracle.
 
-Every conditional in the program; nothing changes at the source level.
+## References
 
-## Today
-
-[O0038](O0038-instruction-scheduling.md) treats conditional jumps as
-flag-reading instructions with no clobber and may reorder independent work
-across them.
-
-## What it needs
-
-- [O0174](O0174-target-cost-models.md), with a per-target fusion table plus a
-  scheduler constraint ("do not separate this pair") that the current dependency
-  model has no way to express — it only knows *must-follow*, not
-  *must-be-adjacent*.
+Intel 64 and IA-32 Architectures Optimization Reference Manual, volume 1, section on
+macro-fusion (https://cdrdv2-public.intel.com/814198/248966-Optimization-Reference-Manual-V1-049.pdf).
+LLVM's X86 macro-fusion implementation (Apache-2.0 with LLVM exception) is a reference for
+the scheduling concept; the implementation here is original, using the existing assembler
+dependency model and the vendor's documented operand/condition restrictions. No external
+implementation code or dependencies are imported.

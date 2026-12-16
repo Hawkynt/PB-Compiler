@@ -81,9 +81,11 @@ public static class Peephole {
     MOpcode.Add or MOpcode.Sub or MOpcode.And or MOpcode.Or or MOpcode.Xor;
 
   /// <summary>Rewrites the idioms above in place; the number of rewrites made.</summary>
-  public static int Run(X86MachineFunction function) {
+  public static int Run(X86MachineFunction function) => Run(function, preferLocalSmallEpilogues: false);
+
+  internal static int Run(X86MachineFunction function, bool preferLocalSmallEpilogues) {
     ArgumentNullException.ThrowIfNull(function);
-    MachineOptimizationState.Mark(function);
+    MachineOptimizationState.Mark(function, preferLocalSmallEpilogues);
     var total = 0;
     // Each rewrite removes a value, so the census changes and a pattern may only now be visible: a
     // load folded into an ADD can leave that ADD the middle of a read-modify-write. The bound is a
@@ -181,6 +183,20 @@ public static class Peephole {
       if (consumer < 0 || (address.Count > 0 && !OnlyCopiesBetween(block, i + 1, consumer)))
         continue;                                // see the addressing rule in the type remarks
       var user = block.Instructions[consumer];
+      // O0091: a single-use byte load followed by a widening move need not write a byte
+      // register at all. Keep the memory read in place (including far/absolute memory).
+      if (consumer == i + 1 && load.Condition is null && load.Clobbers.Count == 0
+          && value.Size == MRegSize.Byte && user.Opcode is MOpcode.Movzx or MOpcode.Movsx
+          && user.Condition is null && user.Clobbers.Count == 0
+          && user.Operands is [MOperand.Register destination, MOperand.Register { Reg: var narrow }]
+          && narrow.Equals(value)) {
+        block.Instructions[i] = new MInstr(user.Opcode, [destination, cell],
+          user.Effect with { ReadRegs = [], ReadsMemory = true });
+        block.Instructions.RemoveAt(consumer);
+        --i;
+        ++made;
+        continue;
+      }
       // the one-operand multiply and divide read their operand from anywhere: DX:AX = AX * [n]
       if (user.Opcode is MOpcode.Imul or MOpcode.Mul or MOpcode.Idiv && user.Operands is [MOperand.Register { Reg: var factor }]
           && factor.Equals(value)) {
@@ -355,6 +371,7 @@ public static class Peephole {
         continue;
       var user = block.Instructions[consumer];
       if (user.Opcode != MOpcode.Mov || user.Condition is not null
+          || user.Effect.ReadRegs.Contains(0) // a partial write also needs the old containing register
           || user.Operands is not [MOperand.Register { Reg: var target }, MOperand.Register { Reg: var read }]
           || !read.Equals(value) || target.Size != value.Size)
         continue;
@@ -739,6 +756,7 @@ public static class Peephole {
     for (var i = 0; i < block.Instructions.Count; ++i) {
       var instr = block.Instructions[i];
       if (instr.Opcode != MOpcode.Mov || instr.Condition is not null
+          || instr.Effect.ReadRegs.Contains(0) // preserve the rest of a partially written register
           || instr.Operands is not [MOperand.Register zero, MOperand.Immediate { Value: 0 }]
           || zero.Reg.Size is not (MRegSize.Word or MRegSize.Dword)
           || !MachineFlags.DeadAfter(function, block, i))

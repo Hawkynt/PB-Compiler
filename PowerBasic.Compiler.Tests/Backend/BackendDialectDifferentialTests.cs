@@ -547,4 +547,115 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenAdjacentIntegerStores_ThenBothOptimizerModesPreserveOutput(Dialect dialect) {
+    const string source = """
+      10 DIM A%(3)
+      20 A%(1) = -2
+      30 A%(2) = 12345
+      40 PRINT A%(1); A%(2); A%(3)
+      50 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineRun = Cpu8086.Run(baseline.EmitExecutable());
+    var optimizedRun = Cpu8086.Run(optimized.EmitExecutable());
+    Assert.Multiple(() => {
+      Assert.That(baseline.Errors, Is.Empty);
+      Assert.That(optimized.Errors, Is.Empty);
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+      Assert.That(optimizedRun.Output.Trim(), Is.EqualTo("-2  12345  0"));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenAChangingFloatAccumulator_ThenBothOptimizerModesPrintIdenticalBytes(Dialect dialect) {
+    const string source = """
+      10 READ N%
+      20 A# = 10
+      30 FOR I% = 1 TO N%
+      40 A# = A# - 0.5
+      50 NEXT I%
+      60 PRINT A#
+      70 END
+      80 DATA 5
+      """;
+
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var baseline = Run(false);
+    Assert.That(baseline.Trim(), Is.EqualTo("7.5"));
+    Assert.That(Run(true), Is.EqualTo(baseline));
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenSmallConstantSet_ThenBothObjectivesMatchUnoptimizedOutput(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 1 TO 10
+      20 READ X%
+      30 IF X% = 1 OR X% = 3 OR X% = 5 OR X% = 9 THEN PRINT "M" ELSE PRINT "N"
+      40 NEXT I%
+      50 DATA -1,0,1,2,3,5,8,9,10,33
+      60 END
+      """;
+    string Run(bool optimize, bool size) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect),
+        "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) {
+        Optimize = optimize, OptimizeSpeed = optimize && !size, OptimizeSize = optimize && size,
+      };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var expected = Run(optimize: false, size: false);
+    Assert.Multiple(() => {
+      Assert.That(expected.Split(['\r', '\n'], System.StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "N", "N", "M", "N", "M", "M", "N", "M", "N", "N" }));
+      Assert.That(Run(optimize: true, size: true), Is.EqualTo(expected));
+      Assert.That(Run(optimize: true, size: false), Is.EqualTo(expected));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenAccumulationWithManyLoads_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 DIM A%(8)
+      20 FOR I% = 1 TO 8
+      30 A%(I%) = I%
+      40 NEXT I%
+      50 PRINT A%(1) + A%(2) + A%(3) + A%(4) + A%(5) + A%(6) + A%(7) + A%(8)
+      60 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("36"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
 }

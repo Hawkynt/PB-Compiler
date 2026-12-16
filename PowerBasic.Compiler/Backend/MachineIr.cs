@@ -203,7 +203,7 @@ public sealed class MInstr(MOpcode opcode, IReadOnlyList<MOperand> operands, MIn
   public IReadOnlyList<MOperand> Operands { get; } = operands;
   public MInstrEffect Effect { get; } = effect;
 
-  /// <summary>The flag condition for Jcc, Cmovcc or SetccMask; null for unconditional instructions.</summary>
+  /// <summary>The flag condition for Jcc, Setcc, Cmovcc, Fcmovcc or SetccMask; null for unconditional instructions.</summary>
   public Condition? Condition { get; } = condition;
 
   /// <summary>Physical registers this instruction destroys (a CALL's caller-saved set); a value live across it must avoid them.</summary>
@@ -234,8 +234,14 @@ public enum MOpcode {
   Mov, Xchg, Lea,
   /// <summary>686+ conditional two-address move, reading the flags and the old destination.</summary>
   Cmovcc,
+  /// <summary>P6 x87 conditional move into ST(0) from ST(1).</summary>
+  Fcmovcc,
   /// <summary>386+ SETcc AL / NEG AL / CBW, producing the full-word mask in AX.</summary>
   SetccMask,
+  /// <summary>386+ byte-to-word extending moves (O0091, O0237); the destination must be a register.</summary>
+  Movzx, Movsx,
+  /// <summary>386 byte result (0/1) from the current flags, without changing them.</summary>
+  Setcc,
   Add, Sub, And, Or, Xor, Cmp, Test,
   /// <summary>The carry-chain halves of baseline 32-bit add/subtract over a LONG register pair.</summary>
   Adc, Sbb,
@@ -375,7 +381,7 @@ public static class MOpcodes {
     or MOpcode.Fcompp or MOpcode.FstswAx
     or MOpcode.Fsqrt or MOpcode.Fabs or MOpcode.Fchs
     or MOpcode.Fsin or MOpcode.Fcos or MOpcode.Fptan or MOpcode.Fpatan or MOpcode.Fyl2x
-    or MOpcode.Fxch or MOpcode.FstpSt0 or MOpcode.FldSt
+    or MOpcode.Fxch or MOpcode.FstpSt0 or MOpcode.FldSt or MOpcode.Fcmovcc
     or MOpcode.Fld1 or MOpcode.Fldln2 or MOpcode.Fldlg2 or MOpcode.Fldl2e or MOpcode.Fldl2t;
 }
 
@@ -384,6 +390,9 @@ public sealed class MBlock(string label) {
   public string Label { get; } = label;
   public List<MInstr> Instructions { get; } = [];
   public List<string> Successors { get; } = [];
+
+  /// <summary>Whether late layout has placed this block in the procedure's cold partition.</summary>
+  internal bool IsCold { get; set; }
 
   /// <summary>
   /// Measured executions of this block for profile-guided register allocation. A null value means no
@@ -422,6 +431,9 @@ public sealed class X86MachineFunction(string name) {
   public List<MBlock> Blocks { get; } = [];
   public int VirtualRegisterCount { get; set; }
 
+  /// <summary>Static SSA edge estimates projected onto selected machine exits; empty means no usable evidence.</summary>
+  internal IReadOnlyDictionary<(string Source, string Target), double>? LayoutEdgeProbabilities { get; set; }
+
   /// <summary>The frame stack slots (allocas + register spills), as byte sizes; frame offsets are assigned at emission.</summary>
   public List<int> StackSlots { get; } = [];
 
@@ -459,6 +471,9 @@ public sealed class X86MachineFunction(string name) {
   /// </summary>
   public bool HasArgumentPlan { get; set; }
 
+  /// <summary>Source control flow that is not completely represented by the machine CFG.</summary>
+  public bool HasOpaqueControlFlow { get; set; }
+
   /// <summary>
   /// Every virtual register the spiller has already MOVED - the subject of a rematerialization, a
   /// direct spill, a reload or a live-range split, and every fresh id those moves minted.
@@ -487,7 +502,9 @@ public sealed class X86MachineFunction(string name) {
     var copy = new X86MachineFunction(this.Name) {
       VirtualRegisterCount = this.VirtualRegisterCount,
       HasArgumentPlan = this.HasArgumentPlan,
+      HasOpaqueControlFlow = this.HasOpaqueControlFlow,
       TargetFamily = this.TargetFamily,
+      LayoutEdgeProbabilities = this.LayoutEdgeProbabilities,
       ZeroStartSlots = this.ZeroStartSlots is null ? null : [.. this.ZeroStartSlots],
     };
     copy.StackSlots.AddRange(this.StackSlots);
@@ -496,7 +513,7 @@ public sealed class X86MachineFunction(string name) {
       copy.IncomingParameterOffsets.Add(argument, offset);
     copy.MovedValues.UnionWith(this.MovedValues);
     foreach (var block in this.Blocks) {
-      var cloned = new MBlock(block.Label) { ExecutionCount = block.ExecutionCount };
+      var cloned = new MBlock(block.Label) { ExecutionCount = block.ExecutionCount, IsCold = block.IsCold };
       cloned.Instructions.AddRange(block.Instructions);
       cloned.Successors.AddRange(block.Successors);
       copy.Blocks.Add(cloned);
@@ -509,7 +526,9 @@ public sealed class X86MachineFunction(string name) {
     ArgumentNullException.ThrowIfNull(other);
     this.VirtualRegisterCount = other.VirtualRegisterCount;
     this.HasArgumentPlan = other.HasArgumentPlan;
+    this.HasOpaqueControlFlow = other.HasOpaqueControlFlow;
     this.TargetFamily = other.TargetFamily;
+    this.LayoutEdgeProbabilities = other.LayoutEdgeProbabilities;
     this.ZeroStartSlots = other.ZeroStartSlots is null ? null : [.. other.ZeroStartSlots];
     this.StackSlots.Clear();
     this.StackSlots.AddRange(other.StackSlots);

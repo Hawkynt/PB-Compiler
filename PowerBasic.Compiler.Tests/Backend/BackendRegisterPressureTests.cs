@@ -157,4 +157,24 @@ public sealed class BackendRegisterPressureTests {
     Assert.That(routed.Output.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0),
       Is.EqualTo(new[] { "step", "70007", "step", "80007" }));
   }
+
+  [Test]
+  public void Run_Given386SpeedAccumulation_ThenBothOptimizationModesProduceTheSameSum() {
+    var source = "$CPU 80386\n$OPTIMIZE SPEED\n" + _longAccumulationOverAStaticArray;
+    var baseline = new CodeGenerator(Bind(source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    Assert.That(optimized.BackendRoutedNames, Does.Contain("main"));
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("sum 165000"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
 }

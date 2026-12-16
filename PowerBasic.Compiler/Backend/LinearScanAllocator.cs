@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.CodeGen;
 
 namespace PowerBasic.Compiler.Backend;
 
@@ -21,6 +22,7 @@ public sealed partial class LinearScanAllocator {
   // memory (BP is reserved for the frame). BP/SP are never allocated.
   private static readonly Reg[] _pool = [Reg.AX, Reg.CX, Reg.DX, Reg.BX, Reg.SI, Reg.DI];
   private static readonly Reg[] _bytePool = [Reg.AX, Reg.CX, Reg.DX, Reg.BX];
+  private static readonly Reg[] _packedHighLanes = [Reg.DH, Reg.BH];
   /// <summary>Registers that may be a memory BASE on this target.</summary>
   private static readonly Reg[] _addressing = [Reg.BX, Reg.SI, Reg.DI];
 
@@ -154,6 +156,7 @@ public sealed partial class LinearScanAllocator {
     var candidate = function.Clone();
     CopyCoalescer.Run(candidate);
     var progress = Spiller.Progress.Of(candidate);
+    var cost = target.Cost ?? TargetCost.For(target.CpuLevel, target.OptimizeSpeed, target.OptimizeSize);
     for (var budget = moveBudget ?? BudgetFor(candidate); budget > 0; --budget) {
       // recomputed each round: coalescing and spilling both move instructions, and an asm block's
       // hold is an instruction range
@@ -163,18 +166,43 @@ public sealed partial class LinearScanAllocator {
       if (preferLoopResidents
           && LivenessAnalysis.LoopCarried(candidate) is { Count: > 0 } carried
           && TryAllocate(candidate, asmHeld, target, carried) is { } assignment) {
-        function.Adopt(candidate);
-        return assignment;
+        return AdoptWithRegisterCache(function, candidate, target, assignment);
       }
-      if (TryAllocate(candidate, asmHeld, target) is { } plain) {
-        function.Adopt(candidate);
-        return plain;
-      }
-      if (!AdvanceSpiller(candidate, ref progress))
+      if (TryAllocate(candidate, asmHeld, target) is { } plain)
+        return AdoptWithRegisterCache(function, candidate, target, plain);
+      if (!AdvanceSpiller(candidate, ref progress, target, cost))
         return null;
       ++rounds;
     }
     return null;
+  }
+
+  /// <summary>
+  /// Try a read-only straight-line cache only after the ordinary optimized policy has found an
+  /// assignment. The new intervals must fit without another spill or displacing loop residents.
+  /// </summary>
+  private static IReadOnlyDictionary<int, Reg> AdoptWithRegisterCache(X86MachineFunction function,
+      X86MachineFunction candidate, SelectionTarget target, IReadOnlyDictionary<int, Reg> ordinary) {
+    if (target.OptimizeSpeed) {
+      var cached = candidate.Clone();
+      var residents = CrossStatementRegisterCache.Run(cached);
+      if (residents.Count > 0) {
+        var loopResidents = LivenessAnalysis.LoopCarried(candidate);
+        var preferred = new HashSet<int>(loopResidents);
+        preferred.UnionWith(residents);
+        var asmHeld = AsmHeldByIndex(cached, out var conflict);
+        if (conflict is null && TryAllocate(cached, asmHeld, target, preferred) is { } assignment
+            && residents.All(id => assignment.TryGetValue(id, out var reg) && reg is Reg.SI or Reg.DI)
+            && loopResidents.All(id => !ordinary.TryGetValue(id, out var before)
+              || before is not (Reg.SI or Reg.DI or Reg.ESI or Reg.EDI)
+              || assignment.TryGetValue(id, out var after) && before == after)) {
+          function.Adopt(cached);
+          return assignment;
+        }
+      }
+    }
+    function.Adopt(candidate);
+    return ordinary;
   }
 
   /// <summary>
@@ -229,7 +257,7 @@ public sealed partial class LinearScanAllocator {
         reason = null;
         return assignment;
       }
-      if (!AdvanceSpiller(function, ref progress)) {
+      if (!AdvanceSpiller(function, ref progress, SelectionTarget.Baseline)) {
         // nothing left to move, so the choice is no longer between a better allocation and a worse one
         // but between an allocation and none. The reservations the asm text NAMED still stand; the ones
         // merely inferred from a statement nobody could read are given up, because the alternative is
@@ -253,8 +281,39 @@ public sealed partial class LinearScanAllocator {
   /// to memory itself. Splitting is two moves rather than one so that a rejected split of a range
   /// caught across a clobber still leaves the pressure split to be tried.
   /// </summary>
-  private static readonly Func<X86MachineFunction, bool>[] _spillerMoves =
-    [Spiller.RematerializeOne, Spiller.SpillOne, Spiller.SplitCrossingOne, Spiller.SplitPressureOne];
+  private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _spillerMoves = [
+    Spiller.RematerializeOne,
+    (function, _) => Spiller.SpillOne(function),
+    (function, _) => Spiller.SplitCrossingOne(function),
+    (function, _) => Spiller.SplitPressureOne(function),
+  ];
+
+  // O0176: under 386+ SPEED a call-crossing range may first be split locally around the call.
+  private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _pressureSpillerMoves = [
+    Spiller.RematerializeOne,
+    (function, _) => Spiller.SplitLocalCallOne(function),
+    (function, _) => Spiller.SpillOne(function),
+    (function, _) => Spiller.SplitCrossingOne(function),
+    (function, _) => Spiller.SplitPressureOne(function),
+  ];
+
+  // O0264: on 386+ x86-16 a call-crossing value may keep one register per call-free region.
+  private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _callSplittingMoves = [
+    Spiller.RematerializeOne,
+    (function, _) => Spiller.SplitCallRegionsOne(function),
+    (function, _) => Spiller.SpillOne(function),
+    (function, _) => Spiller.SplitCrossingOne(function),
+    (function, _) => Spiller.SplitPressureOne(function),
+  ];
+
+  private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _pressureCallSplittingMoves = [
+    Spiller.RematerializeOne,
+    (function, _) => Spiller.SplitLocalCallOne(function),
+    (function, _) => Spiller.SplitCallRegionsOne(function),
+    (function, _) => Spiller.SpillOne(function),
+    (function, _) => Spiller.SplitCrossingOne(function),
+    (function, _) => Spiller.SplitPressureOne(function),
+  ];
 
   /// <summary>
   /// Applies the first spiller move that gets the function measurably closer to an allocation, and
@@ -293,10 +352,20 @@ public sealed partial class LinearScanAllocator {
   /// nothing simply never applies.
   /// </para>
   /// </summary>
-  private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress) {
-    foreach (var move in _spillerMoves) {
+  private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress,
+      SelectionTarget target, TargetCost? cost = null) {
+    var pressure = target.Optimize && target.OptimizeSpeed && target.Cpu386OrLater;
+    // O0264: a 386+ x86-16 target may keep one register per call-free region.
+    var splitCalls = target.Optimize && target.Cpu386OrLater && target.TargetFamily == MachineTargetFamily.X86_16;
+    var moves = (pressure, splitCalls) switch {
+      (true, true) => _pressureCallSplittingMoves,
+      (true, false) => _pressureSpillerMoves,
+      (false, true) => _callSplittingMoves,
+      _ => _spillerMoves,
+    };
+    foreach (var move in moves) {
       var candidate = function.Clone();
-      if (!move(candidate))
+      if (!move(candidate, cost))
         continue;
       var moved = Spiller.Progress.Of(candidate);
       if (!moved.IsBelow(progress))
@@ -377,6 +446,8 @@ public sealed partial class LinearScanAllocator {
     var inFlightAt = InFlightByIndex(function);       // ...and the ones already carrying a value to a named reader
     var sizes = RegisterSizes(function);
     var dwordInductions = DwordInductionRegisters(function);
+    var packable = PackableBytes(function, target, byteRegisters);
+    var physicalAt = packable.Count > 0 ? NamedPhysicalByIndex(function) : [];
     var copyHints = target.Optimize ? CopyHints(function) : [];
     var byIndex = copyHints.Count > 0 ? function.AllInstructions.ToList() : [];
     Dictionary<int, int>? accumulatorSavings = null;
@@ -391,8 +462,11 @@ public sealed partial class LinearScanAllocator {
       // expire every interval that ended before this one starts, returning its register to the pool
       for (var a = active.Count - 1; a >= 0; --a)
         if (active[a].End < interval.Start) {
-          ReturnToPool(free, assignment[active[a].VirtualId]);
+          var expired = WholeRegister(assignment[active[a].VirtualId]);
           active.RemoveAt(a);
+          // A packed word remains reserved until its LAST live lane expires.
+          if (!active.Any(other => WholeRegister(assignment[other.VirtualId]) == expired))
+            ReturnToPool(free, expired);
         }
 
       // registers destroyed by a CALL anywhere this value is live cannot hold it, and neither can one
@@ -450,18 +524,92 @@ public sealed partial class LinearScanAllocator {
       }
       if (slot < 0)
         slot = free.FindIndex(Usable);              // the preference is spent - take the ordinary order
-      if (slot < 0)
-        return null;                                 // no suitable register free - spill needed
-
-      var reg = free[slot];
-      free.RemoveAt(slot);
-      assignment[interval.VirtualId] = SizedRegister(reg, size);
+      if (slot >= 0) {
+        var reg = free[slot];
+        free.RemoveAt(slot);
+        assignment[interval.VirtualId] = SizedRegister(reg, size);
+      } else {
+        // O0243: the ordinary pool is exhausted. A high lane can extend it without occupying
+        // another whole register, but only alongside another independently addressable byte.
+        if (!packable.Contains(interval.VirtualId)
+            || FindPackedHighLane(interval, active, assignment, packable, unsafeRegs, physicalAt) is not { } high)
+          return null;                               // no suitable register free - spill needed
+        assignment[interval.VirtualId] = high;
+      }
 
       active.Add(interval);
       active.Sort((x, y) => x.End.CompareTo(y.End));
     }
 
     return assignment;
+  }
+
+  /// <summary>Values whose every machine operand names the byte lane, never the containing word.</summary>
+  private static HashSet<int> PackableBytes(X86MachineFunction function, SelectionTarget target,
+      HashSet<int> byteRegisters) {
+    if (!target.Optimize || !function.HasArgumentPlan || function.HasOpaqueControlFlow
+        || !(target.Cost ?? CodeGen.TargetCost.For(target.CpuLevel, target.OptimizeSpeed, target.OptimizeSize))
+          .SubRegisterPackingProfitable)
+      return [];
+    var result = new HashSet<int>(byteRegisters);
+    foreach (var (id, _, _) in function.ArgumentLoads)
+      result.Remove(id);                           // the prologue writes the entire argument word
+    foreach (var instruction in function.AllInstructions) {
+      if (instruction.Opcode == MOpcode.InlineAsm)
+        return [];                                  // opaque register uses are not lane-safe
+      foreach (var operand in instruction.Operands)
+        switch (operand) {
+          case MOperand.Register { Reg: { IsVirtual: true, Size: not MRegSize.Byte } register }:
+            result.Remove(register.VirtualId);
+            break;
+          case MOperand.Memory memory:
+            foreach (var part in new[] { memory.Base, memory.Index, memory.Segment })
+              if (part is { IsVirtual: true } register)
+                result.Remove(register.VirtualId);
+            break;
+        }
+    }
+    return result;
+  }
+
+  /// <summary>
+  /// Whole-register claims at the actual instruction, including the endpoints of in-flight
+  /// reservations. A high lane cannot use the ordinary low-lane staging exception.
+  /// </summary>
+  private static Dictionary<int, HashSet<Reg>> NamedPhysicalByIndex(X86MachineFunction function) {
+    var map = new Dictionary<int, HashSet<Reg>>();
+    var index = 0;
+    foreach (var instruction in function.AllInstructions) {
+      var named = PhysicalReads(instruction).Concat(PhysicalWrites(instruction)).ToHashSet();
+      if (named.Count > 0)
+        map.Add(index, named);
+      ++index;
+    }
+    return map;
+  }
+
+  private static Reg? FindPackedHighLane(LivenessAnalysis.LiveInterval interval,
+      List<LivenessAnalysis.LiveInterval> active, Dictionary<int, Reg> assignment, HashSet<int> packable,
+      HashSet<Reg> unsafeRegs, Dictionary<int, HashSet<Reg>> physicalAt) {
+    foreach (var high in _packedHighLanes) {
+      var whole = WholeRegister(high);
+      if (unsafeRegs.Contains(whole))
+        continue;
+      var occupants = active.Where(other => WholeRegister(assignment[other.VirtualId]) == whole).ToArray();
+      if (occupants.Length != 1 || assignment[occupants[0].VirtualId] != whole
+          || !packable.Contains(occupants[0].VirtualId))
+        continue;
+      // The hull is conservative here: even a pinned read at the last use blocks the high lane.
+      var available = true;
+      for (var i = interval.Start; i <= interval.End; ++i)
+        if (physicalAt.TryGetValue(i, out var named) && named.Contains(whole)) {
+          available = false;
+          break;
+        }
+      if (available)
+        return high;
+    }
+    return null;
   }
 
   /// <summary>

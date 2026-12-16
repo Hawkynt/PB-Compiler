@@ -184,6 +184,7 @@ public sealed partial class DosRuntime {
     // something the IR can say. Both read the SAME rt_defseg cell the inline form does, so a program
     // whose DEF SEG was set by a directly-emitted statement and read by a routed one agrees with
     // itself. Byte-wide only: PEEK's 2- and 4-byte forms and POKE$ still take the inline path.
+    asm.MarkLabel("rt_peek_vga");   // same public entry when no residency run is formed
     this.Peek = asm.MarkLabel("rt_peek");
     {
       asm.Push(Reg.BX);
@@ -197,6 +198,7 @@ public sealed partial class DosRuntime {
       asm.Ret();
     }
 
+    asm.MarkLabel("rt_poke_vga");   // same public entry when no residency run is formed
     this.Poke = asm.MarkLabel("rt_poke");
     {
       asm.Push(Reg.BX);
@@ -235,6 +237,7 @@ public sealed partial class DosRuntime {
 
     // the WORD and DWORD members of the same family. PEEK answers a byte zero-extended; PEEKI reads
     // a signed word and PEEKL a dword in DX:AX, which is how PB types them.
+    asm.MarkLabel("rt_peeki_vga");   // same public entry when no residency run is formed
     this.PeekI = asm.MarkLabel("rt_peeki");
     {
       asm.Push(Reg.BX);
@@ -247,6 +250,7 @@ public sealed partial class DosRuntime {
       asm.Ret();
     }
 
+    asm.MarkLabel("rt_peekl_vga");   // same public entry when no residency run is formed
     this.PeekL = asm.MarkLabel("rt_peekl");
     {
       asm.Push(Reg.BX);
@@ -377,6 +381,44 @@ public sealed partial class DosRuntime {
     asm.Jmp(Mem.Word(asm.Lbl("rt_eresumenext")));
 
     this.EmitPrinterProcedures(asm);
+  }
+
+  // Only selection-proven A000h accesses may call these entries. Keep the volatile access
+  // width and order exactly as in the public PEEK/POKE helpers (PEEKL reads high word first).
+  private void EmitPackedVideoResidentProcedures(Assembler asm) {
+    if (!this.EnableTargetOptimizations)
+      return;
+
+    asm.MarkLabel("rt_pset_mode13_offset_resident");
+    asm.MarkLabel("rt_poke_vga_resident");
+    asm.Push(Reg.BX);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Mov(Mem.Byte(Reg.BX).Es(), Reg.DL);
+    asm.Pop(Reg.BX);
+    asm.Ret();
+
+    asm.MarkLabel("rt_peek_vga_resident");
+    asm.Push(Reg.BX);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Mov(Reg.AL, Mem.Byte(Reg.BX).Es());
+    asm.Xor(Reg.AH, Reg.AH);
+    asm.Pop(Reg.BX);
+    asm.Ret();
+
+    asm.MarkLabel("rt_peeki_vga_resident");
+    asm.Push(Reg.BX);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Mov(Reg.AX, Mem.Word(Reg.BX).Es());
+    asm.Pop(Reg.BX);
+    asm.Ret();
+
+    asm.MarkLabel("rt_peekl_vga_resident");
+    asm.Push(Reg.BX);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Mov(Reg.DX, Mem.Word(Reg.BX, 2).Es());
+    asm.Mov(Reg.AX, Mem.Word(Reg.BX).Es());
+    asm.Pop(Reg.BX);
+    asm.Ret();
   }
 
   private void EmitLowLevelData(Assembler asm) {

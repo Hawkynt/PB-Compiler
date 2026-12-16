@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned — the IR counts every FOR up; the counting-only loop that ran down to zero with `DEC`/`JNZ` went with the direct emitter |
-| **Stage** | — |
-| **Verified by** | none: `OptimizerTests.Emit_GivenCountOnlyFor_*` only checks that no `CMP SI` appears, which any register allocation satisfies |
-| **Source** | — |
+| **Status** | ✅ Implemented — proven fixed-trip signed INTEGER countdown in optimized x86 selection |
+| **Stage** | x86 instruction selection |
+| **Verified by** | [`CountdownLoopTests`](../../PowerBasic.Compiler.Tests/Backend/CountdownLoopTests.cs), [`COUNTDOWN.BAS`](../../tests/diff/COUNTDOWN.BAS) via `scripts/run-diff-tests.sh` |
+| **Source** | [`InstructionSelector.Countdown.cs`](../../PowerBasic.Compiler/Backend/InstructionSelector.Countdown.cs) and [`InstructionSelector.cs`](../../PowerBasic.Compiler/Backend/InstructionSelector.cs) |
 | **Related** | [O0005](O0005-register-residency.md), [O0111](O0111-redundant-induction-variables.md), [O0113](O0113-loop-bounds-hoisted.md) |
 
 ## The idea
@@ -24,7 +24,7 @@ FOR i% = 1 TO 100
 NEXT
 ```
 
-## Today
+## Before
 
 ```asm
     mov     si, 0001h
@@ -38,7 +38,7 @@ Done:
     mov     [i], si
 ```
 
-## Planned
+## After
 
 ```asm
     mov     cx, 0064h
@@ -52,29 +52,39 @@ Top:
 Four instructions per iteration become three, and one of them is no longer a
 compare.
 
-## How it works
+## Requirements (O0112)
 
-Inside the SI-counter path (`TryEmitForCounterInRegister`), when the counter is
-**not read** anywhere in the body (`BodyReadsVariable` — as a value *or* an array
-subscript), there is no stepped element pointer, and the bounds are compile-time
-constants, SI is loaded with the **trip count** and counted down (`DEC SI`/`JNZ`).
-The DI accumulator (if any) is untouched — it does not depend on the counter — so
-the hot `acc = acc + …` loop keeps its register residency and *also* loses the
-compare. On exit the observable **increment-then-test end value** (QUIRK 2.28) is
-stored to the counter cell as a single immediate.
+- Must: an optimized x86 INTEGER loop with a proven positive fixed trip count, a single entry and
+  normal exit, and no observation of its counter during the loop uses a word countdown and a
+  bottom DEC/JNZ instead of an upper/lower-bound comparison. Other loop-carried values are unchanged.
+- Must: preserve the counter's original increment-then-test value (QUIRK 2.28) on normal exit if used.
+- Must: decline loops that can wrap, have runtime bounds or STEP, read or write the counter in the
+  body (including through an array index or by reference), carry a stepped element pointer,
+  or have an early exit or opaque assembly.
+  Zero-trip loops must still execute zero times; the ordinary path may fold their entry test.
+- Should: apply to ascending and descending constant STEP, including steps greater than one in
+  magnitude, for every native x86 dialect with optimization enabled.
+- Could: extend to other counter widths and more complex control flow later.
+- Won't: introduce runtime trip-count arithmetic or change the faithful path.
 
-### The wrap edge
+## Behaviour
 
-The rewrite fires only when the true end value `from + trips*step` lands **inside**
-INTEGER range. That is exactly the guard against the wrapping FOR: `i% = 1 TO
-32767 STEP 1` reaches `32768`, which overflows and, in PB, wraps back below the
-limit and loops **forever** — computing a finite trip count there would be wrong.
-When the end value is out of range the countdown declines and the ordinary
-top-tested compare path reproduces PB's behaviour exactly (confirmed: that loop
-keeps its `CMP SI` compare).
+Given a canonical signed 16-bit SSA induction recurrence and a constant bound, when scalar
+evolution proves a positive trip count and the mathematical final value remains in INTEGER range,
+then selection initializes the hidden countdown with that count. At the latch, DEC sets ZF and
+JNZ returns to the body; no separate compare is needed. The ordinary counter value is restored
+on the dedicated exit when live. The counter need not occupy a particular physical register.
 
-Verified byte-identical against the genuine oracle over ascending, descending
-`STEP`, and zero-trip loops (end values `101`, `2`, `5` all correct); a regression
-test confirms a count-only loop emits no limit compare while an `i`-reading loop
-keeps it. Constant bounds only for now — a runtime trip count would need a divide
-for `STEP > 1`.
+Given an observed counter, a stepped element pointer, an ambiguous entry/exit, a zero or unknown trip count, or a final
+value outside INTEGER range, when selecting the loop, then the ordinary compare path remains.
+A stepped element pointer can hide the original subscript use from SSA; keep the existing
+address-induction selection and register allocation for that loop.
+For example, 1 TO 32767 STEP 1 can wrap and run forever, and must not be made finite.
+
+Given an ascending, descending or zero-trip BASIC loop, when optimized and faithful images run,
+then their observable output (including the counter after NEXT) must be byte-identical.
+The tests also check machine instructions rather than assuming a particular allocated register.
+
+Instruction semantics: Intel 64 and IA-32 Architectures Software Developer's Manual, volume 2,
+DEC and Jcc (JNZ/JNE tests ZF=0). This is an independent selection rewrite using existing IR facts,
+not imported implementation code.

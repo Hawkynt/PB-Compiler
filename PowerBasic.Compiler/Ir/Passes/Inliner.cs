@@ -43,8 +43,14 @@ public static class Inliner {
   /// <param name="layout">Optional target footprint geometry; null uses the default IR estimate.</param>
   /// <param name="growthLedger">Optional shared duplication accounting for repeated middle-end sweeps.</param>
   public static int Run(IrModule module, bool optimizeForSpeed = false, Func<IrCall, ulong?>? callEdgeCount = null,
-      bool optimizeForSize = false, IrInlineLayout? layout = null, IrInlineGrowthLedger? growthLedger = null) {
+      bool optimizeForSize = false, IrInlineLayout? layout = null, IrInlineGrowthLedger? growthLedger = null)
+    => RunSelected(module, _ => true, optimizeForSpeed, callEdgeCount, optimizeForSize, layout, growthLedger);
+
+  internal static int RunSelected(IrModule module, Func<IrCall, bool> filter,
+      bool optimizeForSpeed = false, Func<IrCall, ulong?>? callEdgeCount = null, bool optimizeForSize = false,
+      IrInlineLayout? layout = null, IrInlineGrowthLedger? growthLedger = null) {
     ArgumentNullException.ThrowIfNull(module);
+    ArgumentNullException.ThrowIfNull(filter);
     layout ??= IrInlineLayout.Default;
     growthLedger ??= new();
     var inlined = 0;
@@ -62,7 +68,7 @@ public static class Inliner {
       if (fn.IsDeclaration || fn.HasErrorHandler || fn.HasInlineAsm)
         continue;
       var calls = fn.AllInstructions.OfType<IrCall>()
-        .Where(call => call.Callee is IrFunction callee && !callee.HasErrorHandler && IsInlinable(callee, fn))
+        .Where(call => filter(call) && call.Callee is IrFunction callee && !callee.HasErrorHandler && IsInlinable(callee, fn))
         .Select(call => (Call: call, Count: callEdgeCount?.Invoke(call))).ToList();
       // Capture edge counts before splitting blocks: later call ordinals and block identities can move.
       foreach (var (call, count) in calls) {

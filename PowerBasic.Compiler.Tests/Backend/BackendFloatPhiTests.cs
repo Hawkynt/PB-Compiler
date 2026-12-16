@@ -51,6 +51,48 @@ public sealed class BackendFloatPhiTests {
     Assert.That(m!.AllInstructions.Any(i => i.Opcode == MOpcode.Fstp), "the edge copy stores through the cell");
   }
 
+  [Test]
+  public void Phi_GivenSelectedChangingExtendedAccumulator_ThenSchedulingRetainsItAcrossTheLoop() {
+    var count = new IrArgument(IrType.I16, 0);
+    var fn = new IrFunction("Accumulate", IrType.F80, [count]);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("header");
+    var latch = fn.CreateBlock("latch");
+    var exit = fn.CreateBlock("exit");
+    var remaining = header.AppendPhi(new IrPhi(IrType.I16));
+    var total = header.AppendPhi(new IrPhi(IrType.F80));
+    entry.Append(new IrBr(header));
+    remaining.AddIncoming(count, entry);
+    total.AddIncoming(new IrConstantFloat(IrType.F80, 10.0), entry);
+    var condition = header.Append(new IrCmp(IrCmpPred.Ne, remaining, new IrConstantInt(IrType.I16, 0)));
+    header.Append(new IrCondBr(condition, latch, exit));
+    var next = latch.Append(new IrBinary(IrBinaryOp.FSub, total, new IrConstantFloat(IrType.F80, 0.5)));
+    var decrement = latch.Append(new IrBinary(IrBinaryOp.Sub, remaining, new IrConstantInt(IrType.I16, 1)));
+    total.AddIncoming(next, latch);
+    remaining.AddIncoming(decrement, latch);
+    latch.Append(new IrBr(header));
+    exit.Append(new IrRet(total));
+
+    var selected = InstructionSelector.TrySelect(fn, out var reason);
+    Assert.That(selected, Is.Not.Null, $"selection declined: {reason}");
+    var machine = selected!;
+    var phi = (MOperand.StackSlot)machine.Blocks.First(b => b.Label == "entry").Instructions
+      .Single(i => i.Opcode == MOpcode.Fstp).Operands[0];
+    Assert.That(phi.Size, Is.EqualTo(MRegSize.Tbyte));
+    Peephole.Run(machine);
+    MachineScheduler.Schedule(machine);
+
+    Assert.Multiple(() => {
+      Assert.That(machine.Blocks.Where(b => b.Label != "exit").SelectMany(b => b.Instructions)
+        .Any(i => i.Operands.Contains(phi)), Is.False);
+      Assert.That(machine.Blocks.First(b => b.Label == "latch").Instructions
+        .Any(i => i.Opcode == MOpcode.FldSt), Is.True);
+      Assert.That(machine.Blocks.First(b => b.Label == "exit").Instructions
+        .Any(i => i.Opcode == MOpcode.Fstp && i.Operands.Contains(phi)), Is.True);
+      Assert.That(LinearScanAllocator.Allocate(machine), Is.Not.Null);
+    });
+  }
+
   /// <summary>And it prints the right number, which is the only claim that matters: 1 + 40 * 0.5.</summary>
   [Test]
   public void Phi_GivenAFloatCarriedRoundALoop_ThenItPrintsTheAccumulatedValue() {

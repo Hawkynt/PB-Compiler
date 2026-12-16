@@ -142,7 +142,18 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this.ValidateRegisterConventions();
     if (this.Errors.Count > 0)
       return [];
-    var autoCom = !emitCom && this.ChoosesComContainer();
+    var sampleLink = this.UsesDosSampleLink;
+    if (sampleLink && (emitCom || model.MetaStatements.Any(m => m.Command == "COMPILE"
+        && m.Arguments is [{ } target, ..] && (target.Text.Equals("COM", StringComparison.OrdinalIgnoreCase)
+          || target.Text.Equals("CHAIN", StringComparison.OrdinalIgnoreCase))))) {
+      this.Errors.Add(new(default, "sample profiles require DOS MZ executable output"));
+      return [];
+    }
+    if (sampleLink && (this.PostLinkProfile is not null || this.CapturePostLinkSamples && this.PostLinkSamples is not null)) {
+      this.Errors.Add(new(default, "sample capture and other post-link profiles are mutually exclusive"));
+      return [];
+    }
+    var autoCom = !sampleLink && !emitCom && this.ChoosesComContainer();
     emitCom |= autoCom;
 
     // BASICA/GW dead interpreter text, decided before anything rewrites the body: which
@@ -180,6 +191,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       this.OptimizeSize = false;
     }
 
+    this.PrepareLinkTimeInputs(units, libraries, omfLibraries);
+    this.ValidateClosedRouting();
+
     // Asked HERE, after the optimizer has had its say about calling conventions and before a single
     // byte is emitted, because the routing's answer depends on both. Production routing is mandatory:
     // a decline is a compile failure and cannot reach artifact emission.
@@ -208,9 +222,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // the peephole (staging coalesce, CMP->TEST). Gated on the optimizer flags, not the dialect (the
     // optimizer is dialect-agnostic; SPEED merely defaults on for pb36) - resolved above, before the
     // back end could be asked anything.
-    var standalone = this.Optimize && !this._allowExternalCalls && !this._isUnit;
+    var standalone = this.Optimize && !this._allowExternalCalls && !this._isUnit && !sampleLink;
     asm.EnableSchedule = standalone && this.OptimizeSpeed;
     asm.EncodingCost = standalone && (this.OptimizeSpeed || this.OptimizeSize) ? this.Cost : null;
+    asm.ScheduleCost = asm.EnableSchedule ? this.Cost : null;
     asm.EnablePeephole = standalone && !asm.EnableSchedule;
     // jump threading composes with either pass: a pure fixup rewrite over the final stream,
     // collapsing ITERATE -> loop-end -> loop-head and GOTO -> GOTO cascades to one hop
@@ -218,6 +233,12 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // a reload of a frame cell the register still holds is dead; composes with either pass
     // (it runs first, on records the scheduler's permutation would otherwise invalidate)
     asm.EnableLoadForwarding = standalone;
+    // The private string ABI saves ES on the caller's stack. A nonlocal error transfer would
+    // bypass its restore, so do not use it anywhere in an image that can install a handler.
+    asm.EnableSegmentCallResidency = standalone && !AllBodies(model).Any(body => body.Any(statement =>
+      statement is Syntax.Ast.OnErrorStmt or Syntax.Ast.TryStmt or Syntax.Ast.InlineAsmStmt
+      || AstWalker.DescendantNodes(statement).Any(node =>
+        node is Syntax.Ast.OnErrorStmt or Syntax.Ast.TryStmt or Syntax.Ast.InlineAsmStmt)));
     // S1: short-jump relaxation shrinks every in-range near jump to the 2-byte form. A forward
     // branch is emitted near only because its target was still unbound when it was encoded, and
     // the short form is both smaller and easier on the 8086's 4-byte prefetch queue.
@@ -228,17 +249,21 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // the short encoding whenever the displacement fits, forward branches included. Always
     // emitting near for a forward branch is therefore a deviation FROM the oracle, not fidelity
     // to it. Units and external-call modules keep the near forms (their targets are relocated).
-    asm.EnableJumpRelaxation = !this._allowExternalCalls && !this._isUnit;
+    asm.EnableJumpRelaxation = !this._allowExternalCalls && !this._isUnit && !sampleLink;
     // The near conditional jump (0F 8x) is 80386. Without this the assembler had no idea what it
     // was building for and emitted it regardless, which is fine for anything relaxation could pull
     // back into a byte and an invalid instruction for anything it could not.
     asm.Allow386Jcc = this.Has32BitCpu;
     // S3 SIZE: identical procedures fold to one copy (entry labels re-bound to the survivor)
     asm.EnableTailMerge = standalone && this.OptimizeSize;
+    // O0247/O0101: byte offsets survive a common image rebase but not independent post-link block
+    // movement. Only the standalone SIZE image has its final target layout here.
+    asm.EnableJumpTableCompression = standalone && this.Optimize && this.OptimizeSize;
+    asm.EnableBranchTailMerge = standalone && this.OptimizeSize && !this.OptimizeSpeed;
     var userMain = asm.DefineLabel("user_main");
     this._scratch = asm.DefineLabel("cg_scratch");
 
-    this._rt.EnableBss = this.Optimize && !this._allowExternalCalls && !this._isUnit;
+    this._rt.EnableBss = this.Optimize && !this._allowExternalCalls && !this._isUnit && !sampleLink;
     this._rt.EnableUmb = this.Optimize && !this._allowExternalCalls && !this._isUnit;   // C6: HUGE-array heap prefers upper memory
     this._rt.EnableFastVideo = model.FastVideo;   // R1: $OPTION VIDEO direct-video console PRINT
     this._rt.ResizeComBlock = emitCom;
@@ -247,6 +272,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // Keeping the second out of the target is what lets $FLOAT NPX still reach native x87 with the
     // optimizer off, while a copy stays the copy the user wrote.
     this._rt.EnableTargetOptimizations = this.Optimize;
+    this._rt.NonTemporalStoreThresholdBytes = TargetCost.For(this._rt.Target.CpuLevel,
+      this.OptimizeSpeed, this.OptimizeSize).NonTemporalStoreThresholdBytes;
     this._rt.EnableAdaptivePaintPrefetch = this.EnableAdaptivePaintPrefetch;
     // The immediate-count shift and rotate (C0/C1 ib) is 80186, and the runtime is where it leaked:
     // an array index scaled by SHL BX,2 is a C1 in an image whose declared target is an 8086. This
@@ -362,7 +389,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       DosRuntime.BindComParagraphs(asm, 0x1000 + heapParagraphs);   // the whole 64 KiB segment, then the heaps
 
     RelocatableImage? comImage = null;
-    var image = this._allowExternalCalls
+    var image = (this._allowExternalCalls && !this._closedLto) || sampleLink
       ? this.LinkImage(units, libraries, omfLibraries)
       : emitCom
         ? (comImage = asm.ToRelocatable()).Image
@@ -384,7 +411,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     var residentEnd = this._rt.EnableBss
       ? Math.Max(image.Length, asm.Lbl("rt_bss_end").Position)
       : image.Length;
-    if (!this._allowExternalCalls && residentEnd > 0x10000) {
+    if ((!this._allowExternalCalls || this._closedLto) && residentEnd > 0x10000) {
       this.Errors.Add(new(default, $"EXE: standalone image plus virtual BSS is {residentEnd} bytes; "
         + "at most 65536 bytes fit in the single near segment"));
       return [];
@@ -404,7 +431,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       // conventional memory for SHELL/EXEC and DOS 48h allocations (HUGE arrays)
       MaxExtraParagraphs = extraParagraphs,
     };
-    writer.AddRelocations(this._allowExternalCalls ? this._linkedSegmentSites : asm.SegmentRelocations);
+    writer.AddRelocations((this._allowExternalCalls && !this._closedLto) || sampleLink ? this._linkedSegmentSites : asm.SegmentRelocations);
     return writer.ToArray();
   }
 
@@ -533,6 +560,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       asm.Db(new byte[bytes]);
     }
 
+    this.EmitImportedCells();
     asm.Align(2);
     asm.MarkLabel("rt_stackmin");
     asm.Dw(0);

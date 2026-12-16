@@ -2,118 +2,84 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (the balanced tree is emitted for sparse single-constant `INTEGER` **and** `LONG`/`DWORD` `SELECT`s; the cluster analysis that makes dense sub-ranges jump tables is not) |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (sparse trees with cost-gated dense table leaves) |
+| **Stage** | x86-16 instruction selection |
+| **Source** | `Backend/InstructionSelector.Dispatch.cs` — `TryTreeDispatch`, `TryWideTreeDispatch`, `FindDispatchClusters` |
+| **Gate** | `$OPTIMIZE SPEED` |
+| **Verified by** | `BackendSwitchTests`, `BackendSwitchDispatchTests`, `SelectJumpTableTests`, differential battery `SELCLUS.BAS` |
 | **Related** | [O0029](O0029-select-jump-table.md), [O0099](O0099-bit-test-dispatch.md), [O0100](O0100-perfect-hash-dispatch.md) |
 
 ## The idea
 
-[O0029](O0029-select-jump-table.md) requires a **dense** value span (≥ 4 cases,
-span ≤ 256 and ≤ 4 × the case count) — otherwise the table would be mostly
-default entries. A sparse `SELECT` falls all the way back to a linear compare
-chain, which is O(n) in the number of arms.
+A sparse `SELECT CASE` with at least eight distinct points uses a balanced
+binary decision tree rather than a linear compare chain. For a word switch,
+the selector first tries the existing range, mask, whole-table and perfect
+hash shapes. Wide switches first try their existing whole-table path.
+The tree is selected only when these cheaper shapes decline.
 
-A **balanced binary decision tree** over the sorted case values is O(log n) with
-no table at all: compare against the median, recurse into the half that can
-contain the value.
+A sparse switch can still contain locally dense windows. Replace a profitable
+window with a guarded jump table leaf, leaving isolated cases as point leaves.
+The ordered leaves are split at their median; dispatch requires logarithmic
+partition decisions plus a terminal equality test or indexed jump.
 
-## Applies to
+## Cost gate
 
-```basic
-SELECT CASE code%
-  CASE 1    : ...
-  CASE 17   : ...
-  CASE 250  : ...
-  CASE 1000 : ...
-  CASE 4096 : ...
-  CASE ELSE : ...
-END SELECT
-```
+The whole-switch table is tried first (span ≤ 256, density ≥ 25%). A
+cluster costs a tree decision plus an indexed jump; the corresponding tree
+points cost approximately ceil(log2 k) decisions.
 
-## Today
+| tier | table path | k=8 | k=16 | k=32 | k=64 | minimum k |
+|---|---:|---:|---:|---:|---:|---:|
+| 8086 / 186 | 48 | 36 | 48 | 60 | 72 | 17 |
+| 286 | 29 | 27 | 36 | 45 | 54 | 9 |
+| 386 | 20 | 18 | 24 | 30 | 36 | 9 |
+| 486 | 11 | 9 | 12 | 15 | 18 | 9 |
+| Pentium / P6 | 8 | 6 | 8 | 10 | 12 | 17 |
 
-Five compares and five branches worst case.
+These are era-typical estimates, not measured timings. The 186 uses the
+conservative baseline threshold. Scan sorted, distinct points left to right,
+taking the longest qualifying window starting at the current point, or
+keeping the point alone if no window qualifies. Each window has at most
+256 entries and at least 25% density. This bounds the search and avoids
+paying for tables containing too few points to beat the tree.
 
-## Planned
+## Implementation and safety
 
-```asm
-    mov     ax, [code]
-    cmp     ax, 03E8h        ; median: 1000
-    je      Arm4
-    jg      High
-    cmp     ax, 0011h        ; 17
-    je      Arm2
-    jg      Arm3Check        ; 250
-    cmp     ax, 0001h
-    je      Arm1
-    jmp     Default
-High:
-    cmp     ax, 1000h        ; 4096
-    je      Arm5
-    jmp     Default
-```
+- **Must:** preserve first-match-wins, default and missing default, signed
+  word ordering and the full 32-bit subject. Normalize values to signed
+  bit patterns before sorting. Duplicate cases are claimed in source order.
+- **Must:** only SPEED may cluster. Holes route to the default. Keep the
+  existing median-point word tree when no cluster qualifies.
+- **Should:** preserve whole-table and hash priority and reuse table emission.
+- **Could:** consider profile weights or globally optimal partitioning later.
+- **Won't:** change SIZE/OFF dispatch policy or add dependencies.
 
-Three compares worst case instead of five, and it scales logarithmically.
+A word table leaf subtracts its minimum from AX and checks the unsigned
+index before jumping. A wide leaf subtracts the minimum from both words
+with SUB/SBB, verifies a zero high word and then checks the unsigned index.
+Wide partitions compare the high words signed and, when equal, the low
+words unsigned. Wide point leaves compare both words for equality. This
+prevents an out-of-range LONG or DWORD from aliasing a case by its low word.
+The complete subject stays intact until a terminal leaf; table register
+clobbers and CFG successors are recorded using the existing machinery.
 
-## Now
+## Given / When / Then
 
-`TryEmitSelectDecisionTree` (`CodeGenerator.cs`) fires when the dense jump table
-([O0029](O0029-select-jump-table.md)) has declined, the subject is `INTEGER`,
-every arm is a single-constant point case (no ranges, no `IS`), and there are at
-least **8 distinct values** (below that the linear chain is as fast and smaller).
-It sorts the values, keeps the subject in `AX`, and emits exactly the tree the
-"Planned" listing shows: a signed `CMP AX, median` / `JE arm` / `JG right` at each
-node, recursing into the half that can hold the value; a value in no arm falls to
-`CASE ELSE` (or the end). First-match-wins is preserved by routing each value to
-its **first** arm, so the same arm runs as the compare chain — verified by a
-self-differential DOSBox run over the whole subject range (every match, the
-boundaries, negatives and non-matches) being identical to `$OPTIMIZE OFF`, plus a
-regression test pinning the `CMP AX, imm` tree shape (and its absence below the
-threshold). Gated on `$OPTIMIZE SPEED` (the tree's extra `JL`/`JG` branches can be
-larger than the chain) so non-optimized output is byte-identical to genuine
-(golden gate 250/250).
+Given a profitable cluster with distant outliers and colliding low bytes,
+when selected for SPEED, then a guarded indexed jump and partition branches
+are present. Given a cluster one case below the target threshold, then no
+cluster table is present. Given holes, duplicate cases, negative and wide
+values, then the selected arm agrees with the unoptimized chain.
 
-The same widening and the same guard serve [O0099](O0099-bit-test-dispatch.md);
-[O0100](O0100-perfect-hash-dispatch.md)'s hash is the one still refusing a
-non-INTEGER subject.
-- The same arm emission and default routing [O0029](O0029-select-jump-table.md)
-  already uses, so the arms themselves are untouched.
+The selector tests inspect table entries, threshold boundaries and allocation;
+execution tests compare the expected output and both optimizer modes over
+the dialects supporting SELECT CASE. The differential fixture exercises
+dense windows, sparse outliers and a wide window crossing a word boundary
+against the genuine DOS compiler.
 
-A `LONG`/`DWORD` subject now dispatches through the tree. Every tree point must
-fit an int16 to survive the fold, and the tree compares `AX`, so a 32-bit subject
-is first proven to BE its own int16 low half: `CWD` against the real high word
-(held in `CX` across the check, since the tree only ever touches `AX`). A subject
-failing it cannot equal any point and goes straight to the default path. Without
-the check the tree compares a truncated low word — 0001_0064h reads as 100 — and
-takes an arm the program never selected.
+## Reference
 
-## Still planned
-
-- A **cluster analysis**: dense sub-ranges should still become jump tables and
-  only the sparse remainder a tree, so the two lowerings compose (a tree whose
-  leaves are small tables). Worth building, but it needs a **big** cluster to pay,
-  and the threshold belongs in the implementation rather than being discovered
-  after it.
-
-  A cluster costs one tree node to reach plus an indexed jump; those same values
-  as tree points cost `ceil(log2 k)` nodes. Pricing both (era-typical figures, the
-  table path dominated by the indirect memory jump):
-
-  | tier | table path | k=8 | k=16 | k=32 | k=64 | break-even k |
-  |---|---|---|---|---|---|---|
-  | 8086 | 48 | 36 | 48 | 60 | 72 | **17** |
-  | 286 | 29 | 27 | 36 | 45 | 54 | 9 |
-  | 386 | 20 | 18 | 24 | 30 | 36 | 9 |
-  | 486 | 11 | 9 | 12 | 15 | 18 | 9 |
-  | Pentium | 8 | 6 | 8 | 10 | 12 | 17 |
-  | P6 | 8 | 6 | 8 | 10 | 12 | 17 |
-
-  So on the default target a cluster of fewer than ~17 values is *slower* as a
-  table than as tree points — the indexed jump is worth about three compares.
-
-  Narrowing it further: the tree only runs when the whole-select jump table has
-  already declined, which it does for `span > 256` or under 25% density
-  (`TryEmitSelectJumpTable`). The shape that actually benefits is therefore a
-  SELECT listing 17+ individual dense constants *plus* outliers far enough out to
-  push the span past 256 — real, but not common. Gate on the cluster size; do not
-  cluster because a run merely exists.
+The cost policy comes from issue #361 and the existing O0029 table rules.
+[LLVM switch lowering](https://llvm.org/docs/doxygen/SwitchLoweringUtils_8cpp_source.html)
+documents the general cluster concept; the implementation is independent and
+reuses this repository's selector and table emitter, not LLVM code.

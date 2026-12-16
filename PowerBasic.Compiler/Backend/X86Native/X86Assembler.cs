@@ -46,7 +46,7 @@ public enum X87Format { Single = 4, Double = 8, Extended = 10 }
 /// relocations instead.
 /// </para>
 /// </summary>
-public sealed class X86Assembler(X86Machine machine) {
+public sealed partial class X86Assembler(X86Machine machine) {
 
   private readonly List<byte> _text = [];
   private readonly List<byte> _data = [];
@@ -426,6 +426,49 @@ public sealed class X86Assembler(X86Machine machine) {
   private void Relative(X86Label target) {
     this._fixups.Add(new(X86Section.Text, this._text.Count, X86FixupKind.Relative32, target, 0));
     this.Int32(0);
+  }
+
+  // --- AVX-512F scatter --------------------------------------------------------------------------
+
+  /// <summary>Loads 16 dwords into a low ZMM register, without an alignment requirement.</summary>
+  public void LoadZmmDwords(int destination, X86Reg source) {
+    if ((uint)destination > 7)
+      throw new ArgumentOutOfRangeException(nameof(destination));
+    if ((uint)source > 7)
+      throw new ArgumentOutOfRangeException(nameof(source));
+    this.Byte(0x62); this.Byte(0xF1); this.Byte(0x7E); this.Byte(0x48);
+    this.Byte(0x6F);                               // EVEX.512.F3.0F.W0 VMOVDQU32
+    this.ModRmMemory(destination, X86Mem.At(source));
+    this.End();
+  }
+
+  /// <summary>Sets the sixteen bits of a nonzero mask register (scatter clears completed lanes).</summary>
+  public void SetScatterMask(int mask) {
+    if (mask is < 1 or > 7)
+      throw new ArgumentOutOfRangeException(nameof(mask));
+    this.Byte(0xC5); this.Byte(0x84 | ((~mask & 15) << 3)); // VEX.L1.0F.W0 KXNORW
+    this.Byte(0x46); this.Byte(0xC0 | (mask << 3) | mask);
+    this.End();
+  }
+
+  /// <summary>VPSCATTERDD [base + zmmIndex*4]{k}, zmmSource in 32/64-bit address mode.</summary>
+  public void ScatterDwords512(X86Reg destination, int index, int source, int mask) {
+    if ((uint)destination > 7)
+      throw new ArgumentOutOfRangeException(nameof(destination));
+    if ((uint)index > 7)
+      throw new ArgumentOutOfRangeException(nameof(index));
+    if ((uint)source > 7)
+      throw new ArgumentOutOfRangeException(nameof(source));
+    if (mask is < 1 or > 7)
+      throw new ArgumentOutOfRangeException(nameof(mask));
+    this.Byte(0x62); this.Byte(0xF2); this.Byte(0x7D); this.Byte(0x48 | mask);
+    this.Byte(0xA0);                               // EVEX.512.66.0F38.W0
+    var needsDisplacement = destination == X86Reg.Bp;
+    this.Byte((needsDisplacement ? 0x40 : 0) | (source << 3) | 4);
+    this.Byte(0x80 | (index << 3) | (int)destination); // VSIB, scale four
+    if (needsDisplacement)
+      this.Byte(0);
+    this.End();
   }
 
   // --- x87 -------------------------------------------------------------------------------------

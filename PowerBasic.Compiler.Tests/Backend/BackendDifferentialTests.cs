@@ -55,6 +55,27 @@ public sealed class BackendDifferentialTests {
   }
 
   [Test]
+  public void Run_GivenGeneralConstantMultiplication_WhenSpeed_ThenPrintsSignedAndWrappedResults() {
+    var (output, names) = Run("""
+      $OPTIMIZE SPEED
+      FUNCTION Multiply%(BYVAL v%) NOINLINE
+        Multiply% = v% * 341
+      END FUNCTION
+      FUNCTION Negative%(BYVAL v%) NOINLINE
+        Negative% = -341 * v%
+      END FUNCTION
+      PRINT Multiply%(7)
+      PRINT Multiply%(30000)
+      PRINT Negative%(7)
+      PRINT Negative%(-30000)
+      """);
+    Assert.That(names, Does.Contain("Multiply").And.Contain("Negative"));
+    var numbers = output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse);
+    Assert.That(numbers, Is.EqualTo(new[] { 2387, (int)unchecked((short)(30000 * 341)),
+      -2387, (int)unchecked((short)(30000 * 341)) }));
+  }
+
+  [Test]
   public void Run_GivenAConstantDivide_ThenTheQuotientTruncatesTowardZero() {
     var (output, names) = Run("""
       FUNCTION Tenth%(BYVAL v%) NOINLINE

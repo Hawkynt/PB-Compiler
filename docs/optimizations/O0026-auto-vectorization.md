@@ -18,7 +18,7 @@ FOR i = lo TO hi : c(i) = a(i) OP b(i) : NEXT      ' OP is + - AND OR XOR *
 
 over near **2-byte-element** arrays is replaced by one call to a packed runtime
 kernel (`rt_packed16_add`, `_sub`, `_and`, `_or`, `_xor`, `_mul`), which the
-DOS runtime emits for the widest available vector register:
+DOS runtime emits at a legal width chosen per loop by [O0147](O0147-vector-width-cost-model.md):
 
 | `$CPU` feature | register | width | lanes | encoding |
 |---|---|---|---|---|
@@ -38,9 +38,9 @@ the trip count, and leaves the counter at its `FOR` end value for any later
 reader. The kernel's body is `load a[i..]` · `vec = a OP b[i..]` ·
 `store c[i..]`, stepping three pointers by the vector width. MMX/SSE2 use the
 two-operand `Pxxx` form (dest = dest OP src); AVX/AVX-512 the three-operand
-`VPxxx`. A scalar loop handles the last `n MOD lanes` elements. For a runtime limit,
-[O0146](O0146-vector-tail.md) guards the count and storage ranges before the call;
-the original loop is the fallback.
+`VPxxx`, followed by `VZEROUPPER`. A scalar loop handles the last `n MOD lanes`
+elements. For a runtime limit, [O0146](O0146-vector-tail.md) guards the count and
+storage ranges before the call; the original loop is the fallback.
 
 ## Sample
 

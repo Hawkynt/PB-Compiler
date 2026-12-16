@@ -26,20 +26,72 @@ public static class ProfileGuidedCodeLayout {
   public static int Run(IrFunction function, IEnumerable<IrProfileEdgeCount> edgeCounts) {
     ArgumentNullException.ThrowIfNull(function);
     ArgumentNullException.ThrowIfNull(edgeCounts);
+    return ApplyOrder(function, Plan(function, edgeCounts));
+  }
+
+  /// <summary>Applies the module's stable profile to surviving CFG edges of each definition.</summary>
+  public static int Run(IrModule module) {
+    ArgumentNullException.ThrowIfNull(module);
+    if (module.Profile is null)
+      return 0;
+    var changes = 0;
+    foreach (var function in module.Functions)
+      if (!function.IsDeclaration)
+        changes += ApplyOrder(function, PlanFromProfile(function));
+    return changes;
+  }
+
+  // Match current edges, not old list indices. Removed edges are not observations about any
+  // replacement edge; the explicit object-based Run overload retains its strict input validation.
+  internal static IReadOnlyList<IrBasicBlock>? PlanFromProfile(IrFunction function) {
+    if (function.Module?.Profile is not { EdgeCounts.Count: > 0 } profile)
+      return null;
+
+    IEnumerable<IrProfileEdgeCount> Resolve() {
+      foreach (var source in function.Blocks)
+        foreach (var target in source.Successors.Distinct())
+          if (profile.GetEdgeCount(source, target) is var count && count != 0)
+            yield return new(source, target, count);
+    }
+
+    return Plan(function, Resolve());
+  }
+
+  // Native selection starts in reverse postorder, not the source's physical order. Do not trade
+  // one observed fall-through for a worse one. UInt128 retains strict ordering even at ulong maxima.
+  internal static IReadOnlyList<IrBasicBlock>? PlanForNative(
+      IrFunction function, IReadOnlyList<IrBasicBlock> selectionOrder) {
+    if (PlanFromProfile(function) is not { } candidate)
+      return null;
+
+    var profile = function.Module!.Profile!;
+    UInt128 Weight(IReadOnlyList<IrBasicBlock> order) {
+      UInt128 weight = 0;
+      for (var index = 1; index < order.Count; ++index)
+        if (order[index - 1].Successors.Contains(order[index]))
+          weight += profile.GetEdgeCount(order[index - 1], order[index]);
+      return weight;
+    }
+
+    return Weight(candidate) > Weight(selectionOrder) ? candidate : null;
+  }
+
+  private static IReadOnlyList<IrBasicBlock>? Plan(
+      IrFunction function, IEnumerable<IrProfileEdgeCount> edgeCounts) {
     // Error handlers transfer control along edges the CFG cannot represent and inline asm may jump to
     // BASIC labels by name. A weighted placement computed from that visible graph would therefore be
     // a confident answer to an incomplete question; match IrPassManager and decline the whole body.
     if (function.HasErrorHandler || function.HasInlineAsm || function.Entry is null || function.Blocks.Count < 2)
-      return 0;
+      return null;
 
     var weights = CollectEdgeWeights(function, edgeCounts);
     if (weights.Count == 0)
-      return 0;
+      return null;
 
     var dominators = IrDominators.Build(function)!;
     var reachable = new HashSet<IrBasicBlock>(dominators.ReversePostorder, ReferenceEqualityComparer.Instance);
     if (reachable.Count < 2 || !weights.Keys.Any(edge => reachable.Contains(edge.Source)))
-      return 0;
+      return null;
 
     var original = function.Blocks.ToArray();
     var originalIndex = new Dictionary<IrBasicBlock, int>(ReferenceEqualityComparer.Instance);
@@ -108,14 +160,19 @@ public static class ProfileGuidedCodeLayout {
       if (!reachable.Contains(block))
         order.Add(block);
 
-    var changes = 0;
-    for (var i = 0; i < original.Length; ++i)
-      if (!ReferenceEquals(original[i], order[i]))
-        ++changes;
-    if (changes == 0)
+    return order;
+  }
+
+  private static int ApplyOrder(IrFunction function, IReadOnlyList<IrBasicBlock>? order) {
+    if (order is null)
       return 0;
 
-    function.ReorderBlocks(order);
+    var changes = 0;
+    for (var i = 0; i < order.Count; ++i)
+      if (!ReferenceEquals(function.Blocks[i], order[i]))
+        ++changes;
+    if (changes != 0)
+      function.ReorderBlocks(order);
     return changes;
   }
 

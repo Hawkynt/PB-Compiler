@@ -54,7 +54,21 @@ public static class InlineAsmScheduler {
   /// so applying it never changes semantics. Shared by the inline-asm scheduler and the assembler-level
   /// post-codegen scheduler (which sees the fully unrolled / inlined / const-folded instruction stream).
   /// </summary>
-  public static int[]? ScheduleByDependency(int count, System.Func<int, int, bool> conflicts, System.Func<int, bool> touchesMemory) {
+  public static int[]? ScheduleByDependency(int count, System.Func<int, int, bool> conflicts,
+      System.Func<int, bool> touchesMemory) => ScheduleByDependencyCore(count, conflicts, touchesMemory, null, null, null);
+
+  /// <summary>O0175: the same dependency graph, with target-specific scheduling costs.</summary>
+  internal static int[]? ScheduleByDependency(int count, Func<int, int, bool> conflicts,
+      Func<int, InstructionScheduleCost> cost) => ScheduleByDependencyCore(count, conflicts, null, cost, null, null);
+
+  /// <summary>O0176: optional ready-node priority (lower is better) and notification when a node issues.</summary>
+  internal static int[]? ScheduleByDependency(int count, Func<int, int, bool> conflicts,
+      Func<int, bool> touchesMemory, Func<int, int>? priority, Action<int>? issued)
+    => ScheduleByDependencyCore(count, conflicts, touchesMemory, null, priority, issued);
+
+  private static int[]? ScheduleByDependencyCore(int count, Func<int, int, bool> conflicts,
+      Func<int, bool>? touchesMemory, Func<int, InstructionScheduleCost>? cost,
+      Func<int, int>? priority, Action<int>? issued) {
     if (count < 3)
       return null;
 
@@ -69,33 +83,114 @@ public static class InlineAsmScheduler {
           ++indeg[j];
         }
 
-    // list schedule: among ready instructions prefer the same class (memory vs ALU) as the last
-    // emitted to cluster the ports, breaking ties by original order (stable -> minimal disturbance)
-    var order = new List<int>(count);
     var ready = new List<int>();
     for (var i = 0; i < count; ++i)
       if (indeg[i] == 0)
         ready.Add(i);
+    var order = cost is null
+      ? ScheduleLegacy(after, indeg, ready, touchesMemory!, priority, issued)
+      : ScheduleCosted(after, indeg, ready, cost);
+    for (var i = 0; i < count; ++i)
+      if (order[i] != i)
+        return [.. order];
+    return null;
+  }
+
+  private static List<int> ScheduleLegacy(List<int>[] after, int[] indeg, List<int> ready,
+      Func<int, bool> touchesMemory, Func<int, int>? priority, Action<int>? issued) {
+    // Preserve the historical same-class preference for callers without a SPEED cost model.
+    var order = new List<int>(after.Length);
     var lastTouchedMemory = true;   // prefer issuing memory (loads) first to hide their latency, then ALU
     while (ready.Count > 0) {
       var pick = -1;
-      foreach (var c in ready)
-        if (pick < 0
+      var bestPriority = int.MaxValue;
+      foreach (var c in ready) {
+        var rank = priority?.Invoke(c) ?? 0;
+        if (pick >= 0 && rank > bestPriority)
+          continue;
+        if (pick < 0 || rank < bestPriority
             || (touchesMemory(c) == lastTouchedMemory && touchesMemory(pick) != lastTouchedMemory)
-            || (touchesMemory(c) == touchesMemory(pick) && c < pick))
+            || (touchesMemory(c) == touchesMemory(pick) && c < pick)) {
           pick = c;
+          bestPriority = rank;
+        }
+      }
       ready.Remove(pick);
       order.Add(pick);
+      issued?.Invoke(pick);
       lastTouchedMemory = touchesMemory(pick);
       foreach (var k in after[pick])
         if (--indeg[k] == 0)
           ready.Add(k);
     }
 
-    for (var i = 0; i < count; ++i)
-      if (order[i] != i)
-        return [.. order];
-    return null;
+    return order;
+  }
+
+  private static List<int> ScheduleCosted(List<int>[] after, int[] indeg, List<int> ready,
+      Func<int, InstructionScheduleCost> cost) {
+    var count = after.Length;
+    var costs = new InstructionScheduleCost[count];
+    var depth = new long[count];
+    // Edges only point forward in the original order, so one reverse walk computes longest paths.
+    for (var i = count - 1; i >= 0; --i) {
+      costs[i] = cost(i);
+      foreach (var successor in after[i])
+        depth[i] = Math.Max(depth[i], depth[successor]);
+      depth[i] += costs[i].Latency;
+    }
+
+    var order = new List<int>(count);
+    var earliest = new long[count];
+    var portReady = new long[5];
+    long cycle = 0, addressReady = 0;
+    while (ready.Count > 0) {
+      var pick = -1;
+      var pickPort = -1;
+      var pickCycle = long.MaxValue;
+      foreach (var candidate in ready) {
+        var candidateCost = costs[candidate];
+        var start = Math.Max(cycle, earliest[candidate]);
+        if (candidateCost.AddressCycles != 0)
+          start = Math.Max(start, addressReady);
+        var (port, issue) = EarliestPort(candidateCost.Ports, portReady, start);
+        if (issue > pickCycle || (issue == pickCycle && pick >= 0
+            && (depth[candidate] < depth[pick] || (depth[candidate] == depth[pick] && candidate > pick))))
+          continue;
+        (pick, pickPort, pickCycle) = (candidate, port, issue);
+      }
+
+      ready.Remove(pick);
+      order.Add(pick);
+      cycle = pickCycle;
+      var selected = costs[pick];
+      portReady[pickPort] = cycle + selected.Occupancy;
+      if (selected.AddressCycles != 0)
+        addressReady = cycle + selected.AddressCycles;
+      foreach (var successor in after[pick]) {
+        earliest[successor] = Math.Max(earliest[successor], cycle + selected.Latency);
+        if (--indeg[successor] == 0)
+          ready.Add(successor);
+      }
+    }
+    return order;
+  }
+
+  private static (int Port, long Issue) EarliestPort(int mask, long[] portReady, long start) {
+    var port = -1;
+    var issue = long.MaxValue;
+    // Prefer the secondary integer port on a tie: the primary is also needed by
+    // restricted operations (Pentium memory work, multiply). Fixed-port classes
+    // have only one candidate, so the preference cannot affect them.
+    for (var i = portReady.Length - 1; i >= 0; --i) {
+      if ((mask & (1 << i)) == 0)
+        continue;
+      var candidate = Math.Max(start, portReady[i]);
+      if (candidate >= issue)
+        continue;
+      (port, issue) = (i, candidate);
+    }
+    return (port, issue);
   }
 
   private static bool Conflicts(Instr a, Instr b) {
