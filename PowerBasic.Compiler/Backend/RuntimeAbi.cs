@@ -202,6 +202,9 @@ internal static class RuntimeAbi {
     [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
      new(ArgKind.Word, Reg.SI), new(ArgKind.Word, Reg.CX)], _callerSaved);
 
+  private static Routine InterleavedKernel(string label) => new(label,
+    [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.Word, Reg.CX)], _callerSaved);
+
   private static Routine PackedKernel(string label) => new(label,
     [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
      new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX)],
@@ -485,6 +488,19 @@ internal static class RuntimeAbi {
     ["rt_packed8_subsat_signed"] = SaturatingKernel("rt_packed8_subsat_signed"),
     ["rt_packed16_sum"] = new("rt_packed16_sum",
       [new(ArgKind.NearPointer, Reg.BX), new(ArgKind.Word, Reg.CX)], _callerSaved, Result: Reg.AX),
+    ["rt_interleaved8_invert2"] = InterleavedKernel("rt_interleaved8_invert2"),
+    ["rt_interleaved8_invert3"] = InterleavedKernel("rt_interleaved8_invert3"),
+    ["rt_interleaved8_invert4"] = InterleavedKernel("rt_interleaved8_invert4"),
+    ["rt_interleaved8_pair0_add"] = InterleavedKernel("rt_interleaved8_pair0_add"),
+    ["rt_interleaved8_pair0_sub"] = InterleavedKernel("rt_interleaved8_pair0_sub"),
+    ["rt_interleaved8_pair0_and"] = InterleavedKernel("rt_interleaved8_pair0_and"),
+    ["rt_interleaved8_pair0_or"] = InterleavedKernel("rt_interleaved8_pair0_or"),
+    ["rt_interleaved8_pair0_xor"] = InterleavedKernel("rt_interleaved8_pair0_xor"),
+    ["rt_interleaved8_pair1_add"] = InterleavedKernel("rt_interleaved8_pair1_add"),
+    ["rt_interleaved8_pair1_sub"] = InterleavedKernel("rt_interleaved8_pair1_sub"),
+    ["rt_interleaved8_pair1_and"] = InterleavedKernel("rt_interleaved8_pair1_and"),
+    ["rt_interleaved8_pair1_or"] = InterleavedKernel("rt_interleaved8_pair1_or"),
+    ["rt_interleaved8_pair1_xor"] = InterleavedKernel("rt_interleaved8_pair1_xor"),
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
     ["rt_packed16_and"] = PackedKernel("rt_packed16_and"),

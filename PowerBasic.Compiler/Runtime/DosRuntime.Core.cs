@@ -281,6 +281,7 @@ public sealed partial class DosRuntime {
     ("subsat_unsigned", asm => this.EmitSaturatingPack(asm, "rt_packed8_subsat_unsigned", false, 1, 0xD8, true)),
     ("addsat_signed", asm => this.EmitSaturatingPack(asm, "rt_packed8_addsat_signed", true, 1, 0xEC)),
     ("subsat_signed", asm => this.EmitSaturatingPack(asm, "rt_packed8_subsat_signed", true, 1, 0xE8, true)),
+    ("interleaved8", this.EmitInterleaved8),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),
     ("strviews", this.EmitStringViewProcedures),
