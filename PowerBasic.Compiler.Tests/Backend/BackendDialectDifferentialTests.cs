@@ -48,10 +48,18 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routed.BackendRoutedNames, Does.Contain("main"), "the back end declined the portable core");
     });
 
+    var plain = new CodeGenerator(Bind(dialect)) { Optimize = false };
+    var plainImage = plain.EmitExecutable();
+    Assert.That(plain.Errors, Is.Empty, "unoptimized: " + string.Join("; ", plain.Errors));
+    Assert.That(plain.BackendRoutedNames, Does.Contain("main"));
+
+    var plainRun = Cpu8086.Run(plainImage);
     var routedRun = Cpu8086.Run(routedImage);
     Assert.Multiple(() => {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
+      Assert.That(plainRun.ExitCode, Is.Zero);
+      Assert.That(routedRun.Output, Is.EqualTo(plainRun.Output));
     });
   }
 
@@ -80,6 +88,79 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(baselineRun.Output.Trim(), Is.EqualTo("42"));
       Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
     });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenPortableArrayFill_WhenOptimizedAndFaithful_ThenBothPrintTheCompleteSum(Dialect dialect) {
+    const string source = """
+      10 DIM A%(7)
+      20 FOR I% = 0 TO 3
+      30 A%(I%) = I% + 1
+      40 A%(7 - I%) = 8 - I%
+      50 NEXT I%
+      60 S% = 0
+      70 FOR I% = 0 TO 7
+      80 S% = S% + A%(I%)
+      90 NEXT I%
+      100 PRINT S%
+      110 END
+      """;
+    string? faithful = null;
+    foreach (var optimize in new[] { false, true }) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      Assert.That(run.Output.Trim(), Is.EqualTo("36"));
+      if (optimize)
+        Assert.That(run.Output, Is.EqualTo(faithful), "byte-identical console output");
+      else
+        faithful = run.Output;
+    }
+  }
+
+  [TestCase("DIM")]
+  [TestCase("REDIM")]
+  public void Run_GivenStridedAndPartialFills_WhenOptimizedAndFaithful_ThenBothPreserveZeros(string declaration) {
+    var source = $"""
+      {declaration} a%(0 TO 7)
+      FOR i% = 0 TO 6 STEP 2
+        a%(i%) = i% + 1
+        a%(i% + 1) = i% + 2
+      NEXT i%
+      DIM s%
+      FOR i% = 0 TO 7
+        s% = s% + a%(i%)
+      NEXT i%
+      PRINT s%
+      {declaration} b%(0 TO 7)
+      FOR i% = 0 TO 6 STEP 2
+        b%(i%) = 9
+      NEXT i%
+      PRINT b%(7)
+      END
+      """;
+    string? faithful = null;
+    foreach (var optimize in new[] { false, true }) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36),
+        Dialect.Pb36);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      Assert.That(run.Output.Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(new[] { "36", "0" }));
+      if (optimize)
+        Assert.That(run.Output, Is.EqualTo(faithful));
+      else
+        faithful = run.Output;
+    }
   }
 
   // The common BASIC surface keeps this regression independent of dialect-specific declarations.
