@@ -1,0 +1,2 @@
+# O0290: both direct optimizer modes must match the genuine oracle.
+modes: off on
