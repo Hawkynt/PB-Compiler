@@ -131,14 +131,93 @@ public sealed class FlatTargetIdiomTests {
   }
 
   [Test]
-  public void Run_GivenChainOn6502_ThenErrorIsTrappable() {
+  public void Run_GivenMissingChainTargetOn6502_ThenFileErrorIsTrappable() {
     const string source = """
       ON ERROR RESUME NEXT
       CHAIN "NEXT.PRG"
       PRINT ERR
       ON ERROR GOTO 0
       """;
-    Assert.That(Lines(FlatTargets.Run("6502", source)), Is.EqualTo(" 5"));
+    Assert.That(Lines(FlatTargets.Run("6502", source)), Is.EqualTo(" 53"));
+  }
+
+  [Test]
+  public void Run_GivenC64ChainToSelf_ThenCommonSurvivesAndStackReturnsToBasic() {
+    const string source = """
+      COMMON stage%, count&, greeting$
+      IF stage% = 0 THEN
+        stage% = 1
+        count& = 123456
+        greeting$ = "hello"
+        CHAIN "PROG.PRG"
+        PRINT "unreachable"
+      END IF
+      PRINT stage%; count&; greeting$
+      """;
+    var image = CompileC64(source);
+    var disk = new Dictionary<string, List<byte>> { ["PROG.PRG"] = [.. image] };
+    var result = Cpu6502.RunC64Program(image, disk: disk);
+    Assert.Multiple(() => {
+      Assert.That(result.Returned, Is.True);
+      Assert.That(result.StackPointer, Is.EqualTo(0xFF));
+      Assert.That(Lines(result.Output), Is.EqualTo(" 1  123456 hello"));
+      Assert.That(disk.ContainsKey("PBCHAIN.$$"), Is.False);
+    });
+  }
+
+  [Test]
+  public void Run_GivenC64Run_ThenTheNewProgramReplacesTheCaller() {
+    var parent = CompileC64("""
+      PRINT "parent"
+      RUN "NEXT.PRG"
+      PRINT "unreachable"
+      """);
+    var child = CompileC64("PRINT \"child\"");
+    var disk = new Dictionary<string, List<byte>> { ["NEXT.PRG"] = [.. child] };
+    var result = Cpu6502.RunC64Program(parent, disk: disk);
+    Assert.Multiple(() => {
+      Assert.That(result.Returned, Is.True);
+      Assert.That(result.StackPointer, Is.EqualTo(0xFF));
+      Assert.That(Lines(result.Output), Is.EqualTo("parent\nchild"));
+      Assert.That(disk.ContainsKey("PBCHAIN.$$"), Is.False);
+    });
+  }
+
+  [TestCase(false, 5)]
+  [TestCase(true, 7)]
+  public void Run_GivenInvalidC64ChainImage_ThenCallerCanTrapTheError(bool oversized, int error) {
+    var parent = CompileC64("""
+      ON ERROR RESUME NEXT
+      CHAIN "NEXT.PRG"
+      PRINT ERR
+      PRINT "still running"
+      ON ERROR GOTO 0
+      """);
+    var child = CompileC64("PRINT \"unreachable\"");
+    if (oversized)
+      Array.Resize(ref child, 0xC000 - 0x0801 + 3);
+    else
+      child[0] = 0;
+    var disk = new Dictionary<string, List<byte>> { ["NEXT.PRG"] = [.. child] };
+    var result = Cpu6502.RunC64Program(parent, disk: disk);
+    Assert.Multiple(() => {
+      Assert.That(result.Returned, Is.True);
+      Assert.That(Lines(result.Output), Is.EqualTo($" {error}\nstill running"));
+    });
+  }
+
+  private static byte[] CompileC64(string source) {
+    var work = Directory.CreateTempSubdirectory("pbc-chain-c64-");
+    try {
+      var path = Path.Combine(work.FullName, "PROG.BAS");
+      File.WriteAllText(path, source);
+      var stderr = new StringWriter();
+      Assert.That(Driver.Run(["--dialect", "pb36", "--platform", "6502", path], TextWriter.Null, stderr),
+        Is.Zero, stderr.ToString());
+      return File.ReadAllBytes(Path.ChangeExtension(path, ".PRG"));
+    } finally {
+      work.Delete(recursive: true);
+    }
   }
 
   [TestCase("x86-32")]
