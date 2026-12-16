@@ -157,6 +157,7 @@ public enum LanguageFeature {
   // here, BASICA included, until that was checked.
   EquateStatement,
   IterateStatement,
+  LabeledLoopTransfers,
   ArraySortScan,
   BitStatements,
   /// <summary>The REPLACE ... WITH ... IN statement. BC answers it "Equal sign missing", reading REPLACE as a variable.</summary>
@@ -337,6 +338,7 @@ public static class DialectFacts {
     [LanguageFeature.PublicStorage] = (Dialect.Tb10, "PUBLIC storage declarations"),
     [LanguageFeature.EquateStatement] = (Dialect.Tb10, "the equate statement ('%name = value')"),
     [LanguageFeature.IterateStatement] = (Dialect.Tb10, "ITERATE"),
+    [LanguageFeature.LabeledLoopTransfers] = (Dialect.Pb36, "labeled ITERATE / EXIT"),
     [LanguageFeature.ArraySortScan] = (Dialect.Tb10, "the ARRAY SORT / ARRAY SCAN statements"),
     [LanguageFeature.BitStatements] = (Dialect.Tb10, "the BIT SET / BIT RESET / BIT TOGGLE statements"),
     [LanguageFeature.ByValParameter] = (Dialect.Tb10, "a BYVAL parameter in a procedure definition"),
