@@ -5,8 +5,8 @@ namespace PowerBasic.Compiler.Ir;
 public sealed partial class IrLowering {
 
   private sealed record IndexedEventTraps(string Kind, int Count, Dictionary<string, int> Targets,
-    IrValue Target, IrValue Mode, IrValue Pending, IrValue Depth, IrValue Scan, IrValue? Observed,
-    bool ImplicitIndex);
+    IrValue Target, IrValue Mode, IrValue Pending, IrValue? Depth, IrValue? Scan, IrValue? Observed,
+    bool ImplicitIndex, IrValue? Active = null);
 
   private IndexedEventTraps? _keyTraps;
   private IndexedEventTraps? _comTraps;
@@ -33,13 +33,16 @@ public sealed partial class IrLowering {
 
     var prefix = kind.ToLowerInvariant();
     return new IndexedEventTraps(prefix, count, targets,
-      this.NewEventArray(prefix + ".target", count), this.NewEventArray(prefix + ".mode", count),
-      this.NewEventArray(prefix + ".pending", count), this.NewEventArray(prefix + ".depth", count),
+      this.NewEventArray(prefix + ".target", count, shared: true), this.NewEventArray(prefix + ".mode", count, shared: true),
+      this.NewEventArray(prefix + ".pending", count, shared: true), this.NewEventArray(prefix + ".depth", count),
       this.NewEventSlot(IrType.I32, prefix + ".scan", IrBuilder.ConstI32(1)),
-      observeLevel ? this.NewEventArray(prefix + ".observed", count) : null, implicitIndex);
+      observeLevel ? this.NewEventArray(prefix + ".observed", count, shared: true) : null, implicitIndex,
+      this._isModuleEventDispatcher ? this.NewEventArray(prefix + ".active", count, shared: true) : null);
   }
 
-  private IrValue NewEventArray(string name, int count) {
+  private IrValue NewEventArray(string name, int count, bool shared = false) {
+    if (shared && this._isModuleEventDispatcher)
+      return this._module!.AddGlobal(new IrGlobalVariable(".event." + name, IrType.I32) { Count = count + 1 });
     var array = this._entry.InsertAt(this._entryAllocaCount++,
       new IrAlloca(IrType.I32) { Count = count + 1, Name = name });
     this._b.Call(IrType.Void, this.RuntimeFn("llvm.memset.p0.i32", IrType.Void, IrType.Ptr, IrType.I8,
@@ -131,9 +134,9 @@ public sealed partial class IrLowering {
     if (traps is null)
       return;
     for (var k = 1; k <= traps.Count; ++k) {
-      var cell = this.EventCell(traps.Depth, IrBuilder.ConstI32(k));
-      var depth = this._b.Load(IrType.I32, cell);
-      this._b.Store(this._b.Select(this._b.Cmp(IrCmpPred.Eq, depth, sp), IrBuilder.ConstI32(0), depth), cell);
+      var key = IrBuilder.ConstI32(k);
+      var cell = this.EventCell(traps.Depth!, key);
+      this.ReleaseTrapDepth(cell, traps.Active is { } active ? this.EventCell(active, key) : null, sp);
     }
   }
 
@@ -145,24 +148,26 @@ public sealed partial class IrLowering {
     var advance = this.NewBlock(traps.Kind + ".advance");
     var dispatch = this.NewBlock(traps.Kind + ".dispatch");
     var next = this.NewBlock(traps.Kind + ".next");
-    this._b.Store(IrBuilder.ConstI32(1), traps.Scan);
+    this._b.Store(IrBuilder.ConstI32(1), traps.Scan!);
     this._b.Br(scan);
     this._b.Position(scan);
-    var key = this._b.Load(IrType.I32, traps.Scan);
+    var key = this._b.Load(IrType.I32, traps.Scan!);
     this._b.CondBr(this._b.Cmp(IrCmpPred.Ule, key, IrBuilder.ConstI32(traps.Count)), inspect, next);
     this._b.Position(inspect);
     var armed = this._b.Cmp(IrCmpPred.Eq, this.ReadEventCell(traps.Mode, key), IrBuilder.ConstI32(_EVENT_ON));
     var pending = this._b.Cmp(IrCmpPred.Ne, this.ReadEventCell(traps.Pending, key), IrBuilder.ConstI32(0));
-    var idle = this._b.Cmp(IrCmpPred.Eq, this.ReadEventCell(traps.Depth, key), IrBuilder.ConstI32(0));
+    var idle = this._b.Cmp(IrCmpPred.Eq, this.ReadEventCell(traps.Active ?? traps.Depth!, key), IrBuilder.ConstI32(0));
     this._b.CondBr(this._b.And(this._b.And(armed, pending), idle), dispatch, advance);
     this._b.Position(advance);
-    this._b.Store(this._b.Add(key, IrBuilder.ConstI32(1)), traps.Scan);
+    this._b.Store(this._b.Add(key, IrBuilder.ConstI32(1)), traps.Scan!);
     this._b.Br(scan);
     this._b.Position(dispatch);
     this._b.Store(IrBuilder.ConstI32(0), this.EventCell(traps.Pending, key));
     var sp = this._b.Load(IrType.I32, this._gosubSp!);
     this.RaiseWhen(this._b.Cmp(IrCmpPred.Sge, sp, IrBuilder.ConstI32(GosubStackDepth)), 28, traps.Kind + ".stack");
-    this._b.Store(this._b.Add(sp, IrBuilder.ConstI32(1)), this.EventCell(traps.Depth, key));
+    this._b.Store(this._b.Add(sp, IrBuilder.ConstI32(1)), this.EventCell(traps.Depth!, key));
+    if (traps.Active is { } active)
+      this._b.Store(IrBuilder.ConstI32(1), this.EventCell(active, key));
     var id = ++this._gosubSeq;
     var selection = this._b.Switch(this.ReadEventCell(traps.Target, key), next);
     foreach (var (label, value) in traps.Targets)

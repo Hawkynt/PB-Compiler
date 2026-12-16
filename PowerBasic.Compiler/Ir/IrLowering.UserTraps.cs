@@ -15,7 +15,7 @@ public sealed partial class IrLowering {
   }
 
   private void ControlUserTrap(EventControlStmt control) {
-    if (this._userTraps is not { } traps)
+    if ((this._userTraps ?? this.ModuleIndexedControl("uevent", 1, implicitIndex: true)) is not { } traps)
       return;
     if (control.Mode == "OFF")
       this.TakeUserSignal();

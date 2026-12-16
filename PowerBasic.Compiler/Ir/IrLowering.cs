@@ -188,9 +188,23 @@ public sealed partial class IrLowering {
       escapes.Add(symbol);
     var main = new IrFunction("main", IrType.Void);
     module.AddFunction(main);
+    IrFunction? moduleEventDispatcher = null;
+    // A module handler needs a callable entry when another BASIC procedure is executing.
+    // The two entries share module storage, not their temporary frame or GOSUB return stack.
+    if (hirProcedures.Any(f => f.Procedure is { IsExternal: false })
+        && HasModuleEventRegistrations(model, hir.EntryPoint.Body)) {
+      escapes.UnionWith(model.ModuleVariables.Values);
+      moduleEventDispatcher = module.AddFunction(new IrFunction(".event.dispatch", IrType.Void,
+        [new IrArgument(IrType.I16, 0, "poll.only")]) { NoInline = true });
+      var entry = new IrBuilder(main.CreateBlock("entry"));
+      entry.Call(IrType.Void, moduleEventDispatcher, IrBuilder.ConstInt(IrType.I16, 0));
+      entry.Ret();
+    }
     try {
-      new IrLowering(model, procMap, module, shared, escapes, unreachableDeferred)
-        .LowerBodyInto(main, hir.EntryPoint.Body, null);
+      new IrLowering(model, procMap, module, shared, escapes, unreachableDeferred) {
+        _moduleEventDispatcher = moduleEventDispatcher,
+        _isModuleEventDispatcher = moduleEventDispatcher is not null,
+      }.LowerBodyInto(moduleEventDispatcher ?? main, hir.EntryPoint.Body, null);
     } catch (IrLoweringException e) {
       declinedBecause = e.Message;
       return null;
@@ -203,7 +217,9 @@ public sealed partial class IrLowering {
       if (proc.IsExternal)
         continue;                                      // no body to lower, and that is the point
       try {
-        new IrLowering(model, procMap, module, shared, escapes).LowerProcedure(hirFunction, irfn);
+        new IrLowering(model, procMap, module, shared, escapes) {
+          _moduleEventDispatcher = moduleEventDispatcher,
+        }.LowerProcedure(hirFunction, irfn);
       } catch (IrLoweringException e) {
         irfn.ClearBody();                              // leave it a declaration; callers can still call it
         // ...and SAY SO. A cleared body leaves no trace in Functions' defined half, so a census over
@@ -482,6 +498,8 @@ public sealed partial class IrLowering {
     // into the COMMON cells before the first statement runs. The direct emitter writes this at the
     // head of its module body too, but only on the path where it owns that body - so a routed main
     // that did not carry it would start every chained-to pass with the values it was handed missing.
+    if (this._isModuleEventDispatcher)
+      this.EmitModuleEventEntry();
     this.LowerChainCommonLoad();
 
     this.LowerHirStatements(body);
@@ -2091,13 +2109,13 @@ public sealed partial class IrLowering {
         this.RegisterIndexedTrap(this._keyTraps, key);
         break;
       case EventControlStmt { EventKind: "KEY", Index: not null } keyControl:
-        this.ControlIndexedTrap(this._keyTraps, keyControl, allowAll: true);
+        this.ControlIndexedTrap(this._keyTraps ?? this.ModuleIndexedControl("key", 14), keyControl, allowAll: true);
         break;
       case OnEventStmt { EventKind: "COM", Index: not null } com:
         this.RegisterIndexedTrap(this._comTraps, com);
         break;
       case EventControlStmt { EventKind: "COM", Index: not null } comControl:
-        this.ControlIndexedTrap(this._comTraps, comControl, allowAll: false);
+        this.ControlIndexedTrap(this._comTraps ?? this.ModuleIndexedControl("com", 2), comControl, allowAll: false);
         break;
       case OnEventStmt { EventKind: "UEVENT", Index: null } user:
         this.RegisterUserTrap(user);
@@ -2109,13 +2127,13 @@ public sealed partial class IrLowering {
         this.RegisterIndexedTrap(this._penTraps, pen);
         break;
       case EventControlStmt { EventKind: "PEN", Index: null } penControl:
-        this.ControlIndexedTrap(this._penTraps, penControl, allowAll: false);
+        this.ControlIndexedTrap(this._penTraps ?? this.ModuleIndexedControl("pen", 1, implicitIndex: true), penControl, allowAll: false);
         break;
       case OnEventStmt { EventKind: "STRIG", Index: not null } strig:
         this.RegisterIndexedTrap(this._strigTraps, strig);
         break;
       case EventControlStmt { EventKind: "STRIG", Index: not null } strigControl:
-        this.ControlIndexedTrap(this._strigTraps, strigControl, allowAll: false);
+        this.ControlIndexedTrap(this._strigTraps ?? this.ModuleIndexedControl("strig", 4), strigControl, allowAll: false);
         break;
       // Other event sources still have no acquisition implementation; the binder warns.
       case OnEventStmt or EventControlStmt:
@@ -3911,6 +3929,7 @@ public sealed partial class IrLowering {
       throw new IrLoweringException("RETURN without a matching GOSUB");
     if (r.Target is { } label) {                       // RETURN <label>: pop the id, jump to the explicit label
       var sp = this._b.Load(IrType.I32, this._gosubSp);
+      this.CheckCrossProcedureEventReturn(sp);
       this.ReleaseEventTrap(sp);
       this._b.Store(this._b.Sub(sp, new IrConstantInt(IrType.I32, 1)), this._gosubSp);
       if (!this._labels.TryGetValue(label, out var target))
@@ -4089,7 +4108,7 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private void LowerEnd(Expression? exitCode) {
-    if (this._isMain && exitCode is null) {
+    if (this._isMain && !this._isModuleEventDispatcher && exitCode is null) {
       this.ReturnFromFunction();
       return;
     }

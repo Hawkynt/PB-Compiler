@@ -101,7 +101,8 @@ interpreter (M13, M14).
 - **S4** Event trapping ([specification](docs/EVENT-TRAPPING.md)): body-local
   `ON TIMER`, predefined DOS `ON KEY`, BIOS receive-ready `ON COM`, and near-call
   `ON UEVENT`, BIOS `ON PEN` and `ON STRIG` dispatch; `$EVENT ON/OFF` controls polling within a body.
-  Cross-procedure delivery, custom keys, buffered serial I/O and other sources remain open.
+  Module-level handlers can run at procedure boundaries; nonlocal RETURN-to-label unwinding,
+  procedure-owned registration lifetimes, custom keys, buffered serial I/O and PLAY remain open.
 - **S5** Chaining & overlays: `CHAIN`, `RUN`, `SHELL`, `ENVIRON`.
 
 ### Could
