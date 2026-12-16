@@ -230,6 +230,18 @@ Useful options: `-O <file>` (output name), `-I <dir>` (`$INCLUDE` search path),
 (bounds/numeric/overflow/stack), and `-OZF` (`$OPTIMIZE SPEED`). The full list is
 `pbc --help`, shown [at the top of this page](#pb-compiler).
 
+For DOS sample-guided layout, build a baseline and its separate sampling launcher:
+
+```bash
+pbc --optimize --sample-map APP.SMP --sample-launcher TRAIN.EXE APP.BAS -o APP.EXE
+# Run TRAIN.EXE under DOS with the desired workload; it writes APP.SMP.
+pbc --optimize --sample-use APP.SMP APP.BAS -o APP.EXE
+```
+
+Keep the baseline and launcher in the same DOS directory during training. Use the same
+source and build options for the final link; mismatched baseline fingerprints are rejected.
+See [O0405](docs/optimizations/O0405-sample-based-reordering.md) for capture formats and limits.
+
 ## 🚀 Quick start
 
 ```bash

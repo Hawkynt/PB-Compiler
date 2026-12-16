@@ -142,7 +142,18 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this.ValidateRegisterConventions();
     if (this.Errors.Count > 0)
       return [];
-    var autoCom = !emitCom && this.ChoosesComContainer();
+    var sampleLink = this.UsesDosSampleLink;
+    if (sampleLink && (emitCom || model.MetaStatements.Any(m => m.Command == "COMPILE"
+        && m.Arguments is [{ } target, ..] && (target.Text.Equals("COM", StringComparison.OrdinalIgnoreCase)
+          || target.Text.Equals("CHAIN", StringComparison.OrdinalIgnoreCase))))) {
+      this.Errors.Add(new(default, "sample profiles require DOS MZ executable output"));
+      return [];
+    }
+    if (sampleLink && (this.PostLinkProfile is not null || this.CapturePostLinkSamples && this.PostLinkSamples is not null)) {
+      this.Errors.Add(new(default, "sample capture and other post-link profiles are mutually exclusive"));
+      return [];
+    }
+    var autoCom = !sampleLink && !emitCom && this.ChoosesComContainer();
     emitCom |= autoCom;
 
     // BASICA/GW dead interpreter text, decided before anything rewrites the body: which
@@ -211,7 +222,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // the peephole (staging coalesce, CMP->TEST). Gated on the optimizer flags, not the dialect (the
     // optimizer is dialect-agnostic; SPEED merely defaults on for pb36) - resolved above, before the
     // back end could be asked anything.
-    var standalone = this.Optimize && !this._allowExternalCalls && !this._isUnit;
+    var standalone = this.Optimize && !this._allowExternalCalls && !this._isUnit && !sampleLink;
     asm.EnableSchedule = standalone && this.OptimizeSpeed;
     asm.EncodingCost = standalone && (this.OptimizeSpeed || this.OptimizeSize) ? this.Cost : null;
     asm.EnablePeephole = standalone && !asm.EnableSchedule;
@@ -231,7 +242,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // the short encoding whenever the displacement fits, forward branches included. Always
     // emitting near for a forward branch is therefore a deviation FROM the oracle, not fidelity
     // to it. Units and external-call modules keep the near forms (their targets are relocated).
-    asm.EnableJumpRelaxation = !this._allowExternalCalls && !this._isUnit;
+    asm.EnableJumpRelaxation = !this._allowExternalCalls && !this._isUnit && !sampleLink;
     // The near conditional jump (0F 8x) is 80386. Without this the assembler had no idea what it
     // was building for and emitted it regardless, which is fine for anything relaxation could pull
     // back into a byte and an invalid instruction for anything it could not.
@@ -244,7 +255,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     var userMain = asm.DefineLabel("user_main");
     this._scratch = asm.DefineLabel("cg_scratch");
 
-    this._rt.EnableBss = this.Optimize && !this._allowExternalCalls && !this._isUnit;
+    this._rt.EnableBss = this.Optimize && !this._allowExternalCalls && !this._isUnit && !sampleLink;
     this._rt.EnableUmb = this.Optimize && !this._allowExternalCalls && !this._isUnit;   // C6: HUGE-array heap prefers upper memory
     this._rt.EnableFastVideo = model.FastVideo;   // R1: $OPTION VIDEO direct-video console PRINT
     this._rt.ResizeComBlock = emitCom;
@@ -368,7 +379,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       DosRuntime.BindComParagraphs(asm, 0x1000 + heapParagraphs);   // the whole 64 KiB segment, then the heaps
 
     RelocatableImage? comImage = null;
-    var image = this._allowExternalCalls && !this._closedLto
+    var image = (this._allowExternalCalls && !this._closedLto) || sampleLink
       ? this.LinkImage(units, libraries, omfLibraries)
       : emitCom
         ? (comImage = asm.ToRelocatable()).Image
@@ -410,7 +421,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       // conventional memory for SHELL/EXEC and DOS 48h allocations (HUGE arrays)
       MaxExtraParagraphs = extraParagraphs,
     };
-    writer.AddRelocations(this._allowExternalCalls && !this._closedLto ? this._linkedSegmentSites : asm.SegmentRelocations);
+    writer.AddRelocations((this._allowExternalCalls && !this._closedLto) || sampleLink ? this._linkedSegmentSites : asm.SegmentRelocations);
     return writer.ToArray();
   }
 

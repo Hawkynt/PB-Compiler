@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — final-address block attribution, sampled block weights, edge-flow inference and relink consumption implemented; DOS sampler/CLI producer remains |
+| **Status** | ✅ Implemented — native DOS sampling, capture ingestion, global edge-flow refinement and post-link relinking |
 | **Stage** | Post-link |
-| **Source** | `Emit/PostLinkLayout.cs` (`PostLinkSampleAttribution`, `PostLinkProfile`, `PostLinkLayoutPlanner`) |
+| **Source** | `Emit/PostLinkLayout.cs`, `Emit/PostLinkFlowInference.cs`, `Emit/DosSampleCapture.cs`, `Emit/DosSampleLauncher.cs`, `pbc/Driver.cs` |
+| **Verified by** | `PostLinkLayoutTests`, `PostLinkFlowInferenceTests`, `DosSampleLauncherTests`, `DosSampleRunnerTests`, `SampleProfileTests` |
 | **Related** | [O0276](O0276-post-link-optimization.md), [O0268](O0268-profile-collection.md), [O0404](O0404-stale-profile-matching.md) |
 
 ## The idea
@@ -17,10 +18,9 @@ Two advantages over instrumentation: no instrumentation bias (the counters
 themselves change the layout and the timing they measure), and the profile
 describes the binary that ships.
 
-On DOS the eventual producer is concrete: hook `INT 08h` or reprogram the PIT,
-record CS:IP into a buffer, write it out at exit. This entry now implements the
-post-link half of that contract; target-runtime collection remains in the
-profile-generation infrastructure rather than inside the linker.
+On DOS the separate launcher hooks `INT 08h`, records the interrupted CS:IP
+into a bounded buffer and writes it out after the child returns. The PIT
+frequency is unchanged.
 
 ## Implemented attribution
 
@@ -40,29 +40,109 @@ link of the same fragment identities.
 
 ## Point-sample edge inference
 
-A point sample gives block heat directly, not the exact traversed CFG edge. The
-implemented inference is deliberately explicit about that information loss:
+A point sample gives block heat directly, not the exact traversed CFG edge.
+Must: retain every observed block weight and the source-side flow total.
+A block with one distinct successor contributes its entire observed count
+to that edge. For branches, first distribute their observed counts in
+proportion to successor heat, evenly when no successor was observed.
 
-- one-successor block: its observed outgoing flow belongs to that edge exactly;
-- multiple successors: distribute the source block count in proportion to the
-  observed successor block heat;
-- if none of the successors was sampled, split the source flow evenly;
-- the allocated outgoing edge counts always sum back to the sampled source count.
+For each function, compare the initial incoming edge totals against
+observed block heat. Treat excess incoming flow as supply and deficient
+incoming flow as demand; an unsampled block has unknown heat, and the
+entry block can receive incoming flow from outside the CFG. Build a
+residual network of target and branch nodes and augment paths from
+surplus to deficit, moving flow only between successors of the same
+branch. Known single-successor edges remain fixed. A path can cross
+multiple branches and balanced intermediate targets, including loops,
+without changing any sampled source total. If the observations are
+inconsistent, leave the irreconcilable estimates in place. All outgoing
+inferred edges sum to their sampled source count, and only valid CFG
+edges are emitted. Integer rounding is deterministic and widened
+arithmetic prevents count overflow.
 
-This is a conservative source-side flow-conservation estimate, not a claim that
-point sampling recovered branch history it never observed. Hardware branch
-records can later populate `PostLinkProfile` edge counts directly without
-changing O0276.
+Given two branches sharing a join, when its incoming estimate exceeds
+observed heat and another target has unmet demand, then reassign flow
+along a residual path if one exists. Given a loop with a known incoming
+edge, retain that edge while reconciling ambiguous back-edges. Given
+insufficient observations, preserve the source totals without claiming
+that point samples recover actual branch history. Hardware branch
+records can populate `PostLinkProfile` directly without changing O0276.
+
+Reference: LLVM's documented sample profile flow inference (behavioral
+reference only, https://llvm.org/docs/doxygen/SampleProfileInference_8cpp_source.html).
+The residual network here is an independent implementation.
 
 `PostLinkLayoutPlanner` validates every sampled edge against the PBU2 CFG and
 fails closed on stale/nonexistent block edges before those counts can change
 layout.
 
-## Still planned
+## Sample capture ingestion contract
 
-- the DOS timer/PIT sampling hook and bounded target-side sample buffer;
-- profile file/CLI plumbing that turns captured CS:IP values into
-  `PostLinkIpSample` input automatically;
-- richer global flow reconstruction for under-determined joins and loop flow;
+Must: preserve the baseline image's identity when converting DOS CS:IP samples
+to stable block counts; reject stale captures, malformed records and incompatible
+output modes. The capture input is plain ASCII text:
+
+    PBCSAMPLE1 <64 hexadecimal SHA-256 digits>
+    BASE <four hexadecimal digits>
+    <CS hex> <IP hex>
+    <CS hex> <IP hex>
+
+The header fingerprint is SHA-256 of the baseline linked code followed by its
+data. BASE is the actual load segment of the MZ image, not its PSP. Each
+subsequent line records one interrupt observation; repeats count repeatedly.
+Only observations in the program's near code segment and within its image
+are attributed; DOS, BIOS and other segments are ignored. Empty captures are
+valid and must leave the baseline layout unchanged. The profile is applied
+only after rebuilding the exact baseline; no address from a different build
+may be guessed at.
+
+Given a baseline emitted with `--sample-map FILE`, the file contains the
+fingerprint header. When the load segment and observations from an external
+sampler are appended and the same build is repeated with `--sample-use FILE`,
+the linker attributes the samples and applies its existing layout policy.
+These switches are mutually exclusive and require DOS MZ executable output.
+Without either switch, compilation retains its existing behavior.
+
+Must: a separate DOS MZ launcher owns the INT 08h hook, runs the unchanged
+baseline with DOS EXEC, and restores the previous vector before writing
+samples or returning the child exit status. It chains every tick, including
+when the bounded 4096-observation buffer is full. No DOS service is called
+from the interrupt handler. The launcher passes its own PSP command tail
+through to the child. It recognizes the near code segment via CS=SS and
+the immediately preceding MZ PSP's signature and parent PSP field; it
+ignores other segments, including DOS/BIOS and descendants of the child.
+A run with no samples is a valid empty capture. Programs that replace INT 08h,
+remain resident, forcibly terminate the launcher, or replace the baseline file
+after launcher generation are outside this collector contract.
+
+With `--sample-map FILE --sample-launcher LAUNCH.EXE`, the compiler also
+writes the launcher. Place the baseline and launcher in the same DOS
+directory and run the launcher with the baseline's ordinary arguments.
+The target and capture names must be distinct DOS 8.3 names. The launcher
+replaces FILE (its basename in that directory) with a binary capture:
+
+- 8 bytes ASCII `PBCSMP2\0` (the final byte is NUL);
+- 32 raw SHA-256 fingerprint bytes;
+- little-endian 16-bit program load segment and sample byte count;
+- that many bytes of little-endian 16-bit sampled IPs (up to 8192 bytes).
+
+The load segment is zero when no target sample was captured. A short or
+overlong binary capture is rejected. `--sample-use FILE` accepts this
+format or the external text format above without changing the baseline.
+
+Must: reject invalid binary captures (including odd byte counts, truncation
+and trailing bytes), preserve the baseline for an empty capture, and preserve
+the child exit code when collection succeeds. DOS interrupt
+services and EXEC behavior follow the MS-DOS programmer's reference
+(https://www.pcjs.org/documents/books/mspl13/msdos/dosref40/). Stale structural matching is tracked separately in O0404; exact-image
+capture matching must fail closed until then.
+
+Reference: LLVM BOLT's documented build-ID checking and sample mapping
+(https://llvm.org/docs/AdvancedBuilds.html). This is an original text format
+and implementation; no external source code is reused.
+
+## Separately tracked and validation limits
+
 - stale-profile structural matching across changed binaries
   ([O0404](O0404-stale-profile-matching.md)).
+- real DOS timer capture and full dialect/optimizer oracle validation remain to be run.

@@ -31,7 +31,8 @@ public sealed partial class CodeGenerator {
        && DosIrLink.CanCapture(module) && IrVerifier.Verify(module).Count == 0;
 
   private IrModule? TryClosedLink(IrModule main) {
-    if (this._closedLtoDenied || this._semanticLinker is null || !DosIrLink.CanCloneMain(main)
+    // O0405 sample capture/reordering needs the ordinary linked image and its unit layout
+    if (this._closedLtoDenied || this.UsesDosSampleLink || this._semanticLinker is null || !DosIrLink.CanCloneMain(main)
         || !model.ProcedureList.All(IsClosedSignature))
       return null;
 
