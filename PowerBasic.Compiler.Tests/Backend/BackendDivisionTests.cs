@@ -228,4 +228,42 @@ public sealed class BackendDivisionTests {
     Assert.That(image, Is.Not.Empty);
     Assert.That(routed.BackendRoutedNames, Does.Contain("Tenth"), "the back end did not take the dividing function");
   }
+
+  [Test]
+  public void Execute_GivenConstantWideDivision_WhenSpeedOptimized_ThenOutputMatchesFaithfulCode() {
+    const string source = """
+      SUB SignedBoth(BYVAL n AS LONG) NOINLINE
+        PRINT n \ -7; n MOD -7; n \ 10; n MOD 10
+      END SUB
+
+      SUB UnsignedBoth(BYVAL n AS DWORD) NOINLINE
+        DIM q AS DWORD, r AS DWORD
+        q = n \ 7
+        r = n MOD 7
+        PRINT q; r
+      END SUB
+
+      SignedBoth 2147483647
+      SignedBoth -2147483647 - 1
+      SignedBoth -17
+      SignedBoth 17
+      UnsignedBoth 0
+      UnsignedBoth 2147483648
+      UnsignedBoth 4294967293
+      UnsignedBoth 4294967294
+      UnsignedBoth 4294967295
+      """;
+    var faithful = new CodeGenerator(Bind(source)) { Optimize = false };
+    var speed = new CodeGenerator(Bind(source)) { Optimize = true, OptimizeSpeed = true };
+    var expected = Cpu8086.Run(faithful.EmitExecutable()).Output;
+    var actual = Cpu8086.Run(speed.EmitExecutable()).Output;
+
+    Assert.Multiple(() => {
+      Assert.That(faithful.Errors, Is.Empty, string.Join("; ", faithful.Errors));
+      Assert.That(speed.Errors, Is.Empty, string.Join("; ", speed.Errors));
+      Assert.That(speed.BackendRoutedNames, Does.Contain("SignedBoth"));
+      Assert.That(speed.BackendRoutedNames, Does.Contain("UnsignedBoth"));
+      Assert.That(actual, Is.EqualTo(expected));
+    });
+  }
 }
