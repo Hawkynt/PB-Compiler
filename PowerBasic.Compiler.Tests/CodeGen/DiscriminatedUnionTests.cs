@@ -216,6 +216,13 @@ public sealed class DiscriminatedUnionTests {
   }
 
   [Test]
+  public void Bind_GivenScalarSubject_WhenMatchingUnionTags_ThenRejected() {
+    var unit = Parse(_SHAPE + "DIM s AS INTEGER\nSELECT CASE s\nCASE Dot\nPRINT 1\nCASE ELSE\nPRINT 2\nEND SELECT\n");
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(string.Join("; ", model.Errors), Does.Contain("subject of type Shape"));
+  }
+
+  [Test]
   public void Execute_GivenAllTagsAndNestedMatches_WhenRun_ThenEachSelectDispatchesIndependently() {
     const string source = _SHAPE + """
       DIM s AS Shape
