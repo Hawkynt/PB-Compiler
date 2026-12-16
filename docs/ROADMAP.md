@@ -213,8 +213,7 @@ Straight from the `Unsupported(...)` survey.
   the counter with a literal per iteration would need every semantic side-table repopulated for
   the cloned nodes. A per-iteration constant-override consulted by the folder and
   `IndexRangeOf`/`TryFoldSubscripts` is the smaller path.
-- Multi-dimensional arrays (rank > 1) for the memory array classes (EMS/XMS/...)
-  and multi-dimensional UDT field arrays.
+- `REDIM PRESERVE` of multidimensional memory-class arrays.
 - Non-literal / multi-value `PRINT USING` formats.
 - UDT compare/copy edge cases; `ABSOLUTE` arrays without an `AT` segment.
 
