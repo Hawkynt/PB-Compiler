@@ -2,7 +2,6 @@ using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Backend.Mos6502;
 using PowerBasic.Compiler.Emit;
-using PowerBasic.Compiler.Emit.Commodore;
 using PowerBasic.Compiler.Backend.X86Native;
 using PowerBasic.Compiler.Emit.Elf;
 using PowerBasic.Compiler.Ir;
@@ -54,7 +53,7 @@ public static class Driver {
         case "--platform" when i + 1 < args.Length: {
           var name = args[++i];
           if (!TryParsePlatform(name, out platform)) {
-            stderr.WriteLine($"pbc: unknown platform '{name}' (use x86-16|x86-32|x64|6502)");
+            stderr.WriteLine($"pbc: unknown platform '{name}' (use x86-16|x86-32|x64|6502|vic20|apple2|atari8)");
             return 1;
           }
           break;
@@ -201,7 +200,11 @@ public static class Driver {
         case Platform.X64:
           return BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimizeSpeed, [.. linkPaths, sourceDir], stdout, stderr);
         case Platform.Mos6502:
-          return BuildC64(model, source, dumpStage, output, optimize, optimizeSpeed, [.. linkPaths, sourceDir], stdout, stderr);
+        case Platform.Vic20:
+        case Platform.AppleII:
+        case Platform.Atari8:
+          return Build6502(model, source, Machine6502(platform), dumpStage, output, optimize, optimizeSpeed,
+            [.. linkPaths, sourceDir], stdout, stderr);
       }
 
       if (dumpStage == "--emit-lib") {
@@ -458,7 +461,7 @@ public static class Driver {
   private const int NativeHeapBytes = 16 << 20;
 
   /// <summary>The machines <c>--platform</c> selects.</summary>
-  private enum Platform { X86_16, X86_32, X64, Mos6502 }
+  private enum Platform { X86_16, X86_32, X64, Mos6502, Vic20, AppleII, Atari8 }
 
   private static bool TryParsePlatform(string name, out Platform platform) {
     platform = name.ToLowerInvariant() switch {
@@ -466,22 +469,33 @@ public static class Driver {
       "x86-32" or "x86_32" or "i386" or "ia32" => Platform.X86_32,
       "x64" or "x86-64" or "x86_64" or "amd64" => Platform.X64,
       "6502" or "mos6502" or "c64" => Platform.Mos6502,
+      "vic20" or "vic-20" => Platform.Vic20,
+      "apple2" or "apple-ii" => Platform.AppleII,
+      "atari8" or "atari-8bit" or "atari800" => Platform.Atari8,
       _ => (Platform)(-1),
     };
     return Enum.IsDefined(platform);
   }
 
+  private static Mos6502Machine Machine6502(Platform platform) => platform switch {
+    Platform.Mos6502 => Mos6502Machine.C64,
+    Platform.Vic20 => Mos6502Machine.Vic20,
+    Platform.AppleII => Mos6502Machine.AppleII,
+    Platform.Atari8 => Mos6502Machine.Atari8,
+    _ => throw new ArgumentOutOfRangeException(nameof(platform)),
+  };
+
   /// <summary>
   /// A program for the 6502: the IR, through the native middle end, compiled by the 6502 back end
-  /// into a Commodore 64 <c>.PRG</c>. Its object and library formats are the IR unit and library
+  /// into the selected machine's executable. Its object and library formats are the IR unit and library
   /// (<see cref="IrUnitFile"/>): <c>$COMPILE UNIT</c> or <c>--emit-obj</c> writes a unit,
   /// <c>--emit-lib</c> a library holding it, and <c>$LINK</c> links either. A COM image is DOS's own
-  /// container and has no C64 form.
+  /// container and has no 6502 form.
   /// </summary>
-  private static int BuildC64(SemanticModel model, string source, string dumpStage, string? output, bool? optimize,
+  private static int Build6502(SemanticModel model, string source, Mos6502Machine machine, string dumpStage, string? output, bool? optimize,
       bool optimizeSpeed, IReadOnlyList<string> linkDirs, TextWriter stdout, TextWriter stderr) {
     if (dumpStage == "--emit-com" || IsComCompile(model)) {
-      stderr.WriteLine("error: a COM image is a DOS container; the 6502 builds a C64 .PRG, and units, objects and libraries of IR");
+      stderr.WriteLine($"error: a COM image is a DOS container; the 6502 builds a {machine.Name} {Mos6502Executable.Extension(machine)}, and units, objects and libraries of IR");
       return 1;
     }
     if (IsUnitCompile(model) || dumpStage == "--emit-obj")
@@ -492,59 +506,59 @@ public static class Driver {
       return 1;
     if (!TryResolveOptimize(model, optimize, optimizeSpeed, stderr, out var effectiveOptimize, out var effectiveSpeed))
       return 1;
-    // a C64 has 46 KB for program and data: unless SPEED is asked for, optimize for size - and a
+    // RAM is limited: unless SPEED is asked for, optimize for size - and a
     // SPEED build that does not fit is built again for size, since a program that runs slower beats
     // one that does not load
-    var image = CompileC64(model, effectiveOptimize, effectiveSpeed, linked, out var declined);
-    if (image is null && effectiveSpeed && declined is { } tooLarge && IsC64SizeDecline(tooLarge)) {
-      image = CompileC64(model, effectiveOptimize, speed: false, linked, out declined);
+    var image = Compile6502(machine, model, effectiveOptimize, effectiveSpeed, linked, out var declined);
+    if (image is null && effectiveSpeed && declined is { } tooLarge && Is6502SizeDecline(tooLarge)) {
+      image = Compile6502(machine, model, effectiveOptimize, speed: false, linked, out declined);
       if (image is not null)
-        stderr.WriteLine($"warning: 6502: the $OPTIMIZE SPEED build does not fit a C64 ({tooLarge}); built for size instead");
+        stderr.WriteLine($"warning: 6502: the $OPTIMIZE SPEED build does not fit a {machine.Name} ({tooLarge}); built for size instead");
     }
     if (image is null) {
       stderr.WriteLine($"error: 6502: {declined ?? "unsupported construct"}");
       return 1;
     }
-    output ??= Path.ChangeExtension(source, ".PRG");
-    var file = C64Prg.Write(image);
+    output ??= Path.ChangeExtension(source, Mos6502Executable.Extension(machine));
+    var file = Mos6502Executable.Write(machine, image);
     File.WriteAllBytes(output, file);
-    stdout.WriteLine($"{Path.GetFileName(output)}: {file.Length} bytes (6502, C64)");
+    stdout.WriteLine($"{Path.GetFileName(output)}: {file.Length} bytes (6502, {machine.Name})");
     return 0;
   }
 
   /// <summary>
-  /// The C64 build: once with the smallest string heap, and - when that leaves memory unused below
+  /// The 6502 build: once with the smallest string heap, and - when that leaves memory unused below
   /// the soft stack - again with the heap grown into it. The heap's size is only a constant the code
   /// compares against, so the second build is the first one's size with a longer heap behind it.
   /// </summary>
-  private static Mos6502Assembler.Image? CompileC64(SemanticModel model, bool optimize, bool speed,
+  private static Mos6502Assembler.Image? Compile6502(Mos6502Machine machine, SemanticModel model, bool optimize, bool speed,
       IReadOnlyList<IrModule> linked, out string? declined) {
-    var image = CompileC64(model, optimize, speed, linked, C64HeapBytes, out declined);
+    var image = Compile6502(machine, model, optimize, speed, linked, C64HeapBytes, out declined);
     if (image is null)
       return null;
     // a page kept back, in case a constant the larger heap needs encodes longer somewhere
-    var spare = C64Prg.MemoryTop - image.End - 256;
+    var spare = machine.MemoryTop - image.End - 256;
     if (spare < 0) {
       // too big by less than the heap can give up: a smaller heap, down to a floor a program that
       // works its strings at all still needs, rather than no program
       var smaller = C64HeapBytes + spare;
       if (smaller < C64HeapFloor)
-        return Overflowed(image, out declined);
-      var tighter = CompileC64(model, optimize, speed, linked, smaller, out var tighterDeclined);
+        return Overflowed(machine, image, out declined);
+      var tighter = Compile6502(machine, model, optimize, speed, linked, smaller, out var tighterDeclined);
       declined = tighterDeclined;
-      return tighter is not null && tighter.End <= C64Prg.MemoryTop ? tighter : Overflowed(tighter ?? image, out declined);
+      return tighter is not null && tighter.End <= machine.MemoryTop ? tighter : Overflowed(machine, tighter ?? image, out declined);
     }
     if (spare < 1024)
       return image;
     // the runtime counts the heap in signed 16-bit indexes, so a block's end must stay below 32 KB
-    var roomier = CompileC64(model, optimize, speed, linked, Math.Min(C64HeapBytes + spare, C64HeapLimit), out var roomierDeclined);
-    if (roomier is null)
+    var roomier = Compile6502(machine, model, optimize, speed, linked, Math.Min(C64HeapBytes + spare, C64HeapLimit), out var roomierDeclined);
+    if (roomier is null || roomier.End > machine.MemoryTop)
       return image;
     declined = roomierDeclined;
     return roomier;
   }
 
-  private static Mos6502Assembler.Image? CompileC64(SemanticModel model, bool optimize, bool speed,
+  private static Mos6502Assembler.Image? Compile6502(Mos6502Machine machine, SemanticModel model, bool optimize, bool speed,
       IReadOnlyList<IrModule> linked, int heapBytes, out string? declined) {
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = IrBackendTarget.Mos6502,
@@ -559,17 +573,17 @@ public static class Driver {
     }, out declined);
     // laid out against the whole address space, so a program too big is measured rather than refused
     return compiled is null ? null
-      : Mos6502Compiler.TryCompile(compiled.Module, C64Prg.CodeOrigin, 0x10000, out declined);
+      : Mos6502Compiler.TryCompile(compiled.Module, machine.CodeOrigin, 0x10000, machine, out declined);
   }
 
-  /// <summary>The decline for an image past <see cref="C64Prg.MemoryTop"/>, saying how far past.</summary>
-  private static Mos6502Assembler.Image? Overflowed(Mos6502Assembler.Image image, out string? declined) {
-    declined = $"the program needs memory up to ${image.End:X4}, past the ${C64Prg.MemoryTop:X4} available";
+  /// <summary>The decline for an image past the machine's memory limit, saying how far past.</summary>
+  private static Mos6502Assembler.Image? Overflowed(Mos6502Machine machine, Mos6502Assembler.Image image, out string? declined) {
+    declined = $"the program needs memory up to ${image.End:X4}, past the ${machine.MemoryTop:X4} available";
     return null;
   }
 
   /// <summary>Whether a 6502 decline is the image not fitting, rather than a construct it cannot lower.</summary>
-  private static bool IsC64SizeDecline(string declined)
+  private static bool Is6502SizeDecline(string declined)
     => declined.StartsWith("the program needs ", StringComparison.Ordinal);
 
   /// <summary>
@@ -821,8 +835,8 @@ public static class Driver {
     w.WriteLine("  --emit-obj     compile to a linkable object: OMF .OBJ on DOS, ELF .o on x86-32|x64,");
     w.WriteLine("                 an IR unit .OBJ on the 6502");
     w.WriteLine("  --emit-com     compile to a flat DOS .COM image (no $LINK/segment relocations)");
-    w.WriteLine("  --platform <p> x86-16 (DOS, default) | x86-32 | x64 | 6502: x86-32 and x64 build a static");
-    w.WriteLine("                 Linux ELF executable, 6502 a C64 .PRG - all emitted by pbc itself");
+    w.WriteLine("  --platform <p> x86-16 (DOS, default) | x86-32 | x64 | 6502 (C64) | vic20 | apple2 | atari8");
+    w.WriteLine("                 Linux ELF, Commodore .PRG, Apple II .BIN or Atari .XEX, emitted by pbc itself");
     w.WriteLine("  --emit-lib     x86-32|x64: an ELF archive of the program and its runtime; 6502: an IR library");
     w.WriteLine("  --emit-basic   render optimized IR back to readable PowerBASIC");
     w.WriteLine("  --emit-llvm    optimize through the IR middle end and emit textual LLVM");
