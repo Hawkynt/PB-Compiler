@@ -147,7 +147,8 @@ public sealed partial class Assembler {
     this.EmitModRmMemory(destination.Index(), source);
     // LEA computes an address only - it reads the address registers (added by RecordSchedMem) and
     // writes the destination, but does NOT access memory (memRead/memWrite false) and sets no flags.
-    this.RecordSchedMem(start, 0, RegBit(destination), false, false, false, false, source);
+    this.RecordSchedMem(start, 0, RegBit(destination), false, false, false, false, source,
+      CodeGen.ScheduleOperation.Address);
   }
 
   public void Lds(Reg destination, Mem source) => this.LoadFarPointer(0xC5, destination, source);
@@ -566,7 +567,8 @@ public sealed partial class Assembler {
     this.EmitByte(0xAF);
     this.EmitModRmRegister(destination.Index(), source);
     // the two-operand IMUL reads both operands, writes the destination and writes flags
-    this.RecordSchedReg(start, (ushort)(RegBit(destination) | RegBit(source)), RegBit(destination), false, true);
+    this.RecordSchedReg(start, (ushort)(RegBit(destination) | RegBit(source)), RegBit(destination), false, true,
+      CodeGen.ScheduleOperation.Multiply);
   }
 
   public void Imul(Reg destination, Mem source) {
@@ -578,7 +580,8 @@ public sealed partial class Assembler {
     this.EmitByte(0x0F);
     this.EmitByte(0xAF);
     this.EmitModRmMemory(destination.Index(), source);
-    this.RecordSchedMem(start, RegBit(destination), RegBit(destination), false, true, true, false, source);
+    this.RecordSchedMem(start, RegBit(destination), RegBit(destination), false, true, true, false, source,
+      CodeGen.ScheduleOperation.Multiply);
   }
 
   /// <summary>186 IMUL r16/32, r/m16/32, imm (6B sign-extended byte / 69 full width).</summary>

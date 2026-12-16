@@ -68,6 +68,11 @@ doc opens with:
   deterministic minimum-cost legal vector width; prices whole vectors, scalar
   remainder, transitions and vector footprint. Checked loops need two vectors.
 
+The [O0175](O0175-critical-path-scheduling.md) scheduler also consumes
+`GetScheduleCost`, which prices latency, execution-resource occupancy and
+address-generation pressure for already legal instructions. It is an estimate,
+not an exact hardware simulation, and does not change dependency legality.
+
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
 `PreferConstantMultiplyChain` (actual O0078 instruction count), `PreferReciprocalReuse`, `CanMacroFuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties

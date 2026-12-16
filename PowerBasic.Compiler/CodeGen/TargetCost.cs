@@ -29,6 +29,17 @@ public enum CostObjective {
   Speed = 2,
 }
 
+/// <summary>Execution classes distinguished by the existing instruction descriptors.</summary>
+internal enum ScheduleOperation {
+  Integer,
+  Address,
+  Multiply,
+  X87,
+}
+
+/// <summary>Representative result latency, alternative execution ports, occupancy and address demand.</summary>
+internal readonly record struct InstructionScheduleCost(int Latency, int Ports, int Occupancy, int AddressCycles);
+
 /// <summary>
 /// O0174 - the per-target cost model. An optimization is only an optimization on a particular machine,
 /// and the targets this compiler emits for span four decades of contradictory rules (docs/optimizations/O0174):
@@ -541,6 +552,57 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
       bestWidth = width;
     }
     return bestWidth;
+  }
+
+  // O0175: these are abstract resource slots, not literal physical port numbers.
+  private const int _INTEGER = 1;
+  private const int _SECOND_INTEGER = 2;
+  private const int _LOAD_OR_BUS = 4;
+  private const int _STORE = 8;
+  private const int _X87 = 16;
+
+  /// <summary>
+  /// Estimates scheduling costs for an already legal instruction. Intel's early integer cores have
+  /// a single execution stream and a memory bus; Pentium can pair simple integer work with U-pipe
+  /// work; P6 has separate integer and memory resources. These coarse classes deliberately do not
+  /// assert exact pairing legality, cache latency or micro-op decomposition.
+  /// </summary>
+  internal InstructionScheduleCost GetScheduleCost(ScheduleOperation operation, bool readsMemory, bool writesMemory) {
+    var accesses = (readsMemory ? 1 : 0) + (writesMemory ? 1 : 0);
+    var early = this.Tier < CpuTier.Pentium;
+    var integerLatency = this.Tier <= CpuTier.I80286 ? 3 : 1;
+    var memoryLatency = this.Tier switch {
+      CpuTier.I8086 => 8,
+      CpuTier.I80286 => 5,
+      CpuTier.I80386 => 4,
+      _ => 3,
+    };
+    var executionLatency = operation switch {
+      ScheduleOperation.Multiply => this.Mul16Cycles,
+      ScheduleOperation.X87 => early ? 8 : 4,
+      ScheduleOperation.Address => this.Tier <= CpuTier.I80286 ? 5 : 1,
+      _ => integerLatency,
+    };
+    var latency = accesses == 0 ? executionLatency
+      : accesses * memoryLatency + (operation == ScheduleOperation.Integer ? 0 : executionLatency);
+    var ports = operation switch {
+      ScheduleOperation.X87 => early || this.Tier >= CpuTier.P6 ? _X87 : _INTEGER,
+      ScheduleOperation.Multiply => _INTEGER,
+      _ when accesses != 0 && early => _LOAD_OR_BUS,
+      _ when accesses != 0 && this.Tier == CpuTier.Pentium => _INTEGER,
+      _ when writesMemory => _STORE,
+      _ when readsMemory => _LOAD_OR_BUS,
+      _ when this.Tier >= CpuTier.Pentium => _INTEGER | _SECOND_INTEGER,
+      _ => _INTEGER,
+    };
+    var occupancy = early ? (accesses == 0 ? executionLatency : latency)
+      : operation == ScheduleOperation.Multiply && this.Tier == CpuTier.Pentium ? executionLatency
+      : 1;
+    // RMW consumes both memory-access slots; on early cores the bus is occupied for longer.
+    // LEA also consumes address capacity but does not touch memory or create an alias dependency.
+    var addressCycles = accesses != 0 ? accesses * (early ? memoryLatency : 1)
+      : operation == ScheduleOperation.Address ? 1 : 0;
+    return new(latency, ports, occupancy, addressCycles);
   }
 
   /// <summary>The cost model implied by a <c>$CPU</c> floor and an <c>$OPTIMIZE</c> objective. The four

@@ -14,7 +14,8 @@ public sealed partial class Assembler {
   /// </summary>
   public bool EnableSchedule { get; set; }
 
-  /// <summary>Optional target profitability policy for the final instruction schedule.</summary>
+  /// <summary>Optional target profitability policy for the final instruction schedule (O0109 fusion,
+  /// O0175 latency/port costs); null retains the targetless scheduler's historical policy.</summary>
   public TargetCost? ScheduleCost { get; set; }
 
   /// <summary>
@@ -23,8 +24,13 @@ public sealed partial class Assembler {
   /// </summary>
   private readonly record struct SchedInstr(
     int Start, int Length, ushort Reads, ushort Writes, bool ReadsFlags, bool WritesFlags,
-    bool MemRead, bool MemWrite, MemoryCell? MemBase, int MemDisp, int MemBytes) {
+    bool MemRead, bool MemWrite, MemoryCell? MemBase, int MemDisp, int MemBytes,
+    ScheduleOperation Operation = ScheduleOperation.Integer) {
     public bool TouchesMemory => this.MemRead || this.MemWrite;
+
+    public InstructionScheduleCost Cost(TargetCost target) => target.GetScheduleCost(
+      ((this.Reads | this.Writes) & _FPUSTACK) != 0 ? ScheduleOperation.X87 : this.Operation,
+      this.MemRead, this.MemWrite);
   }
 
   /// <summary>
@@ -50,14 +56,15 @@ public sealed partial class Assembler {
   private bool RecordingSched => this.EnableSchedule || this.EnableLoadForwarding
     || this.EncodingCost is { Objective: CostObjective.Size or CostObjective.Speed };
 
-  private void RecordSchedReg(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags) {
+  private void RecordSchedReg(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags,
+      ScheduleOperation operation = ScheduleOperation.Integer) {
     if (this.RecordingSched)
       (this._schedInstrs ??= []).Add(new(start, this.Position - start, reads, writes, readsFlags,
-        writesFlags, false, false, null, 0, 0));
+        writesFlags, false, false, null, 0, 0, operation));
   }
 
   private void RecordSchedMem(int start, ushort reads, ushort writes, bool readsFlags, bool writesFlags,
-      bool memRead, bool memWrite, Mem mem) {
+      bool memRead, bool memWrite, Mem mem, ScheduleOperation operation = ScheduleOperation.Integer) {
     // A segment override depends on hidden segment-register state. Do not let the late
     // scheduler or load forwarder treat it as an ordinary DS/SS access (O0071).
     if (!this.RecordingSched || mem.Segment is not null)
@@ -77,7 +84,7 @@ public sealed partial class Assembler {
     // inventing a narrow one that could make two overlapping accesses appear independent.
     var bytes = mem.Size == OperandSize.None ? (int)OperandSize.Tbyte : (int)mem.Size;
     (this._schedInstrs ??= []).Add(new(start, this.Position - start, reads, writes, readsFlags,
-      writesFlags, memRead, memWrite, memBase, mem.Displacement, bytes));
+      writesFlags, memRead, memWrite, memBase, mem.Displacement, bytes, operation));
   }
 
   /// <summary>
@@ -143,11 +150,15 @@ public sealed partial class Assembler {
       if (count >= 2 || fusion >= 0) {
         var window = recs.GetRange(i, count);
         // O0109 reserves the last slot for a macro-fusion producer; O0141 clustering may not
-        // move it away from its branch, so it refines only an unreserved schedule.
+        // move it away from its branch, so it refines only an unreserved schedule. O0175 prices
+        // the unreserved schedule by target latency and resources under SPEED.
         var order = fusion >= 0
           ? ScheduleWithLast(window, fusion - i)
-          : this.ClusterMemoryAccesses(window, InlineAsmScheduler.ScheduleByDependency(count,
-            (a, b) => Conflicts(window[a], window[b]), a => window[a].TouchesMemory));
+          : this.ClusterMemoryAccesses(window, this.ScheduleCost is { Objective: CostObjective.Speed } target
+            ? InlineAsmScheduler.ScheduleByDependency(count,
+              (a, b) => Conflicts(window[a], window[b]), a => window[a].Cost(target))
+            : InlineAsmScheduler.ScheduleByDependency(count,
+              (a, b) => Conflicts(window[a], window[b]), a => window[a].TouchesMemory));
         if (order != null)
           this.PermuteWindow(window, order);
       }
