@@ -2330,6 +2330,10 @@ public sealed partial class IrLowering {
     }
     // @p = v / @p[i] = v: a store through the pointer, in the target's own type
     if (a.Target is PtrDerefExpr targetDeref) {
+      if (this._model.TypeOf(targetDeref) is UdtType derefRecord) {
+        this.CopyBlock(this.DerefAddress(targetDeref), this.UdtAddress(a.Value), derefRecord.Size);
+        return;
+      }
       if (this._model.TypeOf(targetDeref) is not ScalarType derefTarget)
         throw new IrLoweringException("assignment through a pointer to a non-scalar");
       var derefAddress = this.DerefAddress(targetDeref);
@@ -2407,6 +2411,10 @@ public sealed partial class IrLowering {
     if (a.Target is MemberExpr member) {
       if (!this._model.VariableBindings.ContainsKey(member)) {
         var (fieldAddr, field) = this.MemberFieldAddress(member);
+        if (field.Type is UdtType fieldRecord) {
+          this.CopyBlock(fieldAddr, this.UdtAddress(a.Value), fieldRecord.Size);
+          return;
+        }
         if (field.Type is FixedStringType ffs) {       // a fixed-string record field: pad/truncate into its bytes
           this._b.Call(IrType.Void, this.RuntimeFn("rt_str_to_fixed", IrType.Void, IrType.Ptr, IrType.I32, IrType.Ptr),
             fieldAddr, new IrConstantInt(IrType.I32, ffs.Length), this.LowerStringExpr(a.Value));
@@ -6789,10 +6797,15 @@ public sealed partial class IrLowering {
     if (e is CallOrIndexExpr indexed && this._model.VariableBindings.TryGetValue(indexed, out var arr)
         && arr.Type is ArrayType { Element: UdtType })
       return this.ElementDataAddress(indexed).Address;   // far included: the copy carries its segment
-    // and so is a record-typed FIELD of another record
+    // A nested record, an indexed record field and a typed dereference all name
+    // storage too. Reuse the same address arithmetic as their scalar field accesses.
     if (e is MemberExpr member && !this._model.VariableBindings.ContainsKey(member)
         && this.MemberFieldAddress(member) is { Field.Type: UdtType } field)
       return field.Address;
+    if (e is IndexExpr { Target: MemberExpr } fieldElement && this._model.TypeOf(e) is UdtType record)
+      return this.FieldElementAddress(fieldElement, record);
+    if (e is PtrDerefExpr deref && this._model.TypeOf(e) is UdtType)
+      return this.DerefAddress(deref);
     throw new IrLoweringException("unsupported UDT value");
   }
 
