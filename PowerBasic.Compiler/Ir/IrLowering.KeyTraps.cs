@@ -12,7 +12,7 @@ public sealed partial class IrLowering {
   private IrValue EnhancedKeyEventIndex(IrValue key, bool allowAll) {
     var extended = this._b.Or(this._b.Cmp(IrCmpPred.Eq, key, IrBuilder.ConstI32(30)),
       this._b.Cmp(IrCmpPred.Eq, key, IrBuilder.ConstI32(31)));
-    var ordinary = this._b.Cmp(IrCmpPred.Ule, key, IrBuilder.ConstI32(14));
+    IrValue ordinary = this._b.Cmp(IrCmpPred.Ule, key, IrBuilder.ConstI32(14));
     if (!allowAll)
       ordinary = this._b.And(ordinary, this._b.Cmp(IrCmpPred.Ne, key, IrBuilder.ConstI32(0)));
     this.RaiseWhen(this._b.Xor(this._b.Or(ordinary, extended), IrBuilder.ConstBool(true)), 5, "key.index");
