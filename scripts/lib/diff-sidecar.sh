@@ -17,7 +17,8 @@
 #                        ^Z included) instead of the default `text` comparison,
 #                        which ignores CRs. The round-trip lane always uses text.
 #   batteries: all !gw   ROOT programs only: also run in these dialect batteries
-#                        (pb35 and pb36 always run root programs). `all` = every
+#                        (pb35 always runs root programs; pb36 does unless explicitly excluded
+#                        by !pb36 for a documented language-semantic difference). `all` = every
 #                        tests/diff/<dialect>/ battery, `!<dialect>` removes one,
 #                        a named dialect without a directory still runs when its
 #                        oracle is staged in tools/<dialect>/.
@@ -67,6 +68,15 @@ diff_sidecar_compare() { # $1 = program -> text | bytes
   local compare
   compare=$(diff_sidecar_value "$1" compare)
   echo "${compare:-text}"
+}
+
+# Is root program $1 explicitly excluded from the pb36 compatibility lane?
+diff_sidecar_excludes_pb36() {
+  local tok
+  for tok in $(diff_sidecar_value "$1" batteries); do
+    [ "$tok" != '!pb36' ] || return 0
+  done
+  return 1
 }
 
 # Does root program $1 also join the battery of dialect $2?

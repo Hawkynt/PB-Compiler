@@ -1245,8 +1245,10 @@ public sealed partial class CodeGenerator {
     // source parameter is both too short to index and wrong where it does. Where the counts differ,
     // the incoming layout comes from the IR signature through the same X86CallAbi derivation a
     // rewritten signature uses - which is also what makes RET n pop the right number of bytes.
+    // Wide BYVAL parameters similarly arrive as pointers, not inline copies of their source types.
     if (this._backendModule?.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { } routedSignature
         && (routedSignature.Parameters.Count != proc.Parameters.Count
+          || proc.Parameters.Any(p => p.Type is WideIntType)
           || ConventionRegisters(this.EffectiveConvention(proc)).Length > 0)
         && X86CallAbi.TryDefinitionStackLayout(routedSignature, out var widened, out _)) {
       paramOffsets = widened.ParameterOffsets;

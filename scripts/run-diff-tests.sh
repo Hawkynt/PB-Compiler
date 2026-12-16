@@ -29,6 +29,7 @@
 #                       as <NAME>.<mode>; without the key one default lane
 #   compare: bytes      direct lanes compare raw RESULT.TXT bytes (default text)
 #   batteries: all !gw  a root program also runs in these dialect batteries
+#                      !pb36 excludes an intentional pb36 semantic difference
 #
 # Interpreter batteries (oracle.interpreter) need SYSTEM to return to DOS: a
 # program whose last non-blank line is `<n> END` runs as `<n> SYSTEM` there, on
@@ -412,9 +413,18 @@ else
   exit 0
 fi
 
-# --- pb36 optimizer pass: same batteries, our side compiled with --dialect ---
-# --- pb36; outputs must STILL match genuine PBC 3.50 byte for byte         ---
-run_battery "$PB35" "pb36" "${tests[@]}"
+# --- pb36 optimizer pass: same batteries except documented language changes ---
+pb36_tests=()
+for t in "${tests[@]}"; do
+  if diff_sidecar_excludes_pb36 "$t"; then
+    echo "SKIP  pb36/$(basename "${t%.*}") (intentional dialect difference)"
+  else
+    pb36_tests+=( "$t" )
+  fi
+done
+if [ ${#pb36_tests[@]} -gt 0 ]; then
+  run_battery "$PB35" "pb36" "${pb36_tests[@]}"
+fi
 
 # --- dialect batteries: tests/diff/<dialect>/ + tools/<dialect>/ oracle ------
 # PB dialects ship PBC.EXE; every other family (QB/PDS/TB/...) ships an

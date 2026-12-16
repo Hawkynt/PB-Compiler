@@ -1,0 +1,3 @@
+# pb35 overflowed integer literals become FLOAT; pb36 #621 introduces exact wide integers.
+# Keep the genuine PBC comparison in pb35. WideIntegerArithmeticTests covers pb36.
+batteries: !pb36

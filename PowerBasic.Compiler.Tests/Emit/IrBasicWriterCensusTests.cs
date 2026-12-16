@@ -193,7 +193,8 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/DIFF112.BAS",
     "pb36/DIFF113.BAS",
     "pb36/DIFF115.BAS",
-    "pb36/DIFF116.BAS",
+    // #621: DIFF116's oversized decimals are exact wide integers in pb36, not FLOATs.
+    // The writer cannot yet down-translate their word-buffer helpers to pb35.
     "pb36/DIFF15.BAS",
     "pb36/DIFF18.BAS",
     "pb36/DIFF22.BAS",
