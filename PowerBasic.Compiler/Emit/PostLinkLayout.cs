@@ -90,6 +90,18 @@ public sealed class PostLinkProfile {
     this._returns[edge] = SaturatingAdd(this._returns.GetValueOrDefault(edge), count);
   }
 
+  /// <summary>
+  /// Image-relative boundary size for O0400. DOS uses a 64 KiB segment, not virtual-memory pages;
+  /// a paged, page-aligned host may explicitly supply its code-page size instead.
+  /// </summary>
+  public uint CodePageSize {
+    get;
+    init {
+      ArgumentOutOfRangeException.ThrowIfZero(value);
+      field = value;
+    }
+  } = 65536;
+
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;
   public IReadOnlyDictionary<PostLinkBlockId, ulong> StartupBlockCounts => this._startupBlocks;

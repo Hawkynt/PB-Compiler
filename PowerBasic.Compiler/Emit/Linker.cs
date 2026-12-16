@@ -182,6 +182,25 @@ public sealed class Linker {
         rewritten = SteadyStateCodeClustering.Rewrite(rewritten, steadyProfile);
       if (this.PostLinkPageModel is { } pageModel && localProfile is { } pageProfile)
         HotPagePacking.Run(rewritten, pageProfile, pageModel);
+      if (localProfile is { } outlineProfile) {
+        // The ordinary layout fixes the total image budget. O0400 may spend spare code bytes
+        // but must not turn a valid code+data image into one exceeding the single-segment model.
+        var headroom = 65536L - rewritten.Sum(unit => AlignedLength(unit.Code.Length))
+          - rewritten.Take(rewritten.Count - 1).Sum(unit => AlignedLength(unit.Data.Length))
+          - rewritten[^1].Data.Length;
+        var nextCodeBase = 0u;
+        if (headroom >= 0)
+          for (var index = 0; index < rewritten.Count; ++index) {
+            var unit = rewritten[index];
+            var oldLength = AlignedLength(unit.Code.Length);
+            var maxLength = (oldLength + headroom) & ~1L;
+            var placed = PageBoundaryOutlining.Run(unit, outlineProfile, nextCodeBase, maxLength);
+            var newLength = AlignedLength(placed.Code.Length);
+            headroom -= newLength - oldLength;
+            nextCodeBase += (uint)newLength;
+            rewritten[index] = placed;
+          }
+      }
       // O0377 pads hot entries last, once every clustering decision is final.
       if (this._instructionCacheTarget is { } target && localProfile is { } cacheProfile)
         rewritten = InstructionCachePlacement.Apply(rewritten, cacheProfile, target);
@@ -306,6 +325,8 @@ public sealed class Linker {
     }
     return ((codeSize + 1) & ~1UL) + dataSize <= 0x10000;
   }
+
+  private static long AlignedLength(int length) => ((long)length + 1) & ~1L;
 
   private static ushort Read16(byte[] image, int site) => (ushort)(image[site] | (image[site + 1] << 8));
 
