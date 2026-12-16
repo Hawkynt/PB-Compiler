@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Backend.Mos6502;
 using PowerBasic.Compiler.Cli;
+using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Emit.Commodore;
 using PowerBasic.Compiler.Tests.Exec;
 
@@ -48,6 +49,25 @@ public sealed class Mos6502ProgramTests {
       Assert.That(result.Memory[Mos6502ZeroPage.First..(Mos6502ZeroPage.Last + 1)], Is.All.Zero, "and BASIC's page zero as it found it");
     });
     return result.Output.TrimEnd('\n');
+  }
+
+  [Test]
+  public void Run_GivenProfileGeneration_ThenDiskContainsCountsAndOutputIsUnchanged() {
+    const string source = "FOR i% = 1 TO 3\nPRINT i%\nNEXT i%\nEND";
+    var baseline = this.Run(source, "--no-optimize");
+    var disk = new Dictionary<string, List<byte>>();
+
+    var output = this.Run(source, disk, "--profile-generate", "TRAIN.RAW");
+
+    Assert.That(output, Is.EqualTo(baseline));
+    Assert.That(disk.Keys, Does.Contain("TRAIN.RAW"));
+    using var stream = new MemoryStream(disk["TRAIN.RAW"].ToArray());
+    var profile = IrNativeProfile.Load(stream);
+    Assert.Multiple(() => {
+      Assert.That(profile.BlockCounts[new("main", 0)], Is.EqualTo(1UL));
+      Assert.That(profile.EdgeCounts.Values, Has.Some.GreaterThan(0UL));
+      Assert.That(profile.CallCounts.Values, Has.Some.GreaterThan(0UL));
+    });
   }
 
   [Test]

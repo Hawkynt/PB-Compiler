@@ -33,7 +33,7 @@ public static class FsmCompilation {
     if (!module.OptimizeForSpeed)
       return 0;
 
-    var compiled = 0;
+    var compiled = FsmTransitionCompilation.Run(module, fn);
     foreach (var dispatch in fn.AllInstructions.OfType<IrSwitch>().ToList())
       if (TryCompile(module, fn, dispatch))
         ++compiled;

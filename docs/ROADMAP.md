@@ -215,7 +215,10 @@ Straight from the `Unsupported(...)` survey.
   `IndexRangeOf`/`TryFoldSubscripts` is the smaller path.
 - `REDIM PRESERVE` of multidimensional memory-class arrays.
 - Non-literal / multi-value `PRINT USING` formats.
-- UDT compare/copy edge cases; `ABSOLUTE` arrays without an `AT` segment.
+- ~~UDT compare/copy edge cases; `ABSOLUTE` arrays without an `AT` segment~~ — implemented for
+  nested records, indexed record fields and supported typed dereferences; missing `AT` is
+  diagnosed during binding. See [the specification and probe inventory](DIALECTS.md#whole-record-values-and-absolute-array-edge-cases-598)
+  and `BackendUdtEdgeCaseTests`; legacy-oracle validation remains separate.
 
 ## C. Dialect front-end completeness (`docs/BASIC-FAMILY.md`)
 
