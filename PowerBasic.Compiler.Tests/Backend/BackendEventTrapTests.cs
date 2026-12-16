@@ -555,4 +555,89 @@ public sealed class BackendEventTrapTests {
     Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
       .Select(line => line.Trim()), Is.EqualTo(new[] { "enter", "inside", "leave", "finished" }));
   }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenProcedureInterrupt_WhenHandlerReturnsToLabel_ThenOriginalModuleResumes(bool optimize) {
+    const string source = """
+      DECLARE SUB Work()
+      n% = 17
+      ON UEVENT GOSUB Received
+      UEVENT ON
+      CALL Work
+      PRINT "unexpected"
+      END
+      Received:
+      PRINT "received"
+      RETURN Done
+      Done:
+      PRINT n%
+      END
+      SUB Work
+        ! CALL SetUevent
+        PRINT "unexpected"
+      END SUB
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "received", "17" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenModuleGosub_WhenNestedProcedureTrapReturnsToLabel_ThenOlderGosubIsPreserved(bool optimize) {
+    const string source = """
+      DECLARE SUB Work()
+      ON UEVENT GOSUB Received
+      UEVENT ON
+      GOSUB Outer
+      PRINT "finished"
+      END
+      Outer:
+      CALL Work
+      PRINT "unexpected"
+      RETURN
+      Received:
+      PRINT "received"
+      RETURN Done
+      Done:
+      RETURN
+      SUB Work
+        ! CALL SetUevent
+        PRINT "unexpected"
+      END SUB
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "received", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenNonlocalEventReturn_WhenNextSignalArrives_ThenHandlerIsNotStuckBusy(bool optimize) {
+    const string source = """
+      DECLARE SUB Work()
+      ON UEVENT GOSUB Received
+      UEVENT ON
+      CALL Work
+      PRINT "unexpected"
+      END
+      Received:
+      n% = n% + 1
+      IF n% = 1 THEN RETURN Done
+      PRINT "second"
+      RETURN
+      Done:
+      ! CALL SetUevent
+      PRINT "finished"
+      END
+      SUB Work
+        ! CALL SetUevent
+        PRINT "unexpected"
+      END SUB
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "second", "finished" }));
+  }
 }
