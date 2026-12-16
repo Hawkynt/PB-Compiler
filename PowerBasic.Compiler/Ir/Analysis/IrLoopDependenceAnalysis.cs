@@ -156,10 +156,11 @@ public static class IrLoopDependenceAnalysis {
 
   /// <summary>Proves that every access lies entirely in ordinary fixed storage throughout the loop.</summary>
   internal static bool AreWithinFixedObjects(CountedLoop loop, IReadOnlyList<IrLoopMemoryAccess> accesses) {
-    if (!TryInduction(loop, out var start, out var step))
+    if (!TryInduction(loop, out var induction))
       return false;
+    Induction[] domain = [induction];
     foreach (var access in accesses) {
-      if (!TryAddress(loop, access, start, step, out var address))
+      if (!TryAddress(loop, access, domain, out var address))
         return false;
       var (type, count) = address.Root switch {
         IrAlloca alloca => (alloca.Allocated, alloca.Count),
@@ -167,8 +168,8 @@ public static class IrLoopDependenceAnalysis {
         _ => (IrType.Void, 0),
       };
       if (IrAliasAnalysis.StorageBytes(type) is not { } bytes || count <= 0
-          || !TryRange(new Affine(address.Stride, address.Constant), loop.Trips, out var lo, out var hi)
-          || lo < 0 || !TryAdd(hi, address.Bytes, out var end) || end > (long)bytes * count)
+          || !TryRange(new Affine(address.Strides, address.Constant), domain, out var lo, out var hi)
+          || lo < 0 || address.Bytes > (long)bytes * count || hi > (long)bytes * count - address.Bytes)
         return false;
     }
     return true;
