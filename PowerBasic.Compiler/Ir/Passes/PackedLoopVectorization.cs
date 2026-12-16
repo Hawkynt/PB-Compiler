@@ -157,7 +157,8 @@ public static class PackedLoopVectorization {
       return null;
     if (ElementAt(store.Pointer, counter, start) is not { } c
         || ElementAt(left.Pointer, counter, start) is not { } a
-        || ElementAt(right.Pointer, counter, start) is not { } b)
+        || ElementAt(right.Pointer, counter, start) is not { } b
+        || !LaneIndependent(c, a, trip) || !LaneIndependent(c, b, trip))
       return null;
     // the counter itself may be read after the loop, and nothing else from the header
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
@@ -234,7 +235,8 @@ public static class PackedLoopVectorization {
       return null;
     if (ElementAt(store.Pointer, counter, start) is not { } c
         || ElementAt(left.Pointer, counter, start) is not { } a
-        || ElementAt(right.Pointer, counter, start) is not { } b)
+        || ElementAt(right.Pointer, counter, start) is not { } b
+        || !LaneIndependent(c, a, trip) || !LaneIndependent(c, b, trip))
       return null;
     var kernel = operation.Op == IrBinaryOp.Add ? "rt_packed16_add_checked" : "rt_packed16_sub_checked";
     return new(preheader, header, exit, trip, kernel, c, a, b);
@@ -281,6 +283,20 @@ public static class PackedLoopVectorization {
     jump.EraseFromParent();
     preheader.Append(new IrCondBr(done, loop.Exit, loop.Header));
     return true;
+  }
+
+  // Distribution can expose a scalar recurrence with an otherwise packed-looking body.
+  // Distinct objects and identical lanes are safe; shifted overlapping ranges are not.
+  private static bool LaneIndependent(Element destination, Element source, long trips) {
+    if (!ReferenceEquals(destination.Base, source.Base) || destination.Offset == source.Offset)
+      return true;
+    try {
+      var bytes = checked(trips * 2);
+      return checked(destination.Offset + bytes) <= source.Offset
+        || checked(source.Offset + bytes) <= destination.Offset;
+    } catch (OverflowException) {
+      return false;
+    }
   }
 
   internal static string? KernelFor(IrBinaryOp op) => op switch {

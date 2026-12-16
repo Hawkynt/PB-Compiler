@@ -154,6 +154,26 @@ public static class IrLoopDependenceAnalysis {
       .ToList(), complete);
   }
 
+  /// <summary>Proves that every access lies entirely in ordinary fixed storage throughout the loop.</summary>
+  internal static bool AreWithinFixedObjects(CountedLoop loop, IReadOnlyList<IrLoopMemoryAccess> accesses) {
+    if (!TryInduction(loop, out var start, out var step))
+      return false;
+    foreach (var access in accesses) {
+      if (!TryAddress(loop, access, start, step, out var address))
+        return false;
+      var (type, count) = address.Root switch {
+        IrAlloca alloca => (alloca.Allocated, alloca.Count),
+        IrGlobalVariable global => (global.ValueType, global.Count),
+        _ => (IrType.Void, 0),
+      };
+      if (IrAliasAnalysis.StorageBytes(type) is not { } bytes || count <= 0
+          || !TryRange(new Affine(address.Stride, address.Constant), loop.Trips, out var lo, out var hi)
+          || lo < 0 || !TryAdd(hi, address.Bytes, out var end) || end > (long)bytes * count)
+        return false;
+    }
+    return true;
+  }
+
   /// <summary>
   /// Fusion changes the order of first-loop iteration i and second-loop iteration j exactly when
   /// firstOffset+i > secondOffset+j. Check every conflicting pair in that triangular domain, not just same-iteration aliases.

@@ -23,6 +23,22 @@ public sealed class BackendDialectDifferentialTests {
     70 END
     """;
 
+  private const string _distributionProgram = """
+    10 DIM A%(31), B%(31), C%(31), D%(31)
+    20 FOR I% = 0 TO 31
+    30 A%(I%) = I%
+    40 B%(I%) = I% * 2
+    50 NEXT I%
+    60 FOR I% = 0 TO 31
+    70 C%(I%) = A%(I%) + B%(I%)
+    80 D%(I%) = I% * 4
+    90 NEXT I%
+    100 PRINT I%
+    110 FOR I% = 0 TO 31
+    120 PRINT C%(I%); D%(I%)
+    130 NEXT I%
+    140 END
+    """;
   private const string _reductionProgram = """
     10 A% = 13
     20 FOR I% = 1 TO 64
@@ -184,6 +200,26 @@ public sealed class BackendDialectDifferentialTests {
     var result = Cpu8086.Run(image, exactFloatingPoint: true);
     Assert.That(result.ExitCode, Is.Zero);
     return result.Output;
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenDistributableArrays_ThenBothOptimizerModesPrintIdenticalOutput(Dialect dialect) {
+    string RunMode(bool optimize) {
+      var model = Binder.Bind(
+        Parser.Parse(Lexer.Tokenize(_distributionProgram, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var expected = RunMode(false);
+    Assert.That(RunMode(true), Is.EqualTo(expected));
+    var numbers = expected.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse);
+    Assert.That(numbers, Is.EqualTo(new[] { 32 }.Concat(Enumerable.Range(0, 32).SelectMany(i => new[] { 3 * i, 4 * i }))));
   }
 
   [TestCaseSource(nameof(_allDialects))]
