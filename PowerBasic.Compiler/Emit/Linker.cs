@@ -134,6 +134,14 @@ public sealed class Linker {
         }
         rewritten.Add(placed);
       }
+      if (this._postLinkProfile is { } interproceduralProfile) {
+        var interprocedural = rewritten
+          .Select(unit => PostLinkLayoutRewriter.RewriteInterprocedural(unit, interproceduralProfile)).ToList();
+        // A new jump can grow a unit even when its hot working set shrinks. Keep
+        // the previous layout if the complete single-segment image would not fit.
+        if (FitsSingleSegment(interprocedural))
+          rewritten = interprocedural;
+      }
       participating = this._postLinkProfile is { } steadyProfile
         ? SteadyStateCodeClustering.Rewrite(rewritten, steadyProfile)
         : rewritten;
@@ -243,6 +251,16 @@ public sealed class Linker {
   private static void EnsureNearSegmentSize(uint size) {
     if (size > 0x10000)
       throw new LinkException($"linked image is {size} bytes - the single-segment model allows at most 64 KiB");
+  }
+
+  private static bool FitsSingleSegment(IReadOnlyList<PbuFile> units) {
+    var codeSize = 0UL;
+    var dataSize = 0UL;
+    foreach (var unit in units) {
+      codeSize = ((codeSize + 1) & ~1UL) + (uint)unit.Code.Length;
+      dataSize = ((dataSize + 1) & ~1UL) + (uint)unit.Data.Length;
+    }
+    return ((codeSize + 1) & ~1UL) + dataSize <= 0x10000;
   }
 
   private static ushort Read16(byte[] image, int site) => (ushort)(image[site] | (image[site + 1] << 8));
