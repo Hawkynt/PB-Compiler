@@ -266,21 +266,307 @@ mask, when FILES runs, then the error handler receives 53.
 Must: SHELL on the Linux targets runs the command through `/bin/sh -c`, waits for the child,
 and continues in the original program. EXECUTE uses the same operation, then terminates the
 program as on DOS. The child inherits the original environment; its exit status is not a BASIC
-error. Failure to start or wait for the child is a BASIC error. On the C64, which has no
+error. Failure to fork or wait for the child is a BASIC error; failure to execute the shell
+exits the child with status 127. On the C64, which has no
 returning process shell, SHELL raises error 5 instead of silently ignoring the command.
 Given a command printing one line, when SHELL runs it, then that line precedes the caller's
 next print. Reference: Linux system(3), fork(2), execve(2), wait(2).
 
+Must: CHAIN on Linux transfers execution to the named native executable (exact pathname,
+no DOS extension substitution), with no return on success. COMMON uses the existing
+`PBCHAIN.$# Back ends — retargeting without giving up the optimizer
+
+`pbc` has one way to turn a bound program into code: lower it to a typed SSA IR,
+optimize the IR, and hand it to a back end. Which back end is the only choice left,
+and knowing which layer a change belongs to is the whole point of this document.
+
+```mermaid
+flowchart TD
+  SRC[".BAS"] --> FE["Front end<br/>lexer · parser · binder<br/>(dialect-driven, no optimization)"]
+  FE --> SM["SemanticModel<br/>(bound AST + side tables)"]
+  SM --> IRL["Ir/IrLowering<br/>bound AST → typed SSA IR"]
+  IRL --> OPT["Ir/Passes/IrMiddleEndPipeline<br/>mem2reg · instcombine · sccp · gvn ·<br/>licm · dse · dce · inliner · globaldce …"]
+  OPT --> X86["Backend/ — x86-16<br/>select · peephole · schedule ·<br/>linear-scan allocate · emit"]
+  OPT --> LLVM["Ir/LlvmEmitter → .ll"]
+  OPT --> CEM["Ir/CEmitter → .c"]
+  OPT --> NEXT["a native ARM/68k/… back end<br/>(the seam this is built for)"]
+  X86 --> EXE[".EXE — oracle-checked: same OUTPUT as genuine PBC"]
+  LLVM --> NATIVE["llc → native object"]
+  CEM --> CC["any C compiler"]
+```
+
+## One code generator
+
+`CodeGen/CodeGenerator` drives the x86-16 back end for every procedure body and
+module body, and wraps it in what a DOS image needs: runtime selection and trimming,
+data layout, inline assembly, units and linking. There is no second emitter to fall
+back on. Routing is mandatory: a body the back end declines is a compile error
+("routing is mandatory and 'X' was not taken by the x86-16 back end: <reason>").
+The syntax-tree emitter that used to compile programs directly, and the AST
+optimizer passes that fed it, are gone ([DIRECT-EMITTER-RETIREMENT.md](DIRECT-EMITTER-RETIREMENT.md));
+`pbc` rejects `--x-backend`, `--no-x-backend` and `--x-backend-strict`, and the
+`PBC_X_BACKEND*` environment variables do nothing.
+
+`IrLowering` turns the bound model into a target-independent typed SSA IR,
+`IrMiddleEndPipeline` optimizes it (`RunNativeModule` for DOS, `RunHostedModule`
+for hosted targets such as C), and a back end renders it. Adding a target means writing one emitter —
+not a compiler. With the optimizer off the middle end runs only `Legalize`, so
+unoptimized output is not shaped by any optimization.
+
+### What the fidelity gates actually enforce
+
+Worth stating plainly, because the phrase "byte-identical" appears throughout this repository and
+**no test here compares bytes**:
+
+- `GoldenTests` compiles every `tests/NAME.BAS` and compares its **DOSBox stdout** against
+  `tests/NAME.expected`.
+- `scripts/run-diff-tests.sh` compiles each `tests/diff/*.BAS` twice — once with the genuine
+  `PBC.EXE`, once with ours — **runs both**, and diffs `RESULT.TXT`. Last measured on
+  dosbox-staging: 592 pass / 0 fail / 0 skip.
+
+Both are observational. The contract this compiler is actually held to is: *the same program behaves
+the same way*, and the artefacts it produces (`.EXE`, `.PBU`, `.LIB`) are usable the same way. Byte
+identity with PBC 3.50 was an aim and is a useful discipline, but it is not a gate. Throughout this
+repository "byte-identical" describes the **output** a program produces — the `RESULT.TXT` an oracle
+battery diffs — not the executable image.
+
+### Could the IR path be byte-identical unoptimized?
+
+Measured, not assumed, while the direct emitter still existed to compare against (the
+`UnoptimizedByteCompatibilityTests` fixture, retired with it). Over the 33 corpus programs the back end
+took part in with `--no-optimize`:
+
+| | |
+|---|---|
+| byte-identical to the direct emitter | **0** |
+| routed image shorter | 21 |
+| routed image longer | 12 |
+
+The images differ in **length**, in both directions — which is what rules out "the same instructions
+with different registers chosen". Both directions have a cause, and each is deliberate: shorter
+because the IR path does real register allocation where the direct emitter is AX-serial by
+construction; longer because the IR pipeline runs transformations of its own (loop unrolling trades
+size for speed) and the routed prologue zeroes its frame unconditionally.
+
+So byte-identity was not a near-miss to be closed by tidying. It would have required the IR back end
+to reproduce the direct emitter's instruction selection — the opposite of why it exists. The contract
+is **observable equivalence**.
+
+## What a new back end costs
+
+Two things, and only two:
+
+1. **An emitter over `IrModule`.** `CEmitter` is ~300 lines and is the smallest
+   complete example: types map one-to-one, every instruction with a value becomes a
+   single-assignment local, blocks become labels, terminators become jumps, and phis
+   become copies staged in the predecessors. `LlvmEmitter` is the same shape for a
+   different notation.
+2. **An implementation of the `rt_*` ABI** (`runtime/pbc_rt.h`). The middle end
+   leaves everything that is not computation — strings, console and file I/O, array
+   storage — as calls to that small extern surface. `runtime/pbc_rt.c` is the hosted
+   implementation; a bare-metal target would provide its own.
+
+Everything else is inherited: the dialect front ends, the lowering, and all the
+optimization passes. That is what "modular without compromising optimizations"
+means here — a new target does not re-earn constant propagation, GVN, LICM or
+dead-code elimination, because those run before the back end is involved.
+
+## The C back end (`--emit-c`)
+
+```bash
+pbc --emit-c PROG.BAS -O prog.c
+cc -std=c99 -O2 -I runtime -o prog prog.c runtime/pbc_rt.c -lm
+```
+
+The C back end is a rendering, for reading or for a C toolchain someone else runs; no `pbc`
+build goes through it. Native Linux programs come from the native x86 back end below.
+
+C99, no compiler extensions. Two details are load-bearing:
+
+- **Integer arithmetic runs through the unsigned type of the same width and is cast
+  back.** PB defines wrap-around; C leaves signed overflow undefined, which would
+  licence a C compiler to assume it never happens. The unsigned round-trip is the
+  only faithful spelling. Division keeps C's truncate-toward-zero, which is already
+  exactly PB's `\` and `MOD`.
+- **PB's observable formatting lives in the runtime, not in the generated code.**
+  `PRINT` gives a numeric a leading sign slot and a trailing space, drops the leading
+  zero of a pure fraction (`.0001`), and prints strings unpadded — so the C program's
+  output is comparable to the DOS binary's byte for byte.
+
+**The C reads like hand-written code, not a transcription of the SSA form.** Four
+things close the gap (`CEmitterQualityTests` pins them; `CBackendTests` proves the
+output still runs):
+- **Integer arithmetic is recovered from PB's float promotion.** PB computes integral
+  `+`/`-`/`*` in floating point, so `p% = a% * b%` lowers to `fptosi((float)a * (float)b)`.
+  `IntegerRecovery` (now run in the `--emit-c`/`--emit-llvm` pipeline, as it already was for
+  the x86-16 back end) rewrites a float tree stored back to an integer into the integer
+  arithmetic it is equivalent to mod 2ⁿ — the C then reads `a * b`. It sees through the
+  `fpext`/`fptrunc` PB inserts to widen a SINGLE subtree to DOUBLE before combining it with a
+  wider operand (`a% * a% + b%` squares in SINGLE, extends to DOUBLE for the add), so an inlined
+  integer function recovers whole; the leaf-width check keeps it inside the same modular form the
+  direct back end uses, leaving a genuinely overflow-prone mixed-width tree on the FPU.
+- **Phi copies sequentialize to direct assignments.** A loop-carried value that is not part
+  of a swap becomes `counter = counter_next;`, not a parallel copy staged through `int64_t`
+  temps; only a genuine cycle pays for the temps.
+- **Control flow falls through.** A branch to the block emitted next emits nothing, a
+  conditional whose false arm is next becomes `if (c) { … }` with no `else`, and a block no
+  live `goto` reaches loses its label — so a loop is `L1: … goto L1;`, not a label-and-jump
+  for every edge.
+- **A single-use compare folds into its branch** — `if (i <= 10)`, not `t = (i <= 10); if (t)`.
+
+`CBackendTests` compiles every DOS battery program that has a golden output through
+this path with the host C compiler and diffs the result against that golden — the
+same file the DOSBox battery checks the 16-bit executable against. A program outside
+the lowering's subset is reported and skipped, never quietly passed.
+
+## The native x86-32 / x64 back end (`--platform x86-32|x64`)
+
+```bash
+pbc --platform x64 PROG.BAS           # -> PROG, a static Linux executable
+pbc --platform x86-32 --emit-obj P.BAS  # -> P.o, exporting pb_main and pb_start
+```
+
+Nothing but `pbc` is involved: no C compiler, assembler or linker. The IR goes through the hosted
+middle end (`RunHostedModule`, the one `--emit-c` uses), `Runtime/Portable/PortableRuntime` defines
+the `rt_*` functions the module calls into it - before the middle end, so the optimizer sees runtime
+and program together, and again after it for the calls it introduced and for the entries the
+runtime-aware passes rewrite (see `docs/PIPELINE.md`) - and `Backend/X86Native` compiles the lot.
+
+- **`X86Assembler`** is the instruction set as types, for both modes: `X86Reg`, `X86Width`,
+  `X86Mem`, the ALU/shift/x87 groups as enums, immediates under their own method names (a literal `0`
+  converts silently to a register enum, so `Mov(w, reg, 0)` would be ambiguous). It keeps text, data
+  and bss sections; a label reference is a fixup - RIP-relative on x64, absolute on i386 - resolved
+  at layout for an executable and turned into a relocation for an object.
+- **`X86NativeCompiler`** gives every SSA value and local a slot below the frame pointer, passes
+  arguments in a caller-reserved stack area above it and returns through one static area, so
+  recursion needs nothing special. Integers are worked in `eax`/`rax`; on i386 a 64-bit value is
+  worked in halves, with multiply, divide and shifts written out (`WideMultiply`, `WideDivide`,
+  `WideShift`). Floats are x87 in their IEEE memory formats - SINGLE, DOUBLE and the 80-bit EXT -
+  so they get the same 80-bit arithmetic the DOS programs do; SQR, SIN, LOG, `^` and the rest are
+  the x87's own instructions. Division by zero and BASIC's domain errors raise through `rt_error`
+  instead of faulting.
+- **`PortableRuntime`** is the runtime written once, as IR built with a small structured writer
+  (`IrWriter`: locals, `If`, `While`), split by concern: `PRINT` with BASIC's sign slot, zones,
+  `TAB` and `SPC`; numbers as text both ways - the `%G`-shaped float formatting at 7, 15 or 18
+  digits (scaled by correctly rounded powers of ten kept as EXT constants) shared by `PRINT` and
+  `STR$`, `HEX$`/`OCT$`/`BIN$` with the DOS 16-bit fold, and a BASIC-shaped `VAL`; strings - a
+  power-of-two size-class heap (error 14 when it runs out), handles pointing at `[length][bytes]`,
+  a null handle as `""`, and every `rt_str_*` routine the battery uses, CONSUMING the handles it is
+  given as the DOS runtime does (`RuntimeAbi.cs` names the few that borrow) - `runtime/pbc_rt.c`
+  never frees, which only a host with memory to spare can afford; dynamic arrays on the same heap
+  (error 7); sequential and record files and `INPUT`; `rt_error`, `rt_end`. A varargs
+  `rt_str_concat_n` is rewritten into the pairwise chain it stands for, since IR cannot read C
+  varargs. Its whole contact with the operating system is a handful of primitives each back end
+  emits - `sys_write`, `sys_read`, `sys_open`, `sys_close`, `sys_seek`, `sys_unlink`, `sys_exit` -
+  here Linux system calls (`syscall` on x64, `int 0x80` on i386, which is why an i386 program runs
+  on an x64 kernel with no 32-bit library installed), and `sys_trap`, the question `rt_error` asks
+  first.
+- **`ON ERROR`, `TRY` and `EXIT FAR`** are the back end's, because arming captures the current
+  frame and a call would capture its own. The state is the DOS runtime's: a handler cell - nought
+  when disarmed, a RESUME NEXT stub for `ON ERROR RESUME NEXT` - with the frame and stack it runs
+  in, which is exactly the triple `TRY` saves and restores (`rt_onerr`, `rt_onerr_bp`,
+  `rt_onerr_sp`, pointer-sized in the IR, map onto the three cells). `sys_trap`, like `rt_raise`,
+  sets `ERR` and, with a handler armed, latches the faulting statement for RESUME, restores the
+  frame and stack and jumps through the handler. A procedure that arms a handler keeps its caller's
+  in its frame and puts it back on return, as the DOS back end does; `EXIT FAR` has a triple of its
+  own. `FlatTargetNonLocalJumpTests` runs the same programs here, on the 6502 and on DOS, and wants
+  DOS's output from all of them.
+- **`Emit/Elf/ElfWriter`** writes the ELF containers, and **`Ir/IrUnitFile`** the units of the
+  three IR platforms. What every platform builds:
+
+| Option | x86-16 (DOS, default) | x86-32 / x64 | 6502 |
+|---|---|---|---|
+| *(none)* | MZ `.EXE` | static ELF executable | C64 `.PRG` |
+| `--emit-com` / `$COMPILE COM` | `.COM` | refused: a COM image is DOS's own container (a PSP, an entry at `0100h`) | refused, likewise |
+| `$COMPILE UNIT` | `.PBU` of 8086 code | `.PBU` of IR | `.PBU` of IR |
+| `pbc lib build` | `.PBL` / OMF `.LIB` | `.PBL` of IR units | `.PBL` of IR units |
+| `--emit-obj` | Intel OMF `.OBJ` | ELF relocatable `.o`: `pb_main` for a C caller, `pb_start` to link alone | `.OBJ`: an IR unit |
+| `--emit-lib` | refused: `pbc lib build` makes `.PBL`/`.LIB` | `ar` archive of that object, with the GNU symbol index | `.LIB`: an IR library of that unit |
+| `$LINK` | 8086 PBU, PBL, OMF OBJ and LIB | IR units and libraries | IR units and libraries, `.OBJ`/`.LIB` included |
+
+**Units on the IR platforms** hold the unit's lowered IR, before any optimization
+(`IrUnitFile`: a versioned binary encoding every instruction, attribute and exact constant, which
+`IrUnitFileTests` round-trips over the whole battery). `$LINK` reads them back and
+`IrModuleLinker` joins them to the program right after lowering - procedures by name,
+case-insensitively and with their signatures checked; the runtime's `rt_*` cells as the one cell
+each is - so the middle end optimizes program and units as one module, and one unit links into any
+of the three platforms. As on DOS a unit is procedures only, and it may import a procedure the
+program supplies. The magic tells an IR unit from an 8086 one, and each platform refuses the
+other's with the reason. `FlatTargetUnitTests` compiles a unit and a program linking it - directly,
+through a library, and as the 6502's object and library - on x86-32, x64, the 6502 and DOS, and
+wants DOS's output from all of them.
+
+### What a flat target makes of DOS's idioms
+
+The same program runs on x86-32, x64 and the 6502, and `FlatTargetIdiomTests` holds it to what its
+DOS build prints - every program in `tests/idioms`, each one also checked against genuine PBC 3.50.
+Where an idiom leans on DOS's machine rather than on the language, a flat target gives it the
+nearest meaning it can keep:
+
+| Idiom | On DOS | On x86-32 / x64 | On the 6502 |
+|---|---|---|---|
+| `DEF SEG` / `PEEK` / `POKE` / `PEEK$` / `POKE$`, `DIM ... AT` | the real-mode byte `seg * 16 + off` | a megabyte of the process standing in for DOS's (`Ir/Passes/FarPointerFlattening`): every route to one segment and offset agrees, DOS's own areas read as zero | the machine's own memory, wrapped to 64 KB |
+| `DIM HUGE` / `VIRTUAL` / `EMS` / `XMS` | segment stepping, the EMS page window | an ordinary dynamic array | likewise, within the heap |
+| An array passed to a procedure | the DOS descriptor: segment, offset, element size, rank, word bounds | a flat descriptor: a pointer-width data address, then LONG bounds (`IrModule.FlatArrayDescriptors`) | likewise |
+| `CODEPTR32(label)`, `GOTO` / `GOSUB DWORD` | the label's segment and offset | a label ordinal, the computed jump a switch over them (`Ir/Passes/ComputedJumpOrdinals`) | likewise |
+| `CONSIN` / `CONSOUT` | DOS IOCTL | whether the descriptor is a terminal (`TIOCGWINSZ`) | always the console |
+| `$ERROR STACK ON` | headroom probe, error 201 | 201 once 4 MB of stack is used | 201 when the processor stack is nearly full; the soft stack raises 7 itself |
+| `DIR$` | FindFirst / FindNext | `getdents64`, the mask matched as DOS matches it | the 1541's directory listing (`"$"`) |
+| `REG` / `CALL INTERRUPT`, inline `INT n` | DOS and the BIOS | the services programs ask for most answered by the runtime (`PortableRuntime.Interrupts`): characters in and out, the date, time and version, the cursor, the keyboard, the timer ticks; any other sets the carry | likewise |
+| `COMMAND$` / `ENVIRON$` | the PSP | the process's argument vector and environment | empty: a C64 program has neither |
+| `CLS` / `LOCATE` / `CSRLIN` | the BIOS | ANSI cursor control on a terminal, nothing in a pipe | the screen editor and `PLOT` |
+| `TIMER` / `TIME$` / `DATE$` / `SLEEP` / `INKEY$` | the BIOS clock and keyboard | `clock_gettime`, `nanosleep`, `poll` | the jiffy clock, `GETIN` |
+| Paths | `\` separators | `\` taken as `/` | no directories: one that is named is not there (76) |
+| A line written to a file | `CR LF` | `LF` | `LF` |
+
+#### Segmented inline assembly (issue #603)
+
+Must: a lifted segment register is a virtual 16-bit paragraph number, not a host CPU register.
+Explicit segment overrides on numeric 16-bit effective addresses use the same address space as
+`DEF SEG`, `PEEK`, `POKE` and `DIM AT`. The offset is computed modulo 65536 before the segment
+is added; the hosted and C64 address wrapping rules above still apply. Register values survive
+between lifted blocks, independently of BASIC's default segment. A BASIC variable named directly
+in assembly retains its existing bound storage address.
+
+Given a byte written with POKE, when assembly loads the same segment and offset, then it reads
+that byte. Given assembly writes through that segment override, when BASIC reads the corresponding
+address (including an equivalent segment:offset pair), then it observes the write.
+
+Must: FILES accepts a filespec, or `*.*` when omitted or empty. It uses the same case-insensitive
+wildcard matching and directory enumeration as DIR$, including subdirectories. On native flat
+targets it prints each matching native filename on a separate line; it does not invent a DOS
+drive, 8.3 aliases, or free-space geometry. No match raises BASIC error 53. Given a file created
+by the program, when FILES names it, then the listing contains that name; given a nonexistent
+mask, when FILES runs, then the error handler receives 53.
+
+Must: SHELL on the Linux targets runs the command through `/bin/sh -c`, waits for the child,
+and continues in the original program. EXECUTE uses the same operation, then terminates the
+program as on DOS. The child inherits the original environment; its exit status is not a BASIC
+error. Failure to fork or wait for the child is a BASIC error; failure to execute the shell
+exits the child with status 127. On the C64, which has no
+returning process shell, SHELL raises error 5 instead of silently ignoring the command.
+Given a command printing one line, when SHELL runs it, then that line precedes the caller's
+next print. Reference: Linux system(3), fork(2), execve(2), wait(2).
+
+ protocol: consecutive scalar bytes, strings prefixed by their unsigned 16-bit
+length, no alignment padding. The receiving program reads and removes the handoff; RUN does
+not write it. Failed execution raises a BASIC file error and removes an outgoing handoff.
+The C64 does not yet have a safe native program replacement loader; CHAIN/RUN there raise
+error 5, and a COMMON prologue without a handoff leaves its variables alone.
+Given a program that chains to itself with initialized COMMON variables, when the second
+instance runs, then it sees those values and the original instance does not resume.
+
 Must (remaining): preserve the DOS string-manager export ABI by bridging real string handles
-and data; provide target-appropriate process transfer for CHAIN. Won't: expose actual host
-segment registers or pretend that the C64 has a DOS process environment.
+and data; implement native C64 program replacement. Won't: expose actual host segment
+registers or pretend that the C64 has a DOS process environment.
 
 Reference: Intel 8086 Family User's Manual (1979), effective address and physical address generation.
 
 File errors are numbered as genuine PBC 3.50 numbers them (`docs/QUIRKS.md`): `errno` and the
 1541's status are mapped onto 53, 76, 75, 67, 61, 62, 55 and 52. What does not carry over is the
-DOS machine itself - segment registers in inline assembly, calls into the DOS runtime from it, a
-service no table above names - and each declines with its name or, for a service, sets the carry. A C64 also has 46 KB in all, so a program the hosted
+DOS machine itself - arbitrary register-based memory addressing, calls into the DOS string
+manager from assembly, a service no table above names - and each declines with its name or,
+for a service, sets the carry. A C64 also has 46 KB in all, so a program the hosted
 targets run can be too large for it; the decline says by how much.
 
 `PlatformTests` builds, runs and links all three artifacts for both machines - the host C compiler,
