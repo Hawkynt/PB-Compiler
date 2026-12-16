@@ -8,7 +8,7 @@ namespace PowerBasic.Compiler.Tests.Backend;
 /// Every corpus program compiles with routing mandatory: there is no fallback emitter, so a body the
 /// back end does not take is a compile error carrying the routing's own reason, and this collects
 /// those errors over the whole differential corpus. Root programs use PB 3.5; a dialect directory
-/// selects its own front end, as in the differential runner. Front-end rejection is a failure here,
+/// selects its own front end; portable fixtures run in every dialect. Front-end rejection is a failure here,
 /// not a way to remove a program from the routing denominator.
 ///
 /// <para>
@@ -45,6 +45,12 @@ public sealed class MandatoryRoutingTests {
     foreach (var path in Directory.EnumerateFiles(diff, "*.BAS", SearchOption.AllDirectories)
                .OrderBy(p => p, StringComparer.Ordinal)) {
       var directory = Path.GetDirectoryName(Path.GetRelativePath(diff, path));
+      if (directory == "portable") {
+        foreach (var portableDialect in Enum.GetValues<Dialect>())
+          yield return (path, portableDialect);
+        continue;
+      }
+
       var dialect = Dialect.Pb35;
       if (!string.IsNullOrEmpty(directory) && !DialectFacts.TryParse(directory, out dialect))
         throw new InvalidOperationException($"unknown differential corpus dialect: {directory}");

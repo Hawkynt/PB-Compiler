@@ -34,7 +34,7 @@ implementing something and rediscovering it.
 **Two more things a reader of the 🟡 list should know, from auditing all 22 on
 2026-08-06.**
 
-*Four have no "Still planned" section at all* — O0061, O0081, O0085 and
+*Three have no "Still planned" section at all* — O0081, O0085 and
 O0286 carry their remaining work only in the status line, so skimming for the
 heading makes them look finished.
 

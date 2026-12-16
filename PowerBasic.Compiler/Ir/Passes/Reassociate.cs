@@ -20,9 +20,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// answer, which is why that is a separate, opt-in optimization (O0344) and not this one.
 /// </para>
 /// <para>
-/// Subtraction is folded in as its negation (<c>a - b</c> is a leaf <c>-b</c> in an add chain) only
-/// when the subtrahend is a constant, because negating a general value would need an instruction this
-/// pass would then have to prove is worth its own existence.
+/// InstCombine normalizes subtraction by a constant before this pass. Casts, mixed types, shared
+/// intermediates and control-flow boundaries are opaque leaves.
 /// </para>
 /// </summary>
 public static class Reassociate {
@@ -50,7 +49,7 @@ public static class Reassociate {
   }
 
   private static int RunCore(IrFunction fn) {
-    if (fn.HasErrorHandler)
+    if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;                                    // a fault can enter anywhere - see IrFunction
 
     var rewritten = 0;
@@ -69,33 +68,41 @@ public static class Reassociate {
   private static bool IsReassociable(IrBinaryOp op)
     => op is IrBinaryOp.Add or IrBinaryOp.Mul or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor;
 
-  /// <summary>
-  /// Whether this node is the TOP of its chain: reassociable, integer-typed, and not itself feeding
-  /// only nodes of the same operator (which would make it an interior node someone else will flatten).
-  /// </summary>
-  private static bool IsRoot(IrBinary node) {
-    if (!IsReassociable(node.Op) || node.IsFloatOp || node.Type.Kind != IrTypeKind.Int)
-      return false;
-    foreach (var user in node.Users)
-      if (user is IrBinary parent && parent.Op == node.Op && !parent.IsFloatOp)
-        return false;
-    return true;
-  }
+  private static bool IsEligible(IrBinary node)
+    => IsReassociable(node.Op) && node.Type is { Kind: IrTypeKind.Int, Bits: >= 1 and <= 64 }
+      && node.Type.Equals(node.Lhs.Type) && node.Type.Equals(node.Rhs.Type);
+
+  /// <summary>Only dissolve an exclusive, type-identical operation in the same basic block.</summary>
+  private static bool CanFlatten(IrBinary parent, IrBinary inner)
+    => inner.Op == parent.Op && IsEligible(inner) && inner.Type.Equals(parent.Type)
+      && ReferenceEquals(inner.Parent, parent.Parent) && inner.Users.Count == 1
+      && ReferenceEquals(inner.Users[0], parent);
+
+  private static bool IsRoot(IrBinary node)
+    => IsEligible(node) && !(node.Users.Count == 1 && node.Users[0] is IrBinary parent
+      && IsEligible(parent) && CanFlatten(parent, node));
 
   /// <summary>
-  /// Collects the chain's leaves. An operand is followed into when it is the same operator, has this
-  /// node as its ONLY user (otherwise it is a shared subexpression that must keep existing on its
-  /// own), and the chain has not grown past the cap.
+  /// Collect leaves and dissolved nodes in preorder. Bound both recursion depth and leaf count;
+  /// the right operand of a canonical left-associated chain must itself be a leaf.
   /// </summary>
-  private static bool Flatten(IrBinary node, List<IrValue> leaves) {
-    foreach (var operand in new[] { node.Lhs, node.Rhs }) {
-      if (leaves.Count > _MAX_LEAVES)
-        return false;
-      if (operand is IrBinary inner && inner.Op == node.Op && !inner.IsFloatOp && inner.Users.Count == 1) {
-        if (!Flatten(inner, leaves))
+  private static bool Flatten(IrBinary node, List<IrValue> leaves, List<IrBinary> absorbed,
+      ref bool isLeftAssociated) {
+    for (var i = 0; i < 2; ++i) {
+      var operand = node.GetOperand(i);
+      if (operand is IrBinary inner && CanFlatten(node, inner)) {
+        if (absorbed.Count >= _MAX_LEAVES - 2)
+          return false;
+        absorbed.Add(inner);
+        if (i == 1)
+          isLeftAssociated = false;
+        if (!Flatten(inner, leaves, absorbed, ref isLeftAssociated))
           return false;
         continue;
       }
+
+      if (leaves.Count >= _MAX_LEAVES)
+        return false;
       leaves.Add(operand);
     }
     return true;
@@ -148,7 +155,9 @@ public static class Reassociate {
 
   private static bool Rebuild(IrBinary root, Dictionary<IrValue, int> ids) {
     var leaves = new List<IrValue>();
-    if (!Flatten(root, leaves) || leaves.Count < 3)
+    var absorbed = new List<IrBinary>();
+    var isLeftAssociated = true;
+    if (!Flatten(root, leaves, absorbed, ref isLeftAssociated) || leaves.Count < 3)
       return false;                                // two leaves are already canonical up to operand order
 
     var folded = Identity(root.Op);
@@ -170,13 +179,13 @@ public static class Reassociate {
 
     var ordered = new List<IrValue>(others);
     if (seen > 0)
-      ordered.Add(new IrConstantInt(root.Type, Truncate(root.Type, folded)));  // the constant goes last, always
+      ordered.Add(new IrConstantInt(root.Type, IrConstFold.Wrap(folded, root.Type)));  // the constant goes last, always
 
     // Nothing to gain when the chain already reads this way; rebuilding it anyway would make the pass
     // report changes forever and never reach a fixpoint. The comparison has to be by VALUE for the
     // folded constant - it is a fresh object every time even when it holds the number that is already
     // there - and by identity for everything else.
-    if (ordered.Count == leaves.Count && !ordered.Where((v, i) => !SameLeaf(v, leaves[i])).Any())
+    if (isLeftAssociated && ordered.Count == leaves.Count && !ordered.Where((v, i) => !SameLeaf(v, leaves[i])).Any())
       return false;
 
     var block = root.Parent!;
@@ -190,14 +199,10 @@ public static class Reassociate {
 
     root.ReplaceAllUsesWith(accumulator);
     root.EraseFromParent();
+    // Parents precede children in the collection; removing each drops the sole use of the next.
+    foreach (var inner in absorbed)
+      inner.EraseFromParent();
     return true;
   }
 
-  /// <summary>Wraps a folded constant to its type's width, the way the machine would have.</summary>
-  private static long Truncate(IrType type, long value) => type.Bits switch {
-    8 => (sbyte)value,
-    16 => (short)value,
-    32 => (int)value,
-    _ => value,
-  };
 }

@@ -2,63 +2,61 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — the IR tier reassociates constant chains (`op(op(x,c1),c2) → op(x, c1∘c2)`), `x - C → x + (-C)`, and orders constants to the right; canonical *variable* operand ordering by SSA id (so `x+y+1` and `1+y+x` align for GVN) is not done |
-| **Stage** | Mid-end, before CSE/GVN |
-| **IR** | ✅ `Ir/Passes/Reassociate.cs` — completes exactly the piece the Status line calls missing: the non-constant leaves are ordered by a stable per-function id, so `x+y+1` and `1+y+x` become the same tree and GVN numbers them as one value. Integer `+ * AND OR XOR` only — floating point is excluded because reassociating it changes the answer ([O0344](O0344-fp-reassociation.md)). In `IrPassManager.Standard()` between mem2reg2 and GVN; verified by `ReassociateTests` and `IrPassObservableEquivalenceTests` |
+| **Status** | ✅ Implemented — stable SSA-ranked, left-associated integer chains with width-correct constant folding |
+| **Stage** | Mid-end, after mem2reg2 and before CSE/GVN |
+| **IR** | `PowerBasic.Compiler/Ir/Passes/Reassociate.cs` in `IrMiddleEndPipeline.Standard()`; verified by `ReassociateTests`, `IrPassObservableEquivalenceTests`, `BackendDialectDifferentialTests`, `BackendOverflowTests` and `tests/diff/REASSOC.BAS` |
 | **Related** | [O0003](O0003-common-subexpression-elimination.md), [O0046](O0046-ir-gvn.md), [O0064](O0064-lea-fusion.md) |
 
 ## The idea
 
-Integer `+`/`*` chains are associative and commutative modulo 2ⁿ, so the
-compiler may re-order them into a canonical shape. Two things fall out: equal
-subtrees line up so CSE/GVN can see them, and operand groupings appear that map
-onto `LEA` and shift-add sequences.
+Integer addition and multiplication are associative and commutative modulo
+2ⁿ; AND, OR and XOR have the same algebraic properties at fixed width.
+Canonical trees expose equal subexpressions to GVN and group constants for
+instruction selection. Subtraction by a constant is normalized by InstCombine.
 
 ## Applies to
 
 ```basic
 DIM x%, y%, a%, b%
 a% = x% + y% + 1
-b% = 1 + y% + x%        ' the same value, written differently
+b% = 1 + (y% + x%)
 ```
 
-## Today
+Both expressions canonicalize to `(x + y) + 1`. GVN can reuse the first value.
 
-The two trees are structurally different (`(x+y)+1` vs `(1+y)+x`), so CSE does
-not recognize them and both are computed.
+## Requirements
 
-## Planned
+- **Must:** Gather single-use, same-block, same-operator integer subtrees with
+  identical operand/result types (1–64 bits). Rank nonconstant leaves by
+  function-local SSA order (parameters, then block/instruction order), combine
+  constant leaves modulo the result width, and put the combined constant last.
+  Rebuild as a left-associated chain even when the original leaf order is
+  already sorted. Two-leaf expressions need no rewrite for GVN, which already
+  handles commutation.
+- **Must:** Preserve casts, changes in width or signedness, shared values,
+  explicit overflow-check control-flow boundaries, and floating-point
+  operations. Checked arithmetic lowers to explicit checks, with shared
+  intermediate results and separate continuation blocks; do not dissolve
+  those checked chains. Skip functions with error handlers or opaque assembly.
+- **Must:** Preserve use lists, dominance, result type, observable behavior
+  and a stable fixed point. Limit collection to sixteen leaves.
+- **Should:** Expose repeated prefixes and complete chains to GVN without
+  leaving obsolete single-use arithmetic behind.
+- **Could:** Extend safe collection across basic blocks given a separate proof.
+- **Won't:** Reassociate floating point (see [O0344](O0344-fp-reassociation.md))
+  or invent a new overflow model.
 
-Both canonicalize to the same operand-sorted form, so the second reloads the
-first's slot:
+## Observable behavior
 
-```asm
-    mov     ax, [x]
-    add     ax, [y]
-    inc     ax
-    mov     [bp-6], ax       ; CSE define
-    mov     [a], ax
-    mov     ax, [bp-6]       ; reload
-    mov     [b], ax
-```
+| Given | When | Then |
+|---|---|---|
+| Different permutations or parenthesizations of one integer chain | Reassociation then GVN run | One canonical value is reused |
+| Several constants, including a wrapping sum/product | Reassociation runs | The last term is the width-normalized constant |
+| A shared value, type conversion or overflow-check boundary | Reassociation runs | The boundary remains intact |
+| A canonical tree or a floating-point chain | Reassociation runs again | No rewrite is reported |
+| The same portable BASIC program | Compiled with and without optimization | Output agrees byte-for-byte with the dialect oracle |
 
-## Equivalent BASIC
-
-```basic
-DIM t%
-t% = x% + y% + 1
-a% = t%
-b% = t%
-```
-
-## What it needs
-
-- A canonical operand order (by SSA value id, with constants folded to one
-  term), applied only to integral `+`/`*` trees.
-- **Wrap correctness is the catch**: over the dialects that wrap in place,
-  reassociation is still valid modulo 2ⁿ for `+`/`*`, but *not* for a tree that
-  mixes widths or crosses a promotion boundary — and under `$ERROR OVERFLOW` it
-  changes *which* intermediate overflows first, which is observable. So the pass
-  must be gated the same way [O0016](O0016-value-fact-analysis.md)'s folds are:
-  every node's type must hold its own result, and checked arithmetic opts out.
-- Float chains are never reassociated (rounding is not associative).
+Reference: [LLVM Language Reference — integer add](https://llvm.org/docs/LangRef.html#add-instruction)
+and [mul](https://llvm.org/docs/LangRef.html#mul-instruction) describe the
+fixed-width modular arithmetic identity. The implementation uses the existing
+PB IR and constant-folding helpers; no external implementation is imported.
