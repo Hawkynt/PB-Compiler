@@ -228,6 +228,11 @@ public static class IrMiddleEndPipeline {
             SimplifyCfg.Run(function);
             Dce.Run(function);
           }
+      // Independent byte classification uses ordinary native word loads/stores; dependent state
+      // transitions remain scalar. Run before addresses are converted to stepped pointers.
+      if (optimizeForSpeed)
+        foreach (var function in module.Functions)
+          FsmPackedClassification.Run(function);
       // O0120: after the fixed-point sweeps and packed kernels, split remaining scalar folds once.
       if (optimizeForSpeed && targetCost is { PreferMultipleAccumulators: true })
         foreach (var function in module.Functions)

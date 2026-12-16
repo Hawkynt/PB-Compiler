@@ -46,8 +46,10 @@ public sealed partial class DosRuntime {
     asm.MarkLabel("rt_rndaway");
     asm.Push(Reg.AX);
     asm.Ftst();
-    asm.Fstsw(Mem.Word(this._scratch, 16));
-    asm.Mov(Reg.AX, Mem.Word(this._scratch, 16));
+    // The core scratch buffer is 16 bytes, followed by rt_strseg in the faithful layout.
+    // The status word is dead once SAHF has read it, so reuse the first word before rt_trunc.
+    asm.Fstsw(Mem.Word(this._scratch));
+    asm.Mov(Reg.AX, Mem.Word(this._scratch));
     asm.Sahf();
     asm.Pushf();                                   // CF = the operand was negative
     asm.Fabs();
