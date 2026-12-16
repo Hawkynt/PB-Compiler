@@ -6,7 +6,7 @@
 | **Stage** | IR middle end, before SSA promotion |
 | **Source** | `Ir/Passes/StringSelfAssignment.cs`, `Ir/Passes/Mem2Reg.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/StringSelfAssignmentTests.cs`, `tests/diff/common/STRSELF.BAS` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/StringSelfAssignmentTests.cs`, `tests/diff/STRSELF.BAS` (sidecar `STRSELF.diff`) |
 | **Related** | [O0015](O0015-udt-zero-cost.md), [O0009](O0009-string-temp-economy.md), [O0178](O0178-empty-string-simplification.md) |
 
 ## Contract
