@@ -125,8 +125,11 @@ public sealed class IrRangeAnalysis {
     ArgumentNullException.ThrowIfNull(cmp);
     ArgumentNullException.ThrowIfNull(block);
     if (!cmp.Lhs.Type.IsInteger || !cmp.Rhs.Type.IsInteger)
-      return null;                                   // a float compare has NaN, which no interval models
-    return DecideFrom(cmp.Pred, this.Refined(cmp.Lhs, block, _REFINE_DEPTH), this.Refined(cmp.Rhs, block, _REFINE_DEPTH));
+      return null;
+    var left = this.Refined(cmp.Lhs, block, _REFINE_DEPTH);
+    var right = this.Refined(cmp.Rhs, block, _REFINE_DEPTH);
+    return CanCompare(cmp.Pred, cmp.Lhs.Type, cmp.Rhs.Type, left, right)
+      ? DecideFrom(cmp.Pred, left, right) : null;
   }
 
   /// <summary>
@@ -139,7 +142,7 @@ public sealed class IrRangeAnalysis {
   /// answering from its endpoints would be exactly the unsound step this whole class exists to avoid.
   /// </para>
   /// </summary>
-  private static bool? DecideFrom(IrCmpPred pred, ValueRange l, ValueRange r) {
+  internal static bool? DecideFrom(IrCmpPred pred, ValueRange l, ValueRange r) {
     if (l.IsEmpty || r.IsEmpty || l.IsTop || r.IsTop)
       return null;
     switch (pred) {
@@ -243,7 +246,7 @@ public sealed class IrRangeAnalysis {
   /// </summary>
   private ValueRange Global(IrValue value) {
     if (value is IrConstantInt c)
-      return ValueRange.Of(c.Value).Fit(c.Type);
+      return _ConstantRange(c);
     if (this._global.TryGetValue(value, out var known))
       return known;
     // During the solve an unswept instruction is optimistically empty; once it is over, a value with
@@ -251,6 +254,16 @@ public sealed class IrRangeAnalysis {
     return !this._solved && value is IrInstruction { Parent: not null }
       ? ValueRange.Bottom
       : ValueRange.OfType(value.Type);
+  }
+
+  private static ValueRange _ConstantRange(IrConstantInt constant) {
+    var type = constant.Type;
+    if (type.Bits is <= 0 or > 64)
+      return ValueRange.OfType(type);
+    if (type.Signed && !type.IsBool)
+      return ValueRange.Of(IrConstFold.Wrap(constant.Value, type));
+    var pattern = constant.ZeroExtended;
+    return pattern <= long.MaxValue ? ValueRange.Of((long)pattern) : ValueRange.Top;
   }
 
   /// <summary>One transfer step: what an instruction computes from what its operands are known to be.</summary>
@@ -261,7 +274,7 @@ public sealed class IrRangeAnalysis {
     IrLoad load when this._arrays is not null => this._arrays.ElementRange(load),
     IrCmp => new ValueRange(0, 1),
     IrCast cast => this.EvaluateCast(cast),
-    IrBinary bin => this.EvaluateBinary(bin, this.Global(bin.Lhs), this.Global(bin.Rhs)),
+    IrBinary bin => EvaluateBinary(bin, this.Global(bin.Lhs), this.Global(bin.Rhs)),
     IrCall { Callee: IrFunction { IsDeclaration: true, Name: var stringName }, ArgCount: 1 } call
       when this.StringResult(call, stringName) is { } result => result,
     IrCall { Callee: IrFunction { IsDeclaration: true, Name: var name } } when RuntimeResult(name) is { } bounded
@@ -338,10 +351,10 @@ public sealed class IrRangeAnalysis {
   /// tighter than the destination type.
   /// </para>
   /// </summary>
-  private static ValueRange Widened(IrCast cast, ValueRange inner) {
+  internal static ValueRange Widened(IrCast cast, ValueRange inner) {
     var source = cast.Value.Type;
     return cast.Op switch {
-      IrCastOp.SExt when source.Signed => inner,
+      IrCastOp.SExt when _SignedCompatible(source, inner) => inner,
       IrCastOp.SExt => SignedSpan(source),
       IrCastOp.ZExt when inner.Lo >= 0 => inner,
       IrCastOp.ZExt => UnsignedSpan(source),
@@ -365,24 +378,28 @@ public sealed class IrRangeAnalysis {
 
   private static bool Fits(ValueRange range, IrType type) {
     var whole = ValueRange.OfType(type);
-    return !range.IsEmpty && range.Lo >= whole.Lo && range.Hi <= whole.Hi;
+    return !range.IsEmpty && range.Lo >= whole.Lo && range.Hi <= whole.Hi
+      && (!type.IsUnsigned || range.Lo >= 0);
   }
 
-  private ValueRange EvaluateBinary(IrBinary bin, ValueRange l, ValueRange r) => bin.Op switch {
+  internal static ValueRange EvaluateBinary(IrBinary bin, ValueRange l, ValueRange r) => bin.Op switch {
     IrBinaryOp.Add => l.Add(r),
     IrBinaryOp.Sub => l.Subtract(r),
     IrBinaryOp.Mul => l.Multiply(r),
-    IrBinaryOp.SDiv => l.Divide(r),
+    IrBinaryOp.SDiv when _SignedCompatible(bin.Lhs.Type, l) && _SignedCompatible(bin.Rhs.Type, r)
+      => l.Divide(r),
     // an unsigned divide is the signed one once both sides are known non-negative, which is the only
     // case the range space can speak about at all
     IrBinaryOp.UDiv => l.Lo >= 0 && r.Lo >= 0 ? l.Divide(r) : ValueRange.OfType(bin.Type),
-    IrBinaryOp.SRem => l.Remainder(r),
+    IrBinaryOp.SRem when _SignedCompatible(bin.Lhs.Type, l) && _SignedCompatible(bin.Rhs.Type, r)
+      => l.Remainder(r),
     IrBinaryOp.URem => l.Lo >= 0 && r.Lo >= 0 ? l.Remainder(r) : ValueRange.OfType(bin.Type),
     IrBinaryOp.And => l.And(r),
     IrBinaryOp.Or or IrBinaryOp.Xor => l.MergeBits(r),
-    IrBinaryOp.Shl when Constant(bin.Rhs) is { } sl => l.ShiftLeft(sl),
-    IrBinaryOp.AShr when Constant(bin.Rhs) is { } sa => l.ShiftRightArithmetic(sa),
-    IrBinaryOp.LShr when Constant(bin.Rhs) is { } sr => l.ShiftRightLogical(sr),
+    IrBinaryOp.Shl when Constant(bin.Rhs) is { } sl && sl >= 0 && sl < bin.Type.Bits => l.ShiftLeft(sl),
+    IrBinaryOp.AShr when Constant(bin.Rhs) is { } sa && sa >= 0 && sa < bin.Type.Bits
+        && _SignedCompatible(bin.Lhs.Type, l) => l.ShiftRightArithmetic(sa),
+    IrBinaryOp.LShr when Constant(bin.Rhs) is { } sr && sr >= 0 && sr < bin.Type.Bits => l.ShiftRightLogical(sr),
     _ => ValueRange.OfType(bin.Type),
   };
 
@@ -404,7 +421,7 @@ public sealed class IrRangeAnalysis {
       return known;
     var recomputed = instruction switch {
       IrCast cast => this.RefinedCast(cast, block, depth),
-      IrBinary bin => this.EvaluateBinary(bin, this.Refined(bin.Lhs, block, depth - 1), this.Refined(bin.Rhs, block, depth - 1))
+      IrBinary bin => EvaluateBinary(bin, this.Refined(bin.Lhs, block, depth - 1), this.Refined(bin.Rhs, block, depth - 1))
                           .Fit(bin.Type),
       _ => ValueRange.Top,
     };
@@ -432,11 +449,11 @@ public sealed class IrRangeAnalysis {
       if (!this.HoldsAt(from, block))
         continue;
       var other = this.Global(against);
-      // an unsigned predicate says nothing usable about a range that may be negative: read unsigned,
-      // such a range is two intervals, not one
-      if (IsUnsigned(pred) && (other.Lo < 0 || this.Global(value).Lo < 0))
+      var own = this.Global(value);
+      // The comparison opcode, not the storage type, determines the interpretation of its bits.
+      if (!CanCompare(pred, value.Type, against.Type, own, other))
         continue;
-      if (Bound(pred, other, this.Global(value)) is { } bound)
+      if (Bound(pred, other, own) is { } bound)
         narrowed = narrowed.Meet(bound);
     }
     return narrowed;
@@ -518,6 +535,22 @@ public sealed class IrRangeAnalysis {
 
   private static bool IsUnsigned(IrCmpPred pred)
     => pred is IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge;
+
+  private static bool _SignedCompatible(IrType type, ValueRange range)
+    => type.IsInteger && type.Bits is > 0 and <= 64
+      && (type.Signed && !type.IsBool || range.Lo >= 0 && range.Hi <= (long.MaxValue >> (64 - type.Bits)));
+
+  internal static bool CanCompare(IrCmpPred pred, IrType left, IrType right, ValueRange l, ValueRange r) {
+    if (!left.IsInteger || !right.IsInteger || left.Bits is <= 0 or > 64
+        || !left.SameStorage(right) || l.IsEmpty || r.IsEmpty)
+      return false;
+    if (pred is IrCmpPred.Eq or IrCmpPred.Ne)
+      return left == right || l.Lo >= 0 && r.Lo >= 0;
+    if (IsUnsigned(pred))
+      return l.Lo >= 0 && r.Lo >= 0;
+    return pred is IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge
+      && _SignedCompatible(left, l) && _SignedCompatible(right, r);
+  }
 
   /// <summary>
   /// The interval one side is confined to when the predicate holds, given <paramref name="other"/> -
