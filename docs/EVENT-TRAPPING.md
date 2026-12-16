@@ -230,7 +230,31 @@ continues the interrupted procedure at the original boundary. An active module
 handler cannot reenter itself even if it calls a procedure; another event can still
 be dispatched. Module registrations have priority over body-local registrations.
 A procedure without a local registration for an event kind may control the module
-registration with ON/OFF/STOP. Its own registrations remain body-local.
+registration with ON/OFF/STOP. Its own registrations remain body-local in the Borland family. In the
+Microsoft family, an ON event GOSUB in a SUB or FUNCTION instead names a
+module-level label in the same source module. A procedure-local label is
+not a valid target for that statement; ordinary GOSUB remains local.
+
+All supported Microsoft-family registrations contribute their labels to the
+module dispatcher's target catalogue, including registrations occurring
+only in procedures. Their index or interval expressions are still evaluated
+exactly once in the registering procedure, with its own local variables.
+Registration and ON/OFF/STOP update the same module event cells regardless
+of which procedure executes them. They survive the registering procedure's
+return; they do not depend on that procedure's stack frame.
+
+Given a procedure with ON TIMER(n) GOSUB Tick and a module label Tick, when
+the procedure registers and arms the timer and returns, then a later module
+poll can invoke Tick. Given ON KEY in a procedure, when its local index
+selects a key, then delivery during that procedure enters the module handler
+and RETURN resumes the procedure. Given a local-only label in a procedure,
+then Microsoft-family binding rejects it as an event target.
+Given two procedures replacing or cancelling the same event, then they
+operate on the same registration.
+
+Reference: [Microsoft QuickBASIC knowledge base article 45850](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/45850)
+and [QuickBASIC 4.5 Programming in BASIC, section 6.3](https://www.pcjs.org/documents/books/mspl13/basic/qbprog/).
+Behavioral references only.
 No dispatcher is generated for a program without module registrations.
 
 Given an armed module timer and a procedure executing an empty loop, when the
@@ -295,7 +319,7 @@ inside the matching arm, the subject is still released exactly once.
 
 ## Remaining scope
 
-Non-DOS RETURN-to-label unwinding, abandoned procedure resource cleanup, procedure-owned registration lifetimes and exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY acquisition and dispatch, PEN/STRIG query functions and physical-device validation, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
+Non-DOS RETURN-to-label unwinding, abandoned procedure resource cleanup, Borland-family procedure-owned registration lifetimes and exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY acquisition and dispatch, PEN/STRIG query functions and physical-device validation, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
 
 ## Sources
 
