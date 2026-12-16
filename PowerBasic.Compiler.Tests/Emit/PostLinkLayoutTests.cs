@@ -103,6 +103,8 @@ public sealed class PostLinkLayoutTests {
           .OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId),
         Is.EqualTo(new[] { 0, 2, 3, 1 }));
       Assert.That(optimized.ResolvedExports["Work"], Is.EqualTo(2));
+      Assert.That(optimized.WeightedFallThrough.Single().SelectedWeight, Is.EqualTo((UInt128)200));
+      Assert.That(optimized.WeightedFallThrough.Single().TotalWeight, Is.EqualTo((UInt128)202));
     });
   }
 
@@ -125,6 +127,117 @@ public sealed class PostLinkLayoutTests {
 
     Assert.Throws<ArgumentOutOfRangeException>(() =>
       PostLinkSampleAttribution.Attribute(image, [new((uint)image.Code.Length, 1)]));
+  }
+
+  [Test]
+  public void Plan_GivenCompetingChains_ThenMaximumWeightBeatsGreedy() {
+    var unit = new PbuFile { Name = "CHAINS", Code = new byte[4] };
+    unit.Fragments.Add(new("Work", 0, 0, 1, 1, PbuFragmentControlKind.Conditional, 1, 2, 4, [1, 2]));
+    unit.Fragments.Add(new("Work", 1, 1, 1, 1, PbuFragmentControlKind.Conditional, 2, 3, 4, [2, 3]));
+    unit.Fragments.Add(new("Work", 2, 2, 1, 1, PbuFragmentControlKind.Conditional, 1, 3, 4, [1, 3]));
+    unit.Fragments.Add(new("Work", 3, 3, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    var profile = new PostLinkProfile();
+    profile.AddEdgeCount(new("Work", 0), new("Work", 1), 1);
+    profile.AddEdgeCount(new("Work", 0), new("Work", 2), 9);
+    profile.AddEdgeCount(new("Work", 1), new("Work", 2), 10);
+    profile.AddEdgeCount(new("Work", 1), new("Work", 3), 9);
+    profile.AddEdgeCount(new("Work", 2), new("Work", 1), 2);
+    profile.AddEdgeCount(new("Work", 2), new("Work", 3), 1);
+
+    var order = PostLinkLayoutPlanner.Plan(unit, profile, out var statistics);
+    var score = statistics.Single();
+
+    Assert.Multiple(() => {
+      Assert.That(order["Work"], Is.EqualTo(new[] { 0, 2, 1, 3 }));
+      Assert.That(score.OriginalWeight, Is.EqualTo((UInt128)12));
+      Assert.That(score.SelectedWeight, Is.EqualTo((UInt128)20));
+      Assert.That(score.TotalWeight, Is.EqualTo((UInt128)32));
+      Assert.That(score.SelectedRatio, Is.EqualTo(20d / 32));
+      Assert.That(score.OriginalRatio, Is.EqualTo(12d / 32));
+    });
+  }
+
+  [Test]
+  public void Plan_GivenCountsBeyondUInt64Sum_ThenStrictImprovementIsNotLost() {
+    var profile = new PostLinkProfile();
+    profile.AddEdgeCount(new("Work", 0), new("Work", 1), 1);
+    profile.AddEdgeCount(new("Work", 0), new("Work", 2), ulong.MaxValue);
+    profile.AddEdgeCount(new("Work", 2), new("Work", 3), ulong.MaxValue);
+
+    var order = PostLinkLayoutPlanner.Plan(DiamondUnit(), profile, out var statistics);
+    var score = statistics.Single();
+
+    Assert.Multiple(() => {
+      Assert.That(order["Work"], Is.EqualTo(new[] { 0, 2, 3, 1 }));
+      Assert.That(score.OriginalWeight, Is.EqualTo((UInt128)ulong.MaxValue + 1));
+      Assert.That(score.SelectedWeight, Is.EqualTo((UInt128)ulong.MaxValue * 2));
+      Assert.That(score.TotalWeight, Is.EqualTo((UInt128)ulong.MaxValue * 2 + 1));
+    });
+  }
+
+  [TestCase(0UL)]
+  [TestCase(10UL)]
+  public void Plan_GivenNoImprovement_ThenPreservesLayoutAndReportsScore(ulong count) {
+    var profile = new PostLinkProfile();
+    profile.AddEdgeCount(new("Work", 0), new("Work", 1), count);
+    profile.AddEdgeCount(new("Work", 0), new("Work", 2), count);
+
+    var order = PostLinkLayoutPlanner.Plan(DiamondUnit(), profile, out var statistics);
+
+    Assert.Multiple(() => {
+      // Fall-through cannot improve; O0381 may still swap the arms to shorten the taken branch.
+      if (count == 0)
+        Assert.That(order, Is.Empty);
+      else
+        Assert.That(order["Work"], Is.EqualTo(new[] { 0, 2, 1, 3 }));
+      Assert.That(statistics.Single().SelectedWeight, Is.EqualTo((UInt128)count));
+      Assert.That(statistics.Single().SelectedRatio, Is.EqualTo(count == 0 ? 0d : 0.5d));
+    });
+  }
+
+  [TestCase(12)]
+  [TestCase(13)]
+  public void Plan_GivenReverseChain_ThenEntryStaysFirstAndAllEdgesBecomeAdjacent(int count) {
+    var unit = new PbuFile { Name = "CHAIN", Code = new byte[count] };
+    var profile = new PostLinkProfile();
+    for (var block = 0; block < count; ++block) {
+      var next = block == 0 ? count - 1 : block - 1;
+      unit.Fragments.Add(block == 1
+        ? new("Work", block, (uint)block, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, [])
+        : new("Work", block, (uint)block, 1, 1, PbuFragmentControlKind.Unconditional, next, -1, 0, [next]));
+      if (block != 1)
+        profile.AddEdgeCount(new("Work", block), new("Work", next), 1);
+    }
+
+    var order = PostLinkLayoutPlanner.Plan(unit, profile, out var statistics);
+
+    Assert.Multiple(() => {
+      Assert.That(order["Work"], Is.EqualTo(new[] { 0 }.Concat(Enumerable.Range(1, count - 1).Reverse())));
+      Assert.That(statistics.Single().SelectedRatio, Is.EqualTo(1d));
+    });
+  }
+
+  [Test]
+  public void Plan_GivenPreservedDispatch_ThenItsEdgesCannotEarnFallThroughWeight() {
+    var unit = new PbuFile { Name = "SWITCH", Code = new byte[4] };
+    unit.Fragments.Add(new("Work", 0, 0, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, [1, 2, 3]));
+    unit.Fragments.Add(new("Work", 1, 1, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.Fragments.Add(new("Work", 2, 2, 1, 1, PbuFragmentControlKind.Unconditional, 3, -1, 0, [3]));
+    unit.Fragments.Add(new("Work", 3, 3, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    var profile = new PostLinkProfile();
+    profile.AddEdgeCount(new("Work", 0), new("Work", 2), 100);
+    profile.AddEdgeCount(new("Work", 2), new("Work", 3), 10);
+
+    var order = PostLinkLayoutPlanner.Plan(unit, profile, out var statistics);
+    var score = statistics.Single();
+
+    Assert.Multiple(() => {
+      Assert.That(order, Is.Empty);
+      Assert.That(score.TotalWeight, Is.EqualTo((UInt128)110));
+      Assert.That(score.OriginalWeight, Is.EqualTo((UInt128)10));
+      Assert.That(score.SelectedWeight, Is.EqualTo((UInt128)10));
+      Assert.That(score.SelectedRatio, Is.EqualTo(10d / 110));
+    });
   }
 
   private static PbuFile DiamondUnit() {

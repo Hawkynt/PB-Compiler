@@ -256,18 +256,31 @@ public static class PostLinkSampleAttribution {
   }
 }
 
+/// <summary>Execution-weighted eligible adjacency before and after placement, for a single function.</summary>
+public readonly record struct PostLinkFallThroughStatistics(
+  string Unit, string Function, UInt128 TotalWeight, UInt128 OriginalWeight, UInt128 SelectedWeight) {
+
+  public double OriginalRatio => this.TotalWeight == 0 ? 0 : (double)this.OriginalWeight / (double)this.TotalWeight;
+  public double SelectedRatio => this.TotalWeight == 0 ? 0 : (double)this.SelectedWeight / (double)this.TotalWeight;
+}
+
 /// <summary>Builds the profile-guided block orders consumed by the binary rewriter.</summary>
 public static class PostLinkLayoutPlanner {
 
-  public static IReadOnlyDictionary<string, IReadOnlyList<int>> Plan(PbuFile unit, PostLinkProfile profile) {
+  public static IReadOnlyDictionary<string, IReadOnlyList<int>> Plan(PbuFile unit, PostLinkProfile profile)
+    => Plan(unit, profile, out _);
+
+  /// <summary>Plans strictly improving layouts and reports the objective for each fragment-aware function.</summary>
+  public static IReadOnlyDictionary<string, IReadOnlyList<int>> Plan(PbuFile unit, PostLinkProfile profile,
+      out IReadOnlyList<PostLinkFallThroughStatistics> statistics) {
     ArgumentNullException.ThrowIfNull(unit);
     ArgumentNullException.ThrowIfNull(profile);
 
     var result = new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal);
+    var reports = new List<PostLinkFallThroughStatistics>();
+    statistics = reports.AsReadOnly();
     foreach (var function in unit.Fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
       var fragments = function.OrderBy(fragment => fragment.Offset).ToArray();
-      if (fragments.Length < 2)
-        continue;
       var byId = fragments.ToDictionary(fragment => fragment.BlockId);
       if (!byId.ContainsKey(0))
         throw new LinkException($"fragment function {function.Key} has no entry block #0");
@@ -276,6 +289,7 @@ public static class PostLinkLayoutPlanner {
         .Select((fragment, index) => (fragment.BlockId, Index: index))
         .ToDictionary(item => item.BlockId, item => item.Index);
       var weights = new Dictionary<(int From, int To), ulong>();
+      UInt128 totalWeight = 0;
       foreach (var (edge, count) in profile.EdgeCounts) {
         if (!string.Equals(edge.Source.Function, function.Key, StringComparison.Ordinal)
             && !string.Equals(edge.Target.Function, function.Key, StringComparison.Ordinal))
@@ -286,7 +300,13 @@ public static class PostLinkLayoutPlanner {
             || !byId.ContainsKey(edge.Target.BlockId)
             || !source.Successors.Contains(edge.Target.BlockId))
           throw new LinkException($"stale post-link profile edge {edge.Source} -> {edge.Target}");
-        if (count != 0)
+        totalWeight += count;
+        // A preserved dispatch still transfers control explicitly even if its target is adjacent.
+        if (count != 0 && (source.Control == PbuFragmentControlKind.Unconditional
+              && source.PrimaryTargetBlockId == edge.Target.BlockId
+            || source.Control == PbuFragmentControlKind.Conditional
+              && (source.PrimaryTargetBlockId == edge.Target.BlockId
+                || source.SecondaryTargetBlockId == edge.Target.BlockId)))
           weights[(edge.Source.BlockId, edge.Target.BlockId)] = count;
       }
       if (PhaseAwareLayout.TryPlan(function.Key, fragments, byId, profile.Phases, out var phaseOrder)) {
@@ -294,10 +314,14 @@ public static class PostLinkLayoutPlanner {
           result.Add(function.Key, phaseOrder);
         continue;
       }
-      if (weights.Count == 0)
-        continue;
-
       var original = fragments.Select(fragment => fragment.BlockId).ToArray();
+      var originalWeight = FallthroughWeight(original, weights);
+
+      if (weights.Count == 0 || original.Length == 1) {
+        reports.Add(new(unit.Name, function.Key, totalWeight, originalWeight, originalWeight));
+        continue;
+      }
+
       var lengths = fragments.ToDictionary(fragment => fragment.BlockId, fragment => fragment.Length);
       var originalScore = Score(original, weights, lengths);
       var chains = original.ToDictionary(block => block, block => new Chain(block));
@@ -341,11 +365,23 @@ public static class PostLinkLayoutPlanner {
         candidate.AddRange(chain.Blocks);
 
       var candidateScore = Score(candidate, weights, lengths);
+      if (original.Length <= MaximumWeightedFallThrough.ExactBlockLimit) {
+        var optimal = MaximumWeightedFallThrough.FindOrder(original, weights);
+        var optimalScore = Score(optimal, weights, lengths);
+        if (optimalScore.Fallthrough > candidateScore.Fallthrough) {
+          candidate = optimal;
+          candidateScore = optimalScore;
+        }
+      }
+
       var best = candidateScore.IsBetterThan(originalScore) ? candidate : original.ToList();
       var bestScore = candidateScore.IsBetterThan(originalScore) ? candidateScore : originalScore;
       RefineOrder(best, ref bestScore, weights, lengths);
-      if (bestScore.IsBetterThan(originalScore))
+      var improves = bestScore.IsBetterThan(originalScore);
+      if (improves)
         result.Add(function.Key, best);
+      reports.Add(new(unit.Name, function.Key, totalWeight, originalWeight,
+        improves ? bestScore.Fallthrough : originalWeight));
     }
     return result;
   }
@@ -428,6 +464,14 @@ public static class PostLinkLayoutPlanner {
 
   private static UInt128 WeightedDistance(ulong sourceEnd, ulong targetStart, ulong count)
     => (UInt128)(sourceEnd >= targetStart ? sourceEnd - targetStart : targetStart - sourceEnd) * count;
+
+  private static UInt128 FallthroughWeight(IReadOnlyList<int> order,
+      IReadOnlyDictionary<(int From, int To), ulong> weights) {
+    UInt128 result = 0;
+    for (var index = 0; index + 1 < order.Count; ++index)
+      result += weights.GetValueOrDefault((order[index], order[index + 1]));
+    return result;
+  }
 
   private readonly record struct LayoutScore(UInt128 Fallthrough, UInt128 Distance) {
     public bool IsBetterThan(LayoutScore other)

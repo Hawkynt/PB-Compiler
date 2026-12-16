@@ -4,6 +4,9 @@ namespace PowerBasic.Compiler.Emit;
 public sealed record LinkedImage(byte[] Code, byte[] Data, uint BssSize, IReadOnlyList<int> SegmentRelocationSites, IReadOnlyDictionary<string, uint> ResolvedExports) {
   /// <summary>Final address map for every fragment-aware machine block in <see cref="Code"/>.</summary>
   public IReadOnlyList<LinkedFragment> Fragments { get; init; } = [];
+
+  /// <summary>Per-function weighted fall-through objective for links supplied with a profile.</summary>
+  public IReadOnlyList<PostLinkFallThroughStatistics> WeightedFallThrough { get; init; } = [];
 }
 
 /// <summary>Raised when symbol resolution fails or signatures mismatch.</summary>
@@ -123,12 +126,14 @@ public sealed class Linker {
     // O0276 runs only after library extraction has fixed the program's actual unit set. Rewriting
     // changes code offsets but never symbol names/signatures/imports, so selection above remains valid;
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
+    var weightedFallThrough = new List<PostLinkFallThroughStatistics>();
     if (this._clusterFunctions || this._postLinkProfile is not null) {
       var rewritten = new List<PbuFile>(participating.Count);
       foreach (var unit in participating) {
         var placed = this._clusterFunctions ? PostLinkLayoutRewriter.ClusterFunctions(unit, this._callProfile) : unit;
         if (this._postLinkProfile is { } profile) {
-          var layouts = PostLinkLayoutPlanner.Plan(placed, profile);
+          var layouts = PostLinkLayoutPlanner.Plan(placed, profile, out var statistics);
+          weightedFallThrough.AddRange(statistics);
           placed = PostLinkLayoutRewriter.Rewrite(placed, layouts);
           placed = PostLinkLayoutRewriter.RewriteFunctions(placed, profile);
         }
@@ -245,7 +250,10 @@ public sealed class Linker {
         fragment.Successors)))
       .OrderBy(fragment => fragment.Offset)
       .ToArray();
-    return new(code, data, bssSize, segmentSites, resolved) { Fragments = fragments };
+    return new(code, data, bssSize, segmentSites, resolved) {
+      Fragments = fragments,
+      WeightedFallThrough = weightedFallThrough.AsReadOnly(),
+    };
   }
 
   private static void EnsureNearSegmentSize(uint size) {
