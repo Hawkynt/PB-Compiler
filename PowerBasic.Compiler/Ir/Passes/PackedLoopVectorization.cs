@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -15,7 +17,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <list type="bullet">
 /// <item>the header holds only the counter's phi and its compare against a constant limit, entered from
 /// a single preheader with a constant start, and the body is one block that branches back;</item>
-/// <item>the body stores exactly once, loads at most twice, calls nothing, and computes nothing else
+/// <item>the body stores exactly once, loads at most twice (three for a coalesced multiply-add), calls nothing, and computes nothing else
 /// but the element offsets - so an overflow or bounds check, which is a branch, keeps the loop;</item>
 /// <item>every element address is a byte offset off an alloca or a global - near memory - that steps by
 /// exactly two bytes per iteration.</item>
@@ -62,9 +64,11 @@ public static class PackedLoopVectorization {
     if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
       return false;
 
-    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
-      [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
-       new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
+    List<IrArgument> parameters = [new(IrType.Ptr, 0, "c"), new(IrType.Ptr, 1, "a"),
+      new(IrType.Ptr, 2, "b"), new(IrType.I16, 3, "n")];
+    if (loop.D is not null)
+      parameters.Add(new(IrType.Ptr, 4, "d"));
+    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void, parameters));
     var preheader = loop.Preheader;
     var jump = preheader.Terminator!;
     IrValue Start(IrValue basePtr, long offset) {
@@ -75,8 +79,10 @@ public static class PackedLoopVectorization {
     var destination = Start(loop.C.Base, loop.C.Offset);
     var left = Start(loop.A.Base, loop.A.Offset);
     var right = Start(loop.B.Base, loop.B.Offset);
-    preheader.InsertBefore(new IrCall(IrType.Void, kernel,
-      [destination, left, right, new IrConstantInt(IrType.I16, loop.Trip)]), jump);
+    List<IrValue> arguments = [destination, left, right, new IrConstantInt(IrType.I16, loop.Trip)];
+    if (loop.D is { } addend)
+      arguments.Add(Start(addend.Base, addend.Offset));
+    preheader.InsertBefore(new IrCall(IrType.Void, kernel, arguments), jump);
 
     // leave by the exit, carrying the counter's final value to anyone who reads it after the loop
     var exitValue = new IrConstantInt(loop.Counter.Type, loop.ExitValue);
@@ -100,7 +106,7 @@ public static class PackedLoopVectorization {
   private sealed record Element(IrValue Base, long Offset);
 
   private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
-    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B);
+    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B, Element? D);
 
   private static Loop? Match(IrFunction function, IrBasicBlock header) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
@@ -136,12 +142,20 @@ public static class PackedLoopVectorization {
     if (trip <= 0 || trip > short.MaxValue)
       return null;
 
-    // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
+    // One store of a packed operation, or a single-use product feeding an add with the same lanes.
     var stores = body.Instructions.OfType<IrStore>().ToList();
     if (stores is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 16 } } operation } store]
-        || KernelFor(operation.Op) is not { } kernel
-        || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
         || body.Instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
+      return null;
+    var kernel = KernelFor(operation.Op);
+    IrLoad? addend = null;
+    IrLoad left, right;
+    if (operation.Lhs is IrLoad l && operation.Rhs is IrLoad r && kernel is not null)
+      (left, right) = (l, r);
+    else if (MatchMultiplyAdd(operation, store) is { } chain) {
+      (left, right, addend) = chain;
+      kernel = "rt_packed16_madd";
+    } else
       return null;
     foreach (var instruction in body.Instructions) {
       if (ReferenceEquals(instruction, store) || instruction is IrBr)
@@ -152,18 +166,52 @@ public static class PackedLoopVectorization {
       if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, counter)))
         return null;
     }
-    if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
+    if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left)
+          && !ReferenceEquals(load, right) && !ReferenceEquals(load, addend))
         || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 })
       return null;
-    if (ElementAt(store.Pointer, counter, start) is not { } c
-        || ElementAt(left.Pointer, counter, start) is not { } a
-        || ElementAt(right.Pointer, counter, start) is not { } b)
-      return null;
+    Element c, a, b;
+    Element? d = null;
+    if (addend is not null) {
+      if (!IrLoopDependenceAnalysis.TryPackedWordStarts(function, header, out var starts)
+          || !starts.TryGetValue(store, out var destination) || !starts.TryGetValue(left, out var first)
+          || !starts.TryGetValue(right, out var second) || !starts.TryGetValue(addend, out var third))
+        return null;
+      c = new(destination.Root, destination.Offset);
+      a = new(first.Root, first.Offset);
+      b = new(second.Root, second.Offset);
+      d = new(third.Root, third.Offset);
+      // A shifted access to the destination object may read a lane already written by a
+      // previous scalar iteration. Only independent objects or the identical lane layout qualify.
+      if (!SameLanesOrIndependent(c, a) || !SameLanesOrIndependent(c, b) || !SameLanesOrIndependent(c, d))
+        return null;
+    } else {
+      if (ElementAt(store.Pointer, counter, start) is not { } destination
+          || ElementAt(left.Pointer, counter, start) is not { } first
+          || ElementAt(right.Pointer, counter, start) is not { } second)
+        return null;
+      (c, a, b) = (destination, first, second);
+    }
     // the counter itself may be read after the loop, and nothing else from the header
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
 
-    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b);
+    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, d);
+  }
+
+  private static bool SameLanesOrIndependent(Element destination, Element source)
+    => !ReferenceEquals(destination.Base, source.Base) || destination.Offset == source.Offset;
+
+  private static (IrLoad Left, IrLoad Right, IrLoad Addend)? MatchMultiplyAdd(IrBinary operation, IrStore store) {
+    if (operation.Op != IrBinaryOp.Add || operation.Users.Any(user => !ReferenceEquals(user, store)))
+      return null;
+    var (product, addend) = operation.Lhs is IrLoad ? (operation.Rhs, operation.Lhs) : (operation.Lhs, operation.Rhs);
+    if (product is not IrBinary { Op: IrBinaryOp.Mul, Type: { IsInteger: true, Bits: 16 },
+          Lhs: IrLoad left, Rhs: IrLoad right } multiply
+        || addend is not IrLoad { Type: { IsInteger: true, Bits: 16 } } load
+        || multiply.Users.Any(user => !ReferenceEquals(user, operation)))
+      return null;
+    return (left, right, load);
   }
 
   private sealed record CheckedLoop(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Exit,
