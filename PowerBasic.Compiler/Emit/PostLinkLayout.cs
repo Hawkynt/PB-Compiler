@@ -624,7 +624,13 @@ public static partial class PostLinkLayoutRewriter {
       regions => PlanFunctionRegions(source.Name, regions, profile), keepSourceOnShortOverflow: true);
   }
 
+  /// <summary>O0377: pads the named procedures' entries with NOPs, after clustering.</summary>
+  internal static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
+      IReadOnlyDictionary<string, int> entryPadding)
+    => RewriteCore(source, layouts, null, entryPadding: entryPadding);
+
   private static readonly IReadOnlySet<PostLinkBlockId> NoColdBlocks = new HashSet<PostLinkBlockId>();
+  private static readonly IReadOnlyDictionary<string, int> NoEntryPadding = new Dictionary<string, int>();
 
   /// <summary>
   /// Shared rewriter. <paramref name="planRegions"/> optionally permutes whole procedures into the
@@ -633,11 +639,13 @@ public static partial class PostLinkLayoutRewriter {
   /// </summary>
   private static PbuFile RewriteCore(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
       Func<FunctionRegion[], FunctionRegion[]>? planRegions, bool keepSourceOnShortOverflow = false,
-      IReadOnlySet<PostLinkBlockId>? coldBlocks = null) {
+      IReadOnlySet<PostLinkBlockId>? coldBlocks = null, IReadOnlyDictionary<string, int>? entryPadding = null) {
     coldBlocks ??= NoColdBlocks;
+    entryPadding ??= NoEntryPadding;
     ArgumentNullException.ThrowIfNull(source);
     ArgumentNullException.ThrowIfNull(layouts);
-    if ((planRegions is null && layouts.Count == 0 && coldBlocks.Count == 0) || source.Fragments.Count == 0)
+    if ((planRegions is null && layouts.Count == 0 && coldBlocks.Count == 0 && entryPadding.Count == 0)
+        || source.Fragments.Count == 0)
       return source;
 
     var functionGroups = GetFunctionRegions(source);
@@ -657,14 +665,14 @@ public static partial class PostLinkLayoutRewriter {
         requested.Add(region.Name, candidate);
     }
     var orderedRegions = planRegions is null ? functionGroups : planRegions(functionGroups);
-    if (requested.Count == 0 && orderedRegions.SequenceEqual(functionGroups))
+    if (requested.Count == 0 && entryPadding.Count == 0 && orderedRegions.SequenceEqual(functionGroups))
       return source;
 
     var regions = new List<RegionPlacement>(functionGroups.Length);
     for (var index = 0; index < functionGroups.Length; ++index)
       regions.Add(new(functionGroups[index], orderedRegions[index],
         requested.GetValueOrDefault(orderedRegions[index].Name)));
-    return RewriteRegions(source, regions, keepSourceOnShortOverflow, coldBlocks);
+    return RewriteRegions(source, regions, keepSourceOnShortOverflow, coldBlocks, entryPadding);
   }
 
   /// <summary>
@@ -744,12 +752,14 @@ public static partial class PostLinkLayoutRewriter {
   }
 
   private static PbuFile RewriteRegions(PbuFile source, IReadOnlyList<RegionPlacement> regions,
-      bool keepSourceOnShortOverflow, IReadOnlySet<PostLinkBlockId>? coldBlocks = null) {
+      bool keepSourceOnShortOverflow, IReadOnlySet<PostLinkBlockId>? coldBlocks = null,
+      IReadOnlyDictionary<string, int>? entryPadding = null) {
     coldBlocks ??= NoColdBlocks;
-    if (regions.All(item => item.Order is null && ReferenceEquals(item.Slot, item.Region)))
+    entryPadding ??= NoEntryPadding;
+    if (entryPadding.Count == 0 && regions.All(item => item.Order is null && ReferenceEquals(item.Slot, item.Region)))
       return source;
 
-    var (placement, rewrittenRegions) = CreatePlacement(source, regions, coldBlocks);
+    var (placement, rewrittenRegions) = CreatePlacement(source, regions, coldBlocks, entryPadding);
     var built = BuildPlacement(source, placement);
     if (coldBlocks.Count != 0 && built.Bytes.Length > 0x10000)
       throw new LinkException("hot/cold layout exceeds the 16-bit code model");
@@ -901,7 +911,7 @@ public static partial class PostLinkLayoutRewriter {
 
   private static (IReadOnlyList<FragmentBuild> Placement, IReadOnlyList<(uint Start, uint End)> RewrittenRegions)
       CreatePlacement(PbuFile source, IReadOnlyList<RegionPlacement> regions,
-      IReadOnlySet<PostLinkBlockId> coldBlocks) {
+      IReadOnlySet<PostLinkBlockId> coldBlocks, IReadOnlyDictionary<string, int> entryPadding) {
     var placement = new List<FragmentBuild>();
     var cold = new List<FragmentBuild>();
     var rewritten = new List<(uint Start, uint End)>();
@@ -915,6 +925,10 @@ public static partial class PostLinkLayoutRewriter {
     foreach (var (slot, region, order) in regions) {
       // The slot determines where opaque gaps remain, not the region moved into that slot.
       AddOpaque(cursor, slot.Start);
+      // O0377 inserts only before whole procedures, after clustering. Old entry
+      // addresses map to the first real instruction, not the padding.
+      if (entryPadding.TryGetValue(region.Name, out var pad) && pad > 0)
+        placement.Add(FragmentBuild.Padding(checked((uint)pad)));
       if (order is null)
         AddOpaque(region.Start, region.End);
       else {
@@ -968,6 +982,10 @@ public static partial class PostLinkLayoutRewriter {
 
     foreach (var build in builds) {
       var fragment = build.Fragment;
+      if (build.IsPadding) {
+        bytes.AddRange(Enumerable.Repeat((byte)0x90, checked((int)fragment.BodyLength)));
+        continue;
+      }
       var bodyLength = checked((int)fragment.BodyLength);
       if (fragment.Offset + fragment.BodyLength > source.Code.Length)
         throw new LinkException($"fragment {fragment.Function}#{fragment.BlockId} body exceeds unit code");
@@ -1257,9 +1275,18 @@ public static partial class PostLinkLayoutRewriter {
     public PbuFragment Fragment { get; } = fragment;
     public bool IsOpaque { get; private init; }
 
+    public bool IsPadding { get; private init; }
+
     public static FragmentBuild Opaque(uint offset, uint length)
       => new(new("", -1, offset, length, length, PbuFragmentControlKind.Preserve, -1, -1, 0, [])) {
         IsOpaque = true,
+      };
+
+    /// <summary>O0377 NOP fill: occupies output space but maps no source bytes.</summary>
+    public static FragmentBuild Padding(uint length)
+      => new(new("", -1, 0, length, length, PbuFragmentControlKind.Preserve, -1, -1, 0, [])) {
+        IsOpaque = true,
+        IsPadding = true,
       };
 
     public ControlState Control { get; set; } = null!;

@@ -219,8 +219,11 @@ public sealed partial class CodeGenerator {
     var linker = new Linker { PostLinkPageModel = this.PostLinkPageModel };
     if (this.Optimize)
       linker.UseFunctionClustering(this.FunctionClusteringProfile ?? this._backendModule?.Profile);
-    if (this.PostLinkProfile is { } profile)
+    if (this.PostLinkProfile is { } profile) {
       linker.UsePostLinkProfile(profile);
+      if (this.Optimize)
+        linker.UseInstructionCachePlacement(this.Cost);
+    }
     foreach (var unit in units)
       linker.AddUnit(unit);
     foreach (var library in libraries)

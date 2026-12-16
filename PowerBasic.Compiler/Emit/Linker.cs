@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.CodeGen;
+
 namespace PowerBasic.Compiler.Emit;
 
 /// <summary>One linked artifact ready for the MZ writer.</summary>
@@ -26,6 +28,7 @@ public sealed class Linker {
   private PostLinkProfile? _postLinkProfile;
   private bool _clusterFunctions;
   private Ir.Profiling.IrProfile? _callProfile;
+  private TargetCost? _instructionCacheTarget;
   private bool _crtSupportPulled;
 
   /// <summary>Optional page geometry for O0374; null retains ordinary DOS code layout.</summary>
@@ -49,6 +52,10 @@ public sealed class Linker {
     this._clusterFunctions = true;
     this._callProfile = profile;
   }
+
+  /// <summary>Enables O0377 for the supplied target when a post-link profile is also present.</summary>
+  public void UseInstructionCachePlacement(TargetCost target)
+    => this._instructionCacheTarget = target ?? throw new ArgumentNullException(nameof(target));
 
   /// <summary>
   /// Links <paramref name="main"/> (a unit-shaped image whose exports are the
@@ -167,6 +174,9 @@ public sealed class Linker {
         rewritten = SteadyStateCodeClustering.Rewrite(rewritten, steadyProfile);
       if (this.PostLinkPageModel is { } pageModel && this._postLinkProfile is { } pageProfile)
         HotPagePacking.Run(rewritten, pageProfile, pageModel);
+      // O0377 pads hot entries last, once every clustering decision is final.
+      if (this._instructionCacheTarget is { } target && this._postLinkProfile is { } cacheProfile)
+        rewritten = InstructionCachePlacement.Apply(rewritten, cacheProfile, target);
       participating = rewritten;
       bySensitive.Clear();
       byInsensitive.Clear();
