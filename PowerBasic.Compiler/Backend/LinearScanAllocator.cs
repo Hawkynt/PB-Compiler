@@ -170,7 +170,7 @@ public sealed partial class LinearScanAllocator {
       }
       if (TryAllocate(candidate, asmHeld, target) is { } plain)
         return AdoptWithRegisterCache(function, candidate, target, plain);
-      if (!AdvanceSpiller(candidate, ref progress, cost))
+      if (!AdvanceSpiller(candidate, ref progress, target, cost))
         return null;
       ++rounds;
     }
@@ -257,7 +257,7 @@ public sealed partial class LinearScanAllocator {
         reason = null;
         return assignment;
       }
-      if (!AdvanceSpiller(function, ref progress)) {
+      if (!AdvanceSpiller(function, ref progress, SelectionTarget.Baseline)) {
         // nothing left to move, so the choice is no longer between a better allocation and a worse one
         // but between an allocation and none. The reservations the asm text NAMED still stand; the ones
         // merely inferred from a statement nobody could read are given up, because the alternative is
@@ -283,6 +283,15 @@ public sealed partial class LinearScanAllocator {
   /// </summary>
   private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _spillerMoves = [
     Spiller.RematerializeOne,
+    (function, _) => Spiller.SpillOne(function),
+    (function, _) => Spiller.SplitCrossingOne(function),
+    (function, _) => Spiller.SplitPressureOne(function),
+  ];
+
+  // O0176: under 386+ SPEED a call-crossing range may first be split locally around the call.
+  private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _pressureSpillerMoves = [
+    Spiller.RematerializeOne,
+    (function, _) => Spiller.SplitLocalCallOne(function),
     (function, _) => Spiller.SpillOne(function),
     (function, _) => Spiller.SplitCrossingOne(function),
     (function, _) => Spiller.SplitPressureOne(function),
@@ -325,8 +334,12 @@ public sealed partial class LinearScanAllocator {
   /// nothing simply never applies.
   /// </para>
   /// </summary>
-  private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress, TargetCost? cost = null) {
-    foreach (var move in _spillerMoves) {
+  private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress,
+      SelectionTarget target, TargetCost? cost = null) {
+    var moves = target.Optimize && target.OptimizeSpeed && target.Cpu386OrLater
+      ? _pressureSpillerMoves
+      : _spillerMoves;
+    foreach (var move in moves) {
       var candidate = function.Clone();
       if (!move(candidate, cost))
         continue;

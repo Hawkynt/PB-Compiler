@@ -40,12 +40,19 @@ public static class MachineScheduler {
     var cost = target is { Optimize: true, OptimizeSpeed: true, OptimizeSize: false }
       ? target.Cost ?? TargetCost.For(target.CpuLevel, true, false)
       : null;
-    foreach (var block in function.Blocks)
-      ScheduleBlock(block, frameSlots, wordCells, cost);
+    var intervals = target.Optimize && target.OptimizeSpeed && target.Cpu386OrLater
+      ? LivenessAnalysis.Compute(function)
+      : null;
+    var offset = 0;
+    foreach (var block in function.Blocks) {
+      ScheduleBlock(block, frameSlots, wordCells, cost, intervals, offset);
+      offset += block.Instructions.Count;
+    }
   }
 
   private static void ScheduleBlock(MBlock block, IReadOnlyList<int>? frameSlots,
-      IReadOnlyDictionary<string, int>? wordCells, TargetCost? cost) {
+      IReadOnlyDictionary<string, int>? wordCells, TargetCost? cost,
+      IReadOnlyList<LivenessAnalysis.LiveInterval>? intervals, int offset) {
     var instrs = block.Instructions;
     var n = instrs.Count;
     while (n > 0 && instrs[n - 1].IsTerminator)
@@ -74,8 +81,31 @@ public static class MachineScheduler {
         i => instrs[i].Effect.ReadsMemory || instrs[i].Effect.WritesMemory);
     if (order == null)
       return;
-    if (CostsRegisters(keys, order))
-      return;
+    if (intervals is null) {
+      if (CostsRegisters(keys, order))
+        return;
+    } else {
+      var mentions = keys.Select(key => key.Reads.Concat(key.Writes).Where(v => v >= 0).Distinct().ToArray()).ToArray();
+      // Liveness marks entry arguments and other live-ins at the first instruction even if their
+      // first actual use is later. A write-only definition there is the exception: it is not live in.
+      var incoming = intervals.Where(v => v.End >= offset
+          && (v.Start < offset || v.Start == offset
+            && (!keys[0].Writes.Contains(v.VirtualId) || keys[0].Reads.Contains(v.VirtualId))))
+        .Select(v => v.VirtualId).ToArray();
+      var outgoing = intervals.Where(v => v.Start < offset + n && v.End >= offset + n)
+        .Select(v => v.VirtualId).ToHashSet();
+      var budget = Math.Max(_registerFile, MeasurePressure(mentions, incoming, outgoing, Enumerable.Range(0, n)));
+      if (MeasurePressure(mentions, incoming, outgoing, order) > budget) {
+        var pressure = new PressureTracker(mentions, incoming, outgoing);
+        order = InlineAsmScheduler.ScheduleByDependency(n,
+          (a, b) => Conflicts(instrs[a], ordering[a], instrs[b], ordering[b],
+            accesses?[a], accesses?[b]),
+          i => instrs[i].Effect.ReadsMemory || instrs[i].Effect.WritesMemory,
+          i => Math.Max(0, pressure.At(i) - budget), pressure.Issue);
+        if (order is null || MeasurePressure(mentions, incoming, outgoing, order) > budget)
+          return;
+      }
+    }
 
     var scheduled = new List<MInstr>(instrs.Count);
     foreach (var idx in order)
@@ -94,6 +124,50 @@ public static class MachineScheduler {
       _ => ScheduleOperation.Integer,
     };
     return target.GetScheduleCost(operation, instruction.Effect.ReadsMemory, instruction.Effect.WritesMemory);
+  }
+
+  private static int MeasurePressure(int[][] mentions, int[] incoming, HashSet<int> outgoing,
+      IEnumerable<int> order) {
+    var tracker = new PressureTracker(mentions, incoming, outgoing);
+    var peak = 0;
+    foreach (var index in order) {
+      peak = Math.Max(peak, tracker.At(index));
+      tracker.Issue(index);
+    }
+    return peak;
+  }
+
+  /// <summary>Inclusive live hulls, as used by linear scan, across a scheduling window.</summary>
+  private sealed class PressureTracker {
+    private readonly int[][] _mentions;
+    private readonly HashSet<int> _outgoing;
+    private readonly HashSet<int> _live;
+    private readonly Dictionary<int, int> _remaining = [];
+
+    public PressureTracker(int[][] mentions, int[] incoming, HashSet<int> outgoing) {
+      this._mentions = mentions;
+      this._outgoing = outgoing;
+      this._live = new(incoming);
+      foreach (var values in mentions)
+        foreach (var value in values)
+          this._remaining[value] = this._remaining.GetValueOrDefault(value) + 1;
+    }
+
+    public int At(int index) {
+      var count = this._live.Count;
+      foreach (var value in this._mentions[index])
+        if (!this._live.Contains(value))
+          ++count;
+      return count;
+    }
+
+    public void Issue(int index) {
+      foreach (var value in this._mentions[index])
+        if (--this._remaining[value] == 0 && !this._outgoing.Contains(value))
+          this._live.Remove(value);
+        else
+          this._live.Add(value);
+    }
   }
 
   /// <summary>

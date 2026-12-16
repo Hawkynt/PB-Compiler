@@ -247,4 +247,30 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(Run(optimize: true, size: false), Is.EqualTo(expected));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenAccumulationWithManyLoads_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 DIM A%(8)
+      20 FOR I% = 1 TO 8
+      30 A%(I%) = I%
+      40 NEXT I%
+      50 PRINT A%(1) + A%(2) + A%(3) + A%(4) + A%(5) + A%(6) + A%(7) + A%(8)
+      60 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("36"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
 }

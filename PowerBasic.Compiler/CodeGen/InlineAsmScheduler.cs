@@ -55,14 +55,20 @@ public static class InlineAsmScheduler {
   /// post-codegen scheduler (which sees the fully unrolled / inlined / const-folded instruction stream).
   /// </summary>
   public static int[]? ScheduleByDependency(int count, System.Func<int, int, bool> conflicts,
-      System.Func<int, bool> touchesMemory) => ScheduleByDependencyCore(count, conflicts, touchesMemory, null);
+      System.Func<int, bool> touchesMemory) => ScheduleByDependencyCore(count, conflicts, touchesMemory, null, null, null);
 
   /// <summary>O0175: the same dependency graph, with target-specific scheduling costs.</summary>
   internal static int[]? ScheduleByDependency(int count, Func<int, int, bool> conflicts,
-      Func<int, InstructionScheduleCost> cost) => ScheduleByDependencyCore(count, conflicts, null, cost);
+      Func<int, InstructionScheduleCost> cost) => ScheduleByDependencyCore(count, conflicts, null, cost, null, null);
+
+  /// <summary>O0176: optional ready-node priority (lower is better) and notification when a node issues.</summary>
+  internal static int[]? ScheduleByDependency(int count, Func<int, int, bool> conflicts,
+      Func<int, bool> touchesMemory, Func<int, int>? priority, Action<int>? issued)
+    => ScheduleByDependencyCore(count, conflicts, touchesMemory, null, priority, issued);
 
   private static int[]? ScheduleByDependencyCore(int count, Func<int, int, bool> conflicts,
-      Func<int, bool>? touchesMemory, Func<int, InstructionScheduleCost>? cost) {
+      Func<int, bool>? touchesMemory, Func<int, InstructionScheduleCost>? cost,
+      Func<int, int>? priority, Action<int>? issued) {
     if (count < 3)
       return null;
 
@@ -82,7 +88,7 @@ public static class InlineAsmScheduler {
       if (indeg[i] == 0)
         ready.Add(i);
     var order = cost is null
-      ? ScheduleLegacy(after, indeg, ready, touchesMemory!)
+      ? ScheduleLegacy(after, indeg, ready, touchesMemory!, priority, issued)
       : ScheduleCosted(after, indeg, ready, cost);
     for (var i = 0; i < count; ++i)
       if (order[i] != i)
@@ -91,19 +97,27 @@ public static class InlineAsmScheduler {
   }
 
   private static List<int> ScheduleLegacy(List<int>[] after, int[] indeg, List<int> ready,
-      Func<int, bool> touchesMemory) {
+      Func<int, bool> touchesMemory, Func<int, int>? priority, Action<int>? issued) {
     // Preserve the historical same-class preference for callers without a SPEED cost model.
     var order = new List<int>(after.Length);
     var lastTouchedMemory = true;   // prefer issuing memory (loads) first to hide their latency, then ALU
     while (ready.Count > 0) {
       var pick = -1;
-      foreach (var c in ready)
-        if (pick < 0
+      var bestPriority = int.MaxValue;
+      foreach (var c in ready) {
+        var rank = priority?.Invoke(c) ?? 0;
+        if (pick >= 0 && rank > bestPriority)
+          continue;
+        if (pick < 0 || rank < bestPriority
             || (touchesMemory(c) == lastTouchedMemory && touchesMemory(pick) != lastTouchedMemory)
-            || (touchesMemory(c) == touchesMemory(pick) && c < pick))
+            || (touchesMemory(c) == touchesMemory(pick) && c < pick)) {
           pick = c;
+          bestPriority = rank;
+        }
+      }
       ready.Remove(pick);
       order.Add(pick);
+      issued?.Invoke(pick);
       lastTouchedMemory = touchesMemory(pick);
       foreach (var k in after[pick])
         if (--indeg[k] == 0)
