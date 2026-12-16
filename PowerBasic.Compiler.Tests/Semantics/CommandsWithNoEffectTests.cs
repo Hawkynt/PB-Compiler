@@ -7,7 +7,7 @@ namespace PowerBasic.Compiler.Tests.Semantics;
 /// The statements this runtime accepts and then does nothing with.
 ///
 /// PALETTE, WIDTH, VIEW, WINDOW, KEY and PLAY all parse, bind and emit no code, and the whole
-/// remaining event system - ON KEY/COM/PEN/STRIG/PLAY and the KEY ON|OFF|STOP that arms it - is bound,
+/// remaining event system - ON COM/PEN/STRIG/PLAY and the control statements that arm it - is bound,
 /// has its handler label resolved, and is then never dispatched.
 ///
 /// Refusing any of them is not an option: the genuine compiler takes every one, and the sibling
@@ -73,7 +73,6 @@ public sealed class CommandsWithNoEffectTests {
       "the list of commands with no effect and the spellings that exercise it have drifted apart");
   }
 
-  [TestCase("ON KEY(1) GOSUB Tick", "ON KEY")]
   [TestCase("ON PEN GOSUB Tick", "ON PEN")]
   public void Events_GivenAHandler_WhenBound_ThenItIsWarnedAboutRatherThanSilentlyNeverCalled(string statement, string expected) {
     // The quietest failure in the compiler: the handler binds, its label resolves, and it never runs
@@ -85,6 +84,13 @@ public sealed class CommandsWithNoEffectTests {
   [Test]
   public void Events_GivenTimerRegistrationAndControl_WhenBound_ThenNoInertWarningIsIssued() {
     var (errors, warnings) = Bind("ON TIMER(1) GOSUB Tick\nTIMER ON\nTIMER STOP\nTIMER OFF\nGOTO Done\nTick:\nRETURN\nDone:");
+    Assert.That(errors, Is.Empty);
+    Assert.That(warnings, Has.None.Contains("has no effect"));
+  }
+
+  [Test]
+  public void Events_GivenIndexedKeyRegistrationAndControl_WhenBound_ThenNoInertWarningIsIssued() {
+    var (errors, warnings) = Bind("ON KEY(1) GOSUB Tick\nKEY(1) ON\nKEY(1) STOP\nKEY(1) OFF\nGOTO Done\nTick:\nRETURN\nDone:");
     Assert.That(errors, Is.Empty);
     Assert.That(warnings, Has.None.Contains("has no effect"));
   }

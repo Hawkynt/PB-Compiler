@@ -2794,19 +2794,20 @@ public sealed class Binder {
         scope.PendingLabelRefs.Add((rs.Target, rs.Position));
         break;
 
-      // TIMER has cooperative dispatch. Warn for the event sources still lacking runtime acquisition.
+      // TIMER and predefined KEY have cooperative dispatch. Warn for sources still lacking acquisition.
       case OnEventStmt ev:
         if (ev.Index != null)
           this.BindExpression(ev.Index, scope);
         scope.PendingLabelRefs.Add((ev.Target, ev.Position));
-        if (ev.EventKind != "TIMER" || ev.Index is null)
+        if (ev.EventKind is not ("TIMER" or "KEY") || ev.Index is null)
           this.Warn(ev.Position, $"ON {ev.EventKind} is accepted but has no effect: this runtime has no event dispatch");
         break;
 
       case EventControlStmt ec:
         if (ec.Index != null)
           this.BindExpression(ec.Index, scope);
-        if (ec.EventKind != "TIMER" || ec.Index is not null || ec.Mode is not ("ON" or "OFF" or "STOP"))
+        if (!(ec.EventKind == "TIMER" && ec.Index is null || ec.EventKind == "KEY" && ec.Index is not null)
+            || ec.Mode is not ("ON" or "OFF" or "STOP"))
           this.Warn(ec.Position, $"{ec.EventKind} {ec.Mode} is accepted but has no effect: this runtime has no event dispatch");
         break;
 

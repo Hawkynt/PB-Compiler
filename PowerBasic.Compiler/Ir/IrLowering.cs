@@ -2079,6 +2079,12 @@ public sealed partial class IrLowering {
       case EventControlStmt { EventKind: "TIMER" } timerControl:
         this.ControlTimer(timerControl);
         break;
+      case OnEventStmt { EventKind: "KEY", Index: not null } key:
+        this.RegisterKey(key);
+        break;
+      case EventControlStmt { EventKind: "KEY", Index: not null } keyControl:
+        this.ControlKey(keyControl);
+        break;
       // Other event sources still have no acquisition implementation; the binder warns.
       case OnEventStmt or EventControlStmt:
         break;

@@ -17,8 +17,10 @@ public sealed partial class IrLowering {
   private IrValue? _timerStart;
 
   private void SetupEventTraps(IReadOnlyList<HirStatement> body) {
-    foreach (var registration in AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray())
-        .OfType<OnEventStmt>())
+    var registrations = AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray())
+      .OfType<OnEventStmt>().ToArray();
+    this.SetupKeyTraps(registrations);
+    foreach (var registration in registrations)
       if (registration.EventKind == "TIMER" && registration.Index is not null)
         this._timerTargets.TryAdd(registration.Target, this._timerTargets.Count + 1);
     if (this._timerTargets.Count == 0)
@@ -81,6 +83,7 @@ public sealed partial class IrLowering {
 
   // The return depth identifies the event's own GOSUB even while its handler calls ordinary subroutines.
   private void ReleaseEventTrap(IrValue sp) {
+    this.ReleaseKeyTrap(sp);
     if (this._timerDepth is null)
       return;
     var depth = this._b.Load(IrType.I32, this._timerDepth);
@@ -89,6 +92,7 @@ public sealed partial class IrLowering {
   }
 
   private void PollEventTraps() {
+    this.PollKeyTraps();
     if (this._timerTarget is null)
       return;
 
