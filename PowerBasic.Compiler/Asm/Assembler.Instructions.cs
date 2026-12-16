@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.CodeGen;
+
 namespace PowerBasic.Compiler.Asm;
 
 public sealed partial class Assembler {
@@ -339,15 +341,15 @@ public sealed partial class Assembler {
     var start = this.Position;
     RequireGeneralPurpose(destination, nameof(destination));
     var size = destination.Size();
-    var isPlainValue = immediate.Label is null && !immediate.IsSegmentReference;
+    var useAccumulator = this.UseAccumulatorImmediate(destination);
 
-    if (size != OperandSize.Byte && isPlainValue && FitsSByte(immediate.Value)) {
+    if (this.UseSignExtendedImmediate(size, immediate, useAccumulator)) {
       // sign-extended imm8 form (83 /op)
       this.EmitOperandSizePrefixIf(destination.IsDword());
       this.EmitByte(0x83);
       this.EmitModRmRegister(operation, destination);
       this.EmitImmediate(OperandSize.Byte, immediate);
-    } else if (destination.Index() == 0) {
+    } else if (useAccumulator) {
       // accumulator short form
       this.EmitOperandSizePrefixIf(destination.IsDword());
       this.EmitByte((byte)(operation << 3 | (size == OperandSize.Byte ? 0x04 : 0x05)));
@@ -362,14 +364,35 @@ public sealed partial class Assembler {
       (ushort)(AluWritesDest(operation) ? RegBit(destination) : 0), AluReadsFlags(operation), true);
   }
 
+  private bool UseAccumulatorImmediate(Reg register) {
+    if (register.Index() != 0)
+      return false;
+    if (this.EncodingCost is not { Objective: CostObjective.Size or CostObjective.Speed } cost)
+      return true;
+    var bytes = (int)register.Size() + (register.IsDword() ? 1 : 0);
+    return cost.PreferEncoding(new(bytes + 1, 1, 1), new(bytes + 2, 1, 1));
+  }
+
+  private bool UseSignExtendedImmediate(OperandSize size, Imm immediate, bool accumulator) {
+    if (size == OperandSize.Byte || immediate.Label is not null || immediate.IsSegmentReference)
+      return false;
+    if (FitsSByte(immediate.Value))
+      return true; // historical spelling, no cost trade or width truncation needed
+    if (size != OperandSize.Word || !FitsSByte(unchecked((short)immediate.Value))
+        || this.EncodingCost is not { Objective: CostObjective.Size or CostObjective.Speed } cost)
+      return false;
+    // The word bit pattern, not the integer's signed/unsigned spelling, determines equivalence.
+    // Address and segment-prefix bytes (if any) are identical in both forms.
+    return cost.PreferEncoding(new(3, 1, 1), new(accumulator ? 3 : 4, 1, 1));
+  }
+
   private void Alu(int operation, Mem destination, Imm immediate) {
     var start = this.Position;
     var size = RequireSized(destination);
-    var isPlainValue = immediate.Label is null && !immediate.IsSegmentReference;
 
     this.EmitSegmentPrefix(destination);
     this.EmitOperandSizePrefixIf(size == OperandSize.Dword);
-    if (size != OperandSize.Byte && isPlainValue && FitsSByte(immediate.Value)) {
+    if (this.UseSignExtendedImmediate(size, immediate, accumulator: false)) {
       this.EmitByte(0x83);
       this.EmitModRmMemory(operation, destination);
       this.EmitImmediate(OperandSize.Byte, immediate);
@@ -417,7 +440,7 @@ public sealed partial class Assembler {
     RequireGeneralPurpose(register, nameof(register));
     var size = register.Size();
     this.EmitOperandSizePrefixIf(register.IsDword());
-    if (register.Index() == 0) {
+    if (this.UseAccumulatorImmediate(register)) {
       this.EmitByte(size == OperandSize.Byte ? (byte)0xA8 : (byte)0xA9);
       this.EmitImmediate(size, immediate);
     } else {
@@ -998,6 +1021,21 @@ public sealed partial class Assembler {
   }
 
   public void Loop(Label target) => this.ShortBranch(0xE2, target);
+
+  /// <summary>
+  /// A generated counted loop whose caller proves arithmetic flags dead at both the target and
+  /// fallthrough. Literal LOOP cannot use this API: DEC changes flags that LOOP preserves.
+  /// </summary>
+  public void LoopWithDeadFlags(Label target) {
+    ArgumentNullException.ThrowIfNull(target);
+    if (this.EncodingCost is not { Objective: CostObjective.Speed } cost
+        || cost.PreferLoopInstruction) {
+      this.Loop(target);
+      return;
+    }
+    this.Dec(Reg.CX);
+    this.Jnz(target);
+  }
   public void Loope(Label target) => this.ShortBranch(0xE1, target);
   public void Loopne(Label target) => this.ShortBranch(0xE0, target);
   public void Jcxz(Label target) => this.ShortBranch(0xE3, target);
