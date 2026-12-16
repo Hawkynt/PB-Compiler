@@ -20,7 +20,7 @@ rules contradict each other:
 | 80286/386 | as above, plus 32-bit ops become available | wider moves, hardware divide |
 | 486 | microcoded instructions (`LOOP`, `ENTER`, `XLAT`), misaligned access | simple ops (1 cycle), aligned wide moves |
 | Pentium | U/V pipe pairing, AGI stalls, partial-register writes | paired simple instructions |
-| P6+ | micro-op count, decode width, false dependencies, branch misprediction | register-to-register moves (eliminated in rename) |
+| P6 | micro-op count, decode width, false dependencies, branch misprediction | independent work that can overlap; register moves still cost execution resources |
 | SIMD targets | vector transitions, frequency throttling, shuffle chains | packed lane arithmetic |
 
 Concretely: 8-bit sub-register packing ([O0058](O0058-386-register-allocation.md))
@@ -58,6 +58,12 @@ doc opens with:
   code-growth decision. Legality remains in O0271, while the historical 30% policy
   is owned by `IIrCallCostModel`/`TargetCost`. Targetless callers use
   `IrDefaultCallCostModel`, which deliberately preserves that same threshold.
+
+- `PreferEncoding` and `EncodingFormCost` — O0092 compares bytes, decoder pressure,
+  micro-ops and serial costs for legal alternative forms. `PreferAccumulatorRegister`
+  includes surviving word-copy costs, and the assembler and allocator consume
+  these queries before layout. P6's 16-byte fetch width is a sequence lower bound,
+  not exact instruction placement.
 
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
 `PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
@@ -178,3 +184,9 @@ Sources (factual hardware data, no implementation copied):
 
 Actual all-dialect output equality remains the responsibility of the existing
 differential oracle; the pure queries added here cannot change output by themselves.
+
+## Still planned
+
+- Extend the encoding candidate table to additional instruction families ([O0244](O0244-microop-selection.md)) and add exact decode-boundary scheduling ([O0245](O0245-decode-width-scheduling.md)).
+- A cycle-estimate battery to regression-test the numbers —
+  [O0177](O0177-cycle-estimate-battery.md).

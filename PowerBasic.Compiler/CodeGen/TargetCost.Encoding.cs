@@ -24,12 +24,9 @@ public enum X86Encoding {
 public readonly record struct X86EncodingCost(int Bytes, int? MicroOps, int Cycles);
 
 public sealed partial class TargetCost {
-  /// <summary>Maximum instruction decode/issue width; Pentium pairs on its U/V pipes.</summary>
-  public int DecoderWidth => this.Tier switch {
-    CpuTier.Pentium => 2,
-    CpuTier.P6 => 3,
-    _ => 1,
-  };
+  /// <summary>Maximum instruction decode/issue width; Pentium pairs on its U/V pipes.
+  /// Same figure as O0092's <see cref="DecodeWidth"/>, kept as the estimator's name.</summary>
+  public int DecoderWidth => this.DecodeWidth;
 
   /// <summary>Maximum micro-ops for a single-cycle decode in P6 slot zero.</summary>
   public int? ComplexDecoderMicroOps => this.Tier == CpuTier.P6 ? 4 : null;
