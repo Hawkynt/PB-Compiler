@@ -7,6 +7,7 @@
 - Must: dispatch at statement boundaries, including empty loop iterations, using the ordinary GOSUB/RETURN stack. A handler cannot recursively trap its own event. Explicit OFF inside a handler persists after RETURN.
 - Must: support TIMER, KEY, COM and the remaining accepted event kinds where the target provides the corresponding event source. Do not silently claim unavailable hardware works.
 - Should: programs without traps incur no polling overhead.
+- Should: preserve the same observable dispatch with optimization enabled. Until optimizer-safe event continuations are proven, use the existing conservative trap-control-flow barrier only for bodies containing supported registrations.
 - Could: honor dialect-specific polling granularity and hardware event priorities.
 - Won't: asynchronously run BASIC statements inside a hardware interrupt.
 

@@ -19,6 +19,11 @@ public sealed partial class IrLowering {
   private void SetupEventTraps(IReadOnlyList<HirStatement> body) {
     var registrations = AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray())
       .OfType<OnEventStmt>().ToArray();
+    // The existing trap-control-flow barrier also protects event GOSUB continuations: smoke
+    // tests exposed wrong return destinations after the optimizing middle end. Keep the affected
+    // bodies conservative until the return-id/dispatch transformations are validated.
+    if (registrations.Any(r => r.Index is not null && r.EventKind is ("TIMER" or "KEY" or "COM")))
+      this._fn.HasErrorHandler = true;
     this.SetupIndexedEventTraps(registrations);
     foreach (var registration in registrations)
       if (registration.EventKind == "TIMER" && registration.Index is not null)
