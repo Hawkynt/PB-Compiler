@@ -134,6 +134,61 @@ public sealed class BackendEventTrapTests {
 
   [TestCase(false)]
   [TestCase(true)]
+  public void Execute_GivenMicrosoftKeyHandlerStopsItself_WhenReturned_ThenPendingKeyFires(bool optimize) {
+    const string source = """
+      ON KEY(1) GOSUB Pressed
+      KEY(1) ON
+      dummy% = 0
+      PRINT "finished"
+      END
+      Pressed:
+      hits% = hits% + 1
+      IF hits% = 1 THEN
+        KEY(1) STOP
+        GOSUB Nested
+        PRINT "first"
+      ELSE
+        KEY(1) OFF
+        PRINT "second"
+      END IF
+      RETURN
+      Nested:
+      PRINT "nested"
+      RETURN
+      """;
+    var output = Run(source, optimize, keys: [0x3B00, 0x3B00], dialect: Dialect.Qb45);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "nested", "first", "second", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenMicrosoftTimerHandlerStopsItself_WhenReturned_ThenItIsRearmed(bool optimize) {
+    const string source = """
+      ON TIMER(1) GOSUB Tick
+      TIMER ON
+      FOR i% = 1 TO 120
+      NEXT i%
+      PRINT "finished"
+      END
+      Tick:
+      hits% = hits% + 1
+      IF hits% = 1 THEN
+        TIMER STOP
+        PRINT "first"
+      ELSE
+        TIMER OFF
+        PRINT "second"
+      END IF
+      RETURN
+      """;
+    var output = Run(source, optimize, dialect: Dialect.Qb45);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "first", "second", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
   public void Execute_GivenStoppedFunctionKey_WhenEnabled_ThenHandlerRunsOnce(bool optimize) {
     const string source = """
       ON KEY(1) GOSUB Pressed
