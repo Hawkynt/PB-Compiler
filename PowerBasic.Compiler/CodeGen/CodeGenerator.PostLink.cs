@@ -94,6 +94,8 @@ public sealed partial class CodeGenerator {
     var blockByLabel = range.Machine.Blocks
       .Select((block, index) => (block.Label, Index: index))
       .ToDictionary(item => item.Label, item => item.Index, StringComparer.Ordinal);
+    if (starts.Distinct().Count() != starts.Length)
+      return; // multiple blocks share an address: the map cannot give each a nonempty byte range
     var blockByTargetOffset = starts
       .Select((offset, index) => (offset, index))
       .ToDictionary(item => item.offset, item => item.index);

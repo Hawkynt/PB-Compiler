@@ -30,6 +30,8 @@ public sealed record LinkedFragment(
   IReadOnlyList<int> Successors) {
   /// <summary>Original CFG successors for profile attribution when physical tail sharing adds an edge.</summary>
   public IReadOnlyList<int>? ProfileSuccessors { get; init; }
+  public bool HasTerminatorMetadata { get; init; }
+  public int? FallthroughBlockId { get; init; }
 }
 
 /// <summary>Execution phase supplied by the collector, not inferred from aggregate heat.</summary>

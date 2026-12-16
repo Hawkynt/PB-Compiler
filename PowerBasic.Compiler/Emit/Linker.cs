@@ -13,6 +13,8 @@ public sealed record LinkedImage(byte[] Code, byte[] Data, uint BssSize, IReadOn
   public ScenarioLayoutReport? ScenarioLayout { get; init; }
 
   internal IReadOnlyDictionary<string, string>? ProfileStructure { get; init; }
+  public IReadOnlyList<PbuRelativeFixup> RelativeFixups { get; init; } = [];
+  public IReadOnlyList<(uint Offset, uint Length)> KnownPadding { get; init; } = [];
 }
 
 /// <summary>Raised when symbol resolution fails or signatures mismatch.</summary>
@@ -282,7 +284,10 @@ public sealed class Linker {
     var codeBase = new Dictionary<PbuFile, uint>(ReferenceEqualityComparer.Instance);
     var dataBase = new Dictionary<PbuFile, uint>(ReferenceEqualityComparer.Instance);
     var codeSize = 0u;
+    var padding = new List<(uint Offset, uint Length)>();
     foreach (var unit in codeOrder) {
+      if ((codeSize & 1u) != 0)
+        padding.Add((codeSize, 1));
       codeSize = (codeSize + 1) & ~1u;
       codeBase[unit] = codeSize;
       codeSize += (uint)unit.Code.Length;
@@ -357,15 +362,9 @@ public sealed class Linker {
     // case-insensitively during resolution (above); lookups here use the exact name.
     var resolved = bySensitive.ToDictionary(kv => kv.Key, kv => codeBase[kv.Value.Unit] + kv.Value.Export.CodeOffset, StringComparer.Ordinal);
     var fragments = participating
-      .SelectMany(unit => unit.Fragments.Select(fragment => new LinkedFragment(
-        unit.Name,
-        fragment.Function,
-        fragment.BlockId,
-        codeBase[unit] + fragment.Offset,
-        fragment.Length,
-        fragment.Successors) {
-          ProfileSuccessors = profileSuccessors.GetValueOrDefault((unit, new(fragment.Function, fragment.BlockId))),
-        }))
+      .SelectMany(unit => LinkedLayoutMap.DescribeFragments(unit, codeBase[unit]).Select(fragment => fragment with {
+        ProfileSuccessors = profileSuccessors.GetValueOrDefault((unit, new(fragment.Function, fragment.BlockId))),
+      }))
       .OrderBy(fragment => fragment.Offset)
       .ToArray();
     return new(code, data, bssSize, segmentSites, resolved) {
@@ -373,6 +372,9 @@ public sealed class Linker {
       WeightedFallThrough = weightedFallThrough.AsReadOnly(),
       ScenarioLayout = scenarioReport,
       ProfileStructure = profileStructure,
+      RelativeFixups = participating.SelectMany(unit => LinkedLayoutMap.DescribeFixups(unit, codeBase[unit]))
+        .OrderBy(fixup => fixup.InstructionOffset).ToArray(),
+      KnownPadding = padding,
     };
   }
 
