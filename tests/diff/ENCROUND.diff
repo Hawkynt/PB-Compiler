@@ -1,0 +1,3 @@
+# O0301: both optimizer modes against the same oracle, in every dialect battery.
+modes: off on
+batteries: all
