@@ -277,9 +277,9 @@ match independently calculated character values. The test covers the compiler's
 own executable path; the IR fixtures separately assert actual table generation.
 A passing self-differential test is not a substitute for the genuine dialect oracle.
 The `O0332.BAS` batteries use the same portable function with observable text
-written to RESULT.TXT. For these fixtures `run-diff-tests.sh` explicitly tests
-both `--no-optimize` and `--optimize -OZF` against the genuine compiler or
-interpreter's output, separately from the existing round-trip lane.
+written to RESULT.TXT. Their sidecars (`O0332.diff`, `modes: off speed`) make
+`run-diff-tests.sh` test both `--no-optimize` and `--optimize -OZF` against the
+genuine compiler or interpreter's output, separately from the round-trip lane.
 
 ## Still planned
 
