@@ -537,7 +537,7 @@ public static class InlineAsmLifting {
       if (destination is MemoryPlace memory)
         destination = memory with { Bytes = bytes };
       if ((source is SegmentPlace || destination is SegmentPlace)
-          && (bytes != 2 || source is ImmediatePlace || source is SegmentPlace && destination is SegmentPlace))
+          && (bytes != 2 || source.Bytes != 2 || source is ImmediatePlace || source is SegmentPlace && destination is SegmentPlace))
         throw new NotLiftableException("MOV requires a word register or memory and one segment register");
       var value = this.Read(source, bytes);
       if (op is not { } binary) {
