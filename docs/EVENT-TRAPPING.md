@@ -13,13 +13,18 @@
 
 ## Timer slice
 
-One timer registration per executable body: evaluate the interval when ON TIMER(n) GOSUB executes, in seconds; positive values less than one day are supported. TIMER ON starts timing if previously off; TIMER STOP continues checking elapsed time without invoking the handler; the first elapsed interval sets a pending flag that survives clock wrap. TIMER ON after STOP delivers a pending event at the next boundary. OFF clears the pending flag and discards elapsed time. Re-registering replaces the interval and label, clears the pending flag and restarts the interval. Use the existing runtime clock, accounting for a midnight wrap. Multiple elapsed intervals coalesce into one delivery. Delivery restarts timing, and RETURN resumes the interrupted control flow; nested ordinary GOSUBs must not release the trap early.
+One timer registration per executable body: evaluate the interval when ON TIMER(n) GOSUB executes, in seconds; positive values up to and including one day (86400 seconds) are supported. TIMER ON starts timing if previously off; TIMER STOP continues checking elapsed time without invoking the handler; the first elapsed interval sets a pending flag that survives clock wrap. TIMER ON after STOP delivers a pending event at the next boundary. OFF clears the pending flag and discards elapsed time. Re-registering replaces the interval and label, clears the pending flag and restarts the interval. Use the existing runtime clock and accumulate elapsed differences between successive observations, accounting for midnight wrap. This allows a full-day interval even when the time-of-day clock returns to its starting value. Accumulation saturates at the interval while an occurrence is pending. Re-registration, restarting from OFF and dispatch reset the accumulator. Time between observations must be less than one day; a complete unobserved day cannot be inferred from time-of-day samples alone. Multiple elapsed intervals coalesce into one delivery. Delivery restarts timing, and RETURN resumes the interrupted control flow; nested ordinary GOSUBs must not release the trap early.
 
 Given an enabled timer and a loop, when the interval expires, then the handler runs and the loop resumes.
 Given a stopped timer and an empty loop, when an interval elapses, then no handler runs until ON.
 Given an off timer, when time passes, then the elapsed event is not delivered on the next ON.
 Given a handler that turns its timer off, when it returns, then no subsequent timer trap occurs.
 Given a stopped timer with a pending occurrence, when it is turned OFF and then ON, then the old occurrence is discarded.
+Given a timer registered for 86400 seconds, when successive clock samples cover a full day across midnight, then the handler runs once, not early and not never.
+Given the same full-day interval while STOP, then the occurrence remains pending until ON.
+Given an interval above 86400 or at/below zero, then registration raises error 5.
+
+Behavioral references: [Microsoft PDS ON TIMER](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_ontimerrr.html) and [QuickBASIC ON TIMER](https://qbasic.net/en/qb-manual/Statement/ON%20TIMER.htm), which document the inclusive 86400-second upper bound. The existing fractional-second behavior is retained pending exact dialect-specific coercion verification.
 
 ## Keyboard slice (DOS BIOS)
 
