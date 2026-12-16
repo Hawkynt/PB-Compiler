@@ -283,6 +283,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/SLIDEWIN.BAS",
     "pb36/STRHEAP.BAS",
+    "pb36/STRSELF.BAS", // O0179 shared portable fixture, lowered under the default census dialect
     "pb36/LOADBND.BAS", // O0173: checked conditional array read
     "pb36/LOADHOIS.BAS",
     "pb36/O0135.BAS",
