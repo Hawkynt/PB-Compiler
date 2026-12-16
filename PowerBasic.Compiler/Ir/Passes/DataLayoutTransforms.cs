@@ -8,7 +8,11 @@ public sealed record IrDataLayoutTarget(
   int VectorBytes = 1,
   int CacheSizeBytes = 0,
   int CacheLineBytes = 0,
-  int CacheAssociativity = 1);
+  int CacheAssociativity = 1) {
+
+  /// <summary>The default pointer space uses linear integral byte addresses, not segmented offsets.</summary>
+  public bool LinearPointerAddresses { get; init; }
+}
 
 /// <summary>O0320 — converts private arrays of packed scalar records into one scalar array per used field.</summary>
 public static class ArrayOfStructsToStructOfArrays {

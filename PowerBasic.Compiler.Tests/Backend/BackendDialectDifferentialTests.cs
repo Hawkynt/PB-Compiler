@@ -724,4 +724,40 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(speed.Output, Is.EqualTo(faithful.Output));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenVersionableGuards_ThenBothOptimizerModesPrintTheSameBytes(Dialect dialect) {
+    const string source = """
+      10 FOR X% = 127 TO 257 STEP 65
+      20 IF X% < 256 THEN 40
+      30 T% = 20: GOTO 50
+      40 T% = 10
+      50 P% = T% + X%
+      60 IF X% < 128 THEN 90
+      70 PRINT P% + 1
+      80 GOTO 100
+      90 PRINT P% - 1
+      100 NEXT X%
+      110 END
+      """;
+
+    string Observe(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var compiler = new CodeGenerator(model) { Optimize = optimize };
+      var image = compiler.EmitExecutable();
+      Assert.That(compiler.Errors, Is.Empty, string.Join("; ", compiler.Errors));
+      var result = Cpu8086.Run(image);
+      Assert.That(result.ExitCode, Is.Zero);
+      return result.Output;
+    }
+
+    var unoptimized = Observe(false);
+    var optimized = Observe(true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(unoptimized));
+      Assert.That(unoptimized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "136", "203", "278" }));
+    });
+  }
 }

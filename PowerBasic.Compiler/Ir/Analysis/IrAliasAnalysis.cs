@@ -103,6 +103,40 @@ public static class IrAliasAnalysis {
       ? IrAliasResult.NoAlias : IrAliasResult.MayAlias;
   }
 
+  /// <summary>
+  /// Adds explicit dominating pointer comparisons to the width-aware alias query on a target
+  /// whose default address space is a linear byte-address space. Unequal starts only prove
+  /// disjointness for two single-byte accesses.
+  /// </summary>
+  internal static IrAliasResult AliasAt(
+      IrValue firstPointer, IrType firstAccessType, IrValue secondPointer, IrType secondAccessType,
+      IrBasicBlock block, IrDominators dominators, IrPointerIdentityAnalysis identities) {
+    var ordinary = Alias(firstPointer, firstAccessType, secondPointer, secondAccessType, identities);
+    if (ordinary != IrAliasResult.MayAlias || !firstPointer.Type.IsPointer || !secondPointer.Type.IsPointer
+        || firstPointer.Type.AddressSpace != 0 || secondPointer.Type.AddressSpace != 0)
+      return ordinary;
+
+    for (var at = dominators.ImmediateDominatorOf(block); at is not null;
+        at = dominators.ImmediateDominatorOf(at)) {
+      if (at.Terminator is IrCondBr { Condition: IrCmp guard } branch
+          && guard.Pred is IrCmpPred.Eq or IrCmpPred.Ne
+          && ((ReferenceEquals(guard.Lhs, firstPointer) && ReferenceEquals(guard.Rhs, secondPointer))
+              || (ReferenceEquals(guard.Rhs, firstPointer) && ReferenceEquals(guard.Lhs, secondPointer)))) {
+        bool? outcome = dominators.EdgeDominates(at, branch.IfTrue, block) ? true
+          : dominators.EdgeDominates(at, branch.IfFalse, block) ? false : null;
+        if (outcome is { } selected) {
+          if (selected == (guard.Pred == IrCmpPred.Eq))
+            return IrAliasResult.MustAlias;
+          if (StorageBytes(firstAccessType) == 1 && StorageBytes(secondAccessType) == 1)
+            return IrAliasResult.NoAlias;
+        }
+      }
+      if (ReferenceEquals(at, dominators.ImmediateDominatorOf(at)))
+        break;
+    }
+    return ordinary;
+  }
+
   /// <summary>True unless the two typed accesses are proven disjoint.</summary>
   public static bool MayAlias(
       IrValue firstPointer,

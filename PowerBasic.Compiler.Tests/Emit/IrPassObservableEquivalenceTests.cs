@@ -31,6 +31,7 @@ public sealed class IrPassObservableEquivalenceTests {
     ("instcombine", InstCombine.Run),
     ("sccp", Sccp.Run),
     ("correlate", CorrelatedValueProp.Run),
+    ("bbversion", BasicBlockVersioning.Run),
     ("gvn", Gvn.Run),
     ("memopt", RedundantMemory.Run),
     ("dse", DeadStoreElim.Run),

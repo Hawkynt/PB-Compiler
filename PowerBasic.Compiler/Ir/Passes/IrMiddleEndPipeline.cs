@@ -71,7 +71,9 @@ public static class IrMiddleEndPipeline {
       (fn, analyses) => DemandedBits.Run(fn, analyses, minimumIntegerStorageBits, arithmeticCostModel))
     .AddAnalyzed("sccp", (fn, _) => Conservative(() => Sccp.Run(fn)))
     .AddAnalyzed("correlate", CorrelatedValueProp.Run)
-    .AddAnalyzed("bbversion", BasicBlockVersioning.Run)
+    .AddAnalyzed("bbversion", (fn, analyses) => BasicBlockVersioning.Run(fn, analyses,
+      optimizeForSize, dataLayoutTarget?.VectorBytes ?? 1, (callCostModel as TargetCost)?.BranchMispredictPenalty ?? 0,
+      narrowProvenWords, minimumIntegerStorageBits))
     .AddAnalyzed("ptrcheck", PointerCheckElim.Run)
     .AddAnalyzed("rangefold", RangeCheckElim.Run)
     .AddAnalyzedWhen(narrowProvenWords, "narrow-proven",
@@ -103,7 +105,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("phicong", (fn, _) => Conservative(() => PhiCongruence.Run(fn)))
     .AddAnalyzed("gvn", Gvn.Run)
     .InFunctionPhase(IrMiddleEndPhase.MemoryOptimization)
-    .AddAnalyzed("memopt", RedundantMemory.Run)
+    .AddAnalyzed("memopt", (fn, analyses) => RedundantMemory.Run(fn, analyses,
+      dataLayoutTarget?.LinearPointerAddresses == true))
     .AddAnalyzed("dse", DeadStoreElim.Run)
     .InFunctionPhase(IrMiddleEndPhase.LoopOptimization)
     .AddAnalyzed("interchange", (fn, analyses) =>

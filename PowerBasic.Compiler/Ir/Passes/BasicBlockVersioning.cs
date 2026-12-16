@@ -8,7 +8,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <para>
 /// A branch establishes facts on each outgoing edge. When control later reconverges, ordinary SSA
 /// must represent every incoming context in one region and those facts can disappear. This pass
-/// materializes useful contexts in the CFG: it clones a small single-entry forward region for an
+/// materializes useful contexts in the CFG: it clones a small acyclic single-entry region for an
 /// outcome that makes a later guard decidable, routes that edge to the specialized copy, and leaves
 /// the original region as the fully general fallback for every context that was not worth versioning.
 /// </para>
@@ -21,18 +21,16 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// yet, so O0305 only folds checks whose truth is proved.
 /// </para>
 /// <para>
-/// Cloning is SSA-complete for the bounded region shape accepted here. Successor phis gain one mapped
-/// incoming for each specialized exit. A value used directly after a versioned region is merged in
-/// the region's unique continuation when that continuation is the sole original exit; more general
-/// multi-exit SSA repair remains outside this local transform rather than being guessed.
+/// Successor phis gain mapped incoming values for each specialized exit. Directly escaping
+/// definitions are repaired with live-in, iterated dominance-frontier phi placement.
 /// </para>
 /// </summary>
 public static class BasicBlockVersioning {
 
-  /// <summary>Hard code-growth budget for the whole source region copied for one context.</summary>
+  /// <summary>Default instruction budget for the whole source region copied for one context.</summary>
   private const int _MAX_INSTRUCTIONS = 32;
 
-  /// <summary>Maximum number of blocks in one forward versioned region.</summary>
+  /// <summary>Default maximum number of blocks in one acyclic versioned region.</summary>
   private const int _MAX_REGION_BLOCKS = 4;
 
   /// <summary>
@@ -45,7 +43,12 @@ public static class BasicBlockVersioning {
   }
 
   /// <summary>Runs BBV through the shared range/alignment fact infrastructure.</summary>
-  public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
+  public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses)
+    => Run(fn, analyses, optimizeForSize: false, vectorBytes: 1, branchPenalty: 0);
+
+  internal static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses,
+      bool optimizeForSize, int vectorBytes, int branchPenalty,
+      bool narrowProvenWords = false, int minimumIntegerStorageBits = 16) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(fn, analyses.Function))
@@ -60,17 +63,40 @@ public static class BasicBlockVersioning {
 
     var addressed = fn.AddressTakenBlocks();
     foreach (var guard in fn.Blocks.ToList()) {
-      if (!dominators.IsReachable(guard))
+      if (!dominators.IsReachable(guard) || addressed.Contains(guard))
         continue;
       if (guard.Terminator is not IrCondBr branch || ReferenceEquals(branch.IfTrue, branch.IfFalse))
         continue;
-      if (TryMatch(guard, branch, addressed, dominators, ranges, facts) is not { } match)
+      var target = new TargetEvidence(vectorBytes, branchPenalty, narrowProvenWords, minimumIntegerStorageBits);
+      var budget = GetBudget(fn, guard, branch, optimizeForSize, target);
+      if (TryMatch(guard, branch, addressed, dominators, ranges, facts, budget, target) is not { } match)
         continue;
 
       Version(fn, branch, match);
       return IrPassResult.Changed(1);
     }
     return IrPassResult.Unchanged;
+  }
+
+  private readonly record struct Budget(int Blocks, int Instructions, bool? HotOutcome);
+
+  private readonly record struct TargetEvidence(
+    int VectorBytes, int BranchPenalty, bool NarrowProvenWords, int MinimumIntegerStorageBits);
+
+  private static Budget GetBudget(IrFunction fn, IrBasicBlock guard, IrCondBr branch,
+      bool optimizeForSize, TargetEvidence target) {
+    if (optimizeForSize)
+      return new(2, 16, null);
+    if (fn.Module?.Profile is not { } profile)
+      return new(_MAX_REGION_BLOCKS, _MAX_INSTRUCTIONS, null);
+    var trueCount = profile.GetEdgeCount(guard, branch.IfTrue);
+    var falseCount = profile.GetEdgeCount(guard, branch.IfFalse);
+    var total = (double)trueCount + falseCount;
+    if (total < 1024 || Math.Max(trueCount, falseCount) / total < 0.9)
+      return new(_MAX_REGION_BLOCKS, _MAX_INSTRUCTIONS, null);
+    var largeTarget = target.VectorBytes > 1 || target.BranchPenalty >= 4
+      || target.NarrowProvenWords || target.MinimumIntegerStorageBits < 64;
+    return new(largeTarget ? 8 : 6, largeTarget ? 64 : 48, trueCount > falseCount);
   }
 
   private sealed record IncomingEdge(IrBasicBlock From, bool IsDirect);
@@ -83,11 +109,9 @@ public static class BasicBlockVersioning {
     IncomingEdge WhenFalse,
     IReadOnlyList<ComparisonFact> Comparisons,
     IReadOnlyList<IrInstruction> EscapingValues,
-    IrBasicBlock? MergeExit,
     bool VersionTrue,
     bool VersionFalse) {
     public IrBasicBlock Entry => this.Region[0];
-    public IrBasicBlock Tail => this.Region[^1];
   }
 
   private sealed record VersionCopy(
@@ -103,7 +127,9 @@ public static class BasicBlockVersioning {
       IReadOnlySet<IrBasicBlock> addressed,
       IrDominators dominators,
       IrRangeAnalysis ranges,
-      IrValueFacts facts) {
+      IrValueFacts facts,
+      Budget budget,
+      TargetEvidence target) {
     foreach (var (trueJoin, trueEdge) in JoinCandidates(guard, branch.IfTrue))
       foreach (var (falseJoin, falseEdge) in JoinCandidates(guard, branch.IfFalse)) {
         if (!ReferenceEquals(trueJoin, falseJoin))
@@ -111,71 +137,130 @@ public static class BasicBlockVersioning {
 
         var join = trueJoin;
         if (ReferenceEquals(join, guard) || ReferenceEquals(trueEdge.From, falseEdge.From)
-            || ReferenceEquals(join, guard.Parent?.Entry) || addressed.Contains(join))
+            || ReferenceEquals(join, guard.Parent?.Entry) || addressed.Contains(join)
+            || addressed.Contains(trueEdge.From) || addressed.Contains(falseEdge.From))
           continue;
 
         var predecessors = join.Predecessors.ToList();
         if (!predecessors.Any(p => ReferenceEquals(p, trueEdge.From))
             || !predecessors.Any(p => ReferenceEquals(p, falseEdge.From)))
           continue;
-        if (predecessors.Any(predecessor => dominators.Dominates(join, predecessor)))
+        if (predecessors.Any(predecessor => !dominators.IsReachable(predecessor)
+            || dominators.Dominates(join, predecessor)))
           continue;                                  // no loop-header/back-edge versioning in this slice
 
-        foreach (var region in RegionPrefixes(join, addressed, dominators)) {
+        foreach (var region in RegionPrefixes(join, addressed, dominators, budget)) {
           if (HasParallelBoundaryEdges(region))
             continue;                                // phis are predecessor-indexed, not parallel-edge-indexed
 
           var (comparisons, conditionUsedAsGuard) = Facts(branch, guard, region, ranges, facts);
           var versionTrue = conditionUsedAsGuard || comparisons.Any(fact => fact.WhenTrue is not null);
           var versionFalse = conditionUsedAsGuard || comparisons.Any(fact => fact.WhenFalse is not null);
+          var instructions = region.Sum(block => block.Instructions.Count);
+          if (region.Count > 6 || instructions > 48) {
+            if (budget.HotOutcome is not { } hot
+                || !HasUpperTierBenefit(region, guard, branch, hot ? trueEdge : falseEdge, hot, ranges, target))
+              continue;
+          }
+          if (region.Count > _MAX_REGION_BLOCKS || instructions > _MAX_INSTRUCTIONS) {
+            versionTrue &= budget.HotOutcome == true;
+            versionFalse &= budget.HotOutcome == false;
+          }
           if (!versionTrue && !versionFalse)
             continue;                                // every copy must buy a concrete guard simplification
 
           var escaping = DirectEscapes(region);
-          IrBasicBlock? mergeExit = null;
-          if (escaping.Count > 0
-              && (mergeExit = FindMergeExit(region, escaping, dominators)) is null)
-            continue;                                // direct SSA users need one precise continuation to merge in
-
-          return new(region, trueEdge, falseEdge, comparisons, escaping, mergeExit, versionTrue, versionFalse);
+          return new(region, trueEdge, falseEdge, comparisons, escaping, versionTrue, versionFalse);
         }
       }
     return null;
   }
 
+  private static bool HasUpperTierBenefit(
+      IReadOnlyList<IrBasicBlock> region, IrBasicBlock guard, IrCondBr branch,
+      IncomingEdge edge, bool outcome, IrRangeAnalysis ranges, TargetEvidence target) {
+    if (target.BranchPenalty >= 4)
+      return true;
+    if (branch.Condition is IrCmp assumption) {
+      foreach (var block in region)
+        foreach (var instruction in block.Instructions) {
+          var pointer = instruction switch {
+            IrLoad load => load.Pointer,
+            IrStore store => store.Pointer,
+            _ => null,
+          };
+          if (target.VectorBytes > 1 && pointer is not null
+              && IrAlignmentAnalysis.GuardedMinimumUnder(pointer, assumption, outcome) >= (ulong)target.VectorBytes)
+            return true;
+          if (target.NarrowProvenWords && instruction is IrCmp comparison
+              && !ProvenIntegerNarrowing.CanNarrowComparison(comparison, value => ranges.RangeAt(value, block))
+              && ProvenIntegerNarrowing.CanNarrowComparison(comparison,
+                value => RangeUnder(value, block, guard, assumption, outcome, ranges)))
+            return true;
+        }
+    }
+
+    foreach (var phi in region[0].Phis) {
+      if (!phi.Type.IsInteger || phi.Type.Bits <= target.MinimumIntegerStorageBits
+          || phi.HasNoUsers || phi.IncomingFrom(edge.From) is not { } selected)
+        continue;
+      var before = StorageNarrowing.NarrowestInteger(phi.Type, ranges.RangeOf(phi), target.MinimumIntegerStorageBits);
+      var after = StorageNarrowing.NarrowestInteger(phi.Type, ranges.RangeAt(selected, edge.From),
+        target.MinimumIntegerStorageBits);
+      if (after.Bits < before.Bits)
+        return true;
+    }
+    return false;
+  }
+
+  private static ValueRange RangeUnder(IrValue value, IrBasicBlock block, IrBasicBlock guard,
+      IrCmp assumption, bool outcome, IrRangeAnalysis ranges) {
+    var own = ranges.RangeAt(value, block);
+    if (NormalizeScalar(assumption) is not { } fact || !ReferenceEquals(fact.Value, value)
+        || Singleton(ranges.RangeOf(fact.Constant)) is not { } constant
+        || (outcome ? fact.Pred : Negate(fact.Pred)) is not { } pred
+        || Constrain(ranges.RangeAt(value, guard), pred, constant) is not { } constrained)
+      return own;
+    return own.Meet(constrained);
+  }
+
   /// <summary>
-  /// Enumerates increasingly long single-entry forward chains, shortest first. This preserves the
-  /// old one-block behaviour and spends extra code only when the profitable guard is farther away.
-  /// Every interior block has exactly one predecessor, so no unversioned context can enter the middle
-  /// of a clone and no region-local phi needs an external incoming beyond the entry's guarded edge.
+  /// Enumerates bounded single-entry DAGs in increasing block count. An added block must have
+  /// all predecessors already in the region, which permits diamonds but excludes loops and
+  /// external entries. Canonical membership keys avoid exploring the same diamond twice.
   /// </summary>
   private static IEnumerable<IReadOnlyList<IrBasicBlock>> RegionPrefixes(
       IrBasicBlock entry,
       IReadOnlySet<IrBasicBlock> addressed,
-      IrDominators dominators) {
-    var region = new List<IrBasicBlock> { entry };
-    var instructions = entry.Instructions.Count;
-    if (instructions > _MAX_INSTRUCTIONS)
+      IrDominators dominators,
+      Budget budget) {
+    if (entry.Instructions.Count > budget.Instructions)
       yield break;
 
-    while (true) {
-      yield return region.ToList();
-      if (region.Count >= _MAX_REGION_BLOCKS || region[^1].Terminator is not IrBr bridge)
-        yield break;
+    var order = new Dictionary<IrBasicBlock, int>(ReferenceEqualityComparer.Instance);
+    foreach (var block in dominators.ReversePostorder)
+      order.Add(block, order.Count);
+    var pending = new Queue<IReadOnlyList<IrBasicBlock>>();
+    var seen = new HashSet<string>();
+    pending.Enqueue(new[] { entry });
 
-      var next = bridge.Target;
-      if (ReferenceEquals(next, entry) || addressed.Contains(next)
-          || dominators.Dominates(next, region[^1]))
-        yield break;                                 // address identity or a back edge ends the forward region
-
-      var predecessors = next.Predecessors.ToList();
-      if (predecessors.Count != 1 || !ReferenceEquals(predecessors[0], region[^1]))
-        yield break;                                 // an interior block must have no external entry
-
-      instructions += next.Instructions.Count;
-      if (instructions > _MAX_INSTRUCTIONS)
-        yield break;
-      region.Add(next);
+    while (pending.TryDequeue(out var region)) {
+      yield return region;
+      if (region.Count >= budget.Blocks)
+        continue;
+      var inside = BlockSet(region);
+      var instructions = region.Sum(block => block.Instructions.Count);
+      foreach (var next in region.Where(block => block.Terminator is IrBr or IrCondBr)
+          .SelectMany(block => block.Successors)) {
+        if (inside.Contains(next) || addressed.Contains(next) || !dominators.IsReachable(next)
+            || next.Successors.Any(inside.Contains) || !next.Predecessors.All(inside.Contains)
+            || instructions + next.Instructions.Count > budget.Instructions)
+          continue;
+        var extended = region.Append(next).ToArray();
+        var key = string.Join(",", extended.Select(block => order[block]).OrderBy(index => index));
+        if (seen.Add(key))
+          pending.Enqueue(extended);
+      }
     }
   }
 
@@ -221,45 +306,9 @@ public static class BasicBlockVersioning {
     if (user is not IrPhi phi || phi.Parent is null)
       return false;
     for (var i = 0; i < phi.IncomingBlocks.Count; ++i)
-      if (ReferenceEquals(phi.GetOperand(i), value) && region.Contains(phi.IncomingBlocks[i]))
-        return true;
-    return false;
-  }
-
-  /// <summary>
-  /// Direct users of a region definition can be repaired locally when every original path leaves
-  /// through one unconditional edge into a block that dominates those users. The exit originally has
-  /// exactly one predecessor; after versioning it therefore becomes the natural phi merge for the
-  /// fallback and specialized definitions.
-  /// </summary>
-  private static IrBasicBlock? FindMergeExit(
-      IReadOnlyList<IrBasicBlock> region,
-      IReadOnlyList<IrInstruction> escaping,
-      IrDominators dominators) {
-    var inside = BlockSet(region);
-    var tail = region[^1];
-    if (tail.Terminator is not IrBr branch || inside.Contains(branch.Target))
-      return null;
-    var exit = branch.Target;
-    var predecessors = exit.Predecessors.ToList();
-    if (predecessors.Count != 1 || !ReferenceEquals(predecessors[0], tail))
-      return null;
-
-    foreach (var value in escaping)
-      foreach (var user in value.Users) {
-        if (user.Parent is not { } block || inside.Contains(block) || IsBoundaryPhiUse(value, user, inside))
-          continue;
-        if (user is not IrPhi phi) {
-          if (!dominators.Dominates(exit, block))
-            return null;
-          continue;
-        }
-        for (var i = 0; i < phi.IncomingBlocks.Count; ++i)
-          if (ReferenceEquals(phi.GetOperand(i), value)
-              && !dominators.Dominates(exit, phi.IncomingBlocks[i]))
-            return null;                             // a phi operand is used on its predecessor edge
-      }
-    return exit;
+      if (ReferenceEquals(phi.GetOperand(i), value) && !region.Contains(phi.IncomingBlocks[i]))
+        return false;
+    return true;
   }
 
   private static bool HasParallelBoundaryEdges(IReadOnlyList<IrBasicBlock> region) {
@@ -294,12 +343,50 @@ public static class BasicBlockVersioning {
       IrRangeAnalysis ranges,
       IrValueFacts facts,
       bool outcome) {
-    if (branch.Condition is not IrCmp branchComparison)
+    var pending = new Stack<IrValue>();
+    var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    pending.Push(branch.Condition);
+    while (pending.TryPop(out var condition)) {
+      if (!seen.Add(condition))
+        continue;
+      if (condition is IrBinary binary && binary.Type.Equals(IrType.I1)
+          && (outcome ? binary.Op == IrBinaryOp.And : binary.Op == IrBinaryOp.Or)) {
+        pending.Push(binary.Lhs);
+        pending.Push(binary.Rhs);
+        continue;
+      }
+      if (condition is not IrCmp branchComparison)
+        continue;
+      if (SameComparison(branchComparison, comparison))
+        return outcome;
+      var decision = DecideRange(branchComparison, comparison, guard, ranges, outcome)
+        ?? facts.DecideAlignmentUnder(comparison, branchComparison, outcome, guard)
+        ?? DecideNullness(branchComparison, comparison, outcome)
+        ?? DecidePointerEquality(branchComparison, comparison, outcome);
+      if (decision is not null)
+        return decision;
+    }
+    return null;
+  }
+
+  private static bool? DecideNullness(IrCmp assumption, IrCmp comparison, bool outcome) {
+    if (!IrNullnessAnalysis.TryNullTest(assumption, out var guarded, out var assumptionMeansNull)
+        || !IrNullnessAnalysis.TryNullTest(comparison, out var tested, out var comparisonMeansNull)
+        || !ReferenceEquals(guarded, tested))
       return null;
-    if (SameComparison(branchComparison, comparison))
-      return outcome;
-    return DecideRange(branchComparison, comparison, guard, ranges, outcome)
-           ?? facts.DecideAlignmentUnder(comparison, branchComparison, outcome, guard);
+    return (outcome == assumptionMeansNull) == comparisonMeansNull;
+  }
+
+  private static bool? DecidePointerEquality(IrCmp assumption, IrCmp comparison, bool outcome) {
+    if (assumption.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne)
+        || comparison.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne)
+        || !assumption.Lhs.Type.IsPointer || !assumption.Rhs.Type.IsPointer
+        || !comparison.Lhs.Type.IsPointer || !comparison.Rhs.Type.IsPointer)
+      return null;
+    if (!(SameOperand(assumption.Lhs, comparison.Lhs) && SameOperand(assumption.Rhs, comparison.Rhs))
+        && !(SameOperand(assumption.Lhs, comparison.Rhs) && SameOperand(assumption.Rhs, comparison.Lhs)))
+      return null;
+    return assumption.Pred == comparison.Pred ? outcome : !outcome;
   }
 
   private static bool SameComparison(IrCmp left, IrCmp right)
@@ -427,13 +514,13 @@ public static class BasicBlockVersioning {
     }
 
     var keepOriginal = match.Entry.Predecessors.Any();
+    if (!keepOriginal)
+      RemoveOriginalBoundaryPhiInputs(match.Region);
     if (match.EscapingValues.Count > 0)
-      MergeEscapingValues(match, copies, keepOriginal);
+      MergeEscapingValues(fn, match, copies, keepOriginal);
 
     if (keepOriginal)
       return;
-
-    RemoveOriginalBoundaryPhiInputs(match.Region);
     for (var i = match.Region.Count - 1; i >= 0; --i)
       fn.RemoveBlock(match.Region[i]);
   }
@@ -492,30 +579,18 @@ public static class BasicBlockVersioning {
         }
   }
 
-  private static void MergeEscapingValues(Candidate match, IReadOnlyList<VersionCopy> copies, bool keepOriginal) {
-    var exit = match.MergeExit
-      ?? throw new InvalidOperationException("prechecked escaping SSA values have no merge exit");
+  private static void MergeEscapingValues(
+      IrFunction fn, Candidate match, IReadOnlyList<VersionCopy> copies, bool keepOriginal) {
+    var dominators = IrDominators.Build(fn)!;
     var inside = BlockSet(match.Region);
-
     foreach (var original in match.EscapingValues) {
-      var merge = exit.AppendPhi(new IrPhi(original.Type) {
-        Name = original.Name,
-        FastMathFlags = original.FastMathFlags,
-      });
+      var source = original.Parent!;
+      var definitions = new Dictionary<IrBasicBlock, IrValue>(ReferenceEqualityComparer.Instance);
       if (keepOriginal)
-        merge.AddIncoming(original, match.Tail);
-      foreach (var copy in copies) {
-        if (!copy.Values.TryGetValue(original, out var mapped))
-          throw new InvalidOperationException("cloned region did not map an escaping definition");
-        merge.AddIncoming(mapped, copy.Blocks[match.Tail]);
-      }
-
-      foreach (var user in original.Users.ToList()) {
-        if (ReferenceEquals(user, merge) || user.Parent is not { } block || inside.Contains(block)
-            || IsBoundaryPhiUse(original, user, inside))
-          continue;
-        user.ReplaceOperand(original, merge);
-      }
+        definitions.Add(source, original);
+      foreach (var copy in copies)
+        definitions.Add(copy.Blocks[source], copy.Values[original]);
+      IrSsaUpdater.Rewrite(original, definitions, inside, dominators);
     }
   }
 
