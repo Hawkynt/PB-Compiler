@@ -14,13 +14,15 @@ public static class PixelRuntimeReadLowering {
     foreach (var function in module.Functions.Where(function => !function.IsDeclaration))
       changed += new IrFunctionPassPipeline().Add("pixel-mode13-read", (fn, analyses) => {
         var modes = analyses.Get(IrAnalyses.ScreenModes);
+        var ranges = analyses.Get(IrAnalyses.Ranges);
         var calls = fn.AllInstructions.OfType<IrCall>()
         .Where(call => call.Callee is IrFunction { IsDeclaration: true, Name: "rt_point" }
           && call.Convention == IrCallConvention.Basic
           && call.Type == IrType.I32
           && call.ArgCount == 2
           && call.Args.All(argument => argument.Type == IrType.I16)
-          && modes.Before(call) == 13).ToArray();
+          && modes.Before(call) == 13
+          && PixelRuntimeInlining.IsInsidePackedSurface(call, ranges)).ToArray();
       foreach (var call in calls) {
         var block = call.Parent!;
         var row = block.InsertBefore(new IrBinary(IrBinaryOp.Mul, call.GetOperand(2),
