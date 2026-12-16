@@ -75,11 +75,15 @@ public static class IrAnalyses {
   public static IrAnalysisKey<IrAlignmentAnalysis> Alignment { get; } =
     new("alignment", static (_, analyses) => new IrAlignmentAnalysis(analyses.Get(Dominators)));
 
-  /// <summary>Common program-point facade over range, known-bits, nullness and alignment domains.</summary>
+  /// <summary>SSA congruences reduced against independently cached range and known-bit facts.</summary>
+  public static IrAnalysisKey<IrCongruenceAnalysis> Congruences { get; } =
+    new("congruences", static (function, analyses) =>
+      new IrCongruenceAnalysis(function, analyses.Get(Ranges), analyses.Get(KnownBits)));
+
+  /// <summary>Shared program-point facade over reduced integer facts and pointer domains.</summary>
   public static IrAnalysisKey<IrValueFacts> Facts { get; } =
     new("value-facts", static (_, analyses) => new IrValueFacts(
-      analyses.Get(Ranges),
-      analyses.Get(KnownBits),
+      analyses.Get(Congruences),
       analyses.Get(Nullness),
       analyses.Get(Alignment)));
 
