@@ -258,6 +258,7 @@ public sealed partial class DosRuntime {
     ("exit", this.EmitExit),
     ("errors", this.EmitErrors),
     ("print_str", this.EmitPrintStr),
+    ("console_pages", this.EmitPagedConsole),
     ("print_nl", this.EmitPrintNewLine),
     ("print_zone", this.EmitPrintZone),
     ("print_i16", this.EmitPrintInt16),
@@ -292,9 +293,19 @@ public sealed partial class DosRuntime {
     ("array_ptr", this.EmitArrayPointerHelpers),
     ("lowlevel", this.EmitLowLevelProcedures),
     ("misc", this.EmitMiscProcedures),
+    ("cls", this.EmitCls),
+    ("pixels", this.EmitPixelProcedures),
+    ("viewport", this.EmitViewport),
+    ("pcopy", this.EmitPCopy),
+    ("screen_pages", this.EmitGraphicsPages),
+    ("graphics_clear", EmitGraphicsClear),
+    ("screen_mode", this.EmitScreenMode),
+    ("color", this.EmitColorFields),
     ("misc2", this.EmitMiscProcedures2),
+    ("graphics_window", this.EmitGraphicsWindow),
     ("graphics", this.EmitGraphicsProcedures),
     ("paint", this.EmitPaint),
+    ("paint_pattern", this.EmitPatternPaint),
     ("getput", this.EmitGetPutProcedures),
     ("extras", this.EmitExtraProcedures),
     ("using_dyn", this.EmitUsingDyn),
@@ -390,8 +401,45 @@ public sealed partial class DosRuntime {
     this._scratch = this.ZeroBlob(asm, "rt_scratch", 16);
   }
 
+  internal byte[]? ProfileSnapshot { get; set; }
+  internal string? ProfileOutput { get; set; }
+  internal bool SampleProfile { get; set; }
+
+  private void EmitProfileFlush(Assembler asm) {
+    if (this.SampleProfile) {
+      asm.Call(asm.Lbl("rt_profile_sample_flush"));
+      return;
+    }
+    if (this.ProfileSnapshot is { } snapshot && this.ProfileOutput is not null)
+      EmitProfileFile(asm, snapshot.Length);
+  }
+
+  internal static void EmitProfileFile(Assembler asm, int length) {
+    var done = asm.DefineLabel();
+    asm.Push(Reg.AX); // preserve BASIC's process exit code
+    asm.Push(Reg.DS);
+    asm.Push(Reg.CS);
+    asm.Pop(Reg.DS);
+    asm.Mov(Reg.DX, Imm.OffsetOf(asm.Lbl("rt_profile_path")));
+    asm.Xor(Reg.CX, Reg.CX);
+    asm.Mov(Reg.AH, 0x3C);
+    asm.Int(0x21);
+    asm.Jc(done);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Mov(Reg.DX, Imm.OffsetOf(asm.Lbl("rt_profile_data")));
+    asm.Mov(Reg.CX, length);
+    asm.Mov(Reg.AH, 0x40);
+    asm.Int(0x21);
+    asm.Mov(Reg.AH, 0x3E);
+    asm.Int(0x21);
+    asm.MarkLabel(done);
+    asm.Pop(Reg.DS);
+    asm.Pop(Reg.AX);
+  }
+
   private void EmitExit(Assembler asm) {
     this.Exit = asm.MarkLabel("rt_exit");
+    this.EmitProfileFlush(asm);
     this.EmitRestoreUmbAllocationState(asm);
     asm.Mov(Reg.AH, 0x4C);
     asm.Int(0x21);
