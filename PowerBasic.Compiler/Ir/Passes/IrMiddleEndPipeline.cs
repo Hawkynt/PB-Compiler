@@ -196,7 +196,8 @@ public static class IrMiddleEndPipeline {
       bool packVideoStores = true,
       bool legalizeQwords = false,
       Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
-      bool enableSwar = false) {
+      bool enableSwar = false,
+      bool enableTrivialIoLowering = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (optimize)
@@ -311,6 +312,9 @@ public static class IrMiddleEndPipeline {
     // to callers that are not here, and a linked object may call one by name.
     if (optimize && module.OwnsProcedureAbi)
       GlobalDce.Run(module, removeGlobals: false, removeDeadStores: true);
+
+    if (optimize && enableTrivialIoLowering)
+      TrivialIoLowering.Run(module);
 
     // O0282: with the call graph final, owned procedures may take their words in registers
     if (optimizeForSpeed)
