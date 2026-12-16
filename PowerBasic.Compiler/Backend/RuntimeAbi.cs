@@ -471,6 +471,9 @@ internal static class RuntimeAbi {
     // R4 packed kernels (PackedLoopVectorization): DI=c, BX=a, SI=b, CX=element count, all near.
     // c(i) = a(i) OP b(i) with the target's widest SIMD, then a scalar tail; the vector registers
     // they use hold nothing of the caller's.
+    ["rt_packed8_half_add"] = PackedKernel("rt_packed8_half_add"),
+    ["rt_packed8_add_wide"] = PackedKernel("rt_packed8_add_wide"),
+    ["rt_packed8_sub_wide"] = PackedKernel("rt_packed8_sub_wide"),
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
     ["rt_packed16_and"] = PackedKernel("rt_packed16_and"),
