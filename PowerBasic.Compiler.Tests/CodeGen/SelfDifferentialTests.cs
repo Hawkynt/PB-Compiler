@@ -97,6 +97,17 @@ public sealed class SelfDifferentialTests {
       SUB Opaque(v&)
       END SUB
       """) { TestName = "SelfDiff_PromotedStoreSaturates_AtRuntime" };
+    // The integer product is even independently of the quotient; a bounded triple is
+    // divisible by three. Keep negative inputs and the wrap-in-place dialect in the battery.
+    foreach (var dialect in new[] { Dialect.Qb45, Dialect.Pb36 })
+      yield return new TestCaseData(dialect, """
+        FOR i% = -9 TO 9
+          PRINT ((i% \ 2) * 2 = 1)
+          PRINT (((i% AND 63) * 3) = 2)
+          PRINT (((i% AND 63) * 3) AND 255)
+        NEXT i%
+        END
+        """) { TestName = $"SelfDiff_{dialect}_ReducedValueFacts" };
   }
 
   [TestCaseSource(nameof(Programs))]
