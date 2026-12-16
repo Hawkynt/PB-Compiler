@@ -18,6 +18,9 @@ public readonly record struct SelectionTarget(
   int CpuLevel = 86,
   MachineTargetFamily TargetFamily = MachineTargetFamily.X86_16) {
 
+  /// <summary>Optional current-CFG edge observations for O0368 cold CASE arm placement.</summary>
+  public Ir.Profiling.IrProfile? CaseArmProfile { get; init; }
+
   /// <summary>Whether 80186 instructions may be selected.</summary>
   public bool Cpu186OrLater => this.CpuLevel >= 186;
 

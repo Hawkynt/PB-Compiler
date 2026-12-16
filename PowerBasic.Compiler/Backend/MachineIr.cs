@@ -395,6 +395,9 @@ public sealed class MBlock(string label) {
   /// <summary>Whether this block belongs to a statically identified exception-only region (O0367).</summary>
   public bool IsExceptionCold { get; set; }
 
+  /// <summary>O0368: belongs to a cold switch arm; keep jump-target placement within its partition.</summary>
+  internal bool IsColdCaseArm { get; set; }
+
   /// <summary>
   /// Every label control can leave this block for: its CFG successors PLUS the BASIC labels an
   /// inline-assembly block jumps to.

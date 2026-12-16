@@ -208,6 +208,10 @@ public static class MachineBranchCleanup {
       var run = function.Blocks.GetRange(at, end - at + 1);
       if (run.Any(block => block.IsExceptionCold != from.IsExceptionCold))
         continue;
+      // A rare dispatch target is deliberately distant. Do not trade that placement away for
+      // a fallthrough, or move a shared hot continuation into the cold partition.
+      if (run.Any(block => block.IsColdCaseArm != from.IsColdCaseArm))
+        continue;
       function.Blocks.RemoveRange(at, run.Count);
       var insertAt = function.Blocks.IndexOf(from) + 1;
       function.Blocks.InsertRange(insertAt, run);

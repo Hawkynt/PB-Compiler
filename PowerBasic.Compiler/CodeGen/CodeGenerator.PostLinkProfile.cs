@@ -14,4 +14,7 @@ public sealed partial class CodeGenerator {
 
   /// <summary>Optional O0268 call counters for optimized linked images; absent pairs use static estimates.</summary>
   public IrProfile? FunctionClusteringProfile { get; set; }
+
+  /// <summary>Optional O0268 edge observations matching the final IR's stable identities for O0368.</summary>
+  public Ir.Profiling.IrProfile? CaseArmProfile { get; set; }
 }
