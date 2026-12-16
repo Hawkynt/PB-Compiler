@@ -178,6 +178,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb21/DIFF02.BAS",
     "pb21/O0111.BAS",
     "pb30/QUIRK30.BAS",
+    "pb36/AFFINE.BAS",  // O0110: runtime affine loops render and re-bind under pb35
     "pb30/O0111.BAS",
     "pb36/ARITH.BAS",
     "pb36/CTRL.BAS",

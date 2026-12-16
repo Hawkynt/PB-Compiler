@@ -8,6 +8,8 @@ internal static class SymbolicInductionVariableSimplification {
   private sealed record Leaf(IrValue Value) : Recipe(Value.Type);
   private sealed record Binary(IrBinaryOp Op, Recipe Left, Recipe Right) : Recipe(Left.Type);
   private sealed record Cast(IrCastOp Op, Recipe Input, IrType Target) : Recipe(Target);
+  private sealed record Counter(IrLoopAnalysis.Loop Loop, IrPhi Phi, IrValue Start, IrValue Step, IrBinary Update,
+    bool Decrements);
   private sealed record Form(Recipe First, Recipe Delta, bool Varies, int Cost, bool Expensive, bool Extended);
 
   internal static int Run(IrLoopAnalysis loops, IrScalarEvolution evolution, IrDominators dominators) {
@@ -20,16 +22,17 @@ internal static class SymbolicInductionVariableSimplification {
       // successor. A unique additive recurrence still suffices for modular strength reduction.
       var counter = loop.Header.Terminator is IrCondBr { Condition: IrCmp cmp }
         ? new[] { cmp.Lhs, cmp.Rhs }.OfType<IrPhi>()
-          .Select(evolution.RecurrenceFor).FirstOrDefault(r => r is not null && ReferenceEquals(r.Loop, loop))
+          .Select(phi => CounterFor(phi, loop, preheader, evolution)).FirstOrDefault(c => c is not null)
         : null;
-      counter ??= recurrences.Count == 1 ? recurrences[0] : null;
+      counter ??= recurrences.Count == 1 ? CounterFor(recurrences[0].Phi, loop, preheader, evolution) : null;
       if (counter is null || !Supported(counter.Phi.Type)
           || !Available(counter.Start, loop, preheader, dominators)
           || !Available(counter.Step, loop, preheader, dominators)
           || !ReferenceEquals(counter.Phi.IncomingFrom(preheader), counter.Start)
           || !ReferenceEquals(counter.Phi.IncomingFrom(loop.Latches[0]), counter.Update)
           || !(ReferenceEquals(counter.Update.Lhs, counter.Phi) && ReferenceEquals(counter.Update.Rhs, counter.Step)
-            || ReferenceEquals(counter.Update.Rhs, counter.Phi) && ReferenceEquals(counter.Update.Lhs, counter.Step)))
+            || !counter.Decrements && ReferenceEquals(counter.Update.Rhs, counter.Phi)
+              && ReferenceEquals(counter.Update.Lhs, counter.Step)))
         continue;
 
       var trips = evolution.ExactTripCount(loop);
@@ -72,6 +75,28 @@ internal static class SymbolicInductionVariableSimplification {
     return changed;
   }
 
+  /// <summary>
+  /// The shared additive recurrence of <paramref name="phi"/>, or a decrementing counter
+  /// <c>i = i - step</c> with a loop-invariant step. Scalar evolution models only additions; a
+  /// runtime decrement stays a subtraction in the IR, and its delta is simply <c>0 - step</c>.
+  /// </summary>
+  private static Counter? CounterFor(IrPhi phi, IrLoopAnalysis.Loop loop, IrBasicBlock preheader,
+      IrScalarEvolution evolution) {
+    if (evolution.RecurrenceFor(phi) is { } recurrence)
+      return ReferenceEquals(recurrence.Loop, loop)
+        ? new(loop, phi, recurrence.Start, recurrence.Step, recurrence.Update, false)
+        : null;
+    var latch = loop.Latches[0];
+    return ReferenceEquals(phi.Parent, loop.Header) && phi.Type.IsInteger
+        && phi.IncomingFrom(preheader) is { } start
+        && phi.IncomingFrom(latch) is IrBinary { Op: IrBinaryOp.Sub } update
+        && ReferenceEquals(update.Parent, latch) && ReferenceEquals(update.Lhs, phi)
+        && Equals(update.Type, phi.Type) && Equals(update.Rhs.Type, phi.Type)
+        && IrScalarEvolution.IsLoopInvariant(update.Rhs, loop)
+      ? new(loop, phi, start, update.Rhs, update, true)
+      : null;
+  }
+
   // Keep the symbolic extension on complete value expressions. Counter-indexed address trees
   // are the input to packed-loop recognition, native address induction and BASIC subscript
   // reconstruction. Partial arithmetic trees can likewise be target idioms (e.g. the wide
@@ -89,12 +114,14 @@ internal static class SymbolicInductionVariableSimplification {
     || value is IrInstruction { Parent: { } parent } && !loop.Contains(parent)
       && dominators.Dominates(parent, preheader);
 
-  private static Form? Analyze(IrValue value, IrScalarEvolution.AddRecurrence counter, IrBasicBlock preheader,
+  private static Form? Analyze(IrValue value, Counter counter, IrBasicBlock preheader,
       IrDominators dominators, long? trips, int depth) {
     if (depth <= 0 || !Supported(value.Type))
       return null;
     if (ReferenceEquals(value, counter.Phi))
-      return new(new Leaf(counter.Start), new Leaf(counter.Step), true, 0, false,
+      return new(new Leaf(counter.Start),
+        counter.Decrements ? Combine(IrBinaryOp.Sub, Constant(counter.Phi.Type, 0), new Leaf(counter.Step))
+          : new Leaf(counter.Step), true, 0, false,
         counter.Start is not IrConstantInt || counter.Step is not IrConstantInt);
     if (Available(value, counter.Loop, preheader, dominators))
       return new(new Leaf(value), Constant(value.Type, 0), false, 0, false, value is not IrConstantInt);
