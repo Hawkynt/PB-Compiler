@@ -322,7 +322,7 @@ public sealed class Binder {
 
     if (cmd.Keyword == "COLOR") {
       this.Warn(cmd.Position,
-        "COLOR foreground is implemented where the active screen mode defines it; background/palette/border behavior remains partial");
+        "COLOR foreground and text background are implemented; graphics background/palette and border behavior remain partial");
       return;
     }
 
@@ -3036,7 +3036,12 @@ public sealed class Binder {
           this.BindExpression(gg.To.Value.X, scope);
           this.BindExpression(gg.To.Value.Y, scope);
         }
-        this.BindExpression(gg.Array, scope);
+        // A bare sprite name denotes the array, not the scalar of the same name.
+        if (gg.Array is NameExpr sprite && this.LookupArrayVariable(sprite.Name, sprite.Suffix, scope) is { } buffer) {
+          this._model.VariableBindings[sprite] = buffer;
+          this._model.ExpressionTypes[sprite] = buffer.Type;
+        } else
+          this.BindExpression(gg.Array, scope);
         break;
 
       case InlineAsmStmt asmStmt:
@@ -3117,6 +3122,10 @@ public sealed class Binder {
   }
 
   private void BindDimInScope(DimStmt dim, Scope scope) {
+    // An absolute view needs a named segment; a missing AT is not the same as AT 0.
+    if (dim.Class == ArrayClass.Absolute && dim.AtAddress is null)
+      this.Error(dim.Position, "DIM ABSOLUTE requires an AT segment");
+
     // PB 3.6 fused declare-and-initialize: bind the initializer, infer/resolve the
     // type, declare the variable, and record a real assignment that the post-bind
     // splice pass inserts after this DIM (so codegen/optimizer see the write).
@@ -4760,9 +4769,11 @@ public sealed class Binder {
       }
       if (this._optionSigned && intrinsic.Name is "VARPTR" or "VARSEG" or "STRPTR" or "STRSEG" or "CODEPTR" or "CODESEG")
         return PbType.Integer;   // $OPTION SIGNED
-      return intrinsic.Name == "RND" && call.Arguments.Count == 2
-        ? PbType.Long // RND(a, z) -> LONG in [a, z]
-        : this.ReturnTypeOf(intrinsic, firstArg);
+      return intrinsic.Name switch {
+        "RND" when call.Arguments.Count == 2 => PbType.Long,
+        "POINT" when call.Arguments.Count == 1 => PbType.Single,
+        _ => this.ReturnTypeOf(intrinsic, firstArg),
+      };
     }
 
     // 3a. PB 3.6 nested function of the enclosing proc (scoped); captures appended later

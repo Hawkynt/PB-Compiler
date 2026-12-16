@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Runtime;
 
 namespace PowerBasic.Compiler.Backend;
@@ -6,6 +7,10 @@ namespace PowerBasic.Compiler.Backend;
 public sealed record IrBackendOptions {
   public IrBackendTarget Target { get; init; } = IrBackendTarget.X86_16;
   public bool Optimize { get; init; } = true;
+  /// <summary>Optional execution counts for the lowered program before optimization.</summary>
+  public IrProfile? Profile { get; init; }
+  /// <summary>Capture original sites for native instrumentation.</summary>
+  public bool CollectProfile { get; init; }
   public bool OptimizeForSpeed { get; init; }
   public bool OptimizeForSize { get; init; }
   public bool EnableFpLookupTables { get; init; }

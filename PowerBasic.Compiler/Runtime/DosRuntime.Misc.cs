@@ -75,6 +75,143 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
+  private void EmitCls(Assembler asm) {
+    this.Cls = asm.MarkLabel("rt_cls");
+    asm.Push(Reg.AX);
+    asm.Mov(Reg.AX, 1);
+    var defaultClear = asm.DefineLabel();
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Jne(defaultClear);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
+    asm.Je(defaultClear);
+    asm.Mov(Reg.AX, 2);
+    asm.MarkLabel(defaultClear);
+    asm.Call(asm.Lbl("rt_cls_mode"));
+    asm.Pop(Reg.AX);
+    asm.Ret();
+    asm.MarkLabel("rt_cls_mode");
+    {
+      var text = asm.DefineLabel();
+      var invalid = asm.DefineLabel();
+      var done = asm.DefineLabel();
+      asm.Push(Reg.AX);
+      asm.Push(Reg.BX);
+      asm.Push(Reg.CX);
+      asm.Push(Reg.DX);
+      asm.Cmp(Reg.AX, (Imm)2);
+      asm.Ja(invalid);
+      asm.Mov(Reg.CX, Reg.AX);
+      asm.Mov(Reg.AH, (Imm)0x0F);
+      asm.Int(0x10);
+      asm.And(Reg.AL, (Imm)0x7F);
+      asm.Cmp(Reg.AL, (Imm)3);
+      asm.Jbe(text);
+      asm.Cmp(Reg.AL, (Imm)7);
+      asm.Je(text);
+      asm.Cmp(Reg.CX, (Imm)2);
+      asm.Je(text);
+      asm.Mov(Reg.AX, Reg.CX);
+      asm.Call(asm.Lbl("rt_cls_graphics"));
+      asm.Jmp(done);
+      asm.MarkLabel(invalid);
+      asm.Mov(Reg.AX, 5);
+      asm.Call(this.Raise);
+      asm.Jmp(done);
+      asm.MarkLabel(text);
+      asm.Mov(Reg.AX, Reg.CX);
+      asm.Call(asm.Lbl("rt_console_clear"));
+      asm.MarkLabel(done);
+      asm.Pop(Reg.DX);
+      asm.Pop(Reg.CX);
+      asm.Pop(Reg.BX);
+      asm.Pop(Reg.AX);
+      asm.Ret();
+    }
+  }
+
+  private void EmitColorFields(Assembler asm) {
+    asm.MarkLabel("rt_color_fg");
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DX);
+    asm.Mov(Reg.CX, 1);
+    asm.Call(asm.Lbl("rt_color_fields"));
+    asm.Pop(Reg.DX);
+    asm.Pop(Reg.CX);
+    asm.Ret();
+
+    // AX=foreground, DX=background, CX=presence bits.
+    asm.MarkLabel("rt_color_fields");
+    var text = asm.DefineLabel();
+    var foregroundValid = asm.DefineLabel();
+    var backgroundValid = asm.DefineLabel();
+    var foregroundReady = asm.DefineLabel();
+    var backgroundReady = asm.DefineLabel();
+    var invalid = asm.DefineLabel();
+    var done = asm.DefineLabel();
+    asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.SI);
+    asm.Mov(Reg.SI, Reg.AX); // BIOS AH=0F changes BH.
+    asm.Mov(Reg.AH, (Imm)0x0F);
+    asm.Int(0x10);
+    asm.And(Reg.AL, (Imm)0x7F);
+    asm.Cmp(Reg.AL, (Imm)3);
+    asm.Jbe(text);
+    asm.Cmp(Reg.AL, (Imm)7);
+    asm.Je(text);
+    // Keep existing foreground behavior in graphics modes.
+    asm.Test(Reg.CX, (Imm)1);
+    asm.Jz(done);
+    foreach (var mode in new[] { 4, 5, 6, 0x11 }) {
+      asm.Cmp(Reg.AL, (Imm)mode);
+      asm.Je(done);
+    }
+    asm.Mov(Mem.Word(asm.Lbl("rt_fgcolor")), Reg.SI);
+    asm.Jmp(done);
+
+    asm.MarkLabel(text);
+    asm.Test(Reg.CX, (Imm)1);
+    asm.Jz(foregroundValid);
+    asm.Cmp(Reg.SI, (Imm)31);
+    asm.Ja(invalid);
+    asm.MarkLabel(foregroundValid);
+    asm.Test(Reg.CX, (Imm)2);
+    asm.Jz(backgroundValid);
+    asm.Cmp(Reg.DX, (Imm)7);
+    asm.Ja(invalid);
+    asm.MarkLabel(backgroundValid);
+    asm.Mov(Reg.BL, Mem.Byte(asm.Lbl("rt_text_attr")));
+    asm.Test(Reg.CX, (Imm)1);
+    asm.Jz(foregroundReady);
+    asm.Mov(Reg.AX, Reg.SI);
+    asm.And(Reg.BL, (Imm)0x70); // retain background, replace ink and blink
+    asm.And(Reg.AL, (Imm)0x0F);
+    asm.Or(Reg.BL, Reg.AL);
+    asm.Test(Reg.SI, (Imm)16);
+    asm.Jz(foregroundReady);
+    asm.Or(Reg.BL, (Imm)0x80);
+    asm.MarkLabel(foregroundReady);
+    asm.Test(Reg.CX, (Imm)2);
+    asm.Jz(backgroundReady);
+    asm.Mov(Reg.AL, Reg.DL);
+    asm.Shl(Reg.AL, 4);
+    asm.And(Reg.BL, (Imm)0x8F);
+    asm.Or(Reg.BL, Reg.AL);
+    asm.MarkLabel(backgroundReady);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_text_attr")), Reg.BL);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_text_color_explicit")), (Imm)1);
+    asm.Mov(Mem.Word(asm.Lbl("rt_console_writer")), Imm.OffsetOf(asm.Lbl("rt_console_paged_print")));
+    asm.Jmp(done);
+    asm.MarkLabel(invalid);
+    asm.Mov(Reg.AX, 5);
+    asm.Call(asm.Lbl("rt_raise"));
+    asm.MarkLabel(done);
+    asm.Pop(Reg.SI);
+    asm.Pop(Reg.BX);
+    asm.Pop(Reg.AX);
+    asm.Ret();
+  }
+
   private void EmitMiscProcedures(Assembler asm) {
     this.InKey = asm.MarkLabel("rt_inkey");
     {
@@ -282,7 +419,7 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_st0")), Reg.AX);
       asm.Mov(Mem.Word(asm.Lbl("rt_st1")), Reg.CX);
       asm.Mov(Reg.AH, (Imm)3);
-      asm.Xor(Reg.BH, Reg.BH);
+      asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
       asm.Int(0x10);                       // DH=row, DL=column (current)
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));
       asm.Test(Reg.AX, Reg.AX);
@@ -298,31 +435,8 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_col")), Reg.AX);  // POS(0) follows the LOCATE column (0-based)
       asm.MarkLabel(keepCol);
       asm.Mov(Reg.AH, (Imm)2);
-      asm.Xor(Reg.BH, Reg.BH);
+      asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
       asm.Int(0x10);
-      asm.Pop(Reg.DX);
-      asm.Pop(Reg.CX);
-      asm.Pop(Reg.BX);
-      asm.Pop(Reg.AX);
-      asm.Ret();
-    }
-
-    this.Cls = asm.MarkLabel("rt_cls");
-    {
-      asm.Push(Reg.AX);
-      asm.Push(Reg.BX);
-      asm.Push(Reg.CX);
-      asm.Push(Reg.DX);
-      asm.Mov(Reg.AX, 0x0600);             // scroll the whole window blank
-      asm.Mov(Reg.BH, (Imm)7);
-      asm.Xor(Reg.CX, Reg.CX);
-      asm.Mov(Reg.DX, 0x184F);
-      asm.Int(0x10);
-      asm.Mov(Reg.AH, (Imm)2);             // cursor home
-      asm.Xor(Reg.BH, Reg.BH);
-      asm.Xor(Reg.DX, Reg.DX);
-      asm.Int(0x10);
-      asm.Mov(Mem.Word(asm.Lbl("rt_col")), (Imm)0);
       asm.Pop(Reg.DX);
       asm.Pop(Reg.CX);
       asm.Pop(Reg.BX);
@@ -441,38 +555,139 @@ public sealed partial class DosRuntime {
   ///
   /// Both segments are B800, so DS moves there for the duration and comes back afterwards - the
   /// string heap and every runtime cell live through DS and would be unreachable meanwhile.
+  /// Graphics modes instead copy physical pixels through explicit BIOS page arguments.
   /// </summary>
   private void EmitPCopy(Assembler asm) {
     this.PCopy = asm.MarkLabel("rt_pcopy");
+    var invalid = asm.DefineLabel();
+    var graphics = asm.DefineLabel();
+    var row = asm.DefineLabel();
+    var column = asm.DefineLabel();
+    var done = asm.DefineLabel();
     asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
     asm.Push(Reg.CX);
+    asm.Push(Reg.DX);
     asm.Push(Reg.SI);
     asm.Push(Reg.DI);
     asm.Push(Reg.DS);
     asm.Push(Reg.ES);
-    asm.Cld();
-
-    asm.Mov(Reg.CL, (Imm)12);            // page number to byte offset: 4096 bytes each
-    asm.Shl(Reg.AX, Reg.CL);
+    EmitGraphicsPageLimit(asm);
+    asm.Cmp(Reg.AX, Reg.CX);
+    asm.Ja(invalid);
+    asm.Cmp(Reg.DX, Reg.CX);
+    asm.Ja(invalid);
+    asm.Cmp(Reg.AX, Reg.DX);
+    asm.Je(done);
     asm.Mov(Reg.SI, Reg.AX);
-    asm.Mov(Reg.AX, Reg.DX);
-    asm.Shl(Reg.AX, Reg.CL);
-    asm.Mov(Reg.DI, Reg.AX);
+    asm.Mov(Reg.DI, Reg.DX);
+    asm.Call(asm.Lbl("rt_graphics_mode"));
+    asm.Cmp(Reg.AL, (Imm)3);
+    asm.Jne(graphics);
 
+    asm.Cld();
+    asm.Mov(Reg.CL, (Imm)12);
+    asm.Shl(Reg.SI, Reg.CL);
+    asm.Shl(Reg.DI, Reg.CL);
     asm.Mov(Reg.AX, 0xB800);
     asm.Mov(Reg.DS, Reg.AX);
     asm.Mov(Reg.ES, Reg.AX);
-    asm.Mov(Reg.CX, (Imm)2048);          // 4096 bytes, a word at a time
+    asm.Mov(Reg.CX, (Imm)2048);
     asm.Rep();
     asm.Movsw();
+    asm.Jmp(done);
 
+    // BIOS pixel services operate on explicit pages, independently of VIEW.
+    asm.MarkLabel(graphics);
+    EmitGraphicsDimensions(asm);
+    asm.Mov(Mem.Word(asm.Lbl("rt_pc_width")), Reg.CX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_pc_height")), Reg.DX);
+    asm.Xor(Reg.DX, Reg.DX);
+    asm.MarkLabel(row);
+    asm.Xor(Reg.CX, Reg.CX);
+    asm.MarkLabel(column);
+    asm.Mov(Reg.BX, Reg.SI);
+    asm.Mov(Reg.BH, Reg.BL);
+    asm.Mov(Reg.AH, (Imm)0x0D);
+    asm.Int(0x10);
+    asm.Mov(Reg.BX, Reg.DI);
+    asm.Mov(Reg.BH, Reg.BL);
+    asm.Mov(Reg.AH, (Imm)0x0C);
+    asm.Int(0x10);
+    asm.Inc(Reg.CX);
+    asm.Cmp(Reg.CX, Mem.Word(asm.Lbl("rt_pc_width")));
+    asm.Jb(column);
+    asm.Inc(Reg.DX);
+    asm.Cmp(Reg.DX, Mem.Word(asm.Lbl("rt_pc_height")));
+    asm.Jb(row);
+    asm.Jmp(done);
+    asm.MarkLabel(invalid);
+    asm.Mov(Reg.AX, 5);
+    asm.Call(this.Raise);
+    asm.MarkLabel(done);
     asm.Pop(Reg.ES);
     asm.Pop(Reg.DS);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.SI);
+    asm.Pop(Reg.DX);
     asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
     asm.Ret();
+    asm.MarkLabel("rt_pc_width");
+    asm.Dw(0);
+    asm.MarkLabel("rt_pc_height");
+    asm.Dw(0);
+  }
+
+  private static void EmitGraphicsClear(Assembler asm) {
+    asm.MarkLabel("rt_cls_graphics"); // AX = 0 full active page, 1 current viewport.
+    var full = asm.DefineLabel();
+    var ready = asm.DefineLabel();
+    var row = asm.DefineLabel();
+    var column = asm.DefineLabel();
+    asm.Cmp(Reg.AX, (Imm)0);
+    asm.Je(full);
+    asm.Cmp(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+    asm.Je(full);
+    foreach (var (source, offset, target) in new[] {
+      ("rt_view_left", "rt_view_x", "rt_clear_left"),
+      ("rt_view_right", "rt_view_x", "rt_clear_right"),
+      ("rt_view_top", "rt_view_y", "rt_clear_top"),
+      ("rt_view_bottom", "rt_view_y", "rt_clear_bottom"),
+    }) {
+      asm.Mov(Reg.AX, Mem.Word(asm.Lbl(source)));
+      asm.Add(Reg.AX, Mem.Word(asm.Lbl(offset)));
+      asm.Mov(Mem.Word(asm.Lbl(target)), Reg.AX);
+    }
+    asm.Jmp(ready);
+    asm.MarkLabel(full);
+    EmitGraphicsDimensions(asm);
+    asm.Dec(Reg.CX);
+    asm.Dec(Reg.DX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_clear_left")), (Imm)0);
+    asm.Mov(Mem.Word(asm.Lbl("rt_clear_top")), (Imm)0);
+    asm.Mov(Mem.Word(asm.Lbl("rt_clear_right")), Reg.CX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_clear_bottom")), Reg.DX);
+    asm.MarkLabel(ready);
+    asm.Mov(Reg.DX, Mem.Word(asm.Lbl("rt_clear_top")));
+    asm.MarkLabel(row);
+    asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_clear_left")));
+    asm.MarkLabel(column);
+    asm.Mov(Reg.BH, Mem.Byte(asm.Lbl("rt_graphics_page")));
+    asm.Mov(Reg.AX, 0x0C00);
+    asm.Int(0x10);
+    asm.Inc(Reg.CX);
+    asm.Cmp(Reg.CX, Mem.Word(asm.Lbl("rt_clear_right")));
+    asm.Jbe(column);
+    asm.Inc(Reg.DX);
+    asm.Cmp(Reg.DX, Mem.Word(asm.Lbl("rt_clear_bottom")));
+    asm.Jbe(row);
+    asm.Ret();
+    foreach (var cell in new[] { "rt_clear_left", "rt_clear_top", "rt_clear_right", "rt_clear_bottom" }) {
+      asm.MarkLabel(cell);
+      asm.Dw(0);
+    }
   }
 
   public Label Pset { get; private set; } = null!;
@@ -486,9 +701,7 @@ public sealed partial class DosRuntime {
     this.EmitReadPixel(asm);
   }
 
-  private void EmitMiscProcedures2(Assembler asm) {
-    this.EmitPixelProcedures(asm);
-    this.EmitPCopy(asm);
+  private void EmitScreenMode(Assembler asm) {
     this.ScreenMode = asm.MarkLabel("rt_screenmode");
     {
       // AX = PB SCREEN number -> BIOS video mode (QB-compatible mapping)
@@ -531,6 +744,13 @@ public sealed partial class DosRuntime {
       asm.MarkLabel(set);
       asm.Xor(Reg.AH, Reg.AH);
       asm.Int(0x10);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_graphics_page")), (Imm)0);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_page_explicit")), (Imm)0);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_text_view_active")), (Imm)0);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_text_attr")), (Imm)7);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_text_color_explicit")), (Imm)0);
+      asm.Mov(Mem.Word(asm.Lbl("rt_console_writer")), (Imm)0);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_window_active")), (Imm)0);
 
       // QuickBASIC establishes a mode-specific default foreground whenever SCREEN changes mode.
       // Keep the VGA modes we accelerate exact; the older CGA/mono values preserve the documented
@@ -564,6 +784,8 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_fgcolor")), Reg.AX);
 
       asm.MarkLabel(done);
+      asm.Mov(Mem.Byte(asm.Lbl("rt_view_active")), (Imm)0);
+      asm.Mov(Mem.Word(asm.Lbl("rt_window_draw_pending")), (Imm)0);
       asm.Pop(Reg.SI);
       asm.Pop(Reg.DX);
       asm.Pop(Reg.BX);
@@ -571,31 +793,9 @@ public sealed partial class DosRuntime {
       asm.Ret();
     }
 
-    asm.MarkLabel("rt_color_fg");
-    {
-      // AX = COLOR's first argument. SCREEN 1 uses that field as BACKGROUND, while 2 and 11
-      // do not define a foreground COLOR at all, so those modes must not corrupt the drawing
-      // foreground used by subsequent primitives. Range/error fidelity stays with the fallback
-      // semantics; this routine only owns the persistent foreground state.
-      var done = asm.DefineLabel();
-      asm.Push(Reg.AX);
-      asm.Push(Reg.BX);
-      asm.Mov(Reg.BX, Reg.AX);
-      asm.Mov(Reg.AH, (Imm)0x0F);
-      asm.Int(0x10);
-      asm.Cmp(Reg.AL, (Imm)0x04); // PB SCREEN 1 -> BIOS mode 4: first COLOR field is background.
-      asm.Je(done);
-      asm.Cmp(Reg.AL, (Imm)0x06); // PB SCREEN 2 -> BIOS mode 6: no foreground COLOR field.
-      asm.Je(done);
-      asm.Cmp(Reg.AL, (Imm)0x11);
-      asm.Je(done);
-      asm.Mov(Mem.Word(asm.Lbl("rt_fgcolor")), Reg.BX);
-      asm.MarkLabel(done);
-      asm.Pop(Reg.BX);
-      asm.Pop(Reg.AX);
-      asm.Ret();
-    }
+  }
 
+  private void EmitMiscProcedures2(Assembler asm) {
     this.Spc = asm.MarkLabel("rt_spc");
     {
       // CX = space count (chunks of the 16-space constant)
