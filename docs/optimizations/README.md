@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 174 | 84 | 152 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **186** | **85** | **153** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -78,7 +78,7 @@ Conventions used on every page:
 | ✅ | [O0008](O0008-peephole-zero-idiom.md) | Peephole / zero-idiom |
 | ✅ | [O0009](O0009-string-temp-economy.md) | String-temp economy |
 | ✅ | [O0010](O0010-redundant-statement-elimination.md) | Redundant-statement / `DEF SEG` coalescing |
-| 🟡 | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
+| ✅ | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
 | 🟡 | [O0012](O0012-float-demotion.md) | Float demotion |
 | ✅ | [O0013](O0013-promotion-lowering.md) | Promotion lowering |
 | 🟡 | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
@@ -123,12 +123,12 @@ Conventions used on every page:
 | ✅ | [O0053](O0053-ir-inliner.md) | IR: function inlining |
 | ✅ | [O0054](O0054-ir-global-dce.md) | IR: global DCE |
 | ✅ | [O0055](O0055-ir-integer-recovery.md) | IR: integer recovery |
-| 🟡 | [O0056](O0056-reciprocal-division.md) | Reciprocal-multiply division |
+| ✅ | [O0056](O0056-reciprocal-division.md) | Reciprocal-multiply division |
 | ⬜ | [O0057](O0057-storage-narrowing.md) | Storage narrowing |
 | ⬜ | [O0058](O0058-386-register-allocation.md) | 386/486 register allocation |
 | ⬜ | [O0059](O0059-scalar-replacement.md) | Scalar replacement of aggregates |
 | ⬜ | [O0060](O0060-memory-ssa.md) | Memory SSA / alias analysis |
-| ✅ | [O0061](O0061-reassociation.md) | Reassociation |
+| 🟡 | [O0061](O0061-reassociation.md) | Reassociation |
 | 🟡 | [O0062](O0062-loop-restructuring.md) | Loop rotation, IV simplification, fusion |
 | ⬜ | [O0063](O0063-duff-unrolling.md) | Duff's-device unrolling |
 | ⬜ | [O0064](O0064-lea-fusion.md) | `LEA` multiply-add fusion |

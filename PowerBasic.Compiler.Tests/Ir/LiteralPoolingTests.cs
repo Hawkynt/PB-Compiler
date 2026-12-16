@@ -19,9 +19,18 @@ public sealed class LiteralPoolingTests {
     PRINT "World"
     """;
 
-  private static SemanticModel Bind(string source) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35),
-      "T.BAS", Dialect.Pb35), Dialect.Pb35);
+  private const string _OVERLAP_SOURCE = """
+    10 PRINT "ABCDEF"
+    20 PRINT "DEFGHI"
+    30 PRINT "GHIX"
+    40 END
+    """;
+
+  private const string _OVERLAP_OUTPUT = "ABCDEF\r\nDEFGHI\r\nGHIX\r\n";
+
+  private static SemanticModel Bind(string source, Dialect dialect = Dialect.Pb35) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect),
+      "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty);
     return model;
   }
@@ -180,11 +189,141 @@ public sealed class LiteralPoolingTests {
     Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
+  [TestCase(IrBackendTarget.C)]
+  [TestCase(IrBackendTarget.Llvm)]
+  [TestCase(IrBackendTarget.PowerBasic35)]
+  [TestCase(IrBackendTarget.X86_16)]
+  [TestCase(IrBackendTarget.X86_32)]
+  [TestCase(IrBackendTarget.X64)]
+  [TestCase(IrBackendTarget.Mos6502)]
+  public void Compile_GivenOverlappingLiterals_ThenOnlyOptimizedLayoutSharesBytes(IrBackendTarget target) {
+    var optimized = Compile(_OVERLAP_SOURCE, target, true);
+    var plain = Compile(_OVERLAP_SOURCE, target, false);
+    Assert.Multiple(() => {
+      Assert.That(optimized.Globals.Where(g => g.Bytes is not null).Sum(g => g.Bytes!.Length), Is.EqualTo(10));
+      Assert.That(plain.Globals.Where(g => g.Bytes is not null).Sum(g => g.Bytes!.Length), Is.EqualTo(16));
+    });
+  }
+
   [Test]
-  public void Run_GivenAnEmptyOrMerelyOverlappingLiteral_ThenDoesNotPoolIt() {
-    var (module, _, _, _) = CreateReads([1, 2, 3], [3, 4]);
+  public void Run_GivenEveryDialectAndMode_ThenNativeOutputIsIdentical(
+      [Values] Dialect dialect, [Values] bool optimize) {
+    var generator = new CodeGenerator(Bind(_OVERLAP_SOURCE, dialect)) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty);
+    Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+    var result = Cpu8086.Run(image);
+    Assert.Multiple(() => {
+      Assert.That(result.ExitCode, Is.Zero);
+      Assert.That(result.Output, Is.EqualTo(_OVERLAP_OUTPUT));
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenPartialOverlaps_ThenBasicRoundTripAndComPreserveText(bool optimize) {
+    var rendered = IrBasicWriter.Write(Compile(_OVERLAP_SOURCE, IrBackendTarget.PowerBasic35, optimize));
+    Assert.That(Run(rendered, optimize), Is.EqualTo(_OVERLAP_OUTPUT));
+    Assert.That(Run(_OVERLAP_SOURCE, optimize, true), Is.EqualTo(_OVERLAP_OUTPUT));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenBinaryPartialOverlapInEitherDirection_ThenPreservesReadsAndInterning(bool reverse) {
+    byte[] left = [65, 0, 255];
+    byte[] right = [0, 255, 66, 67];
+    byte[] first = reverse ? right : left;
+    byte[] second = reverse ? left : right;
+    var (module, host, slice, entry) = CreateReads(first, second);
+    var reads = entry.Instructions.OfType<IrCall>().ToArray();
+    var length = reads[1].GetOperand(2);
+    // A shorter explicit read must not be widened to the new host's length.
+    var shortLength = new IrConstantInt(IrType.I32, 1);
+    reads[0].SetOperand(2, shortLength);
+    Assert.That(LiteralPooling.Run(module), Is.EqualTo(1));
+    var pooled = module.Globals.Single();
+    Assert.Multiple(() => {
+      Assert.That(pooled.Bytes, Is.EqualTo(new byte[] { 65, 0, 255, 66, 67 }));
+      Assert.That(ReadOffset(reads[0], pooled), Is.EqualTo(reverse ? 1 : 0));
+      Assert.That(ReadOffset(reads[1], pooled), Is.EqualTo(reverse ? 0 : 1));
+      Assert.That(reads[0].GetOperand(2), Is.SameAs(shortLength));
+      Assert.That(reads[1].GetOperand(2), Is.SameAs(length));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+      Assert.That(LiteralPooling.Run(module), Is.Zero);
+    });
+    Assert.That(module.AddStringConstant(first), Is.Not.SameAs(host));
+    Assert.That(module.AddStringConstant(second), Is.Not.SameAs(slice));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [Test]
+  public void Run_GivenABridgeBetweenExistingPools_ThenEveryReadTargetsTheFinalHost() {
+    var (module, _, _, entry) = CreateReads([1, 2, 3, 4], [7, 8, 9, 10]);
+    var print = module.FindFunction("rt_print_str")!;
+    var bridge = module.AddStringConstant([4, 5, 6, 7]);
+    entry.InsertBefore(new IrCall(IrType.Void, print, [bridge, new IrConstantInt(IrType.I32, 4)]),
+      entry.Instructions.Last());
+    Assert.That(LiteralPooling.Run(module), Is.EqualTo(2));
+    var pooled = module.Globals.Single();
+    Assert.Multiple(() => {
+      Assert.That(pooled.Bytes, Is.EqualTo(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }));
+      Assert.That(entry.Instructions.OfType<IrCall>().Select(call => ReadOffset(call, pooled)),
+        Is.EqualTo(new[] { 0, 6, 3 }));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+      Assert.That(LiteralPooling.Run(module), Is.Zero);
+    });
+  }
+
+  [Test]
+  public void Run_GivenUnsafeIdenticalSuperstring_ThenDoesNotReuseItsStorage() {
+    var (module, _, _, entry) = CreateReads([1, 2, 3], [3, 4]);
+    var unsafeHost = module.AddStringConstant([1, 2, 3, 4]);
+    entry.InsertBefore(new IrStore(new IrConstantInt(IrType.I8, 9), unsafeHost), entry.Instructions.Last());
+    Assert.That(LiteralPooling.Run(module), Is.EqualTo(1));
+    var pooled = module.Globals.Single(global => !ReferenceEquals(global, unsafeHost));
+    Assert.Multiple(() => {
+      Assert.That(pooled.Bytes, Is.EqualTo(unsafeHost.Bytes));
+      Assert.That(entry.Instructions.OfType<IrCall>().Select(call => ReadOffset(call, pooled)),
+        Is.EqualTo(new[] { 0, 2 }));
+      Assert.That(module.AddStringConstant([1, 2, 3, 4]), Is.SameAs(unsafeHost));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void Run_GivenDisjointAndEmptyLiterals_ThenDoesNotPoolThem() {
+    var (module, _, _, _) = CreateReads([1, 2, 3], [4, 5]);
     module.AddStringConstant([]);
     Assert.That(LiteralPooling.Run(module), Is.Zero);
+  }
+
+  [Test]
+  public void Run_GivenAnEscapingPartialOverlap_ThenDoesNotPoolIt() {
+    var (module, host, slice, entry) = CreateReads([1, 2, 3], [3, 4]);
+    entry.InsertBefore(new IrStore(new IrConstantInt(IrType.I8, 9), host), entry.Instructions.Last());
+    Assert.That(LiteralPooling.Run(module), Is.Zero);
+    Assert.That(module.Globals, Does.Contain(host).And.Contain(slice));
+  }
+
+  [Test]
+  public void Run_GivenOverlapBeyondSharedPoolLimit_ThenKeepsSeparateGlobals() {
+    var left = new byte[32769];
+    var right = new byte[32769];
+    left[^1] = 1;
+    Array.Fill(right, (byte)2);
+    right[0] = 1;
+    var (module, _, _, _) = CreateReads(left, right);
+    Assert.That(LiteralPooling.Run(module), Is.Zero);
+  }
+
+  private static long ReadOffset(IrCall call, IrGlobalVariable host) {
+    var pointer = call.GetOperand(1);
+    if (ReferenceEquals(pointer, host))
+      return 0;
+    Assert.That(pointer, Is.InstanceOf<IrGep>());
+    var gep = (IrGep)pointer;
+    Assert.That(gep.BasePtr, Is.SameAs(host));
+    return ((IrConstantInt)gep.ByteOffset).Value;
   }
 
   [Test]

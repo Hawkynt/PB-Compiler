@@ -4,9 +4,10 @@ name: Generate
 # (train.yml, `refresh-workflows`), and whatever changed comes back as a `generated` pull request
 # that rides the next train. See RepositoryTemplate's CONTRIBUTING.md, "The merge train".
 #
-# Unlike the template this does NOT run on working-branch pushes. The README's optimization status
-# icons and tally are the derived file here, and every optimization pull request would then carry its
-# own copy of the same tally line: any two of them conflict, and the train can land only one per run.
+# Unlike the template this does NOT run on working-branch pushes. The optimization status icons and
+# tallies in README.md and docs/optimizations/README.md are the derived files here, and every
+# optimization pull request would then carry its own copy of the same tally lines: any two of them
+# conflict, and the train can land only one per run.
 # Pull requests change their docs/optimizations page; main catches up one landing later.
 on:
   workflow_dispatch: {}
@@ -27,10 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Regenerate the README optimization status from the pages
+      - name: Regenerate the optimization status of both catalogues from the pages
         run: python3 scripts/gen-optimization-status.py
 
       - uses: Hawkynt/RepositoryTemplate/commit-generated-file@v1
         with:
-          file: README.md
-          message: '* docs: regenerate the README optimization status'
+          file: README.md docs/optimizations/README.md
+          message: '* docs: regenerate the optimization status'
