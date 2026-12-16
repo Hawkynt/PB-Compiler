@@ -32,6 +32,7 @@ public sealed partial class InstructionSelector {
   /// the 8086 ABI or make general allocation depend on paired registers.
   /// </summary>
   private readonly HashSet<IrPhi> _nativeDwordPhis = new(ReferenceEqualityComparer.Instance);
+  private readonly HashSet<IrLoad> _nativeDwordLoopInputs = new(ReferenceEqualityComparer.Instance);
   private readonly Dictionary<IrAlloca, int> _slots = new(ReferenceEqualityComparer.Instance);
 
   // the allocas whose zero start is observable, under the optimizer; null means every slot keeps one
@@ -182,8 +183,11 @@ public sealed partial class InstructionSelector {
     this._returnsClosure = fn.ReturnsClosure;
     this._needingZeroStart = this._target.Optimize ? IrSlotInitialization.NeedingZeroStart(fn) : null;
 
-    if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators)
-      this._nativeDwordPhis.UnionWith(NativeDwordPhis(fn, dominators));
+    if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators) {
+      var inputs = NativeDwordLoopInputs(fn, dominators);
+      this._nativeDwordPhis.UnionWith(NativeDwordPhis(fn, dominators, inputs));
+      this._nativeDwordLoopInputs.UnionWith(RequiredNativeDwordInputs(this._nativeDwordPhis, inputs));
+    }
 
     // arguments take the FIRST virtual registers (so argument i is vreg i, which the emitter's ABI
     // prologue relies on to load argument i into allocation[i]); they are function live-ins
@@ -326,10 +330,12 @@ public sealed partial class InstructionSelector {
   /// <summary>
   /// Finds the loop-carried LONG phis whose complete recurrence can stay in native dwords. The set is
   /// reduced to a fixed point: a phi remains only when every incoming value is a constant, a 32-bit
-  /// argument, another remaining phi, or an arithmetic expression composed solely from those values.
-  /// Runtime results, loads, casts, and unsupported operations keep that whole recurrence on word pairs.
+  /// argument, a qualifying loop-invariant scalar load, another remaining phi, or an arithmetic
+  /// expression composed solely from those values. Other loads, runtime results, casts and unsupported
+  /// operations keep the recurrence on word pairs.
   /// </summary>
-  private static HashSet<IrPhi> NativeDwordPhis(IrFunction function, IrDominators dominators) {
+  private static HashSet<IrPhi> NativeDwordPhis(IrFunction function, IrDominators dominators,
+      HashSet<IrLoad> inputs) {
     var candidates = new HashSet<IrPhi>(ReferenceEqualityComparer.Instance);
     foreach (var block in function.Blocks)
       foreach (var phi in block.Phis)
@@ -340,6 +346,7 @@ public sealed partial class InstructionSelector {
     bool IsNativeExpression(IrValue value) => value switch {
       IrConstantInt => true,
       IrArgument argument when IsWide(argument.Type) => true,
+      IrLoad load => inputs.Contains(load),
       IrPhi phi => candidates.Contains(phi),
       IrBinary binary when binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub
           or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor
@@ -356,6 +363,60 @@ public sealed partial class InstructionSelector {
         }
     }
     return candidates;
+  }
+
+  /// <summary>
+  /// Candidate entry snapshots for a wide recurrence. A load must dominate the header from outside
+  /// the natural loop; selecting it whole never moves the observation of memory across a store.
+  /// </summary>
+  private static HashSet<IrLoad> NativeDwordLoopInputs(IrFunction function, IrDominators dominators) {
+    var inputs = new HashSet<IrLoad>(ReferenceEqualityComparer.Instance);
+    foreach (var loop in IrLoopAnalysis.Build(function, dominators).Loops)
+      foreach (var phi in loop.Header.Phis.Where(phi => IsWide(phi.Type))) {
+        var operands = phi.Operands.Concat(phi.Users
+          .Where(user => user.Parent is { } block && loop.Contains(block)
+            && user is IrCmp or IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub
+              or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor })
+          .SelectMany(user => user.Operands));
+        foreach (var load in operands.OfType<IrLoad>())
+          if (load.Parent is { } definition && !loop.Contains(definition)
+              && dominators.Dominates(definition, loop.Header) && IsNativeScalarLoad(load))
+            inputs.Add(load);
+      }
+    return inputs;
+  }
+
+  // A named scalar has four ordinary RAM bytes. Do not change the access width of a far/indirect
+  // pointer, a device observation, a runtime cell or an aggregate view.
+  private static bool IsNativeScalarLoad(IrLoad load)
+    => IsWide(load.Type) && !load.IsDeviceRead && load.Pointer switch {
+      IrAlloca { Count: 1 } slot => slot.Allocated == load.Type,
+      IrGlobalVariable { Count: 1 } global => global.ValueType == load.Type
+        && (global.Name.StartsWith("g.", StringComparison.Ordinal)
+          || global.Name.StartsWith("static.", StringComparison.Ordinal)),
+      _ => false,
+    };
+
+  /// <summary>Retain only inputs that a surviving native recurrence or its compare actually needs.</summary>
+  private static HashSet<IrLoad> RequiredNativeDwordInputs(HashSet<IrPhi> phis, HashSet<IrLoad> candidates) {
+    var result = new HashSet<IrLoad>(ReferenceEqualityComparer.Instance);
+    foreach (var phi in phis) {
+      foreach (var operand in phi.Operands)
+        Collect(operand);
+      foreach (var compare in phi.Users.OfType<IrCmp>())
+        foreach (var operand in compare.Operands)
+          Collect(operand);
+    }
+    return result;
+
+    void Collect(IrValue value) {
+      if (value is IrLoad load && candidates.Contains(load))
+        result.Add(load);
+      else if (value is IrBinary binary) {
+        Collect(binary.Lhs);
+        Collect(binary.Rhs);
+      }
+    }
   }
 
   /// <summary>
@@ -1990,6 +2051,15 @@ public sealed partial class InstructionSelector {
     if (load.Type.IsFloat)
       return this.Decline($"floating point: {load.Type} through the scalar path");
     if (IsWide(load.Type)) {
+      if (this._nativeDwordLoopInputs.Contains(load)) {
+        if (this.PointerMemory(load.Pointer, MRegSize.Dword) is not { } cell)
+          return false;
+        var native = this.FreshVreg(load.Type);
+        this._vregs[load] = native;
+        var into = new MOperand.Register(native);
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [into, cell], MovEffect(into, cell)));
+        return true;
+      }
       if (this.PointerMemory(load.Pointer, MRegSize.Word) is not { } lowCell)
         return false;
       var (lo, hi) = this.FreshPair(load);
