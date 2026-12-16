@@ -8,6 +8,7 @@ public sealed partial class DosRuntime {
   public Label MemCompare { get; private set; } = null!;
   public Label MemCopy { get; private set; } = null!;
   public Label MemSet { get; private set; } = null!;
+  public Label MemScan { get; private set; } = null!;
 
   /// <summary>
   /// Compares CX bytes at DX:SI and BX:DI. The signed AX result is -1, 0, or 1 according to the
@@ -71,6 +72,52 @@ public sealed partial class DosRuntime {
       asm.Rep();
       asm.Stosb();
     }
+    asm.Pop(Reg.ES);
+    asm.Ret();
+
+    this.EmitMemoryScan(asm);
+    this.EmitMemoryMoveBackward(asm);
+  }
+
+  /// <summary>Snapshot-equivalent reverse traversal, with both pointers at their lowest byte.</summary>
+  private void EmitMemoryMoveBackward(Assembler asm) {
+    asm.MarkLabel("rt_memmove_backward");
+    var done = asm.DefineLabel();
+    asm.Jcxz(done);
+    asm.Push(Reg.DS);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.DS, Reg.DX);
+    asm.Mov(Reg.ES, Reg.BX);
+    asm.Add(Reg.SI, Reg.CX);
+    asm.Add(Reg.DI, Reg.CX);
+    asm.Dec(Reg.SI);
+    asm.Dec(Reg.DI);
+    asm.Std();
+    asm.Rep();
+    asm.Movsb();
+    asm.Cld();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DS);
+    asm.MarkLabel(done);
+    asm.Ret();
+  }
+
+  /// <summary>BX:DI buffer, AL needle, CX length; AX = first index or length when absent.</summary>
+  private void EmitMemoryScan(Assembler asm) {
+    this.MemScan = asm.MarkLabel("rt_mem_scan");
+    var done = asm.DefineLabel();
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Reg.BX);
+    asm.Mov(Reg.DX, Reg.CX);
+    asm.Jcxz(done);
+    asm.Cld();
+    asm.Repne();
+    asm.Scasb();
+    asm.Jne(done);
+    asm.Sub(Reg.DX, Reg.CX);
+    asm.Dec(Reg.DX);
+    asm.MarkLabel(done);
+    asm.Mov(Reg.AX, Reg.DX);
     asm.Pop(Reg.ES);
     asm.Ret();
   }

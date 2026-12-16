@@ -188,6 +188,228 @@ public sealed class LibraryAndMemoryIdiomTests {
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
+  [TestCase(0, 2, 6, false, false, "rt_memmove_forward")]
+  [TestCase(2, 0, 6, false, false, null)]
+  [TestCase(0, 6, 6, false, false, "llvm.memcpy.p0.p0.i32")]
+  [TestCase(0, 0, 6, false, false, null)]
+  [TestCase(0, 7, 6, false, false, null)]
+  [TestCase(2, 0, 6, true, true, "rt_memmove_backward")]
+  [TestCase(0, 2, 6, true, true, null)]
+  [TestCase(6, 0, 6, true, true, "llvm.memcpy.p0.p0.i32")]
+  [TestCase(0, 2, 6, false, true, "rt_memmove_forward")]
+  [TestCase(0, 32767, 6, false, true, null)]
+  public void CopyLoop_GivenRangesOfOneAllocation_ThenOnlySnapshotEquivalentCopiesAreRecognized(
+      int targetOffset, int sourceOffset, int trips, bool descending, bool inlineOffset, string? expected) {
+    var module = new IrModule("test");
+    var fn = module.AddFunction(new IrFunction("overlap", IrType.Void));
+    var pre = fn.AddBlock(new IrBasicBlock("pre"));
+    var buffer = pre.Append(new IrAlloca(IrType.I8) { Count = 12 });
+    var source = inlineOffset ? (IrValue)buffer
+      : pre.Append(new IrGep(buffer, new IrConstantInt(IrType.I16, sourceOffset)));
+    var target = inlineOffset ? (IrValue)buffer
+      : pre.Append(new IrGep(buffer, new IrConstantInt(IrType.I16, targetOffset)));
+    var header = fn.AddBlock(new IrBasicBlock("header"));
+    var body = fn.AddBlock(new IrBasicBlock("body"));
+    var latch = fn.AddBlock(new IrBasicBlock("latch"));
+    var exit = fn.AddBlock(new IrBasicBlock("exit"));
+    pre.Append(new IrBr(header));
+    var counter = header.AppendPhi(new IrPhi(IrType.I16));
+    var test = header.Append(new IrCmp(descending ? IrCmpPred.Sge : IrCmpPred.Slt,
+      counter, new IrConstantInt(IrType.I16, descending ? 0 : trips)));
+    header.Append(new IrCondBr(test, body, exit));
+    var sourceAt = body.Append(new IrGep(source, Index(sourceOffset)));
+    var value = body.Append(new IrLoad(IrType.I8, sourceAt));
+    var targetAt = body.Append(new IrGep(target, Index(targetOffset)));
+    body.Append(new IrStore(value, targetAt));
+    body.Append(new IrBr(latch));
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter,
+      new IrConstantInt(IrType.I16, descending ? -1 : 1)));
+    latch.Append(new IrBr(header));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, descending ? trips - 1 : 0), pre);
+    counter.AddIncoming(next, latch);
+    exit.Append(new IrRet());
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected is null ? 0 : 1));
+    if (expected is not null) {
+      var call = fn.AllInstructions.OfType<IrCall>().Single();
+      Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo(expected));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(trips));
+    } else {
+      Assert.That(module.FindFunction("rt_memmove_forward"), Is.Null);
+      Assert.That(module.FindFunction("rt_memmove_backward"), Is.Null);
+      Assert.That(module.FindFunction("llvm.memcpy.p0.p0.i32"), Is.Null);
+    }
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+
+    IrValue Index(int offset) => inlineOffset && offset != 0
+      ? body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, offset)))
+      : counter;
+  }
+
+  [TestCase(16, false, 6, 6, true)]
+  [TestCase(32, true, 6, 6, true)]
+  [TestCase(64, false, 6, 6, true)]
+  [TestCase(16, true, 6, 5, false)]
+  [TestCase(16, false, 0, 6, false)]
+  [TestCase(32, false, 16384, 16384, false)]
+  public void CopyLoop_GivenContiguousWideElements_ThenOnlyProvenRangesBecomeMemcpy(
+      int bits, bool byteOffset, int trips, int capacity, bool expected) {
+    var type = bits switch { 16 => IrType.I16, 32 => IrType.I32, _ => IrType.I64 };
+    var module = new IrModule("test");
+    var fn = module.AddFunction(new IrFunction("wide_copy", IrType.Void));
+    var pre = fn.AddBlock(new IrBasicBlock("pre"));
+    var source = pre.Append(new IrAlloca(type) { Count = capacity });
+    var target = pre.Append(new IrAlloca(type) { Count = capacity });
+    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, trips);
+    IrValue index = byteOffset
+      ? body.Append(new IrBinary(IrBinaryOp.Mul, counter, new IrConstantInt(IrType.I16, bits / 8)))
+      : counter;
+    var sourceAt = body.Append(byteOffset ? new IrGep(source, index) : new IrGep(source, index, type));
+    var value = body.Append(new IrLoad(type, sourceAt));
+    var targetAt = body.Append(byteOffset ? new IrGep(target, index) : new IrGep(target, index, type));
+    body.Append(new IrStore(value, targetAt));
+    body.Append(new IrBr(latch));
+    FinishLoop(header, latch, exit, counter, pre, trips);
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var call = fn.AllInstructions.OfType<IrCall>().Single();
+      Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo("llvm.memcpy.p0.p0.i32"));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(trips * bits / 8));
+    } else
+      Assert.That(module.FindFunction("llvm.memcpy.p0.p0.i32"), Is.Null);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(0x5a5a, true)]
+  [TestCase(0x5a00, false)]
+  [TestCase(-1, true)]
+  public void FillLoop_GivenWideConstant_ThenOnlyRepeatedBytesBecomeMemset(int value, bool expected) {
+    var module = new IrModule("test");
+    var fn = module.AddFunction(new IrFunction("wide_fill", IrType.Void));
+    var pre = fn.AddBlock(new IrBasicBlock("pre"));
+    var target = pre.Append(new IrAlloca(IrType.I16) { Count = 6 });
+    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, 6);
+    var at = body.Append(new IrGep(target, counter, IrType.I16));
+    body.Append(new IrStore(new IrConstantInt(IrType.I16, value), at));
+    body.Append(new IrBr(latch));
+    FinishLoop(header, latch, exit, counter, pre, 6);
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var call = fn.AllInstructions.OfType<IrCall>().Single();
+      Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo("llvm.memset.p0.i32"));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(1)).ZeroExtended, Is.EqualTo((ulong)(value & 255)));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(12));
+    } else
+      Assert.That(module.FindFunction("llvm.memset.p0.i32"), Is.Null);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(6, 6, true)]
+  [TestCase(6, 5, false)]
+  [TestCase(0, 6, false)]
+  public void CompareLoop_GivenEarlyByteInequalityExit_ThenItUsesTheMemoryComparison(
+      int trips, int capacity, bool expected) {
+    var module = new IrModule("test");
+    var fn = module.AddFunction(new IrFunction("equal", IrType.I1));
+    var pre = fn.AddBlock(new IrBasicBlock("pre"));
+    var left = pre.Append(new IrAlloca(IrType.I8) { Count = capacity });
+    var right = pre.Append(new IrAlloca(IrType.I8) { Count = capacity });
+    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, trips);
+    var a = body.Append(new IrLoad(IrType.I8, body.Append(new IrGep(left, counter))));
+    var b = body.Append(new IrLoad(IrType.I8, body.Append(new IrGep(right, counter))));
+    var equal = body.Append(new IrCmp(IrCmpPred.Eq, a, b));
+    body.Append(new IrCondBr(equal, latch, exit));
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    latch.Append(new IrBr(header));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, 0), pre);
+    counter.AddIncoming(next, latch);
+    var result = exit.AppendPhi(new IrPhi(IrType.I1));
+    result.AddIncoming(new IrConstantInt(IrType.I1, 1), header);
+    result.AddIncoming(new IrConstantInt(IrType.I1, 0), body);
+    exit.Append(new IrRet(result));
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected ? 1 : 0));
+    if (expected)
+      Assert.That((fn.AllInstructions.OfType<IrCall>().Single().Callee as IrFunction)?.Name,
+        Is.EqualTo("rt_mem_compare"));
+    else
+      Assert.That(module.FindFunction("rt_mem_compare"), Is.Null);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(0, 0, 6, 6, true)]
+  [TestCase(255, 0, 6, 6, true)]
+  [TestCase(42, 2, 6, 6, true)]
+  [TestCase(0, 0, 6, 5, false)]
+  [TestCase(0, 0, 0, 6, false)]
+  public void ScanLoop_GivenBoundedFirstMatch_ThenTheRuntimeReturnsTheOriginalIndex(
+      int needle, int start, int end, int capacity, bool expected) {
+    var module = new IrModule("test");
+    var fn = module.AddFunction(new IrFunction("scan", IrType.I16));
+    var pre = fn.AddBlock(new IrBasicBlock("pre"));
+    var buffer = pre.Append(new IrAlloca(IrType.I8) { Count = capacity });
+    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, end);
+    var value = body.Append(new IrLoad(IrType.I8, body.Append(new IrGep(buffer, counter))));
+    var found = body.Append(new IrCmp(IrCmpPred.Eq, value, new IrConstantInt(IrType.I8, needle)));
+    body.Append(new IrCondBr(found, exit, latch));
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    latch.Append(new IrBr(header));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, start), pre);
+    counter.AddIncoming(next, latch);
+    exit.Append(new IrRet(counter));
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var call = fn.AllInstructions.OfType<IrCall>().Single();
+      Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo("rt_mem_scan"));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(1)).ZeroExtended, Is.EqualTo((ulong)needle));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(end - start));
+      Assert.That(fn.Blocks, Has.Count.EqualTo(2));
+    } else
+      Assert.That(module.FindFunction("rt_mem_scan"), Is.Null);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(16, 16, false, true)]
+  [TestCase(32, 20, false, true)]
+  [TestCase(16, 15, false, false)]
+  [TestCase(16, 16, true, false)]
+  [TestCase(16, 0, false, false)]
+  public void PowerLoop_GivenInvariantIntegerFactor_ThenOnlyUnobservedLongRecurrencesUsePower(
+      int bits, int trips, bool observeIntermediate, bool expected) {
+    var module = new IrModule("test");
+    var type = bits == 16 ? IrType.I16 : IrType.I32;
+    var factor = new IrArgument(type, 0);
+    var fn = module.AddFunction(new IrFunction("power", type, [factor]));
+    var pre = fn.AddBlock(new IrBasicBlock("pre"));
+    var output = pre.Append(new IrAlloca(type));
+    var (header, body, latch, exit, counter) = LoopSkeleton(fn, pre, trips);
+    var accumulator = header.AppendPhi(new IrPhi(type));
+    var product = body.Append(new IrBinary(IrBinaryOp.Mul, accumulator, factor));
+    if (observeIntermediate)
+      body.Append(new IrStore(product, output));
+    body.Append(new IrBr(latch));
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    latch.Append(new IrBr(header));
+    counter.AddIncoming(new IrConstantInt(IrType.I16, 0), pre);
+    counter.AddIncoming(next, latch);
+    accumulator.AddIncoming(new IrConstantInt(type, 3), pre);
+    accumulator.AddIncoming(product, latch);
+    exit.Append(new IrRet(accumulator));
+
+    Assert.That(LibraryCallRecognition.Run(module), Is.EqualTo(expected ? 1 : 0));
+    if (expected) {
+      var call = fn.AllInstructions.OfType<IrCall>().Single();
+      Assert.That((call.Callee as IrFunction)?.Name, Is.EqualTo("pb_o0330_mul_pow"));
+      Assert.That(((IrConstantInt)call.Args.ElementAt(2)).Value, Is.EqualTo(trips));
+      Assert.That(fn.Blocks, Has.Count.EqualTo(2));
+    } else
+      Assert.That(module.FindFunction("pb_o0330_mul_pow"), Is.Null);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
   [Test]
   public void Memcpy_GivenSixConstantBytesOn8086_ThenTheCallUsesThreeWordMoves() {
     var fn = MemcpyFunction(6);

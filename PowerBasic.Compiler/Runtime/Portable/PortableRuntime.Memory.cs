@@ -24,6 +24,31 @@ public static partial class PortableRuntime {
       w.B.Ret();
     }
 
+    /// <summary>First matching byte's index, or the bounded length when no byte matches.</summary>
+    private void MemoryScan(IrWriter w) {
+      var (source, needle, length) = (w.Function.Parameters[0], w.Function.Parameters[1],
+        w.ToIndex(w.Function.Parameters[2]));
+      var i = w.Variable(w.Index, w.Ix(0));
+      w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), length), () => {
+        w.If(w.Cmp(IrCmpPred.Eq, w.ByteAt(source, i.Get()), needle),
+          () => w.Return(w.FromIndex(i.Get(), IrType.I32)));
+        i.Set(w.B.Add(i.Get(), w.Ix(1)));
+      });
+      w.B.Ret(w.FromIndex(i.Get(), IrType.I32));
+    }
+
+    /// <summary>Reverse traversal of a range proved safe for backward copying.</summary>
+    private void MemoryMoveBackward(IrWriter w) {
+      var (destination, source, length) = (w.Function.Parameters[0], w.Function.Parameters[1],
+        w.ToIndex(w.Function.Parameters[2]));
+      var i = w.Variable(w.Index, length);
+      w.While(() => w.Cmp(IrCmpPred.Sgt, i.Get(), w.Ix(0)), () => {
+        i.Set(w.B.Sub(i.Get(), w.Ix(1)));
+        w.SetByte(destination, i.Get(), w.ByteAt(source, i.Get()));
+      });
+      w.B.Ret();
+    }
+
     private IrFunction? _copyBytes;
 
     /// <summary>
