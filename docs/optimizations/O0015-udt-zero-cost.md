@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — small constant-size copies become word/dword moves and larger ones go through the runtime's copy (`REP MOVSD` on an optimized 386+ target); the `REP MOVSW` form is not implemented on the IR path |
+| **Status** | ✅ Implemented |
 | **Stage** | IR lowering + IR middle end + runtime |
 | **Source** | `Ir/IrLowering.cs` (whole-record assignment as `llvm.memcpy`); `Ir/Passes/MemoryRoutineSpecialization.cs` — `TryMemcpy`; `Ir/Passes/AggregateBlockScalarization.cs`; `Runtime/DosRuntime.Memory.cs` — `rt_memcpy`; `Runtime/DosRuntime.Core.cs` — `EmitRepMovsbWidened` |
 | **Gate** | `--optimize`; DWORD-wide moves additionally need `$CPU 80386` |
-| **Verified by** | `tests/diff/DIFF23.BAS` (odd/even TYPE sizes, copy + compare), `DIFF34.BAS` (self-copy/compare) |
+| **Verified by** | `tests/diff/DIFF23.BAS` (odd/even TYPE sizes, copy + compare), `DIFF34.BAS` (self-copy/compare); `PowerBasic.Compiler.Tests/Runtime/UdtBlockCopyTests.cs` (opcode gates and exact bytes/guards/registers) |
 | **Related** | [C0001](C0001-386-codegen.md), [R0003](R0003-string-engine.md), [O0059](O0059-scalar-replacement.md) |
 | **Split into** | [O0214](O0214-udt-compare-widening.md), [O0215](O0215-udt-self-copy-elision.md), [O0216](O0216-udt-self-compare-fold.md), [O0242](O0242-movsd-block-copy.md) |
 
@@ -18,64 +18,76 @@ whole-UDT assignment as an `llvm.memcpy` of the record's size. When optimizing,
 load/store scalars — words on an 8086/286, dwords on a 386+, a byte for an odd
 tail — as long as it needs no more stores than the target's budget
 (`TargetCost.MaxStoresPerMemcpy`: 3 on an 8086, 4 on a 286/386, more on later
-cores). A larger copy calls `rt_memcpy`, which is `REP MOVSB` on an 8086 and,
-on an optimized 386+ target, `REP MOVSD` followed by a `REP MOVSB` tail.
+cores). A larger copy calls `rt_memcpy`, which is `REP MOVSB` without optimization, `REP MOVSW` plus a byte tail on
+an optimized 8086/286, and `REP MOVSD` plus a byte tail on an optimized 386+
+target (after any legal vector prefix).
 `AggregateBlockScalarization` goes further where the record's field accesses
 prove a complete byte partition, splitting the copy into those fields.
-
-A `REP MOVSW` form for 8086 targets is not implemented on the IR path; the
-syntax-level version was retired with the direct emitter. The listing below
-shows that retired form.
 
 Field access was already zero-cost: a direct constant-offset memory access.
 
 The compare widening, the self-copy elision, the self-compare fold and the
 DWORD-wide form each have their own entry (see *Split into* above).
 
+## Requirements (O0015)
+
+- **Must:** Given a non-overlapping whole-record copy that reaches the DOS
+  runtime, when optimization is enabled on an 8086/286 target, then copy
+  `CX / 2` complete words with `REP MOVSW`, followed by `CX mod 2` bytes.
+  Zero-length copies must not access either buffer; odd offsets are legal.
+- **Must:** Given the same copy without optimization, then retain `REP MOVSB`.
+  On optimized 386+ targets retain the existing vector/DWORD path and byte tail.
+- **Must:** Preserve the source, bytes outside the destination, the final
+  SI/DI offsets, exhausted CX, restored DS/ES and the forward-copy convention.
+- **Should:** Reuse the existing target-aware copy emitter without changing
+  other callers' pre-386 behavior (in particular, string copies).
+- **Could:** Refine the cost threshold for small block copies separately.
+- **Won't:** Implement the independently tracked compare and identity passes
+  or change the IR scalarization budget here.
+
+The instruction semantics are from the [Intel MOVS instruction reference](https://intel.github.io/SDM/instruction/MOVS-MOVSB-MOVSW-MOVSD-MOVSQ.html).
+No external implementation code is required.
+
 ## Sample
 
 ```basic
 TYPE Point
-  x AS INTEGER
-  y AS INTEGER
-  z AS INTEGER
-  w AS INTEGER
+  data AS STRING * 17
 END TYPE
 
 DIM a AS Point, b AS Point
 b = a
-IF a = a THEN PRINT "same"
+PRINT b.data
 ```
 
-## Without the optimizer
+## Without the optimizer (copy kernel, segment setup omitted)
 
 ```asm
     lea     si, [a]
     lea     di, [b]
-    mov     cx, 0008h        ; 8 bytes
+    mov     cx, 0011h        ; 17 bytes
     rep     movsb            ; byte at a time
-    lea     si, [a]          ; and a full memcmp against itself
-    lea     di, [a]
-    mov     cx, 0008h
-    repe    cmpsb
-    ...
 ```
 
-## With the optimizer
+## With the optimizer (8086 copy kernel, segment setup omitted)
 
 ```asm
     lea     si, [a]
     lea     di, [b]
-    mov     cx, 0004h
-    rep     movsw            ; 4 words (or 2 dwords under $CPU 80386)
-    mov     ax, 0FFFFh       ; a = a folded to TRUE, no compare at all
+    mov     cx, 0011h
+    push    cx
+    shr     cx, 1
+    rep     movsw            ; 8 words on 8086/286
+    pop     cx
+    and     cx, 1
+    rep     movsb            ; 1 remaining byte
 ```
 
 ## Equivalent BASIC
 
 ```basic
-b.x = a.x : b.y = a.y : b.z = a.z : b.w = a.w
-PRINT "same"
+b.data = a.data
+PRINT b.data
 ```
 
 ## Why it is safe
