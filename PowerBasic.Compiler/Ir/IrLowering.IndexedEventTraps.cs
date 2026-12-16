@@ -112,8 +112,7 @@ public sealed partial class IrLowering {
     var next = this.NewBlock(traps.Kind + ".control");
     this._b.CondBr(this._b.Cmp(IrCmpPred.Eq, key, IrBuilder.ConstI32(0)), all, single);
     this._b.Position(all);
-    for (var k = 1; k <= traps.Count; ++k)
-      this.SetIndexedMode(traps, IrBuilder.ConstI32(k), mode);
+    this.ForEachEventIndex(traps, index => this.SetIndexedMode(traps, index, mode));
     this._b.Br(next);
     this._b.Position(single);
     this.SetIndexedMode(traps, key, mode);
@@ -133,12 +132,31 @@ public sealed partial class IrLowering {
   private void ReleaseIndexedTrap(IndexedEventTraps? traps, IrValue sp) {
     if (traps is null)
       return;
-    for (var k = 1; k <= traps.Count; ++k) {
-      var key = IrBuilder.ConstI32(k);
+    this.ForEachEventIndex(traps, key => {
       var cell = this.EventCell(traps.Depth!, key);
       this.ReleaseTrapDepth(cell, traps.Active is { } active ? this.EventCell(active, key) : null,
         this.EventCell(traps.Mode, key), sp);
+    });
+  }
+
+  // Emit bounded loops rather than multiplying the IR and register-allocation work by the
+  // number of keys on every control or return path. These loops contain no polling or GOSUB.
+  private void ForEachEventIndex(IndexedEventTraps traps, Action<IrValue> body) {
+    if (traps.Count == 1) {
+      body(IrBuilder.ConstI32(1));
+      return;
     }
+    var cursor = this.NewEventSlot(IrType.I32, traps.Kind + ".iterate", IrBuilder.ConstI32(1));
+    var loop = this.NewBlock(traps.Kind + ".iterate.loop");
+    var next = this.NewBlock(traps.Kind + ".iterate.done");
+    this._b.Br(loop);
+    this._b.Position(loop);
+    var index = this._b.Load(IrType.I32, cursor);
+    body(index);
+    var successor = this._b.Add(index, IrBuilder.ConstI32(1));
+    this._b.Store(successor, cursor);
+    this._b.CondBr(this._b.Cmp(IrCmpPred.Ule, successor, IrBuilder.ConstI32(traps.Count)), loop, next);
+    this._b.Position(next);
   }
 
   private void DispatchPendingIndexedTrap(IndexedEventTraps traps) {
