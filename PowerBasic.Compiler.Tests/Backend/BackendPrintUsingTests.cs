@@ -374,7 +374,7 @@ public sealed class BackendPrintUsingTests {
       PRINT USING f$; 7
       f$ = "###,###.##"
       PRINT USING f$; 1234.5
-      """, " 7\n 1,234.50\n");
+      """, " 7\n  1,234.50\n");
 
   [Test]
   public void Using_GivenARuntimeFileAndPrinterMask_ThenBothDestinationsAreRestored()
