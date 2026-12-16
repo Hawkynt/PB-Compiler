@@ -1,4 +1,6 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
+using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Backend.X86Native;
 
@@ -262,6 +264,8 @@ public static partial class X86NativeCompiler {
           case IrRet ret: this.LowerReturn(ret); return;
           case IrBr branch:
             this.Edge(block, branch.Target);
+            if (module._scatter && ScatterLoopAnalysis.Match(function, block, branch.Target) is { } scatter)
+              this.EmitScatter(scatter);
             this.JumpUnlessNext(branch.Target);
             return;
           case IrCondBr branch: this.LowerConditionalBranch(block, branch); return;
@@ -895,6 +899,10 @@ public static partial class X86NativeCompiler {
             this.LowerGather(arguments);
             return;
           }
+          if (callee.Name == ScatterStores.PrefixKernel) {
+            this.LowerScatterPrefix(call, arguments);
+            return;
+          }
           if (SystemCalls.TryGetValue(callee.Name, out var numbers)) {
             this.SystemCall(call, numbers, arguments);
             return;
@@ -1503,6 +1511,91 @@ public static partial class X86NativeCompiler {
         foreach (var (phi, source) in moves)
           if (source != phi)
             this.Copy(this.Of(source), module.SizeOf(phi.Type), this.Place(phi));
+      }
+
+      /// <summary>Version the original edge without changing IR: failed preflight and the tail both
+      /// enter the existing scalar header with the appropriate counter already in its frame slot.</summary>
+      private void EmitScatter(ScatterLoopAnalysis.Candidate loop) {
+        this.EmitScatterPrefix(loop.Indices, loop.Source, loop.Destination,
+          loop.Start, loop.Trips, loop.DestinationCount);
+        this._asm.Mov(X86Width.Dword, this.Place(loop.Counter), X86Reg.Ax);
+        if (loop.ByteCounters.Count != 0) {
+          this._asm.Shift(X86Shift.Shl, X86Width.Dword, X86Reg.Ax, 2);
+          foreach (var offset in loop.ByteCounters)
+            this._asm.Mov(X86Width.Dword, this.Place(offset), X86Reg.Ax);
+        }
+      }
+
+      /// <summary>The native-only prefix declaration has conservative call effects in the middle end.
+      /// Its result is the original start on failure or the first scalar tail iteration on success.</summary>
+      private void LowerScatterPrefix(IrCall call, IReadOnlyList<IrValue> arguments) {
+        if (arguments is not [var indices, var source, var destination,
+              IrConstantInt { Value: var start }, IrConstantInt { Value: var trips },
+              IrConstantInt { Value: var capacity }]
+            || start < 0 || start > int.MaxValue / 4
+            || trips < 32 || trips > int.MaxValue / 4 - start
+            || capacity < trips || capacity > int.MaxValue / 4)
+          throw Decline("invalid native scatter prefix");
+        if (module._scatter)
+          this.EmitScatterPrefix(indices, source, destination, (int)start, (int)trips, (int)capacity);
+        else
+          this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, start);
+        if (this.Stored(call))
+          this._asm.Mov(X86Width.Dword, this.Place(call), X86Reg.Ax);
+      }
+
+      private void EmitScatterPrefix(IrValue indices, IrValue source, IrValue destination,
+          int start, int trips, int destinationCount) {
+        var scalar = this.Local("scatter.scalar");
+        var done = this.Local("scatter.done");
+        this.EmitScatterPreflight(indices, start, trips, destinationCount, scalar);
+
+        this.LoadScatterAddress(X86Reg.Si, indices, start * 4);
+        this.LoadScatterAddress(X86Reg.Di, source, start * 4);
+        this.LoadScatterAddress(X86Reg.Bx, destination, 0);
+        var vectorTrips = trips & ~15;
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Cx, vectorTrips / 16);
+        var top = this.Local("scatter.vector");
+        this._asm.Bind(top);
+        this._asm.LoadZmmDwords(0, X86Reg.Si);
+        this._asm.LoadZmmDwords(1, X86Reg.Di);
+        this._asm.SetScatterMask(1);
+        this._asm.ScatterDwords512(X86Reg.Bx, 0, 1, 1);
+        this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Si, 64);
+        this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Di, 64);
+        this._asm.AluImmediate(X86Alu.Sub, X86Width.Dword, X86Reg.Cx, 1);
+        this._asm.Jump(X86Cond.NotEqual, top);
+
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, start + vectorTrips);
+        this._asm.Jump(done);
+        this._asm.Bind(scalar);
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, start);
+        this._asm.Bind(done);
+      }
+
+      /// <summary>Read-only proof of disjoint, in-bounds addresses. Rejecting a valid permutation
+      /// is conservative; rejecting a duplicate must precede every vector write.</summary>
+      private void EmitScatterPreflight(IrValue indices, int start, int trips, int destinationCount, X86Label scalar) {
+        this.LoadScatterAddress(X86Reg.Si, indices, start * 4);
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Cx, trips);
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Dx, -1);
+        var scan = this.Local("scatter.scan");
+        this._asm.Bind(scan);
+        this._asm.Mov(X86Width.Dword, X86Reg.Ax, X86Mem.At(X86Reg.Si));
+        this._asm.AluImmediate(X86Alu.Cmp, X86Width.Dword, X86Reg.Ax, destinationCount);
+        this._asm.Jump(X86Cond.AboveOrEqual, scalar); // unsigned comparison rejects negative indices too
+        this._asm.Alu(X86Alu.Cmp, X86Width.Dword, X86Reg.Ax, X86Reg.Dx);
+        this._asm.Jump(X86Cond.LessOrEqual, scalar);
+        this._asm.Mov(X86Width.Dword, X86Reg.Dx, X86Reg.Ax);
+        this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Si, 4);
+        this._asm.AluImmediate(X86Alu.Sub, X86Width.Dword, X86Reg.Cx, 1);
+        this._asm.Jump(X86Cond.NotEqual, scan);
+      }
+
+      private void LoadScatterAddress(X86Reg register, IrValue root, int offset) {
+        this.Load(register, this.Of(root), this.Word);
+        if (offset != 0)
+          this._asm.AluImmediate(X86Alu.Add, this.Word, register, offset);
       }
 
       private void JumpUnlessNext(IrBasicBlock target) {
