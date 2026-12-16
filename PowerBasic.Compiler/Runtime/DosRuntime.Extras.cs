@@ -127,23 +127,42 @@ public sealed partial class DosRuntime {
     // AsciizLen: DX=segment, SI=offset, CX=capacity -> AX=chars before NUL
     this.AsciizLen = asm.MarkLabel("rt_az_len");
     {
-      var scan = asm.DefineLabel();
-      var done = asm.DefineLabel();
       asm.Push(Reg.BX);
       asm.Push(Reg.SI);
       asm.Push(Reg.ES);
       asm.Mov(Reg.ES, Reg.DX);
-      asm.Xor(Reg.BX, Reg.BX);
-      asm.MarkLabel(scan);
-      asm.Cmp(Reg.BX, Reg.CX);
-      asm.Jae(done);
-      asm.Cmp(Mem.Byte(Reg.SI).Es(), (Imm)0);
-      asm.Je(done);
-      asm.Inc(Reg.SI);
-      asm.Inc(Reg.BX);
-      asm.Jmp(scan);
-      asm.MarkLabel(done);
-      asm.Mov(Reg.AX, Reg.BX);
+      if (this.EnableTargetOptimizations) {
+        var hit = asm.DefineLabel();
+        var count = asm.DefineLabel();
+        asm.Push(Reg.CX);
+        asm.Push(Reg.DX);
+        asm.Push(Reg.DI);
+        asm.Mov(Reg.DI, Reg.SI);
+        asm.Xor(Reg.DX, Reg.DX);
+        EmitSwarByteScan(asm, hit, count);
+        asm.MarkLabel(hit);
+        asm.Dec(Reg.DI);                            // exclude the terminating NUL
+        asm.MarkLabel(count);
+        asm.Mov(Reg.AX, Reg.DI);
+        asm.Sub(Reg.AX, Reg.SI);
+        asm.Pop(Reg.DI);
+        asm.Pop(Reg.DX);
+        asm.Pop(Reg.CX);
+      } else {
+        var scan = asm.DefineLabel();
+        var done = asm.DefineLabel();
+        asm.Xor(Reg.BX, Reg.BX);
+        asm.MarkLabel(scan);
+        asm.Cmp(Reg.BX, Reg.CX);
+        asm.Jae(done);
+        asm.Cmp(Mem.Byte(Reg.SI).Es(), (Imm)0);
+        asm.Je(done);
+        asm.Inc(Reg.SI);
+        asm.Inc(Reg.BX);
+        asm.Jmp(scan);
+        asm.MarkLabel(done);
+        asm.Mov(Reg.AX, Reg.BX);
+      }
       asm.Pop(Reg.ES);
       asm.Pop(Reg.SI);
       asm.Pop(Reg.BX);

@@ -1134,6 +1134,8 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.SI);
     asm.Push(Reg.DI);
     asm.Push(Reg.ES);
+    if (this.EnableTargetOptimizations)
+      asm.Push(Reg.DX);
     asm.Push(Reg.AX);                              // save the handle for the free
     asm.Cmp(Reg.CX, 1);                            // clamp the 1-based start to >= 1 (INSTR semantics)
     asm.Jge(startOk);
@@ -1152,11 +1154,17 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DI, Reg.SI);
     asm.Add(Reg.DI, Reg.CX);                        // DI = base + (start - 1)
     asm.Mov(Reg.CX, Reg.AX);                        // CX = scan count
-    asm.Mov(Reg.AX, Reg.DX);                        // AL = byte to find
     asm.Cld();
-    asm.Repne();
-    asm.Scasb();                                    // ES:DI scan for AL, CX times; ZF set on a match
-    asm.Jne(zero);                                  // not found -> 0
+    if (this.EnableTargetOptimizations) {
+      var found = asm.DefineLabel();
+      EmitSwarByteScan(asm, found, zero);
+      asm.MarkLabel(found);
+    } else {
+      asm.Mov(Reg.AX, Reg.DX);                      // AL = byte to find
+      asm.Repne();
+      asm.Scasb();
+      asm.Jne(zero);
+    }                                  // not found -> 0
     asm.Mov(Reg.AX, Reg.DI);
     asm.Sub(Reg.AX, Reg.SI);                        // DI is one past the match, so DI - base = 1-based pos
     asm.Jmp(output);
@@ -1168,6 +1176,8 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.AX, Reg.BX);
     asm.Call(this.StrFree);
     asm.Pop(Reg.AX);                                // restore the position
+    if (this.EnableTargetOptimizations)
+      asm.Pop(Reg.DX);
     asm.Pop(Reg.ES);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.SI);
@@ -1307,6 +1317,24 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));
     asm.Add(Reg.SI, Reg.CX);
     asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_st3")));
+    if (this.EnableTargetOptimizations) {
+      var verify = asm.DefineLabel();
+      asm.Cmp(Reg.CX, Reg.AX);
+      asm.Jge(verify);                              // only one legal candidate remains
+      asm.Cmp(Reg.SI, (Imm)0xFFFF);
+      asm.Je(verify);                               // don't cross a segment boundary
+      asm.Mov(Reg.BL, Mem.Byte(Reg.DI).Es());
+      asm.Mov(Reg.BH, Reg.BL);
+      asm.Xor(Reg.BX, Mem.Word(Reg.SI).Es());
+      EmitSwarWordHasZero(asm, Reg.BX, Reg.DI);
+      var candidate = asm.DefineLabel();
+      asm.Jnz(candidate);
+      asm.Add(Reg.CX, 2);                           // neither first byte can match
+      asm.Jmp(probe);
+      asm.MarkLabel(candidate);
+      asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_st3")));
+      asm.MarkLabel(verify);
+    }
     asm.Push(Reg.CX);
     asm.Mov(Reg.CX, Reg.DX);
     asm.Push(Reg.DS);
@@ -1413,6 +1441,20 @@ public sealed partial class DosRuntime {
       var loop = asm.DefineLabel();
       asm.MarkLabel(loop);
       asm.Jcxz(done);
+      if (this.EnableTargetOptimizations) {
+        var scalar = asm.DefineLabel();
+        asm.Cmp(Reg.CX, 2);
+        asm.Jb(scalar);
+        asm.Cmp(Reg.SI, (Imm)0xFFFF);
+        asm.Je(scalar);
+        asm.Cmp(Mem.Word(Reg.SI).Es(), (Imm)0x2020);
+        asm.Jne(scalar);
+        asm.Add(Reg.SI, 2);
+        asm.Add(Reg.DX, 2);
+        asm.Sub(Reg.CX, 2);
+        asm.Jmp(loop);
+        asm.MarkLabel(scalar);
+      }
       asm.Cmp(Mem.Byte(Reg.SI).Es(), (byte)' ');
       asm.Jne(done);
       asm.Inc(Reg.SI);

@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Asm;
 
@@ -12,7 +13,7 @@ namespace PowerBasic.Compiler.Tests.Asm;
 /// on <c>RunJumpRelaxation</c> to shrink it back to <c>7x</c>. Past 127 bytes the relaxation cannot,
 /// and the 386 encoding survived into an image whose declared target is an 8086: twelve of them in
 /// a PAINT program, eleven in a CIRCLE one. DOSBox emulates a 486 and runs them perfectly well,
-/// which is why it went unnoticed; the in-repo 8086 interpreter throws on the opcode.
+/// which is why it went unnoticed; the in-repo interpreter also supports the later opcode.
 ///
 /// The jump is now spelled the way an 8086 spells it - <c>J!cc over; JMP target; over:</c> - and
 /// folded back to a single short jump wherever the target turns out to be reachable.
@@ -20,6 +21,8 @@ namespace PowerBasic.Compiler.Tests.Asm;
 /// A raw image byte scan cannot distinguish opcodes from operands or data. The graphics checks
 /// therefore count the actual relative-word conditional-branch fixups remaining after relaxation;
 /// unrelated code/data layout changes cannot introduce false positives.
+/// The execution tests additionally count decoded near Jcc opcodes, and direct assembler
+/// tests pin the encoding of a branch whose destination is beyond short range.
 /// </summary>
 [TestFixture]
 public sealed class EightySixOnlyInstructionTests {
@@ -59,6 +62,42 @@ public sealed class EightySixOnlyInstructionTests {
   public void Image_GivenAGraphicsProgram_ThenNoNear386ConditionalJumpSurvives(string source) {
     _ = Compile(source, optimize: true, out var near386Jumps);
     Assert.That(near386Jumps, Is.Zero);
+  }
+
+  [TestCase("PRINT \"x\"\nEND\n", TestName = "PRINT executes no 386 jump")]
+  [TestCase("SCREEN 13\nPAINT (10, 10), 15, 4\nEND\n", TestName = "PAINT executes no 386 jump")]
+  [TestCase("SCREEN 13\nCIRCLE (40, 40), 10, 12\nEND\n", TestName = "CIRCLE executes no 386 jump")]
+  [TestCase("SCREEN 13\nLINE (0, 0)-(100, 80), 4, BF\nEND\n", TestName = "LINE executes no 386 jump")]
+  public void Image_GivenAn8086Program_ThenExecutesNoNear386ConditionalJump(string source) {
+    var cpu = Cpu8086.Run(Compile(source, optimize: true));
+    Assert.That(cpu.ExitCode, Is.Zero);
+    Assert.That(cpu.Near386ConditionalJumps, Is.Zero);
+  }
+
+  /// <summary>
+  /// Both target gates and the instruction counter itself: the same taken long branch must
+  /// execute successfully in either encoding, but only the 386 form increments the counter.
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Assembler_GivenOutOfRangeConditionalBranch_ThenUsesTheTargetEncoding(bool allow386) {
+    var asm = new PowerBasic.Compiler.Asm.Assembler { Allow386Jcc = allow386, EnableJumpRelaxation = true };
+    var done = asm.DefineLabel();
+    asm.Xor(PowerBasic.Compiler.Asm.Reg.AX, PowerBasic.Compiler.Asm.Reg.AX);
+    var branch = asm.Position;
+    asm.Jz(done);
+    for (var i = 0; i < 200; ++i)
+      asm.Nop();
+    asm.MarkLabel(done);
+    asm.Mov(PowerBasic.Compiler.Asm.Reg.AX, 0x4C00);
+    asm.Int(0x21);
+    var image = asm.ToArray();
+
+    byte[] expected = allow386 ? [0x0F, 0x84, 0xC8, 0x00] : [0x75, 0x03, 0xE9, 0xC8, 0x00];
+    Assert.That(image.AsSpan(branch, expected.Length).ToArray(), Is.EqualTo(expected));
+    var cpu = Cpu8086.Run(image);
+    Assert.That(cpu.ExitCode, Is.Zero);
+    Assert.That(cpu.Near386ConditionalJumps, Is.EqualTo(allow386 ? 1 : 0));
   }
 
   /// <summary>

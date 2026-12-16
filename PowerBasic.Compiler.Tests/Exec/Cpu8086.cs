@@ -165,6 +165,9 @@ public sealed partial class Cpu8086 {
   /// </summary>
   public int OperandSizePrefixes { get; private set; }
 
+  /// <summary>Executed 386-only near conditional jumps (0F 80..8F), counted at opcode dispatch.</summary>
+  public int Near386ConditionalJumps { get; private set; }
+
   /// <summary>
   /// Number of instruction-dispatch iterations executed by this emulator, not
   /// hardware cycles (REP counts as one dispatch regardless of its byte count).
@@ -1686,6 +1689,7 @@ public sealed partial class Cpu8086 {
         return;
       }
       case >= 0x80 and <= 0x8F: {                       // Jcc rel16
+        ++this.Near386ConditionalJumps;
         var delta = (short)this.FetchWord();
         if (this.Condition(opcode - 0x80))
           this._ip = (ushort)(this._ip + delta);
