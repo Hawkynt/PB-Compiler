@@ -87,8 +87,14 @@ replaces on every tier. An idiom that wins everywhere needs no cost question.
 - `MaxFullUnrollTrips` — the four/eight-trip target preference is available, but
   O0007 retains its historical SSA full-unroll ceiling to preserve folding and
   instruction-selection behavior; O0129 consumes the partial query instead.
-- `PreferLoopInstruction` — avoids the microcoded `LOOP` from the 486 up unless
-  size-bound.
+- `PreferLoopInstruction` and `PreferXlatInstruction` — compact versus decomposed
+  sequences: LOOP is priced through O0092's `PreferEncoding`, XLAT by O0244's target
+  execution work; both keep the compact form unless the objective is SPEED. Live
+  consumers are the generated counted loops (`LoopWithDeadFlags`), the certified
+  counted loops and the Horspool lookup in the DOS runtime.
+- `PreferLeaveInstruction` and `PreferAllRegisterSave` — select compact frame and
+  balanced register-save forms under SIZE where the emitter has proved legality.
+  The P6 scalar copy budget also derives from load/store micro-op counts.
 - `UnrollFactor(trip, bodyBytes)` — scales with the tier, clamps to the fetch
   window, and prefers a factor dividing the trip count. The scalar
   `PartialUnrollFactor(trip, bodyBytes, liveValues, latencyCycles)` query adds
@@ -192,6 +198,7 @@ differential oracle; the pure queries added here cannot change output by themsel
 
 ## Still planned
 
-- Extend the encoding candidate table to additional instruction families ([O0244](O0244-microop-selection.md)) and add exact decode-boundary scheduling ([O0245](O0245-decode-width-scheduling.md)).
+- Extend the encoding candidate table to additional instruction families beyond O0244's
+  live cases ([O0244](O0244-microop-selection.md)) and add exact decode-boundary scheduling ([O0245](O0245-decode-width-scheduling.md)).
 - A cycle-estimate battery to regression-test the numbers —
   [O0177](O0177-cycle-estimate-battery.md).

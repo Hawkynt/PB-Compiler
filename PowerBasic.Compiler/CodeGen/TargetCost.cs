@@ -43,6 +43,10 @@ public enum CostObjective {
 /// tables): exactness is not the point, the ordering of the trade-offs across tiers is.
 /// </remarks>
 public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
+  // Fog's P6 tables: MOV r,m = one micro-op; MOV m,r = two.
+  private const int _P6_SCALAR_COPY_WORK = 3;
+  private const int _P6_INLINE_COPY_BUDGET = 24;
+
   /// <summary>Maximum simple instructions decoded or paired per cycle on the represented core.</summary>
   public int DecodeWidth => this.Tier switch {
     CpuTier.Pentium => 2,
@@ -102,7 +106,8 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
         CpuTier.I80286 => 4,
         CpuTier.I80386 => 4,
         CpuTier.I80486 => 6,
-        _ => 8,
+        CpuTier.Pentium => 8,
+        _ => _P6_INLINE_COPY_BUDGET / _P6_SCALAR_COPY_WORK,
       };
       return this.Objective == CostObjective.Size ? Math.Min(byTier, 4) : byTier;
     }
@@ -303,6 +308,29 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
   public bool PreferLoopInstruction => this.Tier < CpuTier.I80486 || this.Objective == CostObjective.Size
     || (this.Objective == CostObjective.Speed && !this.PreferEncoding(
       new(3, 2, 2), new(2, 1, 5, ComplexInstructions: 1, SerialCycles: 2)));
+
+  /// <summary>O0244 cost of XLAT plus zeroing AH versus zeroing AH, copying AX to a dead DI,
+  /// and loading AL from DS:BX+DI. The expansion includes an address-generation stall on the
+  /// in-order cores; on P6 the costs tie and the compact lookup wins.</summary>
+  private (int Compact, int Expanded) XlatWork => this.Tier switch {
+    <= CpuTier.I80386 => (1, 2),
+    CpuTier.I80486 or CpuTier.Pentium => (5, 4),
+    _ => (3, 3),
+  };
+
+  /// <summary>Whether to keep XLAT when its result must be zero-extended and DI is dead.</summary>
+  public bool PreferXlatInstruction => this.PreferCompactEncoding(this.XlatWork);
+
+  /// <summary>LEAVE is one byte instead of three, but does not reduce execution work on later cores.
+  /// Only SIZE chooses it; the model conservatively treats the unmodelled 186 as the 8086 tier.</summary>
+  public bool PreferLeaveInstruction => this.Tier >= CpuTier.I80286 && this.Objective == CostObjective.Size;
+
+  /// <summary>Choose PUSHA/POPA for a balanced save region when the caller has certified that the
+  /// additional stack slots are unobservable. SPEED retains the explicit live-register set.</summary>
+  public bool PreferAllRegisterSave => this.Tier >= CpuTier.I80286 && this.Objective == CostObjective.Size;
+
+  private bool PreferCompactEncoding((int Compact, int Expanded) work)
+    => this.Objective != CostObjective.Speed || work.Compact <= work.Expanded;
 
   /// <summary>
   /// The central profitability question for O0094/O0108/O0248: should a short data-dependent branch whose

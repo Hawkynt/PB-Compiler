@@ -184,7 +184,16 @@ public sealed class MachineEmitter {
     if (function.ClosureEnvSlots is not null)
       asm.Mov(Asm.Reg.DX, Asm.Reg.CX);
 
-    if (!elideFrame || loadArgumentsThroughFrame) {
+    var frame = emitter._frameBytes;
+    var zeroRange = !elideFrame && frame > 0 ? ZeroStartRange(function, emitter._slotDisp, frame) : null;
+    // ENTER does not set the SUB flags. Only combine the entry when the existing zero fill
+    // independently overwrites them before the body, and no register parameters must be pushed
+    // between establishing BP and reserving local storage.
+    var compactEntry = asm.PreferLeaveInstruction && spills.Count == 0
+      && frame is > 0 and <= ushort.MaxValue && zeroRange is not null;
+    if (compactEntry)
+      asm.AllocateWordFrame((ushort)frame);
+    else if (!elideFrame || loadArgumentsThroughFrame) {
       asm.Push(Asm.Reg.BP);
       asm.Mov(Asm.Reg.BP, Asm.Reg.SP);
     }
@@ -197,9 +206,9 @@ public sealed class MachineEmitter {
       asm.Push(spill);
 
     if (!elideFrame) {
-      var frame = emitter._frameBytes;                 // word-aligned space for allocas / spills
       if (frame > 0) {
-        asm.Sub(Asm.Reg.SP, (Imm)frame);
+        if (!compactEntry)
+          asm.Sub(Asm.Reg.SP, (Imm)frame);
         // PB gives every local a zero start, and the frame is where the locals live. Skipping it where
         // a local CAN be read first is not a size optimization, it is a miscompile: a SUB with
         // DIM a%(0 TO 49) that writes one element and sums all fifty read forty-nine words of whatever
@@ -212,7 +221,8 @@ public sealed class MachineEmitter {
         //
         // It has to happen before the arguments are loaded, because it clobbers AX, CX, DI and ES - at
         // this point no allocated register holds anything yet.
-        if (ZeroStartRange(function, emitter._slotDisp, frame) is var (low, words)) {
+        if (zeroRange is { } range) {
+          var (low, words) = range;
           asm.Push(Asm.Reg.DS);
           asm.Pop(Asm.Reg.ES);
           if (low == -(frame + spills.Count * 2))
@@ -397,8 +407,7 @@ public sealed class MachineEmitter {
   }
 
   private void EmitEpilogue(int paramBytes) {
-    this._asm.Mov(Asm.Reg.SP, Asm.Reg.BP);
-    this._asm.Pop(Asm.Reg.BP);
+    this._asm.RestoreWordFrame();
     this.EmitReturn(paramBytes);
   }
 
