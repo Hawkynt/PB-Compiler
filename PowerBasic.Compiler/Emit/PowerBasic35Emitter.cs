@@ -325,6 +325,7 @@ public sealed class PowerBasic35Emitter {
   private void WriteDefFn(DefFnDecl df) {
     var pars = df.Parameters is { Count: > 0 } ? "(" + string.Join(", ", df.Parameters.Select(this.FormatParam)) + ")" : "";
     var name = df.Name.StartsWith("FN", StringComparison.OrdinalIgnoreCase) ? df.Name : "FN" + df.Name;   // the FN prefix is part of the name
+    name += Suffix(df.Suffix);                                                                               // and so is the type suffix
     if (df.Body is { } expr) {
       this.Line($"DEF {name}{pars} = {this.Expr(expr)}");
       return;
