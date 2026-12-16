@@ -115,6 +115,19 @@ public sealed partial class DosRuntime {
       asm.Ret();
     }
 
+    // The signaler may run with a foreign DS. The word lives in CS, and XCHG consumes it
+    // atomically with respect to a signal arriving from an interrupt.
+    var userEvent = asm.DefineLabel();
+    asm.MarkLabel("SetUevent");
+    asm.Mov(Mem.Word(userEvent).Cs(), (Imm)1);
+    asm.Ret();
+    asm.MarkLabel("rt_event_uevent_take");
+    asm.Xor(Reg.AX, Reg.AX);
+    asm.Xchg(Reg.AX, Mem.Word(userEvent).Cs());
+    asm.Ret();
+    asm.MarkLabel(userEvent);
+    asm.Dw(0);
+
     this.Rnd = asm.MarkLabel("rt_rnd");
     {
       // seed = seed * 1103515245 + 12345; mantissa = high 15 bits / 32768

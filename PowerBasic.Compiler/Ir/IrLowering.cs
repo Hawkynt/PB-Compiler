@@ -497,6 +497,10 @@ public sealed partial class IrLowering {
   private void LowerHirStatements(IReadOnlyList<HirStatement> statements) {
     foreach (var statement in statements) {
       var source = statement.BoundSource;
+      if (source is MetaStmt { Command: "EVENT" } eventDirective) {
+        this.LowerMeta(eventDirective);
+        continue;
+      }
       if (this.Terminated && source is not LabelStmt)
         continue;
       if (source is not (LabelStmt or DataStmt or MetaStmt))
@@ -1665,6 +1669,10 @@ public sealed partial class IrLowering {
 
   private void LowerStatements(IReadOnlyList<Statement> statements) {
     foreach (var statement in statements) {
+      if (statement is MetaStmt { Command: "EVENT" } eventDirective) {
+        this.LowerMeta(eventDirective);
+        continue;
+      }
       if (this.Terminated && statement is not LabelStmt)
         continue;                                      // code unreachable until the next label
       if (statement is not (LabelStmt or DataStmt or MetaStmt))
@@ -2090,6 +2098,12 @@ public sealed partial class IrLowering {
         break;
       case EventControlStmt { EventKind: "COM", Index: not null } comControl:
         this.ControlIndexedTrap(this._comTraps, comControl, allowAll: false);
+        break;
+      case OnEventStmt { EventKind: "UEVENT", Index: null } user:
+        this.RegisterUserTrap(user);
+        break;
+      case EventControlStmt { EventKind: "UEVENT", Index: null } userControl:
+        this.ControlUserTrap(userControl);
         break;
       // Other event sources still have no acquisition implementation; the binder warns.
       case OnEventStmt or EventControlStmt:
@@ -7273,6 +7287,12 @@ public sealed partial class IrLowering {
     var arm = meta.Arguments.Count > 0 ? meta.Arguments[0].Text : "";
     var on = meta.Arguments.Count >= 2 && meta.Arguments[^1].Text.Equals("ON", StringComparison.OrdinalIgnoreCase);
     switch (meta.Command.ToUpperInvariant()) {
+      case "EVENT" when arm.Equals("OFF", StringComparison.OrdinalIgnoreCase):
+        this._eventPolling = false;
+        return;
+      case "EVENT" when arm.Equals("ON", StringComparison.OrdinalIgnoreCase):
+        this._eventPolling = true;
+        return;
       case "OPTIMIZE":   // optimizer policy - the IR path runs its own pipeline
       case "CPU":        // the instruction-set floor of the DOS emitter; an IR back end picks its own
       // $COMPILE UNIT / EXE says what KIND of artefact to produce. It is output policy, not runtime

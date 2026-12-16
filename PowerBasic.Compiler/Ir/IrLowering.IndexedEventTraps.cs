@@ -5,21 +5,24 @@ namespace PowerBasic.Compiler.Ir;
 public sealed partial class IrLowering {
 
   private sealed record IndexedEventTraps(string Kind, int Count, Dictionary<string, int> Targets,
-    IrValue Target, IrValue Mode, IrValue Pending, IrValue Depth, IrValue Scan, IrValue? Observed);
+    IrValue Target, IrValue Mode, IrValue Pending, IrValue Depth, IrValue Scan, IrValue? Observed,
+    bool ImplicitIndex);
 
   private IndexedEventTraps? _keyTraps;
   private IndexedEventTraps? _comTraps;
+  private IndexedEventTraps? _userTraps;
 
   private void SetupIndexedEventTraps(IReadOnlyList<OnEventStmt> registrations) {
     this._keyTraps = this.NewIndexedEventTraps(registrations, "KEY", 14, false);
     this._comTraps = this.NewIndexedEventTraps(registrations, "COM", 2, true);
+    this._userTraps = this.NewIndexedEventTraps(registrations, "UEVENT", 1, false, implicitIndex: true);
   }
 
   private IndexedEventTraps? NewIndexedEventTraps(IEnumerable<OnEventStmt> registrations, string kind,
-      int count, bool observeLevel) {
+      int count, bool observeLevel, bool implicitIndex = false) {
     var targets = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
     foreach (var registration in registrations)
-      if (registration.EventKind == kind && registration.Index is not null)
+      if (registration.EventKind == kind && (registration.Index is null) == implicitIndex)
         targets.TryAdd(registration.Target, targets.Count + 1);
     if (targets.Count == 0)
       return null;
@@ -29,7 +32,7 @@ public sealed partial class IrLowering {
       this.NewEventArray(prefix + ".target", count), this.NewEventArray(prefix + ".mode", count),
       this.NewEventArray(prefix + ".pending", count), this.NewEventArray(prefix + ".depth", count),
       this.NewEventSlot(IrType.I32, prefix + ".scan", IrBuilder.ConstI32(1)),
-      observeLevel ? this.NewEventArray(prefix + ".observed", count) : null);
+      observeLevel ? this.NewEventArray(prefix + ".observed", count) : null, implicitIndex);
   }
 
   private IrValue NewEventArray(string name, int count) {
@@ -60,9 +63,9 @@ public sealed partial class IrLowering {
   }
 
   private void RegisterIndexedTrap(IndexedEventTraps? traps, OnEventStmt registration) {
-    if (traps is null || registration.Index is not { } expression)
+    if (traps is null || (registration.Index is null) != traps.ImplicitIndex)
       return;
-    var key = this.EventIndex(traps, expression, false);
+    var key = registration.Index is { } expression ? this.EventIndex(traps, expression, false) : IrBuilder.ConstI32(1);
     this._b.Store(IrBuilder.ConstI32(traps.Targets[registration.Target]), this.EventCell(traps.Target, key));
     this._b.Store(IrBuilder.ConstI32(0), this.EventCell(traps.Pending, key));
     if (traps.Observed is { } observed)
@@ -70,7 +73,7 @@ public sealed partial class IrLowering {
   }
 
   private void ControlIndexedTrap(IndexedEventTraps? traps, EventControlStmt control, bool allowAll) {
-    if (traps is null || control.Index is not { } expression)
+    if (traps is null || (control.Index is null) != traps.ImplicitIndex)
       return;
     var mode = control.Mode switch {
       "ON" => _EVENT_ON,
@@ -80,7 +83,7 @@ public sealed partial class IrLowering {
     };
     if (mode < 0)
       return;
-    var key = this.EventIndex(traps, expression, allowAll);
+    var key = control.Index is { } expression ? this.EventIndex(traps, expression, allowAll) : IrBuilder.ConstI32(1);
     if (!allowAll) {
       this.SetIndexedMode(traps, key, mode);
       return;

@@ -15,6 +15,7 @@ public sealed partial class IrLowering {
   private IrValue? _timerPending;
   private IrValue? _timerInterval;
   private IrValue? _timerStart;
+  private bool _eventPolling = true;
 
   private void SetupEventTraps(IReadOnlyList<HirStatement> body) {
     var registrations = AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray())
@@ -22,7 +23,8 @@ public sealed partial class IrLowering {
     // The existing trap-control-flow barrier also protects event GOSUB continuations: smoke
     // tests exposed wrong return destinations after the optimizing middle end. Keep the affected
     // bodies conservative until the return-id/dispatch transformations are validated.
-    if (registrations.Any(r => r.Index is not null && r.EventKind is ("TIMER" or "KEY" or "COM")))
+    if (registrations.Any(r => r.Index is not null && r.EventKind is ("TIMER" or "KEY" or "COM")
+        || r.Index is null && r.EventKind == "UEVENT"))
       this._fn.HasErrorHandler = true;
     this.SetupIndexedEventTraps(registrations);
     foreach (var registration in registrations)
@@ -90,6 +92,7 @@ public sealed partial class IrLowering {
   private void ReleaseEventTrap(IrValue sp) {
     this.ReleaseIndexedTrap(this._keyTraps, sp);
     this.ReleaseIndexedTrap(this._comTraps, sp);
+    this.ReleaseIndexedTrap(this._userTraps, sp);
     if (this._timerDepth is null)
       return;
     var depth = this._b.Load(IrType.I32, this._timerDepth);
@@ -98,8 +101,11 @@ public sealed partial class IrLowering {
   }
 
   private void PollEventTraps() {
+    if (!this._eventPolling)
+      return;
     this.PollKeyTraps();
     this.PollComTraps();
+    this.PollUserTraps();
     if (this._timerTarget is null)
       return;
 

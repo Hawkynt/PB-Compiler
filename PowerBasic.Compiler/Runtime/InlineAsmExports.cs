@@ -24,6 +24,7 @@ public static class InlineAsmExports {
     ["GET$ALLOC"] = "GetStrAlloc",
     ["RlsStrAlloc"] = "RlsStrAlloc",
     ["RLS$ALLOC"] = "RlsStrAlloc",
+    ["SetUevent"] = "SetUevent",
   };
 
   /// <summary>The runtime label <paramref name="name"/> denotes, or null when it names no export.</summary>
