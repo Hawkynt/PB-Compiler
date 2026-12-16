@@ -104,6 +104,23 @@ public sealed class ArenaTests {
     Assert.That(Run(source), Is.EqualTo(" 7\n 0  42\n"));
   }
 
+  [Test]
+  public void Execute_GivenRecursiveProcedureRegions_WhenInnerReturns_ThenOuterDataIsIntact() {
+    const string source = """
+      DECLARE SUB Work(BYVAL n AS INTEGER)
+      Work 1
+      SUB Work(BYVAL n AS INTEGER)
+        WITH ARENA
+          DIM ARENA a(1 TO 8) AS INTEGER
+          a(1) = n
+          IF n < 3 THEN Work n + 1
+          PRINT a(1)
+        END ARENA
+      END SUB
+      """;
+    Assert.That(Run(source), Is.EqualTo(" 3\n 2\n 1\n"));
+  }
+
   [TestCase("DIM ARENA a(1 TO 4) AS INTEGER")]
   [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nPRINT a(1)")]
   [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS STRING\nEND ARENA")]
@@ -113,6 +130,9 @@ public sealed class ArenaTests {
   [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nPRINT a(1, 2)\nEND ARENA")]
   [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nPRINT LBOUND(a)")]
   [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nERASE a\nEND ARENA")]
+  [TestCase("ON ERROR RESUME NEXT\nWITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA")]
+  [TestCase("DIM DYNAMIC b(1 TO 4) AS INTEGER\nWITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nb() = a(1 TO 4)")]
+  [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nFOR EACH i IN a\nPRINT i\nNEXT")]
   public void Bind_GivenInvalidLifetime_WhenBound_ThenRejected(string source) {
     Assert.That(Bind(source).Errors, Is.Not.Empty);
   }

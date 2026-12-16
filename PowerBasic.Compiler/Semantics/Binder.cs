@@ -1477,6 +1477,15 @@ public sealed class Binder {
   /// </summary>
   private void BindForEach(ForEachStmt fe, Scope scope) {
     var pos = fe.Position;
+    var array = fe.Collection switch {
+      NameExpr name => this.LookupArrayVariable(name.Name, name.Suffix, scope),
+      CallOrIndexExpr call => this.LookupArrayVariable(call.Name, call.Suffix, scope),
+      _ => null,
+    };
+    if (array?.ArrayClass == ArrayClass.Arena) {
+      this.Error(pos, "arena arrays cannot be used as whole collections");
+      return;
+    }
     Statement lowered;
     if (fe.Collection is CallOrIndexExpr gen && this._generatorNames.Contains(gen.Name)
         && this._model.Udts.TryGetValue(gen.Name, out var enumType)) {
@@ -2488,6 +2497,10 @@ public sealed class Binder {
         // into LONG temps so runtime expressions evaluate once.
         if (a.Value is CallOrIndexExpr { Arguments: [RangeArgExpr sliceRange] } sliceSrc
             && this.LookupArrayVariable(sliceSrc.Name, sliceSrc.Suffix, scope) is { Type: ArrayType { Rank: 1 } } srcArray) {
+          if (srcArray.ArrayClass == ArrayClass.Arena) {
+            this.Error(a.Position, "arena arrays cannot be used as slices");
+            break;
+          }
           var (targetName, targetSuffix) = a.Target switch {
             NameExpr tn => (tn.Name, tn.Suffix),
             CallOrIndexExpr { Arguments.Count: 0 } tc => (tc.Name, tc.Suffix),
@@ -2671,7 +2684,7 @@ public sealed class Binder {
         break;
 
       case DimStmt dim:
-        if (dim.Class == ArrayClass.Arena && !this._arenaDeclarations.Contains(dim)) {
+        if (dim.Class == ArrayClass.Arena) {
           this.Error(dim.Position, "DIM ARENA must be a direct declaration at the start of WITH ARENA");
           break;
         }
@@ -3113,10 +3126,11 @@ public sealed class Binder {
     }
   }
 
-  private readonly HashSet<DimStmt> _arenaDeclarations = new(ReferenceEqualityComparer.Instance);
+  private bool _hasArena;
   private readonly Dictionary<VariableSymbol, ArenaStmt> _arenaOwners = new(ReferenceEqualityComparer.Instance);
 
   private void BindArena(ArenaStmt arena, Scope scope) {
+    this._hasArena = true;
     var nodes = AstWalker.DescendantNodes(arena.Body).OfType<Statement>();
     foreach (var statement in nodes)
       if (statement is LabelStmt or GotoStmt or GotoPtrStmt or GosubStmt or GosubPtrStmt
@@ -3161,15 +3175,19 @@ public sealed class Binder {
       this.Register(symbol, v, scope);
       this._arenaOwners.Add(symbol, arena);
     }
-    this._arenaDeclarations.Add(dim);
   }
 
   private void ValidateArenaReferences() {
-    if (this._arenaOwners.Count == 0)
+    if (!this._hasArena)
       return;
     var all = AstWalker.DescendantNodes(this._model.MainBody)
       .Concat(this._model.ProcedureList.Where(p => p.Body != null)
         .SelectMany(p => AstWalker.DescendantNodes(p.Body!))).ToArray();
+    // Legacy RESUME can re-enter a cleaned region at a saved statement address; EXIT FAR can
+    // skip cleanup across a call. Neither has a lexical target that proves the boundary is safe.
+    foreach (var statement in all.OfType<Statement>())
+      if (statement is OnErrorStmt or ResumeStmt or ExitFarStmt or GotoPtrStmt or GosubPtrStmt)
+        this.Error(statement.Position, "WITH ARENA requires structured error handling and control transfers");
     var allowed = this._arenaOwners.Values.Distinct<ArenaStmt>(ReferenceEqualityComparer.Instance)
       .ToDictionary(a => a, a => AstWalker.DescendantNodes(a.Body).OfType<Expression>()
         .ToHashSet<Expression>(ReferenceEqualityComparer.Instance), (IEqualityComparer<ArenaStmt>)ReferenceEqualityComparer.Instance);
@@ -3192,7 +3210,7 @@ public sealed class Binder {
     }
     foreach (var statement in all.OfType<Statement>())
       if (statement is (CallStmt or CallPtrStmt or MemberCallStmt or CommandStmt or ArraySortStmt or ArrayScanStmt
-          or ForEachStmt or DestructureStmt) && ContainsArena(statement))
+          or DestructureStmt) && ContainsArena(statement))
         this.Error(statement.Position, "arena array cannot be passed to a call or command");
   }
 
