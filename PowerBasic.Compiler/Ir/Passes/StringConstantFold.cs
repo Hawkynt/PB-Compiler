@@ -71,6 +71,11 @@ public static class StringConstantFold {
   private const string _DUP = "rt_str_dup";
   private const string _FREE = "rt_str_free";
   private const string _VAL = "rt_str_val";
+  private const string _ASC = "rt_str_asc";
+  private const string _CHR = "rt_str_chr";
+  private const string _ASCIIZ_LOAD = "rt_asciiz_load";
+  private const string _ASCIIZ_STORE = "rt_asciiz_store";
+  private const string _ASCIIZ_LEN = "rt_asciiz_len";
   private const string _LEN = "rt_str_len";
   private const string _LEN_BORROW = "rt_str_len_borrow";
 
@@ -242,6 +247,15 @@ public static class StringConstantFold {
         case _COMPARE or _COMPARE_EQ when call.ArgCount == 2:
           folded += FoldCompare(call, callee.Name == _COMPARE_EQ) ? 1 : 0;
           continue;
+        case _ASC when call.ArgCount == 1:
+          folded += FoldCharacterCode(call) ? 1 : 0;
+          continue;
+        case _CHR when call.ArgCount == 1:
+          folded += FoldCharacterLiteral(module, call) ? 1 : 0;
+          continue;
+        case _ASCIIZ_STORE when call.ArgCount == 3:
+          folded += FoldAsciizSelfCopy(module, call) ? 1 : 0;
+          continue;
         case _VAL when call.ArgCount == 1:
           folded += FoldIntegerTextRoundTrip(call) ? 1 : 0;
           continue;
@@ -255,7 +269,7 @@ public static class StringConstantFold {
           folded += FoldPastEndSubstring(module, function, call) ? 1 : 0;
           continue;
         case _LEN when call.ArgCount == 1:
-          folded += FoldLength(module, call) ? 1 : 0;
+          folded += FoldAsciizLength(module, call) || FoldLength(module, call) ? 1 : 0;
           continue;
         case _LEN_BORROW when call.ArgCount == 1:
           folded += FoldBorrowedLength(call) ? 1 : 0;
@@ -398,6 +412,114 @@ public static class StringConstantFold {
     call.EraseFromParent();
     producer.EraseFromParent();       // no text handle is allocated, parsed or freed
     return true;
+  }
+
+
+  /// <summary>ASC(CHR$(n)) consumes a private, always one-byte handle; retain just its unsigned byte.</summary>
+  private static bool FoldCharacterCode(IrCall call) {
+    if (!call.Type.Equals(IrType.I32)
+        || call.GetOperand(1) is not IrCall { Callee: IrFunction { Name: _CHR }, ArgCount: 1, Users.Count: 1 } chr
+        || !chr.Type.Equals(IrType.Ptr)
+        || !chr.GetOperand(1).Type.Equals(IrType.I32))
+      return false;
+
+    var numeric = call.Parent!.InsertBefore(new IrBinary(IrBinaryOp.And, chr.GetOperand(1),
+      new IrConstantInt(IrType.I32, byte.MaxValue)), call);
+    call.ReplaceAllUsesWith(numeric);
+    call.EraseFromParent();
+    chr.EraseFromParent();
+    return true;
+  }
+
+  /// <summary>CHR$(ASC(literal)) is its first byte, but empty ASC is target-dependent.</summary>
+  private static bool FoldCharacterLiteral(IrModule module, IrCall call) {
+    if (!call.Type.Equals(IrType.Ptr))
+      return false;
+
+    var code = call.GetOperand(1);
+    IrCast? widened = null;
+    IrCast? narrowed = null;
+    // ASC returns INTEGER at the BASIC boundary; CHR$ widens it back to the runtime's i32 ABI.
+    // The bridge is lossless for a proven non-empty literal, whose first byte is in 0..255.
+    if (code is IrCast { Op: IrCastOp.SExt, Users.Count: 1 } extend
+        && extend.Type.Equals(IrType.I32)
+        && extend.Value is IrCast { Op: IrCastOp.Trunc, Users.Count: 1 } truncate
+        && truncate.Type.Equals(IrType.I16)) {
+      widened = extend;
+      narrowed = truncate;
+      code = truncate.Value;
+    }
+    if (code is not IrCall { Callee: IrFunction { Name: _ASC }, ArgCount: 1, Users.Count: 1 } asc
+        || !asc.Type.Equals(IrType.I32)
+        || LiteralOperand(asc, 1) is not { Bytes.Length: > 0 } literal)
+      return false;
+
+    var character = call.Parent!.InsertBefore(new IrCall(IrType.Ptr, literal.Call.Callee,
+      [module.AddStringConstant([literal.Bytes[0]]), new IrConstantInt(IrType.I32, 1)]), call);
+    call.ReplaceAllUsesWith(character);
+    call.EraseFromParent();
+    widened?.EraseFromParent();
+    narrowed?.EraseFromParent();
+    asc.EraseFromParent();
+    literal.Call.EraseFromParent();
+    return true;
+  }
+
+  /// <summary>Scan the ASCIIZ storage where it was read, not where the snapshot is consumed.</summary>
+  private static bool FoldAsciizLength(IrModule module, IrCall call) {
+    if (!call.Type.Equals(IrType.I32) || AsciizProducer(call.GetOperand(1)) is not { } load)
+      return false;
+
+    var length = InsertAsciizLength(module, load);
+    call.ReplaceAllUsesWith(length);
+    call.EraseFromParent();
+    load.EraseFromParent();
+    return true;
+  }
+
+  /// <summary>
+  /// A private adjacent load/store of the same buffer needs no copy: every copied byte is already
+  /// there. It still needs the terminating NUL, even if the buffer originally had no NUL at all.
+  /// </summary>
+  private static bool FoldAsciizSelfCopy(IrModule module, IrCall call) {
+    if (!call.Type.Equals(IrType.Void)
+        || AsciizProducer(call.GetOperand(3)) is not { } load
+        || !ReferenceEquals(call.GetOperand(1), load.GetOperand(1))
+        || call.GetOperand(2) is not IrConstantInt capacity
+        || !capacity.Type.Equals(IrType.I32)
+        || capacity.Value != ((IrConstantInt)load.GetOperand(2)).Value
+        || !ReferenceEquals(load.Parent, call.Parent))
+      return false;
+
+    var block = call.Parent!;
+    // No instruction may write the source or observe the temporary between the snapshot and store.
+    if (!ReferenceEquals(block.Instructions.SkipWhile(i => !ReferenceEquals(i, load)).Skip(1).FirstOrDefault(), call))
+      return false;
+
+    var length = InsertAsciizLength(module, load);
+    var last = new IrConstantInt(IrType.I32, capacity.Value - 1);
+    var full = block.InsertBefore(new IrCmp(IrCmpPred.Sgt, length, last), call);
+    var offset = block.InsertBefore(new IrSelect(full, last, length), call);
+    var terminator = block.InsertBefore(new IrGep(call.GetOperand(1), offset), call);
+    block.InsertBefore(new IrStore(new IrConstantInt(IrType.I8, 0), terminator), call);
+    call.EraseFromParent();
+    load.EraseFromParent();
+    return true;
+  }
+
+  private static IrCall? AsciizProducer(IrValue value)
+    => value is IrCall { Parent: not null, Callee: IrFunction { Name: _ASCIIZ_LOAD }, ArgCount: 2, Users.Count: 1 } load
+       && load.Type.Equals(IrType.Ptr)
+       && load.GetOperand(1).Type.Equals(IrType.Ptr)
+       && load.GetOperand(2) is IrConstantInt { Value: > 0 and <= short.MaxValue } capacity
+       && capacity.Type.Equals(IrType.I32)
+      ? load : null;
+
+  private static IrCall InsertAsciizLength(IrModule module, IrCall load) {
+    var entry = module.FindFunction(_ASCIIZ_LEN)
+      ?? module.AddFunction(new IrFunction(_ASCIIZ_LEN, IrType.I32,
+        [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    return load.Parent!.InsertBefore(new IrCall(IrType.I32, entry, [load.GetOperand(1), load.GetOperand(2)]), load);
   }
 
   /// <summary>The integer width/signedness encoded by a STR$ runtime formatter name.</summary>
