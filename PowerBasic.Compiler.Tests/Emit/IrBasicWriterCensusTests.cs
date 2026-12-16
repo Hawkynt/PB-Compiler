@@ -269,6 +269,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
     "pb36/LITPOOL.BAS", // O0011 literal overlap oracle fixture rebinds under pb35
+    "pb36/MIXPREC.BAS",
     "pb36/LOOPDEP.BAS", // O0172 affine-dependence oracle fixture renders and re-binds
     "pb36/NARROW.BAS",
     "pb36/O0090.BAS",

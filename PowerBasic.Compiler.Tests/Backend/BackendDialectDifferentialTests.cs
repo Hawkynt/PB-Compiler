@@ -230,6 +230,36 @@ public sealed class BackendDialectDifferentialTests {
     }
   }
 
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenMixedPrecisionExpression_ThenBothOptimizerModesPrintTheSameBytes(Dialect dialect) {
+    const string source = """
+      10 FOR I% = -2 TO 2
+      20 D# = (I% + .5#) * 2#
+      30 PRINT D#
+      40 D# = (16777216# + I%) - 16777216#
+      50 PRINT D#
+      60 NEXT I%
+      70 END
+      """;
+    string Run(bool optimize) {
+      var compiler = new CodeGenerator(Bind(dialect, source)) { Optimize = optimize };
+      var image = compiler.EmitExecutable();
+      Assert.That(compiler.Errors, Is.Empty, string.Join("; ", compiler.Errors));
+      Assert.That(compiler.BackendRoutedNames, Does.Contain("main"));
+      var execution = Cpu8086.Run(image);
+      Assert.That(execution.ExitCode, Is.Zero);
+      return execution.Output;
+    }
+
+    var faithful = Run(false);
+    var optimized = Run(true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful));
+      Assert.That(optimized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "-3", "-2", "-1", "-1", "1", "0", "3", "1", "5", "2" }));
+    });
+  }
+
   private static readonly Dialect[] _longDialects = _allDialects
     .Where(dialect => DialectFacts.IsAvailable(LanguageFeature.LongType, dialect)).ToArray();
 
