@@ -99,7 +99,7 @@ public static partial class Mos6502Compiler {
     private readonly Dictionary<string, (M6502Label Label, byte[] Bytes)> _constants = [];
 
     /// <summary>Whether the program opens files: its reads then go through the file routines, and its exit closes them.</summary>
-    private bool UsesFiles => module.FindFunction("sys_open") is not null;
+    private bool UsesFiles => module.FindFunction("sys_open") is not null || module.FindFunction("sys_chain_prg") is not null;
 
     /// <summary>
     /// Whether the program may open a RANDOM or BINARY file, and so needs the file cache: it seeks,
