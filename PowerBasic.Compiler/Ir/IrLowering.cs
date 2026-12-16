@@ -2413,6 +2413,11 @@ public sealed partial class IrLowering {
     if (a.Target is MemberExpr member) {
       if (!this._model.VariableBindings.ContainsKey(member)) {
         var (fieldAddr, field) = this.MemberFieldAddress(member);
+        if (field.Type is UdtType recordField) {
+          this.CopyBlock(fieldAddr, this.UdtAddress(a.Value), recordField.Size);
+          return;
+        }
+
         if (field.Type is UdtType fieldRecord) {
           this.CopyBlock(fieldAddr, this.UdtAddress(a.Value), fieldRecord.Size);
           return;
