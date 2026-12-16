@@ -9,8 +9,8 @@ passes; an empty box means nobody has checked yet, which is not the same as fail
 
 | | Dimension | Measured | Notes |
 |---|---|---|---|
-| [x] | Statement syntax and parameter combinations | 300 / 300 | all 300 accepted |
-| [x] | Lowers through the production IR/x86-16 route | 300 / 300 | all 300 accepted forms reach verified Low IR and x86-16 machine lowering |
+| [x] | Statement syntax and parameter combinations | 301 / 301 | all 301 accepted |
+| [x] | Lowers through the production IR/x86-16 route | 301 / 301 | all 301 accepted forms reach verified Low IR and x86-16 machine lowering |
 | [~] | Syntax errors in unreachable branches are ignored, and warned about | 0 / 1 | 1 not held: accepted but silent - acceptance must be deliberate, not indistinguishable from not looking |
 | [x] | Syntax errors on reachable flow fail | 1 / 1 | all 1 held |
 | [x] | Syntax belonging to another dialect is rejected | 4 / 4 | all 4 cleanly refused |
