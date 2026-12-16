@@ -167,8 +167,10 @@ public sealed class IrBasicWriterCensusTests {
     // deferred interpreter genuinely never reads - and that line survives into the IR as a call the
     // writer renders and pb35 then rejects. The material is right now and the round trip is the gap.
     "basica/DIFF01.BAS",
+    "basica/O0286.BAS", // O0286 scalar-observation fixture, confirmed by smoke census
     "gw/DIFF01.BAS",
     "gw/MBFSGN.BAS",
+    "gw/O0286.BAS",
     "pb21/DIFF01.BAS",
     "pb21/DIFF02.BAS",
     "pb30/QUIRK30.BAS",
@@ -261,6 +263,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/INSTRC.BAS",
     "pb36/LITPOOL.BAS", // O0011 literal overlap oracle fixture rebinds under pb35
     "pb36/NARROW.BAS",
+    "pb36/O0090.BAS",
     "pb36/O0390.BAS",   // side-entry fixture renders and rebinds under pb35
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
@@ -268,15 +271,25 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/STRHEAP.BAS",
     "pds70/DIFF02.BAS",
+    "pds70/O0286.BAS",
     "pds71/DIFF02.BAS",
+    "pds71/O0286.BAS",
     "qb10/DIFF02.BAS",
+    "qb10/O0286.BAS",
     "qb20/DIFF02.BAS",
+    "qb20/O0286.BAS",
     "qb30/DIFF02.BAS",
+    "qb30/O0286.BAS",
     "qb40/DIFF02.BAS",
+    "qb40/O0286.BAS",
     "qb45/DIFF02.BAS",
+    "qb45/O0286.BAS",
     "qbasic/DIFF01.BAS",
+    "qbasic/O0286.BAS",
     "tb10/DIFF01.BAS",
+    "tb10/O0286.BAS",
     "tb11/DIFF01.BAS",
+    "tb11/O0286.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,

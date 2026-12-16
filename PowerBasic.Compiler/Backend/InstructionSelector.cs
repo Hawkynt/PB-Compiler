@@ -32,6 +32,7 @@ public sealed partial class InstructionSelector {
   /// the 8086 ABI or make general allocation depend on paired registers.
   /// </summary>
   private readonly HashSet<IrPhi> _nativeDwordPhis = new(ReferenceEqualityComparer.Instance);
+  private readonly HashSet<IrLoad> _nativeDwordLoopInputs = new(ReferenceEqualityComparer.Instance);
   private readonly Dictionary<IrAlloca, int> _slots = new(ReferenceEqualityComparer.Instance);
 
   // the allocas whose zero start is observable, under the optimizer; null means every slot keeps one
@@ -182,8 +183,11 @@ public sealed partial class InstructionSelector {
     this._returnsClosure = fn.ReturnsClosure;
     this._needingZeroStart = this._target.Optimize ? IrSlotInitialization.NeedingZeroStart(fn) : null;
 
-    if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators)
-      this._nativeDwordPhis.UnionWith(NativeDwordPhis(fn, dominators));
+    if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators) {
+      var inputs = NativeDwordLoopInputs(fn, dominators);
+      this._nativeDwordPhis.UnionWith(NativeDwordPhis(fn, dominators, inputs));
+      this._nativeDwordLoopInputs.UnionWith(RequiredNativeDwordInputs(this._nativeDwordPhis, inputs));
+    }
 
     // arguments take the FIRST virtual registers (so argument i is vreg i, which the emitter's ABI
     // prologue relies on to load argument i into allocation[i]); they are function live-ins
@@ -235,6 +239,7 @@ public sealed partial class InstructionSelector {
           this._vregs[phi] = this.FreshVreg(phi.Type);
 
     this.CollectIdioms(fn);
+    this.CollectByteSwapIdioms(fn);
 
     var mblocks = new Dictionary<string, MBlock>();
     var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
@@ -242,7 +247,7 @@ public sealed partial class InstructionSelector {
       var mblock = new MBlock(block.Label);
       this._function.Blocks.Add(mblock);
       this._current = mblock;
-      var folded = FoldedCompare(block);
+      var folded = this.FoldedCompare(block);
       var tail = canTailTransfer ? FindTailTransfer(fn, block) : null;
       foreach (var instr in block.Instructions) {
         if (tail is not null && ReferenceEquals(instr, tail)) {
@@ -325,10 +330,12 @@ public sealed partial class InstructionSelector {
   /// <summary>
   /// Finds the loop-carried LONG phis whose complete recurrence can stay in native dwords. The set is
   /// reduced to a fixed point: a phi remains only when every incoming value is a constant, a 32-bit
-  /// argument, another remaining phi, or an arithmetic expression composed solely from those values.
-  /// Runtime results, loads, casts, and unsupported operations keep that whole recurrence on word pairs.
+  /// argument, a qualifying loop-invariant scalar load, another remaining phi, or an arithmetic
+  /// expression composed solely from those values. Other loads, runtime results, casts and unsupported
+  /// operations keep the recurrence on word pairs.
   /// </summary>
-  private static HashSet<IrPhi> NativeDwordPhis(IrFunction function, IrDominators dominators) {
+  private static HashSet<IrPhi> NativeDwordPhis(IrFunction function, IrDominators dominators,
+      HashSet<IrLoad> inputs) {
     var candidates = new HashSet<IrPhi>(ReferenceEqualityComparer.Instance);
     foreach (var block in function.Blocks)
       foreach (var phi in block.Phis)
@@ -339,6 +346,7 @@ public sealed partial class InstructionSelector {
     bool IsNativeExpression(IrValue value) => value switch {
       IrConstantInt => true,
       IrArgument argument when IsWide(argument.Type) => true,
+      IrLoad load => inputs.Contains(load),
       IrPhi phi => candidates.Contains(phi),
       IrBinary binary when binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub
           or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor
@@ -355,6 +363,60 @@ public sealed partial class InstructionSelector {
         }
     }
     return candidates;
+  }
+
+  /// <summary>
+  /// Candidate entry snapshots for a wide recurrence. A load must dominate the header from outside
+  /// the natural loop; selecting it whole never moves the observation of memory across a store.
+  /// </summary>
+  private static HashSet<IrLoad> NativeDwordLoopInputs(IrFunction function, IrDominators dominators) {
+    var inputs = new HashSet<IrLoad>(ReferenceEqualityComparer.Instance);
+    foreach (var loop in IrLoopAnalysis.Build(function, dominators).Loops)
+      foreach (var phi in loop.Header.Phis.Where(phi => IsWide(phi.Type))) {
+        var operands = phi.Operands.Concat(phi.Users
+          .Where(user => user.Parent is { } block && loop.Contains(block)
+            && user is IrCmp or IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub
+              or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor })
+          .SelectMany(user => user.Operands));
+        foreach (var load in operands.OfType<IrLoad>())
+          if (load.Parent is { } definition && !loop.Contains(definition)
+              && dominators.Dominates(definition, loop.Header) && IsNativeScalarLoad(load))
+            inputs.Add(load);
+      }
+    return inputs;
+  }
+
+  // A named scalar has four ordinary RAM bytes. Do not change the access width of a far/indirect
+  // pointer, a device observation, a runtime cell or an aggregate view.
+  private static bool IsNativeScalarLoad(IrLoad load)
+    => IsWide(load.Type) && !load.IsDeviceRead && load.Pointer switch {
+      IrAlloca { Count: 1 } slot => slot.Allocated == load.Type,
+      IrGlobalVariable { Count: 1 } global => global.ValueType == load.Type
+        && (global.Name.StartsWith("g.", StringComparison.Ordinal)
+          || global.Name.StartsWith("static.", StringComparison.Ordinal)),
+      _ => false,
+    };
+
+  /// <summary>Retain only inputs that a surviving native recurrence or its compare actually needs.</summary>
+  private static HashSet<IrLoad> RequiredNativeDwordInputs(HashSet<IrPhi> phis, HashSet<IrLoad> candidates) {
+    var result = new HashSet<IrLoad>(ReferenceEqualityComparer.Instance);
+    foreach (var phi in phis) {
+      foreach (var operand in phi.Operands)
+        Collect(operand);
+      foreach (var compare in phi.Users.OfType<IrCmp>())
+        foreach (var operand in compare.Operands)
+          Collect(operand);
+    }
+    return result;
+
+    void Collect(IrValue value) {
+      if (value is IrLoad load && candidates.Contains(load))
+        result.Add(load);
+      else if (value is IrBinary binary) {
+        Collect(binary.Lhs);
+        Collect(binary.Rhs);
+      }
+    }
   }
 
   /// <summary>
@@ -518,7 +580,7 @@ public sealed partial class InstructionSelector {
        && (left.IsVirtual ? left.VirtualId == right.VirtualId : left.Physical == right.Physical);
 
   /// <summary>The compare that feeds a block's conditional-branch terminator and nothing else (so it folds into the branch), or null.</summary>
-  private static IrCmp? FoldedCompare(IrBasicBlock block)
+  private IrCmp? FoldedCompare(IrBasicBlock block)
     // A compare only folds if the branch can actually USE it: one user, and a predicate that maps to
     // a condition code. Marking one folded makes the block loop skip it, so a compare marked folded
     // and then not consumed by the terminator has no register at all - which is what the branch's
@@ -526,7 +588,8 @@ public sealed partial class InstructionSelector {
     => block.Terminator is IrCondBr { Condition: IrCmp { Users.Count: 1 } cmp }
        && (cmp.Lhs.Type.IsFloat
          ? cmp.Lhs.Type.IsIeeeFloat && MapFloatPredicate(cmp.Pred) is not null
-         : MapPredicate(cmp.Pred) is not null && !IsWide(cmp.Lhs.Type) && !IsQuad(cmp.Lhs.Type))
+         : (MapPredicate(cmp.Pred) is not null && !IsWide(cmp.Lhs.Type) && !IsQuad(cmp.Lhs.Type))
+           || (this._target.Optimize && IsWideZeroCompare(cmp)))
       ? cmp : null;
 
   /// <summary>
@@ -573,7 +636,9 @@ public sealed partial class InstructionSelector {
       case IrCondBr cond when folded is { } cmp:
         // a float compare branches on the x87 status it moved into the flags, exactly as an integer
         // one branches on its CMP - PB's -1/0 truth value is never built for an IF
-        if ((cmp.Lhs.Type.IsFloat ? this.EmitFloatCompareFlags(cmp) : this.EmitCompareForFlags(cmp, cmp.Pred)) is not { } cc)
+        if ((cmp.Lhs.Type.IsFloat ? this.EmitFloatCompareFlags(cmp)
+              : IsWideZeroCompare(cmp) ? this.EmitWideZeroCompareFlags(cmp)
+              : this.EmitCompareForFlags(cmp, cmp.Pred)) is not { } cc)
           return false;
         this._current.Instructions.Add(new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(cond.IfTrue.Label)],
           new MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, WritesMemory: false), cc));
@@ -883,6 +948,8 @@ public sealed partial class InstructionSelector {
   private bool SelectBinary(IrBinary bin, MBlock block) {
     if (bin.IsFloatOp)
       return this.Decline($"binary: float {bin.Op}");
+    if (this._byteSwaps.TryGetValue(bin, out var swapSource))
+      return this.SelectByteSwap(bin, swapSource);
     if (this.TrySelectBranchlessAbs(bin) || this.TrySelectBranchlessSgn(bin))
       return true;
     if (bin.Op is IrBinaryOp.SDiv or IrBinaryOp.SRem)
@@ -1814,9 +1881,54 @@ public sealed partial class InstructionSelector {
     return true;
   }
 
-  /// <summary>A signed 32-bit divide/remainder through the same pair-register ABI as the direct emitter.</summary>
-  private bool SelectWideDivide(IrBinary bin) => this.SelectWideRuntimeBinary(bin,
-    bin.Op == IrBinaryOp.SDiv ? "rt_ldiv" : "rt_lmod");
+  /// <summary>Inline a trap-free constant LONG divide on optimized 386+ targets.</summary>
+  private bool SelectWideDivide(IrBinary bin) {
+    if (this._target is { Cpu386OrLater: true, Optimize: true }
+        && bin.Rhs is IrConstantInt constant
+        && unchecked((int)constant.ZeroExtended) is var divisor && divisor is not (-1 or 0 or 1))
+      return this.SelectNativeWideDivide(bin, divisor);
+    return this.SelectWideRuntimeBinary(bin, bin.Op == IrBinaryOp.SDiv ? "rt_ldiv" : "rt_lmod");
+  }
+
+  private bool SelectNativeWideDivide(IrBinary bin, int divisor) {
+    if (!this.TryOperandPair(bin.Lhs, out var lhsLo, out var lhsHi))
+      return false;
+
+    // Bridge the word-pair ABI through a private dword cell, as for native wide shifts.
+    // The pinned registers overlap allocatable words; keep every live virtual out of them
+    // while the implicit dividend and result are being constructed.
+    var slot = this._function.StackSlots.Count;
+    this._function.StackSlots.Add(4);
+    var lowCell = new MOperand.StackSlot(slot, MRegSize.Word);
+    var highCell = new MOperand.StackSlot(slot, MRegSize.Word, 2);
+    var dword = new MOperand.StackSlot(slot, MRegSize.Dword);
+    this.StoreWord(lowCell, lhsLo);
+    this.StoreWord(highCell, lhsHi);
+
+    var eax = new MOperand.Register(MReg.Physical_(Reg.EAX, MRegSize.Dword));
+    var edx = new MOperand.Register(MReg.Physical_(Reg.EDX, MRegSize.Dword));
+    var ecx = new MOperand.Register(MReg.Physical_(Reg.ECX, MRegSize.Dword));
+    var immediate = new MOperand.Immediate(divisor);
+    Reg[] pinned = [Reg.AX, Reg.DX, Reg.CX];
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [eax, dword], MovEffect(eax, dword),
+      condition: null, clobbers: pinned));
+    this._current.Instructions.Add(new MInstr(MOpcode.Cdq, [], MInstrEffect.None,
+      condition: null, clobbers: pinned));
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [ecx, immediate], MovEffect(ecx, immediate),
+      condition: null, clobbers: pinned));
+    this._current.Instructions.Add(new MInstr(MOpcode.Idiv, [ecx],
+      new MInstrEffect([], [0], ReadsFlags: false, WritesFlags: true, ReadsMemory: false, WritesMemory: false),
+      condition: null, clobbers: pinned));
+
+    var result = bin.Op == IrBinaryOp.SDiv ? eax : edx;
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [dword, result],
+      new MInstrEffect([], [1], false, false, false, WritesMemory: true),
+      condition: null, clobbers: pinned));
+    var (destLo, destHi) = this.FreshPair(bin);
+    this.LoadWord(destLo, lowCell);
+    this.LoadWord(destHi, highCell);
+    return true;
+  }
 
   /// <summary>
   /// A 32-bit runtime binary operation. x86-16 has no native 32x32 arithmetic form for these
@@ -1857,7 +1969,7 @@ public sealed partial class InstructionSelector {
   }
 
   /// <summary>
-  /// A signed divide or remainder. The 32-bit form uses the direct emitter's runtime ABI; the 16-bit
+  /// A signed divide or remainder. The 32-bit form uses the runtime ABI or optimized 386 IDIV; the 16-bit
   /// form uses <c>IDIV</c>, fixed to <c>DX:AX</c>: <c>CWD</c> sign-extends the dividend, the quotient
   /// comes back in <c>AX</c>, and the remainder in <c>DX</c>.
   ///
@@ -1987,6 +2099,15 @@ public sealed partial class InstructionSelector {
     if (load.Type.IsFloat)
       return this.Decline($"floating point: {load.Type} through the scalar path");
     if (IsWide(load.Type)) {
+      if (this._nativeDwordLoopInputs.Contains(load)) {
+        if (this.PointerMemory(load.Pointer, MRegSize.Dword) is not { } cell)
+          return false;
+        var native = this.FreshVreg(load.Type);
+        this._vregs[load] = native;
+        var into = new MOperand.Register(native);
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [into, cell], MovEffect(into, cell)));
+        return true;
+      }
       if (this.PointerMemory(load.Pointer, MRegSize.Word) is not { } lowCell)
         return false;
       var (lo, hi) = this.FreshPair(load);
@@ -2475,6 +2596,9 @@ public sealed partial class InstructionSelector {
   /// 32-bit order is decided by the high half and the low half is only a magnitude.
   /// </summary>
   private bool SelectWideCmpValue(IrCmp cmp) {
+    if (this._target.Optimize && IsWideZeroCompare(cmp))
+      return this.EmitWideZeroCompareFlags(cmp) is { } zeroCondition
+        && this.MaterializeCondition(cmp, zeroCondition);
     if (this.UsesNativeDwordRegisters
         && MapPredicate(this.PredicateOf(cmp)) is { } nativeCondition
         && this.TryNativeDwordOperand(cmp.Lhs, out var nativeLhs)
@@ -2483,10 +2607,13 @@ public sealed partial class InstructionSelector {
       this.EmitCompare(nativeLhs, nativeRhs);
       return this.MaterializeCondition(cmp, nativeCondition);
     }
-    if (WideConditions(this.PredicateOf(cmp)) is not { } conditions)
+    var (left, right, pred) = (cmp.Lhs, cmp.Rhs, this.PredicateOf(cmp));
+    if (left is IrConstantInt && right is not IrConstantInt)
+      (left, right, pred) = (right, left, Mirrored(pred));
+    if (WideConditions(pred) is not { } conditions)
       return this.Decline($"compare as a value: 32-bit {cmp.Pred}");
-    if (!this.TryOperandPair(cmp.Lhs, out var lhsLo, out var lhsHi)
-        || !this.TryOperandPair(cmp.Rhs, out var rhsLo, out var rhsHi))
+    if (!this.TryOperandPair(left, out var lhsLo, out var lhsHi)
+        || !this.TryOperandPair(right, out var rhsLo, out var rhsHi))
       return false;
     if (lhsHi is not MOperand.Register || lhsLo is not MOperand.Register)
       return this.Decline("compare as a value: 32-bit with an immediate left operand");
@@ -2535,6 +2662,30 @@ public sealed partial class InstructionSelector {
     this._function.Blocks.Add(doneBlock);
     this._current = doneBlock;
     return true;
+  }
+
+  private static bool IsWideZeroCompare(IrCmp cmp)
+    => IsWide(cmp.Lhs.Type) && cmp.Pred is IrCmpPred.Eq or IrCmpPred.Ne
+       && ((cmp.Lhs is IrConstantInt { Value: 0 } && cmp.Rhs is not IrConstantInt)
+           || (cmp.Rhs is IrConstantInt { Value: 0 } && cmp.Lhs is not IrConstantInt));
+
+  /// <summary>
+  /// Equality against zero only needs ZF: both words must be zero. Combine them in a scratch
+  /// register so any subsequent use still sees the original pair. Native dwords need no split.
+  /// </summary>
+  private Condition? EmitWideZeroCompareFlags(IrCmp cmp) {
+    var value = cmp.Lhs is IrConstantInt ? cmp.Rhs : cmp.Lhs;
+    var condition = cmp.Pred == IrCmpPred.Eq ? Condition.Equal : Condition.NotEqual;
+    if (this.TryNativeDwordOperand(value, out var native)) {
+      this.EmitCompare(native, new MOperand.Immediate(0));
+      return condition;
+    }
+    if (!this.TryOperandPair(value, out var low, out var high))
+      return null;
+    var scratch = new MOperand.Register(this.FreshVreg(IrType.I16));
+    this.Add(MOpcode.Mov, scratch, low);
+    this.Add(MOpcode.Or, scratch, high);
+    return condition;
   }
 
   private void EmitCompare(MOperand left, MOperand right)
@@ -2742,8 +2893,8 @@ public sealed partial class InstructionSelector {
 
   /// <summary>
   /// A <c>select</c> - what the IR's if-conversion pass leaves where the source had
-  /// <c>IF c THEN x = a ELSE x = b</c>. There is no <c>CMOV</c> before the Pentium Pro, so on this
-  /// target it goes back to a branch over the two values:
+  /// <c>IF c THEN x = a ELSE x = b</c>. Profitable integer choices use O0108; otherwise the
+  /// baseline form branches over the two values:
   /// <code>
   ///   CMP cond, 0
   ///   MOV dest, ifTrue
@@ -2796,14 +2947,21 @@ public sealed partial class InstructionSelector {
       destOp = new MOperand.Register(dest);
     }
 
-    var falseBlock = new MBlock($"{this._current.Label}.selfalse{this._splitCount}");
-    var doneBlock = new MBlock($"{this._current.Label}.seldone{this._splitCount}");
-    ++this._splitCount;
-
     var zero = new MOperand.Immediate(0);
     this._current.Instructions.Add(new MInstr(MOpcode.Cmp, [cond, zero],
       new MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
         ReadsMemory: false, WritesMemory: false)));
+    if (this.PreferBranchlessSelect(sel, ifTrue, ifFalse, wide ? ifTrueHi : null, wide ? ifFalseHi : null)) {
+      this.EmitBranchlessSelect(Condition.NotEqual, destOp, ifTrue, ifFalse);
+      if (wide)
+        this.EmitBranchlessSelect(Condition.NotEqual, destHi, ifTrueHi, ifFalseHi);
+      return true;
+    }
+
+    var falseBlock = new MBlock($"{this._current.Label}.selfalse{this._splitCount}");
+    var doneBlock = new MBlock($"{this._current.Label}.seldone{this._splitCount}");
+    ++this._splitCount;
+
     this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destOp, ifTrue], MovEffect(destOp, ifTrue)));
     if (wide)
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destHi, ifTrueHi], MovEffect(destHi, ifTrueHi)));
@@ -2825,8 +2983,8 @@ public sealed partial class InstructionSelector {
   }
 
   /// <summary>
-  /// The word diamond on the compare's own flags (see <c>FlagSelectCompare</c>): CMP, the true arm's
-  /// MOV - which leaves the flags alone - and one Jcc over the false arm's.
+  /// The word choice on the compare's own flags (see <c>FlagSelectCompare</c>), without
+  /// materializing the comparison's truth value separately.
   /// </summary>
   private bool SelectFlagSelect(IrSelect sel, IrCmp compare, MOperand ifTrue, MOperand ifFalse) {
     if (this.EmitCompareForFlags(compare, this.PredicateOf(compare)) is not { } cc)
@@ -2834,6 +2992,10 @@ public sealed partial class InstructionSelector {
     var dest = this.FreshVreg(sel.Type);
     this._vregs[sel] = dest;
     var destOp = new MOperand.Register(dest);
+    if (this.PreferBranchlessSelect(sel, ifTrue, ifFalse)) {
+      this.EmitBranchlessSelect(cc, destOp, ifTrue, ifFalse);
+      return true;
+    }
 
     var falseBlock = new MBlock($"{this._current.Label}.selfalse{this._splitCount}");
     var doneBlock = new MBlock($"{this._current.Label}.seldone{this._splitCount}");
@@ -3893,10 +4055,19 @@ public sealed partial class InstructionSelector {
             global = blob;
             displacement = (int)index.Value;
           }
-          if (global is null)
+          MOperand address;
+          if (global is not null)
+            address = new MOperand.DataOffset(global.Name, displacement);
+          else if (callee.Name is "rt_print_str" or "rt_fprint_str"
+              && arg is IrGep { BasePtr: IrGlobalVariable staging }
+              && IsAddressableGlobal(staging) && !arg.Type.IsFarPointer) {
+            // O0303's field converter fills a DS buffer backwards. SI must name the
+            // computed offset, not its contents, and an SS or far pointer is not interchangeable.
+            if (!this.TryRuntimePointer(arg, callee.Name, out address, out _))
+              return false;
+          } else
             return this.Decline($"call: {callee.Name} wants the address of a global, not {arg.GetType().Name}");
           var dest = new MOperand.Register(MReg.Physical_(slot.Register, MRegSize.Word));
-          var address = new MOperand.DataOffset(global.Name, displacement);
           this._current.Instructions.Add(new MInstr(MOpcode.Mov, [dest, address], MovEffect(dest, address),
             condition: null, clobbers: stagedRegisters[i]));
           break;
