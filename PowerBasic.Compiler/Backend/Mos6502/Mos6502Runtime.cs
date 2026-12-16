@@ -428,6 +428,10 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
     var character = asm.NewLabel("rt.systemWrite.character");
     var noBorrow = asm.NewLabel("rt.systemWrite.noBorrow");
     var noCarry = asm.NewLabel("rt.systemWrite.noCarry");
+    for (var i = 0; i < 4; ++i) {
+      asm.Memory(Lda, Zp.Arg.Plus(2 + i));
+      asm.Memory(Sta, Zp.Ret.Plus(i));
+    }
     asm.Bind(loop);
     asm.Memory(Lda, Zp.Arg.Plus(2));
     asm.Memory(Ora, Zp.Arg.Plus(3));

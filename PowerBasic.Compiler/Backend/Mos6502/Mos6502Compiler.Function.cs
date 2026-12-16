@@ -718,10 +718,12 @@ public static partial class Mos6502Compiler {
             this.Copy(this.Of(call.Args.ElementAt(2)), 4, Zp.Arg.Plus(2), 4);
             if (fd is IrConstantInt { Value: 1 }) {
               this._asm.Call(this._runtime.Routine(M6502Routine.SystemWrite));
-              return;
+            } else {
+              this.Copy(this.Of(fd), 1, Zp.Arg.Plus(6), 1);
+              this._asm.Call(this._runtime.Routine(M6502Routine.FileWrite));
             }
-            this.Copy(this.Of(fd), 1, Zp.Arg.Plus(6), 1);
-            this._asm.Call(this._runtime.Routine(M6502Routine.FileWrite));
+            if (this.Stored(call))
+              this.Copy(new MemoryOperand(Zp.Ret), 4, this.Destination(call), SizeOf(call.Type));
             return;
           }
           case "sys_exit":
