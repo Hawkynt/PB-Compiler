@@ -72,6 +72,24 @@ public sealed class FlatTargetIdiomTests {
     Assert.That(Lines(FlatTargets.Run(platform, source)), Is.EqualTo(" 73  80\n 91"));
   }
 
+  [TestCase("x86-32")]
+  [TestCase("x64")]
+  [TestCase("6502")]
+  public void Run_GivenFilesMask_ThenMatchingNameOrFileNotFound(string platform) {
+    const string source = """
+      OPEN "F603.TXT" FOR OUTPUT AS #1
+      PRINT #1, "content"
+      CLOSE #1
+      FILES "F603.TXT"
+      KILL "F603.TXT"
+      ON ERROR RESUME NEXT
+      FILES "F603.TXT"
+      PRINT ERR
+      ON ERROR GOTO 0
+      """;
+    Assert.That(Lines(FlatTargets.Run(platform, source)), Is.EqualTo("F603.TXT\n 53"));
+  }
+
   [TestCaseSource(nameof(Cases))]
   public void Run_GivenAnIdiomProgram_ThenItPrintsWhatDosPrints(string platform, string name) {
     var source = File.ReadAllText(Path.Combine(Root, name));
