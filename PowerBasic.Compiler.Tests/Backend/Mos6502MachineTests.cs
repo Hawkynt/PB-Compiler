@@ -1,4 +1,6 @@
+using PowerBasic.Compiler.Backend.Mos6502;
 using PowerBasic.Compiler.Cli;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Backend;
@@ -72,11 +74,43 @@ public sealed class Mos6502MachineTests {
   public void Build_GivenOversizedData_ThenNoExecutableIsWritten(string platform) {
     var path = Path.Combine(this._work, "PROG.BAS");
     var output = Path.Combine(this._work, "output");
-    File.WriteAllText(path, "DIM a(20000) AS INTEGER\nPRINT a(INP(&H60))\n");
+    // A read-only zero-filled array can disappear during optimization. DATA is live, initialized
+    // storage: 160 records of 202 bytes (including each length prefix), larger than any target.
+    var data = string.Concat(Enumerable.Range(0, 160).Select(i =>
+      $"DATA \"{i:D3}{new string('x', 197)}\"\n"));
+    File.WriteAllText(path, """
+      FOR i% = 1 TO 160
+        READ s$
+        PRINT s$
+      NEXT
+      """ + "\n" + data);
     var error = new StringWriter();
     Assert.That(Driver.Run(["--dialect", "pb36", "--platform", platform, "-o", output, path],
       TextWriter.Null, error), Is.Not.Zero);
+    Assert.That(error.ToString(), Does.Contain("the program needs"));
     Assert.That(File.Exists(output), Is.False);
+  }
+
+  [TestCase("vic20")]
+  [TestCase("apple2")]
+  [TestCase("atari8")]
+  public void Compile_GivenOversizedUninitializedStorage_ThenTheRamLimitIsEnforced(string platform) {
+    var machine = platform switch {
+      "vic20" => Mos6502Machine.Vic20,
+      "apple2" => Mos6502Machine.AppleII,
+      _ => Mos6502Machine.Atari8,
+    };
+    var module = new IrModule("oversized-bss");
+    var main = module.AddFunction(new IrFunction("main", IrType.Void));
+    new IrBuilder(main.CreateBlock("entry")).Ret();
+    // BSS occupies RAM even though none of its bytes are stored in the executable.
+    module.AddGlobal(new IrGlobalVariable("buffer", IrType.I8) { Count = machine.MemoryTop - machine.CodeOrigin });
+
+    var image = Mos6502Compiler.TryCompile(module, machine.CodeOrigin, machine.MemoryTop, machine, out var declined);
+    Assert.Multiple(() => {
+      Assert.That(image, Is.Null);
+      Assert.That(declined, Does.Contain("the program needs memory up to"));
+    });
   }
 
   [TestCase("apple2")]
