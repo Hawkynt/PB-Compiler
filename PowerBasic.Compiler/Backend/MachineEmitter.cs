@@ -153,7 +153,8 @@ public sealed class MachineEmitter {
       int[] paramOffsets, int paramBytes, Func<string, Label?>? resolveCallee = null,
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
-      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null) {
+      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
+      Action<MBlock, Label, Label>? observeBlock = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // The ABI's push order is also the inverse of its negative home offsets: [BP-2] is the first
@@ -268,7 +269,8 @@ public sealed class MachineEmitter {
     foreach (var block in function.Blocks) {
       if (loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
-      asm.MarkLabel(emitter._labels[block.Label]);
+      var start = emitter._labels[block.Label];
+      asm.MarkLabel(start);
       foreach (var instr in block.Instructions)
         if (instr.Opcode == MOpcode.Ret)
           if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
@@ -281,6 +283,11 @@ public sealed class MachineEmitter {
             emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
         else
           emitter.EmitInstruction(instr);
+      if (observeBlock is not null) {
+        var end = asm.DefineLabel();
+        asm.MarkLabel(end);
+        observeBlock(block, start, end);
+      }
     }
   }
 
