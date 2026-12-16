@@ -19,6 +19,11 @@ the same move costs a real cycle and two bytes.
 The allocator should therefore know whether moves are free on the target before
 it trades register assignments to remove them.
 
+O0092 now charges surviving word-register copies when choosing between legal
+accumulator and copy-hinted assignments. Pentium Pro/II/III do not guarantee
+zero-cost integer move elimination; a later target must explicitly model the
+supported forms rather than infer the capability from register renaming.
+
 ## What it needs
 
 - A "move elimination" flag and its conditions (which register classes, which

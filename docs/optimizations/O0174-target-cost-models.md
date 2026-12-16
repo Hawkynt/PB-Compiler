@@ -18,7 +18,7 @@ rules contradict each other:
 | 80286/386 | as above, plus 32-bit ops become available | wider moves, hardware divide |
 | 486 | microcoded instructions (`LOOP`, `ENTER`, `XLAT`), misaligned access | simple ops (1 cycle), aligned wide moves |
 | Pentium | U/V pipe pairing, AGI stalls, partial-register writes | paired simple instructions |
-| P6+ | micro-op count, decode width, false dependencies, branch misprediction | eligible register moves on explicitly tuned later cores (not the original P6) |
+| P6+ | micro-op count, decode width, false dependencies, branch misprediction | independent work that can overlap; register moves still cost execution resources on the original P6 — only explicitly tuned later cores eliminate eligible moves ([O0246](O0246-move-elimination-aware.md)) |
 | SIMD targets | vector transitions, frequency throttling, shuffle chains | packed lane arithmetic |
 
 Concretely: 8-bit sub-register packing ([O0058](O0058-386-register-allocation.md))
@@ -61,6 +61,12 @@ doc opens with:
   is owned by `IIrCallCostModel`/`TargetCost`. Targetless callers use
   `IrDefaultCallCostModel`, which deliberately preserves that same threshold.
 
+- `PreferEncoding` and `EncodingFormCost` — O0092 compares bytes, decoder pressure,
+  micro-ops and serial costs for legal alternative forms. `PreferAccumulatorRegister`
+  includes surviving word-copy costs, and the assembler and allocator consume
+  these queries before layout. P6's 16-byte fetch width is a sequence lower bound,
+  not exact instruction placement.
+
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
 `PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties
@@ -99,8 +105,7 @@ a pass acting on an answer does, and every such pass stays `Optimize`-gated.
 
 ## Still planned
 
-- A finer encoding-length / micro-op table for [O0092](O0092-encoding-selection.md)
-  and the decode-width scheduler ([O0245](O0245-decode-width-scheduling.md)).
+- Extend the encoding candidate table to additional instruction families ([O0244](O0244-microop-selection.md)) and add exact decode-boundary scheduling ([O0245](O0245-decode-width-scheduling.md)).
 - Cache and alignment penalty parameters for the access-merging family.
 - A cycle-estimate battery to regression-test the numbers —
   [O0177](O0177-cycle-estimate-battery.md).
