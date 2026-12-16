@@ -97,7 +97,10 @@ public static class LoopUnroll {
       return 0;
     var changed = 0;
     foreach (var header in fn.Blocks.ToList())
-      if (!header.IsSourceEmptyLoopHeader && MatchRuntime(fn, header, IrFastMathFlags.None) is { } loop && MayBePacked(loop)
+      // A loop O0272 already versioned from its profile keeps that decision; its scalar fallback
+      // must not receive a second packed version.
+      if (!header.IsSourceEmptyLoopHeader && !IrProfileMetadata.IsLoopTripProfileConsumed(header)
+          && MatchRuntime(fn, header, IrFastMathFlags.None) is { } loop && MayBePacked(loop)
           && (_DEFERRED_RUNTIME_FACTOR + 2) * loop.Body.Sum(block => block.Instructions.Count) <= _MAX_INSTRUCTIONS
           && TryRuntimeUnroll(fn, loop, _DEFERRED_RUNTIME_FACTOR, IrFastMathFlags.None, PackedLoopVectorization.PlanRuntime(loop.Counter,
             loop.Init, loop.Body, vectorBytes)))
