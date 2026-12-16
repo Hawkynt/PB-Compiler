@@ -123,6 +123,7 @@ public static class IrMiddleEndPipeline {
     .InFunctionPhase(IrMiddleEndPhase.LoopOptimization)
     .AddAnalyzed("interchange", (fn, analyses) =>
       LoopInterchange.RunAnalyzed(fn, analyses, loopCostModel, Math.Max(loopVectorBytes, dataLayoutTarget?.VectorBytes ?? 0)))
+    .AddAnalyzed("skew", (fn, _) => Conservative(() => LoopSkewing.Run(fn)))
     .AddAnalyzedWhen(optimizeForSpeed && !optimizeForSize, "distribution", (fn, _) => Conservative(() => LoopDistribution.Run(fn)))
     .AddAnalyzed("licm", Licm.Run)
     .AddAnalyzed("bounds-motion", BoundsCheckMotion.Run)

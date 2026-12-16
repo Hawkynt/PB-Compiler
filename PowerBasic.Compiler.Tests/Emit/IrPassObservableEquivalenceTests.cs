@@ -38,6 +38,7 @@ public sealed class IrPassObservableEquivalenceTests {
     ("interchange", LoopInterchange.Run),
     ("unroll-and-jam", LoopUnrollAndJam.Run),
     ("distribution", LoopDistribution.Run),
+    ("skew", LoopSkewing.Run),
     ("licm", Licm.Run),
     ("dce", Dce.Run),
     ("ifconv", IfConversion.Run),

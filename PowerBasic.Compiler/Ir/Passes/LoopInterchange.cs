@@ -104,13 +104,16 @@ public static class LoopInterchange {
       : IrPassResult.ChangedPreservingSets(changed, IrAnalysisSets.Cfg);
   }
 
-  /// <summary>Matches a nest at <paramref name="outerHeader"/> against a freshly built loop forest (O0124/O0126 reuse).</summary>
-  internal static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader)
+  /// <summary>Matches a nest at <paramref name="outerHeader"/> against a freshly built loop forest
+  /// (O0124/O0125/O0126 reuse). <paramref name="allowConstantDivision"/> admits positive constant
+  /// SDiv in the body for skewing, which never reorders a trapping divisor.</summary>
+  internal static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader, bool allowConstantDivision = false)
     => CountedLoop.Match(fn, outerHeader) is null
       ? null
-      : TryMatch(fn, outerHeader, IrLoopAnalysis.Build(fn, IrDominators.Build(fn)));
+      : TryMatch(fn, outerHeader, IrLoopAnalysis.Build(fn, IrDominators.Build(fn)), allowConstantDivision);
 
-  private static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader, IrLoopAnalysis loops) {
+  private static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader, IrLoopAnalysis loops,
+      bool allowConstantDivision = false) {
     if (CountedLoop.Match(fn, outerHeader) is not { } outer
         || outer.Header.Terminator is not IrCondBr outerBranch
         || outerBranch.IfTrue.Terminator is not IrBr innerEntry
@@ -142,7 +145,9 @@ public static class LoopInterchange {
     if (!TryCollectDimensions(fn, loops, new(outer, outerCounter), new(inner, innerCounter), innerNext,
           out var dimensions, out var swapAxis, out var body))
       return null;
-    if (body.Any(instruction => !IsReorderableBodyInstruction(instruction)))
+    if (body.Any(instruction => !IsReorderableBodyInstruction(instruction)
+        && !(allowConstantDivision && instruction is IrBinary { Op: IrBinaryOp.SDiv, Rhs: IrConstantInt divisor }
+          && Signed(divisor) > 0)))
       return null;
 
     // A body value escaping the nest can denote a different LAST iteration after interchange. A
