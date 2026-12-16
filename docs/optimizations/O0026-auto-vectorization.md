@@ -117,10 +117,10 @@ state.
 
 ## Limits
 
-Reductions, `a(i) OP scalar` and non-2-byte elements are
-[O0074](O0074-wider-vectorization.md). [O0130](O0130-trip-count-versioning.md)
-also selects this kernel at runtime for bounded unit-stride signed 16-bit
-loops with a constant nonnegative start and proven contiguous fixed-object
+[O0074](O0074-wider-vectorization.md) extends this pass with byte/dword lanes,
+word reductions and broadcasts and signed-word min/max. [O0130](O0130-trip-count-versioning.md)
+also selects these kernels at runtime for bounded unit-stride signed 16-bit
+counters with a constant nonnegative start and proven contiguous fixed-object
 addresses. Its count and scalar tail are dynamic. Only the MMX path executes under DOSBox;
 the XMM/YMM/ZMM encodings are verified by assembler unit tests against
 hand-computed VEX/EVEX opcodes.

@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 229 | 45 | 136 | 410 |
+| O — optimization passes | 230 | 45 | 135 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **242** | **45** | **137** | **424** |
+| **all** | **243** | **45** | **136** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -141,7 +141,7 @@ Conventions used on every page:
 | ⬜ | [O0071](O0071-segment-register-allocation.md) | Segment-register allocation |
 | ⬜ | [O0072](O0072-register-reassignment.md) | Register reassignment |
 | ⬜ | [O0073](O0073-algorithmic-idiom-catalog.md) | Wider idiom catalog |
-| ⬜ | [O0074](O0074-wider-vectorization.md) | Wider auto-vectorization |
+| ✅ | [O0074](O0074-wider-vectorization.md) | Wider auto-vectorization |
 | 🟡 | [O0075](O0075-silent-fixed-point.md) | Silent fixed-point arithmetic |
 | ✅ | [O0076](O0076-algebraic-identities.md) | Algebraic identities & annihilators |
 | 🟡 | [O0077](O0077-negation-idioms.md) | Negation idioms |
