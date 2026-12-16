@@ -13,7 +13,7 @@ parameter combinations, invalid structures, and cross-dialect negative cases.
 | Structurally invalid source | `InvalidSyntaxSurfaceTests` | Syntax belonging to no dialect is rejected cleanly under every advertised dialect. |
 | Compiler execution | ordinary codegen/IR/DOSBox tests | The mandatory multi-stage IR/x86-16 path produces an executable with the expected behavior, without direct-emitter fallback. |
 | Genuine syntax oracle | `StatementSurfaceOracleMaterialTests` and `scripts/run-syntax-oracle-tests.sh` | Vintage DOS compilers independently accept or reject each generated source file. Disagreements are written to `build/conformance/syntax/oracle-results.tsv`. |
-| Genuine runtime oracle | `tests/diff/<dialect>` and `scripts/run-diff-tests.sh` | The generated executable and original compiler/interpreter produce identical observable output. |
+| Genuine runtime oracle | `tests/diff/<dialect>` and `scripts/run-diff-tests.sh` | The generated executable and original compiler/interpreter produce identical observable output. Per-program optimizer modes, raw-byte comparison and extra batteries come from a `<NAME>.diff` sidecar (see `docs/BASIC-FAMILY.md`). |
 
 The backend-surface gate renders each source using its dialect's physical-line rules, including
 numeric labels for BASICA/GW-BASIC. It checks the requested artifact signature, the actual retained
