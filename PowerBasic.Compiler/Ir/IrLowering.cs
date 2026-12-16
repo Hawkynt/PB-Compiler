@@ -2293,6 +2293,10 @@ public sealed partial class IrLowering {
     if (a.Target is MemberExpr member) {
       if (!this._model.VariableBindings.ContainsKey(member)) {
         var (fieldAddr, field) = this.MemberFieldAddress(member);
+        if (field.Type is UdtType recordField) {
+          this.CopyBlock(fieldAddr, this.UdtAddress(a.Value), recordField.Size);
+          return;
+        }
         if (field.Type is FixedStringType ffs) {       // a fixed-string record field: pad/truncate into its bytes
           this._b.Call(IrType.Void, this.RuntimeFn("rt_str_to_fixed", IrType.Void, IrType.Ptr, IrType.I32, IrType.Ptr),
             fieldAddr, new IrConstantInt(IrType.I32, ffs.Length), this.LowerStringExpr(a.Value));

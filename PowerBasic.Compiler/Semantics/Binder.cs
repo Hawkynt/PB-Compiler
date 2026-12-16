@@ -8,7 +8,7 @@ namespace PowerBasic.Compiler.Semantics;
 /// expression, lays out UDTs, folds equates, classifies call-or-index expressions
 /// and validates labels. Errors are collected, not thrown (the driver decides).
 /// </summary>
-public sealed class Binder {
+public sealed partial class Binder {
 
   private readonly SemanticModel _model;
   private CompilationUnit _unit;
@@ -1476,7 +1476,10 @@ public sealed class Binder {
   private void BindForEach(ForEachStmt fe, Scope scope) {
     var pos = fe.Position;
     Statement lowered;
-    if (fe.Collection is CallOrIndexExpr gen && this._generatorNames.Contains(gen.Name)
+    var collection = fe.Collection is CallOrIndexExpr sequence
+      ? this.PrepareSequence(sequence, scope) ?? sequence
+      : fe.Collection;
+    if (collection is CallOrIndexExpr gen && this._generatorNames.Contains(gen.Name)
         && this._model.Udts.TryGetValue(gen.Name, out var enumType)) {
       // a hidden enumerator variable holds the iterator; register it directly (a synthesized DIM
       // would miss the pre-pass, so the construct could not see it as a UDT-typed variable)
@@ -1486,6 +1489,15 @@ public sealed class Binder {
       loopBody.AddRange(fe.Body);
       var loop = new DoLoopStmt(pos, LoopTestKind.While, new MemberExpr(pos, enumVar, "MoveNext", TypeSuffix.None), LoopTestKind.None, null, loopBody);
       lowered = new GroupStmt(pos, [construct, loop]);
+    } else if (collection is NameExpr enumerator
+        && this.ResolveVariable(enumerator.Name, enumerator.Suffix, scope, create: false)?.Type is UdtType stored
+        && this._generatorNames.Contains(stored.Name)) {
+      var loopBody = new List<Statement> {
+        new AssignStmt(pos, fe.Variable, new MemberExpr(pos, enumerator, "Current", TypeSuffix.None)),
+      };
+      loopBody.AddRange(fe.Body);
+      lowered = new DoLoopStmt(pos, LoopTestKind.While,
+        new MemberExpr(pos, enumerator, "MoveNext", TypeSuffix.None), LoopTestKind.None, null, loopBody);
     } else if (fe.Collection is CallOrIndexExpr { Arguments: [RangeArgExpr feRange] } feSrc
         && this.LookupArrayVariable(feSrc.Name, feSrc.Suffix, scope) is { Type: ArrayType { Rank: 1 } }) {
       // pb36 slice iteration: FOR EACH v IN a(lo TO hi) - a counted loop over the slice
@@ -2574,6 +2586,8 @@ public sealed class Binder {
           this._model.DesugaredStatements[a] = buildGroup;
           break;
         }
+        if (a.Value is CallOrIndexExpr seqCall && this.TryBindSequenceAssignment(a, seqCall, scope))
+          break;
         // pb36 coroutine: e = Gen(args) constructs the enumerator - reset its resume state and seed
         // the captured-parameter fields from the arguments (instead of calling a function)
         if (a is { Target: NameExpr enumTarget, Value: CallOrIndexExpr gen } && this._generatorNames.Contains(gen.Name)) {
@@ -3217,6 +3231,20 @@ public sealed class Binder {
     }
     if (v.Initializer is ArrayLiteralExpr lit) {
       this.BindArrayInitializer(dim, v, lit, scope);
+      return;
+    }
+
+    if (v.Initializer is CallOrIndexExpr sequence && this.PrepareSequence(sequence, scope) is { } prepared) {
+      var inferred = this._model.Udts[prepared.Name];
+      var declared = v.Type == null ? inferred : this.ResolveTypeName(v.Type);
+      if (declared != inferred) {
+        this.Error(v.Position, "sequence initializer needs its inferred enumerator TYPE");
+        return;
+      }
+      this.DeclareInitializedVariable(dim, v, inferred, scope);
+      var construct = new AssignStmt(v.Position, new NameExpr(v.Position, v.Name, v.Suffix), prepared);
+      this.BindStatement(construct, scope);
+      this.InitListOf(dim).Add(construct);
       return;
     }
 
@@ -4684,6 +4712,9 @@ public sealed class Binder {
     // delegate thunk FUNCTION (bound through the late-proc queue, like generic instances)
     if (this.TryBindPartialApplication(call, scope) is { } partial)
       return partial;
+
+    if (this.TryBindReduce(call, scope) is { } reduction)
+      return reduction;
 
     // 2. intrinsic
     var lookupName = call.Suffix == TypeSuffix.String ? call.Name + "$" : call.Name;
