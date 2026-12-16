@@ -13,7 +13,7 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 /// <c>8000h</c> and reports nothing - so folding unconditionally would delete a trap the hardware
 /// takes. That single value is why this case sat unimplemented while the rest of O0080 folded.
 ///
-/// The interval domain settles it: a range whose low end is above MININT cannot contain MININT.
+/// The interval domain settles it at the actual arithmetic width: a range whose low end is above MININT cannot contain MININT.
 /// When it does not prove that, the IDIV stays and the trap with it. Both directions are pinned
 /// below, because a fold that fired everywhere would pass the first test and a fold that never
 /// fired would pass the second.
@@ -49,24 +49,24 @@ public sealed class DivideByMinusOneTests {
   // accumulation, the PRINT - is the same, so a difference between the two images is the fold and
   // not some unrelated pass reacting to a differently-shaped program.
   private const string Provable = """
-    DIM x AS INTEGER, i AS INTEGER, s AS INTEGER
+    DIM x AS LONG, i AS LONG, s AS LONG
     READ x
-    FOR i = 1 TO 5
-      s = s + (i \ -1)
+    FOR i = 100000 TO 100004
+      s = s + (i \ (-1!))
     NEXT i
     PRINT s
-    DATA 7
+    DATA 100007
     END
     """;
 
   private const string Unprovable = """
-    DIM x AS INTEGER, i AS INTEGER, s AS INTEGER
+    DIM x AS LONG, i AS LONG, s AS LONG
     READ x
-    FOR i = 1 TO 5
-      s = s + (x \ -1)
+    FOR i = 100000 TO 100004
+      s = s + (x \ (-1!))
     NEXT i
     PRINT s
-    DATA 7
+    DATA 100007
     END
     """;
 
@@ -94,7 +94,7 @@ public sealed class DivideByMinusOneTests {
 
   /// <summary>
   /// An unprovable operand keeps the real divide, which is what preserves the MININT behaviour.
-  /// READ/DATA so the value cannot be tracked back to a literal.
+  /// READ/DATA with a LONG so neither a literal nor INTEGER-to-LONG promotion excludes MININT.
   /// </summary>
   /// <summary>
   /// The fold is off without --optimize, so the unoptimized build of the provable program keeps the
@@ -135,15 +135,15 @@ public sealed class DivideByMinusOneTests {
 
   /// <summary>
   /// The optimizer may not change what the program prints, including at MININT itself: the operand
-  /// is unprovable here, so both builds keep the IDIV and both take the same trap.
+  /// is unprovable here, so both builds keep the original division and preserve its runtime behavior.
   /// </summary>
   [Test]
   public void Divide_GivenMinIntItself_ThenOptimizedMatchesUnoptimized() {
     const string source = """
-      DIM x AS INTEGER
+      DIM x AS LONG
       READ x
       PRINT x \ -1
-      DATA -32768
+      DATA -2147483648
       END
       """;
     Assert.That(Cpu8086.Run(Compile(source)).Output, Is.EqualTo(Cpu8086.Run(Compile(source, optimize: false)).Output));

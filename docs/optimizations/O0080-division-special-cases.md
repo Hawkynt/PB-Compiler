@@ -2,74 +2,78 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — `\ 1` and `MOD 1` fold (`InstCombine`); `MOD -1`, `\ -1` as a negation and fact-based divisors do not |
+| **Status** | ✅ Implemented |
 | **Stage** | IR middle end |
-| **Verified by** | `DivideByMinusOneTests` |
-| **Source** | `Ir/Passes/InstCombine.cs` |
+| **Gate** | `--optimize` (both size and speed objectives; existing unconditional identities also legalize faithful IR) |
+| **Verified by** | `DivisionSpecialCasesTests`, `DivideByMinusOneTests`, `DivisionSpecialCasesExecutionTests`, `tests/diff/DIFF139.BAS` |
+| **Source** | `Ir/Passes/InstCombine.cs`, `Ir/Passes/DivisionSpecialCases.cs`, `Ir/IrConstFold.cs` |
 | **Related** | [O0004](O0004-strength-reduction.md), [O0016](O0016-value-fact-analysis.md), [O0056](O0056-reciprocal-division.md) |
 
-## The idea
+## Specification
 
-Divisors the hardware never needs to see:
+Integer division truncates toward zero; a nonzero remainder has the dividend's sign.
+All proofs concern the actual SSA arithmetic width after dialect-specific promotion,
+not the declared width of a source variable.
 
-| Expression | Result | Status |
+| Given | When optimized | Then |
 |---|---|---|
-| `x \ 1` | `x` | ✅ folds unconditionally (÷1 never traps) |
-| `x MOD 1` | `0` | ✅ (`facts.Mod.IsMultipleOf(1)`) |
-| `x \ -1` | `-x` | ✅ folds when the interval domain proves `x <> MININT`; otherwise the divide stays |
-| `x MOD -1` | `0` | ✅ (`facts.Mod.IsMultipleOf(-1)`) |
-| `x \ k` where the facts prove `|x| < |k|` | `0` | ✅ ([O0016](O0016-value-fact-analysis.md)) |
-| `x MOD k` where the facts prove `0 <= x < k` | `x` | ✅ ([O0016](O0016-value-fact-analysis.md)) |
+| `x \\ 1` or `x MOD 1` | the divisor is one | replace with `x` or zero respectively |
+| signed `x \\ -1` | the dividend excludes its signed minimum | replace with `0 - x` |
+| signed `x MOD -1` | the dividend excludes its signed minimum, or the wide software remainder can represent the result | replace with zero |
+| `x \\ k` | all possible divisors are nonzero and every `abs(x) < abs(k)` | replace with zero |
+| `x MOD k` | all possible divisors are nonzero and every `abs(x) < abs(k)` | replace with `x`, including negative dividends |
+| signed `x MOD 2^n` | the dividend is provably non-negative and the divisor is a positive power of two | replace with `x AND (2^n - 1)` |
 
-All but `x \ -1` fold in `TryEmitFactRedundantOp`; the `x \ 1 → x` fold was
-verified byte-identical against the genuine oracle (including `-32768 \ 1`).
+The divisor may be an SSA value rather than a literal. An interval whose
+endpoints are both positive or both negative excludes zero; use its endpoint
+nearest zero as the minimum magnitude. Compare magnitudes without overflowing
+on MININT. A singleton divisor range also suffices for the unit and mask rules.
+Unsigned division/remainder use unsigned ranges, never a signed reinterpretation.
+If the facts cannot represent a range or establish the required proof, leave the
+operation alone. A divisor that may be zero is not a candidate. Existing
+language-level Error 11 guards and operand evaluation must remain intact.
 
-Generalizing the non-negative case also covers `n MOD 8` → `n AND 7` for any
-provably non-negative `n`, which today fires only for the parity shape and for
-constant-bounded ranges.
+For narrow signed division/remainder, MININT with divisor -1 can fault on
+hardware IDIV even when only the remainder is used. Retain the operation when
+that case remains possible. The DOS LONG/QUAD software remainder instead
+computes zero, including MININT; the 386 fast path explicitly falls back to
+software for that pair. Do not remove the signed division on a possible MININT.
 
-## Applies to
+## Priorities
+
+- **Must:** all identities above, sound bounds at the use site, unchanged observable
+  output and errors, and positive and negative regression cases.
+- **Should:** use the existing interval/known-bits facade and existing IR operators,
+  before general constant-divisor lowering.
+- **Could:** simplify other divisors through additional abstract domains.
+- **Won't:** introduce reciprocal algorithms, new dialect promotion rules or runtime
+  ABI changes in this optimization.
+
+## Example
 
 ```basic
-DIM x%, i%, a%, b%
-a% = x% \ 1
 FOR i% = 0 TO 99
-  b% = i% MOD 8              ' i% is provably in [0,99]
+  PRINT i% \\ 100, i% MOD 100, i% MOD 8, i% \\ -1
 NEXT
 ```
 
-## Today
+The division and first remainder disappear, the second remainder is a mask,
+and the last division is a negation. On x86-16 this can also make the software
+divide helper unreachable and allow the linker to trim it.
 
-`x% \ 1` emits a real `IDIV` with its Error-11 guard; `i% MOD 8` emits the
-signed remainder reconstruction (`CWD`, bias, mask, un-bias).
+## Validation
 
-## Planned
+The shared differential battery is run against each staged vintage oracle by
+`scripts/run-diff-tests.sh`, in faithful and optimized modes of the original
+dialect. The NUnit execution test compares both modes in every advertised
+dialect even when vintage toolchains are unavailable. The IR tests verify the
+rewritten operation, strict magnitude boundaries, sign facts and the cases
+that must retain a divide.
 
-```asm
-    mov     ax, [x]
-    mov     [a], ax          ; \ 1
-    ...
-    mov     ax, si           ; i%
-    and     ax, 0007h        ; MOD 8 on a provably non-negative value
-    mov     [b], ax
-```
+## References
 
-## How `x \ -1` folds
-
-`NEG` cannot replace the divide unconditionally: `MININT \ -1` overflows (the
-quotient +32768 does not fit the destination) where `NEG 8000h` is `8000h` and
-reports nothing, so an unconditional fold would delete a trap the real divide
-takes. The interval domain supplies the missing proof — a range whose low end is
-above `MININT` cannot contain it — and without that proof the divide is emitted
-unchanged, trap included.
-
-The saving is larger than the instruction count suggests. PB widens `\` to LONG
-and calls the software `rt_longdiv` (shift-and-subtract; there is no hardware
-IDIV in the image for this at all), so folding the last reference to it lets
-Tier 3 trim the whole routine — about 500 bytes on a small program.
-
-`Tests/CodeGen/DivideByMinusOneTests.cs` measures that by image size against an
-A/B pair differing only in whether the operand is provable. It does so because
-two byte-scans were tried first and both measured nothing: a vanished `IDIV`
-(never there), and the LONG negate the fold leaves behind (also inside
-`rt_longdiv`, which negates its own operands to divide signed).
+The repository's dialect lowering and software divide implementation define the
+arithmetic contract. The [Microsoft BASIC Language Reference](https://www.pcjs.org/documents/books/mspl13/basic/qblang/)
+documents integer division and remainder; the [Intel IDIV reference](https://intel.github.io/SDM/instruction/IDIV.html)
+documents the quotient-overflow exception. The algebraic rules are independently
+derived from those semantics; no external implementation code or dependency is used.

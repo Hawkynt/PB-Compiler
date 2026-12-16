@@ -1975,8 +1975,8 @@ public sealed partial class InstructionSelector {
   ///
   /// PowerBASIC raises Error 11 on a zero divisor, and that guard is part of the language rather than
   /// an <c>$ERROR</c> option. The lowering emits the guard, so a runtime divisor is safe here and a
-  /// known nonzero constant lets the optimizer erase it. A literal <c>-1</c> still declines because
-  /// <c>MININT / -1</c> overflows the hardware instruction.
+  /// known nonzero constant lets the optimizer erase it. When a signed divide by -1 cannot be
+  /// folded, keep IDIV so the hardware still reports quotient overflow at MININT.
   /// </summary>
   private bool SelectDivide(IrBinary bin, MBlock block) {
     if (IsWide(bin.Type))
@@ -1992,11 +1992,8 @@ public sealed partial class InstructionSelector {
     // No constant-divisor restriction any more: the Error 11 guard is emitted by the LOWERING, as a
     // comparison and a raise the optimizer folds away whenever the divisor is a non-zero constant.
     // What arrives here is therefore already guarded, whatever the divisor turned out to be.
-    // MININT / -1 is the one quotient IDIV cannot produce - it overflows into a fault rather than a
-    // number - so a divisor that is LITERALLY -1 still declines. A runtime divisor that happens to
-    // hold -1 is a different question, and one the direct emitter does not answer either.
-    if (bin.Rhs is IrConstantInt { Value: -1 })
-      return this.Decline($"binary: {bin.Op} by -1 (MININT / -1 overflows IDIV)");
+    // MININT / -1 faults on IDIV, regardless of whether -1 was a literal or a runtime value.
+    // The optimizer only removes the operation when that fault is impossible.
     if (!this.TryOperand(bin.Lhs, out var dividend) || !this.TryOperand(bin.Rhs, out var divisorSource))
       return false;
 

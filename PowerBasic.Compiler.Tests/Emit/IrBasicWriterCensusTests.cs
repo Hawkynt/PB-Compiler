@@ -258,6 +258,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/DIFF128.BAS", // O0059 resolves nested constant aggregate addresses
     "pb36/DIFF134.BAS",
     "pb36/DIFF138.BAS",
+    "pb36/DIFF139.BAS", // O0080 shared division battery renders and rebinds under PB35
     "pb36/FLOATDEM.BAS", // O0012 shared differential fixture renders and re-binds
     "pb36/HELLO.BAS",
     "pb36/INCRLV.BAS",
