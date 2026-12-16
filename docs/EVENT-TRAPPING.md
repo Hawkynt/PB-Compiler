@@ -55,19 +55,27 @@ KEY(31) to F12. These two numbers occupy independent event-state slots, includin
 when controlled via KEY(0). Numbers 15–29 are not aliases for those slots.
 For these dialects on an enhanced-keyboard BIOS, acquisition uses INT 16h
 AH=11h to peek and AH=10h to consume; unmodified F11 and F12 produce 8500h
-and 8600h. The enhanced cursor-key words with an E0h low byte map to the
-same predefined cursor traps as their keypad equivalents. Unmatched and
-disabled keys are not explicitly consumed by the trap dispatcher.
+and 8600h. Predefined function-key traps also recognize the BIOS words for
+Shift, Ctrl and Alt variants of the same function key. The dedicated cursor
+keys (E0h low byte) are distinct from numeric-keypad direction keys and are
+not predefined traps. They require a user-defined mapping, which is not yet
+implemented. Unmatched and disabled keys are not explicitly consumed by the
+trap dispatcher.
 Legacy BIOS availability and ordinary INKEY$ handling of enhanced keys remain
 outside this slice. Earlier dialects retain the existing 1–14 mapping.
 
 Given enabled KEY(30) and KEY(31) traps, when F11 and F12 arrive, then each
 invokes its own handler. Given a stopped F12 trap, when KEY(0) ON executes,
 then the pending F12 event is delivered. Given KEY(15), then it is not
-accepted as an alternative number for F11.
+accepted as an alternative number for F11. Given a predefined function-key
+trap, when a shifted variant arrives, then the same handler runs. Given a
+predefined numeric-keypad arrow trap, then a dedicated cursor arrow does not
+invoke that handler.
 
 Sources: [Microsoft PDS KEY statements](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_ketvr.html),
 [QuickBASIC 4.5 language reference](https://pcjs.jdmulloy.com/documents/books/mspl13/basic/qblang/),
+[QuickBASIC 4.5 Programming in BASIC, section 6.2.6.2](https://www.pcjs.org/documents/books/mspl13/basic/qbprog/),
+[BIOS scan-code table](https://www.nox-rhea.org/back2root/ibm-pc-ms-dos/hardware/informations/keyboard-scan-code),
 [BIOS enhanced keyboard peek](https://fd.lod.bz/rbil/interrup/bios/1611.html)
 and [read](https://fd.lod.bz/rbil/interrup/bios/1610.html).
 Only documented behavior and interface constants are used.
