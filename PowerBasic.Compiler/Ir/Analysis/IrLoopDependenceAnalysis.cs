@@ -183,6 +183,17 @@ public static class IrLoopDependenceAnalysis {
     return true;
   }
 
+  /// <summary>A complete, in-bounds ascending word range in compiler-owned storage.</summary>
+  internal static (IrValue Root, long Offset)? ContiguousWordRange(
+      IrFunction fn, CountedLoop loop, IrLoopMemoryAccess access) {
+    if (access.Pointer.Type.IsFarPointer || !TryInduction(loop, out var start, out var step) || step != 1
+        || !TryAddress(loop, access, start, step, out var address) || address.Stride != 2 || address.Bytes != 2
+        || !IsWithinStorage(fn, address, loop.Trips)
+        || address.Constant + loop.Trips * 2 > 65536)
+      return null;
+    return (address.Root, address.Constant);
+  }
+
   private static bool IsWithinStorage(IrFunction fn, AffineAddress address, long trips) {
     var (type, count) = address.Root switch {
       IrAlloca slot when ReferenceEquals(slot.Parent, fn.Entry) => (slot.Allocated, slot.Count),

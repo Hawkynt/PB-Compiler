@@ -34,6 +34,16 @@ public sealed class AutoVectorizeTests {
     return exe;
   }
 
+  // Unoptimized executables include unused runtime bodies, so their raw opcode bytes do not
+  // establish that a source loop was vectorized. Inspect the actual native IR call sites.
+  private static bool CallsPackedSelect(CodeGenerator generator) {
+    Assert.That(generator.BackendModuleForTesting, Is.Not.Null, "native module");
+    return generator.BackendModuleForTesting!.Functions
+      .Where(fn => !fn.IsDeclaration).SelectMany(fn => fn.AllInstructions).OfType<IrCall>()
+      .Any(call => call.Callee is IrFunction callee
+        && callee.Name.StartsWith("rt_packed16_select_", StringComparison.Ordinal));
+  }
+
   // An OFF build includes unused runtime sections, so an opcode scan alone cannot
   // tell whether the user's program actually calls a packed kernel.
   private static int PackedAddCalls(CodeGenerator generator) {
@@ -173,6 +183,56 @@ public sealed class AutoVectorizeTests {
     Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "the optimized build must actually use the MMX kernel");
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase("MMX")]
+  [TestCase("SSE2")]
+  public void Compile_GivenConditionalWordLoop_ThenEmitsPackedBlend(string isa) {
+    var image = Compile(Loop($"$CPU 80586 {isa}\n$OPTIMIZE SPEED", n: 103,
+      body: "IF a%(i%) > b%(i%) THEN c%(i%) = b%(i%) ELSE c%(i%) = a%(i%)"), out var generator);
+    Assert.That(CallsPackedSelect(generator), Is.True, "the loop calls a packed select");
+    var prefix = isa == "SSE2" ? new byte[] { 0x66, 0x0F } : new byte[] { 0x0F };
+    Assert.Multiple(() => {
+      foreach (byte opcode in new byte[] { 0x65, 0xDB, 0xDF, 0xEB })
+        Assert.That(Count(image, [.. prefix, opcode]), Is.GreaterThan(0), $"packed opcode {opcode:X2}");
+      Assert.That(Count(image, 0x0F, 0x77), isa == "MMX" ? Is.GreaterThan(0) : Is.Zero);
+    });
+  }
+
+  [TestCase(">", "a%(i%)", "0")]
+  [TestCase("<", "0", "a%(i%)")]
+  [TestCase("=", "b%(i%)", "a%(i%)")]
+  [TestCase("<>", "a%(i%)", "b%(i%)")]
+  [TestCase(">=", "a%(i%)", "b%(i%)")]
+  [TestCase("<=", "b%(i%)", "a%(i%)")]
+  public void Execute_GivenPackedSelectWithTail_ThenMatchesScalar(string op, string yes, string no) {
+    var rhs = yes == "0" || no == "0" ? "0" : "b%(i%)";
+    var body = $"IF a%(i%) {op} {rhs} THEN c%(i%) = {yes} ELSE c%(i%) = {no}";
+    var source = Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", n: 103, body: body)
+      .Replace("i% * 101 + 7", "i% * 73 - 1800");
+    var vectorized = Compile(source, out var optimizedGenerator);
+    var scalar = Compile(source.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF"), out var scalarGenerator);
+    Assert.That(CallsPackedSelect(optimizedGenerator), Is.True, "must actually vectorize");
+    Assert.That(CallsPackedSelect(scalarGenerator), Is.False, "scalar reference must not vectorize");
+    Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "MMX state is released");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase("$CPU 80586\n$OPTIMIZE SPEED", 103)]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF", 103)]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", 4)]
+  public void Compile_GivenDisabledSelectGate_ThenStaysScalar(string directives, int n) {
+    Compile(Loop(directives, n: n,
+      body: "IF a%(i%) > 0 THEN c%(i%) = a%(i%) ELSE c%(i%) = 0"), out var generator);
+    Assert.That(CallsPackedSelect(generator), Is.False);
+  }
+
+  [Test]
+  public void Compile_GivenEffectfulSelectArm_ThenStaysScalar() {
+    Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED",
+      body: "IF a%(i%) > 0 THEN c%(i%) = Opaque%(a%(i%)) ELSE c%(i%) = 0"), out var generator);
+    Assert.That(CallsPackedSelect(generator), Is.False);
   }
 
   private static string StraightLine(string directives, bool unroll = false) {

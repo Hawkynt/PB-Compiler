@@ -2421,6 +2421,13 @@ public sealed partial class InstructionSelector {
   }
 
   private bool SelectGep(IrGep gep, MBlock block) {
+    // A packed select has five fixed address arguments, some of which can be the same GEP.
+    // Materializing all five in virtual registers before staging the six physical arguments
+    // can leave a memory base live across a fully pinned register file. Stage these addresses
+    // directly from the frame or data label instead, even when an argument occurs twice.
+    if (gep.Users.Count > 0 && gep.Users.All(user => user is IrCall { Callee: IrFunction callee }
+          && IsPackedSelectRoutine(callee.Name)) && this.FixedPackedSelectAddress(gep) is not null)
+      return true;
     var dest = this.FreshVreg(IrType.Ptr);
     this._vregs[gep] = dest;
     var destOp = new MOperand.Register(dest);
@@ -4090,6 +4097,17 @@ public sealed partial class InstructionSelector {
           break;
         }
         case RuntimeAbi.ArgKind.NearPointer: {
+          if (IsPackedSelectRoutine(callee.Name) && this.FixedPackedSelectAddress(arg) is { } fixedAddress) {
+            var dest = new MOperand.Register(MReg.Physical_(slot.Register, MRegSize.Word));
+            if (fixedAddress is MOperand.StackSlot)
+              this._current.Instructions.Add(new MInstr(MOpcode.Lea, [dest, fixedAddress],
+                new MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
+                  ReadsMemory: false, WritesMemory: false), condition: null, clobbers: stagedRegisters[i]));
+            else
+              this._current.Instructions.Add(new MInstr(MOpcode.Mov, [dest, fixedAddress],
+                MovEffect(dest, fixedAddress), condition: null, clobbers: stagedRegisters[i]));
+            break;
+          }
           if (arg.Type.IsFarPointer || PointerSegmentOf(arg) is not (Reg.DS or Reg.SS)
               || !this.TryRuntimePointer(arg, callee.Name, out var nearSource, out _))
             return this.Decline($"call: {callee.Name} wants a near address, got {arg.GetType().Name}");
@@ -4286,6 +4304,25 @@ public sealed partial class InstructionSelector {
     if (!this.TryOperand(value, out offset) || offset is not MOperand.Register)
       return this.Decline($"call: {callee} pointer is not an address register");
     return true;
+  }
+
+  private static bool IsPackedSelectRoutine(string name)
+    => name.StartsWith("rt_packed16_select_", StringComparison.Ordinal);
+
+  // The vectorizer proves these byte offsets and their roots before creating the call.
+  // A frame array grows upward from its last slot, just as in SelectAlloca.
+  private MOperand? FixedPackedSelectAddress(IrValue value) {
+    var displacement = 0;
+    if (value is IrGep { ElementType: null, ByteOffset: IrConstantInt { Value: >= 0 and <= ushort.MaxValue } offset } gep) {
+      displacement = (int)offset.Value;
+      value = gep.BasePtr;
+    }
+    return value switch {
+      IrGlobalVariable global when IsAddressableGlobal(global) => new MOperand.DataOffset(global.Name, displacement),
+      IrAlloca alloca when this._slots.TryGetValue(alloca, out var slot)
+        => new MOperand.StackSlot(slot + Math.Max(1, alloca.Count) - 1, MRegSize.Word, displacement),
+      _ => null,
+    };
   }
 
   private static Reg? PointerSegmentOf(IrValue value) => value switch {

@@ -60,6 +60,8 @@ public static partial class PackedLoopVectorization {
   private const int MinimumCheckedTrip = 32;
 
   private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
+    if (PackedSelectVectorization.TryRewrite(module, function, header, lanes))
+      return true;
     if (TryRewriteReduction(module, function, header, lanes))
       return true;
     if (MatchChecked(function, header) is { } checkedLoop)

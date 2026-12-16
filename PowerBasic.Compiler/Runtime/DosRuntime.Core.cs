@@ -274,6 +274,7 @@ public sealed partial class DosRuntime {
     ("long_helpers", this.EmitLongHelpers),
     ("memory", this.EmitMemoryProcedures),
     ("packed16", this.EmitPacked16),
+    .. this.PackedSelectSections(),
     ("pack_unsigned", asm => this.EmitSaturatingPack(asm, "rt_packed16_pack_unsigned", signed: false)),
     ("pack_signed", asm => this.EmitSaturatingPack(asm, "rt_packed16_pack_signed", signed: true)),
     ("addsat_unsigned", asm => this.EmitSaturatingPack(asm, "rt_packed8_addsat_unsigned", false, 1, 0xDC)),
