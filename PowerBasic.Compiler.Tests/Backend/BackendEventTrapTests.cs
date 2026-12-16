@@ -10,9 +10,8 @@ public sealed class BackendEventTrapTests {
 
   private static string Run(string source, bool optimize, IEnumerable<ushort>? keys = null,
       IReadOnlyDictionary<ushort, byte[]>? serialStatus = null, IEnumerable<byte>? penStatus = null,
-      IEnumerable<byte>? joystickStatus = null) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35),
-      Dialect.Pb35);
+      IEnumerable<byte>? joystickStatus = null, Dialect dialect = Dialect.Pb35) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = optimize };
     var image = generator.EmitExecutable();
@@ -335,5 +334,69 @@ public sealed class BackendEventTrapTests {
     var output = Run(source, optimize, joystickStatus: [0xF0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0]);
     Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
       .Select(line => line.Trim()), Is.EqualTo(new[] { "B1", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenStoppedTimer_WhenRegistrationCancelled_ThenOnDoesNotReviveHandler(bool optimize) {
+    const string source = """
+      ON TIMER(1) GOSUB Tick
+      TIMER STOP
+      FOR i% = 1 TO 60
+        t! = TIMER
+      NEXT i%
+      ON TIMER(1) GOSUB 0
+      TIMER ON
+      FOR i% = 1 TO 60
+        t! = TIMER
+      NEXT i%
+      PRINT "finished"
+      END
+      Tick:
+      PRINT "unexpected"
+      RETURN
+      """;
+    Assert.That(Run(source, optimize, dialect: Dialect.Qb45).Trim(), Is.EqualTo("finished"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenTwoKeyTraps_WhenFirstCancelled_ThenOnlySecondRemainsRegistered(bool optimize) {
+    const string source = """
+      ON KEY(1) GOSUB FirstKey
+      ON KEY(2) GOSUB SecondKey
+      KEY(1) STOP
+      KEY(2) STOP
+      ON KEY(1) GOSUB 0
+      KEY(1) ON
+      KEY(2) ON
+      PRINT "finished"
+      END
+      FirstKey:
+      PRINT "unexpected"
+      RETURN
+      SecondKey:
+      PRINT "second"
+      RETURN
+      """;
+    var output = Run(source, optimize, keys: [0x3C00], dialect: Dialect.Qb45);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "second", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenCancelledKey_WhenEnabled_ThenKeyRemainsAvailableToInkey(bool optimize) {
+    const string source = """
+      ON KEY(1) GOSUB FirstKey
+      ON KEY(1) GOSUB 0
+      KEY(1) ON
+      PRINT LEN(INKEY$)
+      END
+      FirstKey:
+      PRINT "unexpected"
+      RETURN
+      """;
+    Assert.That(Run(source, optimize, keys: [0x3B00], dialect: Dialect.Qb45).Trim(), Is.EqualTo("2"));
   }
 }
