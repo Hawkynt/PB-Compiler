@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 176 | 83 | 151 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **188** | **84** | **152** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -78,7 +78,7 @@ Conventions used on every page:
 | ✅ | [O0008](O0008-peephole-zero-idiom.md) | Peephole / zero-idiom |
 | ✅ | [O0009](O0009-string-temp-economy.md) | String-temp economy |
 | ✅ | [O0010](O0010-redundant-statement-elimination.md) | Redundant-statement / `DEF SEG` coalescing |
-| 🟡 | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
+| ✅ | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
 | 🟡 | [O0012](O0012-float-demotion.md) | Float demotion |
 | ✅ | [O0013](O0013-promotion-lowering.md) | Promotion lowering |
 | 🟡 | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
@@ -231,7 +231,7 @@ Conventions used on every page:
 | ⬜ | [O0161](O0161-function-summaries.md) | Function summaries |
 | ⬜ | [O0162](O0162-interprocedural-dead-store.md) | Interprocedural dead stores |
 | ⬜ | [O0163](O0163-dead-field-elimination.md) | Dead field elimination |
-| ✅ | [O0164](O0164-partial-evaluation.md) | Partial evaluation |
+| ⬜ | [O0164](O0164-partial-evaluation.md) | Partial evaluation |
 | ⬜ | [O0165](O0165-readonly-global-propagation.md) | Read-only global propagation |
 | ✅ | [O0166](O0166-dead-call-result-elimination.md) | Dead call results |
 | ⬜ | [O0167](O0167-tail-call-fact-propagation.md) | Tail-call fact propagation |
