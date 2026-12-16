@@ -366,8 +366,10 @@ public sealed partial class IrLowering {
       // receives it like any other argument.
       if (p.Seg || (p.Optional && p.DefaultValue is null))
         return false;
+      if (p.Type is WideIntType && (proc.IsExternal || proc.CallConv is not (CallConvention.Basic or CallConvention.Pascal)))
+        return false;
       if (p.Type is UdtType or WideIntType) {
-        args.Add(new IrArgument(IrType.Ptr, args.Count, p.Name));   // a record is passed as a pointer (BYVAL = callee copies on entry)
+        args.Add(new IrArgument(IrType.Ptr, args.Count, p.Name));   // aggregate or wide value: BYVAL copies on entry
         continue;
       }
       if (p.Type is ArrayType) {

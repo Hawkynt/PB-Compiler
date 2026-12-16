@@ -145,6 +145,10 @@ public sealed partial class CodeGenerator {
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
     foreach (var parameter in proc.Parameters) {
+      // Wide values use our internal pointer/copy-in convention, not a foreign stack ABI.
+      if (parameter.Type is WideIntType && !proc.IsExternal
+          && proc.CallConv is CallConvention.Basic or CallConvention.Pascal)
+        continue;
       // Both record modes use a near pointer. BYREF adopts the caller's storage; BYVAL copies
       // it into a private frame slot on entry. Only definitions with our own BASIC/PASCAL ABI
       // can use the copy-in convention: a foreign aggregate's stack representation is unknown.
