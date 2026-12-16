@@ -9,14 +9,16 @@ namespace PowerBasic.Compiler.Tests.Backend;
 public sealed class BackendEventTrapTests {
 
   private static string Run(string source, bool optimize, IEnumerable<ushort>? keys = null,
-      IReadOnlyDictionary<ushort, byte[]>? serialStatus = null) {
+      IReadOnlyDictionary<ushort, byte[]>? serialStatus = null, IEnumerable<byte>? penStatus = null,
+      IEnumerable<byte>? joystickStatus = null) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35),
       Dialect.Pb35);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
-    var cpu = Cpu8086.Run(image, new Dictionary<string, byte[]>(), out var fault, keys: keys, serialStatus: serialStatus);
+    var cpu = Cpu8086.Run(image, new Dictionary<string, byte[]>(), out var fault, keys: keys, serialStatus: serialStatus,
+      penStatus: penStatus, joystickStatus: joystickStatus);
     Assert.That(fault, Is.Null);
     return cpu.Output;
   }
@@ -292,5 +294,46 @@ public sealed class BackendEventTrapTests {
       RETURN
       """;
     Assert.That(Run(source, optimize).Trim(), Is.EqualTo("finished"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenStoppedPen_WhenEnabled_ThenLatchedTriggerRunsOnce(bool optimize) {
+    const string source = """
+      ON PEN GOSUB Touch
+      PEN STOP
+      PRINT "stopped"
+      PEN ON
+      PRINT "finished"
+      END
+      Touch:
+      PRINT "touch"
+      RETURN
+      """;
+    var output = Run(source, optimize, penStatus: [1, 0, 0]);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "stopped", "touch", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenJoystickTraps_WhenOnlyB1Pressed_ThenOnlyItsHandlerRuns(bool optimize) {
+    const string source = """
+      ON STRIG(2) GOSUB ButtonB
+      ON STRIG(4) GOSUB ButtonA
+      STRIG(2) ON
+      STRIG(4) ON
+      PRINT "finished"
+      END
+      ButtonB:
+      PRINT "B1"
+      RETURN
+      ButtonA:
+      PRINT "unexpected"
+      RETURN
+      """;
+    var output = Run(source, optimize, joystickStatus: [0xF0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0]);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "B1", "finished" }));
   }
 }

@@ -86,6 +86,8 @@ public sealed partial class Cpu8086 {
   private uint _ticks;
   private readonly Queue<ushort> _keys = new();
   private readonly Dictionary<ushort, Queue<byte>> _serialStatus = new();
+  private readonly Queue<byte> _penStatus = new();
+  private readonly Queue<byte> _joystickStatus = new();
 
   private const int _AX = 0, _CX = 1, _DX = 2, _BX = 3, _SP = 4, _BP = 5, _SI = 6, _DI = 7;
 
@@ -207,7 +209,8 @@ public sealed partial class Cpu8086 {
   /// </summary>
   public static Cpu8086 Run(byte[] exe, IReadOnlyDictionary<string, byte[]> disk,
       out Cpu8086Exception? fault, int maxSteps = 20_000_000, bool exactFloatingPoint = false,
-      IEnumerable<ushort>? keys = null, IReadOnlyDictionary<ushort, byte[]>? serialStatus = null) {
+      IEnumerable<ushort>? keys = null, IReadOnlyDictionary<ushort, byte[]>? serialStatus = null,
+      IEnumerable<byte>? penStatus = null, IEnumerable<byte>? joystickStatus = null) {
     var cpu = new Cpu8086(exactFloatingPoint);
     if (keys is not null)
       foreach (var key in keys)
@@ -215,6 +218,10 @@ public sealed partial class Cpu8086 {
     if (serialStatus is not null)
       foreach (var (port, status) in serialStatus)
         cpu._serialStatus[port] = new Queue<byte>(status);
+    foreach (var status in penStatus ?? [])
+      cpu._penStatus.Enqueue(status);
+    foreach (var status in joystickStatus ?? [])
+      cpu._joystickStatus.Enqueue(status);
     foreach (var (name, bytes) in disk)
       cpu._byName[name] = new MemoryFile { Name = name, Bytes = [.. bytes] };
     cpu.Load(exe);
@@ -1921,6 +1928,10 @@ public sealed partial class Cpu8086 {
           ? sample : (byte)0;
         this._r[_AX] = (ushort)(status << 8);
         return;
+      case 0x15 when this.Reg8(4) == 0x84 && this._r[_DX] == 0:
+        this._cf = false;
+        this.SetReg8(0, this._joystickStatus.TryDequeue(out var switches) ? switches : (byte)0xF0);
+        return;
       // BIOS keyboard buffer: a test can provide scan/character words; a peek does not consume.
       case 0x16:
         if (this.Reg8(4) is 0x01 or 0x11) {
@@ -2357,6 +2368,9 @@ public sealed partial class Cpu8086 {
 
   private void Bios10() {
     switch (this.Reg8(4)) {
+      case 0x04:
+        this.SetReg8(4, this._penStatus.TryDequeue(out var pen) ? pen : (byte)0);
+        return;
       // set video mode. A real BIOS CLEARS the frame buffer on a mode set, and a test that read a
       // stale pixel or a stale character from a previous statement would pass or fail for the wrong
       // reason; the mode itself is remembered for AH=0Fh.
