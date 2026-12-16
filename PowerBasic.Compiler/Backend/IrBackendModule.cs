@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Runtime.Portable;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Backend.Targets;
@@ -16,6 +17,7 @@ public sealed class IrBackendModule {
   public IrModule Module { get; }
   public IrBackendOptions Options { get; }
   public IrMachineModule? Machine { get; private set; }
+  internal IrProfileSites? ProfileSites { get; private init; }
 
   /// <summary>Completes the explicit Low IR → Machine SSA → Machine IR boundary.</summary>
   public bool TryLowerMachine(out IReadOnlyList<string> errors) {
@@ -59,7 +61,8 @@ public sealed class IrBackendModule {
     if (options.Target != IrBackendTarget.Llvm
         && !IrExtendedLegalization.TryRun(module, out declinedBecause))
       return null;
-
+    var profileSites = options.CollectProfile ? IrProfileSites.Capture(module) : null;
+    module.Profile = options.Profile;
     module.AsciiOnly = model.AsciiOnly;
     // The flat native writer reserves each private data label from IrGlobalVariable.ValueType/Count.
     // DOS uses a separate bound-source layout, and C/LLVM expose linkable global symbols. Claim
@@ -120,6 +123,6 @@ public sealed class IrBackendModule {
     if (module.RepresentationStage < IrBackendTargetContract.RequiredInputStage(options.Target))
       throw new InvalidOperationException($"target '{options.Target}' requires {IrBackendTargetContract.RequiredInputStage(options.Target)}");
 
-    return new(module, options);
+    return new(module, options) { ProfileSites = profileSites };
   }
 }

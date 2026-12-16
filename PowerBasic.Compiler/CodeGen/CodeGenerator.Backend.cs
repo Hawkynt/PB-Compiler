@@ -63,6 +63,15 @@ public sealed partial class CodeGenerator {
   /// <summary>Optional execution counts attached to the lowered DOS module before optimization.</summary>
   public IrProfile? Profile { get; init; }
 
+  /// <summary>Optional ASCII DOS pathname for a training executable's counter snapshot.</summary>
+  public string? ProfileOutput { get; init; }
+  private byte[]? _profileSnapshot;
+
+  public static bool IsDosProfilePath(string path) => path is { Length: >= 1 and <= 127 }
+    && path.All(character => character is >= ' ' and <= '~');
+  /// <summary>Optional execution counts attached to the lowered DOS module before optimization.</summary>
+  public IrProfile? Profile { get; init; }
+
   internal IrModule? BackendModuleForTesting => this._backendModule;
 
   /// <summary>
@@ -144,7 +153,8 @@ public sealed partial class CodeGenerator {
   private static string? BackendAbiShapeReason(ProcedureSymbol proc) {
     // a FUNCTION with no resolved return type is refused along with the rest, exactly as the pattern
     // this replaced did - `null is not ScalarType{...}` was true, and the shape has no ABI either way
-    if (proc.IsFunction && (proc.ReturnType is not { } returnType
+    // A bound structure return is a void machine return; its trailing BYREF parameter carries the result.
+    if (proc.IsFunction && !(proc.HasSretParam && proc.ReturnType is UdtType) && (proc.ReturnType is not { } returnType
         || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)))
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
@@ -246,6 +256,12 @@ public sealed partial class CodeGenerator {
     }
     module.Profile = this.Profile;
     this._backendModule = module;
+    if (this.ProfileOutput is not null) {
+      if (this.SampleProfile)
+        this._sampleSites = IrProfileSites.Capture(module);
+      else
+        this._profileSnapshot = IrDosInstrumentation.Insert(module);
+    }
     // Whether the middle end may change a SOURCE procedure's ABI. It may only do so when every call
     // to that procedure is built from THIS module. A $COMPILE UNIT exports its procedures to callers
     // that are not here at all, and a linked object may DECLARE one of ours. Either case means the IR
@@ -656,7 +672,8 @@ public sealed partial class CodeGenerator {
       asm => {
         asm.Mov(Asm.Reg.AL, (Asm.Imm)0);
         asm.Jmp(this._rt.Exit);
-      }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm);
+      }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm,
+      observeBlock: this.SampleObserver(this._backendModule?.FindFunction("main")));
     this._backendEmittedNames.Add("main");
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
@@ -1274,7 +1291,8 @@ public sealed partial class CodeGenerator {
     var spillRegs = irLayoutSpills?.ToArray() ?? RegisterSpillOrder(proc, convention);
     X86ProductionEmitter.EmitFunction(asm, machine, paramOffsets, calleeCleanupBytes, this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
-      emitInlineAsm: this.EmitRoutedInlineAsm);
+      emitInlineAsm: this.EmitRoutedInlineAsm,
+      observeBlock: this.SampleObserver(this._backendModule?.FindFunction(IrLowering.IrNameOf(proc))));
     this._backendEmittedNames.Add(proc.Name);
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();

@@ -9,6 +9,10 @@ public sealed record IrBackendOptions {
   public bool Optimize { get; init; } = true;
   /// <summary>Optional execution counts for the lowered program before optimization.</summary>
   public IrProfile? Profile { get; init; }
+  /// <summary>Capture original sites for native instrumentation.</summary>
+  public bool CollectProfile { get; init; }
+  /// <summary>Optional execution counts for the lowered program before optimization.</summary>
+  public IrProfile? Profile { get; init; }
   public bool OptimizeForSpeed { get; init; }
   public bool OptimizeForSize { get; init; }
   public bool EnableFpLookupTables { get; init; }
