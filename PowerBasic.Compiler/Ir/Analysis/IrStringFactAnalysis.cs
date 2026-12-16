@@ -208,9 +208,17 @@ public sealed class IrStringFactAnalysis {
   }
 
   private IrStringFacts Mid(IrCall call, int depth) {
-    if (call.GetOperand(2) is not IrConstantInt { Value: >= short.MinValue and <= short.MaxValue } start)
+    var index = call.GetOperand(2);
+    var starts = index is IrConstantInt constant ? ValueRange.Of(constant.Value)
+      : call.ArgCount == 2 && call.Parent is { } block ? this._ranges?.RangeAt(index, block) : null;
+    if (starts is not { IsEmpty: false, Lo: >= short.MinValue, Hi: <= short.MaxValue } range)
       return IrStringFacts.Unknown;
     var source = this.At(call.GetOperand(1), call, depth);
+    if (call.ArgCount == 2 && range.Lo > source.Length.Hi)
+      return IrStringFacts.Empty;
+    // Nonconstant positions only prove an empty suffix here; other slices still need exact indices.
+    if (index is not IrConstantInt start)
+      return IrStringFacts.Unknown;
     var requested = call.ArgCount == 3 ? this.Count(call, 3)
       : source.Length.Hi <= short.MaxValue ? ValueRange.Of(short.MaxValue) : (ValueRange?)null;
     if (requested is not { } count)

@@ -33,6 +33,12 @@ public sealed partial class Cpu8086 {
 
   private readonly byte[] _memory = new byte[_MEMORY];
   private readonly bool _exactFloatingPoint;
+  private int _timerSampleInterval;
+  private bool _insideTimerSample, _timerInterruptsEnabled = true;
+  private const int _TIMER_STUB_SEGMENT = 0xF000, _TIMER_STUB_OFFSET = 0xFFF0;
+
+  public bool TimerVectorsRestored => new[] { 8, 0x23, 0x24 }.All(vector =>
+    this.ReadWord(vector * 4) == _TIMER_STUB_OFFSET && this.ReadWord(vector * 4 + 2) == _TIMER_STUB_SEGMENT);
 
   /// <summary>The BIOS video mode last set through INT 10h AH=00h; 03h (80x25 colour text) at reset.</summary>
   private byte _videoMode = 0x03;
@@ -181,9 +187,10 @@ public sealed partial class Cpu8086 {
   public long FetchedInstructionBytes { get; private set; }
 
   public static Cpu8086 Run(byte[] exe, int maxSteps = 20_000_000, bool exactFloatingPoint = false,
-      bool tracePlanarAccess = false) {
+      bool tracePlanarAccess = false, int timerSampleInterval = 0) {
     var cpu = new Cpu8086(exactFloatingPoint) {
       _planarAccessTrace = tracePlanarAccess ? [] : null,
+      _timerSampleInterval = timerSampleInterval,
     };
     cpu._executables["T.EXE"] = exe;                    // the test harness runs each image under this DOS name
     cpu.Load(exe);
@@ -258,6 +265,13 @@ public sealed partial class Cpu8086 {
   private void Load(byte[] exe) {
     this.InstallEnvironment();
     this.InstallBiosDataArea();
+    if (this._timerSampleInterval > 0) {
+      foreach (var vector in new[] { 8, 0x23, 0x24 }) {
+        this.WriteWord(vector * 4, _TIMER_STUB_OFFSET);
+        this.WriteWord(vector * 4 + 2, _TIMER_STUB_SEGMENT);
+      }
+      this._memory[Linear(_TIMER_STUB_SEGMENT, _TIMER_STUB_OFFSET)] = 0xCF;
+    }
     if (exe.Length < 0x1C || exe[0] != 'M' || exe[1] != 'Z') {
       // a COM-style image: no header, no relocations, everything in one segment at offset 0x100
       Array.Copy(exe, 0, this._memory, _PSP_SEGMENT * 16 + 0x100, exe.Length);
@@ -300,10 +314,28 @@ public sealed partial class Cpu8086 {
         this.ExecutedInstructions += step;
         return;
       }
+      if (this._timerSampleInterval > 0 && step % this._timerSampleInterval == 0)
+        this.DeliverTimerSample();
       this.Step();
     }
     this.ExecutedInstructions += maxSteps;
     throw new Cpu8086Exception($"ran {maxSteps} instructions without terminating (runaway program?)");
+  }
+
+  private void DeliverTimerSample() {
+    if (this._insideTimerSample || !this._timerInterruptsEnabled)
+      return;
+    var offset = this.ReadWord(8 * 4);
+    var segment = this.ReadWord(8 * 4 + 2);
+    if (offset == _TIMER_STUB_OFFSET && segment == _TIMER_STUB_SEGMENT)
+      return;
+    this.Push(this.Flags);
+    this.Push(this._cs);
+    this.Push(this._ip);
+    this._cs = segment;
+    this._ip = offset;
+    this._insideTimerSample = true;
+    this._timerInterruptsEnabled = false;
   }
 
   private void ExecuteChild(byte[] image) {
@@ -397,7 +429,7 @@ public sealed partial class Cpu8086 {
 
   private ushort DataSegment => this._segmentOverride ?? this._ds;
 
-  private (int Mode, int Reg, int Address) ModRm() {
+  private (int Mode, int Reg, int Address) ModRm(bool effectiveOffset = false) {
     var modrm = this.Fetch();
     var mode = modrm >> 6;
     var reg = (modrm >> 3) & 7;
@@ -427,7 +459,7 @@ public sealed partial class Cpu8086 {
       else if (mode == 2)
         offset = (ushort)(offset + this.FetchWord());
     }
-    return (mode, reg, Linear(segment, offset));
+    return (mode, reg, effectiveOffset ? offset : Linear(segment, offset));
   }
 
   private ushort GetRm16(int mode, int address) => mode == 3 ? this._r[address] : this.ReadWord(address);
@@ -564,6 +596,7 @@ public sealed partial class Cpu8086 {
       if (this._af) flags |= 0x0010;
       if (this._zf) flags |= 0x0040;
       if (this._sf) flags |= 0x0080;
+      if (this._timerSampleInterval > 0 && this._timerInterruptsEnabled) flags |= 0x0200;
       if (this._df) flags |= 0x0400;
       if (this._of) flags |= 0x0800;
       return flags;
@@ -574,6 +607,8 @@ public sealed partial class Cpu8086 {
       this._af = (value & 0x0010) != 0;
       this._zf = (value & 0x0040) != 0;
       this._sf = (value & 0x0080) != 0;
+      if (this._timerSampleInterval > 0)
+        this._timerInterruptsEnabled = (value & 0x0200) != 0;
       this._df = (value & 0x0400) != 0;
       this._of = (value & 0x0800) != 0;
     }
@@ -725,10 +760,11 @@ public sealed partial class Cpu8086 {
       case 0x8C: { var (m, r, a) = this.ModRm(); this.SetRm16(m, a, this.Segment(r)); return; }
       case 0x8E: { var (m, r, a) = this.ModRm(); this.SetSegment(r, this.GetRm16(m, a)); return; }
       case 0x8D: {                                      // LEA: the ADDRESS, not the contents
-        var (mode, reg, address) = this.ModRm();
+        // LEA uses the 16-bit effective offset, before adding any segment base.
+        var (mode, reg, offset) = this.ModRm(effectiveOffset: true);
         if (mode == 3)
           throw new Cpu8086Exception("LEA with a register operand");
-        this._r[reg] = (ushort)(address - Linear(this.DataSegment, 0));
+        this._r[reg] = (ushort)offset;
         return;
       }
 
@@ -787,7 +823,11 @@ public sealed partial class Cpu8086 {
       case 0xC7: { var (m, _, a) = this.ModRm(); this.SetRm16(m, a, this.FetchWord()); return; }
       case 0xCB: { this._ip = this.Pop(); this._cs = this.Pop(); return; }
       case 0xCD: this.Interrupt(this.Fetch()); return;
-      case 0xCF: { this._ip = this.Pop(); this._cs = this.Pop(); this.Flags = this.Pop(); return; }
+      case 0xCF: {
+        if (this._cs == _TIMER_STUB_SEGMENT && this._ip == _TIMER_STUB_OFFSET + 1)
+          this._insideTimerSample = false;
+        this._ip = this.Pop(); this._cs = this.Pop(); this.Flags = this.Pop(); return;
+      }
 
       case >= 0xD0 and <= 0xD3: {
         var (mode, op, address) = this.ModRm();
@@ -838,7 +878,8 @@ public sealed partial class Cpu8086 {
       case 0xF5: this._cf = !this._cf; return;
       case 0xF8: this._cf = false; return;
       case 0xF9: this._cf = true; return;
-      case 0xFA or 0xFB: return;                        // CLI/STI - no interrupts are delivered here
+      case 0xFA: this._timerInterruptsEnabled = false; return;
+      case 0xFB: this._timerInterruptsEnabled = true; return;
       case 0xFC: this._df = false; return;
       case 0xFD: this._df = true; return;
 
@@ -863,6 +904,18 @@ public sealed partial class Cpu8086 {
   /// output with a behavioral oracle.
   /// </summary>
   private void StepDword(byte opcode, int repeat) {
+    if (opcode is >= 0x50 and <= 0x57 && repeat == 0) { // PUSH r32 with a 16-bit stack
+      var value = this.Reg32(opcode - 0x50);
+      this.Push((ushort)(value >> 16));
+      this.Push((ushort)value);
+      return;
+    }
+    if (opcode is >= 0x58 and <= 0x5F && repeat == 0) { // POP r32
+      var low = this.Pop();
+      var high = this.Pop();
+      this.SetReg32(opcode - 0x58, low | ((uint)high << 16));
+      return;
+    }
     if (opcode is >= 0xB8 and <= 0xBF && repeat == 0) { // MOV r32,imm32
       var low = this.FetchWord();
       var high = this.FetchWord();
@@ -2090,7 +2143,19 @@ public sealed partial class Cpu8086 {
         this.ConsoleWrite(this.Reg8(2));
         this.SetReg8(0, this.Reg8(2));
         return;
-      case 0x25 or 0x35: return;                               // set/get interrupt vector - nothing to do here
+      case 0x25 when this._timerSampleInterval > 0: {
+        var vector = this.Reg8(_AX) * 4;
+        this.WriteWord(vector, this._r[_DX]);
+        this.WriteWord(vector + 2, this._ds);
+        return;
+      }
+      case 0x35 when this._timerSampleInterval > 0: {
+        var vector = this.Reg8(_AX) * 4;
+        this._r[_BX] = this.ReadWord(vector);
+        this._es = this.ReadWord(vector + 2);
+        return;
+      }
+      case 0x25 or 0x35: return;
       case 0x4B: {                                             // load and execute a child program
         var subfunction = this.Reg8(_AX);
         if (subfunction != 0)

@@ -32,6 +32,7 @@ public static partial class Mos6502Compiler {
           var block = function.Blocks[i];
           this._next = i + 1 < function.Blocks.Count ? function.Blocks[i + 1] : null;
           this._asm.Bind(this._blocks[block]);
+          module.CountProfile(block);
           var instructions = block.Instructions;
           for (var j = 0; j < instructions.Count; ++j) {
             var instruction = instructions[j];
@@ -647,6 +648,7 @@ public static partial class Mos6502Compiler {
       }
 
       private void LowerCall(IrCall call) {
+        module.CountProfile(call);
         if (call.Callee is not IrFunction callee)
           throw Decline($"'{function.Name}' calls through a pointer, which has no 6502 lowering yet");
         if (call.Convention == IrCallConvention.BasicClosure)
@@ -978,6 +980,7 @@ public static partial class Mos6502Compiler {
       /// staged before any phi is written.
       /// </summary>
       private void Edge(IrBasicBlock from, IrBasicBlock to) {
+        module.CountProfile(from, to);
         var phis = to.Phis.ToList();
         if (phis.Count == 0)
           return;
@@ -1018,8 +1021,8 @@ public static partial class Mos6502Compiler {
       }
 
       /// <summary>The label to branch to for the edge to <paramref name="to"/>: the block, or a stub doing its phi copies.</summary>
-      private M6502Label EdgeLabel(IrBasicBlock to, List<(M6502Label Stub, IrBasicBlock Target)> stubs) {
-        if (!to.Phis.Any())
+      private M6502Label EdgeLabel(IrBasicBlock from, IrBasicBlock to, List<(M6502Label Stub, IrBasicBlock Target)> stubs) {
+        if (!to.Phis.Any() && !module.HasProfileEdge(from, to))
           return this._blocks[to];
         var stub = this.Local("edge");
         stubs.Add((stub, to));
@@ -1040,7 +1043,7 @@ public static partial class Mos6502Compiler {
         // and fall through: one branch rather than a branch over a jump
         var unless = this._next == branch.IfTrue && branch.IfFalse != branch.IfTrue;
         var (taken, fallen) = unless ? (branch.IfFalse, branch.IfTrue) : (branch.IfTrue, branch.IfFalse);
-        var target = this.EdgeLabel(taken, stubs);
+        var target = this.EdgeLabel(block, taken, stubs);
         if (branch.Condition is IrCmp compare && compare.Parent == block && compare.Users.Count == 1
             && block.Instructions[^2] == compare) {
           this.BranchIf(compare, target, unless);
@@ -1061,7 +1064,7 @@ public static partial class Mos6502Compiler {
         var size = SizeOf(@switch.Condition.Type);
         var condition = this.Of(@switch.Condition);
         foreach (var (value, target) in @switch.Cases) {
-          var label = this.EdgeLabel(target, stubs);
+          var label = this.EdgeLabel(block, target, stubs);
           var differs = this.Local("case");
           for (var k = 0; k < size; ++k) {
             this.WithByte(Lda, condition, k, size);

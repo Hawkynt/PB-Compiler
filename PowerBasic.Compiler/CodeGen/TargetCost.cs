@@ -126,6 +126,37 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     }
   }
 
+  /// <summary>
+  /// O0100: price a key-verified hash against the existing tree and, if eligible, the dense table.
+  /// The score combines representative worst-path cycles with a static footprint surcharge; these
+  /// are relative estimates, not measured latencies. A tie keeps the existing alternative.
+  /// </summary>
+  internal bool PreferPerfectHash(int caseCount, int hashSlots, long denseSpan, bool wide) {
+    if (this.Objective != CostObjective.Speed)
+      return false;
+
+    var (treeStep, hashCycles, tableCycles, guardCycles) = this.Tier switch {
+      CpuTier.I8086 => (12, 36, 28, 8),
+      CpuTier.I80286 => (9, 27, 21, 6),
+      CpuTier.I80386 => (6, 18, 14, 4),
+      CpuTier.I80486 => (3, 9, 7, 3),
+      _ => (2, 6, 5, 2),
+    };
+    var footprintUnit = this.PrefetchBound ? 16 : 32;
+    long Footprint(long bytes) => (bytes + footprintUnit - 1) / footprintUnit;
+
+    var levels = System.Numerics.BitOperations.Log2((uint)caseCount) + 1;
+    var tree = (long)levels * (treeStep + this.BranchMispredictPenalty / 2)
+      + Footprint(10L * caseCount);
+    var hash = hashCycles + (wide ? guardCycles : 0)
+      + Footprint(24L + 4L * hashSlots + (wide ? 8 : 0));
+    if (hash >= tree)
+      return false;
+
+    return denseSpan == 0 || hash < tableCycles + (wide ? guardCycles : 0)
+      + Footprint(16L + 2L * denseSpan + (wide ? 8 : 0));
+  }
+
   /// <summary>Representative latency of a 16-bit <c>MUL</c>/<c>IMUL</c> on this core, in cycles. The early
   /// parts pay dearly (the 8086 microcodes it into three digits), the 386 an order of magnitude less, the P6
   /// a few - which is exactly why replacing a multiply by shift/add (O0078) is a large win on an 8086 and a
