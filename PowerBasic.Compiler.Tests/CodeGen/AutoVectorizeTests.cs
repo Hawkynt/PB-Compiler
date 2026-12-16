@@ -149,4 +149,47 @@ public sealed class AutoVectorizeTests {
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
+
+  [Test]
+  public void Compile_GivenSse2PackedLoop_ThenEmitsAlignedAndSafeUnalignedVersions() {
+    var image = Compile(Loop("$CPU 80586 SSE2\n$OPTIMIZE SPEED", n: 103));
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0x66, 0x0F, 0x6F, 0x07), Is.GreaterThan(0), "MOVDQA XMM0,[BX]");
+      Assert.That(Count(image, 0x66, 0x0F, 0x7F, 0x05), Is.GreaterThan(0), "MOVDQA [DI],XMM0");
+      Assert.That(Count(image, 0xF3, 0x0F, 0x6F, 0x0C), Is.GreaterThan(0), "MOVDQU XMM1,[SI]");
+      Assert.That(Count(image, 0x66, 0x0F, 0xFD, 0xC1), Is.GreaterThan(0), "PADDW XMM0,XMM1");
+    });
+  }
+
+  // Small constant loops can be unrolled before the packed-loop matcher sees them.
+  // Exercise the runtime's short-count boundaries directly in PackedAlignmentTests.
+  [TestCase(100, false)]
+  [TestCase(101, false)]
+  [TestCase(102, false)]
+  [TestCase(104, false)]
+  [TestCase(104, true)]
+  public void Execute_GivenShiftedPackedLoop_ThenHeadAndTailMatchScalar(int n, bool shiftSource) {
+    var body = shiftSource ? "c%(i%) = a%(i% - 1) + b%(i%)" : "c%(i%) = a%(i%) + b%(i%)";
+    string Program(string mode) {
+      var source = Loop("$CPU 80586 MMX\n$OPTIMIZE " + mode, n: n, body: body);
+      return source.Replace($"FOR i% = 1 TO {n}\n  {body}", $"FOR i% = 2 TO {n}\n  {body}");
+    }
+
+    var vectorized = Compile(Program("SPEED"));
+    var scalar = Compile(Program("OFF"));
+    Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "the shifted loop must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase("AVX2", new byte[] { 0xC5, 0x85, 0x6F, 0x07 }, new byte[] { 0xC5, 0x86, 0x6F, 0x07 })]
+  [TestCase("AVX512", new byte[] { 0x62, 0xF1, 0x05, 0x40, 0x6F, 0x07 },
+    new byte[] { 0x62, 0xF1, 0x06, 0x40, 0x6F, 0x07 })]
+  public void Compile_GivenWidePackedLoop_ThenEmitsBothMoveVersions(string feature, byte[] aligned, byte[] unaligned) {
+    var image = Compile(Loop("$CPU 80586 " + feature + "\n$OPTIMIZE SPEED"));
+    Assert.Multiple(() => {
+      Assert.That(Count(image, aligned), Is.GreaterThan(0), "aligned load");
+      Assert.That(Count(image, unaligned), Is.GreaterThan(0), "unaligned load");
+    });
+  }
 }

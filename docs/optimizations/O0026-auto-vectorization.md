@@ -36,7 +36,9 @@ the trip count, and leaves the counter at its `FOR` end value for any later
 reader. The kernel's body is `load a[i..]` · `vec = a OP b[i..]` ·
 `store c[i..]`, stepping three pointers by the vector width. MMX/SSE2 use the
 two-operand `Pxxx` form (dest = dest OP src); AVX/AVX-512 the three-operand
-`VPxxx`. A scalar loop handles the last `n MOD lanes` elements.
+`VPxxx`. [O0139](O0139-alignment-versioning.md) guards the near spans and selects an
+aligned or unaligned kernel; compatible residues may be peeled first. A scalar
+loop handles the remaining elements after the head and complete vectors.
 
 ## Sample
 
