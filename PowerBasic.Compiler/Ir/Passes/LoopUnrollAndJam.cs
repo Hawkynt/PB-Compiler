@@ -17,11 +17,29 @@ public static class LoopUnrollAndJam {
     var addressTaken = fn.AddressTakenBlocks();
     foreach (var header in fn.Blocks.ToList())
       if (header.Parent is not null && LoopInterchange.TryMatch(fn, header) is { } nest
-          && CanJam(nest, addressTaken) && LoopInterchange.IsLegal(nest)) {
+          && CanJam(nest, addressTaken) && LoopInterchange.IsLegal(nest) && HasNoCrossAccessAlias(nest)) {
         Apply(fn, nest);
         ++changed;
       }
     return changed;
+  }
+
+  /// <summary>
+  /// Interchange legality only rejects reversed dependences. Jamming also shares an outer-invariant
+  /// load between lanes, so a write may not alias any other access of the nest at all.
+  /// </summary>
+  private static bool HasNoCrossAccessAlias(LoopInterchange.Nest nest) {
+    var accesses = nest.Accesses;
+    for (var i = 0; i < accesses.Count; ++i)
+      for (var j = i + 1; j < accesses.Count; ++j) {
+        var first = accesses[i];
+        var second = accesses[j];
+        if ((first.Writes || second.Writes)
+            && IrAliasAnalysis.Alias(first.Pointer, first.AccessType, second.Pointer, second.AccessType)
+              != IrAliasResult.NoAlias)
+          return false;
+      }
+    return true;
   }
 
   private static bool CanJam(LoopInterchange.Nest nest, HashSet<IrBasicBlock> addressTaken) {
