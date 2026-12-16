@@ -44,6 +44,15 @@ public sealed class IrValueFacts {
     return this._congruences.FactsAt(value, block).Congruence;
   }
 
+  /// <summary>
+  /// Congruence of the value as its type interprets it, valid everywhere the SSA value is defined.
+  /// Unlike <see cref="CongruenceAt"/> it keeps odd factors of signed values that cross zero.
+  /// </summary>
+  public ValueCongruence MathematicalCongruence(IrValue value) {
+    ArgumentNullException.ThrowIfNull(value);
+    return this._congruences.MathematicalFor(value);
+  }
+
   /// <summary>Pointer nullness at a program point.</summary>
   public IrNullness NullnessAt(IrValue value, IrBasicBlock block) => this._nullness.At(value, block);
 

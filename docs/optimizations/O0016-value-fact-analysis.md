@@ -6,7 +6,7 @@
 | **Stage** | IR middle end (analyses) |
 | **Source** | `Ir/Analysis/IrRangeAnalysis.cs`; `Ir/Analysis/ValueRange.cs`; `Ir/Analysis/IrKnownBitsAnalysis.cs`; `Ir/Analysis/ValueCongruence.cs`; `Ir/Analysis/ReducedIntegerFacts.cs`; `Ir/Analysis/IrCongruenceAnalysis.cs`; `Ir/Analysis/IrValueFacts.cs`; `Ir/Passes/RangeCheckElim.cs`; `Ir/Passes/KnownBitsSimplify.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `IrCongruenceAnalysisTests`, `IrValueFactsTests`, `IrKnownBitsAnalysisTests`, `KnownBitsSimplifyTests`, `RangeCheckElimTests`, `DIFF77/78/79/80/87/89/92/93/112.BAS`, `SelfDifferentialTests` |
+| **Verified by** | `IrCongruenceAnalysisTests`, `IrValueFactsTests`, `IrKnownBitsAnalysisTests`, `KnownBitsSimplifyTests`, `RangeCheckElimTests`, `RangeComparisonFoldingTests`, `DIFF77/78/79/80/87/89/92/93/112.BAS`, `SelfDifferentialTests` |
 | **Related** | [O0017](O0017-sccp.md), [O0013](O0013-promotion-lowering.md), [O0057](O0057-storage-narrowing.md) |
 | **Split into** | [O0217](O0217-bounds-check-elimination.md), [O0218](O0218-range-comparison-folding.md), [O0219](O0219-overflow-check-elimination.md), [O0220](O0220-divide-guard-elimination.md), [O0221](O0221-operation-narrowing.md), [O0222](O0222-identity-operation-removal.md), [O0223](O0223-constant-result-folding.md), [O0224](O0224-bounded-multiply-off-fpu.md) |
 
@@ -37,6 +37,14 @@ or joins both possibilities. Phis and selects join their inputs. Unsupported
 operations, unknown loads and incomplete fixed points must conservatively
 return unknown. Integer widths above 64 remain outside the known-bit and
 congruence domains.
+
+**Must:** keep, beside the pattern congruence, the congruence of the value as
+its type interprets it (signed or unsigned), retaining odd factors only where
+operand ranges prove that addition, subtraction or multiplication cannot wrap.
+Pattern space cannot express a signed set that crosses zero (`(x AND 7) * -10`
+is `{0} ∪ {2^16 - 10k}`); once a value is known to stay on one side of zero,
+its mathematical congruence translates back into the pattern congruence and
+joins the reduction ([O0218](O0218-range-comparison-folding.md)).
 
 **Must:** reduce the domains together: interval bounds and known bits constrain
 the pattern hull; congruences tighten its endpoints; a singleton becomes exact
