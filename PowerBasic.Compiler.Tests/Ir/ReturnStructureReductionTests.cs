@@ -9,7 +9,7 @@ public sealed class ReturnStructureReductionTests {
 
   [Test]
   public void GivenOnlyFirstResultFieldIsRead_WhenRun_ThenSecondFieldStoreIsRemoved() {
-    var module = new IrModule("retstruct");
+    var module = new IrModule("retstruct") { OwnsProcedureAbi = true };
     var callee = AddSretFunction(module, "Make", out var sret);
     var cb = new IrBuilder(callee.CreateBlock("entry"));
     var firstStore = cb.Store(IrBuilder.ConstI32(10), sret);
@@ -29,7 +29,7 @@ public sealed class ReturnStructureReductionTests {
 
   [Test]
   public void GivenDifferentCallersReadDifferentFields_WhenRun_ThenTheUnionIsRetained() {
-    var module = new IrModule("retstruct");
+    var module = new IrModule("retstruct") { OwnsProcedureAbi = true };
     var callee = AddSretFunction(module, "Make", out var sret);
     var cb = new IrBuilder(callee.CreateBlock("entry"));
     var firstStore = cb.Store(IrBuilder.ConstI32(10), sret);
@@ -50,7 +50,7 @@ public sealed class ReturnStructureReductionTests {
 
   [Test]
   public void GivenResultBufferEscapesToAnotherCall_WhenRun_ThenCandidateIsRejected() {
-    var module = new IrModule("retstruct");
+    var module = new IrModule("retstruct") { OwnsProcedureAbi = true };
     var callee = AddSretFunction(module, "Make", out var sret);
     var cb = new IrBuilder(callee.CreateBlock("entry"));
     cb.Store(IrBuilder.ConstI32(10), sret);
@@ -73,7 +73,7 @@ public sealed class ReturnStructureReductionTests {
 
   [Test]
   public void GivenUnusedFieldComputationHasACall_WhenRunAndDce_ThenCallSurvives() {
-    var module = new IrModule("retstruct");
+    var module = new IrModule("retstruct") { OwnsProcedureAbi = true };
     var callee = AddSretFunction(module, "Make", out var sret);
     var effect = module.AddFunction(new IrFunction("Effect", IrType.I32));
     var cb = new IrBuilder(callee.CreateBlock("entry"));
@@ -96,7 +96,7 @@ public sealed class ReturnStructureReductionTests {
 
   [Test]
   public void GivenUnusedFieldComputationIsPure_WhenRunAndDce_ThenProducerChainDies() {
-    var module = new IrModule("retstruct");
+    var module = new IrModule("retstruct") { OwnsProcedureAbi = true };
     var callee = AddSretFunction(module, "Make", out var sret);
     var cb = new IrBuilder(callee.CreateBlock("entry"));
     cb.Store(IrBuilder.ConstI32(10), sret);
@@ -117,7 +117,7 @@ public sealed class ReturnStructureReductionTests {
 
   [Test]
   public void GivenCalleeReadsAFieldItWrites_WhenRun_ThenThatFieldStoreIsRetained() {
-    var module = new IrModule("retstruct");
+    var module = new IrModule("retstruct") { OwnsProcedureAbi = true };
     var callee = AddSretFunction(module, "Make", out var sret);
     var effectArg = new IrArgument(IrType.I32, 0, "value");
     var effect = module.AddFunction(new IrFunction("Observe", IrType.Void, [effectArg]));
@@ -140,7 +140,7 @@ public sealed class ReturnStructureReductionTests {
 
   [Test]
   public void GivenDynamicResultOffset_WhenRun_ThenCandidateIsRejected() {
-    var module = new IrModule("retstruct");
+    var module = new IrModule("retstruct") { OwnsProcedureAbi = true };
     var index = new IrArgument(IrType.I32, 0, "offset");
     var sret = new IrArgument(IrType.Ptr, 1, "$sret");
     var callee = module.AddFunction(new IrFunction("Make", IrType.Void, [index, sret]));
@@ -167,7 +167,7 @@ public sealed class ReturnStructureReductionTests {
 
   [Test]
   public void AnalysisAwareRun_PreservesGraphFactsButInvalidatesFunctionSummaries() {
-    var module = new IrModule("retstruct");
+    var module = new IrModule("retstruct") { OwnsProcedureAbi = true };
     var callee = AddSretFunction(module, "Make", out var sret);
     var cb = new IrBuilder(callee.CreateBlock("entry"));
     cb.Store(IrBuilder.ConstI32(10), sret);
@@ -196,7 +196,7 @@ public sealed class ReturnStructureReductionTests {
 
   [Test]
   public void GivenStandardPipeline_WhenRunOnModule_ThenReturnReductionIsApplied() {
-    var module = new IrModule("retstruct");
+    var module = new IrModule("retstruct") { OwnsProcedureAbi = true };
     var callee = AddSretFunction(module, "Make", out var sret);
     var cb = new IrBuilder(callee.CreateBlock("entry"));
     cb.Store(IrBuilder.ConstI32(10), sret);
@@ -212,6 +212,20 @@ public sealed class ReturnStructureReductionTests {
       Assert.That(secondStore.Parent, Is.Null, "O0281 is part of the standard whole-module pipeline");
       Assert.That(IrVerifier.Verify(module), Is.Empty);
     });
+  }
+
+  [Test]
+  public void GivenUnknownExternalCallers_WhenRun_ThenEveryResultStoreSurvives() {
+    var module = new IrModule("open");
+    var callee = AddSretFunction(module, "Make", out var sret);
+    var cb = new IrBuilder(callee.CreateBlock("entry"));
+    cb.Store(IrBuilder.ConstI32(10), sret);
+    var second = cb.Store(IrBuilder.ConstI32(20), cb.Gep(sret, IrBuilder.ConstI32(4)));
+    cb.Ret();
+    AddCaller(module, "caller", callee, 8, 0);
+
+    Assert.That(ReturnStructureReduction.Run(module), Is.Zero);
+    Assert.That(second.Parent, Is.Not.Null);
   }
 
   private static IrFunction AddSretFunction(IrModule module, string name, out IrArgument sret) {
