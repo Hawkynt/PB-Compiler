@@ -56,7 +56,7 @@ public sealed partial class CodeGenerator {
     var mnemonic = instruction.Mnemonic;
     var text = instruction.Operands.ToUpperInvariant();
 
-    if (mnemonic == "BSWAP")
+    if (mnemonic is "BSWAP" or "XADD" or "CMPXCHG")
       return RuntimeCpuFeatures.I486;
     if (mnemonic.StartsWith("CMOV", StringComparison.Ordinal))
       return RuntimeCpuFeatures.P6;
