@@ -123,6 +123,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzedWhen(optimizeForSpeed && !optimizeForSize, "distribution", (fn, _) => Conservative(() => LoopDistribution.Run(fn)))
     .AddAnalyzed("licm", Licm.Run)
     .AddAnalyzed("bounds-motion", BoundsCheckMotion.Run)
+    .AddAnalyzed("loop-dse", LoopDeadStoreElimination.Run)
     .AddAnalyzed("reciprocal-reuse", (fn, analyses) => ReciprocalSequenceReuse.Run(fn, arithmeticCostModel, analyses))
     .AddAnalyzed("unswitch", (fn, _) => Conservative(() => LoopUnswitch.Run(fn)))
     .AddAnalyzed("loopversion", (fn, analyses) => {
