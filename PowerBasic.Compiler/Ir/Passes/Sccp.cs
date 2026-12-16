@@ -22,7 +22,7 @@ public static class Sccp {
     public static Lat Constant(IrConstant c) => new(State.Const, c);
   }
 
-  /// <summary>Runs SCCP on the function in place; returns the number of values proven constant.</summary>
+  /// <summary>Runs SCCP on the function in place; returns the number of values proven constant plus folded branches and removed blocks.</summary>
   public static int Run(IrFunction fn) => fn.Entry is null ? 0 : new Solver(fn).Solve();
 
   private sealed class Solver(IrFunction fn) {
@@ -200,6 +200,9 @@ public static class Sccp {
         var dropped = IsTrue(c.Const!) ? cb.IfFalse : cb.IfTrue;
         cb.EraseFromParent();
         block.Append(new IrBr(taken));
+        // A condition that already was a literal proves no new value, but the rewrite still changes
+        // the IR; reporting it keeps cached memory/value analyses from outliving the dropped blocks.
+        ++proven;
 
         // The untaken edge is gone even when its target survives on another path - a loop guard that
         // skips straight to the exit the latch also reaches is exactly that shape. RemoveUnreachable
@@ -212,11 +215,11 @@ public static class Sccp {
       }
 
       // 3) delete blocks that can no longer be reached
-      this.RemoveUnreachable();
+      proven += this.RemoveUnreachable();
       return proven;
     }
 
-    private void RemoveUnreachable() {
+    private int RemoveUnreachable() {
       var reachable = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
       var stack = new Stack<IrBasicBlock>();
       stack.Push(fn.Entry!);
@@ -243,6 +246,7 @@ public static class Sccp {
           inst.EraseFromParent();
         fn.RemoveBlock(block);
       }
+      return dead.Count;
     }
 
     private static IrConstant Clone(IrConstant c) => c switch {

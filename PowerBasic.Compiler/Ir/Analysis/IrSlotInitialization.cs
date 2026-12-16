@@ -29,6 +29,8 @@ public static class IrSlotInitialization {
     if (function.HasErrorHandler || function.HasInlineAsm || function.Entry is null)
       return allocas.ToHashSet();
 
+    // O0068 proved coverage before SSA promotion and loop rewriting obscured the fill.
+    allocas.RemoveAll(alloca => alloca.HasUnobservableZeroStart);
     var tracked = allocas.Select((alloca, index) => (alloca, index)).ToDictionary(p => p.alloca, p => p.index);
     var blocks = function.Blocks.ToList();
     // written-at-entry per block: the entry starts with nothing written; every other block starts
