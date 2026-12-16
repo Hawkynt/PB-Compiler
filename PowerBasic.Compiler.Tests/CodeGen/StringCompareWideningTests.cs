@@ -13,10 +13,7 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 /// can run <c>REPE CMPSW</c> over <c>length &gt;&gt; 1</c> words and finish an odd length with the one
 /// trailing byte - half the iterations.
 ///
-/// Only EQUALITY may be widened. <c>CMPSW</c> compares little-endian 16-bit values, so on a mismatch
-/// the sign of the result says which word is larger as a number, which is not which string sorts
-/// first: "ba" is the word 0x6162 and "ab" is 0x6261, ordering them backwards. The <c>&lt;</c> and
-/// <c>&gt;</c> forms keep the byte compare, and the assertion below holds them there.
+/// Ordering may also scan whole words, but must resolve a differing word byte by byte.
 ///
 /// The risk the widening introduces is entirely at the odd/even boundary, so the data below is chosen
 /// to sit on it: length 1 (no whole word, the tail byte is the whole comparison), length 3 differing
@@ -44,12 +41,15 @@ public sealed class StringCompareWideningTests {
     END
     """;
 
-  private static byte[] Compile(string source, bool optimize) {
+  private static byte[] Compile(string source, bool optimize) => Compile(source, optimize, out _);
+
+  private static byte[] Compile(string source, bool optimize, out CodeGenerator.ListingInfo listing) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    listing = generator.DescribeImage();
     return image;
   }
 
@@ -102,23 +102,63 @@ public sealed class StringCompareWideningTests {
     Assert.That(found, Is.True, "expected SHR CX,1 / JZ / REPE CMPSW - the widened equal-length scan");
   }
 
-  /// <summary>
-  /// Ordering keeps the byte compare. A word compare would sort "ba" before "ab", because as
-  /// little-endian words they are 0x6162 and 0x6261 - the widening is sound only for equality, and
-  /// this pins that it was not applied where it is unsound.
-  /// </summary>
+  private const string OrderingProgram = """
+    DIM a AS STRING, b AS STRING
+    DIM i AS INTEGER
+    FOR i = 1 TO 12
+      READ a
+      READ b
+      IF a < b THEN PRINT "L"; ELSE PRINT "-";
+      IF a > b THEN PRINT "G"; ELSE PRINT "-";
+      IF a = b THEN PRINT "E"; ELSE PRINT "-";
+    NEXT i
+    a = CHR$(255) + "a"
+    b = CHR$(1) + "z"
+    IF a > b THEN PRINT "G"; ELSE PRINT "-";
+    PRINT
+    DATA "","", "","x", "x","", "a","b"
+    DATA "ab","ba", "ba","ab", "ab","ac", "abc","abd"
+    DATA "ab","abc", "abc","ab", "abcdef","abcdef", "abcdef","abcdex"
+    END
+    """;
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void StringOrdering_GivenPrefixAndMismatchBoundaries_ThenLexicographic(bool optimize) =>
+    Assert.That(Cpu8086.Run(Compile(OrderingProgram, optimize)).Output.Trim(),
+      Is.EqualTo("--EL---G-L--L---G-L--L--L---G---EL--G"));
+
   [Test]
-  public void StringOrdering_WhenOptimized_ThenStillCorrectAndByteWise() =>
-    Assert.That(Cpu8086.Run(Compile("""
-      DIM a AS STRING, b AS STRING
-      DIM i AS INTEGER
-      FOR i = 1 TO 4
-        READ a
-        READ b
-        IF a < b THEN PRINT "T"; ELSE PRINT "F";
-      NEXT i
-      PRINT
-      DATA "ab","ba", "ba","ab", "abc","abd", "abd","abc"
-      END
-      """, optimize: true)).Output.Trim(), Is.EqualTo("TFTF"));
+  public void StringOrdering_WhenOptimized_ThenCallsSeparateWideEntry() {
+    var image = Compile(OrderingProgram, true, out var optimized);
+    Assert.That(optimized.RuntimeLabels.Select(symbol => symbol.Name), Does.Contain("rt_strcmpwide"));
+    Assert.That(image.AsSpan().IndexOf(new byte[] { 0xF3, 0xA7 }), Is.GreaterThanOrEqualTo(0));
+    Compile(OrderingProgram, false, out var faithful);
+    Assert.That(faithful.RuntimeLabels.Select(symbol => symbol.Name), Does.Not.Contain("rt_strcmpwide"));
+    Assert.That(faithful.RuntimeLabels.Select(symbol => symbol.Name), Does.Contain("rt_strcmp"));
+  }
+
+  private const string DwordProgram = """
+    $CPU 80386
+    DIM a AS STRING, b AS STRING
+    DIM i AS INTEGER
+    FOR i = 1 TO 12
+      READ a
+      READ b
+      IF a = b THEN PRINT "T"; ELSE PRINT "F";
+    NEXT i
+    PRINT
+    DATA "","", "a","b", "ab","ab", "abc","abd"
+    DATA "abcd","abcd", "abcd","xbcd", "abcd","abcx", "abcde","abcdx"
+    DATA "abcdef","abcdex", "abcdefg","abcdefx", "abcdefgh","abcdefgh", "abcd","abcde"
+    END
+    """;
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void StringEquality_GivenDwordAndTailBoundaries_ThenEachComparisonIsRight(bool optimize) {
+    var image = Compile(DwordProgram, optimize);
+    Assert.That(Cpu8086.Run(image).Output.Trim(), Is.EqualTo("TFTFTFFFFFTF"));
+    Assert.That(image.AsSpan().IndexOf(new byte[] { 0xF3, 0x66, 0xA7 }) >= 0, Is.EqualTo(optimize));
+  }
 }

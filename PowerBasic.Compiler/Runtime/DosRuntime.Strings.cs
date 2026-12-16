@@ -818,6 +818,18 @@ public sealed partial class DosRuntime {
 
   private void EmitStrCmp(Assembler asm) {
     this.StrCmp = asm.MarkLabel("rt_strcmp");
+    this.EmitStrCmpBody(asm, wide: false);
+  }
+
+  private void EmitStrCmpWide(Assembler asm) {
+    // Do not add even dead bytes to the faithful runtime's fixed layout.
+    if (!this.EnableTargetOptimizations)
+      return;
+    asm.MarkLabel("rt_strcmpwide");
+    this.EmitStrCmpBody(asm, wide: true);
+  }
+
+  private void EmitStrCmpBody(Assembler asm, bool wide) {
     var minOk = asm.DefineLabel();
     var prefix = asm.DefineLabel();
     var diff = asm.DefineLabel();
@@ -852,10 +864,14 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.DS);
     asm.Mov(Reg.BX, Reg.ES);
     asm.Mov(Reg.DS, Reg.BX);
-    asm.Repe();
-    asm.Cmpsb();
-    asm.Pop(Reg.DS);
-    asm.Jne(diff);
+    if (wide)
+      EmitWideOrderingScan(asm, prefix, diff);
+    else {
+      asm.Repe();
+      asm.Cmpsb();
+      asm.Pop(Reg.DS);
+      asm.Jne(diff);
+    }
     asm.MarkLabel(prefix);
     asm.Cmp(Reg.AX, Reg.DX);
     asm.Je(equal);
@@ -885,6 +901,40 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.CX);
     asm.Pop(Reg.BX);
     asm.Ret();
+  }
+
+  /// <summary>Compare the common prefix in words, but derive ordering from unsigned bytes.</summary>
+  private static void EmitWideOrderingScan(Assembler asm, Label prefix, Label diff) {
+    var tail = asm.DefineLabel();
+    var mismatch = asm.DefineLabel();
+    var prefixPop = asm.DefineLabel();
+    var diffPop = asm.DefineLabel();
+
+    asm.Mov(Reg.BX, Reg.CX);                        // preserve the common length's parity
+    asm.Shr(Reg.CX, 1);
+    asm.Jz(tail);
+    asm.Repe();
+    asm.Cmpsw();
+    asm.Jne(mismatch);
+    asm.MarkLabel(tail);
+    asm.Test(Reg.BL, (Imm)1);
+    asm.Jz(prefixPop);
+    asm.Cmpsb();
+    asm.Jne(diffPop);
+    asm.MarkLabel(prefixPop);
+    asm.Pop(Reg.DS);
+    asm.Jmp(prefix);
+
+    asm.MarkLabel(mismatch);
+    // CMPSW orders little-endian words, not strings. Rewind to the first differing word.
+    asm.Sub(Reg.SI, 2);
+    asm.Sub(Reg.DI, 2);
+    asm.Cmpsb();
+    asm.Jne(diffPop);
+    asm.Cmpsb();
+    asm.MarkLabel(diffPop);
+    asm.Pop(Reg.DS);                                // preserve the byte comparison's flags
+    asm.Jmp(diff);
   }
 
   /// <summary>
@@ -924,24 +974,33 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.DS);
     asm.Mov(Reg.BX, Reg.ES);
     asm.Mov(Reg.DS, Reg.BX);
-    // O0298: the lengths are known equal here, so the content compare runs a WORD at a time and
-    // finishes an odd length with the one trailing byte - half the REPE iterations of a CMPSB scan.
-    // Only equality may be widened: CMPSW compares little-endian 16-bit values, so on a mismatch its
-    // sign says which WORD is larger numerically, which is not which string sorts first. The
-    // ordering forms therefore keep the byte compare (see the page's "Still planned").
-    // Exactly `length` bytes are touched - (length >> 1) words plus the odd byte - so a string
-    // ending at the last byte of the heap is never read past.
+    // With equal lengths a differing word/dword decides inequality regardless of byte order.
+    // The operand-size override leaves SI, DI and CX at 16 bits; only the comparison widens.
     var tail = asm.DefineLabel();
     var finish = asm.DefineLabel();
-    asm.Shr(Reg.CX, 1);
-    asm.Jz(tail);                                   // length 1: no whole word to compare
-    asm.Repe();
-    asm.Cmpsw();
-    asm.Jne(finish);                                // mismatching word -> unequal, ZF already clear
-    asm.MarkLabel(tail);
-    asm.Test(Reg.AL, (Imm)1);                       // odd length? (AX still holds it)
-    asm.Jz(finish);                                 // even -> ZF set -> equal
-    asm.Cmpsb();                                    // the trailing byte decides
+    if (this.Use32BitFastPath) {
+      asm.Shr(Reg.CX, 2);
+      asm.Jz(tail);
+      asm.Repe();
+      asm.Cmpsd();
+      asm.Jne(finish);
+      asm.MarkLabel(tail);
+      asm.Mov(Reg.CX, Reg.AX);
+      asm.And(Reg.CX, (Imm)3);
+      asm.Jz(finish);
+      asm.Repe();
+      asm.Cmpsb();
+    } else {
+      asm.Shr(Reg.CX, 1);
+      asm.Jz(tail);                                 // length 1: no whole word to compare
+      asm.Repe();
+      asm.Cmpsw();
+      asm.Jne(finish);                              // mismatching word -> unequal, ZF already clear
+      asm.MarkLabel(tail);
+      asm.Test(Reg.AL, (Imm)1);                     // odd length? (AX still holds it)
+      asm.Jz(finish);                               // even -> ZF set -> equal
+      asm.Cmpsb();                                  // the trailing byte decides
+    }
     asm.MarkLabel(finish);
     asm.Pop(Reg.DS);                                // POP does not disturb ZF
     asm.Jne(unequal);
