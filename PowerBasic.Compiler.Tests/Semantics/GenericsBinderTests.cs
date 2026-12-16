@@ -121,11 +121,11 @@ public sealed class GenericsBinderTests {
     Assert.That(model.Procedures.ContainsKey("Identity@Long"), Is.True);
   }
 
-  [TestCase("TYPE Box OF T AS NUMERIC\n  V AS T\nEND TYPE\nDIM b AS Box OF STRING\n")]
-  [TestCase("SUB Check OF T AS NUMERIC (a AS T)\nEND SUB\nDIM s$\nCheck(s$)\n")]
-  [TestCase("SUB Check OF T AS NUMERIC (a AS T)\nEND SUB\nDIM s$\nCheck OF STRING(s$)\n")]
+  [TestCase("TYPE Box OF T AS NUMERIC\n  V AS T\nEND TYPE\nDIM b AS Box OF STRING\n", "constraint NUMERIC")]
+  [TestCase("SUB Check OF T AS NUMERIC (a AS T)\nEND SUB\nDIM s$\nCheck(s$)\n", "constraint NUMERIC")]
+  [TestCase("SUB Check OF T AS NUMERIC (a AS T)\nEND SUB\nDIM s$\nCheck OF STRING(s$)\n", "constraint NUMERIC")]
   [TestCase("TYPE Node OF T\n  NextNode AS Node OF T\nEND TYPE\nDIM n AS Node OF LONG\n", "recursive TYPE")]
-  public void Bind_GivenInvalidInstantiation_WhenBound_ThenDiagnostic(string source, string diagnostic = "constraint NUMERIC") {
+  public void Bind_GivenInvalidInstantiation_WhenBound_ThenDiagnostic(string source, string diagnostic) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors.Any(e => e.Message.Contains(diagnostic)), Is.True);
@@ -140,7 +140,7 @@ public sealed class GenericsBinderTests {
 
   [Test]
   public void Bind_GivenRecursiveGenericPointer_WhenInstantiated_ThenFiniteLayout() {
-    var model = Bind("TYPE Node OF T\n  V AS T\n  Link AS Node OF (T) PTR\nEND TYPE\n" +
+    var model = Bind("TYPE Node OF T\n  V AS T\n  Link AS Node OF T PTR\nEND TYPE\n" +
       "DIM n AS Node OF LONG\n");
     var node = model.Udts["Node@Long"];
     Assert.That(node.FindField("Link")!.Type, Is.InstanceOf<PointerType>());

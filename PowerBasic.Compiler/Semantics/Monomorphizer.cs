@@ -29,8 +29,13 @@ internal static class Monomorphizer {
   public static object? SubstituteClone(object? node, IReadOnlyDictionary<string, TypeName> map) => Clone(node, map);
 
   private static string MangleArg(TypeName a) {
-    var core = a.IsGenericUse ? Mangle(a) : a.IsUserDefined ? a.UserTypeName! : a.Builtin.ToString();
-    return a.IsPointer ? MangleArg(a.PointerTarget!) + "Ptr" : core;
+    if (a.IsNullable)
+      return "$N" + MangleArg(a with { IsNullable = false }) + "$E";
+    if (a.IsPointer)
+      return "$P" + MangleArg(a.PointerTarget!) + "$E";
+    if (a.IsGenericUse)
+      return "$G" + Mangle(a) + "$E";
+    return a.IsUserDefined ? a.UserTypeName! : a.Builtin.ToString();
   }
 
   /// <summary>
@@ -69,7 +74,7 @@ internal static class Monomorphizer {
       var map = new Dictionary<string, TypeName>(StringComparer.OrdinalIgnoreCase);
       for (var i = 0; i < template.TypeParameters.Count; ++i)
         map[template.TypeParameters[i]] = use.TypeArguments[i];
-      var instance = ((TypeDecl)Clone(template, map)!) with { Name = mangled, TypeParameters = [] };
+      var instance = ((TypeDecl)Clone(template, map)!) with { Name = mangled, TypeParameters = [], TypeConstraints = [] };
       concrete[mangled] = instance;
       instanceArgs[mangled] = (use.UserTypeName!, use.TypeArguments!);   // remember origin for nested inference
       foreach (var inner in GenericUses([instance], templates))   // transitive instantiations
@@ -80,10 +85,21 @@ internal static class Monomorphizer {
     // scanned before any DIM / executable statement that uses them, but after the user TYPEs they may
     // reference. Dependency order (an instantiation discovered from another's body comes later) is
     // reversed so a referenced instantiation is defined before the one that needs it.
-    var instances = concrete.Values.Reverse().ToList();
+    var instances = new List<TypeDecl>();
+    var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    void Visit(TypeDecl instance) {
+      if (!visited.Add(instance.Name))
+        return;
+      foreach (var dependency in GenericUses([instance], templates))
+        if (concrete.TryGetValue(Mangle(dependency), out var target))
+          Visit(target);
+      instances.Add(instance);
+    }
+    foreach (var instance in concrete.Values)
+      Visit(instance);
     var insertAt = 0;
     for (var i = 0; i < rest.Count; ++i)
-      if (rest[i] is TypeDecl or UnionDecl or EnumDecl or DefTypeStmt)
+      if (rest[i] is TypeDecl or UnionDecl or EnumDecl or TypeAliasDecl or DefTypeStmt)
         insertAt = i + 1;
     var result = new List<Statement>(rest);
     result.InsertRange(insertAt, instances);

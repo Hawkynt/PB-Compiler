@@ -143,6 +143,7 @@ public sealed record UdtField(string Name, PbType Type, int Offset, int ElementC
 /// <c>AT</c> offsets with gaps or overlap size correctly).
 /// </summary>
 public sealed record UdtType(string Name, IReadOnlyList<UdtField> Fields, bool IsUnion, int ExplicitTotalSize = 0) : PbType {
+  public int ExplicitTotalSize { get; internal set; } = ExplicitTotalSize;
   public override int Size => this.ExplicitTotalSize > 0 ? this.ExplicitTotalSize
     : this.Fields.Count == 0 ? 0
     : this.IsUnion ? this.Fields.Max(f => f.TotalSize)
