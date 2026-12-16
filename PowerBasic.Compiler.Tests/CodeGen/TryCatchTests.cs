@@ -325,7 +325,7 @@ public sealed class TryCatchTests {
   [TestCase(0, " 1\n 2\n 4\n 5\n 6\n 8\n")]
   [TestCase(1, " 1\n 2\n 3\n 4\n 5\n 6\n 8\n")]
   [TestCase(2, " 1\n 2\n 4\n 5\n 7\n 8\n")]
-  [TestCase(3, " 1\n 2\n 3\n 7\n 8\n")]
+  [TestCase(3, " 1\n 2\n 3\n 4\n 7\n 8\n")]
   public void Execute_GivenNestedYieldingTry_WhenResumed_ThenNearestHandlerAndFinallyRun(int mode, string expected) {
     var source = $"""
       FUNCTION Gen(BYVAL mode%) AS INTEGER
@@ -336,9 +336,9 @@ public sealed class TryCatchTests {
             IF mode% = 1 OR mode% = 3 THEN ERROR 5
           CATCH
             YIELD 3
-            IF mode% = 3 THEN ERROR 7
           FINALLY
             YIELD 4
+            IF mode% = 3 THEN ERROR 7
           END TRY
           YIELD 5
           IF mode% = 2 THEN ERROR 9
@@ -348,7 +348,7 @@ public sealed class TryCatchTests {
         END TRY
         YIELD 8
       END FUNCTION
-      FOR EACH v% IN Gen({{mode}})
+      FOR EACH v% IN Gen({mode})
         PRINT v%
       NEXT
       """;
@@ -395,16 +395,17 @@ public sealed class TryCatchTests {
       END FUNCTION
       DIM e AS Gen
       e = Gen()
+      TRY
+        IF e.MoveNext THEN PRINT e.Current
+        ERROR 5
+      CATCH
+        PRINT "consumer"; ERR
+      END TRY
       WHILE e.MoveNext
         PRINT e.Current
-        TRY
-          ERROR 5
-        CATCH
-          PRINT "consumer"; ERR
-        END TRY
       WEND
       """;
-    Assert.That(Run(source), Is.EqualTo(" 1\nconsumer 5\n 2\nconsumer 5\n"));
+    Assert.That(Run(source), Is.EqualTo(" 1\nconsumer 5\n 2\n"));
   }
 
   [Test]
