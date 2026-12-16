@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ✅ Implemented — closed-caller hidden-result-buffer reduction for PB36 records and tuples; multi-register returns remain O0282 |
+| **Status** | ✅ Implemented — closed-caller hidden-result-buffer reduction for PB36 records and tuples; small multi-register results are handled by O0282 |
 | **Stage** | Whole-program |
 | **Source** | `Ir/Passes/ReturnStructureReduction.cs`, `Ir/IrLowering.cs`, `CodeGen/CodeGenerator.Backend.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/ReturnStructureReductionTests.cs`, `ReturnStructureReductionPipelineTests.cs`, `ReturnStructureReductionSourceTests.cs` |
@@ -17,7 +17,7 @@ structure-return buffer. When callers only ever read one or two fields, stores
 to the remaining regions are unnecessary. Once those stores disappear, ordinary
 DCE can also remove the pure computations that existed only to produce them.
 
-Returning the surviving fields in registers is deliberately separate. That
+Returning the surviving fields in registers is deliberately separate and implemented for small hidden-buffer producers with every transported word written on every returning path. That
 changes the internal ABI and belongs to [O0282](O0282-internal-calling-convention.md).
 O0281 keeps the existing `$sret` convention intact and reduces the work done
 behind it.
@@ -107,6 +107,8 @@ only the unobserved store disappears. Given both fields are observed, an escaped
 buffer or a module without closed caller ownership, then required stores remain.
 Given a program in either optimizer mode, then its printed output is identical
 and matches the expected result.
+
+Multi-register return of surviving word/LONG regions is performed separately by [O0282](O0282-internal-calling-convention.md) for proven small producers with all-path initialization.
 
 ## Reference model
 

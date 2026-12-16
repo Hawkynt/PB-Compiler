@@ -156,8 +156,9 @@ public sealed partial class CodeGenerator {
     // a FUNCTION with no resolved return type is refused along with the rest, exactly as the pattern
     // this replaced did - `null is not ScalarType{...}` was true, and the shape has no ABI either way
     // A bound structure return is a void machine return; its trailing BYREF parameter carries the result.
-    if (proc.IsFunction && !(proc.HasSretParam && proc.ReturnType is UdtType) && (proc.ReturnType is not { } returnType
-        || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)))
+    if (proc.IsFunction && (proc.ReturnType is not { } returnType
+        || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)
+          && !(proc.HasSretParam && !proc.IsExternal && proc.CallConv == CallConvention.Basic)))
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
     foreach (var parameter in proc.Parameters) {
@@ -565,7 +566,8 @@ public sealed partial class CodeGenerator {
     if (this._backendModule is null || this._backendProcs is null)
       return true;
     if (!model.ProcedureList.Any(proc => !proc.IsExternal && proc.Body is not null
-        && this._backendModule.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { IsDeclaration: false, SignatureRewritten: true }))
+        && this._backendModule.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { IsDeclaration: false } function
+        && (function.SignatureRewritten || function.PrivateReturnCondition is not null)))
       return true;
     return this._backendMain is not null
       && model.ProcedureList.All(proc => proc.IsExternal || proc.Body is null

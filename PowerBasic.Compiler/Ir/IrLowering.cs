@@ -355,10 +355,12 @@ public sealed partial class IrLowering {
       return false;
     var ret = IrType.Void;
     var returnsClosure = false;
-    if (proc.IsFunction) {
-      if (proc.HasSretParam && proc.ReturnType is UdtType)
-        ret = IrType.Void;                             // the binder supplied the trailing BYREF result buffer
-      else if (proc.ReturnType is StringType)
+    // The binder already appends the BYREF result buffer and aliases the function name to it.
+    // Only the internal BASIC hidden-buffer ABI is modelled here; it returns no scalar value.
+    if (proc.HasSretParam && (proc.IsExternal || proc.CallConv != CallConvention.Basic))
+      return false;
+    if (proc.IsFunction && !proc.HasSretParam) {
+      if (proc.ReturnType is StringType)
         ret = IrType.Ptr;                              // a string result IS its runtime handle
       // A DELEGATE result is eight bytes, which the type lattice has no shape for. What crosses the IR
       // is the ADDRESS of the closure the body built; where the bytes go is an ABI fact, recorded on
