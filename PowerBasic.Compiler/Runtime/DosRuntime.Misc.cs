@@ -45,10 +45,18 @@ public sealed partial class DosRuntime {
     for (var i = 0; i < (enhanced ? scanCodes.Length : 14); ++i) {
       var next = asm.DefineLabel();
       asm.Cmp(Reg.AX, scanCodes[i] << 8);
-      if (enhanced && i is >= 10 and <= 13) {
+      if (enhanced && (i < 10 || i >= 14)) {
+        // BIOS translates modified function keys to distinct scan/character words.
         var match = asm.DefineLabel();
         asm.Je(match);
-        asm.Cmp(Reg.AX, (scanCodes[i] << 8) | 0xE0);
+        var shifted = i < 10 ? 0x54 + i : 0x87 + i - 14;
+        var controlled = i < 10 ? 0x5E + i : 0x89 + i - 14;
+        var alternate = i < 10 ? 0x68 + i : 0x8B + i - 14;
+        asm.Cmp(Reg.AX, shifted << 8);
+        asm.Je(match);
+        asm.Cmp(Reg.AX, controlled << 8);
+        asm.Je(match);
+        asm.Cmp(Reg.AX, alternate << 8);
         asm.Jne(next);
         asm.MarkLabel(match);
       } else
