@@ -133,6 +133,187 @@ public sealed class IrRangeAnalysis {
   }
 
   /// <summary>
+  /// Decide a guard in one incoming context of an acyclic single-entry forward region. Unlike the
+  /// global phi transfer, this query keeps all phi operands correlated by the same incoming edge.
+  /// The caller owns CFG legality and the region budget; the query itself bounds expression work.
+  /// </summary>
+  internal bool? DecideOnPath(IrCmp cmp, IReadOnlyList<IrBasicBlock> region, IrBasicBlock predecessor) {
+    var type = cmp.Lhs.Type;
+    if (!type.IsInteger || type.Bits is <= 1 or >= 64 || !type.Equals(cmp.Rhs.Type))
+      return null;
+    if (!type.Signed && cmp.Pred is IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge)
+      return null;
+    var state = new IncomingPathState(this, region, predecessor);
+    var left = state.Range(cmp.Lhs);
+    var right = state.Range(cmp.Rhs);
+    return state.HasPhi && !state.IsExhausted && CanCompare(cmp.Pred, cmp.Lhs.Type, cmp.Rhs.Type, left, right)
+      ? DecideFrom(cmp.Pred, left, right) : null;
+  }
+
+  /// <summary>
+  /// Decide a comparison without cloning when every bounded predecessor context agrees. A cut at
+  /// a loop/back edge or the depth budget uses the existing widened state at that boundary, never
+  /// a guessed iteration. Context overflow abandons the proof rather than dropping a feasible path.
+  /// </summary>
+  internal bool? DecideAcrossPaths(IrCmp cmp, IrBasicBlock block) {
+    if (!this._dom.IsReachable(block) || !DependsOnPhi(cmp))
+      return null;
+
+    const int maxContexts = 4;
+    const int maxDepth = 16;
+    var suffix = new List<IrBasicBlock>(maxDepth);
+    var contexts = 0;
+    bool? agreed = null;
+    return Visit(block) ? agreed : null;
+
+    bool Visit(IrBasicBlock current) {
+      var predecessors = current.Predecessors.Take(maxContexts + 1).ToList();
+      if (predecessors.Count > maxContexts)
+        return false;
+      if (suffix.Count == maxDepth || predecessors.Count == 0
+          || predecessors.Any(pred => !this._dom.IsForwardEdge(pred, current))) {
+        if (++contexts > maxContexts || suffix.Count == 0)
+          return false;
+        // The boundary itself is excluded: its phis use the ordinary widened global solution.
+        var region = suffix.AsEnumerable().Reverse().ToArray();
+        if (this.DecideOnPath(cmp, region, current) is not { } decision
+            || (agreed is { } previous && previous != decision))
+          return false;
+        agreed = decision;
+        return true;
+      }
+
+      suffix.Add(current);
+      foreach (var pred in predecessors)
+        if (!Visit(pred)) {
+          suffix.RemoveAt(suffix.Count - 1);
+          return false;
+        }
+      suffix.RemoveAt(suffix.Count - 1);
+      return true;
+    }
+  }
+
+  /// <summary>Cheap eligibility check: do not enumerate CFG contexts for unrelated comparisons.</summary>
+  private static bool DependsOnPhi(IrCmp cmp) {
+    var work = new Stack<IrValue>([cmp.Lhs, cmp.Rhs]);
+    var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    while (work.TryPop(out var value)) {
+      if (!seen.Add(value))
+        continue;
+      if (seen.Count > 32)
+        return false;
+      if (value is IrPhi)
+        return true;
+      if (value is IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul } binary) {
+        work.Push(binary.Lhs);
+        work.Push(binary.Rhs);
+      }
+    }
+    return false;
+  }
+
+  /// <summary>One bounded partition; no path-local result is stored in the global lattice.</summary>
+  private sealed class IncomingPathState(
+      IrRangeAnalysis ranges, IReadOnlyList<IrBasicBlock> region, IrBasicBlock predecessor) {
+    private const int _MAX_QUERIES = 32;
+    private readonly Dictionary<IrValue, ValueRange> _cache = new(ReferenceEqualityComparer.Instance);
+    private int _remaining = _MAX_QUERIES;
+
+    public bool HasPhi { get; private set; }
+    public bool IsExhausted => this._remaining < 0;
+
+    public ValueRange Range(IrValue value) {
+      if (this._cache.TryGetValue(value, out var cached))
+        return cached;
+      if (--this._remaining < 0)
+        return ValueRange.Top;
+      var result = this.RefineAlongPath(value, this.Evaluate(value));
+      this._cache[value] = result;
+      return result;
+    }
+
+    private ValueRange Evaluate(IrValue value) {
+      var type = value.Type;
+      if (!type.IsInteger || type.Bits is <= 1 or >= 64)
+        return ValueRange.Top;
+      if (value is IrConstantInt constant)
+        return ValueRange.Of(type.Signed
+          ? IrConstFold.Wrap(constant.Value, type) : (long)constant.ZeroExtended);
+      if (value is not IrInstruction { Parent: { } block } instruction || !region.Contains(block))
+        return this.ExternalRange(value);
+      if (instruction is IrPhi phi) {
+        this.HasPhi = true;
+        var index = 0;
+        while (!ReferenceEquals(region[index], block))
+          ++index;
+        var from = index == 0 ? predecessor : region[index - 1];
+        if (phi.IncomingFrom(from) is not { } incoming || !type.Equals(incoming.Type))
+          return ValueRange.Top;
+        // An entry operand defined within the region would require a previous iteration's state.
+        if (index == 0 && incoming is IrInstruction { Parent: { } source } && region.Contains(source))
+          return ValueRange.Top;
+        return this.Range(incoming);
+      }
+      if (instruction is not IrBinary binary || !type.Equals(binary.Lhs.Type) || !type.Equals(binary.Rhs.Type))
+        return ValueRange.Top;
+      if (binary.Op is not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul))
+        return ValueRange.Top;
+      return EvaluateBinary(binary, this.Range(binary.Lhs), this.Range(binary.Rhs)).Fit(type);
+    }
+
+    private ValueRange RefineAlongPath(IrValue value, ValueRange own) {
+      if (own.IsEmpty || own.IsTop)
+        return own;
+      var from = predecessor;
+      foreach (var to in region) {
+        if (from.Terminator is IrCondBr { Condition: IrCmp cmp } branch
+            && !ReferenceEquals(branch.IfTrue, branch.IfFalse)) {
+          if (ReferenceEquals(branch.IfTrue, to))
+            own = RefineOnEdge(value, own, cmp, outcome: true);
+          else if (ReferenceEquals(branch.IfFalse, to))
+            own = RefineOnEdge(value, own, cmp, outcome: false);
+        }
+        from = to;
+      }
+      return own;
+    }
+
+    private static ValueRange RefineOnEdge(IrValue value, ValueRange own, IrCmp cmp, bool outcome) {
+      if (own.IsEmpty || !value.Type.IsInteger || value.Type.Bits is <= 1 or >= 64)
+        return own;
+      var pred = outcome ? cmp.Pred : Negate(cmp.Pred);
+      IrConstantInt constant;
+      if (ReferenceEquals(cmp.Lhs, value) && cmp.Rhs is IrConstantInt right)
+        constant = right;
+      else if (ReferenceEquals(cmp.Rhs, value) && cmp.Lhs is IrConstantInt left && pred is { } relation) {
+        constant = left;
+        pred = Swap(relation);
+      } else
+        return own;
+      if (pred is not { } predicate || !value.Type.Equals(constant.Type))
+        return own;
+      if (!value.Type.Signed && predicate is IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge)
+        return own;
+      var boundValue = value.Type.Signed
+        ? IrConstFold.Wrap(constant.Value, value.Type) : (long)constant.ZeroExtended;
+      if (IsUnsigned(predicate) && (own.Lo < 0 || boundValue < 0))
+        return own;
+      return Bound(predicate, ValueRange.Of(boundValue), own) is { } bound ? own.Meet(bound) : own;
+    }
+
+    private ValueRange ExternalRange(IrValue value) {
+      if (value is IrInstruction { Parent: { } block }
+          && !ranges.Dominators.Dominates(block, predecessor))
+        return ValueRange.Top;
+      // The signed interval domain is used as-is for signed inputs. Unsigned external
+      // inputs are conservatively type-bounded rather than interpreting signed guard facts.
+      return value.Type.Signed && ranges.Dominators.IsReachable(predecessor)
+        ? ranges.RangeAt(value, predecessor) : ValueRange.OfType(value.Type);
+    }
+  }
+
+  /// <summary>
   /// The predicate applied to two whole intervals: true when it holds for every pair, false when it
   /// holds for none, null when the intervals overlap in a way that leaves it open.
   ///
