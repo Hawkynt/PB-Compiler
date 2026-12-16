@@ -21,6 +21,8 @@
 # a missing toolchain indistinguishable from the fidelity divergence this
 # harness exists to catch. A FAIL now always means the oracle ran and disagreed.
 #
+# DIFF_SHARD=k/n (e.g. 2/4) runs only every n-th program of each battery, starting at the k-th.
+#
 # Per-program options live in an optional sidecar <NAME>.diff next to <NAME>.BAS,
 # never in this script (format: scripts/lib/diff-sidecar.sh):
 #
@@ -230,6 +232,17 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
   local oracle="$1" dialect="$2"
   shift 2
   local label="${dialect:-pb35}"
+
+  # DIFF_SHARD=k/n runs every n-th program of the battery, from the k-th on, so n runners share
+  # each battery; CI sets it per oracle job. Unset, the whole battery runs.
+  if [ -n "${DIFF_SHARD:-}" ]; then
+    local shardIndex=${DIFF_SHARD%/*} shardCount=${DIFF_SHARD#*/} position=0 mine=() file
+    for file in "$@"; do
+      (( position++ % shardCount == shardIndex - 1 )) && mine+=( "$file" )
+    done
+    [ ${#mine[@]} -gt 0 ] || return 0
+    set -- "${mine[@]}"
+  fi
 
   # Non-PBC oracles (QB/PDS/TB/...) describe their compile step in
   # tests/diff/<dialect>/oracle.conf: plain DOS commands that turn C:\T.BAS
