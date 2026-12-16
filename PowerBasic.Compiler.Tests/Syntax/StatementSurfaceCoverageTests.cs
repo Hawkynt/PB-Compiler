@@ -57,6 +57,15 @@ public sealed class StatementSurfaceCoverageTests {
       "the parser dispatches statements the surface table has no form for:\n" + report);
   }
 
+  [TestCase(Dialect.Basica)]
+  [TestCase(Dialect.Gw)]
+  public void Surface_GivenUeventProbeForNumberedDialect_ThenBranchTargetsAreNumericAndDefined(Dialect dialect) {
+    var form = StatementSurface.All.Single(f => f.Id == "uevent.on");
+    const string expected = "10 ON UEVENT GOSUB 40\n20 UEVENT ON\n30 GOTO 50\n40 RETURN\n50 END\n";
+    Assert.That(StatementSurface.Program(form, dialect), Is.EqualTo(expected));
+    Assert.That(StatementSurface.OracleProgram(form, dialect), Is.EqualTo(expected.Replace("\n", "\r\n")));
+  }
+
   /// <summary>Splits BASIC source into the bare identifier words it contains.</summary>
   private static IEnumerable<string> Words(string source) {
     var word = new StringBuilder();

@@ -892,6 +892,11 @@ internal static class StatementSurface {
     if (!dialect.IsGwBasica())
       return source;
 
+    // The UEVENT probe has real branch targets. Numbering named-label lines would
+    // test the interpreter's label restriction instead of the event syntax.
+    if (form.Id == "uevent.on")
+      return NumberPhysicalLines("ON UEVENT GOSUB 40\nUEVENT ON\nGOTO 50\nRETURN\nEND\n");
+
     return NumberPhysicalLines(source);
   }
 
