@@ -30,7 +30,7 @@ public sealed class IrScalarEvolution {
     ArgumentNullException.ThrowIfNull(loops);
 
     foreach (var loop in loops.Loops) {
-      var recurrences = this.FindRecurrences(loop);
+      var recurrences = FindRecurrences(loop);
       this._byLoop[loop] = recurrences;
       foreach (var recurrence in recurrences)
         this._byPhi[recurrence.Phi] = recurrence;
@@ -70,7 +70,8 @@ public sealed class IrScalarEvolution {
     return value is not IrInstruction { Parent: { } block } || !loop.Contains(block);
   }
 
-  private List<AddRecurrence> FindRecurrences(IrLoopAnalysis.Loop loop) {
+  // Discover fresh recurrence facts without running trip-count simulation, for transforms that only need the shape.
+  internal static List<AddRecurrence> FindRecurrences(IrLoopAnalysis.Loop loop) {
     var result = new List<AddRecurrence>();
     if (loop.UniqueEnteringBlock is not { } preheader || loop.Latches.Count != 1)
       return result;

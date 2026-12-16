@@ -202,6 +202,37 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenAffineInductionVariables_ThenBothOptimizerModesPrintIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 J% = 7
+      20 K% = 17
+      30 FOR I% = 0 TO 5
+      40 PRINT J%; K%
+      50 J% = J% + 3
+      60 K% = K% - 1
+      70 NEXT I%
+      80 PRINT J%; K%
+      90 END
+      """;
+    string Run(bool optimize) {
+      var generator = new CodeGenerator(Bind(dialect, source)) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, $"codegen: {dialect}, optimize={optimize}");
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var unoptimized = Run(false);
+    var optimized = Run(true);
+
+    Assert.That(optimized, Is.EqualTo(unoptimized));
+    Assert.That(optimized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "7", "17", "10", "16", "13", "15", "16", "14",
+        "19", "13", "22", "12", "25", "11" }));
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenBranchThroughPhi_ThenBothOptimizerModesPrintTheSameBytes(Dialect dialect) {
     const string source = """
       10 FOR I% = 0 TO 2
