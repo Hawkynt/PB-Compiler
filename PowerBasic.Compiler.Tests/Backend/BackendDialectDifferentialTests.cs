@@ -202,6 +202,66 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenReadsAndWritesAcrossCalls_ThenBothOptimizerModesAgree(Dialect dialect) {
+    // BASICA/GW-BASIC have GOSUB instead of procedure definitions. Exercise their call-shaped
+    // control-flow boundary without introducing syntax their language does not support.
+    var source = DialectFacts.IsAvailable(LanguageFeature.Procedures, dialect)
+      ? """
+        DECLARE FUNCTION Twice%(v%)
+        DECLARE SUB Bump(v%)
+        DIM a%(3)
+        a%(2) = 6
+        PRINT a%(2)
+        r% = Twice%(a%(2))
+        PRINT a%(2) + r%
+        CALL Bump(a%(2))
+        PRINT a%(2)
+        END
+
+        FUNCTION Twice%(v%)
+          Twice% = v% + v%
+        END FUNCTION
+
+        SUB Bump(v%)
+          v% = v% + 1
+        END SUB
+        """
+      : """
+        10 DIM A%(3)
+        20 A%(2) = 6
+        30 PRINT A%(2)
+        40 GOSUB 100
+        50 PRINT A%(2) + R%
+        60 GOSUB 200
+        70 PRINT A%(2)
+        80 END
+        100 R% = A%(2) + A%(2)
+        110 RETURN
+        200 A%(2) = A%(2) + 1
+        210 RETURN
+        """;
+
+    var faithful = Observe(source, dialect, optimize: false);
+    var optimized = Observe(source, dialect, optimize: true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful), "output must agree byte for byte");
+      Assert.That(optimized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "6", "18", "7" }));
+    });
+  }
+
+  private static string Observe(string source, Dialect dialect, bool optimize) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    var run = Cpu8086.Run(image);
+    Assert.That(run.ExitCode, Is.Zero);
+    return run.Output;
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenDistinctArrayStorage_WhenOptimizedOrFaithful_ThenOutputIsIdentical(Dialect dialect) {
     const string source = """
       10 DIM A%(3), B%(3)

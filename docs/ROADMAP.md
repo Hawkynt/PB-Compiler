@@ -992,18 +992,16 @@ Ported so far:
   values advancing in lockstep are one value written twice. It has to start OPTIMISTICALLY, because a
   loop phi's latch value is derived from the phi itself and a pessimistic proof of that cycle is
   circular - which is also why GVN skips phis entirely and leaves these untouched.
-- **O0161 function summaries (mod/ref)** — `Ir/Passes/FunctionSummaries.cs`. Two bits per procedure,
-  computed as a fixpoint over the call graph that starts from PURE and only ever adds impurity - which
-  is what makes a recursive pure function come out pure. Its first consumer, `RemoveDeadPureCalls`, now
-  runs in the standard pipeline's Interprocedural phase (`dead-pure-calls`, after `IpConstantProp`
-  and `PureCallEvaluation`). It was held back while the direct emitter's optimizer still compiled
-  code behind it: `DIFF113`'s empty `SUB Opaque(v&)`, dropped, handed that optimizer code it then
-  compiled differently from the original.
-  Its SECOND consumer is on: `IsPureExternal` / `IsSpeculatableExternal` name the externals `Gvn` may
-  number and `Licm` may hoist. Eight rows, all float math intrinsics, and the interesting part is what
-  is kept OFF - `rt_str_len` looks like a pure read and is not one, because the DOS entry frees the
-  handle it is given, which is why the lowering copies every read of a string variable in the first
-  place.
+- **O0161 function summaries** — `Ir/Passes/FunctionSummaries.cs`. Memory effects propagate
+  monotonically through the direct-call graph, including recursive cycles. A separate positive
+  normal-return proof requires an acyclic returning CFG and proven returning callees; purity alone
+  never justifies removing a call. `dead-pure-calls` uses that proof and preserves NOINLINE barriers,
+  including through wrappers. `RedundantMemory` uses the cached module summary to retain ordinary
+  memory facts across proven non-writing, discardable internal calls. Pointer-parameter effects and
+  escape use conservative local facts; matching literal integer returns are recorded. More precise
+  capture and termination proofs are tracked by O0260/O0261.
+  The checked external contracts in `IrEffects` still govern GVN and LICM: for example,
+  `rt_str_len` consumes its handle and must not be treated as an ordinary pure read.
 - **O0225 SSA construction** — `Ir/IrDominators.cs` + `Ir/Passes/Mem2Reg.cs`, the same Cytron
   construction the retired direct tier had.
 - **O0185 CSE past a merge**, **O0186 CSE into a loop preheader** and **O0188 CSE of an IF

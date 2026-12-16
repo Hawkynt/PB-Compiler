@@ -9,7 +9,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// the same address, and reuses an earlier load of an unchanged address. Run after GVN
 /// so congruent address computations are already one SSA value; intervening writes are
 /// disambiguated by the shared width-aware <see cref="IrAliasAnalysis"/>. Any may-aliasing
-/// store or any call conservatively invalidates the affected cache entries.
+/// store or an unproven call conservatively invalidates the affected cache entries.
 /// </summary>
 public static class RedundantMemory {
 
@@ -27,13 +27,14 @@ public static class RedundantMemory {
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(fn, analyses.Function))
       throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
-    var removed = RunCore(fn, analyses.Get(IrAnalyses.PointerIdentity));
+    var removed = RunCore(fn, analyses.Get(IrAnalyses.PointerIdentity), analyses.ModuleAnalyses);
     return removed == 0
       ? IrPassResult.Unchanged
       : IrPassResult.ChangedPreservingSets(removed, IrAnalysisSets.Cfg);
   }
 
-  private static int RunCore(IrFunction fn, IrPointerIdentityAnalysis identities) {
+  private static int RunCore(IrFunction fn, IrPointerIdentityAnalysis identities,
+      IrModuleAnalysisManager? moduleAnalyses) {
     var removed = 0;
     foreach (var block in fn.Blocks) {
       var stored = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);   // *ptr currently holds
@@ -41,6 +42,11 @@ public static class RedundantMemory {
 
       foreach (var inst in block.Instructions.ToList()) {
         switch (inst) {
+          case IrLoad { IsDeviceRead: true }:
+          case IrStore { IsPackedMode13Write: true }:
+            stored.Clear();
+            loaded.Clear();
+            break;
           case IrLoad load: {
             // MBF is a storage encoding, not a register value. Forwarding an FPToMbf store into an
             // MbfToFP load erases the cell address the target conversion routine requires, and the
@@ -69,6 +75,11 @@ public static class RedundantMemory {
               stored[p] = store.Value;
             break;
           }
+          case IrCall { Callee: IrFunction callee } when !callee.IsDeclaration && !callee.NoInline
+              && (stored.Count != 0 || loaded.Count != 0) && moduleAnalyses is not null
+              && moduleAnalyses.Get(IrModuleAnalyses.FunctionSummaries).For(callee)
+                is { WritesMemory: false, CanDiscard: true }:
+            break;
           case IrCall:
             stored.Clear();
             loaded.Clear();
