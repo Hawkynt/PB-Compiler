@@ -126,6 +126,27 @@ References: [ON PEN](https://qbasic.net/en/qb-manual/Statement/ON%20PEN.htm),
 [PC game port](https://www.epanorama.net/documents/joystick/pc_joystick.html).
 Only public behavior and interface constants are used.
 
+## Microsoft-family handler cancellation
+
+A numeric target of zero in an ON event GOSUB statement cancels the existing
+registration in Microsoft-family dialects (including a matching $COMPAT mode).
+It is not a label reference. The event index is still evaluated and checked;
+the target, pending flag and enable state are cleared, but an active handler's
+return depth is retained until its RETURN. ON alone cannot revive the old
+handler; it must be registered again. The Borland-family interpretation of
+numeric target zero is unchanged pending genuine-compiler evidence.
+
+Given a stopped timer with a pending event, when ON TIMER(1) GOSUB 0 executes
+and TIMER ON follows, then the cancelled handler does not run.
+Given two registered keyboard traps, when ON KEY(1) GOSUB 0 cancels the first,
+then its key remains visible to INKEY$ and the second trap remains armed.
+
+References: [PDS ON TIMER](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_ontimerrr.html)
+and [PDS ON KEY](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_onkeyr.html).
+For PLAY, the [PDS ON PLAY reference](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_onplayr.html)
+requires a downward threshold crossing in a real background queue; an empty
+unimplemented queue must never manufacture a trap.
+
 ## Remaining scope
 
 Global delivery across procedure boundaries, exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY acquisition and dispatch, PEN/STRIG query functions and physical-device validation, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
