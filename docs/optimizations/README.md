@@ -305,7 +305,7 @@ Conventions used on every page:
 | ✅ | [O0230](O0230-jump-to-next-removal.md) | Jump-to-next removal |
 | ✅ | [O0231](O0231-loop-top-alignment.md) | Hot loop-top alignment |
 | ✅ | [O0232](O0232-procedure-entry-alignment.md) | Procedure entry alignment |
-| 🟡 | [O0233](O0233-hardware-constant-divide.md) | Hardware divide for constant divisors |
+| ✅ | [O0233](O0233-hardware-constant-divide.md) | Hardware divide for constant divisors |
 | ✅ | [O0234](O0234-quad-bitwise-inline.md) | Inline 64-bit bitwise operations |
 | ✅ | [O0235](O0235-shld-shrd-shifts.md) | `SHLD`/`SHRD` 64-bit shifts |
 | ✅ | [O0236](O0236-long-shift-rotate-collapse.md) | 32-bit shift/rotate collapse |
