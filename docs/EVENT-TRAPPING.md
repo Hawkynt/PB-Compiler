@@ -146,6 +146,25 @@ References: [ON PEN](https://qbasic.net/en/qb-manual/Statement/ON%20PEN.htm),
 [PC game port](https://www.epanorama.net/documents/joystick/pc_joystick.html).
 Only public behavior and interface constants are used.
 
+## Microsoft-family automatic trap rearming
+
+Microsoft-family event delivery implicitly stops the delivered trap until its
+own GOSUB returns. Other events remain eligible for delivery. An occurrence
+while the handler is active is remembered, but cannot recursively enter the
+same handler. Returning from an ordinary nested GOSUB must not rearm the trap.
+The event's RETURN (including RETURN to a label) restores ON if the trap is
+still STOP; an explicit OFF or cancellation remains effective. This also applies
+when unwinding abandoned poll-only module activations. Borland-family behavior
+is unchanged pending an independent historical oracle.
+
+Given a Microsoft-family key or timer handler that explicitly executes STOP,
+when its own RETURN runs, then a later occurrence can invoke the handler again.
+Given a handler that turns its event OFF, then RETURN does not rearm it.
+
+Behavioral references: [Microsoft PDS KEY statements](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_ketvr.html)
+and [QuickBASIC TIMER statements](https://qbasic.net/en/qb-manual/Statements/TIMER.htm).
+No implementation code reused.
+
 ## Microsoft-family handler cancellation
 
 A numeric target of zero in an ON event GOSUB statement cancels the existing
