@@ -47,9 +47,31 @@ Sources: [Microsoft PDS KEY statements](https://dos-help.soulsphere.org/bas7advr
 [BIOS check for keystroke](https://fd.lod.bz/rbil/interrup/bios/1601.html).
 These are behavioral and hardware-interface references only.
 
+## Serial slice (DOS BIOS)
+
+COM(1) and COM(2) each maintain independent handler, control and pending state.
+The BIOS serial status call reports whether a byte is ready, without removing it.
+Poll registered ports while ON or STOP; a transition from not ready to ready latches
+one event. A port reporting timeout is not ready. Continued readiness is one occurrence,
+not a new GOSUB at every boundary. An OFF statement discards pending delivery.
+A handler can read the byte through the existing DOS/BIOS interface.
+
+Given an enabled COM2 trap and ready status from COM2, when a boundary is reached,
+then COM2's handler runs and COM1's does not.
+Given repeated ready status with no intervening not-ready status, then only one
+occurrence is delivered.
+Given COM1 STOP and a receive-ready occurrence, then delivery is deferred until ON.
+
+This is a receive-ready transition source, not a buffered asynchronous serial driver:
+arrivals between polls, multiple characters in a continuously nonempty receive buffer,
+configured OPEN COM and non-BIOS serial backends require further work.
+
+References: [Microsoft PDS ON COM](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_oncomr.html)
+and [BIOS serial port status](https://fd.lod.bz/rbil/interrup/io_serial/1403.html).
+
 ## Remaining scope
 
-Global delivery across procedure boundaries, exact PB35 interval limits and $EVENT behavior, custom keyboard mapping and non-BIOS acquisition, serial availability, PLAY/PEN/STRIG/UEVENT acquisition and dispatch are not covered by the timer slice. S4 remains open until these requirements are met.
+Global delivery across procedure boundaries, exact PB35 interval limits and $EVENT behavior, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY/PEN/STRIG/UEVENT acquisition and dispatch are not covered by the timer slice. S4 remains open until these requirements are met.
 
 ## Sources
 
