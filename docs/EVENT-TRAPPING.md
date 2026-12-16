@@ -229,6 +229,19 @@ Given multiple statement and loop boundaries with a KEY registration, the
 lowered body contains exactly one BIOS key acquisition call. Given nested
 GOSUBs and event handlers, the interrupted statement still resumes normally.
 
+### Values across polling boundaries
+
+Runtime FOR STEP values and SELECT CASE subjects are evaluated once, as in an
+ordinary body. In a body with local event registrations these values live in
+frame slots, not SSA temporaries that would fail to dominate every shared
+poll continuation. Each loop test and increment reloads the captured step;
+each case test and string-subject release reloads the captured subject.
+Trap-free bodies keep their existing SSA lowering.
+
+Given a runtime STEP, when an event changes the source variable, the active
+loop retains the step captured at entry. Given a string SELECT with a poll
+inside the matching arm, the subject is still released exactly once.
+
 ## Remaining scope
 
 Non-DOS RETURN-to-label unwinding, abandoned procedure resource cleanup, procedure-owned registration lifetimes and exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY acquisition and dispatch, PEN/STRIG query functions and physical-device validation, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
