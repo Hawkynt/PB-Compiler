@@ -1585,7 +1585,7 @@ public sealed partial class IrLowering {
       var lo = this._b.Load(IrType.I32, descriptor.Lo[k]);
       // $ERROR BOUNDS ON over a descriptor-backed array: reconstruct the upper bound from the
       // descriptor the DIM/REDIM/caller filled in - lo + size - 1.
-      if (access.CheckBounds) {
+      if (access.CheckBounds || symbol.ArrayClass == ArrayClass.Arena) {
         var size = this._b.Load(IrType.I32, descriptor.Size[k]);
         this.EmitBoundsCheck(idx, lo, this._b.Sub(this._b.Add(lo, size), new IrConstantInt(IrType.I32, 1)));
       }
