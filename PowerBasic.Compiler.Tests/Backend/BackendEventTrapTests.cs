@@ -248,9 +248,11 @@ public sealed class BackendEventTrapTests {
     Assert.That(Run(source, optimize, dialect: Dialect.Qb45).Trim(), Is.EqualTo("5"));
   }
 
-  [TestCase(false)]
-  [TestCase(true)]
-  public void Execute_GivenEnhancedCursorKey_WhenPressed_ThenCursorHandlerRuns(bool optimize) {
+  [TestCase(false, 0x4800, true)]
+  [TestCase(true, 0x4800, true)]
+  [TestCase(false, 0x48E0, false)]
+  [TestCase(true, 0x48E0, false)]
+  public void Execute_GivenCursorKeys_WhenPressed_ThenOnlyNumericKeypadArrowIsTrapped(bool optimize, int key, bool trapped) {
     const string source = """
       ON KEY(11) GOSUB Pressed
       KEY(11) ON
@@ -261,9 +263,33 @@ public sealed class BackendEventTrapTests {
       PRINT "up"
       RETURN
       """;
-    var output = Run(source, optimize, keys: [0x48E0], dialect: Dialect.Qb45);
+    var output = Run(source, optimize, keys: [(ushort)key], dialect: Dialect.Qb45);
     Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
-      Is.EqualTo(new[] { "up", "finished" }));
+      Is.EqualTo(trapped ? new[] { "up", "finished" } : new[] { "finished" }));
+  }
+
+  [TestCase(false, 1, 0x5400)]
+  [TestCase(true, 1, 0x5E00)]
+  [TestCase(false, 10, 0x7100)]
+  [TestCase(true, 10, 0x5D00)]
+  [TestCase(false, 30, 0x8700)]
+  [TestCase(true, 30, 0x8900)]
+  [TestCase(false, 31, 0x8C00)]
+  [TestCase(true, 31, 0x8A00)]
+  public void Execute_GivenModifiedFunctionKey_WhenPressed_ThenPredefinedHandlerRuns(bool optimize, int number, int key) {
+    var source = $"""
+      ON KEY({{number}}) GOSUB Pressed
+      KEY({{number}}) ON
+      PRINT "finished"
+      END
+      Pressed:
+      KEY({{number}}) OFF
+      PRINT "pressed"
+      RETURN
+      """;
+    var output = Run(source, optimize, keys: [(ushort)key], dialect: Dialect.Qb45);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "pressed", "finished" }));
   }
 
   [TestCase(false)]
