@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 210 | 60 | 140 | 410 |
+| O — optimization passes | 236 | 61 | 113 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **223** | **60** | **141** | **424** |
+| **all** | **249** | **61** | **114** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -499,51 +499,51 @@ Conventions used on every page:
 |---|---|---|
 | ✅ | [O0360](O0360-basic-block-fragments.md) | Relocatable basic-block fragments |
 | ✅ | [O0361](O0361-weighted-call-graph-clustering.md) | Weighted call-graph function clustering |
-| ⬜ | [O0362](O0362-temporal-function-clustering.md) | Temporal function clustering |
-| ⬜ | [O0363](O0363-interprocedural-block-placement.md) | Interprocedural basic-block placement |
-| ⬜ | [O0364](O0364-hot-path-block-chaining.md) | Hot-path block chaining |
-| ⬜ | [O0365](O0365-maximum-weighted-fallthrough.md) | Maximum weighted fall-through |
-| ⬜ | [O0366](O0366-hot-cold-function-splitting.md) | Hot/cold function splitting |
+| ✅ | [O0362](O0362-temporal-function-clustering.md) | Temporal function clustering |
+| ✅ | [O0363](O0363-interprocedural-block-placement.md) | Interprocedural basic-block placement |
+| ✅ | [O0364](O0364-hot-path-block-chaining.md) | Hot-path block chaining |
+| ✅ | [O0365](O0365-maximum-weighted-fallthrough.md) | Maximum weighted fall-through |
+| ✅ | [O0366](O0366-hot-cold-function-splitting.md) | Hot/cold function splitting |
 | ✅ | [O0367](O0367-exception-handler-outlining.md) | Exception-handler outlining |
-| ⬜ | [O0368](O0368-unlikely-case-arm-outlining.md) | Unlikely `CASE` arm outlining |
+| ✅ | [O0368](O0368-unlikely-case-arm-outlining.md) | Unlikely `CASE` arm outlining |
 | ✅ | [O0369](O0369-cold-return-path-outlining.md) | Cold return-path outlining |
-| ⬜ | [O0370](O0370-startup-code-clustering.md) | Startup code clustering |
+| ✅ | [O0370](O0370-startup-code-clustering.md) | Startup code clustering |
 | ✅ | [O0371](O0371-steady-state-clustering.md) | Steady-state code clustering |
-| ⬜ | [O0372](O0372-shutdown-code-isolation.md) | Shutdown code isolation |
+| ✅ | [O0372](O0372-shutdown-code-isolation.md) | Shutdown code isolation |
 | ✅ | [O0373](O0373-phase-aware-layout.md) | Phase-aware layout |
-| ⬜ | [O0374](O0374-hot-page-packing.md) | Hot page packing |
-| ⬜ | [O0375](O0375-working-set-minimization.md) | Working-set minimization |
-| ⬜ | [O0376](O0376-itlb-aware-placement.md) | Instruction-TLB-aware placement |
-| ⬜ | [O0377](O0377-icache-set-aware-placement.md) | Instruction-cache-set-aware placement |
+| ✅ | [O0374](O0374-hot-page-packing.md) | Hot page packing |
+| ✅ | [O0375](O0375-working-set-minimization.md) | Working-set minimization |
+| ✅ | [O0376](O0376-itlb-aware-placement.md) | Instruction-TLB-aware placement |
+| ✅ | [O0377](O0377-icache-set-aware-placement.md) | Instruction-cache-set-aware placement |
 | ⬜ | [O0378](O0378-cache-line-block-placement.md) | Cache-line-aware block placement |
-| ⬜ | [O0379](O0379-selective-loop-alignment.md) | Selective loop alignment |
+| ✅ | [O0379](O0379-selective-loop-alignment.md) | Selective loop alignment |
 | ✅ | [O0380](O0380-selective-function-alignment.md) | Selective function alignment |
 | ✅ | [O0381](O0381-branch-distance-minimization.md) | Branch distance minimization |
 | ✅ | [O0382](O0382-post-layout-branch-relaxation.md) | Post-layout branch relaxation |
 | ✅ | [O0383](O0383-call-displacement-optimization.md) | Call displacement optimization |
-| ⬜ | [O0384](O0384-branch-island-minimization.md) | Branch island minimization |
-| ⬜ | [O0385](O0385-cross-function-fallthrough.md) | Cross-function fall-through |
-| ⬜ | [O0386](O0386-caller-callee-colocation.md) | Caller/callee hot-path co-location |
-| ⬜ | [O0387](O0387-return-continuation-clustering.md) | Return-continuation clustering |
-| ⬜ | [O0388](O0388-tail-call-layout.md) | Tail-call layout |
-| ⬜ | [O0389](O0389-hot-trace-layout.md) | Cross-function hot-trace layout |
+| ✅ | [O0384](O0384-branch-island-minimization.md) | Branch island minimization |
+| ✅ | [O0385](O0385-cross-function-fallthrough.md) | Cross-function fall-through |
+| ✅ | [O0386](O0386-caller-callee-colocation.md) | Caller/callee hot-path co-location |
+| ✅ | [O0387](O0387-return-continuation-clustering.md) | Return-continuation clustering |
+| ✅ | [O0388](O0388-tail-call-layout.md) | Tail-call layout |
+| ✅ | [O0389](O0389-hot-trace-layout.md) | Cross-function hot-trace layout |
 | ⬜ | [O0390](O0390-superblock-side-entry.md) | Superblock formation by side-entry duplication |
 | ⬜ | [O0391](O0391-cold-code-deduplication.md) | Cold-code deduplication |
 | ⬜ | [O0392](O0392-hot-code-duplication.md) | Hot-code duplication |
-| ⬜ | [O0393](O0393-jump-table-near-dispatch.md) | Jump tables near their dispatch |
-| ⬜ | [O0394](O0394-literal-pool-placement.md) | Literal pool placement |
+| ✅ | [O0393](O0393-jump-table-near-dispatch.md) | Jump tables near their dispatch |
+| 🟡 | [O0394](O0394-literal-pool-placement.md) | Literal pool placement |
 | ✅ | [O0395](O0395-runtime-helper-clustering.md) | Runtime helper clustering |
 | ✅ | [O0396](O0396-import-thunk-placement.md) | Import thunk placement |
 | ✅ | [O0397](O0397-indirect-target-clustering.md) | Indirect target clustering |
 | ⬜ | [O0398](O0398-branch-target-alignment.md) | Branch target alignment |
-| ⬜ | [O0399](O0399-profile-weighted-tail-merging.md) | Profile-weighted tail merging |
-| ⬜ | [O0400](O0400-page-boundary-outlining.md) | Page-boundary outlining |
+| ✅ | [O0399](O0399-profile-weighted-tail-merging.md) | Profile-weighted tail merging |
+| ✅ | [O0400](O0400-page-boundary-outlining.md) | Page-boundary outlining |
 | ⬜ | [O0401](O0401-layout-aware-inlining.md) | Layout-aware inlining |
-| ⬜ | [O0402](O0402-layout-aware-outlining.md) | Layout-aware outlining |
-| ⬜ | [O0403](O0403-scenario-weighted-layout.md) | Scenario-weighted layout |
-| ⬜ | [O0404](O0404-stale-profile-matching.md) | Stale profile matching |
+| ✅ | [O0402](O0402-layout-aware-outlining.md) | Layout-aware outlining |
+| ✅ | [O0403](O0403-scenario-weighted-layout.md) | Scenario-weighted layout |
+| ✅ | [O0404](O0404-stale-profile-matching.md) | Stale profile matching |
 | 🟡 | [O0405](O0405-sample-based-reordering.md) | Sample-based binary reordering |
-| ⬜ | [O0406](O0406-layout-assertion-battery.md) | Executable-layout assertion battery |
+| ✅ | [O0406](O0406-layout-assertion-battery.md) | Executable-layout assertion battery |
 | ✅ | [O0407](O0407-dead-loop-elimination.md) | Dead loop elimination |
 | ✅ | [O0408](O0408-6502-frame-slot-sharing.md) | Frame slot sharing (6502, x86-32, x64) |
 | ✅ | [O0409](O0409-6502-accumulator-load-elimination.md) | 6502 accumulator-load elimination |

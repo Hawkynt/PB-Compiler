@@ -468,10 +468,10 @@ refreshed on `main` after every merge — so neither is edited by hand:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 210 | 60 | 140 | 410 |
+| O — optimization passes | 236 | 61 | 113 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **223** | **60** | **141** | **424** |
+| **all** | **249** | **61** | **114** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -919,51 +919,51 @@ next free number rather than displacing anything.
 |---|---|---|---|
 | ✅ | [O0360](docs/optimizations/O0360-basic-block-fragments.md) | Relocatable basic-block fragments | Layout optimization needs to move code around. |
 | ✅ | [O0361](docs/optimizations/O0361-weighted-call-graph-clustering.md) | Weighted call-graph function clustering | Build a call graph weighted by observed transitions and place procedures that frequently call one another adjacent in the image. |
-| ⬜ | [O0362](docs/optimizations/O0362-temporal-function-clustering.md) | Temporal function clustering | Procedures that execute during the same time window belong together, even when neither calls the other. |
-| ⬜ | [O0363](docs/optimizations/O0363-interprocedural-block-placement.md) | Interprocedural basic-block placement | Stop treating a procedure as an indivisible unit. |
-| ⬜ | [O0364](docs/optimizations/O0364-hot-path-block-chaining.md) | Hot-path block chaining | Order blocks by following the highest-frequency control-flow edge out of each. |
-| ⬜ | [O0365](docs/optimizations/O0365-maximum-weighted-fallthrough.md) | Maximum weighted fall-through | State the layout problem as an objective rather than a heuristic: choose the block order that maximizes the execution-weighted number of fall-through edges. |
-| ⬜ | [O0366](docs/optimizations/O0366-hot-cold-function-splitting.md) | Hot/cold function splitting | Split one procedure into two independently placeable fragments — a hot part and a cold part — connected by a jump. |
+| ✅ | [O0362](docs/optimizations/O0362-temporal-function-clustering.md) | Temporal function clustering | Procedures that execute during the same time window belong together, even when neither calls the other. |
+| ✅ | [O0363](docs/optimizations/O0363-interprocedural-block-placement.md) | Interprocedural basic-block placement | Stop treating a procedure as an indivisible unit. |
+| ✅ | [O0364](docs/optimizations/O0364-hot-path-block-chaining.md) | Hot-path block chaining | Order blocks by following the highest-frequency control-flow edge out of each. |
+| ✅ | [O0365](docs/optimizations/O0365-maximum-weighted-fallthrough.md) | Maximum weighted fall-through | State the layout problem as an objective rather than a heuristic: choose the block order that maximizes the execution-weighted number of fall-through edges. |
+| ✅ | [O0366](docs/optimizations/O0366-hot-cold-function-splitting.md) | Hot/cold function splitting | Split one procedure into two independently placeable fragments — a hot part and a cold part — connected by a jump. |
 | ✅ | [O0367](docs/optimizations/O0367-exception-handler-outlining.md) | Exception-handler outlining | `ON ERROR` handlers, `TRY`/`CATCH`/`FINALLY` bodies, `DEFER` guards, bounds and overflow error stubs, and assertion failures are cold by construction. |
-| ⬜ | [O0368](docs/optimizations/O0368-unlikely-case-arm-outlining.md) | Unlikely `CASE` arm outlining | A `SELECT CASE` with many arms spreads its rare arms through the middle of the dispatch region. |
+| ✅ | [O0368](docs/optimizations/O0368-unlikely-case-arm-outlining.md) | Unlikely `CASE` arm outlining | A `SELECT CASE` with many arms spreads its rare arms through the middle of the dispatch region. |
 | ✅ | [O0369](docs/optimizations/O0369-cold-return-path-outlining.md) | Cold return-path outlining | Early returns — the argument-validation `EXIT SUB`, the "nothing to do" guard, the failure return. |
-| ⬜ | [O0370](docs/optimizations/O0370-startup-code-clustering.md) | Startup code clustering | Everything that runs once, at startup — argument parsing, table initialization, file opening, mode setting. |
+| ✅ | [O0370](docs/optimizations/O0370-startup-code-clustering.md) | Startup code clustering | Everything that runs once, at startup — argument parsing, table initialization, file opening, mode setting. |
 | ✅ | [O0371](docs/optimizations/O0371-steady-state-clustering.md) | Steady-state code clustering | The counterpart of startup clustering: the blocks executed repeatedly after initialization — the main loop, the event dispatch, the inner computation. |
-| ⬜ | [O0372](docs/optimizations/O0372-shutdown-code-isolation.md) | Shutdown code isolation | Termination and cleanup — closing files, restoring the video mode, freeing the heap, the `END`/`SYSTEM` path and the runtime's exit sequence — run once, at the end. |
+| ✅ | [O0372](docs/optimizations/O0372-shutdown-code-isolation.md) | Shutdown code isolation | Termination and cleanup — closing files, restoring the video mode, freeing the heap, the `END`/`SYSTEM` path and the runtime's exit sequence — run once, at the end. |
 | ✅ | [O0373](docs/optimizations/O0373-phase-aware-layout.md) | Phase-aware layout | Programs have more than two phases. |
-| ⬜ | [O0374](docs/optimizations/O0374-hot-page-packing.md) | Hot page packing | Pack the hottest code densely into as few virtual-memory pages as possible. |
-| ⬜ | [O0375](docs/optimizations/O0375-working-set-minimization.md) | Working-set minimization | Minimize the number of code pages touched during a representative workload — not the binary's size. |
-| ⬜ | [O0376](docs/optimizations/O0376-itlb-aware-placement.md) | Instruction-TLB-aware placement | Keep mutually active blocks within fewer instruction-TLB entries. |
-| ⬜ | [O0377](docs/optimizations/O0377-icache-set-aware-placement.md) | Instruction-cache-set-aware placement | A set-associative instruction cache maps addresses to sets by their middle bits. |
+| ✅ | [O0374](docs/optimizations/O0374-hot-page-packing.md) | Hot page packing | Pack the hottest code densely into as few virtual-memory pages as possible. |
+| ✅ | [O0375](docs/optimizations/O0375-working-set-minimization.md) | Working-set minimization | Minimize the number of code pages touched during a representative workload — not the binary's size. |
+| ✅ | [O0376](docs/optimizations/O0376-itlb-aware-placement.md) | Instruction-TLB-aware placement | Keep mutually active blocks within fewer instruction-TLB entries. |
+| ✅ | [O0377](docs/optimizations/O0377-icache-set-aware-placement.md) | Instruction-cache-set-aware placement | A set-associative instruction cache maps addresses to sets by their middle bits. |
 | ⬜ | [O0378](docs/optimizations/O0378-cache-line-block-placement.md) | Cache-line-aware block placement | Prevent a hot block's entry — a loop header, a branch target, a procedure prologue — from straddling a cache-line boundary unnecessarily. |
-| ⬜ | [O0379](docs/optimizations/O0379-selective-loop-alignment.md) | Selective loop alignment | O0231 pads every loop top to 16 bytes under `$CPU 80486` + `$OPTIMIZE SPEED`. |
+| ✅ | [O0379](docs/optimizations/O0379-selective-loop-alignment.md) | Selective loop alignment | O0231 pads every loop top to 16 bytes under `$CPU 80486` + `$OPTIMIZE SPEED`. |
 | ✅ | [O0380](docs/optimizations/O0380-selective-function-alignment.md) | Selective function alignment | Aligning every procedure entry to 16 bytes costs, on average, eight bytes per procedure. |
 | ✅ | [O0381](docs/optimizations/O0381-branch-distance-minimization.md) | Branch distance minimization | Minimize the execution-weighted distance between branches and their targets. |
 | ✅ | [O0382](docs/optimizations/O0382-post-layout-branch-relaxation.md) | Post-layout branch relaxation | Layout must not be the last step. |
 | ✅ | [O0383](docs/optimizations/O0383-call-displacement-optimization.md) | Call displacement optimization | Place callers and callees so that direct calls use the compact encoding. |
-| ⬜ | [O0384](docs/optimizations/O0384-branch-island-minimization.md) | Branch island minimization | When a branch cannot reach its target directly, the toolchain inserts a veneer — a trampoline that jumps the rest of the way. |
-| ⬜ | [O0385](docs/optimizations/O0385-cross-function-fallthrough.md) | Cross-function fall-through | Where the ABI and the symbol rules permit, place two fragments so that execution flows directly from one into the other without a jump at all. |
-| ⬜ | [O0386](docs/optimizations/O0386-caller-callee-colocation.md) | Caller/callee hot-path co-location | Clustering by function start (O0361) places two procedures near each other. |
-| ⬜ | [O0387](docs/optimizations/O0387-return-continuation-clustering.md) | Return-continuation clustering | A call's continuation — the block that runs when the callee returns — is fetched immediately after the callee's last instruction. |
-| ⬜ | [O0388](docs/optimizations/O0388-tail-call-layout.md) | Tail-call layout | A tail call is a jump (O0213), so its target should be near: a short jump instead of a near one, and — in the best case — no jump at all (O0385). |
-| ⬜ | [O0389](docs/optimizations/O0389-hot-trace-layout.md) | Cross-function hot-trace layout | Construct long, mostly branch-free traces across several procedures — the sequence of blocks a typical execution actually walks. |
+| ✅ | [O0384](docs/optimizations/O0384-branch-island-minimization.md) | Branch island minimization | When a branch cannot reach its target directly, the toolchain inserts a veneer — a trampoline that jumps the rest of the way. |
+| ✅ | [O0385](docs/optimizations/O0385-cross-function-fallthrough.md) | Cross-function fall-through | Where the ABI and the symbol rules permit, place two fragments so that execution flows directly from one into the other without a jump at all. |
+| ✅ | [O0386](docs/optimizations/O0386-caller-callee-colocation.md) | Caller/callee hot-path co-location | Clustering by function start (O0361) places two procedures near each other. |
+| ✅ | [O0387](docs/optimizations/O0387-return-continuation-clustering.md) | Return-continuation clustering | A call's continuation — the block that runs when the callee returns — is fetched immediately after the callee's last instruction. |
+| ✅ | [O0388](docs/optimizations/O0388-tail-call-layout.md) | Tail-call layout | A tail call is a jump (O0213), so its target should be near: a short jump instead of a near one, and — in the best case — no jump at all (O0385). |
+| ✅ | [O0389](docs/optimizations/O0389-hot-trace-layout.md) | Cross-function hot-trace layout | Construct long, mostly branch-free traces across several procedures — the sequence of blocks a typical execution actually walks. |
 | ⬜ | [O0390](docs/optimizations/O0390-superblock-side-entry.md) | Superblock formation by side-entry duplication | A trace with side entries — blocks reachable from outside it — cannot be treated as a single unit. |
 | ⬜ | [O0391](docs/optimizations/O0391-cold-code-deduplication.md) | Cold-code deduplication | Identical error and cleanup sequences are merged aggressively when they are cold. |
 | ⬜ | [O0392](docs/optimizations/O0392-hot-code-duplication.md) | Hot-code duplication | The exact opposite of deduplication, applied where the temperature is opposite. |
-| ⬜ | [O0393](docs/optimizations/O0393-jump-table-near-dispatch.md) | Jump tables near their dispatch | A jump table is data read by hot code: the dispatch loads from it on every execution. |
-| ⬜ | [O0394](docs/optimizations/O0394-literal-pool-placement.md) | Literal pool placement | Constants are placed near their hot consumers, while cold constants are pooled and deduplicated more aggressively elsewhere. |
+| ✅ | [O0393](docs/optimizations/O0393-jump-table-near-dispatch.md) | Jump tables near their dispatch | A jump table is data read by hot code: the dispatch loads from it on every execution. |
+| 🟡 | [O0394](docs/optimizations/O0394-literal-pool-placement.md) | Literal pool placement | Constants are placed near their hot consumers, while cold constants are pooled and deduplicated more aggressively elsewhere. |
 | ✅ | [O0395](docs/optimizations/O0395-runtime-helper-clustering.md) | Runtime helper clustering | Runtime routines that are used together should sit together: string allocation, concatenation and release; the number formatter and its digit helpers. |
 | ✅ | [O0396](docs/optimizations/O0396-import-thunk-placement.md) | Import thunk placement | Calls into linked units, foreign OMF objects and C-runtime routines go through stubs. |
 | ✅ | [O0397](docs/optimizations/O0397-indirect-target-clustering.md) | Indirect target clustering | The set of procedures reachable through a procedure pointer — the targets of a dispatch table, a callback array, a delegate. |
 | ⬜ | [O0398](docs/optimizations/O0398-branch-target-alignment.md) | Branch target alignment | Loop tops are aligned today (O0231); other heavily taken branch destinations are not — a hot `SELECT` arm, a common indirect target, the merge point of a hot diamond. |
-| ⬜ | [O0399](docs/optimizations/O0399-profile-weighted-tail-merging.md) | Profile-weighted tail merging | Tail merging (O0095) trades a jump for the bytes of a duplicate. |
-| ⬜ | [O0400](docs/optimizations/O0400-page-boundary-outlining.md) | Page-boundary outlining | Outline a cold fragment specifically because keeping it would push an otherwise hot procedure across a page boundary. |
+| ✅ | [O0399](docs/optimizations/O0399-profile-weighted-tail-merging.md) | Profile-weighted tail merging | Tail merging (O0095) trades a jump for the bytes of a duplicate. |
+| ✅ | [O0400](docs/optimizations/O0400-page-boundary-outlining.md) | Page-boundary outlining | Outline a cold fragment specifically because keeping it would push an otherwise hot procedure across a page boundary. |
 | ⬜ | [O0401](docs/optimizations/O0401-layout-aware-inlining.md) | Layout-aware inlining | The inliner's cost model counts call overhead against callee size. |
-| ⬜ | [O0402](docs/optimizations/O0402-layout-aware-outlining.md) | Layout-aware outlining | Outline code specifically so that the remaining hot region fits into one cache line, one page, or one segment. |
-| ⬜ | [O0403](docs/optimizations/O0403-scenario-weighted-layout.md) | Scenario-weighted layout | Optimizing for one profiling run produces a layout that is excellent for that run and arbitrary for everything else. |
-| ⬜ | [O0404](docs/optimizations/O0404-stale-profile-matching.md) | Stale profile matching | A profile is collected from one build and used by the next. |
+| ✅ | [O0402](docs/optimizations/O0402-layout-aware-outlining.md) | Layout-aware outlining | Outline code specifically so that the remaining hot region fits into one cache line, one page, or one segment. |
+| ✅ | [O0403](docs/optimizations/O0403-scenario-weighted-layout.md) | Scenario-weighted layout | Optimizing for one profiling run produces a layout that is excellent for that run and arbitrary for everything else. |
+| ✅ | [O0404](docs/optimizations/O0404-stale-profile-matching.md) | Stale profile matching | A profile is collected from one build and used by the next. |
 | 🟡 | [O0405](docs/optimizations/O0405-sample-based-reordering.md) | Sample-based binary reordering | Consume sampled execution data — a timer interrupt recording the instruction pointer, or hardware branch history where it exists. |
-| ⬜ | [O0406](docs/optimizations/O0406-layout-assertion-battery.md) | Executable-layout assertion battery | ## What it needs. |
+| ✅ | [O0406](docs/optimizations/O0406-layout-assertion-battery.md) | Executable-layout assertion battery | ## What it needs. |
 
 ### P — lean output: pay only for what you use
 
