@@ -238,6 +238,34 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
   private static bool IsX87ArithmeticType(IrType type)
     => type is { Kind: IrTypeKind.Float, Format: IrFloatFormat.Ieee, Bits: 32 or 64 or 80 };
 
+  /// <summary>
+  /// Explicit microarchitecture tuning for rename-stage elimination of plain GPR copies (O0246).
+  /// The ISA floor alone never establishes this capability, including the original P6.
+  /// </summary>
+  public bool HasRegisterMoveElimination { get; init; }
+
+  /// <summary>
+  /// Whether a distinct, same-width GPR MOV can avoid execution on this tuned target.
+  /// Of the widths used by the x86-16 allocator, only dword copies qualify (Intel 248966-050,
+  /// section 3.5.1.12). Elimination is opportunistic; the instruction still consumes front-end bytes.
+  /// </summary>
+  public bool CanEliminateRegisterMove(int bits) => this.HasRegisterMoveElimination && bits == 32;
+
+  /// <summary>
+  /// Relative allocation cost of a surviving plain GPR copy in 16-bit code: encoded bytes plus
+  /// an objective-dependent execution premium. The weights are heuristic, not cycle counts.
+  /// </summary>
+  internal int RegisterMoveCost(int bits) {
+    var bytes = bits == 32 ? 3 : 2;
+    if (this.CanEliminateRegisterMove(bits))
+      return bytes;
+    return bytes + (this.Objective switch {
+      CostObjective.Speed => 2,
+      CostObjective.Balanced => 1,
+      _ => 0,
+    });
+  }
+
   /// <summary>True when writing an 8-bit sub-register (packing two BYTE locals into <c>AL</c>/<c>AH</c>,
   /// O0058) is a net win: on the byte-starved early parts it saves real bytes and a full-width move, but on a
   /// P6 the partial-register write introduces a false dependency / merge stall that costs more than it saves.</summary>

@@ -20,7 +20,7 @@ rules contradict each other:
 | 80286/386 | as above, plus 32-bit ops become available | wider moves, hardware divide |
 | 486 | microcoded instructions (`LOOP`, `ENTER`, `XLAT`), misaligned access | simple ops (1 cycle), aligned wide moves |
 | Pentium | U/V pipe pairing, AGI stalls, partial-register writes | paired simple instructions |
-| P6 | micro-op count, decode width, false dependencies, branch misprediction | independent work that can overlap; register moves still cost execution resources |
+| P6+ | micro-op count, decode width, false dependencies, branch misprediction | independent work that can overlap; register moves still cost execution resources on the original P6 — only explicitly tuned later cores eliminate eligible moves ([O0246](O0246-move-elimination-aware.md)) |
 | SIMD targets | vector transitions, frequency throttling, shuffle chains | packed lane arithmetic |
 
 Concretely: 8-bit sub-register packing ([O0058](O0058-386-register-allocation.md))
@@ -45,6 +45,10 @@ doc opens with:
   under a size objective. Backs O0094/O0108/O0248.
 - `SubRegisterPackingProfitable` — true below the P6, false on it (the
   partial-register merge stall). Backs O0058.
+- `HasRegisterMoveElimination` / `CanEliminateRegisterMove(bits)` — O0246's
+  explicit rename capability and supported scalar GPR width. A CPU floor does
+  not guarantee this feature; the allocator prices surviving moves and lost
+  accumulator encodings before adopting a coalesced assignment.
 - `MacroFusionMatters` — true from the Pentium, false earlier. Backs O0109.
 - `Mul16Cycles`/`Div16Cycles`/`ShiftAddCycles` — the latencies that price the
   multiply/divide-decomposition rewrites (O0078/O0056) per tier.
