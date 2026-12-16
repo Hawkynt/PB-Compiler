@@ -710,16 +710,22 @@ public static partial class Mos6502Compiler {
       /// back to BASIC.
       /// </summary>
       private void CallRuntime(IrCall call, IrFunction callee) {
+        if (!module._machine.UsesKernal && callee.Name is
+            ("sys_read" or "sys_open" or "sys_close" or "sys_unlink" or "sys_rename" or "sys_dirents" or
+             "sys_truncate" or "sys_seek" or "sys_clock" or "sys_cls" or "sys_locate" or "sys_sleep" or "sys_key"))
+          throw Decline($"{module._machine.Name}: no lowering for {callee.Name}");
         switch (callee.Name) {
           case "sys_write": {
             // the screen, descriptor 1, is the common case and needs no file routines at all
             var fd = call.Args.ElementAt(0);
             this.Copy(this.Of(call.Args.ElementAt(1)), 2, Zp.Arg, 2);
             this.Copy(this.Of(call.Args.ElementAt(2)), 4, Zp.Arg.Plus(2), 4);
-            if (fd is IrConstantInt { Value: 1 }) {
+            if (fd is IrConstantInt { Value: 1 } || !module._machine.UsesKernal && fd is IrConstantInt { Value: 2 }) {
               this._asm.Call(this._runtime.Routine(M6502Routine.SystemWrite));
               return;
             }
+            if (!module._machine.UsesKernal)
+              throw Decline($"{module._machine.Name}: no lowering for sys_write to a non-console descriptor");
             this.Copy(this.Of(fd), 1, Zp.Arg.Plus(6), 1);
             this._asm.Call(this._runtime.Routine(M6502Routine.FileWrite));
             return;
