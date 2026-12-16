@@ -1283,6 +1283,8 @@ public sealed partial class CodeGenerator {
     // O0397 first clusters callback targets; O0385 then chains already-proved tail transfers.
     var procedures = this.OrderIndirectTargets(model.ProcedureList
       .Where(proc => !proc.IsExternal && backend.ContainsKey(proc))).ToArray();
+    // O0388 shortens every selected tail transfer; O0385 below may then chain terminal ones.
+    procedures = [.. TailCallLayout.Order(procedures, proc => backend[proc].Machine.Function, this.CanPlaceTailCalls())];
     // Opaque assembly anywhere in the module may depend on the original physical procedure order.
     var optimize = standalone && this._backendModule?.Functions.Any(function => function.HasInlineAsm) == false;
     if (!optimize) {
