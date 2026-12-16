@@ -676,4 +676,54 @@ public sealed class BackendEventTrapTests {
     Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
       .Select(line => line.Trim()), Is.EqualTo(new[] { "user-defined", "finished" }));
   }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenRuntimeStep_WhenHandlerChangesItsSource_ThenLoopRetainsCapturedStep(bool optimize) {
+    const string source = """
+      delta% = 2
+      ON UEVENT GOSUB Handler
+      UEVENT ON
+      FOR i% = 1 TO 5 STEP delta%
+        IF i% = 1 THEN
+          ! CALL SetUevent
+        END IF
+        PRINT i%
+      NEXT i%
+      END
+      Handler:
+      delta% = 10
+      UEVENT OFF
+      RETURN
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "1", "3", "5" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenStringSelect_WhenHandlerRunsInArm_ThenSubjectSurvivesUntilRelease(bool optimize) {
+    const string source = """
+      s$ = "match"
+      ON UEVENT GOSUB Handler
+      UEVENT ON
+      SELECT CASE s$
+      CASE "match"
+        ! CALL SetUevent
+        PRINT "matched"
+      CASE ELSE
+        PRINT "unexpected"
+      END SELECT
+      PRINT s$
+      END
+      Handler:
+      s$ = "changed"
+      UEVENT OFF
+      RETURN
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "matched", "changed" }));
+  }
 }

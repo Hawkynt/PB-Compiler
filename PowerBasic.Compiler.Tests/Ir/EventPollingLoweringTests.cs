@@ -43,4 +43,12 @@ public sealed class EventPollingLoweringTests {
     Assert.That(main.Blocks.SelectMany(b => b.Instructions).OfType<IrAlloca>()
       .Any(a => a.Name == "event.poll.resume"), Is.False);
   }
+
+  [TestCase("FOR i% = 1 TO 5 STEP delta%\nPRINT i%\nNEXT i%")]
+  [TestCase("FOR x! = 1 TO 5 STEP delta!\nPRINT x!\nNEXT x!")]
+  [TestCase("SELECT CASE s$\nCASE \"a\"\nPRINT 1\nCASE ELSE\nPRINT 2\nEND SELECT")]
+  public void Lower_GivenValuesLiveAcrossPolling_ThenIrIsVerifiable(string body) {
+    var main = Lower("ON UEVENT GOSUB Handler\n" + body + "\nEND\nHandler:\nRETURN\n");
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+  }
 }
