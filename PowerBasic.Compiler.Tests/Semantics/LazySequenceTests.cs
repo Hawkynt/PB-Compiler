@@ -9,8 +9,8 @@ namespace PowerBasic.Compiler.Tests.Semantics;
 [NonParallelizable]
 public sealed class LazySequenceTests {
   private const string _SOURCE = """
-    DIM SHARED pulls AS INTEGER
-    DIM SHARED maps AS INTEGER
+    DIM pulls AS SHARED INTEGER
+    DIM maps AS SHARED INTEGER
     FUNCTION NextNumber() AS INTEGER
       pulls = pulls + 1
       NextNumber = pulls
