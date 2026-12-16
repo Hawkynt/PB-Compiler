@@ -57,6 +57,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("looptemp-reuse", (fn, _) => Conservative(() => LoopTemporaryReuse.Run(fn)))
     .AddAnalyzed("overflow-version", (fn, _) => Conservative(() => SpeculativeOverflowElimination.Run(fn)))
     .AddAnalyzed("ownershipbatch", (fn, _) => Conservative(() => OwnershipBatching.Run(fn)))
+    .AddAnalyzedWhen(optimizeForSpeed, "prefix-dce", Dce.Run)
+    .AddAnalyzedWhen(optimizeForSpeed, "loop-prefix", (fn, _) => Conservative(() => LoopUnroll.RunPrefixEvaluation(fn)))
     .AddAnalyzed("unroll", (fn, _) => Conservative(() => LoopUnroll.Run(fn, runtimeUnrolling: optimizeForSpeed)))
     .InFunctionPhase(IrMiddleEndPhase.ScalarSimplification)
     .AddAnalyzed("instcombine", (fn, _) => Conservative(() => InstCombine.Run(fn)))

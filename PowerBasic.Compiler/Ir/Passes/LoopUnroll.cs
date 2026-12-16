@@ -72,6 +72,155 @@ public static class LoopUnroll {
     return unrolled;
   }
 
+  private const int _PREFIX_TRIPS = 4;
+  private const int _PREFIX_MAX_PHIS = 8;
+  private const int _PREFIX_MAX_BODY = 32;
+
+  /// <summary>
+  /// O0133: execute a bounded prefix of a pure counted loop, then seed its original header with
+  /// the exact state selected by the runtime bound. No copied body instructions execute at runtime.
+  /// </summary>
+  public static int RunPrefixEvaluation(IrFunction fn) {
+    ArgumentNullException.ThrowIfNull(fn);
+    if (fn.HasErrorHandler || fn.HasInlineAsm)
+      return 0;
+
+    var count = 0;
+    foreach (var header in fn.Blocks.ToList()) {
+      if (header.IsSourceEmptyLoopHeader || MatchRuntime(fn, header) is not { } loop
+          || loop.Phis.Count is < 2 or > _PREFIX_MAX_PHIS
+          || loop.Body.Sum(b => b.Instructions.Count) > _PREFIX_MAX_BODY)
+        continue;
+      if (EvaluatePrefix(loop) is not { Count: >= 3 } states)
+        continue;
+      MaterializePrefix(fn, loop, states);
+      ++count;
+    }
+    return count;
+  }
+
+  /// <summary>Compute complete iteration states without modifying the original IR or its use-lists.</summary>
+  private static List<Dictionary<IrValue, IrConstantInt>>? EvaluatePrefix(RuntimeLoop loop) {
+    var initial = new Dictionary<IrValue, IrConstantInt>(ReferenceEqualityComparer.Instance);
+    foreach (var phi in loop.Phis) {
+      if (!IsPrefixInteger(phi.Type) || ResolvePrefixConstant(phi.IncomingFrom(loop.Preheader)!, 8) is not { } c)
+        return null;
+      initial.Add(phi, c);
+    }
+
+    var states = new List<Dictionary<IrValue, IrConstantInt>> { initial };
+    for (var trip = 0; trip < _PREFIX_TRIPS; ++trip) {
+      if (EvaluateIteration(loop, states[^1]) is not { } next)
+        break;
+      states.Add(next);
+    }
+    return states;
+  }
+
+  private static bool IsPrefixInteger(IrType type) => type.IsInteger && type.Bits is 1 or 8 or 16 or 32 or 64;
+
+  private static IrConstantInt? ResolvePrefixConstant(IrValue value, int remaining) {
+    if (!IsPrefixInteger(value.Type))
+      return null;
+    if (value is IrConstantInt literal)
+      return literal;
+    if (remaining > 0 && value is IrCast cast && ResolvePrefixConstant(cast.Value, remaining - 1) is { } operand)
+      return FoldPrefixInstruction(cast, [operand]);
+    return null;
+  }
+
+  private static Dictionary<IrValue, IrConstantInt>? EvaluateIteration(
+      RuntimeLoop loop, Dictionary<IrValue, IrConstantInt> state) {
+    var values = new Dictionary<IrValue, IrConstantInt>(state, ReferenceEqualityComparer.Instance);
+    foreach (var block in loop.Body)
+      foreach (var inst in block.Instructions) {
+        if (inst is IrBr)
+          continue;
+        // A select does not require the value of its unchosen operand. An opaque runtime
+        // argument on that arm can become relevant later without preventing earlier snapshots.
+        if (inst is IrSelect choice) {
+          if (!IsPrefixInteger(choice.Type) || Resolve(choice.Condition, values) is not { } condition
+              || Resolve(condition.IsZero ? choice.IfFalse : choice.IfTrue, values) is not { } selected)
+            return null;
+          values.Add(inst, selected);
+          continue;
+        }
+        var operands = new List<IrConstantInt>();
+        foreach (var operand in inst.Operands) {
+          if ((Resolve(operand, values)) is not { } known)
+            return null;
+          operands.Add(known);
+        }
+        if (FoldPrefixInstruction(inst, operands) is not { } result)
+          return null;
+        values.Add(inst, result);
+      }
+
+    var next = new Dictionary<IrValue, IrConstantInt>(ReferenceEqualityComparer.Instance);
+    foreach (var phi in loop.Phis) {
+      var incoming = phi.IncomingFrom(loop.Latch)!;
+      if ((Resolve(incoming, values)) is not { } known)
+        return null;
+      next.Add(phi, known);
+    }
+    return next;
+  }
+
+  private static IrConstantInt? Resolve(IrValue value, Dictionary<IrValue, IrConstantInt> values)
+    => values.GetValueOrDefault(value) ?? ResolvePrefixConstant(value, 8);
+
+  private static IrConstantInt? FoldPrefixInstruction(IrInstruction inst, IReadOnlyList<IrConstantInt> operands) {
+    if (!IsPrefixInteger(inst.Type))
+      return null;
+    // Divisions/remainders can trap on target-specific overflow; neither speculate nor erase them.
+    IrInstruction? temporary = inst switch {
+      IrBinary b when b.Op is IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul
+          or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor
+          or IrBinaryOp.Shl or IrBinaryOp.LShr or IrBinaryOp.AShr
+        => new IrBinary(b.Op, operands[0], operands[1]),
+      IrCmp c => new IrCmp(c.Pred, operands[0], operands[1]),
+      IrCast c when c.Op is IrCastOp.Trunc or IrCastOp.ZExt or IrCastOp.SExt
+        => new IrCast(c.Op, operands[0], c.Type),
+      _ => null,
+    };
+    if (temporary is null)
+      return null;
+    try {
+      return IrConstFold.TryFold(temporary) as IrConstantInt;
+    } finally {
+      temporary.DropOperandUses();
+    }
+  }
+
+  private static void MaterializePrefix(
+      IrFunction fn, RuntimeLoop loop, IReadOnlyList<Dictionary<IrValue, IrConstantInt>> states) {
+    var suffix = loop.Header.ProfileId;
+    var join = fn.CreateBlock($"prefix.join.{suffix}");
+    var guards = new List<IrBasicBlock>();
+    for (var i = 0; i < states.Count - 1; ++i)
+      guards.Add(fn.CreateBlock($"prefix.guard.{suffix}.{i}"));
+    var done = fn.CreateBlock($"prefix.done.{suffix}");
+    done.Append(new IrBr(join));
+
+    // Each failed original comparison selects the state before that iteration. The all-true
+    // path selects the final snapshot. Testing in order also preserves modular counter wrap.
+    for (var i = 0; i < guards.Count; ++i) {
+      var test = guards[i].Append(new IrCmp(loop.Test.Pred, states[i][loop.Counter], loop.Limit));
+      guards[i].Append(new IrCondBr(test, i + 1 < guards.Count ? guards[i + 1] : done, join));
+    }
+
+    foreach (var phi in loop.Phis) {
+      var seed = join.AppendPhi(new IrPhi(phi.Type) { Name = phi.Name });
+      for (var i = 0; i < guards.Count; ++i)
+        seed.AddIncoming(states[i][phi], guards[i]);
+      seed.AddIncoming(states[^1][phi], done);
+      phi.RemoveIncoming(loop.Preheader);
+      phi.AddIncoming(seed, join);
+    }
+    join.Append(new IrBr(loop.Header));
+    Retarget(loop.Preheader, guards[0]);
+  }
+
   /// <summary>A recognized constant-trip counted loop.</summary>
   private sealed record Loop(
     IrBasicBlock Header, IReadOnlyList<IrBasicBlock> Body, IrBasicBlock Latch,
