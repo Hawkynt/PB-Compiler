@@ -119,7 +119,8 @@ public sealed partial class Parser {
     // pb36 discriminated-union matching: CASE Tag [bindVar] arms compare the hidden tag; the
     // subject rewrites to subject.$tag and each binding hoists as DIM + payload copy before
     // the SELECT (unconditional copies - harmless for the arms not taken)
-    var patternArms = 0;
+    var covered = new HashSet<int>();
+    string? patternUnion = null;
     var plainArms = 0;
     var arms = new List<CaseArm>();
     for (;;) {
@@ -140,10 +141,14 @@ public sealed partial class Parser {
           if (this.Current.Kind == TokenKind.Identifier && this._duCases.TryGetValue(this.Current.Text, out var duCase)) {
             this.Require(LanguageFeature.DiscriminatedUnions);
             var caseTok = this.Advance();
+            patternUnion ??= duCase.UnionName;
+            if (!string.Equals(patternUnion, duCase.UnionName, StringComparison.OrdinalIgnoreCase))
+              throw new ParserException($"union case '{duCase.CaseName}' belongs to {duCase.UnionName}, not {patternUnion}", caseTok.Position);
+            if (!covered.Add(duCase.Index))
+              throw new ParserException($"duplicate union case '{duCase.CaseName}'", caseTok.Position);
             selectors.Add(new(caseTok.Position, new IntegerLiteralExpr(caseTok.Position, duCase.Index, TypeSuffix.None), null, null));
             if (this.Current.Kind == TokenKind.Identifier && !this.IsKeyword(0, "TO"))
               bindings.AddRange(this.BuildPatternBinding(this.Advance(), subject, duCase));
-            ++patternArms;
           } else {
             selectors.Add(this.ParseCaseSelector());
             ++plainArms;
@@ -152,11 +157,30 @@ public sealed partial class Parser {
       arms.Add(new(armPos, selectors, this.ParseBody("CASE", "END SELECT")));
     }
 
-    if (patternArms > 0 && plainArms > 0)
-      throw this.Error("a SELECT CASE cannot mix union-case patterns with ordinary selectors");
-    if (patternArms > 0)
-      subject = new MemberExpr(pos, subject, "$tag", TypeSuffix.None);
+    if (patternUnion != null) {
+      this.CheckPatternCoverage(pos, patternUnion, covered, plainArms, arms);
+      subject = new MemberExpr(pos, subject, "$tag", TypeSuffix.None) { PatternUnionName = patternUnion };
+    }
     return WrapBindings(bindings, new SelectStmt(pos, subject, arms));
+  }
+
+  private void CheckPatternCoverage(SourcePosition pos, string unionName, HashSet<int> covered,
+    int plainArms, List<CaseArm> arms) {
+    if (plainArms > 0)
+      throw new ParserException("a SELECT CASE cannot mix union-case patterns with ordinary selectors", pos);
+    for (var i = 0; i < arms.Count - 1; ++i)
+      if (arms[i].Selectors.Count == 0)
+        throw new ParserException("CASE ELSE must be the final union-pattern arm", arms[i].Position);
+    if (arms[^1].Selectors.Count == 0)
+      return;
+
+    var missing = this._duCases.Values
+      .Where(c => string.Equals(c.UnionName, unionName, StringComparison.OrdinalIgnoreCase) && !covered.Contains(c.Index))
+      .OrderBy(c => c.Index)
+      .Select(c => c.CaseName)
+      .ToArray();
+    if (missing.Length > 0)
+      throw new ParserException($"non-exhaustive SELECT CASE for union {unionName}: missing {string.Join(", ", missing)}", pos);
   }
 
   private CaseSelector ParseCaseSelector() {

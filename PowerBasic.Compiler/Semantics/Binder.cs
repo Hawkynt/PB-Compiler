@@ -541,8 +541,24 @@ public sealed class Binder {
           break;
 
         default:
+          this.DeclareNestedModuleVariables(statement);
           this._model.MainBody.Add(statement);
           break;
+      }
+  }
+
+  /// <summary>
+  /// Module-level declarations remain global inside control-flow blocks. In particular,
+  /// a nested union pattern hoists a payload DIM into its enclosing arm, not to the
+  /// compilation unit. Register it before pass 2 can implicitly type the binding.
+  /// </summary>
+  private void DeclareNestedModuleVariables(Statement statement) {
+    foreach (var block in ChildBlocks(statement))
+      foreach (var child in block) {
+        if (child is DimStmt dim)
+          this.DeclareModuleVariables(dim);
+        else
+          this.DeclareNestedModuleVariables(child);
       }
   }
 
@@ -3877,10 +3893,15 @@ public sealed class Binder {
       case MemberExpr m: {
         // QB-style dotted variable names: when the chain root is not a UDT-typed
         // variable, the whole dotted chain is one flat variable name (Max.X)
-        if (this.TryBindDottedVariable(m, scope) is { } flatType)
+        if (m.PatternUnionName == null && this.TryBindDottedVariable(m, scope) is { } flatType)
           return flatType;
 
         var targetType = this.BindExpression(m.Target, scope);
+        if (m.PatternUnionName is { } unionName &&
+            (targetType is not UdtType carrier || !string.Equals(carrier.Name, unionName, StringComparison.OrdinalIgnoreCase))) {
+          this.Error(m.Position, $"union-pattern SELECT CASE requires a subject of type {unionName}");
+          return PbType.Integer;
+        }
         if (targetType is not UdtType udt) {
           this.Error(m.Position, "member access on non-TYPE value");
           return PbType.Integer;
