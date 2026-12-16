@@ -12,6 +12,7 @@
  * ========================================================================== */
 #include <stdarg.h>
 #include <stdint.h>
+#include <string.h>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -82,3 +83,90 @@ PBC_DEFINE_REDUCTION(xor, ^)
 #undef PBC_REDUCTION
 #undef PBC_PRAGMA
 #undef PBC_PRAGMA_IMPL
+
+/* O0313: native-endian typed storage, unsigned modular arithmetic. */
+static uint64_t scan_load(const unsigned char *p, int32_t width) {
+  switch (width) {
+    case 1: { uint8_t v; memcpy(&v, p, 1); return v; }
+    case 2: { uint16_t v; memcpy(&v, p, 2); return v; }
+    case 4: { uint32_t v; memcpy(&v, p, 4); return v; }
+    default: { uint64_t v; memcpy(&v, p, 8); return v; }
+  }
+}
+
+static void scan_store(unsigned char *p, int32_t width, uint64_t value) {
+  switch (width) {
+    case 1: { uint8_t v = (uint8_t)value; memcpy(p, &v, 1); break; }
+    case 2: { uint16_t v = (uint16_t)value; memcpy(p, &v, 2); break; }
+    case 4: { uint32_t v = (uint32_t)value; memcpy(p, &v, 4); break; }
+    default: memcpy(p, &value, 8); break;
+  }
+}
+
+/* ABI operator numbers: add, multiply, and, or, xor. */
+static uint64_t scan_combine(int32_t op, uint64_t a, uint64_t b) {
+  switch (op) {
+    case 0: return a + b;
+    case 1: return a * b;
+    case 2: return a & b;
+    case 3: return a | b;
+    default: return a ^ b;
+  }
+}
+
+#define PBC_SCAN_MAX_CHUNKS 64
+
+static int64_t scan_boundary(int64_t trips, int chunks, int chunk) {
+  return trips / chunks * chunk + (trips % chunks < chunk ? trips % chunks : chunk);
+}
+
+/* The compiler proves disjoint, contiguous, in-bounds slices, including dst[-1]. */
+void rt_parallel_scan(void *input, void *output, int64_t trips, int32_t width, int32_t op) {
+  const unsigned char *src = input;
+  unsigned char *dst = output;
+  uint64_t offsets[PBC_SCAN_MAX_CHUNKS];
+  uint64_t seed, identity;
+  int chunks = 1, chunk;
+
+  if (trips <= 0 || (width != 1 && width != 2 && width != 4 && width != 8)
+      || op < 0 || op > 4)
+    return;
+#ifdef _OPENMP
+  chunks = omp_get_max_threads();
+  if (chunks > PBC_SCAN_MAX_CHUNKS)
+    chunks = PBC_SCAN_MAX_CHUNKS;
+#endif
+  if (chunks > trips)
+    chunks = (int)trips;
+  seed = scan_load(dst - width, width);
+  identity = op == 1 ? UINT64_C(1) : op == 2 ? UINT64_MAX : UINT64_C(0);
+
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static)
+#endif
+  for (chunk = 0; chunk < chunks; ++chunk) {
+    int64_t i, end = scan_boundary(trips, chunks, chunk + 1);
+    uint64_t partial = identity;
+    for (i = scan_boundary(trips, chunks, chunk); i < end; ++i)
+      partial = scan_combine(op, partial, scan_load(src + i * width, width));
+    offsets[chunk] = partial;
+  }
+
+  for (chunk = 0; chunk < chunks; ++chunk) {
+    uint64_t partial = offsets[chunk];
+    offsets[chunk] = seed;
+    seed = scan_combine(op, seed, partial);
+  }
+
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static)
+#endif
+  for (chunk = 0; chunk < chunks; ++chunk) {
+    int64_t i, end = scan_boundary(trips, chunks, chunk + 1);
+    uint64_t prefix = offsets[chunk];
+    for (i = scan_boundary(trips, chunks, chunk); i < end; ++i) {
+      prefix = scan_combine(op, prefix, scan_load(src + i * width, width));
+      scan_store(dst + i * width, width, prefix);
+    }
+  }
+}

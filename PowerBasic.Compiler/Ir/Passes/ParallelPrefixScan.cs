@@ -15,8 +15,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </para>
 /// <para>
 /// This first target-neutral layer deliberately does not create worker threads. O0311 owns hosted
-/// loop versioning and the runtime threshold; this pass exposes the scan recurrence that such a
-/// backend can later split into local scans plus slice offsets. It is still profitable sequentially:
+/// loop versioning and the runtime threshold; this pass exposes the scan recurrence for subsequent optimization.
+/// The hosted entry point versions proven contiguous scans before this canonicalization. It is still profitable sequentially:
 /// one dependent memory load disappears from every iteration while every arithmetic operation and
 /// every intermediate store remains in the original order.
 /// </para>
@@ -26,7 +26,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// left alone because reassociating them for a later parallel scan would change program semantics.
 /// </para>
 /// </summary>
-public static class ParallelPrefixScan {
+public static partial class ParallelPrefixScan {
 
   private const int _MAX_ADDRESS_DEPTH = 16;
 

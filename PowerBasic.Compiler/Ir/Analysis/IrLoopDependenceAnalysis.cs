@@ -441,6 +441,20 @@ public static class IrLoopDependenceAnalysis {
     return step != 0 && Fits(new([step], start), loop.Counter.Type, [induction]);
   }
 
+  // Consumers of a contiguous slice also need its exact first byte and stable storage root.
+  internal static bool TryGetContiguousSlice(CountedLoop loop, IrLoopMemoryAccess access,
+      out IrValue root, out long firstByte) {
+    root = null!;
+    firstByte = 0;
+    if (!TryInduction(loop, out var induction)
+        || !TryAddress(loop, access, [induction], out var address)
+        || address.Strides[0] != address.Bytes)
+      return false;
+    root = address.Root;
+    firstByte = address.Constant;
+    return true;
+  }
+
   private static bool TryAddress(CountedLoop loop, IrLoopMemoryAccess access, IReadOnlyList<Induction> domain,
       out AffineAddress address) {
     address = default;

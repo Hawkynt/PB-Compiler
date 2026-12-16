@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — integer scan recognition/SSA formation implemented; hosted worker splitting remains dependent on [O0311](O0311-parallel-loop-versioning.md) |
+| **Status** | ✅ Implemented — integer SSA formation and conservative hosted C/LLVM worker splitting via [O0311](O0311-parallel-loop-versioning.md) |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/ParallelPrefixScan.cs` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelPrefixScanTests.cs` |
+| **Source** | `Ir/Passes/ParallelPrefixScan.cs`, `Ir/Passes/ParallelPrefixScan.Hosted.cs`, `runtime/pbc_parallel.c` |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/ParallelPrefixScanTests.cs`, `PowerBasic.Compiler.Tests/Ir/CBackendTests.cs`, `PowerBasic.Compiler.Tests/Backend/HostedPipelineParityTests.cs` |
 | **Related** | [O0119](O0119-reduction-recognition.md), [O0312](O0312-parallel-reduction.md), [O0134](O0134-recurrence-shortening.md), [O0172](O0172-loop-dependence-analysis.md) |
 
 ## The idea
@@ -18,9 +18,9 @@ its offset while computing its local scan.
 ## Applies to
 
 ```basic
-DIM i%, t&(0 TO 999999), a&(0 TO 999999)
-FOR i% = 1 TO 999999
-  t&(i%) = t&(i% - 1) + a&(i%)
+DIM i&, t&(0 TO 2048), a&(0 TO 2048)
+FOR i& = 1 TO 2048
+  t&(i&) = t&(i& - 1) + a&(i&)
 NEXT
 ```
 
@@ -60,26 +60,60 @@ patterns. In particular, integer addition and multiplication retain modular wrap
 forming the phi does **not** reassociate or remove any per-element operation, so
 every stored prefix value is unchanged even when intermediate arithmetic wraps.
 
-Floating-point scans and subtraction are deliberately rejected. A future worker
+Floating-point scans and subtraction are deliberately rejected. A worker
 split would reassociate their operations, which is not valid under strict PB
 floating-point semantics and is not algebraically valid for subtraction.
 
-## Remaining hosted layer
+## Hosted worker contract
 
-Actual two-pass worker execution is intentionally not synthesized here. That is
-the hosted loop-versioning/runtime responsibility described by
-[O0311](O0311-parallel-loop-versioning.md): it needs explicit opt-in, a host
-threading runtime, and a profitability threshold. Real-mode DOS remains
-single-tasking, so manufacturing thread machinery in this target-neutral pass
-would make the core compiler worse in order to pretend the hosted backend already
-has infrastructure it does not.
+O0311's hosted opt-in and profitability guard are the entry point. After integer
+recovery (when requested by the optimizing backend), mem2reg, literal folding
+and straight-line CFG canonicalization, a module pass versions a counted
+scan with a distinct input and output array. The original loop remains the
+false branch of `rt_parallel_should_run`; no native DOS threading is introduced.
+PB source `LONG` addition/subtraction may initially be represented as FP
+arithmetic followed by an integer conversion. Without the existing opt-in
+integer recovery, such scans remain sequential; genuinely integral IR can
+be recognized without that recovery.
 
-When O0311 exists, it can consume the explicit scan phi produced here and split
-it into local scans plus slice offsets without rediscovering the memory recurrence.
+### Requirements (MoSCoW)
+
+- **Must:** require complete O0172 proof of exactly one dependence, the
+  distance-one store-to-previous-load flow. Require exactly two loads and one
+  store, a single associative fixed-width integer update, no other observable
+  effects or escaping SSA values, and no exit phi requiring a new incoming value.
+- **Must:** prove that both input and output slices are forward contiguous,
+  aligned, in-bounds typed integer storage, with a preceding output seed in
+  the same object. Distinct known storage objects only; unknown aliasing,
+  non-contiguous accesses and unsupported widths stay sequential.
+- **Must:** use the original seed once, reduce each contiguous chunk in
+  parallel, compute ordered chunk offsets, then scan each chunk from its
+  offset in parallel. Unsigned arithmetic implements modular integer results.
+  No OpenMP support means the original loop is selected.
+- **Should:** bound scratch space independently of trip count and reuse O0311's
+  runtime and 1024-trip threshold.
+- **Could:** support other proven strides and richer input expressions later.
+- **Won't:** reassociate floating point, introduce native threads, or speculate
+  about unknown memory or observable post-loop counter values.
+
+### Observable behaviour
+
+- Given a large proven integer scan, when hosted parallel execution is enabled,
+  then the guarded alternative writes exactly the seeded inclusive prefixes.
+- Given fewer than 1024 iterations, overlapping/unknown storage, unsupported
+  arithmetic, additional effects or an observable counter, then the original
+  sequential loop is retained.
+- Given a runtime with one worker or without OpenMP, then the sequential
+  alternative runs. Given several workers and uneven chunks, every element
+  still receives the same bit pattern as in the serial recurrence.
+- Given the portable numbered BASIC XOR scan in any advertised dialect, the
+  C backend's faithful and optimized hosted outputs must agree byte-for-byte
+  and each printed prefix must match an independent integer reference. This
+  supplements, rather than replaces, the vintage DOS compiler oracle.
 
 ## References
 
-- OpenMP 5.2, §5.6 `scan`: normative inclusive/exclusive scan semantics and the
+- [OpenMP 5.2, §5.6 `scan`](https://www.openmp.org/spec-html/5.2/openmpse28.html): normative inclusive/exclusive scan semantics and the
   restriction that cross-iteration dependences are limited to scan list items.
 - Guy E. Blelloch, *Prefix Sums and Their Applications* (CMU-CS-90-190, 1990):
   all-prefix-sums definition and parallel scan construction.
