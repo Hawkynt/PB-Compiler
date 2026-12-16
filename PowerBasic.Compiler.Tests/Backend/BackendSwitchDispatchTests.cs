@@ -258,6 +258,25 @@ public sealed class BackendSwitchDispatchTests {
   public void Dispatch_GivenADenseLongTable_WhenRun_ThenBothWordsBoundTheIndex(long subject, string expected)
     => Assert.That(Run(_longTable, subject), Is.EqualTo(expected));
 
+  [Test]
+  public void Dispatch_GivenNearbyDistinctArms_WhenSize_ThenUsesByteOffsets() {
+    var image = Compile(_longTable.Replace("{v}", "100002"), size: true);
+    Assert.That(Enumerable.Range(0, image.Length - 9).Any(i =>
+      image[i] == 0x8A && image[i + 1] == 0x9F &&
+      image[i + 4] == 0x81 && image[i + 5] == 0xC3 &&
+      image[i + 8] == 0xFF && image[i + 9] == 0xE3), Is.True,
+      "MOV BL,[BX+table]; ADD BX,base; JMP BX");
+  }
+
+  [TestCase(99999L, "z")]
+  [TestCase(100000L, "a")]
+  [TestCase(100002L, "c")]
+  [TestCase(100004L, "e")]
+  [TestCase(100005L, "z")]
+  [TestCase(165536L, "z")]
+  public void Dispatch_GivenNearbyLongArms_WhenSize_ThenTheGuardAndTargetsAgree(long subject, string expected)
+    => Assert.That(Run(_longTable, subject, size: true), Is.EqualTo(expected));
+
   // ---- the perfect hash: too wide to tabulate, separable by low bits -------
 
   private const string _hash = """

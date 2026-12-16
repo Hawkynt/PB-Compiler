@@ -730,6 +730,11 @@ public sealed class MachineEmitter {
       return;
     }
 
+    if (asm.EnableJumpTableRelaxation) {
+      asm.EmitDenseJumpTable(table.Blocks.Select(block => this._labels[block]).ToArray());
+      return;
+    }
+
     asm.Shl(Asm.Reg.BX, 1);                          // word-sized entries
     asm.Jmp(Asm.Mem.Word(Asm.Reg.BX, addresses));
     this.EmitAddressTable(addresses, table);
