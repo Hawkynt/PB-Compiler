@@ -7,7 +7,7 @@ public static partial class PostLinkLayoutRewriter {
   /// <summary>O0361: place complete procedures along weighted direct-call edges, without changing their bodies.</summary>
   public static PbuFile ClusterFunctions(PbuFile source, IrProfile? profile = null) {
     ArgumentNullException.ThrowIfNull(source);
-    if (source.Foreign)
+    if (source.Foreign || HasSplitFunctions(source))
       return source;
     return RewriteCore(source, new Dictionary<string, IReadOnlyList<int>>(),
       regions => PlanFunctionOrder(source, regions, profile));

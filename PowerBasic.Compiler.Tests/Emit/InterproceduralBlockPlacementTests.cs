@@ -37,7 +37,8 @@ public sealed class InterproceduralBlockPlacementTests {
   public void Link_GivenNoUsableProfileOrOpaqueGap_ThenOrderIsUnchanged(bool gap) {
     var unit = BuildUnit(gap);
     var baseline = Link(unit, null);
-    var image = Link(unit, gap ? Profile() : new PostLinkProfile());
+    // Keep the cold blocks above O0366's 1% split threshold so only O0363 is under test.
+    var image = Link(unit, gap ? Profile(coldCount: 2) : new PostLinkProfile());
 
     Assert.That(image.Code, Is.EqualTo(baseline.Code));
     Assert.That(image.Fragments, Is.EqualTo(baseline.Fragments));
@@ -233,11 +234,11 @@ public sealed class InterproceduralBlockPlacementTests {
     return linker.Link(unit);
   }
 
-  private static PostLinkProfile Profile() {
+  private static PostLinkProfile Profile(ulong coldCount = 1) {
     var profile = new PostLinkProfile();
     foreach (var function in new[] { "A", "B" }) {
       profile.AddBlockCount(new(function, 0), 100);
-      profile.AddBlockCount(new(function, 1), 1);
+      profile.AddBlockCount(new(function, 1), coldCount);
       profile.AddBlockCount(new(function, 2), 100);
     }
     return profile;

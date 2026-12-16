@@ -128,17 +128,27 @@ public sealed class Linker {
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
     var weightedFallThrough = new List<PostLinkFallThroughStatistics>();
     if (this._clusterFunctions || this._postLinkProfile is not null) {
-      var rewritten = new List<PbuFile>(participating.Count);
-      foreach (var unit in participating) {
-        var placed = this._clusterFunctions ? PostLinkLayoutRewriter.ClusterFunctions(unit, this._callProfile) : unit;
-        if (this._postLinkProfile is { } profile) {
-          var layouts = PostLinkLayoutPlanner.Plan(placed, profile, out var statistics);
-          weightedFallThrough.AddRange(statistics);
-          placed = PostLinkLayoutRewriter.Rewrite(placed, layouts);
-          placed = PostLinkLayoutRewriter.RewriteFunctions(placed, profile);
+      List<PbuFile> LayOut(IReadOnlyList<PbuFile> units, bool allowSplit) {
+        weightedFallThrough.Clear();
+        var laidOut = new List<PbuFile>(units.Count);
+        foreach (var unit in units) {
+          var placed = this._clusterFunctions ? PostLinkLayoutRewriter.ClusterFunctions(unit, this._callProfile) : unit;
+          if (this._postLinkProfile is { } profile) {
+            var layouts = PostLinkLayoutPlanner.Plan(placed, profile, out var statistics);
+            weightedFallThrough.AddRange(statistics);
+            placed = PostLinkLayoutRewriter.RewriteProfiled(placed, profile, layouts, allowSplit);
+            placed = PostLinkLayoutRewriter.RewriteFunctions(placed, profile);
+          }
+          laidOut.Add(placed);
         }
-        rewritten.Add(placed);
+        return laidOut;
       }
+
+      var rewritten = LayOut(participating, true);
+      // The single-segment image budget includes alignment and every participating unit's data.
+      // A speculative split must not turn a previously linkable program into an oversized image.
+      if (rewritten.Sum(unit => ((unit.Code.Length + 1L) & ~1L) + ((unit.Data.Length + 1L) & ~1L)) > 0x10000)
+        rewritten = LayOut(participating, false);
       if (this._postLinkProfile is { } interproceduralProfile) {
         var interprocedural = rewritten
           .Select(unit => PostLinkLayoutRewriter.RewriteInterprocedural(unit, interproceduralProfile)).ToList();
