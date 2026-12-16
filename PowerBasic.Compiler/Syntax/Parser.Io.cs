@@ -188,7 +188,8 @@ public sealed partial class Parser {
   }
 
   private Statement ParseGetPut(bool isGet) =>
-    this.Peek().Kind == TokenKind.LParen ? this.ParseGetPutGraphics(isGet) : this.ParseGetPutFile(isGet);
+    this.Peek().Kind == TokenKind.LParen || this.IsKeyword(1, "STEP")
+      ? this.ParseGetPutGraphics(isGet) : this.ParseGetPutFile(isGet);
 
   private Statement ParseGetPutFile(bool isGet) {
     var pos = this.Advance().Position;

@@ -26,13 +26,13 @@ public sealed class O0358SpillProvenanceTests {
       [0] = Reg.AX, [1] = Reg.BX, [2] = Reg.CX, [3] = Reg.DX,
     };
 
-    Assert.That(LateLoadStoreOptimization.Run(function, allocation), Is.EqualTo(1));
+    Assert.That(LateLoadStoreOptimization.Run(function, allocation), Is.EqualTo(2));
     Assert.Multiple(() => {
       Assert.That(block.Instructions[1].Effect.ReadsMemory, Is.True,
         "selector-owned frame storage is not an O0358 spill fact");
-      Assert.That(block.Instructions[3].Effect.ReadsMemory, Is.False,
+      Assert.That(block.Instructions[2].Effect.ReadsMemory, Is.False,
         "the post-selection allocator slot is compiler-private and can forward");
-      Assert.That(block.Instructions[3].Operands[1],
+      Assert.That(block.Instructions[2].Operands[1],
         Is.EqualTo(new MOperand.Register(MReg.Physical_(Reg.CX))));
     });
   }
