@@ -676,9 +676,9 @@ programs that read them routed: `ERL` was never recorded at a numeric line label
 internal variable (`pbvFixDigits`, `pbvScrnCols`, …) was given a private frame slot instead of the
 runtime cell it names.
 
-### One alias analysis for every memory pass, and a dependence analysis nothing consults yet
+### Shared alias and loop dependence analyses
 
-**The alias analysis is done and shared; the dependence analysis is done and unused.**
+**Shared alias analysis and bounded affine loop dependence analysis.**
 
 `Ir/Analysis/IrAliasAnalysis.cs` answers over `(pointer, access type)` pairs rather than over
 pointers, which is the whole point: two two-byte accesses at offsets zero and one overlap although
@@ -691,21 +691,15 @@ itself guarantees. `RedundantMemory`, `DeadStoreElim` and the data-layout transf
 and `CompletelyOverwrites` is what lets dead-store elimination drop a store the next one fully covers
 rather than only one it starts at the same address as.
 
-`Ir/Analysis/IrLoopDependenceAnalysis.cs` (O0172) is the second half, and it has **no consumer in the
-compiler** - only `LoopDependenceAnalysisTests` calls it. It recognizes byte addresses affine in a
-counted loop's canonical counter, `base + stride*iteration + constant`, through constant
-add/subtract/multiply/shift and safe signed widening, and refuses any intermediate whose arithmetic is
-not provably wrap-free over the whole iteration domain. Equal-stride pairs are solved exactly,
-including access width, so overlapping byte ranges give exact distances; unequal strides get the
-classical GCD test plus a bounded interval test, either of which can DISPROVE a dependence, and if
-both admit a solution the bounded Diophantine problem is left unknown for a later SIV/MIV layer.
-`IrLoopDependenceInfo.IsComplete` is the safety boundary a consumer has to respect: the proven
-dependences may be used for costing or diagnostics at any time, but their ABSENCE may only be read as
-independence when the result is complete.
-
-The transform that would consume it, conservative loop interchange, is written and is **not merged** -
-it lives on `origin/feature/ir-loop-interchange`, not on `main`, and O0122 is therefore still open.
-This is analysis paid for ahead of its first customer.
+The [O0172](optimizations/O0172-loop-dependence-analysis.md) analysis recognizes wrap-free affine
+byte addresses, and solves bounded single-index equations for equal or unequal strides using exact
+integer arithmetic. It also reports feasible direction vectors for rectangular counted nests,
+using interval and GCD disproval and bounded exact search. Both APIs preserve the completeness
+boundary: the absence of an edge is evidence of independence only when the query is complete.
+Single-loop consumers include prefix-scan formation, hosted parallel loop versioning and data-layout
+transforms. The nested query provides the shared legality infrastructure for future loop
+restructuring; the individual transformations retain their own additional legality conditions.
+See O0172 for supported domains and the differential and exhaustive-enumeration verification.
 
 ### Pure forwarding blocks come out of the CFG
 
