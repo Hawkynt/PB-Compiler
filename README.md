@@ -433,6 +433,8 @@ unswitching, versioning) and interprocedural passes (IPCP, pure-call evaluation,
 inlining, dead-procedure removal). The same IR feeds the x86-16 back end
 (`Backend/`: instruction selection, peephole, scheduling, linear-scan allocation)
 and the C and LLVM emitters, so all three get the same optimizer.
+Known-bit and congruence facts fold constant results, including exact multiples
+modulo a constant, without dropping observable operand effects.
 
 `MandatoryRoutingTests` compiles every differential-corpus source under its own
 dialect (root files use `pb35`) in both optimizer modes. A front-end rejection,
@@ -702,7 +704,7 @@ next free number rather than displacing anything.
 | ✅ | [O0220](docs/optimizations/O0220-divide-guard-elimination.md) | Divide-by-zero guard elimination | The Error-11 guard before an `INTEGER` `\` or `MOD` is emitted unconditionally — it is not an `$ERROR` option but part of the language's behavior. |
 | ✅ | [O0221](docs/optimizations/O0221-operation-narrowing.md) | 32-bit operation narrowing | A 32-bit comparison or integral multiply whose operands the lattice proves both fit one 16-bit word runs on the 16-bit ALU:. |
 | 🟡 | [O0222](docs/optimizations/O0222-identity-operation-removal.md) | Fact-proven identity removal | An operation whose facts prove it changes nothing is not emitted — only its operand is used. |
-| 🟡 | [O0223](docs/optimizations/O0223-constant-result-folding.md) | Fact-proven constant result | An operation whose result the facts already know emits the constant — while still evaluating the operand for its effects:. |
+| 🟡 | [O0223](docs/optimizations/O0223-constant-result-folding.md) | Fact-proven constant result | Known-bit and congruence facts fold constant results, preserving observable operand effects and respecting fixed-width wrapping. |
 | ✅ | [O0224](docs/optimizations/O0224-bounded-multiply-off-fpu.md) | Bounded multiply stays off the FPU | PB promotes an integer multiply to floating point, so `p& = a% * b%` normally pays `FILD` for each operand, `FMUL`, and `FISTP`. |
 | ✅ | [O0225](docs/optimizations/O0225-ssa-construction.md) | SSA construction (CFG, dominators, phi placement) | The substrate every other SSA pass stands on:. |
 | ✅ | [O0226](docs/optimizations/O0226-proven-constant-reads.md) | Cross-block proven-constant reads | The emitter folds each read that O0017 proved constant — constant propagation across blocks, which the local folder (O0001) cannot do because it sees one expression at a time. |

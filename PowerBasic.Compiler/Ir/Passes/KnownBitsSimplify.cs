@@ -1,3 +1,4 @@
+using System.Numerics;
 using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Ir.Passes;
@@ -10,7 +11,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// neutral by its known bits, and a remainder whose dividend already lies below its divisor. A
 /// non-negative signed remainder by a power of two also becomes an AND when it cannot be removed
 /// outright. The facts come from the reduced product in <see cref="IrValueFacts"/>; general comparison
-/// folding is <see cref="RangeCheckElim"/>'s. Operand evaluation remains explicit in SSA;
+/// folding is <see cref="RangeCheckElim"/>'s. A remainder by a constant folds to the residue the
+/// congruence proves (O0223). Operand evaluation remains explicit in SSA;
 /// <see cref="Dce"/> alone decides which unused producers may be discarded.
 /// </summary>
 public static class KnownBitsSimplify {
@@ -38,6 +40,7 @@ public static class KnownBitsSimplify {
         IrBinary { Op: IrBinaryOp.Or or IrBinaryOp.Xor } binary => SimplifyBitwise(binary, facts, block),
         IrBinary { Op: IrBinaryOp.SRem or IrBinaryOp.URem } rem
           => RemainderIdentity(rem, facts, block)
+            ?? (rem.Rhs is IrConstantInt ? FoldRemainder(rem, facts, block) : null)
             ?? (rem.Op == IrBinaryOp.SRem ? SignClearRemainder(rem, facts, block) : null),
         _ => null,
       };
@@ -162,6 +165,53 @@ public static class KnownBitsSimplify {
         return null;
     }
     return rem.Lhs;
+  }
+
+  /// <summary>
+  /// <c>x MOD d</c> is a literal when the dividend's congruence fixes its residue modulo |d|. A signed
+  /// remainder truncates toward zero, so a nonzero residue also needs the dividend's sign.
+  /// </summary>
+  private static IrConstantInt? FoldRemainder(IrBinary rem, IrValueFacts facts, IrBasicBlock block) {
+    var type = rem.Type;
+    if (!type.IsInteger || type.Bits is <= 1 or > 64 || type.IsUnsigned && type.Bits == 64
+        || rem.Rhs is not IrConstantInt divisor || divisor.Type != type || rem.Lhs.Type != type
+        || type.Signed != (rem.Op == IrBinaryOp.SRem))
+      return null;
+    var d = type.Signed ? IrConstFold.Wrap(divisor.Value, type) : (long)divisor.ZeroExtended;
+    // Signed MIN / -1 may trap on a target; do not remove that operation.
+    if (d is 0 or -1 or long.MinValue)
+      return null;
+    var modulus = (BigInteger)Math.Abs(d);
+    var range = facts.RangeAt(rem.Lhs, block);
+    if (range.IsEmpty || range.IsTop)
+      return null;
+    if (MathematicalResidue(rem.Lhs, modulus, range, facts, block) is not { } residue)
+      return null;
+
+    if (residue == 0 || !type.Signed)
+      return new IrConstantInt(type, residue);
+    return range.Lo >= 0 ? new IrConstantInt(type, residue)
+      : range.Hi <= 0 ? new IrConstantInt(type, residue - (long)modulus) : null;
+  }
+
+  /// <summary>The canonical residue of the dividend's value modulo <paramref name="modulus"/>, if proven.</summary>
+  private static long? MathematicalResidue(
+      IrValue value, BigInteger modulus, ValueRange range, IrValueFacts facts, IrBasicBlock block) {
+    static long? Residue(ValueCongruence congruence, BigInteger offset, BigInteger modulus)
+      => congruence.Modulus.IsZero || (congruence.Modulus % modulus).IsZero
+        ? (long)(((congruence.Residue - offset) % modulus + modulus) % modulus) : null;
+
+    // Value-space congruences survive arithmetic that ranges prove exact, even across zero.
+    if (Residue(facts.MathematicalCongruence(value), BigInteger.Zero, modulus) is { } exact)
+      return exact;
+
+    // Pattern congruences: a pattern is the value when non-negative and the value plus 2^width when
+    // negative; across zero only a modulus dividing 2^width agrees on both.
+    var span = BigInteger.One << value.Type.Bits;
+    var pattern = facts.CongruenceAt(value, block);
+    if (range.Lo >= 0 || (span % modulus).IsZero)
+      return Residue(pattern, BigInteger.Zero, modulus);
+    return range.Hi < 0 ? Residue(pattern, span, modulus) : null;
   }
 
   /// <summary>

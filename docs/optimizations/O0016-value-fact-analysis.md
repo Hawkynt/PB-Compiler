@@ -6,7 +6,7 @@
 | **Stage** | IR middle end (analyses) |
 | **Source** | `Ir/Analysis/IrRangeAnalysis.cs`; `Ir/Analysis/ValueRange.cs`; `Ir/Analysis/IrKnownBitsAnalysis.cs`; `Ir/Analysis/ValueCongruence.cs`; `Ir/Analysis/ReducedIntegerFacts.cs`; `Ir/Analysis/IrCongruenceAnalysis.cs`; `Ir/Analysis/IrValueFacts.cs`; `Ir/Passes/RangeCheckElim.cs`; `Ir/Passes/KnownBitsSimplify.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `IrCongruenceAnalysisTests`, `IrValueFactsTests`, `IrKnownBitsAnalysisTests`, `KnownBitsSimplifyTests`, `RangeCheckElimTests`, `RangeComparisonFoldingTests`, `DIFF77/78/79/80/87/89/92/93/112.BAS`, `SelfDifferentialTests` |
+| **Verified by** | `IrCongruenceAnalysisTests`, `IrValueFactsTests`, `IrKnownBitsAnalysisTests`, `KnownBitsSimplifyTests`, `FactProvenRemainderTests`, `RangeCheckElimTests`, `RangeComparisonFoldingTests`, `DIFF77/78/79/80/87/89/92/93/112.BAS`, `SelfDifferentialTests` |
 | **Related** | [O0017](O0017-sccp.md), [O0013](O0013-promotion-lowering.md), [O0057](O0057-storage-narrowing.md) |
 | **Split into** | [O0217](O0217-bounds-check-elimination.md), [O0218](O0218-range-comparison-folding.md), [O0219](O0219-overflow-check-elimination.md), [O0220](O0220-divide-guard-elimination.md), [O0221](O0221-operation-narrowing.md), [O0222](O0222-identity-operation-removal.md), [O0223](O0223-constant-result-folding.md), [O0224](O0224-bounded-multiply-off-fpu.md) |
 
@@ -75,6 +75,10 @@ where the IR snapshot is stable. **Could:** add more transfer functions later.
 - Given unknown inputs, unsupported operations, signed casts, wrap boundaries
   and cyclic phis, when queried, then all possible runtime patterns remain
   represented and an undecided comparison remains unchanged.
+
+[O0223](O0223-constant-result-folding.md) consumes the same product: a constant
+remainder folds when the congruence and the sign of the dividend's interval fix
+its mathematical residue.
 
 **This page covers the analyses themselves.** What the facts are *used for* is
 a set of separate entries (see *Split into* above): bounds, overflow and
