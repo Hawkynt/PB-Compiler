@@ -924,15 +924,7 @@ public sealed partial class Parser {
           shared = true;
           continue;
         }
-        if (this.IsKeyword(0, "FORCEINLINE")) {
-      this.Require(LanguageFeature.ForceInline);
-      if (noInline)
-        throw this.Error("NOINLINE and FORCEINLINE cannot be combined");
-      this.Advance();
-      forceInline = true;
-      return true;
-    }
-    if (this.TryMatchKeyword("STATIC")) {
+        if (this.TryMatchKeyword("STATIC")) {
           this.Require(LanguageFeature.SharedTypeClause);
           statik = true;
           continue;
