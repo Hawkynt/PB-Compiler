@@ -61,6 +61,7 @@ public sealed class PostLinkProfile {
   private readonly Dictionary<PostLinkBlockId, ulong> _steadyStateBlocks = [];
   private readonly Dictionary<(PostLinkFunctionId, PostLinkFunctionId), ulong> _temporalAffinity = [];
   private readonly Dictionary<(PostLinkFunctionId, PostLinkFunctionId), ulong> _callAffinity = [];
+  private readonly Dictionary<PostLinkEdgeId, ulong> _calls = [];
 
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;
@@ -92,6 +93,13 @@ public sealed class PostLinkProfile {
   public void AddSteadyStateBlockCount(PostLinkBlockId block, ulong count) {
     if (count != 0)
       this._steadyStateBlocks[block] = SaturatingAdd(this._steadyStateBlocks.GetValueOrDefault(block), count);
+  }
+  public IReadOnlyDictionary<PostLinkEdgeId, ulong> CallCounts => this._calls;
+
+  /// <summary>Records observed direct calls from a caller fragment to a callee entry.</summary>
+  public void AddCallCount(PostLinkBlockId source, PostLinkBlockId target, ulong count) {
+    var edge = new PostLinkEdgeId(source, target);
+    this._calls[edge] = SaturatingAdd(this._calls.GetValueOrDefault(edge), count);
   }
 
   public void AddBlockCount(PostLinkBlockId block, ulong count)
@@ -810,6 +818,44 @@ public static partial class PostLinkLayoutRewriter {
       if (regions[index - 1].End > regions[index].Start)
         throw new LinkException($"overlapping post-link fragment functions {regions[index - 1].Name} and {regions[index].Name}");
     return regions;
+  }
+
+  /// <summary>O0386: interleave complete fragments within contiguous same-unit code regions.</summary>
+  internal static PbuFile RewriteCallPaths(PbuFile source, PostLinkProfile profile) {
+    if (source.Fragments.Count == 0 || !profile.CallCounts.Values.Any(count => count != 0)
+        || HasSplitFunctions(source))
+      return source;
+    var ids = source.Fragments.Select(fragment => new PostLinkBlockId(fragment.Function, fragment.BlockId)).ToHashSet();
+    if (!profile.CallCounts.Any(item => item.Value != 0 && ids.Contains(item.Key.Source) && ids.Contains(item.Key.Target)))
+      return source;
+
+    var functions = GetFunctionRegions(source);
+    var regions = new List<RegionPlacement>();
+    for (var index = 0; index < functions.Length;) {
+      var first = functions[index++];
+      var end = first.End;
+      var fragments = new List<PbuFragment>(first.Fragments);
+      while (index < functions.Length && functions[index].Start == end) {
+        var next = functions[index++];
+        fragments.AddRange(next.Fragments);
+        end = next.End;
+      }
+      var region = new FunctionRegion(first.Name, first.Start, end, fragments);
+      IReadOnlyList<PbuFragment>? order = null;
+      if (CallerCalleePlacement.Plan(source, fragments, profile) is { } planned) {
+        var byId = fragments.ToDictionary(fragment => new PostLinkBlockId(fragment.Function, fragment.BlockId));
+        order = planned.Select(id => byId[id]).ToArray();
+      }
+      regions.Add(new(region, order));
+    }
+
+    try {
+      return RewriteRegions(source, regions, false);
+    } catch (LinkException) {
+      // A retained short transfer or other unrepresentable relocation may make a profitable
+      // interprocedural order illegal. Keep the previously valid intraprocedural layout.
+      return source;
+    }
   }
 
   private static PbuFile RewriteRegions(PbuFile source, IReadOnlyList<RegionPlacement> regions,
