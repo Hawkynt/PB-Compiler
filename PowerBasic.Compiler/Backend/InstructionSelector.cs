@@ -306,6 +306,8 @@ public sealed partial class InstructionSelector {
     if (this._target is { Optimize: true, OptimizeSpeed: true }
         && (this._cost?.PreferProbabilityLayout ?? true))
       MachineBlockPlacement.Run(fn, this._function, mblocks);
+    if (this._target.Optimize)
+      this._function.LayoutEdgeProbabilities = ProjectLayoutProbabilities(fn, mblocks);
     if (this._target is { Optimize: true, OptimizeSpeed: true })
       MachineLoopRotation.Run(this._function);
     // the encoding-level idioms, which only exist once every IR instruction has been given its own
@@ -328,6 +330,24 @@ public sealed partial class InstructionSelector {
       for (var index = start; index < start + count; ++index)
         this._function.Blocks.Add(selected[index]);
     }
+  }
+
+  private static IReadOnlyDictionary<(string Source, string Target), double> ProjectLayoutProbabilities(
+      IrFunction function, Dictionary<string, MBlock> selectedExits) {
+    var result = new Dictionary<(string Source, string Target), double>();
+    if (function.HasErrorHandler || function.HasInlineAsm || function.AddressTakenBlocks().Count != 0)
+      return result;
+    var probabilities = IrBranchProbabilities.Infer(function);
+    foreach (var block in function.Blocks) {
+      if (block.Terminator is not IrCondBr branch || ReferenceEquals(branch.IfTrue, branch.IfFalse)
+          || !selectedExits.TryGetValue(block.Label, out var selected)
+          || selected.Successors.Count != 2 || !selected.Successors.Contains(branch.IfTrue.Label)
+          || !selected.Successors.Contains(branch.IfFalse.Label))
+        continue;
+      result[(selected.Label, branch.IfTrue.Label)] = probabilities[(block, branch.IfTrue)];
+      result[(selected.Label, branch.IfFalse.Label)] = probabilities[(block, branch.IfFalse)];
+    }
+    return result;
   }
 
   /// <summary>
