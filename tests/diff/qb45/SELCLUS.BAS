@@ -4,79 +4,79 @@
 40   READ hi%, lo%
 50   x& = hi% * 1000& + lo%
 60   SELECT CASE x&
-70   CASE -8&
+       CASE -8&
 80     PRINT #1, "arm0"
-90   CASE -7&
+       CASE -7&
 100     PRINT #1, "arm1"
-110   CASE -6&
+       CASE -6&
 120     PRINT #1, "arm2"
-130   CASE -5&
+       CASE -5&
 140     PRINT #1, "arm3"
-150   CASE -4&
+       CASE -4&
 160     PRINT #1, "arm4"
-170   CASE -3&
+       CASE -3&
 180     PRINT #1, "arm5"
-190   CASE -2&
+       CASE -2&
 200     PRINT #1, "arm6"
-210   CASE -1&
+       CASE -1&
 220     PRINT #1, "arm7"
-230   CASE 1&
+       CASE 1&
 240     PRINT #1, "arm8"
-250   CASE 2&
+       CASE 2&
 260     PRINT #1, "arm9"
-270   CASE 3&
+       CASE 3&
 280     PRINT #1, "arm10"
-290   CASE 4&
+       CASE 4&
 300     PRINT #1, "arm11"
-310   CASE 5&
+       CASE 5&
 320     PRINT #1, "arm12"
-330   CASE 6&
+       CASE 6&
 340     PRINT #1, "arm13"
-350   CASE 7&
+       CASE 7&
 360     PRINT #1, "arm14"
-370   CASE 8&
+       CASE 8&
 380     PRINT #1, "arm15"
-390   CASE 9&
+       CASE 9&
 400     PRINT #1, "arm16"
-410   CASE 65528&
+       CASE 65528&
 420     PRINT #1, "arm17"
-430   CASE 65529&
+       CASE 65529&
 440     PRINT #1, "arm18"
-450   CASE 65530&
+       CASE 65530&
 460     PRINT #1, "arm19"
-470   CASE 65531&
+       CASE 65531&
 480     PRINT #1, "arm20"
-490   CASE 65532&
+       CASE 65532&
 500     PRINT #1, "arm21"
-510   CASE 65533&
+       CASE 65533&
 520     PRINT #1, "arm22"
-530   CASE 65535&
+       CASE 65535&
 540     PRINT #1, "arm23"
-550   CASE 65536&
+       CASE 65536&
 560     PRINT #1, "arm24"
-570   CASE 65537&
+       CASE 65537&
 580     PRINT #1, "arm25"
-590   CASE 65538&
+       CASE 65538&
 600     PRINT #1, "arm26"
-610   CASE 65539&
+       CASE 65539&
 620     PRINT #1, "arm27"
-630   CASE 65540&
+       CASE 65540&
 640     PRINT #1, "arm28"
-650   CASE 65541&
+       CASE 65541&
 660     PRINT #1, "arm29"
-670   CASE 65542&
+       CASE 65542&
 680     PRINT #1, "arm30"
-690   CASE 65543&
+       CASE 65543&
 700     PRINT #1, "arm31"
-710   CASE 65544&
+       CASE 65544&
 720     PRINT #1, "arm32"
-730   CASE 65545&
+       CASE 65545&
 740     PRINT #1, "arm33"
-750   CASE -3000&
+       CASE -3000&
 760     PRINT #1, "arm34"
-770   CASE 200000&
+       CASE 200000&
 780     PRINT #1, "arm35"
-790   CASE ELSE
+       CASE ELSE
 800     PRINT #1, "default"
 810   END SELECT
 820 NEXT i%
@@ -128,79 +128,79 @@
 1280 FOR i% = 1 TO 44
 1290   READ x%
 1300   SELECT CASE x%
-1310   CASE -8
+       CASE -8
 1320     PRINT #1, "word0"
-1330   CASE -7
+       CASE -7
 1340     PRINT #1, "word1"
-1350   CASE -6
+       CASE -6
 1360     PRINT #1, "word2"
-1370   CASE -5
+       CASE -5
 1380     PRINT #1, "word3"
-1390   CASE -4
+       CASE -4
 1400     PRINT #1, "word4"
-1410   CASE -3
+       CASE -3
 1420     PRINT #1, "word5"
-1430   CASE -2
+       CASE -2
 1440     PRINT #1, "word6"
-1450   CASE -1
+       CASE -1
 1460     PRINT #1, "word7"
-1470   CASE 1
+       CASE 1
 1480     PRINT #1, "word8"
-1490   CASE 2
+       CASE 2
 1500     PRINT #1, "word9"
-1510   CASE 3
+       CASE 3
 1520     PRINT #1, "word10"
-1530   CASE 4
+       CASE 4
 1540     PRINT #1, "word11"
-1550   CASE 5
+       CASE 5
 1560     PRINT #1, "word12"
-1570   CASE 6
+       CASE 6
 1580     PRINT #1, "word13"
-1590   CASE 7
+       CASE 7
 1600     PRINT #1, "word14"
-1610   CASE 8
+       CASE 8
 1620     PRINT #1, "word15"
-1630   CASE 9
+       CASE 9
 1640     PRINT #1, "word16"
-1650   CASE 1024
+       CASE 1024
 1660     PRINT #1, "word17"
-1670   CASE 1025
+       CASE 1025
 1680     PRINT #1, "word18"
-1690   CASE 1026
+       CASE 1026
 1700     PRINT #1, "word19"
-1710   CASE 1027
+       CASE 1027
 1720     PRINT #1, "word20"
-1730   CASE 1028
+       CASE 1028
 1740     PRINT #1, "word21"
-1750   CASE 1029
+       CASE 1029
 1760     PRINT #1, "word22"
-1770   CASE 1031
+       CASE 1031
 1780     PRINT #1, "word23"
-1790   CASE 1032
+       CASE 1032
 1800     PRINT #1, "word24"
-1810   CASE 1033
+       CASE 1033
 1820     PRINT #1, "word25"
-1830   CASE 1034
+       CASE 1034
 1840     PRINT #1, "word26"
-1850   CASE 1035
+       CASE 1035
 1860     PRINT #1, "word27"
-1870   CASE 1036
+       CASE 1036
 1880     PRINT #1, "word28"
-1890   CASE 1037
+       CASE 1037
 1900     PRINT #1, "word29"
-1910   CASE 1038
+       CASE 1038
 1920     PRINT #1, "word30"
-1930   CASE 1039
+       CASE 1039
 1940     PRINT #1, "word31"
-1950   CASE 1040
+       CASE 1040
 1960     PRINT #1, "word32"
-1970   CASE 1041
+       CASE 1041
 1980     PRINT #1, "word33"
-1990   CASE -3000
+       CASE -3000
 2000     PRINT #1, "word34"
-2010   CASE 3000
+       CASE 3000
 2020     PRINT #1, "word35"
-2030   CASE ELSE
+       CASE ELSE
 2040     PRINT #1, "word default"
 2050   END SELECT
 2060 NEXT i%
