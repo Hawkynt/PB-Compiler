@@ -17,10 +17,9 @@ namespace PowerBasic.Compiler.Backend.X86Native;
 /// </para>
 ///
 /// <para>
-/// <b>The operating system</b> is reached only through the two primitives the portable runtime is
-/// written against: <c>sys_write(buffer, length)</c> and <c>sys_exit(code)</c>, each a Linux system
-/// call emitted in place. Everything else - <c>PRINT</c>'s formatting, BASIC's errors - is the
-/// portable runtime (<c>Runtime/Portable</c>), IR compiled here like the program.
+/// <b>The operating system</b> is reached through the system primitives of the portable runtime.
+/// The selected ABI controls their native calls; PRINT formatting and BASIC errors remain in the
+/// portable runtime (<c>Runtime/Portable</c>), compiled here like the program.
 /// </para>
 /// </summary>
 public static partial class X86NativeCompiler {
@@ -29,21 +28,33 @@ public static partial class X86NativeCompiler {
   /// The program's code and data, and its two ways in: <see cref="Start"/>, the executable's entry,
   /// and <see cref="Export"/>, <c>pb_main</c>, which a C program calls.
   /// </summary>
-  public sealed record Program(X86Assembler Assembler, X86Label Start, X86Label Export);
+  public sealed record Program(X86Assembler Assembler, X86Label Start, X86Label Export) {
+    public X86OperatingSystem OperatingSystem { get; init; }
+  }
 
   public static Program? TryCompile(IrModule module, X86Machine machine, out string? declined)
-    => TryCompile(module, machine, null, out declined);
+    => TryCompile(module, machine, X86OperatingSystem.Linux, null, out declined);
 
   /// <summary>With a known executable text offset, try instruction-TLB-aware placement.</summary>
-  public static Program? TryCompile(IrModule module, X86Machine machine, int? executableTextOffset, out string? declined) {
+  public static Program? TryCompile(IrModule module, X86Machine machine, int? executableTextOffset, out string? declined)
+    => TryCompile(module, machine, X86OperatingSystem.Linux, executableTextOffset, out declined);
+
+  public static Program? TryCompile(IrModule module, X86Machine machine, X86OperatingSystem operatingSystem,
+      out string? declined)
+    => TryCompile(module, machine, operatingSystem, null, out declined);
+
+  public static Program? TryCompile(IrModule module, X86Machine machine, X86OperatingSystem operatingSystem,
+      int? executableTextOffset, out string? declined) {
     ArgumentNullException.ThrowIfNull(module);
     ArgumentOutOfRangeException.ThrowIfNegative(executableTextOffset.GetValueOrDefault());
+    if (!Enum.IsDefined(operatingSystem))
+      throw new ArgumentOutOfRangeException(nameof(operatingSystem));
     if (IrExtendedTypes.Find(module) is { } extended) {
       declined = $"native x86: no lowering for extended IR type {extended}";
       return null;
     }
 
-    return TryCompile(module, machine, null, null, executableTextOffset, out declined);
+    return TryCompile(module, machine, operatingSystem, null, null, executableTextOffset, out declined);
   }
 
   /// <summary>Emit a training executable with the captured original IR sites.</summary>
@@ -55,18 +66,20 @@ public static partial class X86NativeCompiler {
       throw new ArgumentException("profile path contains a null character", nameof(profilePath));
     if (compilation.ProfileSites is not { } sites)
       throw new ArgumentException("compilation did not capture profile sites", nameof(compilation));
-    return TryCompile(compilation.Module, machine, sites, profilePath, null, out declined);
+    return TryCompile(compilation.Module, machine, X86OperatingSystem.Linux, sites, profilePath, null, out declined);
   }
 
-  private static Program? TryCompile(IrModule module, X86Machine machine, IrProfileSites? sites,
+  private static Program? TryCompile(IrModule module, X86Machine machine, X86OperatingSystem operatingSystem,
+      IrProfileSites? sites,
       string? profilePath, int? executableTextOffset, out string? declined) {
     try {
       Program program;
       // A training executable keeps the original placement its captured sites describe.
-      if (sites is null && executableTextOffset is { } offset)
+      // The iTLB model uses the Linux executable's text offset.
+      if (sites is null && executableTextOffset is { } offset && operatingSystem == X86OperatingSystem.Linux)
         program = GenerateWithInstructionTlbPlacement(module, machine, offset);
       else {
-        var generator = new ModuleGenerator(module, machine);
+        var generator = new ModuleGenerator(module, machine, operatingSystem);
         if (sites is not null)
           generator.ConfigureProfile(sites, profilePath!);
         program = generator.Generate();
@@ -86,7 +99,7 @@ public static partial class X86NativeCompiler {
 
     var original = new ModuleGenerator(module, machine, collectRanges: true);
     var baseline = original.Generate();
-    var reordered = new ModuleGenerator(module, machine, placement.Orders, collectRanges: true);
+    var reordered = new ModuleGenerator(module, machine, orders: placement.Orders, collectRanges: true);
     try {
       var candidate = reordered.Generate();
       return placement.IsImprovement(original.Ranges!, reordered.Ranges!, textOffset) ? candidate : baseline;

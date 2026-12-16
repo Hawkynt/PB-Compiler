@@ -1243,6 +1243,12 @@ public static partial class X86NativeCompiler {
       private void SystemCall(IrCall call, (int Amd64, int I386) numbers, IReadOnlyList<IrValue> arguments) {
         if (call.Callee is IrFunction { Name: "sys_exit" })
           module.FlushProfile();
+        var bsdNumber = -1;
+        if (module.IsBsd)
+          bsdNumber = ((IrFunction)call.Callee).Name switch {
+            "sys_exit" => 1, "sys_read" => 3, "sys_write" => 4,
+            var name => throw Decline($"BSD: system primitive {name} is not supported yet"),
+          };
         X86Reg[] registers = this.Is64 ? [X86Reg.Di, X86Reg.Si, X86Reg.Dx] : [X86Reg.Bx, X86Reg.Cx, X86Reg.Dx];
         for (var i = 0; i < arguments.Count; ++i) {
           var argument = arguments[i];
@@ -1270,28 +1276,32 @@ public static partial class X86NativeCompiler {
           this._asm.Bind(done);
           this._asm.MovImmediate(X86Width.Dword, registers[2], 0x1A4);
         }
-        if (call.Callee is IrFunction { Name: "sys_execve" }) {
-          // The environment vector follows argc, argv and its terminating null on the initial stack.
-          var noEnvironment = this.Local("noEnvironment");
-          this._asm.Mov(this.Word, X86Reg.Dx, this.Cell(module._processStack));
-          this._asm.Alu(X86Alu.Or, this.Word, X86Reg.Dx, X86Reg.Dx);
-          this._asm.Jump(X86Cond.Equal, noEnvironment);
-          this._asm.Mov(this.Word, X86Reg.Ax, X86Mem.At(X86Reg.Dx));
-          this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Ax, 2);
-          this._asm.Shift(X86Shift.Shl, this.Word, X86Reg.Ax, this.Is64 ? 3 : 2);
-          this._asm.Alu(X86Alu.Add, this.Word, X86Reg.Dx, X86Reg.Ax);
-          this._asm.Bind(noEnvironment);
+        if (module.IsBsd)
+          module.EmitBsdSystemCall(bsdNumber, arguments.Count);
+        else {
+          if (call.Callee is IrFunction { Name: "sys_execve" }) {
+            // The environment vector follows argc, argv and its terminating null on the initial stack.
+            var noEnvironment = this.Local("noEnvironment");
+            this._asm.Mov(this.Word, X86Reg.Dx, this.Cell(module._processStack));
+            this._asm.Alu(X86Alu.Or, this.Word, X86Reg.Dx, X86Reg.Dx);
+            this._asm.Jump(X86Cond.Equal, noEnvironment);
+            this._asm.Mov(this.Word, X86Reg.Ax, X86Mem.At(X86Reg.Dx));
+            this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Ax, 2);
+            this._asm.Shift(X86Shift.Shl, this.Word, X86Reg.Ax, this.Is64 ? 3 : 2);
+            this._asm.Alu(X86Alu.Add, this.Word, X86Reg.Dx, X86Reg.Ax);
+            this._asm.Bind(noEnvironment);
+          }
+          var waits = call.Callee is IrFunction { Name: "sys_wait" };
+          if (waits) {
+            this._asm.MovImmediate(X86Width.Dword, registers[1], 0);
+            this._asm.MovImmediate(X86Width.Dword, registers[2], 0);
+          }
+          this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, this.Is64 ? numbers.Amd64 : numbers.I386);
+          if (waits && this.Is64)
+            this._asm.SystemCallWithNullFourthArgument();
+          else
+            this._asm.SystemCall();
         }
-        var waits = call.Callee is IrFunction { Name: "sys_wait" };
-        if (waits) {
-          this._asm.MovImmediate(X86Width.Dword, registers[1], 0);
-          this._asm.MovImmediate(X86Width.Dword, registers[2], 0);
-        }
-        this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, this.Is64 ? numbers.Amd64 : numbers.I386);
-        if (waits && this.Is64)
-          this._asm.SystemCallWithNullFourthArgument();
-        else
-          this._asm.SystemCall();
         if (this.Stored(call))
           this.Store(this.Place(call), X86Reg.Ax, WidthOf(module.SizeOf(call.Type)));
       }
@@ -1304,6 +1314,8 @@ public static partial class X86NativeCompiler {
       /// caller must not wait. Standard input is left in whatever mode the terminal has.
       /// </summary>
       private bool TryClockPrimitive(IrCall call, string name, IReadOnlyList<IrValue> arguments) {
+        if (module.IsBsd && name is ("sys_clock" or "sys_sleep" or "sys_key" or "sys_console" or "sys_cls" or "sys_locate"))
+          throw Decline($"BSD: system primitive {name} is not supported yet");
         var word = this.Word;
         var scratch = this.Scratch;
         X86Reg first = this.Is64 ? X86Reg.Di : X86Reg.Bx, second = this.Is64 ? X86Reg.Si : X86Reg.Cx, third = X86Reg.Dx;

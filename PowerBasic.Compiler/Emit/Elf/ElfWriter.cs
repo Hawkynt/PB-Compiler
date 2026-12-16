@@ -5,7 +5,7 @@ using PowerBasic.Compiler.Backend.X86Native;
 namespace PowerBasic.Compiler.Emit.Elf;
 
 /// <summary>
-/// Linux ELF files for a native i386 or x64 program, written without a linker: a static executable
+/// ELF files for a native i386 or x64 program, written without a linker: a static executable
 /// that needs no C library, a relocatable object exporting <c>pb_main</c> for a C program to link,
 /// and an <c>ar</c> archive of that object with the symbol index <c>ld</c> searches.
 /// </summary>
@@ -23,6 +23,8 @@ public static class ElfWriter {
   /// </summary>
   public static byte[] Executable(X86NativeCompiler.Program program) {
     ArgumentNullException.ThrowIfNull(program);
+    if (program.OperatingSystem != X86OperatingSystem.Linux)
+      return BsdExecutable(program);
     var asm = program.Assembler;
     var is64 = asm.Machine == X86Machine.Amd64;
     var baseAddress = is64 ? Amd64Base : I386Base;
@@ -70,6 +72,66 @@ public static class ElfWriter {
     text.CopyTo(file, textOffset);
     data.CopyTo(file, dataOffset);
     return file;
+  }
+
+  /// <summary>BSD requires native branding and may prohibit writable executable mappings.</summary>
+  private static byte[] BsdExecutable(X86NativeCompiler.Program program) {
+    var asm = program.Assembler;
+    var is64 = asm.Machine == X86Machine.Amd64;
+    var note = program.OperatingSystem == X86OperatingSystem.NetBsd ? NetBsdNote() : [];
+    var count = note.Length == 0 ? 2 : 3;
+    var header = is64 ? 64 : 52;
+    var programHeader = is64 ? 56 : 32;
+    var noteOffset = Align(header + count * programHeader, 4);
+    var textOffset = Align(noteOffset + note.Length, 16);
+    var textEnd = checked(textOffset + asm.Text.Count);
+    var dataOffset = Align(textEnd, 4096);
+    var fileSize = checked(dataOffset + asm.Data.Count);
+    var baseAddress = is64 ? Amd64Base : I386Base;
+    var bssAddress = baseAddress + Align(fileSize, 16);
+    var (text, data) = asm.Link(baseAddress + textOffset, baseAddress + dataOffset, bssAddress);
+    var entry = asm.AddressOf(program.Start, baseAddress + textOffset, baseAddress + dataOffset, bssAddress);
+
+    var file = new byte[fileSize];
+    var w = new Cursor(file, is64);
+    w.Identity(type: 2, machine: is64 ? 62 : 3);
+    file[7] = OsAbi(program.OperatingSystem);
+    w.Address(entry);
+    w.Address(header);
+    w.Address(0);
+    w.U32(0);
+    w.U16(header);
+    w.U16(programHeader);
+    w.U16(count);
+    w.U16(is64 ? 64 : 40);
+    w.U16(0);
+    w.U16(0);
+    w.ProgramHeader(1, 5, 0, baseAddress, textEnd, textEnd, 4096);
+    w.ProgramHeader(1, 6, dataOffset, baseAddress + dataOffset, asm.Data.Count,
+      bssAddress - baseAddress - dataOffset + asm.BssSize, 4096);
+    if (note.Length != 0)
+      w.ProgramHeader(4, 4, noteOffset, baseAddress + noteOffset, note.Length, note.Length, 4);
+    note.CopyTo(file, noteOffset);
+    text.CopyTo(file, textOffset);
+    data.CopyTo(file, dataOffset);
+    return file;
+  }
+
+  private static byte OsAbi(X86OperatingSystem system) => system switch {
+    X86OperatingSystem.FreeBsd => 9,
+    X86OperatingSystem.NetBsd => 2,
+    _ => 0,
+  };
+
+  /// <summary>NetBSD native identification note: version 10.0, with a four-byte aligned name.</summary>
+  private static byte[] NetBsdNote() {
+    var note = new byte[24];
+    BinaryPrimitives.WriteUInt32LittleEndian(note, 7);
+    BinaryPrimitives.WriteUInt32LittleEndian(note.AsSpan(4), 4);
+    BinaryPrimitives.WriteUInt32LittleEndian(note.AsSpan(8), 1);
+    "NetBSD\0"u8.CopyTo(note.AsSpan(12));
+    BinaryPrimitives.WriteUInt32LittleEndian(note.AsSpan(20), 1000000000);
+    return note;
   }
 
   /// <summary>
@@ -123,9 +185,12 @@ public static class ElfWriter {
     var mainName = strings.Add("pb_main");
     var startName = strings.Add("pb_start");
     var sectionNames = new StringTable();
+    var netBsd = program.OperatingSystem == X86OperatingSystem.NetBsd;
     var names = new[] { "", ".text", ".data", ".bss", ".symtab", ".strtab",
       is64 ? ".rela.text" : ".rel.text", is64 ? ".rela.data" : ".rel.data", ".shstrtab" }
-      .Select(sectionNames.Add).ToArray();
+      .Select(sectionNames.Add).ToList();
+    if (netBsd)
+      names.Add(sectionNames.Add(".note.netbsd.ident"));
 
     var symbolSize = is64 ? 24 : 16;
     var symbols = new byte[symbolSize * 6];
@@ -154,10 +219,12 @@ public static class ElfWriter {
       return bytes;
     }
 
-    var contents = new[] {
-      Array.Empty<byte>(), text, data, Array.Empty<byte>(), symbols, strings.Bytes(),
+    byte[][] contents = [
+      [], text, data, [], symbols, strings.Bytes(),
       Relocations(textRelocations), Relocations(dataRelocations), sectionNames.Bytes(),
-    };
+    ];
+    if (netBsd)
+      contents = [.. contents, NetBsdNote()];
     var headerSize = is64 ? 64 : 52;
     var offsets = new long[contents.Length];
     var at = (long)headerSize;
@@ -176,6 +243,7 @@ public static class ElfWriter {
 
     var w = new Cursor(file, is64);
     w.Identity(type: 1, machine: is64 ? 62 : 3);
+    file[7] = OsAbi(program.OperatingSystem);
     w.Address(0);                            // e_entry
     w.Address(0);                            // e_phoff
     w.Address(sectionHeaders);               // e_shoff
@@ -198,6 +266,8 @@ public static class ElfWriter {
     h.Section(names[6], is64 ? 4 : 9, 0x40, offsets[6], contents[6].Length, 4, 1, 8, is64 ? 24 : 8);
     h.Section(names[7], is64 ? 4 : 9, 0x40, offsets[7], contents[7].Length, 4, 2, 8, is64 ? 24 : 8);
     h.Section(names[8], 3, 0, offsets[8], contents[8].Length, 0, 0, 1, 0);
+    if (netBsd)
+      h.Section(names[9], 7, 2, offsets[9], contents[9].Length, 0, 0, 4, 0);
     return file;
   }
 
@@ -288,6 +358,21 @@ public static class ElfWriter {
       this.U16(type);
       this.U16(machine);
       this.U32(1);
+    }
+
+    public void ProgramHeader(int type, int flags, long offset, long address, long fileSize,
+        long memorySize, long alignment) {
+      this.U32(type);
+      if (is64)
+        this.U32(flags);
+      this.Address(offset);
+      this.Address(address);
+      this.Address(address);
+      this.Address(fileSize);
+      this.Address(memorySize);
+      if (!is64)
+        this.U32(flags);
+      this.Address(alignment);
     }
 
     public void Symbol(int name, long value, long size, int info, int section) {

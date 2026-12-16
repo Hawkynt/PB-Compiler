@@ -148,7 +148,14 @@ the lowering's subset is reported and skipped, never quietly passed.
 ```bash
 pbc --platform x64 PROG.BAS           # -> PROG, a static Linux executable
 pbc --platform x86-32 --emit-obj P.BAS  # -> P.o, exporting pb_main and pb_start
+pbc --platform freebsd-x64 PROG.BAS  # -> FreeBSD ELF
+pbc --platform netbsd-x86-32 PROG.BAS # -> NetBSD ELF
 ```
+
+The unqualified x86 platforms remain Linux targets. The FreeBSD and NetBSD variants use native
+BSD system calls for console read/write and exit, their respective ELF branding, and separate RX/RW
+segments. Other OS-specific services are declined by name until ported. See the
+[native OS specification](NATIVE-X86-OS.md) for supported operations and ABI details.
 
 Nothing but `pbc` is involved: no C compiler, assembler or linker. The IR goes through the hosted
 middle end (`RunHostedModule`, the one `--emit-c` uses), `Runtime/Portable/PortableRuntime` defines

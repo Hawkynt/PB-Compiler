@@ -37,6 +37,9 @@ binaries you can run on actual DOS or in DOSBox:
   and portable runtime — no C compiler, assembler or linker.
   Native integer temporaries use [linear-scan register allocation](docs/FLAT-X86-REGISTER-ALLOCATION.md)
   where their live ranges permit it.
+  FreeBSD and NetBSD console executables are available for both widths with
+  `--platform freebsd-x86-32|freebsd-x64|netbsd-x86-32|netbsd-x64`;
+  see [native OS targets](docs/NATIVE-X86-OS.md) for the runtime subset.
 - **6502** — Commodore 64 `.PRG` programs (`--platform 6502`), compiled from the same
   optimized IR by a native 6502 back end, files on the 1541 included; its objects and
   libraries (`--emit-obj`, `--emit-lib`) are IR units.

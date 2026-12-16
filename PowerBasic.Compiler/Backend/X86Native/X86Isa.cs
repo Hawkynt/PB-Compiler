@@ -3,6 +3,9 @@ namespace PowerBasic.Compiler.Backend.X86Native;
 /// <summary>The machine a native x86 program runs on.</summary>
 public enum X86Machine { I386, Amd64 }
 
+/// <summary>The native executable ABI, independent of the processor's word width.</summary>
+public enum X86OperatingSystem { Linux, FreeBsd, NetBsd }
+
 /// <summary>
 /// The eight legacy general-purpose registers, numbered as the encoding numbers them. The native
 /// back end uses no others: REX then only ever means 64-bit width, and a byte operand is always

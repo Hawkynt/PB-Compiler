@@ -6,6 +6,7 @@ public static partial class X86NativeCompiler {
 
   /// <summary>The whole-program half: sizes, frames, globals, constants and the entry point.</summary>
   private sealed partial class ModuleGenerator(IrModule module, X86Machine machine,
+      X86OperatingSystem operatingSystem = X86OperatingSystem.Linux,
       IReadOnlyDictionary<IrFunction, IReadOnlyList<IrBasicBlock>>? orders = null, bool collectRanges = false) {
 
     private readonly X86Assembler _asm = new(machine);
@@ -36,6 +37,7 @@ public static partial class X86NativeCompiler {
     private IrFunction? ErrorFunction
       => module.FindFunction("rt_error") is { IsDeclaration: false } error ? error : null;
 
+    private bool IsBsd => operatingSystem is X86OperatingSystem.FreeBsd or X86OperatingSystem.NetBsd;
     private X86Width Word => machine.Word();
     private int WordBytes => machine.Word().Bytes();
 
@@ -79,7 +81,8 @@ public static partial class X86NativeCompiler {
       this._asm.Bind(start);
       this._asm.Mov(this.Word, X86Mem.At(this._stackTop), X86Reg.Sp);
       // where the kernel left argc, the argument vector and the environment - only _start has them
-      this._asm.Mov(this.Word, X86Mem.At(this._processStack), X86Reg.Sp);
+      this._asm.Mov(this.Word, X86Mem.At(this._processStack),
+        operatingSystem == X86OperatingSystem.FreeBsd && machine == X86Machine.Amd64 ? X86Reg.Di : X86Reg.Sp);
       this._asm.Call(this._entries[main]);
       this.EmitExit(null);
 
@@ -125,7 +128,7 @@ public static partial class X86NativeCompiler {
           this._statementStart, this._statementNext, this._faultStart, this._faultNext,
           this._exitFarTarget, this._exitFarFrame, this._exitFarStack, this._stackTop, this._processStack])
         this._asm.Reserve(cell, this.WordBytes, this.WordBytes);
-      return new(this._asm, start, export);
+      return new(this._asm, start, export) { OperatingSystem = operatingSystem };
     }
 
     /// <summary><c>exit(code)</c>: the code from memory, or zero.</summary>
@@ -136,15 +139,37 @@ public static partial class X86NativeCompiler {
           this._asm.Mov(X86Width.Dword, X86Reg.Di, place);
         else
           this._asm.Alu(X86Alu.Xor, X86Width.Dword, X86Reg.Di, X86Reg.Di);
-        this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, 231);   // exit_group
       } else {
         if (code is { } place)
           this._asm.Mov(X86Width.Dword, X86Reg.Bx, place);
         else
           this._asm.Alu(X86Alu.Xor, X86Width.Dword, X86Reg.Bx, X86Reg.Bx);
-        this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, 1);     // exit
       }
+      if (this.IsBsd)
+        this.EmitBsdSystemCall(1, 1);
+      else {
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, machine == X86Machine.Amd64 ? 231 : 1);
+        this._asm.SystemCall();
+      }
+    }
+
+    /// <summary>BSD system call, with portable negative errno and restored i386 stack.</summary>
+    private void EmitBsdSystemCall(int number, int argumentCount) {
+      if (machine == X86Machine.I386) {
+        ReadOnlySpan<X86Reg> registers = [X86Reg.Bx, X86Reg.Cx, X86Reg.Dx];
+        for (var i = argumentCount - 1; i >= 0; --i)
+          this._asm.Push(registers[i]);
+        // The kernel expects a C return address before the first argument.
+        this._asm.Push(X86Reg.Ax);
+      }
+      this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, number);
       this._asm.SystemCall();
+      var success = this._asm.NewLabel("bsd.syscall.success");
+      this._asm.Jump(X86Cond.AboveOrEqual, success);
+      this._asm.Unary(X86Unary.Neg, this.Word, X86Reg.Ax);
+      this._asm.Bind(success);
+      if (machine == X86Machine.I386)
+        this._asm.AluImmediate(X86Alu.Add, X86Width.Dword, X86Reg.Sp, (argumentCount + 1) * 4);
     }
 
     /// <summary>The bytes a value of <paramref name="type"/> occupies in memory.</summary>
