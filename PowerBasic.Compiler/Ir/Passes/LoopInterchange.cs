@@ -62,7 +62,10 @@ public static class LoopInterchange {
     bool Writes,
     NestedAddress Address);
 
-  internal readonly record struct NestedAddress(IrValue Root, long[] Strides, long Constant, int Bytes) {
+  /// <summary>Per-dimension byte strides; <paramref name="IsWithinObject"/> proves every visited
+  /// access stays inside a fixed-size root object (O0124 tiling legality).</summary>
+  internal readonly record struct NestedAddress(IrValue Root, long[] Strides, long Constant, int Bytes,
+      bool IsWithinObject = false) {
     public IrNestedAffineAddress Affine => new(Strides, Constant, Bytes);
   }
 
@@ -101,7 +104,7 @@ public static class LoopInterchange {
       : IrPassResult.ChangedPreservingSets(changed, IrAnalysisSets.Cfg);
   }
 
-  /// <summary>Matches a nest at <paramref name="outerHeader"/> against a freshly built loop forest (O0126 reuse).</summary>
+  /// <summary>Matches a nest at <paramref name="outerHeader"/> against a freshly built loop forest (O0124/O0126 reuse).</summary>
   internal static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader)
     => CountedLoop.Match(fn, outerHeader) is null
       ? null
@@ -477,11 +480,43 @@ public static class LoopInterchange {
         strides[i] = checked(total.Coefficients[i] * dimensions[i].Counter.Step);
         constant = checked(constant + checked(total.Coefficients[i] * Signed(dimensions[i].Counter.Start)));
       }
-      address = new(root, strides, constant, bytes);
+      address = new(root, strides, constant, bytes, IsWithinObject(root, total, bytes, dimensions));
       return true;
     } catch (OverflowException) {
       return false;
     }
+  }
+
+  // Use the last visited point, not the failed test's counter, for object bounds.
+  private static CounterInfo PointRange(CounterInfo counter) {
+    var first = Signed(counter.Start);
+    var last = Signed(counter.Final) - counter.Step;
+    return counter with { Minimum = Math.Min(first, last), Maximum = Math.Max(first, last) };
+  }
+
+  private static bool IsWithinObject(
+      IrValue root, AffineExpression offset, int width, IReadOnlyList<Dimension> dimensions) {
+    var size = root switch {
+      IrAlloca slot when IrAliasAnalysis.StorageBytes(slot.Allocated) is { } bytes => (long)slot.Count * bytes,
+      IrGlobalVariable global when IrAliasAnalysis.StorageBytes(global.ValueType) is { } bytes =>
+        (long)global.Count * bytes,
+      _ => 0,
+    };
+    if (size is <= 0 or > 65536)
+      return false;                               // the DOS near address space must not wrap into an adjacent object
+    long lo = offset.Constant, hi = offset.Constant;
+    try {
+      for (var i = 0; i < dimensions.Count; ++i) {
+        var points = PointRange(dimensions[i].Counter);
+        var a = checked(offset.Coefficients[i] * points.Minimum);
+        var b = checked(offset.Coefficients[i] * points.Maximum);
+        lo = checked(lo + Math.Min(a, b));
+        hi = checked(hi + Math.Max(a, b));
+      }
+    } catch (OverflowException) {
+      return false;
+    }
+    return lo >= 0 && hi <= size - width;
   }
 
   private static bool TryAffine(
@@ -560,6 +595,41 @@ public static class LoopInterchange {
               first.Address.Affine, second.Address.Affine, nest.Trips, nest.SwapAxis))
           return false;
       }
+    return true;
+  }
+
+  /// <summary>O0124: a write's own instances are pairwise disjoint over a two-level nest.</summary>
+  internal static bool SelfAccessIsDisjoint(NestedAddress address, long outerTrips, long innerTrips) {
+    if (address.Strides.Length != 2)
+      return false;
+    var outerStride = address.Strides[0];
+    var innerStride = address.Strides[1];
+    if (outerTrips <= 1 && innerTrips <= 1)
+      return true;
+    if (outerTrips > 1 && outerStride == 0)
+      return false;
+    if (innerTrips > 1 && innerStride == 0)
+      return false;
+    if (!TryGcd(outerStride, innerStride, out var gcd) || gcd <= 0 || address.Bytes > gcd)
+      return false;
+
+    if (outerStride == 0 || innerStride == 0)
+      return true;                                // the varying dimension is separated by >= width
+
+    var outerDelta = Math.Abs(innerStride / gcd);
+    var innerDelta = Math.Abs(outerStride / gcd);
+    return outerDelta > outerTrips - 1 || innerDelta > innerTrips - 1;
+  }
+
+  private static bool TryGcd(long left, long right, out long gcd) {
+    gcd = 0;
+    if (left == long.MinValue || right == long.MinValue)
+      return false;
+    var a = Math.Abs(left);
+    var b = Math.Abs(right);
+    while (b != 0)
+      (a, b) = (b, a % b);
+    gcd = a;
     return true;
   }
 
@@ -702,7 +772,7 @@ public static class LoopInterchange {
   private static ulong SaturatingAdd(ulong left, ulong right)
     => ulong.MaxValue - left < right ? ulong.MaxValue : left + right;
 
-  private static long Signed(IrConstantInt constant) {
+  internal static long Signed(IrConstantInt constant) {
     if (constant.Type.Bits >= 64)
       return constant.Value;
     var bits = constant.Type.Bits;

@@ -33,7 +33,11 @@ public sealed class LoopInterchangeTests {
       bool observeIntermediate = false,
       bool lastValue = false,
       bool imperfect = false,
-      bool varyingPreheader = false) {
+      bool varyingPreheader = false,
+      bool transpose = false,
+      int storageCount = 4096,
+      int outerStart = 0, int innerStart = 0,
+      int outerStep = 1, int innerStep = 1) {
     var sink = new IrArgument(IrType.Ptr, 0, "sink");
     var fn = new IrFunction("f", IrType.Void, [sink]);
     var entry = fn.CreateBlock("entry");
@@ -45,21 +49,23 @@ public sealed class LoopInterchangeTests {
     var outerLatch = fn.CreateBlock("outer.latch");
     var exit = fn.CreateBlock("exit");
 
-    var source = entry.Append(new IrAlloca(IrType.I8) { Count = 4096 });
+    var source = entry.Append(new IrAlloca(IrType.I8) { Count = storageCount });
     var destination = aliasSourceAndDestination
       ? source
-      : entry.Append(new IrAlloca(IrType.I8) { Count = 4096 });
+      : entry.Append(new IrAlloca(IrType.I8) { Count = storageCount });
     entry.Append(new IrBr(outerHeader));
 
     var i = outerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "i" });
-    var outerTest = outerHeader.Append(new IrCmp(IrCmpPred.Slt, i, new IrConstantInt(IrType.I16, outerTrips)));
+    var outerTest = outerHeader.Append(new IrCmp(outerStep > 0 ? IrCmpPred.Slt : IrCmpPred.Sgt,
+      i, new IrConstantInt(IrType.I16, outerStart + outerTrips * outerStep)));
     outerHeader.Append(new IrCondBr(outerTest, innerPreheader, exit));
     IrValue? preheaderValue = imperfect ? innerPreheader.Append(new IrBinary(IrBinaryOp.Add,
       varyingPreheader ? i : new IrConstantInt(IrType.I16, 1), new IrConstantInt(IrType.I16, 1))) : null;
     innerPreheader.Append(new IrBr(innerHeader));
 
     var j = innerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "j" });
-    var innerTest = innerHeader.Append(new IrCmp(IrCmpPred.Slt, j, new IrConstantInt(IrType.I16, innerTrips)));
+    var innerTest = innerHeader.Append(new IrCmp(innerStep > 0 ? IrCmpPred.Slt : IrCmpPred.Sgt,
+      j, new IrConstantInt(IrType.I16, innerStart + innerTrips * innerStep)));
     innerHeader.Append(new IrCondBr(innerTest, innerBody, outerLatch));
 
     var body = new IrBuilder(innerBody);
@@ -72,7 +78,8 @@ public sealed class LoopInterchangeTests {
       body.Br(innerLatch);
       body = new IrBuilder(innerLatch);
     }
-    var store = body.Store(loaded, body.Gep(destination, index));
+    var destinationIndex = transpose ? AffineIndex(body, i, j, innerCoefficient, outerCoefficient) : index;
+    var store = body.Store(loaded, body.Gep(destination, destinationIndex));
     IrPhi? accumulator = null;
     if (reductionOp is not null || lastValue) {
       accumulator = outerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "sum.outer" });
@@ -85,16 +92,16 @@ public sealed class LoopInterchangeTests {
       if (observeIntermediate)
         body.Store(update, sink);
     }
-    var nextJ = body.Add(j, new IrConstantInt(IrType.I16, 1));
+    var nextJ = body.Add(j, new IrConstantInt(IrType.I16, innerStep));
     body.Br(innerHeader);
 
     var outerBuilder = new IrBuilder(outerLatch);
-    var nextI = outerBuilder.Add(i, new IrConstantInt(IrType.I16, 1));
+    var nextI = outerBuilder.Add(i, new IrConstantInt(IrType.I16, outerStep));
     outerBuilder.Br(outerHeader);
 
-    i.AddIncoming(new IrConstantInt(IrType.I16, 0), entry);
+    i.AddIncoming(new IrConstantInt(IrType.I16, outerStart), entry);
     i.AddIncoming(nextI, outerLatch);
-    j.AddIncoming(new IrConstantInt(IrType.I16, 0), innerPreheader);
+    j.AddIncoming(new IrConstantInt(IrType.I16, innerStart), innerPreheader);
     j.AddIncoming(nextJ, innerLatch);
     if (addInnerCarriedPhi) {
       var carried = innerHeader.AppendPhi(new IrPhi(IrType.I16) { Name = "carried" });
@@ -409,5 +416,135 @@ public sealed class LoopInterchangeTests {
 
     Assert.That(LoopInterchange.Run(fixture.Fn), Is.Zero);
     Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [TestCase(64, 64)]
+  [TestCase(35, 37)]
+  public void Tiling_GivenIndependentTranspose_ThenEveryPointAndFinalCounterIsPreserved(int rows, int columns) {
+    var fixture = CreateNest(transpose: true, outerTrips: rows, innerTrips: columns,
+      addOuterExitUse: true, addInnerExitCarrier: true);
+    var cost = new TargetCost(CpuTier.I80486, CostObjective.Speed);
+    var expected = VisitPoints(fixture);
+
+    Assert.That(LoopTiling.Run(fixture.Fn, cost), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+    var actual = VisitPoints(fixture);
+    Assert.Multiple(() => {
+      Assert.That(actual, Is.EquivalentTo(expected), "each original point exactly once");
+      Assert.That(actual, Is.Not.EqualTo(expected), "the traversal must actually change");
+      Assert.That(fixture.Exit.Instructions.OfType<IrStore>().Select(s => ((IrConstantInt)s.Value).Value),
+        Is.EqualTo(new long[] { rows, columns }));
+      Assert.That(LoopTiling.Run(fixture.Fn, cost), Is.Zero);
+    });
+  }
+
+  [TestCase(CpuTier.I8086, CostObjective.Speed)]
+  [TestCase(CpuTier.I80286, CostObjective.Speed)]
+  [TestCase(CpuTier.I80386, CostObjective.Speed)]
+  [TestCase(CpuTier.I80486, CostObjective.Size)]
+  [TestCase(CpuTier.Pentium, CostObjective.Balanced)]
+  public void Tiling_GivenUnsuitableTarget_ThenNestIsUnchanged(CpuTier tier, CostObjective objective) {
+    var fixture = CreateNest(transpose: true, outerTrips: 35, innerTrips: 37);
+    Assert.That(LoopTiling.Run(fixture.Fn, new TargetCost(tier, objective)), Is.Zero);
+    Assert.That(fixture.Fn.Blocks, Has.Count.EqualTo(7));
+  }
+
+  [TestCase(true, true, 35, 37)]
+  [TestCase(false, false, 35, 37)]
+  [TestCase(false, true, 16, 37)]
+  public void Tiling_GivenAliasOrNoLocalityBenefit_ThenNestIsUnchanged(
+      bool aliases, bool transpose, int rows, int columns) {
+    var fixture = CreateNest(aliasSourceAndDestination: aliases, transpose: transpose,
+      outerTrips: rows, innerTrips: columns);
+    Assert.That(LoopTiling.Run(fixture.Fn, new TargetCost(CpuTier.I80486, CostObjective.Speed)), Is.Zero);
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [Test]
+  public void Tiling_GivenDescendingAndNonUnitSteps_ThenPartialTilesPreserveAllPoints() {
+    var fixture = CreateNest(transpose: true, outerTrips: 35, innerTrips: 37, storageCount: 8192,
+      outerStart: 70, outerStep: -2, innerStart: 1, innerStep: 2,
+      addOuterExitUse: true, addInnerExitCarrier: true);
+    var expected = VisitPoints(fixture);
+    Assert.That(LoopTiling.Run(fixture.Fn, new TargetCost(CpuTier.I80486, CostObjective.Speed)), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+      Assert.That(VisitPoints(fixture), Is.EquivalentTo(expected));
+      Assert.That(fixture.Exit.Instructions.OfType<IrStore>().Select(s => ((IrConstantInt)s.Value).Value),
+        Is.EqualTo(new long[] { 0, 75 }));
+    });
+  }
+
+  [Test]
+  public void Tiling_GivenAnAffineAccessOutsideItsObject_ThenDeclines() {
+    var fixture = CreateNest(transpose: true, outerTrips: 35, innerTrips: 37, storageCount: 1024);
+    Assert.That(LoopTiling.Run(fixture.Fn, new TargetCost(CpuTier.I80486, CostObjective.Speed)), Is.Zero);
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [Test]
+  public void Tiling_GivenTargetAwarePipeline_ThenRunsBeforeInductionSimplification() {
+    var cost = new TargetCost(CpuTier.I80486, CostObjective.Speed);
+    var plan = IrMiddleEndPipeline.Standard(optimizeForSpeed: true, targetCost: cost).PassPlan
+      .Select(pass => pass.Name).ToList();
+    Assert.Multiple(() => {
+      Assert.That(plan, Does.Contain("tiling"));
+      Assert.That(plan.IndexOf("tiling"), Is.LessThan(plan.IndexOf("ivsimplify")));
+      Assert.That(IrMiddleEndPipeline.Standard(optimizeForSpeed: true).PassPlan.Select(pass => pass.Name),
+        Does.Not.Contain("tiling"));
+      Assert.That(IrMiddleEndPipeline.Legalize().PassPlan.Select(pass => pass.Name), Does.Not.Contain("tiling"));
+    });
+  }
+
+  // Execute just the integer control of this fixture, recording every visit to its original store.
+  // This checks the actual transformed CFG (including phi edges and partial tiles), not a second
+  // implementation of the tiling formula.
+  private static List<(long Row, long Column)> VisitPoints(Fixture fixture) {
+    var values = new Dictionary<IrValue, long>();
+    var points = new List<(long, long)>();
+    var block = fixture.Fn.Entry!;
+    IrBasicBlock? previous = null;
+    long Value(IrValue value) => value is IrConstantInt constant ? constant.Value : values[value];
+
+    for (var visits = 0; visits < 100000; ++visits) {
+      if (ReferenceEquals(block, fixture.Exit))
+        return points;
+      var incoming = block.Phis.Select(phi => (Phi: phi, Value: Value(phi.IncomingFrom(previous!)!))).ToArray();
+      foreach (var item in incoming)
+        values[item.Phi] = item.Value;
+      foreach (var instruction in block.Instructions) {
+        switch (instruction) {
+          case IrBinary { Op: IrBinaryOp.Add } add:
+            values[add] = Value(add.Lhs) + Value(add.Rhs);
+            break;
+          case IrBinary { Op: IrBinaryOp.Mul } mul:
+            values[mul] = Value(mul.Lhs) * Value(mul.Rhs);
+            break;
+          case IrCmp cmp:
+            values[cmp] = (cmp.Pred switch {
+              IrCmpPred.Slt => Value(cmp.Lhs) < Value(cmp.Rhs),
+              IrCmpPred.Sle => Value(cmp.Lhs) <= Value(cmp.Rhs),
+              IrCmpPred.Sgt => Value(cmp.Lhs) > Value(cmp.Rhs),
+              IrCmpPred.Sge => Value(cmp.Lhs) >= Value(cmp.Rhs),
+              _ => throw new InvalidOperationException("unexpected comparison"),
+            }) ? 1 : 0;
+            break;
+          case IrSelect select:
+            values[select] = Value(select.Condition) != 0 ? Value(select.IfTrue) : Value(select.IfFalse);
+            break;
+          case IrStore store when ReferenceEquals(store, fixture.BodyStore):
+            points.Add((Value(fixture.OuterCounter), Value(fixture.InnerCounter)));
+            break;
+        }
+      }
+      var next = block.Terminator switch {
+        IrBr br => br.Target,
+        IrCondBr br => Value(br.Condition) != 0 ? br.IfTrue : br.IfFalse,
+        _ => throw new InvalidOperationException("unexpected terminator"),
+      };
+      previous = block;
+      block = next;
+    }
+    throw new InvalidOperationException("loop did not terminate");
   }
 }

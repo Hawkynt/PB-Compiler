@@ -303,6 +303,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/STRHEAP.BAS",
     "pb36/O0126.BAS",
     "pb36/O0037.BAS",
+    "pb36/TILING.BAS",
     "pds70/DIFF02.BAS",
     "pds70/O0286.BAS",
     "pds70/O0126.BAS",

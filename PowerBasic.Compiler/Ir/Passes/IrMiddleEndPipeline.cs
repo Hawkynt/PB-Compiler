@@ -32,7 +32,7 @@ public static class IrMiddleEndPipeline {
       int packedVectorBytes = 0, bool preserveSourceGlobalLayout = false,
       bool roundedIeeeLookupTables = false, bool nativeX87LookupTables = false,
       TargetCost? staticSearchCost = null, bool enableFpReductionSplitting = false,
-      int traceDuplicationBudget = 4)
+      int traceDuplicationBudget = 4, TargetCost? targetCost = null)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -108,6 +108,9 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("silent-fixed-point", SilentFixedPoint.Run)
     .AddAnalyzed("demote", (fn, _) => Conservative(() => FloatDemotion.Run(fn)))
     .AddAnalyzed("loopfusion", (fn, _) => Conservative(() => LoopFusion.Run(fn)))
+    // Cache blocking needs the original affine subscripts, before IV simplification carries them in phis.
+    .AddAnalyzedWhen(optimizeForSpeed && !optimizeForSize && targetCost?.LoopTileSize(1) > 0, "tiling",
+      (fn, _) => Conservative(() => LoopTiling.Run(fn, targetCost!)))
     .AddAnalyzed("ivsimplify", InductionVariableSimplification.Run)
     .AddAnalyzed("phicong", (fn, _) => Conservative(() => PhiCongruence.Run(fn)))
     .AddAnalyzedWhen(optimizeForSpeed && !optimizeForSize && traceDuplicationBudget > 0, "trace",
@@ -232,6 +235,7 @@ public static class IrMiddleEndPipeline {
           arithmeticCostModel: arithmeticCostModel ?? targetCost,
           callCostModel: callCostModel ?? targetCost,
           allowPhiThreadDuplication: !optimizeForSize,
+          targetCost: optimizeForSize ? null : targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
           narrowProvenWords: minimumIntegerStorageBits <= 16,
