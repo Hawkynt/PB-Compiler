@@ -23,12 +23,13 @@ public static class X86ProductionEmitter {
       Action<MBlock, Label, Label>? observeBlock = null) {
     ArgumentNullException.ThrowIfNull(assembler);
     ArgumentNullException.ThrowIfNull(function);
-    MachineEmitter.EmitFunction(
+    MachineEmitter.EmitProfiledFunction(
       assembler,
       function.Function,
       function.Allocation,
       parameterOffsets,
       calleeCleanupBytes,
+      function.Source,
       calleeLabel,
       dataCellOf,
       emitEpilogue,

@@ -26,10 +26,12 @@ public sealed class MachineEmitter {
 
   private MachineEmitter(Assembler asm, X86MachineFunction function, IReadOnlyDictionary<int, Reg> allocation,
       Func<string, Label?>? resolveCallee = null, Func<string, Mem?>? resolveData = null,
-      int[]? paramOffsets = null, int registerSpillBytes = 0) {
+      int[]? paramOffsets = null, int registerSpillBytes = 0, Ir.IrFunction? source = null) {
     PostRegisterAllocationPeepholes.Run(function, allocation);
     LateLoadStoreOptimization.Run(function, allocation);
     PostRegisterAllocationPeepholes.Run(function, allocation);
+    if (MachineOptimizationState.IsMarked(function) && source is not { HasErrorHandler: true } and not { HasInlineAsm: true })
+      HotPathBlockChaining.Run(function, HotPathBlockChaining.ResolveProfile(source));
     this._asm = asm;
     this._allocation = allocation;
     this._resolveCallee = resolveCallee;
@@ -154,6 +156,17 @@ public sealed class MachineEmitter {
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
+      Action<MBlock, Label, Label>? observeBlock = null)
+    => EmitProfiledFunction(asm, function, allocation, paramOffsets, paramBytes, null,
+      resolveCallee, resolveData, onReturn, alignLoops, allowFrameElision, registerSpills, emitInlineAsm,
+      observeBlock);
+
+  internal static void EmitProfiledFunction(Assembler asm, X86MachineFunction function,
+      IReadOnlyDictionary<int, Reg> allocation, int[] paramOffsets, int paramBytes, Ir.IrFunction? source,
+      Func<string, Label?>? resolveCallee = null, Func<string, Mem?>? resolveData = null,
+      Action<Assembler>? onReturn = null, bool alignLoops = false, bool allowFrameElision = false,
+      IReadOnlyList<Asm.Reg>? registerSpills = null,
+      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
       Action<MBlock, Label, Label>? observeBlock = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
@@ -169,7 +182,7 @@ public sealed class MachineEmitter {
           && index >= 0 && index < registerArguments.Count);
     var spills = direct ? [] : registerArguments;
     var emitter = new MachineEmitter(asm, function, allocation, resolveCallee, resolveData, paramOffsets,
-      registerSpillBytes: spills.Count * 2) { _emitInlineAsm = emitInlineAsm };
+      registerSpillBytes: spills.Count * 2, source: source) { _emitInlineAsm = emitInlineAsm };
     var loopHeaders = alignLoops ? FindLoopHeaders(function) : null;
     var elideFrame = CanElideFrame(function, emitter._frameBytes, allowFrameElision && spills.Count == 0);
     bool FromStack((int VirtualId, int ArgumentIndex, int ByteDelta) load)
