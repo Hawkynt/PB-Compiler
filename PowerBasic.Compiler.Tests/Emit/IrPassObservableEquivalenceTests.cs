@@ -48,6 +48,7 @@ public sealed class IrPassObservableEquivalenceTests {
     ("phicong", PhiCongruence.Run),
     ("demote", FloatDemotion.Run),
     ("loop-peel", LoopPeeling.Run),
+    ("silent-fixed-point", SilentFixedPoint.Run),
     ("unswitch", LoopUnswitch.Run),
     ("loopversion", LoopVersioning.Run),
     ("closed-form", RecurrenceClosedForm.Run),
@@ -176,6 +177,18 @@ public sealed class IrPassObservableEquivalenceTests {
       SUB Announce(BYVAL n%)
         PRINT "n="; n%
       END SUB
+      """),
+    ("fixed point", """
+      DIM i AS INTEGER
+      DIM x AS SINGLE
+      x = 0
+      FOR i = 1 TO 20
+        x = x + 0.25
+        PRINT x; STR$(x)
+        PRINT (i * 0.25 + 0.5) / 2
+      NEXT i
+      PRINT x
+      END
       """),
     ("nested loops", """
       DIM i AS INTEGER

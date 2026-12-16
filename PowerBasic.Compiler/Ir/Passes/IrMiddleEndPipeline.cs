@@ -104,6 +104,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("verified-arith", (fn, _) => Conservative(() => VerifiedArithmeticLowering.Run(fn, optimizeForSpeed)))
     .AddAnalyzed("polynomial", (fn, _) => Conservative(() => PolynomialEvaluation.Run(fn)))
     .AddAnalyzedWhen(optimizeForSpeed, "fixed-point-for", (fn, _) => Conservative(() => FixedPointForCounters.Run(fn)))
+    .AddAnalyzed("silent-fixed-point", SilentFixedPoint.Run)
     .AddAnalyzed("demote", (fn, _) => Conservative(() => FloatDemotion.Run(fn)))
     .AddAnalyzed("loopfusion", (fn, _) => Conservative(() => LoopFusion.Run(fn)))
     .AddAnalyzed("ivsimplify", InductionVariableSimplification.Run)
