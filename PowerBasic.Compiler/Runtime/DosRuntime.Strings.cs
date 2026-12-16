@@ -2246,8 +2246,7 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Push(Reg.DS);
     asm.Mov(Reg.DS, Reg.BX);
-    asm.Rep();
-    asm.Movsb();
+    this.EmitRepMovsbWidened(asm);
     asm.Pop(Reg.DS);
     asm.MarkLabel(copyDone);
     asm.Pop(Reg.CX);

@@ -71,28 +71,28 @@ public sealed partial class DosRuntime {
 
   /// <summary>
   /// Target-aware forward byte copy of CX bytes (DS:SI -> ES:DI, DF clear). Long runs first consume
-  /// the widest legal vector width, a 386+ target then consumes DWORDs, and the final <=3 bytes use
-  /// MOVSB. Non-overlapping block copies may also use WORDs on pre-386 targets when optimizing.
-  /// Borrowed vector state is preserved by <see cref="EmitVectorCopyPrefix"/>.
+  /// the widest legal vector width, then DWORDs on 386+ or words on earlier CPUs when optimizing
+  /// (O0015, O0242); every forward block-copy caller shares this path. The remaining
+  /// bytes use MOVSB. Borrowed vector state is preserved by <see cref="EmitVectorCopyPrefix"/>.
   /// </summary>
-  private void EmitRepMovsbWidened(Assembler asm, bool allowWordCopy = false) {
-    this.EmitVectorCopyPrefix(asm);
-    var useDwords = this.Use32BitFastPath;
-    if (!useDwords && !(allowWordCopy && this.EnableTargetOptimizations)) {
+  private void EmitRepMovsbWidened(Assembler asm) {
+    if (!this.EnableTargetOptimizations) {
       asm.Rep();
       asm.Movsb();
       return;
     }
 
+    this.EmitVectorCopyPrefix(asm);
+    var dword = this.Use32BitFastPath;
     asm.Push(Reg.CX);
-    asm.Shr(Reg.CX, useDwords ? 2 : 1);
+    asm.Shr(Reg.CX, dword ? 2 : 1);
     asm.Rep();
-    if (useDwords)
+    if (dword)
       asm.Movsd();
     else
       asm.Movsw();
     asm.Pop(Reg.CX);
-    asm.And(Reg.CX, (Imm)(useDwords ? 3 : 1));
+    asm.And(Reg.CX, (Imm)(dword ? 3 : 1));
     asm.Rep();
     asm.Movsb();
   }

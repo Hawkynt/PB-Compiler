@@ -1150,12 +1150,21 @@ public sealed partial class DosRuntime {
     asm.Add(Reg.DI, Mem.Word(asm.Lbl("rt_cmp_llen")));       // right-justify
     asm.Sub(Reg.DI, Reg.CX);
     asm.MarkLabel(copyLeft);
-    asm.MarkLabel(copy);
-    asm.Mov(Reg.AL, Mem.Byte(Reg.SI).Es());
-    asm.Mov(Mem.Byte(Reg.DI).Es(), Reg.AL);
-    asm.Inc(Reg.SI);
-    asm.Inc(Reg.DI);
-    asm.Loop(copy);
+    if (this.EnableTargetOptimizations) {
+      // Both strings live in the heap segment; all descriptor reads are already finished.
+      asm.Push(Reg.DS);
+      asm.Push(Reg.ES);
+      asm.Pop(Reg.DS);
+      this.EmitRepMovsbWidened(asm);
+      asm.Pop(Reg.DS);
+    } else {
+      asm.MarkLabel(copy);
+      asm.Mov(Reg.AL, Mem.Byte(Reg.SI).Es());
+      asm.Mov(Mem.Byte(Reg.DI).Es(), Reg.AL);
+      asm.Inc(Reg.SI);
+      asm.Inc(Reg.DI);
+      asm.Loop(copy);
+    }
 
     asm.MarkLabel(done);
     asm.Pop(Reg.ES);
