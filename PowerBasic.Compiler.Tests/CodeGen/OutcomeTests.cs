@@ -1,0 +1,83 @@
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+
+namespace PowerBasic.Compiler.Tests.CodeGen;
+
+[TestFixture]
+public sealed class OutcomeTests {
+  private static SemanticModel Bind(string source, Dialect dialect = Dialect.Pb36)
+    => Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", dialect), "TEST.BAS", dialect), dialect);
+
+  [Test]
+  public void Bind_GivenOutcomeTypes_WhenDeclared_ThenPayloadTypesDetermineIdentity() {
+    var model = Bind("DIM a AS Outcome OF LONG\nDIM b AS Outcome OF LONG\nDIM c AS Outcome OF INTEGER\n");
+    Assert.That(model.Errors, Is.Empty);
+    var a = (UdtType)model.ModuleVariables.Values.Single(v => v.Name == "a").Type;
+    var b = (UdtType)model.ModuleVariables.Values.Single(v => v.Name == "b").Type;
+    var c = (UdtType)model.ModuleVariables.Values.Single(v => v.Name == "c").Type;
+    Assert.Multiple(() => {
+      Assert.That(a.Name, Is.EqualTo(b.Name));
+      Assert.That(a.Name, Is.Not.EqualTo(c.Name));
+      Assert.That(a.FindField("Value")!.Type, Is.EqualTo(PbType.Long));
+      Assert.That(a.FindField("ErrorCode")!.Type, Is.EqualTo(PbType.Long));
+    });
+  }
+
+  [TestCase("DIM r AS Outcome OF LONG\nPRINT r ?\n")]
+  [TestCase("FUNCTION F() AS Outcome OF LONG\n  F.Value = (1)?\nEND FUNCTION\n")]
+  [TestCase("FUNCTION F() AS LONG\n DIM r AS Outcome OF LONG\n F = r ?\nEND FUNCTION\n")]
+  public void Bind_GivenInvalidPropagation_WhenBound_ThenRejected(string source)
+    => Assert.That(Bind(source).Errors.Any(e => e.Message.Contains("Outcome")), Is.True);
+
+  [Test]
+  public void Parse_GivenOutcomeBelowPb36_WhenParsed_ThenRejected()
+    => Assert.Throws<ParserException>(() => Bind("DIM r AS Outcome OF LONG\n", Dialect.Pb35));
+
+  private const string _SOURCE = """
+    GLOBAL calls AS LONG
+    FUNCTION Fetch(BYVAL n AS LONG) AS Outcome OF LONG
+      calls = calls + 1
+      Fetch.Value = 40
+      Fetch.ErrorCode = n
+    END FUNCTION
+    FUNCTION Wrap(BYVAL n AS LONG) AS Outcome OF INTEGER
+      DIM v AS LONG
+      v = Fetch(n)? + 2
+      Wrap.Value = v
+      Wrap.ErrorCode = 0
+    END FUNCTION
+    FUNCTION SkipIt() AS Outcome OF LONG
+      SkipIt.Value = IF(0, Fetch(9)?, 7)
+      SkipIt.ErrorCode = 0
+    END FUNCTION
+    DIM result AS Outcome OF INTEGER
+    DIM skipped AS Outcome OF LONG
+    result = Wrap(0)
+    PRINT result.Value
+    PRINT result.ErrorCode
+    result = Wrap(17)
+    PRINT result.ErrorCode
+    PRINT calls
+    skipped = SkipIt()
+    PRINT skipped.Value
+    PRINT skipped.ErrorCode
+    PRINT calls
+    """;
+
+  [Test]
+  public void Bind_GivenPropagationOfFunctionCall_WhenBound_ThenSucceeds() {
+    var model = Bind(_SOURCE);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+  }
+
+  [Test, Category("Slow"), NonParallelizable]
+  public void Execute_GivenSuccessFailureAndUntakenBranch_WhenRun_ThenReturnsOrContinuesOnce() {
+    var model = Bind(_SOURCE);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model);
+    var exe = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(exe)), Is.EqualTo(" 42\n 0\n 17\n 2\n 7\n 0\n 2\n"));
+  }
+}
