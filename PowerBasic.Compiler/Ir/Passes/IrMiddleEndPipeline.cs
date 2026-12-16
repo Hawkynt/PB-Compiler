@@ -26,8 +26,11 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
-    => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
+      bool narrowProvenWords = false,
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
+      IrInlineGrowthLedger? inlineGrowthLedger = null) {
+    inlineGrowthLedger ??= new();
+    return new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "bit-plane-prepare",
@@ -128,10 +131,12 @@ public static class IrMiddleEndPipeline {
     .AddModuleAnalyzedWhen(includeModulePasses, "argstruct", ArgumentStructureReduction.Run)
     .AddModuleAnalyzedWhen(includeModulePasses && optimizeForSpeed, "spec-devirt", SpeculativeDevirtualization.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-speed",
-      module => Inliner.Run(module, optimizeForSpeed: true))
+      module => Inliner.Run(module, optimizeForSpeed: true, callEdgeCount: callEdgeCount,
+        layout: inlineLayout, growthLedger: inlineGrowthLedger))
     .AddModuleAnalyzedWhen(includeModulePasses && optimizeForSpeed, "ctxclone", ContextSensitiveCloning.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-context",
-      module => Inliner.Run(module, optimizeForSpeed: true))
+      module => Inliner.Run(module, optimizeForSpeed: true, callEdgeCount: callEdgeCount,
+        layout: inlineLayout, growthLedger: inlineGrowthLedger))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses, "bit-planes", BitPlaneTransformation.Run)
@@ -164,6 +169,7 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses, "ip-dead-store", InterproceduralDeadStoreElim.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "dead-pure-calls", FunctionSummaries.RemoveDeadPureCalls)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSize, "semantic-merge", SemanticFunctionMerging.Run);
+  }
 
   /// <summary>
   /// Runs the production native middle end with the historical sweep/restart order intact. Policy,
@@ -181,7 +187,8 @@ public static class IrMiddleEndPipeline {
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
       bool packVideoStores = true,
-      bool legalizeQwords = false) {
+      bool legalizeQwords = false,
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (optimize)
@@ -204,13 +211,15 @@ public static class IrMiddleEndPipeline {
     if (optimize)
       InlineAsmPureStorePromotion.Run(module);
 
+    var inlineGrowthLedger = optimize ? new IrInlineGrowthLedger() : null;
     Func<IrPassManager> pipeline = optimize
       ? () => Standard(optimizeForSpeed,
           arithmeticCostModel: arithmeticCostModel ?? targetCost,
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
-          narrowProvenWords: minimumIntegerStorageBits <= 16)
+          narrowProvenWords: minimumIntegerStorageBits <= 16,
+          callEdgeCount: callEdgeCount, inlineLayout: inlineLayout, inlineGrowthLedger: inlineGrowthLedger)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);
@@ -223,7 +232,8 @@ public static class IrMiddleEndPipeline {
     CompleteSsaBoundary(module);
     pipeline().RunOnModule(module);
 
-    if (optimize && Inliner.Run(module, optimizeForSize: optimizeForSize) > 0) {
+    if (optimize && Inliner.Run(module, callEdgeCount: callEdgeCount, optimizeForSize: optimizeForSize,
+        layout: inlineLayout, growthLedger: inlineGrowthLedger) > 0) {
       pipeline().RunOnModule(module);
       pipeline().RunOnModule(module);
     }
@@ -325,7 +335,8 @@ public static class IrMiddleEndPipeline {
       bool enableFpLookupTables = false,
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
-      bool portableRuntime = false) {
+      bool portableRuntime = false,
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (optimize)
@@ -337,9 +348,11 @@ public static class IrMiddleEndPipeline {
       return;
     }
 
+    var inlineGrowthLedger = optimize ? new IrInlineGrowthLedger() : null;
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
-          recoverIntegerArithmetic: recoverIntegerArithmetic)
+          recoverIntegerArithmetic: recoverIntegerArithmetic, callEdgeCount: callEdgeCount, inlineLayout: inlineLayout,
+          inlineGrowthLedger: inlineGrowthLedger)
       : Legalize();
 
     if (parallelLoops) {
@@ -357,7 +370,7 @@ public static class IrMiddleEndPipeline {
       return;
 
     pipeline.RunOnModule(module);
-    Inliner.Run(module);
+    Inliner.Run(module, callEdgeCount: callEdgeCount, layout: inlineLayout, growthLedger: inlineGrowthLedger);
     pipeline.RunOnModule(module);
     pipeline.RunOnModule(module);
 
