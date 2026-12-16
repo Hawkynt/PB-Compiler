@@ -193,6 +193,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // DOS supplies only paragraph alignment, including when a COM starts at offset 100h.
     asm.CacheLineBoundary = standalone ? Math.Min(16, this.Cost.CacheLineEntryBytes) : 0;
     asm.EnableSchedule = standalone && this.OptimizeSpeed;
+    asm.EncodingCost = standalone && (this.OptimizeSpeed || this.OptimizeSize) ? this.Cost : null;
     asm.EnablePeephole = standalone && !asm.EnableSchedule;
     // jump threading composes with either pass: a pure fixup rewrite over the final stream,
     // collapsing ITERATE -> loop-end -> loop-head and GOTO -> GOTO cascades to one hop
