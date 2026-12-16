@@ -29,7 +29,8 @@ public static class IrMiddleEndPipeline {
       bool narrowProvenWords = false,
       Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
       IrInlineGrowthLedger? inlineGrowthLedger = null,
-      int packedVectorBytes = 0) {
+      int packedVectorBytes = 0,
+      TargetCost? moduloCost = null) {
     inlineGrowthLedger ??= new();
     return new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
@@ -67,7 +68,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzedWhen(optimizeForSpeed, "prefix-dce", Dce.Run)
     .AddAnalyzedWhen(optimizeForSpeed, "loop-prefix", (fn, _) => Conservative(() => LoopUnroll.RunPrefixEvaluation(fn)))
     .AddAnalyzed("unroll", (fn, _) => Conservative(() => LoopUnroll.Run(fn, runtimeUnrolling: optimizeForSpeed,
-      packedVectorBytes: packedVectorBytes)))
+      packedVectorBytes: packedVectorBytes, moduloCost: optimizeForSpeed ? moduloCost : null)))
     .InFunctionPhase(IrMiddleEndPhase.ScalarSimplification)
     .AddAnalyzed("instcombine", (fn, _) => Conservative(() => InstCombine.Run(fn)))
     .AddAnalyzed("knownbits", KnownBitsSimplify.Run)
@@ -226,7 +227,7 @@ public static class IrMiddleEndPipeline {
           recoverIntegerArithmetic: recoverIntegerArithmetic,
           narrowProvenWords: minimumIntegerStorageBits <= 16,
           callEdgeCount: callEdgeCount, inlineLayout: inlineLayout, inlineGrowthLedger: inlineGrowthLedger,
-          packedVectorBytes: packedVectorBytes)
+          packedVectorBytes: packedVectorBytes, moduloCost: targetCost)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);

@@ -1,5 +1,5 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir.Analysis;
-
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -52,7 +52,8 @@ public static class LoopUnroll {
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
   /// <param name="packedVectorBytes">Native packed width; eligible runtime loops are reserved for O0146 and O0152.</param>
-  public static int Run(IrFunction fn, bool runtimeUnrolling = true, int packedVectorBytes = 0) {
+  public static int Run(IrFunction fn, bool runtimeUnrolling = true, int packedVectorBytes = 0,
+      TargetCost? moduloCost = null) {
     if (fn.HasErrorHandler)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
 
@@ -71,7 +72,7 @@ public static class LoopUnroll {
           && !PackedLoopVectorization.ShouldDeferRuntimeUnroll(runtime.Counter, runtime.Init, runtime.Limit,
             runtime.Test.Pred, runtime.Body, packedVectorBytes)
           && !ReservePackedCandidate(fn, runtime, packedVectorBytes)
-          && TryRuntimeUnroll(fn, runtime))
+          && TryRuntimeUnroll(fn, runtime, moduloCost))
         ++unrolled;
     }
     return unrolled;
@@ -542,7 +543,7 @@ public static class LoopUnroll {
   /// each copy.
   /// </para>
   /// </summary>
-  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop) {
+  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, TargetCost? moduloCost) {
     if (loop.Header.Terminator is not IrCondBr headerBranch)
       return false;
 
@@ -621,6 +622,7 @@ public static class LoopUnroll {
     foreach (var phi in loop.Phis)
       current[phi] = mainPhis[phi];
 
+    var copies = new List<IReadOnlyList<IrBasicBlock>>();
     IrBasicBlock? firstCopy = null, previousLatch = null;
     for (var copy = 0; copy < _RUNTIME_FACTOR; ++copy) {
       var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
@@ -628,6 +630,7 @@ public static class LoopUnroll {
         seed[phi] = current[phi];
 
       var clones = IrCloner.Clone(fn, loop.Body, seed, $"{stem}.c{copy}.", out var values);
+      copies.Add(loop.Body.Select(block => clones[block]).ToArray());
       firstCopy ??= clones[loop.Body[0]];
       if (previousLatch is not null)
         Retarget(previousLatch, clones[loop.Body[0]]);
@@ -659,6 +662,8 @@ public static class LoopUnroll {
     foreach (var phi in loop.Exit.Phis.ToList())
       phi.RenameIncomingBlock(loop.Header, merge);
 
+    if (!fn.HasInlineAsm)
+      ModuloUnroll.TryApply(loop.Body, loop.Latch, loop.Phis, copies, moduloCost);
     return true;
   }
 
