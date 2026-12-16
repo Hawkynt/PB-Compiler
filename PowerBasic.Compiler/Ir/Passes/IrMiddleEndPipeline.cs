@@ -61,7 +61,8 @@ public static class IrMiddleEndPipeline {
     .InFunctionPhase(IrMiddleEndPhase.ScalarSimplification)
     .AddAnalyzed("instcombine", (fn, _) => Conservative(() => InstCombine.Run(fn)))
     .AddAnalyzed("knownbits", KnownBitsSimplify.Run)
-    .AddAnalyzedWhen(optimizeForSpeed, "demandedbits", DemandedBits.Run)
+    .AddAnalyzedWhen(optimizeForSpeed, "demandedbits",
+      (fn, analyses) => DemandedBits.Run(fn, analyses, minimumIntegerStorageBits, arithmeticCostModel))
     .AddAnalyzed("sccp", (fn, _) => Conservative(() => Sccp.Run(fn)))
     .AddAnalyzed("correlate", CorrelatedValueProp.Run)
     .AddAnalyzed("bbversion", BasicBlockVersioning.Run)
@@ -192,7 +193,7 @@ public static class IrMiddleEndPipeline {
 
     Func<IrPassManager> pipeline = optimize
       ? () => Standard(optimizeForSpeed,
-          arithmeticCostModel: arithmeticCostModel,
+          arithmeticCostModel: arithmeticCostModel ?? targetCost,
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
