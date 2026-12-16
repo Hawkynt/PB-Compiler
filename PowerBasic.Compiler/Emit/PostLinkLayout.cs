@@ -27,7 +27,10 @@ public sealed record LinkedFragment(
   int BlockId,
   uint Offset,
   uint Length,
-  IReadOnlyList<int> Successors);
+  IReadOnlyList<int> Successors) {
+  /// <summary>Original CFG successors for profile attribution when physical tail sharing adds an edge.</summary>
+  public IReadOnlyList<int>? ProfileSuccessors { get; init; }
+}
 
 /// <summary>Execution phase supplied by the collector, not inferred from aggregate heat.</summary>
 public enum PostLinkPhase {
@@ -306,10 +309,9 @@ public static class PostLinkSampleAttribution {
       foreach (var source in function) {
         var sourceId = new PostLinkBlockId(source.Function, source.BlockId);
         var count = profile.BlockCounts.GetValueOrDefault(sourceId);
-        if (count == 0 || source.Successors.Count == 0)
+        var successors = (source.ProfileSuccessors ?? source.Successors).Distinct().ToArray();
+        if (count == 0 || successors.Length == 0)
           continue;
-
-        var successors = source.Successors.Distinct().ToArray();
         foreach (var successor in successors)
           if (!byId.ContainsKey(successor))
             throw new InvalidDataException($"linked fragment {sourceId} names missing successor {successor}");
@@ -736,6 +738,11 @@ public static partial class PostLinkLayoutRewriter {
       regions => PlanFunctionRegions(source.Name, regions, profile), keepSourceOnShortOverflow: true);
   }
 
+  /// <summary>O0399: rebuilds the named layouts, shortening each merged block to a jump into its survivor.</summary>
+  internal static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
+      IReadOnlyDictionary<PostLinkBlockId, TailMerge> tailMerges)
+    => RewriteCore(source, layouts, null, tailMerges: tailMerges);
+
   /// <summary>O0377: pads the named procedures' entries with NOPs, after clustering.</summary>
   internal static PbuFile Rewrite(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
       IReadOnlyDictionary<string, int> entryPadding)
@@ -743,6 +750,8 @@ public static partial class PostLinkLayoutRewriter {
 
   private static readonly IReadOnlySet<PostLinkBlockId> NoColdBlocks = new HashSet<PostLinkBlockId>();
   private static readonly IReadOnlyDictionary<string, int> NoEntryPadding = new Dictionary<string, int>();
+  private static readonly IReadOnlyDictionary<PostLinkBlockId, TailMerge> NoTailMerges =
+    new Dictionary<PostLinkBlockId, TailMerge>();
 
   /// <summary>
   /// Shared rewriter. <paramref name="planRegions"/> optionally permutes whole procedures into the
@@ -751,9 +760,11 @@ public static partial class PostLinkLayoutRewriter {
   /// </summary>
   private static PbuFile RewriteCore(PbuFile source, IReadOnlyDictionary<string, IReadOnlyList<int>> layouts,
       Func<FunctionRegion[], FunctionRegion[]>? planRegions, bool keepSourceOnShortOverflow = false,
-      IReadOnlySet<PostLinkBlockId>? coldBlocks = null, IReadOnlyDictionary<string, int>? entryPadding = null) {
+      IReadOnlySet<PostLinkBlockId>? coldBlocks = null, IReadOnlyDictionary<string, int>? entryPadding = null,
+      IReadOnlyDictionary<PostLinkBlockId, TailMerge>? tailMerges = null) {
     coldBlocks ??= NoColdBlocks;
     entryPadding ??= NoEntryPadding;
+    tailMerges ??= NoTailMerges;
     ArgumentNullException.ThrowIfNull(source);
     ArgumentNullException.ThrowIfNull(layouts);
     if ((planRegions is null && layouts.Count == 0 && coldBlocks.Count == 0 && entryPadding.Count == 0)
@@ -765,15 +776,16 @@ public static partial class PostLinkLayoutRewriter {
     foreach (var region in functionGroups) {
       var original = region.Fragments.Select(fragment => fragment.BlockId).ToArray();
       var isSplit = original.Any(block => coldBlocks.Contains(new(region.Name, block)));
+      var isMerged = original.Any(block => tailMerges.ContainsKey(new(region.Name, block)));
       if (!layouts.TryGetValue(region.Name, out var order)) {
-        if (!isSplit)
+        if (!isSplit && !isMerged)
           continue;
         order = original;
       }
       ValidateOrder(region, order);
       var byId = region.Fragments.ToDictionary(fragment => fragment.BlockId);
       var candidate = order.Select(id => byId[id]).ToArray();
-      if (isSplit || !candidate.SequenceEqual(region.Fragments))
+      if (isSplit || isMerged || !candidate.SequenceEqual(region.Fragments))
         requested.Add(region.Name, candidate);
     }
     var orderedRegions = planRegions is null ? functionGroups : planRegions(functionGroups);
@@ -784,7 +796,7 @@ public static partial class PostLinkLayoutRewriter {
     for (var index = 0; index < functionGroups.Length; ++index)
       regions.Add(new(functionGroups[index], orderedRegions[index],
         requested.GetValueOrDefault(orderedRegions[index].Name)));
-    return RewriteRegions(source, regions, keepSourceOnShortOverflow, coldBlocks, entryPadding);
+    return RewriteRegions(source, regions, keepSourceOnShortOverflow, coldBlocks, entryPadding, tailMerges);
   }
 
   /// <summary>
@@ -903,13 +915,15 @@ public static partial class PostLinkLayoutRewriter {
 
   private static PbuFile RewriteRegions(PbuFile source, IReadOnlyList<RegionPlacement> regions,
       bool keepSourceOnShortOverflow, IReadOnlySet<PostLinkBlockId>? coldBlocks = null,
-      IReadOnlyDictionary<string, int>? entryPadding = null) {
+      IReadOnlyDictionary<string, int>? entryPadding = null,
+      IReadOnlyDictionary<PostLinkBlockId, TailMerge>? tailMerges = null) {
     coldBlocks ??= NoColdBlocks;
     entryPadding ??= NoEntryPadding;
+    tailMerges ??= NoTailMerges;
     if (entryPadding.Count == 0 && regions.All(item => item.Order is null && ReferenceEquals(item.Slot, item.Region)))
       return source;
 
-    var (placement, rewrittenRegions) = CreatePlacement(source, regions, coldBlocks, entryPadding);
+    var (placement, rewrittenRegions) = CreatePlacement(source, regions, coldBlocks, entryPadding, tailMerges);
     var built = BuildPlacement(source, placement);
     if (coldBlocks.Count != 0 && built.Bytes.Length > 0x10000)
       throw new LinkException("hot/cold layout exceeds the 16-bit code model");
@@ -927,6 +941,14 @@ public static partial class PostLinkLayoutRewriter {
       .Select(fragment => fragment.Function)
       .ToHashSet(StringComparer.Ordinal);
 
+    // O0399 drops a merged block's duplicate suffix; its relocations now live only in the survivor.
+    var removedTails = source.Fragments
+      .Where(fragment => tailMerges.ContainsKey(new(fragment.Function, fragment.BlockId)))
+      .Select(fragment => (Fragment: fragment,
+        Prefix: tailMerges[new(fragment.Function, fragment.BlockId)].PrefixLength)).ToArray();
+    bool IsRemovedTail(uint offset) => removedTails.Any(tail => offset >= tail.Fragment.Offset
+      && offset - tail.Fragment.Offset >= tail.Prefix && offset - tail.Fragment.Offset < tail.Fragment.Length);
+
     var result = CloneShell(source, built.Bytes);
     foreach (var export in source.Exports)
       result.Exports.Add(export with { CodeOffset = map.Map(export.CodeOffset, $"export {export.Name}") });
@@ -942,6 +964,8 @@ public static partial class PostLinkLayoutRewriter {
         continue;
       }
 
+      if (IsRemovedTail(fixup.Offset))
+        continue;
       var newOffset = map.Map(fixup.Offset, $"fixup site {fixup.Offset:X4}");
       result.Fixups.Add(fixup with { Offset = newOffset });
       if (fixup.Kind == PbuFixupKind.NearCode) {
@@ -952,7 +976,8 @@ public static partial class PostLinkLayoutRewriter {
     }
 
     foreach (var relative in source.RelativeFixups) {
-      if (IsReplacedTerminal(relative.InstructionOffset, source.Fragments, rewrittenRegions))
+      if (IsRemovedTail(relative.InstructionOffset)
+          || IsReplacedTerminal(relative.InstructionOffset, source.Fragments, rewrittenRegions))
         continue;
       var instruction = map.Map(relative.InstructionOffset,
         $"relative instruction {relative.InstructionOffset:X4}");
@@ -1061,7 +1086,8 @@ public static partial class PostLinkLayoutRewriter {
 
   private static (IReadOnlyList<FragmentBuild> Placement, IReadOnlyList<(uint Start, uint End)> RewrittenRegions)
       CreatePlacement(PbuFile source, IReadOnlyList<RegionPlacement> regions,
-      IReadOnlySet<PostLinkBlockId> coldBlocks, IReadOnlyDictionary<string, int> entryPadding) {
+      IReadOnlySet<PostLinkBlockId> coldBlocks, IReadOnlyDictionary<string, int> entryPadding,
+      IReadOnlyDictionary<PostLinkBlockId, TailMerge> tailMerges) {
     var placement = new List<FragmentBuild>();
     var cold = new List<FragmentBuild>();
     var rewritten = new List<(uint Start, uint End)>();
@@ -1083,8 +1109,19 @@ public static partial class PostLinkLayoutRewriter {
         AddOpaque(region.Start, region.End);
       else {
         foreach (var fragment in order) {
-          var destination = coldBlocks.Contains(new(fragment.Function, fragment.BlockId)) ? cold : placement;
-          destination.Add(new(fragment));
+          var id = new PostLinkBlockId(fragment.Function, fragment.BlockId);
+          var destination = coldBlocks.Contains(id) ? cold : placement;
+          if (tailMerges.TryGetValue(id, out var survivor))
+            destination.Add(new(fragment with {
+              BodyLength = survivor.PrefixLength,
+              Control = PbuFragmentControlKind.Unconditional,
+              PrimaryTargetBlockId = survivor.SurvivorBlockId,
+              SecondaryTargetBlockId = -1,
+              Condition = 0,
+              Successors = [survivor.SurvivorBlockId],
+            }) { JumpTargetOffset = survivor.SurvivorOffset });
+          else
+            destination.Add(new(fragment));
         }
         rewritten.Add((region.Start, region.End));
       }
@@ -1155,10 +1192,12 @@ public static partial class PostLinkLayoutRewriter {
 
     for (var index = 0; index < builds.Count; ++index) {
       var build = builds[index];
-      var next = index + 1 < builds.Count && !builds[index + 1].IsOpaque
+      // A jump into a survivor's interior can never become a fall-through to its start.
+      var next = index + 1 < builds.Count && !builds[index + 1].IsOpaque && build.JumpTargetOffset == 0
         && builds[index + 1].Fragment.Function == build.Fragment.Function
         ? builds[index + 1].Fragment.BlockId : -1;
       build.Control = ControlState.Create(build.Fragment, next, allow386);
+      build.Control.JumpTargetOffset = build.JumpTargetOffset;
     }
 
     for (;;) {
@@ -1204,7 +1243,7 @@ public static partial class PostLinkLayoutRewriter {
       var currentTotal = state.TotalLength;
       var candidateTotal = currentTotal - state.JumpLength + 2;
       var target = AdjustedTarget(builds, physicalIndex, sourceIndex, state.JumpTarget,
-        candidateTotal - oldTotal);
+        candidateTotal - oldTotal) + state.JumpTargetOffset;
       var branchStart = checked((long)build.Start + build.Fragment.BodyLength + (uint)beforeJump);
       if (FitsSByte(target - (branchStart + 2))) {
         state.JumpLength = 2;
@@ -1238,7 +1277,7 @@ public static partial class PostLinkLayoutRewriter {
       cursor += (uint)state.ConditionalLength;
     }
     if (state.JumpLength > 0) {
-      var target = builds[physicalIndex[new(function, state.JumpTarget)]].Start;
+      var target = checked(builds[physicalIndex[new(function, state.JumpTarget)]].Start + state.JumpTargetOffset);
       EmitJump(output, cursor, state.JumpLength, target);
       relativeFixups.Add(new(cursor, checked((byte)state.JumpLength), PbuRelativeFixupKind.Jump, 0, target));
     }
@@ -1402,6 +1441,7 @@ public static partial class PostLinkLayoutRewriter {
     public byte ConditionalCondition { get; private init; }
     public int JumpLength { get; set; }
     public int JumpTarget { get; private init; } = -1;
+    public uint JumpTargetOffset { get; set; }
     public int TotalLength => this.ConditionalLength + this.JumpLength;
 
     public static ControlState Create(PbuFragment fragment, int nextBlockId, bool allow386) {
@@ -1457,6 +1497,9 @@ public static partial class PostLinkLayoutRewriter {
 
     public ControlState Control { get; set; } = null!;
     public uint Start { get; set; }
+
+    /// <summary>O0399: byte offset inside the jump target's body where a shared suffix begins.</summary>
+    public uint JumpTargetOffset { get; init; }
   }
 
   private sealed record FunctionBuild(

@@ -139,6 +139,7 @@ public sealed class Linker {
     var weightedFallThrough = new List<PostLinkFallThroughStatistics>();
     // Only O0389 consumes measured cross-procedure call edges; the O0276 family sees local CFG edges.
     var localProfile = this._postLinkProfile?.WithLocalEdgesOnly();
+    var profileSuccessors = new Dictionary<(PbuFile Unit, PostLinkBlockId Block), IReadOnlyList<int>>();
     if (this._clusterFunctions || this._postLinkProfile is not null) {
       List<PbuFile> LayOut(IReadOnlyList<PbuFile> units, bool allowSplit) {
         weightedFallThrough.Clear();
@@ -182,6 +183,7 @@ public sealed class Linker {
         rewritten = SteadyStateCodeClustering.Rewrite(rewritten, steadyProfile);
       if (this.PostLinkPageModel is { } pageModel && localProfile is { } pageProfile)
         HotPagePacking.Run(rewritten, pageProfile, pageModel);
+      var beforeAddressing = rewritten.ToArray();
       if (localProfile is { } outlineProfile) {
         // The ordinary layout fixes the total image budget. O0400 may spend spare code bytes
         // but must not turn a valid code+data image into one exceeding the single-segment model.
@@ -204,6 +206,31 @@ public sealed class Linker {
       // O0377 pads hot entries last, once every clustering decision is final.
       if (this._instructionCacheTarget is { } target && localProfile is { } cacheProfile)
         rewritten = InstructionCachePlacement.Apply(rewritten, cacheProfile, target);
+      // O0399 runs after every fragment rebuild: a later O0276-family rewrite would retarget a
+      // merged block's jump at its survivor's start. Shrinking a unit moves every later unit, so
+      // units at or before one whose final addresses O0400/O0377 chose are left alone.
+      if (localProfile is { } mergeProfile) {
+        var addressSensitive = -1;
+        for (var index = 0; index < rewritten.Count; ++index)
+          if (!ReferenceEquals(rewritten[index], beforeAddressing[index]))
+            addressSensitive = index;
+        var merged = new List<PbuFile>(rewritten.Count);
+        for (var index = 0; index < rewritten.Count; ++index) {
+          var placed = rewritten[index];
+          var unit = index > addressSensitive ? ProfileWeightedTailMerging.Run(placed, mergeProfile) : placed;
+          if (!ReferenceEquals(placed, unit)) {
+            var original = placed.Fragments.ToDictionary(fragment => new PostLinkBlockId(fragment.Function, fragment.BlockId));
+            foreach (var fragment in unit.Fragments) {
+              var id = new PostLinkBlockId(fragment.Function, fragment.BlockId);
+              var successors = original[id].Successors;
+              if (!successors.SequenceEqual(fragment.Successors))
+                profileSuccessors.Add((unit, id), successors);
+            }
+          }
+          merged.Add(unit);
+        }
+        rewritten = merged;
+      }
       participating = rewritten;
       bySensitive.Clear();
       byInsensitive.Clear();
@@ -302,7 +329,9 @@ public sealed class Linker {
         fragment.BlockId,
         codeBase[unit] + fragment.Offset,
         fragment.Length,
-        fragment.Successors)))
+        fragment.Successors) {
+          ProfileSuccessors = profileSuccessors.GetValueOrDefault((unit, new(fragment.Function, fragment.BlockId))),
+        }))
       .OrderBy(fragment => fragment.Offset)
       .ToArray();
     return new(code, data, bssSize, segmentSites, resolved) {
