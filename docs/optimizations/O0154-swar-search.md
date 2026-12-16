@@ -16,6 +16,9 @@ Must: scan two adjacent bytes at a time in the DOS runtime for general INSTR
 LTRIM$ (two spaces at once). For equality ARRAY SCAN over BYTE elements,
 use the same bounded byte search. Preserve the scalar runtime when optimization
 is disabled. No additional ISA feature, allocation or calling convention change.
+The literal-character INSTR (`rt_scanchar`) and the one-byte needle of general
+INSTR share [O0252](O0252-safe-overread-versioning.md)'s versioned word scan,
+which also compares two bytes per load and adds the proven heap-top padding lane.
 
 Must: return the first match in address order, with the original 1-based INSTR
 and ARRAY SCAN positions and zero on absence; ASCIIZ returns the number of

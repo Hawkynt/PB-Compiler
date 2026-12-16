@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
@@ -18,11 +19,11 @@ namespace PowerBasic.Compiler.Tests.Asm;
 /// The jump is now spelled the way an 8086 spells it - <c>J!cc over; JMP target; over:</c> - and
 /// folded back to a single short jump wherever the target turns out to be reachable.
 ///
-/// A raw image byte scan cannot distinguish opcodes from operands or data. The graphics checks
-/// therefore count the actual relative-word conditional-branch fixups remaining after relaxation;
-/// unrelated code/data layout changes cannot introduce false positives.
-/// The execution tests additionally count decoded near Jcc opcodes, and direct assembler
-/// tests pin the encoding of a branch whose destination is beyond short range.
+/// A raw image byte scan cannot distinguish an opcode from an immediate, displacement or data byte,
+/// so runtime layout changes used to trigger spurious failures. The graphics checks therefore count
+/// the actual relative-word conditional-branch fixups remaining after relaxation, the execution tests
+/// count decoded near Jcc opcodes at instruction boundaries, and the assembler's long-branch encodings
+/// are pinned separately for every condition (including unexecuted branches).
 /// </summary>
 [TestFixture]
 public sealed class EightySixOnlyInstructionTests {
@@ -49,14 +50,16 @@ public sealed class EightySixOnlyInstructionTests {
   }
 
   [Test]
-  public void Image_GivenAShortProgram_ThenNoNear386ConditionalJumpByteEvenAppears() =>
-    Assert.That(Near386JumpBytes(Compile("PRINT \"x\"\nEND\n", optimize: true)), Is.Zero);
+  public void Image_GivenAShortProgram_ThenExecutesNoNear386ConditionalJump() =>
+    AssertNoNearConditionalJumps("PRINT \"x\"\nEND\n");
 
   /// <summary>
   /// The graphics runtime is where the long jumps live - its routines are long enough that some
   /// targets are simply out of a byte's reach. Count branches, not coincidental byte sequences.
   /// </summary>
   [TestCase("SCREEN 13\nPAINT (10, 10), 15, 4\nEND\n", TestName = "PAINT carries no 386 jump")]
+  [TestCase("SCREEN 13\nLINE (5, 5)-(15, 15), 4, B\nPAINT (10, 10), 15, 4\nEND\n",
+    TestName = "boxed PAINT carries no 386 jump")]
   [TestCase("SCREEN 13\nCIRCLE (40, 40), 10, 12\nEND\n", TestName = "CIRCLE carries no 386 jump")]
   [TestCase("SCREEN 13\nLINE (0, 0)-(100, 80), 4, BF\nEND\n", TestName = "LINE carries no 386 jump")]
   public void Image_GivenAGraphicsProgram_ThenNoNear386ConditionalJumpSurvives(string source) {
@@ -66,13 +69,12 @@ public sealed class EightySixOnlyInstructionTests {
 
   [TestCase("PRINT \"x\"\nEND\n", TestName = "PRINT executes no 386 jump")]
   [TestCase("SCREEN 13\nPAINT (10, 10), 15, 4\nEND\n", TestName = "PAINT executes no 386 jump")]
+  [TestCase("SCREEN 13\nLINE (5, 5)-(15, 15), 4, B\nPAINT (10, 10), 15, 4\nEND\n",
+    TestName = "boxed PAINT executes no 386 jump")]
   [TestCase("SCREEN 13\nCIRCLE (40, 40), 10, 12\nEND\n", TestName = "CIRCLE executes no 386 jump")]
   [TestCase("SCREEN 13\nLINE (0, 0)-(100, 80), 4, BF\nEND\n", TestName = "LINE executes no 386 jump")]
-  public void Image_GivenAn8086Program_ThenExecutesNoNear386ConditionalJump(string source) {
-    var cpu = Cpu8086.Run(Compile(source, optimize: true));
-    Assert.That(cpu.ExitCode, Is.Zero);
-    Assert.That(cpu.Near386ConditionalJumps, Is.Zero);
-  }
+  public void Image_GivenAn8086Program_ThenExecutesNoNear386ConditionalJump(string source) =>
+    AssertNoNearConditionalJumps(source);
 
   /// <summary>
   /// Both target gates and the instruction counter itself: the same taken long branch must
@@ -98,6 +100,48 @@ public sealed class EightySixOnlyInstructionTests {
     var cpu = Cpu8086.Run(image);
     Assert.That(cpu.ExitCode, Is.Zero);
     Assert.That(cpu.Near386ConditionalJumps, Is.EqualTo(allow386 ? 1 : 0));
+  }
+
+  private static void AssertNoNearConditionalJumps(string source) {
+    var run = Cpu8086.Run(Compile(source, optimize: true));
+    Assert.Multiple(() => {
+      Assert.That(run.ExitCode, Is.Zero);
+      Assert.That(run.Near386ConditionalJumps, Is.Zero);
+    });
+  }
+
+  private static IEnumerable<Condition> Conditions => Enum.GetValues<Condition>().Distinct();
+
+  [TestCaseSource(nameof(Conditions))]
+  public void Assembler_GivenAn8086LongConditionalBranch_ThenUsesInvertedShortAndNearUnconditionalJump(
+      Condition condition) {
+    var asm = new Assembler { EnableJumpRelaxation = true };
+    var target = asm.DefineLabel();
+    asm.J(condition, target);
+    for (var i = 0; i < 200; ++i)
+      asm.Nop();
+    asm.MarkLabel(target);
+    asm.Ret();
+    Assert.That(asm.ToArray()[..5], Is.EqualTo(new byte[] {
+      (byte)(0x70 | ((int)condition ^ 1)), 0x03, 0xE9, 0xC8, 0x00,
+    }));
+  }
+
+  [TestCase(false, 0)]
+  [TestCase(true, 1)]
+  public void Emulator_GivenOpcodeLikeImmediateAndConditionalBranch_ThenCountsOnlyRealNearJumps(
+      bool allow386, int expected) {
+    var asm = new Assembler { Allow386Jcc = allow386 };
+    var done = asm.DefineLabel();
+    asm.Mov(Reg.AX, 0x800F); // encodes B8 0F 80, but is not a conditional jump
+    asm.J(Condition.Equal, done);
+    asm.Nop();
+    asm.MarkLabel(done);
+    asm.Mov(Reg.AX, 0x4C00);
+    asm.Int(0x21);
+    var run = Cpu8086.Run(asm.ToArray());
+    Assert.That(run.ExitCode, Is.Zero);
+    Assert.That(run.Near386ConditionalJumps, Is.EqualTo(expected));
   }
 
   /// <summary>

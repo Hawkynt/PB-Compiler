@@ -20,8 +20,16 @@ PRINT #1, INSTR(30, s$, "BEGINNING-IS-LONGER")
 READ n$
 PRINT #1, INSTR(s$, n$)
 
+' O0252: odd and even logical scan lengths, last-lane matches, misses and exhausted starts.
+FOR i% = 1 TO 10
+  READ s$, k%
+  PRINT #1, INSTR(k%, s$, "x")
+NEXT i%
+
 CLOSE #1
 END
 
 DATA "ZZABZZABCDZZBEGINZZABABABAZZBEGINNING"
 DATA "BEGIN"
+DATA "",1,"x",1,"a",1,"ax",1,"xa",1
+DATA "aax",1,"axa",1,"xxx",2,"abx",3,"abx",4
