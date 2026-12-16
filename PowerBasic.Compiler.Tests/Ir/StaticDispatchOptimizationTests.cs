@@ -330,6 +330,39 @@ public sealed class StaticDispatchOptimizationTests {
     });
   }
 
+  [Test]
+  public void SortedConstantSearch_GivenRepeatedKey_ThenDecisionTreeReturnsTheEarliestIndex() {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "sorted-duplicates", [1, 3, 3, 5, 7, 9, 11, 13, 15]);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var hits = fn.Blocks
+      .Where(block => block.Label.StartsWith("bsearch.", StringComparison.Ordinal)
+        && !block.Label.StartsWith("bsearch.order.", StringComparison.Ordinal))
+      .Select(block => (IrCondBr)block.Terminator!)
+      .ToDictionary(
+        branch => ((IrConstantInt)((IrCmp)branch.Condition).Rhs).Value,
+        branch => ((IrConstantInt)((IrRet)branch.IfTrue.Terminator!).Value!).Value);
+    Assert.Multiple(() => {
+      Assert.That(hits, Has.Count.EqualTo(8), "a later copy of a key is unreachable and gets no node");
+      Assert.That(hits[3], Is.EqualTo(1));
+      Assert.That(hits[5], Is.EqualTo(3));
+      Assert.That(hits[15], Is.EqualTo(8));
+      Assert.That(HasCycle(fn), Is.False);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void RuntimeSearch_GivenMutableWordStorageFromIndexOne_ThenTheLoopRemains() {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "mutable-offset", IrType.I16, IrType.I16, new byte[16], start: 1,
+      mutableStorage: true);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.Zero, "ARRAY SCAN covers the complete array only");
+    Assert.That(HasCycle(fn), Is.True);
+  }
+
   [TestCase(false)]
   [TestCase(true)]
   public void RuntimeSearch_GivenMutableWordStorage_ThenArrayScanPreservesHitAndFailure(bool unsigned) {
