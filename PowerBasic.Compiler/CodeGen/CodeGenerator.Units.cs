@@ -216,7 +216,7 @@ public sealed partial class CodeGenerator {
     this.PopulatePostLinkMetadata(main, relocatable,
       this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length);
 
-    var linker = new Linker();
+    var linker = new Linker { PostLinkPageModel = this.PostLinkPageModel };
     if (this.Optimize)
       linker.UseFunctionClustering(this.FunctionClusteringProfile ?? this._backendModule?.Profile);
     if (this.PostLinkProfile is { } profile)

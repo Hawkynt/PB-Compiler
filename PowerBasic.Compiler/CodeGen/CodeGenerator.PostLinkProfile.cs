@@ -17,4 +17,7 @@ public sealed partial class CodeGenerator {
 
   /// <summary>Optional O0268 edge observations matching the final IR's stable identities for O0368.</summary>
   public Ir.Profiling.IrProfile? CaseArmProfile { get; set; }
+
+  /// <summary>Optional paged-host geometry for O0374 when linking with a profile.</summary>
+  public PostLinkPageModel? PostLinkPageModel { get; set; }
 }

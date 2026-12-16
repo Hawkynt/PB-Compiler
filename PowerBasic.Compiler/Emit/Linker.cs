@@ -28,6 +28,9 @@ public sealed class Linker {
   private Ir.Profiling.IrProfile? _callProfile;
   private bool _crtSupportPulled;
 
+  /// <summary>Optional page geometry for O0374; null retains ordinary DOS code layout.</summary>
+  public PostLinkPageModel? PostLinkPageModel { get; set; }
+
   public void AddUnit(PbuFile unit) => this._mandatoryUnits.Add(unit);
   public void AddLibrary(PblFile library) => this._libraries.Add(library);
 
@@ -157,9 +160,11 @@ public sealed class Linker {
         if (FitsSingleSegment(interprocedural))
           rewritten = interprocedural;
       }
-      participating = this._postLinkProfile is { } steadyProfile
-        ? SteadyStateCodeClustering.Rewrite(rewritten, steadyProfile)
-        : rewritten;
+      if (this._postLinkProfile is { } steadyProfile)
+        rewritten = SteadyStateCodeClustering.Rewrite(rewritten, steadyProfile);
+      if (this.PostLinkPageModel is { } pageModel && this._postLinkProfile is { } pageProfile)
+        HotPagePacking.Run(rewritten, pageProfile, pageModel);
+      participating = rewritten;
       bySensitive.Clear();
       byInsensitive.Clear();
       foreach (var unit in participating)
