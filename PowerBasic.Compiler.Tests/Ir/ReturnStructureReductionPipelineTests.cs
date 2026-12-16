@@ -8,7 +8,7 @@ public sealed class ReturnStructureReductionPipelineTests {
 
   [Test]
   public void GivenObservedAndDeadResultFields_WhenStandardPipelineRuns_ThenOnlyDeadFieldStoreIsRemoved() {
-    var module = new IrModule("retstruct-pipeline");
+    var module = new IrModule("retstruct-pipeline") { OwnsProcedureAbi = true };
     var sret = new IrArgument(IrType.Ptr, 0, "$sret");
     var callee = module.AddFunction(new IrFunction("Make", IrType.Void, [sret]));
     var calleeBuilder = new IrBuilder(callee.CreateBlock("entry"));
