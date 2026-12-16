@@ -18,7 +18,7 @@ rules contradict each other:
 | 80286/386 | as above, plus 32-bit ops become available | wider moves, hardware divide |
 | 486 | microcoded instructions (`LOOP`, `ENTER`, `XLAT`), misaligned access | simple ops (1 cycle), aligned wide moves |
 | Pentium | U/V pipe pairing, AGI stalls, partial-register writes | paired simple instructions |
-| P6+ | micro-op count, decode width, false dependencies, branch misprediction | register-to-register moves (eliminated in rename) |
+| P6 | micro-op count, decode width, false dependencies, branch misprediction | independent work that can overlap; register moves still cost execution resources |
 | SIMD targets | vector transitions, frequency throttling, shuffle chains | packed lane arithmetic |
 
 Concretely: 8-bit sub-register packing ([O0058](O0058-386-register-allocation.md))
@@ -57,6 +57,12 @@ doc opens with:
   is owned by `IIrCallCostModel`/`TargetCost`. Targetless callers use
   `IrDefaultCallCostModel`, which deliberately preserves that same threshold.
 
+- `PreferEncoding` and `EncodingFormCost` — O0092 compares bytes, decoder pressure,
+  micro-ops and serial costs for legal alternative forms. `PreferAccumulatorRegister`
+  includes surviving word-copy costs, and the assembler and allocator consume
+  these queries before layout. P6's 16-byte fetch width is a sequence lower bound,
+  not exact instruction placement.
+
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
 `PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties
@@ -76,9 +82,11 @@ branchless ABS that ships (`TryEmitBranchlessAbsIf`, O0249) does not ask
 where running both arms buys you a mispredict you might not have paid, whereas
 `cwd; xor ax,dx; sub ax,dx` is shorter *and* faster than the compare-and-branch it
 replaces on every tier. An idiom that wins everywhere needs no cost question.
-- `PreferLoopInstruction` and `PreferXlatInstruction` — O0244 prices compact
-  and decomposed sequences by target execution work, with byte-oriented fallback.
-  Live consumers are the certified counted loops and Horspool lookup in the DOS runtime.
+- `PreferLoopInstruction` and `PreferXlatInstruction` — compact versus decomposed
+  sequences: LOOP is priced through O0092's `PreferEncoding`, XLAT by O0244's target
+  execution work; both keep the compact form unless the objective is SPEED. Live
+  consumers are the generated counted loops (`LoopWithDeadFlags`), the certified
+  counted loops and the Horspool lookup in the DOS runtime.
 - `PreferLeaveInstruction` and `PreferAllRegisterSave` — select compact frame and
   balanced register-save forms under SIZE where the emitter has proved legality.
   The P6 scalar copy budget also derives from load/store micro-op counts.
@@ -99,8 +107,8 @@ a pass acting on an answer does, and every such pass stays `Optimize`-gated.
 
 ## Still planned
 
-- Further encoding-length / micro-op entries for [O0092](O0092-encoding-selection.md)
-  beyond O0244's live cases, and the decode-width scheduler ([O0245](O0245-decode-width-scheduling.md)).
+- Extend the encoding candidate table to additional instruction families beyond O0244's
+  live cases ([O0244](O0244-microop-selection.md)) and add exact decode-boundary scheduling ([O0245](O0245-decode-width-scheduling.md)).
 - Cache and alignment penalty parameters for the access-merging family.
 - A cycle-estimate battery to regression-test the numbers —
   [O0177](O0177-cycle-estimate-battery.md).

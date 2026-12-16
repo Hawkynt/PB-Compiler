@@ -31,7 +31,8 @@ public sealed partial class DosRuntime {
   /// <summary>Counted branch whose arithmetic flags are dead on both successors.
   /// Keep literal LOOP emission separate: unlike DEC, LOOP preserves all flags.</summary>
   private void EmitCountedBranchDeadFlags(Assembler asm, Label target) {
-    if (this.MicroOpSelectionCost?.PreferLoopInstruction != false) {
+    // Same policy as Assembler.LoopWithDeadFlags (O0092): only a SPEED objective may expand LOOP.
+    if (this.MicroOpSelectionCost is not { Objective: CostObjective.Speed } cost || cost.PreferLoopInstruction) {
       asm.Loop(target);
       return;
     }

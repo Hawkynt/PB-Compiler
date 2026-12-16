@@ -31,6 +31,10 @@ cores in the estimate. On P6 XLAT itself decodes to two micro-ops, plus one for 
 the expansion also costs three. Do not expand on a tie. The P6 LOOP
 entry counts eleven decoded micro-ops versus two for DEC/JNZ.
 
+The LOOP row is the rationale; the live decision is O0092's shared
+`TargetCost.PreferLoopInstruction`, which compares the two forms through
+`PreferEncoding` and reaches the same answer on every tier under SPEED.
+
 ### Requirements (MoSCoW)
 
 - **Must:** keep literal inline assembly unchanged; never rewrite LOOP when
