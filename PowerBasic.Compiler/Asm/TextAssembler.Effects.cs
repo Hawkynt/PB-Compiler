@@ -167,6 +167,31 @@ public sealed partial class TextAssembler {
           e.ReadWrite(operands[0]);
           e.ReadWrite(operands[1]);
           return true;
+        case "XADD":
+          if (operands.Count != 2 || operands[1] is not RegisterOperand
+              || operands[0] is not (RegisterOperand or MemoryOperand))
+            return false;
+          e.ReadWrite(operands[0]);
+          e.ReadWrite(operands[1]);
+          e.WritesFlags = true;
+          return true;
+        case "CMPXCHG": {
+          if (operands.Count != 2 || operands[1] is not RegisterOperand source
+              || !source.Register.IsGeneralPurpose()
+              || operands[0] is not (RegisterOperand or MemoryOperand))
+            return false;
+          var accumulator = source.Register.IsByte() ? Reg.AL : source.Register.IsDword() ? Reg.EAX : Reg.AX;
+          e.Read(operands[0]);
+          e.Read(operands[1]);
+          e.Read(accumulator);
+          // On equality the destination changes; otherwise the accumulator changes. Neither
+          // register is unconditionally overwritten, so both remain possible live-in values.
+          if (operands[0] is RegisterOperand destination)
+            e.DefinePartial(destination.Register);
+          e.DefinePartial(accumulator);
+          e.WritesFlags = true;
+          return true;
+        }
         case "PUSH":
           if (operands.Count != 1)
             return false;
