@@ -78,6 +78,10 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// </summary>
   public int MemoryScalarBits => this.Tier >= CpuTier.I80386 ? 32 : 16;
 
+  /// <summary>Narrow only when the original spans more than one native scalar.</summary>
+  public bool PreferDemandedIntegerNarrowing(int originalBits, int narrowedBits)
+    => originalBits > this.MemoryScalarBits && narrowedBits < originalBits;
+
   /// <summary>
   /// Maximum scalar stores an inlined constant-size memcpy may spend (O0339). This is deliberately a
   /// STORE count, matching LLVM TargetLowering's contract; memcpy's paired loads are priced implicitly.
