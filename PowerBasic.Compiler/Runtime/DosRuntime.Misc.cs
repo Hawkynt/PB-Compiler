@@ -97,6 +97,24 @@ public sealed partial class DosRuntime {
     asm.Int(0x16);
     asm.Ret();
 
+    // The status service leaves the byte in the receive buffer; timeout is not a ready event.
+    asm.MarkLabel("rt_event_com_ready");
+    {
+      var none = asm.DefineLabel();
+      asm.Mov(Reg.DX, Reg.AX);
+      asm.Dec(Reg.DX);                       // BASIC ports are one-based; BIOS ports are zero-based
+      asm.Mov(Reg.AX, 0x0300);
+      asm.Int(0x14);
+      asm.And(Reg.AX, 0x8100);
+      asm.Cmp(Reg.AX, 0x0100);
+      asm.Jne(none);
+      asm.Mov(Reg.AX, 1);
+      asm.Ret();
+      asm.MarkLabel(none);
+      asm.Xor(Reg.AX, Reg.AX);
+      asm.Ret();
+    }
+
     this.Rnd = asm.MarkLabel("rt_rnd");
     {
       // seed = seed * 1103515245 + 12345; mantissa = high 15 bits / 32768

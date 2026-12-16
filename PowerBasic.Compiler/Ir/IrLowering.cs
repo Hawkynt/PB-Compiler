@@ -2080,10 +2080,16 @@ public sealed partial class IrLowering {
         this.ControlTimer(timerControl);
         break;
       case OnEventStmt { EventKind: "KEY", Index: not null } key:
-        this.RegisterKey(key);
+        this.RegisterIndexedTrap(this._keyTraps, key);
         break;
       case EventControlStmt { EventKind: "KEY", Index: not null } keyControl:
-        this.ControlKey(keyControl);
+        this.ControlIndexedTrap(this._keyTraps, keyControl, allowAll: true);
+        break;
+      case OnEventStmt { EventKind: "COM", Index: not null } com:
+        this.RegisterIndexedTrap(this._comTraps, com);
+        break;
+      case EventControlStmt { EventKind: "COM", Index: not null } comControl:
+        this.ControlIndexedTrap(this._comTraps, comControl, allowAll: false);
         break;
       // Other event sources still have no acquisition implementation; the binder warns.
       case OnEventStmt or EventControlStmt:

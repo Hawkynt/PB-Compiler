@@ -7,7 +7,7 @@ namespace PowerBasic.Compiler.Tests.Semantics;
 /// The statements this runtime accepts and then does nothing with.
 ///
 /// PALETTE, WIDTH, VIEW, WINDOW, KEY and PLAY all parse, bind and emit no code, and the whole
-/// remaining event system - ON COM/PEN/STRIG/PLAY and the control statements that arm it - is bound,
+/// remaining event system - ON PEN/STRIG/PLAY and the control statements that arm it - is bound,
 /// has its handler label resolved, and is then never dispatched.
 ///
 /// Refusing any of them is not an option: the genuine compiler takes every one, and the sibling
@@ -91,6 +91,13 @@ public sealed class CommandsWithNoEffectTests {
   [Test]
   public void Events_GivenIndexedKeyRegistrationAndControl_WhenBound_ThenNoInertWarningIsIssued() {
     var (errors, warnings) = Bind("ON KEY(1) GOSUB Tick\nKEY(1) ON\nKEY(1) STOP\nKEY(1) OFF\nGOTO Done\nTick:\nRETURN\nDone:");
+    Assert.That(errors, Is.Empty);
+    Assert.That(warnings, Has.None.Contains("has no effect"));
+  }
+
+  [Test]
+  public void Events_GivenComRegistrationAndControl_WhenBound_ThenNoInertWarningIsIssued() {
+    var (errors, warnings) = Bind("ON COM(1) GOSUB Tick\nCOM(1) ON\nCOM(1) STOP\nCOM(1) OFF\nGOTO Done\nTick:\nRETURN\nDone:");
     Assert.That(errors, Is.Empty);
     Assert.That(warnings, Has.None.Contains("has no effect"));
   }

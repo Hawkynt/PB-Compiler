@@ -6,7 +6,7 @@ namespace PowerBasic.Compiler.Ir;
 
 public sealed partial class IrLowering {
 
-  private const int _TIMER_OFF = 0, _TIMER_ON = 1, _TIMER_STOP = 2;
+  private const int _EVENT_OFF = 0, _EVENT_ON = 1, _EVENT_STOP = 2;
   private const double _SECONDS_PER_DAY = 86400;
   private readonly Dictionary<string, int> _timerTargets = new(StringComparer.OrdinalIgnoreCase);
   private IrValue? _timerTarget;
@@ -19,22 +19,22 @@ public sealed partial class IrLowering {
   private void SetupEventTraps(IReadOnlyList<HirStatement> body) {
     var registrations = AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray())
       .OfType<OnEventStmt>().ToArray();
-    this.SetupKeyTraps(registrations);
+    this.SetupIndexedEventTraps(registrations);
     foreach (var registration in registrations)
       if (registration.EventKind == "TIMER" && registration.Index is not null)
         this._timerTargets.TryAdd(registration.Target, this._timerTargets.Count + 1);
     if (this._timerTargets.Count == 0)
       return;
 
-    this._timerTarget = this.NewTimerSlot(IrType.I32, "timer.target", IrBuilder.ConstI32(0));
-    this._timerMode = this.NewTimerSlot(IrType.I32, "timer.mode", IrBuilder.ConstI32(_TIMER_OFF));
-    this._timerDepth = this.NewTimerSlot(IrType.I32, "timer.depth", IrBuilder.ConstI32(0));
-    this._timerPending = this.NewTimerSlot(IrType.I32, "timer.pending", IrBuilder.ConstI32(0));
-    this._timerInterval = this.NewTimerSlot(IrType.F64, "timer.interval", IrBuilder.ConstFloat(IrType.F64, 0));
-    this._timerStart = this.NewTimerSlot(IrType.F64, "timer.start", IrBuilder.ConstFloat(IrType.F64, 0));
+    this._timerTarget = this.NewEventSlot(IrType.I32, "timer.target", IrBuilder.ConstI32(0));
+    this._timerMode = this.NewEventSlot(IrType.I32, "timer.mode", IrBuilder.ConstI32(_EVENT_OFF));
+    this._timerDepth = this.NewEventSlot(IrType.I32, "timer.depth", IrBuilder.ConstI32(0));
+    this._timerPending = this.NewEventSlot(IrType.I32, "timer.pending", IrBuilder.ConstI32(0));
+    this._timerInterval = this.NewEventSlot(IrType.F64, "timer.interval", IrBuilder.ConstFloat(IrType.F64, 0));
+    this._timerStart = this.NewEventSlot(IrType.F64, "timer.start", IrBuilder.ConstFloat(IrType.F64, 0));
   }
 
-  private IrValue NewTimerSlot(IrType type, string name, IrValue initial) {
+  private IrValue NewEventSlot(IrType type, string name, IrValue initial) {
     var slot = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(type) { Name = name });
     this._b.Store(initial, slot);
     return slot;
@@ -59,20 +59,20 @@ public sealed partial class IrLowering {
     if (this._timerMode is null || control.Index is not null)
       return;
     var mode = control.Mode switch {
-      "ON" => _TIMER_ON,
-      "OFF" => _TIMER_OFF,
-      "STOP" => _TIMER_STOP,
+      "ON" => _EVENT_ON,
+      "OFF" => _EVENT_OFF,
+      "STOP" => _EVENT_STOP,
       _ => -1,
     };
     if (mode < 0)
       return;
-    if (mode == _TIMER_OFF)
+    if (mode == _EVENT_OFF)
       this._b.Store(IrBuilder.ConstI32(0), this._timerPending!);
     else {
       var restart = this.NewBlock("timer.restart");
       var next = this.NewBlock("timer.control");
       this._b.CondBr(this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I32, this._timerMode),
-        IrBuilder.ConstI32(_TIMER_OFF)), restart, next);
+        IrBuilder.ConstI32(_EVENT_OFF)), restart, next);
       this._b.Position(restart);
       this._b.Store(this.ReadEventClock(), this._timerStart!);
       this._b.Br(next);
@@ -83,7 +83,8 @@ public sealed partial class IrLowering {
 
   // The return depth identifies the event's own GOSUB even while its handler calls ordinary subroutines.
   private void ReleaseEventTrap(IrValue sp) {
-    this.ReleaseKeyTrap(sp);
+    this.ReleaseIndexedTrap(this._keyTraps, sp);
+    this.ReleaseIndexedTrap(this._comTraps, sp);
     if (this._timerDepth is null)
       return;
     var depth = this._b.Load(IrType.I32, this._timerDepth);
@@ -93,6 +94,7 @@ public sealed partial class IrLowering {
 
   private void PollEventTraps() {
     this.PollKeyTraps();
+    this.PollComTraps();
     if (this._timerTarget is null)
       return;
 
@@ -102,8 +104,8 @@ public sealed partial class IrLowering {
     var next = this.NewBlock("timer.next");
     var target = this._b.Load(IrType.I32, this._timerTarget);
     var mode = this._b.Load(IrType.I32, this._timerMode!);
-    var armed = this._b.Cmp(IrCmpPred.Eq, mode, IrBuilder.ConstI32(_TIMER_ON));
-    var watching = this._b.Cmp(IrCmpPred.Ne, mode, IrBuilder.ConstI32(_TIMER_OFF));
+    var armed = this._b.Cmp(IrCmpPred.Eq, mode, IrBuilder.ConstI32(_EVENT_ON));
+    var watching = this._b.Cmp(IrCmpPred.Ne, mode, IrBuilder.ConstI32(_EVENT_OFF));
     var registered = this._b.Cmp(IrCmpPred.Ne, target, IrBuilder.ConstI32(0));
     var idle = this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I32, this._timerDepth!), IrBuilder.ConstI32(0));
     this._b.CondBr(this._b.And(watching, registered), check, next);
