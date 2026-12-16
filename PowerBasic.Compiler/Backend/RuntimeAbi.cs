@@ -210,6 +210,10 @@ internal static class RuntimeAbi {
      new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX)],
     _callerSaved);
 
+  private static Routine PackedSegmentKernel(string label) => new(label,
+    [new(ArgKind.Word, Reg.DI), new(ArgKind.Word, Reg.BX), new(ArgKind.Word, Reg.SI),
+     new(ArgKind.Word, Reg.CX), new(ArgKind.Word, Reg.DX)], _callerSaved);
+
   // These three numeric-print entries have balanced SI/DI saves in their runtime bodies. Keeping the
   // arithmetic registers conservative while exposing that verified index-register preservation is
   // what lets an optimized 386 loop retain an ESI counter and EDI accumulator across PRINT.
@@ -508,6 +512,12 @@ internal static class RuntimeAbi {
     ["rt_packed16_xor"] = PackedKernel("rt_packed16_xor"),
     ["rt_packed16_mul"] = PackedKernel("rt_packed16_mul"),
     // O0308: the same, after a read-only overflow scan -> AX = 0 done packed, 1 = run the checked loop
+    ["rt_packed16_add_segment"] = PackedSegmentKernel("rt_packed16_add_segment"),
+    ["rt_packed16_sub_segment"] = PackedSegmentKernel("rt_packed16_sub_segment"),
+    ["rt_packed16_and_segment"] = PackedSegmentKernel("rt_packed16_and_segment"),
+    ["rt_packed16_or_segment"] = PackedSegmentKernel("rt_packed16_or_segment"),
+    ["rt_packed16_xor_segment"] = PackedSegmentKernel("rt_packed16_xor_segment"),
+    ["rt_packed16_mul_segment"] = PackedSegmentKernel("rt_packed16_mul_segment"),
     ["rt_packed16_add_checked"] = PackedKernel("rt_packed16_add_checked") with { Result = Reg.AX },
     ["rt_packed16_sub_checked"] = PackedKernel("rt_packed16_sub_checked") with { Result = Reg.AX },
     ["llvm.memcpy.p0.p0.i32"] = new("rt_memcpy",

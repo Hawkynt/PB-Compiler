@@ -626,7 +626,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0149](docs/optimizations/O0149-saturating-pack.md) | Saturating pack recognition | Clamp-then-narrow becomes `PACKUSWB` / a saturating add. |
 | ⬜ | [O0150](docs/optimizations/O0150-vector-compare-select.md) | Vector compare & select | Per-lane conditionals become masks, packed min/max and blends. |
 | ⬜ | [O0151](docs/optimizations/O0151-gather-scatter.md) | Gather / scatter | Indirect indexing vectorizes where the target has the instruction and the cost model agrees. |
-| ⬜ | [O0152](docs/optimizations/O0152-vector-alias-versioning.md) | Runtime dependence checks | A pointer-range test at run time selects the vector path over the scalar one. |
+| ⬜ | [O0152](docs/optimizations/O0152-vector-alias-versioning.md) | Runtime dependence checks | Range and trip guards select packed loops for near memory and common-segment descriptor streams; validation pending. |
 | ⬜ | [O0153](docs/optimizations/O0153-swar-arithmetic.md) | SWAR packed arithmetic | Use ordinary registers as packed byte lanes — vectorization for the 8086, which has no SIMD. |
 | ⬜ | [O0154](docs/optimizations/O0154-swar-search.md) | SWAR search idioms | Zero-byte detection and parallel compare for `INSTR`-class scans. |
 | ✅ | [O0155](docs/optimizations/O0155-bit-plane-transformation.md) | Bit planes / bit slicing | Boolean element arrays become wide bitwise operations, 16 or 32 elements at a time. |

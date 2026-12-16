@@ -51,7 +51,7 @@ public static class LoopUnroll {
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
-  /// <param name="packedVectorBytes">Native packed width; eligible runtime loops are reserved for O0146.</param>
+  /// <param name="packedVectorBytes">Native packed width; eligible runtime loops are reserved for O0146 and O0152.</param>
   public static int Run(IrFunction fn, bool runtimeUnrolling = true, int packedVectorBytes = 0) {
     if (fn.HasErrorHandler)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
@@ -70,6 +70,7 @@ public static class LoopUnroll {
       if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime
           && !PackedLoopVectorization.ShouldDeferRuntimeUnroll(runtime.Counter, runtime.Init, runtime.Limit,
             runtime.Test.Pred, runtime.Body, packedVectorBytes)
+          && !ReservePackedCandidate(fn, runtime, packedVectorBytes)
           && TryRuntimeUnroll(fn, runtime))
         ++unrolled;
     }
@@ -223,6 +224,20 @@ public static class LoopUnroll {
     }
     join.Append(new IrBr(loop.Header));
     Retarget(loop.Preheader, guards[0]);
+  }
+
+  // Integer recovery and CFG cleanup can expose the exact packed shape later. Reserve this narrow
+  // class rather than cloning its memory operations four times before the vectorizer sees them.
+  private static bool ReservePackedCandidate(IrFunction fn, RuntimeLoop loop, int vectorBytes) {
+    if (vectorBytes < 8 || fn.HasInlineAsm || loop.Counter.Type != IrType.I16
+        || loop.Init is not IrConstantInt || !loop.Ascending || loop.Phis.Count != 1)
+      return false;
+    var instructions = loop.Body.SelectMany(block => block.Instructions).ToList();
+    return !instructions.Any(i => i is IrCall)
+      && instructions.OfType<IrStore>().ToList() is [{ Value: IrBinary { Type: { IsInteger: true, Bits: 16 } } operation }]
+      && PackedLoopVectorization.KernelFor(operation.Op) is not null
+      && instructions.OfType<IrLoad>().ToList() is [{ Type: { IsInteger: true, Bits: 16 } },
+        { Type: { IsInteger: true, Bits: 16 } }];
   }
 
   /// <summary>A recognized constant-trip counted loop.</summary>
