@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -21,11 +22,13 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source) => Compile(source, out _);
+
+  private static byte[] Compile(string source, out CodeGenerator generator) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     return exe;
@@ -191,5 +194,157 @@ public sealed class AutoVectorizeTests {
       Assert.That(Count(image, aligned), Is.GreaterThan(0), "aligned load");
       Assert.That(Count(image, unaligned), Is.GreaterThan(0), "unaligned load");
     });
+  }
+  [TestCase("=", 0x75)]
+  [TestCase(">", 0x65)]
+  public void Execute_GivenWordComparison_ThenEmitsPackedMaskAndPreservesTail(string op, int opcode) {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, op, 103,
+      "c%(i%) = (a%(i%) {0} b%(i%))")
+      .Replace("i% * 101 + 7", "i% * 37 - 900 + (i% MOD 3 - 1) * 100");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, (byte)opcode), Is.GreaterThan(0), "the compare must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+  [TestCase(">")]
+  [TestCase("<")]
+  public void Execute_GivenConditionalMinMax_ThenUsesMaskAndPreservesTail(string op) {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, op, 103,
+      "IF a%(i%) {0} b%(i%) THEN c%(i%) = a%(i%) ELSE c%(i%) = b%(i%)")
+      .Replace("i% * 101 + 7", "i% * 37 - 900 + (i% MOD 3 - 1) * 100");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x65), Is.GreaterThan(0), "the compare must vectorize");
+    Assert.That(Count(packed, 0x0F, 0xDF), Is.GreaterThan(0), "MMX selects with PANDN");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+  [TestCase("ABS(a%(i%))")]
+  [TestCase("MAX(a%(i%), b%(i%))")]
+  [TestCase("MIN(a%(i%), b%(i%))")]
+  public void Execute_GivenPackedIntrinsic_ThenMatchesScalar(string expression) {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103,
+      body: "c%(i%) = " + expression)
+      .Replace("i% * 37 - 900", "((i% - 1) * 317 - 32768) * (1 - 2 * ((i% + 1) MOD 2))")
+      .Replace("i% * 101 + 7", "i% * 37 - 900");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x77), Is.GreaterThan(0), "the intrinsic must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [Test]
+  public void Execute_GivenConditionalInPlaceAbs_ThenMatchesScalarIncludingMinValue() {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103,
+      body: "IF a%(i%) < 0 THEN a%(i%) = -a%(i%)")
+      .Replace("i% * 37 - 900", "((i% - 1) * 317 - 32768) * (1 - 2 * ((i% + 1) MOD 2))")
+      .Replace("XOR c%(i%)", "XOR a%(i%)")
+      .Replace("c%(1); c%(103)", "a%(1); a%(103)");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x77), Is.GreaterThan(0), "the in-place abs must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+  private static string CountSource(string optimize, string key) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize,
+    n: 103, body: $"IF a%(i%) = {key} THEN s% = s% + 1")
+    .Replace("i% * 37 - 900", "i% MOD 3 - 1")
+    .Replace("FOR i% = 1 TO 103\n  IF", "s% = 7\nFOR i% = 1 TO 103\n  IF")
+    .Replace("FOR i% = 1 TO 103\n  s% = (s% XOR c%(i%)) + i%\nNEXT\n", "")
+    .Replace("PRINT s%; c%(1); c%(103)", "PRINT s%; i%");
+
+  [TestCase("-1")]
+  [TestCase("0")]
+  [TestCase("1")]
+  [TestCase("-32768")]
+  public void Execute_GivenEqualityCount_ThenReducesMasksAndPreservesInitialCountAndTail(string key) {
+    string Source(string optimize) => CountSource(optimize, key);
+    var packed = Compile(Source("SPEED"), out var generator);
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x75), Is.GreaterThan(0),
+      "the equality count must vectorize\n" + string.Join("\n", generator.BackendDeclines)
+      + (generator.BackendModuleForTesting is { } module ? "\n" + IrPrinter.Print(module) : ""));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+  [TestCase("0.5")]
+  [TestCase("32768")]
+  [TestCase("-32769")]
+  public void Compile_GivenNonWordEqualityKey_ThenDoesNotTruncateItToPackedWord(string key) {
+    Compile(CountSource("SPEED", key), out var generator);
+    Assert.That(generator.BackendModuleForTesting?.FindFunction("rt_packed16_count_eq"), Is.Null,
+      "a fractional or out-of-range key must not be rounded or truncated to a word");
+  }
+
+  [TestCase("IF a%(i%) > 0 THEN c%(i%) = b%(i%) ELSE c%(i%) = 0")]
+  [TestCase("IF a%(i%) < 0 THEN c%(i%) = 0 ELSE c%(i%) = b%(i%)")]
+  [TestCase("IF a%(i%) = 0 THEN c%(i%) = b%(i%) ELSE c%(i%) = 0")]
+  public void Execute_GivenZeroArmSelection_ThenUsesPackedMask(string body) {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103, body: body)
+      .Replace("i% * 37 - 900", "i% - 51");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x77), Is.GreaterThan(0), "the selection must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase("<>", false)]
+  [TestCase("<=", false)]
+  [TestCase(">=", false)]
+  [TestCase(">", true)]
+  [TestCase("<=", true)]
+  public void Execute_GivenComparisonPredicate_ThenPreservesWordMask(string op, bool unsigned) {
+    string Source(string optimize) {
+      var source = Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, op, 103,
+        "c%(i%) = (a%(i%) {0} b%(i%))")
+        .Replace("i% * 101 + 7", "i% * 37 - 900 + (i% MOD 3 - 1) * 100");
+      return unsigned ? source.Replace("DIM a%(1 TO 103), b%(1 TO 103), c%(1 TO 103)",
+          "DIM a(1 TO 103) AS WORD\nDIM b(1 TO 103) AS WORD\nDIM c%(1 TO 103)")
+        .Replace("a%(", "a(").Replace("b%(", "b(") : source;
+    }
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0x77), Is.GreaterThan(0), "the predicate must vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+  [TestCase(">")]
+  [TestCase("=")]
+  public void Execute_GivenIndependentSelectArms_ThenBlendsDifferentArrays(string op) {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, op, 103,
+      "IF a%(i%) {0} b%(i%) THEN c%(i%) = d%(i%) ELSE c%(i%) = e%(i%)")
+      .Replace("c%(1 TO 103)", "c%(1 TO 103), d%(1 TO 103), e%(1 TO 103)")
+      .Replace("b%(i%) = Opaque%(i% * 101 + 7)",
+        "b%(i%) = Opaque%(i% * 37 - 900 + (i% MOD 3 - 1) * 100)\n"
+        + "  d%(i%) = Opaque%(i% * 2)\n  e%(i%) = Opaque%(-i%)");
+    var packed = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(packed, 0x0F, 0xDF), Is.GreaterThan(0), "the independent arms must blend");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [Test]
+  public void Execute_GivenShiftedAlias_ThenRetainsScalarDependence() {
+    string Source(string optimize) => Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103,
+      body: "a%(i% + 1) = (a%(i%) > b%(i%))")
+      .Replace("a%(1 TO 103)", "a%(1 TO 104)")
+      .Replace("XOR c%(i%)", "XOR a%(i%)")
+      .Replace("c%(1); c%(103)", "a%(1); a%(104)");
+    var optimized = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(optimized, 0x0F, 0x77), Is.Zero, "a shifted overlap must not vectorize");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(optimized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [Test]
+  public void Compile_GivenConditionalCall_ThenDoesNotSpeculateArm() {
+    var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", body:
+      "IF a%(i%) > b%(i%) THEN c%(i%) = Opaque%(a%(i%)) ELSE c%(i%) = b%(i%)"));
+    Assert.That(Count(image, 0x0F, 0x77), Is.Zero, "a call in an arm is not a packed select");
   }
 }

@@ -30,9 +30,80 @@ public sealed partial class DosRuntime {
   /// </summary>
   private void EmitPacked16(Assembler asm) {
     foreach (var (label, packed, scalar) in _packedKernels)
-      this.EmitPackedKernel(asm, label, packed, scalar);
+      this.EmitPackedKernel(asm, label, packed, scalar, this.Target.PackedIntegerWidthBytes);
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
     EmitCheckedKernel(asm, "rt_packed16_sub_checked", "rt_packed16_sub", a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
+  }
+
+  /// <summary>O0150: packed comparisons produce BASIC's sign-extended truth words.</summary>
+  private void EmitPacked16Compare(Assembler asm) {
+    // AVX-512 comparisons target mask registers rather than vector registers. SSE2 still
+    // provides the exact word-mask representation without requiring AVX-512BW mask expansion.
+    var width = this.Target.PackedIntegerWidthBytes == 64 ? 16 : this.Target.PackedIntegerWidthBytes;
+    this.EmitPackedKernel(asm, "rt_packed16_eq", 0x75, a => EmitScalarComparison(a, true), width);
+    this.EmitPackedKernel(asm, "rt_packed16_gt", 0x65, a => EmitScalarComparison(a, false), width);
+  }
+
+  private void EmitPacked16MinMax(Assembler asm) {
+    var width = this.Target.PackedIntegerWidthBytes;
+    this.EmitPackedKernel(asm, "rt_packed16_min", 0xEA, a => EmitScalarMinMax(a, false), width);
+    this.EmitPackedKernel(asm, "rt_packed16_max", 0xEE, a => EmitScalarMinMax(a, true), width);
+  }
+
+  private void EmitPacked16Abs(Assembler asm) {
+    var width = Math.Min(16, this.Target.PackedIntegerWidthBytes);
+    this.EmitPackedKernel(asm, "rt_packed16_abs", 0, EmitScalarAbs, width);
+  }
+
+  private static void EmitScalarAbs(Assembler asm) {
+    var done = asm.DefineLabel();
+    asm.Or(Reg.AX, Reg.AX);
+    asm.Jge(done);
+    asm.Neg(Reg.AX);
+    asm.MarkLabel(done);
+  }
+
+  private static void EmitVectorAbs(Assembler asm, Reg vector, Reg mask) {
+    // All-ones where x < 0, then (x XOR mask) - mask, including wrapping -32768.
+    asm.EmitPacked(0xEF, mask, mask);
+    asm.EmitPacked(0x65, mask, vector);
+    asm.EmitPacked(0xEF, vector, mask);
+    asm.EmitPacked(0xF9, vector, mask);
+  }
+
+  private static void EmitScalarMinMax(Assembler asm, bool maximum) {
+    var done = asm.DefineLabel();
+    asm.Cmp(Reg.AX, Mem.Word(Reg.SI));
+    if (maximum)
+      asm.Jge(done);
+    else
+      asm.Jle(done);
+    asm.Mov(Reg.AX, Mem.Word(Reg.SI));
+    asm.MarkLabel(done);
+  }
+
+  private static void EmitMmxMinMax(Assembler asm, bool maximum) {
+    // PMINSW/PMAXSW require SSE even in their MMX encodings. Plain MMX instead selects with a mask.
+    asm.Movq(Reg.MM1, Mem.At(maximum ? Reg.BX : Reg.SI));
+    if (maximum)
+      asm.EmitPacked(0x65, Reg.MM1, Mem.At(Reg.SI));
+    else
+      asm.EmitPacked(0x65, Reg.MM1, Reg.MM0);
+    asm.EmitPacked(0xDB, Reg.MM0, Reg.MM1);        // a & mask
+    asm.EmitPacked(0xDF, Reg.MM1, Mem.At(Reg.SI)); // b & ~mask
+    asm.EmitPacked(0xEB, Reg.MM0, Reg.MM1);
+  }
+
+  private static void EmitScalarComparison(Assembler asm, bool equality) {
+    var done = asm.DefineLabel();
+    asm.Cmp(Reg.AX, Mem.Word(Reg.SI));
+    asm.Mov(Reg.AX, 0); // MOV preserves the comparison flags.
+    if (equality)
+      asm.Jne(done);
+    else
+      asm.Jle(done);
+    asm.Mov(Reg.AX, -1);
+    asm.MarkLabel(done);
   }
 
   /// <summary>
@@ -73,19 +144,26 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar) {
+  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar, int width)
+    => this.EmitPackedKernel(asm, label, packed, scalar, width, null);
+
+  private void EmitPackedKernel(Assembler asm, string label, Action<Assembler> scalar, int width,
+      Action<Assembler, Reg> vectorOperation)
+    => this.EmitPackedKernel(asm, label, 0, scalar, width, vectorOperation);
+
+  private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar, int width,
+      Action<Assembler, Reg>? vectorOperation) {
     asm.MarkLabel(label);
-    var width = this.Target.PackedIntegerWidthBytes;
     var tail = asm.DefineLabel();
     if (width > 0) {
       EmitSegmentGuard(asm, tail);
       var unaligned = asm.DefineLabel();
       EmitAlignmentPeel(asm, width, scalar, unaligned, tail);
       if (width > 8)
-        EmitWholeVectors(asm, width, packed, true, tail);
+        EmitWholeVectors(asm, width, packed, vectorOperation, true, tail);
       asm.MarkLabel(unaligned);
 
-      EmitWholeVectors(asm, width, packed, false, tail);
+      EmitWholeVectors(asm, width, packed, vectorOperation, false, tail);
     }
 
     asm.MarkLabel(tail);
@@ -150,7 +228,8 @@ public sealed partial class DosRuntime {
     asm.MarkLabel(aligned);
   }
 
-  private static void EmitWholeVectors(Assembler asm, int width, byte packed, bool isAligned, Label tail) {
+  private static void EmitWholeVectors(Assembler asm, int width, byte packed,
+      Action<Assembler, Reg>? vectorOperation, bool isAligned, Label tail) {
     var (vector, laneShift) = width switch {
       64 => (Reg.ZMM0, 5),
       32 => (Reg.YMM0, 4),
@@ -188,20 +267,38 @@ public sealed partial class DosRuntime {
         break;
       case 16 when isAligned:
         asm.Movdqa(vector, Mem.At(Reg.BX));
-        asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+        if (vectorOperation is not null)
+          vectorOperation(asm, vector);
+        else if (packed == 0)
+          EmitVectorAbs(asm, vector, Reg.XMM1);
+        else
+          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
         asm.MovdqaStore(Mem.At(Reg.DI), vector);
         break;
       case 16:
-        // Legacy SSE2 arithmetic memory operands also require alignment; MOVDQU alone
-        // on the first input cannot make the second input safe.
         asm.Movdqu(vector, Mem.At(Reg.BX));
-        asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
-        asm.EmitPacked(packed, vector, Reg.XMM1);
+        if (vectorOperation is not null)
+          vectorOperation(asm, vector);
+        else if (packed == 0)
+          EmitVectorAbs(asm, vector, Reg.XMM1);
+        else {
+          // Legacy SSE2 arithmetic memory operands also require alignment; MOVDQU alone
+          // on the first input cannot make the second input safe.
+          asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+          asm.EmitPacked(packed, vector, Reg.XMM1);
+        }
         asm.MovdquStore(Mem.At(Reg.DI), vector);
         break;
       default:
         asm.Movq(vector, Mem.At(Reg.BX));
-        asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+        if (vectorOperation is not null)
+          vectorOperation(asm, vector);
+        else if (packed == 0)
+          EmitVectorAbs(asm, vector, Reg.MM1);
+        else if (packed is 0xEA or 0xEE)
+          EmitMmxMinMax(asm, packed == 0xEE);
+        else
+          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
         asm.MovqStore(Mem.At(Reg.DI), vector);
         break;
     }

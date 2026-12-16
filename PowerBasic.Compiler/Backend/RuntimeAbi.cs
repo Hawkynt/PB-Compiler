@@ -202,6 +202,11 @@ internal static class RuntimeAbi {
      new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX)],
     _callerSaved);
 
+  private static Routine PackedBlendKernel(string label) => new(label,
+    [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX), new(ArgKind.NearPointer, Reg.SI),
+     new(ArgKind.NearPointer, Reg.AX), new(ArgKind.NearPointer, Reg.DX), new(ArgKind.Word, Reg.CX)],
+    _callerSaved);
+
   // These three numeric-print entries have balanced SI/DI saves in their runtime bodies. Keeping the
   // arithmetic registers conservative while exposing that verified index-register preservation is
   // what lets an optimized 386 loop retain an ESI counter and EDI accumulator across PRINT.
@@ -480,6 +485,39 @@ internal static class RuntimeAbi {
     ["rt_packed16_or"] = PackedKernel("rt_packed16_or"),
     ["rt_packed16_xor"] = PackedKernel("rt_packed16_xor"),
     ["rt_packed16_mul"] = PackedKernel("rt_packed16_mul"),
+    ["rt_packed16_eq"] = PackedKernel("rt_packed16_eq"),
+    ["rt_packed16_gt"] = PackedKernel("rt_packed16_gt"),
+    ["rt_packed16_min"] = PackedKernel("rt_packed16_min"),
+    ["rt_packed16_max"] = PackedKernel("rt_packed16_max"),
+    ["rt_packed16_abs"] = PackedKernel("rt_packed16_abs"),
+    ["rt_packed16_blend_eq"] = PackedBlendKernel("rt_packed16_blend_eq"),
+    ["rt_packed16_blend_ne"] = PackedBlendKernel("rt_packed16_blend_ne"),
+    ["rt_packed16_blend_gt"] = PackedBlendKernel("rt_packed16_blend_gt"),
+    ["rt_packed16_blend_ge"] = PackedBlendKernel("rt_packed16_blend_ge"),
+    ["rt_packed16_blend_lt"] = PackedBlendKernel("rt_packed16_blend_lt"),
+    ["rt_packed16_blend_le"] = PackedBlendKernel("rt_packed16_blend_le"),
+    ["rt_packed16_blend_ugt"] = PackedBlendKernel("rt_packed16_blend_ugt"),
+    ["rt_packed16_blend_uge"] = PackedBlendKernel("rt_packed16_blend_uge"),
+    ["rt_packed16_blend_ult"] = PackedBlendKernel("rt_packed16_blend_ult"),
+    ["rt_packed16_blend_ule"] = PackedBlendKernel("rt_packed16_blend_ule"),
+    ["rt_packed16_ne"] = PackedKernel("rt_packed16_ne"),
+    ["rt_packed16_le"] = PackedKernel("rt_packed16_le"),
+    ["rt_packed16_ge"] = PackedKernel("rt_packed16_ge"),
+    ["rt_packed16_ugt"] = PackedKernel("rt_packed16_ugt"),
+    ["rt_packed16_uge"] = PackedKernel("rt_packed16_uge"),
+    ["rt_packed16_ult"] = PackedKernel("rt_packed16_ult"),
+    ["rt_packed16_ule"] = PackedKernel("rt_packed16_ule"),
+    ["rt_packed16_umin"] = PackedKernel("rt_packed16_umin"),
+    ["rt_packed16_umax"] = PackedKernel("rt_packed16_umax"),
+    ["rt_packed16_select0_eq"] = PackedKernel("rt_packed16_select0_eq"),
+    ["rt_packed16_select0_ne"] = PackedKernel("rt_packed16_select0_ne"),
+    ["rt_packed16_select0_gt"] = PackedKernel("rt_packed16_select0_gt"),
+    ["rt_packed16_select0_ge"] = PackedKernel("rt_packed16_select0_ge"),
+    ["rt_packed16_select0_lt"] = PackedKernel("rt_packed16_select0_lt"),
+    ["rt_packed16_select0_le"] = PackedKernel("rt_packed16_select0_le"),
+    ["rt_packed16_count_eq"] = new("rt_packed16_count_eq",
+      [new(ArgKind.NearPointer, Reg.BX), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX),
     // O0308: the same, after a read-only overflow scan -> AX = 0 done packed, 1 = run the checked loop
     ["rt_packed16_add_checked"] = PackedKernel("rt_packed16_add_checked") with { Result = Reg.AX },
     ["rt_packed16_sub_checked"] = PackedKernel("rt_packed16_sub_checked") with { Result = Reg.AX },
