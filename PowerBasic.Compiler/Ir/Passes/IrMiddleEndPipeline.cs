@@ -29,7 +29,7 @@ public static class IrMiddleEndPipeline {
       bool narrowProvenWords = false, bool allowPhiThreadDuplication = true,
       IIrLoopCostModel? loopCostModel = null,
       int loopVectorBytes = 0, bool deferPackedRuntime = false,
-      int packedVectorBytes = 0)
+      int packedVectorBytes = 0, bool preserveSourceGlobalLayout = false)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -150,7 +150,7 @@ public static class IrMiddleEndPipeline {
       module => Inliner.Run(module, optimizeForSpeed: true))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
-    .AddModuleConservativeWhen(includeModulePasses, "bitsets", BitsetSubstitution.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "bitsets", module => BitsetSubstitution.Run(module, preserveSourceGlobalLayout))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen", LookupTableGeneration.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "fpdomain",
       module => FpDomainSpecialization.Run(module, enableFpLookupTables))
@@ -224,7 +224,8 @@ public static class IrMiddleEndPipeline {
           loopCostModel: targetCost,
           loopVectorBytes: packedVectorBytes,
           deferPackedRuntime: optimizeForSpeed && packedVectorBytes >= 8,
-          packedVectorBytes: packedVectorBytes)
+          packedVectorBytes: packedVectorBytes,
+          preserveSourceGlobalLayout: true)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);
