@@ -3,7 +3,7 @@ using PowerBasic.Compiler.Ir.Analysis;
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// Folds an integer comparison the range analysis decides, which is how a runtime trap that cannot
+/// Folds an integer comparison the reduced value-fact analysis decides, which is how a runtime trap that cannot
 /// fire stops being emitted.
 ///
 /// <para>
@@ -55,17 +55,21 @@ public static class RangeCheckElim {
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(fn, analyses.Function))
       throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
-    if (analyses.Get(IrAnalyses.Ranges) is not { } ranges)
+    if (fn.Entry is null)
       return IrPassResult.Unchanged;
+    var facts = analyses.Get(IrAnalyses.Facts);
 
     // Decided first, replaced afterwards. The analysis reads the operand graph, and rewiring one
     // compare while still questioning the next would be asking about a graph it was not built for.
+    // Path contexts only refine intervals; the reduced product above has already used every
+    // point-independent fact, so the path query runs only when that one stays undecided.
     var allowPathFacts = !fn.HasErrorHandler && !fn.HasInlineAsm && fn.AddressTakenBlocks().Count == 0;
+    var pathRanges = allowPathFacts ? analyses.Get(IrAnalyses.Ranges) : null;
     var decided = new List<(IrCmp Cmp, bool Outcome)>();
     foreach (var block in fn.Blocks)
       foreach (var cmp in block.Instructions.OfType<IrCmp>())
-        if (!cmp.HasNoUsers && (ranges.Decide(cmp, block)
-            ?? (allowPathFacts ? ranges.DecideAcrossPaths(cmp, block) : null)) is { } outcome)
+        if (!cmp.HasNoUsers && (facts.DecideInteger(cmp, block)
+            ?? (pathRanges?.DecideAcrossPaths(cmp, block))) is { } outcome)
           decided.Add((cmp, outcome));
 
     foreach (var (cmp, outcome) in decided)
