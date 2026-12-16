@@ -54,7 +54,7 @@ public static class Driver {
         case "--platform" when i + 1 < args.Length: {
           var name = args[++i];
           if (!TryParsePlatform(name, out platform)) {
-            stderr.WriteLine($"pbc: unknown platform '{name}' (use x86-16|x86-32|x64|6502)");
+            stderr.WriteLine($"pbc: unknown platform '{name}' (use x86-16|x86-32|x64|freebsd-x86-32|freebsd-x64|6502)");
             return 1;
           }
           break;
@@ -200,6 +200,10 @@ public static class Driver {
           return BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimizeSpeed, [.. linkPaths, sourceDir], stdout, stderr);
         case Platform.X64:
           return BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimizeSpeed, [.. linkPaths, sourceDir], stdout, stderr);
+        case Platform.FreeBsdX86_32:
+          return BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimizeSpeed, [.. linkPaths, sourceDir], stdout, stderr, X86OperatingSystem.FreeBsd);
+        case Platform.FreeBsdX64:
+          return BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimizeSpeed, [.. linkPaths, sourceDir], stdout, stderr, X86OperatingSystem.FreeBsd);
         case Platform.Mos6502:
           return BuildC64(model, source, dumpStage, output, optimize, optimizeSpeed, [.. linkPaths, sourceDir], stdout, stderr);
       }
@@ -406,8 +410,11 @@ public static class Driver {
   /// own container - a PSP and an entry at 0100h - and has no Linux form.
   /// </summary>
   private static int BuildNative(SemanticModel model, string source, X86Machine machine, string dumpStage,
-      string? output, bool? optimize, bool optimizeSpeed, IReadOnlyList<string> linkDirs, TextWriter stdout, TextWriter stderr) {
+      string? output, bool? optimize, bool optimizeSpeed, IReadOnlyList<string> linkDirs, TextWriter stdout, TextWriter stderr,
+      X86OperatingSystem operatingSystem = X86OperatingSystem.Linux) {
     var name = machine == X86Machine.Amd64 ? "x64" : "x86-32";
+    if (operatingSystem == X86OperatingSystem.FreeBsd)
+      name = "freebsd-" + name;
     if (dumpStage == "--emit-com" || IsComCompile(model)) {
       stderr.WriteLine("error: a COM image is a DOS container; build it with --platform x86-16");
       return 1;
@@ -426,7 +433,7 @@ public static class Driver {
       PortableRuntimeHeapBytes = NativeHeapBytes,
       LinkedModules = linked,
     }, out var declined);
-    var program = compiled is null ? null : X86NativeCompiler.TryCompile(compiled.Module, machine, out declined);
+    var program = compiled is null ? null : X86NativeCompiler.TryCompile(compiled.Module, machine, operatingSystem, out declined);
     if (program is null) {
       stderr.WriteLine($"error: {name}: {declined ?? "unsupported construct"}");
       return 1;
@@ -458,13 +465,15 @@ public static class Driver {
   private const int NativeHeapBytes = 16 << 20;
 
   /// <summary>The machines <c>--platform</c> selects.</summary>
-  private enum Platform { X86_16, X86_32, X64, Mos6502 }
+  private enum Platform { X86_16, X86_32, X64, Mos6502, FreeBsdX86_32, FreeBsdX64 }
 
   private static bool TryParsePlatform(string name, out Platform platform) {
     platform = name.ToLowerInvariant() switch {
       "x86-16" or "x86_16" or "dos" => Platform.X86_16,
       "x86-32" or "x86_32" or "i386" or "ia32" => Platform.X86_32,
       "x64" or "x86-64" or "x86_64" or "amd64" => Platform.X64,
+      "freebsd-x86-32" => Platform.FreeBsdX86_32,
+      "freebsd-x64" => Platform.FreeBsdX64,
       "6502" or "mos6502" or "c64" => Platform.Mos6502,
       _ => (Platform)(-1),
     };
@@ -823,6 +832,7 @@ public static class Driver {
     w.WriteLine("  --emit-com     compile to a flat DOS .COM image (no $LINK/segment relocations)");
     w.WriteLine("  --platform <p> x86-16 (DOS, default) | x86-32 | x64 | 6502: x86-32 and x64 build a static");
     w.WriteLine("                 Linux ELF executable, 6502 a C64 .PRG - all emitted by pbc itself");
+    w.WriteLine("                 freebsd-x86-32 | freebsd-x64: static FreeBSD ELF (limited runtime)");
     w.WriteLine("  --emit-lib     x86-32|x64: an ELF archive of the program and its runtime; 6502: an IR library");
     w.WriteLine("  --emit-basic   render optimized IR back to readable PowerBASIC");
     w.WriteLine("  --emit-llvm    optimize through the IR middle end and emit textual LLVM");

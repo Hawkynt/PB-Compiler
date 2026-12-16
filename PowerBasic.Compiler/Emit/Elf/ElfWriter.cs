@@ -35,6 +35,7 @@ public static class ElfWriter {
     var file = new byte[fileSize];
     var w = new Cursor(file, is64);
     w.Identity(type: 2, machine: is64 ? 62 : 3);
+    file[7] = program.OperatingSystem == X86OperatingSystem.FreeBsd ? (byte)9 : (byte)0;
     w.Address(entry);                       // e_entry
     w.Address(is64 ? 64 : 52);              // e_phoff
     w.Address(0);                           // e_shoff
@@ -174,6 +175,7 @@ public static class ElfWriter {
 
     var w = new Cursor(file, is64);
     w.Identity(type: 1, machine: is64 ? 62 : 3);
+    file[7] = program.OperatingSystem == X86OperatingSystem.FreeBsd ? (byte)9 : (byte)0;
     w.Address(0);                            // e_entry
     w.Address(0);                            // e_phoff
     w.Address(sectionHeaders);               // e_shoff
