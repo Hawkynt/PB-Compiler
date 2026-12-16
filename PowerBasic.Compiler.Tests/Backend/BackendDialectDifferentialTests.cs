@@ -48,10 +48,18 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(routed.BackendRoutedNames, Does.Contain("main"), "the back end declined the portable core");
     });
 
+    var plain = new CodeGenerator(Bind(dialect)) { Optimize = false };
+    var plainImage = plain.EmitExecutable();
+    Assert.That(plain.Errors, Is.Empty, "unoptimized: " + string.Join("; ", plain.Errors));
+    Assert.That(plain.BackendRoutedNames, Does.Contain("main"));
+
+    var plainRun = Cpu8086.Run(plainImage);
     var routedRun = Cpu8086.Run(routedImage);
     Assert.Multiple(() => {
       Assert.That(routedRun.ExitCode, Is.Zero);
       Assert.That(routedRun.Output.Trim(), Is.EqualTo("42"));
+      Assert.That(plainRun.ExitCode, Is.Zero);
+      Assert.That(routedRun.Output, Is.EqualTo(plainRun.Output));
     });
   }
 
