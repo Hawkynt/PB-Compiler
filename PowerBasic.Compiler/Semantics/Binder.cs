@@ -3121,7 +3121,7 @@ public sealed class Binder {
     foreach (var statement in nodes)
       if (statement is LabelStmt or GotoStmt or GotoPtrStmt or GosubStmt or GosubPtrStmt
           or OnGotoStmt or ReturnStmt or ExitStmt or IterateStmt or ExitFarStmt or EndStmt
-          or ChainStmt or YieldStmt or OnErrorStmt or ResumeStmt or OnEventStmt)
+          or ChainStmt or YieldStmt or OnErrorStmt or ResumeStmt or OnEventStmt or InlineAsmStmt)
         this.Error(statement.Position, "non-local control transfer is not supported in WITH ARENA");
 
     var declarations = true;
@@ -3152,13 +3152,14 @@ public sealed class Binder {
         this.Error(v.Position, "DIM ARENA requires numeric elements");
         continue;
       }
-      this.Register(symbol, v, scope);
-      this._arenaOwners.Add(symbol, arena);
+      // Bind bounds before publishing the array: its descriptor is not initialized yet.
       foreach (var (lower, upper) in v.ArrayBounds!) {
         if (lower != null)
           this.BindExpression(lower, scope);
         this.BindExpression(upper, scope);
       }
+      this.Register(symbol, v, scope);
+      this._arenaOwners.Add(symbol, arena);
     }
     this._arenaDeclarations.Add(dim);
   }
@@ -3186,12 +3187,12 @@ public sealed class Binder {
               || call.Name.Equals("UBOUND", StringComparison.OrdinalIgnoreCase)))
           && ContainsArena(call))
         this.Error(call.Position, "arena array cannot be passed to a call or addressed");
-      if (expression is CallOrIndexExpr { Arguments.Count: 0 } whole && IsArena(whole))
-        this.Error(whole.Position, "arena array cannot be used as a whole value");
+      if (expression is CallOrIndexExpr indexed && IsArena(indexed) && indexed.Arguments.Count != 1)
+        this.Error(indexed.Position, "arena array requires one element subscript");
     }
     foreach (var statement in all.OfType<Statement>())
-      if (statement is CallStmt or CallPtrStmt or MemberCallStmt or CommandStmt or ArraySortStmt or ArrayScanStmt
-          && ContainsArena(statement))
+      if (statement is (CallStmt or CallPtrStmt or MemberCallStmt or CommandStmt or ArraySortStmt or ArrayScanStmt
+          or ForEachStmt or DestructureStmt) && ContainsArena(statement))
         this.Error(statement.Position, "arena array cannot be passed to a call or command");
   }
 

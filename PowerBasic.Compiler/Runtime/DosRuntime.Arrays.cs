@@ -216,6 +216,9 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_arenatop")));
     asm.Sub(Reg.BX, Reg.AX);
     asm.Jc(oom);
+    // Same live-byte ceiling as the portable runtime, whose mark is a signed word.
+    asm.Cmp(Reg.BX, 0x8000);
+    asm.Jb(oom);
     asm.Cmp(Reg.BX, Mem.Word(asm.Lbl("rt_arrtop")));
     asm.Jb(oom);
     asm.Mov(Mem.Word(asm.Lbl("rt_arenatop")), Reg.BX);

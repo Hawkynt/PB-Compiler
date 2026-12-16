@@ -6848,7 +6848,7 @@ public sealed partial class IrLowering {
       List<(IrValue Block, VariableSymbol Symbol, ArrayType Array)>? record = null) {
     if (!this._model.VariableBindings.TryGetValue(argument, out var symbol) || symbol.Type is not ArrayType arr)
       throw new IrLoweringException("array argument that is not an array");
-    if (this.IsPaged(symbol.ArrayClass) || symbol.ArrayClass is ArrayClass.Absolute)
+    if (this.IsPaged(symbol.ArrayClass) || symbol.ArrayClass is ArrayClass.Absolute or ArrayClass.Arena)
       throw new IrLoweringException($"an argument of the {symbol.ArrayClass} array {symbol.Name}");
 
     if (this.FlatDescriptors)

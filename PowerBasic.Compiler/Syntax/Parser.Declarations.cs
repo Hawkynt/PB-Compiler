@@ -821,6 +821,8 @@ public sealed partial class Parser {
     // DIM x(...) [AS type] AT segment - ABSOLUTE array mapped at a fixed address
     Expression? atAddress = null;
     if (this.TryMatchKeyword("AT")) {
+      if (arrayClass == ArrayClass.Arena)
+        throw this.Error("DIM ARENA cannot map an absolute address");
       atAddress = this.ParseExpression();
       arrayClass = ArrayClass.Absolute;
     }
