@@ -407,6 +407,9 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 - **`WITH expr … END WITH`** — leading-dot member access on a subject.
 - **`FOR EACH v IN source`** — iterate an array's elements, a `[lo..hi]` range, or
   a generator's yielded sequence.
+- **Labeled loop transfers** — `ITERATE FOR i%` / `EXIT FOR i%` can target an
+  enclosing counter loop; `outer: DO` with `ITERATE DO outer` / `EXIT DO outer`
+  names a loop explicitly.
 - **XMS / EMS arrays** — `DIM XMS a(...)` / `DIM EMS a(...)` storage classes
   alongside `VIRTUAL`.
 

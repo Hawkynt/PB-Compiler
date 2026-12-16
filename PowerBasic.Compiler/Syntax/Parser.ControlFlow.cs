@@ -224,22 +224,83 @@ public sealed partial class Parser {
   }
 
   private int _foreachCounter;
+  private int _loopTargetCounter;
+  private string? _nextLoopLabel;
+  private Stack<LoopTarget> _loopTargets = new();
+
+  private sealed class LoopTarget(ExitKind kind, string? label, NameExpr? counter, int id) {
+    public ExitKind Kind { get; } = kind;
+    public string? Label { get; } = label;
+    public NameExpr? Counter { get; } = counter;
+    public string ContinueLabel { get; } = "$loopcontinue" + id;
+    public string ExitLabel { get; } = "$loopexit" + id;
+    public bool HasContinue { get; set; }
+    public bool HasExit { get; set; }
+
+    public bool Matches(Token token) =>
+      (token.Suffix == TypeSuffix.None && string.Equals(this.Label, token.Text, StringComparison.OrdinalIgnoreCase))
+      || (this.Counter is { } counter && counter.Suffix == token.Suffix
+        && counter.Name.Equals(token.Text, StringComparison.OrdinalIgnoreCase));
+  }
+
+  private string? TakeLoopLabel() {
+    var label = this._nextLoopLabel;
+    this._nextLoopLabel = null;
+    return label;
+  }
+
+  private (LoopTarget Target, List<Statement> Body) ParseLoopBody(
+      ExitKind kind, string? label, Expression? counter, string terminator) {
+    var target = new LoopTarget(kind, label, counter as NameExpr, ++this._loopTargetCounter);
+    this._loopTargets.Push(target);
+    try {
+      var body = this.ParseBody(terminator);
+      if (target.HasContinue)
+        body.Add(new LabelStmt(this.Current.Position, target.ContinueLabel));
+      return (target, body);
+    } finally {
+      this._loopTargets.Pop();
+    }
+  }
+
+  private static Statement FinishLoop(Statement loop, LoopTarget target) => target.HasExit
+    ? new StatementGroup(loop.Position, [loop, new LabelStmt(loop.Position, target.ExitLabel)])
+    : loop;
+
+  private Statement ParseLabeledLoopTransfer(SourcePosition pos, ExitKind kind, bool isIterate) {
+    this.Require(LanguageFeature.LabeledLoopTransfers);
+    var token = this.Expect(TokenKind.Identifier, "loop target");
+    if (!this.IsStatementEnd())
+      throw this.Error("expected end of labeled loop transfer");
+    foreach (var target in this._loopTargets) {
+      if ((kind != ExitKind.Loop && target.Kind != kind) || !target.Matches(token))
+        continue;
+      if (isIterate) {
+        target.HasContinue = true;
+        return new GotoStmt(pos, target.ContinueLabel);
+      }
+      target.HasExit = true;
+      return new GotoStmt(pos, target.ExitLabel);
+    }
+    throw new ParserException($"no enclosing {kind} loop matches '{token.Text}'", token.Position);
+  }
 
   private Statement ParseFor() {
     var pos = this.Advance().Position;
+    var label = this.TakeLoopLabel();
     // FOR EACH v IN <collection> (EACH followed by the loop variable, not '=', so a
     // loop over a variable literally named "each" is unaffected)
     if (this.IsKeyword(0, "EACH") && this.Peek().Kind != TokenKind.Equals)
-      return this.ParseForEach(pos);
+      return this.ParseForEach(pos, label);
     var variable = this.ParseLValue();
     this.Expect(TokenKind.Equals, "'='");
     var from = this.WithoutPatternBindings(this.ParseExpression);
     this.ExpectKeyword("TO");
     var to = this.WithoutPatternBindings(this.ParseExpression);
     var step = this.TryMatchKeyword("STEP") ? this.WithoutPatternBindings(this.ParseExpression) : null;
-    var body = this.ParseBody("NEXT");
+    var (target, body) = this.ParseLoopBody(ExitKind.For, label, variable, "NEXT");
     this.ConsumeNext();
-    return new ForStmt(pos, variable, from, to, step, body);
+    return FinishLoop(new ForStmt(pos, variable, from, to, step, body), target);
   }
 
   /// <summary>
@@ -248,7 +309,7 @@ public sealed partial class Parser {
   /// becomes <c>FOR i = LBOUND(a) TO UBOUND(a) : v = a(i) : ...</c> with a hidden
   /// index whose name (containing '$') can never collide with a source identifier.
   /// </summary>
-  private Statement ParseForEach(SourcePosition pos) {
+  private Statement ParseForEach(SourcePosition pos, string? label) {
     this.Require(LanguageFeature.ForEach);
     this.Advance(); // EACH
     var variable = this.ParseLValue();
@@ -261,18 +322,18 @@ public sealed partial class Parser {
       if (this.TryMatchKeyword("STEP"))
         rangeStep = this.WithoutPatternBindings(this.ParseExpression);
     }
-    var body = this.ParseBody("NEXT");
+    var (target, body) = this.ParseLoopBody(ExitKind.For, label, variable, "NEXT");
     this.ConsumeNext();
 
     if (rangeHi != null)
-      return new ForStmt(pos, variable, collection, rangeHi, rangeStep, body);
+      return FinishLoop(new ForStmt(pos, variable, collection, rangeHi, rangeStep, body), target);
 
     // a single [lo TO hi] range -> plain counted loop over the user variable
     if (collection is ArrayLiteralExpr { Elements: [RangeElement range] })
-      return new ForStmt(pos, variable, range.Lo, range.Hi, null, body);
+      return FinishLoop(new ForStmt(pos, variable, range.Lo, range.Hi, null, body), target);
 
     // array or generator: the binder lowers it once the collection's type is known
-    return new ForEachStmt(pos, variable, collection, body);
+    return FinishLoop(new ForEachStmt(pos, variable, collection, body), target);
   }
 
   /// <summary>Consumes a NEXT terminator; <c>NEXT a, b</c> closes additional enclosing FORs.</summary>
@@ -296,11 +357,12 @@ public sealed partial class Parser {
   private Statement ParseDo() {
     this.Require(LanguageFeature.DoLoop);
     var pos = this.Advance().Position;
+    var label = this.TakeLoopLabel();
     var (preTest, preCondition) = this.ParseLoopTest();
-    var body = this.ParseBody("LOOP");
+    var (target, body) = this.ParseLoopBody(ExitKind.Do, label, null, "LOOP");
     this.ExpectKeyword("LOOP");
     var (postTest, postCondition) = this.ParseLoopTest();
-    return new DoLoopStmt(pos, preTest, preCondition, postTest, postCondition, body);
+    return FinishLoop(new DoLoopStmt(pos, preTest, preCondition, postTest, postCondition, body), target);
   }
 
   private (LoopTestKind Kind, Expression? Condition) ParseLoopTest() {
@@ -313,10 +375,11 @@ public sealed partial class Parser {
 
   private Statement ParseWhile() {
     var pos = this.Advance().Position;
+    var label = this.TakeLoopLabel();
     var condition = this.WithoutPatternBindings(this.ParseExpression);
-    var body = this.ParseBody("WEND");
+    var (target, body) = this.ParseLoopBody(ExitKind.Do, label, null, "WEND");
     this.ExpectKeyword("WEND");
-    return new DoLoopStmt(pos, LoopTestKind.While, condition, LoopTestKind.None, null, body);
+    return FinishLoop(new DoLoopStmt(pos, LoopTestKind.While, condition, LoopTestKind.None, null, body), target);
   }
 
   private Statement ParseExit() {
@@ -333,6 +396,7 @@ public sealed partial class Parser {
     var kind = token.Text.ToUpperInvariant() switch {
       "FOR" => ExitKind.For,
       "DO" => ExitKind.Do,
+      "WHILE" when !this.IsStatementEnd() => ExitKind.Do,
       "LOOP" => ExitKind.Loop,
       "SUB" => ExitKind.Sub,
       "FUNCTION" => ExitKind.Function,
@@ -341,6 +405,8 @@ public sealed partial class Parser {
       "IF" => ExitKind.If,
       _ => throw new ParserException($"cannot EXIT '{token.Text}'", token.Position),
     };
+    if ((kind is ExitKind.For or ExitKind.Do or ExitKind.Loop) && !this.IsStatementEnd())
+      return this.ParseLabeledLoopTransfer(pos, kind, isIterate: false);
     return new ExitStmt(pos, kind);
   }
 
@@ -351,10 +417,14 @@ public sealed partial class Parser {
     var kind = ExitKind.Loop; // bare ITERATE: innermost loop
     if (this.TryMatchKeyword("FOR"))
       kind = ExitKind.For;
-    else if (this.TryMatchKeyword("DO") || this.TryMatchKeyword("LOOP") || this.TryMatchKeyword("WHILE"))
+    else if (this.TryMatchKeyword("DO") || this.TryMatchKeyword("WHILE"))
       kind = ExitKind.Do;
+    else if (this.TryMatchKeyword("LOOP"))
+      kind = this.IsStatementEnd() ? ExitKind.Do : ExitKind.Loop;
     else if (!this.IsStatementEnd())
       throw this.Error($"cannot ITERATE '{this.Current.Text}'");
+    if (!this.IsStatementEnd())
+      return this.ParseLabeledLoopTransfer(pos, kind, isIterate: true);
     return new IterateStmt(pos, kind);
   }
 

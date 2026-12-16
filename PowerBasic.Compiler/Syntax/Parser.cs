@@ -191,6 +191,20 @@ public sealed partial class Parser {
 
   /// <summary>Parses statements until end of file or one of the (one- or two-word) keyword terminators.</summary>
   private List<Statement> ParseBody(params string[] terminators) {
+    if (terminators is not ["END SUB" or "END FUNCTION" or "END DEF" or "END OPERATOR" or "END PROPERTY"])
+      return this.ParseBodyCore(terminators);
+
+    // A nested procedure cannot transfer control to a loop in its enclosing procedure.
+    var outer = this._loopTargets;
+    this._loopTargets = new();
+    try {
+      return this.ParseBodyCore(terminators);
+    } finally {
+      this._loopTargets = outer;
+    }
+  }
+
+  private List<Statement> ParseBodyCore(string[] terminators) {
     var result = new List<Statement>();
     for (;;) {
       this.SkipSeparators();
@@ -214,6 +228,10 @@ public sealed partial class Parser {
       }
       if (this.IsAtAnyTerminator(terminators))
         return LowerDefers(result);
+      if (this._dialect == Dialect.Pb36 && result.LastOrDefault() is LabelStmt label
+          && char.IsLetter(label.Name[0]) && (this.IsKeyword(0, "FOR") || this.IsKeyword(0, "DO") || this.IsKeyword(0, "WHILE")))
+        this._nextLoopLabel = label.Name;
+
       // a WITH block desugars to a StatementGroup spliced inline here
       if (this.ParseStatement() is var parsed && parsed is StatementGroup group)
         result.AddRange(group.Statements);
