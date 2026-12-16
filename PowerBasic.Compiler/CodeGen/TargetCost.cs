@@ -274,6 +274,8 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// on an 8086 where the slot is better filled with independent work while the bus catches up.</summary>
   public bool MacroFusionMatters => this.Tier >= CpuTier.Pentium;
 
+  /// <summary>Independent scalar arithmetic can overlap on Pentium and later SPEED targets.</summary>
+  public bool PreferBalancedReductionTrees => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.Pentium;
   /// <summary>O0120: only pipelined SPEED targets can amortize four independent scalar chains.</summary>
   public bool PreferMultipleAccumulators => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.Pentium;
 
