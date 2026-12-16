@@ -235,6 +235,7 @@ public sealed partial class InstructionSelector {
           this._vregs[phi] = this.FreshVreg(phi.Type);
 
     this.CollectIdioms(fn);
+    this.CollectByteSwapIdioms(fn);
     if (this._target.Optimize)
       this._countdownLoops = FindCountdownLoops(fn);
 
@@ -902,6 +903,8 @@ public sealed partial class InstructionSelector {
   private bool SelectBinary(IrBinary bin, MBlock block) {
     if (bin.IsFloatOp)
       return this.Decline($"binary: float {bin.Op}");
+    if (this._byteSwaps.TryGetValue(bin, out var swapSource))
+      return this.SelectByteSwap(bin, swapSource);
     if (this.TrySelectBranchlessAbs(bin) || this.TrySelectBranchlessSgn(bin))
       return true;
     if (bin.Op is IrBinaryOp.SDiv or IrBinaryOp.SRem)
