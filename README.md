@@ -339,6 +339,9 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   `TYPE T SIZE n` (fix the total size), and per-field `field AS LONG AT 8` (explicit
   placement, with gaps or overlapping/union-style views) — for hardware registers and
   file/wire formats. Pure binder layout, so field access and block copies follow the offsets.
+- **Outcome result types** — `Outcome OF T` carries a typed value and LONG error code;
+  `Fetch()?` unwraps success or returns the failure from the enclosing Outcome-returning
+  function, unwinding active cleanup scopes. See [the PB36 specification](docs/PB36.md#control-flow--error-handling).
 - **Nullable types** — `DIM x AS LONG?` is a value plus a presence flag; `x = v` sets it,
   `x = NOTHING` empties it, `x ?? d` is null-coalescing (value or fallback), and a nullable
   auto-unwraps to `.Value` in arithmetic / plain assignment (`.HasValue` / `.Value` also

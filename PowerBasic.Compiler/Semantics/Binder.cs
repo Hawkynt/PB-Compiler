@@ -2639,9 +2639,9 @@ public sealed class Binder {
             var call = new CallStmt(a.Position, sretCall.Name, callArgs, UsedCallKeyword: false, sretCall.TypeArguments);
             this.BindCallStatement(call, scope);
             if (this._model.CallBindings.TryGetValue(call, out var returned) && returned.ReturnType is { } returnType) {
-              var targetType = this.BindAssignTarget(a.Target, scope);
-              if (this.IsOutcomeType(targetType) || this.IsOutcomeType(returnType))
-                this.CheckAssignable(targetType, returnType, a.Position);
+              var resultTargetType = this._model.TypeOf(a.Target);
+              if (this.IsOutcomeType(resultTargetType) || this.IsOutcomeType(returnType))
+                this.CheckAssignable(resultTargetType, returnType, a.Position);
             }
             this._model.DesugaredStatements[a] = call;
             break;
