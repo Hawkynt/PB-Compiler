@@ -269,6 +269,18 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
     => IrDefaultCallCostModel.Instance.PreferIndirectCallPromotion(targetCount, totalCount);
 
   /// <summary>
+  /// O0332: trade estimated removed body operations at the static call sites against table storage.
+  /// Prefetch-bound targets price storage more heavily; these are heuristic units, not cycle timings.
+  /// </summary>
+  public bool PreferLookupTable(int bodyCost, int dynamicCallCount, int tableBytes) {
+    if (this.Objective != CostObjective.Speed || bodyCost <= 0 || dynamicCallCount < 2 || tableBytes <= 0)
+      return false;
+    var bytesPerWorkUnit = this.PrefetchBound ? 8 : 32;
+    var storageCost = ((long)tableBytes + bytesPerWorkUnit - 1) / bytesPerWorkUnit;
+    return (long)bodyCost * dynamicCallCount > storageCost;
+  }
+
+  /// <summary>
   /// O0338's target-specific break-even: <c>N * FDIV</c> versus one reciprocal <c>FDIV</c> plus
   /// <c>N * FMUL</c>. Only SPEED asks to trade numerical reproducibility/code shape for cycles; strict
   /// exact-constant reciprocals never query this because their rewrite is semantics-preserving.

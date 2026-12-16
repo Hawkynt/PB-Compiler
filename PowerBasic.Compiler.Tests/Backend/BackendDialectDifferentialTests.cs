@@ -824,4 +824,42 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(outputs[1].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(expected));
     });
   }
+
+  // The same finite-domain function is called at two dynamic sites in the portable BASIC subset.
+  // This checks the executable path; LookupTableGenerationTests separately pins the IR rewrite.
+  private const string _lookupProgram = """
+    10 DEF FNTRANSFORM%(N%) = (((N% * 3 + 5) XOR 51) * 7 + 9) MOD 26 + 65
+    20 FOR I% = 0 TO 15
+    30 PRINT CHR$(FNTRANSFORM%(I%)); CHR$(FNTRANSFORM%(15 - I%));
+    40 NEXT I%
+    50 PRINT ""
+    60 END
+    """;
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenRepeatedBoundedFunctionCalls_ThenBothOptimizerModesPreserveOutput(Dialect dialect) {
+    var faithful = RunLookupProgram(dialect, optimize: false);
+    var optimized = RunLookupProgram(dialect, optimize: true);
+    var expected = new string(Enumerable.Range(0, 16)
+      .SelectMany(i => new[] { LookupCharacter(i), LookupCharacter(15 - i) }).ToArray());
+
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful), "optimizer changed the output stream");
+      Assert.That(faithful.TrimEnd('\r', '\n'), Is.EqualTo(expected), "independent arithmetic oracle");
+    });
+  }
+
+  private static char LookupCharacter(int value) => (char)((((value * 3 + 5) ^ 51) * 7 + 9) % 26 + 65);
+
+  private static string RunLookupProgram(Dialect dialect, bool optimize) {
+    var model = Binder.Bind(
+      Parser.Parse(Lexer.Tokenize(_lookupProgram, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    var run = Cpu8086.Run(image);
+    Assert.That(run.ExitCode, Is.Zero);
+    return run.Output;
+  }
 }

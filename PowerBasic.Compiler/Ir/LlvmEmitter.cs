@@ -60,8 +60,12 @@ public sealed class LlvmEmitter {
       if (g.Bytes is { } bytes)
         sb.Append('@').Append(g.Name).Append(" = private constant [").Append(bytes.Length).Append(" x i8] c\"")
           .Append(EscapeBytes(bytes)).Append("\"\n");
+      else if (g.IntegerValues is { } integers)
+        EmitIntegerGlobal(sb, g, integers);
       else if (g.FloatingValues is { } values)
         EmitFloatingGlobal(sb, g, values);
+      else if (g.ExtendedValues is { } extended)
+        EmitExtendedGlobal(sb, g, extended);
       else
         sb.Append('@').Append(g.Name).Append(" = global ")
           .Append(g.Count > 1 ? $"[{g.Count} x {Ty(g.ValueType)}]" : Ty(g.ValueType))
@@ -76,6 +80,34 @@ public sealed class LlvmEmitter {
       }.EmitFunction(module.Functions[i]));
     }
     return sb.ToString();
+  }
+
+  private static void EmitExtendedGlobal(StringBuilder sb, IrGlobalVariable global, IrFloat80[] values) {
+    if (!global.HasValidExtendedInitializer)
+      throw new EmitDeclinedException($"LLVM emission: invalid extended initializer for '{global.Name}'");
+    sb.Append('@').Append(global.Name).Append(" = private constant [").Append(values.Length)
+      .Append(" x x86_fp80] [");
+    for (var i = 0; i < values.Length; ++i) {
+      if (i > 0)
+        sb.Append(", ");
+      sb.Append("x86_fp80 ").Append(values[i].ToLlvmHexString());
+    }
+    sb.Append("]\n");
+  }
+
+  private static void EmitIntegerGlobal(StringBuilder sb, IrGlobalVariable global, long[] values) {
+    if (!global.HasValidIntegerInitializer)
+      throw new EmitDeclinedException($"LLVM emission: invalid typed initializer for '{global.Name}'");
+    var type = Ty(global.ValueType);
+    sb.Append('@').Append(global.Name).Append(" = private constant [").Append(values.Length).Append(" x ")
+      .Append(type).Append("] [");
+    for (var i = 0; i < values.Length; ++i) {
+      if (i > 0)
+        sb.Append(", ");
+      sb.Append(type).Append(' ').Append(IrConstFold.Wrap(values[i], global.ValueType)
+        .ToString(CultureInfo.InvariantCulture));
+    }
+    sb.Append("]\n");
   }
 
   private static void EmitFloatingGlobal(StringBuilder sb, IrGlobalVariable global, IReadOnlyList<double> values) {

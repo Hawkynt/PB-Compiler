@@ -29,7 +29,8 @@ public static class IrMiddleEndPipeline {
       bool narrowProvenWords = false, bool allowPhiThreadDuplication = true,
       IIrLoopCostModel? loopCostModel = null,
       int loopVectorBytes = 0, bool deferPackedRuntime = false,
-      int packedVectorBytes = 0, bool preserveSourceGlobalLayout = false)
+      int packedVectorBytes = 0, bool preserveSourceGlobalLayout = false,
+      bool roundedIeeeLookupTables = false, bool nativeX87LookupTables = false)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -151,7 +152,8 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses, "bitsets", module => BitsetSubstitution.Run(module, preserveSourceGlobalLayout))
-    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen", LookupTableGeneration.Run)
+    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen",
+      module => LookupTableGeneration.Run(module, callCostModel, enableFpLookupTables, roundedIeeeLookupTables, nativeX87LookupTables))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "fpdomain",
       module => FpDomainSpecialization.Run(module, enableFpLookupTables))
     .AddModuleConservativeWhen(includeModulePasses, "lutelim", LookupTableElimination.Run)
@@ -192,7 +194,7 @@ public static class IrMiddleEndPipeline {
       TargetCost? targetCost = null,
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
-      bool packVideoStores = true,
+      bool packVideoStores = true, bool nativeX87LookupTables = false,
       bool legalizeQwords = false) {
     ArgumentNullException.ThrowIfNull(module);
 
@@ -225,7 +227,8 @@ public static class IrMiddleEndPipeline {
           loopVectorBytes: packedVectorBytes,
           deferPackedRuntime: optimizeForSpeed && packedVectorBytes >= 8,
           packedVectorBytes: packedVectorBytes,
-          preserveSourceGlobalLayout: true)
+          preserveSourceGlobalLayout: true,
+          nativeX87LookupTables: nativeX87LookupTables)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);
@@ -342,7 +345,9 @@ public static class IrMiddleEndPipeline {
       bool enableFpLookupTables = false,
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
-      bool portableRuntime = false) {
+      bool portableRuntime = false,
+      bool roundedIeeeLookupTables = false,
+      bool nativeX87LookupTables = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (IrExtendedTypes.Find(module) is not null) {
@@ -353,7 +358,7 @@ public static class IrMiddleEndPipeline {
 
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
-          recoverIntegerArithmetic: recoverIntegerArithmetic)
+          recoverIntegerArithmetic: recoverIntegerArithmetic, roundedIeeeLookupTables: roundedIeeeLookupTables, nativeX87LookupTables: nativeX87LookupTables)
       : Legalize();
 
     if (parallelLoops) {

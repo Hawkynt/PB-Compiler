@@ -5994,6 +5994,7 @@ public sealed partial class InstructionSelector {
        // DS offset, so the pass copies through one compiler-owned block of bytes; it holds no value
        // across the copy, so a single module-wide cell is all it needs.
        || global.Name == ".o0287.printbuf"
+       || global.HasLookupTableInitializer
        // a pooled literal, whose bytes this codegen lays out at the label its own literal pool gives
        // it - see CodeGenerator.ResolveDataCell. Only a global that CARRIES bytes qualifies: the name
        // is the resolver's key and a ".str" with nothing behind it has no pool entry to point at.

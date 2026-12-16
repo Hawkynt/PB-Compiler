@@ -26,7 +26,7 @@ namespace PowerBasic.Compiler.Ir;
 public static class IrUnitFile {
 
   private static ReadOnlySpan<byte> Magic => "PBIRUNIT"u8;
-  private const int Version = 4;
+  private const int Version = 6;
 
   private enum Ref : byte { Instruction, Argument, Global, Function, Int, Float, Null, BlockAddress, FarEntry, Undef, WideInt }
 
@@ -188,6 +188,24 @@ public static class IrUnitFile {
           w.Write(values.Length);
           foreach (var value in values)
             w.Write(value);
+        }
+        if (!global.HasValidIntegerInitializer)
+          throw new InvalidDataException($"global '{global.Name}' has an invalid integer initializer");
+        w.Write(global.IntegerValues is not null);
+        if (global.IntegerValues is { } integers) {
+          w.Write(integers.Length);
+          foreach (var integer in integers)
+            w.Write(integer);
+        }
+        if (!global.HasValidExtendedInitializer)
+          throw new InvalidDataException($"global '{global.Name}' has an invalid extended initializer");
+        w.Write(global.ExtendedValues is not null);
+        if (global.ExtendedValues is { } extended) {
+          w.Write(extended.Length);
+          foreach (var value in extended) {
+            w.Write(value.SignExponent);
+            w.Write(value.Significand);
+          }
         }
       }
 
@@ -428,8 +446,34 @@ public static class IrUnitFile {
           for (var j = 0; j < values.Length; ++j)
             values[j] = r.ReadDouble();
         }
+        long[]? integers = null;
+        if (version >= 5 && r.ReadBoolean()) {
+          var length = r.ReadInt32();
+          if (length <= 0 || length != count || !type.IsInteger || type.Bits is not (8 or 16 or 32 or 64)
+              || zero || bytes is not null || values is not null
+              || (long)length * sizeof(long) > r.BaseStream.Length - r.BaseStream.Position)
+            throw new InvalidDataException($"global '{globalName}' has an invalid integer initializer");
+          integers = new long[length];
+          for (var j = 0; j < length; ++j)
+            integers[j] = r.ReadInt64();
+        }
+        IrFloat80[]? extended = null;
+        if (version >= 6 && r.ReadBoolean()) {
+          var length = r.ReadInt32();
+          if (length <= 0 || length != count || !type.Equals(IrType.F80)
+              || zero || bytes is not null || values is not null || integers is not null
+              || (long)length * 10 > r.BaseStream.Length - r.BaseStream.Position)
+            throw new InvalidDataException($"global '{globalName}' has an invalid extended initializer");
+          extended = new IrFloat80[length];
+          for (var j = 0; j < length; ++j) {
+            extended[j] = new IrFloat80(r.ReadUInt16(), r.ReadUInt64());
+            if (!extended[j].IsCanonical)
+              throw new InvalidDataException($"global '{globalName}' has a noncanonical extended initializer");
+          }
+        }
         this._globals.Add(module.AddGlobal(new IrGlobalVariable(globalName, type) {
-          IsZeroInitialized = zero, Count = count, Bytes = bytes, FloatingValues = values,
+          IsZeroInitialized = zero, Count = count, Bytes = bytes, FloatingValues = values, IntegerValues = integers,
+          ExtendedValues = extended,
         }));
       }
 
