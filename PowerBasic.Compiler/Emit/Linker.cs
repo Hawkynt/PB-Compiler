@@ -137,17 +137,21 @@ public sealed class Linker {
     // changes code offsets but never symbol names/signatures/imports, so selection above remains valid;
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
     var weightedFallThrough = new List<PostLinkFallThroughStatistics>();
+    // Only O0389 consumes measured cross-procedure call edges; the O0276 family sees local CFG edges.
+    var localProfile = this._postLinkProfile?.WithLocalEdgesOnly();
     if (this._clusterFunctions || this._postLinkProfile is not null) {
       List<PbuFile> LayOut(IReadOnlyList<PbuFile> units, bool allowSplit) {
         weightedFallThrough.Clear();
         var laidOut = new List<PbuFile>(units.Count);
         foreach (var unit in units) {
           var placed = this._clusterFunctions ? PostLinkLayoutRewriter.ClusterFunctions(unit, this._callProfile) : unit;
-          if (this._postLinkProfile is { } profile) {
+          if (localProfile is { } profile) {
             var layouts = PostLinkLayoutPlanner.Plan(placed, profile, out var statistics);
             weightedFallThrough.AddRange(statistics);
             placed = PostLinkLayoutRewriter.RewriteProfiled(placed, profile, layouts, allowSplit);
             placed = PostLinkLayoutRewriter.RewriteFunctions(placed, profile);
+            // O0389 chains measured intra-unit direct calls into cross-procedure hot traces.
+            placed = CrossFunctionHotTraceLayout.Rewrite(placed, this._postLinkProfile!, planLocal: false);
             // O0386 then interleaves hot caller/callee paths inside contiguous procedure runs.
             placed = PostLinkLayoutRewriter.RewriteCallPaths(placed, profile);
             // O0387 places observed return continuations after their callee exits.
@@ -164,9 +168,9 @@ public sealed class Linker {
       if (rewritten.Sum(unit => ((unit.Code.Length + 1L) & ~1L) + ((unit.Data.Length + 1L) & ~1L)) > 0x10000)
         rewritten = LayOut(participating, false);
       // O0375 keeps the planned layout unless the original or a packed one touches fewer pages.
-      if (this._postLinkProfile is { } workingSetProfile)
+      if (localProfile is { } workingSetProfile)
         rewritten = PostLinkWorkingSet.Minimize(participating, workingSetProfile, rewritten);
-      if (this._postLinkProfile is { } interproceduralProfile) {
+      if (localProfile is { } interproceduralProfile) {
         var interprocedural = rewritten
           .Select(unit => PostLinkLayoutRewriter.RewriteInterprocedural(unit, interproceduralProfile)).ToList();
         // A new jump can grow a unit even when its hot working set shrinks. Keep
@@ -174,12 +178,12 @@ public sealed class Linker {
         if (FitsSingleSegment(interprocedural))
           rewritten = interprocedural;
       }
-      if (this._postLinkProfile is { } steadyProfile)
+      if (localProfile is { } steadyProfile)
         rewritten = SteadyStateCodeClustering.Rewrite(rewritten, steadyProfile);
-      if (this.PostLinkPageModel is { } pageModel && this._postLinkProfile is { } pageProfile)
+      if (this.PostLinkPageModel is { } pageModel && localProfile is { } pageProfile)
         HotPagePacking.Run(rewritten, pageProfile, pageModel);
       // O0377 pads hot entries last, once every clustering decision is final.
-      if (this._instructionCacheTarget is { } target && this._postLinkProfile is { } cacheProfile)
+      if (this._instructionCacheTarget is { } target && localProfile is { } cacheProfile)
         rewritten = InstructionCachePlacement.Apply(rewritten, cacheProfile, target);
       participating = rewritten;
       bySensitive.Clear();

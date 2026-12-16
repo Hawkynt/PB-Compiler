@@ -42,7 +42,21 @@ public enum PostLinkPhase {
 public sealed class PostLinkProfile {
 
   private readonly Dictionary<PostLinkBlockId, ulong> _blocks = [];
-  private readonly Dictionary<PostLinkEdgeId, ulong> _edges = [];
+  private Dictionary<PostLinkEdgeId, ulong> _edges = [];
+
+  /// <summary>
+  /// A read-only view for intraprocedural passes: identical except that measured cross-procedure
+  /// (O0389 direct-call) edges are omitted. Returns this profile when it has none.
+  /// </summary>
+  internal PostLinkProfile WithLocalEdgesOnly() {
+    if (this._edges.Keys.All(edge => string.Equals(edge.Source.Function, edge.Target.Function, StringComparison.Ordinal)))
+      return this;
+    var view = (PostLinkProfile)this.MemberwiseClone();
+    view._edges = this._edges
+      .Where(item => string.Equals(item.Key.Source.Function, item.Key.Target.Function, StringComparison.Ordinal))
+      .ToDictionary(item => item.Key, item => item.Value);
+    return view;
+  }
   private readonly Dictionary<string, PostLinkPhaseWindow> _phases = new(StringComparer.Ordinal);
 
   internal IEnumerable<PostLinkPhaseWindow> Phases => this._phases.Values;
@@ -370,11 +384,15 @@ public static class PostLinkLayoutPlanner {
           throw new LinkException($"stale post-link profile edge {edge.Source} -> {edge.Target}");
         totalWeight += count;
         // A preserved dispatch still transfers control explicitly even if its target is adjacent.
+        // An O0389 call successor is not a terminal target but rewards adjacency alone.
         if (count != 0 && (source.Control == PbuFragmentControlKind.Unconditional
               && source.PrimaryTargetBlockId == edge.Target.BlockId
             || source.Control == PbuFragmentControlKind.Conditional
               && (source.PrimaryTargetBlockId == edge.Target.BlockId
-                || source.SecondaryTargetBlockId == edge.Target.BlockId)))
+                || source.SecondaryTargetBlockId == edge.Target.BlockId)
+            || source.Control != PbuFragmentControlKind.Preserve
+              && source.PrimaryTargetBlockId != edge.Target.BlockId
+              && source.SecondaryTargetBlockId != edge.Target.BlockId))
           weights[(edge.Source.BlockId, edge.Target.BlockId)] = count;
       }
       if (PhaseAwareLayout.TryPlan(function.Key, fragments, byId, profile.Phases, out var phaseOrder)) {
@@ -811,7 +829,7 @@ public static partial class PostLinkLayoutRewriter {
   }
 
   /// <summary>True once O0366 has moved cold blocks away, so procedures no longer occupy disjoint ranges.</summary>
-  private static bool HasSplitFunctions(PbuFile source) {
+  internal static bool HasSplitFunctions(PbuFile source) {
     foreach (var function in source.Fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
       var ordered = function.OrderBy(fragment => fragment.Offset).ToArray();
       for (var index = 1; index < ordered.Length; ++index)
