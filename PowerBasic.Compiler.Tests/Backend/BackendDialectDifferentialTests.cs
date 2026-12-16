@@ -202,6 +202,35 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenDistinctArrayStorage_WhenOptimizedOrFaithful_ThenOutputIsIdentical(Dialect dialect) {
+    const string source = """
+      10 DIM A%(3), B%(3)
+      20 A%(1) = 7
+      30 B%(1) = 9
+      40 PRINT A%(1); B%(1)
+      50 END
+      """;
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var result = Cpu8086.Run(image);
+      Assert.That(result.ExitCode, Is.Zero);
+      return result.Output;
+    }
+
+    var faithful = Run(false);
+    var optimized = Run(true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful));
+      Assert.That(string.Join(" ", faithful.Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)),
+        Is.EqualTo("7 9"));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenAffineInductionVariables_ThenBothOptimizerModesPrintIdenticalOutput(Dialect dialect) {
     const string source = """
       10 J% = 7
