@@ -26,9 +26,9 @@ public sealed class DisplayStateEliminationTests {
     .SelectMany(function => function.Blocks).SelectMany(block => block.Instructions)
     .OfType<IrCall>().Count(call => call.Callee is IrFunction function && function.Name == name);
 
-  private static Cpu8086 Execute(string source, bool optimize) {
-    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
-    var model = Binder.Bind(unit, Dialect.Pb36);
+  private static Cpu8086 Execute(string source, bool optimize, Dialect dialect = Dialect.Pb36) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+    var model = Binder.Bind(unit, dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = optimize };
     var image = generator.EmitExecutable();
@@ -49,6 +49,107 @@ public sealed class DisplayStateEliminationTests {
       Assert.That(CountCalls(module, "rt_locate"), Is.EqualTo(locates));
       Assert.That(CountCalls(module, "rt_screen_mode"), Is.EqualTo(modes));
       Assert.That(CountCalls(module, "rt_pset"), Is.EqualTo(pixels));
+    });
+  }
+
+  [TestCase("SCREEN 13:COLOR 6:COLOR 6:COLOR 6", 1)]
+  [TestCase("SCREEN 13:COLOR 6:COLOR 7", 2)]
+  [TestCase("SCREEN 13:COLOR 6:PSET (1,1):COLOR 6", 2)]
+  [TestCase("SCREEN 13:COLOR 6:SCREEN 12:COLOR 6", 2)]
+  [TestCase("SCREEN 13:COLOR 6:CLS:COLOR 6", 2)]
+  [TestCase("SCREEN 13:COLOR 6:LOCATE 3,2:COLOR 6", 2)]
+  [TestCase("SCREEN 13:COLOR 6:PRINT \"seen\":COLOR 6", 2)]
+  public void Optimize_GivenForegroundRequests_ThenOnlyRedundantRequestsDisappear(string source, int calls) {
+    Assert.That(CountCalls(Optimize(source + "\nEND"), "rt_color_foreground"), Is.EqualTo(calls));
+  }
+
+  [TestCase("pure")]
+  [TestCase("call")]
+  [TestCase("dynamic")]
+  [TestCase("block")]
+  [TestCase("divide")]
+  [TestCase("handler")]
+  [TestCase("asm")]
+  public void Run_GivenRepeatedForeground_ThenKeepsFirstAndRespectsBarriers(string barrier) {
+    var argument = new IrArgument(IrType.I16, 0);
+    var function = new IrFunction("test", IrType.Void, [argument]) {
+      HasErrorHandler = barrier == "handler", HasInlineAsm = barrier == "asm"
+    };
+    var color = new IrFunction("rt_color_foreground", IrType.Void, [new IrArgument(IrType.I16, 0)]);
+    var block = function.CreateBlock("entry");
+    var value = new IrConstantInt(IrType.I16, 6);
+    var first = block.Append(new IrCall(IrType.Void, color, [value]));
+    switch (barrier) {
+      case "pure":
+        block.Append(new IrBinary(IrBinaryOp.Add, value, value));
+        break;
+      case "call":
+        block.Append(new IrCall(IrType.Void, new IrFunction("unknown", IrType.Void), []));
+        break;
+      case "dynamic":
+        block.Append(new IrCall(IrType.Void, color, [argument]));
+        break;
+      case "block":
+        var next = function.CreateBlock("next");
+        block.Append(new IrBr(next));
+        block = next;
+        break;
+      case "divide":
+        block.Append(new IrBinary(IrBinaryOp.SDiv, value, argument));
+        break;
+    }
+    var second = block.Append(new IrCall(IrType.Void, color, [value]));
+    block.Append(new IrRet());
+
+    Assert.Multiple(() => {
+      Assert.That(ConsoleSetterCoalescing.Run(function), Is.EqualTo(barrier == "pure" ? 1 : 0));
+      Assert.That(first.Parent, Is.Not.Null);
+      Assert.That(second.Parent is null, Is.EqualTo(barrier == "pure"));
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  [TestCaseSource(nameof(_dialects))]
+  public void Execute_GivenPortableRepeatedSetters_ThenBothOptimizerModesAgree(Dialect dialect) {
+    const string source = """
+      10 SCREEN 0
+      20 COLOR 6:COLOR 6
+      40 CLS
+      50 LOCATE 3,2:LOCATE 5,6
+      70 PRINT "position";
+      80 END
+      """;
+    var plain = Execute(source, false, dialect);
+    var optimized = Execute(source, true, dialect);
+    Assert.Multiple(() => {
+      Assert.That(optimized.Output, Is.EqualTo(plain.Output));
+      Assert.That(optimized.Screen, Is.EqualTo(plain.Screen));
+      Assert.That(optimized.Cursor, Is.EqualTo(plain.Cursor));
+    });
+  }
+
+  private static readonly Dialect[] _dialects = Enum.GetValues<Dialect>();
+
+  [Test]
+  public void Execute_GivenRepeatedGraphicsForeground_ThenDrawingUsesTheSameColor() {
+    const string source = """
+      SCREEN 13
+      COLOR 6
+      COLOR 6
+      PSET (1,1)
+      COLOR 7
+      COLOR 7
+      PSET (2,2)
+      PRINT POINT(1,1);POINT(2,2)
+      END
+      """;
+    var plain = Execute(source, false);
+    var optimized = Execute(source, true);
+    Assert.Multiple(() => {
+      Assert.That(plain.Output.Trim(), Is.EqualTo("6  7"));
+      Assert.That(optimized.Output, Is.EqualTo(plain.Output));
+      Assert.That(optimized.Screen, Is.EqualTo(plain.Screen));
+      Assert.That(optimized.Cursor, Is.EqualTo(plain.Cursor));
     });
   }
 
