@@ -39,12 +39,12 @@ public readonly record struct ValueRange(long Lo, long Hi) {
   /// truth.
   /// </summary>
   public static ValueRange OfType(IrType type) {
-    if (!type.IsInteger || type.Bits >= 64)
+    if (!type.IsInteger || type.Bits is <= 0 or >= 64)
       return Top;
     if (type.Bits == 1)
       return new(0, 1);
-    var span = 1L << type.Bits;
-    return type.Signed ? new(-(span / 2), span / 2 - 1) : new(0, span - 1);
+    var half = 1L << (type.Bits - 1);
+    return type.Signed ? new(-half, half - 1) : new(0, (long)((1UL << type.Bits) - 1));
   }
 
   /// <summary>The convex hull - the lattice join. Bottom is absorbed, so an unvisited edge costs nothing.</summary>
@@ -178,7 +178,7 @@ public readonly record struct ValueRange(long Lo, long Hi) {
   public ValueRange Fit(IrType type) {
     if (this.IsEmpty) return Bottom;
     var whole = OfType(type);
-    return this.Lo >= whole.Lo && this.Hi <= whole.Hi ? this : whole;
+    return this.Lo >= whole.Lo && this.Hi <= whole.Hi && (!type.IsUnsigned || this.Lo >= 0) ? this : whole;
   }
 
   /// <summary>
