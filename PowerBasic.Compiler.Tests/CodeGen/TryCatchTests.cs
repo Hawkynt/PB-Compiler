@@ -322,6 +322,91 @@ public sealed class TryCatchTests {
     Assert.That(Run(source), Is.EqualTo("outerbody\ninnercatch 9\ninnerfin\nouterresume\nouterfin\nafter\n"));
   }
 
+  [TestCase(0, " 1\n 2\n 4\n 5\n 6\n 8\n")]
+  [TestCase(1, " 1\n 2\n 3\n 4\n 5\n 6\n 8\n")]
+  [TestCase(2, " 1\n 2\n 4\n 5\n 7\n 8\n")]
+  [TestCase(3, " 1\n 2\n 3\n 7\n 8\n")]
+  public void Execute_GivenNestedYieldingTry_WhenResumed_ThenNearestHandlerAndFinallyRun(int mode, string expected) {
+    var source = $"""
+      FUNCTION Gen(BYVAL mode%) AS INTEGER
+        TRY
+          YIELD 1
+          TRY
+            YIELD 2
+            IF mode% = 1 OR mode% = 3 THEN ERROR 5
+          CATCH
+            YIELD 3
+            IF mode% = 3 THEN ERROR 7
+          FINALLY
+            YIELD 4
+          END TRY
+          YIELD 5
+          IF mode% = 2 THEN ERROR 9
+          YIELD 6
+        CATCH
+          YIELD 7
+        END TRY
+        YIELD 8
+      END FUNCTION
+      FOR EACH v% IN Gen({{mode}})
+        PRINT v%
+      NEXT
+      """;
+    Assert.That(Run(source), Is.EqualTo(expected));
+  }
+
+  [Test]
+  public void Execute_GivenNestedYieldingFinallyOnly_WhenFaults_ThenReraisesToOuterHandler() {
+    const string source = """
+      FUNCTION Gen() AS INTEGER
+        TRY
+          TRY
+            YIELD 1
+            ERROR 9
+          FINALLY
+            YIELD 2
+          END TRY
+          YIELD 99
+        CATCH
+          YIELD ERR
+        END TRY
+      END FUNCTION
+      FOR EACH v% IN Gen()
+        PRINT v%
+      NEXT
+      """;
+    Assert.That(Run(source), Is.EqualTo(" 1\n 2\n 9\n"));
+  }
+
+  [Test]
+  public void Execute_GivenNestedGeneratorSuspended_WhenConsumerFaults_ThenConsumerHandlerRuns() {
+    const string source = """
+      FUNCTION Gen() AS INTEGER
+        TRY
+          TRY
+            YIELD 1
+            YIELD 2
+          CATCH
+            YIELD 98
+          END TRY
+        CATCH
+          YIELD 99
+        END TRY
+      END FUNCTION
+      DIM e AS Gen
+      e = Gen()
+      WHILE e.MoveNext
+        PRINT e.Current
+        TRY
+          ERROR 5
+        CATCH
+          PRINT "consumer"; ERR
+        END TRY
+      WEND
+      """;
+    Assert.That(Run(source), Is.EqualTo(" 1\nconsumer 5\n 2\nconsumer 5\n"));
+  }
+
   [Test]
   public void Execute_GivenFinallyHandlingItsOwnError_WhenBodyFaults_ThenOriginalErrReRaised() {
     // the FINALLY body catches an unrelated error (overwriting the runtime error cell); the
