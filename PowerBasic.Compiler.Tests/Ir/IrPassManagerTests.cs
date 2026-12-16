@@ -206,7 +206,8 @@ public sealed class IrPassManagerTests {
       "ownership-elision", "fpsimplify", "reassociate", "fpfast", "eqsat", "verified-arith",
       "polynomial", "demote", "loopfusion", "ivsimplify", "phicong", "gvn", "memopt", "dse", "load-store-motion",
       "interchange", "licm", "reciprocal-reuse", "unswitch", "loopversion", "dce",
-      "allocsink", "closed-form", "deadloop", "ifconv", "simplifycfg", "tailrec", "console-setters", "switchform",
+      "allocsink", "closed-form", "deadloop", "spec-load-hoist", "ifconv", "simplifycfg",
+      "tailrec", "console-setters", "switchform",
     };
 
     Assert.Multiple(() => {
@@ -238,6 +239,8 @@ public sealed class IrPassManagerTests {
         Is.EqualTo(IrMiddleEndPhase.MemoryOptimization));
       Assert.That(functionPlan.Single(pass => pass.Name == "licm").Phase,
         Is.EqualTo(IrMiddleEndPhase.LoopOptimization));
+      Assert.That(functionPlan.Single(pass => pass.Name == "spec-load-hoist").Phase,
+        Is.EqualTo(IrMiddleEndPhase.LateScalarCleanup));
       Assert.That(functionPlan.Single(pass => pass.Name == "switchform").Phase,
         Is.EqualTo(IrMiddleEndPhase.LateScalarCleanup));
     });
