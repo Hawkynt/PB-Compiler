@@ -3,12 +3,15 @@ using PowerBasic.Compiler.Ir.Analysis;
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// Folds what an operand's known bits settle (O0222, O0223, the bit half of O0218): a comparison
-/// with a constant that a known bit contradicts, an AND whose mask selects only known-zero bits
-/// (<c>(n * 4) AND 3</c> is 0) or every bit that could be one (<c>(n AND 7) AND 15</c> is
-/// <c>n AND 7</c>), and a signed remainder by a power of two of a value whose sign bit is known clear,
-/// which is the AND it equals there. The facts come from the reduced product in <see cref="IrValueFacts"/>;
-/// general comparison folding is <see cref="RangeCheckElim"/>'s.
+/// Folds comparisons contradicted by known bits and integer identities proven by known bits or
+/// ranges (O0222, O0223, the bit half of O0218): a comparison with a constant that a known bit
+/// contradicts, an AND whose mask selects only known bits (<c>(n * 4) AND 3</c> is 0) or every bit
+/// that could be one (<c>(n AND 7) AND 15</c> is <c>n AND 7</c>), AND/OR/XOR whose other operand is
+/// neutral by its known bits, and a remainder whose dividend already lies below its divisor. A
+/// non-negative signed remainder by a power of two also becomes an AND when it cannot be removed
+/// outright. The facts come from the reduced product in <see cref="IrValueFacts"/>; general comparison
+/// folding is <see cref="RangeCheckElim"/>'s. Operand evaluation remains explicit in SSA;
+/// <see cref="Dce"/> alone decides which unused producers may be discarded.
 /// </summary>
 public static class KnownBitsSimplify {
 
@@ -31,12 +34,19 @@ public static class KnownBitsSimplify {
       IrValue? replacement = instruction switch {
         IrCast cast => CollapseExtension(cast, facts, block),
         IrCmp compare => DecideCompare(compare, facts, block),
-        IrBinary { Op: IrBinaryOp.And } and => SimplifyAnd(and, facts, block),
-        IrBinary { Op: IrBinaryOp.SRem } rem => SignClearRemainder(rem, facts, block),
+        IrBinary { Op: IrBinaryOp.And } and => SimplifyAnd(and, facts, block) ?? SimplifyBitwise(and, facts, block),
+        IrBinary { Op: IrBinaryOp.Or or IrBinaryOp.Xor } binary => SimplifyBitwise(binary, facts, block),
+        IrBinary { Op: IrBinaryOp.SRem or IrBinaryOp.URem } rem
+          => RemainderIdentity(rem, facts, block)
+            ?? (rem.Op == IrBinaryOp.SRem ? SignClearRemainder(rem, facts, block) : null),
         _ => null,
       };
-      if (replacement is not null)
-        replacements.Add(instruction, replacement);
+      if (replacement is null)
+        continue;
+      // A surviving operand may differ from the result in signedness only; keep the result type.
+      if (replacement.Type != instruction.Type)
+        replacement = new IrCast(IrCastOp.BitCast, replacement, instruction.Type);
+      replacements.Add(instruction, replacement);
     }
 
     // Query a stable SSA snapshot. Insert new definitions at their own anchors before resolving
@@ -88,7 +98,7 @@ public static class KnownBitsSimplify {
     return contradicted ? IrBuilder.ConstBool(compare.Pred == IrCmpPred.Ne) : null;
   }
 
-  /// <summary><c>x AND M</c>: 0 when M selects only known-zero bits of x, x when M keeps every bit x could have set.</summary>
+  /// <summary><c>x AND M</c>: constant when M selects only known bits of x, x when M keeps every bit x could have set.</summary>
   private static IrValue? SimplifyAnd(IrBinary and, IrValueFacts facts, IrBasicBlock block) {
     var (value, mask) = and.Rhs is IrConstantInt m ? (and.Lhs, m)
       : and.Lhs is IrConstantInt n ? (and.Rhs, n) : (null, null);
@@ -107,17 +117,68 @@ public static class KnownBitsSimplify {
     return (possiblyOne & ~selected) == 0 ? value : null;
   }
 
+  /// <summary>Bitwise identities need only independent facts about the two SSA operands.</summary>
+  private static IrValue? SimplifyBitwise(IrBinary binary, IrValueFacts facts, IrBasicBlock block) {
+    var left = facts.KnownBitsAt(binary.Lhs, block);
+    var right = facts.KnownBitsAt(binary.Rhs, block);
+    if (left.Width == 0 || left.Width != right.Width)
+      return null;
+
+    var width = Mask(left.Width);
+    // An AND of disjoint possible-one sets is zero, even when neither operand is a literal.
+    if (binary.Op == IrBinaryOp.And && (width & ~left.Zero & ~right.Zero) == 0)
+      return new IrConstantInt(binary.Type, 0);
+    if (IsIdentity(binary.Op, left, right))
+      return binary.Lhs;
+    return IsIdentity(binary.Op, right, left) ? binary.Rhs : null;
+  }
+
+  private static bool IsIdentity(
+      IrBinaryOp op, IrKnownBitsAnalysis.KnownBits value, IrKnownBitsAnalysis.KnownBits other) {
+    var width = Mask(value.Width);
+    return op switch {
+      IrBinaryOp.And => (width & ~value.Zero & ~other.One) == 0,
+      IrBinaryOp.Or => (width & ~other.Zero & ~value.One) == 0,
+      IrBinaryOp.Xor => other.AreZero(width),
+      _ => false,
+    };
+  }
+
+  /// <summary>A remainder is its dividend when every possible dividend lies in [0, divisor).</summary>
+  private static IrValue? RemainderIdentity(IrBinary rem, IrValueFacts facts, IrBasicBlock block) {
+    if (!rem.Type.IsInteger || rem.Type.Bits is <= 1 or > 64)
+      return null;
+
+    // The reduced product already meets each interval with the bounds its known bits imply.
+    var dividend = facts.RangeAt(rem.Lhs, block);
+    var divisor = facts.RangeAt(rem.Rhs, block);
+    if (dividend.IsEmpty || divisor.IsEmpty || dividend.Lo < 0 || divisor.Lo <= dividend.Hi)
+      return null;
+
+    // The opcode, not the operand type, specifies signed interpretation.
+    if (rem.Op == IrBinaryOp.SRem) {
+      var signedMax = (long)Mask(rem.Type.Bits - 1);
+      if (dividend.Hi > signedMax || divisor.Hi > signedMax)
+        return null;
+    }
+    return rem.Lhs;
+  }
+
   /// <summary>
   /// <c>x MOD 2^k</c> with x's sign bit known clear is <c>x AND (2^k - 1)</c>: a signed remainder of a
   /// non-negative dividend is the unsigned one.
   /// </summary>
   private static IrValue? SignClearRemainder(IrBinary rem, IrValueFacts facts, IrBasicBlock block) {
-    if (rem.Rhs is not IrConstantInt { Value: > 0 and var divisor } || (divisor & (divisor - 1)) != 0)
+    if (rem.Rhs is not IrConstantInt constant)
       return null;
     var bits = facts.KnownBitsAt(rem.Lhs, block);
-    if (bits.Width == 0 || (bits.Zero & (1UL << (bits.Width - 1))) == 0)
+    if (bits.Width <= 1 || (bits.Zero & (1UL << (bits.Width - 1))) == 0)
       return null;
-    return new IrBinary(IrBinaryOp.And, rem.Lhs, new IrConstantInt(rem.Type, divisor - 1));
+    // The stored long is a bit pattern, not necessarily a positive value at the IR width.
+    var divisor = constant.ZeroExtended;
+    if (divisor == 0 || divisor > Mask(bits.Width - 1) || (divisor & (divisor - 1)) != 0)
+      return null;
+    return new IrBinary(IrBinaryOp.And, rem.Lhs, new IrConstantInt(rem.Type, (long)(divisor - 1)));
   }
 
   private static ulong Mask(int width) => width switch { <= 0 => 0, >= 64 => ulong.MaxValue, _ => (1UL << width) - 1 };
