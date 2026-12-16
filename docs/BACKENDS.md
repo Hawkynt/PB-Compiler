@@ -2097,3 +2097,45 @@ Beyond widening that subset, the two items that would most change the picture:
   operands. `InstructionSelector.WordSizedRange`, which decides when a 32-bit operand
   may be taken as a word, still computes its own weaker interval and cannot see a loop
   guard or an `IF` refinement; moving it onto the analysis is the remaining step.
+
+### Other 6502 machines (#608)
+
+**Must:** share the 6502 IR, instruction selection, arithmetic, frames and portable runtime;
+select the machine's memory layout, startup/exit and output ABI at the final compilation stage.
+The existing `6502`, `mos6502` and `c64` selections retain their C64 behavior.
+
+| Platform | Required environment | Load / entry | Program and data end (exclusive) | Container |
+|---|---|---|---|---|
+| `vic20` (`vic-20`) | VIC-20, 24 KiB expansion (blocks 1–3) | $1201 / $120D | $7000 | .PRG, BASIC line 10 SYS 4621 |
+| `apple2` (`apple-ii`) | 48 KiB Apple II, DOS 3.3, 40-column monitor | $2000 / $2000 | $7000 | .BIN, DOS 3.3 binary file contents (address and length, little-endian), BRUN |
+| `atari8` (`atari-8bit`, `atari800`) | 48 KiB or more Atari 8-bit, BASIC disabled, DOS with MEMLO below $3000 and screen above $9000 | $3000 / $3000 | $8000 | .XEX, DOS binary load, inclusive segment end and RUNAD at $02E0 |
+
+The 4 KiB recursion stack occupies the following RAM on each machine. VIC-20 uses the
+Commodore KERNAL and must not write the C64 banking port. Apple II uses monitor COUT1 ($FDF0)
+with bit 7 set, CR for newline; Atari uses CIOV ($E456), channel zero (E:), PUT CHARACTER
+($0B) with zero buffer length, and ATASCII $9B for newline. Apple II and Atari use user
+page zero $80–$FF, not the low page zero used by the firmware; they save and restore the
+used range just as Commodore targets do. All targets return with RTS and restore the
+hardware stack. The Apple II monitor and Atari screen editor determine glyph availability.
+IR units and libraries remain machine-independent within the 6502 family.
+
+**Should:** retain the existing KERNAL services on VIC-20 where the ROM ABI is shared.
+**Could:** native Apple II and Atari keyboard, clock, cursor and disk APIs.
+**Won't in this change:** unexpanded VIC-20, other RAM configurations or arbitrary DOS
+memory maps. Apple II and Atari must decline unsupported machine services rather than call
+Commodore ROM entry points.
+
+Given a program that prints text and computes a number, when compiled for each machine,
+then its container carries the prescribed load and entry addresses, the code uses that
+machine's character output, and it returns without disturbing the caller's zero page or stack.
+Given a program exceeding the available memory, when compiled, then the compiler diagnoses
+the limit rather than emitting an overlapping image. Given an unsupported machine service,
+when compiled for Apple II or Atari, then a diagnostic identifies the service.
+
+References (format and ABI facts, independently implemented; no external source code copied):
+[VIC-20 memory map](https://www.retroisle.com/commodore/vic20/Technical/Firmware/VIC_MemoryMap.php),
+[Apple II binary format](https://8bitworkshop.com/docs/platforms/apple2/index.html),
+[Apple II monitor entry points](https://fileformats.org/code/program/apple2/machine-code/),
+[Mapping the Atari](https://www.atarimagazines.com/v8n5/MappingAtari.php),
+[Atari CIO](https://atari8.com/news/cio-iocb-explained),
+[Atari binary load format](https://slackware.uk/~urchlay/repos/bw-atari8-tools/tree/xex.rst?id=3f7e4450e61fb9d62b3c12baa5ffb9b7c1e1604d).
