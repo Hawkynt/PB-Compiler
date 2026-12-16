@@ -42,7 +42,7 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.ES);
     asm.Mov(Reg.DS, Reg.DX);
     asm.Mov(Reg.ES, Reg.BX);
-    this.EmitRepMovsbWidened(asm);
+    this.EmitRepMovsbWidened(asm, allowWordCopy: true);
     asm.Pop(Reg.ES);
     asm.Pop(Reg.DS);
     asm.Ret();

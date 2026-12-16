@@ -682,6 +682,8 @@ public sealed partial class TextAssembler(Assembler target) {
 
         case "MOV": this.BinaryMov(); return;
         case "XCHG": this.BinaryXchg(); return;
+        case "XADD": this.BinaryExchange486(this._asm.Xadd, this._asm.Xadd); return;
+        case "CMPXCHG": this.BinaryExchange486(this._asm.Cmpxchg, this._asm.Cmpxchg); return;
         case "LEA": this.BinaryRegMem(this._asm.Lea); return;
         case "LDS": this.BinaryRegMem(this._asm.Lds); return;
         case "LES": this.BinaryRegMem(this._asm.Les); return;
@@ -813,6 +815,17 @@ public sealed partial class TextAssembler(Assembler target) {
         case (RegisterOperand a, MemoryOperand b): this._asm.Xchg(a.Register, SizedLike(b.Memory, a.Register)); return;
         case (MemoryOperand a, RegisterOperand b): this._asm.Xchg(SizedLike(a.Memory, b.Register), b.Register); return;
         default: throw new AsmSyntaxException("Invalid XCHG operand combination.");
+      }
+    }
+
+    private void BinaryExchange486(Action<Reg, Reg> rr, Action<Mem, Reg> mr) {
+      var (first, second) = this.TwoOperands();
+      if (second is not RegisterOperand source)
+        throw new AsmSyntaxException("XADD/CMPXCHG require a register source.");
+      switch (first) {
+        case RegisterOperand destination: rr(destination.Register, source.Register); return;
+        case MemoryOperand destination: mr(destination.Memory, source.Register); return;
+        default: throw new AsmSyntaxException("XADD/CMPXCHG require a register or memory destination.");
       }
     }
 

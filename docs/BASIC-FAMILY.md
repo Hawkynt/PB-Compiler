@@ -157,6 +157,25 @@ DOS lines that turn `C:\T.BAS` into `C:\T.EXE`; the oracle toolchain is
 mounted as `D:`). AUTOTYPE lines inside the template drive IDE-only
 compilers without any host-side keystroke tooling.
 
+A program that needs more than the default lane adds a sidecar `<NAME>.diff`
+next to its `<NAME>.BAS` instead of editing the harness:
+
+```
+# both optimizer modes, raw RESULT.TXT bytes, every dialect battery except GW
+modes: off on
+compare: bytes
+batteries: all !gw
+```
+
+`modes` takes `default` (no switch), `off` (`--no-optimize`), `on`
+(`--optimize`) and `speed` (`--optimize -OZF`); each mode is its own lane,
+reported as `<NAME>.<mode>`, against the same oracle output. `batteries` is for
+root `tests/diff/*.BAS` programs, which always run in pb35 and pb36; a named
+dialect without a `tests/diff/<dialect>/` directory runs once its oracle is
+staged. In interpreter batteries a final `<n> END` runs as `<n> SYSTEM`, so one
+source serves compilers and interpreters. `scripts/lib/diff-sidecar.sh` is the
+reference; `scripts/tests/diff-sidecar-test.sh` exercises it without DOSBox.
+
 ## Oracle-verified TB 1.1 semantics (implemented as `--dialect tb11`)
 
 Everything below was probed against the genuine TB.EXE 1.1 and is replicated
