@@ -964,6 +964,9 @@ public sealed partial class InstructionSelector {
       return this.Decline($"binary: {bin.Op}");   // 16-bit unsigned divide / remainder
     if (IsQuad(bin.Type))
       return this.TrySelectUnsignedLongMulHigh(bin) || this.SelectQwordBinary(bin, opcode);
+    if (opcode == MOpcode.Sub && bin.Lhs is IrConstantInt { IsZero: true }
+        && bin.Type.IsInteger && bin.Type.Bits is 8 or 16)
+      return this.TryOperand(bin.Rhs, out var operand) && this.EmitNativeNegation(bin, operand);
     if (IsWide(bin.Type))
       return this.SelectWideBinary(bin, opcode, block);
     if (opcode == MOpcode.Imul && this.TryDecomposeConstantMultiply(bin))
@@ -1590,6 +1593,21 @@ public sealed partial class InstructionSelector {
       this.Add(MOpcode.Shl, register, new MOperand.Immediate(1));
   }
 
+  /// <summary>Copies the source before negation so its other SSA users still see the original value.</summary>
+  private bool EmitNativeNegation(IrBinary bin, MOperand source) {
+    var register = this.FreshVreg(bin.Type);
+    this._vregs[bin] = register;
+    var destination = new MOperand.Register(register);
+    this.Add(MOpcode.Mov, destination, source);
+    this.EmitNegation(destination);
+    return true;
+  }
+
+  private void EmitNegation(MOperand.Register destination)
+    => this._current.Instructions.Add(new MInstr(MOpcode.Neg, [destination],
+      new MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
+        ReadsMemory: false, WritesMemory: false)));
+
   /// <summary>
   /// Appends a two-address instruction of the decomposition chain. A MOV only writes its destination;
   /// every other opcode here reads it as well, which is what the two-address form means.
@@ -1610,6 +1628,21 @@ public sealed partial class InstructionSelector {
   /// divide and the shifts need a runtime helper or a CL count and are declined.
   /// </summary>
   private bool SelectWideBinary(IrBinary bin, MOpcode opcode, MBlock block) {
+    if (opcode == MOpcode.Sub && bin.Lhs is IrConstantInt { IsZero: true }) {
+      if (this.TryNativeDwordOperand(bin.Rhs, out var native))
+        return this.EmitNativeNegation(bin, native);
+      if (!this.TryOperandPair(bin.Rhs, out var sourceLo, out var sourceHi))
+        return false;
+
+      // NEG sets carry exactly when the low word is nonzero: that is the borrow into the high word.
+      var (low, highWord) = this.FreshPair(bin);
+      this.Add(MOpcode.Mov, low, sourceLo);
+      this.Add(MOpcode.Mov, highWord, new MOperand.Immediate(0));
+      this.EmitNegation(low);
+      this._current.Instructions.Add(new MInstr(MOpcode.Sbb, [highWord, sourceHi],
+        PairEffect(sourceHi, readsFlags: true, writesFlags: true)));
+      return true;
+    }
     if (this.UsesNativeDwordRegisters
         && opcode is MOpcode.Add or MOpcode.Sub or MOpcode.And or MOpcode.Or or MOpcode.Xor
         && this.TryNativeDwordOperand(bin.Lhs, out var nativeLhs)
