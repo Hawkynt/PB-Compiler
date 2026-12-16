@@ -390,6 +390,30 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
     return armInstrBytes <= this.BranchMispredictPenalty;
   }
 
+  /// <summary>
+  /// O0334 static-search break-even. Fetch-bound targets keep small loops instead of expanding
+  /// their code; later targets tolerate more dispatch machinery. Dense and collision-free word
+  /// switches may use the selector's constant-time paths. The thresholds are heuristics, not
+  /// measured timings; the selector still verifies each encoding.
+  /// </summary>
+  internal IrStaticSearchForm ChooseStaticSearch(long[] keys, int count, bool ordered, bool fixedRecord) {
+    if (this.Objective != CostObjective.Speed || count < (this.PrefetchBound ? 8 : 4))
+      return IrStaticSearchForm.Linear;
+    var treeThreshold = this.PrefetchBound ? 12 : 8;
+    if (fixedRecord)
+      return count >= treeThreshold ? IrStaticSearchForm.Binary : IrStaticSearchForm.Linear;
+
+    // The native word selector normalizes case patterns to signed words before pricing the span.
+    var patterns = keys.Select(value => (long)unchecked((short)value)).ToArray();
+    var span = patterns.Max() - patterns.Min() + 1;
+    if (IrSwitchQueries.IsDenseDispatch(count, span)
+        || count >= 8 && IrSwitchQueries.FindLowBitPerfectHashWidth(patterns) >= 0)
+      return IrStaticSearchForm.Switch;
+    if (count < treeThreshold)
+      return IrStaticSearchForm.Linear;
+    return ordered ? IrStaticSearchForm.Binary : IrStaticSearchForm.Switch;
+  }
+
   /// <summary>The largest constant trip count a tiny FOR loop is worth *fully* unrolling (O7/O0129). A
   /// fetch-bound early part (≤386) keeps the conservative four copies - more instruction bytes throttle the
   /// prefetch queue that is its bottleneck; a 486 or later, with a real instruction cache, tolerates a wider

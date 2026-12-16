@@ -30,7 +30,8 @@ public static class IrMiddleEndPipeline {
       IIrLoopCostModel? loopCostModel = null,
       int loopVectorBytes = 0, bool deferPackedRuntime = false,
       int packedVectorBytes = 0, bool preserveSourceGlobalLayout = false,
-      bool roundedIeeeLookupTables = false, bool nativeX87LookupTables = false)
+      bool roundedIeeeLookupTables = false, bool nativeX87LookupTables = false,
+      TargetCost? staticSearchCost = null)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -150,7 +151,8 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-context",
       module => Inliner.Run(module, optimizeForSpeed: true))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
-    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
+    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search",
+      module => StaticSearchRecognition.Run(module, staticSearchCost))
     .AddModuleConservativeWhen(includeModulePasses, "bitsets", module => BitsetSubstitution.Run(module, preserveSourceGlobalLayout))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen",
       module => LookupTableGeneration.Run(module, callCostModel, enableFpLookupTables, roundedIeeeLookupTables, nativeX87LookupTables))
@@ -228,7 +230,8 @@ public static class IrMiddleEndPipeline {
           deferPackedRuntime: optimizeForSpeed && packedVectorBytes >= 8,
           packedVectorBytes: packedVectorBytes,
           preserveSourceGlobalLayout: true,
-          nativeX87LookupTables: nativeX87LookupTables)
+          nativeX87LookupTables: nativeX87LookupTables,
+          staticSearchCost: targetCost)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);
