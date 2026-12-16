@@ -90,6 +90,7 @@ public static partial class X86NativeCompiler {
 
       foreach (var function in defined)
         new FunctionGenerator(this, function).Generate();
+      this.EmitProfileWriter();
 
       // ON ERROR RESUME NEXT arms this as its handler: a fault goes straight on with the next statement
       this._asm.Bind(this._resumeNextStub);
@@ -121,6 +122,7 @@ public static partial class X86NativeCompiler {
 
     /// <summary><c>exit(code)</c>: the code from memory, or zero.</summary>
     private void EmitExit(X86Mem? code) {
+      this.FlushProfile();
       if (machine == X86Machine.Amd64) {
         if (code is { } place)
           this._asm.Mov(X86Width.Dword, X86Reg.Di, place);

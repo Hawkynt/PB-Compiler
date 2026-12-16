@@ -34,7 +34,7 @@ implementing something and rediscovering it.
 **Two more things a reader of the 🟡 list should know, from auditing all 22 on
 2026-08-06.**
 
-*Five have no "Still planned" section at all* — O0061, O0081, O0085, O0108 and
+*Four have no "Still planned" section at all* — O0061, O0081, O0085 and
 O0286 carry their remaining work only in the status line, so skimming for the
 heading makes them look finished.
 
@@ -78,7 +78,7 @@ Conventions used on every page:
 | ✅ | [O0008](O0008-peephole-zero-idiom.md) | Peephole / zero-idiom |
 | ✅ | [O0009](O0009-string-temp-economy.md) | String-temp economy |
 | ✅ | [O0010](O0010-redundant-statement-elimination.md) | Redundant-statement / `DEF SEG` coalescing |
-| 🟡 | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
+| ✅ | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
 | 🟡 | [O0012](O0012-float-demotion.md) | Float demotion |
 | ✅ | [O0013](O0013-promotion-lowering.md) | Promotion lowering |
 | 🟡 | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
@@ -123,7 +123,7 @@ Conventions used on every page:
 | ✅ | [O0053](O0053-ir-inliner.md) | IR: function inlining |
 | ✅ | [O0054](O0054-ir-global-dce.md) | IR: global DCE |
 | ✅ | [O0055](O0055-ir-integer-recovery.md) | IR: integer recovery |
-| 🟡 | [O0056](O0056-reciprocal-division.md) | Reciprocal-multiply division |
+| ✅ | [O0056](O0056-reciprocal-division.md) | Reciprocal-multiply division |
 | ⬜ | [O0057](O0057-storage-narrowing.md) | Storage narrowing |
 | ⬜ | [O0058](O0058-386-register-allocation.md) | 386/486 register allocation |
 | ⬜ | [O0059](O0059-scalar-replacement.md) | Scalar replacement of aggregates |
@@ -175,7 +175,7 @@ Conventions used on every page:
 | ⬜ | [O0105](O0105-hot-cold-splitting.md) | Hot/cold splitting |
 | ⬜ | [O0106](O0106-trace-formation.md) | Trace formation |
 | ⬜ | [O0107](O0107-branch-folding-through-phi.md) | Branch folding through phi |
-| 🟡 | [O0108](O0108-branchless-select.md) | Branchless select / min / max / abs |
+| ✅ | [O0108](O0108-branchless-select.md) | Branchless select / min / max / abs |
 | ⬜ | [O0109](O0109-macro-fusion-placement.md) | Macro-fusion placement |
 | ⬜ | [O0110](O0110-general-induction-variables.md) | General induction variables |
 | ⬜ | [O0111](O0111-redundant-induction-variables.md) | Redundant IV elimination |
@@ -275,7 +275,7 @@ Conventions used on every page:
 | ✅ | [O0200](O0200-trivial-method-inlining.md) | Trivial TYPE method and property inlining |
 | ✅ | [O0201](O0201-inlined-procedure-purge.md) | Fully-inlined procedure purge |
 | ✅ | [O0202](O0202-int16-immediate-folding.md) | 16-bit immediate operand folding |
-| 🟡 | [O0203](O0203-int32-immediate-folding.md) | 32-bit immediate operand folding |
+| ✅ | [O0203](O0203-int32-immediate-folding.md) | 32-bit immediate operand folding |
 | ✅ | [O0204](O0204-inc-dec-idiom.md) | `INC`/`DEC` for ±1 |
 | ✅ | [O0205](O0205-or-self-zero-test.md) | Zero test as `OR reg,reg` |
 | ✅ | [O0206](O0206-memory-incr-in-place.md) | In-place memory `INCR`/`DECR` |
@@ -305,13 +305,13 @@ Conventions used on every page:
 | ✅ | [O0230](O0230-jump-to-next-removal.md) | Jump-to-next removal |
 | ✅ | [O0231](O0231-loop-top-alignment.md) | Hot loop-top alignment |
 | ✅ | [O0232](O0232-procedure-entry-alignment.md) | Procedure entry alignment |
-| 🟡 | [O0233](O0233-hardware-constant-divide.md) | Hardware divide for constant divisors |
+| ✅ | [O0233](O0233-hardware-constant-divide.md) | Hardware divide for constant divisors |
 | ✅ | [O0234](O0234-quad-bitwise-inline.md) | Inline 64-bit bitwise operations |
 | ✅ | [O0235](O0235-shld-shrd-shifts.md) | `SHLD`/`SHRD` 64-bit shifts |
 | ✅ | [O0236](O0236-long-shift-rotate-collapse.md) | 32-bit shift/rotate collapse |
 | ⬜ | [O0237](O0237-movzx-movsx-loads.md) | `MOVZX`/`MOVSX` byte loads |
 | ⬜ | [O0238](O0238-setcc-relationals.md) | `SETcc` relational results |
-| 🟡 | [O0239](O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill |
+| ✅ | [O0239](O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill |
 | ⬜ | [O0240](O0240-stosd-loop-fill.md) | `REP STOSD` constant loop fill |
 | ✅ | [O0241](O0241-dword-string-copy.md) | DWORD-wide string copy |
 | 🟡 | [O0242](O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` |
@@ -394,8 +394,8 @@ Conventions used on every page:
 | ⬜ | [O0294](O0294-string-builder-recognition.md) | String-builder recognition |
 | ⬜ | [O0295](O0295-string-result-buffer-forwarding.md) | String result-buffer forwarding |
 | ⬜ | [O0296](O0296-string-move-instead-of-copy.md) | String move instead of copy |
-| 🟡 | [O0297](O0297-substring-view.md) | Substring as a view |
-| ✅ | [O0298](O0298-string-compare-length-guard.md) | String comparison length guard |
+| ✅ | [O0297](O0297-substring-view.md) | Substring as a view |
+| 🟡 | [O0298](O0298-string-compare-length-guard.md) | String comparison length guard |
 | ✅ | [O0299](O0299-interned-literal-identity.md) | Interned literal identity comparison |
 | ⬜ | [O0300](O0300-ascii-string-specialization.md) | ASCII string specialization |
 | ⬜ | [O0301](O0301-encoding-conversion-elimination.md) | Encoding-conversion elimination |
