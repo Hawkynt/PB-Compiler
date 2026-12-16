@@ -1,0 +1,90 @@
+using PowerBasic.Compiler.Cli;
+using PowerBasic.Compiler.Tests.Exec;
+
+namespace PowerBasic.Compiler.Tests.Backend;
+
+[TestFixture]
+public sealed class Mos6502MachineTests {
+  private string _work = null!;
+
+  [SetUp]
+  public void CreateWorkDirectory() => this._work = Directory.CreateTempSubdirectory("pbc-machines-").FullName;
+
+  [TearDown]
+  public void DeleteWorkDirectory() => Directory.Delete(this._work, recursive: true);
+
+  [TestCase("vic20", ".PRG", 0x1201, 0x120D, 14)]
+  [TestCase("apple2", ".BIN", 0x2000, 0x2000, 4)]
+  [TestCase("atari8", ".XEX", 0x3000, 0x3000, 6)]
+  public void Build_GivenTextAndArithmetic_ThenTheMachineContainerRunsIt(
+      string platform, string extension, int load, int entry, int header) {
+    var path = Path.Combine(this._work, "PROG.BAS");
+    File.WriteAllText(path, """
+      DEFINT A-Z
+      k = INP(&H60)
+      PRINT "Hello"; k + 42
+      END
+      """);
+    var error = new StringWriter();
+    Assert.That(Driver.Run(["--dialect", "pb36", "--platform", platform, path], TextWriter.Null, error),
+      Is.Zero, error.ToString());
+    var file = File.ReadAllBytes(Path.ChangeExtension(path, extension));
+    var memory = new byte[65536];
+    for (var i = 0; i < 256; ++i)
+      memory[i] = (byte)(i ^ 0x55);
+    var zeroPage = memory[..256];
+    var end = file.Length;
+    switch (platform) {
+      case "vic20":
+        Assert.That(file[..14], Is.EqualTo(new byte[] {
+          0x01, 0x12, 0x0B, 0x12, 10, 0, 0x9E, 0x34, 0x36, 0x32, 0x31, 0, 0, 0,
+        }));
+        break;
+      case "apple2":
+        Assert.That(Word(file, 0), Is.EqualTo(load));
+        Assert.That(Word(file, 2), Is.EqualTo(file.Length - header));
+        break;
+      case "atari8":
+        end -= 6;
+        Assert.That(Word(file, 0), Is.EqualTo(0xFFFF));
+        Assert.That(Word(file, 2), Is.EqualTo(load));
+        Assert.That(Word(file, 4), Is.EqualTo(load + end - header - 1));
+        Assert.That(file[end..], Is.EqualTo(new byte[] { 0xE0, 2, 0xE1, 2, 0, 0x30 }));
+        break;
+    }
+    file.AsSpan(header, end - header).CopyTo(memory.AsSpan(entry));
+    var result = Cpu6502.Call(memory, entry);
+    Assert.Multiple(() => {
+      Assert.That(result.Returned, Is.True);
+      Assert.That(result.StackPointer, Is.EqualTo(0xFF));
+      Assert.That(result.Output, Is.EqualTo("Hello 42 \n"));
+      Assert.That(memory[..256], Is.EqualTo(zeroPage));
+    });
+  }
+
+  [TestCase("vic20")]
+  [TestCase("apple2")]
+  [TestCase("atari8")]
+  public void Build_GivenOversizedData_ThenNoExecutableIsWritten(string platform) {
+    var path = Path.Combine(this._work, "PROG.BAS");
+    var output = Path.Combine(this._work, "output");
+    File.WriteAllText(path, "DIM a(20000) AS INTEGER\nPRINT a(INP(&H60))\n");
+    var error = new StringWriter();
+    Assert.That(Driver.Run(["--dialect", "pb36", "--platform", platform, "-o", output, path],
+      TextWriter.Null, error), Is.Not.Zero);
+    Assert.That(File.Exists(output), Is.False);
+  }
+
+  [TestCase("apple2")]
+  [TestCase("atari8")]
+  public void Build_GivenDiskAccess_ThenUnsupportedServiceIsDiagnosed(string platform) {
+    var path = Path.Combine(this._work, "PROG.BAS");
+    File.WriteAllText(path, "OPEN \"TEST\" FOR OUTPUT AS #1\nPRINT #1, \"x\"\nCLOSE #1\n");
+    var error = new StringWriter();
+    Assert.That(Driver.Run(["--dialect", "pb36", "--platform", platform, path],
+      TextWriter.Null, error), Is.Not.Zero);
+    Assert.That(error.ToString(), Does.Contain("sys_"));
+  }
+
+  private static int Word(byte[] bytes, int offset) => bytes[offset] | (bytes[offset + 1] << 8);
+}

@@ -72,11 +72,27 @@ public sealed partial class Cpu6502 {
     cpu._pc = (ushort)start;
     long steps = 0;
     while (cpu._pc != Sentinel && steps < maxSteps) {
-      if (cpu._pc == Chrout) {
-        cpu.Capture(cpu._a);
-        cpu.Return();
-      } else {
-        cpu.Step();
+      switch (cpu._pc) {
+        case Chrout:
+          cpu.Capture(cpu._a);
+          cpu.Return();
+          break;
+        case 0xFDF0: // Apple II 40-column monitor COUT1
+          if ((cpu._a & 0x80) == 0)
+            throw new InvalidOperationException("Apple II COUT1 requires high-bit text");
+          cpu._output.Append(cpu._a == 0x8D ? '\n' : (char)(cpu._a & 0x7F));
+          cpu.Return();
+          break;
+        case 0xE456: // Atari CIO: E: is IOCB zero, PUT CHARACTER with zero length uses A
+          if (cpu._x != 0 || cpu._memory[0x342] != 11 || cpu._memory[0x348] != 0 || cpu._memory[0x349] != 0)
+            throw new InvalidOperationException("Unexpected Atari CIO operation");
+          cpu._output.Append(cpu._a == 0x9B ? '\n' : (char)cpu._a);
+          cpu._y = 1;
+          cpu.Return();
+          break;
+        default:
+          cpu.Step();
+          break;
       }
       ++steps;
     }
