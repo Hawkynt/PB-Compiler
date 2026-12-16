@@ -9,6 +9,8 @@ public sealed record LinkedImage(byte[] Code, byte[] Data, uint BssSize, IReadOn
 
   /// <summary>Per-function weighted fall-through objective for links supplied with a profile.</summary>
   public IReadOnlyList<PostLinkFallThroughStatistics> WeightedFallThrough { get; init; } = [];
+  /// <summary>Per-workload page counts when O0403 is enabled.</summary>
+  public ScenarioLayoutReport? ScenarioLayout { get; init; }
 }
 
 /// <summary>Raised when symbol resolution fails or signatures mismatch.</summary>
@@ -29,6 +31,8 @@ public sealed class Linker {
   private bool _clusterFunctions;
   private Ir.Profiling.IrProfile? _callProfile;
   private TargetCost? _instructionCacheTarget;
+  private ScenarioLayoutProfile? _scenarioLayoutProfile;
+  private uint _scenarioPageSize;
   private bool _crtSupportPulled;
 
   /// <summary>Optional page geometry for O0374; null retains ordinary DOS code layout.</summary>
@@ -56,6 +60,15 @@ public sealed class Linker {
   /// <summary>Enables O0377 for the supplied target when a post-link profile is also present.</summary>
   public void UseInstructionCachePlacement(TargetCost target)
     => this._instructionCacheTarget = target ?? throw new ArgumentNullException(nameof(target));
+
+  /// <summary>Enables weighted working-set layout, taking precedence over a single post-link profile.</summary>
+  public void UseScenarioLayout(ScenarioLayoutProfile profile, uint pageSize = 4096) {
+    ArgumentNullException.ThrowIfNull(profile);
+    if (pageSize == 0)
+      throw new ArgumentOutOfRangeException(nameof(pageSize));
+    this._scenarioLayoutProfile = profile;
+    this._scenarioPageSize = pageSize;
+  }
 
   /// <summary>
   /// Links <paramref name="main"/> (a unit-shaped image whose exports are the
@@ -140,7 +153,15 @@ public sealed class Linker {
     // Only O0389 consumes measured cross-procedure call edges; the O0276 family sees local CFG edges.
     var localProfile = this._postLinkProfile?.WithLocalEdgesOnly();
     var profileSuccessors = new Dictionary<(PbuFile Unit, PostLinkBlockId Block), IReadOnlyList<int>>();
-    if (this._clusterFunctions || this._postLinkProfile is not null) {
+    ScenarioLayoutReport? scenarioReport = null;
+    if (this._scenarioLayoutProfile is { } scenarios) {
+      // O0403 takes precedence over the single-profile O0276 family and O0361 clustering.
+      scenarioReport = ScenarioLayout.Optimize(participating, scenarios, this._scenarioPageSize);
+      bySensitive.Clear();
+      byInsensitive.Clear();
+      foreach (var unit in participating)
+        Index(unit);
+    } else if (this._clusterFunctions || this._postLinkProfile is not null) {
       List<PbuFile> LayOut(IReadOnlyList<PbuFile> units, bool allowSplit) {
         weightedFallThrough.Clear();
         var laidOut = new List<PbuFile>(units.Count);
@@ -337,6 +358,7 @@ public sealed class Linker {
     return new(code, data, bssSize, segmentSites, resolved) {
       Fragments = fragments,
       WeightedFallThrough = weightedFallThrough.AsReadOnly(),
+      ScenarioLayout = scenarioReport,
     };
   }
 

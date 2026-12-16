@@ -214,7 +214,9 @@ public sealed partial class CodeGenerator {
     var linker = new Linker { PostLinkPageModel = this.PostLinkPageModel };
     if (this.Optimize)
       linker.UseFunctionClustering(this.FunctionClusteringProfile ?? this._backendModule?.Profile);
-    if (this.PostLinkProfile is { } profile) {
+    if (this.LayoutScenarios is { } scenarios)
+      linker.UseScenarioLayout(scenarios, this.ScenarioPageSize);
+    else if (this.PostLinkProfile is { } profile) {
       linker.UsePostLinkProfile(profile);
       if (this.Optimize)
         linker.UseInstructionCachePlacement(this.Cost);
@@ -232,6 +234,7 @@ public sealed partial class CodeGenerator {
         this.Errors.Add(new(default, $"linked image is {linked.Code.Length + linked.Data.Length} bytes - the single-segment model allows at most 64 KiB"));
         return [];
       }
+      this.LastScenarioLayout = linked.ScenarioLayout;
       this._linkedSegmentSites = linked.SegmentRelocationSites;
       this._listingLinkedFragments = linked.Fragments;
       this._listingLinkedExports = linked.ResolvedExports;

@@ -130,6 +130,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     ArgumentNullException.ThrowIfNull(units);
     ArgumentNullException.ThrowIfNull(libraries);
     omfLibraries ??= [];
+    this.LastScenarioLayout = null;
     this._allowExternalCalls = units.Count > 0 || libraries.Count > 0 || omfLibraries.Count > 0;
     if (emitCom && this._allowExternalCalls) {
       this.Errors.Add(new(default, "COM output cannot contain linked units/libraries or unresolved externals; use EXE"));
