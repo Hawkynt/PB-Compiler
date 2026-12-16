@@ -264,12 +264,15 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
 
   # O0106 uses one common source across dialects; interpreter oracles need SYSTEM
   # to return to the DOS shell rather than stopping at the BASIC prompt.
+  # A checkout without the fixture (e.g. a harness sandbox) runs only its own programs.
   local traceFixture="$PWD/tests/oracles/trace-formation.bas"
-  if [ -n "$interp" ]; then
-    sed 's/^120 END$/120 SYSTEM/' "$traceFixture" > "build/diff/$label/trace-formation.bas"
-    traceFixture="$PWD/build/diff/$label/trace-formation.bas"
+  if [ -f "$traceFixture" ]; then
+    if [ -n "$interp" ]; then
+      sed 's/^120 END$/120 SYSTEM/' "$traceFixture" > "build/diff/$label/trace-formation.bas"
+      traceFixture="$PWD/build/diff/$label/trace-formation.bas"
+    fi
+    set -- "$@" "$traceFixture"
   fi
-  set -- "$@" "$traceFixture"
 
   local t name
   for t in "$@"; do
