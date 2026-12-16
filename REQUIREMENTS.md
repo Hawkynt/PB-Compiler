@@ -98,8 +98,9 @@ interpreter (M13, M14).
 - **S2** `PRINT USING` full format-mask semantics.
 - **S3** PBC.EXE-compatible command-line switches (`-FN..`, `-G386`, `-O..`,
   `-CE`, `-E..`, `-L..`) plus modern long options.
-- **S4** Event trapping (`ON KEY`, `ON TIMER`, `ON COM`, … with
-  `KEY ON/OFF/STOP` family).
+- **S4** Event trapping ([specification](docs/EVENT-TRAPPING.md)): body-local
+  `ON TIMER` dispatch and `TIMER ON/OFF/STOP` implemented; cross-procedure
+  delivery and other event sources (`ON KEY`, `ON COM`, …) remain open.
 - **S5** Chaining & overlays: `CHAIN`, `RUN`, `SHELL`, `ENVIRON`.
 
 ### Could
