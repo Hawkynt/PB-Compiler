@@ -22,10 +22,9 @@ namespace PowerBasic.Compiler.Ir.Passes;
 ///   though nobody wanted the hang;</item>
 ///   <item>every instruction in the body must be discardable according to the central effect
 ///   contract; stores, traps, calls with unknown effects and inline assembly therefore keep it;</item>
-///   <item>nothing defined inside, the counter and the phis included, may be read outside. The
-///   counter's exit value is <c>limit + step</c> and could be computed, but computing it is
-///   <see cref="RecurrenceClosedForm"/>'s job, and this pass declining until that has happened is
-///   what keeps the two from having to agree about arithmetic as well as about shape.</item>
+///   <item>nothing defined inside may be read outside except the header counter, whose final
+///   value is determined by the same constant progression and exact trip count used to prove
+///   termination. The substitution is committed only when the entire region can be deleted.</item>
 /// </list>
 /// <para>
 /// A fourth belongs with them and is about the rewire rather than the deletion: the preheader keeps
@@ -45,6 +44,7 @@ public static class DeadLoopElimination {
 
   /// <summary>Deletes what it can in <paramref name="fn"/>; returns how many loops went.</summary>
   public static int Run(IrFunction fn) {
+    ArgumentNullException.ThrowIfNull(fn);
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;                                    // control can arrive where the CFG does not say
 
@@ -58,7 +58,9 @@ public static class DeadLoopElimination {
   private static bool TryDelete(IrFunction fn, IrBasicBlock header) {
     if (CountedLoop.Match(fn, header) is not { } loop || !loop.RunsItsFullCount(fn))
       return false;
-    var (_, preheader, _, exit, region, _, _, _) = loop;
+    var (_, preheader, _, exit, region, _, counter, _) = loop;
+    if (!TryExitValue(loop, out var finalCounter))
+      return false;
     if (region.Any(block => block.IsSourceEmptyLoopHeader))
       return false; // Includes a delay nested inside a computation loop.
 
@@ -110,14 +112,22 @@ public static class DeadLoopElimination {
           return false;
     }
 
+    if (HasInternalCycle(loop))
+      return false;
+
     foreach (var block in region)
       foreach (var instruction in block.Instructions) {
         if (HasEffect(instruction))
           return false;
         foreach (var user in instruction.Users)
-          if (user.Parent is { } where && !region.Contains(where))
-            return false;                          // someone outside still reads this
+          if (user.Parent is { } where && !region.Contains(where) && !ReferenceEquals(instruction, counter))
+            return false;                          // an uncomputed live-out value
       }
+
+    // Only the header counter has its exact exit value proved; replace external uses, not the recurrence.
+    foreach (var user in counter.Users.ToArray())
+      if (user.Parent is { } where && !region.Contains(where))
+        user.ReplaceOperand(counter, finalCounter);
 
     // the exit used to be reached from the header's false edge; now it is reached from the preheader
     Retarget(preheader, header, exit);
@@ -126,6 +136,45 @@ public static class DeadLoopElimination {
     foreach (var block in region)
       fn.RemoveBlock(block);
     return true;
+  }
+
+  /// <summary>Derives the first failing header-test value from the matched progression.</summary>
+  private static bool TryExitValue(CountedLoop loop, out IrConstantInt value) {
+    value = null!;
+    var type = loop.Counter.Type;
+    if (type.Bits is not (8 or 16 or 32 or 64)
+        || !loop.TryConstantProgression(out var start, out var step)
+        || loop.Test.Rhs is not IrConstantInt limit
+        || !Equals(limit.Type, type)
+        || CountedLoop.Truncate(type, start.Value) != start.Value
+        || CountedLoop.Truncate(type, limit.Value) != limit.Value)
+      return false; // The historical trip simulation compares sign-extended constants.
+
+    value = new IrConstantInt(type, CountedLoop.Truncate(type, unchecked(start.Value + step.Value * loop.Trips)));
+    return true;
+  }
+
+  /// <summary>
+  /// A finite counter does not prove that the body reaches its latch. Topologically remove the
+  /// counted back edge and require the remaining region to be acyclic.
+  /// </summary>
+  private static bool HasInternalCycle(CountedLoop loop) {
+    var incoming = loop.Region.ToDictionary(block => block, _ => 0);
+    foreach (var block in loop.Region)
+      foreach (var successor in block.Successors)
+        if (!ReferenceEquals(successor, loop.Header) && incoming.ContainsKey(successor))
+          ++incoming[successor];
+
+    var ready = new Queue<IrBasicBlock>(incoming.Where(pair => pair.Value == 0).Select(pair => pair.Key));
+    var visited = 0;
+    while (ready.TryDequeue(out var block)) {
+      ++visited;
+      foreach (var successor in block.Successors)
+        if (!ReferenceEquals(successor, loop.Header) && incoming.ContainsKey(successor) && --incoming[successor] == 0)
+          ready.Enqueue(successor);
+    }
+
+    return visited != loop.Region.Count;
   }
 
   /// <summary>
