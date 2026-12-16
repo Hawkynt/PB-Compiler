@@ -141,6 +141,64 @@ public sealed class FlatTargetIdiomTests {
     Assert.That(Lines(FlatTargets.Run("6502", source)), Is.EqualTo(" 5"));
   }
 
+  [TestCase("x86-32")]
+  [TestCase("x64")]
+  [TestCase("6502")]
+  public void Run_GivenStringManagerCall_ThenAssemblySeesAndChangesLiveCharacters(string platform) {
+    const string source = """
+      a$ = "XYZZY"
+      ! PUSH WORD PTR a$
+      ! CALL GetStrLoc
+      ! MOV ES, DX
+      ! MOV BX, AX
+      ! MOV AL, ES:[BX]
+      ! XOR AH, AH
+      ! MOV first%, AX
+      ! MOV length%, CX
+      ! MOV AL, 65
+      ! MOV ES:[BX+1], AL
+      ! PUSH WORD PTR a$
+      ! CALL GET$LEN
+      ! MOV again%, AX
+      PRINT first%; length%; again%
+      PRINT a$
+      """;
+    Assert.That(Lines(FlatTargets.Run(platform, source)), Is.EqualTo(" 88  5  5\nXAZZY"));
+  }
+
+  [TestCase("x86-32")]
+  [TestCase("x64")]
+  [TestCase("6502")]
+  public void Run_GivenStringAllocation_ThenHandleCanBeLocatedAndReleased(string platform) {
+    const string source = """
+      ! MOV AX, 2
+      ! PUSH AX
+      ! CALL GetStrAlloc
+      ! MOV handle%, AX
+      ! PUSH AX
+      ! CALL GET$LOC
+      ! MOV ES, DX
+      ! MOV BX, AX
+      ! MOV AL, 65
+      ! MOV ES:[BX], AL
+      ! MOV AL, 66
+      ! MOV ES:[BX+1], AL
+      ! MOV AX, handle%
+      ! MOV a$, AX
+      PRINT a$
+      ! MOV AX, handle%
+      ! PUSH AX
+      ! CALL GetStrLen
+      ! MOV length%, CX
+      PRINT length%
+      ! XOR AX, AX
+      ! MOV a$, AX
+      ! PUSH handle%
+      ! CALL RLS$ALLOC
+      """;
+    Assert.That(Lines(FlatTargets.Run(platform, source)), Is.EqualTo("AB\n 2"));
+  }
+
   [TestCaseSource(nameof(Cases))]
   public void Run_GivenAnIdiomProgram_ThenItPrintsWhatDosPrints(string platform, string name) {
     var source = File.ReadAllText(Path.Combine(Root, name));
