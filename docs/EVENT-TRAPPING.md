@@ -20,9 +20,36 @@ Given an off timer, when time passes, then the elapsed event is not delivered on
 Given a handler that turns its timer off, when it returns, then no subsequent timer trap occurs.
 Given a stopped timer with a pending occurrence, when it is turned OFF and then ON, then the old occurrence is discarded.
 
+## Keyboard slice (DOS BIOS)
+
+Predefined key numbers 1–10 map to F1–F10 and 11–14 to up, left, right and down.
+Registration and control evaluate their numeric index once; KEY(0) ON/OFF/STOP controls all
+predefined keys. Each key has independent mode, handler, pending flag and active GOSUB depth.
+Only a registered key that is ON or STOP is removed from the BIOS queue. An unmatched or
+disabled key stays available to normal input. A stopped key is consumed and remembered;
+an explicit OFF clears that pending occurrence. A handler cannot reenter itself, but may
+trap another key, with the original GOSUB depth restored correctly.
+
+Given a registered and enabled F1, when the BIOS presents F1, then its handler runs once and
+the keystroke is not visible to INKEY$.
+Given a stopped F1, when it arrives, then it is consumed and latched without invoking the
+handler until ON.
+Given a registered but disabled F1, when it arrives, then it remains available to INKEY$.
+
+The legacy BIOS queue only exposes its head: unrelated queued keys must be read by the
+program before a following trap can be seen. Custom scan-code and modifier assignments,
+enhanced F11/F12, and non-BIOS target acquisition remain outside this slice. Unsupported
+indexed forms must not be silently mapped to a different key. Bare KEY ON/OFF still controls
+the function-key display, not trapping.
+
+Sources: [Microsoft PDS KEY statements](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_ketvr.html),
+[ON KEY details](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_onkeyr.html), and
+[BIOS check for keystroke](https://fd.lod.bz/rbil/interrup/bios/1601.html).
+These are behavioral and hardware-interface references only.
+
 ## Remaining scope
 
-Global delivery across procedure boundaries, exact PB35 interval limits and $EVENT behavior, keyboard mapping and consumption, serial availability, PLAY/PEN/STRIG/UEVENT acquisition and dispatch are not covered by the timer slice. S4 remains open until these requirements are met.
+Global delivery across procedure boundaries, exact PB35 interval limits and $EVENT behavior, custom keyboard mapping and non-BIOS acquisition, serial availability, PLAY/PEN/STRIG/UEVENT acquisition and dispatch are not covered by the timer slice. S4 remains open until these requirements are met.
 
 ## Sources
 
