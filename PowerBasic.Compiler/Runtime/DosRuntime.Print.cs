@@ -30,6 +30,8 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.DX);
     asm.Mov(Reg.AH, (Imm)0x0F);
     asm.Int(0x10);
+    asm.Cmp(Mem.Word(asm.Lbl("rt_console_writer")), (Imm)0);
+    asm.Jne(graphicsFound);
     asm.Cmp(Reg.AL, (Imm)0x12);
     asm.Je(graphicsFound);
     asm.Cmp(Reg.AL, (Imm)0x13);
@@ -154,6 +156,14 @@ public sealed partial class DosRuntime {
     // Any ordinary/non-graphics path that reaches here remains the byte-exact DOS handle path.
     asm.Jmp(dos);
     asm.MarkLabel(graphicsReady);
+    // Only SCREEN pages, VIEW PRINT or text COLOR install the optional writer.
+    // The indirect call keeps ordinary PRINT independent of their runtime sections.
+    var standardGraphics = asm.DefineLabel();
+    asm.Cmp(Mem.Word(asm.Lbl("rt_console_writer")), (Imm)0);
+    asm.Je(standardGraphics);
+    asm.Call(Mem.Word(asm.Lbl("rt_console_writer")));
+    asm.Jmp(done);
+    asm.MarkLabel(standardGraphics);
 
     // Record the original run once. The BIOS fallback and the direct kernel both preserve SI/CX.
     asm.Mov(Mem.Word(asm.Lbl("rt_gprint_src")), Reg.SI);
@@ -251,7 +261,8 @@ public sealed partial class DosRuntime {
       asm.Pop(Reg.CX);
       asm.Pop(Reg.BX);
       asm.Pop(Reg.AX);
-      EmitCertifiedPlanarBranch(asm, graphicsDirect);
+      // Text output is in physical screen coordinates, not the graphics viewport.
+      EmitCertifiedPlanarBranch(asm, graphicsDirect, isPhysical: true);
       asm.Jmp(graphicsBios);
 
       asm.MarkLabel(graphicsDirectFail);

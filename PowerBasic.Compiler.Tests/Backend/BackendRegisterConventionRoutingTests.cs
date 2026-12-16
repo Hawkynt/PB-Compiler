@@ -111,4 +111,17 @@ public sealed class BackendRegisterConventionRoutingTests {
   public void Procedure_GivenRegisterConventionWithFrameStorage_ThenLocalsDoNotOverlapTheSpilledArguments(
       string convention, bool optimize)
     => AssertRoutedPrints(FrameSharingSource(convention), "F", optimize, "122|19");   // 29n + 7m
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Procedure_GivenWatcallLongPair_ThenBothWordsReachTheCallee(bool optimize) {
+    const string source = """
+      FUNCTION F WATCALL (BYVAL a AS LONG, BYVAL b AS INTEGER) AS LONG NOINLINE
+        F = a - b
+      END FUNCTION
+      PRINT F(65538, 7)
+      PRINT F(-131073, -9)
+      """;
+    AssertRoutedPrints(source, "F", optimize, "65531|-131064");
+  }
 }
