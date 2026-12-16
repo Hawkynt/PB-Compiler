@@ -115,6 +115,36 @@ public sealed partial class DosRuntime {
       asm.Ret();
     }
 
+    asm.MarkLabel("rt_event_pen_ready");
+    {
+      var none = asm.DefineLabel();
+      asm.Mov(Reg.AX, 0x0400);
+      asm.Int(0x10);
+      asm.Cmp(Reg.AH, (Imm)1);
+      asm.Jne(none);
+      asm.Mov(Reg.AX, 1);
+      asm.Ret();
+      asm.MarkLabel(none);
+      asm.Xor(Reg.AX, Reg.AX);
+      asm.Ret();
+    }
+
+    // One BIOS sample returns all four active-low switches. Return active-high masks.
+    asm.MarkLabel("rt_event_strig_mask");
+    {
+      var none = asm.DefineLabel();
+      asm.Mov(Reg.AX, 0x8400);
+      asm.Xor(Reg.DX, Reg.DX);
+      asm.Int(0x15);
+      asm.Jc(none);
+      asm.And(Reg.AX, 0x00F0);
+      asm.Xor(Reg.AX, (Imm)0x00F0);
+      asm.Ret();
+      asm.MarkLabel(none);
+      asm.Xor(Reg.AX, Reg.AX);
+      asm.Ret();
+    }
+
     // The signaler may run with a foreign DS. The word lives in CS, and XCHG consumes it
     // atomically with respect to a signal arriving from an interrupt.
     var userEvent = asm.DefineLabel();

@@ -11,11 +11,15 @@ public sealed partial class IrLowering {
   private IndexedEventTraps? _keyTraps;
   private IndexedEventTraps? _comTraps;
   private IndexedEventTraps? _userTraps;
+  private IndexedEventTraps? _penTraps;
+  private IndexedEventTraps? _strigTraps;
 
   private void SetupIndexedEventTraps(IReadOnlyList<OnEventStmt> registrations) {
     this._keyTraps = this.NewIndexedEventTraps(registrations, "KEY", 14, false);
     this._comTraps = this.NewIndexedEventTraps(registrations, "COM", 2, true);
     this._userTraps = this.NewIndexedEventTraps(registrations, "UEVENT", 1, false, implicitIndex: true);
+    this._penTraps = this.NewIndexedEventTraps(registrations, "PEN", 1, true, implicitIndex: true);
+    this._strigTraps = this.NewIndexedEventTraps(registrations, "STRIG", 4, true);
   }
 
   private IndexedEventTraps? NewIndexedEventTraps(IEnumerable<OnEventStmt> registrations, string kind,
@@ -49,6 +53,12 @@ public sealed partial class IrLowering {
 
   private IrValue EventIndex(IndexedEventTraps traps, Expression expression, bool allowAll) {
     var key = this.WordArg(expression);
+    if (traps.Kind == "strig") {
+      var odd = this._b.Cmp(IrCmpPred.Ne, this._b.And(key, IrBuilder.ConstI32(1)), IrBuilder.ConstI32(0));
+      var outside = this._b.Cmp(IrCmpPred.Ugt, key, IrBuilder.ConstI32(6));
+      this.RaiseWhen(this._b.Or(odd, outside), 5, "strig.index");
+      return this._b.Add(this._b.Binary(IrBinaryOp.LShr, key, IrBuilder.ConstI32(1)), IrBuilder.ConstI32(1));
+    }
     IrValue bad = this._b.Cmp(IrCmpPred.Ugt, key, IrBuilder.ConstI32(traps.Count));
     if (!allowAll)
       bad = this._b.Or(bad, this._b.Cmp(IrCmpPred.Eq, key, IrBuilder.ConstI32(0)));

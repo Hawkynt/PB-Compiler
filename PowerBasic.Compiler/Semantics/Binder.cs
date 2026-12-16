@@ -2794,21 +2794,21 @@ public sealed class Binder {
         scope.PendingLabelRefs.Add((rs.Target, rs.Position));
         break;
 
-      // TIMER, predefined KEY, COM and UEVENT have dispatch; warn for sources still lacking acquisition.
+      // TIMER, predefined KEY, COM, UEVENT, PEN and STRIG have dispatch.
       case OnEventStmt ev:
         if (ev.Index != null)
           this.BindExpression(ev.Index, scope);
         scope.PendingLabelRefs.Add((ev.Target, ev.Position));
-        if (!(ev.EventKind is ("TIMER" or "KEY" or "COM") && ev.Index is not null
-            || ev.EventKind == "UEVENT" && ev.Index is null))
+        if (!(ev.EventKind is ("TIMER" or "KEY" or "COM" or "STRIG") && ev.Index is not null
+            || ev.EventKind is ("UEVENT" or "PEN") && ev.Index is null))
           this.Warn(ev.Position, $"ON {ev.EventKind} is accepted but has no effect: this runtime has no event dispatch");
         break;
 
       case EventControlStmt ec:
         if (ec.Index != null)
           this.BindExpression(ec.Index, scope);
-        if (!(ec.EventKind is ("TIMER" or "UEVENT") && ec.Index is null
-            || ec.EventKind is ("KEY" or "COM") && ec.Index is not null)
+        if (!(ec.EventKind is ("TIMER" or "UEVENT" or "PEN") && ec.Index is null
+            || ec.EventKind is ("KEY" or "COM" or "STRIG") && ec.Index is not null)
             || ec.Mode is not ("ON" or "OFF" or "STOP"))
           this.Warn(ec.Position, $"{ec.EventKind} {ec.Mode} is accepted but has no effect: this runtime has no event dispatch");
         break;

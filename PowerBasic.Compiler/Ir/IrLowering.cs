@@ -2105,6 +2105,18 @@ public sealed partial class IrLowering {
       case EventControlStmt { EventKind: "UEVENT", Index: null } userControl:
         this.ControlUserTrap(userControl);
         break;
+      case OnEventStmt { EventKind: "PEN", Index: null } pen:
+        this.RegisterIndexedTrap(this._penTraps, pen);
+        break;
+      case EventControlStmt { EventKind: "PEN", Index: null } penControl:
+        this.ControlIndexedTrap(this._penTraps, penControl, allowAll: false);
+        break;
+      case OnEventStmt { EventKind: "STRIG", Index: not null } strig:
+        this.RegisterIndexedTrap(this._strigTraps, strig);
+        break;
+      case EventControlStmt { EventKind: "STRIG", Index: not null } strigControl:
+        this.ControlIndexedTrap(this._strigTraps, strigControl, allowAll: false);
+        break;
       // Other event sources still have no acquisition implementation; the binder warns.
       case OnEventStmt or EventControlStmt:
         break;

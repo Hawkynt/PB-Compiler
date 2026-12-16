@@ -100,7 +100,7 @@ interpreter (M13, M14).
   `-CE`, `-E..`, `-L..`) plus modern long options.
 - **S4** Event trapping ([specification](docs/EVENT-TRAPPING.md)): body-local
   `ON TIMER`, predefined DOS `ON KEY`, BIOS receive-ready `ON COM`, and near-call
-  `ON UEVENT` dispatch; `$EVENT ON/OFF` suppresses or enables polling within a body.
+  `ON UEVENT`, BIOS `ON PEN` and `ON STRIG` dispatch; `$EVENT ON/OFF` controls polling within a body.
   Cross-procedure delivery, custom keys, buffered serial I/O and other sources remain open.
 - **S5** Chaining & overlays: `CHAIN`, `RUN`, `SHELL`, `ENVIRON`.
 
