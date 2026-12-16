@@ -1194,11 +1194,11 @@ public static partial class X86NativeCompiler {
       /// creates gets 0644.
       /// </summary>
       private void SystemCall(IrCall call, (int Amd64, int I386) numbers, IReadOnlyList<IrValue> arguments) {
-        var freeBsdNumber = -1;
-        if (module.IsFreeBsd)
-          freeBsdNumber = ((IrFunction)call.Callee).Name switch {
+        var bsdNumber = -1;
+        if (module.IsBsd)
+          bsdNumber = ((IrFunction)call.Callee).Name switch {
             "sys_exit" => 1, "sys_read" => 3, "sys_write" => 4,
-            var name => throw Decline($"FreeBSD: system primitive {name} is not supported yet"),
+            var name => throw Decline($"BSD: system primitive {name} is not supported yet"),
           };
         X86Reg[] registers = this.Is64 ? [X86Reg.Di, X86Reg.Si, X86Reg.Dx] : [X86Reg.Bx, X86Reg.Cx, X86Reg.Dx];
         for (var i = 0; i < arguments.Count; ++i) {
@@ -1227,8 +1227,8 @@ public static partial class X86NativeCompiler {
           this._asm.Bind(done);
           this._asm.MovImmediate(X86Width.Dword, registers[2], 0x1A4);
         }
-        if (module.IsFreeBsd)
-          module.EmitFreeBsdSystemCall(freeBsdNumber, arguments.Count);
+        if (module.IsBsd)
+          module.EmitBsdSystemCall(bsdNumber, arguments.Count);
         else {
           this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, this.Is64 ? numbers.Amd64 : numbers.I386);
           this._asm.SystemCall();
@@ -1245,8 +1245,8 @@ public static partial class X86NativeCompiler {
       /// caller must not wait. Standard input is left in whatever mode the terminal has.
       /// </summary>
       private bool TryClockPrimitive(IrCall call, string name, IReadOnlyList<IrValue> arguments) {
-        if (module.IsFreeBsd && name is "sys_clock" or "sys_sleep" or "sys_key" or "sys_console" or "sys_cls" or "sys_locate")
-          throw Decline($"FreeBSD: system primitive {name} is not supported yet");
+        if (module.IsBsd && name is ("sys_clock" or "sys_sleep" or "sys_key" or "sys_console" or "sys_cls" or "sys_locate"))
+          throw Decline($"BSD: system primitive {name} is not supported yet");
         var word = this.Word;
         var scratch = this.Scratch;
         X86Reg first = this.Is64 ? X86Reg.Di : X86Reg.Bx, second = this.Is64 ? X86Reg.Si : X86Reg.Cx, third = X86Reg.Dx;

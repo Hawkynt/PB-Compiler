@@ -16,14 +16,11 @@ namespace PowerBasic.Compiler.Backend.X86Native;
 /// </para>
 ///
 /// <para>
-/// <b>The operating system</b> is reached only through the two primitives the portable runtime is
-/// written against: <c>sys_write(buffer, length)</c> and <c>sys_exit(code)</c>, each a Linux system
-/// call emitted in place. Everything else - <c>PRINT</c>'s formatting, BASIC's errors - is the
-/// portable runtime (<c>Runtime/Portable</c>), IR compiled here like the program.
+/// <b>The operating system</b> is reached through the system primitives of the portable runtime.
+/// The selected ABI controls their native calls; PRINT formatting and BASIC errors remain in the
+/// portable runtime (<c>Runtime/Portable</c>), compiled here like the program.
 /// </para>
 /// </summary>
-public enum X86OperatingSystem { Linux, FreeBsd }
-
 public static partial class X86NativeCompiler {
 
   /// <summary>

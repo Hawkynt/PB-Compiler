@@ -35,7 +35,7 @@ public static partial class X86NativeCompiler {
     private IrFunction? ErrorFunction
       => module.FindFunction("rt_error") is { IsDeclaration: false } error ? error : null;
 
-    private bool IsFreeBsd => operatingSystem == X86OperatingSystem.FreeBsd;
+    private bool IsBsd => operatingSystem is X86OperatingSystem.FreeBsd or X86OperatingSystem.NetBsd;
     private X86Width Word => machine.Word();
     private int WordBytes => machine.Word().Bytes();
 
@@ -75,7 +75,7 @@ public static partial class X86NativeCompiler {
       this._asm.Mov(this.Word, X86Mem.At(this._stackTop), X86Reg.Sp);
       // where the kernel left argc, the argument vector and the environment - only _start has them
       this._asm.Mov(this.Word, X86Mem.At(this._processStack),
-        this.IsFreeBsd && machine == X86Machine.Amd64 ? X86Reg.Di : X86Reg.Sp);
+        operatingSystem == X86OperatingSystem.FreeBsd && machine == X86Machine.Amd64 ? X86Reg.Di : X86Reg.Sp);
       this._asm.Call(this._entries[main]);
       this.EmitExit(null);
 
@@ -128,22 +128,22 @@ public static partial class X86NativeCompiler {
           this._asm.Mov(X86Width.Dword, X86Reg.Di, place);
         else
           this._asm.Alu(X86Alu.Xor, X86Width.Dword, X86Reg.Di, X86Reg.Di);
-        this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, this.IsFreeBsd ? 1 : 231);   // exit / exit_group
       } else {
         if (code is { } place)
           this._asm.Mov(X86Width.Dword, X86Reg.Bx, place);
         else
           this._asm.Alu(X86Alu.Xor, X86Width.Dword, X86Reg.Bx, X86Reg.Bx);
-        this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, 1);     // exit
       }
-      if (this.IsFreeBsd)
-        this.EmitFreeBsdSystemCall(1, 1);
-      else
+      if (this.IsBsd)
+        this.EmitBsdSystemCall(1, 1);
+      else {
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, machine == X86Machine.Amd64 ? 231 : 1);
         this._asm.SystemCall();
+      }
     }
 
-    /// <summary>FreeBSD system call, with portable negative errno and restored i386 stack.</summary>
-    private void EmitFreeBsdSystemCall(int number, int argumentCount) {
+    /// <summary>BSD system call, with portable negative errno and restored i386 stack.</summary>
+    private void EmitBsdSystemCall(int number, int argumentCount) {
       if (machine == X86Machine.I386) {
         ReadOnlySpan<X86Reg> registers = [X86Reg.Bx, X86Reg.Cx, X86Reg.Dx];
         for (var i = argumentCount - 1; i >= 0; --i)
@@ -153,7 +153,7 @@ public static partial class X86NativeCompiler {
       }
       this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, number);
       this._asm.SystemCall();
-      var success = this._asm.NewLabel("freebsd.syscall.success");
+      var success = this._asm.NewLabel("bsd.syscall.success");
       this._asm.Jump(X86Cond.AboveOrEqual, success);
       this._asm.Unary(X86Unary.Neg, this.Word, X86Reg.Ax);
       this._asm.Bind(success);
