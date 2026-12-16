@@ -45,6 +45,33 @@ public sealed class FlatTargetIdiomTests {
     }
   }
 
+  [TestCase("x86-32")]
+  [TestCase("x64")]
+  [TestCase("6502")]
+  public void Run_GivenSegmentOverride_ThenBasicAndAsmShareMemory(string platform) {
+    const string source = """
+      DIM observed%, segment%
+      DEF SEG = &H50
+      POKE 16, 73
+      ! MOV AX, &H50
+      ! MOV ES, AX
+      ! MOV BX, 16
+      ! MOV AL, ES:[BX]
+      ! MOV AH, 0
+      ! MOV observed%, AX
+      ! MOV CX, ES
+      ! MOV segment%, CX
+      PRINT observed%; segment%
+      ! MOV BX, -1
+      ! MOV AL, 91
+      ! MOV ES:[BX+17], AL
+      DEF SEG = &H51
+      PRINT PEEK(0)
+      DEF SEG
+      """;
+    Assert.That(Lines(FlatTargets.Run(platform, source)), Is.EqualTo(" 73  80\n 91"));
+  }
+
   [TestCaseSource(nameof(Cases))]
   public void Run_GivenAnIdiomProgram_ThenItPrintsWhatDosPrints(string platform, string name) {
     var source = File.ReadAllText(Path.Combine(Root, name));
