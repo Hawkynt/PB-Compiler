@@ -145,6 +145,16 @@ public sealed class OutcomeTests {
     PRINT result.ErrorCode
     """;
 
+  [TestCase("Outcome OF LONG")]
+  [TestCase("(LONG, LONG)")]
+  public void Route_GivenHiddenRecordReturnBuffer_WhenFiltered_ThenEligible(string returnType) {
+    var model = Bind($"FUNCTION F() AS {returnType}\nEND FUNCTION\n");
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var function = model.ProcedureList.Single(p => p.Name == "F");
+    Assert.That(function.HasSretParam, Is.True);
+    Assert.That(CodeGenerator.BackendFilterReason(function), Is.Null);
+  }
+
   [Test]
   public void Compile_GivenPropagationInsideCleanupScopes_WhenLowered_ThenSucceeds() {
     var model = Bind(_CLEANUP_SOURCE);
