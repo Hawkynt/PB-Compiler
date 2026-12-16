@@ -207,7 +207,7 @@ public sealed class IrPassManagerTests {
       "polynomial", "demote", "loopfusion", "ivsimplify", "phicong", "gvn", "memopt", "dse", "load-store-motion", "store-sink",
       "interchange", "licm", "reciprocal-reuse", "unswitch", "loopversion", "dce",
       "allocsink", "closed-form", "deadloop", "spec-load-hoist", "ifconv", "simplifycfg",
-      "tailrec", "console-setters", "switchform",
+      "tailrec", "console-setters", "switchform", "cold-dedup",
     };
 
     Assert.Multiple(() => {

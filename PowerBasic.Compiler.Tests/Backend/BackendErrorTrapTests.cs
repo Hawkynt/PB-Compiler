@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -41,8 +42,10 @@ public sealed class BackendErrorTrapTests {
     return model;
   }
 
-  private static byte[] Compile(string source) {
-    var generator = new CodeGenerator(Bind(source)) { Optimize = true};
+  private static byte[] Compile(string source) => Compile(source, out _);
+
+  private static byte[] Compile(string source, out CodeGenerator generator) {
+    generator = new CodeGenerator(Bind(source)) { Optimize = true };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     Assert.That(generator.BackendRoutedNames, Is.Not.Empty, "the back end declined every procedure");
@@ -72,6 +75,15 @@ public sealed class BackendErrorTrapTests {
       if (image[i] == 0xB8 && image[i + 1] == code && image[i + 2] == 0x00 && image[i + 3] == 0xE8)
         ++count;
     return count;
+  }
+
+  /// <summary>Counts incoming CFG edges to Error 9 stubs, not the shared raise bodies.</summary>
+  private static int CountBoundsChecks(CodeGenerator generator) {
+    var module = generator.BackendModuleForTesting;
+    Assert.That(module, Is.Not.Null, "the native IR must be available to count guards");
+    return module!.Functions.SelectMany(function => function.Blocks)
+      .Where(block => IrRaise.Code(block) == 9)
+      .Sum(block => block.Predecessors.Count());
   }
 
   private const string _CHECKED_MULTIPLY = """
@@ -194,9 +206,10 @@ public sealed class BackendErrorTrapTests {
   /// The counter runs 1 to 2 over an array dimensioned 1 to 2, so that subscript needs no guard, while
   /// the subscript it produces is unknown and keeps one. The baseline is the same program with the
   /// counter's bound read at run time, which makes the first subscript unprovable too: the proven build
-  /// must emit FEWER raises than that and still stop. An over-conservative repair shows up as an equal
-  /// count. (The baseline used to be the direct emitter; it is gone, and the analysis being measured
-  /// now lives only in the back end, so the comparison is between two programs, not two compilers.)
+  /// must retain FEWER guard edges than that and still stop. O0391 shares identical raise bodies,
+  /// so counting their machine-code copies cannot distinguish one check from several any more.
+  /// Count the incoming edges in the production IR instead; the emitted raise and runtime output
+  /// remain independent checks that the remaining error path is real.
   /// </summary>
   [Test]
   public void Execute_GivenAProvablyInRangeSubscript_WhenRouted_ThenOnlyThatCheckIsElided() {
@@ -211,17 +224,21 @@ public sealed class BackendErrorTrapTests {
       NEXT i%
       END
       """;
-    var provenImage = Compile(template.Replace("{0}", "2"));
-    var unprovenImage = Compile(template.Replace("{0}", "n%"));
+    var provenImage = Compile(template.Replace("{0}", "2"), out var proven);
+    var unprovenImage = Compile(template.Replace("{0}", "n%"), out var unproven);
+    var provenChecks = CountBoundsChecks(proven);
+    var unprovenChecks = CountBoundsChecks(unproven);
 
     Assert.Multiple(() => {
       Assert.That(Run(provenImage), Is.EqualTo(Run(unprovenImage)),
         "the out-of-range read must still stop the program");
       Assert.That(Run(provenImage), Does.Contain("RUNTIME ERROR"),
         "the out-of-range read must raise Error 9 at all");
-      Assert.That(CountRaise(provenImage, 0x09), Is.LessThan(CountRaise(unprovenImage, 0x09)),
-        "the provable check should still be elided");
-      Assert.That(CountRaise(provenImage, 0x09), Is.Positive, "and the unprovable one kept");
+      Assert.That(provenChecks, Is.LessThan(unprovenChecks), "the provable check should still be elided");
+      Assert.That(provenChecks, Is.Positive, "and the unprovable one kept");
+      Assert.That(CountRaise(provenImage, 0x09), Is.Positive, "the shared raise is emitted");
+      Assert.That(CountRaise(unprovenImage, 0x09), Is.EqualTo(CountRaise(provenImage, 0x09)),
+        "O0391 shares the raise body independently of how many checks reach it");
     });
   }
 }

@@ -513,4 +513,38 @@ public sealed class BackendDialectDifferentialTests {
       Assert.That(speedRun.Output, Is.EqualTo(baselineRun.Output));
     });
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenRepeatedCleanupPaths_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 0 TO 2
+      20 A% = I%
+      30 B% = I% - 1
+      40 IF A% = 0 THEN 100
+      50 IF B% = 0 THEN 120
+      60 PRINT "normal"
+      70 GOTO 140
+      100 PRINT "cleanup"
+      110 GOTO 140
+      120 PRINT "cleanup"
+      130 GOTO 140
+      140 NEXT I%
+      150 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty, string.Join("; ", baseline.Errors));
+    Assert.That(optimized.Errors, Is.Empty, string.Join("; ", optimized.Errors));
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim().Replace("\r\n", "|"), Is.EqualTo("cleanup|cleanup|normal"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
 }
