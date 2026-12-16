@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 174 | 84 | 152 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **186** | **85** | **153** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -78,7 +78,7 @@ Conventions used on every page:
 | ✅ | [O0008](O0008-peephole-zero-idiom.md) | Peephole / zero-idiom |
 | ✅ | [O0009](O0009-string-temp-economy.md) | String-temp economy |
 | ✅ | [O0010](O0010-redundant-statement-elimination.md) | Redundant-statement / `DEF SEG` coalescing |
-| 🟡 | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
+| ✅ | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
 | 🟡 | [O0012](O0012-float-demotion.md) | Float demotion |
 | ✅ | [O0013](O0013-promotion-lowering.md) | Promotion lowering |
 | 🟡 | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
@@ -132,7 +132,7 @@ Conventions used on every page:
 | 🟡 | [O0062](O0062-loop-restructuring.md) | Loop rotation, IV simplification, fusion |
 | ⬜ | [O0063](O0063-duff-unrolling.md) | Duff's-device unrolling |
 | ⬜ | [O0064](O0064-lea-fusion.md) | `LEA` multiply-add fusion |
-| ✅ | [O0065](O0065-dead-frame-store-elimination.md) | Dead frame-store elimination |
+| ⬜ | [O0065](O0065-dead-frame-store-elimination.md) | Dead frame-store elimination |
 | ✅ | [O0066](O0066-unrolled-counter-propagation.md) | Unrolled-counter propagation |
 | ✅ | [O0067](O0067-if-chain-jump-table.md) | `IF`-chain → jump table |
 | 🟡 | [O0068](O0068-array-zero-fill-elision.md) | Array zero-fill elision |
