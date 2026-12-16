@@ -24,6 +24,9 @@ public sealed class IrCongruenceAnalysis {
     this._bits = bits;
   }
 
+  /// <summary>The interval analysis the product is reduced against, if the function has one.</summary>
+  internal IrRangeAnalysis? Ranges => this._ranges;
+
   /// <summary>Congruence of an SSA value everywhere in the function.</summary>
   public ValueCongruence For(IrValue value) {
     ArgumentNullException.ThrowIfNull(value);

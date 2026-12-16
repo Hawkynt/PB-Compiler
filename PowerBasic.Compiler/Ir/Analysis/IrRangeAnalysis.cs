@@ -128,8 +128,8 @@ public sealed class IrRangeAnalysis {
       return null;
     var left = this.Refined(cmp.Lhs, block, _REFINE_DEPTH);
     var right = this.Refined(cmp.Rhs, block, _REFINE_DEPTH);
-    return CanCompare(cmp.Pred, cmp.Lhs.Type, cmp.Rhs.Type, left, right)
-      ? DecideFrom(cmp.Pred, left, right) : null;
+    return (CanCompare(cmp.Pred, cmp.Lhs.Type, cmp.Rhs.Type, left, right)
+      ? DecideFrom(cmp.Pred, left, right) : null) ?? this.DecideRelation(cmp, block);
   }
 
   /// <summary>
@@ -638,7 +638,117 @@ public sealed class IrRangeAnalysis {
       if (Bound(pred, other, own) is { } bound)
         narrowed = narrowed.Meet(bound);
     }
-    return narrowed;
+    return narrowed.Meet(this.ProjectRelations(value, block));
+  }
+
+  /// <summary>
+  /// Project the sparse difference constraints onto the current global intervals. In particular,
+  /// this is also called on the loop latch during the interval fixpoint: no half-solved endpoint
+  /// is cached as a permanent relation.
+  /// </summary>
+  private ValueRange ProjectRelations(IrValue value, IrBasicBlock block) {
+    var lo = long.MinValue;
+    var hi = long.MaxValue;
+    foreach (var (other, distance) in this.WalkRelations(value, block, upper: true)) {
+      var range = this.Global(other);
+      if (!range.IsEmpty && range.Hi >= long.MinValue + distance)
+        hi = Math.Min(hi, range.Hi - distance);
+    }
+    foreach (var (other, distance) in this.WalkRelations(value, block, upper: false)) {
+      var range = this.Global(other);
+      if (!range.IsEmpty && range.Lo <= long.MaxValue - distance)
+        lo = Math.Max(lo, range.Lo + distance);
+    }
+    return new ValueRange(lo, hi);
+  }
+
+  // A sparse, demand-driven subset of difference-bound matrix closure: an order edge has
+  // weight zero (<=) or one (<). Along a path those weights add. A finite work budget bounds
+  // even a contradictory cycle; every visited path is itself a proof, regardless of the budget.
+  private const int _RELATION_BUDGET = 128;
+
+  private IEnumerable<(IrValue Value, int Distance)> WalkRelations(
+      IrValue value, IrBasicBlock block, bool upper) {
+    if (!this._facts.ContainsKey(value))
+      yield break;
+    var best = new Dictionary<IrValue, int>(ReferenceEqualityComparer.Instance) { [value] = 0 };
+    var pending = new Queue<(IrValue Value, int Distance)>();
+    pending.Enqueue((value, 0));
+    var budget = _RELATION_BUDGET;
+    while (pending.TryDequeue(out var current) && budget > 0) {
+      if (best[current.Value] != current.Distance || !this._facts.TryGetValue(current.Value, out var facts))
+        continue;
+      foreach (var (from, pred, against) in facts) {
+        if (budget-- <= 0)
+          yield break;
+        if (!this.HoldsAt(from, block) || !NativeRelation(current.Value, against, pred))
+          continue;
+        var weight = OrderWeight(pred, upper);
+        if (weight < 0)
+          continue;
+        var distance = current.Distance + weight;
+        if (best.TryGetValue(against, out var previous) && previous >= distance)
+          continue;
+        best[against] = distance;
+        pending.Enqueue((against, distance));
+        yield return (against, distance);
+      }
+    }
+  }
+
+  // A signed and an unsigned order are not interchangeable at the sign bit. The existing
+  // interval domain cannot represent wide unsigned values, so keep those out of this graph.
+  private static bool NativeRelation(IrValue left, IrValue right, IrCmpPred pred)
+    => left.Type.IsInteger && left.Type == right.Type && left.Type.Bits is > 1 and < 64
+      && (pred switch {
+        IrCmpPred.Eq or IrCmpPred.Ne => true,
+        IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge => left.Type.Signed,
+        IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge => !left.Type.Signed,
+        _ => false,
+      });
+
+  private static int OrderWeight(IrCmpPred pred, bool upper) => (upper ? pred : Swap(pred)) switch {
+    IrCmpPred.Eq or IrCmpPred.Sle or IrCmpPred.Ule => 0,
+    IrCmpPred.Slt or IrCmpPred.Ult => 1,
+    _ => -1,
+  };
+
+  private int? RelationDistance(IrValue left, IrValue right, IrBasicBlock block, bool upper) {
+    int? strongest = null;
+    foreach (var (other, distance) in this.WalkRelations(left, block, upper))
+      if (ReferenceEquals(other, right) && (strongest is null || distance > strongest.Value))
+        strongest = distance;
+    return strongest;
+  }
+
+  /// <summary>Decides a comparison from the order relations between its operands alone.</summary>
+  internal bool? DecideRelation(IrCmp cmp, IrBasicBlock block) {
+    if (!NativeRelation(cmp.Lhs, cmp.Rhs, cmp.Pred))
+      return null;
+    var upper = this.RelationDistance(cmp.Lhs, cmp.Rhs, block, upper: true);
+    var lower = this.RelationDistance(cmp.Lhs, cmp.Rhs, block, upper: false);
+    switch (cmp.Pred) {
+      case IrCmpPred.Eq:
+      case IrCmpPred.Ne:
+        var different = upper > 0 || lower > 0
+          || this._facts.TryGetValue(cmp.Lhs, out var facts) && facts.Any(f =>
+            f.Pred == IrCmpPred.Ne && ReferenceEquals(f.Against, cmp.Rhs) && this.HoldsAt(f.From, block));
+        if (different)
+          return cmp.Pred == IrCmpPred.Ne;
+        if (upper is not null && lower is not null)
+          return cmp.Pred == IrCmpPred.Eq;
+        return null;
+      case IrCmpPred.Slt or IrCmpPred.Ult:
+        return upper > 0 ? true : lower is not null ? false : null;
+      case IrCmpPred.Sle or IrCmpPred.Ule:
+        return upper is not null ? true : lower > 0 ? false : null;
+      case IrCmpPred.Sgt or IrCmpPred.Ugt:
+        return lower > 0 ? true : upper is not null ? false : null;
+      case IrCmpPred.Sge or IrCmpPred.Uge:
+        return lower is not null ? true : upper > 0 ? false : null;
+      default:
+        return null;
+    }
   }
 
   /// <summary>

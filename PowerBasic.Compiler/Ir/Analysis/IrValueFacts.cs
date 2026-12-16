@@ -97,6 +97,11 @@ public sealed class IrValueFacts {
   internal bool? DecideInteger(IrCmp comparison, IrBasicBlock block) {
     if (!ReducedIntegerFacts.Supports(comparison.Lhs.Type) || !comparison.Lhs.Type.SameStorage(comparison.Rhs.Type))
       return null;
+    // Value facts first; order relations between the operands (O0157) decide what no interval can.
+    return this.DecideReduced(comparison, block) ?? this._congruences.Ranges?.DecideRelation(comparison, block);
+  }
+
+  private bool? DecideReduced(IrCmp comparison, IrBasicBlock block) {
     var left = this._congruences.FactsAt(comparison.Lhs, block);
     var right = this._congruences.FactsAt(comparison.Rhs, block);
 
