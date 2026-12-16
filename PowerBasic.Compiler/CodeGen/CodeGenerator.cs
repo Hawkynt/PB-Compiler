@@ -343,8 +343,14 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         .Where(t => t is { Name: not null, IsBound: false })
         .Select(t => t.Name!)
         .Distinct(StringComparer.OrdinalIgnoreCase);
-      trimmedSections = RuntimeTrimmer.Instance.CloseOver(seed);
-      this._rt.EmitProcedures(asm, trimmedSections.Contains);
+      var analysis = RuntimeTrimmer.Instance;
+      trimmedSections = analysis.CloseOver(seed);
+      if (this.Optimize) {
+        var procedures = this._rt.ProcedureSections().Where(section => trimmedSections.Contains(section.Name))
+          .Select(section => section.Name);
+        this._rt.EmitOrderedProcedures(asm, analysis.OrderProcedures(procedures));
+      } else
+        this._rt.EmitProcedures(asm, trimmedSections.Contains);
     }
 
     this._listingCodeLength = asm.Position; // listing: code ends, data area begins here
