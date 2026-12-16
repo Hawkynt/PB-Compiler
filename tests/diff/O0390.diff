@@ -1,0 +1,4 @@
+# O0390 is SPEED-only: the default lane plus both explicit modes, byte for byte, in every dialect battery.
+modes: default off speed
+compare: bytes
+batteries: all

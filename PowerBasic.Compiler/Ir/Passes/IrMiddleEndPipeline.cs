@@ -261,7 +261,7 @@ public static class IrMiddleEndPipeline {
     // alone kept alive with it. Only where the module owns every procedure's callers: a unit exports
     // to callers that are not here, and a linked object may call one by name.
     if (optimize && module.OwnsProcedureAbi)
-      GlobalDce.Run(module, removeGlobals: false);
+      GlobalDce.Run(module, removeGlobals: false, removeDeadStores: true);
 
     // O0282: with the call graph final, owned procedures may take their words in registers
     if (optimizeForSpeed)
@@ -348,7 +348,7 @@ public static class IrMiddleEndPipeline {
       }
     if (optimizeForSpeed && !optimizeForSize)
       FormSuperblocks(module);
-    GlobalDce.Run(module);
+    GlobalDce.Run(module, removeDeadStores: true);
     // The same final literal layout as native emission, not an emitter-local string optimization.
     LiteralPooling.Run(module);
   }
