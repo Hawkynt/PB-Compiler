@@ -529,6 +529,7 @@ public sealed class MachineEmitter {
         else
           asm.Not(this.Mem(ops[0]));
         break;
+      case MOpcode.Bswap: asm.Bswap(this.Reg(ops[0])); break;
       case MOpcode.Cwd: asm.Cwd(); break;
       case MOpcode.Cbw: asm.Cbw(); break;
       case MOpcode.Idiv:
