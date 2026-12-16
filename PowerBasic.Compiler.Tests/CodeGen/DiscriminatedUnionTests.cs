@@ -223,6 +223,27 @@ public sealed class DiscriminatedUnionTests {
   }
 
   [Test]
+  public void Bind_GivenNestedModulePatternBinding_WhenBound_ThenPayloadHasDeclaredRecordType() {
+    var unit = Parse(_SHAPE + """
+      DIM s AS Shape
+      SELECT CASE s
+        CASE Circle
+          SELECT CASE s
+            CASE Circle c
+              PRINT c.Radius
+            CASE ELSE
+              PRINT 0
+          END SELECT
+        CASE ELSE
+          PRINT 0
+      END SELECT
+      """);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    Assert.That(model.ModuleVariables["c"].Type, Is.EqualTo(model.Udts["Shape_Circle"]));
+  }
+
+  [Test]
   public void Execute_GivenAllTagsAndNestedMatches_WhenRun_ThenEachSelectDispatchesIndependently() {
     const string source = _SHAPE + """
       DIM s AS Shape
