@@ -42,18 +42,7 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.ES);
     asm.Mov(Reg.DS, Reg.DX);
     asm.Mov(Reg.ES, Reg.BX);
-    if (this.EnableTargetOptimizations && !this.Use32BitFastPath) {
-      // CX is a byte count. MOVSW consumes pairs and preserves the carry from SHR,
-      // which records the exact odd-byte tail. Both segment registers remain borrowed.
-      var even = asm.DefineLabel();
-      asm.Shr(Reg.CX, 1);
-      asm.Rep();
-      asm.Movsw();
-      asm.Jnc(even);
-      asm.Movsb();
-      asm.MarkLabel(even);
-    } else
-      this.EmitRepMovsbWidened(asm);
+    this.EmitRepMovsbWidened(asm, allowWordCopy: true);
     asm.Pop(Reg.ES);
     asm.Pop(Reg.DS);
     asm.Ret();
