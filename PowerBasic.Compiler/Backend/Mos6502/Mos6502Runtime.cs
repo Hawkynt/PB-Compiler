@@ -35,6 +35,8 @@ public enum M6502Routine {
   // files on the 1541: Mos6502Runtime.Files.cs
   FileData, FileOpen, FileClose, FileRead, FileWrite, FileUnlink, FileCloseAll, FileCommandChannel, FileStatus,
   FileAppendPath, FileOpenCached, FileReadCached, FileWriteCached, FileSeek, FileFlushCache,
+  FileCacheAddress, FileCacheFill, FileSpillOpen, FileSpillSwitch, FileSpillPosition, FileSpillFlush,
+  FileSpillLoad, FileSpillCleanup,
   /// <summary><c>sys_truncate(fd, length)</c> with the descriptor at <c>Arg</c> and the length at <c>Arg+2</c>: the cached file ends there.</summary>
   FileTruncate,
   FileDirectoryRead,

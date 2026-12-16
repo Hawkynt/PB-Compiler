@@ -935,7 +935,7 @@ public static partial class Mos6502Compiler {
               this.Copy(new MemoryOperand(Zp.Ret), 4, this.Destination(call), SizeOf(call.Type));
             return;
           case "sys_seek": {
-            // a descriptor, the offset's low word - a cached file is 4 KB at most - and whence
+            // a descriptor, the signed 16-bit seek offset, and whence
             var args = call.Args.ToList();
             this.Copy(this.Of(args[0]), 1, Zp.Arg, 1);
             this.Copy(this.Of(args[1]), 2, Zp.Arg.Plus(2), 2);

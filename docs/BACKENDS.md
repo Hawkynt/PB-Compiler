@@ -299,11 +299,17 @@ chip with three 8-bit registers has nothing to gain from a register allocator bu
   `name,S,A` in PETSCII capitals and reads the drive's status back off channel 15, since a 1541
   reports a missing file there rather than failing the `OPEN`; `KILL` sends `S0:name`. APPEND to a
   missing file creates it, as DOS does, and the return to BASIC closes what the program left open,
-  because a 1541 file never closed is a splat file. Sequential files cannot seek, so a RANDOM or
-  BINARY file lives in a 4 KB RAM cache while it is open (`Mos6502Runtime.FileCache.cs`): read whole
-  at `OPEN`, written back whole with `@0:` at `CLOSE` if it changed - one such file at a time, and
-  the cache reserved only in a program that opens one. `Cpu6502` models the KERNAL calls and the
-  drive, and the VICE test runs the file programs against a host directory as drive 8.
+  because a 1541 file never closed is a splat file. RANDOM and BINARY preserve the raw sequential
+  file format: the first 4 KB stay in RAM and overflow uses a private 1541 REL scratch file
+  (`Mos6502Runtime.FileCache.cs`, `Mos6502Runtime.FileSpill.cs`). A 128-byte window maps logical
+  offsets onto 254-byte records with the binary `P` position command. Files can span the 4 KB
+  boundary up to the existing signed 16-bit position limit (32767 bytes), with one seekable file
+  open at a time. On close the exact logical bytes are written back if modified, and the private
+  REL file is scratched. Large files require a free secondary channel and temporary disk space;
+  `PBC-REL-SCRATCH` is reserved while overflowing and an existing file of that name is not
+  reused. See [the seekable-file specification](6502-relative-file-cache.md).
+  `Cpu6502` models KERNAL calls including REL positioning; the existing VICE tests exercise
+  sequential and small seekable files against a host directory as drive 8.
 - **`PEEK` and `POKE` reach the machine's own memory** at the real-mode address `DEF SEG * 16 +
   offset`, wrapped to 64 KB - the default segment is 0, so `POKE 53280, 0` sets the border colour as
   it does in C64 BASIC, and `DIM scr?(999) AT &H40` lays an array over the screen at `$0400`.
