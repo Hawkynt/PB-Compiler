@@ -43,14 +43,12 @@ public sealed partial class IrLowering {
   private IrValue WideAddress(Expression expression) {
     var address = expression switch {
       NameExpr => this.SlotFor(this.SymbolOf(expression)),
-      CallOrIndexExpr ci => this.ElementAddress(ci).Address,
+      CallOrIndexExpr ci => this.ElementAddress(ci, farAllowed: true).Address,
       MemberExpr m => this.MemberFieldAddress(m).Address,
       IndexExpr ix => this.FieldElementAddress(ix, this._model.TypeOf(ix)),
       PtrDerefExpr deref => this.DerefAddress(deref),
       _ => throw new IrLoweringException("wide-integer value without a memory location"),
     };
-    if (address is IrFarPtr || address.Type.IsFarPointer)
-      throw new IrLoweringException("wide integer in far storage");
     return address;
   }
 
@@ -70,12 +68,28 @@ public sealed partial class IrLowering {
   private PbType TargetTypeOf(Expression target) => this._model.TypeOf(target);
 
   /// <summary><c>wide = …</c>: the value computed into the target's words.</summary>
-  private void LowerWideAssign(AssignStmt a, WideIntType wt) => this.LowerWideInto(a.Value, this.WideAddress(a.Target), wt);
+  private void LowerWideAssign(AssignStmt a, WideIntType wt) {
+    if (a.Target is NameExpr) {
+      this.LowerWideInto(a.Value, this.WideAddress(a.Target), wt);
+      return;
+    }
+    // Compute before addressing the destination: a second EMS access may remap the window.
+    var value = this.WideTemp(wt);
+    this.LowerWideInto(a.Value, value, wt);
+    this.CopyWide(this.WideAddress(a.Target), value, wt, wt);
+  }
 
   /// <summary>A wide argument crosses as a pointer; BYVAL is copied on entry.</summary>
   private IrValue WideArgument(Expression value, WideIntType type, bool byVal) {
-    if (!byVal && this._model.TypeOf(value) == type && this.IsWidePlace(value))
-      return this.WideAddress(value);
+    if (!byVal && this._model.TypeOf(value) == type && this.IsWidePlace(value)) {
+      var address = this.WideAddress(value);
+      if (!IsFarWideAddress(address))
+        return address;
+      // The near BYREF ABI cannot carry a segment: copy in, with no writeback.
+      var copy = this.WideTemp(type);
+      this.CopyWide(copy, address, type, type);
+      return copy;
+    }
     var temp = this.WideTemp(type);
     this.LowerWideInto(value, temp, type);
     return temp;
@@ -234,10 +248,32 @@ public sealed partial class IrLowering {
   /// from the sign of its own top word; an unsigned one fills with zeros, and a narrower destination
   /// simply stops - a wide assignment truncates exactly as a narrow one does.
   /// </summary>
-  private void CopyWide(IrValue destination, IrValue source, WideIntType wt, WideIntType sourceType)
-    => this._b.Call(IrType.Void, WideIntegerHelpers.CopyWords(this._module!), destination, source,
-      new IrConstantInt(IrType.I16, wt.Words), new IrConstantInt(IrType.I16, sourceType.Words),
-      new IrConstantInt(IrType.I16, sourceType.Signed ? 1 : 0));
+  private static bool IsFarWideAddress(IrValue address) => address is IrFarPtr || address.Type.IsFarPointer;
+
+  private void CopyWide(IrValue destination, IrValue source, WideIntType wt, WideIntType sourceType) {
+    if (!IsFarWideAddress(destination) && !IsFarWideAddress(source)) {
+      this._b.Call(IrType.Void, WideIntegerHelpers.CopyWords(this._module!), destination, source,
+        new IrConstantInt(IrType.I16, wt.Words), new IrConstantInt(IrType.I16, sourceType.Words),
+        new IrConstantInt(IrType.I16, sourceType.Signed ? 1 : 0));
+      return;
+    }
+
+    // Block copies preserve the segment, unlike ordinary procedure pointer arguments.
+    var common = Math.Min(wt.Words, sourceType.Words);
+    this.CopyBlock(destination, source, common * 2);
+    if (common == wt.Words)
+      return;
+    IrValue fill = new IrConstantInt(IrType.I16, 0);
+    if (sourceType.Signed)
+      fill = this._b.Binary(IrBinaryOp.AShr,
+        this._b.Load(IrType.I16, this.WideWordAddress(destination, common - 1)), new IrConstantInt(IrType.I16, 15));
+    if (!IsFarWideAddress(destination)) {
+      this.FillWords(destination, common, wt.Words, fill);
+      return;
+    }
+    for (var k = common; k < wt.Words; ++k)
+      this._b.Store(fill, this.WideWordAddress(destination, k));
+  }
 
   /// <summary>
   /// <c>wide = narrowExpr</c>: the native value's own words, then the extension. <c>WORD</c> and the
