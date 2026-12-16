@@ -72,21 +72,27 @@ public sealed partial class DosRuntime {
   /// <summary>
   /// Target-aware forward byte copy of CX bytes (DS:SI -> ES:DI, DF clear). Long runs first consume
   /// the widest legal vector width, a 386+ target then consumes DWORDs, and the final <=3 bytes use
-  /// MOVSB. Borrowed vector state is preserved by <see cref="EmitVectorCopyPrefix"/>.
+  /// MOVSB. Non-overlapping block copies may also use WORDs on pre-386 targets when optimizing.
+  /// Borrowed vector state is preserved by <see cref="EmitVectorCopyPrefix"/>.
   /// </summary>
-  private void EmitRepMovsbWidened(Assembler asm) {
+  private void EmitRepMovsbWidened(Assembler asm, bool allowWordCopy = false) {
     this.EmitVectorCopyPrefix(asm);
-    if (!this.Use32BitFastPath) {
+    var useDwords = this.Use32BitFastPath;
+    if (!useDwords && !(allowWordCopy && this.EnableTargetOptimizations)) {
       asm.Rep();
       asm.Movsb();
       return;
     }
+
     asm.Push(Reg.CX);
-    asm.Shr(Reg.CX, 2);
+    asm.Shr(Reg.CX, useDwords ? 2 : 1);
     asm.Rep();
-    asm.Movsd();
+    if (useDwords)
+      asm.Movsd();
+    else
+      asm.Movsw();
     asm.Pop(Reg.CX);
-    asm.And(Reg.CX, (Imm)3);
+    asm.And(Reg.CX, (Imm)(useDwords ? 3 : 1));
     asm.Rep();
     asm.Movsb();
   }
@@ -252,6 +258,7 @@ public sealed partial class DosRuntime {
     ("exit", this.EmitExit),
     ("errors", this.EmitErrors),
     ("print_str", this.EmitPrintStr),
+    ("console_pages", this.EmitPagedConsole),
     ("print_nl", this.EmitPrintNewLine),
     ("print_zone", this.EmitPrintZone),
     ("print_i16", this.EmitPrintInt16),
@@ -286,9 +293,19 @@ public sealed partial class DosRuntime {
     ("array_ptr", this.EmitArrayPointerHelpers),
     ("lowlevel", this.EmitLowLevelProcedures),
     ("misc", this.EmitMiscProcedures),
+    ("cls", this.EmitCls),
+    ("pixels", this.EmitPixelProcedures),
+    ("viewport", this.EmitViewport),
+    ("pcopy", this.EmitPCopy),
+    ("screen_pages", this.EmitGraphicsPages),
+    ("graphics_clear", EmitGraphicsClear),
+    ("screen_mode", this.EmitScreenMode),
+    ("color", this.EmitColorFields),
     ("misc2", this.EmitMiscProcedures2),
+    ("graphics_window", this.EmitGraphicsWindow),
     ("graphics", this.EmitGraphicsProcedures),
     ("paint", this.EmitPaint),
+    ("paint_pattern", this.EmitPatternPaint),
     ("getput", this.EmitGetPutProcedures),
     ("extras", this.EmitExtraProcedures),
     ("using_dyn", this.EmitUsingDyn),
