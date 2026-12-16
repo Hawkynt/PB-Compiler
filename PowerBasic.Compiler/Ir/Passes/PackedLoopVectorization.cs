@@ -37,7 +37,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// at least 32 elements and two whole vectors.
 /// </para>
 /// </summary>
-public static class PackedLoopVectorization {
+public static partial class PackedLoopVectorization {
 
   /// <summary>Loops shorter than this stay scalar, as they did in the direct emitter.</summary>
   private const int MinimumTrip = 8;
@@ -59,6 +59,8 @@ public static class PackedLoopVectorization {
   private const int MinimumCheckedTrip = 32;
 
   private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
+    if (TryRewriteReduction(module, function, header, lanes))
+      return true;
     if (MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
     if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))

@@ -122,9 +122,18 @@ public sealed class AutoVectorizeTests {
   }
 
   [Test]
-  public void Compile_GivenAddLoopWithAvx512_ThenEmitsEvexZmmVpaddw() {
-    // AVX-512 picks 512-bit ZMM (32 lanes): EVEX-encoded VPADDW (62 F1 7D 48 FD)
-    var image = Compile(Loop("$CPU 80586 AVX512\n$OPTIMIZE SPEED"));
+  public void Compile_GivenAddLoopWithAvx512FOnly_ThenUsesAvx2Words() {
+    var image = Compile(Loop("$CPU 80586 AVX512F\n$OPTIMIZE SPEED"));
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0xC5, 0xFD, 0xFD), Is.GreaterThan(0));
+      Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.Zero);
+    });
+  }
+
+  [Test]
+  public void Compile_GivenAddLoopWithAvx512Bw_ThenEmitsEvexZmmVpaddw() {
+    // AVX-512BW picks 512-bit ZMM (32 lanes): EVEX-encoded VPADDW (62 F1 7D 48 FD)
+    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED"));
     Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0), "AVX-512 emits EVEX VPADDW on ZMM");
   }
 

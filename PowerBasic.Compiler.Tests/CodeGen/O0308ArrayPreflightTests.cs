@@ -105,14 +105,19 @@ public sealed class O0308ArrayPreflightTests {
       "without $ERROR NUMERIC the final INTEGER increment wraps to -32768 and the FOR continues");
   }
 
-  [Test]
-  public void Compile_GivenAvx512Loop_ThenRequiresTwoFullVectors() {
-    var oneVectorAndTail = Compile(Loop("AVX512", 63, "+"));
-    var twoVectors = Compile(Loop("AVX512", 64, "+"));
+  [TestCase("AVX512F", 32, new byte[] { 0xC5, 0xFD, 0xFD })]
+  [TestCase("AVX512BW", 64, new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFD })]
+  public void Compile_GivenAvx512Loop_ThenRequiresTwoFullVectors(string feature, int minimum, byte[] opcode) {
+    var oneVectorAndTail = Compile(Loop(feature, minimum - 1, "+"));
+    var twoVectors = Compile(Loop(feature, minimum, "+"));
 
     Assert.Multiple(() => {
-      Assert.That(Count(oneVectorAndTail, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.EqualTo(0));
-      Assert.That(Count(twoVectors, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0));
+      Assert.That(Count(oneVectorAndTail, opcode), Is.Zero);
+      Assert.That(Count(twoVectors, opcode), Is.GreaterThan(0));
+      if (feature == "AVX512F") {
+        Assert.That(Count(oneVectorAndTail, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.Zero);
+        Assert.That(Count(twoVectors, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.Zero);
+      }
     });
   }
 

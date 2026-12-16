@@ -29,6 +29,7 @@ public sealed partial class DosRuntime {
   /// </para>
   /// </summary>
   private void EmitPacked16(Assembler asm) {
+    this.EmitPackedSum(asm);
     foreach (var (label, packed, scalar) in _packedKernels)
       this.EmitPackedKernel(asm, label, packed, scalar);
     EmitCheckedKernel(asm, "rt_packed16_add_checked", "rt_packed16_add", a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
