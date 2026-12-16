@@ -366,7 +366,7 @@ public sealed partial class IrLowering {
       // receives it like any other argument.
       if (p.Seg || (p.Optional && p.DefaultValue is null))
         return false;
-      if (p.Type is UdtType) {
+      if (p.Type is UdtType or WideIntType) {
         args.Add(new IrArgument(IrType.Ptr, args.Count, p.Name));   // a record is passed as a pointer (BYVAL = callee copies on entry)
         continue;
       }
@@ -433,7 +433,12 @@ public sealed partial class IrLowering {
     if (proc is not null)
       for (int i = 0, argument = 0; i < proc.Parameters.Count; ++i, ++argument) {
         var p = proc.Parameters[i];
-        if (p.Type is UdtType pudt) {
+        if (p.Type is WideIntType wide) {
+          if (p.ByVal)
+            this.CopyWide(this.SlotFor(p), fn.Parameters[argument], wide, wide);
+          else
+            this._addr[p] = fn.Parameters[argument];
+        } else if (p.Type is UdtType pudt) {
           if (p.ByVal) {                               // BYVAL record: copy the caller's record into a private local
             var local = this.SlotFor(p);
             this._b.Call(IrType.Void, this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
@@ -940,6 +945,8 @@ public sealed partial class IrLowering {
         elem = IrType.Ptr; count = arr.ElementCount;   // an array of string handles
       } else if (arr.Element is UdtType ue) {
         elem = IrType.I8; count = arr.ElementCount * ue.Size;   // a packed buffer of records
+      } else if (arr.Element is WideIntType wideElement) {
+        elem = IrType.I16; count = arr.ElementCount * wideElement.Words;
       } else if (IrTypeMapper.TryMap(arr.Element, out elem)) {
         // An MBF element is still scalar STORAGE. Its typed alloca fixes the 4/8-byte stride while
         // each load/store keeps the computed element address for the MBF conversion routines; unlike
@@ -1094,6 +1101,7 @@ public sealed partial class IrLowering {
       ArrayType { IsDynamic: false } arr => arr.Element switch {
         StringType => (IrType.Ptr, arr.ElementCount),
         UdtType ue => (IrType.I8, arr.ElementCount * ue.Size),
+        WideIntType we => (IrType.I16, arr.ElementCount * we.Words),
         _ => (MapType(arr.Element), arr.ElementCount),
       },
       ArrayType => throw new IrLoweringException("dynamic array with shared storage"),
@@ -2208,6 +2216,14 @@ public sealed partial class IrLowering {
   private void LowerAssign(AssignStmt a) {
     if (this.TryLowerMbfStorageCopy(a))
       return;
+    if (this.IsWideAssignment(a, out var wideTarget)) {
+      this.LowerWideAssign(a, wideTarget);
+      return;
+    }
+    if (this._model.TypeOf(a.Value) is WideIntType && this.TargetTypeOf(a.Target) is ScalarType { IsFloat: false } narrowed) {
+      this._b.Store(this.LowerWideTruncation(a.Value, narrowed), this.LValue(a.Target).Address);
+      return;
+    }
     // p = VARPTR32(x) / p = q: a pointer variable takes a pointer, never a number. The value is
     // lowered as an ADDRESS rather than coerced, because there is no conversion between the two.
     if (a.Target is NameExpr && this._model.VariableBindings.TryGetValue(a.Target, out var ptrSym) && ptrSym.Type is PointerType) {
@@ -2329,16 +2345,6 @@ public sealed partial class IrLowering {
     if (a.Target is NameExpr && this._model.VariableBindings.TryGetValue(a.Target, out var closureSym)
         && closureSym.Type is ProcPtrType) {
       this.StoreClosure(a.Value, this.SlotFor(closureSym));
-      return;
-    }
-    // ...and a wide integer is a run of words rather than a value, in both directions - see
-    // IrLowering.WideIntegers
-    if (this.IsWideAssignment(a, out var wideTarget)) {
-      this.LowerWideAssign(a, wideTarget);
-      return;
-    }
-    if (this._model.TypeOf(a.Value) is WideIntType && this.TargetTypeOf(a.Target) is ScalarType { IsFloat: false } narrowed) {
-      this._b.Store(this.LowerWideTruncation(a.Value, narrowed), this.SlotFor(this.SymbolOf(a.Target)));
       return;
     }
     var symbol = this.SymbolOf(a.Target);
@@ -6769,6 +6775,10 @@ public sealed partial class IrLowering {
       var parameterType = argument.ParameterType;
       if (parameterType is ProcPtrType) {
         this.AddClosureArgument(value, args);   // a delegate crosses as its four words
+        continue;
+      }
+      if (parameterType is WideIntType wide) {
+        args.Add(this.WideArgument(value, wide, argument.ByValue));
         continue;
       }
       args.Add(parameterType is UdtType
