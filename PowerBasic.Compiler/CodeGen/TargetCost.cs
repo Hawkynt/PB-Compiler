@@ -42,7 +42,7 @@ public enum CostObjective {
 /// <c>Optimize</c>-gated. Cycle figures are representative period numbers for the named core (Intel timing
 /// tables): exactness is not the point, the ordering of the trade-offs across tiers is.
 /// </remarks>
-public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
+public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// <summary>Maximum simple instructions decoded or paired per cycle on the represented core.</summary>
   public int DecodeWidth => this.Tier switch {
     CpuTier.Pentium => 2,

@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (the model and query interface exist — `TargetCost` — and live passes consume them as target-sensitive transforms land) — **the prerequisite for most of the other planned passes** |
+| **Status** | ✅ Done (cost infrastructure; consumers land under their own optimization IDs) |
+| **Source** | `PowerBasic.Compiler/CodeGen/TargetCost.cs`, `TargetCost.Encoding.cs` |
+| **Tests** | `TargetCostTests`, `TargetCostReciprocalTests`, `TargetCostEstimateTests` |
 | **Stage** | Compiler infrastructure |
 | **Related** | [O0078](O0078-multiply-decomposition.md), [O0092](O0092-encoding-selection.md), [O0129](O0129-unroll-factor-cost-model.md), [O0147](O0147-vector-width-cost-model.md), [O0177](O0177-cycle-estimate-battery.md), [O0338](O0338-reciprocal-sequence-reuse.md) |
 
@@ -14,7 +16,7 @@ rules contradict each other:
 
 | Target | What actually costs | What is free |
 |---|---|---|
-| 8086 | instruction **bytes** (the 4-byte prefetch queue), memory accesses, taken branches, effective-address computation, `MUL`/`DIV` | independent work between a load and its use — the bus unit is the bottleneck |
+| 8086 | instruction **bytes** (the 6-byte 8086 / 4-byte 8088 prefetch queue), memory accesses, taken branches, effective-address computation, `MUL`/`DIV` | independent work between a load and its use — the bus unit is the bottleneck |
 | 80286/386 | as above, plus 32-bit ops become available | wider moves, hardware divide |
 | 486 | microcoded instructions (`LOOP`, `ENTER`, `XLAT`), misaligned access | simple ops (1 cycle), aligned wide moves |
 | Pentium | U/V pipe pairing, AGI stalls, partial-register writes | paired simple instructions |
@@ -104,9 +106,92 @@ proof; the target model itself stays ignorant of CFG shape.
 The model emits nothing, so consulting it never changes output on its own — only
 a pass acting on an answer does, and every such pass stays `Optimize`-gated.
 
+## Encoding, decoding and memory cost contract
+
+**Must:** given a legal named 16-bit instruction form, when priced by any of the
+six CPU tiers, return its exact unprefixed encoding length and representative
+serial execution cycles; report decoded micro-ops on P6 only (null before P6).
+Given a sequence, sum its costs without inferring legality, dependencies or
+control flow. Given a decoder slot, report its capacity; given a known scalar
+address and width, estimate the extra alignment or line-split cycles.
+
+**Should:** distinguish accumulator, ModRM and sign-extended immediate forms;
+distinguish a memory load, store and read-modify-write from register ALU work.
+**Could:** extend the forms as consumers require them.
+**Won't:** change emission, scheduling, register allocation or the differential
+oracle here; implement the full annotated battery DSL under O0177.
+
+`GetEncodingCost(X86Encoding)` prices the following forms in 16-bit code,
+with no prefixes and a register-indirect [BX] memory operand where applicable.
+Branches are taken (predicted on Pentium/P6); costs exclude wait states,
+cache misses, address-size prefixes and front-end starvation. The existing
+multiply/divide figures are reused. The serial estimate is a quality metric,
+not a hardware simulator or a prediction of independent instruction throughput.
+
+| Form | Bytes | P6 micro-ops | Serial cycles: 86 / 286 / 386 / 486 / P5 / P6 |
+|---|---:|---:|---|
+| MOV reg,reg | 2 | 1 | 2 / 2 / 2 / 1 / 1 / 1 |
+| MOV reg,imm16 | 3 | 1 | 4 / 2 / 2 / 1 / 1 / 1 |
+| XOR/ADD reg,reg | 2 | 1 | 3 / 2 / 2 / 1 / 1 / 1 |
+| ADD AX,imm16 | 3 | 1 | 4 / 3 / 2 / 1 / 1 / 1 |
+| ADD reg,imm16 (81) | 4 | 1 | 4 / 3 / 2 / 1 / 1 / 1 |
+| ADD reg,imm8 (83) | 3 | 1 | 4 / 3 / 2 / 1 / 1 / 1 |
+| INC/DEC reg | 1 | 1 | 2 / 2 / 2 / 1 / 1 / 1 |
+| MOV reg,[BX] | 2 | 1 | 13 / 5 / 4 / 1 / 1 / 3 |
+| MOV [BX],reg | 2 | 2 | 14 / 3 / 2 / 1 / 1 / 1 |
+| ADD reg,[BX] | 2 | 2 | 14 / 7 / 6 / 2 / 2 / 4 |
+| ADD [BX],reg | 2 | 4 | 21 / 7 / 7 / 3 / 3 / 4 |
+| MUL / DIV reg16 | 2 | 3 / 4 | existing Mul16Cycles / Div16Cycles |
+| LOOP rel8 | 2 | 4 | 17 / 8 / 11 / 7 / 5 / 8 |
+| JNZ rel8 | 2 | 1 | 16 / 7 / 7 / 3 / 1 / 1 |
+
+The micro-op figures are representative decoded operations, not retired
+micro-ops; LOOP's four is the Intel appendix-C figure, not a promise of
+single-cycle execution. The model's existing profitability policies remain
+unchanged (notably the conservative 386 LOOP choice).
+
+`DecoderWidth` is 1 through 486, 2 on Pentium (U/V), 3 on P6.
+`ComplexDecoderMicroOps` is 4 on P6, null otherwise;
+`SimpleDecoderMaxBytes` is 7 on P6 (conservative family limit), null otherwise.
+`InstructionFetchBlockBytes` is 16 on 486 and later, null on earlier cores
+(no cache-alignment policy). `CanUseSimpleDecoder(instructionBytes, microOps)` accepts lengths 1–15 and
+positive micro-op counts; only P6 instructions of at most seven bytes and one
+micro-op qualify for a simple slot. Earlier tiers return false (no such slot).
+These are placement inputs, not a complete pairing or scheduling proof.
+
+`DataCacheLineBytes` is 0 through 386 (no assumed on-chip cache), 16 on 486,
+32 on Pentium/P6. `MemoryAccessPenaltyCycles(address, widthBytes)` accepts
+nonnegative byte addresses and 1/2/4-byte scalar widths supported by the tier.
+Through 386, crossing an aligned native bus word adds 4 cycles (8086/286)
+or 2 (386DX heuristic); on 486/Pentium a naturally unaligned access costs 3
+and a line split costs 6 instead; on P6 crossing an aligned dword costs 3,
+a cache-line split costs 9 instead. Single-byte and aligned accesses cost zero.
+These are conservative policy estimates; no assumptions about external cache,
+wait states or page crossing. Invalid forms/addresses/widths are rejected.
+All raw estimates are independent of SIZE/SPEED/Balanced.
+
+### Verification and provenance
+
+Given the same named forms, the estimator and optimizer share one model;
+when the regression battery asks for a serial cycle sum, it must reproduce
+the table above. In particular a taken LOOP is smaller than DEC/JNZ but the
+latter wins on P6; four shift/add pairs beat MUL on 8086 but not P6. Decoder
+and cache boundary tests include both sides of each threshold. O0177 can build
+its larger source-annotation harness on this estimator without a second table.
+
+Sources (factual hardware data, no implementation copied):
+- Intel iAPX 86/88/186/188 User's Manual (1985), instruction timing and odd-word bus transfers.
+- Intel 80386 Programmer's Reference Manual, [§17.2](https://pdos.csail.mit.edu/6.828/2018/readings/i386/s17_02.htm).
+- Intel, [Optimizations for Intel's 32-Bit Processors](https://kib.kiev.ua/x86docs/Intel/Intel-OptimGuide/241799-002.pdf), cache/alignment guidance.
+- Intel, [Architecture Optimization Reference Manual 245127-001](https://download.intel.com/design/PentiumII/manuals/24512701.pdf),
+  §§2.11–2.17 (printed pages), appendix C (decode counts).
+- Intel instruction-set reference, ADD/MOV/INC/DEC/Jcc/LOOP/MUL/DIV encodings.
+
+Actual all-dialect output equality remains the responsibility of the existing
+differential oracle; the pure queries added here cannot change output by themselves.
+
 ## Still planned
 
 - Extend the encoding candidate table to additional instruction families ([O0244](O0244-microop-selection.md)) and add exact decode-boundary scheduling ([O0245](O0245-decode-width-scheduling.md)).
-- Cache and alignment penalty parameters for the access-merging family.
 - A cycle-estimate battery to regression-test the numbers —
   [O0177](O0177-cycle-estimate-battery.md).
