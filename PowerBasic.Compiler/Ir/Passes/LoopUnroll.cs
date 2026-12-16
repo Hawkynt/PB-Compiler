@@ -297,7 +297,6 @@ public static class LoopUnroll {
     if (addressTaken.Contains(preheader) || addressTaken.Contains(header) || addressTaken.Overlaps(bodyBlocks)
         || counter.Type is not { IsInteger: true, Bits: >= 8 })
       return null;
-      return null;
 
     var match = new RuntimeLoop(header, bodyBlocks, latch, preheader, exit, phis, counter, test, init, limit, ascending);
     if (constantBound) {
