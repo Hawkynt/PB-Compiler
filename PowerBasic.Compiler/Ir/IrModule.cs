@@ -77,6 +77,11 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   /// </summary>
   public bool OwnsGlobalStorageLayout { get; set; }
 
+  /// <summary>Consumer contract: private source frame slots are laid out and zero-initialized
+  /// from IR, and no hidden raw address observation can expose their layout. This does not grant
+  /// ownership of global storage or of a procedure's external calling convention.</summary>
+  public bool OwnsFrameStorageLayout { get; set; }
+
   /// <summary>
   /// Whether an array passed to a procedure is described by a pointer-width data address rather than
   /// the DOS descriptor's segment and offset words. A flat machine's addresses do not fit a word, and

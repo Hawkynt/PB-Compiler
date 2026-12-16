@@ -214,8 +214,11 @@ public sealed class IrPassManagerTests {
         "phase naming must not silently reorder the proven production pipeline");
       Assert.That(manager.PassPlan.Any(pass => pass.Phase == IrMiddleEndPhase.Unspecified), Is.False,
         "every production transform belongs to an explicit phase");
-      Assert.That(manager.PassPlan.Single(pass => pass.Scope == IrPassScope.EarlyModule).Phase,
-        Is.EqualTo(IrMiddleEndPhase.Canonicalization));
+      var earlyPlan = manager.PassPlan.Where(pass => pass.Scope == IrPassScope.EarlyModule).ToArray();
+      Assert.That(earlyPlan.Select(pass => pass.Name), Is.EqualTo(new[] { "array-zero-fill", "bit-plane-prepare" }),
+        "bit-plane recognition must follow array zero-fill and precede the function pipeline");
+      Assert.That(earlyPlan.All(pass => pass.Phase == IrMiddleEndPhase.Canonicalization), Is.True);
+      Assert.That(manager.PassPlan.Single(pass => pass.Name == "bit-planes").Scope, Is.EqualTo(IrPassScope.Module));
       Assert.That(manager.PassPlan.Where(pass => pass.Scope == IrPassScope.Module)
         .All(pass => pass.Phase == IrMiddleEndPhase.Interprocedural), Is.True);
     });
