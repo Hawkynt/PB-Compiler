@@ -143,10 +143,16 @@ public sealed record UdtField(string Name, PbType Type, int Offset, int ElementC
 /// <c>AT</c> offsets with gaps or overlap size correctly).
 /// </summary>
 public sealed record UdtType(string Name, IReadOnlyList<UdtField> Fields, bool IsUnion, int ExplicitTotalSize = 0) : PbType {
+  private int _explicitTotalSize = ExplicitTotalSize;
+
+  public int ExplicitTotalSize { get => this._explicitTotalSize; init => this._explicitTotalSize = value; }
   public override int Size => this.ExplicitTotalSize > 0 ? this.ExplicitTotalSize
     : this.Fields.Count == 0 ? 0
     : this.IsUnion ? this.Fields.Max(f => f.TotalSize)
     : this.Fields.Max(f => f.Offset + f.TotalSize);
+
+  // A self pointer captures the UDT identity while its fields are still being laid out.
+  internal void CompleteLayout(int totalSize) => this._explicitTotalSize = totalSize;
 
   public UdtField? FindField(string name) => this.Fields.FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 }

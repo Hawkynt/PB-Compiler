@@ -44,6 +44,8 @@ public sealed record TypeName(SourcePosition Position, BuiltinType Builtin, stri
 
 #region declarations
 
+public enum GenericConstraint { Any, Numeric }
+
 public enum Visibility { Default, Public, Private }
 
 /// <summary>
@@ -68,6 +70,7 @@ public sealed record SubDecl(SourcePosition Position, string Name, IReadOnlyList
   public bool Cdecl => this.Convention == CallConvention.Cdecl;
   /// <summary>pb36 generics: type parameter names of a generic SUB (<c>SUB Swap OF T</c>); empty for an ordinary SUB.</summary>
   public IReadOnlyList<string> TypeParameters { get; init; } = [];
+  public IReadOnlyList<GenericConstraint> TypeConstraints { get; init; } = [];
   /// <summary>pb36 <c>NOINLINE</c>: the optimizer may not substitute this body at call sites.</summary>
   public bool NoInline { get; init; }
 }
@@ -78,6 +81,7 @@ public sealed record FunctionDecl(SourcePosition Position, string Name, TypeSuff
   public bool Cdecl => this.Convention == CallConvention.Cdecl;
   /// <summary>pb36 generics: type parameter names of a generic FUNCTION (<c>FUNCTION Max OF T</c>); empty for an ordinary FUNCTION.</summary>
   public IReadOnlyList<string> TypeParameters { get; init; } = [];
+  public IReadOnlyList<GenericConstraint> TypeConstraints { get; init; } = [];
   /// <summary>pb36 <c>NOINLINE</c>: the optimizer may not substitute this body at call sites.</summary>
   public bool NoInline { get; init; }
 }
@@ -110,6 +114,7 @@ public sealed record TypeDecl(SourcePosition Position, string Name, IReadOnlyLis
   public bool IsReadonly { get; init; }
   /// <summary>pb36 generics: the type parameter names of a generic TYPE (<c>TYPE Stack OF T</c> → ["T"]); empty for an ordinary TYPE. A generic TYPE is a template - it is monomorphized per concrete instantiation, not defined directly.</summary>
   public IReadOnlyList<string> TypeParameters { get; init; } = [];
+  public IReadOnlyList<GenericConstraint> TypeConstraints { get; init; } = [];
   /// <summary>pb36 layout control (<c>TYPE Name ALIGN n</c>): each field is placed on an n-byte (capped at its natural alignment) boundary and the whole type is padded to a multiple of n; 0 (or 1 = <c>PACKED</c>) means the default byte-packed layout.</summary>
   public int Alignment { get; init; }
   /// <summary>pb36 layout control (<c>TYPE Name SIZE n</c>): pad the whole type to exactly n bytes (must be ≥ its natural size); null = the natural size.</summary>

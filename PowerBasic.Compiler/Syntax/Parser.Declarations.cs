@@ -9,7 +9,7 @@ public sealed partial class Parser {
     this.Require(LanguageFeature.Procedures);
     var pos = this.Advance().Position;
     var name = this.Expect(TokenKind.Identifier, "SUB name");
-    var typeParams = this.ParseProcTypeParameters();   // pb36 generics: SUB Name OF T
+    var typeParams = this.ParseTypeParameters(out var constraints);   // pb36 generics: SUB Name OF T
 
     // modifiers may precede or follow the parameter list (SUB X CDECL (a, b) PUBLIC)
     List<Parameter>? parameters = null;
@@ -30,14 +30,14 @@ public sealed partial class Parser {
     var body = this.ParseBody("END SUB");
     this.Advance();
     this.Advance();
-    return new SubDecl(pos, name.Text, parameters ?? [], isStatic, visibility, alias, convention, body) { TypeParameters = typeParams, NoInline = noInline };
+    return new SubDecl(pos, name.Text, parameters ?? [], isStatic, visibility, alias, convention, body) { TypeParameters = typeParams, TypeConstraints = constraints, NoInline = noInline };
   }
 
   private Statement ParseFunction() {
     this.Require(LanguageFeature.Procedures);
     var pos = this.Advance().Position;
     var name = this.Expect(TokenKind.Identifier, "FUNCTION name");
-    var typeParams = this.ParseProcTypeParameters();   // pb36 generics: FUNCTION Name OF T
+    var typeParams = this.ParseTypeParameters(out var constraints);   // pb36 generics: FUNCTION Name OF T
 
     List<Parameter>? parameters = null;
     TypeName? returnType = null;
@@ -66,30 +66,42 @@ public sealed partial class Parser {
       var eq = this.Advance();
       var result = new NameExpr(eq.Position, "FUNCTION", TypeSuffix.None);
       IReadOnlyList<Statement> exprBody = [new AssignStmt(eq.Position, result, this.ParseExpression())];
-      return new FunctionDecl(pos, name.Text, name.Suffix, returnType, parameters ?? [], isStatic, visibility, alias, convention, exprBody) { TypeParameters = typeParams, NoInline = noInline };
+      return new FunctionDecl(pos, name.Text, name.Suffix, returnType, parameters ?? [], isStatic, visibility, alias, convention, exprBody) { TypeParameters = typeParams, TypeConstraints = constraints, NoInline = noInline };
     }
 
     var body = this.ParseBody("END FUNCTION");
     this.Advance();
     this.Advance();
-    return new FunctionDecl(pos, name.Text, name.Suffix, returnType, parameters ?? [], isStatic, visibility, alias, convention, body) { TypeParameters = typeParams, NoInline = noInline };
+    return new FunctionDecl(pos, name.Text, name.Suffix, returnType, parameters ?? [], isStatic, visibility, alias, convention, body) { TypeParameters = typeParams, TypeConstraints = constraints, NoInline = noInline };
   }
 
   /// <summary>pb36 generics: an optional <c>OF T</c> / <c>OF (T1, T2)</c> type-parameter list right after a SUB/FUNCTION name. Empty when no <c>OF</c> follows.</summary>
-  private List<string> ParseProcTypeParameters() {
+  private List<string> ParseTypeParameters(out List<GenericConstraint> constraints) {
     var typeParams = new List<string>();
+    constraints = [];
     if (!this.IsKeyword(0, "OF"))
       return typeParams;
     this.Require(LanguageFeature.Generics);
     this.Advance(); // OF
-    if (this.Match(TokenKind.LParen)) {
-      do
-        typeParams.Add(this.Expect(TokenKind.Identifier, "type parameter").Text);
-      while (this.Match(TokenKind.Comma));
+    var multiple = this.Match(TokenKind.LParen);
+    do {
+      var name = this.Expect(TokenKind.Identifier, "type parameter").Text;
+      if (typeParams.Contains(name, StringComparer.OrdinalIgnoreCase))
+        throw this.Error($"duplicate type parameter '{name}'");
+      typeParams.Add(name);
+      var constraint = GenericConstraint.Any;
+      if (this.TryMatchKeyword("AS")) {
+        var token = this.Expect(TokenKind.Identifier, "generic constraint");
+        constraint = token.Text.ToUpperInvariant() switch {
+          "ANY" => GenericConstraint.Any,
+          "NUMERIC" => GenericConstraint.Numeric,
+          _ => throw this.Error($"unknown generic constraint '{token.Text}' (expected ANY or NUMERIC)"),
+        };
+      }
+      constraints.Add(constraint);
+    } while (multiple && this.Match(TokenKind.Comma));
+    if (multiple)
       this.Expect(TokenKind.RParen, "')'");
-    } else {
-      typeParams.Add(this.Expect(TokenKind.Identifier, "type parameter").Text);
-    }
     return typeParams;
   }
 
@@ -247,7 +259,7 @@ public sealed partial class Parser {
     return new(name.Position, name.Text, name.Suffix, type, byVal, seg, isArray, optional, defaultValue);
   }
 
-  private TypeName ParseTypeName() {
+  private TypeName ParseTypeName(bool allowPointer = true) {
     // PB 3.6 typed procedure pointer: FUNCTION(types) AS ret / SUB(types)
     if ((this.IsKeyword(0, "FUNCTION") || this.IsKeyword(0, "SUB")) && this.Peek().Kind == TokenKind.LParen)
       return this.ParseProcPtrType();
@@ -329,14 +341,14 @@ public sealed partial class Parser {
     }
 
     var result = builtin switch {
-      BuiltinType.None => new TypeName(token.Position, BuiltinType.None, token.Text) { TypeArguments = this.TryParseTypeArguments() },
+      BuiltinType.None => new TypeName(token.Position, BuiltinType.None, token.Text) { TypeArguments = this.TryParseTypeArguments(outerType: true) },
       BuiltinType.String when this.Match(TokenKind.Star) => new(token.Position, BuiltinType.FixedString, null, this.ParseExpression()),
       BuiltinType.Asciiz => this.ParseAsciiz(token),
       _ => new(token.Position, builtin),
     };
 
     // <type> PTR (PB 3.2), nestable: INTEGER PTR PTR
-    while (this.IsKeyword(0, "PTR")) {
+    while (allowPointer && this.IsKeyword(0, "PTR")) {
       this.Require(LanguageFeature.Pointers);
       this.Advance();
       result = new(token.Position, BuiltinType.None, null, null, result);
@@ -376,7 +388,7 @@ public sealed partial class Parser {
   }
 
   /// <summary>pb36 generics use site: an optional <c>OF</c> type-argument list after a user type name - <c>OF LONG</c> (single) or <c>OF (LONG, STRING)</c> (several). Null when no <c>OF</c> follows.</summary>
-  private IReadOnlyList<TypeName>? TryParseTypeArguments() {
+  private IReadOnlyList<TypeName>? TryParseTypeArguments(bool outerType = false) {
     if (!this.IsKeyword(0, "OF"))
       return null;
     this.Require(LanguageFeature.Generics);
@@ -388,7 +400,7 @@ public sealed partial class Parser {
       while (this.Match(TokenKind.Comma));
       this.Expect(TokenKind.RParen, "')'");
     } else {
-      args.Add(this.ParseTypeName());
+      args.Add(this.ParseTypeName(allowPointer: !outerType));
     }
     return args;
   }
@@ -509,19 +521,8 @@ public sealed partial class Parser {
       return new TypeAliasDecl(pos, name.Text, this.ParseTypeName());
     }
     // pb36 generics: TYPE Name OF T (or OF (K, V)) - a template monomorphized per instantiation
-    var typeParams = new List<string>();
-    if (!isUnion && this.IsKeyword(0, "OF")) {
-      this.Require(LanguageFeature.Generics);
-      this.Advance(); // OF
-      if (this.Match(TokenKind.LParen)) {
-        do
-          typeParams.Add(this.Expect(TokenKind.Identifier, "type parameter").Text);
-        while (this.Match(TokenKind.Comma));
-        this.Expect(TokenKind.RParen, "')'");
-      } else {
-        typeParams.Add(this.Expect(TokenKind.Identifier, "type parameter").Text);
-      }
-    }
+    List<GenericConstraint> constraints = [];
+    List<string> typeParams = isUnion ? [] : this.ParseTypeParameters(out constraints);
     // pb36: TYPE Name READONLY - fields are write-once (settable only in the constructor)
     var isReadonly = !isUnion && this.TryMatchKeyword("READONLY");
     if (isReadonly)
@@ -568,7 +569,7 @@ public sealed partial class Parser {
       }
       fields.Add(this.ParseTypeField());
     }
-    return isUnion ? new UnionDecl(pos, name.Text, fields) : new TypeDecl(pos, name.Text, fields) { Members = members, IsReadonly = isReadonly, TypeParameters = typeParams, Alignment = alignment, ExplicitSize = explicitSize };
+    return isUnion ? new UnionDecl(pos, name.Text, fields) : new TypeDecl(pos, name.Text, fields) { Members = members, IsReadonly = isReadonly, TypeParameters = typeParams, TypeConstraints = constraints, Alignment = alignment, ExplicitSize = explicitSize };
   }
 
   /// <summary>

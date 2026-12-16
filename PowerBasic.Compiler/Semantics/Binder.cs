@@ -206,8 +206,12 @@ public sealed partial class Binder {
   /// <summary>pb36 generics: each monomorphized TYPE instance mapped to its (template name, concrete type arguments), for inferring a generic procedure's type parameters from a generic-typed argument (s AS Stack OF T).</summary>
   private IReadOnlyDictionary<string, (string Template, IReadOnlyList<TypeName> Args)> _instanceArgs = new Dictionary<string, (string, IReadOnlyList<TypeName>)>();
 
+  private readonly Dictionary<string, TypeDecl> _genericTypeTemplates = new(StringComparer.OrdinalIgnoreCase);
+
   /// <summary>pb36 generics: vivify every generic instantiation into a concrete TYPE before binding, so the binder only ever sees concrete types (see <see cref="Monomorphizer"/>).</summary>
   private void ExpandGenerics() {
+    foreach (var template in this._unit.Statements.OfType<TypeDecl>().Where(t => t.TypeParameters.Count > 0))
+      this._genericTypeTemplates[template.Name] = template;
     var (statements, any, instances) = Monomorphizer.Expand(this._unit, this.Error);
     this._instanceArgs = instances;
     if (any)
@@ -398,6 +402,10 @@ public sealed partial class Binder {
           break;
 
         case TypeDecl t: {
+          if (this._instanceArgs.TryGetValue(t.Name, out var origin)
+              && this._genericTypeTemplates.TryGetValue(origin.Template, out var template))
+            this.CheckGenericConstraints(origin.Template, template.TypeParameters, template.TypeConstraints,
+              origin.Args, t.Position);
           // pb36 bit-fields: pack runs of AS BIT * n fields into hidden $bits<k> WORD storage, recording
           // each field's (storage, offset, width) so member access desugars to shift/mask on the word
           var packed = this.PackBitFields(t);
@@ -631,9 +639,17 @@ public sealed partial class Binder {
     }
 
     var resolved = new List<UdtField>();
+    // Publish the concrete generic identity before resolving fields so a self pointer can target it.
+    var forward = this._instanceArgs.ContainsKey(name) ? new UdtType(name, resolved, isUnion) : null;
+    if (forward != null)
+      this._model.Udts[name] = forward;
     var offset = 0;       // running pack offset (TYPE only)
     var naturalEnd = 0;   // highest field end - the natural total size
     foreach (var field in fields) {
+      if (forward != null && IsByValueSelf(field.Type, name)) {
+        this.Error(field.Position, $"recursive TYPE {name}: field {field.Name} contains itself by value");
+        continue;
+      }
       var fieldType = this.ResolveTypeName(field.Type);
       if (fieldType == null) {
         this.Error(field.Position, $"unknown type in field {name}.{field.Name}");
@@ -688,8 +704,16 @@ public sealed partial class Binder {
         totalSize = (int)sz;
     }
 
-    this._model.Udts[name] = new(name, resolved, isUnion, totalSize);
+    if (forward != null)
+      forward.CompleteLayout(totalSize);
+    else
+      this._model.Udts[name] = new(name, resolved, isUnion, totalSize);
   }
+
+  private static bool IsByValueSelf(TypeName type, string name)
+    => !type.IsPointer && !type.IsProcPtr
+      && (type.IsGenericUse && Monomorphizer.Mangle(type).Equals(name, StringComparison.OrdinalIgnoreCase)
+        || type.IsTuple && type.TupleElements!.Any(element => IsByValueSelf(element, name)));
 
   /// <summary>Natural alignment of a field type: a scalar aligns to its byte size, an array to its element's, an aggregate to its widest member; everything else to 1.</summary>
   private static int NaturalAlignment(PbType type) => type switch {
@@ -770,10 +794,10 @@ public sealed partial class Binder {
       return null;
     foreach (var argument in args)   // bind the arguments so their types drive type-parameter inference
       this.BindExpression(argument, scope);
-    var (typeParams, parameters, isFunction, suffix, returnType, body) = template switch {
-      FunctionDecl f => (f.TypeParameters, f.Parameters, true, f.Suffix, f.ReturnType, f.Body),
-      SubDecl s => (s.TypeParameters, s.Parameters, false, TypeSuffix.None, (TypeName?)null, s.Body),
-      _ => ([], [], false, TypeSuffix.None, null, (IReadOnlyList<Statement>)[]),
+    var (typeParams, constraints, parameters, isFunction, suffix, returnType, body) = template switch {
+      FunctionDecl f => (f.TypeParameters, f.TypeConstraints, f.Parameters, true, f.Suffix, f.ReturnType, f.Body),
+      SubDecl s => (s.TypeParameters, s.TypeConstraints, s.Parameters, false, TypeSuffix.None, (TypeName?)null, s.Body),
+      _ => ([], [], [], false, TypeSuffix.None, null, (IReadOnlyList<Statement>)[]),
     };
 
     var map = new Dictionary<string, TypeName>(StringComparer.OrdinalIgnoreCase);
@@ -786,11 +810,14 @@ public sealed partial class Binder {
       for (var i = 0; i < typeParams.Count; ++i)
         map[typeParams[i]] = explicitTypeArgs[i];
     } else {
-      // infer each type parameter from the first parameter declared as the bare parameter type
+      // Unify all argument patterns, including constructed generic types.
       var typeParamSet = new HashSet<string>(typeParams, StringComparer.OrdinalIgnoreCase);
       for (var i = 0; i < parameters.Count && i < args.Count; ++i)
         if (parameters[i].Type is { } pt && this.ArgTypeName(this._model.TypeOf(args[i]), position) is { } at)
-          this.UnifyTypeName(pt, at, typeParamSet, map);   // bare T, or nested e.g. Stack OF T against Stack@Long
+          if (!this.UnifyTypeName(pt, at, typeParamSet, map)) {
+            this.Error(position, $"conflicting inference for generic {(isFunction ? "FUNCTION" : "SUB")} {name}");
+            return null;
+          }
       foreach (var tp in typeParams)
         if (!map.ContainsKey(tp)) {
           this.Error(position, $"cannot infer type parameter '{tp}' of generic {(isFunction ? "FUNCTION" : "SUB")} {name} from the arguments (give explicit type arguments: {name} OF <type>)");
@@ -798,7 +825,10 @@ public sealed partial class Binder {
         }
     }
 
-    var mangled = Monomorphizer.MangleName(name, typeParams.Select(tp => map[tp]).ToList());
+    var typeArgs = typeParams.Select(tp => map[tp]).ToList();
+    if (!this.CheckGenericConstraints(name, typeParams, constraints, typeArgs, position))
+      return null;
+    var mangled = Monomorphizer.MangleName(name, typeArgs);
     if (this._genericProcInstances.TryGetValue(mangled, out var existing))
       return existing;
 
@@ -827,22 +857,51 @@ public sealed partial class Binder {
   private TypeName? ArgTypeName(PbType type, SourcePosition pos) {
     if (type is UdtType u && this._instanceArgs.TryGetValue(u.Name, out var origin))
       return new TypeName(pos, BuiltinType.None, origin.Template) { TypeArguments = origin.Args };
+    if (type is PointerType pointer && this.ArgTypeName(pointer.Target, pos) is { } target)
+      return new TypeName(pos, BuiltinType.None, PointerTarget: target);
+    if (type is BcdType bcd)
+      return new TypeName(pos, bcd.IsFixedPoint ? BuiltinType.Fix : BuiltinType.Bcd);
+    if (type is WideIntType wide)
+      return new TypeName(pos, (wide.ByteSize, wide.Signed) switch {
+        (16, true) => BuiltinType.Int128, (32, true) => BuiltinType.Int256, (64, true) => BuiltinType.Int512,
+        (16, false) => BuiltinType.UInt128, (32, false) => BuiltinType.UInt256, _ => BuiltinType.UInt512,
+      });
     return TypeNameOf(type, pos);
   }
 
   /// <summary>Unifies a generic parameter type pattern against a concrete argument type name, binding each type parameter: a bare T binds to the whole concrete type; a generic-use pattern (Stack OF T) unifies position-by-position against a matching concrete instance (Stack OF LONG).</summary>
-  private void UnifyTypeName(TypeName pattern, TypeName concrete, HashSet<string> typeParams, Dictionary<string, TypeName> map) {
+  private bool UnifyTypeName(TypeName pattern, TypeName concrete, HashSet<string> typeParams,
+      Dictionary<string, TypeName> map) {
     if (pattern is { IsUserDefined: true, IsGenericUse: false, UserTypeName: { } pn } && typeParams.Contains(pn)) {
-      map.TryAdd(pn, concrete);
-      return;
+      if (map.TryAdd(pn, concrete))
+        return true;
+      return Equals(this.ResolveTypeName(map[pn]), this.ResolveTypeName(concrete));
     }
-    if (pattern.IsGenericUse && concrete.IsGenericUse
-        && string.Equals(pattern.UserTypeName, concrete.UserTypeName, StringComparison.OrdinalIgnoreCase)
-        && pattern.TypeArguments!.Count == concrete.TypeArguments!.Count)
+    if (pattern.IsGenericUse) {
+      if (!concrete.IsGenericUse
+          || !string.Equals(pattern.UserTypeName, concrete.UserTypeName, StringComparison.OrdinalIgnoreCase)
+          || pattern.TypeArguments!.Count != concrete.TypeArguments!.Count)
+        return false;
       for (var i = 0; i < pattern.TypeArguments.Count; ++i)
-        this.UnifyTypeName(pattern.TypeArguments[i], concrete.TypeArguments[i], typeParams, map);
+        if (!this.UnifyTypeName(pattern.TypeArguments[i], concrete.TypeArguments[i], typeParams, map))
+          return false;
+    }
     if (pattern.IsPointer && concrete.IsPointer)
-      this.UnifyTypeName(pattern.PointerTarget!, concrete.PointerTarget!, typeParams, map);
+      return this.UnifyTypeName(pattern.PointerTarget!, concrete.PointerTarget!, typeParams, map);
+    return true;
+  }
+
+  private bool CheckGenericConstraints(string name, IReadOnlyList<string> parameters,
+      IReadOnlyList<GenericConstraint> constraints, IReadOnlyList<TypeName> arguments, SourcePosition position) {
+    var valid = true;
+    for (var i = 0; i < constraints.Count; ++i) {
+      if (constraints[i] != GenericConstraint.Numeric
+          || this.ResolveTypeName(arguments[i]) is ScalarType or WideIntType or BcdType or MbfType)
+        continue;
+      this.Error(position, $"generic {name}: type argument for '{parameters[i]}' violates constraint NUMERIC");
+      valid = false;
+    }
+    return valid;
   }
 
   /// <summary>
