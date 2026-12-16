@@ -60,6 +60,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzedWhen(dataLayoutTarget?.VectorBytes > 1, "arrayalign",
       (fn, _) => Conservative(() => ArrayBaseAlignment.Run(fn, dataLayoutTarget!.VectorBytes, dataLayoutTarget.PointerBits)))
     .InFunctionPhase(IrMiddleEndPhase.LoopPreparation)
+    .AddAnalyzed("tailrec-early", TailRecursion.Run)
     .AddAnalyzed("looptemp-reuse", (fn, _) => Conservative(() => LoopTemporaryReuse.Run(fn)))
     .AddAnalyzed("overflow-version", (fn, _) => Conservative(() => SpeculativeOverflowElimination.Run(fn)))
     .AddAnalyzed("ownershipbatch", (fn, _) => Conservative(() => OwnershipBatching.Run(fn)))
@@ -123,7 +124,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("spec-load-hoist", SpeculativeLoadHoisting.Run)
     .AddAnalyzed("ifconv", (fn, _) => Conservative(() => IfConversion.Run(fn)))
     .AddAnalyzed("simplifycfg", (fn, _) => Conservative(() => SimplifyCfg.Run(fn)))
-    .AddAnalyzed("tailrec", (fn, _) => Conservative(() => TailRecursion.Run(fn)))
+    .AddAnalyzed("tailrec", TailRecursion.Run)
     .AddAnalyzed("console-setters", ConsoleSetterCoalescing.Run)
     .AddAnalyzed("switchform", (fn, _) => Conservative(() => SwitchFormation.Run(fn)))
     .InModulePhase(IrMiddleEndPhase.Interprocedural)

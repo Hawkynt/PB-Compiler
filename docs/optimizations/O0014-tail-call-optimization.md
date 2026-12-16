@@ -15,9 +15,11 @@
 A self-call in tail position — nothing
 between it and the return, and the return passing on the call's own result —
 becomes a loop. `TailRecursion` pushes a new entry block in front of the old
-one, which becomes a loop header; each parameter turns into a phi taking the
+one, which becomes a loop header; each changing parameter turns into a phi taking the
 original argument on the way in and the call's argument on the way round, and
-the call plus its return become a branch back to the header. It is not a size
+the call plus its return become a branch back to the header. Unchanged parameters
+remain invariant; [O0167](O0167-tail-call-fact-propagation.md) describes the
+facts carried into the resulting loop. It is not a size
 or speed optimization: without it a deep recursion overflows the stack.
 
 Recursion then runs in **constant stack space**: a 60 000-deep tail recursion

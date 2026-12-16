@@ -185,7 +185,7 @@ public sealed class IrPassManagerTests {
 
 
   [Test]
-  public void Standard_Plan_HasNamedPhasesWithoutChangingTheHistoricalFlattenedOrder() {
+  public void Standard_Plan_HasNamedPhasesInTheProductionOrder() {
     var manager = IrMiddleEndPipeline.Standard(
       optimizeForSpeed: true,
       includeModulePasses: true,
@@ -199,7 +199,7 @@ public sealed class IrPassManagerTests {
       "integer-recovery", "storagenarrow", "mem2reg", "storagenarrow-ssa",
       "structpack", "fieldreorder", "hotcold", "aos2soa", "transpose", "arrayfusion",
       "arraycontract", "prefixscan", "ptrcompress", "cachepad", "arraypad", "arrayalign",
-      "looptemp-reuse", "overflow-version", "ownershipbatch", "prefix-dce", "loop-prefix", "unroll",
+      "tailrec-early", "looptemp-reuse", "overflow-version", "ownershipbatch", "prefix-dce", "loop-prefix", "unroll",
       "instcombine", "knownbits", "demandedbits", "sccp", "correlate", "bbversion", "ptrcheck",
       "rangefold", "specnarrow", "conversion-rangefold", "overflow-coalesce", "sroa",
       "aggregate-sroa", "storagenarrow2", "mem2reg2", "storagenarrow-ssa2", "strcow",
@@ -212,7 +212,7 @@ public sealed class IrPassManagerTests {
 
     Assert.Multiple(() => {
       Assert.That(functionPlan.Select(pass => pass.Name), Is.EqualTo(expected),
-        "phase naming must not silently reorder the proven production pipeline");
+        "the production pipeline order is an explicit contract");
       Assert.That(manager.PassPlan.Any(pass => pass.Phase == IrMiddleEndPhase.Unspecified), Is.False,
         "every production transform belongs to an explicit phase");
       var earlyPlan = manager.PassPlan.Where(pass => pass.Scope == IrPassScope.EarlyModule).ToArray();
