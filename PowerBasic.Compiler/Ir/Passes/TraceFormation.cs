@@ -14,7 +14,11 @@ public static class TraceFormation {
   public static int Run(IrFunction fn, int duplicationBudget) => Run(fn, duplicationBudget, fn?.Module?.Profile);
 
   /// <summary>Ranks eligible trace joins by observed edge counts, falling back to static likelihoods.</summary>
-  public static int Run(IrFunction fn, int duplicationBudget, IrProfile? profile) {
+  /// <param name="keepSelectedStoreLatches">
+  /// Keeps a loop body's join that stores one of its own phis - the reconvergence of a selected value - for
+  /// O0074's packed min/max recognizer, which needs that diamond if-converted rather than duplicated.
+  /// </param>
+  public static int Run(IrFunction fn, int duplicationBudget, IrProfile? profile, bool keepSelectedStoreLatches = false) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentOutOfRangeException.ThrowIfNegative(duplicationBudget);
     if (duplicationBudget == 0 || fn.HasErrorHandler || fn.HasInlineAsm || fn.Entry is null)
@@ -28,7 +32,8 @@ public static class TraceFormation {
     foreach (var join in fn.Blocks) {
       if (!dominators.IsReachable(join) || join.IsSourceEmptyLoopHeader || addressed.Contains(join))
         continue;
-      if (Match(join, dominators, addressed, duplicationBudget) is not { } candidate)
+      if (keepSelectedStoreLatches && IsSelectedStoreLatch(join, dominators)
+          || Match(join, dominators, addressed, duplicationBudget) is not { } candidate)
         continue;
       var observed = profile is null ? 0d : candidate.Predecessors.Sum(p => (double)profile.GetEdgeCount(p, join));
       var likelihood = candidate.Predecessors.Sum(p => EdgeLikelihood(p, join));
@@ -44,6 +49,18 @@ public static class TraceFormation {
       return 0;
     Duplicate(fn, best);
     return 1;
+  }
+
+  // The join of a loop body that stores its own phi and then reaches the loop's header, directly or
+  // through the FOR increment block.
+  private static bool IsSelectedStoreLatch(IrBasicBlock join, IrDominators dominators) {
+    if (!join.Instructions.OfType<IrStore>().Any(store => store.Value is IrPhi phi && ReferenceEquals(phi.Parent, join)))
+      return false;
+    var block = join;
+    for (var hop = 0; hop < 2 && block.Terminator is IrBr { Target: var next }; ++hop, block = next)
+      if (dominators.Dominates(next, join))
+        return true;
+    return false;
   }
 
   private static double EdgeLikelihood(IrBasicBlock source, IrBasicBlock target) {
