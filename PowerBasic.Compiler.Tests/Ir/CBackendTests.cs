@@ -222,6 +222,47 @@ public sealed class CBackendTests {
     }
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Emit_GivenPrivatePointerField_ThenDereferenceAndNullMatchOracle(bool optimize) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var module = new IrModule("pointer_field");
+    var fn = module.AddFunction(new IrFunction("ReadField", IrType.I16));
+    var entry = fn.CreateBlock("entry");
+    var region = entry.Append(new IrAlloca(IrType.I16) { Count = 2 });
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = IntPtr.Size + 2 });
+    var target = entry.Append(new IrGep(region, new IrConstantInt(IrType.I32, 1), IrType.I16));
+    var scalar = entry.Append(new IrGep(record, new IrConstantInt(IrType.I32, IntPtr.Size)));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I16, 123), target));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I16, 42), scalar));
+    entry.Append(new IrStore(target, record));
+    var loaded = entry.Append(new IrLoad(IrType.Ptr, record));
+    var value = entry.Append(new IrLoad(IrType.I16, loaded));
+    entry.Append(new IrStore(new IrNullPtr(), record));
+    var nul = entry.Append(new IrLoad(IrType.Ptr, record));
+    var isNull = entry.Append(new IrCmp(IrCmpPred.Eq, nul, new IrNullPtr()));
+    var neighbor = entry.Append(new IrLoad(IrType.I16, scalar));
+    var sum = entry.Append(new IrBinary(IrBinaryOp.Add, value, neighbor));
+    entry.Append(new IrRet(entry.Append(new IrSelect(isNull, sum, new IrConstantInt(IrType.I16, -1)))));
+
+    if (optimize)
+      Assert.That(PointerCompression.Run(fn, IntPtr.Size * 8), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var work = Directory.CreateTempSubdirectory("pbc-c-pointer-field-").FullName;
+    try {
+      var source = Path.Combine(work, "pointer_field.c");
+      File.WriteAllText(source, CEmitter.Emit(module) + "\nint main(void) { return ReadField() == 165 ? 0 : 1; }\n");
+      var executable = Path.Combine(work, "pointer_field.exe");
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var build = Run(_cc!, $"-std=c99 -O0 -I \"{runtime}\" -o \"{executable}\" \"{source}\"", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      Assert.That(Run(executable, "", work, null).ExitCode, Is.Zero,
+        "dereference, neighboring value or null did not match the uncompressed result");
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCaseSource(nameof(Programs))]
   public void Emit_GivenBatteryProgram_WhenBuiltThroughCBackend_ThenPrintsTheDosGoldenOutput(string program) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH - C back-end test skipped");
