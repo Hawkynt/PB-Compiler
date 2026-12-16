@@ -41,7 +41,15 @@ public sealed class O0086SpillSlotReuseTests {
 
     Emit(function);
 
-    Assert.That(function.StackSlots, Has.Count.EqualTo(3));
+    // O0065 may delete the dead store outright; any store that survives must use its own cell.
+    var live = function.AllInstructions.Single(i => i.Opcode == MOpcode.Push).Operands
+      .OfType<MOperand.StackSlot>().Single().Index;
+    var dead = function.AllInstructions
+      .Where(i => i.Operands is [MOperand.StackSlot, MOperand.Immediate { Value: 22 }])
+      .Select(i => ((MOperand.StackSlot)i.Operands[0]).Index);
+    Assert.That(dead, Has.None.EqualTo(live));
+    Assert.That(function.AllInstructions.Count(i => i.Operands is [MOperand.StackSlot { Index: var index },
+      MOperand.Immediate { Value: 11 }] && index == live), Is.EqualTo(1));
   }
 
   [Test]
