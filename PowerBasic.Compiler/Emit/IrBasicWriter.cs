@@ -594,7 +594,10 @@ public sealed class IrBasicWriter {
     var signBit = 1L << (bits - 1);
     var suffix = wide.Bits > 16 ? "&" : "";
     this.Line($"  {temp} = {source} AND {mask}{suffix}");
-    this.Line($"  IF {temp} > {signBit - 1}{suffix} THEN {temp} = {temp} - {mask + 1}{suffix}");
+    // An unsigned narrow result (BYTE, WORD) keeps the masked value; folding it into the signed
+    // range would make a WORD-declared BYTE print 65408 where the program prints 128.
+    if (cast.Type.Signed)
+      this.Line($"  IF {temp} > {signBit - 1}{suffix} THEN {temp} = {temp} - {mask + 1}{suffix}");
     this.Line($"  {this.Define(cast)} = {temp}");
   }
 
