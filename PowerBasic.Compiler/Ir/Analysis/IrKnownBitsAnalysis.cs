@@ -69,9 +69,10 @@ public sealed class IrKnownBitsAnalysis {
     }
   }
 
-  private KnownBits Binary(IrBinary binary, int depth) {
-    var left = this.Compute(binary.Lhs, depth);
-    var right = this.Compute(binary.Rhs, depth);
+  private KnownBits Binary(IrBinary binary, int depth)
+    => TransferBinary(binary, this.Compute(binary.Lhs, depth), this.Compute(binary.Rhs, depth));
+
+  internal static KnownBits TransferBinary(IrBinary binary, KnownBits left, KnownBits right) {
     var mask = Mask(binary.Type.Bits);
     return binary.Op switch {
       IrBinaryOp.And => new(binary.Type.Bits,
@@ -106,10 +107,13 @@ public sealed class IrKnownBitsAnalysis {
   private static KnownBits LowZeros(int width, int count)
     => new(width, Mask(Math.Min(count, width)), 0);
 
-  private KnownBits Cast(IrCast cast, int depth) {
-    if (!cast.Value.Type.IsInteger || !cast.Type.IsInteger)
+  private KnownBits Cast(IrCast cast, int depth)
+    => TransferCast(cast, this.Compute(cast.Value, depth));
+
+  internal static KnownBits TransferCast(IrCast cast, KnownBits source) {
+    if (!cast.Value.Type.IsInteger || !cast.Type.IsInteger
+        || cast.Value.Type.Bits is <= 0 or > 64 || cast.Type.Bits is <= 0 or > 64)
       return Unknown(cast.Type.Bits);
-    var source = this.Compute(cast.Value, depth);
     var sourceMask = Mask(cast.Value.Type.Bits);
     var targetMask = Mask(cast.Type.Bits);
     return cast.Op switch {
