@@ -596,7 +596,7 @@ public sealed class PowerBasic35Emitter {
       case CommandStmt s: this.WriteCommand(s); break;
       case LineStmt s: this.WriteLine(s); break;
       case CircleStmt s: this.WriteCircle(s); break;
-      case PsetStmt s: this.Line($"{(s.IsPreset ? "PRESET" : "PSET")} ({this.Expr(s.Point.X)}, {this.Expr(s.Point.Y)}){(s.Color is { } pc ? ", " + this.Expr(pc) : "")}"); break;
+      case PsetStmt s: this.Line($"{(s.IsPreset ? "PRESET" : "PSET")} {(s.IsStep ? "STEP" : "")}({this.Expr(s.Point.X)}, {this.Expr(s.Point.Y)}){(s.Color is { } pc ? ", " + this.Expr(pc) : "")}"); break;
       case GetPutGraphicsStmt s: this.WriteGetPutGraphics(s); break;
       case IfStmt s: this.WriteIf(s); break;
       case ForStmt s: this.WriteFor(s); break;
@@ -812,22 +812,27 @@ public sealed class PowerBasic35Emitter {
       this.Line($"NAME {this.Expr(oldName)} AS {this.Expr(newName)}");
       return;
     }
+    if (s.IsGraphicsStep && s.Arguments is [{ } x, { } y, ..]) {
+      var tail = string.Join(", ", s.Arguments.Skip(2).Select(a => a is null ? "" : this.Expr(a)));
+      this.Line($"PAINT STEP({this.Expr(x)}, {this.Expr(y)}){(s.Arguments.Count > 2 ? ", " + tail : "")}");
+      return;
+    }
     var args = s.Arguments.Select(a => a is null ? "" : this.Expr(a));
     var joined = string.Join(", ", args);
     this.Line(joined.Length == 0 ? s.Keyword : $"{s.Keyword} {joined}");
   }
 
   private void WriteLine(LineStmt s) {
-    var from = s.From is { } f ? $"({this.Expr(f.X)}, {this.Expr(f.Y)})" : "";
+    var from = s.From is { } f ? $"{(s.IsFromStep ? "STEP" : "")}({this.Expr(f.X)}, {this.Expr(f.Y)})" : "";
     var hasBoxOrStyle = s.Box || s.Style is not null;
     var color = s.Color is { } c ? $", {this.Expr(c)}" : (hasBoxOrStyle ? ", " : "");
     var box = s.Box ? (s.Fill ? ", BF" : ", B") : (s.Style is not null ? ", " : "");
     var style = s.Style is { } st ? $", {this.Expr(st)}" : "";
-    this.Line($"LINE {from}-({this.Expr(s.To.X)}, {this.Expr(s.To.Y)}){color}{box}{style}");
+    this.Line($"LINE {from}-{(s.IsToStep ? "STEP" : "")}({this.Expr(s.To.X)}, {this.Expr(s.To.Y)}){color}{box}{style}");
   }
 
   private void WriteCircle(CircleStmt s) {
-    var sb = new StringBuilder($"CIRCLE ({this.Expr(s.Center.X)}, {this.Expr(s.Center.Y)}), {this.Expr(s.Radius)}");
+    var sb = new StringBuilder($"CIRCLE {(s.IsStep ? "STEP" : "")}({this.Expr(s.Center.X)}, {this.Expr(s.Center.Y)}), {this.Expr(s.Radius)}");
     Expression?[] optional = [s.Color, s.Start, s.End, s.Aspect];
     var last = Array.FindLastIndex(optional, e => e is not null);
     for (var i = 0; i <= last; ++i)
@@ -836,8 +841,8 @@ public sealed class PowerBasic35Emitter {
   }
 
   private void WriteGetPutGraphics(GetPutGraphicsStmt s) {
-    var from = $"({this.Expr(s.From.X)}, {this.Expr(s.From.Y)})";
-    var to = s.To is { } t ? $"-({this.Expr(t.X)}, {this.Expr(t.Y)})" : "";
+    var from = $"{(s.IsFromStep ? "STEP" : "")}({this.Expr(s.From.X)}, {this.Expr(s.From.Y)})";
+    var to = s.To is { } t ? $"-{(s.IsToStep ? "STEP" : "")}({this.Expr(t.X)}, {this.Expr(t.Y)})" : "";
     var verb = s.Verb is { } v ? $", {v}" : "";
     this.Line($"{(s.IsGet ? "GET" : "PUT")} {from}{to}, {this.Expr(s.Array)}{verb}");
   }
