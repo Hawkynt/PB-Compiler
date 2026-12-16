@@ -28,18 +28,17 @@ public sealed partial class IrLowering {
     => registration.Target == "0" && this.UsesMicrosoftEventRearm;
 
   private void SetupEventTraps(IReadOnlyList<HirStatement> body) {
-    var registrations = AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray())
-      .OfType<OnEventStmt>().ToArray();
+    if (!this._isMain && this._moduleEventRegistrations is not null)
+      return; // Microsoft-family procedures register against the module's cells.
+    var registrations = this._moduleEventRegistrations ?? CollectEventRegistrations(body);
     // The existing trap-control-flow barrier also protects event GOSUB continuations: smoke
     // tests exposed wrong return destinations after the optimizing middle end. Keep the affected
     // bodies conservative until the return-id/dispatch transformations are validated.
-    if (registrations.Any(r => r.Index is not null && r.EventKind is ("TIMER" or "KEY" or "COM" or "STRIG")
-        || r.Index is null && r.EventKind is ("UEVENT" or "PEN")))
+    if (registrations.Any(IsSupportedEventRegistration))
       this._fn.HasErrorHandler = true;
     this.SetupIndexedEventTraps(registrations);
-    foreach (var registration in registrations)
-      if (registration.EventKind == "TIMER" && registration.Index is not null && !this.CancelsEventTrap(registration))
-        this._timerTargets.TryAdd(registration.Target, this._timerTargets.Count + 1);
+    foreach (var (label, id) in this.EventTargets(registrations, "TIMER", implicitIndex: false))
+      this._timerTargets.Add(label, id);
     if (!registrations.Any(r => r.EventKind == "TIMER" && r.Index is not null))
       return;
 
@@ -61,21 +60,29 @@ public sealed partial class IrLowering {
   private IrValue ReadEventClock() => this._b.Call(IrType.F64, this.RuntimeFn("rt_timer", IrType.F64));
 
   private void RegisterTimer(OnEventStmt registration) {
-    if (registration.Index is not { } index || this._timerTarget is null)
+    var target = this._timerTarget ?? (this._moduleEventRegistrations is not null
+      ? this.ModuleEventCell("timer.target") : null);
+    if (registration.Index is not { } index || target is null)
       return;
+    var pending = (this._timerPending ?? this.ModuleEventCell("timer.pending"))!;
+    var mode = (this._timerMode ?? this.ModuleEventCell("timer.mode"))!;
+    var intervalCell = (this._timerInterval ?? this.ModuleEventCell("timer.interval"))!;
+    var start = (this._timerStart ?? this.ModuleEventCell("timer.start"))!;
     var interval = this.Coerce(this.LowerExpr(index), this._model.TypeOf(index), PbType.Double);
     var positive = this._b.Cmp(IrCmpPred.Fogt, interval, IrBuilder.ConstFloat(IrType.F64, 0));
     var belowDay = this._b.Cmp(IrCmpPred.Folt, interval, IrBuilder.ConstFloat(IrType.F64, _SECONDS_PER_DAY));
     this.RaiseWhen(this._b.Xor(this._b.And(positive, belowDay), IrBuilder.ConstBool(true)), 5, "timer.interval");
-    this._b.Store(IrBuilder.ConstI32(0), this._timerPending!);
+    this._b.Store(IrBuilder.ConstI32(0), pending);
     if (this.CancelsEventTrap(registration)) {
-      this._b.Store(IrBuilder.ConstI32(0), this._timerTarget);
-      this._b.Store(IrBuilder.ConstI32(_EVENT_OFF), this._timerMode!);
+      this._b.Store(IrBuilder.ConstI32(0), target);
+      this._b.Store(IrBuilder.ConstI32(_EVENT_OFF), mode);
       return;
     }
-    this._b.Store(interval, this._timerInterval!);
-    this._b.Store(IrBuilder.ConstI32(this._timerTargets[registration.Target]), this._timerTarget);
-    this._b.Store(this.ReadEventClock(), this._timerStart!);
+    var targets = this._timerTarget is not null ? this._timerTargets
+      : this.EventTargets(this._moduleEventRegistrations!, "TIMER", implicitIndex: false);
+    this._b.Store(interval, intervalCell);
+    this._b.Store(IrBuilder.ConstI32(targets[registration.Target]), target);
+    this._b.Store(this.ReadEventClock(), start);
   }
 
   private void ControlTimer(EventControlStmt control) {

@@ -189,10 +189,15 @@ public sealed partial class IrLowering {
     var main = new IrFunction("main", IrType.Void);
     module.AddFunction(main);
     IrFunction? moduleEventDispatcher = null;
+    // Microsoft event declarations always name module labels, even inside a procedure.
+    var moduleRegistrations = CollectEventRegistrations(hir.EntryPoint.Body);
+    var microsoftRegistrations = model.EffectiveDialect.Family() == DialectFamily.Microsoft
+      ? moduleRegistrations.Concat(hirProcedures.SelectMany(f => CollectEventRegistrations(f.Body))).ToArray()
+      : null;
     // A module handler needs a callable entry when another BASIC procedure is executing.
     // The two entries share module storage, not their temporary frame or GOSUB return stack.
     if (hirProcedures.Any(f => f.Procedure is { IsExternal: false })
-        && HasModuleEventRegistrations(model, hir.EntryPoint.Body)) {
+        && (microsoftRegistrations ?? moduleRegistrations).Any(IsSupportedEventRegistration)) {
       escapes.UnionWith(model.ModuleVariables.Values);
       moduleEventDispatcher = module.AddFunction(new IrFunction(".event.dispatch", IrType.Void,
         [new IrArgument(IrType.I16, 0, "poll.only")]) { NoInline = true });
@@ -204,6 +209,7 @@ public sealed partial class IrLowering {
       new IrLowering(model, procMap, module, shared, escapes, unreachableDeferred) {
         _moduleEventDispatcher = moduleEventDispatcher,
         _isModuleEventDispatcher = moduleEventDispatcher is not null,
+        _moduleEventRegistrations = microsoftRegistrations,
       }.LowerBodyInto(moduleEventDispatcher ?? main, hir.EntryPoint.Body, null);
     } catch (IrLoweringException e) {
       declinedBecause = e.Message;
@@ -219,6 +225,7 @@ public sealed partial class IrLowering {
       try {
         new IrLowering(model, procMap, module, shared, escapes) {
           _moduleEventDispatcher = moduleEventDispatcher,
+          _moduleEventRegistrations = microsoftRegistrations,
         }.LowerProcedure(hirFunction, irfn);
       } catch (IrLoweringException e) {
         irfn.ClearBody();                              // leave it a declaration; callers can still call it
@@ -485,7 +492,8 @@ public sealed partial class IrLowering {
     foreach (var label in CollectHirLabels(body))
       this._labels[label] = this._fn.CreateBlock("lbl." + label);
 
-    if (ContainsHirGosub(body))
+    if (ContainsHirGosub(body)
+        || (this._isMain && this._moduleEventRegistrations?.Any(IsSupportedEventRegistration) == true))
       this.SetupGosub();
     this.SetupEventTraps(body);
 

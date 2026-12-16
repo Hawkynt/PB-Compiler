@@ -8,10 +8,10 @@ public sealed partial class IrLowering {
     => this._b.Call(IrType.I16, this.RuntimeFn("rt_event_uevent_take", IrType.I16));
 
   private void RegisterUserTrap(OnEventStmt registration) {
-    if (this._userTraps is null)
+    if ((this._userTraps ?? this.ModuleRegistrationView(registration)) is not { } traps)
       return;
     this.TakeUserSignal();
-    this.RegisterIndexedTrap(this._userTraps, registration);
+    this.RegisterIndexedTrap(traps, registration);
   }
 
   private void ControlUserTrap(EventControlStmt control) {

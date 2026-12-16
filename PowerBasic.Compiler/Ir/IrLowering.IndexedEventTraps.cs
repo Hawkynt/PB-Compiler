@@ -24,10 +24,7 @@ public sealed partial class IrLowering {
 
   private IndexedEventTraps? NewIndexedEventTraps(IEnumerable<OnEventStmt> registrations, string kind,
       int count, bool observeLevel, bool implicitIndex = false) {
-    var targets = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-    foreach (var registration in registrations)
-      if (registration.EventKind == kind && (registration.Index is null) == implicitIndex && !this.CancelsEventTrap(registration))
-        targets.TryAdd(registration.Target, targets.Count + 1);
+    var targets = this.EventTargets(registrations, kind, implicitIndex);
     if (!registrations.Any(r => r.EventKind == kind && (r.Index is null) == implicitIndex))
       return null;
 
@@ -78,6 +75,7 @@ public sealed partial class IrLowering {
   }
 
   private void RegisterIndexedTrap(IndexedEventTraps? traps, OnEventStmt registration) {
+    traps ??= this.ModuleRegistrationView(registration);
     if (traps is null || (registration.Index is null) != traps.ImplicitIndex)
       return;
     var key = registration.Index is { } expression ? this.EventIndex(traps, expression, false) : IrBuilder.ConstI32(1);

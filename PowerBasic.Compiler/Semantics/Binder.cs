@@ -2798,7 +2798,10 @@ public sealed class Binder {
       case OnEventStmt ev:
         if (ev.Index != null)
           this.BindExpression(ev.Index, scope);
-        if (ev.Target != "0" || this.EffectiveDialect.Family() != DialectFamily.Microsoft)
+        if (this.EffectiveDialect.Family() == DialectFamily.Microsoft) {
+          if (ev.Target != "0" && !this._model.Labels[""].Contains(ev.Target))
+            this.Error(ev.Position, $"undefined label {ev.Target}");
+        } else
           scope.PendingLabelRefs.Add((ev.Target, ev.Position));
         if (!(ev.EventKind is ("TIMER" or "KEY" or "COM" or "STRIG") && ev.Index is not null
             || ev.EventKind is ("UEVENT" or "PEN") && ev.Index is null))

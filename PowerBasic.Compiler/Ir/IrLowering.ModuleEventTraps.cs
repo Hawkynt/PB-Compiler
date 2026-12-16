@@ -10,11 +10,36 @@ public sealed partial class IrLowering {
   private IrFunction? _moduleEventDispatcher;
   private bool _isModuleEventDispatcher;
 
-  private static bool HasModuleEventRegistrations(SemanticModel model, IReadOnlyList<HirStatement> body)
-    => AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray()).OfType<OnEventStmt>()
-      .Any(r => (r.Target != "0" || model.EffectiveDialect.Family() != DialectFamily.Microsoft)
-        && (r.Index is not null && r.EventKind is ("TIMER" or "KEY" or "COM" or "STRIG")
-          || r.Index is null && r.EventKind is ("UEVENT" or "PEN")));
+  private OnEventStmt[]? _moduleEventRegistrations;
+
+  private static OnEventStmt[] CollectEventRegistrations(IReadOnlyList<HirStatement> body)
+    => AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray()).OfType<OnEventStmt>().ToArray();
+
+  private static bool IsSupportedEventRegistration(OnEventStmt registration)
+    => registration.Index is not null && registration.EventKind is ("TIMER" or "KEY" or "COM" or "STRIG")
+      || registration.Index is null && registration.EventKind is ("UEVENT" or "PEN");
+
+  private Dictionary<string, int> EventTargets(IEnumerable<OnEventStmt> registrations, string kind, bool implicitIndex) {
+    var targets = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    foreach (var registration in registrations)
+      if (registration.EventKind == kind && (registration.Index is null) == implicitIndex
+          && !this.CancelsEventTrap(registration))
+        targets.TryAdd(registration.Target, targets.Count + 1);
+    return targets;
+  }
+
+  private IndexedEventTraps? ModuleRegistrationView(OnEventStmt registration) {
+    if (this._moduleEventRegistrations is null || this._isMain)
+      return null;
+    return registration.EventKind switch {
+      "KEY" => this.ModuleIndexedControl("key", this.PredefinedKeyTrapCount),
+      "COM" => this.ModuleIndexedControl("com", 2),
+      "UEVENT" => this.ModuleIndexedControl("uevent", 1, implicitIndex: true),
+      "PEN" => this.ModuleIndexedControl("pen", 1, implicitIndex: true),
+      "STRIG" => this.ModuleIndexedControl("strig", 4),
+      _ => null,
+    };
+  }
 
   // This is one callable body with two entries. The poll-only invocation cannot execute the
   // initialization or main continuation; its event GOSUBs return to its own poll continuation.
@@ -42,12 +67,13 @@ public sealed partial class IrLowering {
     => this._moduleEventDispatcher is not null && !this._isModuleEventDispatcher
       ? this._module!.FindGlobal(".event." + name) : null;
 
-  // A control-only view has no return stack or local handler target table. The registering
-  // body's dispatcher remains the sole owner of those. Do not use this view to poll or dispatch.
+  // A module-state view has no return stack. Its target IDs are assigned in the same order as
+  // the module dispatcher. Do not use this view to poll or dispatch.
   private IndexedEventTraps? ModuleIndexedControl(string kind, int count, bool implicitIndex = false) {
     if (this.ModuleEventCell(kind + ".mode") is not { } mode)
       return null;
-    return new IndexedEventTraps(kind, count, new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase),
+    var targets = this.EventTargets(this._moduleEventRegistrations ?? [], kind.ToUpperInvariant(), implicitIndex);
+    return new IndexedEventTraps(kind, count, targets,
       this.ModuleEventCell(kind + ".target")!, mode, this.ModuleEventCell(kind + ".pending")!,
       null, null, this.ModuleEventCell(kind + ".observed"), implicitIndex);
   }
