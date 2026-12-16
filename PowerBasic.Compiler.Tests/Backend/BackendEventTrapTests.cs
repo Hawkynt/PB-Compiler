@@ -37,8 +37,10 @@ public sealed class BackendEventTrapTests {
       PRINT "tick"
       RETURN
       SUB Arm(BYVAL n%)
-        ON TIMER(n%) GOSUB Tick
-        TIMER ON
+        IF n% > 0 THEN
+          ON TIMER(n%) GOSUB Tick
+          TIMER ON
+        END IF
       END SUB
       """;
     var output = Run(source, optimize, dialect: Dialect.Qb45);
