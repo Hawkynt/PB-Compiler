@@ -250,6 +250,7 @@ public sealed class FlatTargetIdiomTests {
   [TestCase("6502")]
   public void Run_GivenStringAllocation_ThenHandleCanBeLocatedAndReleased(string platform) {
     const string source = """
+      DIM handle%, length%, a$
       ! MOV AX, 2
       ! PUSH AX
       ! CALL GetStrAlloc
