@@ -26,6 +26,7 @@ public sealed partial class IrLowering {
     this.PollEventTraps();
     this._b.Ret();
     this._b.Position(normal);
+    this._b.Call(IrType.Void, this.RuntimeFn("rt_event_unwind_arm", IrType.Void));
   }
 
   private IrValue IsPollOnly() => this._b.Cmp(IrCmpPred.Ne, this._fn.Parameters[0], IrBuilder.ConstInt(IrType.I16, 0));
@@ -64,7 +65,17 @@ public sealed partial class IrLowering {
       this._b.Store(this._b.Select(release, IrBuilder.ConstI32(0), this._b.Load(IrType.I32, activeCell)), activeCell);
   }
 
-  private void CheckCrossProcedureEventReturn(IrValue sp) {
+  // 1 identifies an event on the original module frame; 2 identifies a poll-only
+  // activation which a nonlocal return will abandon.
+  private IrValue ModuleEventOwner() => this._b.Select(this.IsPollOnly(), IrBuilder.ConstI32(2), IrBuilder.ConstI32(1));
+
+  private void ClearAbandonedEventOwner(IrValue cell) {
+    var owner = this._b.Load(IrType.I32, cell);
+    this._b.Store(this._b.Select(this._b.Cmp(IrCmpPred.Eq, owner, IrBuilder.ConstI32(2)),
+      IrBuilder.ConstI32(0), owner), cell);
+  }
+
+  private void CheckCrossProcedureEventReturn(IrValue sp, IrBasicBlock target) {
     if (!this._isModuleEventDispatcher)
       return;
     IrValue eventReturn = IrBuilder.ConstBool(false);
@@ -74,8 +85,21 @@ public sealed partial class IrLowering {
       if (traps is { Depth: { } depths })
         for (var key = 1; key <= traps.Count; ++key)
           eventReturn = this._b.Or(eventReturn, this.OwnsTrapDepth(this.EventCell(depths, IrBuilder.ConstI32(key)), sp));
-    // RETURN label from a procedure-interrupting trap requires unwinding the procedure chain.
-    // Do not jump into a second execution of main on the poller's temporary frame.
-    this.RaiseWhen(this._b.And(this.IsPollOnly(), eventReturn), 5, "event.nonlocal.return");
+    var unwind = this.NewBlock("event.nonlocal.return");
+    var local = this.NewBlock("event.local.return");
+    this._b.CondBr(this._b.And(this.IsPollOnly(), eventReturn), unwind, local);
+    this._b.Position(unwind);
+    if (this._timerActive is { } timerActive)
+      this.ClearAbandonedEventOwner(timerActive);
+    foreach (var traps in new[] { this._keyTraps, this._comTraps, this._userTraps, this._penTraps, this._strigTraps })
+      if (traps is { Active: { } active })
+        for (var key = 1; key <= traps.Count; ++key)
+          this.ClearAbandonedEventOwner(this.EventCell(active, IrBuilder.ConstI32(key)));
+    // As with EXIT FAR, this intrinsic never returns; the target belongs to the original
+    // activation of this same function, not to the temporary poll-only frame.
+    this._b.Call(IrType.Void, this.RuntimeFn("rt_event_unwind_go", IrType.Void, IrType.Ptr),
+      new IrBlockAddress(target));
+    this._b.Unreachable();
+    this._b.Position(local);
   }
 }

@@ -167,7 +167,7 @@ public sealed partial class IrLowering {
     this.RaiseWhen(this._b.Cmp(IrCmpPred.Sge, sp, IrBuilder.ConstI32(GosubStackDepth)), 28, traps.Kind + ".stack");
     this._b.Store(this._b.Add(sp, IrBuilder.ConstI32(1)), this.EventCell(traps.Depth!, key));
     if (traps.Active is { } active)
-      this._b.Store(IrBuilder.ConstI32(1), this.EventCell(active, key));
+      this._b.Store(this.ModuleEventOwner(), this.EventCell(active, key));
     var id = ++this._gosubSeq;
     var selection = this._b.Switch(this.ReadEventCell(traps.Target, key), next);
     foreach (var (label, value) in traps.Targets)

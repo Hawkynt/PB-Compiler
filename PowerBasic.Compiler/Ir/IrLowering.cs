@@ -3928,12 +3928,12 @@ public sealed partial class IrLowering {
     if (this._gosubSp is null)
       throw new IrLoweringException("RETURN without a matching GOSUB");
     if (r.Target is { } label) {                       // RETURN <label>: pop the id, jump to the explicit label
-      var sp = this._b.Load(IrType.I32, this._gosubSp);
-      this.CheckCrossProcedureEventReturn(sp);
-      this.ReleaseEventTrap(sp);
-      this._b.Store(this._b.Sub(sp, new IrConstantInt(IrType.I32, 1)), this._gosubSp);
       if (!this._labels.TryGetValue(label, out var target))
         throw new IrLoweringException($"RETURN to unknown label {label}");
+      var sp = this._b.Load(IrType.I32, this._gosubSp);
+      this.CheckCrossProcedureEventReturn(sp, target);
+      this.ReleaseEventTrap(sp);
+      this._b.Store(this._b.Sub(sp, new IrConstantInt(IrType.I32, 1)), this._gosubSp);
       this._b.Br(target);
       return;
     }

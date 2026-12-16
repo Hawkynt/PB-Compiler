@@ -161,7 +161,7 @@ public sealed partial class IrLowering {
     this.RaiseWhen(this._b.Cmp(IrCmpPred.Sge, sp, IrBuilder.ConstI32(GosubStackDepth)), 28, "timer.stack");
     this._b.Store(this._b.Add(sp, IrBuilder.ConstI32(1)), this._timerDepth!);
     if (this._timerActive is { } active)
-      this._b.Store(IrBuilder.ConstI32(1), active);
+      this._b.Store(this.ModuleEventOwner(), active);
     var id = ++this._gosubSeq;
     var selection = this._b.Switch(target, next);
     foreach (var (label, value) in this._timerTargets)
