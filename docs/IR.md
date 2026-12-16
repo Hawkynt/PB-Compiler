@@ -442,9 +442,9 @@ IR writer has.
   `IrFarPtr` (a `DIM … AT` element - a far pointer has no BASIC spelling other than the
   declaration it came from), `HEX$` with a digit count, parts of the `CommandStmt` family,
   and inline assembly (target-specific by definition - it will never lower).
-  `PRINT USING` lowers for a LITERAL format with no more values than fields, which is the
-  whole of what the DOS runtime's `rt_usefmt` renders - `#` digit runs, an optional `.`
-  fraction and commas inside the run. `$$`, `**`, `+`, `^^^^` and the `&` / `\ \` string
+  `PRINT USING` lowers both literal and runtime format expressions, cycling the mask
+  when more values remain. The existing `rt_usefmt` renders `#` digit runs, an optional `.`
+  fraction and commas inside the run; see [runtime masks](PRINT-USING.md). `$$`, `**`, `+`, `^^^^` and the `&` / `\ \` string
   fields are literal text on the direct path too, so both emitters print them verbatim;
   `TryLowerModule(model, out var reason)` reports which one a program hit, and
   `pbc --emit-c` / `--emit-llvm` print it;

@@ -126,7 +126,7 @@ real optimization pipeline and a lean backend — that existing programs opt int
 - DOS `CHAIN`/`SHELL` suspend private high-memory allocation preferences for child execution;
   `SHELL` restores the caller's actual policy, and runtime cleanup preserves process exit codes
 - The same program also builds for Linux on x86-32 and x64 and for the Commodore 64, and prints
-  there what its DOS build prints - arrays, records, files, `DIR$`, `PRINT USING`, error trapping,
+  there what its DOS build prints - arrays, records, files, `DIR$`, [`PRINT USING`](docs/PRINT-USING.md), error trapping,
   `DEF SEG`/`PEEK`/`POKE` and the rest; how each DOS idiom maps onto a flat machine is in
   [docs/BACKENDS.md](docs/BACKENDS.md#what-a-flat-target-makes-of-doss-idioms)
 

@@ -1205,11 +1205,12 @@ internal static class RuntimeAbi {
     // hands the whole packed word rather than two numbers (Runtime.UsingFormat.Field.Spec). The
     // value arrives ALREADY SCALED by ten to the decimal count and already rounded to a 32-bit
     // integer, exactly as the direct emitter's FMUL/FISTP pair leaves it: rt_usefmt renders digits
-    // and places a point, it does no arithmetic of its own.
+    // and places a point, it does no arithmetic of its own. The packed spec is an i32 in IR,
+    // but its validated width, decimals and grouping flag occupy only the low 16 bits.
     ["rt_using_field"] = new("rt_usefmt",
-      [new(ArgKind.Pair, Reg.AX, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
+      [new(ArgKind.Pair, Reg.AX, Reg.DX), new(ArgKind.LowWord, Reg.CX)], _callerSaved),
     ["rt_fusing_field"] = new("rt_usefmt",
-      [new(ArgKind.Word, Reg.AX), new(ArgKind.Pair, Reg.AX, Reg.DX), new(ArgKind.Word, Reg.CX)],
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Pair, Reg.AX, Reg.DX), new(ArgKind.LowWord, Reg.CX)],
       _callerSaved, FileSelect: true),
 
     // USING$: the SAME field emission as PRINT USING, run with the print routines pointed at
