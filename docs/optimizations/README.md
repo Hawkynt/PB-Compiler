@@ -275,7 +275,7 @@ Conventions used on every page:
 | ✅ | [O0200](O0200-trivial-method-inlining.md) | Trivial TYPE method and property inlining |
 | ✅ | [O0201](O0201-inlined-procedure-purge.md) | Fully-inlined procedure purge |
 | ✅ | [O0202](O0202-int16-immediate-folding.md) | 16-bit immediate operand folding |
-| 🟡 | [O0203](O0203-int32-immediate-folding.md) | 32-bit immediate operand folding |
+| ✅ | [O0203](O0203-int32-immediate-folding.md) | 32-bit immediate operand folding |
 | ✅ | [O0204](O0204-inc-dec-idiom.md) | `INC`/`DEC` for ±1 |
 | ✅ | [O0205](O0205-or-self-zero-test.md) | Zero test as `OR reg,reg` |
 | ✅ | [O0206](O0206-memory-incr-in-place.md) | In-place memory `INCR`/`DECR` |

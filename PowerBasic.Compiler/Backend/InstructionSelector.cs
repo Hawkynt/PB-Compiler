@@ -247,7 +247,7 @@ public sealed partial class InstructionSelector {
       var mblock = new MBlock(block.Label);
       this._function.Blocks.Add(mblock);
       this._current = mblock;
-      var folded = FoldedCompare(block);
+      var folded = this.FoldedCompare(block);
       var tail = canTailTransfer ? FindTailTransfer(fn, block) : null;
       foreach (var instr in block.Instructions) {
         if (tail is not null && ReferenceEquals(instr, tail)) {
@@ -580,7 +580,7 @@ public sealed partial class InstructionSelector {
        && (left.IsVirtual ? left.VirtualId == right.VirtualId : left.Physical == right.Physical);
 
   /// <summary>The compare that feeds a block's conditional-branch terminator and nothing else (so it folds into the branch), or null.</summary>
-  private static IrCmp? FoldedCompare(IrBasicBlock block)
+  private IrCmp? FoldedCompare(IrBasicBlock block)
     // A compare only folds if the branch can actually USE it: one user, and a predicate that maps to
     // a condition code. Marking one folded makes the block loop skip it, so a compare marked folded
     // and then not consumed by the terminator has no register at all - which is what the branch's
@@ -588,7 +588,8 @@ public sealed partial class InstructionSelector {
     => block.Terminator is IrCondBr { Condition: IrCmp { Users.Count: 1 } cmp }
        && (cmp.Lhs.Type.IsFloat
          ? cmp.Lhs.Type.IsIeeeFloat && MapFloatPredicate(cmp.Pred) is not null
-         : MapPredicate(cmp.Pred) is not null && !IsWide(cmp.Lhs.Type) && !IsQuad(cmp.Lhs.Type))
+         : (MapPredicate(cmp.Pred) is not null && !IsWide(cmp.Lhs.Type) && !IsQuad(cmp.Lhs.Type))
+           || (this._target.Optimize && IsWideZeroCompare(cmp)))
       ? cmp : null;
 
   /// <summary>
@@ -635,7 +636,9 @@ public sealed partial class InstructionSelector {
       case IrCondBr cond when folded is { } cmp:
         // a float compare branches on the x87 status it moved into the flags, exactly as an integer
         // one branches on its CMP - PB's -1/0 truth value is never built for an IF
-        if ((cmp.Lhs.Type.IsFloat ? this.EmitFloatCompareFlags(cmp) : this.EmitCompareForFlags(cmp, cmp.Pred)) is not { } cc)
+        if ((cmp.Lhs.Type.IsFloat ? this.EmitFloatCompareFlags(cmp)
+              : IsWideZeroCompare(cmp) ? this.EmitWideZeroCompareFlags(cmp)
+              : this.EmitCompareForFlags(cmp, cmp.Pred)) is not { } cc)
           return false;
         this._current.Instructions.Add(new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(cond.IfTrue.Label)],
           new MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, WritesMemory: false), cc));
@@ -2548,6 +2551,9 @@ public sealed partial class InstructionSelector {
   /// 32-bit order is decided by the high half and the low half is only a magnitude.
   /// </summary>
   private bool SelectWideCmpValue(IrCmp cmp) {
+    if (this._target.Optimize && IsWideZeroCompare(cmp))
+      return this.EmitWideZeroCompareFlags(cmp) is { } zeroCondition
+        && this.MaterializeCondition(cmp, zeroCondition);
     if (this.UsesNativeDwordRegisters
         && MapPredicate(this.PredicateOf(cmp)) is { } nativeCondition
         && this.TryNativeDwordOperand(cmp.Lhs, out var nativeLhs)
@@ -2556,10 +2562,13 @@ public sealed partial class InstructionSelector {
       this.EmitCompare(nativeLhs, nativeRhs);
       return this.MaterializeCondition(cmp, nativeCondition);
     }
-    if (WideConditions(this.PredicateOf(cmp)) is not { } conditions)
+    var (left, right, pred) = (cmp.Lhs, cmp.Rhs, this.PredicateOf(cmp));
+    if (left is IrConstantInt && right is not IrConstantInt)
+      (left, right, pred) = (right, left, Mirrored(pred));
+    if (WideConditions(pred) is not { } conditions)
       return this.Decline($"compare as a value: 32-bit {cmp.Pred}");
-    if (!this.TryOperandPair(cmp.Lhs, out var lhsLo, out var lhsHi)
-        || !this.TryOperandPair(cmp.Rhs, out var rhsLo, out var rhsHi))
+    if (!this.TryOperandPair(left, out var lhsLo, out var lhsHi)
+        || !this.TryOperandPair(right, out var rhsLo, out var rhsHi))
       return false;
     if (lhsHi is not MOperand.Register || lhsLo is not MOperand.Register)
       return this.Decline("compare as a value: 32-bit with an immediate left operand");
@@ -2608,6 +2617,30 @@ public sealed partial class InstructionSelector {
     this._function.Blocks.Add(doneBlock);
     this._current = doneBlock;
     return true;
+  }
+
+  private static bool IsWideZeroCompare(IrCmp cmp)
+    => IsWide(cmp.Lhs.Type) && cmp.Pred is IrCmpPred.Eq or IrCmpPred.Ne
+       && ((cmp.Lhs is IrConstantInt { Value: 0 } && cmp.Rhs is not IrConstantInt)
+           || (cmp.Rhs is IrConstantInt { Value: 0 } && cmp.Lhs is not IrConstantInt));
+
+  /// <summary>
+  /// Equality against zero only needs ZF: both words must be zero. Combine them in a scratch
+  /// register so any subsequent use still sees the original pair. Native dwords need no split.
+  /// </summary>
+  private Condition? EmitWideZeroCompareFlags(IrCmp cmp) {
+    var value = cmp.Lhs is IrConstantInt ? cmp.Rhs : cmp.Lhs;
+    var condition = cmp.Pred == IrCmpPred.Eq ? Condition.Equal : Condition.NotEqual;
+    if (this.TryNativeDwordOperand(value, out var native)) {
+      this.EmitCompare(native, new MOperand.Immediate(0));
+      return condition;
+    }
+    if (!this.TryOperandPair(value, out var low, out var high))
+      return null;
+    var scratch = new MOperand.Register(this.FreshVreg(IrType.I16));
+    this.Add(MOpcode.Mov, scratch, low);
+    this.Add(MOpcode.Or, scratch, high);
+    return condition;
   }
 
   private void EmitCompare(MOperand left, MOperand right)
