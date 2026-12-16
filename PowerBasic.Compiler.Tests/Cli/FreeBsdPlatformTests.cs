@@ -15,7 +15,7 @@ public sealed class FreeBsdPlatformTests {
     try {
       var source = Path.Combine(work.FullName, "PROG.BAS");
       var output = Path.Combine(work.FullName, "prog");
-      File.WriteAllText(source, "PRINT \"native\"\nEND\n");
+      File.WriteAllText(source, "PRINT \"native\"\nEND 7\n");
       var stderr = new StringWriter();
       var status = Driver.Run(["--dialect", "pb36", "--platform", platform, "-o", output, source],
         TextWriter.Null, stderr);
@@ -35,6 +35,13 @@ public sealed class FreeBsdPlatformTests {
           : new byte[] { 0xB8, 1, 0, 0, 0, 0xCD, 0x80 }), Is.GreaterThanOrEqualTo(0), "SYS_exit");
       });
       AssertSegments(bytes, elfClass == 2, osAbi == 2);
+      if (elfClass == 1) {
+        Assert.That(bytes.AsSpan().IndexOf(new byte[] { 0x52, 0x51, 0x53, 0x50, 0xB8, 4, 0, 0, 0, 0xCD, 0x80 }),
+          Is.GreaterThanOrEqualTo(0), "i386 write pushes len, buf, fd and a dummy return slot");
+      }
+      Assert.That(bytes.AsSpan().IndexOf(elfClass == 2
+        ? new byte[] { 0x0F, 0x05, 0x0F, 0x83 }
+        : new byte[] { 0xCD, 0x80, 0x0F, 0x83 }), Is.GreaterThanOrEqualTo(0), "carry tested after syscall");
       if (osAbi != 9 || !OperatingSystem.IsFreeBSD())
         return;
       using var process = Process.Start(new ProcessStartInfo(output) {
@@ -42,7 +49,40 @@ public sealed class FreeBsdPlatformTests {
       })!;
       Assert.That(process.StandardOutput.ReadToEnd().TrimEnd('\n'), Is.EqualTo("native"));
       process.WaitForExit();
-      Assert.That(process.ExitCode, Is.Zero);
+      Assert.That(process.ExitCode, Is.EqualTo(7));
+    } finally {
+      work.Delete(recursive: true);
+    }
+  }
+
+  [TestCase("x86-32", 0)]
+  [TestCase("x64", 0)]
+  [TestCase("freebsd-x86-32", 9)]
+  [TestCase("freebsd-x64", 9)]
+  [TestCase("netbsd-x86-32", 2)]
+  [TestCase("netbsd-x64", 2)]
+  public void Build_GivenNativePlatform_WhenObjectAndArchive_ThenCorrectElfAbi(string platform, byte osAbi) {
+    var work = Directory.CreateTempSubdirectory("pbc-bsd-objects-");
+    try {
+      var source = Path.Combine(work.FullName, "PROG.BAS");
+      File.WriteAllText(source, "PRINT \"native\"\nEND\n");
+      var stderr = new StringWriter();
+      var status = Driver.Run(["--dialect", "pb36", "--platform", platform, "--emit-obj", source],
+        TextWriter.Null, stderr);
+      Assert.That(status, Is.Zero, stderr.ToString());
+      var bytes = File.ReadAllBytes(Path.ChangeExtension(source, ".o"));
+      Assert.That(bytes[7], Is.EqualTo(osAbi));
+      Assert.That(BitConverter.ToUInt16(bytes, 16), Is.EqualTo(1));
+      if (osAbi == 2)
+        Assert.That(bytes.AsSpan().IndexOf(".note.netbsd.ident\0"u8), Is.GreaterThanOrEqualTo(0));
+      status = Driver.Run(["--dialect", "pb36", "--platform", platform, "--emit-lib", source],
+        TextWriter.Null, stderr);
+      Assert.That(status, Is.Zero, stderr.ToString());
+      var archive = File.ReadAllBytes(Path.ChangeExtension(source, ".a"));
+      Assert.That(archive[..8], Is.EqualTo("!<arch>\n"u8.ToArray()));
+      var objectOffset = archive.AsSpan().IndexOf("\u007fELF"u8);
+      Assert.That(objectOffset, Is.GreaterThanOrEqualTo(0));
+      Assert.That(archive[objectOffset + 7], Is.EqualTo(osAbi));
     } finally {
       work.Delete(recursive: true);
     }
