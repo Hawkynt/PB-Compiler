@@ -161,7 +161,7 @@ public sealed class FlatTargetIdiomTests {
       Assert.That(result.Returned, Is.True);
       Assert.That(result.StackPointer, Is.EqualTo(0xFF));
       Assert.That(Lines(result.Output), Is.EqualTo(" 1  123456 hello"));
-      Assert.That(disk.ContainsKey("PBCHAIN.$$"), Is.False);
+      Assert.That(disk.ContainsKey("PBCHAIN.$$$"), Is.False);
     });
   }
 
@@ -179,7 +179,7 @@ public sealed class FlatTargetIdiomTests {
       Assert.That(result.Returned, Is.True);
       Assert.That(result.StackPointer, Is.EqualTo(0xFF));
       Assert.That(Lines(result.Output), Is.EqualTo("parent\nchild"));
-      Assert.That(disk.ContainsKey("PBCHAIN.$$"), Is.False);
+      Assert.That(disk.ContainsKey("PBCHAIN.$$$"), Is.False);
     });
   }
 

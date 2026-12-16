@@ -124,7 +124,7 @@ public static partial class PortableRuntime {
 
     private IrGlobalVariable ChainDescriptor => this.Shared(new IrGlobalVariable("rt.chainDescriptor", IrType.I32) { IsZeroInitialized = true });
     private IrGlobalVariable ChainPending => this.Shared(new IrGlobalVariable("rt.chainPending", IrType.I1) { IsZeroInitialized = true });
-    private IrValue ChainPath(IrWriter w) => this.CString(w, "PBCHAIN.$$");
+    private IrValue ChainPath(IrWriter w) => this.CString(w, "PBCHAIN.$$$");
 
     private void ChainOpenWrite(IrWriter w) {
       var path = this.ChainPath(w);
