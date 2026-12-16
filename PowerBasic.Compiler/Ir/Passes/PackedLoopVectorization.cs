@@ -37,7 +37,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// at least 32 elements and two whole vectors.
 /// </para>
 /// </summary>
-public static class PackedLoopVectorization {
+public static partial class PackedLoopVectorization {
 
   /// <summary>Rewrites qualifying loops of <paramref name="function"/>; returns how many.</summary>
   public static int Run(IrFunction function, int vectorBytes)
@@ -74,8 +74,11 @@ public static class PackedLoopVectorization {
     if (width == 0)
       return false;
 
-    var label = KernelAtWidth(loop.Kernel, width, maximumBytes);
-    var kernel = module.FindFunction(label) ?? module.AddFunction(new IrFunction(label, IrType.Void,
+    return Rewrite(module, function, header, loop with { Kernel = KernelAtWidth(loop.Kernel, width, maximumBytes) });
+  }
+
+  private static bool Rewrite(IrModule module, IrFunction function, IrBasicBlock header, Loop loop) {
+    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
       [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
        new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
     var preheader = loop.Preheader;
