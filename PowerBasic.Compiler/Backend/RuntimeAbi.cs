@@ -505,6 +505,13 @@ internal static class RuntimeAbi {
     ["rt_interleaved8_pair1_and"] = InterleavedKernel("rt_interleaved8_pair1_and"),
     ["rt_interleaved8_pair1_or"] = InterleavedKernel("rt_interleaved8_pair1_or"),
     ["rt_interleaved8_pair1_xor"] = InterleavedKernel("rt_interleaved8_pair1_xor"),
+    // O0153: the same near-pointer ABI, counting bytes rather than words.
+    ["rt_packed8_add"] = PackedKernel("rt_packed8_add"),
+    ["rt_packed8_sub"] = PackedKernel("rt_packed8_sub"),
+    ["rt_packed8_and"] = PackedKernel("rt_packed8_and"),
+    ["rt_packed8_or"] = PackedKernel("rt_packed8_or"),
+    ["rt_packed8_xor"] = PackedKernel("rt_packed8_xor"),
+    ["rt_packed8_not"] = PackedKernel("rt_packed8_not"),
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
     ["rt_packed16_and"] = PackedKernel("rt_packed16_and"),

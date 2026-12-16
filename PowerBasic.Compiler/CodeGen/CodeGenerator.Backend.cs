@@ -296,7 +296,8 @@ public sealed partial class CodeGenerator {
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
       packVideoStores: model.PackVideoStores,
-      legalizeQwords: true);
+      legalizeQwords: true,
+      enableSwar: true);
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the

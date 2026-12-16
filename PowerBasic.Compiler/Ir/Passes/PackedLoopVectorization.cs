@@ -44,15 +44,16 @@ public static partial class PackedLoopVectorization {
   private const int MinimumTrip = 8;
 
   /// <summary>Rewrites qualifying loops of <paramref name="function"/>; returns how many.</summary>
-  public static int Run(IrFunction function, int vectorBytes) {
+  public static int Run(IrFunction function, int vectorBytes, bool enableSwar = false) {
     ArgumentNullException.ThrowIfNull(function);
-    if (vectorBytes < 8 || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
+    if ((vectorBytes < 8 && !enableSwar) || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
         || function.Module is not { } module)
       return 0;
     var made = 0;
     foreach (var header in function.Blocks.ToList())
-      if (ReferenceEquals(header.Parent, function) && (SaturatingPack.TryRewrite(module, function, header, vectorBytes)
-          || TryRewrite(module, function, header, vectorBytes / 2)))
+      if (ReferenceEquals(header.Parent, function)
+          && ((vectorBytes >= 8 && SaturatingPack.TryRewrite(module, function, header, vectorBytes))
+            || TryRewrite(module, function, header, vectorBytes / 2, enableSwar)))
         ++made;
     return made;
   }
@@ -69,27 +70,34 @@ public static partial class PackedLoopVectorization {
 
   private static bool Profitable(Loop loop, int minimum) => loop.RuntimeLimit is not null || loop.Trip >= minimum;
 
-  // O0144 interleaved loops touch one array in place over a constant trip and never need a guard.
-  private static bool NeedsVersion(Loop loop) => loop.A is { } a && loop.B is { } b
+  private static bool IsByteKernel(Loop loop) => loop.Kernel.StartsWith("rt_packed8_", StringComparison.Ordinal);
+
+  // O0144 interleaved loops touch one array in place over a constant trip and never need a guard;
+  // O0153 byte kernels carry their own constant-trip overlap proof.
+  private static bool NeedsVersion(Loop loop) => loop.A is { } a && loop.B is { } b && !IsByteKernel(loop)
     && (loop.RuntimeLimit is not null || loop.C.Segment is not null
       || !StaticallySafe(loop.C, a, loop.Trip) || !StaticallySafe(loop.C, b, loop.Trip));
 
-  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
-    if (PackedSelectVectorization.TryRewrite(module, function, header, lanes))
+  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes, bool enableSwar) {
+    if (lanes >= 4 && PackedSelectVectorization.TryRewrite(module, function, header, lanes))
       return true;
-    if (TryRewriteReduction(module, function, header, lanes))
+    if (lanes >= 4 && TryRewriteReduction(module, function, header, lanes))
       return true;
-    if (MatchChecked(function, header) is { } checkedLoop)
+    if (lanes >= 4 && MatchChecked(function, header) is { } checkedLoop)
       return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes)
         && StaticallySafe(checkedLoop.C, checkedLoop.A, checkedLoop.Trip)
         && StaticallySafe(checkedLoop.C, checkedLoop.B, checkedLoop.Trip)
         && RewriteChecked(module, checkedLoop);
-    if (Match(function, header, lanes) is not { } loop)
+    var loop = lanes >= 4 ? Match(function, header, lanes) : null;
+    // O0153: byte lanes in general registers when no packed word kernel applies
+    if (loop is null && enableSwar)
+      loop = Match(function, header, lanes, byteLanes: true);
+    if (loop is null)
       return false;
     // O0146: statically bounded runtime counts over known arrays keep a scalar remainder loop
     if (loop.Tail is { } tail)
       return RewriteRuntime(module, function, header, loop, tail);
-    if (!Profitable(loop, Math.Max(MinimumTrip, lanes)))
+    if (!Profitable(loop, IsByteKernel(loop) ? MinimumTrip : Math.Max(MinimumTrip, lanes)))
       return false;
 
     if (NeedsVersion(loop))
@@ -291,7 +299,7 @@ public static partial class PackedLoopVectorization {
 
   private sealed record RuntimeTail(IrValue Limit, long Start, long MinimumLimit, long MaximumLimit, bool Inclusive);
 
-  private static Loop? Match(IrFunction function, IrBasicBlock header, int lanes) {
+  private static Loop? Match(IrFunction function, IrBasicBlock header, int lanes, bool byteLanes = false) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
         || header.Instructions.Count != 3
         || header.Instructions[0] is not IrPhi counter || !ReferenceEquals(header.Instructions[1], compare)
@@ -343,6 +351,11 @@ public static partial class PackedLoopVectorization {
     } else if (!Available(compare.Rhs))
       return null;
 
+    if (byteLanes)
+      return runtimeLimit is null && body is [var bytes]
+        ? MatchBytes(preheader, bytes, exit, counter, compare, branch, next, start, trip, last + 1)
+        : null;
+
     // O0144 shares the counted-loop and exit proof with the contiguous kernels.
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
@@ -350,6 +363,7 @@ public static partial class PackedLoopVectorization {
         && MatchInterleaved(single, counter, start, last, trip, Math.Min(lanes * 2, 16)) is { } interleaved)
       return new(preheader, body, exit, counter, trip, last + 1, interleaved.Kernel, interleaved.Address, null, null,
         null, start, inclusive);
+
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
     var instructions = body.SelectMany(block => block.Instructions).ToList();

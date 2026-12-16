@@ -191,7 +191,8 @@ public static class IrMiddleEndPipeline {
       int packedVectorBytes = 0,
       bool packVideoStores = true,
       bool legalizeQwords = false,
-      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null) {
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
+      bool enableSwar = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (optimize)
@@ -249,14 +250,14 @@ public static class IrMiddleEndPipeline {
       ConstantNumericPrint.Run(module);
       ConstantInstrSpecialization.Run(module);
       // R4: the packed kernels are the DOS runtime's, sized to the target's SIMD, and a SPEED trade
-      if (optimizeForSpeed && packedVectorBytes > 0)
+      if (optimizeForSpeed && (packedVectorBytes > 0 || enableSwar))
         foreach (var function in module.Functions.ToList())   // a kernel declaration joins the list
           if (!function.IsDeclaration) {
-            if (PackedLoopVectorization.Run(function, packedVectorBytes) > 0) {
+            if (PackedLoopVectorization.Run(function, packedVectorBytes, enableSwar) > 0) {
               SimplifyCfg.Run(function);
               Dce.Run(function);
             }
-            if (PackedSlpVectorization.Run(function, packedVectorBytes) > 0)
+            if (packedVectorBytes >= 8 && PackedSlpVectorization.Run(function, packedVectorBytes) > 0)
               Dce.Run(function);
           }
       // Independent byte classification uses ordinary native word loads/stores; dependent state
