@@ -33,6 +33,35 @@ public sealed class BackendDialectDifferentialTests {
     return model;
   }
 
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenSignedIntegerStr_WhenCompiledInEitherMode_ThenTheBytesAgree(Dialect dialect) {
+    const string source = """
+      10 OPEN "N.TXT" FOR OUTPUT AS #1
+      20 PRINT #1, -32768
+      30 PRINT #1, 0
+      40 PRINT #1, 32767
+      50 CLOSE #1
+      60 OPEN "N.TXT" FOR INPUT AS #1
+      70 FOR I% = 1 TO 3
+      80 INPUT #1, N%
+      90 PRINT "["; STR$(N%); "]"
+      100 NEXT I%
+      110 CLOSE #1
+      120 END
+      """;
+    foreach (var optimize in new[] { false, true }) {
+      var generator = new CodeGenerator(Bind(dialect, source)) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.Multiple(() => {
+        Assert.That(run.ExitCode, Is.Zero, $"{dialect}, optimize={optimize}");
+        Assert.That(run.Output.Replace("\r\n", "|"), Is.EqualTo("[-32768]|[ 0]|[ 32767]|"),
+          $"{dialect}, optimize={optimize}");
+      });
+    }
+  }
+
   /// <summary>
   /// Given an advertised dialect, when the program is compiled and executed, then the image must have
   /// used the back end, print the sum and exit cleanly.

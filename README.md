@@ -790,7 +790,7 @@ next free number rather than displacing anything.
 | | # | Optimization | What it does |
 |---|---|---|---|
 | 🟡 | [O0286](docs/optimizations/O0286-allocation-elimination.md) | Allocation elimination | A heap allocation whose contents can live entirely in registers or a frame slot should not happen at all. |
-| 🟡 | [O0287](docs/optimizations/O0287-stack-promotion.md) | Stack promotion | A non-escaping dynamic allocation of bounded size can live in the frame instead of the heap. |
+| 🟡 | [O0287](docs/optimizations/O0287-stack-promotion.md) | Stack promotion | Exact-size PRINT trees and private signed INTEGER/LONG STR$ values can live in the frame instead of the heap; broader lifetimes remain open. |
 | 🟡 | [O0288](docs/optimizations/O0288-allocation-sinking.md) | Allocation sinking | An allocation performed unconditionally but used only on a rare path should happen on that path. |
 | ✅ | [O0289](docs/optimizations/O0289-allocation-coalescing.md) | Allocation coalescing | Several short-lived allocations with overlapping lifetimes become one block, carved up internally. |
 | 🟡 | [O0290](docs/optimizations/O0290-loop-temporary-reuse.md) | Temporary reuse across loop iterations | A temporary allocated and freed inside a loop body is allocated and freed once per iteration. |

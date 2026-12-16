@@ -336,7 +336,7 @@ public static class IrMiddleEndPipeline {
     if (portableRuntime) {
       ConstantNumericPrint.Run(module);
       ConstantInstrSpecialization.Run(module);
-      StringStackPromotion.Run(module);
+      StringStackPromotion.Run(module, allowNumeric: false);
       var flat = new TargetCost(CpuTier.I80386, optimizeForSpeed ? CostObjective.Speed : CostObjective.Balanced);
       foreach (var function in module.Functions)
         if (!function.IsDeclaration)
