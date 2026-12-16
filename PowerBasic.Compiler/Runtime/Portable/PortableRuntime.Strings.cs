@@ -10,7 +10,7 @@ namespace PowerBasic.Compiler.Runtime.Portable;
 /// <b>Ownership is the DOS runtime's</b> (<c>Backend/RuntimeAbi.cs</c> states it entry by entry): a
 /// routine CONSUMES the handles it is given, because the lowering hands it an owned temporary -
 /// every read of a variable goes through <c>rt_str_dup</c>. The exceptions borrow: <c>rt_str_dup</c>
-/// itself, <c>rt_str_len_borrow</c>, <c>rt_print_strview</c> and an append's source. <c>MID$</c> as a
+/// itself, <c>rt_str_len_borrow</c>, view comparisons and printing, and an append's source. <c>MID$</c> as a
 /// statement and <c>UCASE$</c>/<c>LCASE$</c> edit their target in place and hand the same handle
 /// back. <c>runtime/pbc_rt.c</c> never frees at all, which is safe on a host with memory to spare and
 /// a leak on a machine with 8 KB of heap.
@@ -205,6 +205,13 @@ public static partial class PortableRuntime {
         var result = w.B.Call(w.Index, w.Function.Name == "rt_str_compare_eq" ? this.CompareEqual : this.CompareOrder, a, b);
         this.ReturnConsuming(w, result, a, b);
       },
+      "rt_str_compare_view" or "rt_str_compare_eq_view" => w => {
+        var p = w.Function.Parameters;
+        var left = this.View(w, p[0], w.ToIndex(p[1]), w.ToIndex(p[2]));
+        var right = this.View(w, p[3], w.ToIndex(p[4]), w.ToIndex(p[5]));
+        var result = CompareRanges(w, left, right, w.Function.Name == "rt_str_compare_eq_view");
+        w.B.Ret(w.FromIndex(result, w.Function.ReturnType));
+      },
       "rt_str_chr" => w => {
         var buffer = w.Buffer(1);
         w.B.Store(w.B.Trunc(w.Function.Parameters[0], IrType.I8), buffer);
@@ -298,17 +305,28 @@ public static partial class PortableRuntime {
     }
 
     private IrValue Compare(IrWriter w, IrValue a, IrValue b, bool equalityOnly) {
-      var (aBytes, aLength) = this.View(w, a, w.Ix(1), this.Length(w, a));
-      var (bBytes, bLength) = this.View(w, b, w.Ix(1), this.Length(w, b));
+      var left = this.View(w, a, w.Ix(1), this.Length(w, a));
+      var right = this.View(w, b, w.Ix(1), this.Length(w, b));
+      return CompareRanges(w, left, right, equalityOnly);
+    }
+
+    /// <summary>Compares borrowed byte ranges; the caller owns any handle release.</summary>
+    private static IrValue CompareRanges(IrWriter w, (IrValue Bytes, IrValue Length) left,
+        (IrValue Bytes, IrValue Length) right, bool equalityOnly) {
+      var (aBytes, aLength) = left;
+      var (bBytes, bLength) = right;
       var result = w.Variable(w.Index, w.Ix(0));
       if (equalityOnly)
-        w.If(w.Cmp(IrCmpPred.Ne, aLength, bLength), () => w.Return(w.Ix(1)));
+        w.If(w.Cmp(IrCmpPred.Ne, aLength, bLength), () => w.Return(w.FromIndex(w.Ix(1), w.Function.ReturnType)));
       var shorter = w.B.Select(w.Cmp(IrCmpPred.Slt, aLength, bLength), aLength, bLength);
       var i = w.Variable(w.Index, w.Ix(0));
       w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), shorter), () => {
         var x = w.ByteAt(aBytes, i.Get());
         var y = w.ByteAt(bBytes, i.Get());
-        w.If(w.Cmp(IrCmpPred.Ne, x, y), () => w.Return(equalityOnly ? w.Ix(1) : w.B.Select(w.Cmp(IrCmpPred.Ult, x, y), w.Ix(-1), w.Ix(1))));
+        w.If(w.Cmp(IrCmpPred.Ne, x, y), () => {
+          var mismatch = equalityOnly ? w.Ix(1) : w.B.Select(w.Cmp(IrCmpPred.Ult, x, y), w.Ix(-1), w.Ix(1));
+          w.Return(w.FromIndex(mismatch, w.Function.ReturnType));
+        });
         i.Set(w.B.Add(i.Get(), w.Ix(1)));
       });
       if (!equalityOnly)
