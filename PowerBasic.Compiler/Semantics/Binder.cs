@@ -2032,6 +2032,9 @@ public sealed class Binder {
     if (t.IsTuple)
       return this.ResolveTupleType(t);
 
+    if (t.IsGenericUse && t.UserTypeName!.Equals("Outcome", StringComparison.OrdinalIgnoreCase))
+      return this.ResolveOutcomeType(t);
+
     if (t.IsUserDefined) {
       // pb36 generics: a generic use (Stack OF LONG) resolves to its monomorphized concrete TYPE (Stack@LONG)
       var name = t.IsGenericUse ? Monomorphizer.Mangle(t) : t.UserTypeName!;
@@ -2077,6 +2080,30 @@ public sealed class Binder {
     this._model.NullableUnderlying[name] = valueType;
     return this._model.Udts[name];
   }
+
+  /// <summary>Outcome uses the ordinary packed UDT and struct-return representation.</summary>
+  private PbType ResolveOutcomeType(TypeName t) {
+    if (t.TypeArguments is not [var inner])
+      return this.ErrorType(t.Position, "Outcome takes exactly one type argument");
+    if (this.ResolveTypeName(inner) is not { } payload)
+      return this.ErrorType(t.Position, "unknown Outcome payload type");
+    foreach (var (name, existing) in this._model.OutcomeUnderlying)
+      if (Equals(existing, payload))
+        return this._model.Udts[name];
+
+    var baseName = "$outcome@" + TupleElementMangle(inner);
+    var concrete = baseName;
+    for (var i = 1; this._model.Udts.ContainsKey(concrete); ++i)
+      concrete = baseName + "@" + i;
+    this.DefineUdt(concrete, [
+      new TypeField(t.Position, "Value", inner, null),
+      new TypeField(t.Position, "ErrorCode", new TypeName(t.Position, BuiltinType.Long), null),
+    ], isUnion: false, t.Position);
+    this._model.OutcomeUnderlying[concrete] = payload;
+    return this._model.Udts[concrete];
+  }
+
+  private bool IsOutcomeType(PbType? type) => type is UdtType u && this._model.OutcomeUnderlying.ContainsKey(u.Name);
 
   /// <summary>True when <paramref name="type"/> is a synthesized nullable UDT (<c>T?</c>).</summary>
   private bool IsNullableType(PbType? type) => type is UdtType u && this._model.NullableUnderlying.ContainsKey(u.Name);
@@ -3703,6 +3730,10 @@ public sealed class Binder {
   }
 
   private void CheckAssignable(PbType target, PbType value, SourcePosition position) {
+    if (this.IsOutcomeType(target) != this.IsOutcomeType(value)) {
+      this.Error(position, "type mismatch: Outcome requires explicit construction or propagation");
+      return;
+    }
     var targetIsString = target is StringType or FixedStringType or FlexType or AsciizType;
     var valueIsString = value is StringType or FixedStringType or FlexType or AsciizType;
     if (targetIsString != valueIsString)
@@ -3766,6 +3797,50 @@ public sealed class Binder {
       return PbType.Integer;
     }
     return this.BindExpression(target, scope);
+  }
+
+  private int _outcomeCounter;
+
+  private PbType BindOutcomePropagation(OutcomePropagationExpr propagation, Scope scope) {
+    if (this._model.OutcomePropagations.TryGetValue(propagation, out var existing))
+      return this._model.TypeOf(existing.Value);
+    var pos = propagation.Position;
+    if (scope.Proc is not { IsFunction: true, HasSretParam: true } proc || !this.IsOutcomeType(proc.ReturnType))
+      return this.ErrorType(pos, "Outcome propagation requires an Outcome-returning FUNCTION");
+
+    // A struct-returning call needs a destination buffer, just like tuple destructuring.
+    // Resolve the visible arguments before adding that buffer.
+    ProcedureSymbol? called = null;
+    if (propagation.Operand is CallOrIndexExpr call && this.LookupArrayVariable(call.Name, call.Suffix, scope) is null) {
+      foreach (var argument in call.Arguments)
+        this.BindExpression(argument, scope);
+      called = this._genericProcs.ContainsKey(call.Name)
+        ? this.ResolveGenericCall(call.Name, call.Arguments, pos, scope, call.TypeArguments)
+        : this.ResolveOverload(call.Name, call.Arguments);
+    }
+    var operandType = called is { HasSretParam: true } ? called.ReturnType
+      : this.BindExpression(propagation.Operand, scope);
+    if (operandType is not UdtType outcome || !this.IsOutcomeType(outcome))
+      return this.ErrorType(pos, "the operand of '?' must be an Outcome");
+
+    var temp = this.DeclareHidden(scope, pos, "outcome" + ++this._outcomeCounter, outcome);
+    Statement materialize = called is { HasSretParam: true } && propagation.Operand is CallOrIndexExpr sourceCall
+      ? new CallStmt(pos, sourceCall.Name, [.. sourceCall.Arguments, temp], UsedCallKeyword: false, sourceCall.TypeArguments)
+      : new AssignStmt(pos, temp, propagation.Operand);
+    this.BindStatement(materialize, scope);
+
+    var error = new MemberExpr(pos, temp, "ErrorCode", TypeSuffix.None);
+    var result = new NameExpr(pos, proc.Name, TypeSuffix.None);
+    var resultError = new MemberExpr(pos, result, "ErrorCode", TypeSuffix.None);
+    var guard = new IfStmt(pos, error, [
+      new AssignStmt(pos, resultError, error),
+      new ExitStmt(pos, ExitKind.Function),
+    ], [], null);
+    this.BindStatement(guard, scope);
+    var value = new MemberExpr(pos, temp, "Value", TypeSuffix.None);
+    var payload = this.BindExpression(value, scope);
+    this._model.OutcomePropagations[propagation] = ([materialize, guard], value);
+    return payload;
   }
 
   private PbType BindExpressionCore(Expression expression, Scope scope) {
@@ -3975,6 +4050,9 @@ public sealed class Binder {
       case NothingExpr nothing:
         // NOTHING is consumed by the AssignStmt binder when the target is nullable; anywhere else it has no type
         return this.ErrorType(nothing.Position, "NOTHING is only valid assigned to a nullable (T?) variable");
+
+      case OutcomePropagationExpr propagation:
+        return this.BindOutcomePropagation(propagation, scope);
 
       case CoalesceExpr coalesce: {
         // pb36 null-coalescing: v ?? d  ->  IF(v.HasValue, v.Value, d). A null-conditional access on the

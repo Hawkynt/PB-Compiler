@@ -2726,6 +2726,10 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private IrValue PointerValue(Expression e) {
+    if (e is OutcomePropagationExpr propagation) {
+      var (address, _) = this.MemberLValue((MemberExpr)this.LowerOutcomePropagation(propagation));
+      return this._b.Load(IrType.Ptr, address);
+    }
     if (e is ByValArgExpr byVal)
       return this.PointerValue(byVal.Value);
     if (e is CallOrIndexExpr call && this._model.IntrinsicBindings.TryGetValue(call, out var intrinsic)
@@ -3427,6 +3431,8 @@ public sealed partial class IrLowering {
 
   /// <summary>Lowers a string-typed expression to a runtime string handle (an opaque pointer).</summary>
   private IrValue LowerStringExpr(Expression expr) {
+    if (expr is OutcomePropagationExpr propagation)
+      return this.LowerStringExpr(this.LowerOutcomePropagation(propagation));
     if (this._module is null)
       throw new IrLoweringException("strings require whole-module lowering");
     // A bind-time rewrite is lowered through its DESUGARED form, which is where the meaning is. An
@@ -5366,7 +5372,18 @@ public sealed partial class IrLowering {
     return comparison;
   }
 
+  // Keep the materialization and early-return branch at the expression's evaluation site,
+  // rather than hoisting them before a possibly untaken IF arm or loop condition.
+  private Expression LowerOutcomePropagation(OutcomePropagationExpr propagation) {
+    var (prelude, value) = this._model.OutcomePropagations[propagation];
+    foreach (var statement in prelude)
+      this.LowerStatement(statement);
+    return value;
+  }
+
   private IrValue LowerExpr(Expression expr) {
+    if (expr is OutcomePropagationExpr propagation)
+      return this.LowerExpr(this.LowerOutcomePropagation(propagation));
     // A bind-time rewrite or a compile-time resolution is answered first, exactly as the direct
     // emitter's expression entry answers them: an interpolated string is the concatenation it was
     // bound as, and an ENUM member is the integer the binder worked out. Neither has a NameExpr the
@@ -6543,6 +6560,8 @@ public sealed partial class IrLowering {
   /// assignment, comparison, passing it by reference - is an operation on its address.
   /// </summary>
   private IrValue UdtAddress(Expression e) {
+    if (e is OutcomePropagationExpr propagation)
+      return this.UdtAddress(this.LowerOutcomePropagation(propagation));
     if (e is NameExpr && this._model.VariableBindings.TryGetValue(e, out var sym) && sym.Type is UdtType)
       return this.SlotFor(sym);
     // an ARRAY ELEMENT of record type is storage in exactly the same way, one stride along
