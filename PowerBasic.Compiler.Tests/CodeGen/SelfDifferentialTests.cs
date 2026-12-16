@@ -19,6 +19,19 @@ public sealed class SelfDifferentialTests {
 
   /// <summary>One program, and the dialect whose arithmetic makes it interesting.</summary>
   public static IEnumerable<TestCaseData> Programs() {
+    // O0286: the one-byte value includes NUL and the entire unsigned high-byte range.
+    // The string is observed only through a scalar consumer; nested fixed-size producers
+    // also have a length that does not require the heap.
+    foreach (var dialect in Enum.GetValues<Dialect>())
+      yield return new TestCaseData(dialect, """
+        10 FOR n% = 0 TO 255
+        20 PRINT LEN(CHR$(n%)); ASC(CHR$(n%))
+        30 PRINT LEN(CHR$(n%) + SPACE$(2)); LEN(STRING$(3, n%))
+        35 PRINT (CHR$(n%) = CHR$(255 - n%)); (CHR$(n%) < CHR$(255 - n%))
+        40 NEXT n%
+        50 END
+        """) { TestName = $"SelfDiff_O0286_ScalarStringObservations_{dialect}" };
+
     // A dialect of the Microsoft family wraps integer arithmetic IN PLACE, where PB 2.0+ promotes
     // it to floating point. So "(i% + i%) \ 6000" is 40000\6000 = 6 under PB's rules but
     // (-25536)\6000 = -4 here - and an interval that composed the mathematical value would fold

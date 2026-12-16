@@ -3116,6 +3116,10 @@ public sealed class Binder {
   }
 
   private void BindDimInScope(DimStmt dim, Scope scope) {
+    // An absolute view needs a named segment; a missing AT is not the same as AT 0.
+    if (dim.Class == ArrayClass.Absolute && dim.AtAddress is null)
+      this.Error(dim.Position, "DIM ABSOLUTE requires an AT segment");
+
     // PB 3.6 fused declare-and-initialize: bind the initializer, infer/resolve the
     // type, declare the variable, and record a real assignment that the post-bind
     // splice pass inserts after this DIM (so codegen/optimizer see the write).

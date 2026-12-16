@@ -320,11 +320,39 @@ public sealed class EmitterNeverThrowsTests {
     ("inline-asm", "--emit-llvm", "inline assembly",
       "INPUT \"\", n%\n! MOV AX, n%\n! MOV CX, 3\n! BTS AX, CX\n! MOV n%, AX\nPRINT n%\n"),
     // CEmitter's IrCall arm - a runtime entry runtime/pbc_rt.c has no counterpart for.
-    ("print-using", "--emit-c", "rt_using_field", "INPUT \"\", d#\nPRINT USING \"###.##\"; d#\n"),
     ("using-dollar", "--emit-c", "rt_capture_begin", "INPUT \"\", d#\nPRINT USING$(\"###.##\", d#)\n"),
     ("lprint", "--emit-c", "rt_lprint_on", "INPUT \"\", n%\nLPRINT n%\n"),
     ("call-interrupt", "--emit-c", "rt_reg_set", "INPUT \"\", n%\nREG 1, n% AND 255\nCALL INTERRUPT &H21\n"),
   ];
+
+  /// <summary>
+  /// O0303 removes the unsupported runtime entry from literal-format output only when optimizing.
+  /// The faithful path must still decline by name rather than throw; the optimized path must render.
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void EmitC_GivenDynamicPrintUsing_ThenOptimizationDeterminesWhetherItRenders(bool optimize) {
+    var path = Path.Combine(Path.GetTempPath(), $"pbc-print-using-{Guid.NewGuid():N}.BAS");
+    File.WriteAllText(path, "INPUT \"\", d#\nPRINT USING \"###.##\"; d#\n");
+    try {
+      var stdout = new StringWriter();
+      var stderr = new StringWriter();
+      var code = Driver.Run(["--dialect", "pb36", optimize ? "--optimize" : "--no-optimize",
+        "--emit-c", path], stdout, stderr);
+      Assert.Multiple(() => {
+        if (optimize) {
+          Assert.That(code, Is.Zero, stderr.ToString());
+          Assert.That(stdout.ToString(), Does.Contain("pb_o0303_print_"));
+          Assert.That(stdout.ToString(), Does.Not.Contain("rt_using_field"));
+        } else {
+          Assert.That(code, Is.EqualTo(1));
+          Assert.That(stderr.ToString(), Does.Contain("rt_using_field"));
+        }
+      });
+    } finally {
+      File.Delete(path);
+    }
+  }
 
   [Test]
   public void FormerlyRaisingShapes_WhenEmitted_ThenTheyDeclineNamingTheConstruct() {
