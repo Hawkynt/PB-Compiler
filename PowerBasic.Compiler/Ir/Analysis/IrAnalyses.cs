@@ -62,10 +62,6 @@ public static class IrAnalyses {
   public static IrAnalysisKey<IrKnownBitsAnalysis> KnownBits { get; } =
     new("known-bits", static (function, _) => new IrKnownBitsAnalysis(function));
 
-  /// <summary>Arithmetic congruences with fixed-width range proofs.</summary>
-  public static IrAnalysisKey<IrCongruenceAnalysis> Congruences { get; } =
-    new("congruences", static (_, analyses) => new IrCongruenceAnalysis(analyses.Get(Ranges)));
-
   /// <summary>Explicit-guard pointer nullness derived from CFG dominance.</summary>
   public static IrAnalysisKey<IrNullnessAnalysis> Nullness { get; } =
     new("nullness", static (_, analyses) => new IrNullnessAnalysis(analyses.Get(Dominators)));
@@ -74,11 +70,14 @@ public static class IrAnalyses {
   public static IrAnalysisKey<IrAlignmentAnalysis> Alignment { get; } =
     new("alignment", static (_, analyses) => new IrAlignmentAnalysis(analyses.Get(Dominators)));
 
-  /// <summary>Common program-point facade over range, known-bits, congruence, nullness and alignment domains.</summary>
+  /// <summary>SSA congruences reduced against independently cached range and known-bit facts.</summary>
+  public static IrAnalysisKey<IrCongruenceAnalysis> Congruences { get; } =
+    new("congruences", static (function, analyses) =>
+      new IrCongruenceAnalysis(function, analyses.Get(Ranges), analyses.Get(KnownBits)));
+
+  /// <summary>Shared program-point facade over reduced integer facts and pointer domains.</summary>
   public static IrAnalysisKey<IrValueFacts> Facts { get; } =
     new("value-facts", static (_, analyses) => new IrValueFacts(
-      analyses.Get(Ranges),
-      analyses.Get(KnownBits),
       analyses.Get(Congruences),
       analyses.Get(Nullness),
       analyses.Get(Alignment)));

@@ -46,21 +46,6 @@ public sealed class IrKnownBitsAnalysis {
     return this.Compute(value, _MAX_DEPTH);
   }
 
-  /// <summary>Decides equality or inequality when a known bit contradicts a constant.</summary>
-  public bool? Decide(IrCmp comparison) {
-    ArgumentNullException.ThrowIfNull(comparison);
-    if (comparison.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne) || !comparison.Lhs.Type.IsInteger)
-      return null;
-    var (value, constant) = comparison.Rhs is IrConstantInt r ? (comparison.Lhs, r)
-      : comparison.Lhs is IrConstantInt l ? (comparison.Rhs, l) : (null, null);
-    if (value is null || constant is null || value is IrConstantInt || !value.Type.SameStorage(constant.Type))
-      return null;
-    var bits = this.For(value);
-    var pattern = constant.ZeroExtended;
-    var contradicted = (bits.Zero & pattern) != 0 || (bits.One & ~pattern & Mask(bits.Width)) != 0;
-    return contradicted ? comparison.Pred == IrCmpPred.Ne : null;
-  }
-
   private KnownBits Compute(IrValue value, int depth) {
     if (this._cache.TryGetValue(value, out var cached))
       return cached;
@@ -84,9 +69,10 @@ public sealed class IrKnownBitsAnalysis {
     }
   }
 
-  private KnownBits Binary(IrBinary binary, int depth) {
-    var left = this.Compute(binary.Lhs, depth);
-    var right = this.Compute(binary.Rhs, depth);
+  private KnownBits Binary(IrBinary binary, int depth)
+    => TransferBinary(binary, this.Compute(binary.Lhs, depth), this.Compute(binary.Rhs, depth));
+
+  internal static KnownBits TransferBinary(IrBinary binary, KnownBits left, KnownBits right) {
     var mask = Mask(binary.Type.Bits);
     return binary.Op switch {
       IrBinaryOp.And => new(binary.Type.Bits,
@@ -121,10 +107,13 @@ public sealed class IrKnownBitsAnalysis {
   private static KnownBits LowZeros(int width, int count)
     => new(width, Mask(Math.Min(count, width)), 0);
 
-  private KnownBits Cast(IrCast cast, int depth) {
-    if (!cast.Value.Type.IsInteger || !cast.Type.IsInteger)
+  private KnownBits Cast(IrCast cast, int depth)
+    => TransferCast(cast, this.Compute(cast.Value, depth));
+
+  internal static KnownBits TransferCast(IrCast cast, KnownBits source) {
+    if (!cast.Value.Type.IsInteger || !cast.Type.IsInteger
+        || cast.Value.Type.Bits is <= 0 or > 64 || cast.Type.Bits is <= 0 or > 64)
       return Unknown(cast.Type.Bits);
-    var source = this.Compute(cast.Value, depth);
     var sourceMask = Mask(cast.Value.Type.Bits);
     var targetMask = Mask(cast.Type.Bits);
     return cast.Op switch {

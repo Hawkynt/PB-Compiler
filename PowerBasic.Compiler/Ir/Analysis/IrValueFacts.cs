@@ -1,25 +1,17 @@
 namespace PowerBasic.Compiler.Ir.Analysis;
 
 /// <summary>
-/// Common query facade over independently cached abstract domains. This object owns no lattice of its
-/// own: range, known bits, congruence, nullness and alignment retain separate solvers/invalidation, while consumers get one
-/// program-point-oriented vocabulary.
+/// Shared query facade over the reduced integer product and independently cached pointer domains.
 /// </summary>
 public sealed class IrValueFacts {
-  private readonly IrRangeAnalysis? _ranges;
-  private readonly IrKnownBitsAnalysis _knownBits;
   private readonly IrCongruenceAnalysis _congruences;
   private readonly IrNullnessAnalysis _nullness;
   private readonly IrAlignmentAnalysis _alignment;
 
   internal IrValueFacts(
-      IrRangeAnalysis? ranges,
-      IrKnownBitsAnalysis knownBits,
       IrCongruenceAnalysis congruences,
       IrNullnessAnalysis nullness,
       IrAlignmentAnalysis alignment) {
-    this._ranges = ranges;
-    this._knownBits = knownBits;
     this._congruences = congruences;
     this._nullness = nullness;
     this._alignment = alignment;
@@ -29,11 +21,37 @@ public sealed class IrValueFacts {
   public ValueRange RangeAt(IrValue value, IrBasicBlock block) {
     ArgumentNullException.ThrowIfNull(value);
     ArgumentNullException.ThrowIfNull(block);
-    return this._ranges?.RangeAt(value, block) ?? ValueRange.OfType(value.Type);
+    return this._congruences.FactsAt(value, block).Range;
   }
 
-  /// <summary>Known-zero/known-one bits. These are SSA-value facts and therefore point-independent.</summary>
-  public IrKnownBitsAnalysis.KnownBits KnownBits(IrValue value) => this._knownBits.For(value);
+  /// <summary>Known-zero/known-one bits valid everywhere the SSA value is defined.</summary>
+  public IrKnownBitsAnalysis.KnownBits KnownBits(IrValue value) {
+    ArgumentNullException.ThrowIfNull(value);
+    return this._congruences.FactsFor(value).Bits;
+  }
+
+  /// <summary>Known bits at a program point, including interval and congruence reductions.</summary>
+  public IrKnownBitsAnalysis.KnownBits KnownBitsAt(IrValue value, IrBasicBlock block) {
+    ArgumentNullException.ThrowIfNull(value);
+    ArgumentNullException.ThrowIfNull(block);
+    return this._congruences.FactsAt(value, block).Bits;
+  }
+
+  /// <summary>Congruence of the unsigned bit pattern at a program point.</summary>
+  public ValueCongruence CongruenceAt(IrValue value, IrBasicBlock block) {
+    ArgumentNullException.ThrowIfNull(value);
+    ArgumentNullException.ThrowIfNull(block);
+    return this._congruences.FactsAt(value, block).Congruence;
+  }
+
+  /// <summary>
+  /// Congruence of the value as its type interprets it, valid everywhere the SSA value is defined.
+  /// Unlike <see cref="CongruenceAt"/> it keeps odd factors of signed values that cross zero.
+  /// </summary>
+  public ValueCongruence MathematicalCongruence(IrValue value) {
+    ArgumentNullException.ThrowIfNull(value);
+    return this._congruences.MathematicalFor(value);
+  }
 
   /// <summary>Pointer nullness at a program point.</summary>
   public IrNullness NullnessAt(IrValue value, IrBasicBlock block) => this._nullness.At(value, block);
@@ -51,17 +69,6 @@ public sealed class IrValueFacts {
       bool assumptionOutcome,
       IrBasicBlock block)
     => this._alignment.DecideUnder(comparison, assumption, assumptionOutcome, block);
-
-  /// <summary>Decides an integer comparison using any of the independent integer domains.</summary>
-  public bool? DecideInteger(IrCmp comparison, IrBasicBlock block) {
-    ArgumentNullException.ThrowIfNull(comparison);
-    ArgumentNullException.ThrowIfNull(block);
-    if (!comparison.Lhs.Type.IsInteger || !comparison.Rhs.Type.IsInteger)
-      return null;
-    return this._ranges?.Decide(comparison, block)
-      ?? this._knownBits.Decide(comparison)
-      ?? this._congruences.Decide(comparison);
-  }
 
   /// <summary>
   /// Decides a comparison when one of the shared domains proves its result at <paramref name="block"/>.
@@ -84,5 +91,28 @@ public sealed class IrValueFacts {
       IrNullness.NonNull => !trueMeansNull,
       _ => null,
     };
+  }
+
+  /// <summary>Decides integer comparisons only, leaving pointer-specific proofs to the pointer consumers.</summary>
+  internal bool? DecideInteger(IrCmp comparison, IrBasicBlock block) {
+    if (!ReducedIntegerFacts.Supports(comparison.Lhs.Type) || !comparison.Lhs.Type.SameStorage(comparison.Rhs.Type))
+      return null;
+    var left = this._congruences.FactsAt(comparison.Lhs, block);
+    var right = this._congruences.FactsAt(comparison.Rhs, block);
+
+    if (comparison.Pred is IrCmpPred.Eq or IrCmpPred.Ne) {
+      // Equality is a comparison of patterns, even when the operands have different signedness.
+      var disjoint = left.PatternHi < right.PatternLo || right.PatternHi < left.PatternLo
+        || (left.Bits.One & right.Bits.Zero) != 0 || (right.Bits.One & left.Bits.Zero) != 0
+        || !left.Congruence.MayIntersect(right.Congruence);
+      if (disjoint)
+        return comparison.Pred == IrCmpPred.Ne;
+      if (left.PatternLo == left.PatternHi && right.PatternLo == right.PatternHi)
+        return comparison.Pred == IrCmpPred.Eq;
+      return null;
+    }
+
+    return IrRangeAnalysis.CanCompare(comparison.Pred, comparison.Lhs.Type, comparison.Rhs.Type, left.Range, right.Range)
+      ? IrRangeAnalysis.DecideFrom(comparison.Pred, left.Range, right.Range) : null;
   }
 }

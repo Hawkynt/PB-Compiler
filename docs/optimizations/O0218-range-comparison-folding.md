@@ -59,8 +59,9 @@ or inequality as soon as any one domain excludes the candidate. A surviving valu
   multiplication, compatible casts, selects and acyclic phi inputs; fall back
   conservatively on unsupported operations or cyclic/deep expressions.
 - **Could:** Extend precision across loop recurrences in a later analysis change.
-- **Won't:** Implement the full reduced product from O0016 or model floating-point
-  congruences as part of this comparison-folding change.
+- **Won't:** Re-implement the domains or model floating-point congruences: the
+  congruence facts are those of O0016's reduced product (`IrCongruenceAnalysis`),
+  which this entry only consumes through `IrValueFacts`.
 
 For a congruence `v ≡ r (mod m)`, modulus one means unknown and modulus zero
 means exact. Joining facts takes the greatest common divisor of both moduli

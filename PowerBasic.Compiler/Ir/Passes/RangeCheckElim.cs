@@ -3,7 +3,7 @@ using PowerBasic.Compiler.Ir.Analysis;
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// Folds an integer comparison the shared value facts decide, which is how a runtime trap that cannot
+/// Folds an integer comparison the reduced value-fact analysis decides, which is how a runtime trap that cannot
 /// fire stops being emitted.
 ///
 /// <para>
@@ -49,12 +49,14 @@ public static class RangeCheckElim {
     return IrFunctionPassPipeline.RunStandalone(fn, "rangefold", Run);
   }
 
-  /// <summary>Runs range-based comparison folding using the shared integer value facts.</summary>
+  /// <summary>Runs range-based comparison folding using the shared branch-refined range analysis.</summary>
   public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(fn, analyses.Function))
       throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
+    if (fn.Entry is null)
+      return IrPassResult.Unchanged;
     var facts = analyses.Get(IrAnalyses.Facts);
 
     // Decided first, replaced afterwards. The analysis reads the operand graph, and rewiring one

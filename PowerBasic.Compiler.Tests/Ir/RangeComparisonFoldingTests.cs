@@ -137,12 +137,14 @@ public sealed class RangeComparisonFoldingTests {
     var minusTwo = builder.Cmp(IrCmpPred.Eq, truncated, new IrConstantInt(IrType.I8, -2));
     builder.Ret();
 
-    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Congruences);
+    var facts = new IrAnalysisManager(function).Get(IrAnalyses.Facts);
+    var block = function.Entry!;
     Assert.Multiple(() => {
-      Assert.That(facts.Decide(zero), Is.Null);
-      Assert.That(facts.Decide(one), Is.False);
-      Assert.That(facts.Decide(minusOne), Is.Null);
-      Assert.That(facts.Decide(minusTwo), Is.False);
+      // The stored values are 0 and -1: an equality with them may be proven, never refuted.
+      Assert.That(facts.DecideInteger(zero, block), Is.Null.Or.True);
+      Assert.That(facts.DecideInteger(one, block), Is.False);
+      Assert.That(facts.DecideInteger(minusOne, block), Is.Null.Or.True);
+      Assert.That(facts.DecideInteger(minusTwo, block), Is.False);
     });
   }
 
