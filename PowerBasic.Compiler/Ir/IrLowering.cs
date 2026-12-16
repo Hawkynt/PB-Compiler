@@ -471,6 +471,7 @@ public sealed partial class IrLowering {
 
     if (ContainsHirGosub(body))
       this.SetupGosub();
+    this.SetupEventTraps(body);
 
     // whether statements must publish their boundaries has to be known BEFORE the first one is
     // lowered: RESUME NEXT can name a statement that ran long before the handler was armed
@@ -498,6 +499,8 @@ public sealed partial class IrLowering {
       var source = statement.BoundSource;
       if (this.Terminated && source is not LabelStmt)
         continue;
+      if (source is not (LabelStmt or DataStmt or MetaStmt))
+        this.PollEventTraps();
       if (this._resumeTracking && source is not (LabelStmt or DataStmt or MetaStmt)) {
         this.LowerHirStatementWithResumeBoundary(statement);
         continue;
@@ -526,6 +529,7 @@ public sealed partial class IrLowering {
     var saved = this._b.Block!;
     this._b.Position(this._gosubDispatch);
     var sp = this._b.Load(IrType.I32, this._gosubSp!);
+    this.ReleaseEventTrap(sp);
     var top = this._b.Sub(sp, new IrConstantInt(IrType.I32, 1));
     this._b.Store(top, this._gosubSp!);                               // pop
     var id = this._b.Load(IrType.I32, this._b.Gep(this._gosubStack!, top, IrType.I32));
@@ -637,11 +641,7 @@ public sealed partial class IrLowering {
         // all three push a return id onto the same stack - the dispatched form no less than the two
         // that name their destination, since what it dispatches to is a GOSUB
         case GosubStmt or GosubPtrStmt or OnGotoStmt { IsGosub: true }: return true;
-        // ...and so does ON TIMER(n) GOSUB, which is a GOSUB nothing in the program performs. This
-        // runtime has no event dispatch, so the handler is unreachable and its RETURN never runs -
-        // but it is still a RETURN in the body, and refusing to build the stack for it is what
-        // declined the whole module with "RETURN without a matching GOSUB". The direct emitter
-        // compiles the same handler to the same never-taken return.
+        // Event handlers return through the ordinary GOSUB stack.
         case OnEventStmt: return true;
         case IfStmt i when ContainsGosub(i.Then) || i.ElseIfs.Any(e => ContainsGosub(e.Body)) || (i.Else is { } el && ContainsGosub(el)):
           return true;
@@ -1667,6 +1667,8 @@ public sealed partial class IrLowering {
     foreach (var statement in statements) {
       if (this.Terminated && statement is not LabelStmt)
         continue;                                      // code unreachable until the next label
+      if (statement is not (LabelStmt or DataStmt or MetaStmt))
+        this.PollEventTraps();
       if (this._resumeTracking && statement is not (LabelStmt or DataStmt or MetaStmt))
         this.LowerStatementWithResumeBoundary(statement);
       else
@@ -2071,10 +2073,13 @@ public sealed partial class IrLowering {
         this._b.Call(IrType.Void, this.RuntimeFn("rt_poke_str", IrType.Void, IrType.I16, IrType.Ptr),
           this.IntegerValue(pokeStrAddress), this.LowerStringExpr(pokeStrValue));
         break;
-      // TIMER/KEY/COM/PEN/STRIG ON|OFF|STOP and their ON <event> GOSUB handlers. This runtime has no
-      // event dispatch at all, so the direct emitter reaches a bare `break` for both - and the BINDER
-      // has already warned that they do nothing, which is where that belongs. A program hooking the
-      // timer does it the way TIMER.SUB does, with an interrupt vector and inline assembly.
+      case OnEventStmt { EventKind: "TIMER" } timer:
+        this.RegisterTimer(timer);
+        break;
+      case EventControlStmt { EventKind: "TIMER" } timerControl:
+        this.ControlTimer(timerControl);
+        break;
+      // Other event sources still have no acquisition implementation; the binder warns.
       case OnEventStmt or EventControlStmt:
         break;
       // COLOR's first field is now real graphics state: in the VGA modes it is the default
@@ -3868,6 +3873,7 @@ public sealed partial class IrLowering {
       throw new IrLoweringException("RETURN without a matching GOSUB");
     if (r.Target is { } label) {                       // RETURN <label>: pop the id, jump to the explicit label
       var sp = this._b.Load(IrType.I32, this._gosubSp);
+      this.ReleaseEventTrap(sp);
       this._b.Store(this._b.Sub(sp, new IrConstantInt(IrType.I32, 1)), this._gosubSp);
       if (!this._labels.TryGetValue(label, out var target))
         throw new IrLoweringException($"RETURN to unknown label {label}");
@@ -5000,6 +5006,7 @@ public sealed partial class IrLowering {
     this._b.Br(header);
 
     this._b.Position(header);
+    this.PollEventTraps();
     var i = this._b.Load(ty, slot);
     var limit = this._b.Load(ty, limitSlot);
     IrValue cond;
@@ -5079,6 +5086,7 @@ public sealed partial class IrLowering {
     this._b.Br(header);
 
     this._b.Position(header);
+    this.PollEventTraps();
     var i = LoadValue(slot);
     var limit = LoadValue(limitSlot);
     IrValue cond;
@@ -5120,6 +5128,7 @@ public sealed partial class IrLowering {
     this._b.Br(header);
 
     this._b.Position(header);
+    this.PollEventTraps();
     if (d.PreTest != LoopTestKind.None) {
       var c = this.LowerCondition(d.PreCondition!);
       if (d.PreTest == LoopTestKind.While)
