@@ -103,7 +103,8 @@ interpreter (M13, M14).
   BIOS receive-ready `ON COM`, and near-call
   `ON UEVENT`, BIOS `ON PEN` and `ON STRIG` dispatch; `$EVENT ON/OFF` controls polling within a body.
   Module-level handlers can run at procedure boundaries, including DOS nonlocal RETURN to labels.
-  Non-DOS unwinding, procedure-owned registration lifetimes, custom keys, buffered serial I/O and PLAY remain open.
+  Microsoft-family procedures register module-level handlers; their registration persists after return.
+  Non-DOS unwinding, Borland-family procedure-owned registration lifetimes, custom keys, buffered serial I/O and PLAY remain open.
 - **S5** Chaining & overlays: `CHAIN`, `RUN`, `SHELL`, `ENVIRON`.
 
 ### Could

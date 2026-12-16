@@ -13,7 +13,41 @@ public sealed partial class IrLowering {
   private OnEventStmt[]? _moduleEventRegistrations;
 
   private static OnEventStmt[] CollectEventRegistrations(IReadOnlyList<HirStatement> body)
-    => AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray()).OfType<OnEventStmt>().ToArray();
+    => WalkEventRegistrations(body).ToArray();
+
+  private static IEnumerable<OnEventStmt> WalkEventRegistrations(IReadOnlyList<HirStatement> body) {
+    // Structured HIR has emptied the child lists of BoundSource; walk its real bodies.
+    foreach (var statement in body)
+      switch (statement) {
+        case HirIfStatement conditional:
+          foreach (var registration in WalkEventRegistrations(conditional.ThenBody))
+            yield return registration;
+          foreach (var clause in conditional.ElseIfs)
+            foreach (var registration in WalkEventRegistrations(clause.Body))
+              yield return registration;
+          if (conditional.ElseBody is { } otherwise)
+            foreach (var registration in WalkEventRegistrations(otherwise))
+              yield return registration;
+          break;
+        case HirForStatement loop:
+          foreach (var registration in WalkEventRegistrations(loop.Body))
+            yield return registration;
+          break;
+        case HirDoLoopStatement loop:
+          foreach (var registration in WalkEventRegistrations(loop.Body))
+            yield return registration;
+          break;
+        case HirSelectStatement selection:
+          foreach (var arm in selection.Arms)
+            foreach (var registration in WalkEventRegistrations(arm.Body))
+              yield return registration;
+          break;
+        default:
+          foreach (var registration in AstWalker.DescendantNodes(new[] { statement.BoundSource }).OfType<OnEventStmt>())
+            yield return registration;
+          break;
+      }
+  }
 
   private static bool IsSupportedEventRegistration(OnEventStmt registration)
     => registration.Index is not null && registration.EventKind is ("TIMER" or "KEY" or "COM" or "STRIG")
