@@ -218,7 +218,8 @@ public static class PostLinkLayoutPlanner {
         continue;
 
       var original = fragments.Select(fragment => fragment.BlockId).ToArray();
-      var originalWeight = FallthroughWeight(original, weights);
+      var lengths = fragments.ToDictionary(fragment => fragment.BlockId, fragment => fragment.Length);
+      var originalScore = Score(original, weights, lengths);
       var chains = original.ToDictionary(block => block, block => new Chain(block));
       var chainOf = original.ToDictionary(block => block, block => chains[block]);
 
@@ -259,19 +260,82 @@ public static class PostLinkLayoutPlanner {
         .ThenBy(chain => originalIndex[chain.Blocks[0]]))
         candidate.AddRange(chain.Blocks);
 
-      var candidateWeight = FallthroughWeight(candidate, weights);
-      if (candidateWeight > originalWeight && !candidate.SequenceEqual(original))
-        result.Add(function.Key, candidate);
+      var candidateScore = Score(candidate, weights, lengths);
+      var best = candidateScore.IsBetterThan(originalScore) ? candidate : original.ToList();
+      var bestScore = candidateScore.IsBetterThan(originalScore) ? candidateScore : originalScore;
+      RefineOrder(best, ref bestScore, weights, lengths);
+      if (bestScore.IsBetterThan(originalScore))
+        result.Add(function.Key, best);
     }
     return result;
   }
 
-  private static ulong FallthroughWeight(IReadOnlyList<int> order,
-      IReadOnlyDictionary<(int From, int To), ulong> weights) {
-    var result = 0UL;
-    for (var index = 0; index + 1 < order.Count; ++index)
-      result = SaturatingAdd(result, weights.GetValueOrDefault((order[index], order[index + 1])));
-    return result;
+  /// <summary>
+  /// O0381 weighted fragment-end-to-target distance in bytes over the actual linked layout.
+  /// Only edges in the supplied image contribute; a mismatched edge within a present function is rejected.
+  /// </summary>
+  public static UInt128 MeasureWeightedBranchDistance(LinkedImage image, PostLinkProfile profile) {
+    ArgumentNullException.ThrowIfNull(image);
+    ArgumentNullException.ThrowIfNull(profile);
+
+    var byId = image.Fragments.ToDictionary(fragment => new PostLinkBlockId(fragment.Function, fragment.BlockId));
+    var functions = image.Fragments.Select(fragment => fragment.Function).ToHashSet(StringComparer.Ordinal);
+    UInt128 distance = 0;
+    foreach (var (edge, count) in profile.EdgeCounts) {
+      if (!functions.Contains(edge.Source.Function) && !functions.Contains(edge.Target.Function))
+        continue;
+      if (edge.Source.Function != edge.Target.Function
+          || !byId.TryGetValue(edge.Source, out var source)
+          || !byId.TryGetValue(edge.Target, out var target)
+          || !source.Successors.Contains(target.BlockId))
+        throw new LinkException($"stale post-link profile edge {edge.Source} -> {edge.Target}");
+      distance += WeightedDistance((ulong)source.Offset + source.Length, target.Offset, count);
+    }
+    return distance;
+  }
+
+  private static LayoutScore Score(IReadOnlyList<int> order,
+      IReadOnlyDictionary<(int From, int To), ulong> weights, IReadOnlyDictionary<int, uint> lengths) {
+    var starts = new Dictionary<int, ulong>(order.Count);
+    var cursor = 0UL;
+    UInt128 fallthrough = 0;
+    for (var index = 0; index < order.Count; ++index) {
+      var block = order[index];
+      starts.Add(block, cursor);
+      cursor += lengths[block];
+      if (index + 1 < order.Count)
+        fallthrough += weights.GetValueOrDefault((block, order[index + 1]));
+    }
+
+    UInt128 distance = 0;
+    foreach (var (edge, count) in weights)
+      distance += WeightedDistance(starts[edge.From] + lengths[edge.From], starts[edge.To], count);
+    return new(fallthrough, distance);
+  }
+
+  private static void RefineOrder(List<int> order, ref LayoutScore score,
+      IReadOnlyDictionary<(int From, int To), ulong> weights, IReadOnlyDictionary<int, uint> lengths) {
+    // Limit the extra O(blocks * edges) search to small functions; the greedy candidate still
+    // receives the distance tie-break in larger ones. The entry block is never a swap operand.
+    if (order.Count > 128)
+      return;
+    for (var index = 1; index + 1 < order.Count; ++index) {
+      (order[index], order[index + 1]) = (order[index + 1], order[index]);
+      var candidate = Score(order, weights, lengths);
+      if (candidate.IsBetterThan(score))
+        score = candidate;
+      else
+        (order[index], order[index + 1]) = (order[index + 1], order[index]);
+    }
+  }
+
+  private static UInt128 WeightedDistance(ulong sourceEnd, ulong targetStart, ulong count)
+    => (UInt128)(sourceEnd >= targetStart ? sourceEnd - targetStart : targetStart - sourceEnd) * count;
+
+  private readonly record struct LayoutScore(UInt128 Fallthrough, UInt128 Distance) {
+    public bool IsBetterThan(LayoutScore other)
+      => this.Fallthrough > other.Fallthrough
+        || this.Fallthrough == other.Fallthrough && this.Distance < other.Distance;
   }
 
   private static ulong SaturatingAdd(ulong left, ulong right)
