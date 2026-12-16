@@ -596,7 +596,7 @@ Binder → IrLowering (bound model → typed SSA IR)
                            check elimination (O0351, O0352) → overflow coalescing (O0350)
                          → scalar replacement (O0059, O0182) → mem2reg again
                          → reassociation (O0061) → equality saturation (O0354)
-                         → float demotion (O0012) → IV simplification (O0111)
+                         → fixed-point FOR counters (O0037, SPEED) → float demotion (O0012) → IV simplification (O0111)
                          → GVN (O0003, O0046) → redundant memory (O0047)
                          → dead store (O0048) → interchange (O0122)
                          → LICM (O0028, O0049) → unswitch / versioning (O0114, O0306)

@@ -103,6 +103,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("division-special-cases", DivisionSpecialCases.Run)
     .AddAnalyzed("verified-arith", (fn, _) => Conservative(() => VerifiedArithmeticLowering.Run(fn, optimizeForSpeed)))
     .AddAnalyzed("polynomial", (fn, _) => Conservative(() => PolynomialEvaluation.Run(fn)))
+    .AddAnalyzedWhen(optimizeForSpeed, "fixed-point-for", (fn, _) => Conservative(() => FixedPointForCounters.Run(fn)))
     .AddAnalyzed("demote", (fn, _) => Conservative(() => FloatDemotion.Run(fn)))
     .AddAnalyzed("loopfusion", (fn, _) => Conservative(() => LoopFusion.Run(fn)))
     .AddAnalyzed("ivsimplify", InductionVariableSimplification.Run)
