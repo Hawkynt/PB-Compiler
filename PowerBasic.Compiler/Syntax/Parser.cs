@@ -360,6 +360,11 @@ public sealed partial class Parser {
       case "TYPE": return this.ParseTypeDecl(isUnion: false);
       case "UNION": return this.ParseTypeDecl(isUnion: true);
       case "ENUM": return this.ParseEnum();
+      case "EVENT" when this._dialect is Dialect.Pds70 or Dialect.Pds71
+          && (this.IsKeyword(1, "ON") || this.IsKeyword(1, "OFF")): {
+        var directive = this.Advance();
+        return new MetaStmt(directive.Position, "EVENT", [this.Advance()]);
+      }
       case "EVENT": return this.ParseEventDecl();
       case "USING": return this.ParseUsing();
       case "WITH": return this.ParseWith();
