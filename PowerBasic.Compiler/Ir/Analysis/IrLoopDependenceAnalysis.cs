@@ -280,6 +280,24 @@ public static class IrLoopDependenceAnalysis {
     return true;
   }
 
+  // A GPU transfer must cover exactly the contiguous slice touched by every logical iteration.
+  internal static IrValue? ContiguousStorage(IrFunction function, CountedLoop loop, IrLoopMemoryAccess access) {
+    if (access.Instruction is IrLoad { IsDeviceRead: true }
+        || access.Instruction is IrStore { IsPackedMode13Write: true } or IrStore { IsPackedPrivateWrite: true }
+        || !access.AccessType.IsInteger || access.AccessType.Bits != 32
+        || !TryInduction(loop, out var start, out var step)
+        || !TryAddress(loop, access, start, step, out var address)
+        || address is not { Stride: 4, Constant: 0, Bytes: 4 })
+      return null;
+    return address.Root switch {
+      IrGlobalVariable { HasConstantInitializer: false } global
+        when global.ValueType.SameStorage(access.AccessType) && global.Count >= loop.Trips => global,
+      IrAlloca slot when ReferenceEquals(slot.Parent, function.Entry)
+        && slot.Allocated.SameStorage(access.AccessType) && slot.Count >= loop.Trips => slot,
+      _ => null,
+    };
+  }
+
   private static bool IsWithinStorage(IrFunction fn, AffineAddress address, long trips) {
     var (type, count) = address.Root switch {
       IrAlloca slot when ReferenceEquals(slot.Parent, fn.Entry) => (slot.Allocated, slot.Count),

@@ -344,7 +344,8 @@ public static class IrMiddleEndPipeline {
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
       bool portableRuntime = false,
-      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null) {
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
+      bool gpuOffload = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (optimize)
@@ -363,19 +364,29 @@ public static class IrMiddleEndPipeline {
           inlineGrowthLedger: inlineGrowthLedger)
       : Legalize();
 
-    if (parallelLoops) {
+    if (parallelLoops || optimize && gpuOffload) {
       foreach (var function in module.Functions) {
         if (function.IsDeclaration)
           continue;
         Mem2Reg.Run(function);
         // Promotion also creates dead carriers for the inner FOR's constant limit.
         // Remove those before matching a perfect nest, even in the explicit no-optimize mode.
-        Dce.Run(function);
+        if (parallelLoops)
+          Dce.Run(function);
       }
-      TaskGraphExtraction.Run(module, out var loopTasks);
-      // Each outlined task already owns its loop. Do not start a nested worker team for its iterations.
-      PipelineParallelization.Run(module, loopTasks);
-      ParallelLoopVersioning.Run(module, loopTasks);
+      if (optimize && gpuOffload) {
+        // FOR lowering has a separate increment block. Canonicalize it before matching the loop.
+        foreach (var function in module.Functions)
+          if (!function.IsDeclaration)
+            SimplifyCfg.Run(function);
+        AutomaticGpuOffload.Run(module);
+      }
+      if (parallelLoops) {
+        TaskGraphExtraction.Run(module, out var loopTasks);
+        // Each outlined task already owns its loop. Do not start a nested worker team for its iterations.
+        PipelineParallelization.Run(module, loopTasks);
+        ParallelLoopVersioning.Run(module, loopTasks);
+      }
     }
 
     pipeline.RunOnModule(module);
