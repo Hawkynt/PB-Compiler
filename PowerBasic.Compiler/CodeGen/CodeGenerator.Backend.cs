@@ -36,6 +36,10 @@ public sealed partial class CodeGenerator {
   /// </summary>
   private bool _backendAbiRewriteDenied;
 
+  // A direct-emitted or foreign body can observe the shared runtime heap without being visible
+  // to the IR pass. Disable sinking on the second routing attempt if any body stayed outside IR.
+  private bool _backendHeapSinkingDenied;
+
   /// <summary>
   /// What the x86-16 selector is compiling for: the instruction set the directives declared and the
   /// objective they asked for. It is assembled here rather than passed piecemeal because both answers
@@ -260,6 +264,8 @@ public sealed partial class CodeGenerator {
       else
         this._profileSnapshot = IrDosInstrumentation.Insert(module);
     }
+
+    module.AllocationSinkingDenied |= this._backendHeapSinkingDenied || this._isUnit || this._allowExternalCalls;
     // Whether the middle end may change a SOURCE procedure's ABI. It may only do so when every call
     // to that procedure is built from THIS module. A $COMPILE UNIT exports its procedures to callers
     // that are not here at all, and a linked object may DECLARE one of ours. Either case means the IR
@@ -511,8 +517,13 @@ public sealed partial class CodeGenerator {
     // whether every caller of one routed cannot be known until every caller has been decided, and the
     // module body is decided last of all.
     var abiSplit = !this._backendAbiRewriteDenied && !this.RewrittenSignaturesRouteTogether();
-    if (!dataSplit && !dynSplit && !abiSplit)
+    var heapSplit = !this._backendHeapSinkingDenied && this._backendModule is { HasSunkAllocations: true }
+      && (this._backendMain is null || model.ProcedureList.Any(proc => !proc.IsExternal && proc.Body is not null
+        && !this._eliminatedProcedures.Contains(proc) && this._backendProcs?.ContainsKey(proc) != true));
+    if (!dataSplit && !dynSplit && !abiSplit && !heapSplit)
       return answer;
+    // A second routing attempt can itself decline a body; do not make a new closed-heap claim.
+    this._backendHeapSinkingDenied = true;
     this._backendDataOwnershipDenied |= dataSplit;
     this._backendDynArrayOwnershipDenied |= dynSplit;
     this._backendAbiRewriteDenied |= abiSplit;
