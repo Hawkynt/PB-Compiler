@@ -25,7 +25,7 @@ public sealed class DefSegCoalescingTests {
 
   private static SemanticModel Bind(Dialect dialect) {
     // BASICA and GW-BASIC require line numbers; keep the entire coalescing window on one line.
-    var source = dialect is Dialect.Basica or Dialect.Gw ? "10 " + _SAMPLE.Replace("\n", ":") : _SAMPLE;
+    var source = dialect is Dialect.Basica or Dialect.Gw ? "10 " + _SAMPLE.ReplaceLineEndings(":") : _SAMPLE;
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect),
       "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
