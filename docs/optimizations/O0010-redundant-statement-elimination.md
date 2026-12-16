@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented — local `DEF SEG` coalescing across proven segment-transparent calls |
 | **Stage** | IR memory optimization (`DeadStoreElim`) |
 | **Source** | `Ir/IrLowering.cs` (`DEF SEG` is a store to the runtime's `rt_defseg` cell); `Ir/Passes/DeadStoreElim.cs` |
-| **Tests** | `PowerBasic.Compiler.Tests/Ir/DefSegCoalescingTests.cs`; `tests/diff/DEFSEG.BAS` and interpreter variants (`scripts/run-diff-tests.sh`) |
+| **Tests** | `PowerBasic.Compiler.Tests/Ir/DefSegCoalescingTests.cs`; `tests/diff/DEFSEG.BAS` with its sidecar `DEFSEG.diff` (`scripts/run-diff-tests.sh`) |
 | **Gate** | `--optimize` |
 | **Related** | [O0002](O0002-dead-code-elimination.md), [O0016](O0016-value-fact-analysis.md), [O0020](O0020-idiom-replacement.md) |
 | **Split into** | [O0211](O0211-console-setter-elimination.md) |

@@ -1,0 +1,5 @@
+# O0010: redundant-statement elimination must reproduce the genuine file bytes
+# with the optimizer off and on, in every dialect battery.
+modes: off on
+compare: bytes
+batteries: all
