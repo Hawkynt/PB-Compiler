@@ -117,6 +117,11 @@ public sealed class IrAlloca(IrType allocated) : IrInstruction(IrType.Ptr) {
   /// <summary>Half-open ranges of independently laid-out numeric fields, including fixed arrays.
   /// These ranges prove raw storage coverage, not the presence of any typed memory access.</summary>
   internal IReadOnlyList<(int Start, int End)> AggregateScalarBytes { get; init; } = [];
+  /// <summary>Source numeric array storage, eligible for the early O0068 coverage proof.</summary>
+  internal bool IsNumericArray { get; set; }
+
+  /// <summary>Early O0068 proof that no execution can observe the frame slot's initial zero.</summary>
+  internal bool HasUnobservableZeroStart { get; set; }
 
   /// <summary>
   /// Which half of a pb36 capturing lambda's ENVIRONMENT POINTER this slot holds, when it holds one.

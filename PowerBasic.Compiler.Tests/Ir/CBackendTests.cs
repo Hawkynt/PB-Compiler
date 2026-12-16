@@ -270,10 +270,11 @@ public sealed class CBackendTests {
     }
   }
 
-  [Test]
-  public void Emit_GivenContainedLiterals_WhenPooledInTheMiddleEnd_ThenCPrintsTheOriginalSlices() {
+  [TestCase("PRINT \"Hallo World\":PRINT \"Test\":PRINT \"Hallo\":PRINT \"World\"", 15, "Hallo World\nTest\nHallo\nWorld")]
+  [TestCase("PRINT \"ABCDEF\":PRINT \"DEFGHI\":PRINT \"GHIX\"", 10, "ABCDEF\nDEFGHI\nGHIX")]
+  public void Emit_GivenOverlappingLiterals_WhenPooledInTheMiddleEnd_ThenCPrintsTheOriginalSlices(
+      string source, int bytes, string expected) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
-    const string source = "PRINT \"Hallo World\":PRINT \"Test\":PRINT \"Hallo\":PRINT \"World\"";
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35),
       "T.BAS", Dialect.Pb35), Dialect.Pb35);
     Assert.That(model.Errors, Is.Empty);
@@ -283,7 +284,7 @@ public sealed class CBackendTests {
     }, out var why);
     Assert.That(compiled, Is.Not.Null, why);
     var module = compiled!.Module;
-    Assert.That(module.Globals.Where(g => g.Bytes is not null).Sum(g => g.Bytes!.Length), Is.EqualTo(15));
+    Assert.That(module.Globals.Where(g => g.Bytes is not null).Sum(g => g.Bytes!.Length), Is.EqualTo(bytes));
     var work = Path.Combine(Path.GetTempPath(), "pbc-c-pool-" + Guid.NewGuid().ToString("N")[..8]);
     Directory.CreateDirectory(work);
     try {
@@ -297,7 +298,7 @@ public sealed class CBackendTests {
       Assert.That(build.ExitCode, Is.Zero, build.Output);
       var run = Run(exe, "", work, null);
       Assert.That(run.ExitCode, Is.Zero, run.Output);
-      Assert.That(Normalize(run.Output), Is.EqualTo("Hallo World\nTest\nHallo\nWorld"));
+      Assert.That(Normalize(run.Output), Is.EqualTo(expected));
     } finally {
       Directory.Delete(work, recursive: true);
     }
