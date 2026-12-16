@@ -184,6 +184,32 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
       + Footprint(16L + 2L * denseSpan + (wide ? 8 : 0));
   }
 
+  /// <summary>
+  /// O0335: independently price the verified data lookup against a half-table linear scan.
+  /// Representative costs include two dependent indexed reads, the mask, the shift and a
+  /// comparison/branch. This is a conservative estimate, not a measured timing guarantee.
+  /// The small low-bit case already has compact switch lowering.
+  /// </summary>
+  public bool PreferDataPerfectHash(int keyCount, int slotCount, int shift) {
+    if (this.Objective != CostObjective.Speed || keyCount is < 8 or > 256
+        || slotCount < keyCount || slotCount > 2 * keyCount
+        || (slotCount & (slotCount - 1)) != 0 || shift is < 0 or > 15
+        || shift == 0 && keyCount < 16)
+      return false;
+    var load = this.Tier switch {
+      CpuTier.I8086 => 12,
+      CpuTier.I80286 => 7,
+      CpuTier.I80386 => 4,
+      _ => 3,
+    };
+    var arithmetic = this.PrefetchBound ? 3 : 1;
+    var compareAndBranch = this.PrefetchBound ? 6 : 3 + this.BranchMispredictPenalty;
+    var shiftCost = shift == 0 ? 0 : this.Tier == CpuTier.I8086 ? 4 + 4 * shift : 2;
+    var scan = (keyCount / 2) * (load + arithmetic + compareAndBranch);
+    var hash = 2 * load + arithmetic + compareAndBranch + shiftCost;
+    return hash < scan;
+  }
+
   /// <summary>Representative latency of a 16-bit <c>MUL</c>/<c>IMUL</c> on this core, in cycles. The early
   /// parts pay dearly (the 8086 microcodes it into three digits), the 386 an order of magnitude less, the P6
   /// a few - which is exactly why replacing a multiply by shift/add (O0078) is a large win on an 8086 and a

@@ -152,7 +152,8 @@ public static class IrMiddleEndPipeline {
       module => Inliner.Run(module, optimizeForSpeed: true))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search",
-      module => StaticSearchRecognition.Run(module, staticSearchCost))
+      module => StaticSearchRecognition.Run(module,
+        staticSearchCost ?? arithmeticCostModel as TargetCost ?? callCostModel as TargetCost))
     .AddModuleConservativeWhen(includeModulePasses, "bitsets", module => BitsetSubstitution.Run(module, preserveSourceGlobalLayout))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen",
       module => LookupTableGeneration.Run(module, callCostModel, enableFpLookupTables, roundedIeeeLookupTables, nativeX87LookupTables))
