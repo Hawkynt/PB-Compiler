@@ -64,7 +64,7 @@ public sealed class O0303MiddleEndTests {
   }
 
   [Test]
-  public void FormattedPrint_GivenADynamicScaledField_WhenRun_ThenTheGenericFormatterRemains() {
+  public void FormattedPrint_GivenADynamicScaledField_WhenRun_ThenTheFieldHasItsOwnConverter() {
     var value = new IrArgument(IrType.I32, 0, "value");
     var module = new IrModule("test");
     var formatter = module.AddFunction(new IrFunction("rt_using_field", IrType.Void, [
@@ -76,10 +76,64 @@ public sealed class O0303MiddleEndTests {
     builder.Call(IrType.Void, formatter, value, new IrConstantInt(IrType.I32, (5 << 8) | 2));
     builder.Ret();
 
+    Assert.That(FormattedPrintSpecialization.Run(module), Is.EqualTo(1));
+    var call = fn.AllInstructions.OfType<IrCall>().Single();
+    Assert.That(call.Callee, Is.TypeOf<IrFunction>());
+    var converter = (IrFunction)call.Callee;
+    Assert.That(converter.IsDeclaration, Is.False);
+    Assert.That(converter.Parameters, Has.Count.EqualTo(1));
+    Assert.That(call.Args.Single(), Is.SameAs(value));
+    Assert.That(converter.AllInstructions.OfType<IrCall>()
+      .Select(c => ((IrFunction)c.Callee).Name), Is.EqualTo(new[] { "rt_print_str" }));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
     Assert.That(FormattedPrintSpecialization.Run(module), Is.Zero);
-    Assert.That((fn.AllInstructions.OfType<IrCall>().Single().Callee as IrFunction)?.Name,
-      Is.EqualTo("rt_using_field"));
-    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void FormattedPrint_GivenTwoDynamicFileFields_WhenRun_ThenConvertersAreSharedBySpec(bool sameSpec) {
+    var module = new IrModule("test");
+    var file = new IrArgument(IrType.I32, 0, "file");
+    var value = new IrArgument(IrType.I32, 1, "value");
+    var formatter = module.AddFunction(new IrFunction("rt_fusing_field", IrType.Void, [
+      new IrArgument(IrType.I32, 0), new IrArgument(IrType.I32, 1), new IrArgument(IrType.I32, 2),
+    ]));
+    var fn = module.AddFunction(new IrFunction("f", IrType.Void, [file, value]));
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    builder.Call(IrType.Void, formatter, file, value, IrBuilder.ConstI32(5 << 8));
+    builder.Call(IrType.Void, formatter, file, value, IrBuilder.ConstI32((sameSpec ? 5 : 6) << 8));
+    builder.Ret();
+
+    Assert.That(FormattedPrintSpecialization.Run(module), Is.EqualTo(2));
+    var calls = fn.AllInstructions.OfType<IrCall>().ToArray();
+    var converter = (IrFunction)calls[0].Callee;
+    Assert.That(converter.IsDeclaration, Is.False);
+    Assert.That(converter.Parameters, Has.Count.EqualTo(2));
+    Assert.That(ReferenceEquals(calls[0].Callee, calls[1].Callee), Is.EqualTo(sameSpec));
+    Assert.That(calls[0].Args.ToArray(), Is.EqualTo(new IrValue[] { file, value }));
+    Assert.That(converter.AllInstructions.OfType<IrCall>().Select(c => ((IrFunction)c.Callee).Name),
+      Is.EqualTo(new[] { "rt_fprint_str" }));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(-1)]
+  [TestCase(65 << 8)]
+  [TestCase((30 << 8) | 24)]
+  public void FormattedPrint_GivenAnUnknownOrOversizedSpec_WhenRun_ThenTheGenericFormatterRemains(int spec) {
+    var module = new IrModule("test");
+    var value = new IrArgument(IrType.I32, 0);
+    var format = new IrArgument(IrType.I32, 1);
+    var formatter = module.AddFunction(new IrFunction("rt_using_field", IrType.Void, [
+      new IrArgument(IrType.I32, 0), new IrArgument(IrType.I32, 1),
+    ]));
+    var fn = module.AddFunction(new IrFunction("f", IrType.Void, [value, format]));
+    var builder = new IrBuilder(fn.CreateBlock("entry"));
+    builder.Call(IrType.Void, formatter, value, spec < 0 ? format : IrBuilder.ConstI32(spec));
+    builder.Ret();
+
+    Assert.That(FormattedPrintSpecialization.Run(module), Is.Zero);
+    Assert.That(fn.AllInstructions.OfType<IrCall>().Single().Callee, Is.SameAs(formatter));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
   }
 
   [Test]
