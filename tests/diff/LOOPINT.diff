@@ -1,0 +1,3 @@
+# O0122: the default lane plus both explicit optimizer modes, in every dialect battery.
+modes: default on off
+batteries: all

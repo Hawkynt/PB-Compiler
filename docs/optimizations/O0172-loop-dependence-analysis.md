@@ -4,8 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented — bounded SIV/MIV analysis and rectangular-nest direction vectors; unsupported cases remain conservative |
 | **Stage** | Analysis infrastructure |
-| **Source** | `Ir/Analysis/IrLoopDependenceAnalysis.cs`, `Ir/Analysis/IrAffineDependenceSolver.cs` |
-| **Tests** | `LoopDependenceAnalysisTests`, `SelfDifferentialTests`, `tests/diff/LOOPDEP.BAS` |
+| **Source** | `Ir/Analysis/IrLoopDependenceAnalysis.cs`, `Ir/Analysis/IrAffineDependenceSolver.cs`, `Ir/Analysis/IrNestedLoopDependenceAnalysis.cs` |
+| **Tests** | `LoopDependenceAnalysisTests`, `NestedLoopDependenceAnalysisTests`, `SelfDifferentialTests`, `tests/diff/LOOPDEP.BAS` |
 | **Related** | [O0171](O0171-alias-analysis.md), [O0122](O0122-loop-interchange.md), [O0123](O0123-loop-distribution.md), [O0026](O0026-auto-vectorization.md) |
 
 ## Completion specification
@@ -144,6 +144,10 @@ not obey the affine equation the dependence test would otherwise solve.
   component of every carried dependence is `Less`; later components may be
   `Greater`. This is the original execution order, regardless of counter sign.
   A self-access does not produce an all-equal edge.
+- `IrNestedLoopDependenceAnalysis.MayReverseAdjacent` is the arbitrary-rank,
+  wildcard-component query O0122 uses for adjacent-dimension swaps; equal
+  coefficients are solved within a fixed work budget, otherwise the
+  interval/GCD bounds conservatively report possible overlap.
 - Both APIs require `IsComplete` before an absent edge or direction can be
   used as a legality proof. Address conflicts are overapproximated across
   conditional paths; equality across distinct blocks remains incomplete

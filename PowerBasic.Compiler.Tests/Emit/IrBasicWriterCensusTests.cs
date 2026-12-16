@@ -282,6 +282,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/LOOPPEEL.BAS",
     "pb36/MIXPREC.BAS",
     "pb36/LOOPDEP.BAS", // O0172 affine-dependence oracle fixture renders and re-binds
+    "pb36/LOOPINT.BAS", // O0122 nested-loop fixture renders and re-binds under pb35
     "pb36/NARROW.BAS",
     "pb36/O0090.BAS",
     "pb36/O0111.BAS",

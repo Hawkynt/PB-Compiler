@@ -63,6 +63,11 @@ doc opens with:
   these queries before layout. P6's 16-byte fetch width is a sequence lower bound,
   not exact instruction placement.
 
+- `LoopAccessCost(stride, accessBytes, vectorBytes)` — O0122 compares locality
+  costs across adjacent dimensions, using representative cache-line sizes and
+  a packed-width discount for contiguous accesses. Native pipelines supply
+  the target model through `IIrLoopCostModel`; targetless use retains raw strides.
+
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
 `PreferShiftAddMultiply`, `PreferReciprocalReuse`, and guarded indirect-call
 promotion through `IIrCallCostModel`. The x87 cycle properties
