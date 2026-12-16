@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ✅ Implemented (`BSWAP`, `CMOVcc`, MMX/SSE2/AVX/AVX-512 integer SIMD); the named `! MEMCPY`/`! MEMSET`/`! ZERO` sugar is ⬜ planned |
+| **Status** | ✅ Implemented (`BSWAP`, `XADD`, `CMPXCHG`, `CMOVcc`, MMX/SSE2/AVX/AVX-512 integer SIMD); the named `! MEMCPY`/`! MEMSET`/`! ZERO` sugar is ⬜ planned |
 | **Stage** | Assembler + inline-asm parser |
 | **Source** | `Asm/Assembler.Simd.cs`, `Asm/Assembler.Instructions.cs`, `CodeGen/CodeGenerator.InlineAsm.cs` |
 | **Gate** | `$CPU` feature flags (`80386`, `80486`, `80586 [MMX] [SSE] [AVX] [AVX512]`) |
@@ -12,7 +12,8 @@
 
 The instruction sets a hand-tuning author can reach from `!` statements:
 
-- **`BSWAP`** (486) — endian flips for `MKx$`/`CVx` helpers and graphics masks;
+- **`BSWAP`** (486) — 32-bit endian flips for network-order records and graphics masks;
+- **`XADD` / `CMPXCHG`** (486) — byte, word and DWORD register or memory destinations with a register source;
 - **`CMOVcc`** (686) — all 14 condition forms, `0F 40+cc /r`;
 - **MMX** (64-bit `MM0..MM7`), **SSE2** (128-bit `XMM0..XMM7`), **AVX**
   (256-bit `YMM0..YMM7`, VEX-encoded) and **AVX-512** (512-bit `ZMM0..ZMM7`,
