@@ -26,8 +26,9 @@ public sealed class BackendEventTrapTests {
   [TestCase(true)]
   public void Execute_GivenTimerRegisteredInProcedure_WhenItReturns_ThenModuleHandlerRemainsArmed(bool optimize) {
     const string source = """
-      DECLARE SUB Arm(BYVAL n%)
-      CALL Arm(1)
+      DECLARE SUB Arm(n%)
+      interval% = 1
+      CALL Arm(interval%)
       FOR i% = 1 TO 60
       NEXT i%
       PRINT "finished"
@@ -36,7 +37,7 @@ public sealed class BackendEventTrapTests {
       TIMER OFF
       PRINT "tick"
       RETURN
-      SUB Arm(BYVAL n%)
+      SUB Arm(n%)
         IF n% > 0 THEN
           ON TIMER(n%) GOSUB Tick
           TIMER ON
@@ -52,15 +53,16 @@ public sealed class BackendEventTrapTests {
   [TestCase(true)]
   public void Execute_GivenKeyRegisteredInProcedure_WhenPressed_ThenModuleHandlerReturnsToProcedure(bool optimize) {
     const string source = """
-      DECLARE SUB Arm(BYVAL n%)
-      CALL Arm(2)
+      DECLARE SUB Arm(n%)
+      keyNumber% = 2
+      CALL Arm(keyNumber%)
       PRINT "finished"
       END
       Pressed:
       KEY(2) OFF
       PRINT "pressed"
       RETURN
-      SUB Arm(BYVAL n%)
+      SUB Arm(n%)
         ON KEY(n%) GOSUB Pressed
         KEY(n%) ON
         PRINT "procedure"
@@ -113,7 +115,7 @@ public sealed class BackendEventTrapTests {
       """;
     const Dialect dialect = Dialect.Qb45;
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
-    Assert.That(model.Errors, Has.Some.Contains("undefined label LocalHandler").IgnoreCase);
+    Assert.That(model.Errors.Select(error => error.Message), Has.Some.Contains("undefined label LocalHandler").IgnoreCase);
   }
 
   // The interpreter advances the BIOS clock on each read; no wall-clock assertion is needed.
