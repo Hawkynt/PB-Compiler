@@ -27,3 +27,6 @@ jobs:
       # Regenerate documents and images on main after every landing: the README optimization
       # status (icons and tally) comes from the docs/optimizations pages.
       refresh-workflows: generate.yml
+      # Up to 16 pull requests per train. The full battery costs the same for one pull request as for
+      # sixteen, and the backlog is far longer than 8 per run can drain; a failed batch splits.
+      max-batch: 16
