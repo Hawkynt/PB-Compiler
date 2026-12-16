@@ -51,6 +51,8 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   };
   /// <summary>O0380: hot procedure entries may use fetch alignment on 486+ unless optimizing for size.</summary>
   public bool AlignHotFunctions => this.Tier >= CpuTier.I80486 && this.Objective != CostObjective.Size;
+  /// <summary>Representative hosted x86 instruction TLB; real-mode targets do not use this model.</summary>
+  public static (int PageSize, int Entries) HostedInstructionTlb => (4096, 32);
 
   public CpuTier Tier { get; }
   public CostObjective Objective { get; }

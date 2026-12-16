@@ -6,7 +6,7 @@ public static partial class X86NativeCompiler {
 
   private sealed partial class ModuleGenerator {
 
-    /// <summary>One function: prologue, its blocks in IR order, each instruction lowered in place.</summary>
+    /// <summary>One function: prologue, its blocks in selected physical order, each instruction lowered in place.</summary>
     private sealed class FunctionGenerator(ModuleGenerator module, IrFunction function) {
 
       private readonly X86Assembler _asm = module._asm;
@@ -32,9 +32,11 @@ public static partial class X86NativeCompiler {
         this.PreserveHandler(save: true);
         foreach (var block in function.Blocks)
           this._blocks.Add(block, this._asm.NewLabel($"{function.Name}.{block.Label}"));
-        for (var i = 0; i < function.Blocks.Count; ++i) {
-          var block = function.Blocks[i];
-          this._next = i + 1 < function.Blocks.Count ? function.Blocks[i + 1] : null;
+        var order = module.OrderFor(function);
+        for (var i = 0; i < order.Count; ++i) {
+          var block = order[i];
+          this._next = i + 1 < order.Count ? order[i + 1] : null;
+          var start = this._asm.Text.Count;
           this._asm.Bind(this._blocks[block]);
           module.CountProfile(block);
           var instructions = block.Instructions;
@@ -43,6 +45,7 @@ public static partial class X86NativeCompiler {
               continue;
             this.Lower(block, instructions[j]);
           }
+          module.Ranges?.Add(block, (start, this._asm.Text.Count));
         }
       }
 
