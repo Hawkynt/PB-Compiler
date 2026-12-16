@@ -569,7 +569,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0091](docs/optimizations/O0091-partial-register-hazards.md) | Partial-register hazards | Pentium/P6 SPEED widening avoids byte/word staging through independent `MOVZX`/`MOVSX` definitions. |
 | 🟡 | [O0092](docs/optimizations/O0092-encoding-selection.md) | Encoding selection | Choose encodings by bytes, micro-ops and decode width — per target, not universally. |
 | ✅ | [O0093](docs/optimizations/O0093-jump-threading.md) | Jump threading | A branch whose target is itself a jump goes straight to the final destination. |
-| ⬜ | [O0094](docs/optimizations/O0094-branch-inversion.md) | Branch inversion | Invert the condition and swap the arms where that removes the arm-closing `JMP`. |
+| ⬜ | [O0094](docs/optimizations/O0094-branch-inversion.md) | Branch inversion | Invert and exchange preferred adjacent arms; remove the closing `JMP` when the other arm returns. |
 | ⬜ | [O0095](docs/optimizations/O0095-branch-tail-merging.md) | Branch-tail merging | Identical suffixes of `THEN`/`ELSE`/`CASE` arms are emitted once. |
 | ✅ | [O0096](docs/optimizations/O0096-condition-combining.md) | Nested condition combining | `IF a THEN IF b THEN` becomes one branch chain with no intermediate block. |
 | ✅ | [O0097](docs/optimizations/O0097-repeated-comparison-elimination.md) | Repeated comparison elimination | The same unchanged condition is not tested twice along a path. |

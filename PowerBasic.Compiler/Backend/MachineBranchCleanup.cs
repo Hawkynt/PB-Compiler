@@ -9,10 +9,11 @@ namespace PowerBasic.Compiler.Backend;
 /// </summary>
 public static class MachineBranchCleanup {
 
-  /// <summary>Threads jump-only blocks, then straightens what that exposes. Answers the rewrites made.</summary>
+  /// <summary>Threads jump-only blocks, places preferred arms and straightens the resulting layout.</summary>
   public static int Run(X86MachineFunction function) {
     ArgumentNullException.ThrowIfNull(function);
     var made = ThreadJumpOnlyBlocks(function);
+    made += InvertConditionalArms(function);
     made += PlaceJumpTargets(function);
     made += StraightenBranches(function);
     return made;
@@ -55,6 +56,85 @@ public static class MachineBranchCleanup {
       }
     }
     return made;
+  }
+
+  /// <summary>
+  /// O0094: put the preferred arm first in a local diamond. A returning second arm can be moved
+  /// ahead of the continuing arm, which then falls into the join without its closing jump.
+  /// If both arms continue, the jump must move with the fallthrough decision, not disappear.
+  /// </summary>
+  private static int InvertConditionalArms(X86MachineFunction function) {
+    if (function.Blocks.Count < 4 || function.AllInstructions.Any(i => i.Opcode == MOpcode.InlineAsm))
+      return 0;
+    var made = 0;
+    for (var b = 0; b + 3 < function.Blocks.Count; ++b)
+      if (TryInvertArms(function, b))
+        ++made;
+    return made;
+  }
+
+  private static bool TryInvertArms(X86MachineFunction function, int index) {
+    var entry = function.Blocks[index];
+    var first = function.Blocks[index + 1];
+    var second = function.Blocks[index + 2];
+    var join = function.Blocks[index + 3];
+    var branchIndex = entry.Instructions.Count - 1;
+    if (JumpsTo(entry, first.Label))
+      --branchIndex; // the explicit fallthrough may not have been straightened yet
+    if (branchIndex < 0
+        || entry.Instructions[branchIndex] is not { Opcode: MOpcode.Jcc, Condition: { } condition } branch
+        || branch.Operands is not [MOperand.LabelRef { Name: var taken }] || taken != second.Label
+        || entry.Instructions.Take(branchIndex).Any(i => i.IsTerminator)
+        || entry.Successors.Count != 2 || !entry.Successors.Contains(first.Label)
+        || !entry.Successors.Contains(second.Label)
+        || first.Successors is not [var continuation] || continuation != join.Label
+        || !JumpsTo(first, join.Label)
+        || first.Instructions.Take(first.Instructions.Count - 1).Any(i => i.IsTerminator))
+      return false;
+
+    var secondJumps = JumpsTo(second, join.Label);
+    var secondReturns = second.Instructions is [.., { Opcode: MOpcode.Ret }] && second.Successors.Count == 0;
+    if (!secondReturns && (second.Successors is not [var next] || next != join.Label
+        || (!secondJumps && !FallsThrough(second))))
+      return false;
+    var secondSize = second.Instructions.Count - (secondJumps ? 1 : 0);
+    if (second.Instructions.Take(secondSize - (secondReturns ? 1 : 0)).Any(i => i.IsTerminator)
+        || !PreferSecondArm(first, second, secondSize, secondReturns))
+      return false;
+
+    // The local counts describe the two edges only when the arms are private to this condition.
+    // Also rule out code addresses and direct branch references that a successor list might omit.
+    if (NamedOutsideBranches(function, first.Label) || NamedOutsideBranches(function, second.Label)
+        || function.Blocks.Any(block => block != entry && (ReferencesArm(block, first.Label)
+          || ReferencesArm(block, second.Label))))
+      return false;
+
+    entry.Instructions[branchIndex] = new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(first.Label)],
+      branch.Effect, Inverted(condition), branch.Clobbers);
+    if (branchIndex + 1 < entry.Instructions.Count)
+      entry.Instructions.RemoveAt(branchIndex + 1);
+    first.Instructions.RemoveAt(first.Instructions.Count - 1);
+    if (!secondReturns && !secondJumps)
+      second.Instructions.Add(new MInstr(MOpcode.Jmp, [new MOperand.LabelRef(join.Label)], MInstrEffect.None));
+    function.Blocks[index + 1] = second;
+    function.Blocks[index + 2] = first;
+    return true;
+  }
+
+  private static bool JumpsTo(MBlock block, string label)
+    => block.Instructions is [.., { Opcode: MOpcode.Jmp, Condition: null } jump]
+       && jump.Operands is [MOperand.LabelRef reference] && reference.Name == label;
+
+  private static bool ReferencesArm(MBlock block, string label)
+    => block.Successors.Contains(label) || block.Instructions.Any(i => (i.Opcode is MOpcode.Jmp or MOpcode.Jcc)
+       && i.Operands is [MOperand.LabelRef reference] && reference.Name == label);
+
+  private static bool PreferSecondArm(MBlock first, MBlock second, int secondSize, bool secondReturns) {
+    if (first.ExecutionCount is { } firstCount && second.ExecutionCount is { } secondCount
+        && firstCount != secondCount)
+      return secondCount > firstCount;
+    var firstSize = first.Instructions.Count - 1;
+    return secondSize < firstSize || (secondReturns && secondSize == firstSize);
   }
 
   /// <summary>
