@@ -460,10 +460,10 @@ refreshed on `main` after every merge — so neither is edited by hand:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 222 | 63 | 125 | 410 |
-| P — lean output | 6 | 0 | 1 | 7 |
+| O — optimization passes | 235 | 66 | 109 | 410 |
+| P — lean output | 7 | 0 | 0 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **235** | **63** | **126** | **424** |
+| **all** | **249** | **66** | **109** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -619,16 +619,16 @@ next free number rather than displacing anything.
 | ⬜ | [O0141](docs/optimizations/O0141-access-clustering.md) | Access clustering | Order memory operations by address for bus, cache-line and merge behavior. |
 | ⬜ | [O0142](docs/optimizations/O0142-non-temporal-stores.md) | Non-temporal stores | Large streaming writes bypass the cache on targets that have one. |
 | ✅ | [O0143](docs/optimizations/O0143-slp-vectorization.md) | SLP vectorization | Pack adjacent independent 16-bit binary statements into full-width native SIMD kernels, including after unrolling. |
-| ⬜ | [O0144](docs/optimizations/O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization | De-interleave RGB-style data with the unpack family, operate, re-interleave. |
+| ✅ | [O0144](docs/optimizations/O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization | De-interleave RGB-style data with the unpack family, operate, re-interleave. |
 | ✅ | [O0145](docs/optimizations/O0145-vector-reduction.md) | Vector reduction | Packed accumulators plus one horizontal combine — the commonest loop shape there is. |
-| ⬜ | [O0146](docs/optimizations/O0146-vector-tail.md) | Vector tails | A guarded runtime count feeds the packed kernel; remaining lanes execute as scalar words. |
+| ✅ | [O0146](docs/optimizations/O0146-vector-tail.md) | Vector tails | A guarded runtime count feeds the packed kernel; remaining lanes execute as scalar words. |
 | ⬜ | [O0147](docs/optimizations/O0147-vector-width-cost-model.md) | Vector width by cost model | Choose MMX/SSE/AVX width by trip count, transition cost and register pressure — not just by `$CPU`. |
 | ⬜ | [O0148](docs/optimizations/O0148-packed-width-selection.md) | Packed vs widening lanes | Stay in byte lanes when the ranges prove no lane can overflow. |
 | 🟡 | [O0149](docs/optimizations/O0149-saturating-pack.md) | Saturating pack recognition | Clamp-then-narrow becomes `PACKUSWB` / a saturating add. |
 | ⬜ | [O0150](docs/optimizations/O0150-vector-compare-select.md) | Vector compare & select | Per-lane conditionals become masks, packed min/max and blends. |
 | ⬜ | [O0151](docs/optimizations/O0151-gather-scatter.md) | Gather / scatter | Indirect indexing vectorizes where the target has the instruction and the cost model agrees. |
-| ⬜ | [O0152](docs/optimizations/O0152-vector-alias-versioning.md) | Runtime dependence checks | Range and trip guards select packed loops for near memory and common-segment descriptor streams; validation pending. |
-| ⬜ | [O0153](docs/optimizations/O0153-swar-arithmetic.md) | SWAR packed arithmetic | Use ordinary registers as packed byte lanes — vectorization for the 8086, which has no SIMD. |
+| 🟡 | [O0152](docs/optimizations/O0152-vector-alias-versioning.md) | Runtime dependence checks | Range and trip guards select packed loops for near memory and common-segment descriptor streams; validation pending. |
+| ✅ | [O0153](docs/optimizations/O0153-swar-arithmetic.md) | SWAR packed arithmetic | Use ordinary registers as packed byte lanes — vectorization for the 8086, which has no SIMD. |
 | ⬜ | [O0154](docs/optimizations/O0154-swar-search.md) | SWAR search idioms | Zero-byte detection and parallel compare for `INSTR`-class scans. |
 | ✅ | [O0155](docs/optimizations/O0155-bit-plane-transformation.md) | Bit planes / bit slicing | Boolean element arrays become wide bitwise operations, 16 or 32 elements at a time. |
 | ⬜ | [O0156](docs/optimizations/O0156-path-sensitive-propagation.md) | Path-sensitive propagation | Keep per-path value states instead of joining everything away at each merge. |
@@ -642,7 +642,7 @@ next free number rather than displacing anything.
 | ✅ | [O0164](docs/optimizations/O0164-partial-evaluation.md) | Partial evaluation | Specialize on the arguments that are known and pre-compute the static part of the body. |
 | ✅ | [O0165](docs/optimizations/O0165-readonly-global-propagation.md) | Read-only global propagation | A global with one constant initializer and no writes is a compile-time constant. |
 | ✅ | [O0166](docs/optimizations/O0166-dead-call-result-elimination.md) | Dead call results | A pure call whose result nobody uses is removed, arguments and all. |
-| ⬜ | [O0167](docs/optimizations/O0167-tail-call-fact-propagation.md) | Tail-call fact propagation | Facts flow into a tail call, and the resulting loop is optimized as a loop. |
+| ✅ | [O0167](docs/optimizations/O0167-tail-call-fact-propagation.md) | Tail-call fact propagation | Facts flow into a tail call, and the resulting loop is optimized as a loop. |
 | ⬜ | [O0168](docs/optimizations/O0168-recursive-argument-evolution.md) | Recursive argument evolution | Recognize `n-1`, `acc+n`, `ptr+stride` recurrences and their depth bounds. |
 | ⬜ | [O0169](docs/optimizations/O0169-returned-condition-propagation.md) | Returned conditions | A Boolean-returning function leaves its answer in the flags instead of materializing −1/0. |
 | ⬜ | [O0170](docs/optimizations/O0170-leaf-register-save-elision.md) | Leaf save/restore elision | Do not save callee-stable registers the selected code demonstrably never writes. |
@@ -695,8 +695,8 @@ next free number rather than displacing anything.
 | ✅ | [O0212](docs/optimizations/O0212-promotion-lowering-32.md) | 32-bit promotion lowering | `total& = total& + delta&` lowered faithfully is `FILD` / the x87 op / `FISTP` plus a memory staging cell at each end. |
 | ✅ | [O0213](docs/optimizations/O0213-cross-procedure-tail-call.md) | Cross-procedure tail call | A `SUB A` whose last action is `CALL B(args)` — B another in-module `SUB`. |
 | ✅ | [O0214](docs/optimizations/O0214-udt-compare-widening.md) | Whole-UDT compare widening | The PowerBASIC 3.1 whole-value `=`/`<>` comparison of two `TYPE` values is a memory compare. |
-| ⬜ | [O0215](docs/optimizations/O0215-udt-self-copy-elision.md) | UDT self-copy elision | `rec = rec`, where both sides are the structurally identical non-string lvalue, copies a block onto itself. |
-| ⬜ | [O0216](docs/optimizations/O0216-udt-self-compare-fold.md) | UDT self-compare folding | `rec = rec` as an expression folds to its constant truth: `-1` for `=`, `0` for `<>`. |
+| ✅ | [O0215](docs/optimizations/O0215-udt-self-copy-elision.md) | UDT self-copy elision | `rec = rec`, where both sides are the structurally identical non-string lvalue, copies a block onto itself. |
+| ✅ | [O0216](docs/optimizations/O0216-udt-self-compare-fold.md) | UDT self-compare folding | `rec = rec` as an expression folds to its constant truth: `-1` for `=`, `0` for `<>`. |
 | ✅ | [O0217](docs/optimizations/O0217-bounds-check-elimination.md) | Bounds-check elimination by range | An array index whose proven `[lo,hi]` lies inside the array's static bounds cannot raise Error 9, so its check is not emitted. |
 | 🟡 | [O0218](docs/optimizations/O0218-range-comparison-folding.md) | Range-invariant comparison folding | A signed comparison against a constant whose answer is invariant over the proven range folds to that constant boolean — in ordinary code, not only in a branch condition. |
 | ✅ | [O0219](docs/optimizations/O0219-overflow-check-elimination.md) | Overflow-check elimination | An `INTEGER` add or subtract over an affine counter range that provably stays inside 16 bits cannot raise Error 6, so its `JNO` guard is not emitted. |
@@ -742,12 +742,12 @@ next free number rather than displacing anything.
 | ⬜ | [O0250](docs/optimizations/O0250-adjacent-store-merging.md) | Adjacent store merging | Consecutive stores to adjacent cells combine into one wider store. |
 | ⬜ | [O0251](docs/optimizations/O0251-misaligned-versioning.md) | Misaligned access versioning | When alignment cannot be established statically, emit two paths and choose at run time. |
 | ⬜ | [O0252](docs/optimizations/O0252-safe-overread-versioning.md) | Safe over-read versioning | A widened load past the last element is only permissible when there is provably accessible padding behind the data. |
-| ⬜ | [O0253](docs/optimizations/O0253-store-sinking.md) | Store sinking | Move a store later — past independent work, out of a conditional, or out of a loop. |
+| ✅ | [O0253](docs/optimizations/O0253-store-sinking.md) | Store sinking | Move a store later — past independent work, out of a conditional, or out of a loop. |
 | ⬜ | [O0254](docs/optimizations/O0254-masked-vector-tail.md) | Masked vector tail | Instead of a scalar remainder loop, run the tail in the vector unit with the out-of-range lanes masked off. |
 | ⬜ | [O0255](docs/optimizations/O0255-overlapping-vector-tail.md) | Overlapping final vector | Process the last full vector's worth of elements *including some already processed ones*, so one extra vector iteration replaces the entire tail. |
 | ✅ | [O0256](docs/optimizations/O0256-vector-blend-select.md) | Vector select / blend | Per-lane conditional assignment — the vector form of `x = IF(c, a, b)` — lowers to `PAND`/`PANDN`/`POR` over a compare-generated mask on MMX/SSE2. |
-| ⬜ | [O0257](docs/optimizations/O0257-vector-minmax.md) | Packed min/max | `PMAXSW`/`PMINSW` (and the byte/unsigned variants) compute a per-lane min or max in one instruction. |
-| ⬜ | [O0258](docs/optimizations/O0258-vector-abs.md) | Packed absolute value | A loop that takes the absolute value of every element — a branch per element today. |
+| 🟡 | [O0257](docs/optimizations/O0257-vector-minmax.md) | Packed min/max | `PMAXSW`/`PMINSW` (and the byte/unsigned variants) compute a per-lane min or max in one instruction. |
+| 🟡 | [O0258](docs/optimizations/O0258-vector-abs.md) | Packed absolute value | A loop that takes the absolute value of every element — a branch per element today. |
 | ⬜ | [O0259](docs/optimizations/O0259-scatter-stores.md) | Scatter stores | The write counterpart of a gather: one instruction stores N lanes to N independent addresses, vectorizing loops that write through an index array. |
 | ✅ | [O0260](docs/optimizations/O0260-escape-analysis.md) | Escape analysis | Prove that a value — an array, a string, a `TYPE` instance — never escapes the procedure that creates it. |
 | ✅ | [O0261](docs/optimizations/O0261-termination-analysis.md) | Termination analysis | "Does this call always return?" is a precondition several transformations quietly need. |
@@ -756,7 +756,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0264](docs/optimizations/O0264-live-range-splitting.md) | Live-range splitting around calls | A value that is live across a call currently loses its register for its entire lifetime, because the calling convention lets the callee clobber it. |
 | ⬜ | [O0265](docs/optimizations/O0265-vector-lane-coalescing.md) | Vector lane register coalescing | Vector code pays for data movement between lanes: a shuffle to bring operands into matching positions, a move to satisfy a two-operand instruction's destination. |
 | ✅ | [O0266](docs/optimizations/O0266-zero-length-intrinsic-folding.md) | Zero-length string intrinsic folding | Zero-count intrinsics and two-argument MID$ with a proven past-end start fold to the empty handle. |
-| ⬜ | [O0267](docs/optimizations/O0267-modulo-scheduling.md) | Modulo scheduling | The general form of software pipelining: choose an initiation interval II — one new logical iteration started every II cycles. |
+| ✅ | [O0267](docs/optimizations/O0267-modulo-scheduling.md) | Modulo scheduling | The general form of software pipelining: choose an initiation interval II — one new logical iteration started every II cycles. |
 
 ### O — profile-guided optimization
 
@@ -834,10 +834,10 @@ next free number rather than displacing anything.
 | ✅ | [O0312](docs/optimizations/O0312-parallel-reduction.md) | Parallel reduction | Each worker keeps a private accumulator over its slice, and the partial results are combined at the end. |
 | 🟡 | [O0313](docs/optimizations/O0313-parallel-prefix-scan.md) | Parallel prefix scan | A cumulative sum — `t(i) = t(i-1) + a(i)` — looks strictly sequential, but it is a scan, and a scan parallelizes in two passes. |
 | ✅ | [O0314](docs/optimizations/O0314-task-graph-extraction.md) | Task-graph extraction | Independent calls or loop regions run concurrently. |
-| ⬜ | [O0315](docs/optimizations/O0315-pipeline-parallelization.md) | Pipeline parallelization | Producer, transformer and consumer stages of a loop run concurrently, with buffering between them. |
-| ⬜ | [O0316](docs/optimizations/O0316-parallel-loop-collapse.md) | Parallel loop collapse | A nest of loops whose individual trip counts are too small to divide among workers becomes one flattened iteration space with the product of the counts. |
+| ✅ | [O0315](docs/optimizations/O0315-pipeline-parallelization.md) | Pipeline parallelization | Producer, transformer and consumer stages of a loop run concurrently, with buffering between them. |
+| ✅ | [O0316](docs/optimizations/O0316-parallel-loop-collapse.md) | Parallel loop collapse | A nest of loops whose individual trip counts are too small to divide among workers becomes one flattened iteration space with the product of the counts. |
 | ⬜ | [O0317](docs/optimizations/O0317-false-sharing-avoidance.md) | False-sharing avoidance | Per-worker accumulators placed adjacently share a cache line, so every worker's write invalidates every other worker's copy. |
-| ⬜ | [O0318](docs/optimizations/O0318-numa-partitioning.md) | NUMA-aware partitioning | On a multi-socket host, memory has locality: a worker should process the slice of the data that lives in its own node's memory. |
+| ✅ | [O0318](docs/optimizations/O0318-numa-partitioning.md) | NUMA-aware partitioning | On a multi-socket host, memory has locality: a worker should process the slice of the data that lives in its own node's memory. |
 | ⬜ | [O0319](docs/optimizations/O0319-gpu-offload.md) | Automatic GPU offload | A large, regular, dependence-free loop nest over arrays is offloaded to a GPU, including the transfer-cost analysis that decides whether the round trip is worth it at all. |
 
 ### O — data layout
@@ -939,8 +939,8 @@ next free number rather than displacing anything.
 | ⬜ | [O0387](docs/optimizations/O0387-return-continuation-clustering.md) | Return-continuation clustering | A call's continuation — the block that runs when the callee returns — is fetched immediately after the callee's last instruction. |
 | ⬜ | [O0388](docs/optimizations/O0388-tail-call-layout.md) | Tail-call layout | A tail call is a jump (O0213), so its target should be near: a short jump instead of a near one, and — in the best case — no jump at all (O0385). |
 | ⬜ | [O0389](docs/optimizations/O0389-hot-trace-layout.md) | Cross-function hot-trace layout | Construct long, mostly branch-free traces across several procedures — the sequence of blocks a typical execution actually walks. |
-| ⬜ | [O0390](docs/optimizations/O0390-superblock-side-entry.md) | Superblock formation by side-entry duplication | A trace with side entries — blocks reachable from outside it — cannot be treated as a single unit. |
-| ⬜ | [O0391](docs/optimizations/O0391-cold-code-deduplication.md) | Cold-code deduplication | Identical error and cleanup sequences are merged aggressively when they are cold. |
+| ✅ | [O0390](docs/optimizations/O0390-superblock-side-entry.md) | Superblock formation by side-entry duplication | A trace with side entries — blocks reachable from outside it — cannot be treated as a single unit. |
+| ✅ | [O0391](docs/optimizations/O0391-cold-code-deduplication.md) | Cold-code deduplication | Identical error and cleanup sequences are merged aggressively when they are cold. |
 | ✅ | [O0392](docs/optimizations/O0392-hot-code-duplication.md) | Hot-code duplication | The exact opposite of deduplication, applied where the temperature is opposite. |
 | ⬜ | [O0393](docs/optimizations/O0393-jump-table-near-dispatch.md) | Jump tables near their dispatch | A jump table is data read by hot code: the dispatch loads from it on every execution. |
 | ⬜ | [O0394](docs/optimizations/O0394-literal-pool-placement.md) | Literal pool placement | Constants are placed near their hot consumers, while cold constants are pooled and deduplicated more aggressively elsewhere. |
@@ -967,7 +967,7 @@ next free number rather than displacing anything.
 | ✅ | [P0004](docs/optimizations/P0004-right-sized-memory.md) | Right-sized memory footprint | Unused string/array heap segments are never reserved — hello world drops from ~192 KiB resident to 64 KiB. |
 | ✅ | [P0005](docs/optimizations/P0005-com-output.md) | `.COM`-style output | An optimized self-contained DOS program is emitted as a header-less COM image; `$COMPILE EXE` keeps MZ and `$COMPILE COM` / `--emit-com` select COM explicitly. |
 | ✅ | [P0006](docs/optimizations/P0006-header-squeeze.md) | Header & padding squeeze | Minimal MZ header, no padding between trimmed sections, literal dedup and code folding. |
-| ⬜ | [P0007](docs/optimizations/P0007-trivial-io-lowering.md) | Trivial-I/O lowering | Reintroduce constant-output specialization inside IR/machine lowering; the former raw-byte artifact shortcut was retired because it bypassed the x86-16 stages. |
+| ✅ | [P0007](docs/optimizations/P0007-trivial-io-lowering.md) | Trivial-I/O lowering | Reintroduce constant-output specialization inside IR/machine lowering; the former raw-byte artifact shortcut was retired because it bypassed the x86-16 stages. |
 
 ### R — runtime speed: drawing, text, strings
 

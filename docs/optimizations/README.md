@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 222 | 63 | 125 | 410 |
-| P — lean output | 6 | 0 | 1 | 7 |
+| O — optimization passes | 235 | 66 | 109 | 410 |
+| P — lean output | 7 | 0 | 0 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **235** | **63** | **126** | **424** |
+| **all** | **249** | **66** | **109** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -211,7 +211,7 @@ Conventions used on every page:
 | ⬜ | [O0141](O0141-access-clustering.md) | Access clustering |
 | ⬜ | [O0142](O0142-non-temporal-stores.md) | Non-temporal stores |
 | ✅ | [O0143](O0143-slp-vectorization.md) | SLP vectorization |
-| ⬜ | [O0144](O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization |
+| ✅ | [O0144](O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization |
 | ✅ | [O0145](O0145-vector-reduction.md) | Vector reduction |
 | ✅ | [O0146](O0146-vector-tail.md) | Vector tails |
 | ⬜ | [O0147](O0147-vector-width-cost-model.md) | Vector width by cost model |
@@ -219,8 +219,8 @@ Conventions used on every page:
 | 🟡 | [O0149](O0149-saturating-pack.md) | Saturating pack recognition |
 | ⬜ | [O0150](O0150-vector-compare-select.md) | Vector compare & select |
 | ⬜ | [O0151](O0151-gather-scatter.md) | Gather / scatter |
-| ⬜ | [O0152](O0152-vector-alias-versioning.md) | Runtime dependence checks |
-| ⬜ | [O0153](O0153-swar-arithmetic.md) | SWAR packed arithmetic |
+| 🟡 | [O0152](O0152-vector-alias-versioning.md) | Runtime dependence checks |
+| ✅ | [O0153](O0153-swar-arithmetic.md) | SWAR packed arithmetic |
 | ⬜ | [O0154](O0154-swar-search.md) | SWAR search idioms |
 | ✅ | [O0155](O0155-bit-plane-transformation.md) | Bit planes / bit slicing |
 | ⬜ | [O0156](O0156-path-sensitive-propagation.md) | Path-sensitive propagation |
@@ -234,7 +234,7 @@ Conventions used on every page:
 | ✅ | [O0164](O0164-partial-evaluation.md) | Partial evaluation |
 | ✅ | [O0165](O0165-readonly-global-propagation.md) | Read-only global propagation |
 | ✅ | [O0166](O0166-dead-call-result-elimination.md) | Dead call results |
-| ⬜ | [O0167](O0167-tail-call-fact-propagation.md) | Tail-call fact propagation |
+| ✅ | [O0167](O0167-tail-call-fact-propagation.md) | Tail-call fact propagation |
 | ⬜ | [O0168](O0168-recursive-argument-evolution.md) | Recursive argument evolution |
 | ⬜ | [O0169](O0169-returned-condition-propagation.md) | Returned conditions |
 | ⬜ | [O0170](O0170-leaf-register-save-elision.md) | Leaf save/restore elision |
@@ -287,8 +287,8 @@ Conventions used on every page:
 | ✅ | [O0212](O0212-promotion-lowering-32.md) | 32-bit promotion lowering |
 | ✅ | [O0213](O0213-cross-procedure-tail-call.md) | Cross-procedure tail call |
 | ✅ | [O0214](O0214-udt-compare-widening.md) | Whole-UDT compare widening |
-| ⬜ | [O0215](O0215-udt-self-copy-elision.md) | UDT self-copy elision |
-| ⬜ | [O0216](O0216-udt-self-compare-fold.md) | UDT self-compare folding |
+| ✅ | [O0215](O0215-udt-self-copy-elision.md) | UDT self-copy elision |
+| ✅ | [O0216](O0216-udt-self-compare-fold.md) | UDT self-compare folding |
 | ✅ | [O0217](O0217-bounds-check-elimination.md) | Bounds-check elimination by range |
 | 🟡 | [O0218](O0218-range-comparison-folding.md) | Range-invariant comparison folding |
 | ✅ | [O0219](O0219-overflow-check-elimination.md) | Overflow-check elimination |
@@ -330,12 +330,12 @@ Conventions used on every page:
 | ⬜ | [O0250](O0250-adjacent-store-merging.md) | Adjacent store merging |
 | ⬜ | [O0251](O0251-misaligned-versioning.md) | Misaligned access versioning |
 | ⬜ | [O0252](O0252-safe-overread-versioning.md) | Safe over-read versioning |
-| ⬜ | [O0253](O0253-store-sinking.md) | Store sinking |
+| ✅ | [O0253](O0253-store-sinking.md) | Store sinking |
 | ⬜ | [O0254](O0254-masked-vector-tail.md) | Masked vector tail |
 | ⬜ | [O0255](O0255-overlapping-vector-tail.md) | Overlapping final vector |
 | ✅ | [O0256](O0256-vector-blend-select.md) | Vector select / blend |
-| ⬜ | [O0257](O0257-vector-minmax.md) | Packed min/max |
-| ⬜ | [O0258](O0258-vector-abs.md) | Packed absolute value |
+| 🟡 | [O0257](O0257-vector-minmax.md) | Packed min/max |
+| 🟡 | [O0258](O0258-vector-abs.md) | Packed absolute value |
 | ⬜ | [O0259](O0259-scatter-stores.md) | Scatter stores |
 | ✅ | [O0260](O0260-escape-analysis.md) | Escape analysis |
 | ✅ | [O0261](O0261-termination-analysis.md) | Termination analysis |
@@ -344,7 +344,7 @@ Conventions used on every page:
 | ⬜ | [O0264](O0264-live-range-splitting.md) | Live-range splitting around calls |
 | ⬜ | [O0265](O0265-vector-lane-coalescing.md) | Vector lane register coalescing |
 | ✅ | [O0266](O0266-zero-length-intrinsic-folding.md) | Zero-length string intrinsic folding |
-| ⬜ | [O0267](O0267-modulo-scheduling.md) | Modulo scheduling |
+| ✅ | [O0267](O0267-modulo-scheduling.md) | Modulo scheduling |
 
 ### O — profile-guided optimization
 
@@ -422,10 +422,10 @@ Conventions used on every page:
 | ✅ | [O0312](O0312-parallel-reduction.md) | Parallel reduction |
 | 🟡 | [O0313](O0313-parallel-prefix-scan.md) | Parallel prefix scan |
 | ✅ | [O0314](O0314-task-graph-extraction.md) | Task-graph extraction |
-| ⬜ | [O0315](O0315-pipeline-parallelization.md) | Pipeline parallelization |
-| ⬜ | [O0316](O0316-parallel-loop-collapse.md) | Parallel loop collapse |
+| ✅ | [O0315](O0315-pipeline-parallelization.md) | Pipeline parallelization |
+| ✅ | [O0316](O0316-parallel-loop-collapse.md) | Parallel loop collapse |
 | ⬜ | [O0317](O0317-false-sharing-avoidance.md) | False-sharing avoidance |
-| ⬜ | [O0318](O0318-numa-partitioning.md) | NUMA-aware partitioning |
+| ✅ | [O0318](O0318-numa-partitioning.md) | NUMA-aware partitioning |
 | ⬜ | [O0319](O0319-gpu-offload.md) | Automatic GPU offload |
 
 ### O — data layout
@@ -527,8 +527,8 @@ Conventions used on every page:
 | ⬜ | [O0387](O0387-return-continuation-clustering.md) | Return-continuation clustering |
 | ⬜ | [O0388](O0388-tail-call-layout.md) | Tail-call layout |
 | ⬜ | [O0389](O0389-hot-trace-layout.md) | Cross-function hot-trace layout |
-| ⬜ | [O0390](O0390-superblock-side-entry.md) | Superblock formation by side-entry duplication |
-| ⬜ | [O0391](O0391-cold-code-deduplication.md) | Cold-code deduplication |
+| ✅ | [O0390](O0390-superblock-side-entry.md) | Superblock formation by side-entry duplication |
+| ✅ | [O0391](O0391-cold-code-deduplication.md) | Cold-code deduplication |
 | ✅ | [O0392](O0392-hot-code-duplication.md) | Hot-code duplication |
 | ⬜ | [O0393](O0393-jump-table-near-dispatch.md) | Jump tables near their dispatch |
 | ⬜ | [O0394](O0394-literal-pool-placement.md) | Literal pool placement |
@@ -559,7 +559,7 @@ Conventions used on every page:
 | ✅ | [P0004](P0004-right-sized-memory.md) | Right-sized memory footprint |
 | ✅ | [P0005](P0005-com-output.md) | `.COM`-style output |
 | ✅ | [P0006](P0006-header-squeeze.md) | Header & padding squeeze |
-| ⬜ | [P0007](P0007-trivial-io-lowering.md) | Trivial-I/O lowering |
+| ✅ | [P0007](P0007-trivial-io-lowering.md) | Trivial-I/O lowering |
 
 ## R — runtime speed
 
