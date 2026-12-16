@@ -499,21 +499,21 @@ public sealed class OptimizerTests {
   }
 
   [Test]
-  public void Emit_GivenLongDivideByConstantUnderCpu386_WhenPb36_ThenHardwareIdiv() {
-    // a constant divisor of magnitude >= 2 drops the LongDiv runtime call for a 66 F7 IDIV;
+  public void Emit_GivenLongDivideByConstantUnderCpu386_WhenPb36_ThenHardwareMultiply() {
+    // O0056 replaces the constant divide with a 66 F7 /4 unsigned high multiply;
     // the dividend is a SUB parameter with differing call args so it cannot be folded away
     const string with386 = "$CPU 80386\n$OPTIMIZE SPEED\nDECLARE SUB d(BYVAL n AS LONG)\nd 100000007\nd 9\nEND\nSUB d(BYVAL n AS LONG) NOINLINE\nPRINT n \\ 7\nEND SUB";
     const string no386 = "$OPTIMIZE SPEED\nDECLARE SUB d(BYVAL n AS LONG)\nd 100000007\nd 9\nEND\nSUB d(BYVAL n AS LONG) NOINLINE\nPRINT n \\ 7\nEND SUB";
-    Assert.That(CountDwordF7(Compile(with386, Dialect.Pb36)),
-      Is.GreaterThan(CountDwordF7(Compile(no386, Dialect.Pb36))),
-      "$CPU 80386 should add a 32-bit IDIV the runtime-call version lacks");
+    Assert.That(CountDwordMul(Compile(with386, Dialect.Pb36)),
+      Is.GreaterThan(CountDwordMul(Compile(no386, Dialect.Pb36))),
+      "$CPU 80386 should select a 32-bit MUL for the reciprocal's high half");
   }
 
-  // 66 F7 = operand-size-prefixed group-3 (IDIV/DIV/MUL/NEG) = a 32-bit divide here
-  private static int CountDwordF7(byte[] image) {
+  // 66 F7 /4 = operand-size-prefixed unsigned accumulator multiply
+  private static int CountDwordMul(byte[] image) {
     var count = 0;
     for (var i = 0; i + 1 < image.Length; ++i)
-      if (image[i] == 0x66 && image[i + 1] == 0xF7)
+      if (i + 2 < image.Length && image[i] == 0x66 && image[i + 1] == 0xF7 && (image[i + 2] & 0x38) == 0x20)
         ++count;
     return count;
   }
@@ -712,7 +712,8 @@ public sealed class OptimizerTests {
     // TWO call sites with DIFFERENT arguments, here and in the two tests below: with one, constant
     // propagation proves x% and the whole bit test folds to the arm it selects, so the assertion would
     // be about no code at all. NOINLINE stops the body being absorbed; it does not stop the argument
-    // being known.
+    // being known. The arguments also differ in the tested bit: interprocedural ranges (O0158) give
+    // x% the hull [3, 6], and a hull whose members share bit 2 would settle the test by known bits.
     static bool Has(byte[] img, params byte[] seq) {
       for (var i = 0; i <= img.Length - seq.Length; ++i) {
         var ok = true;
@@ -721,7 +722,7 @@ public sealed class OptimizerTests {
       }
       return false;
     }
-    var img = Compile("$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL x%)\nS 5\nS 6\nEND\nSUB S(BYVAL x%) NOINLINE\nIF x% AND 4 THEN PRINT \"y\"\nEND SUB", Dialect.Pb36);
+    var img = Compile("$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL x%)\nS 3\nS 6\nEND\nSUB S(BYVAL x%) NOINLINE\nIF x% AND 4 THEN PRINT \"y\"\nEND SUB", Dialect.Pb36);
     Assert.That(Has(img, 0xA9, 0x04, 0x00), Is.True, "test ax, 4 - the bit test");
     Assert.That(Has(img, 0x83, 0xE0, 0x04), Is.False, "no and ax, 4 - the mask is not materialized");
   }
@@ -738,7 +739,7 @@ public sealed class OptimizerTests {
       }
       return false;
     }
-    const string head = "$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL x%)\nS 5\nS 6\nEND\nSUB S(BYVAL x%) NOINLINE\n";
+    const string head = "$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL x%)\nS 3\nS 6\nEND\nSUB S(BYVAL x%) NOINLINE\n";
     var eq = Compile(head + "IF (x% AND 4) = 0 THEN PRINT \"y\" ELSE PRINT \"n\"\nEND SUB", Dialect.Pb36);
     var ne = Compile(head + "IF (x% AND 4) <> 0 THEN PRINT \"y\" ELSE PRINT \"n\"\nEND SUB", Dialect.Pb36);
     Assert.That(Has(eq, 0xA9, 0x04, 0x00), Is.True, "= 0: test ax, 4");
