@@ -145,7 +145,8 @@ public static class Intrinsics {
     Add("POS", 0, 1, IntrinsicReturn.Integer);
     Add("LPOS", 0, 1, IntrinsicReturn.Integer);
     Add("SCREEN", 2, 3, IntrinsicReturn.Integer);
-    Add("POINT", 2, 2, IntrinsicReturn.Long);
+    Add("POINT", 1, 2, IntrinsicReturn.Long);
+    Add("PMAP", 2, 2, IntrinsicReturn.Single);
     Add("PLAY", 1, 1, IntrinsicReturn.Integer);
     Add("ISTRUE", 1, 1, IntrinsicReturn.Integer);
     Add("ISFALSE", 1, 1, IntrinsicReturn.Integer);
