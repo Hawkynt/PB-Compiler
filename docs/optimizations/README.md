@@ -311,7 +311,7 @@ Conventions used on every page:
 | ✅ | [O0236](O0236-long-shift-rotate-collapse.md) | 32-bit shift/rotate collapse |
 | ⬜ | [O0237](O0237-movzx-movsx-loads.md) | `MOVZX`/`MOVSX` byte loads |
 | ⬜ | [O0238](O0238-setcc-relationals.md) | `SETcc` relational results |
-| 🟡 | [O0239](O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill |
+| ✅ | [O0239](O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill |
 | ⬜ | [O0240](O0240-stosd-loop-fill.md) | `REP STOSD` constant loop fill |
 | ✅ | [O0241](O0241-dword-string-copy.md) | DWORD-wide string copy |
 | 🟡 | [O0242](O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` |

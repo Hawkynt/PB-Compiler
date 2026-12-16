@@ -764,8 +764,9 @@ kernel takes `BX:DI`, the fill byte in AL, and the exact byte count in CX. The i
 operand must remain a constant i1 marker and has no runtime register slot.
 
 The separately trimmable `rt_memcpy` and `rt_memset` entries install the destination segment in ES,
-use `REP MOVSB`/`REP STOSB`, and restore every segment register they change. Byte operations preserve
-odd-sized record tails instead of rounding them away. Focused tests compare optimized and unoptimized
+use byte-string operations on the baseline target, and restore every segment register they change.
+Optimized 386+ targets widen copies and zero fills to DWORDs, then write the exact byte tail;
+nonzero fills remain bytewise. Odd-sized record tails are never rounded away. Focused tests compare optimized and unoptimized
 images with the direct emitter for a seven-byte record copy and a static-array zero fill.
 
 `DIFF23` and `DIFF74` now route as whole module bodies. Selection/routing moves **228 → 230 of 240**,
