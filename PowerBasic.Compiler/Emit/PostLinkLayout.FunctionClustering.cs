@@ -9,7 +9,8 @@ public static partial class PostLinkLayoutRewriter {
     ArgumentNullException.ThrowIfNull(source);
     if (source.Foreign)
       return source;
-    return RewriteCore(source, new Dictionary<string, IReadOnlyList<int>>(), true, profile);
+    return RewriteCore(source, new Dictionary<string, IReadOnlyList<int>>(),
+      regions => PlanFunctionOrder(source, regions, profile));
   }
 
   private static FunctionRegion[] PlanFunctionOrder(PbuFile source, FunctionRegion[] original, IrProfile? profile) {

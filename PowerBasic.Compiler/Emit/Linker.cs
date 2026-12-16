@@ -130,6 +130,7 @@ public sealed class Linker {
         if (this._postLinkProfile is { } profile) {
           var layouts = PostLinkLayoutPlanner.Plan(placed, profile);
           placed = PostLinkLayoutRewriter.Rewrite(placed, layouts);
+          placed = PostLinkLayoutRewriter.RewriteFunctions(placed, profile);
         }
         rewritten.Add(placed);
       }
