@@ -35,6 +35,8 @@ binaries you can run on actual DOS or in DOSBox:
 - **native x86-32 / x64** — static Linux ELF executables, `.o` objects and `.a` archives
   (`--platform x86-32|x64`), compiled from the same optimized IR by pbc's own x86 back end
   and portable runtime — no C compiler, assembler or linker.
+  Native integer temporaries use [linear-scan register allocation](docs/FLAT-X86-REGISTER-ALLOCATION.md)
+  where their live ranges permit it.
 - **6502** — Commodore 64 `.PRG` programs (`--platform 6502`), compiled from the same
   optimized IR by a native 6502 back end, files on the 1541 included; its objects and
   libraries (`--emit-obj`, `--emit-lib`) are IR units.

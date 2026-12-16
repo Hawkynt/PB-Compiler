@@ -266,11 +266,13 @@ floor under how many they accept - they are this section's to-do list.
   side (O0408-O0410). Phi cells coalesce with dying, non-interfering incoming cells; single-use
   byte ALU results stay in A for adjacent arithmetic or X for an adjacent variable shift (#605).
 
+- **Registers on x86 (done, #607).** The native x86-32 and x64 emitter uses linear-scan allocation
+  for integer temporaries in scratch-safe regions, with frame slots for spills and other values.
+  See [the allocation contract](FLAT-X86-REGISTER-ALLOCATION.md).
+
 ### Should
 - **RANDOM and BINARY files past 4 KB on the 6502** - they live in a RAM cache while open; a larger
   one would need the 1541's REL files, whose `P` command positions by record.
-- **Registers on x86.** Every x86 SSA value lives in a frame slot; a linear-scan allocator over the
-  32/64-bit register file is the obvious next step for speed.
 
 ### Could
 - **Other 6502 machines** - VIC-20, Apple II, Atari 8-bit: the code is the same, only the load

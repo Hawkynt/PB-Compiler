@@ -197,7 +197,7 @@ public static partial class X86NativeCompiler {
 
     /// <summary>
     /// A function's frame: arguments above the frame pointer, in the area the caller filled; every
-    /// local and SSA value below it, each aligned to its own size.
+    /// local and spilled SSA value below it, each aligned to its own size.
     /// </summary>
     private Frame LayOut(IrFunction function) {
       var frame = new Frame();
@@ -235,9 +235,11 @@ public static partial class X86NativeCompiler {
       // aligned to its size, takes the lowest offset in the shared area no live value overlaps
       var floor = (below + 15) / 16 * 16;
       var ranges = ValueLiveRanges.Of(function, values);
+      frame.Registers = FlatX86RegisterAllocator.Allocate(function, machine, ranges);
       var active = new List<(int End, int Offset, int Bytes)>();
       var used = 0;
-      foreach (var value in values.OrderBy(value => ranges[value].Start)) {
+      foreach (var value in values.Where(value => !frame.Registers.ContainsKey(value))
+          .OrderBy(value => ranges[value].Start)) {
         var (start, end) = ranges[value];
         active.RemoveAll(slot => slot.End < start);
         var size = this.SizeOf(value.Type);
@@ -264,6 +266,8 @@ public static partial class X86NativeCompiler {
     /// <summary>One function's storage, as displacements from the frame pointer.</summary>
     private sealed class Frame {
       public Dictionary<IrValue, int> Places { get; } = [];
+      public IReadOnlyDictionary<IrInstruction, X86Reg> Registers { get; set; }
+        = new Dictionary<IrInstruction, X86Reg>();
       public IrValue Scratch { get; } = new IrUndef(IrType.I64);
       public IrValue SavedHandler { get; } = new IrUndef(IrType.I64);
       public int Size { get; set; }

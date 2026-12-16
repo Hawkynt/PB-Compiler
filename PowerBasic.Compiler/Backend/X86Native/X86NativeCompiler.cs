@@ -8,8 +8,8 @@ namespace PowerBasic.Compiler.Backend.X86Native;
 /// or x64 machine code, with no tool but its own assembler.
 ///
 /// <para>
-/// <b>Storage.</b> Every SSA value and local has a slot in its function's frame, addressed from the
-/// frame pointer; arguments are written into an area the caller reserves on the stack, and a result
+/// <b>Storage.</b> Local variables and spilled SSA values have slots in the function's frame;
+/// eligible integer temporaries occupy registers. Arguments are written into an area the caller reserves on the stack, and a result
 /// comes back through one static return area, which the caller reads before anything else can run.
 /// Integers are computed in <c>eax</c>/<c>rax</c> with <c>ecx</c>/<c>edx</c> beside them; floats on
 /// the x87 stack, loaded from and rounded back into the IEEE format their IR type names - the same
@@ -77,6 +77,9 @@ public static partial class X86NativeCompiler {
 
   /// <summary>An integer constant.</summary>
   private sealed record ConstantOperand(long Value) : Operand;
+
+  /// <summary>A native-width integer temporarily held in a physical register.</summary>
+  private sealed record RegisterOperand(X86Reg Register) : Operand;
 
   /// <summary>A value stored in memory.</summary>
   private sealed record MemoryOperand(X86Mem Place) : Operand;
