@@ -5694,6 +5694,8 @@ public sealed partial class InstructionSelector {
        // owns outright, kept apart from the direct emitter's packed block, and only ever live when
        // every user of the array routed (CodeGenerator.SharedDynArrayUsersRouteTogether)
        || global.Name.StartsWith(".dyn.", System.StringComparison.Ordinal)
+       // Module event registrations have compiler-owned zero-initialized data cells.
+       || IsEventStateGlobal(global)
        // O0287's DS staging buffer. A frame object is SS-relative and the raw print ABI names a
        // DS offset, so the pass copies through one compiler-owned block of bytes; it holds no value
        // across the copy, so a single module-wide cell is all it needs.
@@ -5702,6 +5704,13 @@ public sealed partial class InstructionSelector {
        // it - see CodeGenerator.ResolveDataCell. Only a global that CARRIES bytes qualifies: the name
        // is the resolver's key and a ".str" with nothing behind it has no pool entry to point at.
        || (global.Name.StartsWith(".str", System.StringComparison.Ordinal) && global.Bytes is not null);
+
+  /// <summary>Event state allocated by the DOS data emitter; both ends use the same contract.</summary>
+  internal static bool IsEventStateGlobal(IrGlobalVariable global)
+    => global.Name.StartsWith(".event.", StringComparison.Ordinal)
+       && global.IsZeroInitialized && !global.HasConstantInitializer
+       && global.Count > 0 && global.ValueType is var type
+       && (type == IrType.I32 || type == IrType.F64);
 
   /// <summary>The same cell shifted by <paramref name="delta"/> bytes - the high word of a 32-bit access.</summary>
   private static MOperand Shifted(MOperand cell, int delta) => cell switch {

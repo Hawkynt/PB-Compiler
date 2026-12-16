@@ -1099,8 +1099,8 @@ public sealed partial class CodeGenerator {
       return Asm.Mem.Word(label);
     }
     // The module dispatcher and interrupted procedures share zero-initialized registration state.
-    if (name.StartsWith(".event.", StringComparison.Ordinal)
-        && this._backendModule?.FindGlobal(name) is { IsZeroInitialized: true } eventCell) {
+    if (this._backendModule?.FindGlobal(name) is { } eventCell
+        && InstructionSelector.IsEventStateGlobal(eventCell)) {
       if (!materialize)
         return _ProbeCell;
       if (!this._irEventCells.TryGetValue(name, out var cell)) {
