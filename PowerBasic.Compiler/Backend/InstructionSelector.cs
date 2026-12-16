@@ -101,6 +101,10 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private CodeGen.TargetCost? _cost => this._target.Cost;
 
+  private bool PrefersIndependentByteExtension => this._target is {
+      Cpu586OrLater: true, Optimize: true, OptimizeSpeed: true, OptimizeSize: false }
+    && (this._cost ?? CodeGen.TargetCost.For(this._target.CpuLevel, true, false)).PreferIndependentByteExtension;
+
   private bool UsesNativeDwordRegisters
     => this._target is { Cpu386OrLater: true, Optimize: true, OptimizeSpeed: true };
 
@@ -3145,6 +3149,17 @@ public sealed partial class InstructionSelector {
     var to = cast.Type;
     if (this._target.Optimize && IsReciprocalLongExtension(cast))
       return true;
+    if (this.PrefersIndependentByteExtension && cast.Op is IrCastOp.ZExt or IrCastOp.SExt
+        && from.IsInteger && from.Bits == 8 && to.IsInteger && to.Bits is 16 or 32
+        && cast.Value is not IrConstantInt) {
+      if (!this.TryOperand(cast.Value, out var source))
+        return false;
+      var dest = this.FreshVreg(to);
+      if (this.TryEmitByteExtension(new MOperand.Register(dest), source, cast.Op == IrCastOp.SExt)) {
+        this._vregs[cast] = dest;
+        return true;
+      }
+    }
     switch (cast.Op) {
       // BASIC's comparison result is already -1/0 in a full word, so widening it to i16 is nothing
       case IrCastOp.SExt when from.IsBool && to.IsInteger && to.Bits == 16 && this._vregs.TryGetValue(cast.Value, out var truth): {
@@ -3214,8 +3229,8 @@ public sealed partial class InstructionSelector {
       //
       // Staged through the physical AX rather than through a byte VIEW of the destination vreg.
       // The view is what ScratchU8ToWord does; it depends on every consumer handing a mention back
-      // its own size, and staging avoids the question. MOVZX is not in this back end's opcode set,
-      // which is why the extension is written out rather than named.
+      // its own size, and staging avoids the question. The earlier CPU tiers retain this sequence;
+      // O0091 selects direct extensions above for later SPEED targets.
       //
       // The 32-bit half arrived second, and its first diagnosis is kept here because it was WRONG. A
       // version of this case that also built the dword pair made five DRAW_* corpus suites fail with
@@ -4437,6 +4452,8 @@ public sealed partial class InstructionSelector {
       var lowByte = new MOperand.Register(dest with { Size = MRegSize.Byte });
       var zero = new MOperand.Immediate(0);
       var source = new MOperand.DataCell("rt_scratch", 0, MRegSize.Byte);
+      if (this.TryEmitByteExtension(word, source, signed: false))
+        return true;
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, source], MovEffect(lowByte, source)));
       return true;
@@ -4679,8 +4696,10 @@ public sealed partial class InstructionSelector {
       var word = new MOperand.Register(MReg.Virtual(id, MRegSize.Word));
       var lowByte = new MOperand.Register(MReg.Virtual(id, MRegSize.Byte));
       var zero = new MOperand.Immediate(0);
-      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
-      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, narrow], MovEffect(lowByte, narrow)));
+      if (!this.TryEmitByteExtension(word, narrow, signed: false)) {
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, narrow], MovEffect(lowByte, narrow)));
+      }
       operand = word;
       return true;
     }
@@ -5286,11 +5305,13 @@ public sealed partial class InstructionSelector {
       var word = new MOperand.Register(MReg.Virtual(id, MRegSize.Word));
       var lowByte = new MOperand.Register(MReg.Virtual(id, MRegSize.Byte));
       var zero = new MOperand.Immediate(0);
-      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
-      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, source], MovEffect(lowByte, source)));
-      if (from.Signed) {
-        this.Add(MOpcode.Xor, word, new MOperand.Immediate(0x80));
-        this.Add(MOpcode.Sub, word, new MOperand.Immediate(0x80));
+      if (!this.TryEmitByteExtension(word, source, from.Signed)) {
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, source], MovEffect(lowByte, source)));
+        if (from.Signed) {
+          this.Add(MOpcode.Xor, word, new MOperand.Immediate(0x80));
+          this.Add(MOpcode.Sub, word, new MOperand.Immediate(0x80));
+        }
       }
       var byteSlot = this._function.StackSlots.Count;
       this._function.StackSlots.Add(2);
@@ -5946,6 +5967,17 @@ public sealed partial class InstructionSelector {
     MOperand.StackSlot s => s with { Disp = s.Disp + delta },
     _ => cell,
   };
+
+  /// <summary>O0091: define the complete widened value without reading its previous contents.
+  /// Only the byte source is read; an immediate has no MOVZX/MOVSX encoding.</summary>
+  private bool TryEmitByteExtension(MOperand.Register destination, MOperand source, bool signed) {
+    if (!this.PrefersIndependentByteExtension || source is not MOperand.Register { Reg.Size: MRegSize.Byte }
+        && !source.IsMemoryAccess())
+      return false;
+    this._current.Instructions.Add(new MInstr(signed ? MOpcode.Movsx : MOpcode.Movzx,
+      [destination, source], MovEffect(destination, source)));
+    return true;
+  }
 
   private static MInstrEffect MovEffect(MOperand.Register dest, MOperand src)
     => new(WrittenRegs: [0], ReadRegs: src is MOperand.Register ? [1] : [],

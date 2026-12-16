@@ -181,6 +181,20 @@ public static class Peephole {
       if (consumer < 0 || (address.Count > 0 && !OnlyCopiesBetween(block, i + 1, consumer)))
         continue;                                // see the addressing rule in the type remarks
       var user = block.Instructions[consumer];
+      // O0091: a single-use byte load followed by a widening move need not write a byte
+      // register at all. Keep the memory read in place (including far/absolute memory).
+      if (consumer == i + 1 && load.Condition is null && load.Clobbers.Count == 0
+          && value.Size == MRegSize.Byte && user.Opcode is MOpcode.Movzx or MOpcode.Movsx
+          && user.Condition is null && user.Clobbers.Count == 0
+          && user.Operands is [MOperand.Register destination, MOperand.Register { Reg: var narrow }]
+          && narrow.Equals(value)) {
+        block.Instructions[i] = new MInstr(user.Opcode, [destination, cell],
+          user.Effect with { ReadRegs = [], ReadsMemory = true });
+        block.Instructions.RemoveAt(consumer);
+        --i;
+        ++made;
+        continue;
+      }
       // the one-operand multiply and divide read their operand from anywhere: DX:AX = AX * [n]
       if (user.Opcode is MOpcode.Imul or MOpcode.Mul or MOpcode.Idiv && user.Operands is [MOperand.Register { Reg: var factor }]
           && factor.Equals(value)) {

@@ -236,6 +236,7 @@ public enum MOpcode {
   Cmovcc,
   /// <summary>386+ SETcc AL / NEG AL / CBW, producing the full-word mask in AX.</summary>
   SetccMask,
+  Movzx, Movsx,
   Add, Sub, And, Or, Xor, Cmp, Test,
   /// <summary>The carry-chain halves of baseline 32-bit add/subtract over a LONG register pair.</summary>
   Adc, Sbb,
