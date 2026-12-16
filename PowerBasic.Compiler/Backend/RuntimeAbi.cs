@@ -500,6 +500,8 @@ internal static class RuntimeAbi {
       [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
        new(ArgKind.Word, Reg.CX), new(ArgKind.VolatileFlag, default)],
       _callerSaved),
+    ["rt_memfill16"] = new("rt_memfill16",
+      [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)], _callerSaved),
     ["llvm.memset.p0.i32"] = new("rt_memset",
       [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Word, Reg.AX),
        new(ArgKind.Word, Reg.CX), new(ArgKind.VolatileFlag, default)],
