@@ -448,6 +448,14 @@ public sealed class MachineEmitter {
     this.LoadSegmentOverride(instr);
     switch (instr.Opcode) {
       case MOpcode.Mov: this.Emit2(ops[0], ops[1], asm.Mov, asm.Mov, asm.Mov, asm.Mov, asm.Mov); break;
+      case MOpcode.Cmovcc:
+        asm.Cmovcc(instr.Condition!.Value, this.Reg(ops[0]), this.Reg(ops[1]));
+        break;
+      case MOpcode.SetccMask:
+        asm.Setcc(instr.Condition!.Value, Asm.Reg.AL);
+        asm.Neg(Asm.Reg.AL);
+        asm.Cbw();
+        break;
       case MOpcode.Xchg:
         if (ops[0] is MOperand.Register exchangeRegister) {
           switch (this.ToSource(ops[1])) {
