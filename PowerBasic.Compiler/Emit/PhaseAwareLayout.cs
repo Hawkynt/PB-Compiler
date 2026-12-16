@@ -1,6 +1,6 @@
 namespace PowerBasic.Compiler.Emit;
 
-internal sealed record PostLinkPhase(string Name, ulong Weight, IReadOnlySet<PostLinkBlockId> Blocks);
+internal sealed record PostLinkPhaseWindow(string Name, ulong Weight, IReadOnlySet<PostLinkBlockId> Blocks);
 
 /// <summary>O0373 — deterministic weighted phase working-set placement for movable fragments.</summary>
 internal static class PhaseAwareLayout {
@@ -8,7 +8,7 @@ internal static class PhaseAwareLayout {
   private const ulong _PAGE_SIZE = 4096;
 
   public static bool TryPlan(string function, PbuFragment[] fragments,
-      IReadOnlyDictionary<int, PbuFragment> byId, IEnumerable<PostLinkPhase> phases,
+      IReadOnlyDictionary<int, PbuFragment> byId, IEnumerable<PostLinkPhaseWindow> phases,
       out IReadOnlyList<int>? order) {
     order = null;
     var active = phases

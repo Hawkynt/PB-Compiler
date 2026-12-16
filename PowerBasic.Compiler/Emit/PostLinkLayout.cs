@@ -26,6 +26,12 @@ public sealed record LinkedFragment(
   uint Length,
   IReadOnlyList<int> Successors);
 
+/// <summary>Execution phase supplied by the collector, not inferred from aggregate heat.</summary>
+public enum PostLinkPhase {
+  Startup,
+  SteadyState,
+}
+
 /// <summary>
 /// Sample/profile data consumed by O0276. Counts use stable block identities rather than addresses;
 /// address attribution is performed by <see cref="PostLinkSampleAttribution"/> against a linked map.
@@ -34,9 +40,9 @@ public sealed class PostLinkProfile {
 
   private readonly Dictionary<PostLinkBlockId, ulong> _blocks = [];
   private readonly Dictionary<PostLinkEdgeId, ulong> _edges = [];
-  private readonly Dictionary<string, PostLinkPhase> _phases = new(StringComparer.Ordinal);
+  private readonly Dictionary<string, PostLinkPhaseWindow> _phases = new(StringComparer.Ordinal);
 
-  internal IEnumerable<PostLinkPhase> Phases => this._phases.Values;
+  internal IEnumerable<PostLinkPhaseWindow> Phases => this._phases.Values;
 
   /// <summary>Records the distinct blocks observed during one explicitly marked execution phase.</summary>
   public void AddPhase(string name, ulong weight, IEnumerable<PostLinkBlockId> blocks) {
@@ -51,12 +57,30 @@ public sealed class PostLinkProfile {
     this._phases.Add(name, new(name, weight, membership));
   }
 
+  private readonly Dictionary<PostLinkBlockId, ulong> _startupBlocks = [];
   private readonly Dictionary<PostLinkBlockId, ulong> _steadyStateBlocks = [];
   private readonly Dictionary<(PostLinkFunctionId, PostLinkFunctionId), ulong> _temporalAffinity = [];
   private readonly Dictionary<(PostLinkFunctionId, PostLinkFunctionId), ulong> _callAffinity = [];
 
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;
+  public IReadOnlyDictionary<PostLinkBlockId, ulong> StartupBlockCounts => this._startupBlocks;
+
+  /// <summary>
+  /// Records a phase observation and includes it in the aggregate block count. Steady-state
+  /// observations share <see cref="SteadyStateBlockCounts"/> with O0371.
+  /// </summary>
+  public void AddPhaseBlockCount(PostLinkBlockId block, PostLinkPhase phase, ulong count) {
+    var counts = phase switch {
+      PostLinkPhase.Startup => this._startupBlocks,
+      PostLinkPhase.SteadyState => this._steadyStateBlocks,
+      _ => throw new ArgumentOutOfRangeException(nameof(phase)),
+    };
+    if (count == 0)
+      return;
+    counts[block] = SaturatingAdd(counts.GetValueOrDefault(block), count);
+    this.AddBlockCount(block, count);
+  }
 
   /// <summary>Positive observations collected during steady state, independently of aggregate counts.</summary>
   public IReadOnlyDictionary<PostLinkBlockId, ulong> SteadyStateBlockCounts => this._steadyStateBlocks;
@@ -191,6 +215,25 @@ public static class PostLinkSampleAttribution {
     return fragments;
   }
 
+  /// <summary>Attributes explicitly separated phases and combines their ordinary block/edge counts.</summary>
+  public static PostLinkProfile AttributePhases(LinkedImage image, IEnumerable<PostLinkIpSample> startup,
+      IEnumerable<PostLinkIpSample> steadyState) {
+    ArgumentNullException.ThrowIfNull(image);
+    ArgumentNullException.ThrowIfNull(startup);
+    ArgumentNullException.ThrowIfNull(steadyState);
+    var result = new PostLinkProfile();
+    AddPhase(Attribute(image, startup), PostLinkPhase.Startup);
+    AddPhase(Attribute(image, steadyState), PostLinkPhase.SteadyState);
+    return result;
+
+    void AddPhase(PostLinkProfile phaseProfile, PostLinkPhase phase) {
+      foreach (var (block, count) in phaseProfile.BlockCounts)
+        result.AddPhaseBlockCount(block, phase, count);
+      foreach (var (edge, count) in phaseProfile.EdgeCounts)
+        result.AddEdgeCount(edge.Source, edge.Target, count);
+    }
+  }
+
   private static LinkedFragment? FindFragment(IReadOnlyList<LinkedFragment> fragments, uint offset) {
     var low = 0;
     var high = fragments.Count - 1;
@@ -282,6 +325,9 @@ public static class PostLinkLayoutPlanner {
     foreach (var function in unit.Fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
       var fragments = function.OrderBy(fragment => fragment.Offset).ToArray();
       var byId = fragments.ToDictionary(fragment => fragment.BlockId);
+      foreach (var block in profile.StartupBlockCounts.Keys.Concat(profile.SteadyStateBlockCounts.Keys))
+        if (string.Equals(block.Function, function.Key, StringComparison.Ordinal) && !byId.ContainsKey(block.BlockId))
+          throw new LinkException($"stale post-link phase block {block}");
       if (!byId.ContainsKey(0))
         throw new LinkException($"fragment function {function.Key} has no entry block #0");
 
@@ -319,6 +365,9 @@ public static class PostLinkLayoutPlanner {
 
       if (weights.Count == 0 || original.Length == 1) {
         reports.Add(new(unit.Name, function.Key, totalWeight, originalWeight, originalWeight));
+        var startupOrder = ClusterStartup(function.Key, original, profile);
+        if (!startupOrder.SequenceEqual(original))
+          result.Add(function.Key, startupOrder);
         continue;
       }
 
@@ -378,12 +427,34 @@ public static class PostLinkLayoutPlanner {
       var bestScore = candidateScore.IsBetterThan(originalScore) ? candidateScore : originalScore;
       RefineOrder(best, ref bestScore, weights, lengths);
       var improves = bestScore.IsBetterThan(originalScore);
-      if (improves)
-        result.Add(function.Key, best);
+      var selected = improves ? (IReadOnlyList<int>)best : original;
+      // O0370 then separates startup-only blocks while preserving the selected order within each group.
+      var clustered = ClusterStartup(function.Key, selected, profile);
+      if (!clustered.SequenceEqual(original))
+        result.Add(function.Key, clustered);
       reports.Add(new(unit.Name, function.Key, totalWeight, originalWeight,
         improves ? bestScore.Fallthrough : originalWeight));
     }
     return result;
+  }
+
+  // O0370: only explicit phase evidence separates startup from the rest. The stable partition
+  // retains the existing placement within either group and never moves the function entry.
+  private static IReadOnlyList<int> ClusterStartup(string function, IReadOnlyList<int> order, PostLinkProfile profile) {
+    if (!order.Any(block => profile.SteadyStateBlockCounts.GetValueOrDefault(new(function, block)) > 0))
+      return order;
+
+    bool IsStartupOnly(int block) => block != 0
+      && profile.StartupBlockCounts.GetValueOrDefault(new(function, block)) > 0
+      && profile.SteadyStateBlockCounts.GetValueOrDefault(new(function, block)) == 0;
+
+    if (!order.Any(IsStartupOnly))
+      return order;
+    return [
+      0,
+      .. order.Where(IsStartupOnly),
+      .. order.Where(block => block != 0 && !IsStartupOnly(block)),
+    ];
   }
 
   // O0366 only classifies observed counts. A missing sample is not proof of coldness.
@@ -524,17 +595,23 @@ public static partial class PostLinkLayoutRewriter {
   /// <summary>Applies planned O0276 block orders, plus O0366 hot/cold splitting when allowed.</summary>
   internal static PbuFile RewriteProfiled(PbuFile source, PostLinkProfile profile,
       IReadOnlyDictionary<string, IReadOnlyList<int>> layouts, bool allowSplit = true) {
+    // O0370 also permutes whole startup-only procedures, but only with explicit evidence for both phases.
+    var hasPhaseEvidence = profile.StartupBlockCounts.Count != 0
+      && profile.SteadyStateBlockCounts.Count != 0 && !source.Foreign;
+    Func<FunctionRegion[], FunctionRegion[]>? startupPlan = hasPhaseEvidence
+      ? regions => ClusterStartupFunctions(source, regions, profile)
+      : null;
     if (!allowSplit)
-      return Rewrite(source, layouts);
+      return RewriteCore(source, layouts, startupPlan);
     var coldBlocks = PostLinkLayoutPlanner.PlanColdBlocks(source, profile);
     if (coldBlocks.Count != 0)
       try {
-        return RewriteCore(source, layouts, null, coldBlocks: coldBlocks);
+        return RewriteCore(source, layouts, startupPlan, coldBlocks: coldBlocks);
       } catch (LinkException) {
         // The extra distance can invalidate a retained, non-terminal short branch or fixup.
         // Splitting is speculative; the ordinary O0276 policy remains the fallback.
       }
-    return Rewrite(source, layouts);
+    return RewriteCore(source, layouts, startupPlan);
   }
 
   /// <summary>O0362: moves complete procedures without changing their internal block layout.</summary>
@@ -759,6 +836,67 @@ public static partial class PostLinkLayoutRewriter {
       start = end;
     }
     return placement;
+  }
+
+  // O0370: compact startup-only procedures within contiguous runs of independently returning
+  // functions. The first region stays anchored so entry/fall-through from preceding opaque code
+  // does not change. Opaque bytes, non-returning regions and unit boundaries are barriers.
+  private static FunctionRegion[] ClusterStartupFunctions(PbuFile source, FunctionRegion[] regions,
+      PostLinkProfile profile) {
+    var placement = regions.ToArray();
+    for (var start = 0; start < regions.Length;) {
+      if (!EndsInReturn(source, regions[start])) {
+        ++start;
+        continue;
+      }
+
+      var end = start + 1;
+      while (end < regions.Length && regions[end - 1].End == regions[end].Start
+          && EndsInReturn(source, regions[end]))
+        ++end;
+
+      var run = regions[start..end];
+      if (run.Length > 2 && run.Any(region => HasPhase(region, profile.SteadyStateBlockCounts))
+          && !HasCrossingShortTransfer(source, run)) {
+        bool StartupOnly(FunctionRegion region) => HasPhase(region, profile.StartupBlockCounts)
+          && !HasPhase(region, profile.SteadyStateBlockCounts);
+
+        var movable = run.Skip(1);
+        var ordered = movable.Where(StartupOnly).Concat(movable.Where(region => !StartupOnly(region))).ToArray();
+        ordered.CopyTo(placement, start + 1);
+      }
+      start = end;
+    }
+    return placement;
+  }
+
+  private static bool HasPhase(FunctionRegion region, IReadOnlyDictionary<PostLinkBlockId, ulong> counts)
+    => region.Fragments.Any(fragment => counts.GetValueOrDefault(new(region.Name, fragment.BlockId)) > 0);
+
+  private static bool EndsInReturn(PbuFile source, FunctionRegion region) {
+    var last = region.Fragments[^1];
+    if (last.Control != PbuFragmentControlKind.Preserve || last.Successors.Count != 0
+        || last.Length == 0 || region.End > source.Code.Length)
+      return false;
+    var end = checked((int)region.End);
+    // The complete CFG has no successor and the recorded terminal block ends in RET/RETF.
+    return source.Code[end - 1] is 0xC3 or 0xCB
+      || last.Length >= 3 && source.Code[end - 3] is 0xC2 or 0xCA;
+  }
+
+  private static bool HasCrossingShortTransfer(PbuFile source, FunctionRegion[] run) {
+    // Retained short branches cannot be widened by the existing rewriter. Moving a whole region
+    // leaves its internal displacements unchanged but may invalidate an inter-region short edge.
+    foreach (var fixup in source.RelativeFixups) {
+      if (fixup.EncodedLength != 2)
+        continue;
+      var from = Array.FindIndex(run, region => fixup.InstructionOffset >= region.Start
+        && fixup.InstructionOffset < region.End);
+      var to = Array.FindIndex(run, region => fixup.TargetOffset >= region.Start && fixup.TargetOffset < region.End);
+      if (from != to)
+        return true;
+    }
+    return false;
   }
 
   private static (IReadOnlyList<FragmentBuild> Placement, IReadOnlyList<(uint Start, uint End)> RewrittenRegions)

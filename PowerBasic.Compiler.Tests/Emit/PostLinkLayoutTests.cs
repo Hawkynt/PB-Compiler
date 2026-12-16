@@ -1,5 +1,9 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Emit;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Emit;
 
@@ -238,6 +242,247 @@ public sealed class PostLinkLayoutTests {
       Assert.That(score.SelectedWeight, Is.EqualTo((UInt128)10));
       Assert.That(score.SelectedRatio, Is.EqualTo(10d / 110));
     });
+  }
+
+  [Test]
+  public void Link_GivenInterleavedStartupAndSteadyState_ThenStartupBlocksAreAdjacentToEntry() {
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("Work", 0), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Work", 2), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Work", 1), PostLinkPhase.SteadyState, 100);
+    profile.AddPhaseBlockCount(new("Work", 3), PostLinkPhase.SteadyState, 100);
+
+    var linker = new Linker();
+    linker.AddUnit(DiamondUnit());
+    linker.UsePostLinkProfile(profile);
+    var linked = linker.Link(new PbuFile { Name = "MAIN", Code = [0xC3] });
+
+    Assert.Multiple(() => {
+      Assert.That(linked.Fragments.Where(fragment => fragment.Function == "Work")
+          .OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId),
+        Is.EqualTo(new[] { 0, 2, 1, 3 }));
+      Assert.That(linked.ResolvedExports["Work"], Is.EqualTo(2));
+      Assert.That(linked.Code[2..10],
+        Is.EqualTo(new byte[] { 0x90, 0x75, 0x03, 0x92, 0xEB, 0x01, 0x91, 0xC3 }));
+    });
+  }
+
+  [TestCase(0UL, 0UL)]
+  [TestCase(1UL, 1UL)]
+  public void Plan_GivenNoPhaseDistinction_ThenOriginalLayoutRemains(ulong steady, ulong shared) {
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("Work", 2), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Work", 1), PostLinkPhase.SteadyState, steady);
+    profile.AddPhaseBlockCount(new("Work", 2), PostLinkPhase.SteadyState, shared);
+
+    Assert.That(PostLinkLayoutPlanner.Plan(DiamondUnit(), profile), Is.Empty);
+  }
+
+  [Test]
+  public void Plan_GivenUnknownBlocksAndSharedEntry_ThenOnlyObservedStartupBlocksMove() {
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("Work", 0), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Work", 0), PostLinkPhase.SteadyState, 10);
+    profile.AddPhaseBlockCount(new("Work", 2), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Work", 3), PostLinkPhase.Startup, 0);
+
+    Assert.That(PostLinkLayoutPlanner.Plan(DiamondUnit(), profile)["Work"],
+      Is.EqualTo(new[] { 0, 2, 1, 3 }));
+  }
+
+  [Test]
+  public void Attribute_GivenPhaseSeparatedSamples_ThenPhaseAndAggregateCountsAreRetained() {
+    var linker = new Linker();
+    linker.AddUnit(DiamondUnit());
+    var image = linker.Link(new PbuFile { Name = "MAIN", Code = [0xC3] });
+    var blocks = image.Fragments.ToDictionary(fragment => fragment.BlockId);
+    var profile = PostLinkSampleAttribution.AttributePhases(image,
+      [new(blocks[0].Offset, 1), new(blocks[2].Offset, 1)],
+      [new(blocks[0].Offset, 100), new(blocks[1].Offset, 100), new(blocks[3].Offset, 100)]);
+
+    Assert.Multiple(() => {
+      Assert.That(profile.StartupBlockCounts[new("Work", 2)], Is.EqualTo(1));
+      Assert.That(profile.SteadyStateBlockCounts[new("Work", 1)], Is.EqualTo(100));
+      Assert.That(profile.BlockCounts[new("Work", 0)], Is.EqualTo(101));
+      Assert.That(profile.EdgeCounts[new(new("Work", 0), new("Work", 2))], Is.EqualTo(1));
+      Assert.That(PostLinkLayoutPlanner.Plan(DiamondUnit(), profile)["Work"].Take(2),
+        Is.EqualTo(new[] { 0, 2 }));
+      Assert.Throws<ArgumentOutOfRangeException>(() => PostLinkSampleAttribution.AttributePhases(
+        image, [], [new((uint)image.Code.Length)]));
+    });
+  }
+
+  [Test]
+  public void Plan_GivenStalePhaseBlock_ThenRejectsTheProfile() {
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("Work", 99), PostLinkPhase.Startup, 1);
+    Assert.That(() => PostLinkLayoutPlanner.Plan(DiamondUnit(), profile),
+      Throws.TypeOf<LinkException>().With.Message.Contains("stale post-link phase block"));
+  }
+
+  [TestCase(0, "A")]
+  [TestCase(1, "B")]
+  public void Run_GivenReorderedStartupDiamond_ThenBothPathsPrintTheSameBytes(int input, string expected) {
+    // AL selects either arm. Each arm writes a different character through the shared DOS exit tail.
+    var unit = new PbuFile {
+      Name = "MAIN",
+      Code = [0xB0, (byte)input, 0x3C, 0x00, 0x74, 0x04, 0xB2, 0x42, 0xEB, 0x02,
+        0xB2, 0x41, 0xB4, 0x02, 0xCD, 0x21, 0xB8, 0x00, 0x4C, 0xCD, 0x21],
+    };
+    unit.Fragments.Add(new("main", 0, 0, 6, 4, PbuFragmentControlKind.Conditional,
+      2, 1, (byte)Condition.Equal, [1, 2]));
+    unit.Fragments.Add(new("main", 1, 6, 4, 2, PbuFragmentControlKind.Unconditional, 3, -1, 0, [3]));
+    unit.Fragments.Add(new("main", 2, 10, 2, 2, PbuFragmentControlKind.Unconditional, 3, -1, 0, [3]));
+    unit.Fragments.Add(new("main", 3, 12, 9, 9, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    unit.RelativeFixups.Add(new(4, 2, PbuRelativeFixupKind.Conditional, (byte)Condition.Equal, 10));
+    unit.RelativeFixups.Add(new(8, 2, PbuRelativeFixupKind.Jump, 0, 12));
+
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("main", 0), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("main", 2), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("main", 1), PostLinkPhase.SteadyState, 100);
+    profile.AddPhaseBlockCount(new("main", 3), PostLinkPhase.SteadyState, 100);
+
+    var baseline = new Linker().Link(unit);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+    var clustered = linker.Link(unit);
+
+    var referenceRun = Cpu8086.Run(ToExecutable(baseline));
+    var clusteredRun = Cpu8086.Run(ToExecutable(clustered));
+    Assert.Multiple(() => {
+      Assert.That(clustered.Fragments.OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId),
+        Is.EqualTo(new[] { 0, 2, 1, 3 }));
+      Assert.That(referenceRun.ExitCode, Is.Zero);
+      Assert.That(clusteredRun.ExitCode, Is.Zero);
+      Assert.That(referenceRun.Output, Is.EqualTo(expected));
+      Assert.That(clusteredRun.Output, Is.EqualTo(referenceRun.Output));
+    });
+  }
+
+  [Test]
+  public void Link_GivenAdjacentReturningStartupFunctions_ThenTheirCallsAndExportsMoveTogether() {
+    var unit = PhaseFunctions();
+    var baseline = new Linker().Link(unit);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(FunctionPhaseProfile());
+    var clustered = linker.Link(unit);
+
+    var baselineRun = Cpu8086.Run(ToExecutable(baseline));
+    var clusteredRun = Cpu8086.Run(ToExecutable(clustered));
+    Assert.Multiple(() => {
+      Assert.That(clustered.Fragments.OrderBy(fragment => fragment.Offset).Select(fragment => fragment.Function),
+        Is.EqualTo(new[] { "First", "Last", "Hot" }));
+      Assert.That(clustered.ResolvedExports["First"], Is.EqualTo(14));
+      Assert.That(clustered.ResolvedExports["Last"], Is.EqualTo(21));
+      Assert.That(clustered.ResolvedExports["Hot"], Is.EqualTo(28));
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(clusteredRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output, Is.EqualTo("ABH"));
+      Assert.That(clusteredRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
+  [TestCase("gap")]
+  [TestCase("short")]
+  [TestCase("fallthrough")]
+  public void Link_GivenUnsafeFunctionBoundary_ThenWholeFunctionOrderIsUnchanged(string barrier) {
+    var unit = PhaseFunctions(barrier);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(FunctionPhaseProfile());
+
+    var clustered = linker.Link(unit);
+    var baseline = new Linker().Link(unit);
+    Assert.Multiple(() => {
+      Assert.That(clustered.Code, Is.EqualTo(baseline.Code));
+      Assert.That(clustered.Fragments.OrderBy(fragment => fragment.Offset).Select(fragment => fragment.Function),
+        Is.EqualTo(new[] { "First", "Hot", "Last" }));
+    });
+  }
+
+
+  private static IEnumerable<TestCaseData> DialectModes() {
+    foreach (var dialect in Enum.GetValues<Dialect>())
+      foreach (var optimize in new[] { false, true })
+        yield return new TestCaseData(dialect, optimize);
+  }
+
+  [TestCaseSource(nameof(DialectModes))]
+  public void Run_GivenLinkedPhaseProfileInEveryDialect_ThenObservableOutputIsUnchanged(Dialect dialect, bool optimize) {
+    // Same portable integer program as the backend dialect differential gate.
+    const string source = """
+      10 A% = 0
+      20 FOR I% = 1 TO 6
+      30 A% = A% + I%
+      40 NEXT I%
+      50 A% = A% * 2
+      60 PRINT A%
+      70 END
+      """;
+
+    byte[] Compile(PostLinkProfile? profile) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize, PostLinkProfile = profile };
+      var image = generator.EmitExecutable([PhaseFunctions()], []);
+      Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+      return image;
+    }
+
+    var baseline = Compile(null);
+    var clustered = Compile(FunctionPhaseProfile());
+    var baselineRun = Cpu8086.Run(baseline);
+    var clusteredRun = Cpu8086.Run(clustered);
+    Assert.Multiple(() => {
+      Assert.That(clustered, Is.Not.EqualTo(baseline), "phase profile must change the linked image");
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(clusteredRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("42"));
+      Assert.That(clusteredRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
+  private static PostLinkProfile FunctionPhaseProfile() {
+    var profile = new PostLinkProfile();
+    profile.AddPhaseBlockCount(new("First", 0), PostLinkPhase.Startup, 1);
+    profile.AddPhaseBlockCount(new("Hot", 0), PostLinkPhase.SteadyState, 100);
+    profile.AddPhaseBlockCount(new("Last", 0), PostLinkPhase.Startup, 1);
+    return profile;
+  }
+
+  private static PbuFile PhaseFunctions(string barrier = "") {
+    var unit = new PbuFile { Name = "MAIN" };
+    // Opaque entry calls A, B and H, then exits. All three leaf functions return independently.
+    var code = new List<byte> { 0xE8, 11, 0, 0xE8, 22, 0, 0xE8, 12, 0, 0xB8, 0, 0x4C, 0xCD, 0x21 };
+    foreach (var (name, value) in new[] { ("First", 'A'), ("Hot", 'H'), ("Last", 'B') }) {
+      if (barrier == "gap" && name == "Last") {
+        code.Add(0x90);
+        ++code[4];
+      }
+      var start = (uint)code.Count;
+      code.AddRange([0xB2, (byte)value, 0xB4, 0x02, 0xCD, 0x21,
+        barrier == "fallthrough" && name == "Hot" ? (byte)0x90 : (byte)0xC3]);
+      unit.Fragments.Add(new(name, 0, start, 7, 7, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+      unit.Exports.Add(new(name, PbuExportKind.Sub, 0, start));
+    }
+    var last = unit.Exports.Single(export => export.Name == "Last").CodeOffset;
+    if (barrier == "short") {
+      code[0] = 0xEB;
+      code[1] = (byte)(last - 2);
+      unit.RelativeFixups.Add(new(0, 2, PbuRelativeFixupKind.Jump, 0, last));
+    } else
+      unit.RelativeFixups.Add(new(0, 3, PbuRelativeFixupKind.Call, 0, 14));
+    unit.RelativeFixups.Add(new(3, 3, PbuRelativeFixupKind.Call, 0, last));
+    unit.RelativeFixups.Add(new(6, 3, PbuRelativeFixupKind.Call, 0, 21));
+    unit.Code = code.ToArray();
+    return unit;
+  }
+
+  private static byte[] ToExecutable(LinkedImage image) {
+    var writer = new MzExeWriter([.. image.Code, .. image.Data]);
+    writer.SetStackAfterImage(256);
+    writer.AddRelocations(image.SegmentRelocationSites);
+    return writer.ToArray();
   }
 
   private static PbuFile DiamondUnit() {
