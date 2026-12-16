@@ -287,6 +287,9 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
   /// <summary>Whether a two-stage software pipeline is worth extra live values and code.</summary>
   public bool PreferSoftwarePipelining => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.Pentium;
 
+  /// <summary>O0378: physical instruction-cache line size when speed can trade bytes for fetches.</summary>
+  public int CacheLineEntryBytes => !this.AlignHotLoops ? 0 : this.Tier == CpuTier.I80486 ? 16 : 32;
+
   /// <summary>
   /// Compare only legal, equivalent forms. Fetch-bound targets and SIZE price bytes first;
   /// later SPEED prices decoder demand and execution work first. Ties preserve the incumbent.

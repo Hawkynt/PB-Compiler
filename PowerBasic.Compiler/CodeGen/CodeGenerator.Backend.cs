@@ -1269,7 +1269,7 @@ public sealed partial class CodeGenerator {
     var spillRegs = irLayoutSpills?.ToArray() ?? RegisterSpillOrder(proc, convention);
     X86ProductionEmitter.EmitFunction(asm, machine, paramOffsets, calleeCleanupBytes, this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
-      emitInlineAsm: this.EmitRoutedInlineAsm);
+      emitInlineAsm: this.EmitRoutedInlineAsm, procedureEntry: this.ProcLabelOf(proc));
     this._backendEmittedNames.Add(proc.Name);
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
