@@ -13,6 +13,10 @@ public sealed partial class DosRuntime {
   ];
 
   private void EmitInterleaved8(Assembler asm) {
+    // Only the optimizing native pipeline references these kernels; like the O0149 kernels they
+    // stay out of faithful untrimmed runtime images (the trimmer's probe enables optimizations).
+    if (!this.EnableTargetOptimizations)
+      return;
     var width = Math.Min(16, this.Target.PackedIntegerWidthBytes);
     for (var stride = 2; stride <= 4; ++stride)
       EmitInterleavedInvert(asm, width, stride);
