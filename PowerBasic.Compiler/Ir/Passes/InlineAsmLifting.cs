@@ -29,8 +29,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <c>PUSH</c> and <c>POP</c> work on a stack of the assembly's own (<c>asm.stack</c>, 256 bytes that
 /// wrap, with <c>asm.sp</c>), never the compiled code's, so a block may push and pop as it likes and
 /// a value pushed in one block may be popped in the next; <c>PUSHF</c>/<c>POPF</c> carry the four
-/// modelled flags. Addressing through registers is not modelled: an instruction that needs it is
-/// declined by name, never compiled into something else. The set lifted so far: <c>MOV</c>,
+/// modelled flags. On native flat targets, segment overrides on numeric 16-bit addresses use the
+/// shared conventional-memory model; other register-indirect addressing still declines by name. The set lifted so far: <c>MOV</c>,
 /// <c>ADD</c>, <c>ADC</c>, <c>SUB</c>, <c>SBB</c>, <c>CMP</c>, <c>AND</c>, <c>OR</c>, <c>XOR</c>,
 /// <c>TEST</c>, <c>NOT</c>, <c>NEG</c>, <c>INC</c>, <c>DEC</c>, <c>SHL</c>/<c>SAL</c>, <c>SHR</c>,
 /// <c>SAR</c>, <c>MUL</c>, <c>IMUL</c> (one, two and three operands), <c>MOVZX</c>, <c>MOVSX</c>,
@@ -77,10 +77,10 @@ public static class InlineAsmLifting {
   /// stopped it, when a block holds something not lifted yet; the module is then left as it was for
   /// that function.
   /// </summary>
-  public static bool TryRun(IrModule module, out string? declined) {
+  public static bool TryRun(IrModule module, out string? declined, bool segmentedMemory = false) {
     ArgumentNullException.ThrowIfNull(module);
     declined = null;
-    var registers = new Registers(module);
+    var registers = new Registers(module, segmentedMemory);
     foreach (var function in module.Functions.Where(function => function.HasInlineAsm && !function.IsDeclaration).ToList()) {
       foreach (var node in function.AllInstructions.OfType<IrInlineAsm>().ToList()) {
         var lifter = new BlockLifter(registers, node);
@@ -101,10 +101,13 @@ public static class InlineAsmLifting {
   private const int StackBytes = 256;
 
   /// <summary>The register statics, made on first use.</summary>
-  private sealed class Registers(IrModule module) {
+  private sealed class Registers(IrModule module, bool segmentedMemory) {
     private readonly Dictionary<string, IrGlobalVariable> _cells = [];
 
     public IrModule Module => module;
+    public bool HasSegmentedMemory => segmentedMemory;
+
+    public IrGlobalVariable Segment(Reg register) => this.Cell($"asm.seg{register.Index()}", IrType.I16, 1);
 
     public IrGlobalVariable General(Reg register) => this.Cell($"asm.r{register.WordSlot() & 7}", IrType.I32, 1);
     public IrGlobalVariable Mmx(Reg register) => this.Cell($"asm.mm{register.Index() & 7}", IrType.I8, 8);
@@ -123,6 +126,7 @@ public static class InlineAsmLifting {
   /// <summary>Where an operand lives: a general register (with its width and byte position), a byte vector, or memory.</summary>
   private abstract record Place(int Bytes);
   private sealed record GeneralPlace(IrGlobalVariable Cell, int Bytes, int Shift) : Place(Bytes);
+  private sealed record SegmentPlace(Reg Register, IrGlobalVariable Cell) : Place(2);
   private sealed record VectorPlace(IrValue Base, int Bytes) : Place(Bytes);
   private sealed record MemoryPlace(IrValue Address, int Bytes) : Place(Bytes);
   private sealed record ImmediatePlace(long Value) : Place(0);
@@ -182,6 +186,9 @@ public static class InlineAsmLifting {
     private sealed class NotLiftableException(string message) : Exception(message);
 
     private bool Lift(string mnemonic, IReadOnlyList<TextAssembler.ParsedAsmOperand> operands) {
+      if (operands.Any(operand => operand is TextAssembler.ParsedAsmRegister { Register: var register }
+            && register.IsSegment()) && mnemonic is not ("MOV" or "PUSH" or "POP"))
+        throw new NotLiftableException("segment registers require MOV, PUSH or POP");
       switch (mnemonic) {
         case "NOP" or "EMMS":
           return true;
@@ -410,6 +417,8 @@ public static class InlineAsmLifting {
         => new GeneralPlace(registers.General(r), 2, 0),
       TextAssembler.ParsedAsmRegister { Register: var r } when r.IsDword() && r.Index() is not (4 or 5)
         => new GeneralPlace(registers.General(r), 4, 0),
+      TextAssembler.ParsedAsmRegister { Register: var r } when r.IsSegment() && registers.HasSegmentedMemory
+        => new SegmentPlace(r, registers.Segment(r)),
       TextAssembler.ParsedAsmRegister { Register: var r } when r.IsMmx() => new VectorPlace(registers.Mmx(r), 8),
       TextAssembler.ParsedAsmRegister { Register: var r } when r.IsXmm() => new VectorPlace(registers.Vector(r), 16),
       TextAssembler.ParsedAsmRegister { Register: var r } when r.IsYmm() => new VectorPlace(registers.Vector(r), 32),
@@ -421,6 +430,21 @@ public static class InlineAsmLifting {
     };
 
     private MemoryPlace MemoryOf(Mem memory, int defaultBytes) {
+      if (registers.HasSegmentedMemory && memory.Segment is { } segment && memory.Label is null
+          && !memory.Uses32BitAddressing && memory.Base != Reg.BP) {
+        // The effective address wraps as a word, independently of the segment's paragraph base.
+        IrValue offset = new IrConstantInt(IrType.I16, (short)memory.Displacement);
+        foreach (var register in new[] { memory.Base, memory.Index })
+          if (register is { } addressRegister)
+            offset = this.Add(new IrBinary(IrBinaryOp.Add, offset,
+              this.Read(new GeneralPlace(registers.General(addressRegister), 2, 0), 2)));
+        var address = this.Add(new IrFarPtr(this.Add(new IrLoad(IrType.I16, registers.Segment(segment))), offset));
+        var width = memory.Size switch {
+          OperandSize.Byte => 1, OperandSize.Word => 2, OperandSize.Dword => 4, OperandSize.Qword => 8,
+          _ => defaultBytes,
+        };
+        return new MemoryPlace(address, width);
+      }
       if (memory.Base is not null || memory.Index is not null || memory.Segment is not null || memory.Label is not Label label
           || !this._labels.TryGetValue(label, out var index))
         throw new NotLiftableException("only a BASIC variable, with a constant offset, is lifted as a memory operand");
@@ -448,6 +472,8 @@ public static class InlineAsmLifting {
             whole = this.Add(new IrBinary(IrBinaryOp.LShr, whole, new IrConstantInt(IrType.I32, general.Shift)));
           return bytes == 4 ? whole : this.Add(new IrCast(IrCastOp.Trunc, whole, type));
         }
+        case SegmentPlace segment when bytes == 2:
+          return this.Add(new IrLoad(IrType.I16, segment.Cell));
         case VectorPlace vector:
           return this.Add(new IrLoad(type, vector.Base));
         case MemoryPlace memory:
@@ -473,6 +499,11 @@ public static class InlineAsmLifting {
           this.Add(new IrStore(this.Add(new IrBinary(IrBinaryOp.Or, kept, part)), general.Cell));
           return;
         }
+        case SegmentPlace { Register: not Reg.CS } segment when value.Type == IrType.I16:
+          this.Add(new IrStore(value, segment.Cell));
+          return;
+        case SegmentPlace:
+          throw new NotLiftableException("cannot write CS or a non-word segment value");
         case VectorPlace vector:
           this.Add(new IrStore(value, vector.Base));
           return;
@@ -505,6 +536,9 @@ public static class InlineAsmLifting {
         throw new NotLiftableException("the operand size is not stated");
       if (destination is MemoryPlace memory)
         destination = memory with { Bytes = bytes };
+      if ((source is SegmentPlace || destination is SegmentPlace)
+          && (bytes != 2 || source is ImmediatePlace || source is SegmentPlace && destination is SegmentPlace))
+        throw new NotLiftableException("MOV requires a word register or memory and one segment register");
       var value = this.Read(source, bytes);
       if (op is not { } binary) {
         this.Write(destination, value);

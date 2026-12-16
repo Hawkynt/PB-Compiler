@@ -73,7 +73,8 @@ public sealed class IrBackendModule {
     // x86 inline assembly as IR, for every target that does not assemble x86 text itself: x86-16
     // assembles and emulates it, and the BASIC writer gives the text back as it was
     if (options.Target is not (IrBackendTarget.X86_16 or IrBackendTarget.PowerBasic35)
-        && !InlineAsmLifting.TryRun(module, out var notLifted)) {
+        && !InlineAsmLifting.TryRun(module, out var notLifted,
+          segmentedMemory: options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64 or IrBackendTarget.Mos6502)) {
       declinedBecause = notLifted;
       return null;
     }
