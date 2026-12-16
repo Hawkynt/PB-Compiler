@@ -109,6 +109,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("memopt", RedundantMemory.Run)
     .AddAnalyzed("dse", DeadStoreElim.Run)
     .AddAnalyzedWhen(optimizeForSpeed, "load-store-motion", LoadStoreMotion.Run)
+    .AddAnalyzed("store-sink", StoreSinking.Run)
     .InFunctionPhase(IrMiddleEndPhase.LoopOptimization)
     .AddAnalyzed("interchange", (fn, _) => Conservative(() => LoopInterchange.Run(fn)))
     .AddAnalyzed("licm", Licm.Run)

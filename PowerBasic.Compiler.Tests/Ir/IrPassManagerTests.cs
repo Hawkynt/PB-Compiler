@@ -204,7 +204,7 @@ public sealed class IrPassManagerTests {
       "rangefold", "specnarrow", "conversion-rangefold", "overflow-coalesce", "sroa",
       "aggregate-sroa", "storagenarrow2", "mem2reg2", "storagenarrow-ssa2", "strcow",
       "ownership-elision", "fpsimplify", "reassociate", "fpfast", "eqsat", "verified-arith",
-      "polynomial", "demote", "loopfusion", "ivsimplify", "phicong", "gvn", "memopt", "dse", "load-store-motion",
+      "polynomial", "demote", "loopfusion", "ivsimplify", "phicong", "gvn", "memopt", "dse", "load-store-motion", "store-sink",
       "interchange", "licm", "reciprocal-reuse", "unswitch", "loopversion", "dce",
       "allocsink", "closed-form", "deadloop", "spec-load-hoist", "ifconv", "simplifycfg",
       "tailrec", "console-setters", "switchform",
@@ -236,6 +236,8 @@ public sealed class IrPassManagerTests {
       Assert.That(functionPlan.Single(pass => pass.Name == "gvn").Phase,
         Is.EqualTo(IrMiddleEndPhase.ArithmeticSimplification));
       Assert.That(functionPlan.Single(pass => pass.Name == "dse").Phase,
+        Is.EqualTo(IrMiddleEndPhase.MemoryOptimization));
+      Assert.That(functionPlan.Single(pass => pass.Name == "store-sink").Phase,
         Is.EqualTo(IrMiddleEndPhase.MemoryOptimization));
       Assert.That(functionPlan.Single(pass => pass.Name == "licm").Phase,
         Is.EqualTo(IrMiddleEndPhase.LoopOptimization));

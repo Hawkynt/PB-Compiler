@@ -322,10 +322,12 @@ Per-function (`IrPassManager.Standard()`, run to a verified fixpoint):
 5. **gvn** — dominator-scoped global value numbering (commutative-aware).
 6. **memopt** — intra-block load/store forwarding (sound alias test).
 7. **dse** — intra-block dead-store elimination.
-8. **licm** — hoist loop-invariant, non-trapping computations into the preheader.
-9. **dce** — remove unused side-effect-free instructions.
-10. **ifconv** — if-conversion: collapse a simple diamond into `select`.
-11. **simplifycfg** — trivial-phi elimination, single-predecessor merging, constant/
+8. **store-sink** — defer proven ordinary RAM stores past independent work, merge incoming
+   stores at unconditional joins and sink unobserved frame stores to dominated dedicated loop exits.
+9. **licm** — hoist loop-invariant, non-trapping computations into the preheader.
+10. **dce** — remove unused side-effect-free instructions.
+11. **ifconv** — if-conversion: collapse a simple diamond into `select`.
+12. **simplifycfg** — trivial-phi elimination, single-predecessor merging, constant/
     identical-target branch folding, unreachable-block removal.
 
 Module-level: **inliner** — inline direct calls to non-recursive single-block

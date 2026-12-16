@@ -34,6 +34,7 @@ public sealed class IrPassObservableEquivalenceTests {
     ("gvn", Gvn.Run),
     ("memopt", RedundantMemory.Run),
     ("dse", DeadStoreElim.Run),
+    ("store-sink", StoreSinking.Run),
     ("interchange", LoopInterchange.Run),
     ("licm", Licm.Run),
     ("dce", Dce.Run),
