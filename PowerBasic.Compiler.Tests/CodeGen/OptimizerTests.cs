@@ -3262,21 +3262,31 @@ public sealed class OptimizerTests {
     Assert.That(output, Is.EqualTo("44332211\n"));
   }
 
-  [Test]
-  public void Emit_GivenCpu486ProcAlignment_ThenProcEntryIs16ByteAligned() {
-    var image = Compile("""
-      $CPU 80486
-      DECLARE SUB P
-      P
+  [TestCase(1, false)]
+  [TestCase(2, true)]
+  public void Emit_GivenCpu486ProcAlignment_ThenOnlyHotProcEntryIsAligned(int calls, bool isHot) {
+    var source = "$CPU 80486\nDECLARE SUB P\n" + string.Concat(Enumerable.Repeat("P\n", calls)) + """
       END
       SUB P NOINLINE
         PRINT INP(&H60)
       END SUB
-      """, Dialect.Pb36);
-    // a NOP run (0x90) appears as the alignment pad before the aligned proc
-    var nopRun = 0; var maxRun = 0;
-    foreach (var b in image) { nopRun = b == 0x90 ? nopRun + 1 : 0; maxRun = System.Math.Max(maxRun, nopRun); }
-    Assert.That(maxRun, Is.GreaterThan(0), "an alignment NOP pad should be present");
+      """;
+    var unit = Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", Dialect.Pb36), "TEST.BAS", Dialect.Pb36);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model);
+    _ = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    Assert.That(generator.BackendRoutedNames, Does.Contain("P").IgnoreCase);
+    var entry = generator.DescribeImage().Procedures.Single(p => p.Name.Equals("P", StringComparison.OrdinalIgnoreCase));
+    Assert.That(entry.CodeOffset, Is.GreaterThanOrEqualTo(0));
+    if (isHot) {
+      Assert.That(generator.AlignedBackendFunctionsForTesting, Does.Contain("P").IgnoreCase);
+      Assert.That(entry.CodeOffset % 16, Is.Zero, "hot entry must actually be aligned");
+    } else {
+      Assert.That(generator.AlignedBackendFunctionsForTesting, Is.Empty);
+      Assert.That(generator.CodeAlignmentPaddingForTesting, Is.Zero, "cold entry must not spend padding");
+    }
   }
 
   #endregion

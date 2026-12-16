@@ -123,8 +123,7 @@ public sealed partial class CodeGenerator {
     this._backendSemanticMergesEmitted = true;
 
     foreach (var helper in helpers.Values.OrderBy(entry => entry.Function.Name, StringComparer.Ordinal)) {
-      if (this.Optimize && this.Cpu486)
-        this._asm.AlignCode(16);
+      this.AlignBackendFunction(helper.Function.Name);
       this._asm.MarkLabel(this._asm.Lbl(helper.Function.Name));
       X86ProductionEmitter.EmitFunction(
         this._asm, helper.MachineProduct, helper.ParameterOffsets, helper.ParameterBytes,
