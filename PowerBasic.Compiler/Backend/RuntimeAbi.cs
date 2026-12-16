@@ -768,6 +768,8 @@ internal static class RuntimeAbi {
     ["rt_timer"] = new("rt_timer", [], _callerSaved, Answer: ResultKind.St0),
     ["rt_event_key_peek"] = new("rt_event_key_peek", [], _callerSaved, Result: Reg.AX),
     ["rt_event_key_take"] = new("rt_event_key_take", [], _callerSaved),
+    ["rt_event_key_peek_enhanced"] = new("rt_event_key_peek_enhanced", [], _callerSaved, Result: Reg.AX),
+    ["rt_event_key_take_enhanced"] = new("rt_event_key_take_enhanced", [], _callerSaved),
     ["rt_event_com_ready"] = new("rt_event_com_ready", [new(ArgKind.Word, Reg.AX)], _callerSaved, Result: Reg.AX),
     ["rt_event_uevent_signal"] = new("rt_event_uevent_signal", [], _callerSaved),
     ["rt_event_uevent_take"] = new("rt_event_uevent_take", [], _callerSaved, Result: Reg.AX),

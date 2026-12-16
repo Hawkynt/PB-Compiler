@@ -2110,7 +2110,7 @@ public sealed partial class IrLowering {
         this.RegisterIndexedTrap(this._keyTraps, key);
         break;
       case EventControlStmt { EventKind: "KEY", Index: not null } keyControl:
-        this.ControlIndexedTrap(this._keyTraps ?? this.ModuleIndexedControl("key", 14), keyControl, allowAll: true);
+        this.ControlIndexedTrap(this._keyTraps ?? this.ModuleIndexedControl("key", this.PredefinedKeyTrapCount), keyControl, allowAll: true);
         break;
       case OnEventStmt { EventKind: "COM", Index: not null } com:
         this.RegisterIndexedTrap(this._comTraps, com);

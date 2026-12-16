@@ -33,6 +33,40 @@ public sealed partial class DosRuntime {
   public Label UseFmt { get; private set; } = null!;
   public Label ReadData { get; private set; } = null!;
 
+  private static void EmitEventKeyProcedures(Assembler asm, bool enhanced) {
+    // Only inspect the BIOS queue head; leave unmatched keys for ordinary input.
+    asm.MarkLabel(enhanced ? "rt_event_key_peek_enhanced" : "rt_event_key_peek");
+    var none = asm.DefineLabel();
+    asm.Mov(Reg.AH, (Imm)(enhanced ? 0x11 : 1));
+    asm.Int(0x16);
+    asm.Jz(none);
+    int[] scanCodes = [0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42,
+      0x43, 0x44, 0x48, 0x4B, 0x4D, 0x50, 0x85, 0x86];
+    for (var i = 0; i < (enhanced ? scanCodes.Length : 14); ++i) {
+      var next = asm.DefineLabel();
+      asm.Cmp(Reg.AX, scanCodes[i] << 8);
+      if (enhanced && i is >= 10 and <= 13) {
+        var match = asm.DefineLabel();
+        asm.Je(match);
+        asm.Cmp(Reg.AX, (scanCodes[i] << 8) | 0xE0);
+        asm.Jne(next);
+        asm.MarkLabel(match);
+      } else
+        asm.Jne(next);
+      asm.Mov(Reg.AX, i + 1);
+      asm.Ret();
+      asm.MarkLabel(next);
+    }
+    asm.MarkLabel(none);
+    asm.Xor(Reg.AX, Reg.AX);
+    asm.Ret();
+
+    asm.MarkLabel(enhanced ? "rt_event_key_take_enhanced" : "rt_event_key_take");
+    asm.Mov(Reg.AH, (Imm)(enhanced ? 0x10 : 0));
+    asm.Int(0x16);
+    asm.Ret();
+  }
+
   private void EmitMiscProcedures(Assembler asm) {
     this.InKey = asm.MarkLabel("rt_inkey");
     {
@@ -70,32 +104,8 @@ public sealed partial class DosRuntime {
       asm.Ret();
     }
 
-    // Only the BIOS queue head is examined; leave unmatched and disabled keys for INKEY$.
-    asm.MarkLabel("rt_event_key_peek");
-    {
-      var none = asm.DefineLabel();
-      asm.Mov(Reg.AH, (Imm)1);
-      asm.Int(0x16);
-      asm.Jz(none);
-      int[] scanCodes = [0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44,
-        0x48, 0x4B, 0x4D, 0x50];
-      for (var i = 0; i < scanCodes.Length; ++i) {
-        var next = asm.DefineLabel();
-        asm.Cmp(Reg.AX, scanCodes[i] << 8);
-        asm.Jne(next);
-        asm.Mov(Reg.AX, i + 1);
-        asm.Ret();
-        asm.MarkLabel(next);
-      }
-      asm.MarkLabel(none);
-      asm.Xor(Reg.AX, Reg.AX);
-      asm.Ret();
-    }
-
-    asm.MarkLabel("rt_event_key_take");
-    asm.Xor(Reg.AH, Reg.AH);
-    asm.Int(0x16);
-    asm.Ret();
+    EmitEventKeyProcedures(asm, enhanced: false);
+    EmitEventKeyProcedures(asm, enhanced: true);
 
     // The status service leaves the byte in the receive buffer; timeout is not a ready event.
     asm.MarkLabel("rt_event_com_ready");

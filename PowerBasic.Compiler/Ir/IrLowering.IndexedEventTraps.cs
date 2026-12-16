@@ -15,7 +15,7 @@ public sealed partial class IrLowering {
   private IndexedEventTraps? _strigTraps;
 
   private void SetupIndexedEventTraps(IReadOnlyList<OnEventStmt> registrations) {
-    this._keyTraps = this.NewIndexedEventTraps(registrations, "KEY", 14, false);
+    this._keyTraps = this.NewIndexedEventTraps(registrations, "KEY", this.PredefinedKeyTrapCount, false);
     this._comTraps = this.NewIndexedEventTraps(registrations, "COM", 2, true);
     this._userTraps = this.NewIndexedEventTraps(registrations, "UEVENT", 1, false, implicitIndex: true);
     this._penTraps = this.NewIndexedEventTraps(registrations, "PEN", 1, true, implicitIndex: true);
@@ -62,6 +62,8 @@ public sealed partial class IrLowering {
       this.RaiseWhen(this._b.Or(odd, outside), 5, "strig.index");
       return this._b.Add(this._b.Binary(IrBinaryOp.LShr, key, IrBuilder.ConstI32(1)), IrBuilder.ConstI32(1));
     }
+    if (traps.Kind == "key" && this.UsesEnhancedKeyTraps)
+      return this.EnhancedKeyEventIndex(key, allowAll);
     IrValue bad = this._b.Cmp(IrCmpPred.Ugt, key, IrBuilder.ConstI32(traps.Count));
     if (!allowAll)
       bad = this._b.Or(bad, this._b.Cmp(IrCmpPred.Eq, key, IrBuilder.ConstI32(0)));
