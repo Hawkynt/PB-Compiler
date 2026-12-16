@@ -1,0 +1,119 @@
+using PowerBasic.Compiler.Hir;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax.Ast;
+
+namespace PowerBasic.Compiler.Ir;
+
+public sealed partial class IrLowering {
+
+  private const int _TIMER_OFF = 0, _TIMER_ON = 1, _TIMER_STOP = 2;
+  private const double _SECONDS_PER_DAY = 86400;
+  private readonly Dictionary<string, int> _timerTargets = new(StringComparer.OrdinalIgnoreCase);
+  private IrValue? _timerTarget;
+  private IrValue? _timerMode;
+  private IrValue? _timerDepth;
+  private IrValue? _timerInterval;
+  private IrValue? _timerStart;
+
+  private void SetupEventTraps(IReadOnlyList<HirStatement> body) {
+    foreach (var registration in AstWalker.DescendantNodes(body.Select(s => s.BoundSource).ToArray())
+        .OfType<OnEventStmt>())
+      if (registration.EventKind == "TIMER" && registration.Index is not null)
+        this._timerTargets.TryAdd(registration.Target, this._timerTargets.Count + 1);
+    if (this._timerTargets.Count == 0)
+      return;
+
+    this._timerTarget = this.NewTimerSlot(IrType.I32, "timer.target", IrBuilder.ConstI32(0));
+    this._timerMode = this.NewTimerSlot(IrType.I32, "timer.mode", IrBuilder.ConstI32(_TIMER_OFF));
+    this._timerDepth = this.NewTimerSlot(IrType.I32, "timer.depth", IrBuilder.ConstI32(0));
+    this._timerInterval = this.NewTimerSlot(IrType.F64, "timer.interval", IrBuilder.ConstFloat(IrType.F64, 0));
+    this._timerStart = this.NewTimerSlot(IrType.F64, "timer.start", IrBuilder.ConstFloat(IrType.F64, 0));
+  }
+
+  private IrValue NewTimerSlot(IrType type, string name, IrValue initial) {
+    var slot = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(type) { Name = name });
+    this._b.Store(initial, slot);
+    return slot;
+  }
+
+  private IrValue ReadEventClock() => this._b.Call(IrType.F64, this.RuntimeFn("rt_timer", IrType.F64));
+
+  private void RegisterTimer(OnEventStmt registration) {
+    if (registration.Index is not { } index || this._timerTarget is null)
+      return;
+    var interval = this.Coerce(this.LowerExpr(index), this._model.TypeOf(index), PbType.Double);
+    var positive = this._b.Cmp(IrCmpPred.Fogt, interval, IrBuilder.ConstFloat(IrType.F64, 0));
+    var belowDay = this._b.Cmp(IrCmpPred.Folt, interval, IrBuilder.ConstFloat(IrType.F64, _SECONDS_PER_DAY));
+    this.RaiseWhen(this._b.Xor(this._b.And(positive, belowDay), IrBuilder.ConstBool(true)), 5, "timer.interval");
+    this._b.Store(interval, this._timerInterval!);
+    this._b.Store(IrBuilder.ConstI32(this._timerTargets[registration.Target]), this._timerTarget);
+    this._b.Store(this.ReadEventClock(), this._timerStart!);
+  }
+
+  private void ControlTimer(EventControlStmt control) {
+    if (this._timerMode is null)
+      return;
+    var mode = control.Mode switch {
+      "ON" => _TIMER_ON,
+      "OFF" => _TIMER_OFF,
+      "STOP" => _TIMER_STOP,
+      _ => -1,
+    };
+    if (mode < 0)
+      return;
+    if (mode != _TIMER_OFF) {
+      var restart = this.NewBlock("timer.restart");
+      var next = this.NewBlock("timer.control");
+      this._b.CondBr(this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I32, this._timerMode),
+        IrBuilder.ConstI32(_TIMER_OFF)), restart, next);
+      this._b.Position(restart);
+      this._b.Store(this.ReadEventClock(), this._timerStart!);
+      this._b.Br(next);
+      this._b.Position(next);
+    }
+    this._b.Store(IrBuilder.ConstI32(mode), this._timerMode);
+  }
+
+  // The return depth identifies the event's own GOSUB even while its handler calls ordinary subroutines.
+  private void ReleaseEventTrap(IrValue sp) {
+    if (this._timerDepth is null)
+      return;
+    var depth = this._b.Load(IrType.I32, this._timerDepth);
+    this._b.Store(this._b.Select(this._b.Cmp(IrCmpPred.Eq, depth, sp), IrBuilder.ConstI32(0), depth),
+      this._timerDepth);
+  }
+
+  private void PollEventTraps() {
+    if (this._timerTarget is null)
+      return;
+
+    var check = this.NewBlock("timer.check");
+    var dispatch = this.NewBlock("timer.dispatch");
+    var next = this.NewBlock("timer.next");
+    var target = this._b.Load(IrType.I32, this._timerTarget);
+    var armed = this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I32, this._timerMode!), IrBuilder.ConstI32(_TIMER_ON));
+    var registered = this._b.Cmp(IrCmpPred.Ne, target, IrBuilder.ConstI32(0));
+    var idle = this._b.Cmp(IrCmpPred.Eq, this._b.Load(IrType.I32, this._timerDepth!), IrBuilder.ConstI32(0));
+    this._b.CondBr(this._b.And(this._b.And(armed, registered), idle), check, next);
+
+    this._b.Position(check);
+    var now = this.ReadEventClock();
+    var elapsed = this._b.Binary(IrBinaryOp.FSub, now, this._b.Load(IrType.F64, this._timerStart!));
+    var wrapped = this._b.Cmp(IrCmpPred.Folt, elapsed, IrBuilder.ConstFloat(IrType.F64, 0));
+    elapsed = this._b.Binary(IrBinaryOp.FAdd, elapsed,
+      this._b.Select(wrapped, IrBuilder.ConstFloat(IrType.F64, _SECONDS_PER_DAY), IrBuilder.ConstFloat(IrType.F64, 0)));
+    this._b.CondBr(this._b.Cmp(IrCmpPred.Foge, elapsed, this._b.Load(IrType.F64, this._timerInterval!)), dispatch, next);
+
+    this._b.Position(dispatch);
+    this._b.Store(now, this._timerStart!);
+    var sp = this._b.Load(IrType.I32, this._gosubSp!);
+    this.RaiseWhen(this._b.Cmp(IrCmpPred.Sge, sp, IrBuilder.ConstI32(GosubStackDepth)), 28, "timer.stack");
+    this._b.Store(this._b.Add(sp, IrBuilder.ConstI32(1)), this._timerDepth!);
+    var id = ++this._gosubSeq;
+    var selection = this._b.Switch(target, next);
+    foreach (var (label, value) in this._timerTargets)
+      selection.AddCase(value, this.GosubArm(label, this._labels[label], id));
+    this._gosubConts.Add((id, next));
+    this._b.Position(next);
+  }
+}
