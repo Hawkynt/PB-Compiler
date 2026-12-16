@@ -1,0 +1,5 @@
+# O0098: the sparse SELECT must match the genuine output with the optimizer off
+# and optimizing for speed. BASICA and GW-BASIC have no SELECT CASE; QuickBASIC,
+# QBasic and PDS run the line-numbered copies in their own battery directories.
+modes: off speed
+batteries: pb21 pb30 tb10 tb11
