@@ -45,7 +45,9 @@ public sealed partial class CodeGenerator {
   private Backend.SelectionTarget SelectionTarget => new(
     Optimize: this.Optimize,
     OptimizeSpeed: this.OptimizeSpeed, OptimizeSize: this.OptimizeSize,
-    Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel, HardwareX87: this._asm.X87Sink is null);
+    Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel, HardwareX87: this._asm.X87Sink is null) {
+    IndependentWordCells = this.Optimize && this.OptimizeSpeed ? this.IndependentWordCells() : null
+  };
 
   /// <summary>The module body compiled by the x86-16 back end, when the whole of it selects and allocates.</summary>
   private IrMachineFunction? _backendMain;
@@ -1060,23 +1062,45 @@ public sealed partial class CodeGenerator {
   /// <summary>A stand-in for probe mode: only its NULLNESS is ever read there.</summary>
   private static readonly Asm.Mem _ProbeCell = Asm.Mem.Word(0);
 
+  private VariableSymbol? ResolveModuleVariable(string sourceName) {
+    if (model.ModuleVariables.TryGetValue(sourceName, out var exact))
+      return exact;
+    // The IR can use the unsuffixed spelling; only a unique match is addressable.
+    var matches = model.ModuleVariables.Values
+      .Where(symbol => symbol.Name.Equals(sourceName, System.StringComparison.OrdinalIgnoreCase))
+      .Take(2)
+      .ToList();
+    return matches.Count == 1 ? matches[0] : null;
+  }
+
+  private IReadOnlyDictionary<string, int>? _independentWordCells;
+
+  /// <summary>Ordinary scalar globals receive distinct data-area slots, emitted by symbol identity.
+  /// Resolve both canonical and unsuffixed IR names exactly as emission does. Runtime variables and
+  /// special storage do not share that layout guarantee.</summary>
+  private IReadOnlyDictionary<string, int> IndependentWordCells() {
+    if (this._independentWordCells is not null)
+      return this._independentWordCells;
+    var identities = new Dictionary<VariableSymbol, int>(ReferenceEqualityComparer.Instance);
+    var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    foreach (var name in model.ModuleVariables.Keys.Concat(model.ModuleVariables.Values.Select(s => s.Name))) {
+      if (this.ResolveModuleVariable(name) is not { Storage: VariableStorage.Global,
+          Type: ScalarType { ByteSize: 2 }, ArrayClass: ArrayClass.Default } symbol
+          || PowerBasic.Compiler.Runtime.DosRuntime.InternalVariableLabel(symbol.Name) is not null
+          || model.ResourceData.ContainsKey(symbol))
+        continue;
+      if (!identities.TryGetValue(symbol, out var identity))
+        identities.Add(symbol, identity = identities.Count);
+      result["g." + name] = identity;
+    }
+    return this._independentWordCells = result;
+  }
+
   private Asm.Mem? ResolveDataCell(string name, bool materialize) {
     if (this.ResolveImportedCell(name, materialize) is { } imported)
       return imported;
-    if (name.StartsWith("g.", System.StringComparison.Ordinal)) {
-      var sourceName = name[2..];
-      if (model.ModuleVariables.TryGetValue(sourceName, out var exact))
-        return this.TryDirectCell(exact);
-      // IR globals use the source spelling without its type suffix for readability, while the
-      // binder's module table is keyed by the canonical suffixed spelling (total%, total&, ...).
-      // Resolve that spelling only when it identifies one symbol; two differently typed globals
-      // with the same base name are ambiguous and must remain unroutable rather than aliasing.
-      var matches = model.ModuleVariables.Values
-        .Where(symbol => symbol.Name.Equals(sourceName, System.StringComparison.OrdinalIgnoreCase))
-        .Take(2)
-        .ToList();
-      return matches.Count == 1 ? this.TryDirectCell(matches[0]) : null;
-    }
+    if (name.StartsWith("g.", System.StringComparison.Ordinal))
+      return this.ResolveModuleVariable(name[2..]) is { } symbol ? this.TryDirectCell(symbol) : null;
     if (name.StartsWith("static.", System.StringComparison.Ordinal)) {
       VariableSymbol? match = null;
       foreach (var procedure in model.ProcedureList)
