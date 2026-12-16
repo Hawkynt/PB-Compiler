@@ -37,6 +37,7 @@ internal static class StatementSurface {
   /// tokenizing a line, and the compilers that followed answer it "Invalid character", the
   /// expansion having lived in the editor rather than in BC.
   /// </param>
+  /// <param name="ExcludeQBasic">The compiled Microsoft lineage supports this form, but QBasic does not.</param>
   /// <param name="OwnExtension">
   /// This compiler's own directive rather than any vintage dialect's, so no oracle is asked about
   /// it. <c>$COMPAT</c> is the case: the decompiler writes it so a cross-family program recompiles
@@ -51,7 +52,8 @@ internal static class StatementSurface {
     Dialect? MinMicrosoft = Dialect.Basica,
     string Preamble = "",
     bool OwnExtension = false,
-    Dialect? MaxMicrosoft = null);
+    Dialect? MaxMicrosoft = null,
+    bool ExcludeQBasic = false);
 
   /// <summary>A form only Turbo Basic / PowerBASIC ever had.</summary>
   private static readonly Dialect? _noMicrosoft = null;
@@ -440,8 +442,10 @@ internal static class StatementSurface {
     new("com.on", "COM(1) ON"),
     new("pen.on", "PEN ON"),
     new("strig.on", "STRIG(0) ON"),
-    // Historical version floors are not established; keep the parser surface permissive.
-    new("uevent.on", "ON UEVENT GOSUB Handler\nUEVENT ON\nGOTO Past\nHandler:\nRETURN\nPast:"),
+    // Microsoft KB Q33488: introduced in QB 4.00b; original QBasic help excludes UEVENT.
+    // The precise Borland version floor remains unverified.
+    new("uevent.on", "ON UEVENT GOSUB Handler\nUEVENT ON\nGOTO Past\nHandler:\nRETURN\nPast:",
+      MinMicrosoft: Dialect.Qb40, ExcludeQBasic: true),
     new("reg", "REG 1, 0", Dialect.Pb30, _noMicrosoft),
     // PB 3.5 additions: DOS-handle I/O and truncation
     new("stdout", "STDOUT \"text\"", Dialect.Pb35, _noMicrosoft),
@@ -926,6 +930,8 @@ internal static class StatementSurface {
   /// <summary>Whether <paramref name="dialect"/> should accept <paramref name="form"/> at all.</summary>
   internal static bool ShouldAccept(Form form, Dialect dialect) {
     var microsoft = dialect.Family() == DialectFamily.Microsoft;
+    if (form.ExcludeQBasic && dialect == Dialect.Qbasic)
+      return false;
     var min = microsoft ? form.MinMicrosoft : form.MinBorland;
     if (min is not { } floor || dialect < floor)
       return false;
