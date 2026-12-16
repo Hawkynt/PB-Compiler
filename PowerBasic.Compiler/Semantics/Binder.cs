@@ -3868,7 +3868,7 @@ public sealed class Binder {
       case MemberExpr m: {
         // QB-style dotted variable names: when the chain root is not a UDT-typed
         // variable, the whole dotted chain is one flat variable name (Max.X)
-        if (this.TryBindDottedVariable(m, scope) is { } flatType)
+        if (m.PatternUnionName == null && this.TryBindDottedVariable(m, scope) is { } flatType)
           return flatType;
 
         var targetType = this.BindExpression(m.Target, scope);
