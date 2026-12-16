@@ -96,6 +96,13 @@ public sealed class SemanticModel {
   /// <summary>pb36 nullable types (<c>T?</c>): maps a synthesized nullable UDT's name to its underlying value type. A UDT in this set carries a <c>Value</c> field and a <c>HasValue</c> presence flag.</summary>
   public Dictionary<string, PbType> NullableUnderlying { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+  /// <summary>Payload types of the compiler-synthesized Outcome UDTs.</summary>
+  public Dictionary<string, PbType> OutcomeUnderlying { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+  /// <summary>Bound materialization and early-return guard, evaluated at the propagation expression's use site.</summary>
+  public Dictionary<OutcomePropagationExpr, (Statement Materialize, Expression Error, AssignStmt SetError, Expression Value)> OutcomePropagations { get; }
+    = new(ReferenceEqualityComparer.Instance);
+
   /// <summary>
   /// First (primary) SUB/FUNCTION of each name - kept for "does a proc named X exist /
   /// is it a function" lookups. With PB 3.6 overloading a name may have several

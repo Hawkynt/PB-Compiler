@@ -416,7 +416,7 @@ public sealed partial class IrLowering {
 
   private void LowerProcedure(HirFunction hirFunction, IrFunction fn) {
     var proc = hirFunction.Procedure!;
-    this._resultVar = proc.IsFunction ? proc.Variables.GetValueOrDefault(proc.Name) : null;
+    this._resultVar = proc.IsFunction && !proc.HasSretParam ? proc.Variables.GetValueOrDefault(proc.Name) : null;
     // The module body's $ERROR directives reach here and nowhere else - a procedure gets its own
     // IrLowering, so without this seeding every trap the program armed was silently absent from every
     // procedure. A directive INSIDE the body still toggles it from here as the statements go by.
@@ -2770,6 +2770,9 @@ public sealed partial class IrLowering {
     } else if (m.Target is PtrDerefExpr deref && this._model.TypeOf(deref) is UdtType derefUdt) {   // @q.Field - the record the pointer names
       basePtr = this.DerefAddress(deref);
       udt = derefUdt;
+    } else if (m.Target is OutcomePropagationExpr propagated && this._model.TypeOf(propagated) is UdtType propagatedUdt) {
+      basePtr = this.UdtAddress(propagated);
+      udt = propagatedUdt;
     } else if (m.Target is MemberExpr nested && this._model.TypeOf(nested) is UdtType nestedUdt) {
       // a.b.c - a record inside a record. The inner member's ADDRESS is the outer one's base, which
       // is the same recursion the field offsets already describe; declining it cost 14 module bodies
@@ -2871,6 +2874,10 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private IrValue PointerValue(Expression e) {
+    if (e is OutcomePropagationExpr propagation) {
+      var (address, _) = this.MemberLValue((MemberExpr)this.LowerOutcomePropagation(propagation));
+      return this._b.Load(IrType.Ptr, address);
+    }
     if (e is ByValArgExpr byVal)
       return this.PointerValue(byVal.Value);
     if (e is CallOrIndexExpr call && this._model.IntrinsicBindings.TryGetValue(call, out var intrinsic)
@@ -3629,6 +3636,8 @@ public sealed partial class IrLowering {
 
   /// <summary>Lowers a string-typed expression to a runtime string handle (an opaque pointer).</summary>
   private IrValue LowerStringExpr(Expression expr) {
+    if (expr is OutcomePropagationExpr propagation)
+      return this.LowerStringExpr(this.LowerOutcomePropagation(propagation));
     if (this._module is null)
       throw new IrLoweringException("strings require whole-module lowering");
     // A bind-time rewrite is lowered through its DESUGARED form, which is where the meaning is. An
@@ -3929,7 +3938,15 @@ public sealed partial class IrLowering {
     this._b.CondBr(new IrConstantInt(IrType.I1, 0), dispatch, body);
     this._b.Position(body);
 
-    this.LowerStatements(stmt.Body);
+    void CleanupOnOutcomeReturn() {
+      if (stmt.Finally is { } finallyBody)
+        this.LowerStatements(finallyBody);
+    }
+
+    this.LowerOutcomeProtectedBody(stmt.Body, () => {
+      Restore();
+      CleanupOnOutcomeReturn();
+    });
     if (!this.Terminated) {
       Restore();
       if (pending is not null)
@@ -3941,7 +3958,7 @@ public sealed partial class IrLowering {
     this._b.Position(dispatch);
     Restore();
     if (stmt.Catch is { } caught) {
-      this.LowerStatements(caught);
+      this.LowerOutcomeProtectedBody(caught, CleanupOnOutcomeReturn);
       if (!this.Terminated)
         this._b.Br(cleanup);
     } else {
@@ -5631,7 +5648,49 @@ public sealed partial class IrLowering {
     return comparison;
   }
 
+  // Keep the materialization and early-return branch at the expression's evaluation site,
+  // rather than hoisting them before a possibly untaken IF arm or loop condition.
+  private Expression LowerOutcomePropagation(OutcomePropagationExpr propagation) {
+    var (materialize, error, setError, value) = this._model.OutcomePropagations[propagation];
+    this.LowerStatement(materialize);
+    var failed = this.NewBlock("outcome.failed");
+    var succeeded = this.NewBlock("outcome.succeeded");
+    this._b.CondBr(this.LowerCondition(error), failed, succeeded);
+    this._b.Position(failed);
+    this.LowerStatement(setError);
+    this.ReturnFromOutcome();
+    this._b.Position(succeeded);
+    return value;
+  }
+
+  private readonly Stack<Action> _outcomeExitCleanups = new();
+
+  private void ReturnFromOutcome() {
+    if (!this._outcomeExitCleanups.TryPop(out var cleanup)) {
+      this.ReturnFromFunction();
+      return;
+    }
+    try {
+      cleanup();
+      if (!this.Terminated)
+        this.ReturnFromOutcome();
+    } finally {
+      this._outcomeExitCleanups.Push(cleanup);
+    }
+  }
+
+  private void LowerOutcomeProtectedBody(IReadOnlyList<Statement> body, Action cleanup) {
+    this._outcomeExitCleanups.Push(cleanup);
+    try {
+      this.LowerStatements(body);
+    } finally {
+      this._outcomeExitCleanups.Pop();
+    }
+  }
+
   private IrValue LowerExpr(Expression expr) {
+    if (expr is OutcomePropagationExpr propagation)
+      return this.LowerExpr(this.LowerOutcomePropagation(propagation));
     // A bind-time rewrite or a compile-time resolution is answered first, exactly as the direct
     // emitter's expression entry answers them: an interpolated string is the concatenation it was
     // bound as, and an ENUM member is the integer the binder worked out. Neither has a NameExpr the
@@ -6877,6 +6936,8 @@ public sealed partial class IrLowering {
   /// assignment, comparison, passing it by reference - is an operation on its address.
   /// </summary>
   private IrValue UdtAddress(Expression e) {
+    if (e is OutcomePropagationExpr propagation)
+      return this.UdtAddress(this.LowerOutcomePropagation(propagation));
     if (e is NameExpr && this._model.VariableBindings.TryGetValue(e, out var sym) && sym.Type is UdtType)
       return this.SlotFor(sym);
     // an ARRAY ELEMENT of record type is storage in exactly the same way, one stride along

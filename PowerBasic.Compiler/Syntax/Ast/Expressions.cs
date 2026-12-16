@@ -66,6 +66,9 @@ public sealed record CoalesceExpr(SourcePosition Position, Expression Value, Exp
 /// </summary>
 public sealed record NullConditionalExpr(SourcePosition Position, Expression Target, string? Member, Expression? Index) : Expression(Position);
 
+/// <summary>PB 3.6 postfix result propagation: unwrap success or return the error from the function.</summary>
+public sealed record OutcomePropagationExpr(SourcePosition Position, Expression Operand) : Expression(Position);
+
 public enum BinaryOp {
   Add, Subtract, Multiply, Divide, IntegerDivide, Modulo, Power,
   Equal, NotEqual, Less, Greater, LessEqual, GreaterEqual,
