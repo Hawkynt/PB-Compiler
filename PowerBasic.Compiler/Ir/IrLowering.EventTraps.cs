@@ -18,6 +18,9 @@ public sealed partial class IrLowering {
   private IrValue? _timerInterval;
   private IrValue? _timerStart;
   private bool _eventPolling = true;
+  private IrBasicBlock? _sharedEventPoll;
+  private IrValue? _pollResumeStack;
+  private readonly List<IrBasicBlock> _pollContinuations = [];
 
   private bool CancelsEventTrap(OnEventStmt registration)
     => registration.Target == "0" && this._model.EffectiveDialect.Family() == DialectFamily.Microsoft;
@@ -119,6 +122,44 @@ public sealed partial class IrLowering {
       return;
     if (!this._isModuleEventDispatcher && this._moduleEventDispatcher is { } dispatcher)
       this._b.Call(IrType.Void, dispatcher, IrBuilder.ConstInt(IrType.I16, 1));
+    if (this._timerTarget is null && this._keyTraps is null && this._comTraps is null
+        && this._userTraps is null && this._penTraps is null && this._strigTraps is null)
+      return;
+
+    // Each event handler occupies a deeper GOSUB level than its interrupted poll.
+    // The continuation at the previous depth therefore survives nested polling without
+    // using another BASIC GOSUB stack entry.
+    this._sharedEventPoll ??= this.NewBlock("event.poll.shared");
+    this._pollResumeStack ??= this._entry.InsertAt(this._entryAllocaCount++,
+      new IrAlloca(IrType.I32) { Count = GosubStackDepth + 1, Name = "event.poll.resume" });
+    var depth = this._b.Load(IrType.I32, this._gosubSp!);
+    this.RaiseWhen(this._b.Cmp(IrCmpPred.Ugt, depth, IrBuilder.ConstI32(GosubStackDepth)), 28, "event.poll.depth");
+    var continuation = this.NewBlock("event.poll.cont");
+    this._pollContinuations.Add(continuation);
+    this._b.Store(IrBuilder.ConstI32(this._pollContinuations.Count),
+      this._b.Gep(this._pollResumeStack, depth, IrType.I32));
+    this._b.Br(this._sharedEventPoll);
+    this._b.Position(continuation);
+  }
+
+  private void FinishEventPolling() {
+    if (this._sharedEventPoll is not { } poll)
+      return;
+    var saved = this._b.Block!;
+    this._b.Position(poll);
+    this.EmitEventPoll();
+    var depth = this._b.Load(IrType.I32, this._gosubSp!);
+    var resume = this._b.Load(IrType.I32, this._b.Gep(this._pollResumeStack!, depth, IrType.I32));
+    var invalid = this.NewBlock("event.poll.invalid");
+    var dispatch = this._b.Switch(resume, invalid);
+    for (var i = 0; i < this._pollContinuations.Count; ++i)
+      dispatch.AddCase(i + 1, this._pollContinuations[i]);
+    this._b.Position(invalid);
+    this._b.Unreachable();
+    this._b.Position(saved);
+  }
+
+  private void EmitEventPoll() {
     this.PollKeyTraps();
     this.PollComTraps();
     this.PollUserTraps();

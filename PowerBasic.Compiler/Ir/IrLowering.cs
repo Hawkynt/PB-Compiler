@@ -503,6 +503,7 @@ public sealed partial class IrLowering {
     this.LowerChainCommonLoad();
 
     this.LowerHirStatements(body);
+    this.FinishEventPolling();
 
     if (this._gosubSwitch is not null)              // wire each GOSUB's continuation into the shared dispatch
       foreach (var (id, cont) in this._gosubConts)
