@@ -28,4 +28,7 @@ public sealed partial class CodeGenerator {
 
   /// <summary>Results of the last successful scenario-weighted link, or null when not performed.</summary>
   public ScenarioLayoutReport? LastScenarioLayout { get; private set; }
+
+  /// <summary>Staleness report from the most recent profile-aware link.</summary>
+  public ProfileMatchReport? PostLinkProfileMatchReport { get; private set; }
 }

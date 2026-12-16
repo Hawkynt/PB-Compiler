@@ -212,6 +212,7 @@ public sealed partial class CodeGenerator {
       this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length);
 
     var linker = new Linker { PostLinkPageModel = this.PostLinkPageModel };
+    this.PostLinkProfileMatchReport = null;
     if (this.Optimize)
       linker.UseFunctionClustering(this.FunctionClusteringProfile ?? this._backendModule?.Profile);
     if (this.LayoutScenarios is { } scenarios)
@@ -230,6 +231,7 @@ public sealed partial class CodeGenerator {
 
     try {
       var linked = linker.Link(main);
+      this.PostLinkProfileMatchReport = linker.ProfileMatchReport;
       if (linked.Code.Length + linked.Data.Length > 0x10000) {
         this.Errors.Add(new(default, $"linked image is {linked.Code.Length + linked.Data.Length} bytes - the single-segment model allows at most 64 KiB"));
         return [];

@@ -1,5 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
-
+using PowerBasic.Compiler.Ir.Profiling;
 namespace PowerBasic.Compiler.Emit;
 
 /// <summary>One linked artifact ready for the MZ writer.</summary>
@@ -11,6 +11,8 @@ public sealed record LinkedImage(byte[] Code, byte[] Data, uint BssSize, IReadOn
   public IReadOnlyList<PostLinkFallThroughStatistics> WeightedFallThrough { get; init; } = [];
   /// <summary>Per-workload page counts when O0403 is enabled.</summary>
   public ScenarioLayoutReport? ScenarioLayout { get; init; }
+
+  internal IReadOnlyDictionary<string, string>? ProfileStructure { get; init; }
 }
 
 /// <summary>Raised when symbol resolution fails or signatures mismatch.</summary>
@@ -37,6 +39,9 @@ public sealed class Linker {
 
   /// <summary>Optional page geometry for O0374; null retains ordinary DOS code layout.</summary>
   public PostLinkPageModel? PostLinkPageModel { get; set; }
+
+  /// <summary>Staleness report for the last cross-build profile ingestion, if any.</summary>
+  public ProfileMatchReport? ProfileMatchReport { get; private set; }
 
   public void AddUnit(PbuFile unit) => this._mandatoryUnits.Add(unit);
   public void AddLibrary(PblFile library) => this._libraries.Add(library);
@@ -151,7 +156,15 @@ public sealed class Linker {
     // rebuild the export indices afterwards because their PbuFile/PbuExport objects have changed.
     var weightedFallThrough = new List<PostLinkFallThroughStatistics>();
     // Only O0389 consumes measured cross-procedure call edges; the O0276 family sees local CFG edges.
-    var localProfile = this._postLinkProfile?.WithLocalEdgesOnly();
+    // O0404 first drops observations whose procedure no longer matches the profiled build.
+    var profileStructure = PostLinkProfileMatcher.CaptureStructure(participating);
+    this.ProfileMatchReport = null;
+    var matchedProfile = this._postLinkProfile;
+    if (matchedProfile is { Structure: not null }) {
+      matchedProfile = PostLinkProfileMatcher.Match(matchedProfile, participating, profileStructure, out var report);
+      this.ProfileMatchReport = report;
+    }
+    var localProfile = matchedProfile?.WithLocalEdgesOnly();
     var profileSuccessors = new Dictionary<(PbuFile Unit, PostLinkBlockId Block), IReadOnlyList<int>>();
     ScenarioLayoutReport? scenarioReport = null;
     if (this._scenarioLayoutProfile is { } scenarios) {
@@ -173,7 +186,7 @@ public sealed class Linker {
             placed = PostLinkLayoutRewriter.RewriteProfiled(placed, profile, layouts, allowSplit);
             placed = PostLinkLayoutRewriter.RewriteFunctions(placed, profile);
             // O0389 chains measured intra-unit direct calls into cross-procedure hot traces.
-            placed = CrossFunctionHotTraceLayout.Rewrite(placed, this._postLinkProfile!, planLocal: false);
+            placed = CrossFunctionHotTraceLayout.Rewrite(placed, matchedProfile!, planLocal: false);
             // O0386 then interleaves hot caller/callee paths inside contiguous procedure runs.
             placed = PostLinkLayoutRewriter.RewriteCallPaths(placed, profile);
             // O0387 places observed return continuations after their callee exits.
@@ -359,6 +372,7 @@ public sealed class Linker {
       Fragments = fragments,
       WeightedFallThrough = weightedFallThrough.AsReadOnly(),
       ScenarioLayout = scenarioReport,
+      ProfileStructure = profileStructure,
     };
   }
 

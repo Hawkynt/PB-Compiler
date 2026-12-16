@@ -44,7 +44,7 @@ public enum PostLinkPhase {
 /// </summary>
 public sealed class PostLinkProfile {
 
-  private readonly Dictionary<PostLinkBlockId, ulong> _blocks = [];
+  private Dictionary<PostLinkBlockId, ulong> _blocks = [];
   private Dictionary<PostLinkEdgeId, ulong> _edges = [];
 
   /// <summary>
@@ -77,8 +77,8 @@ public sealed class PostLinkProfile {
     this._phases.Add(name, new(name, weight, membership));
   }
 
-  private readonly Dictionary<PostLinkBlockId, ulong> _startupBlocks = [];
-  private readonly Dictionary<PostLinkBlockId, ulong> _steadyStateBlocks = [];
+  private Dictionary<PostLinkBlockId, ulong> _startupBlocks = [];
+  private Dictionary<PostLinkBlockId, ulong> _steadyStateBlocks = [];
   private readonly Dictionary<(PostLinkFunctionId, PostLinkFunctionId), ulong> _temporalAffinity = [];
   private readonly Dictionary<(PostLinkFunctionId, PostLinkFunctionId), ulong> _callAffinity = [];
   private readonly Dictionary<PostLinkEdgeId, ulong> _calls = [];
@@ -104,6 +104,27 @@ public sealed class PostLinkProfile {
       field = value;
     }
   } = 65536;
+
+  private IReadOnlyDictionary<string, string>? _structure;
+
+  internal IReadOnlyDictionary<string, string>? Structure { get => this._structure; init => this._structure = value; }
+
+  /// <summary>
+  /// O0404: a copy of this profile against <paramref name="structure"/>, keeping only block-keyed
+  /// observations and edges accepted by the matcher. Procedure-level evidence is carried over.
+  /// </summary>
+  internal PostLinkProfile WithMatchedObservations(IReadOnlyDictionary<string, string> structure,
+      Func<PostLinkBlockId, bool> isBlockMatched, Func<PostLinkEdgeId, bool> isEdgeMatched) {
+    var view = (PostLinkProfile)this.MemberwiseClone();
+    view._structure = structure;
+    view._blocks = this._blocks.Where(item => isBlockMatched(item.Key)).ToDictionary(item => item.Key, item => item.Value);
+    view._edges = this._edges.Where(item => isEdgeMatched(item.Key)).ToDictionary(item => item.Key, item => item.Value);
+    view._startupBlocks = this._startupBlocks.Where(item => isBlockMatched(item.Key))
+      .ToDictionary(item => item.Key, item => item.Value);
+    view._steadyStateBlocks = this._steadyStateBlocks.Where(item => isBlockMatched(item.Key))
+      .ToDictionary(item => item.Key, item => item.Value);
+    return view;
+  }
 
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;
@@ -217,14 +238,15 @@ public static class PostLinkSampleAttribution {
 
     var fragments = GetFragments(image);
 
-    var profile = new PostLinkProfile();
+    var profile = new PostLinkProfile { Structure = image.ProfileStructure };
     foreach (var sample in samples) {
       if (sample.Count == 0)
         continue;
       if (sample.Offset >= image.Code.Length)
         throw new ArgumentOutOfRangeException(nameof(samples), sample.Offset,
           "sample offset lies outside the linked code image");
-      if (FindFragment(fragments, sample.Offset) is { } fragment)
+      if (FindFragment(fragments, sample.Offset) is { } fragment
+          && (profile.Structure is null || profile.Structure.ContainsKey(fragment.Function)))
         profile.AddBlockCount(new(fragment.Function, fragment.BlockId), sample.Count);
     }
 
@@ -305,6 +327,8 @@ public static class PostLinkSampleAttribution {
 
   private static void InferEdges(IReadOnlyList<LinkedFragment> fragments, PostLinkProfile profile) {
     foreach (var function in fragments.GroupBy(fragment => fragment.Function, StringComparer.Ordinal)) {
+      if (profile.Structure is not null && !profile.Structure.ContainsKey(function.Key))
+        continue;
       var byId = function.ToDictionary(fragment => fragment.BlockId);
       foreach (var source in function) {
         var sourceId = new PostLinkBlockId(source.Function, source.BlockId);

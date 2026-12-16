@@ -98,7 +98,7 @@ public sealed class PostLinkLayoutTests {
     var optimizedLinker = new Linker();
     optimizedLinker.AddUnit(DiamondUnit());
     optimizedLinker.UsePostLinkProfile(profile);
-    var optimized = optimizedLinker.Link(new PbuFile { Name = "MAIN", Code = [0xC3] });
+    var optimized = optimizedLinker.Link(new PbuFile { Name = "MAIN", Code = [0x90, 0x90, 0xC3] });
 
     Assert.Multiple(() => {
       Assert.That(profile.BlockCounts[new("Work", 2)], Is.EqualTo(100));
@@ -106,9 +106,55 @@ public sealed class PostLinkLayoutTests {
       Assert.That(optimized.Fragments.Where(fragment => fragment.Function == "Work")
           .OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId),
         Is.EqualTo(new[] { 0, 2, 3, 1 }));
-      Assert.That(optimized.ResolvedExports["Work"], Is.EqualTo(2));
+      Assert.That(optimized.ResolvedExports["Work"], Is.EqualTo(4));
       Assert.That(optimized.WeightedFallThrough.Single().SelectedWeight, Is.EqualTo((UInt128)200));
       Assert.That(optimized.WeightedFallThrough.Single().TotalWeight, Is.EqualTo((UInt128)202));
+      Assert.That(optimizedLinker.ProfileMatchReport!.MatchedBlocks, Is.EqualTo(4));
+      Assert.That(optimizedLinker.ProfileMatchReport!.DiscardedEdges, Is.Zero);
+    });
+  }
+
+  [Test]
+  public void Link_GivenSampledProfileFromChangedProcedure_ThenStaleEdgesAreDiscarded() {
+    var baseline = new Linker().Link(DiamondUnit());
+    var profile = PostLinkSampleAttribution.Attribute(baseline, [
+      new(baseline.Fragments.Single(fragment => fragment.BlockId == 0).Offset, 100),
+      new(baseline.Fragments.Single(fragment => fragment.BlockId == 2).Offset, 100),
+    ]);
+    var changed = new PbuFile { Name = "DIAMOND", Code = [0x90, 0xC3] };
+    changed.Fragments.Add(new("Work", 0, 0, 1, 1, PbuFragmentControlKind.Unconditional, 1, -1, 0, [1]));
+    changed.Fragments.Add(new("Work", 1, 1, 1, 1, PbuFragmentControlKind.Preserve, -1, -1, 0, []));
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+
+    var linked = linker.Link(changed);
+
+    Assert.Multiple(() => {
+      Assert.That(linked.Code, Is.EqualTo(changed.Code));
+      Assert.That(linker.ProfileMatchReport!.DiscardedBlocks, Is.EqualTo(profile.BlockCounts.Count));
+      Assert.That(linker.ProfileMatchReport!.DiscardedEdges, Is.EqualTo(profile.EdgeCounts.Count));
+      Assert.That(linker.ProfileMatchReport!.UnprofiledBlocks, Is.EqualTo(2));
+    });
+  }
+
+  [Test]
+  public void Link_GivenSameCfgButChangedBody_ThenOldHeatIsNotReused() {
+    var baseline = new Linker().Link(DiamondUnit());
+    var profile = PostLinkSampleAttribution.Attribute(baseline, [
+      new(baseline.Fragments.Single(fragment => fragment.BlockId == 0).Offset, 100),
+      new(baseline.Fragments.Single(fragment => fragment.BlockId == 2).Offset, 100),
+    ]);
+    var changed = DiamondUnit();
+    changed.Code[6] = 0x93;
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+
+    var linked = linker.Link(changed);
+
+    Assert.Multiple(() => {
+      Assert.That(linked.Code, Is.EqualTo(changed.Code));
+      Assert.That(linker.ProfileMatchReport!.MatchedBlocks, Is.Zero);
+      Assert.That(linker.ProfileMatchReport!.DiscardedBlocks, Is.EqualTo(2));
     });
   }
 
