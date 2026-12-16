@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 218 | 47 | 145 | 410 |
+| O — optimization passes | 229 | 45 | 136 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **231** | **47** | **146** | **424** |
+| **all** | **242** | **45** | **137** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -104,7 +104,7 @@ Conventions used on every page:
 | ✅ | [O0034](O0034-redundant-load-elimination.md) | Redundant-load elimination |
 | ✅ | [O0035](O0035-jump-relaxation.md) | Jump relaxation & threading |
 | ✅ | [O0036](O0036-constant-subscript-folding.md) | Constant subscript folding |
-| ⬜ | [O0037](O0037-fixed-point-for-counters.md) | Fixed-point FOR counters |
+| ✅ | [O0037](O0037-fixed-point-for-counters.md) | Fixed-point FOR counters |
 | ✅ | [O0038](O0038-instruction-scheduling.md) | Instruction scheduling |
 | ✅ | [O0039](O0039-inline-asm-scheduling.md) | Inline-asm scheduling |
 | ✅ | [O0040](O0040-identical-code-folding.md) | Identical-code folding |
@@ -128,7 +128,7 @@ Conventions used on every page:
 | ⬜ | [O0058](O0058-386-register-allocation.md) | 386/486 register allocation |
 | 🟡 | [O0059](O0059-scalar-replacement.md) | Scalar replacement of aggregates |
 | ✅ | [O0060](O0060-memory-ssa.md) | Memory SSA / alias analysis |
-| 🟡 | [O0061](O0061-reassociation.md) | Reassociation |
+| ✅ | [O0061](O0061-reassociation.md) | Reassociation |
 | 🟡 | [O0062](O0062-loop-restructuring.md) | Loop rotation, IV simplification, fusion |
 | ✅ | [O0063](O0063-duff-unrolling.md) | Duff's-device unrolling |
 | ✅ | [O0064](O0064-lea-fusion.md) | `LEA` multiply-add fusion |
@@ -142,7 +142,7 @@ Conventions used on every page:
 | ⬜ | [O0072](O0072-register-reassignment.md) | Register reassignment |
 | ⬜ | [O0073](O0073-algorithmic-idiom-catalog.md) | Wider idiom catalog |
 | ⬜ | [O0074](O0074-wider-vectorization.md) | Wider auto-vectorization |
-| ⬜ | [O0075](O0075-silent-fixed-point.md) | Silent fixed-point arithmetic |
+| 🟡 | [O0075](O0075-silent-fixed-point.md) | Silent fixed-point arithmetic |
 | ✅ | [O0076](O0076-algebraic-identities.md) | Algebraic identities & annihilators |
 | 🟡 | [O0077](O0077-negation-idioms.md) | Negation idioms |
 | 🟡 | [O0078](O0078-multiply-decomposition.md) | General multiply decomposition |
@@ -173,7 +173,7 @@ Conventions used on every page:
 | ⬜ | [O0103](O0103-shared-epilogue.md) | Shared epilogue |
 | ⬜ | [O0104](O0104-block-placement.md) | Block placement |
 | ⬜ | [O0105](O0105-hot-cold-splitting.md) | Hot/cold splitting |
-| ⬜ | [O0106](O0106-trace-formation.md) | Trace formation |
+| ✅ | [O0106](O0106-trace-formation.md) | Trace formation |
 | ✅ | [O0107](O0107-branch-folding-through-phi.md) | Branch folding through phi |
 | ✅ | [O0108](O0108-branchless-select.md) | Branchless select / min / max / abs |
 | ⬜ | [O0109](O0109-macro-fusion-placement.md) | Macro-fusion placement |
@@ -184,20 +184,20 @@ Conventions used on every page:
 | ✅ | [O0114](O0114-loop-unswitching.md) | Loop unswitching |
 | ✅ | [O0115](O0115-loop-peeling.md) | Loop peeling |
 | ✅ | [O0116](O0116-loop-guard-hoisting.md) | Loop guard hoisting |
-| ⬜ | [O0117](O0117-bounds-check-merging.md) | Bounds-check merging & hoisting |
-| ⬜ | [O0118](O0118-loop-dead-store-elimination.md) | Loop dead stores |
+| ✅ | [O0117](O0117-bounds-check-merging.md) | Bounds-check merging & hoisting |
+| ✅ | [O0118](O0118-loop-dead-store-elimination.md) | Loop dead stores |
 | ✅ | [O0119](O0119-reduction-recognition.md) | Reduction recognition |
 | ✅ | [O0120](O0120-multiple-accumulators.md) | Multiple accumulators |
 | ✅ | [O0121](O0121-reduction-tree-balancing.md) | Reduction tree balancing |
 | 🟡 | [O0122](O0122-loop-interchange.md) | Loop interchange |
 | ✅ | [O0123](O0123-loop-distribution.md) | Loop distribution / fission |
-| ⬜ | [O0124](O0124-loop-tiling.md) | Loop tiling |
-| ⬜ | [O0125](O0125-loop-skewing.md) | Loop skewing |
+| ✅ | [O0124](O0124-loop-tiling.md) | Loop tiling |
+| 🟡 | [O0125](O0125-loop-skewing.md) | Loop skewing |
 | ✅ | [O0126](O0126-unroll-and-jam.md) | Unroll and jam |
 | ⬜ | [O0127](O0127-loop-interleaving.md) | Loop interleaving |
 | ⬜ | [O0128](O0128-software-pipelining.md) | Software pipelining |
 | 🟡 | [O0129](O0129-unroll-factor-cost-model.md) | Unroll factor by cost model |
-| 🟡 | [O0130](O0130-trip-count-versioning.md) | Trip-count versioning |
+| ✅ | [O0130](O0130-trip-count-versioning.md) | Trip-count versioning |
 | ⬜ | [O0131](O0131-exact-trip-count.md) | Exact trip count |
 | ✅ | [O0132](O0132-compile-time-loop-evaluation.md) | Compile-time loop evaluation |
 | ⬜ | [O0133](O0133-loop-prefix-evaluation.md) | Loop prefix evaluation |
@@ -213,7 +213,7 @@ Conventions used on every page:
 | ⬜ | [O0143](O0143-slp-vectorization.md) | SLP vectorization |
 | ⬜ | [O0144](O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization |
 | ⬜ | [O0145](O0145-vector-reduction.md) | Vector reduction |
-| ⬜ | [O0146](O0146-vector-tail.md) | Vector tails |
+| 🟡 | [O0146](O0146-vector-tail.md) | Vector tails |
 | ⬜ | [O0147](O0147-vector-width-cost-model.md) | Vector width by cost model |
 | ⬜ | [O0148](O0148-packed-width-selection.md) | Packed vs widening lanes |
 | ⬜ | [O0149](O0149-saturating-pack.md) | Saturating pack recognition |
@@ -236,7 +236,7 @@ Conventions used on every page:
 | ✅ | [O0166](O0166-dead-call-result-elimination.md) | Dead call results |
 | ⬜ | [O0167](O0167-tail-call-fact-propagation.md) | Tail-call fact propagation |
 | ⬜ | [O0168](O0168-recursive-argument-evolution.md) | Recursive argument evolution |
-| ⬜ | [O0169](O0169-returned-condition-propagation.md) | Returned conditions |
+| 🟡 | [O0169](O0169-returned-condition-propagation.md) | Returned conditions |
 | ⬜ | [O0170](O0170-leaf-register-save-elision.md) | Leaf save/restore elision |
 | 🟡 | [O0171](O0171-alias-analysis.md) | Alias analysis |
 | ✅ | [O0172](O0172-loop-dependence-analysis.md) | Loop dependence analysis |
@@ -407,7 +407,7 @@ Conventions used on every page:
 | | # | Optimization |
 |---|---|---|
 | ✅ | [O0304](O0304-guarded-specialization.md) | Guarded specialization |
-| 🟡 | [O0305](O0305-basic-block-versioning.md) | Basic-block versioning |
+| ✅ | [O0305](O0305-basic-block-versioning.md) | Basic-block versioning |
 | 🟡 | [O0306](O0306-loop-versioning.md) | Loop versioning |
 | ✅ | [O0307](O0307-speculative-devirtualization.md) | Speculative devirtualization |
 | ✅ | [O0308](O0308-speculative-overflow-elimination.md) | Speculative overflow elimination |
@@ -420,7 +420,7 @@ Conventions used on every page:
 |---|---|---|
 | ✅ | [O0311](O0311-parallel-loop-versioning.md) | Parallel loop versioning |
 | ✅ | [O0312](O0312-parallel-reduction.md) | Parallel reduction |
-| 🟡 | [O0313](O0313-parallel-prefix-scan.md) | Parallel prefix scan |
+| ✅ | [O0313](O0313-parallel-prefix-scan.md) | Parallel prefix scan |
 | ⬜ | [O0314](O0314-task-graph-extraction.md) | Task-graph extraction |
 | ⬜ | [O0315](O0315-pipeline-parallelization.md) | Pipeline parallelization |
 | ⬜ | [O0316](O0316-parallel-loop-collapse.md) | Parallel loop collapse |
@@ -448,7 +448,7 @@ Conventions used on every page:
 | | # | Optimization |
 |---|---|---|
 | 🟡 | [O0330](O0330-library-call-recognition.md) | Library call recognition |
-| 🟡 | [O0331](O0331-bitset-substitution.md) | Bitset substitution |
+| ✅ | [O0331](O0331-bitset-substitution.md) | Bitset substitution |
 | 🟡 | [O0332](O0332-lookup-table-generation.md) | Lookup-table generation |
 | 🟡 | [O0333](O0333-lookup-table-elimination.md) | Lookup-table elimination |
 | 🟡 | [O0334](O0334-binary-search-recognition.md) | Binary-search recognition |
@@ -466,7 +466,7 @@ Conventions used on every page:
 | ✅ | [O0341](O0341-reciprocal-approximation.md) | Reciprocal approximation with refinement |
 | 🟡 | [O0342](O0342-rsqrt-approximation.md) | Reciprocal square-root approximation |
 | ✅ | [O0343](O0343-transcendental-specialization.md) | Transcendental function specialization |
-| 🟡 | [O0344](O0344-fp-reassociation.md) | Floating-point reassociation |
+| ✅ | [O0344](O0344-fp-reassociation.md) | Floating-point reassociation |
 | ✅ | [O0345](O0345-common-denominator-factoring.md) | Common-denominator factoring |
 | ✅ | [O0346](O0346-fp-classification-simplification.md) | Floating-point classification simplification |
 | ✅ | [O0347](O0347-mixed-precision.md) | Mixed-precision computation |

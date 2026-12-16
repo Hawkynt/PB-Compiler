@@ -459,10 +459,10 @@ refreshed on `main` after every merge — so neither is edited by hand:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 218 | 47 | 145 | 410 |
+| O — optimization passes | 229 | 45 | 136 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **231** | **47** | **146** | **424** |
+| **all** | **242** | **45** | **137** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -511,7 +511,7 @@ next free number rather than displacing anything.
 | ✅ | [O0034](docs/optimizations/O0034-redundant-load-elimination.md) | Redundant-load elimination | `MOV [BP-8],AX … MOV AX,[BP-8]` drops the reload — the register still holds the value (`Asm/Assembler.LoadForward.cs`). |
 | ✅ | [O0035](docs/optimizations/O0035-jump-relaxation.md) | Jump relaxation & threading | Forward branches take the 2-byte short form, and a `JMP` to the next instruction disappears. |
 | ✅ | [O0036](docs/optimizations/O0036-constant-subscript-folding.md) | Constant subscript folding | `a(7)` on a static array is a bare displacement — the whole scale-and-add sequence disappears. |
-| ⬜ | [O0037](docs/optimizations/O0037-fixed-point-for-counters.md) | Fixed-point FOR counters | A float counter on a power-of-two-fraction grid runs as a scaled 16-bit integer — `CMP` instead of `FCOM`/`FSTSW`/`SAHF`. |
+| ✅ | [O0037](docs/optimizations/O0037-fixed-point-for-counters.md) | Fixed-point FOR counters | A float counter on a power-of-two-fraction grid runs as a scaled 16-bit integer — `CMP` instead of `FCOM`/`FSTSW`/`SAHF`. |
 | ✅ | [O0038](docs/optimizations/O0038-instruction-scheduling.md) | Instruction scheduling | The final byte stream is reordered inside fixup-free windows to issue loads first and cluster memory/ALU work (output-preserving). |
 | ✅ | [O0039](docs/optimizations/O0039-inline-asm-scheduling.md) | Inline-asm scheduling | A run of `!` lines is reordered by a conservative dependency model so independent chains interleave. |
 | ✅ | [O0040](docs/optimizations/O0040-identical-code-folding.md) | Identical-code folding | Byte- and fixup-identical procedure regions fold to one copy under `$OPTIMIZE SIZE` (`Assembler.TailMerge`). |
@@ -535,7 +535,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0058](docs/optimizations/O0058-386-register-allocation.md) | 386/486 register allocation | Several hot LONG/INTEGER locals resident at once in EAX–EDX/ESI/EDI, plus 8-bit sub-register packing. |
 | 🟡 | [O0059](docs/optimizations/O0059-scalar-replacement.md) | Scalar replacement of aggregates | A non-escaping TYPE decomposes into independent field variables that allocate like plain locals. |
 | ✅ | [O0060](docs/optimizations/O0060-memory-ssa.md) | Memory SSA / alias analysis | Dependency edges for loads and stores, so loads hoist and GVN sees through memory. |
-| 🟡 | [O0061](docs/optimizations/O0061-reassociation.md) | Reassociation | Integer chains reassociate to expose common subexpressions and `LEA` shapes. |
+| ✅ | [O0061](docs/optimizations/O0061-reassociation.md) | Reassociation | Integer chains reassociate to expose common subexpressions and `LEA` shapes. |
 | 🟡 | [O0062](docs/optimizations/O0062-loop-restructuring.md) | Loop rotation, IV simplification, fusion | Rotate pre-test loops, simplify derived induction variables, fuse adjacent same-trip loops. |
 | ✅ | [O0063](docs/optimizations/O0063-duff-unrolling.md) | Duff's-device unrolling | Variable-trip loops unroll by 2/4/8 with a computed-jump entry instead of a scalar prologue. |
 | ✅ | [O0064](docs/optimizations/O0064-lea-fusion.md) | `LEA` multiply-add fusion | `a + b + const` becomes one `LEA`; scaled 386 forms cover `x*3`, `x*5`, `x*9` and `y*320+x`. |
@@ -549,7 +549,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0072](docs/optimizations/O0072-register-reassignment.md) | Register reassignment | Break the AX-centric serialization so independent statement chains interleave across registers. |
 | ⬜ | [O0073](docs/optimizations/O0073-algorithmic-idiom-catalog.md) | Wider idiom catalog | MIN/MAX scans, bubble-sort shapes → `ARRAY SORT`, series and fill recognitions beyond the first wave. |
 | ⬜ | [O0074](docs/optimizations/O0074-wider-vectorization.md) | Wider auto-vectorization | Reductions, `a(i) OP scalar`, 4-byte elements and the SSE/AVX widths of the existing recognizer. |
-| ⬜ | [O0075](docs/optimizations/O0075-silent-fixed-point.md) | Silent fixed-point arithmetic | Float chains carrying a provable constant scale compute in scaled LONG and convert at the observation boundary. |
+| 🟡 | [O0075](docs/optimizations/O0075-silent-fixed-point.md) | Silent fixed-point arithmetic | Float chains carrying a provable constant scale compute in scaled LONG and convert at the observation boundary. |
 | ✅ | [O0076](docs/optimizations/O0076-algebraic-identities.md) | Algebraic identities & annihilators | `x+0`, `x*1`, `x AND -1` fold to `x`; `x*0`, `x AND 0`, `x MOD 1` fold to zero when the operand is discardable. |
 | 🟡 | [O0077](docs/optimizations/O0077-negation-idioms.md) | Negation idioms | `0-x` and `x*-1` become `NEG`, `-(-x)` disappears — with the `-32768` semantics preserved. |
 | 🟡 | [O0078](docs/optimizations/O0078-multiply-decomposition.md) | General multiply decomposition | Any small constant multiplier lowers to a shift/add chain chosen by the target cost model. |
@@ -580,7 +580,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0103](docs/optimizations/O0103-shared-epilogue.md) | Shared epilogue | Several exits route through one teardown — without a jump from the block already adjacent to it. |
 | ⬜ | [O0104](docs/optimizations/O0104-block-placement.md) | Block placement | Infer edge probabilities and lay the common path out as one fall-through run. |
 | ⬜ | [O0105](docs/optimizations/O0105-hot-cold-splitting.md) | Hot/cold splitting | Error and diagnostic arms move out of the hot instruction stream. |
-| ⬜ | [O0106](docs/optimizations/O0106-trace-formation.md) | Trace formation | Tail-duplicate small joins into superblocks so scheduling and CSE reach further. |
+| ✅ | [O0106](docs/optimizations/O0106-trace-formation.md) | Trace formation | Tail-duplicate small joins into superblocks so scheduling and CSE reach further. |
 | ✅ | [O0107](docs/optimizations/O0107-branch-folding-through-phi.md) | Branch folding through phi | Specialize a join where the incoming edges already decide the branch. |
 | ✅ | [O0108](docs/optimizations/O0108-branchless-select.md) | Branchless select / min / max / abs | Short data-dependent branches become mask arithmetic or `CMOV`. |
 | ⬜ | [O0109](docs/optimizations/O0109-macro-fusion-placement.md) | Macro-fusion placement | Keep `CMP`/`TEST` adjacent to its branch on cores that fuse them — the opposite of what an 8086 wants. |
@@ -591,20 +591,20 @@ next free number rather than displacing anything.
 | ✅ | [O0114](docs/optimizations/O0114-loop-unswitching.md) | Loop unswitching | An invariant conditional moves out of the loop and each cloned body is specialized. |
 | ✅ | [O0115](docs/optimizations/O0115-loop-peeling.md) | Loop peeling | Peel the first iteration to remove its special-case branch from the rest. |
 | ✅ | [O0116](docs/optimizations/O0116-loop-guard-hoisting.md) | Loop guard hoisting | Test the zero-trip case once, then run a bottom-tested loop with no separate back-edge jump. |
-| ⬜ | [O0117](docs/optimizations/O0117-bounds-check-merging.md) | Bounds-check merging & hoisting | Several accesses on one index need one check; a loop-invariant check hoists to the preheader. |
-| ⬜ | [O0118](docs/optimizations/O0118-loop-dead-store-elimination.md) | Loop dead stores | A store the next iteration overwrites happens once, after the loop. |
+| ✅ | [O0117](docs/optimizations/O0117-bounds-check-merging.md) | Bounds-check merging & hoisting | Several accesses on one index need one check; a loop-invariant check hoists to the preheader. |
+| ✅ | [O0118](docs/optimizations/O0118-loop-dead-store-elimination.md) | Loop dead stores | A store the next iteration overwrites happens once, after the loop. |
 | ✅ | [O0119](docs/optimizations/O0119-reduction-recognition.md) | Reduction recognition | Sum, product, min, max, `AND`, `OR`, `XOR` folds are classified as reductions, not arbitrary dependencies. |
 | ✅ | [O0120](docs/optimizations/O0120-multiple-accumulators.md) | Multiple accumulators | Split a reduction into independent chains on pipelined targets (a loss on an 8086). |
 | ✅ | [O0121](docs/optimizations/O0121-reduction-tree-balancing.md) | Reduction tree balancing | Balances private wrapping integer chains on Pentium-or-later SPEED targets after canonicalization. |
 | 🟡 | [O0122](docs/optimizations/O0122-loop-interchange.md) | Loop interchange | Swap the nesting so the inner loop walks contiguous memory. |
 | ✅ | [O0123](docs/optimizations/O0123-loop-distribution.md) | Loop distribution / fission | Split a loop to enable vectorization or to relieve register pressure. |
-| ⬜ | [O0124](docs/optimizations/O0124-loop-tiling.md) | Loop tiling | Block independent rectangular affine nests on 486+ SPEED targets; preserve edge tiles and final counters. |
-| ⬜ | [O0125](docs/optimizations/O0125-loop-skewing.md) | Loop skewing | Reshape the iteration space so a diagonal dependence stops blocking the inner loop. |
+| ✅ | [O0124](docs/optimizations/O0124-loop-tiling.md) | Loop tiling | Block independent rectangular affine nests on 486+ SPEED targets; preserve edge tiles and final counters. |
+| 🟡 | [O0125](docs/optimizations/O0125-loop-skewing.md) | Loop skewing | Reshape the iteration space so a diagonal dependence stops blocking the inner loop. |
 | ✅ | [O0126](docs/optimizations/O0126-unroll-and-jam.md) | Unroll and jam | Unroll the outer loop and fuse the inner copies, so outer-loop values are reused. |
 | ⬜ | [O0127](docs/optimizations/O0127-loop-interleaving.md) | Loop interleaving | Separate each load from its consumer across unrolled copies to hide latency. |
 | ⬜ | [O0128](docs/optimizations/O0128-software-pipelining.md) | Software pipelining | Prologue/kernel/epilogue so different iterations occupy different pipeline stages; modulo scheduling. |
 | 🟡 | [O0129](docs/optimizations/O0129-unroll-factor-cost-model.md) | Unroll factor by cost model | Pick the factor from register pressure, code size, latency and trip count — not a constant 4. |
-| 🟡 | [O0130](docs/optimizations/O0130-trip-count-versioning.md) | Trip-count versioning | Scalar, unrolled and vector variants of a loop, selected at run time by the count. |
+| ✅ | [O0130](docs/optimizations/O0130-trip-count-versioning.md) | Trip-count versioning | Scalar, unrolled and vector variants of a loop, selected at run time by the count. |
 | ⬜ | [O0131](docs/optimizations/O0131-exact-trip-count.md) | Exact trip count | One analysis deriving the iteration count from start, end, step and PB's wrap semantics. |
 | ✅ | [O0132](docs/optimizations/O0132-compile-time-loop-evaluation.md) | Compile-time loop evaluation | A finite pure loop runs at compile time and becomes initialized data. |
 | ⬜ | [O0133](docs/optimizations/O0133-loop-prefix-evaluation.md) | Loop prefix evaluation | Evaluate the first iterations, then start the runtime loop from that state. |
@@ -620,7 +620,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0143](docs/optimizations/O0143-slp-vectorization.md) | SLP vectorization | Pack isomorphic straight-line statements, including after unrolling. |
 | ⬜ | [O0144](docs/optimizations/O0144-interleaved-access-vectorization.md) | Interleaved-access vectorization | De-interleave RGB-style data with the unpack family, operate, re-interleave. |
 | ⬜ | [O0145](docs/optimizations/O0145-vector-reduction.md) | Vector reduction | Packed accumulators plus one horizontal combine — the commonest loop shape there is. |
-| ⬜ | [O0146](docs/optimizations/O0146-vector-tail.md) | Vector tails | A runtime remainder, masked lanes, or an overlapping final vector. |
+| 🟡 | [O0146](docs/optimizations/O0146-vector-tail.md) | Vector tails | A runtime remainder, masked lanes, or an overlapping final vector. |
 | ⬜ | [O0147](docs/optimizations/O0147-vector-width-cost-model.md) | Vector width by cost model | Choose MMX/SSE/AVX width by trip count, transition cost and register pressure — not just by `$CPU`. |
 | ⬜ | [O0148](docs/optimizations/O0148-packed-width-selection.md) | Packed vs widening lanes | Stay in byte lanes when the ranges prove no lane can overflow. |
 | ⬜ | [O0149](docs/optimizations/O0149-saturating-pack.md) | Saturating pack recognition | Clamp-then-narrow becomes `PACKUSWB` / a saturating add. |
@@ -643,7 +643,7 @@ next free number rather than displacing anything.
 | ✅ | [O0166](docs/optimizations/O0166-dead-call-result-elimination.md) | Dead call results | A pure call whose result nobody uses is removed, arguments and all. |
 | ⬜ | [O0167](docs/optimizations/O0167-tail-call-fact-propagation.md) | Tail-call fact propagation | Facts flow into a tail call, and the resulting loop is optimized as a loop. |
 | ⬜ | [O0168](docs/optimizations/O0168-recursive-argument-evolution.md) | Recursive argument evolution | Recognize `n-1`, `acc+n`, `ptr+stride` recurrences and their depth bounds. |
-| ⬜ | [O0169](docs/optimizations/O0169-returned-condition-propagation.md) | Returned conditions | A Boolean-returning function leaves its answer in the flags instead of materializing −1/0. |
+| 🟡 | [O0169](docs/optimizations/O0169-returned-condition-propagation.md) | Returned conditions | A Boolean-returning function leaves its answer in the flags instead of materializing −1/0. |
 | ⬜ | [O0170](docs/optimizations/O0170-leaf-register-save-elision.md) | Leaf save/restore elision | Do not save callee-stable registers the selected code demonstrably never writes. |
 | 🟡 | [O0171](docs/optimizations/O0171-alias-analysis.md) | Alias analysis | One oracle over storage kinds, types and allocation sites — PB's aliasing entry points are few and explicit. |
 | ✅ | [O0172](docs/optimizations/O0172-loop-dependence-analysis.md) | Loop dependence analysis | The direction vectors that gate every loop restructuring and vectorization decision. |
@@ -818,7 +818,7 @@ next free number rather than displacing anything.
 | | # | Optimization | What it does |
 |---|---|---|---|
 | ✅ | [O0304](docs/optimizations/O0304-guarded-specialization.md) | Guarded specialization | Check a profitable assumption once, then execute a version compiled under it:. |
-| 🟡 | [O0305](docs/optimizations/O0305-basic-block-versioning.md) | Basic-block versioning | Create specialized copies of a CFG region for different fact sets — a range, an alignment, a known value — and route execution into the right one. |
+| ✅ | [O0305](docs/optimizations/O0305-basic-block-versioning.md) | Basic-block versioning | Create specialized copies of a CFG region for different fact sets — a range, an alignment, a known value — and route execution into the right one. |
 | 🟡 | [O0306](docs/optimizations/O0306-loop-versioning.md) | Loop versioning | Select a specialized loop with one combined bounds, overflow, alignment and alias guard; retain the checked fallback. |
 | ✅ | [O0307](docs/optimizations/O0307-speculative-devirtualization.md) | Speculative devirtualization | Where the target set of an indirect call is not provably complete, optimize for the likely target anyway and keep the indirect call as the fallback. |
 | ✅ | [O0308](docs/optimizations/O0308-speculative-overflow-elimination.md) | Speculative overflow elimination | O0219 drops a check only when the range proof succeeds. |
@@ -831,7 +831,7 @@ next free number rather than displacing anything.
 |---|---|---|---|
 | ✅ | [O0311](docs/optimizations/O0311-parallel-loop-versioning.md) | Parallel loop versioning | A sufficiently large loop whose iterations are provably independent can run across worker threads, with a runtime decision on the trip count. |
 | ✅ | [O0312](docs/optimizations/O0312-parallel-reduction.md) | Parallel reduction | Each worker keeps a private accumulator over its slice, and the partial results are combined at the end. |
-| 🟡 | [O0313](docs/optimizations/O0313-parallel-prefix-scan.md) | Parallel prefix scan | A cumulative sum — `t(i) = t(i-1) + a(i)` — looks strictly sequential, but it is a scan, and a scan parallelizes in two passes. |
+| ✅ | [O0313](docs/optimizations/O0313-parallel-prefix-scan.md) | Parallel prefix scan | A cumulative sum — `t(i) = t(i-1) + a(i)` — looks strictly sequential, but it is a scan, and a scan parallelizes in two passes. |
 | ⬜ | [O0314](docs/optimizations/O0314-task-graph-extraction.md) | Task-graph extraction | Independent calls or loop regions run concurrently. |
 | ⬜ | [O0315](docs/optimizations/O0315-pipeline-parallelization.md) | Pipeline parallelization | Producer, transformer and consumer stages of a loop run concurrently, with buffering between them. |
 | ⬜ | [O0316](docs/optimizations/O0316-parallel-loop-collapse.md) | Parallel loop collapse | A nest of loops whose individual trip counts are too small to divide among workers becomes one flattened iteration space with the product of the counts. |
@@ -859,7 +859,7 @@ next free number rather than displacing anything.
 | | # | Optimization | What it does |
 |---|---|---|---|
 | 🟡 | [O0330](docs/optimizations/O0330-library-call-recognition.md) | Library call recognition | Hand-written loops that reimplement a runtime primitive are replaced by the primitive: `memcpy`, `memset`, `memcmp`, `strlen`, a search, a math routine. |
-| 🟡 | [O0331](docs/optimizations/O0331-bitset-substitution.md) | Bitset substitution | An array of Booleans (or of a very small domain) stored one element per `INTEGER` wastes 15 bits out of 16. |
+| ✅ | [O0331](docs/optimizations/O0331-bitset-substitution.md) | Bitset substitution | An array of Booleans (or of a very small domain) stored one element per `INTEGER` wastes 15 bits out of 16. |
 | 🟡 | [O0332](docs/optimizations/O0332-lookup-table-generation.md) | Lookup-table generation | A pure function over a small proven domain becomes a typed integer or exact IEEE floating lookup table where supported; shared bounded interpretation and target profitability guard generation. |
 | 🟡 | [O0333](docs/optimizations/O0333-lookup-table-elimination.md) | Lookup-table elimination | The reverse trade. |
 | 🟡 | [O0334](docs/optimizations/O0334-binary-search-recognition.md) | Binary-search recognition | Recognizes constant-progression integer, raw fixed-record and borrowed string-view searches; chooses a balanced tree or target-aware dispatch while preserving original indices. |
@@ -877,7 +877,7 @@ next free number rather than displacing anything.
 | ✅ | [O0341](docs/optimizations/O0341-reciprocal-approximation.md) | Reciprocal approximation with refinement | Replace a division with an approximate reciprocal plus one or two Newton-Raphson refinement steps. |
 | 🟡 | [O0342](docs/optimizations/O0342-rsqrt-approximation.md) | Reciprocal square-root approximation | `1 / SQR(x)` — the normalization step of every vector length computation. |
 | ✅ | [O0343](docs/optimizations/O0343-transcendental-specialization.md) | Transcendental function specialization | `SIN`, `COS`, `EXP`, `LOG` and `ATN` are computed to full precision by the x87 or by a runtime routine. |
-| 🟡 | [O0344](docs/optimizations/O0344-fp-reassociation.md) | Floating-point reassociation | Rebalancing a float reduction into a tree, or splitting it into several accumulators, exposes the parallelism that O0120 and O0145 need. |
+| ✅ | [O0344](docs/optimizations/O0344-fp-reassociation.md) | Floating-point reassociation | Rebalancing a float reduction into a tree, or splitting it into several accumulators, exposes the parallelism that O0120 and O0145 need. |
 | ✅ | [O0345](docs/optimizations/O0345-common-denominator-factoring.md) | Common-denominator factoring | Several divisions by the same expression become one division and several multiplications:. |
 | ✅ | [O0346](docs/optimizations/O0346-fp-classification-simplification.md) | Floating-point classification simplification | Float code carries defensive cases — NaN checks, sign tests, zero comparisons — that value facts can often decide. |
 | ✅ | [O0347](docs/optimizations/O0347-mixed-precision.md) | Mixed-precision computation | Compute parts of an expression at narrower precision where error analysis proves it acceptable: `SINGLE` instead of `DOUBLE`, or `DOUBLE` instead of `EXT`. |
