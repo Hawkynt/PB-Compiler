@@ -62,6 +62,7 @@ public sealed class IrBasicWriter {
   private readonly Dictionary<(IrAlloca Blob, long Offset), (string Name, IrType Type)> _blobFields = [];
   private int _seq;
   private bool _inlineFloatPrints = true;
+  private IrFunction? _function;
   private readonly Dictionary<IrCall, Func<string>> _floatPrints = new(ReferenceEqualityComparer.Instance);
   private readonly HashSet<IrInstruction> _inlineFloat = new(ReferenceEqualityComparer.Instance);
 
@@ -176,6 +177,7 @@ public sealed class IrBasicWriter {
   }
 
   private void Body(IrFunction function) {
+    this._function = function;
     // Every phi is named BEFORE anything is emitted. A loop header reads its own phi in the header,
     // which is emitted long before the back edge that assigns it - naming them lazily on the first
     // incoming edge left that read with nothing to refer to.
@@ -503,7 +505,10 @@ public sealed class IrBasicWriter {
       case IrCondBr cond: this.CondBr(cond); return;
       case IrRet ret: this.Ret(ret, function); return;
       case IrPhi: return;                       // materialized on the incoming edges, not here
-      case IrGep gep: this.ArrayElement(gep); return;   // a place, not a value: named for its uses
+      // a place, not a value: named for its uses - unless it addresses bytes INSIDE a scalar, which
+      // its load or store spells through memory instead (see ReinterpretedAccess)
+      case IrGep gep when gep.BasePtr is IrAlloca inside && this.IsReinterpreted(inside): return;
+      case IrGep gep: this.ArrayElement(gep); return;
       case IrUnreachable: this.Line("  END"); return;
       case IrCall call: this.Call(call); return;
 
@@ -517,8 +522,19 @@ public sealed class IrBasicWriter {
         if (alloca.Count <= 1 && !this.IsByteBlob(alloca))
           this.ScalarSlot(alloca);
         return;
+      case IrLoad load when this.ReinterpretedAccess(load.Pointer, load.Type) is var (variable, offset):
+        this.Line($"  DEF SEG = VARSEG({variable})");
+        this.Line($"  {this.Define(load)} = {Peek(load.Type, variable, offset)}");
+        this.Line("  DEF SEG");
+        return;
       case IrLoad load:
         this.Line($"  {this.Define(load)} = {this.Ref(this.ScalarSlot(load.Pointer, load.Type))}");
+        return;
+      case IrStore store when this.ReinterpretedAccess(store.Pointer, store.Value.Type) is var (variable, offset):
+        this.Line($"  DEF SEG = VARSEG({variable})");
+        foreach (var (at, value) in this.PokedBytes(store.Value, offset))
+          this.Line($"  POKE VARPTR({variable}) + {at}, {value}");
+        this.Line("  DEF SEG");
         return;
       case IrStore store:
         // A string slot is null-initialised at entry so the handle it replaces is readable. In BASIC
@@ -740,6 +756,94 @@ public sealed class IrBasicWriter {
       this._locals.Add((name, alloca.Allocated));
     }
     return alloca;
+  }
+
+  /// <summary>
+  /// Whether a one-value slot also has its BYTES accessed: read or written at another width than its
+  /// own, or addressed at an offset inside it. The MBF single guard is the case in point - it stores
+  /// an EXT, clears the low dword and masks one byte of the significand. Rendering such an access as
+  /// the variable itself is wrong (a dword store of 0 would zero the whole EXT), and a BASIC variable
+  /// has no spelling for "byte 4 of me" other than its address.
+  /// </summary>
+  private bool IsReinterpreted(IrAlloca alloca)
+    => alloca.Count <= 1 && !this.IsByteBlob(alloca) && alloca.Allocated.Kind is not IrTypeKind.Ptr
+       && alloca.Users.Any(user => user switch {
+         IrGep gep => ReferenceEquals(gep.BasePtr, alloca),
+         IrLoad load => !SameWidth(load.Type, alloca.Allocated),
+         IrStore store => ReferenceEquals(store.Pointer, alloca) && !SameWidth(store.Value.Type, alloca.Allocated),
+         _ => false,
+       });
+
+  private static bool SameWidth(IrType a, IrType b) => a.Kind == b.Kind && a.Bits == b.Bits;
+
+  /// <summary>
+  /// The variable and byte offset of an access to the bytes of a reinterpreted slot, or null for an
+  /// ordinary access - which includes a whole-width access at offset zero, still just the variable.
+  /// Such accesses render as PEEK/POKE through <c>VARSEG</c>/<c>VARPTR</c>, the program's own way of
+  /// reaching a variable's storage, and leave DEF SEG at its default afterwards; a function that sets
+  /// DEF SEG itself is refused, since restoring the default would clobber the segment it chose.
+  /// </summary>
+  private (string Variable, long Offset)? ReinterpretedAccess(IrValue pointer, IrType width) {
+    long offset = 0;
+    var slot = pointer as IrAlloca;
+    if (pointer is IrGep { BasePtr: IrAlloca based } gep && this.IsReinterpreted(based)) {
+      if (gep.ByteOffset is not IrConstantInt at)
+        throw new IrBasicWriterException("a byte of a variable at a computed offset");
+      offset = gep.ElementType is { } element ? at.Value * SizeOf(element) : at.Value;
+      slot = based;
+    }
+    if (slot is null || !this.IsReinterpreted(slot) || (offset == 0 && SameWidth(width, slot.Allocated)))
+      return null;
+    if (offset < 0 || offset + SizeOf(width) > SizeOf(slot.Allocated))
+      throw new IrBasicWriterException("a byte access outside the variable it addresses");
+    if (this._function is { } function && function.Blocks.SelectMany(b => b.Instructions).Any(UsesDefSeg))
+      throw new IrBasicWriterException("a byte access to a variable in a function that sets DEF SEG");
+    return (this.Ref(this.ScalarSlot(slot)), offset);
+  }
+
+  private static bool UsesDefSeg(IrInstruction instruction)
+    => instruction is IrCall { Callee: IrFunction { Name: "rt_defseg_reset" } }
+       || instruction.Operands.Any(operand => operand is IrGlobalVariable { Name: "rt_defseg" });
+
+  /// <summary>
+  /// A value of this width read from a variable's bytes, assembled from single-byte PEEKs. Only the
+  /// byte forms are used: POKEI/POKEL parse but are not bound here, and the bytes are exact anyway -
+  /// the top byte carries the sign for a signed read, a plain PEEK is already zero-extended.
+  /// </summary>
+  private static string Peek(IrType type, string variable, long offset) {
+    string Byte(int index) => $"PEEK(VARPTR({variable}) + {offset + index})";
+    string Signed(int index) => $"((PEEK(VARPTR({variable}) + {offset + index}) XOR 128) - 128)";
+    return type switch {
+      { Kind: IrTypeKind.Int, Bits: 8, Signed: true } => Signed(0),
+      { Kind: IrTypeKind.Int, Bits: 8 } => Byte(0),
+      { Kind: IrTypeKind.Int, Bits: 16, Signed: true } => $"{Byte(0)} + 256 * {Signed(1)}",
+      { Kind: IrTypeKind.Int, Bits: 16 } => $"{Byte(0)} + 256& * {Byte(1)}",
+      { Kind: IrTypeKind.Int, Bits: 32, Signed: true } =>
+        $"{Byte(0)} + 256& * {Byte(1)} + 65536& * {Byte(2)} + 16777216& * {Signed(3)}",
+      _ => throw new IrBasicWriterException($"a {type} read from the bytes of a variable"),
+    };
+  }
+
+  /// <summary>
+  /// The single-byte POKEs that write a value of up to 32 bits into a variable's bytes, little-endian.
+  /// A constant is split here; a variable is split by masking each byte out (a LONG mask, so a
+  /// negative INTEGER sign-extends first and every byte comes out right) and dividing it down exactly.
+  /// </summary>
+  private IEnumerable<(long At, string Value)> PokedBytes(IrValue value, long offset) {
+    if (value.Type is not { Kind: IrTypeKind.Int, Bits: 8 or 16 or 32 })
+      throw new IrBasicWriterException($"a {value.Type} written into the bytes of a variable");
+    var count = value.Type.Bits / 8;
+    if (value is IrConstantInt constant) {
+      for (var index = 0; index < count; ++index)
+        yield return (offset + index, ((constant.Value >> (8 * index)) & 0xFF).ToString(CultureInfo.InvariantCulture));
+      yield break;
+    }
+    var name = this.Ref(value);
+    yield return (offset, $"{name} AND 255");
+    for (var index = 1; index < count; ++index) {
+      var mask = unchecked((int)(0xFFu << (8 * index)));
+      yield return (offset + index, $"(({name} AND {mask}&) \\ {1L << (8 * index)}&) AND 255");
+    }
   }
 
   /// <summary>

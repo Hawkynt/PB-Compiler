@@ -214,9 +214,6 @@ public sealed class DirectOptimizerOnRenderedBasicTests {
     // value is stored, its low mantissa bytes are masked through a byte GEP into that slot, and it is
     // read back. pb35 source cannot address bytes inside an EXT variable, so the writer renders the
     // store as `= 0&` and the mask as an index into a one-element array, and 1!/SQR(A!) prints 0.
-    ["gw/RSQRT.BAS"] = "the MBF single-guard rounding of a SINGLE quotient is a byte mask inside an "
-      + "EXT slot, which pb35 source cannot express: the rendered quotient becomes 0.",
-    ["basica/RSQRT.BAS"] = "as gw/RSQRT: the MBF single guard does not render.",
     ["pb36/DIFF04.BAS"] = "an unsigned DWORD prints as signed (-1 for 4294967295): the writer loses the "
       + "unsignedness when the value passes through a temporary.",
     ["pb36/DIFF06.BAS"] = "the same unsigned width loss on a DWORD literal (4000000000 renders as -294967296).",

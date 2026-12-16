@@ -18,11 +18,16 @@ public sealed class IrBasicWriterMbfTests {
     var function = new IrFunction("ExactValue", constant.Type);
     var entry = function.CreateBlock("entry");
     entry.Append(new IrRet(constant));
-    var rendered = IrBasicWriter.Write(function);
+    AssertFunctionRoundTrips("ExactValue", IrBasicWriter.Write(function), expected, optimize, compat);
+  }
+
+  /// <summary>Compiles a rendered EXT function and checks the ten bytes of what it returns.</summary>
+  private static void AssertFunctionRoundTrips(
+      string name, string rendered, byte[] expected, bool optimize, Dialect compat = Dialect.Pb35) {
     var source = $"""
       $COMPAT {compat.CanonicalName()}
       DIM y AS EXT
-      y = ExactValue():p%=VARPTR(y)
+      y = {name}():p%=VARPTR(y)
       OPEN "EXACT.TXT" FOR OUTPUT AS #1
       FOR i%=0 TO 9:PRINT #1,PEEK(p%+i%);:NEXT i%:PRINT #1,
       CLOSE #1
@@ -63,6 +68,87 @@ public sealed class IrBasicWriterMbfTests {
     var constant = IrConstantFloat.FromFloat80Bits((ushort)exponent, significand);
     var expected = BitConverter.GetBytes(significand).Concat(BitConverter.GetBytes((ushort)exponent)).ToArray();
     AssertConstantRoundTrips(constant, expected, optimize);
+  }
+
+  /// <summary>
+  /// The MBF single guard stores an EXT, then clears its low dword and masks byte 4 of the significand
+  /// - accesses to the variable's BYTES at other widths. Rendering those as the variable itself zeroed
+  /// the whole EXT (and named byte 4 as an element of an array that did not exist); they are written
+  /// through VARSEG/VARPTR, a byte at a time with PEEK and POKE, which leaves exactly the guard's bits.
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Write_GivenBytesOfAnExtendedSlotRewritten_ThenOnlyThoseBytesChange(bool optimize) {
+    const ulong significand = 0xAAAAAAAAAAAAAAABUL;
+    var function = new IrFunction("Guarded", IrType.F80);
+    var entry = function.CreateBlock("entry");
+    var slot = entry.Append(new IrAlloca(IrType.F80) { Name = "guard" });
+    entry.Append(new IrStore(IrConstantFloat.FromFloat80Bits(0x3FFD, significand), slot));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I32, 0), slot));
+    var byte4 = entry.Append(new IrGep(slot, new IrConstantInt(IrType.I16, 4), IrType.I8));
+    var read = entry.Append(new IrLoad(IrType.I8, byte4));
+    var masked = entry.Append(new IrBinary(IrBinaryOp.And, read, new IrConstantInt(IrType.I8, 0xE0)));
+    entry.Append(new IrStore(masked, byte4));
+    entry.Append(new IrRet(entry.Append(new IrLoad(IrType.F80, slot))));
+
+    var rendered = IrBasicWriter.Write(function);
+    Assert.That(rendered, Does.Contain("POKE VARPTR(").And.Contain("PEEK(VARPTR(").And.Not.Contain("(0 TO 0)"));
+    var expected = BitConverter.GetBytes(significand & ~((1UL << 37) - 1))
+      .Concat(BitConverter.GetBytes((ushort)0x3FFD)).ToArray();
+    AssertFunctionRoundTrips("Guarded", rendered, expected, optimize);
+  }
+
+  /// <summary>
+  /// A LONG written into an EXT variable's bytes and read back whole, and its high word read back
+  /// signed: the byte split and reassembly have to be exact for negative values too.
+  /// </summary>
+  [TestCase(-123456789, false)]
+  [TestCase(-123456789, true)]
+  [TestCase(int.MaxValue, false)]
+  [TestCase(int.MinValue, true)]
+  [TestCase(-1, false)]
+  public void Write_GivenALongThroughTheBytesOfAVariable_ThenItComesBackExactly(int value, bool optimize) {
+    static IrFunction Through(string name, IrType result, long offset) {
+      var x = new IrArgument(IrType.I32, 0, "x");
+      var function = new IrFunction(name, result, [x]);
+      var entry = function.CreateBlock("entry");
+      var slot = entry.Append(new IrAlloca(IrType.F80) { Name = "bytes" });
+      entry.Append(new IrStore(x, slot));
+      IrValue at = offset == 0 ? slot : entry.Append(new IrGep(slot, new IrConstantInt(IrType.I16, offset), IrType.I8));
+      entry.Append(new IrRet(entry.Append(new IrLoad(result, at))));
+      return function;
+    }
+    var rendered = IrBasicWriter.Write(Through("WholeLong", IrType.I32, 0))
+      + "\n" + IrBasicWriter.Write(Through("HighWord", IrType.I16, 2));
+    var source = $"""
+      OPEN "OUT.TXT" FOR OUTPUT AS #1
+      PRINT #1, WholeLong({value}&); HighWord({value}&)
+      CLOSE #1
+      END
+      {rendered}
+      """;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35),
+      Dialect.Pb35);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors) + "\n" + rendered);
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    var expected = $"{(value < 0 ? "" : " ")}{value} {((short)(value >> 16) < 0 ? "" : " ")}{(short)(value >> 16)} \r\n";
+    Assert.That(Cpu8086.Run(image).FileContent("OUT.TXT"), Is.EqualTo(expected), rendered);
+  }
+
+  /// <summary>A function that sets DEF SEG itself is refused: restoring the default would clobber it.</summary>
+  [Test]
+  public void Write_GivenBytesOfASlotInAFunctionThatSetsDefSeg_ThenDeclines() {
+    var function = new IrFunction("Segmented", IrType.Void);
+    var entry = function.CreateBlock("entry");
+    var cell = new IrGlobalVariable("rt_defseg", IrType.I16);
+    entry.Append(new IrStore(new IrConstantInt(IrType.I16, 0x40), cell));
+    var slot = entry.Append(new IrAlloca(IrType.F80));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I32, 0), slot));
+    entry.Append(new IrRet(null));
+    Assert.That(() => IrBasicWriter.Write(function),
+      Throws.TypeOf<IrBasicWriterException>().With.Message.Contains("DEF SEG"));
   }
 
   [TestCase(32, false)]
