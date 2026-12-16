@@ -90,6 +90,29 @@ public sealed class FlatTargetIdiomTests {
     Assert.That(Lines(FlatTargets.Run(platform, source)), Is.EqualTo("F603.TXT\n 53"));
   }
 
+  [TestCase("x86-32")]
+  [TestCase("x64")]
+  public void Run_GivenShellCommand_ThenChildFinishesBeforeCaller(string platform) {
+    const string source = """
+      SHELL "echo child"
+      PRINT "parent"
+      EXECUTE "echo last"
+      PRINT "unreachable"
+      """;
+    Assert.That(Lines(FlatTargets.Run(platform, source)), Is.EqualTo("child\nparent\nlast"));
+  }
+
+  [Test]
+  public void Run_GivenShellOn6502_ThenErrorIsTrappable() {
+    const string source = """
+      ON ERROR RESUME NEXT
+      SHELL "echo child"
+      PRINT ERR
+      ON ERROR GOTO 0
+      """;
+    Assert.That(Lines(FlatTargets.Run("6502", source)), Is.EqualTo(" 5"));
+  }
+
   [TestCaseSource(nameof(Cases))]
   public void Run_GivenAnIdiomProgram_ThenItPrintsWhatDosPrints(string platform, string name) {
     var source = File.ReadAllText(Path.Combine(Root, name));
