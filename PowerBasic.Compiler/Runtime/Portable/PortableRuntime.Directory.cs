@@ -36,8 +36,39 @@ public static partial class PortableRuntime {
 
     private Action<IrWriter>? DirectoryRoutine(string name) => name switch {
       "rt_dir" => this.Dir,
+      "rt_files" => this.Files,
       _ => null,
     };
+
+    /// <summary>FILES lists native names using the same search and wildcard rules as DIR$.</summary>
+    private void Files(IrWriter w) {
+      // If the program also calls DIR$, its declaration is already scheduled for definition.
+      var dir = module.FindFunction("rt_dir")
+        ?? this.Defined(this.Declare("rt_dir", IrType.Ptr, IrType.Ptr, IrType.I16));
+      var mask = w.Variable(IrType.Ptr, w.Function.Parameters[0]);
+      w.If(w.Cmp(IrCmpPred.Eq, this.Length(w, mask.Get()), w.Ix(0)), () => {
+        this.Consume(w, mask.Get());
+        var wildcard = w.Buffer(3);
+        w.SetByte(wildcard, w.Ix(0), w.I8('*'));
+        w.SetByte(wildcard, w.Ix(1), w.I8('.'));
+        w.SetByte(wildcard, w.Ix(2), w.I8('*'));
+        mask.Set(this.Make(w, wildcard, w.Ix(3)));
+      });
+      var attribute = IrBuilder.ConstInt(IrType.I16, 16);
+      var entry = w.Variable(IrType.Ptr, w.B.Call(IrType.Ptr, dir, mask.Get(), attribute));
+      w.If(w.Cmp(IrCmpPred.Eq, entry.Get(), new IrNullPtr()), () => {
+        w.B.Call(IrType.Void, this.ErrorFunction, w.I32(53));
+        w.Return();
+      });
+      w.While(() => w.Cmp(IrCmpPred.Ne, entry.Get(), new IrNullPtr()), () => {
+        var name = entry.Get();
+        w.B.Call(IrType.Void, this.Out, Bytes(w, name), this.Length(w, name));
+        this.OutByte(w, w.I8('\n'));
+        this.Consume(w, name);
+        entry.Set(w.B.Call(IrType.Ptr, dir, new IrNullPtr(), attribute));
+      });
+      w.B.Ret();
+    }
 
     private void Dir(IrWriter w) {
       var (mask, attribute) = (w.Function.Parameters[0], w.Function.Parameters[1]);

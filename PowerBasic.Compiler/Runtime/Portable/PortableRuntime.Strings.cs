@@ -73,6 +73,8 @@ public static partial class PortableRuntime {
     private IrFunction Release => this._release ??= this.Internal("rt.release", IrType.Void, [IrType.Ptr], w => {
       var block = w.Function.Parameters[0];
       w.If(w.Cmp(IrCmpPred.Eq, block, new IrNullPtr()), () => w.Return());
+      if (this.UsesAsmHandles)
+        this.ForgetAsmHandle(w, block);
       var list = this.FreeList(w, w.B.Load(w.Index, w.B.Gep(block, w.Ix(-BlockHeader))));
       w.B.Store(w.B.Load(IrType.Ptr, list), block);
       w.B.Store(block, list);
@@ -135,6 +137,31 @@ public static partial class PortableRuntime {
     }
 
     private Action<IrWriter>? StringRoutine(string name) => name switch {
+      "rt_asm_handle" => w => w.B.Ret(w.B.Call(IrType.I16, this.ExportAsmHandle, w.Function.Parameters[0])),
+      "rt_asm_handle_ptr" => w => w.B.Ret(w.B.Call(IrType.Ptr, this.ImportAsmHandle, w.Function.Parameters[0])),
+      "rt_asm_handle_len" => w => {
+        var handle = w.B.Call(IrType.Ptr, this.ImportAsmHandle, w.Function.Parameters[0]);
+        w.B.Ret(w.FromIndex(this.Length(w, handle), IrType.I16));
+      },
+      "rt_asm_handle_segment" => w => {
+        var handle = w.Function.Parameters[0];
+        w.B.Ret(w.B.Select(w.Cmp(IrCmpPred.Eq, handle, IrBuilder.ConstInt(IrType.I16, 0)), IrBuilder.ConstInt(IrType.I16, 0),
+          w.B.Add(handle, IrBuilder.ConstInt(IrType.I16, 0xF000))));
+      },
+      "rt_asm_alloc" => w => {
+        var count = w.B.ZExt(w.Function.Parameters[0], IrType.I32);
+        w.If(w.Cmp(IrCmpPred.Ugt, count, w.I32(this.Index.Bits == 16 ? (1 << 14) - BlockHeader - 4 : 65535)), () => {
+          w.B.Call(IrType.Void, this.ErrorFunction, w.I32(14));
+          w.Return(IrBuilder.ConstInt(IrType.I16, 0));
+        });
+        var handle = w.B.Call(IrType.Ptr, this.NewString, w.ToIndex(count));
+        w.B.Ret(w.B.Call(IrType.I16, this.ExportAsmHandle, handle));
+      },
+      "rt_asm_release" => w => {
+        w.B.Call(IrType.Void, this.Release, w.B.Call(IrType.Ptr, this.ImportAsmHandle, w.Function.Parameters[0]));
+        w.B.Ret();
+      },
+      "rt_asm_address" => this.AsmAddress,
       "rt_str_const" or "rt_str_from_fixed" => w => w.B.Ret(this.Make(w, w.Function.Parameters[0], w.ToIndex(w.Function.Parameters[1]))),
       "rt_str_dup" => w => {
         var handle = w.Function.Parameters[0];

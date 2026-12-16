@@ -230,8 +230,12 @@ public sealed partial class Mos6502Runtime {
     asm.Branch(Bne, notDirectory);
     asm.Jump(this.DirectoryOpen);
     asm.Bind(notDirectory);
+    var validMode = asm.NewLabel("rt.files.open.validMode");
+    asm.Immediate(Cmp, 5);                    // CHAIN: read a PRG, not a sequential data file
+    asm.Branch(Beq, validMode);
     asm.Immediate(Cmp, this.FileCache is null ? 3 : 4);
     asm.Branch(Bcs, fail);
+    asm.Bind(validMode);
     asm.Immediate(Ldx, FirstFile);
     asm.Bind(find);
     asm.Memory(Lda, cells.InUse, M6502Index.X);
@@ -270,6 +274,7 @@ public sealed partial class Mos6502Runtime {
       asm.Jump(named);
       asm.Bind(next);
     }
+    this.AppendText(",P,R");                  // mode 5
     asm.Bind(named);
     asm.Memory(Lda, cells.File);
     asm.Immediate(Ldx, Device);
@@ -569,6 +574,7 @@ public sealed partial class Mos6502Runtime {
     var noCarry = asm.NewLabel("rt.files.write.noCarry");
     var noBorrow = asm.NewLabel("rt.files.write.noBorrow");
     var done = asm.NewLabel("rt.files.write.done");
+    var failed = asm.NewLabel("rt.files.write.failed");
     asm.Memory(Lda, Zp.Arg.Plus(6));
     asm.Immediate(Cmp, 1);
     asm.Branch(Bne, file);
@@ -578,7 +584,11 @@ public sealed partial class Mos6502Runtime {
       this.WhenCached(Zp.Arg.Plus(6), this.Routine(M6502Routine.FileWriteCached));
     asm.Memory(Ldx, Zp.Arg.Plus(6));
     asm.Call(Chkout);
-    asm.Branch(Bcs, done);
+    asm.Branch(Bcs, failed);
+    for (var i = 0; i < 4; ++i) {
+      asm.Memory(Lda, Zp.Arg.Plus(2 + i));
+      asm.Memory(Sta, Zp.Ret.Plus(i));
+    }
     asm.Bind(loop);
     asm.Memory(Lda, Zp.Arg.Plus(2));
     asm.Memory(Ora, Zp.Arg.Plus(3));
@@ -586,6 +596,9 @@ public sealed partial class Mos6502Runtime {
     asm.Immediate(Ldy, 0);
     asm.IndirectY(Lda, Zp.Arg);
     asm.Call(Chrout);
+    asm.Call(Readst);
+    asm.Immediate(M6502Op.And, 0x83);
+    asm.Branch(Bne, failed);
     asm.Memory(Inc, Zp.Arg);
     asm.Branch(Bne, noCarry);
     asm.Memory(Inc, Zp.Arg.Plus(1));
@@ -596,6 +609,8 @@ public sealed partial class Mos6502Runtime {
     asm.Bind(noBorrow);
     asm.Memory(Dec, Zp.Arg.Plus(2));
     asm.Jump(loop);
+    asm.Bind(failed);
+    this.ReturnFailure();
     asm.Bind(done);
     asm.Call(Clrchn);
     asm.Emit(Rts);

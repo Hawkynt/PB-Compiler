@@ -366,6 +366,10 @@ public sealed partial class Mos6502Runtime {
     asm.Branch(Bcs, done);
     this.Copy16(Zp.Temp2, cache.Size);
     asm.Bind(done);
+    for (var i = 0; i < 4; ++i) {
+      asm.Memory(Lda, Zp.Arg.Plus(2 + i));
+      asm.Memory(Sta, Zp.Ret.Plus(i));
+    }
     asm.Emit(Rts);
     asm.Bind(full);
     this.RaiseError(61);

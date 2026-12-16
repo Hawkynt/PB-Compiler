@@ -40,6 +40,8 @@ public enum M6502Routine {
   /// <summary><c>sys_truncate(fd, length)</c> with the descriptor at <c>Arg</c> and the length at <c>Arg+2</c>: the cached file ends there.</summary>
   FileTruncate,
   FileDirectoryRead,
+  /// <summary>Replace this image with a validated native PRG on device 8, or return negative errno.</summary>
+  ChainPrg,
   /// <summary><c>sys_rename(old, new)</c> with the paths at <c>Arg</c> and <c>Arg+2</c>: <c>R0:new=old</c> to the command channel.</summary>
   FileRename,
 
@@ -87,6 +89,7 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
   private readonly Dictionary<M6502Routine, M6502Label> _labels = [];
   private readonly Queue<M6502Routine> _pending = new();
   private readonly HashSet<M6502Routine> _emitted = [];
+  private M6502Label _savedStack, _savedPort, _savedZeroPage;
 
   /// <summary>The routine's entry, which will be assembled into the program.</summary>
   public M6502Label Routine(M6502Routine routine) {
@@ -107,9 +110,9 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
       M6502Label? profileReset = null, M6502Label? profileFlush = null) {
     asm.Bind(this.Routine(M6502Routine.Startup));
     this._emitted.Add(M6502Routine.Startup);
-    var savedStack = asm.NewLabel("rt.savedStack");
-    var savedPort = asm.NewLabel("rt.savedPort");
-    var savedZeroPage = asm.NewLabel("rt.savedZeroPage");
+    var savedStack = this._savedStack = asm.NewLabel("rt.savedStack");
+    var savedPort = this._savedPort = asm.NewLabel("rt.savedPort");
+    var savedZeroPage = this._savedZeroPage = asm.NewLabel("rt.savedZeroPage");
     asm.Emit(Tsx);
     asm.Memory(Stx, savedStack);
     // the BASIC ROM out, the RAM under it in: the program may reach $C000
@@ -216,6 +219,7 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
       case M6502Routine.SystemClock: this.EmitSystemClock(); break;
       case M6502Routine.SystemSleep: this.EmitSystemSleep(); break;
       case M6502Routine.SystemKey: this.EmitSystemKey(); break;
+      case M6502Routine.ChainPrg: this.EmitChainPrg(); break;
       case M6502Routine.Multiply16: this.EmitMultiply(2); break;
       case M6502Routine.Multiply32: this.EmitMultiply(4); break;
       case M6502Routine.Multiply64: this.EmitMultiply(8); break;
@@ -435,6 +439,10 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
     var character = asm.NewLabel("rt.systemWrite.character");
     var noBorrow = asm.NewLabel("rt.systemWrite.noBorrow");
     var noCarry = asm.NewLabel("rt.systemWrite.noCarry");
+    for (var i = 0; i < 4; ++i) {
+      asm.Memory(Lda, Zp.Arg.Plus(2 + i));
+      asm.Memory(Sta, Zp.Ret.Plus(i));
+    }
     asm.Bind(loop);
     asm.Memory(Lda, Zp.Arg.Plus(2));
     asm.Memory(Ora, Zp.Arg.Plus(3));

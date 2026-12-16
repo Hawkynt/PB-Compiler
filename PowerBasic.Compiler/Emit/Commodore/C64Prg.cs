@@ -27,7 +27,7 @@ public static class C64Prg {
   /// <c>10 SYS 2061</c>: the link to the next line, the line number, the SYS token, the address in
   /// PETSCII digits, the line's terminator, and a null link that ends the program.
   /// </summary>
-  private static ReadOnlySpan<byte> BasicStub => [
+  internal static ReadOnlySpan<byte> BasicStub => [
     0x0B, 0x08, 0x0A, 0x00, 0x9E, (byte)'2', (byte)'0', (byte)'6', (byte)'1', 0x00, 0x00, 0x00,
   ];
 

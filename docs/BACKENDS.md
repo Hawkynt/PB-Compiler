@@ -243,9 +243,79 @@ nearest meaning it can keep:
 | Paths | `\` separators | `\` taken as `/` | no directories: one that is named is not there (76) |
 | A line written to a file | `CR LF` | `LF` | `LF` |
 
+#### Native DOS idioms (issue #603)
+
+Must: a lifted segment register is a virtual 16-bit paragraph number, not a host CPU register.
+Explicit segment overrides on numeric 16-bit effective addresses use the same address space as
+`DEF SEG`, `PEEK`, `POKE` and `DIM AT`. The offset is computed modulo 65536 before the segment
+is added; the hosted and C64 address wrapping rules above still apply. Register values survive
+between lifted blocks, independently of BASIC's default segment. A BASIC variable named directly
+in assembly retains its existing bound storage address. MOV/PUSH/POP operate on segment words;
+writing CS and addressing through the compiled code's frame pointer are not supported.
+
+Given a byte written with POKE, when assembly loads the same segment and offset, then it reads
+that byte. Given assembly writes through that segment override, when BASIC reads the corresponding
+address (including an equivalent segment:offset pair), then it observes the write.
+
+Must: FILES accepts a filespec, or `*.*` when omitted or empty. It uses the same case-insensitive
+wildcard matching and directory enumeration as DIR$, including subdirectories where available.
+On native flat targets it prints each matching native filename on a separate line; it does not
+invent DOS drives, 8.3 aliases, or free-space geometry. No match raises BASIC error 53.
+Given a file created by the program, when FILES names it, then the listing contains that name;
+given a nonexistent mask, when FILES runs, then the error handler receives 53.
+
+Must: SHELL on the Linux targets runs the command through `/bin/sh -c`, waits for the child,
+and continues in the original program. EXECUTE uses the same operation, then terminates the
+program as on DOS. The child inherits the original environment; its exit status is not a BASIC
+error. Failure to fork or wait for the child is a BASIC error; failure to execute the shell
+exits the child with status 127. On the C64, which has no returning process shell, SHELL raises
+error 5 instead of silently ignoring the command. Given a command printing one line, when SHELL
+runs it, then that line precedes the caller's next print.
+
+Must: CHAIN on Linux transfers execution to the named native executable (exact pathname,
+no DOS extension substitution), with no return on success. COMMON uses the existing
+`PBCHAIN.$$$` protocol: consecutive scalar bytes, strings prefixed by their unsigned 16-bit
+length, no alignment padding. The receiving program reads and removes the handoff; RUN does
+not write it. Failed execution raises a BASIC file error and removes an outgoing handoff.
+On the C64, CHAIN/RUN name a compiler-generated PRG on device 8, using the exact filename
+(up to sixteen characters; no wildcards). The loader validates the load address and BASIC SYS
+stub and checks the length before replacing the current image. A missing file raises error 53,
+a malformed header raises 5, and an oversized image raises 7 while the caller remains intact.
+The final transfer runs from the cassette buffer ($033C–$03FB), outside the image being replaced;
+it closes the disk channel and starts the new program at $080D with the original BASIC stack
+and page-zero context. A disk fault after replacement has started returns to BASIC, not to
+partially overwritten machine code. A COMMON handoff may remain after such a destructive I/O
+failure. COMMON uses the same handoff protocol on the 1541; a missing handoff on startup leaves
+the COMMON cells alone. No cassette I/O is supported during transfer. Given a program that
+chains to itself with initialized COMMON variables, when the second instance runs, then it
+sees those values and the original instance does not resume.
+
+Must: native flat targets expose the DOS string-manager word ABI to lifted assembly.
+A dynamic BASIC string operand reads or writes a virtual 16-bit handle rather than truncating
+the native pointer. GetStrLoc/GET$LOC and GetStrLen/GET$LEN pop one word and return the
+length in CX (also AX for GetStrLen). GetStrLoc returns DX:AX, with AX zero, naming the
+live character buffer; a write through this address changes the BASIC string. GetStrAlloc/
+GET$ALLOC pops the requested length, returns a handle in AX and leaves CX unchanged;
+RlsStrAlloc/RLS$ALLOC pops and releases the handle. Handle zero represents the empty string.
+Up to 255 live exported handles are supported; slots are reused when strings are freed.
+Segments F001h–F0FFh are reserved for these handles in lifted assembly in ABI programs; offsets
+are byte indices, not host addresses. Invalid handles and out-of-bounds character accesses
+raise error 5. Raw writes of a handle to a BASIC string variable transfer the handle, as
+on DOS; the caller must manage ownership. Other segment values still address conventional
+memory. Given a dynamic string, when assembly calls GetStrLoc and accesses the returned
+far pointer, then its characters and length match BASIC, and writes are visible to BASIC.
+
+Won't: expose actual host segment registers or pretend that the C64 has a DOS process environment.
+
+References: Intel 8086 Family User's Manual (1979), effective address and physical address
+generation; Linux system(3), fork(2), execve(2), wait(2); Commodore 64 Programmer's Reference
+Guide, KERNAL entry points and memory map (https://www.devili.iki.fi/Computers/Commodore/C64/Programmers_Reference/Chapter_5/page_272.html);
+the repository's DOS runtime and DIFF20; PowerBASIC.GER FAQ
+(https://www.pbhq.de/pbfaq/english/pbfaq02b.html), behavioral references only.
+
 File errors are numbered as genuine PBC 3.50 numbers them (`docs/QUIRKS.md`): `errno` and the
 1541's status are mapped onto 53, 76, 75, 67, 61, 62, 55 and 52. What does not carry over is the
-DOS machine itself - segment registers in inline assembly, calls into the DOS runtime from it, a
+DOS machine itself - arbitrary register-based memory addressing outside the cases above, a
 service no table above names - and each declines with its name or, for a service, sets the carry. A C64 also has 46 KB in all, so a program the hosted
 targets run can be too large for it; the decline says by how much.
 
