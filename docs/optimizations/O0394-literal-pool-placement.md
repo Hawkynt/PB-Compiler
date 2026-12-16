@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial — implementation and validation pending |
 | **Stage** | Final IR literal layout and native image emission |
 | **Source** | `Ir/Passes/LiteralPooling.cs`, `Ir/Analysis/LiteralPoolPlacement.cs`, native emitters |
-| **Tests** | `LiteralPoolPlacementTests`, `LiteralPoolingTests` |
+| **Tests** | `LiteralPoolPlacementTests`, `LiteralPoolingTests`, `tests/diff/LITHOT.BAS` via `scripts/run-diff-tests.sh` (sidecar `LITHOT.diff`) |
 | **Gate** | `--optimize`, except size objective |
 | **Related** | [O0011](O0011-literal-overlap-pooling.md), [O0393](O0393-jump-table-near-dispatch.md), [O0285](O0285-constant-data-merging.md) |
 

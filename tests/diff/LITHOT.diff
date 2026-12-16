@@ -1,0 +1,5 @@
+# O0394: hot-loop literal islands must reproduce the genuine file bytes in both
+# direct optimizer modes, in every dialect battery.
+modes: off on
+compare: bytes
+batteries: all

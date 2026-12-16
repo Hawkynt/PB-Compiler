@@ -156,7 +156,7 @@ public sealed class IrBasicWriterCensusTests {
   /// was written in, 95 with the TYPE-variable render fixed - and then back to 94 when an
   /// optimization-battery scenario using MIN%/MAX% was added, which is why this is a set now.
   /// O0303 adds PRTUSING once constant USING fields become ordinary literal prints.
-  /// O0394 adds the LITPOOL fixtures in every staged dialect battery.
+  /// O0394 adds LITHOT, its hot-loop literal placement oracle fixture.
   ///
   /// Add a name when a program starts re-binding. Removing one is a regression and needs a reason.
   /// </summary>
@@ -168,15 +168,11 @@ public sealed class IrBasicWriterCensusTests {
     // deferred interpreter genuinely never reads - and that line survives into the IR as a call the
     // writer renders and pb35 then rejects. The material is right now and the round trip is the gap.
     "basica/DIFF01.BAS",
-    "basica/LITPOOL.BAS",
     "gw/DIFF01.BAS",
     "gw/MBFSGN.BAS",
-    "gw/LITPOOL.BAS",
     "pb21/DIFF01.BAS",
     "pb21/DIFF02.BAS",
-    "pb21/LITPOOL.BAS",
     "pb30/QUIRK30.BAS",
-    "pb30/LITPOOL.BAS",
     "pb36/ARITH.BAS",
     "pb36/CTRL.BAS",
     "pb36/DIFF01.BAS",
@@ -264,7 +260,8 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/HELLO.BAS",
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
-    "pb36/LITPOOL.BAS",
+    "pb36/LITHOT.BAS",  // O0394 hot-loop literal placement oracle fixture
+    "pb36/LITPOOL.BAS", // O0011 literal overlap oracle fixture rebinds under pb35
     "pb36/NARROW.BAS",
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
@@ -272,25 +269,15 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/STRHEAP.BAS",
     "pds70/DIFF02.BAS",
-    "pds70/LITPOOL.BAS",
     "pds71/DIFF02.BAS",
-    "pds71/LITPOOL.BAS",
     "qb10/DIFF02.BAS",
-    "qb10/LITPOOL.BAS",
     "qb20/DIFF02.BAS",
-    "qb20/LITPOOL.BAS",
     "qb30/DIFF02.BAS",
-    "qb30/LITPOOL.BAS",
     "qb40/DIFF02.BAS",
-    "qb40/LITPOOL.BAS",
     "qb45/DIFF02.BAS",
-    "qb45/LITPOOL.BAS",
     "qbasic/DIFF01.BAS",
-    "qbasic/LITPOOL.BAS",
     "tb10/DIFF01.BAS",
-    "tb10/LITPOOL.BAS",
     "tb11/DIFF01.BAS",
-    "tb11/LITPOOL.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,
