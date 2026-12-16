@@ -16,8 +16,10 @@ A function is dead when it has no users — no `call`, no taken address — and 
 not the program entry `@main`. Clearing a dead function's body drops its
 callees' and globals' uses, so removal **cascades to a fixpoint**: a function
 that becomes unreferenced once its only caller was deleted (or inlined) is
-removed in the next round. Globals are swept after the functions, since a
-global's users are instructions.
+removed in the next round. When O0023 is enabled, the same loop removes
+write-only private scalar stores and runs instruction DCE, which can free
+more procedure references. Unused globals are swept after convergence;
+native emission retains metadata for implicitly named special cells.
 
 ## Sample
 

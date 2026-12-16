@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 2 | 1 | 0 | 3 |
-| O — optimization passes | 173 | 84 | 153 | 410 |
+| O — optimization passes | 174 | 83 | 153 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **185** | **85** | **154** | **424** |
+| **all** | **186** | **84** | **154** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -78,7 +78,7 @@ Conventions used on every page:
 | ✅ | [O0008](O0008-peephole-zero-idiom.md) | Peephole / zero-idiom |
 | ✅ | [O0009](O0009-string-temp-economy.md) | String-temp economy |
 | ✅ | [O0010](O0010-redundant-statement-elimination.md) | Redundant-statement / `DEF SEG` coalescing |
-| 🟡 | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
+| ✅ | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
 | 🟡 | [O0012](O0012-float-demotion.md) | Float demotion |
 | ✅ | [O0013](O0013-promotion-lowering.md) | Promotion lowering |
 | 🟡 | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
@@ -123,7 +123,7 @@ Conventions used on every page:
 | ✅ | [O0053](O0053-ir-inliner.md) | IR: function inlining |
 | ✅ | [O0054](O0054-ir-global-dce.md) | IR: global DCE |
 | ✅ | [O0055](O0055-ir-integer-recovery.md) | IR: integer recovery |
-| 🟡 | [O0056](O0056-reciprocal-division.md) | Reciprocal-multiply division |
+| ✅ | [O0056](O0056-reciprocal-division.md) | Reciprocal-multiply division |
 | ⬜ | [O0057](O0057-storage-narrowing.md) | Storage narrowing |
 | ⬜ | [O0058](O0058-386-register-allocation.md) | 386/486 register allocation |
 | ⬜ | [O0059](O0059-scalar-replacement.md) | Scalar replacement of aggregates |
@@ -379,7 +379,7 @@ Conventions used on every page:
 | | # | Optimization |
 |---|---|---|
 | 🟡 | [O0286](O0286-allocation-elimination.md) | Allocation elimination |
-| 🟡 | [O0287](O0287-stack-promotion.md) | Stack promotion |
+| ⬜ | [O0287](O0287-stack-promotion.md) | Stack promotion |
 | ⬜ | [O0288](O0288-allocation-sinking.md) | Allocation sinking |
 | ⬜ | [O0289](O0289-allocation-coalescing.md) | Allocation coalescing |
 | ⬜ | [O0290](O0290-loop-temporary-reuse.md) | Temporary reuse across loop iterations |
