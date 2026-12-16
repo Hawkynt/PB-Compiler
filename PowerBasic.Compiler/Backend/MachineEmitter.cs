@@ -156,10 +156,10 @@ public sealed class MachineEmitter {
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
-      Action<MBlock, Label, Label>? observeBlock = null)
+      Action<MBlock, Label, Label>? observeBlock = null, Action<Action>? deferShutdown = null)
     => EmitProfiledFunction(asm, function, allocation, paramOffsets, paramBytes, null,
       resolveCallee, resolveData, onReturn, alignLoops, allowFrameElision, registerSpills, emitInlineAsm,
-      observeBlock);
+      observeBlock, deferShutdown);
 
   internal static void EmitProfiledFunction(Assembler asm, X86MachineFunction function,
       IReadOnlyDictionary<int, Reg> allocation, int[] paramOffsets, int paramBytes, Ir.IrFunction? source,
@@ -167,7 +167,7 @@ public sealed class MachineEmitter {
       Action<Assembler>? onReturn = null, bool alignLoops = false, bool allowFrameElision = false,
       IReadOnlyList<Asm.Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
-      Action<MBlock, Label, Label>? observeBlock = null) {
+      Action<MBlock, Label, Label>? observeBlock = null, Action<Action>? deferShutdown = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // The ABI's push order is also the inverse of its negative home offsets: [BP-2] is the first
@@ -279,28 +279,42 @@ public sealed class MachineEmitter {
     if (loadArgumentsThroughFrame)
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
-    foreach (var block in function.Blocks) {
-      if (loopHeaders?.Contains(block.Label) == true)
-        asm.AlignCode(16);
-      var start = emitter._labels[block.Label];
-      asm.MarkLabel(start);
-      foreach (var instr in block.Instructions)
-        if (instr.Opcode == MOpcode.Ret)
-          if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
-            emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
-          else if (onReturn is not null)
-            onReturn(asm);                           // the module body leaves through the runtime's exit
-          else if (elideFrame)
-            emitter.EmitReturn(paramBytes);          // no BP state exists; return straight to the caller
+    HashSet<MBlock> cold = deferShutdown is null ? [] : ShutdownCodeIsolation.PlanMachine(function, onReturn is not null);
+    for (var index = 0; index < function.Blocks.Count; ++index) {
+      var block = function.Blocks[index];
+      var next = index + 1 < function.Blocks.Count ? function.Blocks[index + 1] : null;
+      var restoreFallthrough = next is not null && cold.Contains(block) != cold.Contains(next)
+        && MachineBranchCleanup.FallsThrough(block);
+      void EmitBlock() {
+        if (loopHeaders?.Contains(block.Label) == true)
+          asm.AlignCode(16);
+        var start = emitter._labels[block.Label];
+        asm.MarkLabel(start);
+        foreach (var instr in block.Instructions)
+          if (instr.Opcode == MOpcode.Ret)
+            if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
+              emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
+            else if (onReturn is not null)
+              onReturn(asm);                         // the module body leaves through the runtime's exit
+            else if (elideFrame)
+              emitter.EmitReturn(paramBytes);        // no BP state exists; return straight to the caller
+            else
+              emitter.EmitEpilogue(paramBytes);      // result already in AX; tear the frame down and RET n
           else
-            emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
-        else
-          emitter.EmitInstruction(instr);
-      if (observeBlock is not null) {
-        var end = asm.DefineLabel();
-        asm.MarkLabel(end);
-        observeBlock(block, start, end);
+            emitter.EmitInstruction(instr);
+        if (restoreFallthrough)
+          asm.Jmp(emitter._labels[next!.Label]);
+        if (observeBlock is not null) {
+          var end = asm.DefineLabel();
+          asm.MarkLabel(end);
+          observeBlock(block, start, end);
+        }
       }
+
+      if (cold.Contains(block))
+        deferShutdown!(EmitBlock);
+      else
+        EmitBlock();
     }
   }
 

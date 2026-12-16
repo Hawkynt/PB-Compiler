@@ -122,17 +122,22 @@ public sealed partial class CodeGenerator {
       return;
     this._backendSemanticMergesEmitted = true;
 
-    foreach (var helper in helpers.Values.OrderBy(entry => entry.Function.Name, StringComparer.Ordinal)) {
-      this.AlignBackendFunction(helper.Function.Name);
-      this._asm.MarkLabel(this._asm.Lbl(helper.Function.Name));
-      X86ProductionEmitter.EmitFunction(
-        this._asm, helper.MachineProduct, helper.ParameterOffsets, helper.ParameterBytes,
-        this.CalleeLabel, this.DataCellOf,
-        alignLoops: this.Optimize && this.Cost.AlignHotLoops,
-        allowFrameElision: helper.ElideFrame,
-        emitInlineAsm: this.EmitRoutedInlineAsm);
-      this._backendEmittedNames.Add(helper.Function.Name);
-    }
+    foreach (var helper in helpers.Values.OrderBy(entry => entry.Function.Name, StringComparer.Ordinal))
+      if (!this.TryDeferShutdownFunction(helper.MachineProduct.Function.Name,
+          () => this.EmitBackendSemanticMerge(helper)))
+        this.EmitBackendSemanticMerge(helper);
+  }
+
+  private void EmitBackendSemanticMerge(BackendSemanticMerge helper) {
+    this.AlignBackendFunction(helper.Function.Name);
+    this._asm.MarkLabel(this._asm.Lbl(helper.Function.Name));
+    X86ProductionEmitter.EmitFunction(
+      this._asm, helper.MachineProduct, helper.ParameterOffsets, helper.ParameterBytes,
+      this.CalleeLabel, this.DataCellOf,
+      alignLoops: this.Optimize && this.Cost.AlignHotLoops,
+      allowFrameElision: helper.ElideFrame,
+      emitInlineAsm: this.EmitRoutedInlineAsm, deferShutdown: this.ShutdownFragmentSink);
+    this._backendEmittedNames.Add(helper.Function.Name);
   }
 
   /// <summary>Names exposed for focused routing tests; source-procedure coverage remains separate.</summary>

@@ -5,6 +5,7 @@ using PowerBasic.Compiler.Backend.Targets;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Ir.Profiling;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax.Ast;
 
@@ -671,7 +672,8 @@ public sealed partial class CodeGenerator {
         asm.Mov(Asm.Reg.AL, (Asm.Imm)0);
         asm.Jmp(this._rt.Exit);
       }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm,
-      observeBlock: this.SampleObserver(this._backendModule?.FindFunction("main")));
+      observeBlock: this.SampleObserver(this._backendModule?.FindFunction("main")),
+      deferShutdown: this.ShutdownFragmentSink);
     this._backendEmittedNames.Add("main");
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
@@ -1246,9 +1248,39 @@ public sealed partial class CodeGenerator {
     }
   }
 
+  private HashSet<string> PlanShutdownFunctions() {
+    if (this._backendModule is not { OwnsProcedureAbi: true } module || this._backendMain is null)
+      return [];
+    var products = new List<IrMachineFunction> { this._backendMain };
+    products.AddRange(this.BackendProcs().Values.Select(item => item.Machine));
+    if (this._backendGenerated is { } generated)
+      products.AddRange(generated.Values.Select(item => item.MachineProduct));
+    if (this._backendSemanticMerges is { } helpers)
+      products.AddRange(helpers.Values.Select(item => item.MachineProduct));
+    if (products.Any(product => product.Source.HasInlineAsm || product.Source.HasErrorHandler
+          || product.Source.AddressTakenBlocks().Count != 0))
+      return [];
+
+    var graph = IrCallGraph.Build(module);
+    if (products.Any(product => graph.HasIndirectCallsFrom(product.Source)))
+      return [];
+    var visible = products.Where(product => graph.IsFullyVisible(product.Source))
+      .Select(product => product.Function.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    return ShutdownCodeIsolation.PlanFunctions(products.Select(product => product.Function).ToArray(), visible);
+  }
+
+  private bool TryDeferShutdownFunction(string name, Action emit) {
+    if (this._shutdownFragments is not { } fragments || this._shutdownFunctions?.Contains(name) != true)
+      return false;
+    fragments.Add(emit);
+    return true;
+  }
+
   /// <summary>Emits a back-end-compiled function, eliding its BP frame only when O0070's IR and final-machine proofs both hold.</summary>
   private void EmitBackendFunction(ProcedureSymbol proc) {
     var (machine, elideFrame) = this.BackendProcs()[proc];
+    if (this.TryDeferShutdownFunction(machine.Function.Name, () => this.EmitBackendFunction(proc)))
+      return;
     var asm = this._asm;
     var paramBytes = this.LayoutFrame(proc);       // assigns each parameter its [BP+offset]
     this.AlignBackendFunction(IrLowering.IrNameOf(proc));
@@ -1289,7 +1321,8 @@ public sealed partial class CodeGenerator {
     X86ProductionEmitter.EmitFunction(asm, machine, paramOffsets, calleeCleanupBytes, this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
       emitInlineAsm: this.EmitRoutedInlineAsm,
-      observeBlock: this.SampleObserver(this._backendModule?.FindFunction(IrLowering.IrNameOf(proc))));
+      observeBlock: this.SampleObserver(this._backendModule?.FindFunction(IrLowering.IrNameOf(proc))),
+      deferShutdown: this.ShutdownFragmentSink);
     this._backendEmittedNames.Add(proc.Name);
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
