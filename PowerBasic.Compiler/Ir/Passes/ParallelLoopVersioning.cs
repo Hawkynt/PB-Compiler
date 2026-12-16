@@ -36,7 +36,8 @@ public static class ParallelLoopVersioning {
     IrBasicBlock Body,
     IrBinary Next,
     IrConstantInt Start,
-    IrConstantInt Step);
+    IrConstantInt Step,
+    IrParallelReduction? Reduction);
 
   /// <summary>Versions every eligible loop in <paramref name="module"/>; returns the number changed.</summary>
   public static int Run(IrModule module) => Run(module, null);
@@ -59,14 +60,15 @@ public static class ParallelLoopVersioning {
 
         var dependence = IrLoopDependenceAnalysis.Analyze(fn, header);
         if (dependence is not { IsComplete: true, HasLoopCarriedDependence: false }
-            || dependence.Accesses.Count == 0
-            || !dependence.Accesses.Any(access => access.Writes))
+            || (candidate.Reduction is null && !dependence.Accesses.Any(access => access.Writes)))
           continue;
 
         shouldRun ??= GetOrCreateShouldRun(module);
-        parallelFor ??= GetOrCreateParallelFor(module);
+        var runtime = candidate.Reduction is { } reduction
+          ? GetOrCreateParallelReduction(module, reduction.Update.Op)
+          : parallelFor ??= GetOrCreateParallelFor(module);
         var helper = OutlineIteration(module, candidate, ref helperOrdinal);
-        Apply(candidate, helper, shouldRun, parallelFor);
+        Apply(candidate, helper, shouldRun, runtime);
         ++changed;
       }
     }
@@ -84,9 +86,12 @@ public static class ParallelLoopVersioning {
       return null;
 
     var phis = loop.Header.Phis.ToList();
-    if (phis.Count != 1
-        || !ReferenceEquals(phis[0], loop.Counter)
-        || loop.Header.Instructions.Count != 3
+    var reduction = phis.Count == 2
+      ? ParallelReduction.Analyze(fn).SingleOrDefault(item => ReferenceEquals(item.Header, header))
+      : null;
+    if (phis.Count != (reduction is null ? 1 : 2)
+        || !phis.Contains(loop.Counter)
+        || loop.Header.Instructions.Count != phis.Count + 2
         || loop.Header.Instructions[^2] is not IrCmp test
         || !ReferenceEquals(test, loop.Test)
         || loop.Header.Terminator is not IrCondBr branch
@@ -101,7 +106,11 @@ public static class ParallelLoopVersioning {
         || next.Rhs is not IrConstantInt step
         || !ReferenceEquals(next.Parent, loop.Latch)
         || next.Users.Any(user => !ReferenceEquals(user, loop.Counter))
-        || loop.Exit.Phis.Any(phi => phi.IncomingFrom(loop.Header) is not null))
+        || loop.Exit.Phis.Any(phi => phi.IncomingFrom(loop.Header) is not null)
+        || loop.Latch.Predecessors.Any(pred => !ReferenceEquals(pred, loop.Header)))
+      return null;
+
+    if (reduction is not null && !CanLowerReduction(loop, reduction))
       return null;
 
     // The parallel path does not execute the original counter phi, so an observable post-loop counter
@@ -124,11 +133,19 @@ public static class ParallelLoopVersioning {
     var bodySet = body.ToHashSet<IrInstruction>(ReferenceEqualityComparer.Instance);
     foreach (var instruction in body)
       foreach (var operand in instruction.Operands)
-        if (!IsAvailableInOutlinedBody(operand, loop.Counter, bodySet))
+        if (!ReferenceEquals(operand, reduction?.Accumulator)
+            && !IsAvailableInOutlinedBody(operand, loop.Counter, bodySet))
           return null;
 
-    return new(loop, loop.Latch, next, start, step);
+    return new(loop, loop.Latch, next, start, step, reduction);
   }
+
+  private static bool CanLowerReduction(CountedLoop loop, IrParallelReduction reduction) =>
+    reduction.Accumulator.Type.Bits is 8 or 16 or 32 or 64
+    && ReferenceEquals(reduction.Update.Parent, loop.Latch)
+    && reduction.Update.Users.All(user => ReferenceEquals(user, reduction.Accumulator))
+    && !loop.Exit.Phis.Any()
+    && loop.Exit.Predecessors.All(pred => ReferenceEquals(pred, loop.Header));
 
   private static bool IsParallelBodyInstruction(IrInstruction instruction) => instruction switch {
     IrBinary { Op: not (IrBinaryOp.SDiv or IrBinaryOp.UDiv or IrBinaryOp.SRem or IrBinaryOp.URem or IrBinaryOp.FDiv) } => true,
@@ -159,7 +176,7 @@ public static class ParallelLoopVersioning {
     while (module.FindFunction(name) is not null);
 
     var iteration = new IrArgument(IrType.I64, 0, "iteration");
-    var helper = module.AddFunction(new IrFunction(name, IrType.Void, [iteration]) { NoInline = true });
+    var helper = module.AddFunction(new IrFunction(name, candidate.Reduction is null ? IrType.Void : IrType.U64, [iteration]) { NoInline = true });
     var entry = helper.CreateBlock("entry");
     IrValue counter = iteration;
     if (!Equals(candidate.Loop.Counter.Type, IrType.I64))
@@ -168,6 +185,8 @@ public static class ParallelLoopVersioning {
     var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance) {
       [candidate.Loop.Counter] = counter,
     };
+    if (candidate.Reduction is { } reduction)
+      seed[reduction.Accumulator] = reduction.Identity;
     var blocks = IrCloner.Clone(helper, [candidate.Body], seed, "body.", out var values);
     var clonedBody = blocks[candidate.Body];
     entry.Append(new IrBr(clonedBody));
@@ -175,7 +194,12 @@ public static class ParallelLoopVersioning {
     if (values.TryGetValue(candidate.Next, out var clonedNext) && clonedNext is IrInstruction next)
       next.EraseFromParent();
     clonedBody.Terminator?.EraseFromParent();
-    clonedBody.Append(new IrRet());
+    if (candidate.Reduction is { } fold) {
+      ((IrInstruction)values[fold.Update]).EraseFromParent();
+      var input = values.GetValueOrDefault(fold.Input, fold.Input);
+      clonedBody.Append(new IrRet(WidenReductionValue(clonedBody, input)));
+    } else
+      clonedBody.Append(new IrRet());
     return helper;
   }
 
@@ -183,7 +207,7 @@ public static class ParallelLoopVersioning {
       Candidate candidate,
       IrFunction helper,
       IrFunction shouldRun,
-      IrFunction parallelFor) {
+      IrFunction runtime) {
     var loop = candidate.Loop;
     var preheader = loop.Preheader;
     preheader.Terminator!.EraseFromParent();
@@ -194,13 +218,52 @@ public static class ParallelLoopVersioning {
     var parallel = preheader.Parent!.CreateBlock(loop.Header.Label + ".parallel");
     preheader.Append(new IrCondBr(condition, parallel, loop.Header));
 
-    parallel.Append(new IrCall(IrType.Void, parallelFor, [
+    List<IrValue> args = [
       new IrConstantInt(IrType.I64, Signed(candidate.Start)),
       new IrConstantInt(IrType.I64, Signed(candidate.Step)),
       trips,
-      helper,
-    ]));
+    ];
+    if (candidate.Reduction is { } reduction) {
+      args.Add(WidenReductionValue(parallel, reduction.InitialValue));
+      args.Add(helper);
+      var result = parallel.Append(new IrCall(IrType.U64, runtime, args));
+      MergeReduction(loop, parallel, reduction, result);
+    } else {
+      args.Add(helper);
+      parallel.Append(new IrCall(IrType.Void, runtime, args));
+    }
     parallel.Append(new IrBr(loop.Exit));
+  }
+
+  // The runtime folds unsigned 64-bit patterns. The low N bits are exactly the original
+  // N-bit result, even if a worker's wider partial sum or product wraps.
+  private static IrValue WidenReductionValue(IrBasicBlock block, IrValue value)
+    => value.Type.Bits == 64 ? value : block.Append(new IrCast(IrCastOp.ZExt, value, IrType.U64));
+
+  private static void MergeReduction(CountedLoop loop, IrBasicBlock parallel,
+      IrParallelReduction reduction, IrValue result) {
+    var accumulator = reduction.Accumulator;
+    if (accumulator.Type.Bits < 64)
+      result = parallel.Append(new IrCast(IrCastOp.Trunc, result, accumulator.Type));
+    var merge = loop.Exit.AppendPhi(new IrPhi(accumulator.Type));
+    foreach (var user in accumulator.Users.ToArray())
+      if (user.Parent is { } parent && !loop.Region.Contains(parent))
+        user.ReplaceOperand(accumulator, merge);
+    merge.AddIncoming(accumulator, loop.Header);
+    merge.AddIncoming(result, parallel);
+  }
+
+  private static IrFunction GetOrCreateParallelReduction(IrModule module, IrBinaryOp op) {
+    var name = "rt_parallel_reduce_" + op.ToString().ToLowerInvariant();
+    return module.FindFunction(name) ?? module.AddFunction(new IrFunction(
+      name,
+      IrType.U64,
+      [
+        new IrArgument(IrType.I64, 0, "first"),
+        new IrArgument(IrType.I64, 1, "step"),
+        new IrArgument(IrType.I64, 2, "trips"),
+        new IrArgument(IrType.U64, 3, "initial"),
+      ]) { IsVarArgs = true });
   }
 
   private static IrFunction GetOrCreateShouldRun(IrModule module)

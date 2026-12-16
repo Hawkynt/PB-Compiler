@@ -56,7 +56,7 @@ public static partial class PortableRuntime {
   /// bounded temporary moves to the stack through (<c>StringStackPromotion</c>).
   /// </summary>
   public static bool IsRewrittenByMiddleEnd(string name)
-    => name is "rt_str_instr" or "rt_str_instr_start"
+    => name is "rt_str_instr" or "rt_str_instr_start" or "rt_using_field" or "rt_fusing_field"
          or "rt_print_str" or "rt_print_strvar" or "rt_fprint_str" or "rt_fprint_strvar"
          or "rt_str_chr" or "rt_str_const" or "rt_str_concat" or "rt_str_concat_n" or "rt_str_append_lit"
        || (name.StartsWith("rt_print_", StringComparison.Ordinal) || name.StartsWith("rt_fprint_", StringComparison.Ordinal))

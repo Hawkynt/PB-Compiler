@@ -85,12 +85,18 @@ public static class SwitchFormation {
       if (block.Parent is not null && TryFormAt(fn, block, addressed))
         ++formed;
 
+    // A two-state dispatch is worth recovering only when its byte-switch rows are already exposed.
+    if (fn.Module is { OptimizeForSpeed: true })
+      foreach (var block in fn.Blocks.ToList())
+        if (block.Parent is not null && TryFormAt(fn, block, addressed, allowStatePair: true))
+          ++formed;
+
     var compiled = fn.Module is { } module ? FsmCompilation.Run(module, fn) : 0;
     return formed + compiled;
   }
 
   /// <summary>Forms one switch out of the dispatch chain starting at <paramref name="head"/>, if there is one.</summary>
-  private static bool TryFormAt(IrFunction fn, IrBasicBlock head, HashSet<IrBasicBlock> addressed) {
+  private static bool TryFormAt(IrFunction fn, IrBasicBlock head, HashSet<IrBasicBlock> addressed, bool allowStatePair = false) {
     if (head.Terminator is not IrCondBr)
       return false;
 
@@ -134,7 +140,12 @@ public static class SwitchFormation {
       cursor = rest;
     }
 
-    if (fallthrough is null || claimed.Count < _MIN_VALUES || subject is null)
+    if (fallthrough is null || subject is null)
+      return false;
+    if (claimed.Count < _MIN_VALUES && !(allowStatePair && claimed.Count == 2
+        && claimed.Contains(0) && claimed.Contains(1)
+        && cases.Select(item => item.Target).Distinct().Count(target =>
+          target.Terminator is IrSwitch { Condition.Type: { IsInteger: true, Bits: 8 } }) == 2))
       return false;
     // a phi in a target would have to be told that its incoming edge now comes from the dispatch block
     // instead of the absorbed one; refusing is cheaper than a rename that has to stay right when two
