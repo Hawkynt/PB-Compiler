@@ -1,9 +1,8 @@
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
-/// Strength-reduces 16-bit constant arithmetic only after the candidate formula has been exhaustively
-/// checked over the complete 16-bit input domain. The verifier is deliberately part of the compiler:
-/// adding a clever formula without proving every input simply makes the candidate unavailable.
+/// Strength-reduces constant arithmetic using exhaustively checked 16-bit plans and exact
+/// full-domain reciprocal bounds for 16- and 32-bit division.
 /// </summary>
 public static class VerifiedArithmeticLowering {
 
@@ -13,7 +12,7 @@ public static class VerifiedArithmeticLowering {
   private static readonly object _verificationLock = new();
 
   /// <summary>
-  /// Rewrites verified constant multiplies and signed divisions/remainders. Reciprocal-multiply
+  /// Rewrites verified constant multiplies and signed/unsigned divisions/remainders. Reciprocal-multiply
   /// lowering and two-term multiply chains are SPEED trades (more code for fewer cycles), so callers
   /// must opt into them.
   /// </summary>
@@ -21,12 +20,14 @@ public static class VerifiedArithmeticLowering {
     ArgumentNullException.ThrowIfNull(function);
     var changed = 0;
     foreach (var binary in function.AllInstructions.OfType<IrBinary>().ToArray()) {
-      if (binary.Parent is null || binary.Type.Bits != 16 || !binary.Type.IsInteger)
+      if (binary.Parent is null || !binary.Type.IsInteger || binary.Type.Bits is not (16 or 32))
         continue;
       IrValue? replacement = binary.Op switch {
-        IrBinaryOp.Mul => LowerMultiply(binary, optimizeForSpeed),
+        IrBinaryOp.Mul when binary.Type.Bits == 16 => LowerMultiply(binary, optimizeForSpeed),
         IrBinaryOp.SDiv => LowerSignedDivision(binary, remainder: false, optimizeForSpeed),
         IrBinaryOp.SRem => LowerSignedDivision(binary, remainder: true, optimizeForSpeed),
+        IrBinaryOp.UDiv or IrBinaryOp.URem when optimizeForSpeed
+          => LowerMagnitudeReciprocal(binary, signed: false),
         _ => null,
       };
       if (replacement is null)
@@ -71,12 +72,16 @@ public static class VerifiedArithmeticLowering {
   private static IrValue? LowerSignedDivision(IrBinary binary, bool remainder, bool optimizeForSpeed) {
     if (binary.Rhs is not IrConstantInt constant)
       return null;
-    var divisor = unchecked((short)constant.ZeroExtended);
+    if (binary.Type.Bits == 32)
+      return optimizeForSpeed ? LowerMagnitudeReciprocal(binary, signed: true) : null;
 
+    var divisor = unchecked((short)constant.ZeroExtended);
     if (TryVerifiedSignedDivisor(divisor, out var shift, out var negative))
       return LowerSignedPowerOfTwo(binary, divisor, shift, negative, remainder);
 
-    if (!optimizeForSpeed || !TryVerifiedSignedReciprocal(divisor, out var reciprocal))
+    var magnitude = Math.Abs((int)divisor);
+    if (!optimizeForSpeed || magnitude > short.MaxValue
+        || !TryVerifiedSignedReciprocal((short)magnitude, out var reciprocal))
       return null;
     return LowerSignedReciprocal(binary, divisor, reciprocal, remainder);
   }
@@ -119,12 +124,102 @@ public static class VerifiedArithmeticLowering {
     if (plan.Shift > 0)
       high = Emit(binary, IrBinaryOp.AShr, high, C(type, plan.Shift));
     var sign = Emit(binary, IrBinaryOp.AShr, binary.Lhs, C(type, 15));
-    var quotient = Emit(binary, IrBinaryOp.Sub, high, sign);
+    IrValue quotient = Emit(binary, IrBinaryOp.Sub, high, sign);
+    if (divisor < 0)
+      quotient = Emit(binary, IrBinaryOp.Sub, C(type, 0), quotient);
     if (!remainder)
       return quotient;
 
     var quotientTimesDivisor = Emit(binary, IrBinaryOp.Mul, quotient, C(type, divisor));
     return Emit(binary, IrBinaryOp.Sub, binary.Lhs, quotientTimesDivisor);
+  }
+
+  /// <summary>
+  /// Unsigned division, or signed LONG division through its unsigned magnitude. The sign mask
+  /// preserves MINLONG as the unsigned magnitude 2^31 without a signed absolute-value overflow.
+  /// </summary>
+  private static IrValue? LowerMagnitudeReciprocal(IrBinary binary, bool signed) {
+    if (binary.Rhs is not IrConstantInt constant)
+      return null;
+    var type = binary.Type;
+    var divisor = signed ? IrConstFold.Wrap(constant.Value, type) : (long)constant.ZeroExtended;
+    var magnitude = (ulong)Math.Abs(divisor);
+    if (magnitude <= 1 || (magnitude & (magnitude - 1)) == 0)
+      return null; // zero and signed MIN/-1 retain their existing semantics; powers are not magic.
+
+    var plan = CreateUnsignedReciprocalPlan(type.Bits, magnitude);
+    IrValue numerator = binary.Lhs;
+    IrValue? signMask = null;
+    if (signed) {
+      var sign = LogicalShift(binary, numerator, type.Bits - 1);
+      signMask = Emit(binary, IrBinaryOp.Sub, C(type, 0), sign);
+      numerator = ApplySign(binary, numerator, signMask);
+    }
+
+    var high = MultiplyHighUnsigned(binary, numerator, plan.Magic);
+    IrValue quotient = high;
+    if (plan.AddDividend) {
+      var difference = Emit(binary, IrBinaryOp.Sub, numerator, high);
+      quotient = Emit(binary, IrBinaryOp.Add, high, LogicalShift(binary, difference, 1));
+    }
+    quotient = LogicalShift(binary, quotient, plan.Shift);
+
+    if (signMask is not null) {
+      if (divisor < 0)
+        signMask = Emit(binary, IrBinaryOp.Xor, signMask, C(type, -1));
+      quotient = ApplySign(binary, quotient, signMask);
+    }
+    if (binary.Op is IrBinaryOp.SDiv or IrBinaryOp.UDiv)
+      return quotient;
+    var product = Emit(binary, IrBinaryOp.Mul, quotient, C(type, divisor));
+    return Emit(binary, IrBinaryOp.Sub, binary.Lhs, product);
+  }
+
+  private static IrValue ApplySign(IrInstruction before, IrValue magnitude, IrValue mask)
+    => Emit(before, IrBinaryOp.Sub, Emit(before, IrBinaryOp.Xor, magnitude, mask), mask);
+
+  /// <summary>
+  /// Exact round-up reciprocal. With scale = 2^(w+s), ceil(scale/d) has error e = M*d-scale.
+  /// If e <= 2^s, then n*e/scale is strictly less than 1 for every w-bit n, so division by d
+  /// cannot cross the next quotient boundary. Otherwise increasing s by one makes that bound
+  /// hold (e &lt; d &lt; 2^(s+1)). The extra multiplier bit is carried by the add-back identity.
+  /// See O0056 and Granlund/Montgomery, PLDI 1994. UInt128 is compile-time only.
+  /// </summary>
+  private static UnsignedReciprocalPlan CreateUnsignedReciprocalPlan(int width, ulong divisor) {
+    var shift = System.Numerics.BitOperations.Log2(divisor);
+    var radix = (UInt128)1 << width;
+    var scale = radix << shift;
+    var magic = (scale + divisor - 1) / divisor;
+    if (magic * divisor - scale <= ((UInt128)1 << shift))
+      return new((uint)magic, shift, AddDividend: false);
+
+    scale <<= 1;
+    magic = (scale + divisor - 1) / divisor;
+    return new((uint)(magic - radix), shift, AddDividend: true);
+  }
+
+  /// <summary>
+  /// Computes the upper half of the full unsigned product. A 32-bit product is spelled as
+  /// a widened product, so targets can select the high half directly.
+  /// </summary>
+  private static IrValue MultiplyHighUnsigned(IrInstruction before, IrValue value, uint magic) {
+    if (value.Type.Bits == 16) {
+      var extended = Cast(before, IrCastOp.ZExt, value, IrType.I32);
+      var product = Emit(before, IrBinaryOp.Mul, extended, C(IrType.I32, magic));
+      return Cast(before, IrCastOp.Trunc, LogicalShift(before, product, 16), value.Type);
+    }
+
+    var wide = IrType.I64;
+    var widened = Cast(before, IrCastOp.ZExt, value, wide);
+    var fullProduct = Emit(before, IrBinaryOp.Mul, widened, C(wide, magic));
+    return Cast(before, IrCastOp.Trunc, LogicalShift(before, fullProduct, 32), value.Type);
+  }
+
+  /// <summary>Logical shifts past a whole word need only the high word on a 16-bit target.</summary>
+  private static IrValue LogicalShift(IrInstruction before, IrValue value, int shift) {
+    if (shift == 0)
+      return value;
+    return Emit(before, IrBinaryOp.LShr, value, C(value.Type, shift));
   }
 
   private static IrValue EmitShift(IrInstruction before, IrValue value, int shift)
@@ -341,4 +436,5 @@ public static class VerifiedArithmeticLowering {
 
   private readonly record struct MultiplyPlan(int FirstShift, int? SecondShift, bool Subtract, bool Negate);
   private readonly record struct ReciprocalPlan(short Magic, int Shift, bool AddDividend);
+  private readonly record struct UnsignedReciprocalPlan(uint Magic, int Shift, bool AddDividend);
 }
