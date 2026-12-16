@@ -368,6 +368,34 @@ public sealed class BackendPrintUsingTests {
       """, "[abc]\n");
 
   [Test]
+  public void Using_GivenTheMaskChangesBetweenStatements_ThenEachStatementReadsItsOwnMask()
+    => Prints("""
+      f$ = "##"
+      PRINT USING f$; 7
+      f$ = "###,###.##"
+      PRINT USING f$; 1234.5
+      """, " 7\n 1,234.50\n");
+
+  [Test]
+  public void Using_GivenARuntimeFileAndPrinterMask_ThenBothDestinationsAreRestored()
+    => Behaves("""
+      f$ = "pi=##.##"
+      OPEN "OUT.TXT" FOR OUTPUT AS #1
+      PRINT #1, USING f$; 3.14159
+      CLOSE #1
+      LPRINT USING f$; 3.14159
+      PRINT "back"
+      """, "back\n", "pi= 3.14\n", "pi= 3.14\n");
+
+  [Test]
+  public void Using_GivenALonePointAfterAField_ThenItIsLiteral()
+    => Prints("""
+      f$ = "##."
+      PRINT USING f$; 7
+      PRINT USING "##."; 7
+      """, " 7.\n 7.\n");
+
+  [Test]
   public void LPrint_GivenAFileNumber_ThenTheLoweringDeclines() {
     // the printer and a file are two destinations for one statement, and this path selects per call
     var module = IrLowering.TryLowerModule(Bind("""
