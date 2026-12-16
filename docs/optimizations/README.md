@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 204 | 56 | 150 | 410 |
+| O — optimization passes | 210 | 55 | 145 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **217** | **56** | **151** | **424** |
+| **all** | **223** | **55** | **146** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -217,11 +217,11 @@ Conventions used on every page:
 | ⬜ | [O0147](O0147-vector-width-cost-model.md) | Vector width by cost model |
 | ✅ | [O0148](O0148-packed-width-selection.md) | Packed vs widening lanes |
 | ⬜ | [O0149](O0149-saturating-pack.md) | Saturating pack recognition |
-| ⬜ | [O0150](O0150-vector-compare-select.md) | Vector compare & select |
+| ✅ | [O0150](O0150-vector-compare-select.md) | Vector compare & select |
 | ⬜ | [O0151](O0151-gather-scatter.md) | Gather / scatter |
 | ⬜ | [O0152](O0152-vector-alias-versioning.md) | Runtime dependence checks |
 | ⬜ | [O0153](O0153-swar-arithmetic.md) | SWAR packed arithmetic |
-| ⬜ | [O0154](O0154-swar-search.md) | SWAR search idioms |
+| ✅ | [O0154](O0154-swar-search.md) | SWAR search idioms |
 | ⬜ | [O0155](O0155-bit-plane-transformation.md) | Bit planes / bit slicing |
 | ⬜ | [O0156](O0156-path-sensitive-propagation.md) | Path-sensitive propagation |
 | ⬜ | [O0157](O0157-relational-range-propagation.md) | Relational ranges |
@@ -314,7 +314,7 @@ Conventions used on every page:
 | ✅ | [O0239](O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill |
 | ⬜ | [O0240](O0240-stosd-loop-fill.md) | `REP STOSD` constant loop fill |
 | ✅ | [O0241](O0241-dword-string-copy.md) | DWORD-wide string copy |
-| 🟡 | [O0242](O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` |
+| ✅ | [O0242](O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` |
 
 ### O — planned sub-passes (dissected from the entries above)
 
@@ -329,10 +329,10 @@ Conventions used on every page:
 | ✅ | [O0249](O0249-branchless-abs.md) | Branchless absolute value |
 | ⬜ | [O0250](O0250-adjacent-store-merging.md) | Adjacent store merging |
 | ⬜ | [O0251](O0251-misaligned-versioning.md) | Misaligned access versioning |
-| ⬜ | [O0252](O0252-safe-overread-versioning.md) | Safe over-read versioning |
+| ✅ | [O0252](O0252-safe-overread-versioning.md) | Safe over-read versioning |
 | ⬜ | [O0253](O0253-store-sinking.md) | Store sinking |
-| ⬜ | [O0254](O0254-masked-vector-tail.md) | Masked vector tail |
-| ⬜ | [O0255](O0255-overlapping-vector-tail.md) | Overlapping final vector |
+| ✅ | [O0254](O0254-masked-vector-tail.md) | Masked vector tail |
+| ✅ | [O0255](O0255-overlapping-vector-tail.md) | Overlapping final vector |
 | ⬜ | [O0256](O0256-vector-blend-select.md) | Vector select / blend |
 | ⬜ | [O0257](O0257-vector-minmax.md) | Packed min/max |
 | ⬜ | [O0258](O0258-vector-abs.md) | Packed absolute value |

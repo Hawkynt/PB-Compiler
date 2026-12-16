@@ -474,10 +474,10 @@ refreshed on `main` after every merge — so neither is edited by hand:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 204 | 56 | 150 | 410 |
+| O — optimization passes | 210 | 55 | 145 | 410 |
 | P — lean output | 6 | 0 | 1 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **217** | **56** | **151** | **424** |
+| **all** | **223** | **55** | **146** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -639,11 +639,11 @@ next free number rather than displacing anything.
 | ⬜ | [O0147](docs/optimizations/O0147-vector-width-cost-model.md) | Vector width by cost model | Choose MMX/SSE/AVX width by trip count, transition cost and register pressure — not just by `$CPU`. |
 | ✅ | [O0148](docs/optimizations/O0148-packed-width-selection.md) | Packed vs widening lanes | Stay in byte lanes when the ranges prove no lane can overflow. |
 | ⬜ | [O0149](docs/optimizations/O0149-saturating-pack.md) | Saturating pack recognition | Clamp-then-narrow becomes `PACKUSWB` / a saturating add. |
-| ⬜ | [O0150](docs/optimizations/O0150-vector-compare-select.md) | Vector compare & select | Contiguous word comparisons, blends, min/max, absolute value and equality counts. |
+| ✅ | [O0150](docs/optimizations/O0150-vector-compare-select.md) | Vector compare & select | Contiguous word comparisons, blends, min/max, absolute value and equality counts. |
 | ⬜ | [O0151](docs/optimizations/O0151-gather-scatter.md) | Gather / scatter | Indirect indexing vectorizes where the target has the instruction and the cost model agrees. |
 | ⬜ | [O0152](docs/optimizations/O0152-vector-alias-versioning.md) | Runtime dependence checks | A pointer-range test at run time selects the vector path over the scalar one. |
 | ⬜ | [O0153](docs/optimizations/O0153-swar-arithmetic.md) | SWAR packed arithmetic | Use ordinary registers as packed byte lanes — vectorization for the 8086, which has no SIMD. |
-| ⬜ | [O0154](docs/optimizations/O0154-swar-search.md) | SWAR search idioms | Zero-byte detection and parallel compare for `INSTR`-class scans. |
+| ✅ | [O0154](docs/optimizations/O0154-swar-search.md) | SWAR search idioms | Zero-byte detection and parallel compare for `INSTR`-class scans. |
 | ⬜ | [O0155](docs/optimizations/O0155-bit-plane-transformation.md) | Bit planes / bit slicing | Boolean element arrays become wide bitwise operations, 16 or 32 elements at a time. |
 | ⬜ | [O0156](docs/optimizations/O0156-path-sensitive-propagation.md) | Path-sensitive propagation | Keep per-path value states instead of joining everything away at each merge. |
 | ⬜ | [O0157](docs/optimizations/O0157-relational-range-propagation.md) | Relational ranges | Track `x < y`, not only independent intervals per variable. |
@@ -736,7 +736,7 @@ next free number rather than displacing anything.
 | ✅ | [O0239](docs/optimizations/O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill | `ERASE` on a static array — and the zero-fill an array allocation performs — uses DWORD stores with an exact byte tail on optimized 386+ targets. |
 | ⬜ | [O0240](docs/optimizations/O0240-stosd-loop-fill.md) | `REP STOSD` constant loop fill | The constant `FOR`-loop array fill that O0227 lowers to `REP STOSW` widens further to `REP STOSD` under `$CPU 80386`. |
 | ✅ | [O0241](docs/optimizations/O0241-dword-string-copy.md) | DWORD-wide string copy | The string runtime's literal and concat copy moves DWORDs plus a ≤ 3-byte tail instead of `REP MOVSB` — roughly 4× on long strings. |
-| 🟡 | [O0242](docs/optimizations/O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` | Whole-`TYPE` copies, `LSET` and BCD block moves run word-wide (`REP MOVSW`, 8086-safe) under the optimizer and DWORD-wide (`REP MOVSD`) under `$CPU 80386`. |
+| ✅ | [O0242](docs/optimizations/O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` | Whole-`TYPE` copies, `LSET` and BCD block moves run word-wide (`REP MOVSW`, 8086-safe) under the optimizer and DWORD-wide (`REP MOVSD`) under `$CPU 80386`. |
 
 | ✅ | [O0407](docs/optimizations/O0407-dead-loop-elimination.md) | Dead loop elimination | Removes unobserved computation loops under SPEED; source-empty waits are tagged before optimization and preserved. |
 | ✅ | [O0408](docs/optimizations/O0408-6502-frame-slot-sharing.md) | Frame slot sharing (6502, x86-32, x64) | SSA values whose lives never meet share a frame cell on the flat back ends; on the 6502 more frames then fit the page-zero window. |
@@ -755,10 +755,10 @@ next free number rather than displacing anything.
 | ✅ | [O0249](docs/optimizations/O0249-branchless-abs.md) | Branchless absolute value | `IF x < 0 THEN x = -x` — and the `ABS()` intrinsic — lower to the classic three-instruction sequence with no branch at all:. |
 | ⬜ | [O0250](docs/optimizations/O0250-adjacent-store-merging.md) | Adjacent store merging | Consecutive stores to adjacent cells combine into one wider store. |
 | ⬜ | [O0251](docs/optimizations/O0251-misaligned-versioning.md) | Misaligned access versioning | When alignment cannot be established statically, emit two paths and choose at run time. |
-| ⬜ | [O0252](docs/optimizations/O0252-safe-overread-versioning.md) | Safe over-read versioning | A widened load past the last element is only permissible when there is provably accessible padding behind the data. |
+| ✅ | [O0252](docs/optimizations/O0252-safe-overread-versioning.md) | Safe over-read versioning | A widened load past the last element is only permissible when there is provably accessible padding behind the data. |
 | ⬜ | [O0253](docs/optimizations/O0253-store-sinking.md) | Store sinking | Move a store later — past independent work, out of a conditional, or out of a loop. |
-| ⬜ | [O0254](docs/optimizations/O0254-masked-vector-tail.md) | Masked vector tail | Instead of a scalar remainder loop, run the tail in the vector unit with the out-of-range lanes masked off. |
-| ⬜ | [O0255](docs/optimizations/O0255-overlapping-vector-tail.md) | Overlapping final vector | Process the last full vector's worth of elements *including some already processed ones*, so one extra vector iteration replaces the entire tail. |
+| ✅ | [O0254](docs/optimizations/O0254-masked-vector-tail.md) | Masked vector tail | Instead of a scalar remainder loop, run the tail in the vector unit with the out-of-range lanes masked off. |
+| ✅ | [O0255](docs/optimizations/O0255-overlapping-vector-tail.md) | Overlapping final vector | Process the last full vector's worth of elements *including some already processed ones*, so one extra vector iteration replaces the entire tail. |
 | ⬜ | [O0256](docs/optimizations/O0256-vector-blend-select.md) | Vector select / blend | Per-lane conditional assignment — the vector form of `x = IF(c, a, b)` — lowers to `PAND`/`PANDN`/`POR` over a compare-generated mask on MMX/SSE2. |
 | ⬜ | [O0257](docs/optimizations/O0257-vector-minmax.md) | Packed min/max | `PMAXSW`/`PMINSW` (and the byte/unsigned variants) compute a per-lane min or max in one instruction. |
 | ⬜ | [O0258](docs/optimizations/O0258-vector-abs.md) | Packed absolute value | A loop that takes the absolute value of every element — a branch per element today. |
