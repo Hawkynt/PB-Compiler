@@ -6,6 +6,7 @@ namespace PowerBasic.Compiler.Semantics;
 public sealed partial class Binder {
   private readonly Dictionary<CallOrIndexExpr, CallOrIndexExpr> _sequenceCalls = new(ReferenceEqualityComparer.Instance);
   private readonly HashSet<string> _sequenceTypes = new(StringComparer.OrdinalIgnoreCase);
+  private readonly Dictionary<(string Source, string Operation, string? Callback), string> _sequenceShapes = [];
   private int _sequenceCounter;
 
   private bool IsSequenceOperator(CallOrIndexExpr call, Scope scope)
@@ -63,6 +64,10 @@ public sealed partial class Binder {
     if (this.GetSequenceSource(call.Arguments[0], scope) is not { } source)
       return null;
     var element = SequenceElement(source.Type);
+    if (element is not (ScalarType or StringType)) {
+      this.Error(call.Position, $"{operation} needs a scalar or STRING element type");
+      return null;
+    }
     ProcedureSymbol? callback = null;
     if (operation == "TAKE") {
       var count = call.Arguments[1];
@@ -81,8 +86,10 @@ public sealed partial class Binder {
       }
     }
     var resultType = operation == "MAP" ? callback!.ReturnType! : element;
-    var name = this.DefineSequenceType(call.Position, source.Type, resultType, operation, callback);
-    var arguments = operation == "TAKE" ? new[] { source.Value, call.Arguments[1] } : [source.Value];
+    var shape = (source.Type.Name, operation, callback?.Name);
+    if (!this._sequenceShapes.TryGetValue(shape, out var name))
+      this._sequenceShapes[shape] = name = this.DefineSequenceType(call.Position, source.Type, resultType, operation, callback);
+    Expression[] arguments = operation == "TAKE" ? [source.Value, call.Arguments[1]] : [source.Value];
     return this._sequenceCalls[call] = new CallOrIndexExpr(call.Position, name, TypeSuffix.None, arguments);
   }
 
@@ -204,12 +211,15 @@ public sealed partial class Binder {
       return null;
     if (!this.Require(LanguageFeature.LazySequenceOperators, call.Position))
       return PbType.Integer;
+    if (this._model.Desugared.TryGetValue(call, out var existing))
+      return this.BindExpression(existing, scope);
     if (call.Arguments.Count != 3)
       return this.ErrorType(call.Position, "REDUCE expects source, FUNCTION and seed");
     if (this.GetSequenceSource(call.Arguments[0], scope) is not { } source
         || this.SequenceCallback(call.Arguments[1], "REDUCE", 2) is not { } callback)
       return PbType.Integer;
     var accumulator = callback.ReturnType!;
+    this.CheckAssignable(accumulator, this.BindExpression(call.Arguments[2], scope), call.Arguments[2].Position);
     if (!Equals(callback.Parameters[0].Type, accumulator) || !Equals(callback.Parameters[1].Type, SequenceElement(source.Type)))
       return this.ErrorType(call.Position, "REDUCE callback must accept accumulator and element types and return the accumulator type");
     var pos = call.Position;

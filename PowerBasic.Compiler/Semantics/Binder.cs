@@ -138,7 +138,7 @@ public sealed partial class Binder {
       var rewritten = RewriteChildBlocks(statement, b => this.SpliceBody(b));
       result.Add(rewritten);
       if (statement is DimStmt dim && this._model.DimInitializers.TryGetValue(dim, out var inits))
-        result.AddRange(inits);
+        result.AddRange(this.SpliceBody(inits));
     }
     return result;
   }

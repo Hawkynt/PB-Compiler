@@ -58,6 +58,22 @@ public sealed class LazySequenceTests {
 
   [TestCase(true)]
   [TestCase(false)]
+  public void Compile_GivenNestedSequence_WhenEmitted_ThenNoBackendErrors(bool optimize) {
+    var model = Bind(_SOURCE + """
+      DIM e = TAKE(FILTER(MAP(Numbers(), Twice), Keep), 2)
+      FOR EACH n% IN e
+        PRINT n%
+      NEXT
+      PRINT REDUCE(TAKE(Numbers(), 3), AppendDigit, 0&)
+      """);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
   [Category("Slow")]
   public void Execute_GivenInfiniteSource_WhenTaken_ThenNoEagerOrExtraPulls(bool optimize) {
     Assert.That(Run(_SOURCE + """
@@ -81,6 +97,39 @@ public sealed class LazySequenceTests {
       PRINT REDUCE(TAKE(Numbers(), 3), AppendDigit, 9&)
       PRINT pulls
       """, optimize), Is.EqualTo(" 7\n 8\n 0\n 9123\n 3\n"));
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  [Category("Slow")]
+  public void Execute_GivenStoredSource_WhenAdapted_ThenSourceIndependentAndResettable(bool optimize) {
+    const string source = """
+      FUNCTION Finite(BYVAL n AS INTEGER) AS INTEGER
+        FOR i% = 1 TO n
+          YIELD i%
+        NEXT
+      END FUNCTION
+      DIM s AS Finite
+      s = Finite(3)
+      DIM e = TAKE(s, 2)
+      FOR EACH n% IN e
+        PRINT n%
+      NEXT
+      e.Reset
+      FOR EACH n% IN e
+        PRINT n%
+      NEXT
+      FOR EACH n% IN s
+        PRINT n%
+      NEXT
+      """;
+    Assert.That(Run(source, optimize), Is.EqualTo(" 1\n 2\n 1\n 2\n 1\n 2\n 3\n"));
+  }
+
+  [Test]
+  public void Bind_GivenLegacyDialect_WhenReduced_ThenGateDiagnostic() {
+    var model = Bind("PRINT REDUCE(1, F, 0)\n", Dialect.Pb35);
+    Assert.That(model.Errors.Any(e => e.Message.Contains("requires PowerBASIC 3.6")), Is.True);
   }
 
   [Test]

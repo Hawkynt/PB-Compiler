@@ -367,6 +367,10 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   (a UDT named after it) you can store in a variable and drive with
   `.MoveNext` / `.Current` / `.Reset`, or consume with `FOR EACH`. Parameters and
   locals persist across suspensions as enumerator fields.
+- **Lazy sequence adapters** — PB36's `MAP(source, f)`, `FILTER(source, predicate)`
+  and `TAKE(source, count)` stream over generators without materializing the
+  sequence; `REDUCE(source, f, seed)` consumes it with a left fold. Callbacks
+  are named BYVAL FUNCTIONs. See [the sequence contract](docs/PB36.md#functional--iteration).
 - **`YIELD` anywhere in structured control flow** — inside `FOR`, `WHILE`/`DO`
   loops, `IF`, `SELECT CASE`, a `FOR EACH` over *another* generator (the inner
   iterator's state is preserved across the outer yields), and `TRY`/`CATCH`/`FINALLY`
