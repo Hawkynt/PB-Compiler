@@ -31,9 +31,22 @@ public sealed class PostLinkProfile {
 
   private readonly Dictionary<PostLinkBlockId, ulong> _blocks = [];
   private readonly Dictionary<PostLinkEdgeId, ulong> _edges = [];
+  private readonly Dictionary<PostLinkBlockId, ulong> _steadyStateBlocks = [];
 
   public IReadOnlyDictionary<PostLinkBlockId, ulong> BlockCounts => this._blocks;
   public IReadOnlyDictionary<PostLinkEdgeId, ulong> EdgeCounts => this._edges;
+
+  /// <summary>Positive observations collected during steady state, independently of aggregate counts.</summary>
+  public IReadOnlyDictionary<PostLinkBlockId, ulong> SteadyStateBlockCounts => this._steadyStateBlocks;
+
+  /// <summary>Code-image-relative page size for O0371; zero selects the real-mode byte-span objective.</summary>
+  public uint SteadyStatePageSize { get; init; }
+
+  /// <summary>Records phase-filtered block executions, saturating duplicates and ignoring zero counts.</summary>
+  public void AddSteadyStateBlockCount(PostLinkBlockId block, ulong count) {
+    if (count != 0)
+      this._steadyStateBlocks[block] = SaturatingAdd(this._steadyStateBlocks.GetValueOrDefault(block), count);
+  }
 
   public void AddBlockCount(PostLinkBlockId block, ulong count)
     => this._blocks[block] = SaturatingAdd(this._blocks.GetValueOrDefault(block), count);

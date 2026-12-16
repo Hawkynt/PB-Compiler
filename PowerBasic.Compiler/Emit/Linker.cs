@@ -133,7 +133,7 @@ public sealed class Linker {
         }
         rewritten.Add(placed);
       }
-      participating = rewritten;
+      participating = SteadyStateCodeClustering.Rewrite(rewritten, profile);
       bySensitive.Clear();
       byInsensitive.Clear();
       foreach (var unit in participating)
