@@ -21,7 +21,8 @@ public sealed partial class DosRuntime {
   /// <para>
   /// Each runs as many whole vectors as fit through the widest register the target declares - ZMM,
   /// YMM, XMM or MMX, the same order the direct emitter's vectoriser chose - then the remaining
-  /// elements in a masked vector on AVX-512BW, or one word at a time otherwise. Every packed op wraps like its scalar
+  /// elements in a masked vector on AVX-512BW, one word at a time otherwise, or as an overlapping
+  /// final vector for proven disjoint ranges. Every packed op wraps like its scalar
   /// instruction, so the result is the loop's. MMX shares the x87 register file and is released with
   /// EMMS before returning; the wider registers are not the FPU's. A target without SIMD still gets the
   /// routine, as the scalar loop alone: the section's labels have to exist for the runtime trimmer's
@@ -106,6 +107,13 @@ public sealed partial class DosRuntime {
     asm.MarkLabel(done);
   }
 
+  // Keep the new kernel family in a separate runtime section so a scalar-tail
+  // caller (including checked arithmetic) does not pay for unused overlap code.
+  private void EmitPacked16Overlap(Assembler asm) {
+    foreach (var (label, packed, scalar) in _packedKernels)
+      this.EmitPackedKernel(asm, label + "_overlap", packed, scalar, this.Target.PackedIntegerWidthBytes, null, true);
+  }
+
   /// <summary>
   /// O0308: the same registers as the plain kernel, answering AX = 0 when every element's sum or
   /// difference fits (and then computing them packed), or AX = 1 - having written nothing - when one
@@ -152,22 +160,22 @@ public sealed partial class DosRuntime {
     => this.EmitPackedKernel(asm, label, 0, scalar, width, vectorOperation);
 
   private void EmitPackedKernel(Assembler asm, string label, byte packed, Action<Assembler> scalar, int width,
-      Action<Assembler, Reg>? vectorOperation) {
+      Action<Assembler, Reg>? vectorOperation, bool overlap = false) {
     asm.MarkLabel(label);
     var tail = asm.DefineLabel();
     if (width > 0) {
       // O0254: AVX-512BW finishes the plain lane-local kernels with one masked vector.
       // A failed segment guard still takes the scalar loop.
-      var maskedTail = width == 64 && vectorOperation is null && packed != 0;
+      var maskedTail = width == 64 && vectorOperation is null && packed != 0 && !overlap;
       var vectorTail = maskedTail ? asm.DefineLabel() : tail;
       EmitSegmentGuard(asm, tail);
       var unaligned = asm.DefineLabel();
       EmitAlignmentPeel(asm, width, scalar, unaligned, vectorTail);
       if (width > 8)
-        EmitWholeVectors(asm, width, packed, vectorOperation, true, vectorTail);
+        EmitWholeVectors(asm, width, packed, vectorOperation, true, overlap, vectorTail);
       asm.MarkLabel(unaligned);
 
-      EmitWholeVectors(asm, width, packed, vectorOperation, false, vectorTail);
+      EmitWholeVectors(asm, width, packed, vectorOperation, false, overlap, vectorTail);
       if (maskedTail) {
         asm.MarkLabel(vectorTail);
         _EmitMaskedWordTail(asm, packed);
@@ -237,7 +245,7 @@ public sealed partial class DosRuntime {
   }
 
   private static void EmitWholeVectors(Assembler asm, int width, byte packed,
-      Action<Assembler, Reg>? vectorOperation, bool isAligned, Label tail) {
+      Action<Assembler, Reg>? vectorOperation, bool isAligned, bool overlap, Label tail) {
     var (vector, laneShift) = width switch {
       64 => (Reg.ZMM0, 5),
       32 => (Reg.YMM0, 4),
@@ -252,6 +260,46 @@ public sealed partial class DosRuntime {
     asm.Or(Reg.CX, Reg.CX);
     asm.Jz(finish);
     asm.MarkLabel(top);
+    EmitVectorStep(asm, width, vector, packed, vectorOperation, isAligned);
+    asm.Add(Reg.BX, width);
+    asm.Add(Reg.SI, width);
+    asm.Add(Reg.DI, width);
+    asm.Loop(top);
+    if (overlap) {
+      // O0255: at least one full vector ran. The pointers are at the first unprocessed
+      // word; move back by width - remainderBytes to end exactly at the range end. The
+      // final vector starts at an arbitrary word, so it always uses unaligned accesses.
+      var done = asm.DefineLabel();
+      asm.Pop(Reg.CX);
+      asm.And(Reg.CX, width / 2 - 1);
+      asm.Jz(done);
+      asm.Shl(Reg.CX, 1);
+      asm.Mov(Reg.AX, width);
+      asm.Sub(Reg.AX, Reg.CX);
+      asm.Sub(Reg.BX, Reg.AX);
+      asm.Sub(Reg.SI, Reg.AX);
+      asm.Sub(Reg.DI, Reg.AX);
+      EmitVectorStep(asm, width, vector, packed, vectorOperation, false);
+      asm.MarkLabel(done);
+      if (width == 8)
+        asm.Emms();
+      asm.Ret();
+      asm.MarkLabel(finish);                        // shorter than one vector
+      asm.Pop(Reg.CX);
+      asm.And(Reg.CX, width / 2 - 1);
+      asm.Jmp(tail);
+      return;
+    }
+    if (width == 8)
+      asm.Emms();
+    asm.MarkLabel(finish);
+    asm.Pop(Reg.CX);
+    asm.And(Reg.CX, width / 2 - 1);
+    asm.Jmp(tail);
+  }
+
+  private static void EmitVectorStep(Assembler asm, int width, Reg vector, byte packed,
+      Action<Assembler, Reg>? vectorOperation, bool isAligned) {
     switch (width) {
       case 64 when isAligned:
         asm.Vmovdqa512(vector, Mem.At(Reg.BX));
@@ -310,16 +358,6 @@ public sealed partial class DosRuntime {
         asm.MovqStore(Mem.At(Reg.DI), vector);
         break;
     }
-    asm.Add(Reg.BX, width);
-    asm.Add(Reg.SI, width);
-    asm.Add(Reg.DI, width);
-    asm.Loop(top);
-    if (width == 8)
-      asm.Emms();
-    asm.MarkLabel(finish);
-    asm.Pop(Reg.CX);
-    asm.And(Reg.CX, width / 2 - 1);
-    asm.Jmp(tail);
   }
 
   private static void EmitScalarElement(Assembler asm, Action<Assembler> scalar) {
@@ -463,5 +501,36 @@ public sealed partial class DosRuntime {
     asm.Vmovdqu16MaskedStore(Mem.At(Reg.DI), Reg.ZMM0, 1);
     asm.MarkLabel(done);
     asm.Ret();
+  }
+
+  private static void EmitPackedVector(Assembler asm, int width, Reg vector, byte packed, bool overlap) {
+    switch (width) {
+      case 64:
+        asm.Vmovdqu512(vector, Mem.At(Reg.BX));
+        asm.EvexPacked(packed, vector, vector, Mem.At(Reg.SI));
+        asm.Vmovdqu512Store(Mem.At(Reg.DI), vector);
+        break;
+      case 32:
+        asm.Vmovdqu(vector, Mem.At(Reg.BX));
+        asm.VexPacked(packed, vector, vector, Mem.At(Reg.SI));
+        asm.VmovdquStore(Mem.At(Reg.DI), vector);
+        break;
+      case 16:
+        asm.Movdqu(vector, Mem.At(Reg.BX));
+        // Legacy SSE2 packed memory operands require alignment; the final vector
+        // starts at an arbitrary word, so load the second operand explicitly.
+        if (overlap) {
+          asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+          asm.EmitPacked(packed, vector, Reg.XMM1);
+        } else
+          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+        asm.MovdquStore(Mem.At(Reg.DI), vector);
+        break;
+      default:
+        asm.Movq(vector, Mem.At(Reg.BX));
+        asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+        asm.MovqStore(Mem.At(Reg.DI), vector);
+        break;
+    }
   }
 }

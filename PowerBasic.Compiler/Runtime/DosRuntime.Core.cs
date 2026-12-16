@@ -283,6 +283,7 @@ public sealed partial class DosRuntime {
     ("packed16_zero_select", this.EmitPacked16ZeroSelect),
     ("packed16_unsigned_minmax", this.EmitPacked16UnsignedMinMax),
     ("packed16_blend", this.EmitPacked16Blend),
+    ("packed16_overlap", this.EmitPacked16Overlap),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),
     ("strreuse", this.EmitStringReuseProcedures),

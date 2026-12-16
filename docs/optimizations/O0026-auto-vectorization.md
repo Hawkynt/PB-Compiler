@@ -41,6 +41,8 @@ aligned or unaligned kernel; compatible residues may be peeled first. The elemen
 after the head and complete vectors use a fault-suppressing masked word vector on
 AVX-512BW ([O0254](O0254-masked-vector-tail.md)), or a scalar loop otherwise.
 AVX-512F without BW uses AVX2 for packed words.
+If the destination range is proven disjoint from both inputs, [O0255](O0255-overlapping-vector-tail.md)
+instead uses an overlapping final full vector.
 
 ## Sample
 

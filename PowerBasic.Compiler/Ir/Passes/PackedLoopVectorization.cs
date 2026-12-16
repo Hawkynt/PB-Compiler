@@ -6,7 +6,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// pb36 R4 auto-vectorisation: a counted loop <c>FOR i = lo TO hi : c(i) = a(i) OP b(i) : NEXT</c> over
 /// 16-bit elements becomes one call to a packed kernel (<c>rt_packed16_add</c> and its siblings), which
 /// the DOS runtime emits with the widest SIMD the target declares - AVX-512, AVX2, SSE2 or MMX - and a
-/// masked or scalar tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
+/// masked, overlapping vector or scalar tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
 /// the same wrap-around as the scalar instruction, so the result is identical to the loop's.
 ///
 /// <para>
@@ -78,7 +78,11 @@ public static partial class PackedLoopVectorization {
       parameters.Add(new(IrType.Ptr, 4, "f"));
     }
     parameters.Add(new(IrType.I16, parameters.Count, "n"));
-    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
+    // AVX-512BW (64-byte packed words) already finishes the remainder with one masked vector
+    // (O0254), which writes nothing twice; the overlapping tail (O0255) serves narrower targets.
+    var name = vectorBytes < 64 && loop.Trip % lanes != 0 && CanOverlapTail(loop)
+      ? loop.Kernel + "_overlap" : loop.Kernel;
+    var kernel = module.FindFunction(name) ?? module.AddFunction(new IrFunction(name, IrType.Void,
       parameters.ToArray()));
     var preheader = loop.Preheader;
     var jump = preheader.Terminator!;
@@ -116,6 +120,39 @@ public static partial class PackedLoopVectorization {
       function.RemoveBlock(body);
     function.RemoveBlock(header);
     return true;
+  }
+
+  // O0255: only ordinary, in-bounds storage can be written twice. Distinct allocations
+  // are disjoint; different offsets into the same allocation must be disjoint for the whole trip.
+  // Only the lane-local word arithmetic kernels have an overlapping-tail twin.
+  private static readonly HashSet<string> _overlapKernels = [
+    "rt_packed16_add", "rt_packed16_sub", "rt_packed16_and",
+    "rt_packed16_or", "rt_packed16_xor", "rt_packed16_mul",
+  ];
+
+  private static bool CanOverlapTail(Loop loop) {
+    var bytes = loop.Trip * 2;
+    var instructions = loop.Bodies.SelectMany(body => body.Instructions).ToList();
+    if (!_overlapKernels.Contains(loop.Kernel) || loop.Arms is not null
+        || instructions.OfType<IrLoad>().Any(load => load.IsDeviceRead)
+        || instructions.OfType<IrStore>().Any(store => store.IsPackedMode13Write))
+      return false;
+    return InStorage(loop.C, bytes) && InStorage(loop.A, bytes) && InStorage(loop.B, bytes)
+      && Disjoint(loop.C, loop.A, bytes) && Disjoint(loop.C, loop.B, bytes);
+  }
+
+  private static bool Disjoint(Element first, Element second, long bytes)
+    => !ReferenceEquals(first.Base, second.Base)
+      || first.Offset + bytes <= second.Offset || second.Offset + bytes <= first.Offset;
+
+  private static bool InStorage(Element element, long bytes) {
+    var (type, count) = element.Base switch {
+      IrAlloca slot => (slot.Allocated, slot.Count),
+      IrGlobalVariable global => (global.ValueType, global.Count),
+      _ => (IrType.Void, 0),
+    };
+    return element.Offset >= 0 && IrAliasAnalysis.StorageBytes(type) is { } size
+      && bytes <= (long)size * count && element.Offset <= (long)size * count - bytes;
   }
 
   private sealed record Element(IrValue Base, long Offset);

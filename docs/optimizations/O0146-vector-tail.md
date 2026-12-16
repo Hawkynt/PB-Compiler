@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the fully-unrolled constant-remainder tail exists — [O0026](O0026-auto-vectorization.md)) |
+| **Status** | ⬜ Planned (constant-remainder scalar and overlapping tails exist — [O0026](O0026-auto-vectorization.md), [O0255](O0255-overlapping-vector-tail.md)) |
 | **Stage** | Emitter |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0130](O0130-trip-count-versioning.md), [O0139](O0139-alignment-versioning.md) |
 | **Split into** | [O0254](O0254-masked-vector-tail.md), [O0255](O0255-overlapping-vector-tail.md) |
@@ -19,8 +19,8 @@ sophistication:
    the vector unit with the out-of-range lanes suppressed. Needs AVX-512-style
    masking (or a manual mask plus blend on SSE).
 3. **Overlapping final vector** — process the last full vector's worth of
-   elements *including some already-processed ones*, suppressing the duplicate
-   stores. One extra vector iteration replaces the whole tail.
+   elements *including some already-processed ones*, with identical duplicate
+   stores permitted only when they are unobservable. One extra vector iteration replaces the whole tail.
 
 Strategy 3 is only safe where re-processing is idempotent and the overlap does
 not re-read data a store has changed.
@@ -44,8 +44,8 @@ remainder.
 ## Planned
 
 A runtime-computed scalar tail (strategy 1 generalized), which alone unblocks
-variable-trip vectorization — and the masked/overlapping forms where the target
-supports them.
+variable-trip vectorization — and the masked form where the target supports it. The overlapping form
+already exists for proven disjoint constant-trip ranges (O0255).
 
 ## What it needs
 
