@@ -67,9 +67,9 @@ public enum M6502Routine {
 /// maps ASCII onto those, so <c>PRINT "Hello"</c> reads as written.
 /// </para>
 /// </summary>
-public sealed partial class Mos6502Runtime(Mos6502Assembler asm, Mos6502Machine? target = null) {
+public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
 
-  private Mos6502Machine Machine => target ?? Mos6502Machine.C64;
+  private Mos6502Machine Machine => asm.Machine;
 
   /// <summary>The KERNAL's character output.</summary>
   public static readonly M6502Address Chrout = M6502Address.Absolute(0xFFD2);

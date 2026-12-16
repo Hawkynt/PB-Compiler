@@ -44,6 +44,8 @@ public sealed class Mos6502Assembler {
 
   internal Mos6502Assembler(Mos6502Machine machine) => this._machine = machine;
 
+  internal Mos6502Machine Machine => this._machine;
+
   private M6502Address Relocate(M6502Address address)
     => address.IsCompilerZeroPage ? M6502Address.Absolute(address.Offset + this._machine.ZeroPageOffset) : address;
 

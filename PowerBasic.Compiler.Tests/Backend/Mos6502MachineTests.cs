@@ -13,17 +13,21 @@ public sealed class Mos6502MachineTests {
   [TearDown]
   public void DeleteWorkDirectory() => Directory.Delete(this._work, recursive: true);
 
-  [TestCase("vic20", ".PRG", 0x1201, 0x120D, 14)]
-  [TestCase("apple2", ".BIN", 0x2000, 0x2000, 4)]
-  [TestCase("atari8", ".XEX", 0x3000, 0x3000, 6)]
+  [TestCase("vic20", ".PRG", 0x1201, 0x120D, 14, 0xFFD2)]
+  [TestCase("apple2", ".BIN", 0x2000, 0x2000, 4, 0xFDF0)]
+  [TestCase("atari8", ".XEX", 0x3000, 0x3000, 6, 0xE456)]
   public void Build_GivenTextAndArithmetic_ThenTheMachineContainerRunsIt(
-      string platform, string extension, int load, int entry, int header) {
+      string platform, string extension, int load, int entry, int header, int outputAddress) {
     var path = Path.Combine(this._work, "PROG.BAS");
     File.WriteAllText(path, """
       DEFINT A-Z
+      DECLARE FUNCTION fib(BYVAL n)
       k = INP(&H60)
-      PRINT "Hello"; k + 42
+      PRINT "Hello"; fib(k + 9) + 8
       END
+      FUNCTION fib(BYVAL n)
+        IF n < 2 THEN fib = n ELSE fib = fib(n - 1) + fib(n - 2)
+      END FUNCTION
       """);
     var error = new StringWriter();
     Assert.That(Driver.Run(["--dialect", "pb36", "--platform", platform, path], TextWriter.Null, error),
@@ -53,7 +57,7 @@ public sealed class Mos6502MachineTests {
         break;
     }
     file.AsSpan(header, end - header).CopyTo(memory.AsSpan(entry));
-    var result = Cpu6502.Call(memory, entry);
+    var result = Cpu6502.Call(memory, entry, outputAddress: outputAddress);
     Assert.Multiple(() => {
       Assert.That(result.Returned, Is.True);
       Assert.That(result.StackPointer, Is.EqualTo(0xFF));

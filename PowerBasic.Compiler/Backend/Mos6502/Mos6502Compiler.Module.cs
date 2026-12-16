@@ -140,7 +140,7 @@ public static partial class Mos6502Compiler {
     }
 
     public Mos6502Assembler.Image Generate(int origin) {
-      this._runtime = new(this._asm, this._machine);
+      this._runtime = new(this._asm);
       if (!this._machine.UsesKernal && this.UsesFiles)
         throw Decline($"{this._machine.Name}: no lowering for sys_open (disk I/O)");
       if (this.Seeks)
