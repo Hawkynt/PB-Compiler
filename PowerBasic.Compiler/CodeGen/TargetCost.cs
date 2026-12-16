@@ -248,6 +248,9 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
   /// too little ahead to benefit, and a size objective never pays bytes for it.</summary>
   public bool AlignHotLoops => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.I80486;
 
+  /// <summary>O0127: only pipeline-capable SPEED targets benefit from overlapping scalar loads.</summary>
+  public bool InterleaveLoopLoads => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.I80486;
+
   /// <summary>
   /// Compare only legal, equivalent forms. Fetch-bound targets and SIZE price bytes first;
   /// later SPEED prices decoder demand and execution work first. Ties preserve the incumbent.

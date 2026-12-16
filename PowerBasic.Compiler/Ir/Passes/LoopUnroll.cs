@@ -52,15 +52,17 @@ public static class LoopUnroll {
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
-  public static int Run(IrFunction fn, bool runtimeUnrolling = true, TargetCost? targetCost = null) {
+  public static int Run(IrFunction fn, bool runtimeUnrolling = true, TargetCost? targetCost = null,
+      bool interleaveLoads = false) {
     ArgumentNullException.ThrowIfNull(fn);
     return IrFunctionPassPipeline.RunStandalone(fn, "unroll",
-      (function, analyses) => Run(function, analyses, runtimeUnrolling, targetCost));
+      (function, analyses) => Run(function, analyses, runtimeUnrolling, targetCost, interleaveLoads));
   }
 
   /// <summary>Runs unrolling with the pipeline-owned analysis cache.</summary>
   internal static IrPassResult Run(
-      IrFunction fn, IrAnalysisManager analyses, bool runtimeUnrolling, TargetCost? targetCost) {
+      IrFunction fn, IrAnalysisManager analyses, bool runtimeUnrolling, TargetCost? targetCost,
+      bool interleaveLoads = false) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(fn, analyses.Function))
@@ -79,7 +81,7 @@ public static class LoopUnroll {
         continue;
       // Keep O0007's established full-unroll policy: downstream constant folding and instruction
       // selection rely on these small loops being copied in full, not split into remainder/main.
-      if (Match(fn, header) is { } loop && TryUnroll(fn, loop)) {
+      if (Match(fn, header) is { } loop && TryUnroll(fn, loop, interleaveLoads)) {
         ++unrolled;
         analyses.Clear();
         continue;
@@ -88,7 +90,7 @@ public static class LoopUnroll {
           || MatchRuntime(fn, header) is not { } runtime)
         continue;
       var factor = SelectFactor(runtime, targetCost, analyses);
-      if (factor > 1 && TryRuntimeUnroll(fn, runtime, factor)) {
+      if (factor > 1 && TryRuntimeUnroll(fn, runtime, factor, interleaveLoads)) {
         ++unrolled;
         analyses.Clear();
       }
@@ -386,7 +388,7 @@ public static class LoopUnroll {
     block.Append(new IrBr(target));
   }
 
-  private static bool TryUnroll(IrFunction fn, Loop loop) {
+  private static bool TryUnroll(IrFunction fn, Loop loop, bool interleaveLoads) {
     var phis = loop.Header.Instructions.OfType<IrPhi>().ToList();
 
     // each phi's value at the start of the iteration about to be cloned
@@ -403,6 +405,8 @@ public static class LoopUnroll {
     // also makes the value after the fully-unrolled loop a literal.
     var counterValue = loop.CounterInit.Value;
 
+    var interleave = interleaveLoads && LoopInterleaving.CanInterleave(loop.Body);
+    IReadOnlyList<IrBasicBlock>? previousCopy = null;
     IrBasicBlock? first = null, previousLatch = null;
     for (var trip = 0; trip < loop.Trips; ++trip) {
       current[loop.Counter] = new IrConstantInt(loop.Counter.Type, counterValue);
@@ -417,6 +421,14 @@ public static class LoopUnroll {
       if (previousLatch is not null)
         Retarget(previousLatch, clones[loop.Body[0]]);
       previousLatch = clones[loop.Latch];
+      if (interleave) {
+        var copy = loop.Body.Select(b => clones[b]).ToArray();
+        if (previousCopy is not null) {
+          LoopInterleaving.TryInterleave(previousCopy, copy);
+          previousCopy = null;
+        } else
+          previousCopy = copy;
+      }
 
       // what each phi carries into the NEXT iteration is what this copy computed for it, which is
       // the clone of the value the latch edge named
@@ -464,7 +476,7 @@ public static class LoopUnroll {
   /// each copy.
   /// </para>
   /// </summary>
-  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, int factor) {
+  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, int factor, bool interleaveLoads) {
     if (loop.Header.Terminator is not IrCondBr headerBranch)
       return false;
 
@@ -543,6 +555,8 @@ public static class LoopUnroll {
     foreach (var phi in loop.Phis)
       current[phi] = mainPhis[phi];
 
+    var interleave = interleaveLoads && LoopInterleaving.CanInterleave(loop.Body);
+    IReadOnlyList<IrBasicBlock>? previousCopy = null;
     IrBasicBlock? firstCopy = null, previousLatch = null;
     for (var copy = 0; copy < factor; ++copy) {
       var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
@@ -554,6 +568,14 @@ public static class LoopUnroll {
       if (previousLatch is not null)
         Retarget(previousLatch, clones[loop.Body[0]]);
       previousLatch = clones[loop.Latch];
+      if (interleave) {
+        var blocks = loop.Body.Select(b => clones[b]).ToArray();
+        if (previousCopy is not null) {
+          LoopInterleaving.TryInterleave(previousCopy, blocks);
+          previousCopy = null;
+        } else
+          previousCopy = blocks;
+      }
 
       // what this copy hands the next one is its clone of the value the latch edge named
       foreach (var phi in loop.Phis)

@@ -185,6 +185,36 @@ public sealed class IrPassObservableEquivalenceTests {
   }
 
   [Test]
+  public void Interleave_GivenIndependentArrayIterations_ThenTheProgramStillPrintsTheSame() {
+    const string source = """
+      DIM a(0 TO 7) AS INTEGER, b(0 TO 7) AS INTEGER
+      DIM i AS INTEGER, n AS INTEGER
+      FOR i = 0 TO 7
+        a(i) = i * 7 - 10
+      NEXT i
+      FOR i = 0 TO 4
+        b(i) = a(i) * 3
+      NEXT i
+      PRINT i; b(0); b(1); b(4); b(5)
+      n = RuntimeLimit%(6)
+      FOR i = 0 TO n
+        b(i) = a(i) + 2
+      NEXT i
+      PRINT i; b(0); b(5); b(6); b(7)
+      END
+      FUNCTION RuntimeLimit%(BYVAL v%) NOINLINE
+        RuntimeLimit% = v%
+      END FUNCTION
+      """;
+    var expected = Run(source);
+    var actual = RunThrough(source, module => {
+      RunOnEveryFunction(module, Mem2Reg.Run);
+      RunOnEveryFunction(module, fn => LoopUnroll.Run(fn, interleaveLoads: true));
+    });
+    Assert.That(actual, Is.EqualTo(expected));
+  }
+
+  [Test]
   public void Pass_GivenEachOptimizationOnItsOwn_ThenTheProgramStillPrintsTheSame() {
     var failures = new StringBuilder();
     foreach (var (program, source) in _programs) {

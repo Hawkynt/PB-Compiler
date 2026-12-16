@@ -59,7 +59,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("overflow-version", (fn, _) => Conservative(() => SpeculativeOverflowElimination.Run(fn)))
     .AddAnalyzed("ownershipbatch", (fn, _) => Conservative(() => OwnershipBatching.Run(fn)))
     .AddAnalyzed("unroll", (fn, analyses) => LoopUnroll.Run(fn, analyses,
-      runtimeUnrolling: optimizeForSpeed && !optimizeForSize, targetCost: targetCost))
+      runtimeUnrolling: optimizeForSpeed && !optimizeForSize, targetCost: targetCost,
+      interleaveLoads: optimizeForSpeed && targetCost?.InterleaveLoopLoads == true))
     .InFunctionPhase(IrMiddleEndPhase.ScalarSimplification)
     .AddAnalyzed("instcombine", (fn, _) => Conservative(() => InstCombine.Run(fn)))
     .AddAnalyzed("knownbits", KnownBitsSimplify.Run)
