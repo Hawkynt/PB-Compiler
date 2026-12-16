@@ -99,9 +99,36 @@ Behavioral references: [Turbo BASIC Owner's Handbook](https://www.yumpu.com/en/d
 and [QuickBASIC ON UEVENT](https://qbasic.net/en/qb-manual/Statement/ON%20UEVENT.htm).
 No implementation code reused.
 
+## Light pen and joystick slice (DOS BIOS)
+
+PEN is a singleton registration without an index. STRIG indices 0, 2, 4 and 6
+refer to A1, B1, A2 and B2 respectively; other indices raise error 5.
+Each registered button has independent mode, pending flag and active depth.
+Bare STRIG ON/OFF is a separate legacy global joystick command, not an indexed
+trap control. BIOS INT 10h/AH=04h reports a light-pen trigger in AH=1.
+BIOS INT 15h/AH=84h/DX=0 reports active-low joystick buttons in AL bits
+4 (A1), 6 (B1), 5 (A2), 7 (B2); a carry-set response supplies no buttons.
+Poll only while a trap is registered and watching. Sample all joystick switches
+together; latch a transition to pressed, not every poll of a held button.
+STOP retains a sampled occurrence; OFF clears pending and observation state.
+A press and release between polls can be missed; physical hardware and BIOS
+support vary. This does not implement the PEN or STRIG query functions.
+
+Given a stopped PEN trap, when the BIOS reports a trigger, then enabling the
+trap delivers it once.
+Given STRIG(2) and STRIG(4) registrations, when only B1 is pressed, then only
+STRIG(2) fires; a held button does not immediately retrigger.
+Given an invalid odd STRIG index, when registered, then error 5 is raised.
+
+References: [ON PEN](https://qbasic.net/en/qb-manual/Statement/ON%20PEN.htm),
+[ON STRIG](https://qbasic.net/en/qb-manual/Statement/ON%20STRIG.htm),
+[BIOS joystick switches](https://delorie.com/djgpp/doc/rbinter/id/22/15.html),
+[PC game port](https://www.epanorama.net/documents/joystick/pc_joystick.html).
+Only public behavior and interface constants are used.
+
 ## Remaining scope
 
-Global delivery across procedure boundaries, exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY/PEN/STRIG acquisition and dispatch, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
+Global delivery across procedure boundaries, exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY acquisition and dispatch, PEN/STRIG query functions and physical-device validation, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
 
 ## Sources
 
