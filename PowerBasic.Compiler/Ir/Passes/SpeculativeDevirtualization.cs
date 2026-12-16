@@ -110,7 +110,13 @@ public static class SpeculativeDevirtualization {
     return false;
   }
 
-  private static bool VersionCall(IrCall call, IrFunction candidate) {
+  private static bool VersionCall(IrCall call, IrFunction candidate)
+    => VersionCall(call, candidate, block => block.Append(new IrCmp(IrCmpPred.Eq, call.Callee, candidate)),
+      ".devirt");
+
+  // Shared call-site diamond: the caller supplies the predicate, not a second evaluation of arguments.
+  internal static bool VersionCall(IrCall call, IrFunction candidate,
+      Func<IrBasicBlock, IrValue> guard, string labelStem) {
     if (call.Parent is not { Parent: { } function } block || block.Terminator is null)
       return false;
 
@@ -118,12 +124,11 @@ public static class SpeculativeDevirtualization {
     if (tail.Count == 0 || !tail[^1].IsTerminator)
       return false;
 
-    var originalCallee = call.Callee;
     var arguments = call.Args.ToArray();
     var oldSuccessors = block.Successors.Distinct<IrBasicBlock>(ReferenceEqualityComparer.Instance).ToArray();
-    var direct = CreateFreshBlock(function, block.Label + ".devirt.direct");
-    var fallback = CreateFreshBlock(function, block.Label + ".devirt.fallback");
-    var continuation = CreateFreshBlock(function, block.Label + ".devirt.cont");
+    var direct = CreateFreshBlock(function, block.Label + labelStem + ".direct");
+    var fallback = CreateFreshBlock(function, block.Label + labelStem + ".fallback");
+    var continuation = CreateFreshBlock(function, block.Label + labelStem + ".cont");
 
     foreach (var instruction in tail)
       block.Remove(instruction);
@@ -131,7 +136,7 @@ public static class SpeculativeDevirtualization {
       continuation.Append(instruction);
     fallback.Append(call);
 
-    var comparison = block.Append(new IrCmp(IrCmpPred.Eq, originalCallee, candidate));
+    var comparison = guard(block);
     block.Append(new IrCondBr(comparison, direct, fallback));
 
     var directCall = direct.Append(new IrCall(call.Type, candidate, arguments, call.Convention));
