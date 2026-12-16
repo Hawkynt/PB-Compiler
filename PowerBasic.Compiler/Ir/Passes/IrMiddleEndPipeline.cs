@@ -26,7 +26,8 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
+      bool narrowProvenWords = false,
+      bool enableColdOutlining = true)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -115,7 +116,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("console-setters", ConsoleSetterCoalescing.Run)
     .AddAnalyzed("switchform", (fn, _) => Conservative(() => SwitchFormation.Run(fn)))
     .InModulePhase(IrMiddleEndPhase.Interprocedural)
-    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "cold-outline", ColdCodeOutlining.Run)
+    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed && enableColdOutlining,
+      "cold-outline", ColdCodeOutlining.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "icp",
       (module, analyses) => IndirectCallPromotion.Run(module, analyses, callCostModel))
     .AddModuleAnalyzedWhen(includeModulePasses, "return-structure-reduction", ReturnStructureReduction.Run)
@@ -171,7 +173,8 @@ public static class IrMiddleEndPipeline {
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
       bool packVideoStores = true,
-      bool legalizeQwords = false, bool placeHotLiterals = false) {
+      bool legalizeQwords = false, bool placeHotLiterals = false,
+      bool deferColdOutlining = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     // The target-neutral IR can carry operations wider than the scalar machine. The DOS target
@@ -197,7 +200,8 @@ public static class IrMiddleEndPipeline {
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
-          narrowProvenWords: minimumIntegerStorageBits <= 16)
+          narrowProvenWords: minimumIntegerStorageBits <= 16,
+          enableColdOutlining: !deferColdOutlining)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);

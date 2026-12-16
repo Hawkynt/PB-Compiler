@@ -72,6 +72,13 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
       _ => null,
     };
 
+  /// <summary>Instruction-cache line bytes for the modeled on-chip caches; zero if not modeled.</summary>
+  public int InstructionCacheLineBytes => this.Tier switch {
+    CpuTier.I80486 => 16,
+    >= CpuTier.Pentium => 32,
+    _ => 0,
+  };
+
   /// <summary>True while the machine has no dynamic branch predictor - every conditional branch resolves the
   /// same whether taken or not, so a not-taken branch is nearly free and branchless mask arithmetic buys
   /// nothing but extra bytes. The 8086/286/386 are all statically, cheaply mispredicted; the 486 gains a
