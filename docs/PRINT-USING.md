@@ -15,6 +15,8 @@ Scope: REQUIREMENTS M5, S2; issue #594.
   remain, restart the mask after printing its trailing literal text.
 - A mask without any field and with supplied values raises error 5 rather
   than looping indefinitely. No values means print only the initial literal run.
+- A runtime numeric field wider than 255 characters or with more than 23
+  fractional positions raises error 5 before entering the bounded renderer.
 - Preserve console, file and printer output selection and the final separator's
   newline suppression. A string supplied to a numeric field retains the existing
   unpadded-string approximation.
