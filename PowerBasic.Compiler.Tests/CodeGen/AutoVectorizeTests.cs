@@ -314,4 +314,32 @@ public sealed class AutoVectorizeTests {
     Assert.That(Count(packed, 0x0F, 0xFD), Is.GreaterThan(0), "record fields must pack");
     Assert.That(DosBoxRunner.RunMmx(packed), Is.EqualTo(DosBoxRunner.RunMmx(scalar)));
   }
+
+  [TestCase(0, false)]
+  [TestCase(1, false)]
+  [TestCase(7, false)]
+  [TestCase(8, false)]
+  [TestCase(9, false)]
+  [TestCase(10, false)]
+  [TestCase(11, false)]
+  [TestCase(103, false)]
+  [TestCase(11, true)]
+  public void Execute_GivenRuntimeTail_ThenMatchesScalarIncludingFinalCounterAndSuffix(int count, bool inPlace) {
+    string Source(string optimize) {
+      var source = Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103)
+        .Replace("DIM i%, s%", "DIM i%, s%, limit%")
+        .Replace("FOR i% = 1 TO 103\n  c%(i%) = a%(i%) + b%(i%)\nNEXT",
+          $"limit% = Opaque%({count})\nFOR i% = 1 TO limit%\n  c%(i%) = a%(i%) + b%(i%)\nNEXT\nPRINT i%")
+        .Replace("s% = (s% XOR c%(i%)) + i%", "PRINT c%(i%)");
+      return inPlace
+        ? source.Replace("b%(i%) = Opaque%(i% * 101 + 7)",
+            "b%(i%) = Opaque%(i% * 101 + 7)\n  c%(i%) = Opaque%(i% * 37 - 900)")
+          .Replace("c%(i%) = a%(i%) + b%(i%)", "c%(i%) = c%(i%) + b%(i%)")
+        : source;
+    }
+    var vectorized = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(vectorized, 0x0F, 0xFD), Is.GreaterThan(0), "the runtime bound must reach the packed kernel");
+    Assert.That(DosBoxRunner.RunMmx(vectorized), Is.EqualTo(DosBoxRunner.RunMmx(scalar)));
+  }
 }
