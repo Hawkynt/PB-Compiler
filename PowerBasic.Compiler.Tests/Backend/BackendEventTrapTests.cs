@@ -233,6 +233,23 @@ public sealed class BackendEventTrapTests {
 
   [TestCase(false)]
   [TestCase(true)]
+  public void Execute_GivenUnsupportedKeyNumber_WhenRegistered_ThenRaisesErrorFive(bool optimize) {
+    const string source = """
+      ON ERROR GOTO Failed
+      ON KEY(15) GOSUB Pressed
+      PRINT "unexpected"
+      END
+      Pressed:
+      RETURN
+      Failed:
+      PRINT ERR
+      END
+      """;
+    Assert.That(Run(source, optimize, dialect: Dialect.Qb45).Trim(), Is.EqualTo("5"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
   public void Execute_GivenEnhancedCursorKey_WhenPressed_ThenCursorHandlerRuns(bool optimize) {
     const string source = """
       ON KEY(11) GOSUB Pressed
