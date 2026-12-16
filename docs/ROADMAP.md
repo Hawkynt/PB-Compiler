@@ -277,8 +277,6 @@ floor under how many they accept - they are this section's to-do list.
   one would need the 1541's REL files, whose `P` command positions by record.
 
 ### Could
-- **Other 6502 machines** - VIC-20, Apple II, Atari 8-bit: the code is the same, only the load
-  address, the character output routine and the container differ.
 - **Further native OS runtime coverage** - FreeBSD and NetBSD console targets are implemented for
   x86-32 and x64 (see [native OS specification](NATIVE-X86-OS.md)); port the remaining file, directory,
   terminal and clock primitives before claiming the full Linux runtime feature set.

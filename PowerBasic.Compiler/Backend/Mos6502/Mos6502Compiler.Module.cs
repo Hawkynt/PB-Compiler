@@ -8,9 +8,10 @@ namespace PowerBasic.Compiler.Backend.Mos6502;
 public static partial class Mos6502Compiler {
 
   /// <summary>The whole-program half: what exists, where it lives, what can recurse.</summary>
-  private sealed partial class ModuleGenerator(IrModule module) {
+  private sealed partial class ModuleGenerator(IrModule module, Mos6502Machine machine) {
 
-    private readonly Mos6502Assembler _asm = new();
+    private readonly Mos6502Assembler _asm = new(machine);
+    private readonly Mos6502Machine _machine = machine;
     private readonly Dictionary<IrFunction, M6502Label> _entries = [];
     private readonly Dictionary<IrFunction, Frame> _frames = [];
     private readonly Dictionary<IrGlobalVariable, M6502Label> _globals = [];
@@ -58,7 +59,7 @@ public static partial class Mos6502Compiler {
     /// <summary>The RAM behind the frame overlay: as deep as the deepest chain of calls.</summary>
     private int OverlayBytes => this._frames.Values.Select(frame => frame.Base + frame.Size).DefaultIfEmpty(0).Max();
 
-    private static int WindowBytes => Mos6502ZeroPage.FrameWindowEnd - Mos6502ZeroPage.FrameWindowStart;
+    private int WindowBytes => this._machine.ZeroPageEnd - Mos6502ZeroPage.FrameWindowStart;
 
     /// <summary>
     /// An overlay offset as an address: in the page-zero window when the whole slot fits there and
@@ -66,8 +67,8 @@ public static partial class Mos6502Compiler {
     /// zero is reached with two-byte instructions instead of three.
     /// </summary>
     private M6502Address Place(int offset, int size, bool contiguous)
-      => !contiguous && offset + size <= WindowBytes
-        ? M6502Address.Absolute(Mos6502ZeroPage.FrameWindowStart + offset)
+      => !contiguous && offset + size <= this.WindowBytes
+        ? M6502Address.CompilerZeroPage(Mos6502ZeroPage.FrameWindowStart + offset)
         : new M6502Address(this._overlay, offset);
 
     /// <summary>
@@ -141,6 +142,8 @@ public static partial class Mos6502Compiler {
 
     public Mos6502Assembler.Image Generate(int origin) {
       this._runtime = new(this._asm);
+      if (!this._machine.UsesKernal && this.UsesFiles)
+        throw Decline($"{this._machine.Name}: no lowering for sys_open (disk I/O)");
       if (this.Seeks)
         this._runtime.FileCache = this._asm.NewLabel("fileCache");
       // the portable runtime's block copy is the runtime's own CopyMemory here: its IR body is not needed

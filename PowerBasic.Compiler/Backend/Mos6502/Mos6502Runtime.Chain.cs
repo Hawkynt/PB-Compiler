@@ -102,7 +102,7 @@ public sealed partial class Mos6502Runtime {
     asm.Emit(Inx);
     asm.Immediate(Cpx, code.Length);
     asm.Branch(Bne, copy);
-    this.CopyPageZero(from: this._savedZeroPage, to: M6502Address.Absolute(Zp.First));
+    this.CopyPageZero(from: this._savedZeroPage, to: M6502Address.CompilerZeroPage(Zp.First));
     asm.Memory(Lda, this._savedPort);
     asm.Memory(Sta, ProcessorPort);
     asm.Memory(Ldx, this._savedStack);
