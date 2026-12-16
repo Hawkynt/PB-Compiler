@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — immediate pair operations and compares; no `OR`-of-halves zero test |
+| **Status** | ✅ Implemented |
 | **Stage** | x86 back end (instruction selection) |
-| **Source** | `Backend/InstructionSelector.cs` — `SelectWideBinary`, `SelectWideCmpValue`, `TryOperandPair` |
+| **Source** | `Backend/InstructionSelector.cs` — `SelectWideBinary`, `SelectWideCmpValue`, `TryOperandPair`, `EmitWideZeroCompareFlags` |
 | **Gate** | `--optimize` |
-| **Verified by** | `tests/diff/DIFF47.BAS` |
+| **Verified by** | `tests/diff/DIFF47.BAS`, `O0203ImmediateFoldingTests`, `BackendWideCompareTests` |
 | **Split from** | [O0008](O0008-peephole-zero-idiom.md) |
 
 ## What it is
@@ -19,9 +19,27 @@ immediate **pair** operations:
 - comparisons as a high-word `CMP` against the constant's high half, then a
   low-word `CMP` against its low half.
 
-`TryOperandPair` splits the constant into its two immediate halves. The older
-zero test that ORs the two halves (`ptr& = 0`, shown below) is not produced on
-the IR path; a compare against `0` goes through the same two-`CMP` sequence.
+`TryOperandPair` splits the constant into its two immediate halves. With
+optimization enabled, equality and inequality against a literal zero (on either
+side) use the zero flag from ORing the two words into a scratch register. A
+branch-only comparison consumes those flags directly; a value comparison
+materializes BASIC's -1/0 truth value. An already native dword uses a single
+native CMP instead. Nonzero constants and ordering comparisons retain their
+normal comparison sequence.
+
+## Requirements
+
+- Must: preserve both input halves, signed and unsigned equality, inequality,
+  BASIC truth values, and branch destinations; gate the new zero idiom on optimization.
+- Should: avoid a redundant compare or boolean materialization for a branch-only test.
+- Could: coalesce the scratch copy during allocation when safe.
+- Won't: change arithmetic carry chains, ordering semantics, or native register policy.
+
+Given a runtime LONG/DWORD with both halves zero, only one half zero, or both
+nonzero, when compared with zero, then equality is true exactly when both
+halves are zero and inequality is its complement. Given a later use of the
+original value, the comparison must not alter it. Given optimization disabled
+or a nonzero/ordered comparison, the pair-CMP path remains available.
 
 ## Sample
 
@@ -46,6 +64,11 @@ IF p& = 0 THEN PRINT "null"
 ```
 
 ## Why it is safe
+
+The OR result is zero exactly when both words are zero. Only ZF is used
+for this equality/inequality test; the scratch destination preserves the input.
+See the [Intel instruction-set reference](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html),
+volume 2, OR and Jcc. No external implementation code is reused.
 
 Each half is combined with the corresponding half of the constant, and the carry
 chain (`ADC`/`SBB`) reproduces the 32-bit arithmetic exactly. The
