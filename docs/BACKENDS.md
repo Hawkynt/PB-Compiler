@@ -256,9 +256,15 @@ Given a byte written with POKE, when assembly loads the same segment and offset,
 that byte. Given assembly writes through that segment override, when BASIC reads the corresponding
 address (including an equivalent segment:offset pair), then it observes the write.
 
-Should: preserve the DOS string-manager export ABI by bridging real string handles and data;
-provide a portable directory listing for FILES and target-appropriate process transfer for CHAIN
-and SHELL. These remain open until their behavior is implemented and tested. Won't: expose actual
+Must: FILES accepts a filespec, or `*.*` when omitted or empty. It uses the same case-insensitive
+wildcard matching and directory enumeration as DIR$, including subdirectories. On native flat
+targets it prints each matching native filename on a separate line; it does not invent a DOS
+drive, 8.3 aliases, or free-space geometry. No match raises BASIC error 53. Given a file created
+by the program, when FILES names it, then the listing contains that name; given a nonexistent
+mask, when FILES runs, then the error handler receives 53.
+
+Must (remaining): preserve the DOS string-manager export ABI by bridging real string handles
+and data; provide target-appropriate process transfer for CHAIN and SHELL. Won't: expose actual
 host segment registers or pretend that the C64 has a DOS process environment.
 
 Reference: Intel 8086 Family User's Manual (1979), effective address and physical address generation.
