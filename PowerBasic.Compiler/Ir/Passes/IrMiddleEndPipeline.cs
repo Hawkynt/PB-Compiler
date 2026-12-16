@@ -122,6 +122,7 @@ public static class IrMiddleEndPipeline {
       LoopInterchange.RunAnalyzed(fn, analyses, loopCostModel, Math.Max(loopVectorBytes, dataLayoutTarget?.VectorBytes ?? 0)))
     .AddAnalyzedWhen(optimizeForSpeed && !optimizeForSize, "distribution", (fn, _) => Conservative(() => LoopDistribution.Run(fn)))
     .AddAnalyzed("licm", Licm.Run)
+    .AddAnalyzed("bounds-motion", BoundsCheckMotion.Run)
     .AddAnalyzed("reciprocal-reuse", (fn, analyses) => ReciprocalSequenceReuse.Run(fn, arithmeticCostModel, analyses))
     .AddAnalyzed("unswitch", (fn, _) => Conservative(() => LoopUnswitch.Run(fn)))
     .AddAnalyzed("loopversion", (fn, analyses) => {
