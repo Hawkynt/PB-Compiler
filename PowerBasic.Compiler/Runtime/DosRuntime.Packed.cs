@@ -103,8 +103,11 @@ public sealed partial class DosRuntime {
           asm.VmovdquStore(Mem.At(Reg.DI), vector);
           break;
         case 16:
+          // Legacy SSE2 arithmetic memory operands require 16-byte alignment.
+          // A BASIC array or record field has no such guarantee (Intel SDM, PADDW).
           asm.Movdqu(vector, Mem.At(Reg.BX));
-          asm.EmitPacked(packed, vector, Mem.At(Reg.SI));
+          asm.Movdqu(Reg.XMM1, Mem.At(Reg.SI));
+          asm.EmitPacked(packed, vector, Reg.XMM1);
           asm.MovdquStore(Mem.At(Reg.DI), vector);
           break;
         default:

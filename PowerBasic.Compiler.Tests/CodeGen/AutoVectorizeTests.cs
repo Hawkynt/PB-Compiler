@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -21,14 +22,28 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source) => Compile(source, out _);
+
+  private static byte[] Compile(string source, out CodeGenerator generator) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     return exe;
+  }
+
+  // An OFF build includes unused runtime sections, so an opcode scan alone cannot
+  // tell whether the user's program actually calls a packed kernel.
+  private static int PackedAddCalls(CodeGenerator generator) {
+    var module = generator.BackendModuleForTesting;
+    Assert.That(module, Is.Not.Null, "the native IR pipeline must have run");
+    Assert.That(generator.BackendDeclines.Select(decline => decline.Name), Does.Not.Contain("main"));
+    var main = module!.FindFunction("main");
+    Assert.That(main, Is.Not.Null);
+    return main!.AllInstructions.OfType<IrCall>()
+      .Count(call => call.Callee is IrFunction { Name: "rt_packed16_add" });
   }
 
   private static int Count(byte[] image, params byte[] pattern) {
@@ -93,7 +108,8 @@ public sealed class AutoVectorizeTests {
     // with SSE2 the vectoriser picks the 128-bit XMM width (8 lanes): 66-prefixed PADDW, no MMX/EMMS
     var image = Compile(Loop("$CPU 80586 SSE2\n$OPTIMIZE SPEED"));
     Assert.Multiple(() => {
-      Assert.That(Count(image, 0x66, 0x0F, 0xFD), Is.GreaterThan(0), "SSE2 emits the 128-bit XMM PADDW");
+      Assert.That(Count(image, 0x66, 0x0F, 0xFD, 0xC1), Is.GreaterThan(0), "SSE2 uses register PADDW");
+      Assert.That(Count(image, 0xF3, 0x0F, 0x6F, 0x0C), Is.GreaterThan(0), "unaligned second input uses MOVDQU");
       Assert.That(Count(image, 0x0F, 0x77), Is.EqualTo(0), "XMM does not alias x87, so no EMMS");
     });
   }
@@ -120,9 +136,9 @@ public sealed class AutoVectorizeTests {
 
   [Test]
   public void Compile_GivenSmallLoop_ThenNotVectorized() {
-    // a tiny trip count is left to the scalar/unroll path (n < 8)
-    var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", n: 4));
-    Assert.That(Count(image, 0x0F, 0xFD), Is.EqualTo(0), "n < 8 is not vectorised");
+    // fewer than four words cannot form even one MMX SLP pack
+    var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", n: 3));
+    Assert.That(Count(image, 0x0F, 0xFD), Is.EqualTo(0), "less than one SIMD vector stays scalar");
   }
 
   [Test]
@@ -148,5 +164,85 @@ public sealed class AutoVectorizeTests {
     Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "the optimized build must actually use the MMX kernel");
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  private static string StraightLine(string directives, bool unroll = false) {
+    var body = unroll
+      ? "FOR i% = 1 TO 4\n  c%(i%) = a%(i%) + b%(i%)\nNEXT"
+      : string.Join("\n", Enumerable.Range(1, 4).Select(i => $"c%({i}) = a%({i}) + b%({i})"));
+    return $"""
+      {directives}
+      DECLARE FUNCTION Opaque%(BYVAL v%)
+      DIM a%(1 TO 100), b%(1 TO 100), c%(1 TO 4)
+      DIM i%, s%
+      FOR i% = 1 TO 100
+        a%(i%) = Opaque%(i% * 37 + 32700)
+        b%(i%) = Opaque%(i% * 101 + 7)
+      NEXT
+      {body}
+      FOR i% = 1 TO Opaque%(4)
+        PRINT c%(i%)
+      NEXT
+      END
+      FUNCTION Opaque%(BYVAL v%) NOINLINE
+        ! nop
+        Opaque% = v%
+      END FUNCTION
+      """;
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenStraightLineOrUnrolledWordAssignments_ThenPacksAndPreservesOutput(bool unroll) {
+    var packed = Compile(StraightLine("$CPU 80586 MMX\n$OPTIMIZE SPEED", unroll), out var optimized);
+    var scalar = Compile(StraightLine("$CPU 80586 MMX\n$OPTIMIZE OFF", unroll), out var plain);
+    Assert.That(PackedAddCalls(optimized), Is.EqualTo(1), "SLP must replace the four assignments");
+    Assert.That(Count(packed, 0x0F, 0xFD), Is.GreaterThan(0), "SLP must emit PADDW");
+    Assert.That(PackedAddCalls(plain), Is.Zero);
+    Assert.That(DosBoxRunner.RunMmx(packed), Is.EqualTo(DosBoxRunner.RunMmx(scalar)));
+  }
+
+  [TestCase("$CPU 80586\n$OPTIMIZE SPEED")]
+  [TestCase("$CPU 80586 MMX")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF")]
+  public void Compile_GivenStraightLineWordsWithoutTheSlpGate_ThenStaysScalar(string directives) {
+    Compile(StraightLine(directives), out var generator);
+    Assert.That(PackedAddCalls(generator), Is.Zero);
+  }
+
+  private const string _RECORD = """
+    TYPE Vec4
+      x AS INTEGER
+      y AS INTEGER
+      z AS INTEGER
+      w AS INTEGER
+    END TYPE
+    SUB Fill(p AS Vec4, BYVAL n AS INTEGER) NOINLINE
+      ! nop
+      p.x = n
+      p.y = n + 1
+      p.z = n + 2
+      p.w = n + 3
+    END SUB
+    SUB Show(p AS Vec4) NOINLINE
+      PRINT p.x; p.y; p.z; p.w
+    END SUB
+    DIM a AS Vec4, b AS Vec4, c AS Vec4
+    Fill a, 32760
+    Fill b, 13
+    c.x = a.x + b.x
+    c.y = a.y + b.y
+    c.z = a.z + b.z
+    c.w = a.w + b.w
+    Show c
+    END
+    """;
+
+  [Test]
+  public void Execute_GivenAdjacentRecordFields_ThenPacksAndPreservesWordWrap() {
+    var packed = Compile("$CPU 80586 MMX\n$OPTIMIZE SPEED\n" + _RECORD);
+    var scalar = Compile("$CPU 80586 MMX\n$OPTIMIZE OFF\n" + _RECORD);
+    Assert.That(Count(packed, 0x0F, 0xFD), Is.GreaterThan(0), "record fields must pack");
+    Assert.That(DosBoxRunner.RunMmx(packed), Is.EqualTo(DosBoxRunner.RunMmx(scalar)));
   }
 }

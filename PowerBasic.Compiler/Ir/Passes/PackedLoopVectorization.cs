@@ -64,9 +64,7 @@ public static class PackedLoopVectorization {
     if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
       return false;
 
-    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
-      [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
-       new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
+    var kernel = GetOrCreateKernel(module, loop.Kernel);
     var preheader = loop.Preheader;
     var jump = preheader.Terminator!;
     IrValue Start(IrValue basePtr, long offset) {
@@ -286,6 +284,11 @@ public static class PackedLoopVectorization {
     preheader.Append(new IrCondBr(done, loop.Exit, loop.Header));
     return true;
   }
+
+  internal static IrFunction GetOrCreateKernel(IrModule module, string kernel)
+    => module.FindFunction(kernel) ?? module.AddFunction(new IrFunction(kernel, IrType.Void,
+      [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
+       new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
 
   internal static string? KernelFor(IrBinaryOp op) => op switch {
     IrBinaryOp.Add => "rt_packed16_add",
