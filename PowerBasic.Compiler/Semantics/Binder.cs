@@ -31,7 +31,7 @@ public sealed partial class Binder {
   private readonly Dictionary<string, IReadOnlyList<string>> _generatorParams = new(StringComparer.OrdinalIgnoreCase);
 
   /// <summary>Inside a generator, a FOR EACH over another generator that itself contains a YIELD: the enumerator field ($fe&lt;n&gt;) in THIS that holds the inner iterator (so its state persists across the outer YIELDs), and the inner generator's name. Keyed by AST node identity, populated before MoveNext lowering.</summary>
-  private readonly Dictionary<ForEachStmt, (string Field, string GenName)> _foreachEnumField = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<ForEachStmt, (string Field, CallOrIndexExpr Call)> _foreachEnumField = new(ReferenceEqualityComparer.Instance);
 
   /// <summary>pb36 TYPEs with a constructor (a member SUB named like the TYPE): <c>p = Type(args)</c> calls it with the target as the BYREF THIS, after zeroing the instance.</summary>
   private readonly HashSet<string> _typeConstructors = new(StringComparer.OrdinalIgnoreCase);
@@ -1138,12 +1138,8 @@ public sealed partial class Binder {
           // iterate an inner generator while yielding: drive its persistent enumerator field
           // (THIS.$feN) by hand so the outer resume re-enters the inner iteration mid-stream
           var enumField = ThisField(pos, feInfo.Field);
-          var call = (CallOrIndexExpr)fe.Collection;
-          // construct: reset the inner resume state and seed its captured parameters from the args
-          g.Body.Add(new AssignStmt(pos, new MemberExpr(pos, enumField, GeneratedPrefix + "state", TypeSuffix.None), Int(0)));
-          if (this._generatorParams.TryGetValue(feInfo.GenName, out var pnames))
-            for (var k = 0; k < pnames.Count && k < call.Arguments.Count; ++k)
-              g.Body.Add(new AssignStmt(pos, new MemberExpr(pos, enumField, GeneratedPrefix + pnames[k], TypeSuffix.None), call.Arguments[k]));
+          // Construct directly into the persistent field, recursively for sequence adapters.
+          this.BuildSequenceConstruction(enumField, feInfo.Call, g.Body);
           var top = NewLabel();
           var end = NewLabel();
           g.Body.Add(new LabelStmt(pos, top));
@@ -1271,11 +1267,10 @@ public sealed partial class Binder {
     // inner iteration), needs the inner enumerator to persist across the outer YIELDs - give it a
     // UDT-typed field in THIS, recorded by node identity so the MoveNext lowering reuses it
     var feIndex = 0;
-    foreach (var fe in YieldingForEachOverGenerator(f.Body)) {
-      var innerName = ((CallOrIndexExpr)fe.Collection).Name;
+    foreach (var (fe, call) in this.YieldingForEachOverGenerator(f.Body)) {
       var field = GeneratedPrefix + "fe" + ++feIndex;
-      fields.Add(new(pos, field, new TypeName(pos, BuiltinType.None, UserTypeName: innerName), null));
-      this._foreachEnumField[fe] = (field, innerName);
+      fields.Add(new(pos, field, new TypeName(pos, BuiltinType.None, UserTypeName: call.Name), null));
+      this._foreachEnumField[fe] = (field, call);
     }
 
     // a YIELD inside a TRY needs three WORD fields to hold the caller's ON ERROR handler triple
@@ -1625,10 +1620,13 @@ public sealed partial class Binder {
   }
 
   /// <summary>Every FOR EACH over a (yield-bearing) generator that itself contains a YIELD, anywhere in a generator body (recursing nested blocks but not nested procedures) - these need a persistent inner-enumerator field.</summary>
-  private IEnumerable<ForEachStmt> YieldingForEachOverGenerator(IReadOnlyList<Statement> body) {
+  private IEnumerable<(ForEachStmt Statement, CallOrIndexExpr Call)> YieldingForEachOverGenerator(IReadOnlyList<Statement> body) {
     foreach (var s in body) {
-      if (s is ForEachStmt fe && fe.Collection is CallOrIndexExpr gen && this._generatorNames.Contains(gen.Name) && ContainsYield([fe]))
-        yield return fe;
+      if (s is ForEachStmt fe && fe.Collection is CallOrIndexExpr gen && ContainsYield([fe])) {
+        var call = this.PrepareSequence(gen, new Scope(null), planning: true) ?? gen;
+        if (this._generatorNames.Contains(call.Name) && this._generatorParams.ContainsKey(call.Name))
+          yield return (fe, call);
+      }
       if (s is SubDecl or FunctionDecl or DefFnDecl)
         continue;
       foreach (var block in ChildBlocks(s))
@@ -2456,6 +2454,8 @@ public sealed partial class Binder {
         break;
 
       case AssignStmt a: {
+        if (this._deferredSequenceCounts.Contains(a.Value))
+          this.ValidateSequenceCount(a.Value, scope);
         // pb36 nullable assignment: x = value sets Value + HasValue=TRUE; x = NOTHING clears the flag;
         // x = otherNullable falls through to an ordinary UDT copy. Restricted to a plain NameExpr target
         // (binding it is side-effect-free, unlike a property/bit-field member) and a simple-lvalue value

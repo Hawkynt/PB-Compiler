@@ -5,6 +5,7 @@ namespace PowerBasic.Compiler.Semantics;
 
 public sealed partial class Binder {
   private readonly Dictionary<CallOrIndexExpr, CallOrIndexExpr> _sequenceCalls = new(ReferenceEqualityComparer.Instance);
+  private readonly HashSet<Expression> _deferredSequenceCounts = new(ReferenceEqualityComparer.Instance);
   private readonly HashSet<string> _sequenceTypes = new(StringComparer.OrdinalIgnoreCase);
   private readonly Dictionary<(string Source, string Operation, string? Callback), string> _sequenceShapes = [];
   private int _sequenceCounter;
@@ -18,9 +19,9 @@ public sealed partial class Binder {
       && this.ResolveVariable(call.Name, call.Suffix, scope, create: false) == null
       && this.LookupArrayVariable(call.Name, call.Suffix, scope) == null;
 
-  private (Expression Value, UdtType Type)? GetSequenceSource(Expression expression, Scope scope) {
+  private (Expression Value, UdtType Type)? GetSequenceSource(Expression expression, Scope scope, bool planning = false) {
     if (expression is CallOrIndexExpr call) {
-      var prepared = this.PrepareSequence(call, scope) ?? call;
+      var prepared = this.PrepareSequence(call, scope, planning) ?? call;
       if (this._generatorNames.Contains(prepared.Name) && this._model.Udts.TryGetValue(prepared.Name, out var type)) {
         if (prepared.Arguments.Count != this._generatorParams[prepared.Name].Count) {
           this.Error(call.Position, $"generator {call.Name} has an incorrect argument count");
@@ -29,7 +30,10 @@ public sealed partial class Binder {
         return (prepared, type);
       }
     }
-    if (expression is NameExpr name && this.BindExpression(name, scope) is UdtType enumerator
+    if (expression is NameExpr name
+        && (planning
+          ? this.ResolveVariable(name.Name, name.Suffix, scope, create: false) is { IsShared: true } shared ? shared.Type : null
+          : this.BindExpression(name, scope)) is UdtType enumerator
         && this._generatorNames.Contains(enumerator.Name))
       return (name, enumerator);
     this.Error(expression.Position, "sequence operator needs a generator or enumerator source");
@@ -49,7 +53,7 @@ public sealed partial class Binder {
     return null;
   }
 
-  private CallOrIndexExpr? PrepareSequence(CallOrIndexExpr call, Scope scope) {
+  private CallOrIndexExpr? PrepareSequence(CallOrIndexExpr call, Scope scope, bool planning = false) {
     if (this._sequenceCalls.TryGetValue(call, out var existing))
       return existing;
     var operation = call.Name.ToUpperInvariant();
@@ -61,7 +65,7 @@ public sealed partial class Binder {
       this.Error(call.Position, $"{operation} expects two arguments");
       return null;
     }
-    if (this.GetSequenceSource(call.Arguments[0], scope) is not { } source)
+    if (this.GetSequenceSource(call.Arguments[0], scope, planning) is not { } source)
       return null;
     var element = SequenceElement(source.Type);
     if (element is not (ScalarType or StringType)) {
@@ -71,11 +75,11 @@ public sealed partial class Binder {
     ProcedureSymbol? callback = null;
     if (operation == "TAKE") {
       var count = call.Arguments[1];
-      if (this.BindExpression(count, scope) is not ScalarType { IsIntegral: true, ByteSize: <= 4 }
-          && this._folder.TryFold(count)?.Integer == null) {
-        this.Error(count.Position, "TAKE needs an integral LONG count");
+      // During generator layout the captured locals are not bound yet.
+      if (planning)
+        this._deferredSequenceCounts.Add(count);
+      else if (!this.ValidateSequenceCount(count, scope))
         return null;
-      }
     } else {
       callback = this.SequenceCallback(call.Arguments[1], operation, 1);
       if (callback == null)
@@ -91,6 +95,14 @@ public sealed partial class Binder {
       this._sequenceShapes[shape] = name = this.DefineSequenceType(call.Position, source.Type, resultType, operation, callback);
     Expression[] arguments = operation == "TAKE" ? [source.Value, call.Arguments[1]] : [source.Value];
     return this._sequenceCalls[call] = new CallOrIndexExpr(call.Position, name, TypeSuffix.None, arguments);
+  }
+
+  private bool ValidateSequenceCount(Expression count, Scope scope) {
+    if (this.BindExpression(count, scope) is ScalarType { IsIntegral: true, ByteSize: <= 4 }
+        || this._folder.TryFold(count)?.Integer is >= int.MinValue and <= int.MaxValue)
+      return true;
+    this.Error(count.Position, "TAKE needs an integral LONG count");
+    return false;
   }
 
   // Every adapter is a normal enumerator UDT. The source lives inline, not on the heap,
@@ -195,7 +207,7 @@ public sealed partial class Binder {
     Expression Field(string name) => new MemberExpr(pos, target, GeneratedPrefix + name, TypeSuffix.None);
     writes.Add(new AssignStmt(pos, Field("state"), new IntegerLiteralExpr(pos, 0, TypeSuffix.None)));
     var names = this._generatorParams[call.Name];
-    for (var i = 0; i < names.Count; ++i) {
+    for (var i = 0; i < names.Count && i < call.Arguments.Count; ++i) {
       var field = Field(names[i]);
       var argument = call.Arguments[i];
       if (argument is CallOrIndexExpr inner && this._generatorNames.Contains(inner.Name)
