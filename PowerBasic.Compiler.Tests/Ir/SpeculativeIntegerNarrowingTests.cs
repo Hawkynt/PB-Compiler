@@ -124,6 +124,67 @@ public sealed class SpeculativeIntegerNarrowingTests {
     Assert.That(SpeculativeIntegerNarrowing.Run(fn), Is.Zero);
   }
 
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Loop_GivenWordOperandsAndWideProduct_WhenVersioned_ThenProductKeepsAll32Bits(bool signed) {
+    var type = IrType.Integer(32, signed);
+    var value = new IrArgument(type, 0, "value");
+    var fn = new IrFunction("f", IrType.I16, [value]);
+    var (entry, header, body, exit, counter) = CreateLoop(fn);
+    var product = body.Append(new IrBinary(IrBinaryOp.Mul, value, new IrConstantInt(type, 2)));
+    var condition = body.Append(new IrCmp(IrCmpPred.Ne, product, new IrConstantInt(type, 0)));
+    CloseLoop(body, header, counter, condition);
+    exit.Append(new IrRet(counter));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(SpeculativeIntegerNarrowing.Run(fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(((IrCondBr)entry.Terminator!).IfFalse, Is.SameAs(header));
+    Assert.That(product.Parent, Is.SameAs(body));
+    var fastProduct = fn.Blocks.Single(block => block.Label == "narrow.body")
+      .Instructions.OfType<IrBinary>().Single(binary => binary.Op == IrBinaryOp.Mul);
+    Assert.That(fastProduct.Type, Is.EqualTo(type));
+    Assert.That(fastProduct.Lhs, Is.TypeOf<IrCast>());
+    var extension = (IrCast)fastProduct.Lhs;
+    Assert.That(extension.Op, Is.EqualTo(signed ? IrCastOp.SExt : IrCastOp.ZExt));
+    Assert.That(extension.Value.Type.Bits, Is.EqualTo(16));
+    Assert.That(SpeculativeIntegerNarrowing.Run(fn), Is.Zero);
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Loop_GivenIndexedWideLoad_WhenGuarded_ThenTheSameLoadFeedsBothProducts(bool signed) {
+    var type = IrType.Integer(32, signed);
+    var pointer = new IrArgument(IrType.Ptr, 0, "pointer");
+    var fn = new IrFunction("f", IrType.I16, [pointer]);
+    var (entry, header, body, exit, counter) = CreateLoop(fn);
+
+    var address = body.Append(new IrGep(pointer, counter));
+    var loaded = body.Append(new IrLoad(type, address));
+    var product = body.Append(new IrBinary(IrBinaryOp.Mul, loaded, new IrConstantInt(type, 2)));
+    var condition = body.Append(new IrCmp(IrCmpPred.Ne, product, new IrConstantInt(type, 0)));
+    CloseLoop(body, header, counter, condition);
+    exit.Append(new IrRet(counter));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(SpeculativeIntegerNarrowing.Run(fn), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(entry.Terminator, Is.TypeOf<IrBr>(), "no speculative preheader memory access");
+    Assert.That(fn.AllInstructions.OfType<IrLoad>().Single(), Is.SameAs(loaded));
+    var guard = (IrCondBr)body.Terminator!;
+    Assert.That(guard.IfFalse.Instructions, Does.Contain(product));
+    Assert.That(product.Lhs, Is.SameAs(loaded));
+    var fastProduct = guard.IfTrue.Instructions.OfType<IrBinary>().Single(i => i.Op == IrBinaryOp.Mul);
+    Assert.That(fastProduct.Type, Is.EqualTo(type));
+    var extension = (IrCast)fastProduct.Lhs;
+    Assert.That(extension.Op, Is.EqualTo(signed ? IrCastOp.SExt : IrCastOp.ZExt));
+    Assert.That(((IrCast)extension.Value).Value, Is.SameAs(loaded));
+    var join = ((IrBr)guard.IfTrue.Terminator!).Target;
+    Assert.That(join.Phis.Single().IncomingBlocks, Is.EquivalentTo(new[] { guard.IfTrue, guard.IfFalse }));
+    Assert.That(condition.Lhs, Is.SameAs(join.Phis.Single()));
+    Assert.That(SpeculativeIntegerNarrowing.Run(fn), Is.Zero, "the generic arm is not versioned again");
+  }
+
   private static (IrBasicBlock Entry, IrBasicBlock Header, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter)
       CreateLoop(IrFunction fn) {
     var entry = fn.CreateBlock("entry");
