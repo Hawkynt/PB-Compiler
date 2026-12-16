@@ -107,9 +107,12 @@ value, trip count and counter remain unchanged. Reject nonempty arms, side
 entries, extra merge phis, mismatched operands and hidden control flow.
 
 Given a read-only constant table with repeated values, when a canonical
-first-match linear search is replaced by switch dispatch, then every distinct
-key maps to its earliest original index and failure retains its original
-value. Do not binary-search duplicates without a first-match proof.
+first-match linear search is replaced by static dispatch, then every distinct
+key maps to its earliest visited index and failure retains its original
+value. Later copies are dropped before the [O0334](O0334-binary-search-recognition.md)/[O0335](O0335-perfect-hash-data.md)
+form is chosen, so a tree, verified data hash or switch only ever sees unique
+keys; the hash still requires the kept indices to be the identity. Fixed-record
+and string-view searches keep rejecting duplicates.
 
 Reference: [LLVM reduction documentation](https://llvm.org/docs/Vectorizers.html).
 The CFG and dispatch transformations are independent implementations.
@@ -124,7 +127,11 @@ staging width so the DOS x87 cannot read stale bytes from an earlier scan.
 Accept a direct hit edge to the result phi or an equivalent chain
 of branch-only forwarding blocks; every such block must be inside the proved
 region. Decline dynamic/far storage, partial ranges, other observable loop
-state, address-taken blocks, and unchecked noncanonical control flow.
+state, address-taken blocks, and unchecked noncanonical control flow. The
+runtime entry yields only the index: an O0335 payload result or a preserved
+hit region stays proven for constant tables only, so such a scan over mutable
+storage keeps its loop. Constant tables with at least four distinct keys keep
+the O0334/O0335 static forms.
 
 ### Bubble and adjacent-swap insertion sort
 

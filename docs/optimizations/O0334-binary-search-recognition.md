@@ -31,8 +31,10 @@ after the search are preserved while the loop blocks disappear.
 Without a native cost model, for sorted unique sets of at least eight keys the pass emits an acyclic balanced
 decision tree. The ordering predicate follows the table element's signedness,
 even when the search key uses a storage-compatible signed/unsigned IR type.
-Duplicate keys are rejected because first-match semantics would otherwise need
-extra handling. Only visited indices participate; descending key order is reversed
+A repeated integer key keeps only its earliest visited index ([O0073](O0073-algorithmic-idiom-catalog.md)):
+a later copy can never be the first match, so the remaining keys are unique and
+any form below applies to them. Fixed records and string views still reject
+duplicates. Only visited indices participate; descending key order is reversed
 with its original indices intact. Element-indexed and scaled byte-addressed
 integer tables, including losslessly widened counters, are accepted.
 
@@ -92,7 +94,7 @@ phi or a direct return.
 - **Should:** recognize fixed-width slices of a packed immutable literal string through the non-consuming `rt_str_compare_view` or `rt_str_compare_eq_view` ABI (O0297), using the three-way comparator in the tree. The literal is allocated once in the preheader and released at the existing common exit; all other uses of its handle are forbidden. The 1-based slice start must be exactly `1 + index * width` with in-bounds slices. The other view's handle, start and length must be loop invariant. Reorder comparisons only, never allocations or releases.
 - **Won't:** infer string-handle ordering or ignore runtime ownership effects from a raw pointer comparison.
 
-Given a sorted immutable table and a constant in-bounds progression, when SPEED recognition replaces the scan, then hits return the original index, misses retain the original failure value, and the replacement has no search loop (integer keys need no table load; raw records use bounded comparisons). Given an out-of-bounds or wrapping progression, a mutable table, or an externally used deleted value, the original CFG must be retained.
+Given a sorted immutable table and a constant in-bounds progression, when SPEED recognition replaces the scan, then hits return the original index, misses retain the original failure value, and the replacement has no search loop (integer keys need no table load; raw records use bounded comparisons). Given an out-of-bounds or wrapping progression, a mutable table, or an externally used deleted value, the original CFG must be retained; only a complete zero-based scan of mutable word storage is instead handed to the O0073 runtime ARRAY SCAN.
 
 Reference: [NIST DADS, binary search](https://xlinux.nist.gov/dads/HTML/binarySearch.html). The implementation extends the existing repository decision tree; no external implementation code is imported. Unsigned comparison semantics follow the [LLVM integer comparison reference](https://llvm.org/docs/LangRef.html#icmp-instruction).
 
