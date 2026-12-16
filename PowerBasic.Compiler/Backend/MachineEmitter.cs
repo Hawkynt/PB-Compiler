@@ -690,9 +690,9 @@ public sealed class MachineEmitter {
     var asm = this._asm;
     var table = (MOperand.BlockAddressTable)instr.Operands[1];
     var index = this.Reg(instr.Operands[0]);
-    var addresses = asm.DefineLabel();
 
     if (table.Keys is { } keys) {
+      var addresses = asm.DefineLabel();
       // the key-verified form: the index is a HASH of the subject, collision-free on the case values
       // and on nothing else, so the subject is kept aside and checked against the value keyed at the
       // slot before the jump is taken. A slot no case hashes to keys 0 and points at the default, so a
@@ -716,28 +716,7 @@ public sealed class MachineEmitter {
 
     if (index != Asm.Reg.BX)
       asm.Mov(Asm.Reg.BX, index);
-    if (table.ByteIndex is { } slots) {
-      // the compressed form: one byte per index naming a SLOT of the address table. BH is already zero
-      // - the bounds check ahead of this proved the index below the span, and a byte table is only
-      // built for a span that fits one - so writing BL alone leaves BX a valid slot number.
-      var byteTable = asm.DefineLabel();
-      asm.Mov(Asm.Reg.BL, Asm.Mem.Byte(Asm.Reg.BX, byteTable));
-      asm.Shl(Asm.Reg.BX, 1);
-      asm.Jmp(Asm.Mem.Word(Asm.Reg.BX, addresses));
-      asm.MarkLabel(byteTable);
-      asm.Db([.. slots]);
-      this.EmitAddressTable(addresses, table);
-      return;
-    }
-
-    if (asm.EnableJumpTableRelaxation) {
-      asm.EmitDenseJumpTable(table.Blocks.Select(block => this._labels[block]).ToArray());
-      return;
-    }
-
-    asm.Shl(Asm.Reg.BX, 1);                          // word-sized entries
-    asm.Jmp(Asm.Mem.Word(Asm.Reg.BX, addresses));
-    this.EmitAddressTable(addresses, table);
+    asm.EmitDenseJumpTable([.. table.Blocks.Select(block => this._labels[block])], table.ByteIndex);
   }
 
   private void EmitAddressTable(Label at, MOperand.BlockAddressTable table) {

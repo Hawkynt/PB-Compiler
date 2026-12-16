@@ -524,7 +524,9 @@ public sealed class BackendSwitchDispatchTests {
       Assert.That(Contains(later, 0x66, 0xD3, 0xE8), Is.True);
       Assert.That(Contains(later, 0xFF, 0xA7), Is.False);
       Assert.That(Contains(earlier, 0x66, 0xD3, 0xE8), Is.False);
-      Assert.That(Contains(earlier, 0xFF, 0xA7), Is.True);
+      // the table may be a word/byte-index table (JMP [BX+table]) or, once O0101/O0247 relax it
+      // under SIZE, a byte-offset table (JMP BX)
+      Assert.That(Contains(earlier, 0xFF, 0xA7) || Contains(earlier, 0xFF, 0xE3), Is.True);
     });
   }
 

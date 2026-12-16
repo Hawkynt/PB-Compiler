@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Backend;
 
@@ -81,6 +82,8 @@ public sealed partial class InstructionSelector {
   private static readonly IReadOnlyList<Reg> _hashRegisters = [Reg.AX, Reg.BX, Reg.CX];
   private static readonly IReadOnlyList<Reg> _wideHashRegisters = [Reg.AX, Reg.BX, Reg.CX, Reg.DX];
 
+  private IrRangeAnalysis? _dispatchRanges;
+
   /// <summary>
   /// Selects <paramref name="sw"/> into a constant-time dispatch, or false to leave it to the compare
   /// chain. The cursor is restored to the block the switch arrived in, because that is the block
@@ -110,13 +113,13 @@ public sealed partial class InstructionSelector {
     var selected = sw.Condition.Type.Bits == 32
       ? this.TryWideMaskDispatch(sw.Condition, arms, targets, min, max, fallback)
         || this.TryWideHashDispatch(sw.Condition, arms, span, fallback)
-        || this.TryWideTableDispatch(sw.Condition, arms, min, max, span, fallback)
+        || this.TryWideTableDispatch(sw, arms, min, max, span, fallback)
         || this.TryWideTreeDispatch(sw.Condition, arms, fallback)
       : this.TryOperand(sw.Condition, out var operand) && operand is MOperand.Register subject && (
       this.TryRangeDispatch(subject, arms, targets, min, span, fallback)
       || this.TryMaskDispatch(subject, arms, targets, min, max, fallback)
       || this.TryHashDispatch(subject, arms, span, fallback)
-      || this.TryTableDispatch(subject, arms, min, max, span, fallback)
+      || this.TryTableDispatch(sw, subject, arms, min, max, span, fallback)
       || this.TryTreeDispatch(subject, arms, fallback));
     if (!selected)
       return false;
@@ -239,15 +242,17 @@ public sealed partial class InstructionSelector {
   /// word table stays, because one extra load per dispatch is not worth the bytes.
   /// </para>
   /// </summary>
-  private bool TryTableDispatch(MOperand.Register subject, List<(long Value, string Target)> arms,
+  private bool TryTableDispatch(IrSwitch? sw, MOperand.Register subject, List<(long Value, string Target)> arms,
       long min, long max, long span, string fallback) {
     if (!IsDenseTable(arms, span))
       return false;
 
     this.EmitDispatchSubject(subject, min, _tableRegisters);
-    this.EmitDispatchCompare(span, _tableRegisters);
-    this.EmitDispatchBranch(Condition.AboveOrEqual, fallback, _tableRegisters);
-    this.ContinueDispatch("table.index", _tableRegisters);
+    if (sw is null || !this.IsTableIndexProven(sw, min, max)) {
+      this.EmitDispatchCompare(span, _tableRegisters);
+      this.EmitDispatchBranch(Condition.AboveOrEqual, fallback, _tableRegisters);
+      this.ContinueDispatch("table.index", _tableRegisters);
+    }
     this.EmitIndexedJump(this.BuildDispatchTable(arms, min, max, span, fallback), fallback, _tableRegisters);
     return true;
   }
@@ -257,21 +262,25 @@ public sealed partial class InstructionSelector {
   /// minimum from the full DX:AX pair. A zero high word proves the normalized index fits in AX; the
   /// ordinary unsigned span check then distinguishes the table window from the rest of that word.
   /// </summary>
-  private bool TryWideTableDispatch(IrValue condition, List<(long Value, string Target)> arms,
+  private bool TryWideTableDispatch(IrSwitch sw, List<(long Value, string Target)> arms,
       long min, long max, long span, string fallback) {
-    if (!IsDenseTable(arms, span) || !this.TryOperandPair(condition, out var low, out var high))
+    if (!IsDenseTable(arms, span) || !this.TryOperandPair(sw.Condition, out var low, out var high))
       return false;
 
-    this.EmitWideTableDispatch(low, high, arms, min, max, span, fallback);
+    this.EmitWideTableDispatch(low, high, arms, min, max, span, fallback,
+      proven: this.IsTableIndexProven(sw, min, max));
     return true;
   }
 
+  /// <summary>Emits the guarded wide table; O0101 drops both guards when SSA ranges prove the index.</summary>
   private void EmitWideTableDispatch(MOperand low, MOperand high, List<(long Value, string Target)> arms,
-      long min, long max, long span, string fallback) {
-    this.EmitWideDispatchSubject(low, high, min, fallback, _wideTableRegisters);
-    this.EmitDispatchCompare(span, _wideTableRegisters);
-    this.EmitDispatchBranch(Condition.AboveOrEqual, fallback, _wideTableRegisters);
-    this.ContinueDispatch("table.index", _wideTableRegisters);
+      long min, long max, long span, string fallback, bool proven = false) {
+    this.EmitWideDispatchSubject(low, high, min, fallback, _wideTableRegisters, guard: !proven);
+    if (!proven) {
+      this.EmitDispatchCompare(span, _wideTableRegisters);
+      this.EmitDispatchBranch(Condition.AboveOrEqual, fallback, _wideTableRegisters);
+      this.ContinueDispatch("table.index", _wideTableRegisters);
+    }
     this.EmitIndexedJump(this.BuildDispatchTable(arms, min, max, span, fallback), fallback, _wideTableRegisters);
   }
 
@@ -286,7 +295,7 @@ public sealed partial class InstructionSelector {
   }
 
   private void EmitWideDispatchSubject(MOperand low, MOperand high, long min, string fallback,
-      IReadOnlyList<Reg> clobbers) {
+      IReadOnlyList<Reg> clobbers, bool guard = true) {
     var ax = Pinned(Reg.AX);
     var dx = Pinned(Reg.DX);
     this.EmitPinned(MOpcode.Mov, [ax, low], DispatchMovEffect(low), clobbers);
@@ -300,11 +309,39 @@ public sealed partial class InstructionSelector {
         new MInstrEffect([0], [0], ReadsFlags: true, WritesFlags: true,
           ReadsMemory: false, WritesMemory: false), clobbers);
     }
-    this.EmitPinned(MOpcode.Test, [dx, dx],
-      new MInstrEffect([], [0, 1], ReadsFlags: false, WritesFlags: true,
-        ReadsMemory: false, WritesMemory: false), clobbers);
-    this.EmitDispatchBranch(Condition.NotEqual, fallback, clobbers);
-    this.ContinueDispatch("dispatch.word", clobbers);
+    if (guard) {
+      this.EmitPinned(MOpcode.Test, [dx, dx],
+        new MInstrEffect([], [0, 1], ReadsFlags: false, WritesFlags: true,
+          ReadsMemory: false, WritesMemory: false), clobbers);
+      this.EmitDispatchBranch(Condition.NotEqual, fallback, clobbers);
+      this.ContinueDispatch("dispatch.word", clobbers);
+    }
+  }
+
+  // The selector uses signed bit-pattern ordering even for unsigned subjects. Translate an
+  // unsigned interval only if it does not cross the sign boundary; otherwise it is not one
+  // interval in the table's coordinate system.
+  private bool IsTableIndexProven(IrSwitch sw, long min, long max) {
+    if (sw.Parent is not { Parent: { } function } block)
+      return false;
+    this._dispatchRanges ??= IrRangeAnalysis.Build(function);
+    if (this._dispatchRanges is not { } analysis)
+      return false;
+    bool Fits(ValueRange candidate) {
+      if (candidate.IsEmpty || candidate.IsTop)
+        return false;
+      if (!sw.Condition.Type.Signed) {
+        var sign = 1L << (sw.Condition.Type.Bits - 1);
+        if (candidate.Lo >= sign)
+          candidate = new(candidate.Lo - 2 * sign, candidate.Hi - 2 * sign);
+        else if (candidate.Hi >= sign)
+          return false;
+      }
+      return candidate.Lo >= min && candidate.Hi <= max;
+    }
+
+    var range = analysis.RangeAt(sw.Condition, block);
+    return Fits(range) || Fits(range.Meet(analysis.RangeFromSwitchContinuations(sw.Condition, block)));
   }
 
   private static bool IsDenseTable(List<(long Value, string Target)> arms, long span)
@@ -576,7 +613,7 @@ public sealed partial class InstructionSelector {
       if (high is { } highWord)
         this.EmitWideTableDispatch(low, highWord, leaf, min, max, span, fallback);
       else
-        this.TryTableDispatch(low, leaf, min, max, span, fallback);
+        this.TryTableDispatch(null, low, leaf, min, max, span, fallback);   // a cluster leaf has no range proof
       return;
     }
 

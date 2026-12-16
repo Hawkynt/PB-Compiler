@@ -11,11 +11,11 @@ public sealed class JumpTableRelaxationTests {
   [TestCase(10, 4, false)]
   public void Assemble_GivenTargetSpanAndEntryCount_WhenSize_ThenOnlySmallerByteOffsetsAreUsed(
       int distance, int count, bool compressed) {
-    var asm = new Assembler { EnableJumpTableRelaxation = true };
+    var asm = new Assembler { EnableJumpTableCompression = true };
     var low = asm.DefineLabel();
     var high = asm.DefineLabel();
     var targets = Enumerable.Range(0, count).Select(i => i % 2 == 0 ? high : low).ToArray();
-    asm.EmitDenseJumpTable(targets);
+    asm.EmitDenseJumpTable(targets, null);
     asm.MarkLabel(low);
     asm.Db(new byte[distance]);
     asm.MarkLabel(high);
@@ -42,13 +42,13 @@ public sealed class JumpTableRelaxationTests {
 
   [Test]
   public void Assemble_GivenTwoTables_WhenBothShrink_ThenEarlierOffsetsUseTheFinalLayout() {
-    var asm = new Assembler { EnableJumpTableRelaxation = true };
+    var asm = new Assembler { EnableJumpTableCompression = true };
     var low = asm.DefineLabel();
     var high = asm.DefineLabel();
     var targets = new[] { low, high, low, high, low, high };
-    asm.EmitDenseJumpTable(targets);
+    asm.EmitDenseJumpTable(targets, null);
     asm.MarkLabel(low);
-    asm.EmitDenseJumpTable(targets);
+    asm.EmitDenseJumpTable(targets, null);
     asm.MarkLabel(high);
     asm.Ret();
 
@@ -60,9 +60,9 @@ public sealed class JumpTableRelaxationTests {
 
   [Test]
   public void Assemble_GivenMovableLinkImage_WhenSize_ThenWordRelocationsRemain() {
-    var asm = new Assembler { EnableJumpTableRelaxation = true };
+    var asm = new Assembler { EnableJumpTableCompression = true };
     var target = asm.DefineLabel();
-    asm.EmitDenseJumpTable(Enumerable.Repeat(target, 6).ToArray());
+    asm.EmitDenseJumpTable(Enumerable.Repeat(target, 6).ToArray(), null);
     asm.MarkLabel(target);
     asm.Ret();
     var image = asm.ToPostLinkRelocatable();

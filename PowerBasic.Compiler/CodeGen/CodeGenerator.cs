@@ -238,7 +238,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     asm.Allow386Jcc = this.Has32BitCpu;
     // S3 SIZE: identical procedures fold to one copy (entry labels re-bound to the survivor)
     asm.EnableTailMerge = standalone && this.OptimizeSize;
-    asm.EnableJumpTableRelaxation = standalone && this.Optimize && this.OptimizeSize;
+    // O0247/O0101: byte offsets survive a common image rebase but not independent post-link block
+    // movement. Only the standalone SIZE image has its final target layout here.
+    asm.EnableJumpTableCompression = standalone && this.Optimize && this.OptimizeSize;
     var userMain = asm.DefineLabel("user_main");
     this._scratch = asm.DefineLabel("cg_scratch");
 
