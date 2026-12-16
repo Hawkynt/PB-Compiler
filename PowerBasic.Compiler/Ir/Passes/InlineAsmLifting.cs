@@ -438,12 +438,12 @@ public static class InlineAsmLifting {
           if (register is { } addressRegister)
             offset = this.Add(new IrBinary(IrBinaryOp.Add, offset,
               this.Read(new GeneralPlace(registers.General(addressRegister), 2, 0), 2)));
-        var address = this.Add(new IrFarPtr(this.Add(new IrLoad(IrType.I16, registers.Segment(segment))), offset));
+        var segmentedAddress = this.Add(new IrFarPtr(this.Add(new IrLoad(IrType.I16, registers.Segment(segment))), offset));
         var width = memory.Size switch {
           OperandSize.Byte => 1, OperandSize.Word => 2, OperandSize.Dword => 4, OperandSize.Qword => 8,
           _ => defaultBytes,
         };
-        return new MemoryPlace(address, width);
+        return new MemoryPlace(segmentedAddress, width);
       }
       if (memory.Base is not null || memory.Index is not null || memory.Segment is not null || memory.Label is not Label label
           || !this._labels.TryGetValue(label, out var index))
