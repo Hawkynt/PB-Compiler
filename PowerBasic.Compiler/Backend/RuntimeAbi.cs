@@ -474,7 +474,7 @@ internal static class RuntimeAbi {
        new(ArgKind.Word, Reg.CX)],
       _callerSaved, Result: Reg.AX, Answer: ResultKind.WidenedWord),
     // R4 packed kernels (PackedLoopVectorization): DI=c, BX=a, SI=b, CX=element count, all near.
-    // c(i) = a(i) OP b(i) with the target's widest SIMD, then a scalar tail; the vector registers
+    // c(i) = a(i) OP b(i) with the target's widest SIMD, then a masked or scalar tail; the vector registers
     // they use hold nothing of the caller's.
     ["rt_packed8_half_add"] = PackedKernel("rt_packed8_half_add"),
     ["rt_packed8_add_wide"] = PackedKernel("rt_packed8_add_wide"),

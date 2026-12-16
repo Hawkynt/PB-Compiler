@@ -107,8 +107,8 @@ public sealed class O0308ArrayPreflightTests {
 
   [Test]
   public void Compile_GivenAvx512Loop_ThenRequiresTwoFullVectors() {
-    var oneVectorAndTail = Compile(Loop("AVX512", 63, "+"));
-    var twoVectors = Compile(Loop("AVX512", 64, "+"));
+    var oneVectorAndTail = Compile(Loop("AVX512BW", 63, "+"));
+    var twoVectors = Compile(Loop("AVX512BW", 64, "+"));
 
     Assert.Multiple(() => {
       Assert.That(Count(oneVectorAndTail, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.EqualTo(0));

@@ -21,7 +21,7 @@ public sealed partial class DosRuntime {
   /// <para>
   /// Each runs as many whole vectors as fit through the widest register the target declares - ZMM,
   /// YMM, XMM or MMX, the same order the direct emitter's vectoriser chose - then the remaining
-  /// elements one word at a time. Every packed op is per-lane and wraps exactly like its scalar
+  /// elements in a masked vector on AVX-512BW, or one word at a time otherwise. Every packed op wraps like its scalar
   /// instruction, so the result is the loop's. MMX shares the x87 register file and is released with
   /// EMMS before returning; the wider registers are not the FPU's. A target without SIMD still gets the
   /// routine, as the scalar loop alone: the section's labels have to exist for the runtime trimmer's
@@ -156,14 +156,22 @@ public sealed partial class DosRuntime {
     asm.MarkLabel(label);
     var tail = asm.DefineLabel();
     if (width > 0) {
+      // O0254: AVX-512BW finishes the plain lane-local kernels with one masked vector.
+      // A failed segment guard still takes the scalar loop.
+      var maskedTail = width == 64 && vectorOperation is null && packed != 0;
+      var vectorTail = maskedTail ? asm.DefineLabel() : tail;
       EmitSegmentGuard(asm, tail);
       var unaligned = asm.DefineLabel();
-      EmitAlignmentPeel(asm, width, scalar, unaligned, tail);
+      EmitAlignmentPeel(asm, width, scalar, unaligned, vectorTail);
       if (width > 8)
-        EmitWholeVectors(asm, width, packed, vectorOperation, true, tail);
+        EmitWholeVectors(asm, width, packed, vectorOperation, true, vectorTail);
       asm.MarkLabel(unaligned);
 
-      EmitWholeVectors(asm, width, packed, vectorOperation, false, tail);
+      EmitWholeVectors(asm, width, packed, vectorOperation, false, vectorTail);
+      if (maskedTail) {
+        asm.MarkLabel(vectorTail);
+        _EmitMaskedWordTail(asm, packed);
+      }
     }
 
     asm.MarkLabel(tail);
@@ -440,4 +448,20 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
+  private static void _EmitMaskedWordTail(Assembler asm, byte packed) {
+    var done = asm.DefineLabel();
+    asm.Or(Reg.CX, Reg.CX);
+    asm.Jz(done);
+    // CX is 1..31. One low mask bit per remaining word, without a shift by 32.
+    asm.Mov(Reg.EAX, 1);
+    asm.Shl(Reg.EAX, Reg.CL);
+    asm.Dec(Reg.EAX);
+    asm.Kmovd(1, Reg.EAX);
+    asm.Vmovdqu16Masked(Reg.ZMM0, Mem.At(Reg.BX), 1);
+    asm.Vmovdqu16Masked(Reg.ZMM1, Mem.At(Reg.SI), 1);
+    asm.EvexPacked(packed, Reg.ZMM0, Reg.ZMM0, Reg.ZMM1);
+    asm.Vmovdqu16MaskedStore(Mem.At(Reg.DI), Reg.ZMM0, 1);
+    asm.MarkLabel(done);
+    asm.Ret();
+  }
 }

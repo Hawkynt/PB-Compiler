@@ -24,6 +24,9 @@ public sealed class AutoVectorizeTests {
 
   private static byte[] Compile(string source) => Compile(source, out _);
 
+  private static (byte[] Image, CodeGenerator Generator) CompileProgram(string source)
+    => (Compile(source, out var generator), generator);
+
   private static byte[] Compile(string source, out CodeGenerator generator) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
@@ -111,8 +114,70 @@ public sealed class AutoVectorizeTests {
   [Test]
   public void Compile_GivenAddLoopWithAvx512_ThenEmitsEvexZmmVpaddw() {
     // AVX-512 picks 512-bit ZMM (32 lanes): EVEX-encoded VPADDW (62 F1 7D 48 FD)
-    var image = Compile(Loop("$CPU 80586 AVX512\n$OPTIMIZE SPEED"));
+    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED"));
     Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0), "AVX-512 emits EVEX VPADDW on ZMM");
+  }
+
+
+  [TestCase("+", 0xFD)]
+  [TestCase("-", 0xF9)]
+  [TestCase("AND", 0xDB)]
+  [TestCase("OR", 0xEB)]
+  [TestCase("XOR", 0xEF)]
+  [TestCase("*", 0xD5)]
+  public void Compile_GivenAvx512BwRemainder_ThenMasksBothLoadsAndTheStore(string op, int opcode) {
+    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED", op, 63));
+    // KMOVD k1,eax; two zeroing word loads; register-only arithmetic; masked word store.
+    Assert.That(Count(image,
+      0xC5, 0xFB, 0x92, 0xC8,
+      0x62, 0xF1, 0xFF, 0xC9, 0x6F, 0x07,
+      0x62, 0xF1, 0xFF, 0xC9, 0x6F, 0x0C,
+      0x62, 0xF1, 0x7D, 0x48, (byte)opcode, 0xC1,
+      0x62, 0xF1, 0xFF, 0x49, 0x7F, 0x05), Is.GreaterThan(0));
+  }
+
+  [TestCase(32)]
+  [TestCase(33)]
+  [TestCase(63)]
+  [TestCase(64)]
+  public void Compile_GivenAvx512BwBoundary_ThenEmitsSharedMaskedKernel(int count) {
+    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED", n: count));
+    Assert.That(Count(image, 0xC5, 0xFB, 0x92, 0xC8), Is.GreaterThan(0));
+    // MOV EAX,1; SHL EAX,CL; DEC EAX.
+    Assert.That(Count(image, 0x66, 0xB8, 1, 0, 0, 0, 0x66, 0xD3, 0xE0, 0x66, 0x48),
+      Is.GreaterThan(0), "the runtime derives the low remainder bits, not a fixed mask");
+  }
+
+  [TestCase("MMX")]
+  [TestCase("SSE2")]
+  [TestCase("AVX2")]
+  [TestCase("AVX512")]
+  public void Compile_GivenNoAvx512Bw_ThenDoesNotEmitWordMask(string target) {
+    var image = Compile(Loop($"$CPU 80586 {target}\n$OPTIMIZE SPEED", n: 63));
+    Assert.That(Count(image, 0xC5, 0xFB, 0x92, 0xC8), Is.Zero);
+  }
+
+  [Test]
+  public void Compile_GivenAvx512FOnly_ThenUsesAvx2WordArithmetic() {
+    var image = Compile(Loop("$CPU 80586 AVX512\n$OPTIMIZE SPEED", n: 63));
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0xC5, 0xFD, 0xFD), Is.GreaterThan(0));
+      Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.Zero);
+    });
+  }
+
+  [TestCase("SPEED", true)]
+  [TestCase("OFF", false)]
+  public void Compile_GivenAvx512Bw_ThenPackedKernelCallsDependOnOptimizer(string objective, bool expected) {
+    var (_, generator) = CompileProgram(Loop($"$CPU 80586 AVX512BW\n$OPTIMIZE {objective}", n: 63));
+    var main = generator.BackendModuleForTesting?.FindFunction("main");
+    Assert.That(main, Is.Not.Null, "the loop must have been lowered through the production IR backend");
+
+    // OFF includes the entire untrimmed runtime, including all six unused packed kernels.
+    // Test the caller, not the mere presence of instruction bytes in the executable.
+    var callsPackedKernel = main!.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>()
+      .Any(call => call.Callee is IrFunction { Name: "rt_packed16_add" or "rt_packed16_add_checked" });
+    Assert.That(callsPackedKernel, Is.EqualTo(expected));
   }
 
   [Test]
@@ -185,9 +250,9 @@ public sealed class AutoVectorizeTests {
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
   }
 
-  [TestCase("AVX2", new byte[] { 0xC5, 0x85, 0x6F, 0x07 }, new byte[] { 0xC5, 0x86, 0x6F, 0x07 })]
-  [TestCase("AVX512", new byte[] { 0x62, 0xF1, 0x05, 0x40, 0x6F, 0x07 },
-    new byte[] { 0x62, 0xF1, 0x06, 0x40, 0x6F, 0x07 })]
+  [TestCase("AVX2", new byte[] { 0xC5, 0xFD, 0x6F, 0x07 }, new byte[] { 0xC5, 0xFE, 0x6F, 0x07 })]
+  [TestCase("AVX512BW", new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0x6F, 0x07 },
+    new byte[] { 0x62, 0xF1, 0x7E, 0x48, 0x6F, 0x07 })]
   public void Compile_GivenWidePackedLoop_ThenEmitsBothMoveVersions(string feature, byte[] aligned, byte[] unaligned) {
     var image = Compile(Loop("$CPU 80586 " + feature + "\n$OPTIMIZE SPEED"));
     Assert.Multiple(() => {
