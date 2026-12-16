@@ -27,6 +27,7 @@ public sealed class IrProfile {
   private readonly Dictionary<IrProfileBlockKey, ulong> _blockCounts = [];
   private readonly Dictionary<IrProfileEdgeKey, ulong> _edgeCounts = [];
   private readonly Dictionary<IrProfileCallKey, ulong> _callCounts = [];
+  private readonly Dictionary<IrProfileBlockKey, Dictionary<long, ulong>> _loopTrips = [];
 
   /// <summary>Raw block counts, keyed by function name plus function-local stable block id.</summary>
   public IReadOnlyDictionary<IrProfileBlockKey, ulong> BlockCounts => this._blockCounts;
@@ -111,6 +112,39 @@ public sealed class IrProfile {
   /// <summary>Returns a direct-call edge count, or zero when the site was not observed.</summary>
   public ulong GetCallCount(IrCall call) => this._callCounts.GetValueOrDefault(IdentityOf(call, nameof(call)));
 
+  /// <summary>Records completed loop invocations with the given body trip count.</summary>
+  public void RecordLoopTrips(IrBasicBlock header, long trips, ulong count = 1) {
+    var (function, id) = IdentityOf(header, nameof(header));
+    this.AddLoopTrips(function.Name, id, trips, count);
+  }
+
+  /// <summary>Adds observations at a stable loop header identity.</summary>
+  public void AddLoopTrips(string functionName, int headerId, long trips, ulong count) {
+    ValidateFunctionName(functionName, nameof(functionName));
+    ValidateBlockId(headerId, nameof(headerId));
+    ArgumentOutOfRangeException.ThrowIfNegative(trips);
+    var key = new IrProfileBlockKey(functionName, headerId);
+    if (!this._loopTrips.TryGetValue(key, out var buckets))
+      this._loopTrips[key] = buckets = [];
+    buckets[trips] = AddSaturating(buckets.GetValueOrDefault(trips), count);
+  }
+
+  /// <summary>Returns a histogram, or false for missing or unrepresentable observations.</summary>
+  public bool TryGetLoopTrips(IrBasicBlock header, out IrLoopTripCountProfile histogram) {
+    var (function, id) = IdentityOf(header, nameof(header));
+    histogram = null!;
+    if (!this._loopTrips.TryGetValue(new(function.Name, id), out var buckets))
+      return false;
+    ulong total = 0;
+    foreach (var count in buckets.Values) {
+      if (ulong.MaxValue - total < count)
+        return false;
+      total += count;
+    }
+    histogram = new(buckets.Select(static entry => (entry.Key, entry.Value)));
+    return true;
+  }
+
   /// <summary>Merges another training run into this one, saturating counters on overflow.</summary>
   public void Merge(IrProfile other) {
     ArgumentNullException.ThrowIfNull(other);
@@ -120,6 +154,9 @@ public sealed class IrProfile {
       this.AddEdgeCount(key.FunctionName, key.SourceBlockId, key.TargetBlockId, count);
     foreach (var (key, count) in other._callCounts)
       this.AddCallCount(key.CallerName, key.BlockId, key.CallOrdinal, key.CalleeName, count);
+    foreach (var (key, buckets) in other._loopTrips)
+      foreach (var (trips, count) in buckets)
+        this.AddLoopTrips(key.FunctionName, key.BlockId, trips, count);
   }
 
   /// <summary>Writes the deterministic, versioned profile file without closing <paramref name="stream"/>.</summary>
@@ -175,6 +212,20 @@ public sealed class IrProfile {
     }
     writer.WriteEndArray();
 
+    writer.WriteStartArray("loopTrips");
+    foreach (var (key, buckets) in this._loopTrips
+      .OrderBy(entry => entry.Key.FunctionName, StringComparer.Ordinal)
+      .ThenBy(entry => entry.Key.BlockId))
+      foreach (var (trips, count) in buckets.OrderBy(entry => entry.Key)) {
+        writer.WriteStartObject();
+        writer.WriteString("function", key.FunctionName);
+        writer.WriteNumber("header", key.BlockId);
+        writer.WriteNumber("trips", trips);
+        writer.WriteNumber("count", count);
+        writer.WriteEndObject();
+      }
+    writer.WriteEndArray();
+
     writer.WriteEndObject();
     writer.Flush();
   }
@@ -227,6 +278,19 @@ public sealed class IrProfile {
           throw new InvalidDataException(
             $"duplicate call profile entry {key.CallerName}:{key.BlockId}/{key.CallOrdinal}->{key.CalleeName}");
       }
+
+      // Optional in version 1 so existing profiles remain readable.
+      if (root.TryGetProperty("loopTrips", out _))
+        foreach (var entry in ReadArray(root, "loopTrips")) {
+          var key = new IrProfileBlockKey(ReadString(entry, "function"), ReadNonNegativeInt32(entry, "header"));
+          var value = ReadProperty(entry, "trips");
+          if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var trips) || trips < 0)
+            throw new InvalidDataException("profile trips must be a nonnegative 64-bit integer");
+          if (!profile._loopTrips.TryGetValue(key, out var buckets))
+            profile._loopTrips[key] = buckets = [];
+          if (!buckets.TryAdd(trips, ReadUInt64(entry, "count")))
+            throw new InvalidDataException("duplicate loop trip profile entry");
+        }
 
       return profile;
     }

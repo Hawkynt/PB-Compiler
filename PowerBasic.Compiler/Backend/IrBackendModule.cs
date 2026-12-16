@@ -57,6 +57,7 @@ public sealed class IrBackendModule {
       }
     }
 
+    module.Profile = options.Profile;
     if (options.Target != IrBackendTarget.Llvm
         && !IrExtendedLegalization.TryRun(module, out declinedBecause))
       return null;

@@ -392,6 +392,9 @@ public sealed class MBlock(string label) {
   /// </summary>
   public ulong? ExecutionCount { get; set; }
 
+  /// <summary>Profile evidence that padding this loop top is unlikely to pay off.</summary>
+  public bool SuppressLoopAlignment { get; set; }
+
   /// <summary>
   /// Every label control can leave this block for: its CFG successors PLUS the BASIC labels an
   /// inline-assembly block jumps to.
@@ -496,7 +499,10 @@ public sealed class X86MachineFunction(string name) {
       copy.IncomingParameterOffsets.Add(argument, offset);
     copy.MovedValues.UnionWith(this.MovedValues);
     foreach (var block in this.Blocks) {
-      var cloned = new MBlock(block.Label) { ExecutionCount = block.ExecutionCount };
+      var cloned = new MBlock(block.Label) {
+        ExecutionCount = block.ExecutionCount,
+        SuppressLoopAlignment = block.SuppressLoopAlignment,
+      };
       cloned.Instructions.AddRange(block.Instructions);
       cloned.Successors.AddRange(block.Successors);
       copy.Blocks.Add(cloned);
