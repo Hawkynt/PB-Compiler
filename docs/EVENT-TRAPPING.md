@@ -159,9 +159,40 @@ For PLAY, the [PDS ON PLAY reference](https://dos-help.soulsphere.org/bas7advr.h
 requires a downward threshold crossing in a real background queue; an empty
 unimplemented queue must never manufacture a trap.
 
+## Module-level delivery in procedures
+
+A module containing supported registrations and separately compiled procedures
+uses a private callable dispatcher entry. The normal module body and the poll-only
+entry share source globals and event registration, pending, observation and busy
+state, but each activation has its own compiler temporaries and GOSUB return stack.
+At enabled statement and loop boundaries in a procedure, the dispatcher checks
+module registrations and executes a handler in the module's scope. A plain RETURN
+continues the interrupted procedure at the original boundary. An active module
+handler cannot reenter itself even if it calls a procedure; another event can still
+be dispatched. Module registrations have priority over body-local registrations.
+A procedure without a local registration for an event kind may control the module
+registration with ON/OFF/STOP. Its own registrations remain body-local.
+No dispatcher is generated for a program without module registrations.
+
+Given an armed module timer and a procedure executing an empty loop, when the
+timer expires, then the module handler runs before the procedure's final PRINT.
+Given a module UEVENT handler and a procedure that signals it, when delivery
+occurs, then the handler updates the same module variables and RETURN preserves
+the procedure's local variables and ordinary GOSUB stack.
+Given a procedure with no local TIMER registration, when it executes TIMER OFF,
+then the module timer is disarmed.
+
+A cross-procedure event's explicit RETURN label is a nonlocal control transfer,
+not an ordinary return to the poller. This slice deliberately diagnoses that path
+rather than executing a second copy of the main continuation on the wrong stack.
+Nonlocal unwinding and dialect-specific precedence/registration scopes remain
+unverified. Programs without separately compiled procedures retain the existing
+body-local implementation. Reference: [QuickBASIC ON TIMER](https://qbasic.net/en/qb-manual/Statement/ON%20TIMER.htm),
+which explicitly distinguishes plain RETURN from RETURN with a module-level label.
+
 ## Remaining scope
 
-Global delivery across procedure boundaries, exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY acquisition and dispatch, PEN/STRIG query functions and physical-device validation, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
+Nonlocal RETURN-to-label unwinding, procedure-owned registration lifetimes and exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY acquisition and dispatch, PEN/STRIG query functions and physical-device validation, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
 
 ## Sources
 
