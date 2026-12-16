@@ -11,6 +11,8 @@ namespace PowerBasic.Compiler.Backend;
 /// <param name="Cost">optional target instruction cost model</param>
 /// <param name="HardwareX87">whether native x87 conditional moves are available rather than software emulation</param>
 /// <param name="CpuLevel">normalized x86 generation: 86, 186, 286, 386, 486, 586 or 686</param>
+/// <param name="TargetFamily">machine target family</param>
+/// <param name="ReturnedConditions">shared private result convention, if the native caller owns the module</param>
 public readonly record struct SelectionTarget(
   bool Optimize = false,
   bool OptimizeSpeed = false,
@@ -18,7 +20,8 @@ public readonly record struct SelectionTarget(
   CodeGen.TargetCost? Cost = null,
   int CpuLevel = 86,
   MachineTargetFamily TargetFamily = MachineTargetFamily.X86_16,
-  bool HardwareX87 = true) {
+  bool HardwareX87 = true,
+  IReadOnlyDictionary<PowerBasic.Compiler.Ir.IrFunction, PowerBasic.Compiler.Ir.IrCmpPred>? ReturnedConditions = null) {
 
   /// <summary>Codegen-proven ordinary word cells, keyed by IR name and sharing an identity when
   /// names resolve to the same storage. Null means no global alias proof is available.</summary>
