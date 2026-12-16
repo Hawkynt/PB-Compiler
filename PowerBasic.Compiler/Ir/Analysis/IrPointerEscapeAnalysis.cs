@@ -21,6 +21,16 @@ public sealed class IrPointerEscapeAnalysis {
   private readonly Dictionary<IrValue, bool> _doesNotEscape
     = new(ReferenceEqualityComparer.Instance);
 
+  private readonly IrFunction? _owner;
+  private readonly Func<IrCall, IrValue, bool>? _callDoesNotEscape;
+
+  public IrPointerEscapeAnalysis() { }
+
+  internal IrPointerEscapeAnalysis(IrFunction owner, Func<IrCall, IrValue, bool> callDoesNotEscape) {
+    this._owner = owner;
+    this._callDoesNotEscape = callDoesNotEscape;
+  }
+
   /// <summary>True when the complete derived-pointer use graph is confined to explicit memory accesses.</summary>
   public bool DoesNotEscape(IrValue pointer) {
     ArgumentNullException.ThrowIfNull(pointer);
@@ -37,6 +47,10 @@ public sealed class IrPointerEscapeAnalysis {
 
     var result = true;
     foreach (var user in pointer.Users) {
+      if (this._owner is not null && !ReferenceEquals(user.Parent?.Parent, this._owner)) {
+        result = false;
+        break;
+      }
       switch (user) {
         case IrLoad load when ReferenceEquals(load.Pointer, pointer):
           break;
@@ -45,7 +59,8 @@ public sealed class IrPointerEscapeAnalysis {
                                 && !ReferenceEquals(store.Value, pointer):
           break;
 
-        case IrGep gep when ReferenceEquals(gep.BasePtr, pointer):
+        case IrGep gep when ReferenceEquals(gep.BasePtr, pointer)
+                            && !ReferenceEquals(gep.ByteOffset, pointer):
           if (!this.DoesNotEscape(gep, active))
             result = false;
           break;
@@ -56,6 +71,9 @@ public sealed class IrPointerEscapeAnalysis {
                && cast.Type.IsPointer:
           if (!this.DoesNotEscape(cast, active))
             result = false;
+          break;
+
+        case IrCall call when this._callDoesNotEscape?.Invoke(call, pointer) == true:
           break;
 
         default:
