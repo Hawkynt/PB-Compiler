@@ -1,4 +1,3 @@
-using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Syntax.Ast;
 using static PowerBasic.Compiler.Tests.Syntax.ParserTestHelper;
@@ -45,10 +44,4 @@ public sealed class ParserArenaTests {
     Assert.That(unit.Statements.Single(), Is.InstanceOf<PrintStmt>());
   }
 
-  [Test]
-  public void Bind_GivenArenaWithoutRuntimeSupport_WhenBound_ThenDiagnosed() {
-    var unit = Parse("WITH ARENA\nPRINT 1\nEND ARENA\n", Dialect.Pb36);
-    var model = Binder.Bind(unit, Dialect.Pb36);
-    Assert.That(string.Join("; ", model.Errors), Does.Contain("WITH ARENA region allocation"));
-  }
 }

@@ -850,6 +850,10 @@ public sealed partial class Parser {
       case "ABSOLUTE":
         this.Advance();
         return ArrayClass.Absolute;
+      case "ARENA":
+        this.Require(LanguageFeature.ArenaRegions);
+        this.Advance();
+        return ArrayClass.Arena;
       case "STACK": // pb36: frame-resident local array
         this.Require(LanguageFeature.StackArrays);
         this.Advance();
