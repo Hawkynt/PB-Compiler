@@ -4,9 +4,14 @@ namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
 /// Folds comparisons contradicted by known bits and integer identities proven by known bits or
-/// ranges (O0222, O0223, the bit half of O0218). A non-negative signed remainder by a power of two
-/// also becomes an AND when it cannot be removed outright. Operand evaluation remains explicit in
-/// SSA; <see cref="Dce"/> alone decides which unused producers may be discarded.
+/// ranges (O0222, O0223, the bit half of O0218): a comparison with a constant that a known bit
+/// contradicts, an AND whose mask selects only known bits (<c>(n * 4) AND 3</c> is 0) or every bit
+/// that could be one (<c>(n AND 7) AND 15</c> is <c>n AND 7</c>), AND/OR/XOR whose other operand is
+/// neutral by its known bits, and a remainder whose dividend already lies below its divisor. A
+/// non-negative signed remainder by a power of two also becomes an AND when it cannot be removed
+/// outright. The facts come from the reduced product in <see cref="IrValueFacts"/>; general comparison
+/// folding is <see cref="RangeCheckElim"/>'s. Operand evaluation remains explicit in SSA;
+/// <see cref="Dce"/> alone decides which unused producers may be discarded.
 /// </summary>
 public static class KnownBitsSimplify {
 
@@ -21,69 +26,82 @@ public static class KnownBitsSimplify {
     if (!ReferenceEquals(function, analyses.Function))
       throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
 
-    var known = analyses.Get(IrAnalyses.KnownBits);
-    var decided = new List<(IrInstruction Instruction, IrValue Replacement)>();
-    // Query the original graph: range facts include dominating comparisons and must not be
-    // queried after a comparison or any of its operands has been rewritten.
+    var facts = analyses.Get(IrAnalyses.Facts);
+    var replacements = new Dictionary<IrInstruction, IrValue>(ReferenceEqualityComparer.Instance);
     foreach (var instruction in function.AllInstructions) {
-      if (instruction.Parent is null || instruction.HasNoUsers)
+      if (instruction.Parent is not { } block || instruction.HasNoUsers)
         continue;
       IrValue? replacement = instruction switch {
-        IrCmp compare => DecideCompare(compare, known),
-        IrBinary { Op: IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor } binary
-          => SimplifyBitwise(binary, known),
+        IrCmp compare => DecideCompare(compare, facts, block),
+        IrBinary { Op: IrBinaryOp.And } and => SimplifyAnd(and, facts, block) ?? SimplifyBitwise(and, facts, block),
+        IrBinary { Op: IrBinaryOp.Or or IrBinaryOp.Xor } binary => SimplifyBitwise(binary, facts, block),
         IrBinary { Op: IrBinaryOp.SRem or IrBinaryOp.URem } rem
-          => RemainderIdentity(rem, analyses.Get(IrAnalyses.Ranges), known)
-            ?? (rem.Op == IrBinaryOp.SRem ? SignClearRemainder(rem, known) : null),
+          => RemainderIdentity(rem, facts, block)
+            ?? (rem.Op == IrBinaryOp.SRem ? SignClearRemainder(rem, facts, block) : null),
         _ => null,
       };
-      if (replacement is not null)
-        decided.Add((instruction, replacement));
+      if (replacement is null)
+        continue;
+      // A surviving operand may differ from the result in signedness only; keep the result type.
+      if (replacement.Type != instruction.Type)
+        replacement = new IrCast(IrCastOp.BitCast, replacement, instruction.Type);
+      replacements.Add(instruction, replacement);
     }
 
-    if (decided.Count == 0)
-      return IrPassResult.Unchanged;
-
-    var replaced = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
-    foreach (var (instruction, candidate) in decided) {
-      var replacement = candidate;
-      // A surviving operand may itself have been replaced earlier in this batch.
-      while (replaced.TryGetValue(replacement, out var next))
-        replacement = next;
-      var block = instruction.Parent!;
+    // Query a stable SSA snapshot. Insert new definitions at their own anchors before resolving
+    // aliases, so a replacement never ends up defined at a later use in a different block.
+    foreach (var (instruction, replacement) in replacements)
       if (replacement is IrInstruction { Parent: null } fresh)
-        block.InsertBefore(fresh, instruction);
-      if (replacement.Type != instruction.Type) {
-        var cast = new IrCast(IrCastOp.BitCast, replacement, instruction.Type);
-        block.InsertBefore(cast, instruction);
-        replacement = cast;
-      }
+        instruction.Parent!.InsertBefore(fresh, instruction);
+    foreach (var (instruction, candidate) in replacements) {
+      var replacement = candidate;
+      while (replacement is IrInstruction old && replacements.TryGetValue(old, out var next))
+        replacement = next;
       instruction.ReplaceAllUsesWith(replacement);
       instruction.EraseFromParent();
-      replaced.Add(instruction, replacement);
     }
-
-    return IrPassResult.ChangedPreservingSets(decided.Count, IrAnalysisSets.Cfg);
+    return replacements.Count == 0
+      ? IrPassResult.Unchanged
+      : IrPassResult.ChangedPreservingSets(replacements.Count, IrAnalysisSets.Cfg);
   }
 
   /// <summary><c>x = C</c> is false, and <c>x &lt;&gt; C</c> true, when some bit of <c>x</c> is known to differ from <c>C</c>'s.</summary>
-  private static IrValue? DecideCompare(IrCmp compare, IrKnownBitsAnalysis known) {
+  private static IrValue? DecideCompare(IrCmp compare, IrValueFacts facts, IrBasicBlock block) {
     if (compare.Pred is not (IrCmpPred.Eq or IrCmpPred.Ne) || !compare.Lhs.Type.IsInteger)
       return null;
     var (value, constant) = compare.Rhs is IrConstantInt c ? (compare.Lhs, c)
       : compare.Lhs is IrConstantInt l ? (compare.Rhs, l) : (null, null);
     if (value is null || constant is null || value is IrConstantInt)
       return null;
-    var bits = known.For(value);
+    var bits = facts.KnownBitsAt(value, block);
     var pattern = constant.ZeroExtended;
     var contradicted = (bits.Zero & pattern) != 0 || (bits.One & ~pattern & Mask(bits.Width)) != 0;
     return contradicted ? IrBuilder.ConstBool(compare.Pred == IrCmpPred.Ne) : null;
   }
 
+  /// <summary><c>x AND M</c>: constant when M selects only known bits of x, x when M keeps every bit x could have set.</summary>
+  private static IrValue? SimplifyAnd(IrBinary and, IrValueFacts facts, IrBasicBlock block) {
+    var (value, mask) = and.Rhs is IrConstantInt m ? (and.Lhs, m)
+      : and.Lhs is IrConstantInt n ? (and.Rhs, n) : (null, null);
+    if (value is null || mask is null || value is IrConstantInt)
+      return null;
+    var bits = facts.KnownBitsAt(value, block);
+    var width = Mask(bits.Width);
+    var selected = mask.ZeroExtended & width;
+    if (bits.Width == 0)
+      return null;
+    if ((selected & ~(bits.Zero | bits.One)) == 0) {
+      var pattern = unchecked((long)(selected & bits.One));
+      return new IrConstantInt(and.Type, and.Type.IsBool ? pattern : IrConstFold.Wrap(pattern, and.Type));
+    }
+    var possiblyOne = width & ~bits.Zero;
+    return (possiblyOne & ~selected) == 0 ? value : null;
+  }
+
   /// <summary>Bitwise identities need only independent facts about the two SSA operands.</summary>
-  private static IrValue? SimplifyBitwise(IrBinary binary, IrKnownBitsAnalysis known) {
-    var left = known.For(binary.Lhs);
-    var right = known.For(binary.Rhs);
+  private static IrValue? SimplifyBitwise(IrBinary binary, IrValueFacts facts, IrBasicBlock block) {
+    var left = facts.KnownBitsAt(binary.Lhs, block);
+    var right = facts.KnownBitsAt(binary.Rhs, block);
     if (left.Width == 0 || left.Width != right.Width)
       return null;
 
@@ -108,13 +126,13 @@ public static class KnownBitsSimplify {
   }
 
   /// <summary>A remainder is its dividend when every possible dividend lies in [0, divisor).</summary>
-  private static IrValue? RemainderIdentity(
-      IrBinary rem, IrRangeAnalysis? ranges, IrKnownBitsAnalysis known) {
-    if (!rem.Type.IsInteger || rem.Type.Bits is <= 1 or > 64 || rem.Parent is not { } block)
+  private static IrValue? RemainderIdentity(IrBinary rem, IrValueFacts facts, IrBasicBlock block) {
+    if (!rem.Type.IsInteger || rem.Type.Bits is <= 1 or > 64)
       return null;
 
-    var dividend = NonNegativeRange(rem.Lhs, block, ranges, known);
-    var divisor = NonNegativeRange(rem.Rhs, block, ranges, known);
+    // The reduced product already meets each interval with the bounds its known bits imply.
+    var dividend = facts.RangeAt(rem.Lhs, block);
+    var divisor = facts.RangeAt(rem.Rhs, block);
     if (dividend.IsEmpty || divisor.IsEmpty || dividend.Lo < 0 || divisor.Lo <= dividend.Hi)
       return null;
 
@@ -127,28 +145,14 @@ public static class KnownBitsSimplify {
     return rem.Lhs;
   }
 
-  private static ValueRange NonNegativeRange(
-      IrValue value, IrBasicBlock block, IrRangeAnalysis? ranges, IrKnownBitsAnalysis known) {
-    var range = ranges?.RangeAt(value, block) ?? ValueRange.OfType(value.Type);
-    var bits = known.For(value);
-    if (bits.Width <= 0)
-      return range;
-    var high = Mask(bits.Width) & ~bits.Zero;
-    // The interval lattice uses long endpoints. Only intersect with a bit-derived interval
-    // when the sign bit is clear (signed values) and both endpoints are representable.
-    if (high > long.MaxValue || (value.Type.Signed && (high & (1UL << (bits.Width - 1))) != 0))
-      return range;
-    return range.Meet(new ValueRange((long)bits.One, (long)high));
-  }
-
   /// <summary>
   /// <c>x MOD 2^k</c> with x's sign bit known clear is <c>x AND (2^k - 1)</c>: a signed remainder of a
   /// non-negative dividend is the unsigned one.
   /// </summary>
-  private static IrValue? SignClearRemainder(IrBinary rem, IrKnownBitsAnalysis known) {
+  private static IrValue? SignClearRemainder(IrBinary rem, IrValueFacts facts, IrBasicBlock block) {
     if (rem.Rhs is not IrConstantInt constant)
       return null;
-    var bits = known.For(rem.Lhs);
+    var bits = facts.KnownBitsAt(rem.Lhs, block);
     if (bits.Width <= 1 || (bits.Zero & (1UL << (bits.Width - 1))) == 0)
       return null;
     // The stored long is a bit pattern, not necessarily a positive value at the IR width.
