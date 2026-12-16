@@ -504,7 +504,7 @@ public sealed partial class LinearScanAllocator {
   /// <summary>Values whose every machine operand names the byte lane, never the containing word.</summary>
   private static HashSet<int> PackableBytes(X86MachineFunction function, SelectionTarget target,
       HashSet<int> byteRegisters) {
-    if (!target.Optimize || !function.HasArgumentPlan
+    if (!target.Optimize || !function.HasArgumentPlan || function.HasOpaqueControlFlow
         || !(target.Cost ?? CodeGen.TargetCost.For(target.CpuLevel, target.OptimizeSpeed, target.OptimizeSize))
           .SubRegisterPackingProfitable)
       return [];

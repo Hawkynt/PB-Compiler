@@ -276,6 +276,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/O0099.BAS",   // bit-test dispatch fixture renders and re-binds under pb35
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
+    "pb36/REG386.BAS",   // O0058 fixture rebinds under pb35 (smoke run 4079)
     "pb36/SHAREDG.BAS",
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/STRHEAP.BAS",

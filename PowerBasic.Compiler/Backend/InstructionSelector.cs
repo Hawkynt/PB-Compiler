@@ -34,6 +34,7 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private readonly HashSet<IrPhi> _nativeDwordPhis = new(ReferenceEqualityComparer.Instance);
   private readonly HashSet<IrLoad> _nativeDwordLoopInputs = new(ReferenceEqualityComparer.Instance);
+  private readonly HashSet<IrLoad> _nativeDwordLoads = new(ReferenceEqualityComparer.Instance);
   private readonly Dictionary<IrAlloca, int> _slots = new(ReferenceEqualityComparer.Instance);
 
   // the allocas whose zero start is observable, under the optimizer; null means every slot keeps one
@@ -106,7 +107,8 @@ public sealed partial class InstructionSelector {
     && (this._cost ?? CodeGen.TargetCost.For(this._target.CpuLevel, true, false)).PreferIndependentByteExtension;
 
   private bool UsesNativeDwordRegisters
-    => this._target is { Cpu386OrLater: true, Optimize: true, OptimizeSpeed: true };
+    => !this._function.HasOpaqueControlFlow
+      && this._target is { Cpu386OrLater: true, Optimize: true, OptimizeSpeed: true };
 
   private InstructionSelector(SelectionTarget target) => this._target = target;
 
@@ -183,6 +185,7 @@ public sealed partial class InstructionSelector {
   private X86MachineFunction? Run(IrFunction fn) {
     this._function = new X86MachineFunction(fn.Name) {
       HasArgumentPlan = true,
+      HasOpaqueControlFlow = fn.HasErrorHandler || fn.HasInlineAsm,
       ZeroStartSlots = this._target.Optimize ? [] : null,
     };
     this._returnsClosure = fn.ReturnsClosure;
@@ -190,7 +193,7 @@ public sealed partial class InstructionSelector {
 
     if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators) {
       var inputs = NativeDwordLoopInputs(fn, dominators);
-      this._nativeDwordPhis.UnionWith(NativeDwordPhis(fn, dominators, inputs));
+      this._nativeDwordPhis.UnionWith(NativeDwordPhis(fn, dominators, inputs, this._nativeDwordLoads));
       this._nativeDwordLoopInputs.UnionWith(RequiredNativeDwordInputs(this._nativeDwordPhis, inputs));
     }
 
@@ -361,11 +364,12 @@ public sealed partial class InstructionSelector {
   /// Finds the loop-carried LONG phis whose complete recurrence can stay in native dwords. The set is
   /// reduced to a fixed point: a phi remains only when every incoming value is a constant, a 32-bit
   /// argument, a qualifying loop-invariant scalar load, another remaining phi, or an arithmetic
-  /// expression composed solely from those values. Other loads, runtime results, casts and unsupported
+  /// expression composed solely from those values. Near array loads can be captured whole at their
+  /// definition; other loads, unknown or device reads, runtime results, casts and unsupported
   /// operations keep the recurrence on word pairs.
   /// </summary>
   private static HashSet<IrPhi> NativeDwordPhis(IrFunction function, IrDominators dominators,
-      HashSet<IrLoad> inputs) {
+      HashSet<IrLoad> inputs, HashSet<IrLoad> nativeLoads) {
     var candidates = new HashSet<IrPhi>(ReferenceEqualityComparer.Instance);
     foreach (var block in function.Blocks)
       foreach (var phi in block.Phis)
@@ -376,7 +380,7 @@ public sealed partial class InstructionSelector {
     bool IsNativeExpression(IrValue value) => value switch {
       IrConstantInt => true,
       IrArgument argument when IsWide(argument.Type) => true,
-      IrLoad load => inputs.Contains(load),
+      IrLoad load => inputs.Contains(load) || IsNativeArrayLoad(load),
       IrPhi phi => candidates.Contains(phi),
       IrBinary binary when binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub
           or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor
@@ -392,6 +396,22 @@ public sealed partial class InstructionSelector {
           changed = true;
         }
     }
+    // Only widen loads that actually feed a surviving native recurrence; unrelated loads keep
+    // their established representation and do not pay for conversions at pair-only consumers.
+    void CollectLoads(IrValue value) {
+      switch (value) {
+        case IrLoad load when !inputs.Contains(load):   // loop inputs are tracked separately
+          nativeLoads.Add(load);
+          break;
+        case IrBinary binary:
+          CollectLoads(binary.Lhs);
+          CollectLoads(binary.Rhs);
+          break;
+      }
+    }
+    foreach (var phi in candidates)
+      foreach (var incoming in phi.Operands)
+        CollectLoads(incoming);
     return candidates;
   }
 
@@ -450,6 +470,42 @@ public sealed partial class InstructionSelector {
   }
 
   /// <summary>
+  /// Only ordinary compiler-owned near array storage admits a single dword read. AddressInduction
+  /// replaces a GEP by a cyclic pointer phi, so follow every incoming address to its storage root.
+  /// Unknown inputs invalidate the proof even if another edge reaches a known array.
+  /// </summary>
+  private static bool IsNativeArrayLoad(IrLoad load) {
+    if (!IsWide(load.Type) || load.IsDeviceRead || load.Pointer is not (IrGep or IrPhi))
+      return false;
+    var visited = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    var pending = new Stack<IrValue>();
+    pending.Push(load.Pointer);
+    var rooted = false;
+    while (pending.TryPop(out var pointer)) {
+      if (!visited.Add(pointer))
+        continue;
+      if (pointer.Type.IsFarPointer)
+        return false;
+      switch (pointer) {
+        case IrGep gep:
+          pending.Push(gep.BasePtr);
+          break;
+        case IrPhi phi when phi.Operands.Count > 0:
+          foreach (var incoming in phi.Operands)
+            pending.Push(incoming);
+          break;
+        case IrAlloca { Count: > 1 }:
+        case IrGlobalVariable { Count: > 1 } global when IsAddressableGlobal(global):
+          rooted = true;
+          break;
+        default:
+          return false;
+      }
+    }
+    return rooted;
+  }
+
+  /// <summary>
   /// Out-of-SSA: for every phi, copy each incoming value into the phi's register at the end of the
   /// corresponding predecessor block (before its terminator).
   ///
@@ -462,7 +518,12 @@ public sealed partial class InstructionSelector {
   /// </para>
   /// </summary>
   private bool InsertPhiCopies(IrFunction fn, Dictionary<string, MBlock> mblocks) {
+    var previous = this._current;
     foreach (var predBlock in fn.Blocks) {
+      // A native-to-pair bridge emits instructions while collecting the edge's sources.
+      // Capture them separately so they run in this predecessor before the parallel copies.
+      var bridges = new MBlock(predBlock.Label);
+      this._current = bridges;
       var copies = new List<(MReg Dest, MOperand Source)>();
       var floatCopies = new List<(MOperand Destination, MOperand Source)>();
       foreach (var block in fn.Blocks)
@@ -502,6 +563,8 @@ public sealed partial class InstructionSelector {
       var insertAt = mblock.Instructions.FindIndex(i => i.IsTerminator);
       if (insertAt < 0)
         insertAt = mblock.Instructions.Count;
+      mblock.Instructions.InsertRange(insertAt, bridges.Instructions);
+      insertAt += bridges.Instructions.Count;
       foreach (var (dest, source) in this.SequenceEdgeCopies(copies)) {
         var copy = new MInstr(MOpcode.Mov, [new MOperand.Register(dest), source],
           new MInstrEffect(WrittenRegs: [0], ReadRegs: source is MOperand.Register ? [1] : [],
@@ -516,6 +579,7 @@ public sealed partial class InstructionSelector {
       }
     }
 
+    this._current = previous;
     return true;
   }
 
@@ -2122,7 +2186,7 @@ public sealed partial class InstructionSelector {
     if (load.Type.IsFloat)
       return this.Decline($"floating point: {load.Type} through the scalar path");
     if (IsWide(load.Type)) {
-      if (this._nativeDwordLoopInputs.Contains(load)) {
+      if (this._nativeDwordLoopInputs.Contains(load) || this._nativeDwordLoads.Contains(load)) {
         if (this.PointerMemory(load.Pointer, MRegSize.Dword) is not { } cell)
           return false;
         var native = this.FreshVreg(load.Type);
@@ -2508,7 +2572,14 @@ public sealed partial class InstructionSelector {
       return true;
     }
 
-    if (!this.TryOperand(gep.ByteOffset, out var index))
+    // A real-mode near offset is modulo 2^16. Native LONG selection must not feed a
+    // dword register to a word ADD, scale move or 16-bit addressing operand. In particular,
+    // AddressOffsetNarrowing deliberately leaves lone wide leaves unchanged.
+    MOperand index;
+    if (IsWide(gep.ByteOffset.Type)) {
+      if (!this.TryOperandPair(gep.ByteOffset, out index, out _))
+        return false;
+    } else if (!this.TryOperand(gep.ByteOffset, out index))
       return false;
     if (index is not MOperand.Register indexReg)
       return this.Decline("gep: offset is neither a constant nor a register");
