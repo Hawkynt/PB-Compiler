@@ -3,7 +3,7 @@ using PowerBasic.Compiler.Asm;
 namespace PowerBasic.Compiler.Backend;
 
 /// <summary>
-/// Local stack-slot forwarding after spilling and allocation. This is intentionally conservative:
+/// Local stack-slot forwarding and dead private spill-store elimination after allocation. Forwarding is conservative:
 /// facts never cross a basic-block boundary, call, inline assembly, or unknown memory write, and a
 /// register-backed fact dies as soon as that physical register or an overlapping subregister is
 /// overwritten. Only stack slots appended by allocation/spilling are eligible; selector-owned frame
@@ -20,7 +20,72 @@ public static class LateLoadStoreOptimization {
     var changed = 0;
     foreach (var block in function.Blocks)
       changed += RunBlock(block, allocation, firstSpillSlot);
+    // Forwarding can erase the final reader of a spill, even without a later overwrite.
+    return changed + RemoveUnreadStores(function, allocation, firstSpillSlot);
+  }
+
+  private static int RemoveUnreadStores(X86MachineFunction function, IReadOnlyDictionary<int, Reg> allocation,
+      int firstSpillSlot) {
+    if (firstSpillSlot >= function.StackSlots.Count)
+      return 0;
+    var observed = new Dictionary<int, HashSet<SlotKey>>();
+    var addressTaken = new HashSet<int>();
+    // Count surviving observations over the entire function, not layout order or just CFG edges:
+    // an error-handler transfer or loop back-edge can reach a reader outside the current block.
+    foreach (var instruction in function.AllInstructions) {
+      if (HasOpaqueFrameAccess(instruction, allocation))
+        return 0;
+      var isStore = IsRemovableStore(instruction, allocation, firstSpillSlot, out _);
+      for (var i = 0; i < instruction.Operands.Count; ++i) {
+        if (instruction.Operands[i] is not MOperand.StackSlot slot)
+          continue;
+        var key = SlotKey.Of(slot);
+        // Even a selector-owned access outside its slot could overlap private storage.
+        if (slot.Index < 0 || slot.Index >= function.StackSlots.Count
+            || !key.IsWithin(function.StackSlots[slot.Index]))
+          return 0;
+        if (slot.Index < firstSpillSlot || (isStore && i == 0))
+          continue;
+        if (instruction.Opcode == MOpcode.Lea) {
+          addressTaken.Add(slot.Index);
+          continue;
+        }
+        // Every other mention may read the cell, including PUSH and read-modify-write.
+        if (!observed.TryGetValue(slot.Index, out var ranges))
+          observed.Add(slot.Index, ranges = []);
+        ranges.Add(key);
+      }
+    }
+
+    var changed = 0;
+    foreach (var block in function.Blocks)
+      changed += block.Instructions.RemoveAll(instruction =>
+        IsRemovableStore(instruction, allocation, firstSpillSlot, out var slot)
+        && !addressTaken.Contains(slot.Index)
+        && (!observed.TryGetValue(slot.Index, out var ranges) || !ranges.Any(SlotKey.Of(slot).Overlaps)));
     return changed;
+  }
+
+  private static bool IsRemovableStore(MInstr instruction, IReadOnlyDictionary<int, Reg> allocation,
+      int firstSpillSlot, out MOperand.StackSlot slot)
+    => TryStore(instruction, allocation, firstSpillSlot, out slot, out _)
+       && instruction.Condition is null && instruction.Clobbers.Count == 0
+       && !instruction.Effect.ReadsFlags && !instruction.Effect.WritesFlags;
+
+  private static bool HasOpaqueFrameAccess(MInstr instruction, IReadOnlyDictionary<int, Reg> allocation) {
+    if (instruction.Opcode == MOpcode.InlineAsm)
+      return true;
+    // Raw addressing has no slot identity; an explicit frame/stack register may expose the frame.
+    if (instruction.Operands.Any(operand => operand is MOperand.Memory
+        || operand is MOperand.Register register
+          && ResolveForEmission(register.Reg, allocation) is Reg.BP or Reg.SP or Reg.EBP or Reg.ESP))
+      return true;
+    // The ordinary ABI's implicit stack accesses do not name allocated frame cells. Other
+    // unaccounted-for memory effects are not evidence that the private bytes are invisible.
+    return (instruction.Effect.ReadsMemory || instruction.Effect.WritesMemory)
+      && !instruction.Operands.Any(operand => operand.IsMemoryAccess())
+      && instruction.Opcode is not (MOpcode.Call or MOpcode.CallFar or MOpcode.Push or MOpcode.Pop or MOpcode.Ret
+        or MOpcode.JmpIndexed);
   }
 
   private static int RunBlock(MBlock block, IReadOnlyDictionary<int, Reg> allocation, int firstSpillSlot) {
@@ -215,6 +280,8 @@ public static class LateLoadStoreOptimization {
 
   private readonly record struct SlotKey(int Index, int Disp, MRegSize Size) {
     public static SlotKey Of(MOperand.StackSlot slot) => new(slot.Index, slot.Disp, slot.Size);
+
+    public bool IsWithin(int slotSize) => this.Disp >= 0 && (long)this.Disp + Bytes(this.Size) <= slotSize;
 
     public bool Overlaps(SlotKey other) {
       if (this.Index != other.Index)
