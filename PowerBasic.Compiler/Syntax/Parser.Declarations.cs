@@ -422,6 +422,8 @@ public sealed partial class Parser {
   private Statement ParseWith() {
     this.Require(LanguageFeature.WithBlock);
     var pos = this.Advance().Position; // WITH
+    if (this.IsKeyword(0, "ARENA") && this.Peek().Kind is TokenKind.EndOfLine or TokenKind.Colon or TokenKind.EndOfFile)
+      return this.ParseArena(pos);
     var subject = this.ParseExpression();
     this._withSubjects.Add(subject);
     var body = this.ParseBody("END WITH");
@@ -429,6 +431,17 @@ public sealed partial class Parser {
     this.Advance(); // END
     this.Advance(); // WITH
     return new StatementGroup(pos, body);
+  }
+
+  /// <summary>Preserves the allocation lifetime boundary rather than splicing the body inline.</summary>
+  private Statement ParseArena(SourcePosition pos) {
+    this.Require(LanguageFeature.ArenaRegions);
+    this.Advance(); // ARENA
+    var body = this.ParseBody("END");
+    this.ExpectKeyword("END");
+    if (!this.TryMatchKeyword("ARENA") && !this.TryMatchKeyword("WITH") && !this.IsStatementEnd())
+      throw this.Error("expected END ARENA, END WITH or END");
+    return new ArenaStmt(pos, body);
   }
 
   /// <summary>EVENT name AS delegate - declares a multicast event (pb36).</summary>

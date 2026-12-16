@@ -358,6 +358,9 @@ public sealed record ErrorStmt(SourcePosition Position, Expression Code) : State
 /// </summary>
 public sealed record TryStmt(SourcePosition Position, IReadOnlyList<Statement> Body, IReadOnlyList<Statement>? Catch, IReadOnlyList<Statement>? Finally) : Statement(Position);
 
+/// <summary>PB 3.6 lexical allocation region, preserving the boundary for lifetime analysis.</summary>
+public sealed record ArenaStmt(SourcePosition Position, IReadOnlyList<Statement> Body) : Statement(Position);
+
 // pb36 generator-in-TRY support: synthesized-only statements (never written by the user) that let a
 // YIELD inside a TRY body suspend and resume while the ON ERROR handler is correctly armed per
 // MoveNext invocation. The handler triple cannot live on the stack (a YIELD does EXIT FUNCTION and

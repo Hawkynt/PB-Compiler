@@ -2780,6 +2780,10 @@ public sealed class Binder {
         scope.PendingLabelRefs.Add((target, oe.Position));
         break;
 
+      case ArenaStmt arena:
+        this.Error(arena.Position, "WITH ARENA region allocation is not yet implemented");
+        break;
+
       // PB 3.6 TRY/CATCH/FINALLY: bind each block in the same scope (the front-end
       // parser already enforced at least one of CATCH/FINALLY and the dialect gate).
       case TryStmt t:
