@@ -8,7 +8,7 @@ namespace PowerBasic.Compiler.Runtime;
 /// an index into the descriptor table <c>rt_strtab</c> in DS (512 entries of
 /// [offset word][length word]); the character data lives in the far string
 /// heap segment (CS+0x1000). Handle 0 is the empty string; a descriptor with
-/// length 0 is free. Heap blocks carry a 4-byte header [handle][length] so the
+/// length 0 is free. Heap blocks carry a 4-byte header [handle][capacity] while descriptors keep the logical length, so the
 /// compacting collector (bump allocator + compaction on exhaustion) can walk
 /// and relocate live blocks.
 ///
@@ -104,6 +104,8 @@ public sealed partial class DosRuntime {
     this.EmitStrCat(asm);
     this.EmitStrCatLit(asm);
     this.EmitStrCatVar(asm);
+    this.EmitStrAppendRoom(asm);
+    this.EmitStrReserve(asm);
     this.EmitStrCatN(asm);
     this.EmitStrCmp(asm);
     this.EmitStrMid(asm);
@@ -297,8 +299,15 @@ public sealed partial class DosRuntime {
     asm.Add(Reg.CX, 4);
     asm.Test(Reg.AX, Reg.AX);
     asm.Jz(dead);
+    // Remember the physical block end, but move only logical bytes and reclaim spare capacity.
+    asm.Mov(Reg.DX, Reg.SI);
+    asm.Add(Reg.DX, Reg.CX);
+    asm.Push(Reg.DX);
     asm.Mov(Reg.BX, Reg.AX);
     asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.CX, this.Descriptor(Reg.BX, 2));
+    asm.Mov(Mem.Word(Reg.SI, 2).Es(), Reg.CX);
+    asm.Add(Reg.CX, 4);
     asm.Mov(Reg.DX, Reg.DI);
     asm.Add(Reg.DX, 4);
     asm.Mov(this.Descriptor(Reg.BX), Reg.DX);
@@ -309,10 +318,11 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DS, Reg.AX);
     this.EmitRepMovsbWidened(asm);
     asm.Pop(Reg.DS);
+    asm.Pop(Reg.SI);
     asm.Jmp(loop);
     asm.MarkLabel(same);
-    asm.Add(Reg.SI, Reg.CX);
-    asm.Mov(Reg.DI, Reg.SI);
+    asm.Add(Reg.DI, Reg.CX);
+    asm.Pop(Reg.SI);
     asm.Jmp(loop);
     asm.MarkLabel(dead);
     asm.Add(Reg.SI, Reg.CX);
@@ -482,7 +492,7 @@ public sealed partial class DosRuntime {
 
   /// <summary>
   /// O9 in-place self-append of a string LITERAL. AX = target handle, DS:SI = literal bytes,
-  /// CX = literal length -> AX = result handle. When the target is the topmost heap block and
+  /// CX = literal length -> AX = result handle. When the target has spare capacity or is topmost and
   /// there is room (and the $STRING length cap is not exceeded) the literal bytes are appended
   /// straight after the target's data: the block grows in place keeping the SAME handle, so an
   /// O(n) `s$ = s$ + "..."` build loop stays O(n) instead of recopying the whole string each
@@ -510,41 +520,21 @@ public sealed partial class DosRuntime {
     asm.Shl(Reg.BX, 2);
     asm.Mov(Reg.DI, this.Descriptor(Reg.BX));         // di = target data ptr
     asm.Mov(Reg.DX, this.Descriptor(Reg.BX, 2));      // dx = target length
-    asm.Mov(Reg.AX, Reg.DI);                          // topmost? di + len == rt_strtop
-    asm.Add(Reg.AX, Reg.DX);
-    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strtop")));
-    asm.Jne(fallback);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_strtop")));  // room? rt_strtop + litlen <= 0xFFF0
-    asm.Add(Reg.AX, Reg.CX);
+    asm.Call(asm.Lbl("rt_strappend_room"));
     asm.Jc(fallback);
-    asm.Cmp(Reg.AX, (Imm)0xFFF0);
-    asm.Ja(fallback);
-    asm.Mov(Reg.AX, Reg.DX);                          // length cap? targetlen + litlen <= maxlen
-    asm.Add(Reg.AX, Reg.CX);
-    asm.Jc(fallback);
-    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strmaxlen")));
-    asm.Ja(fallback);
 
-    asm.Push(Reg.AX);                                 // newlen (= targetlen + litlen)
-    asm.Push(Reg.DI);                                 // target data ptr
+    asm.Push(Reg.AX);
     asm.Push(Reg.ES);
     asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
-    asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_strtop")));  // dest = old top = end of target data
     asm.Rep();
-    asm.Movsb();                                      // DS:SI -> ES:DI (CX bytes); DI -> new top
-    asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DI);  // bump top
+    asm.Movsb();                                      // append at logical end, not physical heap top
     asm.Pop(Reg.ES);
-    asm.Pop(Reg.DI);                                  // di = target data ptr
-    asm.Pop(Reg.AX);                                  // ax = newlen
+    asm.Pop(Reg.AX);
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_st0")));
     asm.Shl(Reg.BX, 2);
-    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);      // descriptor length = newlen
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
-    asm.Mov(Mem.Word(Reg.DI, -2).Es(), Reg.AX);       // block header length word = newlen
-    asm.Pop(Reg.ES);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // return the (unchanged) target handle
-    asm.Ret();
+    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));
+    asm.Jmp(asm.Lbl("rt_strreserve"));
 
     asm.MarkLabel(fallback);
     asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));     // literal offset
@@ -555,18 +545,18 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DX, Reg.AX);                          // right operand = the literal temp
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // left operand = target (read before StrCat)
     asm.Call(this.StrCat);                            // frees both, ax = result
-    asm.Ret();
+    asm.Jmp(asm.Lbl("rt_strreserve"));
 
     asm.MarkLabel(fromEmpty);
     asm.Push(Reg.DS);
     asm.Pop(Reg.DX);                                  // dx = ds
     asm.Call(this.StrMem);                            // materialize the literal as the result
-    asm.Ret();
+    asm.Jmp(asm.Lbl("rt_strreserve"));
   }
 
   /// <summary>
   /// O9 in-place self-append of a string VARIABLE. AX = target handle, DX = source handle ->
-  /// AX = result handle. When the target is the topmost heap block (with room, under the
+  /// AX = result handle. When the target has spare capacity or is topmost (with room, under the
   /// $STRING cap) the source's bytes are copied straight after the target's data (a heap->heap
   /// move) and the block grows in place, keeping the SAME handle - the source is NOT freed (a
   /// variable owns it). This also covers the self-double `s$ = s$ + s$` (source == target): the
@@ -602,46 +592,27 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.BX, Reg.AX);                          // target descriptor
     asm.Shl(Reg.BX, 2);
     asm.Mov(Reg.DI, this.Descriptor(Reg.BX));         // di = target data ptr
-    asm.Mov(Reg.BX, this.Descriptor(Reg.BX, 2));      // bx = target length
-    asm.Mov(Reg.AX, Reg.DI);                          // topmost? di + targetlen == rt_strtop
-    asm.Add(Reg.AX, Reg.BX);
-    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strtop")));
-    asm.Jne(fallback);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_strtop")));  // room? rt_strtop + srclen <= 0xFFF0
-    asm.Add(Reg.AX, Reg.CX);
+    asm.Mov(Reg.DX, this.Descriptor(Reg.BX, 2));
+    asm.Call(asm.Lbl("rt_strappend_room"));
     asm.Jc(fallback);
-    asm.Cmp(Reg.AX, (Imm)0xFFF0);
-    asm.Ja(fallback);
-    asm.Mov(Reg.AX, Reg.BX);                          // cap? targetlen + srclen <= maxlen
-    asm.Add(Reg.AX, Reg.CX);
-    asm.Jc(fallback);
-    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strmaxlen")));
-    asm.Ja(fallback);
 
-    asm.Push(Reg.AX);                                 // newlen
+    asm.Push(Reg.AX);
     asm.Push(Reg.DS);
     asm.Push(Reg.ES);
     asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
-    asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_strtop")));  // dst (read while DS = program seg)
-    asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));     // src = source data ptr
+    asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));
     asm.Mov(Reg.AX, Reg.ES);
-    asm.Mov(Reg.DS, Reg.AX);                          // DS = ES = strseg for the heap->heap copy
+    asm.Mov(Reg.DS, Reg.AX);
     asm.Rep();
-    asm.Movsb();                                      // ES:DI <- DS:SI (CX bytes); DI -> new end
+    asm.Movsb();                                      // source and destination may share a handle
     asm.Pop(Reg.ES);
-    asm.Pop(Reg.DS);                                  // DS = program seg again
-    asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DI);  // bump top
-    asm.Pop(Reg.AX);                                  // newlen
+    asm.Pop(Reg.DS);
+    asm.Pop(Reg.AX);
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_st0")));
     asm.Shl(Reg.BX, 2);
-    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);      // descriptor length = newlen
-    asm.Mov(Reg.SI, this.Descriptor(Reg.BX));         // target data ptr
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
-    asm.Mov(Mem.Word(Reg.SI, -2).Es(), Reg.AX);       // block header length word = newlen
-    asm.Pop(Reg.ES);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // return the (unchanged) target handle
-    asm.Ret();
+    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));
+    asm.Jmp(asm.Lbl("rt_strreserve"));
 
     asm.MarkLabel(retAx);
     asm.Ret();                                        // empty source: AX = target unchanged
@@ -652,11 +623,101 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DX, Reg.AX);                          // right = the dup
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // left = target
     asm.Call(this.StrCat);                            // frees target and dup, ax = result
-    asm.Ret();
+    asm.Jmp(asm.Lbl("rt_strreserve"));
 
     asm.MarkLabel(fromEmpty);
     asm.Mov(Reg.AX, Reg.DX);                          // empty target: result = a copy of source
-    asm.Jmp(this.StrDup);                             // tail-call StrDup (AX = source) -> AX
+    asm.Call(this.StrDup);
+    asm.Jmp(asm.Lbl("rt_strreserve"));
+  }
+
+  /// <summary>
+  /// DI = target data, DX = logical length, CX = suffix length. Returns CF clear with AX = new
+  /// length and DI = append destination, or CF set for the existing allocating fallback.
+  /// Only the physical topmost block can grow; any block can use its existing capacity.
+  /// </summary>
+  private void EmitStrAppendRoom(Assembler asm) {
+    asm.MarkLabel("rt_strappend_room");
+    var ready = asm.DefineLabel();
+    var fallback = asm.DefineLabel();
+
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.AX, Reg.DX);
+    asm.Add(Reg.AX, Reg.CX);
+    asm.Jc(fallback);
+    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strmaxlen")));
+    asm.Ja(fallback);
+    asm.Cmp(Reg.AX, Mem.Word(Reg.DI, -2).Es());
+    asm.Jbe(ready);
+
+    asm.Mov(Reg.BX, Mem.Word(Reg.DI, -2).Es());
+    asm.Add(Reg.BX, Reg.DI);
+    asm.Cmp(Reg.BX, Mem.Word(asm.Lbl("rt_strtop")));
+    asm.Jne(fallback);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Add(Reg.BX, Reg.DI);
+    asm.Jc(fallback);
+    asm.Cmp(Reg.BX, 0xFFF0);
+    asm.Ja(fallback);
+    asm.Mov(Mem.Word(Reg.DI, -2).Es(), Reg.AX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.BX);
+
+    asm.MarkLabel(ready);
+    asm.Add(Reg.DI, Reg.DX);
+    asm.Pop(Reg.ES);
+    asm.Clc();
+    asm.Ret();
+
+    asm.MarkLabel(fallback);
+    asm.Pop(Reg.ES);
+    asm.Stc();
+    asm.Ret();
+  }
+
+  /// <summary>
+  /// AX = result handle. Opportunistically doubles an exact-size topmost block without allocating
+  /// another descriptor or moving data. Failure to reserve is never an error.
+  /// </summary>
+  private void EmitStrReserve(Assembler asm) {
+    asm.MarkLabel("rt_strreserve");
+    var done = asm.DefineLabel();
+    var restore = asm.DefineLabel();
+    var capped = asm.DefineLabel();
+
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(done);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.Mov(Reg.CX, this.Descriptor(Reg.BX, 2));
+    asm.Cmp(Reg.CX, Mem.Word(Reg.DI, -2).Es());
+    asm.Jne(restore);
+    asm.Mov(Reg.DX, Reg.DI);
+    asm.Add(Reg.DX, Reg.CX);
+    asm.Cmp(Reg.DX, Mem.Word(asm.Lbl("rt_strtop")));
+    asm.Jne(restore);
+    asm.Mov(Reg.BX, Reg.CX);
+    asm.Add(Reg.BX, Reg.CX);
+    asm.Jc(restore);
+    asm.Cmp(Reg.BX, Mem.Word(asm.Lbl("rt_strmaxlen")));
+    asm.Jbe(capped);
+    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_strmaxlen")));
+    asm.MarkLabel(capped);
+    asm.Mov(Reg.DX, Reg.DI);
+    asm.Add(Reg.DX, Reg.BX);
+    asm.Jc(restore);
+    asm.Cmp(Reg.DX, 0xFFF0);
+    asm.Ja(restore);
+    asm.Mov(Mem.Word(Reg.DI, -2).Es(), Reg.BX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DX);
+
+    asm.MarkLabel(restore);
+    asm.Pop(Reg.ES);
+    asm.MarkLabel(done);
+    asm.Ret();
   }
 
   /// <summary>

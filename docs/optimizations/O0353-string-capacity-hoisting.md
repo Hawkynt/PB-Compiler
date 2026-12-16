@@ -9,7 +9,7 @@
 
 ## The idea
 
-Every append checks whether the block can grow — the topmost-block test and the
+Every append checks whether the block can grow — the capacity/topmost-block test and the
 `$STRING` cap check in `rt_strcatlit`/`rt_strcatvar`. When the final size is
 known or boundable in advance, doing the allocation decision once before the loop removes the
 per-append check.
@@ -48,8 +48,8 @@ The matcher rejects early exits, extra calls, loads/stores, trapping arithmetic,
 loop-variant source, or any other observation of the partially built string. The safety scan covers the
 whole natural-loop region, including the header, because prebuilding in the preheader also reorders the
 allocation relative to header work. Those are precisely the cases where prebuilding the final value
-would be visible. More general builders can still justify a future explicit capacity representation;
-this port does not pretend those cases are solved.
+would be visible. [O0294](O0294-string-builder-recognition.md) now provides capacity-aware runtime appends for
+more general recognized builders; this pass still eliminates the repeated checks entirely.
 
 ## What it needs
 

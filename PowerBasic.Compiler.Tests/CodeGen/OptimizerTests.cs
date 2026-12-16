@@ -1931,24 +1931,58 @@ public sealed class OptimizerTests {
   }
 
   [Test]
-  public void Emit_GivenCheckedMultiplyByTwo_WhenPb36_ThenKeepsImulForOverflowTrap() {
-    // $ERROR OVERFLOW ON: a shift chain cannot raise error 6 on signed overflow, so the strength reducer
-    // must back off and keep the genuine IMUL. What the multiply is FOR is the trap, so the trap is
-    // asserted too, against a twin that differs only in the directive.
-    //
-    // The multiplicand is INPUT-sourced. `x% = 30000` is a value SCCP proves: the product is then 60000
-    // at compile time, the range check that guards it is always true, and what is left is an
-    // unconditional raise with no multiply in front of it - so the assertion was about a program that
-    // no longer contains a multiply, on any back end that folds as hard.
+  public void Emit_GivenCheckedMultiplyByTwo_WhenPb36_ThenKeepsOverflowTrap() {
+    // The routed IR computes the product one width up, then range-checks before truncation.
+    // Strength reduction at that wider width is legal: neither the opcode nor its register
+    // allocation is part of the checked-arithmetic contract. INPUT prevents constant folding.
     const string body = "\nINPUT x%\ny% = x% * 2\nPRINT y%\nEND";
     var checked_ = Compile("$ERROR OVERFLOW ON" + body, Dialect.Pb36);
     var unchecked_ = Compile("$ERROR OVERFLOW OFF" + body, Dialect.Pb36);
     Assert.Multiple(() => {
-      Assert.That(CountImulBx(checked_), Is.GreaterThanOrEqualTo(1),
-        "checked x% * 2 must keep IMUL BX for the error-6 overflow trap, not strength-reduce to a shift");
-      Assert.That(CountRaise6(checked_), Is.Positive, "and the trap the IMUL is kept for must be in the image");
-      Assert.That(CountRaise6(unchecked_), Is.Zero, "without the directive there is no trap - the control that makes the above a measurement");
+      Assert.That(CountRaise6(checked_), Is.Positive, "checked multiplication must retain the error-6 path");
+      Assert.That(CountRaise6(unchecked_), Is.Zero, "unchecked multiplication needs no overflow trap");
     });
+  }
+
+  [TestCase(16383, 32766, false)]
+  [TestCase(-16384, -32768, false)]
+  [TestCase(16384, -32768, true)]
+  [TestCase(-16385, 32766, true)]
+  public void Execute_GivenMultiplyByTwoAtSignedBoundary_ThenCheckedTrapsAndUncheckedWraps(
+      int input, int wrapped, bool overflows) {
+    // Read the input from the emulator's disk, so the compiler cannot know the multiplicand.
+    const string body = """
+
+      OPEN "IN.TXT" FOR INPUT AS #1
+      INPUT #1, x%
+      CLOSE #1
+      y% = x% * 2
+      PRINT y%
+      END
+      """;
+    var checked_ = Run("$ERROR OVERFLOW ON\n" + body);
+    var unchecked_ = Run("$ERROR OVERFLOW OFF\n" + body);
+    var expected = wrapped.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    Assert.Multiple(() => {
+      Assert.That(unchecked_.ExitCode, Is.Zero);
+      Assert.That(unchecked_.Output.Trim(), Is.EqualTo(expected));
+      if (overflows) {
+        Assert.That(checked_.ExitCode, Is.EqualTo(3), "overflow must terminate the unchecked continuation");
+        Assert.That(checked_.Output, Does.Contain("RUNTIME ERROR"));
+      } else {
+        Assert.That(checked_.ExitCode, Is.Zero);
+        Assert.That(checked_.Output.Trim(), Is.EqualTo(expected));
+      }
+    });
+
+    Exec.Cpu8086 Run(string source) {
+      var disk = new Dictionary<string, byte[]> {
+        ["IN.TXT"] = System.Text.Encoding.ASCII.GetBytes(input.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n")
+      };
+      var cpu = Exec.Cpu8086.Run(Compile(source, Dialect.Pb36), disk, out var fault);
+      Assert.That(fault, Is.Null, fault?.Message);
+      return cpu;
+    }
   }
 
   [Test]

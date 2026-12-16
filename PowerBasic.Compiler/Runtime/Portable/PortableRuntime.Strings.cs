@@ -165,17 +165,12 @@ public static partial class PortableRuntime {
         w.B.Ret(result);
       },
       "rt_str_append_var" => w => {
-        // the target is consumed, the source borrowed
-        var result = this.Concatenate(w, w.Function.Parameters[0], w.Function.Parameters[1]);
-        this.Consume(w, w.Function.Parameters[0]);
-        w.B.Ret(result);
+        var source = w.Function.Parameters[1];
+        var (bytes, length) = this.View(w, source, w.Ix(1), this.Length(w, source));
+        w.B.Ret(this.Append(w, w.Function.Parameters[0], bytes, length));
       },
-      "rt_str_append_lit" => w => {
-        var literal = this.Make(w, w.Function.Parameters[1], w.ToIndex(w.Function.Parameters[2]));
-        var result = this.Concatenate(w, w.Function.Parameters[0], literal);
-        this.Consume(w, w.Function.Parameters[0], literal);
-        w.B.Ret(result);
-      },
+      "rt_str_append_lit" => w => w.B.Ret(this.Append(w, w.Function.Parameters[0],
+        w.Function.Parameters[1], w.ToIndex(w.Function.Parameters[2]))),
       "rt_str_left" => w => {
         var handle = w.Function.Parameters[0];
         var (bytes, length) = this.View(w, handle, w.Ix(1), w.ToIndex(w.Function.Parameters[1]));
@@ -272,6 +267,34 @@ public static partial class PortableRuntime {
       },
       _ => null,
     };
+
+    /// <summary>
+    /// Append to the last-owned target, borrowing the suffix. The allocator already rounds blocks
+    /// up to powers of two: recover that capacity from its header without changing the string ABI.
+    /// </summary>
+    private IrValue Append(IrWriter w, IrValue target, IrValue bytes, IrValue length) {
+      w.If(w.Cmp(IrCmpPred.Sle, length, w.Ix(0)), () => w.Return(target));
+      w.If(w.Cmp(IrCmpPred.Eq, target, new IrNullPtr()), () => w.Return(this.Make(w, bytes, length)));
+
+      var prefixLength = this.Length(w, target);
+      var total = w.B.Add(prefixLength, length);
+      w.If(w.Cmp(IrCmpPred.Slt, total, prefixLength),
+        () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(14)));
+      var sizeClass = w.B.Load(w.Index, w.B.Gep(target, w.Ix(-BlockHeader)));
+      var capacity = w.B.Sub(w.B.Shl(w.Ix(16), sizeClass), w.Ix(BlockHeader + 4));
+      w.If(w.Cmp(IrCmpPred.Sle, total, capacity), () => {
+        w.B.Call(IrType.Void, this.CopyBytes, w.B.Gep(Bytes(w, target), prefixLength), bytes, length);
+        w.B.Store(total, target);
+        w.Return(target);
+      });
+
+      var result = w.B.Call(IrType.Ptr, this.NewString, total);
+      var destination = Bytes(w, result);
+      w.B.Call(IrType.Void, this.CopyBytes, destination, Bytes(w, target), prefixLength);
+      w.B.Call(IrType.Void, this.CopyBytes, w.B.Gep(destination, prefixLength), bytes, length);
+      this.Consume(w, target);
+      return result;
+    }
 
     private IrValue Concatenate(IrWriter w, IrValue a, IrValue b) {
       var (aBytes, aLength) = this.View(w, a, w.Ix(1), this.Length(w, a));

@@ -268,6 +268,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/RANGES.BAS",
     "pb36/SHAREDG.BAS",
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
+    "pb36/STRBLDR.BAS", // O0294 shared builder fixture renders and re-binds
     "pb36/STRHEAP.BAS",
     "pds70/DIFF02.BAS",
     "pds70/O0286.BAS",

@@ -1,0 +1,17 @@
+10 DIM P$(2)
+20 P$(1) = "ab"
+30 P$(2) = "xyz"
+40 S$ = "start:"
+50 FOR I% = 1 TO 120
+60 J% = 1 + (I% MOD 2)
+70 T$ = SPACE$(200)
+80 S$ = S$ + P$(J%) + ","
+90 NEXT I%
+100 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+110 PRINT #1, LEN(S$)
+120 PRINT #1, LEFT$(S$, 20)
+130 PRINT #1, RIGHT$(S$, 14)
+140 PRINT #1, P$(1); P$(2)
+150 PRINT #1, LEN(T$)
+160 CLOSE #1
+170 SYSTEM
