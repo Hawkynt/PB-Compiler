@@ -115,7 +115,15 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("licm", Licm.Run)
     .AddAnalyzed("reciprocal-reuse", (fn, analyses) => ReciprocalSequenceReuse.Run(fn, arithmeticCostModel, analyses))
     .AddAnalyzed("unswitch", (fn, _) => Conservative(() => LoopUnswitch.Run(fn)))
-    .AddAnalyzed("loopversion", (fn, _) => Conservative(() => LoopVersioning.Run(fn)))
+    .AddAnalyzed("loopversion", (fn, analyses) => {
+      var versioned = LoopVersioning.Run(fn, analyses);
+      if (versioned.Changes == 0)
+        return versioned;
+      // Refresh the shared cache before consuming the new CFG's alias facts.
+      analyses.Invalidate(versioned.PreservedAnalyses);
+      var forwarded = RedundantMemory.Run(fn, analyses);
+      return IrPassResult.Changed(versioned.Changes + forwarded.Changes);
+    })
     // Do not feed the newly constant residual branch back into the unswitcher in this sweep.
     .AddAnalyzed("loop-peel", LoopPeeling.Run)
     .AddAnalyzed("dce", Dce.Run)

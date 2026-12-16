@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -8,6 +10,7 @@ public static class LoopVersioning {
 
   private const int _MAX_INSTRUCTIONS = 96;
   private const int _MAX_RUNTIME_ALIAS_ROOTS = 3;
+  private const long _WIDE_LIMIT = long.MaxValue - 65536L - int.MaxValue;
 
   private enum Direction {
     Ascending,
@@ -25,7 +28,11 @@ public static class LoopVersioning {
   private sealed record LinearForm(
     long CounterCoefficient,
     long Constant,
-    IReadOnlyList<LinearTerm> Terms);
+    IReadOnlyList<LinearTerm> Terms) {
+    public IReadOnlyList<WidthProof> Widths { get; init; } = [];
+  }
+
+  private sealed record WidthProof(LinearForm Expression, IrType Type);
 
   private sealed record Bound(BoundKind Kind, LinearForm Index, IrValue Value);
 
@@ -59,13 +66,22 @@ public static class LoopVersioning {
   /// <summary>Versions at most one loop; the pass manager reaches further loops on its next sweep.</summary>
   public static int Run(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
+    return IrFunctionPassPipeline.RunStandalone(fn, "loopversion", Run);
+  }
+
+  /// <summary>Versions a loop using the analysis cache owned by the function pipeline.</summary>
+  public static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
+    ArgumentNullException.ThrowIfNull(fn);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(fn, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
     if (fn.HasErrorHandler || fn.HasInlineAsm)
-      return 0;
+      return IrPassResult.Unchanged;
 
     foreach (var header in fn.Blocks.ToList())
-      if (Match(fn, header) is { } loop && Version(fn, loop))
-        return 1;
-    return 0;
+      if (Match(fn, header) is { } loop && Version(fn, loop, analyses))
+        return IrPassResult.Changed(1);
+    return IrPassResult.Unchanged;
   }
 
   private static Loop? Match(IrFunction fn, IrBasicBlock header) {
@@ -362,6 +378,8 @@ public static class LoopVersioning {
     check = null!;
     if (condition is IrConstantInt { IsZero: true })
       return false;
+    if (TryWidenedOverflowCheck(branch, condition, counter, region, out check))
+      return true;
 
     var candidates = branch.Parent!.Instructions
       .OfType<IrBinary>()
@@ -369,7 +387,7 @@ public static class LoopVersioning {
                        && binary.Type.IsInteger
                        && binary.Type.Signed
                        && binary.Type.Bits is > 1 and <= 32
-                       && DependsOn(condition, binary))
+                       && IsSignedOverflowPredicate(condition, binary))
       .ToList();
     if (candidates.Count != 1)
       return false;
@@ -385,21 +403,83 @@ public static class LoopVersioning {
     return true;
   }
 
-  private static bool DependsOn(IrValue value, IrValue needle) {
-    var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
-    var stack = new Stack<IrValue>();
-    stack.Push(value);
-    while (stack.Count > 0) {
-      var current = stack.Pop();
-      if (ReferenceEquals(current, needle))
-        return true;
-      if (!seen.Add(current) || current is not IrInstruction instruction)
-        continue;
-      foreach (var operand in instruction.Operands)
-        stack.Push(operand);
+  // CheckedMultiply extends both operands to twice their native signed width and checks the
+  // exact product against that native width. Only multiplication by a constant is affine.
+  private static bool TryWidenedOverflowCheck(
+      IrCondBr branch,
+      IrValue condition,
+      IrPhi counter,
+      IReadOnlyCollection<IrBasicBlock> region,
+      out OverflowCheck check) {
+    check = null!;
+    if (condition is not IrBinary { Op: IrBinaryOp.Or } outside)
+      return false;
+    var low = outside.Lhs as IrCmp;
+    var high = outside.Rhs as IrCmp;
+    if (low?.Pred == IrCmpPred.Sgt)
+      (low, high) = (high, low);
+    if (low is not { Pred: IrCmpPred.Slt, IsSourceCondition: false,
+          Lhs: IrBinary { Op: IrBinaryOp.Mul } product, Rhs: IrConstantInt minimum }
+        || high is not { Pred: IrCmpPred.Sgt, IsSourceCondition: false, Rhs: IrConstantInt maximum }
+        || !ReferenceEquals(high.Lhs, product)
+        || !product.Type.IsInteger || !product.Type.Signed || product.Type.Bits is not (16 or 32 or 64))
+      return false;
+    var native = IrType.Integer(product.Type.Bits / 2, signed: true);
+    if (Signed(minimum) != SignedMin(native.Bits) || Signed(maximum) != SignedMax(native.Bits)
+        || !TryNarrowProductOperand(product.Lhs, native, out var left)
+        || !TryNarrowProductOperand(product.Rhs, native, out var right))
+      return false;
+    if (left is not IrConstantInt)
+      (left, right) = (right, left);
+    if (left is not IrConstantInt factor || !TryLinear(right, counter, region, out var operand)
+        || !TryScale(operand, Signed(factor), out var expression)
+        || !CanEvaluateWide(expression, counter.Type))
+      return false;
+    check = new(branch, expression, native);
+    return true;
+  }
+
+  private static bool TryNarrowProductOperand(IrValue value, IrType native, out IrValue operand) {
+    if (value is IrCast { Op: IrCastOp.SExt } extension && extension.Value.Type.Equals(native)) {
+      operand = extension.Value;
+      return true;
     }
+    // Constant folding may already have evaluated the extension.
+    if (value is IrConstantInt constant && Signed(constant) >= SignedMin(native.Bits)
+        && Signed(constant) <= SignedMax(native.Bits)) {
+      operand = new IrConstantInt(native, Signed(constant));
+      return true;
+    }
+    operand = null!;
     return false;
   }
+
+  // Match CheckedArithmetic's sign rule, not just any condition that uses the result.
+  private static bool IsSignedOverflowPredicate(IrValue condition, IrBinary operation) {
+    if (condition is not IrCmp { Pred: IrCmpPred.Slt, IsSourceCondition: false,
+          Lhs: IrBinary { Op: IrBinaryOp.And } signs, Rhs: IrConstantInt { IsZero: true } })
+      return false;
+    return Matches(signs.Lhs, signs.Rhs) || Matches(signs.Rhs, signs.Lhs);
+
+    bool Matches(IrValue interesting, IrValue moved) {
+      if (!IsXorOf(moved, operation, operation.Lhs))
+        return false;
+      if (operation.Op == IrBinaryOp.Sub)
+        return IsXorOf(interesting, operation.Lhs, operation.Rhs);
+      if (interesting is not IrBinary { Op: IrBinaryOp.Xor } complement)
+        return false;
+      return IsAllOnes(complement.Lhs) && IsXorOf(complement.Rhs, operation.Lhs, operation.Rhs)
+             || IsAllOnes(complement.Rhs) && IsXorOf(complement.Lhs, operation.Lhs, operation.Rhs);
+    }
+  }
+
+  private static bool IsXorOf(IrValue value, IrValue left, IrValue right)
+    => value is IrBinary { Op: IrBinaryOp.Xor } xor
+       && (ReferenceEquals(xor.Lhs, left) && ReferenceEquals(xor.Rhs, right)
+           || ReferenceEquals(xor.Rhs, left) && ReferenceEquals(xor.Lhs, right));
+
+  private static bool IsAllOnes(IrValue value)
+    => value is IrConstantInt constant && Signed(constant) == -1;
 
   private static bool TryLinear(
       IrValue value,
@@ -421,6 +501,12 @@ public static class LoopVersioning {
       return true;
     }
 
+    // An invariant has already been evaluated at its native width before the guard.
+    if (Invariant(value, region)) {
+      form = new(0, 0, [new(value, 1)]);
+      return CanEvaluateWide(form, counter.Type);
+    }
+
     if (value is IrCast { Op: IrCastOp.SExt } widening
         && widening.Type.Bits <= 32
         && TryLinear(widening.Value, counter, region, out var widened)) {
@@ -432,25 +518,28 @@ public static class LoopVersioning {
         && TryLinear(binary.Lhs, counter, region, out var left)
         && TryLinear(binary.Rhs, counter, region, out var right)
         && TryCombine(left, right, binary.Op == IrBinaryOp.Add ? 1 : -1, out form))
-      return CanEvaluateWide(form, counter.Type);
+      return RequireWidth(ref form, binary.Type, counter.Type);
 
     if (value is IrBinary { Op: IrBinaryOp.Mul } multiply) {
       if (multiply.Lhs is IrConstantInt leftConstant
           && TryLinear(multiply.Rhs, counter, region, out var rightLinear)
           && TryScale(rightLinear, Signed(leftConstant), out form))
-        return CanEvaluateWide(form, counter.Type);
+        return RequireWidth(ref form, multiply.Type, counter.Type);
       if (multiply.Rhs is IrConstantInt rightConstant
           && TryLinear(multiply.Lhs, counter, region, out var leftLinear)
           && TryScale(leftLinear, Signed(rightConstant), out form))
-        return CanEvaluateWide(form, counter.Type);
-    }
-
-    if (Invariant(value, region)) {
-      form = new(0, 0, [new(value, 1)]);
-      return CanEvaluateWide(form, counter.Type);
+        return RequireWidth(ref form, multiply.Type, counter.Type);
     }
 
     return false;
+  }
+
+  private static bool RequireWidth(ref LinearForm form, IrType type, IrType counterType) {
+    if (!CanEvaluateWide(form, counterType))
+      return false;
+    // Keep every original operation's signed range, even if a later subtraction cancels it.
+    form = form with { Widths = [.. form.Widths, new(form, type)] };
+    return true;
   }
 
   private static bool TryCombine(LinearForm left, LinearForm right, long rightSign, out LinearForm result) {
@@ -462,7 +551,9 @@ public static class LoopVersioning {
       result = new(
         checked(left.CounterCoefficient + checked(right.CounterCoefficient * rightSign)),
         checked(left.Constant + checked(right.Constant * rightSign)),
-        terms.Where(pair => pair.Value != 0).Select(pair => new LinearTerm(pair.Key, pair.Value)).ToList());
+        terms.Where(pair => pair.Value != 0).Select(pair => new LinearTerm(pair.Key, pair.Value)).ToList()) {
+        Widths = [.. left.Widths, .. right.Widths],
+      };
       return true;
     } catch (OverflowException) {
       return false;
@@ -480,7 +571,9 @@ public static class LoopVersioning {
       result = new(
         checked(value.CounterCoefficient * scale),
         checked(value.Constant * scale),
-        value.Terms.Select(term => new LinearTerm(term.Value, checked(term.Coefficient * scale))).ToList());
+        value.Terms.Select(term => new LinearTerm(term.Value, checked(term.Coefficient * scale))).ToList()) {
+        Widths = value.Widths,
+      };
       return true;
     } catch (OverflowException) {
       return false;
@@ -496,10 +589,10 @@ public static class LoopVersioning {
       if (!IsGuardScalar(term.Value))
         return false;
       magnitude += Int128.Abs((Int128)term.Coefficient) * SignedMagnitude(term.Value.Type.Bits);
-      if (magnitude > long.MaxValue - 65536)
+      if (magnitude > _WIDE_LIMIT)
         return false;
     }
-    return magnitude <= long.MaxValue - 65536;
+    return magnitude <= _WIDE_LIMIT;
   }
 
   private static Int128 SignedMagnitude(int bits) => (Int128)1 << (bits - 1);
@@ -513,14 +606,16 @@ public static class LoopVersioning {
       IrPhi counter,
       IReadOnlyCollection<IrBasicBlock> region) {
     var accesses = new List<MemoryAccess>();
-    foreach (var block in region)
+    // The header also executes the failing termination test, with a counter beyond the
+    // body interval. Its memory accesses cannot inherit that interval's range proof.
+    foreach (var block in region.Where(block => !ReferenceEquals(block, counter.Parent)))
       foreach (var instruction in block.Instructions)
         switch (instruction) {
-          case IrLoad load when StorageBytes(load.Type) is { } bytes
+          case IrLoad load when IrAliasAnalysis.StorageBytes(load.Type) is { } bytes
                                 && TryPointerOffset(load.Pointer, counter, region, out var root, out var offset):
             accesses.Add(new(load, root, offset, bytes));
             break;
-          case IrStore store when StorageBytes(store.Value.Type) is { } bytes
+          case IrStore store when IrAliasAnalysis.StorageBytes(store.Value.Type) is { } bytes
                                   && TryPointerOffset(store.Pointer, counter, region, out var root, out var offset):
             accesses.Add(new(store, root, offset, bytes));
             break;
@@ -532,19 +627,28 @@ public static class LoopVersioning {
       .Select(group => group.ToList())
       .Where(group => group.Count != 0)
       .ToList();
-    if (ambiguous.Count is < 2 or > _MAX_RUNTIME_ALIAS_ROOTS)
+    if (ambiguous.Count is 0 or > _MAX_RUNTIME_ALIAS_ROOTS)
       return null;
-    if (!ambiguous.SelectMany(group => group).Any(access => access.Instruction is IrStore))
-      return null;
+    var checkAlias = ambiguous.Count >= 2
+      && ambiguous.SelectMany(group => group).Any(access => access.Instruction is IrStore);
+    var comparisons = region.Where(block => !ReferenceEquals(block, counter.Parent))
+      .SelectMany(block => block.Instructions.OfType<IrCmp>()).ToList();
 
     var roots = new List<MemoryRoot>();
     for (var i = 0; i < ambiguous.Count; ++i) {
       var group = ambiguous[i];
       var alignment = CommonAlignment(group);
-      roots.Add(new(group[0].Root, group, i + 1, alignment));
+      if (!checkAlias && (alignment <= 1 || !group.Any(access =>
+            comparisons.Any(comparison => IrAlignmentAnalysis.IsAlignmentTest(
+              comparison, AccessPointer(access.Instruction), alignment)))))
+        continue;
+      roots.Add(new(group[0].Root, group, checkAlias ? i + 1 : 0, alignment));
     }
 
-    return new(roots);
+    return roots.Count == 0 ? null : new(roots);
+
+    static IrValue AccessPointer(IrInstruction instruction)
+      => instruction is IrLoad load ? load.Pointer : ((IrStore)instruction).Pointer;
   }
 
   private static bool IsRuntimeAliasRoot(IrValue root)
@@ -591,7 +695,7 @@ public static class LoopVersioning {
           || !TryLinear(gep.ByteOffset, counter, region, out var displacement))
         return false;
       if (gep.ElementType is { } elementType) {
-        if (StorageBytes(elementType) is not { } elementBytes
+        if (IrAliasAnalysis.StorageBytes(elementType) is not { } elementBytes
             || !TryScale(displacement, elementBytes, out displacement))
           return false;
       }
@@ -607,21 +711,17 @@ public static class LoopVersioning {
     return true;
   }
 
-  private static int? StorageBytes(IrType type) {
-    if (type.IsVoid || type.IsPointer || type.Bits <= 0)
-      return null;
-    try {
-      return checked((type.Bits + 7) / 8);
-    } catch (OverflowException) {
-      return null;
-    }
-  }
-
   /// <summary>
   /// Rejects versions whose combined guard is statically impossible, preventing dead clone churn at
   /// the pass-manager fixpoint.
   /// </summary>
   private static bool FastPathCanRun(Loop loop) {
+    foreach (var proof in WidthProofs(loop))
+      foreach (var endpoint in new[] { loop.Initial, loop.Limit })
+        if (TryEvaluateLinearConstant(proof.Expression, endpoint, out var value)
+            && (value < SignedMin(proof.Type.Bits) || value > SignedMax(proof.Type.Bits)))
+          return false;
+
     foreach (var check in loop.BoundsChecks)
       foreach (var bound in check.Bounds)
         foreach (var endpoint in new[] { loop.Initial, loop.Limit })
@@ -679,7 +779,7 @@ public static class LoopVersioning {
     return unchecked((long)((value ^ sign) - sign));
   }
 
-  private static bool Version(IrFunction fn, Loop loop) {
+  private static bool Version(IrFunction fn, Loop loop, IrAnalysisManager analyses) {
     var escaping = loop.Region
       .SelectMany(block => block.Instructions)
       .Where(value => value.Users.Any(user =>
@@ -702,13 +802,11 @@ public static class LoopVersioning {
     foreach (var check in loop.OverflowChecks)
       SpecializeFalse(fastBlocks, check.Branch);
 
-    ApplyMemoryFacts(loop.Memory, fastValues);
-
     var anchor = loop.Preheader.Terminator!;
     var guard = BuildGuard(loop, anchor);
 
     loop.Preheader.Remove(anchor);
-    loop.Preheader.Append(new IrCondBr(guard, fastHeader, loop.Header));
+    var chooser = loop.Preheader.Append(new IrCondBr(guard, fastHeader, loop.Header));
 
     foreach (var phi in exitPhis) {
       var fallbackValue = phi.IncomingFrom(loop.Header)!;
@@ -728,6 +826,12 @@ public static class LoopVersioning {
           user.ReplaceOperand(value, joined);
     }
 
+    ApplyMemoryFacts(loop.Memory, fastValues, chooser, fastBlocks.Values);
+    if (loop.Memory is not null) {
+      // The chooser and cloned CFG did not exist in any previously cached analysis.
+      analyses.Invalidate(IrPreservedAnalyses.None);
+      SpecializeAlignment(analyses.Get(IrAnalyses.Alignment), fastBlocks.Values);
+    }
     return true;
   }
 
@@ -741,20 +845,46 @@ public static class LoopVersioning {
 
   private static void ApplyMemoryFacts(
       MemoryPlan? plan,
-      IReadOnlyDictionary<IrValue, IrValue> fastValues) {
+      IReadOnlyDictionary<IrValue, IrValue> fastValues,
+      IrCondBr chooser,
+      IEnumerable<IrBasicBlock> blocks) {
     if (plan is null)
       return;
+    var scope = new LoopVersioningMemoryFacts.Scope(chooser, blocks);
     foreach (var root in plan.Roots)
       foreach (var access in root.Accesses)
-        if (fastValues.GetValueOrDefault(access.Instruction) is IrInstruction clone) {
-          LoopVersioningMemoryFacts.SetNoAliasGroup(clone, root.Group);
-          if (root.Alignment > 1)
-            LoopVersioningMemoryFacts.SetAlignment(clone, root.Alignment);
-        }
+        if (fastValues.GetValueOrDefault(access.Instruction) is IrInstruction clone)
+          LoopVersioningMemoryFacts.Set(clone, scope, root.Group, root.Alignment);
+  }
+
+  private static void SpecializeAlignment(IrAlignmentAnalysis alignment, IEnumerable<IrBasicBlock> blocks) {
+    var decided = new List<(IrCmp Comparison, bool Outcome)>();
+    foreach (var block in blocks)
+      foreach (var comparison in block.Instructions.OfType<IrCmp>())
+        if (!comparison.HasNoUsers && alignment.Decide(comparison, block) is { } outcome)
+          decided.Add((comparison, outcome));
+    foreach (var (comparison, outcome) in decided)
+      comparison.ReplaceAllUsesWith(IrBuilder.ConstBool(outcome));
+  }
+
+  private static IEnumerable<WidthProof> WidthProofs(Loop loop) {
+    var forms = loop.BoundsChecks.SelectMany(check => check.Bounds.Select(bound => bound.Index))
+      .Concat(loop.OverflowChecks.Select(check => check.Expression));
+    if (loop.Memory is { } memory)
+      forms = forms.Concat(memory.Roots.SelectMany(root => root.Accesses.Select(access => access.Offset)));
+    return forms.SelectMany(form => form.Widths).Distinct();
   }
 
   private static IrValue BuildGuard(Loop loop, IrInstruction anchor) {
     var conditions = new List<IrValue>();
+    foreach (var proof in WidthProofs(loop))
+      foreach (var endpoint in new[] { loop.Initial, loop.Limit }) {
+        var value = BuildLinear(loop.Preheader, anchor, proof.Expression, endpoint);
+        var min = new IrConstantInt(IrType.I64, SignedMin(proof.Type.Bits));
+        var max = new IrConstantInt(IrType.I64, SignedMax(proof.Type.Bits));
+        conditions.Add(loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sge, value, min), anchor));
+        conditions.Add(loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, value, max), anchor));
+      }
 
     foreach (var check in loop.BoundsChecks)
       foreach (var bound in check.Bounds) {
@@ -821,13 +951,15 @@ public static class LoopVersioning {
   }
 
   private static void AddMemoryGuards(Loop loop, IrInstruction anchor, List<IrValue> conditions) {
-    if (loop.Memory is not { Roots.Count: >= 2 } plan)
+    if (loop.Memory is not { Roots.Count: > 0 } plan)
       return;
 
     var ranges = new Dictionary<IrValue, (IrValue Start, IrValue End, IrValue Valid)>(
       ReferenceEqualityComparer.Instance);
     foreach (var root in plan.Roots) {
-      ranges[root.Root] = BuildMemoryRange(loop, root, anchor);
+      var range = BuildMemoryRange(loop, root, anchor);
+      ranges[root.Root] = range;
+      conditions.Add(range.Valid);
       if (root.Alignment > 1) {
         var address = loop.Preheader.InsertBefore(new IrCast(IrCastOp.PtrToInt, root.Root, IrType.U16), anchor);
         var masked = loop.Preheader.InsertBefore(
@@ -839,13 +971,14 @@ public static class LoopVersioning {
 
     for (var i = 0; i < plan.Roots.Count; ++i)
       for (var j = i + 1; j < plan.Roots.Count; ++j) {
+        if (plan.Roots[i].Group == 0 || plan.Roots[j].Group == 0)
+          continue;
         var left = ranges[plan.Roots[i].Root];
         var right = ranges[plan.Roots[j].Root];
         var leftBefore = loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, left.End, right.Start), anchor);
         var rightBefore = loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, right.End, left.Start), anchor);
         var disjoint = loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.Or, leftBefore, rightBefore), anchor);
-        var valid = loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.And, left.Valid, right.Valid), anchor);
-        conditions.Add(loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.And, valid, disjoint), anchor));
+        conditions.Add(disjoint);
       }
   }
 

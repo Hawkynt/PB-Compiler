@@ -1,0 +1,4 @@
+# O0306: loop versioning must match the genuine output with the optimizer
+# on and off, in every dialect battery.
+modes: on off
+batteries: all

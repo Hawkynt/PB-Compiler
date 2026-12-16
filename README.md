@@ -819,7 +819,7 @@ next free number rather than displacing anything.
 |---|---|---|---|
 | ✅ | [O0304](docs/optimizations/O0304-guarded-specialization.md) | Guarded specialization | Check a profitable assumption once, then execute a version compiled under it:. |
 | 🟡 | [O0305](docs/optimizations/O0305-basic-block-versioning.md) | Basic-block versioning | Create specialized copies of a CFG region for different fact sets — a range, an alignment, a known value — and route execution into the right one. |
-| 🟡 | [O0306](docs/optimizations/O0306-loop-versioning.md) | Loop versioning | Keep the fully general loop, and generate a second one with no alias, bounds, alignment or overflow checks at all. |
+| 🟡 | [O0306](docs/optimizations/O0306-loop-versioning.md) | Loop versioning | Select a specialized loop with one combined bounds, overflow, alignment and alias guard; retain the checked fallback. |
 | ✅ | [O0307](docs/optimizations/O0307-speculative-devirtualization.md) | Speculative devirtualization | Where the target set of an indirect call is not provably complete, optimize for the likely target anyway and keep the indirect call as the fallback. |
 | ✅ | [O0308](docs/optimizations/O0308-speculative-overflow-elimination.md) | Speculative overflow elimination | O0219 drops a check only when the range proof succeeds. |
 | ✅ | [O0309](docs/optimizations/O0309-speculative-narrowing.md) | Speculative integer narrowing | Guard scalar loops and indexed word products, retaining the wide fallback. |

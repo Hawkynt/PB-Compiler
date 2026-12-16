@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Passes;
+
 namespace PowerBasic.Compiler.Ir.Analysis;
 
 /// <summary>
@@ -61,6 +63,13 @@ public sealed class IrAlignmentAnalysis {
     var alignment = 1UL;
     if (this._dominators is not { } dom)
       return alignment;
+
+    // The full selecting guard may be a conjunction of range and alignment tests.
+    // Access facts carry the additional affine offset proof for this exact pointer.
+    foreach (var instruction in value.Users)
+      if (instruction is IrLoad load && ReferenceEquals(load.Pointer, value)
+          || instruction is IrStore store && ReferenceEquals(store.Pointer, value))
+        alignment = Math.Max(alignment, (ulong)LoopVersioningMemoryFacts.AlignmentAt(instruction, block, dom));
 
     for (var at = dom.ImmediateDominatorOf(block); at is not null; at = dom.ImmediateDominatorOf(at)) {
       if (at.Terminator is IrCondBr branch
@@ -202,6 +211,10 @@ public sealed class IrAlignmentAnalysis {
     alignment = mask + 1;
     return true;
   }
+
+  internal static bool IsAlignmentTest(IrCmp comparison, IrValue pointer, int alignment)
+    => TryAlignmentTest(comparison, out var test) && ReferenceEquals(test.Pointer, pointer)
+       && test.Alignment <= (ulong)alignment;
 
   private static bool TryAlignmentTest(IrCmp comparison, out AlignmentTest test) {
     test = default;
