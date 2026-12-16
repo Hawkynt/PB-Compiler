@@ -213,4 +213,84 @@ public sealed class BackendEventTrapTests {
     Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
       .Select(line => line.Trim()), Is.EqualTo(new[] { "stopped", "received", "finished" }));
   }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenEventOffRegion_WhenClockAdvances_ThenDeliveryWaitsForEventOn(bool optimize) {
+    const string source = """
+      ON TIMER(1) GOSUB Tick
+      TIMER ON
+      $EVENT OFF
+      FOR i% = 1 TO 60
+        t! = TIMER
+      NEXT i%
+      PRINT "excluded"
+      $EVENT ON
+      PRINT "finished"
+      END
+      Tick:
+      TIMER OFF
+      PRINT "tick"
+      RETURN
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "excluded", "tick", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenEnabledUserEvent_WhenSignaled_ThenHandlerReturns(bool optimize) {
+    const string source = """
+      ON UEVENT GOSUB Received
+      UEVENT ON
+      ! CALL SetUevent
+      PRINT "finished"
+      END
+      Received:
+      PRINT "received"
+      RETURN
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "received", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenStoppedUserEvent_WhenEnabled_ThenPendingSignalIsDeliveredOnce(bool optimize) {
+    const string source = """
+      ON UEVENT GOSUB Received
+      UEVENT STOP
+      ! CALL SetUevent
+      ! CALL SetUevent
+      PRINT "stopped"
+      UEVENT ON
+      PRINT "finished"
+      END
+      Received:
+      PRINT "received"
+      RETURN
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "stopped", "received", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenDisabledUserEvent_WhenSignaled_ThenEnablingDoesNotDeliverOldSignal(bool optimize) {
+    const string source = """
+      ON UEVENT GOSUB Received
+      UEVENT OFF
+      ! CALL SetUevent
+      UEVENT ON
+      PRINT "finished"
+      END
+      Received:
+      PRINT "unexpected"
+      RETURN
+      """;
+    Assert.That(Run(source, optimize).Trim(), Is.EqualTo("finished"));
+  }
 }
