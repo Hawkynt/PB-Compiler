@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Runtime;
 
 namespace PowerBasic.Compiler.Ir.Passes;
 
@@ -80,7 +81,13 @@ public static class InlineAsmLifting {
   public static bool TryRun(IrModule module, out string? declined, bool segmentedMemory = false) {
     ArgumentNullException.ThrowIfNull(module);
     declined = null;
-    var registers = new Registers(module, segmentedMemory);
+    var stringManager = segmentedMemory && module.Functions.SelectMany(f => f.AllInstructions).OfType<IrInlineAsm>()
+      .Any(asm => asm.Sizes.Contains(IrInlineAsm.VirtualStringHandle) || asm.Text.Split('\n').Any(line => {
+        var words = line.Split(';')[0].Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        return words is [var mnemonic, var name] && mnemonic.Equals("CALL", StringComparison.OrdinalIgnoreCase)
+          && InlineAsmExports.Canonical(name) is not null;
+      }));
+    var registers = new Registers(module, segmentedMemory, stringManager);
     foreach (var function in module.Functions.Where(function => function.HasInlineAsm && !function.IsDeclaration).ToList()) {
       foreach (var node in function.AllInstructions.OfType<IrInlineAsm>().ToList()) {
         var lifter = new BlockLifter(registers, node);
@@ -101,11 +108,12 @@ public static class InlineAsmLifting {
   private const int StackBytes = 256;
 
   /// <summary>The register statics, made on first use.</summary>
-  private sealed class Registers(IrModule module, bool segmentedMemory) {
+  private sealed class Registers(IrModule module, bool segmentedMemory, bool stringManager) {
     private readonly Dictionary<string, IrGlobalVariable> _cells = [];
 
     public IrModule Module => module;
     public bool HasSegmentedMemory => segmentedMemory;
+    public bool HasStringManager => stringManager;
 
     public IrGlobalVariable Segment(Reg register) => this.Cell($"asm.seg{register.Index()}", IrType.I16, 1);
 
@@ -128,7 +136,7 @@ public static class InlineAsmLifting {
   private sealed record GeneralPlace(IrGlobalVariable Cell, int Bytes, int Shift) : Place(Bytes);
   private sealed record SegmentPlace(Reg Register, IrGlobalVariable Cell) : Place(2);
   private sealed record VectorPlace(IrValue Base, int Bytes) : Place(Bytes);
-  private sealed record MemoryPlace(IrValue Address, int Bytes) : Place(Bytes);
+  private sealed record MemoryPlace(IrValue Address, int Bytes, bool IsStringHandle = false) : Place(Bytes);
   private sealed record ImmediatePlace(long Value) : Place(0);
 
   private sealed class BlockLifter(Registers registers, IrInlineAsm node) : IAsmSymbolResolver {
@@ -167,6 +175,15 @@ public static class InlineAsmLifting {
       var space = line.IndexOfAny([' ', '\t']);
       var mnemonic = (space < 0 ? line : line[..space]).ToUpperInvariant();
       var operandText = space < 0 ? "" : line[(space + 1)..].Trim();
+      if (registers.HasStringManager && mnemonic == "CALL" && InlineAsmExports.Canonical(operandText) is { } export) {
+        try {
+          this.StringManagerCall(export);
+          return true;
+        } catch (NotLiftableException exception) {
+          why = $"'{line}': {exception.Message}";
+          return false;
+        }
+      }
       IReadOnlyList<TextAssembler.ParsedAsmOperand> operands = [];
       if (operandText.Length > 0 && !new TextAssembler(this._probe).TryParseOperands(operandText, this, out operands, out var error)) {
         why = $"'{line}': {error}";
@@ -448,6 +465,12 @@ public static class InlineAsmLifting {
       if (memory.Base is not null || memory.Index is not null || memory.Segment is not null || memory.Label is not Label label
           || !this._labels.TryGetValue(label, out var index))
         throw new NotLiftableException("only a BASIC variable, with a constant offset, is lifted as a memory operand");
+      if (node.Sizes[index] == IrInlineAsm.VirtualStringHandle) {
+        if (!registers.HasStringManager || memory.Displacement != 0
+            || memory.Size is not (OperandSize.None or OperandSize.Word) || defaultBytes is not (0 or 2))
+          throw new NotLiftableException("a dynamic string operand is a virtual word handle");
+        return new MemoryPlace(node.GetOperand(index), 2, IsStringHandle: true);
+      }
       // a stated size, else the instruction's own (MOVQ reads eight bytes whatever the variable is),
       // else the variable's
       var bytes = memory.Size switch {
@@ -476,8 +499,12 @@ public static class InlineAsmLifting {
           return this.Add(new IrLoad(IrType.I16, segment.Cell));
         case VectorPlace vector:
           return this.Add(new IrLoad(type, vector.Base));
+        case MemoryPlace { IsStringHandle: true } handle when bytes == 2:
+          return this.RuntimeCall("rt_asm_handle", IrType.I16, this.Add(new IrLoad(IrType.Ptr, handle.Address)));
+        case MemoryPlace { IsStringHandle: true }:
+          throw new NotLiftableException("a dynamic string operand is a word handle");
         case MemoryPlace memory:
-          return this.Add(new IrLoad(type, memory.Address));
+          return this.Add(new IrLoad(type, this.MemoryAddress(memory, bytes)));
         default:
           throw new NotLiftableException("unreadable operand");
       }
@@ -507,11 +534,64 @@ public static class InlineAsmLifting {
         case VectorPlace vector:
           this.Add(new IrStore(value, vector.Base));
           return;
+        case MemoryPlace { IsStringHandle: true } handle when value.Type == IrType.I16:
+          this.Add(new IrStore(this.RuntimeCall("rt_asm_handle_ptr", IrType.Ptr, value), handle.Address));
+          return;
+        case MemoryPlace { IsStringHandle: true }:
+          throw new NotLiftableException("a dynamic string operand is a word handle");
         case MemoryPlace memory:
-          this.Add(new IrStore(value, memory.Address));
+          this.Add(new IrStore(value, this.MemoryAddress(memory, value.Type.Bits / 8)));
           return;
         default:
           throw new NotLiftableException("an immediate is not a destination");
+      }
+    }
+
+    private IrValue RuntimeCall(string name, IrType result, params IrValue[] arguments) {
+      var module = registers.Module;
+      var function = module.FindFunction(name) ?? module.AddFunction(new IrFunction(name, result,
+        arguments.Select((argument, i) => new IrArgument(argument.Type, i))));
+      return this.Add(new IrCall(result, function, arguments));
+    }
+
+    private IrValue MemoryAddress(MemoryPlace memory, int bytes) {
+      if (memory.IsStringHandle)
+        throw new NotLiftableException("a string handle is not a raw memory operand");
+      if (!registers.HasStringManager || memory.Address is not IrFarPtr far)
+        return memory.Address;
+      if (bytes <= 0)
+        throw new NotLiftableException("a segmented operand needs a stated width");
+      return this.RuntimeCall("rt_asm_address", IrType.Ptr, far.Segment, far.Offset, new IrConstantInt(IrType.I16, bytes));
+    }
+
+    private void StringManagerCall(string export) {
+      var argument = this.PopValue(IrType.I16);
+      GeneralPlace Word(Reg register) => new(registers.General(register), 2, 0);
+      switch (export) {
+        case "GetStrLoc": {
+          var length = this.RuntimeCall("rt_asm_handle_len", IrType.I16, argument);
+          this.Write(Word(Reg.CX), length);
+          this.Write(Word(Reg.AX), new IrConstantInt(IrType.I16, 0));
+          this.Write(Word(Reg.DX), this.RuntimeCall("rt_asm_handle_segment", IrType.I16, argument));
+          break;
+        }
+        case "GetStrLen": {
+          var length = this.RuntimeCall("rt_asm_handle_len", IrType.I16, argument);
+          this.Write(Word(Reg.AX), length);
+          this.Write(Word(Reg.CX), length);
+          break;
+        }
+        case "GetStrAlloc": {
+          var handle = this.RuntimeCall("rt_asm_alloc", IrType.I16, argument);
+          this.Write(Word(Reg.AX), handle);
+          this.Write(Word(Reg.DX), this.RuntimeCall("rt_asm_handle_segment", IrType.I16, handle));
+          break;
+        }
+        case "RlsStrAlloc":
+          this.RuntimeCall("rt_asm_release", IrType.Void, argument);
+          break;
+        default:
+          throw new NotLiftableException($"unknown string manager export {export}");
       }
     }
 
@@ -1242,7 +1322,7 @@ public static class InlineAsmLifting {
     private IrValue LaneAddress(Place place, int offset) {
       var basePointer = place switch {
         VectorPlace vector => vector.Base,
-        MemoryPlace memory => memory.Address,
+        MemoryPlace memory => this.MemoryAddress(memory, memory.Bytes),
         _ => throw new NotLiftableException("not a vector operand"),
       };
       return offset == 0 ? basePointer : this.Add(new IrGep(basePointer, new IrConstantInt(IrType.I32, offset)));
