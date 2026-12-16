@@ -6805,8 +6805,16 @@ public sealed partial class IrLowering {
     var cmp = this._b.Call(IrType.I32, this.RuntimeFn("rt_mem_compare", IrType.I32, IrType.Ptr, IrType.Ptr, IrType.I32),
       this.UdtAddress(expr.Left), this.UdtAddress(expr.Right), new IrConstantInt(IrType.I32, udt.Size));
     cmp.IsWholeUdtWordCompareCandidate = !udt.HasDynamicStringHandles;
+    cmp.IsStringFreeUdtComparison = IsStringFreeRecord(udt);
     return this._b.SExt(this._b.Cmp(pred, cmp, new IrConstantInt(IrType.I32, 0)), MapType(resultPb));
   }
+
+  private static bool IsStringFreeRecord(PbType type) => type switch {
+    StringType or FixedStringType or AsciizType or FlexType => false,
+    UdtType record => record.Fields.All(field => IsStringFreeRecord(field.Type)),
+    ArrayType array => IsStringFreeRecord(array.Element),
+    _ => true,
+  };
 
   /// <summary>The base address of a whole UDT value (a UDT variable).</summary>
   /// <summary>

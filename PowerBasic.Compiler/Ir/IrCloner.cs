@@ -141,6 +141,7 @@ public sealed class IrCloner {
       call.Args.Select(this.Map).ToList(), call.Convention) {
         IsWholeUdtWordCompareCandidate = call.IsWholeUdtWordCompareCandidate,
         PreserveSelfCopy = call.PreserveSelfCopy,
+        IsStringFreeUdtComparison = call.IsStringFreeUdtComparison,
       },
     IrRet r => new IrRet(r.HasValue ? this.Map(r.Value!) : null),
     IrBr br => new IrBr(this.MapBlock(br.Target)),
