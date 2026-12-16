@@ -1,7 +1,10 @@
+using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Runtime;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Backend;
 
@@ -90,6 +93,128 @@ public sealed class O0339MemoryRoutineSpecializationTests {
       "the widening is only valid for the private load-to-store transfer value");
   }
 
+  [TestCase(CpuTier.I8086, 86, 8, 4)]
+  [TestCase(CpuTier.I80286, 286, 10, 5)]
+  [TestCase(CpuTier.I80386, 386, 20, 5)]
+  [TestCase(CpuTier.I80486, 486, 28, 7)]
+  [TestCase(CpuTier.P6, 686, 36, 9)]
+  public void Select_GivenWholeUnitCopyAboveScalarBudget_ThenPassesAUnitCount(
+      CpuTier tier, int cpu, int bytes, int units) {
+    var fn = MemcpyFunction(bytes);
+    var cost = new TargetCost(tier, CostObjective.Speed);
+    Assert.That(MemoryRoutineSpecialization.Run(fn, cost), Is.Zero);
+    var target = new SelectionTarget(Optimize: true, OptimizeSpeed: true, Cost: cost, CpuLevel: cpu);
+
+    AssertRuntimeCount(fn, target, "rt_memcpy_units", units);
+  }
+
+  [TestCase(CpuTier.I8086, 86, 10, 5)]
+  [TestCase(CpuTier.I80386, 386, 36, 9)]
+  [TestCase(CpuTier.P6, 686, 68, 17)]
+  public void Select_GivenWholeUnitFillAboveScalarBudget_ThenPassesAUnitCount(
+      CpuTier tier, int cpu, int bytes, int units) {
+    var fn = MemsetFunction(bytes, 0xd7);
+    var cost = new TargetCost(tier, CostObjective.Speed);
+    Assert.That(MemoryRoutineSpecialization.Run(fn, cost), Is.Zero);
+    var target = new SelectionTarget(Optimize: true, OptimizeSpeed: true, Cost: cost, CpuLevel: cpu);
+
+    AssertRuntimeCount(fn, target, "rt_memset_units", units);
+  }
+
+  [TestCase(16, true, CostObjective.Speed, false)]
+  [TestCase(17, true, CostObjective.Speed, false)]
+  [TestCase(132, true, CostObjective.Speed, false)]
+  [TestCase(20, false, CostObjective.Speed, false)]
+  [TestCase(20, true, CostObjective.Size, false)]
+  [TestCase(20, true, CostObjective.Speed, true)]
+  public void Select_GivenCopyOutsideTheWholeUnitPolicy_ThenKeepsTheByteCount(
+      int bytes, bool optimize, CostObjective objective, bool isVolatile) {
+    var fn = MemcpyFunction(bytes, isVolatile);
+    var cost = new TargetCost(CpuTier.I80386, objective);
+    var target = new SelectionTarget(Optimize: optimize, OptimizeSpeed: objective == CostObjective.Speed,
+      OptimizeSize: objective == CostObjective.Size, Cost: cost, CpuLevel: 386);
+
+    AssertRuntimeCount(fn, target, "rt_memcpy", bytes);
+  }
+
+  [Test]
+  public void LateSpecialization_GivenAnUnobservedLocalAggregateCopy_ThenScalarReplacementWins() {
+    var fn = MemcpyFunction(20);
+    var cost = new TargetCost(CpuTier.I80386, CostObjective.Speed);
+
+    MemoryRoutineSpecialization.RunLate(fn, cost);
+
+    Assert.That(fn.AllInstructions.OfType<IrCall>(), Is.Empty);
+    Assert.That(fn.AllInstructions.OfType<IrStore>(), Is.Empty);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(86, 2)]
+  [TestCase(386, 4)]
+  public void Execute_GivenCountedCopyAndFill_ThenOnlyTheRequestedBytesChange(int cpu, int width) {
+    var asm = new Assembler();
+    var runtime = new DosRuntime {
+      EnableTargetOptimizations = true,
+      Target = new RuntimeTarget(cpu, cpu == 386 ? RuntimeCpuFeatures.GeneralPurpose32 : RuntimeCpuFeatures.None),
+    };
+    const int source = 0x4001;
+    const int destination = 0x4101;
+    const int fill = 0x4201;
+    const int bytes = 12;
+    const int marker = 0x69;
+    for (var i = -1; i <= bytes; ++i) {
+      asm.Mov(Mem.Byte(source + i), (Imm)(i + 17));
+      asm.Mov(Mem.Byte(destination + i), (Imm)marker);
+      asm.Mov(Mem.Byte(fill + i), (Imm)marker);
+    }
+    asm.Mov(Reg.AX, (Imm)0x0200);
+    asm.Mov(Reg.ES, Reg.AX);
+    asm.Mov(Reg.BX, Reg.DS);
+    asm.Mov(Reg.DX, Reg.DS);
+    asm.Mov(Reg.SI, (Imm)source);
+    asm.Mov(Reg.DI, (Imm)destination);
+    asm.Mov(Reg.CX, (Imm)(bytes / width));
+    asm.Call(asm.Lbl("rt_memcpy_units"));
+    asm.Mov(Reg.BX, Reg.DS);
+    asm.Mov(Reg.DI, (Imm)fill);
+    asm.Mov(Reg.AX, (Imm)0x12d7);
+    asm.Mov(Reg.CX, (Imm)(bytes / width));
+    asm.Call(asm.Lbl("rt_memset_units"));
+    var fail = asm.DefineLabel();
+    asm.Mov(Reg.AX, Reg.ES);
+    asm.Cmp(Reg.AX, (Imm)0x0200);
+    asm.J(Condition.NotEqual, fail);
+    asm.Mov(Reg.AX, Reg.DS);
+    asm.Cmp(Reg.AX, (Imm)0x0100);
+    asm.J(Condition.NotEqual, fail);
+    asm.Mov(Reg.AX, (Imm)0x4c00);
+    asm.Int(0x21);
+    asm.MarkLabel(fail);
+    asm.Mov(Reg.AX, (Imm)0x4c01);
+    asm.Int(0x21);
+
+    runtime.EmitProcedures(asm, section => section == "memory_units");
+    var execution = Cpu8086.Run(asm.ToArray());
+    Assert.Multiple(() => {
+      Assert.That(execution.ExitCode, Is.Zero, "both segment registers must survive");
+      Assert.That(Enumerable.Range(-1, bytes + 2).Select(i => execution.MemoryAt(0x0100, destination + i)),
+        Is.EqualTo(new byte[] { marker, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, marker }));
+      Assert.That(Enumerable.Range(-1, bytes + 2).Select(i => execution.MemoryAt(0x0100, fill + i)),
+        Is.EqualTo(new byte[] { marker, 0xd7, 0xd7, 0xd7, 0xd7, 0xd7, 0xd7, 0xd7, 0xd7, 0xd7, 0xd7, 0xd7, 0xd7, marker }));
+    });
+  }
+
+  private static void AssertRuntimeCount(IrFunction fn, SelectionTarget target, string label, int count) {
+    var machine = InstructionSelector.TrySelect(fn, out var reason, target);
+    Assert.That(machine, Is.Not.Null, reason);
+    var instructions = machine!.AllInstructions.ToList();
+    Assert.That(instructions, Has.Some.Matches<MInstr>(instruction => instruction.Opcode == MOpcode.Call
+      && instruction.Operands is [MOperand.LabelRef reference] && reference.Name == label));
+    Assert.That(instructions, Has.Some.Matches<MInstr>(instruction => instruction.Opcode == MOpcode.Mov
+      && instruction.Operands is [MOperand.Register register, MOperand.Immediate immediate]
+      && register.Reg == MReg.Physical_(Reg.CX, MRegSize.Word) && immediate.Value == count));
+  }
+
   private static X86MachineFunction SelectAndSchedule(IrFunction fn, SelectionTarget target) {
     var machine = InstructionSelector.TrySelect(fn, out var reason, target);
     Assert.That(machine, Is.Not.Null, $"selection declined: {reason}");
@@ -97,7 +222,7 @@ public sealed class O0339MemoryRoutineSpecializationTests {
     return machine!;
   }
 
-  private static IrFunction MemcpyFunction(int size) {
+  private static IrFunction MemcpyFunction(int size, bool isVolatile = false) {
     var memcpy = new IrFunction("llvm.memcpy.p0.p0.i32", IrType.Void, [
       new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.Ptr, 1),
       new IrArgument(IrType.I32, 2), new IrArgument(IrType.I1, 3),
@@ -107,7 +232,7 @@ public sealed class O0339MemoryRoutineSpecializationTests {
     var source = entry.Append(new IrAlloca(IrType.I8) { Count = size });
     var target = entry.Append(new IrAlloca(IrType.I8) { Count = size });
     entry.Append(new IrCall(IrType.Void, memcpy, [target, source,
-      new IrConstantInt(IrType.I32, size), new IrConstantInt(IrType.I1, 0)]));
+      new IrConstantInt(IrType.I32, size), new IrConstantInt(IrType.I1, isVolatile ? 1 : 0)]));
     entry.Append(new IrRet());
     return fn;
   }

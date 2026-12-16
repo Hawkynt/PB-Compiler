@@ -843,7 +843,10 @@ public sealed class OptimizerTests {
       END SUB
       """);
 
-    string[] blockMoves = ["rt_swap", "rt_memcpy"];
+    // A record SWAP genuinely moves bytes: the direct emitter linked its rt_swap loop, the routed path
+    // copies through a temporary with rt_memcpy or O0339's counted rt_memcpy_units. All three are
+    // block moves, so the positive control must recognize each and the scalar case must exclude each.
+    string[] blockMoves = ["rt_swap", "rt_memcpy", "rt_memcpy_units"];
     Assert.Multiple(() => {
       Assert.That(scalar.Intersect(blockMoves), Is.Empty, "scalar SWAP needs no byte loop");
       Assert.That(localRecord.Intersect(blockMoves), Is.Empty, "a non-escaping local record SWAP can scalarize");
