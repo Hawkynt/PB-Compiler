@@ -232,7 +232,7 @@ public static class StringStackPromotion {
     return true;
   }
 
-  private static IrGlobalVariable StagingBuffer(IrModule module)
+  internal static IrGlobalVariable StagingBuffer(IrModule module)
     => module.FindGlobal(_STAGING)
        ?? module.AddGlobal(new IrGlobalVariable(_STAGING, IrType.I8) { Count = MaxStackBytes });
 

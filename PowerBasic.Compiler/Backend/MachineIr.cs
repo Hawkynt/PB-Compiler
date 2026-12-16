@@ -203,7 +203,7 @@ public sealed class MInstr(MOpcode opcode, IReadOnlyList<MOperand> operands, MIn
   public IReadOnlyList<MOperand> Operands { get; } = operands;
   public MInstrEffect Effect { get; } = effect;
 
-  /// <summary>The branch condition for a <see cref="MOpcode.Jcc"/> (null for every other opcode).</summary>
+  /// <summary>The flag condition for Jcc, Cmovcc or SetccMask; null for unconditional instructions.</summary>
   public Condition? Condition { get; } = condition;
 
   /// <summary>Physical registers this instruction destroys (a CALL's caller-saved set); a value live across it must avoid them.</summary>
@@ -234,6 +234,10 @@ public enum MOpcode {
   Mov, Xchg, Lea,
   /// <summary>386 extending moves: register destination, narrower register or memory source.</summary>
   Movzx, Movsx,
+  /// <summary>686+ conditional two-address move, reading the flags and the old destination.</summary>
+  Cmovcc,
+  /// <summary>386+ SETcc AL / NEG AL / CBW, producing the full-word mask in AX.</summary>
+  SetccMask,
   Add, Sub, And, Or, Xor, Cmp, Test,
   /// <summary>The carry-chain halves of baseline 32-bit add/subtract over a LONG register pair.</summary>
   Adc, Sbb,
@@ -241,6 +245,8 @@ public enum MOpcode {
   Neg, Not, Inc, Dec,
   /// <summary>Sign-extend AX into DX:AX - the dividend a 16-bit IDIV consumes.</summary>
   Cwd,
+  /// <summary>Sign-extend EAX into EDX:EAX for a 32-bit IDIV on 386+.</summary>
+  Cdq,
 
   /// <summary>Sign-extends AL into AX. The byte half of <see cref="Cwd"/>, and the one a signed BYTE
   /// result needs: the direct emitter writes exactly this after loading an SBYTE into AL.</summary>
