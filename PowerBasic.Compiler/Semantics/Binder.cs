@@ -946,9 +946,9 @@ public sealed class Binder {
   /// EXITs; a SELECT CASE on $state dispatches to the label after each yield on the next call,
   /// and the tail returns false. (Yields inside loops / nested control flow are a later wave.)
   /// </summary>
-  private IReadOnlyList<Statement> BuildMoveNextBody(SourcePosition pos, IReadOnlyList<Statement> genBody, string currentField) {
+  private IReadOnlyList<Statement> BuildMoveNextBody(SourcePosition pos, IReadOnlyList<Statement> genBody, string currentField, List<TypeField> fields) {
     Expression Int(long v) => new IntegerLiteralExpr(pos, v, TypeSuffix.None);
-    var ctx = new GenLower(pos, currentField);
+    var ctx = new GenLower(pos, currentField, fields);
     // structured TRY / CATCH / FINALLY is the only error model a generator supports: the inline
     // ON ERROR / RESUME handler arms a stack frame a YIELD's EXIT would unwind, so reject it
     if (ContainsOnError(genBody))
@@ -961,8 +961,8 @@ public sealed class Binder {
       ctx.HSp = ThisField(pos, GeneratedPrefix + "gsp");
     }
     this.LowerGenBody(genBody, ctx);
-    if (ContainsYield(ctx.Body))   // a YIELD that could not be lowered (only a TRY nested in a TRY now)
-      this.Error(pos, "a YIELD here is not yet supported in a generator (it sits in a construct - e.g. a TRY nested in another TRY - the state machine cannot yet re-enter)");
+    if (ContainsYield(ctx.Body))
+      this.Error(pos, "a YIELD here is not yet supported in a generator (the state machine cannot re-enter this construct)");
 
     var state = ThisField(pos, GeneratedPrefix + "state");
     var arms = new List<CaseArm> { new(pos, [new CaseSelector(pos, Int(0), null, null)], [new GotoStmt(pos, "$start")]) };
@@ -1011,7 +1011,7 @@ public sealed class Binder {
   }
 
   /// <summary>Mutable state threaded through the generator-body flattening: the linearized output, the SELECT dispatch arms, and the running yield/label counters.</summary>
-  private sealed class GenLower(SourcePosition pos, string currentField) {
+  private sealed class GenLower(SourcePosition pos, string currentField, List<TypeField> fields) {
     public readonly SourcePosition Pos = pos;
     public readonly string CurrentField = currentField;
     public readonly List<Statement> Body = [];
@@ -1024,6 +1024,17 @@ public sealed class Binder {
     public MemberExpr? HOnerr, HBp, HSp;
     public string? TryCatchLabel;
     public HandlerRestoreStmt Restore() => new(this.Pos, this.HOnerr!, this.HBp!, this.HSp!);
+
+    // Every flattened dispatcher runs in the same MoveNext frame. The enclosing label is known
+    // lexically, so leaving an inner TRY only needs to re-arm that label (not a stack of saved SPs).
+    public Statement RestoreEnclosing() => this.TryCatchLabel is { } enclosing
+      ? new HandlerArmStmt(this.Pos, enclosing, PreserveError: true)
+      : this.Restore();
+
+    public MemberExpr AddPendingErrorField(string name) {
+      fields.Add(new(this.Pos, name, new TypeName(this.Pos, BuiltinType.Integer), null));
+      return ThisField(this.Pos, name);
+    }
   }
 
   /// <summary>
@@ -1052,7 +1063,7 @@ public sealed class Binder {
           g.Body.Add(new ExitStmt(pos, ExitKind.Function));
           g.Body.Add(new LabelStmt(pos, resume));
           if (g.TryCatchLabel is { } rearm)
-            g.Body.Add(new HandlerArmStmt(pos, rearm));        // re-arm for this fresh MoveNext frame
+            g.Body.Add(new HandlerArmStmt(pos, rearm, PreserveError: true)); // re-arm for this fresh MoveNext frame
           break;
         }
 
@@ -1156,34 +1167,35 @@ public sealed class Binder {
         }
 
         case TryStmt tr when ContainsYield([tr]): {
-          // a YIELD inside a TRY: flatten the protected body but keep the ON ERROR handler correct
-          // across the suspension. Arm our dispatcher on entry and on each resume; disarm (restore the
-          // caller's handler) before every YIELD's EXIT and on normal/caught completion.
-          if (g.TryCatchLabel is not null) {
-            this.Error(pos, "a YIELD inside a TRY that is nested in another TRY is not yet supported in a generator");
-            g.Body.Add(s);
-            break;
-          }
+          // On suspension restore the caller's handler; on leaving this protected body restore
+          // the enclosing dispatcher, which also protects yields in our CATCH and FINALLY.
+          var enclosing = g.TryCatchLabel;
           var catchL = NewLabel();
           var afterL = NewLabel();
           g.Body.Add(new HandlerArmStmt(pos, catchL));
           g.TryCatchLabel = catchL;
           this.LowerGenBody(tr.Body, g);                 // protected body (its YIELDs disarm / re-arm)
-          g.TryCatchLabel = null;
-          // normal completion: disarm, run FINALLY, skip the catch
-          g.Body.Add(g.Restore());
+          g.TryCatchLabel = enclosing;
+          // normal completion: leave the protected body, run FINALLY, skip the catch
+          g.Body.Add(g.RestoreEnclosing());
           if (tr.Finally != null)
             this.LowerGenBody(tr.Finally, g);
           g.Body.Add(new GotoStmt(pos, afterL));
           // fault path: rt_raise restored SP/BP to the armed frame and jumped here
           g.Body.Add(new LabelStmt(pos, catchL));
-          g.Body.Add(g.Restore());                       // disarm so a fault in CATCH reaches the outer handler
+          g.Body.Add(g.RestoreEnclosing());
+          MemberExpr? pending = null;
           if (tr.Catch != null)
             this.LowerGenBody(tr.Catch, g);
+          else {
+            // FINALLY may suspend or handle another error; the original error must survive both.
+            pending = g.AddPendingErrorField(GeneratedPrefix + "gerr" + ++g.Label);
+            g.Body.Add(new AssignStmt(pos, pending, new NameExpr(pos, "ERR", TypeSuffix.None)));
+          }
           if (tr.Finally != null)
             this.LowerGenBody(tr.Finally, g);
-          if (tr.Catch == null)
-            g.Body.Add(new HandlerReraiseStmt(pos));      // TRY ... FINALLY (no CATCH): re-propagate ERR
+          if (pending != null)
+            g.Body.Add(new ErrorStmt(pos, pending));
           g.Body.Add(new LabelStmt(pos, afterL));
           break;
         }
@@ -1287,7 +1299,7 @@ public sealed class Binder {
     var members = new List<TypeMember> {
       new(pos, TypeMemberKind.PropertyGet, "Current", f.Suffix, [], elementType, [], IsAuto: true),
       new(pos, TypeMemberKind.Function, "MoveNext", TypeSuffix.None, [], intType,
-        BuildMoveNextBody(pos, f.Body, GeneratedPrefix + "Current")),
+        BuildMoveNextBody(pos, f.Body, GeneratedPrefix + "Current", fields)),
       new(pos, TypeMemberKind.Sub, "Reset", TypeSuffix.None, [], null,
         [new AssignStmt(pos, ThisField(pos, GeneratedPrefix + "state"), new IntegerLiteralExpr(pos, 0, TypeSuffix.None))]),
     };
