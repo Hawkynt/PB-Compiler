@@ -263,9 +263,17 @@ drive, 8.3 aliases, or free-space geometry. No match raises BASIC error 53. Give
 by the program, when FILES names it, then the listing contains that name; given a nonexistent
 mask, when FILES runs, then the error handler receives 53.
 
+Must: SHELL on the Linux targets runs the command through `/bin/sh -c`, waits for the child,
+and continues in the original program. EXECUTE uses the same operation, then terminates the
+program as on DOS. The child inherits the original environment; its exit status is not a BASIC
+error. Failure to start or wait for the child is a BASIC error. On the C64, which has no
+returning process shell, SHELL raises error 5 instead of silently ignoring the command.
+Given a command printing one line, when SHELL runs it, then that line precedes the caller's
+next print. Reference: Linux system(3), fork(2), execve(2), wait(2).
+
 Must (remaining): preserve the DOS string-manager export ABI by bridging real string handles
-and data; provide target-appropriate process transfer for CHAIN and SHELL. Won't: expose actual
-host segment registers or pretend that the C64 has a DOS process environment.
+and data; provide target-appropriate process transfer for CHAIN. Won't: expose actual host
+segment registers or pretend that the C64 has a DOS process environment.
 
 Reference: Intel 8086 Family User's Manual (1979), effective address and physical address generation.
 
