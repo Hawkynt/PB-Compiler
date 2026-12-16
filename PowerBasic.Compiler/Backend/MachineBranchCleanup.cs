@@ -15,6 +15,7 @@ public static class MachineBranchCleanup {
     var made = ThreadJumpOnlyBlocks(function);
     made += OutlineColdReturns(function);
     made += PlaceJumpTargets(function);
+    made += ExceptionHandlerOutlining.Place(function);
     made += StraightenBranches(function);
     return made;
   }
@@ -107,7 +108,11 @@ public static class MachineBranchCleanup {
   public static int StraightenBranches(X86MachineFunction function) {
     var made = 0;
     for (var b = 0; b + 1 < function.Blocks.Count; ++b) {
-      var body = function.Blocks[b].Instructions;
+      var block = function.Blocks[b];
+      // Do not turn a hot/cold boundary into an implicit edge that pins the next placement.
+      if (block.IsExceptionCold != function.Blocks[b + 1].IsExceptionCold)
+        continue;
+      var body = block.Instructions;
       var next = function.Blocks[b + 1].Label;
 
       if (body.Count >= 2
@@ -201,6 +206,8 @@ public static class MachineBranchCleanup {
       if (FallsThrough(function.Blocks[end]) || (b >= at && b <= end))
         continue;                                // the run ends by falling off the function, or holds the jump itself
       var run = function.Blocks.GetRange(at, end - at + 1);
+      if (run.Any(block => block.IsExceptionCold != from.IsExceptionCold))
+        continue;
       function.Blocks.RemoveRange(at, run.Count);
       var insertAt = function.Blocks.IndexOf(from) + 1;
       function.Blocks.InsertRange(insertAt, run);
@@ -210,7 +217,7 @@ public static class MachineBranchCleanup {
   }
 
   /// <summary>Whether control reaches the next block in layout order by running off the end of this one.</summary>
-  private static bool FallsThrough(MBlock block)
+  internal static bool FallsThrough(MBlock block)
     => block.Instructions.Count == 0
        || block.Instructions[^1] is not ({ Opcode: MOpcode.Jmp, Condition: null }
          or { Opcode: MOpcode.Ret or MOpcode.JmpIndirect or MOpcode.JmpIndexed });
