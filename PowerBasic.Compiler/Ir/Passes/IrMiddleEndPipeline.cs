@@ -17,7 +17,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("mem2reg-faithful", Mem2Reg.RunForFaithfulSelection)
     .AddAnalyzed("instcombine-faithful", (fn, _) => Conservative(() => InstCombine.RunForFaithfulSelection(fn)))
     .AddAnalyzed("dce", Dce.Run)
-    .AddAnalyzed("simplifycfg", (fn, _) => Conservative(() => SimplifyCfg.Run(fn)));
+    .AddAnalyzed("simplifycfg", (fn, _) => Conservative(() => SimplifyCfg.Run(fn, allowDuplication: false)));
 
   /// <summary>Builds the analysis-aware optimizing middle end in its proven relative order.</summary>
   public static IrPassManager Standard(bool optimizeForSpeed = false, bool includeModulePasses = true,
@@ -26,7 +26,7 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
+      bool narrowProvenWords = false, bool allowPhiThreadDuplication = true)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -111,7 +111,7 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzedWhen(optimizeForSpeed, "deadloop", (fn, _) => Conservative(() => DeadLoopElimination.Run(fn)))
     .InFunctionPhase(IrMiddleEndPhase.LateScalarCleanup)
     .AddAnalyzed("ifconv", (fn, _) => Conservative(() => IfConversion.Run(fn)))
-    .AddAnalyzed("simplifycfg", (fn, _) => Conservative(() => SimplifyCfg.Run(fn)))
+    .AddAnalyzed("simplifycfg", (fn, _) => Conservative(() => SimplifyCfg.Run(fn, allowPhiThreadDuplication && !optimizeForSize)))
     .AddAnalyzed("tailrec", (fn, _) => Conservative(() => TailRecursion.Run(fn)))
     .AddAnalyzed("console-setters", ConsoleSetterCoalescing.Run)
     .AddAnalyzed("switchform", (fn, _) => Conservative(() => SwitchFormation.Run(fn)))
@@ -196,6 +196,7 @@ public static class IrMiddleEndPipeline {
       ? () => Standard(optimizeForSpeed,
           arithmeticCostModel: arithmeticCostModel ?? targetCost,
           callCostModel: callCostModel ?? targetCost,
+          allowPhiThreadDuplication: !optimizeForSize,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
           narrowProvenWords: minimumIntegerStorageBits <= 16)
@@ -226,7 +227,7 @@ public static class IrMiddleEndPipeline {
       if (optimizeForSpeed && packedVectorBytes > 0)
         foreach (var function in module.Functions.ToList())   // a kernel declaration joins the list
           if (!function.IsDeclaration && PackedLoopVectorization.Run(function, packedVectorBytes) > 0) {
-            SimplifyCfg.Run(function);
+            SimplifyCfg.Run(function, !optimizeForSize);
             Dce.Run(function);
           }
       // Independent byte classification uses ordinary native word loads/stores; dependent state
@@ -256,7 +257,7 @@ public static class IrMiddleEndPipeline {
     if (optimize)
       foreach (var function in module.Functions)
         if (!function.IsDeclaration && SwitchFormation.Run(function) > 0) {
-          SimplifyCfg.Run(function);
+          SimplifyCfg.Run(function, !optimizeForSize);
           Dce.Run(function);
         }
 

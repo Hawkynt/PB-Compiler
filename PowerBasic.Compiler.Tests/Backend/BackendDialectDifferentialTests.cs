@@ -200,4 +200,40 @@ public sealed class BackendDialectDifferentialTests {
         faithful = run.Output;
     }
   }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenBranchThroughPhi_ThenBothOptimizerModesPrintTheSameBytes(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 0 TO 2
+      20 IF I% = 0 THEN GOTO 50
+      30 M% = 3
+      40 GOTO 60
+      50 M% = 1
+      60 V% = M% + 2
+      70 IF V% = 3 THEN GOTO 100
+      80 PRINT "no"; V%
+      90 GOTO 110
+      100 PRINT "yes"; V%
+      110 NEXT I%
+      120 END
+      """;
+
+    string Execute(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var faithful = Execute(false);
+    var optimized = Execute(true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful));
+      Assert.That(optimized, Does.Contain("yes").And.Contain("no"));
+    });
+  }
 }
