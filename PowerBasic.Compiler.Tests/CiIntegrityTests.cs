@@ -22,17 +22,25 @@ public sealed class CiIntegrityTests {
 
   /// <summary>
   /// The gate runs everything except the wall-clock tier. Any other filter means some part of the
-  /// suite stopped being run, which is indistinguishable from it passing.
+  /// suite stopped being run, which is indistinguishable from it passing. The step is sharded: the
+  /// heavy shard selects the listed fixtures and the rest shard excludes exactly those, so together
+  /// they still select precisely <c>TestCategory!=Performance</c>.
   /// </summary>
   [Test]
   public void Ci_GivenTheCoreTestStep_ThenItStillRunsEverythingButPerformance() {
     var ci = Workflow("ci.yml");
-    var core = Regex.Match(ci, @"name:\s*Core tests.*?--filter\s*""([^""]+)""", RegexOptions.Singleline);
+    var core = Regex.Match(ci, @"name:\s*Core tests\b(.*?)(?=\n      - name:)", RegexOptions.Singleline);
+    var step = core.Groups[1].Value;
 
     Assert.Multiple(() => {
-      Assert.That(core.Success, Is.True, "the Core tests step lost its filter, or the step is gone");
-      Assert.That(core.Groups[1].Value, Is.EqualTo("TestCategory!=Performance"),
-        "widening this filter silently stops running part of the suite");
+      Assert.That(core.Success, Is.True, "the Core tests step is gone");
+      Assert.That(ci, Does.Contain("shard: [heavy, rest]"), "both core shards must run");
+      Assert.That(step, Does.Contain(@"filter=""TestCategory!=Performance&($(IFS='|'; echo ""${selection[*]}""))"""),
+        "the heavy shard must select exactly the listed fixtures");
+      Assert.That(step, Does.Contain(@"filter=""TestCategory!=Performance$(printf '&%s' ""${selection[@]/\~/!~}"")"""),
+        "the rest shard must exclude exactly the heavy fixtures, nothing more");
+      Assert.That(step, Does.Contain(@"--filter ""$filter"""), "the step must run the shard filter it built");
+      Assert.That(Regex.Matches(step, "--filter").Count, Is.EqualTo(1), "a second filter would narrow the suite");
       Assert.That(ci, Does.Contain("dotnet test"), "ci.yml no longer runs the tests at all");
     });
   }
