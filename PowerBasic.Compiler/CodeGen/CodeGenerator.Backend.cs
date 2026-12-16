@@ -24,6 +24,7 @@ public sealed partial class CodeGenerator {
   private readonly HashSet<string> _backendEmittedNames = new(StringComparer.OrdinalIgnoreCase);
   internal IReadOnlyCollection<string> BackendEmittedNamesForTesting => this._backendEmittedNames;
   internal int CodeAlignmentPaddingForTesting => this._asm.CodeAlignmentPaddingBytes;
+  internal int LoopAlignmentPaddingForTesting => this._asm.LoopAlignmentPaddingBytes;
 
   // the routed frame of a SOURCE procedure whose IR signature an interprocedural pass rewrote. It is
   // the same IR-derived layout a generated definition gets, kept here because the declaration the

@@ -64,6 +64,37 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenShortAndLongLoops_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 A% = 0
+      20 FOR I% = 1 TO 3
+      30 PRINT I%
+      40 NEXT I%
+      50 FOR I% = 1 TO 100
+      60 A% = A% + I%
+      70 NEXT I%
+      80 PRINT A%
+      90 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        .Select(line => line.Trim()), Is.EqualTo(new[] { "1", "2", "3", "5050" }));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenFixedArray_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
     const string source = """
       10 DIM A%(3)

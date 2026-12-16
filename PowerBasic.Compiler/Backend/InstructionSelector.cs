@@ -248,9 +248,14 @@ public sealed partial class InstructionSelector {
     var cold = this._target is { Optimize: true, OptimizeSpeed: true, OptimizeSize: false }
       ? UnlikelyCaseArmOutlining.FindColdBlocks(fn, this._target.CaseArmProfile)
       : null;
+    var alignment = this._target is { Optimize: true, OptimizeSpeed: true, Cpu486OrLater: true }
+      ? GetLoopAlignmentPreferences(fn) : null;
     foreach (var block in this.SelectionOrder(fn, cold)) {
       var firstMachineBlock = this._function.Blocks.Count;
-      var mblock = new MBlock(block.Label);
+      var mblock = new MBlock(block.Label) {
+        LoopAlignmentPreference = alignment is not null && alignment.TryGetValue(block, out var prefer)
+          ? prefer : null,
+      };
       this._function.Blocks.Add(mblock);
       this._current = mblock;
       var folded = this.FoldedCompare(block);
@@ -345,6 +350,15 @@ public sealed partial class InstructionSelector {
     return reachable.Count == fn.Blocks.Count
       ? order
       : order.Concat(fn.Blocks.Where(b => !reachable.Contains(b)));
+  }
+
+  // A missing count is not evidence that a dynamic loop is cold. Only a proved short
+  // canonical header test overrides the existing O0231 layout policy.
+  private static Dictionary<IrBasicBlock, bool> GetLoopAlignmentPreferences(IrFunction function) {
+    const int minimumTrips = 8;
+    var loops = new IrAnalysisManager(function).Get(IrAnalyses.Loops);
+    return loops.Loops.ToDictionary(loop => loop.Header,
+      loop => !IrScalarEvolution.HasTripCountAtMost(loop, minimumTrips - 1));
   }
 
   /// <summary>

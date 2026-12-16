@@ -143,7 +143,7 @@ public sealed class MachineEmitter {
   /// be both wrong and unreachable.
   /// </param>
   /// <param name="alignLoops">
-  /// NOP-pads backward-edge targets to a 16-byte boundary. The target cost model enables this only
+  /// NOP-pads eligible backward-edge targets to a 16-byte boundary. The target cost model enables this only
   /// for the 486+ SPEED objective; placing the pad before the label means it runs on entry, not on
   /// each back-edge.
   /// </param>
@@ -286,8 +286,8 @@ public sealed class MachineEmitter {
       var restoreFallthrough = next is not null && cold.Contains(block) != cold.Contains(next)
         && MachineBranchCleanup.FallsThrough(block);
       void EmitBlock() {
-        if (loopHeaders?.Contains(block.Label) == true)
-          asm.AlignCode(16);
+        if (block.LoopAlignmentPreference != false && loopHeaders?.Contains(block.Label) == true)
+          asm.AlignLoopCode(16);
         var start = emitter._labels[block.Label];
         asm.MarkLabel(start);
         foreach (var instr in block.Instructions)
@@ -393,19 +393,38 @@ public sealed class MachineEmitter {
   }
 
   /// <summary>
-  /// Finds loop headers from machine layout: a successor at or before its predecessor is a backward
-  /// edge, and its target is the block a repeated iteration re-enters.
+  /// Finds backward layout edges that actually close a cycle. Rotation and branch placement can
+  /// put a loop exit before its predecessor; jumping back to that exit does not repeat anything.
+  /// Opaque inline assembly retains the conservative layout rule because its full CFG is unknown.
   /// </summary>
-  private static HashSet<string> FindLoopHeaders(X86MachineFunction function) {
+  internal static HashSet<string> FindLoopHeaders(X86MachineFunction function) {
     var positions = function.Blocks
       .Select((block, index) => (block.Label, Index: index))
       .ToDictionary(item => item.Label, item => item.Index, StringComparer.Ordinal);
+    var opaque = function.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.InlineAsm);
     var headers = new HashSet<string>(StringComparer.Ordinal);
     for (var index = 0; index < function.Blocks.Count; ++index)
       foreach (var successor in function.Blocks[index].SuccessorsWithAsmJumps())
-        if (positions.TryGetValue(successor, out var target) && target <= index)
+        if (positions.TryGetValue(successor, out var target) && target <= index
+            && !headers.Contains(successor) && (opaque || ClosesCycle(target, index)))
           headers.Add(successor);
     return headers;
+
+    bool ClosesCycle(int target, int source) {
+      var pending = new Stack<int>();
+      var seen = new HashSet<int>();
+      pending.Push(target);
+      while (pending.TryPop(out var at)) {
+        if (at == source)
+          return true;
+        if (!seen.Add(at))
+          continue;
+        foreach (var successor in function.Blocks[at].Successors)
+          if (positions.TryGetValue(successor, out var next))
+            pending.Push(next);
+      }
+      return false;
+    }
   }
 
   /// <summary>
