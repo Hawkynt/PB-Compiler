@@ -2794,21 +2794,20 @@ public sealed class Binder {
         scope.PendingLabelRefs.Add((rs.Target, rs.Position));
         break;
 
-      // The event system is recorded but inert - there is no dispatch, so a handler is bound, its
-      // label is resolved, and it is then never called. That is the quietest failure in the compiler:
-      // ON TIMER(1) GOSUB Tick compiles without a word and simply never fires. Refusing it would be
-      // wrong (the genuine compiler takes it), so it is warned about instead.
+      // TIMER has cooperative dispatch. Warn for the event sources still lacking runtime acquisition.
       case OnEventStmt ev:
         if (ev.Index != null)
           this.BindExpression(ev.Index, scope);
         scope.PendingLabelRefs.Add((ev.Target, ev.Position));
-        this.Warn(ev.Position, $"ON {ev.EventKind} is accepted but has no effect: this runtime has no event dispatch");
+        if (ev.EventKind != "TIMER" || ev.Index is null)
+          this.Warn(ev.Position, $"ON {ev.EventKind} is accepted but has no effect: this runtime has no event dispatch");
         break;
 
       case EventControlStmt ec:
         if (ec.Index != null)
           this.BindExpression(ec.Index, scope);
-        this.Warn(ec.Position, $"{ec.EventKind} {ec.Mode} is accepted but has no effect: this runtime has no event dispatch");
+        if (ec.EventKind != "TIMER" || ec.Index is not null || ec.Mode is not ("ON" or "OFF" or "STOP"))
+          this.Warn(ec.Position, $"{ec.EventKind} {ec.Mode} is accepted but has no effect: this runtime has no event dispatch");
         break;
 
       case IncrDecrStmt id: {
