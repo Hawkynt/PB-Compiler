@@ -161,6 +161,10 @@ public sealed class MachineEmitter {
   /// for the 486+ SPEED objective; placing the pad before the label means it runs on entry, not on
   /// each back-edge.
   /// </param>
+  /// <param name="allowLeafRegisterSaveElision">
+  /// The source has no opaque frame state; optimized leaf code may prove frame elision independently
+  /// of the middle-end request, after all machine rewrites.
+  /// </param>
   /// <param name="allowFrameElision">
   /// The optimized IR proved that the function owns no fixed local stack storage. The emitter still
   /// re-checks the final machine function and target ABI before acting on that proof.
@@ -170,7 +174,7 @@ public sealed class MachineEmitter {
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
-      Action<MBlock, Label, Label>? observeBlock = null) {
+      Action<MBlock, Label, Label>? observeBlock = null, bool allowLeafRegisterSaveElision = false) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // The ABI's push order is also the inverse of its negative home offsets: [BP-2] is the first
@@ -187,7 +191,12 @@ public sealed class MachineEmitter {
     var emitter = new MachineEmitter(asm, function, allocation, resolveCallee, resolveData, paramOffsets,
       registerSpillBytes: spills.Count * 2) { _emitInlineAsm = emitInlineAsm };
     var loopHeaders = alignLoops ? FindLoopHeaders(function) : null;
-    var elideFrame = CanElideFrame(function, emitter._frameBytes, allowFrameElision && spills.Count == 0);
+    // O0170 can discharge the frame proof later than O0070: selection may have removed the
+    // last reference to an alloca that was still present in the IR.
+    var elideFrame = CanElideFrame(function, emitter._frameBytes, spills.Count == 0
+      && (allowFrameElision || allowLeafRegisterSaveElision && onReturn is null
+        && emitter._frameBytes == 0 && MachineOptimizationState.IsMarked(function)
+        && IsLeafWithoutStackRegisterUse(function, allocation)));
     bool FromStack((int VirtualId, int ArgumentIndex, int ByteDelta) load)
       => !direct || load.ArgumentIndex >= registerParameters;
     var loadArgumentsThroughFrame = elideFrame && (function.HasArgumentPlan
@@ -476,6 +485,51 @@ public sealed class MachineEmitter {
     }
     return true;
   }
+
+  /// <summary>
+  /// O0170's additional leaf proof runs on the final allocated body. SI and DI are caller-saved
+  /// in this ABI, so BP is the only preserved general register whose save can disappear.
+  /// A physical stack-register dependency, even a read or a wider alias, is not frame-free.
+  /// </summary>
+  private static bool IsLeafWithoutStackRegisterUse(X86MachineFunction function,
+      IReadOnlyDictionary<int, Reg> allocation) {
+    if (function.ClosureEnvSlots is not null || allocation.Values.Any(IsStackRegister))
+      return false;
+    bool NamesStackRegister(MReg? operand) => operand is { } register
+      && (register.IsVirtual
+        ? !allocation.TryGetValue(register.VirtualId, out var physical) || IsStackRegister(physical)
+        : IsStackRegister(register.Physical));
+
+    var hasReturn = false;
+    foreach (var instruction in function.AllInstructions) {
+      // Even apparently local x87 instructions may expand to software-emulation calls.
+      if (instruction.Opcode is MOpcode.Call or MOpcode.CallFar or MOpcode.InlineAsm
+          or MOpcode.JmpIndirect or MOpcode.JmpIndexed or MOpcode.Push or MOpcode.Pop
+          || MOpcodes.UsesX87(instruction.Opcode)
+          || instruction.Clobbers.Any(IsStackRegister))
+        return false;
+      if (instruction.Opcode == MOpcode.Ret) {
+        // Ordinary returns carry result-register liveness operands (AX, DX:AX, etc.).
+        // Tail transfers instead carry a target label and staged byte count.
+        if (instruction.Operands.Any(operand => operand is not MOperand.Register))
+          return false;
+        hasReturn = true;
+      }
+      foreach (var operand in instruction.Operands)
+        if (operand switch {
+              MOperand.Register r => NamesStackRegister(r.Reg),
+              MOperand.Memory m => NamesStackRegister(m.Base) || NamesStackRegister(m.Index)
+                || NamesStackRegister(m.Segment),
+              MOperand.StackSlot or MOperand.ParamCell or MOperand.BlockOffset => true,
+              _ => false,
+            })
+          return false;
+    }
+    return hasReturn;
+  }
+
+  private static bool IsStackRegister(Reg register)
+    => register is Asm.Reg.BP or Asm.Reg.EBP or Asm.Reg.SP or Asm.Reg.ESP;
 
   /// <summary>
   /// Finds loop headers from machine layout: a successor at or before its predecessor is a backward

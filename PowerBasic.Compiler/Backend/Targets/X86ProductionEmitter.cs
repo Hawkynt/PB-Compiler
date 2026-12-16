@@ -36,6 +36,7 @@ public static class X86ProductionEmitter {
       allowFrameElision,
       registerSpills,
       emitInlineAsm,
-      observeBlock);
+      observeBlock,
+      allowLeafRegisterSaveElision: !function.Source.HasErrorHandler && !function.Source.HasInlineAsm);
   }
 }
