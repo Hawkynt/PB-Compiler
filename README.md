@@ -356,7 +356,9 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   one (`a = b`) works in any expression.
 - **Compile-time generics** — generic types `TYPE Stack OF T … END TYPE`
   (`DIM s AS Stack OF LONG`) and generic procedures `FUNCTION Max OF T (…) AS T`
-  (the type argument is **inferred** from the call: `Max(3, 9)`, `Max("a", "b")`).
+  (the type argument is inferred from the call, including nested generic parameters,
+  or supplied explicitly). Type parameters may specify `AS NUMERIC` or `AS ANY`;
+  a recursive field must be indirect through a pointer.
   Each instantiation is monomorphized into ordinary concrete code (fully resolved at
   compile time, no runtime type info or boxing), so methods, properties and the
   trivial-method inliner all apply per instantiation.

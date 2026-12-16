@@ -206,9 +206,9 @@ public sealed class Binder {
   /// <summary>pb36 generics: each monomorphized TYPE instance mapped to its (template name, concrete type arguments), for inferring a generic procedure's type parameters from a generic-typed argument (s AS Stack OF T).</summary>
   private IReadOnlyDictionary<string, (string Template, IReadOnlyList<TypeName> Args)> _instanceArgs = new Dictionary<string, (string, IReadOnlyList<TypeName>)>();
 
-  /// <summary>pb36 generics: vivify every generic instantiation into a concrete TYPE before binding, so the binder only ever sees concrete types (see <see cref="Monomorphizer"/>).</summary>
   private readonly Dictionary<string, TypeDecl> _genericTypeTemplates = new(StringComparer.OrdinalIgnoreCase);
 
+  /// <summary>pb36 generics: vivify every generic instantiation into a concrete TYPE before binding, so the binder only ever sees concrete types (see <see cref="Monomorphizer"/>).</summary>
   private void ExpandGenerics() {
     foreach (var template in this._unit.Statements.OfType<TypeDecl>().Where(t => t.TypeParameters.Count > 0))
       this._genericTypeTemplates[template.Name] = template;
@@ -689,7 +689,7 @@ public sealed class Binder {
     }
 
     if (forward != null)
-      forward.ExplicitTotalSize = totalSize;
+      forward.CompleteLayout(totalSize);
     else
       this._model.Udts[name] = new(name, resolved, isUnion, totalSize);
   }
@@ -794,7 +794,7 @@ public sealed class Binder {
       for (var i = 0; i < typeParams.Count; ++i)
         map[typeParams[i]] = explicitTypeArgs[i];
     } else {
-      // infer each type parameter from the first parameter declared as the bare parameter type
+      // Unify all argument patterns, including constructed generic types.
       var typeParamSet = new HashSet<string>(typeParams, StringComparer.OrdinalIgnoreCase);
       for (var i = 0; i < parameters.Count && i < args.Count; ++i)
         if (parameters[i].Type is { } pt && this.ArgTypeName(this._model.TypeOf(args[i]), position) is { } at)

@@ -35,6 +35,8 @@ internal static class Monomorphizer {
       return "$P" + MangleArg(a.PointerTarget!) + "$E";
     if (a.IsGenericUse)
       return "$G" + Mangle(a) + "$E";
+    if (a.IsTuple)
+      return "$T" + string.Join("@", a.TupleElements!.Select(MangleArg)) + "$E";
     return a.IsUserDefined ? a.UserTypeName! : a.Builtin.ToString();
   }
 
@@ -83,8 +85,7 @@ internal static class Monomorphizer {
 
     // splice the instantiations in right after the last type-defining declaration - so they are
     // scanned before any DIM / executable statement that uses them, but after the user TYPEs they may
-    // reference. Dependency order (an instantiation discovered from another's body comes later) is
-    // reversed so a referenced instantiation is defined before the one that needs it.
+    // reference. Visit dependencies first, even if a use was independently queued earlier.
     var instances = new List<TypeDecl>();
     var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     void Visit(TypeDecl instance) {
@@ -163,7 +164,9 @@ internal static class Monomorphizer {
   }
 
   private static object CloneList(IEnumerable list, IReadOnlyDictionary<string, TypeName> map) {
-    var element = list.GetType() is { IsGenericType: true } g ? g.GetGenericArguments()[0] : typeof(object);
+    var type = list.GetType();
+    var element = type.IsArray ? type.GetElementType()!
+      : type.IsGenericType ? type.GetGenericArguments()[0] : typeof(object);
     var typed = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(element))!;
     foreach (var item in list)
       typed.Add(Clone(item, map));

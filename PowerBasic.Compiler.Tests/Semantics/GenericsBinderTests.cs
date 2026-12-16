@@ -166,6 +166,15 @@ public sealed class GenericsBinderTests {
   }
 
   [Test]
+  public void Bind_GivenPointerAndSimilarlyNamedUdt_WhenInstantiated_ThenDistinctNames() {
+    var model = Bind("TYPE LongPtr\n  V AS LONG\nEND TYPE\n" +
+      "TYPE Box OF T\n  V AS T\nEND TYPE\n" +
+      "DIM a AS Box OF (LONG PTR)\nDIM b AS Box OF LongPtr\n");
+    Assert.That(model.Udts["Box@$PLong$E"].FindField("V")!.Type, Is.InstanceOf<PointerType>());
+    Assert.That(model.Udts["Box@LongPtr"].FindField("V")!.Type, Is.InstanceOf<UdtType>());
+  }
+
+  [Test]
   public void Bind_GivenGenericsBelowPb36_WhenParsed_ThenRejected() {
     Assert.Throws<ParserException>(() =>
       Parser.Parse(Lexer.Tokenize("TYPE Box OF T\n  V AS T\nEND TYPE\n", "t.bas", Dialect.Pb35), "t.bas", Dialect.Pb35));
