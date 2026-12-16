@@ -202,6 +202,27 @@ internal static class RuntimeAbi {
      new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX)],
     _callerSaved);
 
+  // O0074: an invariant word in SI instead of a third array, and a reduction answering in AX.
+  private static Routine PackedBroadcastKernel(string label) => PackedKernel(label) with {
+    Args = [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
+      new(ArgKind.Word, Reg.SI), new(ArgKind.Word, Reg.CX)],
+  };
+
+  private static Routine PackedReduction(string label) => new(label,
+    [new(ArgKind.NearPointer, Reg.BX), new(ArgKind.Word, Reg.DI), new(ArgKind.Word, Reg.CX)],
+    _callerSaved, Result: Reg.AX);
+
+  // O0074's kernels exist for the widest width and, like O0272's, for each narrower selectable width.
+  static RuntimeAbi() {
+    foreach (var (label, kind) in Runtime.DosRuntime.WiderPackedKernels())
+      foreach (var suffix in new[] { "", "_w16", "_w32" })
+        _routines[label + suffix] = kind switch {
+          Runtime.DosRuntime.PackedKernelKind.Broadcast => PackedBroadcastKernel(label + suffix),
+          Runtime.DosRuntime.PackedKernelKind.Reduction => PackedReduction(label + suffix),
+          _ => PackedKernel(label + suffix),
+        };
+  }
+
   // These three numeric-print entries have balanced SI/DI saves in their runtime bodies. Keeping the
   // arithmetic registers conservative while exposing that verified index-register preservation is
   // what lets an optimized 386 loop retain an ESI counter and EDI accumulator across PRINT.
