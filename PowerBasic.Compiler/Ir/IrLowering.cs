@@ -2625,6 +2625,9 @@ public sealed partial class IrLowering {
     } else if (m.Target is PtrDerefExpr deref && this._model.TypeOf(deref) is UdtType derefUdt) {   // @q.Field - the record the pointer names
       basePtr = this.DerefAddress(deref);
       udt = derefUdt;
+    } else if (m.Target is OutcomePropagationExpr propagated && this._model.TypeOf(propagated) is UdtType propagatedUdt) {
+      basePtr = this.UdtAddress(propagated);
+      udt = propagatedUdt;
     } else if (m.Target is MemberExpr nested && this._model.TypeOf(nested) is UdtType nestedUdt) {
       // a.b.c - a record inside a record. The inner member's ADDRESS is the outer one's base, which
       // is the same recursion the field offsets already describe; declining it cost 14 module bodies
@@ -3683,7 +3686,15 @@ public sealed partial class IrLowering {
     this._b.CondBr(new IrConstantInt(IrType.I1, 0), dispatch, body);
     this._b.Position(body);
 
-    this.LowerStatements(stmt.Body);
+    void CleanupOnOutcomeReturn() {
+      if (stmt.Finally is { } finallyBody)
+        this.LowerStatements(finallyBody);
+    }
+
+    this.LowerOutcomeProtectedBody(stmt.Body, () => {
+      Restore();
+      CleanupOnOutcomeReturn();
+    });
     if (!this.Terminated) {
       Restore();
       if (pending is not null)
@@ -3695,7 +3706,7 @@ public sealed partial class IrLowering {
     this._b.Position(dispatch);
     Restore();
     if (stmt.Catch is { } caught) {
-      this.LowerStatements(caught);
+      this.LowerOutcomeProtectedBody(caught, CleanupOnOutcomeReturn);
       if (!this.Terminated)
         this._b.Br(cleanup);
     } else {
@@ -5375,10 +5386,41 @@ public sealed partial class IrLowering {
   // Keep the materialization and early-return branch at the expression's evaluation site,
   // rather than hoisting them before a possibly untaken IF arm or loop condition.
   private Expression LowerOutcomePropagation(OutcomePropagationExpr propagation) {
-    var (prelude, value) = this._model.OutcomePropagations[propagation];
-    foreach (var statement in prelude)
-      this.LowerStatement(statement);
+    var (materialize, error, setError, value) = this._model.OutcomePropagations[propagation];
+    this.LowerStatement(materialize);
+    var failed = this.NewBlock("outcome.failed");
+    var succeeded = this.NewBlock("outcome.succeeded");
+    this._b.CondBr(this.LowerCondition(error), failed, succeeded);
+    this._b.Position(failed);
+    this.LowerStatement(setError);
+    this.ReturnFromOutcome();
+    this._b.Position(succeeded);
     return value;
+  }
+
+  private readonly Stack<Action> _outcomeExitCleanups = new();
+
+  private void ReturnFromOutcome() {
+    if (!this._outcomeExitCleanups.TryPop(out var cleanup)) {
+      this.ReturnFromFunction();
+      return;
+    }
+    try {
+      cleanup();
+      if (!this.Terminated)
+        this.ReturnFromOutcome();
+    } finally {
+      this._outcomeExitCleanups.Push(cleanup);
+    }
+  }
+
+  private void LowerOutcomeProtectedBody(IReadOnlyList<Statement> body, Action cleanup) {
+    this._outcomeExitCleanups.Push(cleanup);
+    try {
+      this.LowerStatements(body);
+    } finally {
+      this._outcomeExitCleanups.Pop();
+    }
   }
 
   private IrValue LowerExpr(Expression expr) {

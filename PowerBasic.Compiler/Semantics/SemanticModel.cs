@@ -100,7 +100,7 @@ public sealed class SemanticModel {
   public Dictionary<string, PbType> OutcomeUnderlying { get; } = new(StringComparer.OrdinalIgnoreCase);
 
   /// <summary>Bound materialization and early-return guard, evaluated at the propagation expression's use site.</summary>
-  public Dictionary<OutcomePropagationExpr, (IReadOnlyList<Statement> Prelude, Expression Value)> OutcomePropagations { get; }
+  public Dictionary<OutcomePropagationExpr, (Statement Materialize, Expression Error, AssignStmt SetError, Expression Value)> OutcomePropagations { get; }
     = new(ReferenceEqualityComparer.Instance);
 
   /// <summary>

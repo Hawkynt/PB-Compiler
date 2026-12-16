@@ -809,6 +809,9 @@ public sealed class Binder {
 
   /// <summary>The argument's type as a type name for generic inference: a monomorphized instance (Stack@Long) is reconstructed as the generic use it came from (Stack OF LONG), so a nested pattern can unify against it.</summary>
   private TypeName? ArgTypeName(PbType type, SourcePosition pos) {
+    if (type is UdtType outcome && this._model.OutcomeUnderlying.TryGetValue(outcome.Name, out var payload)
+        && this.ArgTypeName(payload, pos) is { } argument)
+      return new TypeName(pos, BuiltinType.None, "Outcome") { TypeArguments = [argument] };
     if (type is UdtType u && this._instanceArgs.TryGetValue(u.Name, out var origin))
       return new TypeName(pos, BuiltinType.None, origin.Template) { TypeArguments = origin.Args };
     return TypeNameOf(type, pos);
@@ -2635,6 +2638,11 @@ public sealed class Binder {
             var callArgs = new List<Expression>(sretCall.Arguments) { a.Target };
             var call = new CallStmt(a.Position, sretCall.Name, callArgs, UsedCallKeyword: false, sretCall.TypeArguments);
             this.BindCallStatement(call, scope);
+            if (this._model.CallBindings.TryGetValue(call, out var returned) && returned.ReturnType is { } returnType) {
+              var targetType = this.BindAssignTarget(a.Target, scope);
+              if (this.IsOutcomeType(targetType) || this.IsOutcomeType(returnType))
+                this.CheckAssignable(targetType, returnType, a.Position);
+            }
             this._model.DesugaredStatements[a] = call;
             break;
           }
@@ -3828,18 +3836,19 @@ public sealed class Binder {
       ? new CallStmt(pos, sourceCall.Name, [.. sourceCall.Arguments, temp], UsedCallKeyword: false, sourceCall.TypeArguments)
       : new AssignStmt(pos, temp, propagation.Operand);
     this.BindStatement(materialize, scope);
+    if (propagation.Operand is CallOrIndexExpr operandCall && called is { HasSretParam: true }) {
+      this._model.CallBindings[operandCall] = called;
+      this._model.ExpressionTypes[operandCall] = outcome;
+    }
 
     var error = new MemberExpr(pos, temp, "ErrorCode", TypeSuffix.None);
     var result = new NameExpr(pos, proc.Name, TypeSuffix.None);
     var resultError = new MemberExpr(pos, result, "ErrorCode", TypeSuffix.None);
-    var guard = new IfStmt(pos, error, [
-      new AssignStmt(pos, resultError, error),
-      new ExitStmt(pos, ExitKind.Function),
-    ], [], null);
-    this.BindStatement(guard, scope);
+    var setError = new AssignStmt(pos, resultError, error);
+    this.BindStatement(setError, scope);
     var value = new MemberExpr(pos, temp, "Value", TypeSuffix.None);
     var payload = this.BindExpression(value, scope);
-    this._model.OutcomePropagations[propagation] = ([materialize, guard], value);
+    this._model.OutcomePropagations[propagation] = (materialize, error, setError, value);
     return payload;
   }
 
