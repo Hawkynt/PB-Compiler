@@ -19,6 +19,18 @@ public sealed class SelfDifferentialTests {
 
   /// <summary>One program, and the dialect whose arithmetic makes it interesting.</summary>
   public static IEnumerable<TestCaseData> Programs() {
+    // O0286: the one-byte value includes NUL and the entire unsigned high-byte range.
+    // The string is observed only through a scalar consumer; nested fixed-size producers
+    // also have a length that does not require the heap.
+    foreach (var dialect in Enum.GetValues<Dialect>())
+      yield return new TestCaseData(dialect, """
+        10 FOR n% = 0 TO 255
+        20 PRINT LEN(CHR$(n%)); ASC(CHR$(n%))
+        30 PRINT LEN(CHR$(n%) + SPACE$(2)); LEN(STRING$(3, n%))
+        35 PRINT (CHR$(n%) = CHR$(255 - n%)); (CHR$(n%) < CHR$(255 - n%))
+        40 NEXT n%
+        50 END
+        """) { TestName = $"SelfDiff_O0286_ScalarStringObservations_{dialect}" };
     // All supported dialects, including those for which no vintage executable is staged.
     foreach (var dialect in Enum.GetValues<Dialect>())
       yield return new TestCaseData(dialect, """
@@ -118,6 +130,17 @@ public sealed class SelfDifferentialTests {
       SUB Opaque(v&)
       END SUB
       """) { TestName = "SelfDiff_PromotedStoreSaturates_AtRuntime" };
+    // The integer product is even independently of the quotient; a bounded triple is
+    // divisible by three. Keep negative inputs and the wrap-in-place dialect in the battery.
+    foreach (var dialect in new[] { Dialect.Qb45, Dialect.Pb36 })
+      yield return new TestCaseData(dialect, """
+        FOR i% = -9 TO 9
+          PRINT ((i% \ 2) * 2 = 1)
+          PRINT (((i% AND 63) * 3) = 2)
+          PRINT (((i% AND 63) * 3) AND 255)
+        NEXT i%
+        END
+        """) { TestName = $"SelfDiff_{dialect}_ReducedValueFacts" };
   }
 
   [TestCaseSource(nameof(Programs))]
@@ -127,11 +150,29 @@ public sealed class SelfDifferentialTests {
     Assert.That(optimized, Is.EqualTo(faithful), "the optimizer changed what the program prints");
   }
 
-  private static byte[] Compile(string source, Dialect dialect, bool optimize) {
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  [TestCase(Dialect.Qb45)]
+  public void Execute_GivenNarrowedArithmetic_WhenSpeedOptimized_ThenSameOutput(Dialect dialect) {
+    const string source = """
+      FOR i& = 32760 TO 32775
+        a% = (i& + 7&) AND 32767&
+        b% = (i& * 3&) AND 32767&
+        c% = (i& - 32770&) AND 32767&
+        PRINT a%; b%; c%
+      NEXT i&
+      END
+      """;
+    var faithful = DosBoxRunner.Normalize(DosBoxRunner.Run(Compile(source, dialect, optimize: false)));
+    var optimized = DosBoxRunner.Normalize(DosBoxRunner.Run(Compile(source, dialect, optimize: true, speed: true)));
+    Assert.That(optimized, Is.EqualTo(faithful));
+  }
+
+  private static byte[] Compile(string source, Dialect dialect, bool optimize, bool speed = false) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", dialect), "TEST.BAS", dialect);
     var model = Binder.Bind(unit, dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = speed };
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     return exe;

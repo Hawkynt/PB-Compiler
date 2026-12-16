@@ -2,9 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (constant IR fields become pooled literal output; dynamic fields still use `rt_usefmt`) |
+| **Status** | ✅ Implemented for literal numeric formats within the supported runtime bounds |
 | **Stage** | Emitter |
-| **IR** | `PowerBasic.Compiler/Ir/Passes/FormattedPrintSpecialization.cs` |
+| **IR** | `PowerBasic.Compiler/Ir/Passes/FormattedPrintSpecialization.cs` (late `strfold`) |
+| **Source** | `Ir/Passes/FormattedPrintSpecialization.cs`, `Runtime/Portable/PortableRuntime.cs` |
+| **Verified by** | `O0303MiddleEndTests`, `BackendPrintUsingTests`, `EmitterNeverThrowsTests` |
 | **Related** | [P0007](P0007-trivial-io-lowering.md), [P0001](P0001-runtime-trimming.md), [R0003](R0003-string-engine.md) |
 
 ## The idea
@@ -48,15 +50,56 @@ features the runtime does not implement: right alignment, sign inside the field,
 optional thousands grouping, decimal zero-fill, and non-truncating field overflow.
 The value has already been rounded and decimal-scaled before this pass sees it.
 
-A field whose value is still dynamic is left on `rt_usefmt`. Consequently the
-formatter can disappear from a linked image only when all remaining USING fields
-were specialized; full dynamic-field straight-line lowering remains open.
+## Dynamic field specialization
+
+- Must: given a dynamic scaled value and a compile-time packed specification within
+  the existing portable formatter's buffer limits (width at most 64, decimals at
+  most 23), replace the generic call with a private IR conversion specialized to
+  the field. The specification is not a runtime argument. Share one conversion
+  per distinct specification and destination.
+- Must: preserve the entire signed 32-bit domain, including the minimum value,
+  leading fractional zeroes, grouping, sign, padding and non-truncating overflow.
+  The original scale and rounding instructions remain untouched.
+- Must: emit the resulting byte run through the existing raw print ABI, preserving
+  the file number, printer selection, capture and column accounting. Reuse the
+  compiler-owned DS print staging buffer; no BASIC string allocation is needed.
+- Must: leave unknown specifications, out-of-contract oversized fields, and
+  functions with opaque assembly or error handlers on the existing path.
+- Should: allow runtime trimming to remove the generic formatter when no remaining
+  caller needs it; omit grouping and decimal-point work when the field does not
+  request it.
+- Could: further tune digit conversion for individual machine targets.
+- Won't: extend the language's formatting syntax or change unoptimized output.
+
+Given a literal format and a runtime value, when optimization is enabled, the
+generated IR must contain a defined field converter with no packed-format argument
+or call to the general formatter. Given the same source with optimization disabled,
+the existing generic call remains the oracle. Given an unknown format, no
+specialization may be inferred.
+
+The repository's existing runtime is the compatibility contract. The
+[QuickBASIC language reference](https://pcjs.jdmulloy.com/documents/books/mspl13/basic/qblang/)
+describes the broader historical syntax; it is not a reason to introduce features
+that the current runtime does not support. No external implementation code is used.
+
+The generated converter fills the staging buffer backwards: extract the known
+number of fractional digits, prepend a decimal point if needed, emit at least
+one integer digit, insert a comma every three integer digits only for grouped
+fields, and prepend the sign and remaining spaces. It uses unsigned magnitude
+arithmetic so the minimum signed LONG does not overflow. The last call prints
+the contiguous byte run with its actual length, never truncating field overflow.
+The portable runtime leaves the two generic field declarations available until
+the middle end runs, just as it does for other rewritten runtime calls.
 
 ## Validation contract
 
 The middle-end regression tests pin the formatter-sensitive cases independently:
 fractional alignment, negative values, thousands grouping, leading fractional
 zeroes, values wider than their fields, the full signed-32-bit magnitude, file
-routing, and the dynamic fallback. The existing backend `PRINT USING` oracle tests
-continue to cover routed-vs-direct output including x87 ties-to-even rounding,
-printer output and USING$ capture.
+routing, dynamic specialization, helper reuse, and the unknown-specification fallback. The backend `PRINT USING` tests compare optimized and unoptimized output bytes
+for every advertised dialect and check file, printer, and USING$ capture with
+runtime values. The existing constant cases cover ties-to-even rounding.
+
+The hosted C emission regression also requires a dynamic value with a literal
+format to render with optimization enabled, while the faithful unoptimized
+path must still decline by naming the unsupported generic `rt_using_field`.
