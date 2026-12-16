@@ -41,6 +41,9 @@ public sealed partial class Assembler {
   /// <summary>Image offsets of words holding segment values the DOS loader must patch.</summary>
   public IReadOnlyList<int> SegmentRelocations => this._segmentRelocations;
 
+  /// <summary>Allow private ES-resident calls in optimized standalone code.</summary>
+  public bool EnableSegmentCallResidency { get; set; }
+
   /// <summary>All label references recorded so far (fixup position and target); trimming/optimizer support.</summary>
   public IEnumerable<(int Position, Label Target)> LabelReferences() => this._fixups.Select(f => (f.Position, f.Target));
 

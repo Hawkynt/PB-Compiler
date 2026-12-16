@@ -232,6 +232,12 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // a reload of a frame cell the register still holds is dead; composes with either pass
     // (it runs first, on records the scheduler's permutation would otherwise invalidate)
     asm.EnableLoadForwarding = standalone;
+    // The private string ABI saves ES on the caller's stack. A nonlocal error transfer would
+    // bypass its restore, so do not use it anywhere in an image that can install a handler.
+    asm.EnableSegmentCallResidency = standalone && !AllBodies(model).Any(body => body.Any(statement =>
+      statement is Syntax.Ast.OnErrorStmt or Syntax.Ast.TryStmt or Syntax.Ast.InlineAsmStmt
+      || AstWalker.DescendantNodes(statement).Any(node =>
+        node is Syntax.Ast.OnErrorStmt or Syntax.Ast.TryStmt or Syntax.Ast.InlineAsmStmt)));
     // S1: short-jump relaxation shrinks every in-range near jump to the 2-byte form. A forward
     // branch is emitted near only because its target was still unbound when it was encoded, and
     // the short form is both smaller and easier on the 8086's 4-byte prefetch queue.

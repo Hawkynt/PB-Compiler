@@ -123,6 +123,21 @@ public sealed partial class DosRuntime {
     this.EmitMidSet(asm);
   }
 
+  // Private entries share the caller's ES residency. Keep them in their own trimmer section
+  // so an image that never forms a run pays no code-size cost.
+  private void EmitStringResidentProcedures(Assembler asm) {
+    if (!this.EnableTargetOptimizations)
+      return;
+    this.EmitStrAlloc(asm, resident: true);
+    this.EmitStrFree(asm, resident: true);
+    this.EmitStrMem(asm, resident: true);
+    this.EmitStrDup(asm, resident: true);
+    this.EmitStrCat(asm, resident: true);
+    this.EmitStrCatLit(asm, resident: true);
+    this.EmitStrCatVar(asm, resident: true);
+    this.EmitStrCatN(asm, resident: true);
+  }
+
   /// <summary>Console/string bookkeeping cells - small, needed by the entry stub and PrintStr.</summary>
   private void EmitStringCells(Assembler asm) {
     asm.Align(2);
@@ -166,8 +181,11 @@ public sealed partial class DosRuntime {
     this.ZeroBlob(asm, "rt_strtab", _STRING_HANDLES * 4);
   }
 
-  private void EmitStrAlloc(Assembler asm) {
-    this.StrAlloc = asm.MarkLabel("rt_stralloc");
+  private void EmitStrAlloc(Assembler asm, bool resident = false) {
+    if (resident)
+      asm.MarkLabel("rt_stralloc_resident");
+    else
+      this.StrAlloc = asm.MarkLabel("rt_stralloc");
     var empty = asm.DefineLabel();
     var scan = asm.DefineLabel();
     var found = asm.DefineLabel();
@@ -187,8 +205,10 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.BX);
     asm.Push(Reg.DX);
     asm.Push(Reg.DI);
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!resident)
+      asm.Push(Reg.ES);
+    if (!resident)
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
 
     asm.Mov(Reg.BX, 4);
     asm.MarkLabel(scan);
@@ -211,6 +231,8 @@ public sealed partial class DosRuntime {
 
     asm.MarkLabel(full);
     asm.Call(asm.Lbl("rt_strcompact"));
+    if (resident)
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));  // compaction is a residency barrier
     asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_strtop")));
     asm.Mov(Reg.DX, Reg.DI);
     asm.Add(Reg.DX, Reg.CX);
@@ -229,7 +251,8 @@ public sealed partial class DosRuntime {
     asm.Mov(this.Descriptor(Reg.BX), Reg.DI);
     asm.Mov(this.Descriptor(Reg.BX, 2), Reg.CX);
     asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DX);
-    asm.Pop(Reg.ES);
+    if (!resident)
+      asm.Pop(Reg.ES);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.DX);
     asm.Pop(Reg.BX);
@@ -243,8 +266,11 @@ public sealed partial class DosRuntime {
     asm.Jmp(asm.Lbl("rt_err_oss"));
   }
 
-  private void EmitStrFree(Assembler asm) {
-    this.StrFree = asm.MarkLabel("rt_strfree");
+  private void EmitStrFree(Assembler asm, bool resident = false) {
+    if (resident)
+      asm.MarkLabel("rt_strfree_resident");
+    else
+      this.StrFree = asm.MarkLabel("rt_strfree");
     var done = asm.DefineLabel();
     var restore = asm.DefineLabel();
     asm.Test(Reg.AX, Reg.AX);
@@ -252,8 +278,10 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
     asm.Push(Reg.DI);
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!resident)
+      asm.Push(Reg.ES);
+    if (!resident)
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Mov(Reg.BX, Reg.AX);
     asm.Shl(Reg.BX, 2);
     asm.Cmp(this.Descriptor(Reg.BX, 2), (Imm)0);
@@ -262,7 +290,8 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(Reg.DI, -4).Es(), (Imm)0);
     asm.Mov(this.Descriptor(Reg.BX, 2), (Imm)0);
     asm.MarkLabel(restore);
-    asm.Pop(Reg.ES);
+    if (!resident)
+      asm.Pop(Reg.ES);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
@@ -354,10 +383,13 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitStrMem(Assembler asm) {
-    this.StrMem = asm.MarkLabel("rt_strmem");
+  private void EmitStrMem(Assembler asm, bool resident = false) {
+    if (resident)
+      asm.MarkLabel("rt_strmem_resident");
+    else
+      this.StrMem = asm.MarkLabel("rt_strmem");
     var done = asm.DefineLabel();
-    asm.Call(this.StrAlloc);
+    asm.Call(resident ? asm.Lbl("rt_stralloc_resident") : this.StrAlloc);
     asm.Test(Reg.AX, Reg.AX);
     asm.Jz(done);
     asm.Push(Reg.BX);
@@ -365,15 +397,18 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.SI);
     asm.Push(Reg.DI);
     asm.Push(Reg.DS);
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!resident)
+      asm.Push(Reg.ES);
+    if (!resident)
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Mov(Reg.BX, Reg.AX);
     asm.Shl(Reg.BX, 2);
     asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
     asm.Mov(Reg.DS, Reg.DX);
     asm.Rep();
     asm.Movsb();
-    asm.Pop(Reg.ES);
+    if (!resident)
+      asm.Pop(Reg.ES);
     asm.Pop(Reg.DS);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.SI);
@@ -383,8 +418,11 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitStrDup(Assembler asm) {
-    this.StrDup = asm.MarkLabel("rt_strdup");
+  private void EmitStrDup(Assembler asm, bool resident = false) {
+    if (resident)
+      asm.MarkLabel("rt_strdup_resident");
+    else
+      this.StrDup = asm.MarkLabel("rt_strdup");
     var ret = asm.DefineLabel();
     var nocopy = asm.DefineLabel();
     asm.Test(Reg.AX, Reg.AX);
@@ -395,13 +433,15 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.SI);
     asm.Push(Reg.DI);
     asm.Push(Reg.DS);
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!resident)
+      asm.Push(Reg.ES);
+    if (!resident)
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Mov(Reg.BX, Reg.AX);
     asm.Shl(Reg.BX, 2);
     asm.Mov(Reg.CX, this.Descriptor(Reg.BX, 2));
     asm.Mov(Reg.DX, Reg.BX);                 // source descriptor offset survives the alloc
-    asm.Call(this.StrAlloc);
+    asm.Call(resident ? asm.Lbl("rt_stralloc_resident") : this.StrAlloc);
     asm.Mov(Reg.BX, Reg.DX);
     asm.Mov(Reg.SI, this.Descriptor(Reg.BX)); // re-fetched - alloc may have compacted
     asm.Mov(Reg.BX, Reg.AX);
@@ -415,7 +455,8 @@ public sealed partial class DosRuntime {
     asm.Movsb();
     asm.Pop(Reg.DS);
     asm.MarkLabel(nocopy);
-    asm.Pop(Reg.ES);
+    if (!resident)
+      asm.Pop(Reg.ES);
     asm.Pop(Reg.DS);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.SI);
@@ -426,8 +467,11 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
-  private void EmitStrCat(Assembler asm) {
-    this.StrCat = asm.MarkLabel("rt_strcat");
+  private void EmitStrCat(Assembler asm, bool resident = false) {
+    if (resident)
+      asm.MarkLabel("rt_strcat_resident");
+    else
+      this.StrCat = asm.MarkLabel("rt_strcat");
     var leftSet = asm.DefineLabel();
     var go = asm.DefineLabel();
     var oom = asm.DefineLabel();
@@ -445,10 +489,12 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.CX);
     asm.Push(Reg.DX);
     asm.Push(Reg.DI);
-    asm.Push(Reg.ES);
+    if (!resident)
+      asm.Push(Reg.ES);
     asm.Mov(Mem.Word(asm.Lbl("rt_st0")), Reg.AX);
     asm.Mov(Mem.Word(asm.Lbl("rt_st1")), Reg.DX);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!resident)
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Mov(Reg.BX, Reg.AX);
     asm.Shl(Reg.BX, 2);
     asm.Mov(Reg.CX, this.Descriptor(Reg.BX, 2));
@@ -456,7 +502,7 @@ public sealed partial class DosRuntime {
     asm.Shl(Reg.BX, 2);
     asm.Add(Reg.CX, this.Descriptor(Reg.BX, 2));
     asm.Jc(oom);
-    asm.Call(this.StrAlloc);
+    asm.Call(resident ? asm.Lbl("rt_stralloc_resident") : this.StrAlloc);
     asm.Mov(Mem.Word(asm.Lbl("rt_st2")), Reg.AX);
     asm.Mov(Reg.BX, Reg.AX);
     asm.Shl(Reg.BX, 2);
@@ -466,11 +512,12 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_st1")));
     asm.Call(asm.Lbl("rt_strcopyinto"));
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));
-    asm.Call(this.StrFree);
+    asm.Call(resident ? asm.Lbl("rt_strfree_resident") : this.StrFree);
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st1")));
-    asm.Call(this.StrFree);
+    asm.Call(resident ? asm.Lbl("rt_strfree_resident") : this.StrFree);
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st2")));
-    asm.Pop(Reg.ES);
+    if (!resident)
+      asm.Pop(Reg.ES);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.DX);
     asm.Pop(Reg.CX);
@@ -489,8 +536,11 @@ public sealed partial class DosRuntime {
   /// append. Otherwise it falls back to the exact StrMem+StrCat path. DS is the program data
   /// segment throughout (the literal and the runtime cells live there); the heap is rt_strseg.
   /// </summary>
-  private void EmitStrCatLit(Assembler asm) {
-    this.StrCatLit = asm.MarkLabel("rt_strcatlit");
+  private void EmitStrCatLit(Assembler asm, bool resident = false) {
+    if (resident)
+      asm.MarkLabel("rt_strcatlit_resident");
+    else
+      this.StrCatLit = asm.MarkLabel("rt_strcatlit");
     var haveLit = asm.DefineLabel();
     var fromEmpty = asm.DefineLabel();
     var fallback = asm.DefineLabel();
@@ -525,24 +575,34 @@ public sealed partial class DosRuntime {
     asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strmaxlen")));
     asm.Ja(fallback);
 
+    // O0071: save ES below the temporary words, so restoring those words does not
+    // require giving up the heap segment before the block-header write.
+    if (!resident && this.EnableTargetOptimizations)
+      asm.Push(Reg.ES);
     asm.Push(Reg.AX);                                 // newlen (= targetlen + litlen)
     asm.Push(Reg.DI);                                 // target data ptr
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!resident && !this.EnableTargetOptimizations)
+      asm.Push(Reg.ES);
+    if (!resident)
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_strtop")));  // dest = old top = end of target data
     asm.Rep();
     asm.Movsb();                                      // DS:SI -> ES:DI (CX bytes); DI -> new top
     asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DI);  // bump top
-    asm.Pop(Reg.ES);
+    if (!resident && !this.EnableTargetOptimizations)
+      asm.Pop(Reg.ES);
     asm.Pop(Reg.DI);                                  // di = target data ptr
     asm.Pop(Reg.AX);                                  // ax = newlen
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_st0")));
     asm.Shl(Reg.BX, 2);
     asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);      // descriptor length = newlen
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!resident && !this.EnableTargetOptimizations) {
+      asm.Push(Reg.ES);
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    }
     asm.Mov(Mem.Word(Reg.DI, -2).Es(), Reg.AX);       // block header length word = newlen
-    asm.Pop(Reg.ES);
+    if (!resident)
+      asm.Pop(Reg.ES);
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // return the (unchanged) target handle
     asm.Ret();
 
@@ -551,16 +611,16 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_st3")));     // literal length
     asm.Push(Reg.DS);
     asm.Pop(Reg.DX);                                  // dx = ds (literal segment) - no MOV DX,DS
-    asm.Call(this.StrMem);                            // ax = literal temp handle
+    asm.Call(resident ? asm.Lbl("rt_strmem_resident") : this.StrMem);                            // ax = literal temp handle
     asm.Mov(Reg.DX, Reg.AX);                          // right operand = the literal temp
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // left operand = target (read before StrCat)
-    asm.Call(this.StrCat);                            // frees both, ax = result
+    asm.Call(resident ? asm.Lbl("rt_strcat_resident") : this.StrCat);                            // frees both, ax = result
     asm.Ret();
 
     asm.MarkLabel(fromEmpty);
     asm.Push(Reg.DS);
     asm.Pop(Reg.DX);                                  // dx = ds
-    asm.Call(this.StrMem);                            // materialize the literal as the result
+    asm.Call(resident ? asm.Lbl("rt_strmem_resident") : this.StrMem);                            // materialize the literal as the result
     asm.Ret();
   }
 
@@ -574,8 +634,11 @@ public sealed partial class DosRuntime {
   /// is read after being overwritten. Otherwise it falls back to StrDup(source) + StrCat, which
   /// frees the target and the dup but not the source - the exact result of the old path.
   /// </summary>
-  private void EmitStrCatVar(Assembler asm) {
-    this.StrCatVar = asm.MarkLabel("rt_strcatvar");
+  private void EmitStrCatVar(Assembler asm, bool resident = false) {
+    if (resident)
+      asm.MarkLabel("rt_strcatvar_resident");
+    else
+      this.StrCatVar = asm.MarkLabel("rt_strcatvar");
     var haveRhs = asm.DefineLabel();
     var fromEmpty = asm.DefineLabel();
     var retAx = asm.DefineLabel();
@@ -618,17 +681,23 @@ public sealed partial class DosRuntime {
     asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strmaxlen")));
     asm.Ja(fallback);
 
+    // The heap-to-heap copy borrows DS as well; restore DS while ES remains pinned.
+    if (!resident && this.EnableTargetOptimizations)
+      asm.Push(Reg.ES);
     asm.Push(Reg.AX);                                 // newlen
     asm.Push(Reg.DS);
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!resident && !this.EnableTargetOptimizations)
+      asm.Push(Reg.ES);
+    if (!resident)
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_strtop")));  // dst (read while DS = program seg)
     asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));     // src = source data ptr
     asm.Mov(Reg.AX, Reg.ES);
     asm.Mov(Reg.DS, Reg.AX);                          // DS = ES = strseg for the heap->heap copy
     asm.Rep();
     asm.Movsb();                                      // ES:DI <- DS:SI (CX bytes); DI -> new end
-    asm.Pop(Reg.ES);
+    if (!resident && !this.EnableTargetOptimizations)
+      asm.Pop(Reg.ES);
     asm.Pop(Reg.DS);                                  // DS = program seg again
     asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DI);  // bump top
     asm.Pop(Reg.AX);                                  // newlen
@@ -636,10 +705,13 @@ public sealed partial class DosRuntime {
     asm.Shl(Reg.BX, 2);
     asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);      // descriptor length = newlen
     asm.Mov(Reg.SI, this.Descriptor(Reg.BX));         // target data ptr
-    asm.Push(Reg.ES);
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!resident && !this.EnableTargetOptimizations) {
+      asm.Push(Reg.ES);
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    }
     asm.Mov(Mem.Word(Reg.SI, -2).Es(), Reg.AX);       // block header length word = newlen
-    asm.Pop(Reg.ES);
+    if (!resident)
+      asm.Pop(Reg.ES);
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // return the (unchanged) target handle
     asm.Ret();
 
@@ -648,15 +720,15 @@ public sealed partial class DosRuntime {
 
     asm.MarkLabel(fallback);
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st1")));     // dup the source (so StrCat won't free it)
-    asm.Call(this.StrDup);                            // ax = dup of source
+    asm.Call(resident ? asm.Lbl("rt_strdup_resident") : this.StrDup);                            // ax = dup of source
     asm.Mov(Reg.DX, Reg.AX);                          // right = the dup
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // left = target
-    asm.Call(this.StrCat);                            // frees target and dup, ax = result
+    asm.Call(resident ? asm.Lbl("rt_strcat_resident") : this.StrCat);                            // frees target and dup, ax = result
     asm.Ret();
 
     asm.MarkLabel(fromEmpty);
     asm.Mov(Reg.AX, Reg.DX);                          // empty target: result = a copy of source
-    asm.Jmp(this.StrDup);                             // tail-call StrDup (AX = source) -> AX
+    asm.Jmp(resident ? asm.Lbl("rt_strdup_resident") : this.StrDup);                             // tail-call StrDup (AX = source) -> AX
   }
 
   /// <summary>
@@ -673,8 +745,11 @@ public sealed partial class DosRuntime {
   /// operands need no special casing. DS is the program data segment throughout (rt_catlist and the
   /// runtime cells live there); the heap is rt_strseg.
   /// </summary>
-  private void EmitStrCatN(Assembler asm) {
-    this.StrCatN = asm.MarkLabel("rt_strcatn");
+  private void EmitStrCatN(Assembler asm, bool resident = false) {
+    if (resident)
+      asm.MarkLabel("rt_strcatn_resident");
+    else
+      this.StrCatN = asm.MarkLabel("rt_strcatn");
     var sumLoop = asm.DefineLabel();
     var copyLoop = asm.DefineLabel();
     var copyDone = asm.DefineLabel();
@@ -686,7 +761,8 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.DX);
     asm.Push(Reg.SI);
     asm.Push(Reg.DI);
-    asm.Push(Reg.ES);
+    if (!resident)
+      asm.Push(Reg.ES);
     asm.Mov(Mem.Word(asm.Lbl("rt_st3")), Reg.CX);     // operand count
 
     // pass 1: total length = sum of every operand's descriptor length
@@ -704,13 +780,14 @@ public sealed partial class DosRuntime {
 
     // allocate the result once (DX = total length); may compact, descriptors survive
     asm.Mov(Reg.CX, Reg.DX);
-    asm.Call(this.StrAlloc);
+    asm.Call(resident ? asm.Lbl("rt_stralloc_resident") : this.StrAlloc);
     asm.Mov(Mem.Word(asm.Lbl("rt_st4")), Reg.AX);     // result handle (0 when total length is 0)
 
     // pass 2: copy each operand's bytes into the result, in order
     asm.Test(Reg.AX, Reg.AX);
     asm.Jz(copyDone);                                 // empty result: nothing to copy
-    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    if (!resident)
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Mov(Reg.BX, Reg.AX);
     asm.Shl(Reg.BX, 2);
     asm.Mov(Reg.DI, this.Descriptor(Reg.BX));         // di = result data ptr (heap write cursor)
@@ -735,7 +812,7 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.CX);
     asm.Push(Reg.SI);
     asm.Mov(Reg.AX, Mem.Word(Reg.SI, asm.Lbl("rt_catlist")));
-    asm.Call(this.StrFree);
+    asm.Call(resident ? asm.Lbl("rt_strfree_resident") : this.StrFree);
     asm.Pop(Reg.SI);
     asm.Pop(Reg.CX);
     asm.Inc(Reg.SI);
@@ -743,7 +820,8 @@ public sealed partial class DosRuntime {
     asm.Loop(freeLoop);
 
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st4")));     // result handle
-    asm.Pop(Reg.ES);
+    if (!resident)
+      asm.Pop(Reg.ES);
     asm.Pop(Reg.DI);
     asm.Pop(Reg.SI);
     asm.Pop(Reg.DX);
