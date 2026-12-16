@@ -55,13 +55,20 @@ public static class ReturnStructureReduction {
     if (!ReferenceEquals(module, analyses.Module))
       throw new ArgumentException("Module analysis manager belongs to a different module.", nameof(analyses));
 
+    // A caller outside this IR may read every byte of the result, even though the ABI itself stays intact.
+    if (!module.OwnsProcedureAbi || module.Functions.Any(function => function.HasInlineAsm))
+      return IrModulePassResult.Unchanged;
+
     var callGraph = analyses.Get(IrModuleAnalyses.CallGraph);
+    if (module.Functions.Any(callGraph.HasIndirectCallsFrom))
+      return IrModulePassResult.Unchanged;
+    var farTargets = GlobalDce.FarEntryTargets(module);
     var removed = 0;
     foreach (var function in module.Functions.ToList()) {
       if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
         continue;
       var sret = StructReturnParameter(function);
-      if (sret is null || !callGraph.IsFullyVisible(function))
+      if (sret is null || farTargets.Contains(function) || !callGraph.IsFullyVisible(function))
         continue;
 
       var calls = callGraph.DirectCallsTo(function);

@@ -2,27 +2,36 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — HUGE and EMS array zero-fill and the BSS clear widen to `REP STOSD`; a static-array `ERASE` and a conventional dynamic-array allocation still fill bytewise |
+| **Status** | ✅ Implemented — target-gated DWORD zero-fill for static ERASE and conventional, HUGE and EMS allocations, including BSS |
 | **Stage** | Runtime |
-| **Source** | `Runtime/DosRuntime.Core.cs` — `EmitRepStoswZeroWidened`, used by `rt_hugezero` and the EMS zero-fill in `Runtime/DosRuntime.Ems.cs` and by the entry stub's BSS clear |
+| **Source** | `Runtime/DosRuntime.Targeting.cs` — `EmitRepStosbZeroWidened`, called by `Runtime/DosRuntime.Memory.cs` (`rt_memset`) and `Runtime/DosRuntime.Arrays.cs` (`rt_arr_alloc`); `Runtime/DosRuntime.Core.cs` — `EmitRepStoswZeroWidened` for HUGE, EMS and BSS |
 | **Gate** | `--optimize` + `$CPU 80386` |
-| **Verified by** | `tests/diff/DIFF74.BAS` |
+| **Verified by** | `tests/diff/DIFF74.BAS`, `PowerBasic.Compiler.Tests/Runtime/O0239ArrayZeroFillTests.cs` |
 | **Split from** | [C0001](C0001-386-codegen.md) |
 
 ## What it is
 
-`ERASE` on a static array — and the zero-fill an array allocation performs —
-moves DWORDs instead of words, with the odd tail handled explicitly. About 4× on
-a large array.
+`ERASE` on a static array and the zero-fill of a conventional dynamic array
+use the shared byte-count zero-fill helper. Small constant fills may still be
+expanded inline by `MemoryRoutineSpecialization`. HUGE, EMS and BSS retain the
+existing word-count helper.
 
-On the IR path only part of this holds. `EmitRepStoswZeroWidened` switches to
-`XOR EAX,EAX` + `REP STOSD` with a trailing `STOSW` when the optimizer is on and
-the target has 32-bit registers, and it serves `rt_hugezero`, the EMS array
-zero-fill and the BSS clear. `IrLowering` turns `ERASE` of a static array into an
-`llvm.memset`, which the x86 back end calls as `rt_memset` (`REP STOSB`) unless
-`MemoryRoutineSpecialization` expands a small constant size inline, and
-`rt_arr_alloc` zero-fills with `REP STOSB`. The sample below therefore still
-fills byte by byte.
+## Requirements
+
+- **Must:** Given optimization and a 386-or-later target, when a forward zero-fill
+  of N bytes reaches `rt_memset` or `rt_arr_alloc`, then store floor(N/4) DWORDs
+  (after any legal vector prefix) and exactly N modulo 4 bytes at the tail.
+  A zero count writes nothing. Keep the 16-bit address/count size (ES:DI, CX).
+- **Must:** Given a nonzero fill byte, disabled optimization or a pre-386 target,
+  retain the bytewise path. Preserve the existing segmented calling conventions,
+  allocation limits and return values; do not overwrite neighbouring bytes.
+- **Should:** Given a released conventional array block or an expanded REDIM
+  PRESERVE, subsequent allocation returns zeroed new storage.
+- **Could:** Retain the existing target-specific vector prefix for zero fills.
+- **Won't:** Change nonzero fill optimization or zero-fill elision policy.
+
+Reference: [Intel SDM, STOS](https://intel.github.io/SDM/instruction/STOS-STOSB-STOSW-STOSD-STOSQ.html).
+Only architectural behaviour is used; no external implementation is imported.
 
 ## Sample
 
@@ -35,19 +44,19 @@ ERASE big%()
 ## Without / with
 
 ```asm
-    mov     cx, 2710h        ; without: 10 000 word stores
-    xor     ax, ax
-    rep     stosw
+    mov     cx, 4e20h        ; without: 20 000 byte stores
+    xor     al, al
+    rep     stosb
 
-    mov     ecx, 00001388h   ; with: 5 000 dword stores
+    mov     cx, 1388h        ; with: 5 000 dword stores (no address-size override)
     xor     eax, eax
     rep     stosd
 ```
 
 ## Why it is safe
 
-The bytes written are identical — only the transfer width changes — and the tail
-is written at the narrower width when the size is not a multiple of four.
+The bytes written are identical — only the transfer width changes — and the byte-count tail
+is written bytewise when the size is not a multiple of four.
 
 ## See also
 
