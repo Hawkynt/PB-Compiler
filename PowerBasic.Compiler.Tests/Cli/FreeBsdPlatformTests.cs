@@ -5,10 +5,10 @@ namespace PowerBasic.Compiler.Tests.Cli;
 
 [TestFixture]
 public sealed class FreeBsdPlatformTests {
-  [TestCase("freebsd-x86-32", 1, 3, 9)]
-  [TestCase("freebsd-x64", 2, 62, 9)]
-  [TestCase("netbsd-x86-32", 1, 3, 2)]
-  [TestCase("netbsd-x64", 2, 62, 2)]
+  [TestCase("freebsd-x86-32", (byte)1, (ushort)3, (byte)9)]
+  [TestCase("freebsd-x64", (byte)2, (ushort)62, (byte)9)]
+  [TestCase("netbsd-x86-32", (byte)1, (ushort)3, (byte)2)]
+  [TestCase("netbsd-x64", (byte)2, (ushort)62, (byte)2)]
   public void Build_GivenBsdPlatform_WhenPrinting_ThenNativeElfUsesBsdAbi(
       string platform, byte elfClass, ushort machine, byte osAbi) {
     var work = Directory.CreateTempSubdirectory("pbc-freebsd-");
