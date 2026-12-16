@@ -66,7 +66,7 @@ of that precision.
   The dialect execution fixture checks both modes against exact values; the
   differential batteries compare the same program against the available genuine
   dialect oracles with both `--optimize` and `--no-optimize` (the fixture's
-  `REM @diff-optimizer both` marker), plus the optimized PB35 round-trip lane.
+  `RSQRT.diff` sidecars, `modes: off on`), plus the optimized PB35 round-trip lane.
 - **Could:** Verify selected machine instructions on supported hosted targets.
 - **Won't:** Introduce a software approximation on x87 or force a fixed
   Newton-Raphson step count.

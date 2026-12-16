@@ -1,4 +1,3 @@
-5 REM @diff-optimizer both
 10 OPEN "RESULT.TXT" FOR OUTPUT AS #1
 20 A! = 1
 30 B# = 1
