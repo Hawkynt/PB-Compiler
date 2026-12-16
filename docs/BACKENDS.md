@@ -551,8 +551,16 @@ next print. Reference: Linux system(3), fork(2), execve(2), wait(2).
  protocol: consecutive scalar bytes, strings prefixed by their unsigned 16-bit
 length, no alignment padding. The receiving program reads and removes the handoff; RUN does
 not write it. Failed execution raises a BASIC file error and removes an outgoing handoff.
-The C64 does not yet have a safe native program replacement loader; CHAIN/RUN there raise
-error 5, and a COMMON prologue without a handoff leaves its variables alone.
+On the C64, CHAIN/RUN name a compiler-generated PRG on device 8, using the exact filename
+(up to sixteen characters; no wildcards). The loader validates the load address and BASIC SYS
+stub and checks the length before replacing the current image. A missing file raises error 53,
+a malformed header raises 5, and an oversized image raises 7 while the caller remains intact.
+The final transfer runs from the cassette buffer ($033C–$03FB), outside the image being replaced;
+it closes the disk channel and starts the new program at $080D with the original BASIC stack
+and page-zero context. A disk fault after replacement has started returns to BASIC, not to
+partially overwritten machine code. COMMON uses the same handoff protocol on the 1541; a missing
+handoff on startup leaves the COMMON cells alone. No cassette I/O is supported during transfer.
+Reference: Commodore 64 Programmer's Reference Guide, KERNAL entry points and memory map.
 Given a program that chains to itself with initialized COMMON variables, when the second
 instance runs, then it sees those values and the original instance does not resume.
 
