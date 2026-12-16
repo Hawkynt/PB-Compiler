@@ -55,6 +55,18 @@ public sealed class BackendSwitchDispatchTests {
     return false;
   }
 
+  /// <summary>
+  /// Whether the image holds the table dispatch's <c>JMP [BX+disp16]</c> (<c>FF A7</c>). A byte scan
+  /// also matches a near CALL/JMP whose rel16 displacement happens to be <c>A7FF</c> (<c>E8 FF A7</c>
+  /// in the runtime's string routines), so those collisions are not counted as a dispatch.
+  /// </summary>
+  private static bool ContainsIndexedJump(byte[] image) {
+    for (var at = 0; at + 1 < image.Length; ++at)
+      if (image[at] == 0xFF && image[at + 1] == 0xA7 && !(at > 0 && image[at - 1] is 0xE8 or 0xE9))
+        return true;
+    return false;
+  }
+
   private static string Run(string source, long subject, bool size = false) {
     var text = source.Replace("{v}", subject.ToString(System.Globalization.CultureInfo.InvariantCulture));
     return Cpu8086.Run(Compile(text, size)).Output.Trim();
@@ -201,7 +213,7 @@ public sealed class BackendSwitchDispatchTests {
         "SIZE compresses the span to one byte per value (mov bl, [bx+table])");
       Assert.That(Contains(Compile(_table.Replace("{v}", "5")), 0x8A, 0x9F), Is.False,
         "SPEED keeps the plain word table - one load per dispatch is not worth the bytes");
-      Assert.That(Contains(Compile(_table.Replace("{v}", "5")), 0xFF, 0xA7), Is.True,
+      Assert.That(ContainsIndexedJump(Compile(_table.Replace("{v}", "5"))), Is.True,
         "and it is a table either way (jmp word [bx+table])");
     });
   }
@@ -244,7 +256,7 @@ public sealed class BackendSwitchDispatchTests {
     var image = Compile(_longTable.Replace("{v}", "100002"));
     Assert.Multiple(() => {
       Assert.That(Contains(image, 0x85, 0xD2), Is.True, "test dx, dx rejects an index outside one word");
-      Assert.That(Contains(image, 0xFF, 0xA7), Is.True, "an in-range low word indexes the address table");
+      Assert.That(ContainsIndexedJump(image), Is.True, "an in-range low word indexes the address table");
     });
   }
 
@@ -292,7 +304,7 @@ public sealed class BackendSwitchDispatchTests {
     var image = Compile(_hash.Replace("{v}", "67"));
     Assert.Multiple(() => {
       Assert.That(Contains(image, 0x83, 0xE0, 0x07), Is.True, "the perfect hash masks the subject (and ax, 7)");
-      Assert.That(Contains(image, 0xFF, 0xA7), Is.True, "and takes the indexed jump");
+      Assert.That(ContainsIndexedJump(image), Is.True, "and takes the indexed jump");
     });
   }
 
@@ -366,7 +378,7 @@ public sealed class BackendSwitchDispatchTests {
       END
       """);
     Assert.Multiple(() => {
-      Assert.That(Contains(image, 0xFF, 0xA7), Is.False, "no table");
+      Assert.That(ContainsIndexedJump(image), Is.False, "no table");
       Assert.That(Contains(image, 0xD3, 0xE8), Is.False, "and no mask");
     });
   }
@@ -379,7 +391,7 @@ public sealed class BackendSwitchDispatchTests {
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     Assert.Multiple(() => {
-      Assert.That(Contains(image, 0xFF, 0xA7), Is.False);
+      Assert.That(ContainsIndexedJump(image), Is.False);
       Assert.That(Cpu8086.Run(image).Output.Trim(), Is.EqualTo("b"), "and the chain still answers");
     });
   }
