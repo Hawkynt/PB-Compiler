@@ -35,8 +35,9 @@ public sealed class OutcomeTests {
     => Assert.Throws<ParserException>(() => Bind("DIM r AS Outcome OF LONG\n", Dialect.Pb35));
 
   private const string _SOURCE = """
-    GLOBAL calls AS LONG
+    DIM calls AS SHARED LONG
     FUNCTION Fetch(BYVAL n AS LONG) AS Outcome OF LONG
+      SHARED calls
       calls = calls + 1
       Fetch.Value = 40
       Fetch.ErrorCode = n
@@ -69,6 +70,32 @@ public sealed class OutcomeTests {
   public void Bind_GivenPropagationOfFunctionCall_WhenBound_ThenSucceeds() {
     var model = Bind(_SOURCE);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+  }
+
+  [Test]
+  public void Compile_GivenPropagationOfFunctionCall_WhenLowered_ThenSucceeds() {
+    var model = Bind(_SOURCE);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model);
+    _ = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+  }
+
+  [Test]
+  public void Compile_GivenTupleStructReturn_WhenLowered_ThenSucceeds() {
+    var model = Bind("""
+      FUNCTION Pair() AS (LONG, LONG)
+        Pair.Item1 = 7
+        Pair.Item2 = 9
+      END FUNCTION
+      DIM result AS (LONG, LONG)
+      result = Pair()
+      PRINT result.Item1
+      """);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model);
+    _ = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
   }
 
   [Test, Category("Slow"), NonParallelizable]

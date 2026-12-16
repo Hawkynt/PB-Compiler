@@ -339,7 +339,9 @@ public sealed partial class IrLowering {
       return false;
     var ret = IrType.Void;
     var returnsClosure = false;
-    if (proc.IsFunction) {
+    // The binder appends a BYREF result buffer for a record-returning function.
+    // Its ABI result is void: the callee writes the value through that parameter.
+    if (proc.IsFunction && !proc.HasSretParam) {
       if (proc.ReturnType is StringType)
         ret = IrType.Ptr;                              // a string result IS its runtime handle
       // A DELEGATE result is eight bytes, which the type lattice has no shape for. What crosses the IR
@@ -407,7 +409,7 @@ public sealed partial class IrLowering {
 
   private void LowerProcedure(HirFunction hirFunction, IrFunction fn) {
     var proc = hirFunction.Procedure!;
-    this._resultVar = proc.IsFunction ? proc.Variables.GetValueOrDefault(proc.Name) : null;
+    this._resultVar = proc.IsFunction && !proc.HasSretParam ? proc.Variables.GetValueOrDefault(proc.Name) : null;
     // The module body's $ERROR directives reach here and nowhere else - a procedure gets its own
     // IrLowering, so without this seeding every trap the program armed was silently absent from every
     // procedure. A directive INSIDE the body still toggles it from here as the statements go by.
