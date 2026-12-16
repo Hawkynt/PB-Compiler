@@ -161,7 +161,10 @@ public static class StringAppendInPlace {
   private static bool IsGrowable(IrValue value)
     => value is IrCall { Callee: IrFunction callee } producer
        && producer.Users.Count == 1
-       && _freshAllocations.Contains(callee.Name);
+       && IsFreshStringAllocation(callee.Name);
+
+  /// <summary>Whether the runtime entry returns a uniquely owned string handle.</summary>
+  internal static bool IsFreshStringAllocation(string name) => _freshAllocations.Contains(name);
 
   private static IrFunction Declare(IrModule module, string name, IrType returnType, params IrType[] parameters)
     => module.FindFunction(name)
