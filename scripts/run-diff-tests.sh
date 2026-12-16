@@ -21,6 +21,19 @@
 # a missing toolchain indistinguishable from the fidelity divergence this
 # harness exists to catch. A FAIL now always means the oracle ran and disagreed.
 #
+# Per-program options live in an optional sidecar <NAME>.diff next to <NAME>.BAS,
+# never in this script (format: scripts/lib/diff-sidecar.sh):
+#
+#   modes: off on       our side once per optimizer mode (default|off|on|speed),
+#                       every lane against the same oracle RESULT.TXT, reported
+#                       as <NAME>.<mode>; without the key one default lane
+#   compare: bytes      direct lanes compare raw RESULT.TXT bytes (default text)
+#   batteries: all !gw  a root program also runs in these dialect batteries
+#
+# Interpreter batteries (oracle.interpreter) need SYSTEM to return to DOS: a
+# program whose last non-blank line is `<n> END` runs as `<n> SYSTEM` there, on
+# both sides, with no sidecar entry. Never add `$name` special cases here.
+#
 # WHICH EMULATOR MATTERS, and a score is meaningless without naming one. Measured
 # 2026-08-07, before the PDS batteries were staged:
 #
@@ -52,6 +65,14 @@ cd "$(dirname "$0")/.."
 # shellcheck source=scripts/lib/dosbox.sh
 . "$(dirname "$0")/lib/dosbox.sh"
 . "$(dirname "$0")/lib/diff-diagnostics.sh"
+. "$(dirname "$0")/lib/diff-sidecar.sh"
+
+# A sidecar typo must not silently drop the lanes it asked for.
+sidecarProblems=$(diff_sidecar_problems tests/diff)
+if [ -n "$sidecarProblems" ]; then
+  echo "$sidecarProblems" | sed 's/^/::error::/'
+  exit 1
+fi
 
 DOSBOX="${DOSBOX_EXE:-}"
 if [ -z "$DOSBOX" ]; then
@@ -217,7 +238,8 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
   # Interpreter oracles (GW-BASIC / BASICA / QBasic) ship no compiler: their
   # tests/diff/<dialect>/oracle.interpreter holds the DOS commands that run the
   # interpreter on C:\T.BAS (the program itself writes RESULT.TXT and ends with
-  # SYSTEM). There is no T.EXE on the real side - the interpreter IS the run.
+  # SYSTEM, or with a final <n> END the harness turns into SYSTEM). There is no
+  # T.EXE on the real side - the interpreter IS the run.
   local template="" interp=""
   if [ -n "$dialect" ]; then
     [ -f "tests/diff/$dialect/oracle.interpreter" ] && interp="tests/diff/$dialect/oracle.interpreter"
@@ -232,10 +254,10 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     name=$(basename "$t"); name="${name%.*}"
 
     # --- genuine oracle: compile AND run inside DOSBox ----------------------
-    cp "$t" "build/diff/$label/real/T.BAS"
-    # The shared float-demotion case uses END for compilers and SYSTEM for interpreters.
-    if [ "$name" = "FLOATDEM" ] && [ -n "$interp" ]; then
-      sed -i '$s/ END$/ SYSTEM/' "build/diff/$label/real/T.BAS"
+    if [ -n "$interp" ]; then
+      diff_interpreter_source "$t" "build/diff/$label/real/T.BAS"   # a final <n> END becomes <n> SYSTEM
+    else
+      cp "$t" "build/diff/$label/real/T.BAS"
     fi
     rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE"
     {
@@ -263,7 +285,21 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "echo ok > DONE.TXT"
       echo "exit"
     } > "build/diff/$label/real.conf"
-    if ! run_dosbox "build/diff/$label/real.conf" "build/diff/$label/real" || [ ! -f "build/diff/$label/real/RESULT.TXT" ]; then
+    # The genuine side alone is retried when it leaves no RESULT.TXT: the IDE-only
+    # oracles (pb21, tb10, tb11) are driven by autotype, and under a loaded runner a
+    # keystroke can land before the menu exists - the oracle then never compiles,
+    # which no change to OUR compiler can cause or fix. Our side is never retried,
+    # so a flaky result of ours still fails the first time.
+    local attempt oracleRan=
+    for ((attempt = 1; attempt <= ${ORACLE_ATTEMPTS:-3}; ++attempt)); do
+      if run_dosbox "build/diff/$label/real.conf" "build/diff/$label/real" && [ -f "build/diff/$label/real/RESULT.TXT" ]; then
+        oracleRan=1; break
+      fi
+      [ "$attempt" -lt "${ORACLE_ATTEMPTS:-3}" ] || break
+      echo "RETRY $label/$name (real PBC produced no RESULT.TXT, attempt $attempt)"
+      rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE" "build/diff/$label/real/PBCOUT.TXT"
+    done
+    if [ -z "$oracleRan" ]; then
       echo "FAIL  $label/$name (real PBC produced no RESULT.TXT)"
       diff_capture_failure "$diagnosticsRoot/$label/$name/oracle" \
         "build/diff/$label/real" "build/diff/$label/real.conf"
@@ -271,54 +307,61 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       fail=1; continue
     fi
 
-    # O0012 explicitly checks both source-dialect optimizer modes against the same oracle.
-    local mode modes=("")
-    [ "$name" = "FLOATDEM" ] && modes=(--no-optimize --optimize)
-    for mode in "${modes[@]}"; do
-      # --- our compiler: compile on host, run inside DOSBox -------------------
-      cp "$t" "build/diff/$label/ours/T.BAS"
-      if [ "$name" = "FLOATDEM" ] && [ -n "$interp" ]; then
-        sed -i '$s/ END$/ SYSTEM/' "build/diff/$label/ours/T.BAS"
+    # --- our compiler: compile on host, run inside DOSBox -------------------
+    # Once per optimizer mode of the program's sidecar (default: one lane with the
+    # dialect's default), each against the same oracle RESULT.TXT. Our side
+    # compiles exactly the source the oracle ran, END->SYSTEM adaptation included.
+    local od="build/diff/$label/ours" real="build/diff/$label/real/RESULT.TXT"
+    cp "build/diff/$label/real/T.BAS" "$od/T.BAS"
+    local flags=()
+    [ -n "$dialect" ] && flags=(--dialect "$dialect")
+    {
+      echo "[sdl]"
+      echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
+      echo "window_position = -10000,-10000" # dosbox-staging key
+      echo "[cpu]"; echo "core=auto"; echo "cycles=max"
+      echo "[dosbox]"; echo "ems=true"
+      echo "[autoexec]"
+      echo "mount c \"$(winpath "$od")\""
+      echo "c:"
+      echo "T.EXE"
+      echo "echo ok > DONE.TXT"
+      echo "exit"
+    } > "build/diff/$label/ours.conf"
+    local compare mode lane laneDir modeFlags=() directFailed=0
+    compare=$(diff_sidecar_compare "$t")
+    for mode in $(diff_sidecar_modes "$t"); do
+      lane="$label/$name"; laneDir=direct
+      [ "$mode" = default ] || { lane="$lane.$mode"; laneDir="direct-$mode"; }
+      mapfile -t modeFlags < <(diff_mode_flags "$mode")
+      rm -f "$od/RESULT.TXT" "$od/T.EXE"
+      if ! $PBC_OURS ${flags[@]+"${flags[@]}"} ${modeFlags[@]+"${modeFlags[@]}"} "$od/T.BAS" -O "$od/T.EXE" > "$od/pbcout.txt" 2>&1; then
+        echo "FAIL  $lane (our compile)"; sed 's/^/      /' "$od/pbcout.txt"; fail=1; directFailed=1; continue
       fi
-      rm -f "build/diff/$label/ours/RESULT.TXT" "build/diff/$label/ours/T.EXE"
-      local flags=()
-      [ -n "$dialect" ] && flags=(--dialect "$dialect")
-      [ -n "$mode" ] && flags+=("$mode")
-      if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "build/diff/$label/ours/T.BAS" -O "build/diff/$label/ours/T.EXE" > "build/diff/$label/ours/pbcout.txt" 2>&1; then
-        echo "FAIL  $label/$name${mode:+ $mode} (our compile)"; sed 's/^/      /' "build/diff/$label/ours/pbcout.txt"; fail=1; continue 2
-      fi
-      {
-        echo "[sdl]"
-        echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
-        echo "window_position = -10000,-10000" # dosbox-staging key
-        echo "[cpu]"; echo "core=auto"; echo "cycles=max"
-        echo "[dosbox]"; echo "ems=true"
-        echo "[autoexec]"
-        echo "mount c \"$(winpath "build/diff/$label/ours")\""
-        echo "c:"
-        echo "T.EXE"
-        echo "echo ok > DONE.TXT"
-        echo "exit"
-      } > "build/diff/$label/ours.conf"
-      if ! run_dosbox "build/diff/$label/ours.conf" "build/diff/$label/ours" || [ ! -f "build/diff/$label/ours/RESULT.TXT" ]; then
-        echo "FAIL  $label/$name${mode:+ $mode} (our EXE produced no RESULT.TXT)"
-        diff_capture_failure "$diagnosticsRoot/$label/$name/direct${mode}" \
-          "build/diff/$label/ours" "build/diff/$label/ours.conf"
-        fail=1; continue 2
+      if ! run_dosbox "build/diff/$label/ours.conf" "$od" || [ ! -f "$od/RESULT.TXT" ]; then
+        echo "FAIL  $lane (our EXE produced no RESULT.TXT)"
+        diff_capture_failure "$diagnosticsRoot/$label/$name/$laneDir" "$od" "build/diff/$label/ours.conf"
+        fail=1; directFailed=1; continue
       fi
 
-      # --- compare -------------------------------------------------------------
-      if diff -q <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") >/dev/null; then
-        echo "PASS  $label/$name${mode:+ $mode} (identical to genuine $label)"
+      # --- compare -----------------------------------------------------------
+      if [ "$compare" = bytes ]; then
+        if cmp -s "$real" "$od/RESULT.TXT"; then
+          echo "PASS  $lane (byte-identical to genuine $label)"
+        else
+          echo "FAIL  $lane (file bytes differ from genuine $label)"
+          { cmp -l "$real" "$od/RESULT.TXT" 2>&1 || true; } | head -20 | sed 's/^/      /'
+          fail=1
+        fi
+      elif diff -q <(tr -d '\r' < "$real") <(tr -d '\r' < "$od/RESULT.TXT") >/dev/null; then
+        echo "PASS  $lane (identical to genuine $label)"
       else
-        echo "FAIL  $label/$name${mode:+ $mode} (output differs from genuine $label)"
-        { diff <(tr -d '\r' < "build/diff/$label/real/RESULT.TXT") <(tr -d '\r' < "build/diff/$label/ours/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
+        echo "FAIL  $lane (output differs from genuine $label)"
+        { diff <(tr -d '\r' < "$real") <(tr -d '\r' < "$od/RESULT.TXT") || true; } | head -20 | sed 's/^/      /'
         fail=1
       fi
     done
-    # The round-trip lane uses only the source dialect, not the last direct mode.
-    flags=()
-    [ -n "$dialect" ] && flags=(--dialect "$dialect")
+    [ "$directFailed" = 0 ] || continue
 
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the
@@ -376,13 +419,17 @@ run_battery "$PB35" "pb36" "${tests[@]}"
 # --- dialect batteries: tests/diff/<dialect>/ + tools/<dialect>/ oracle ------
 # PB dialects ship PBC.EXE; every other family (QB/PDS/TB/...) ships an
 # oracle.conf command template next to its battery (see run_battery above).
-for dir in tests/diff/*/; do
-  [ -d "$dir" ] || continue
+# Root programs join further batteries through their sidecar's `batteries:` key;
+# a named dialect without a tests/diff/<dialect>/ directory runs those alone.
+dirs=( tests/diff/*/ )
+for dialect in $(diff_sidecar_extra_dialects "${tests[@]}"); do dirs+=( "tests/diff/$dialect/" ); done
+for dir in "${dirs[@]}"; do
   dialect=$(basename "$dir")
   [ "$dialect" = "pb36" ] && continue # pb36 runs against the pb35 oracle above
   var="$(echo "$dialect" | tr '[:lower:]' '[:upper:]')_DIR"
   oracle="${!var:-tools/$dialect}"
   dtests=( "$dir"*.BAS "$dir"*.bas )
+  for t in "${tests[@]}"; do diff_sidecar_in_battery "$t" "$dialect" && dtests+=( "$t" ); done
   [ ${#dtests[@]} -gt 0 ] || continue
   if [ -f "$oracle/PBC.EXE" ] \
      || { [ -f "$dir/oracle.conf" ] && [ -d "$oracle" ]; } \
@@ -391,7 +438,7 @@ for dir in tests/diff/*/; do
     if [ -n "$blocker" ]; then
       echo "SKIP  $dialect battery (${#dtests[@]} file(s)) - oracle cannot run here: $blocker"
     else
-      run_battery "$oracle" "$dialect" "${dtests[@]}" tests/diff/FLOATDEM.BAS
+      run_battery "$oracle" "$dialect" "${dtests[@]}"
     fi
   else
     echo "SKIP  $dialect battery (${#dtests[@]} file(s)) - no oracle in $oracle (stage the toolchain there to activate)"
