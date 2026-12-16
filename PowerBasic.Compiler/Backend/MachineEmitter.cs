@@ -757,6 +757,7 @@ public sealed class MachineEmitter {
         break;
       case MOpcode.Movzx: this.EmitExtension(ops[0], ops[1], asm.Movzx, asm.Movzx); break;
       case MOpcode.Movsx: this.EmitExtension(ops[0], ops[1], asm.Movsx, asm.Movsx); break;
+      case MOpcode.Setcc: asm.Setcc(instr.Condition!.Value, this.Reg(ops[0])); break;
       case MOpcode.Xchg:
         if (ops[0] is MOperand.Register exchangeRegister) {
           switch (this.ToSource(ops[1])) {
