@@ -150,7 +150,7 @@ public static partial class PortableRuntime {
       },
       "rt_asm_alloc" => w => {
         var count = w.B.ZExt(w.Function.Parameters[0], IrType.I32);
-        w.If(w.Cmp(IrCmpPred.Ugt, count, w.I32(this.Index.Bits == 16 ? 16383 : 65535)), () => {
+        w.If(w.Cmp(IrCmpPred.Ugt, count, w.I32(this.Index.Bits == 16 ? (1 << 14) - BlockHeader - 4 : 65535)), () => {
           w.B.Call(IrType.Void, this.ErrorFunction, w.I32(14));
           w.Return(IrBuilder.ConstInt(IrType.I16, 0));
         });

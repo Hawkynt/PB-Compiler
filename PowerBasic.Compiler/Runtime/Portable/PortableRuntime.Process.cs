@@ -79,6 +79,13 @@ public static partial class PortableRuntime {
     /// <summary>Execute through the native shell and wait for it; the child never returns to BASIC.</summary>
     private void Shell(IrWriter w) {
       var text = w.Function.Parameters[0];
+      // There is no process shell on the C64; do not carry the hosted process machinery.
+      if (this.Index.Bits == 16) {
+        this.Consume(w, text);
+        w.B.Call(IrType.Void, this.ErrorFunction, w.I32(5));
+        w.B.Ret();
+        return;
+      }
       var fork = this.Declare("sys_fork", IrType.I32);
       var exec = this.Declare("sys_execve", IrType.I32, IrType.Ptr, IrType.Ptr);
       var wait = this.Declare("sys_wait", IrType.I32, IrType.I32);
@@ -115,23 +122,15 @@ public static partial class PortableRuntime {
       w.B.Ret();
     }
 
-    // The portable runtime uses 16-bit indices on the C64. That target cannot replace a
-    // running native image yet: reject transfers rather than overwriting live runtime memory.
-    private bool SupportsChain => this.Index.Bits == 32;
-
     private IrGlobalVariable ChainDescriptor => this.Shared(new IrGlobalVariable("rt.chainDescriptor", IrType.I32) { IsZeroInitialized = true });
     private IrGlobalVariable ChainPending => this.Shared(new IrGlobalVariable("rt.chainPending", IrType.I1) { IsZeroInitialized = true });
     private IrValue ChainPath(IrWriter w) => this.CString(w, "PBCHAIN.$$");
 
     private void ChainOpenWrite(IrWriter w) {
-      if (!this.SupportsChain) {
-        this.ChainUnavailable(w);
-        return;
-      }
       var path = this.ChainPath(w);
       var fd = w.B.Call(IrType.I32, this.OpenCall, path, w.I32(1));
       w.If(w.Cmp(IrCmpPred.Slt, fd, w.I32(0)), () => {
-        this.RaiseFileError(w, fd, path, missing: 53);
+        this.RaiseFileError(w, w.ToIndex(fd), path, missing: 53);
         w.Return();
       });
       w.B.Store(fd, this.ChainDescriptor);
@@ -140,32 +139,19 @@ public static partial class PortableRuntime {
     }
 
     private void ChainOpenRead(IrWriter w) {
-      if (!this.SupportsChain) {
-        w.B.Ret(IrBuilder.ConstInt(IrType.I16, 0));
-        return;
-      }
       var path = this.ChainPath(w);
       var fd = w.B.Call(IrType.I32, this.OpenCall, path, w.I32(0));
-      w.If(w.Cmp(IrCmpPred.Eq, fd, w.I32(-2)),
+      w.If(w.Cmp(IrCmpPred.Eq, fd, w.I32(this.Index.Bits == 16 ? -1 : -2)),
         () => w.Return(IrBuilder.ConstInt(IrType.I16, 0)));
       w.If(w.Cmp(IrCmpPred.Slt, fd, w.I32(0)), () => {
-        this.RaiseFileError(w, fd, path, missing: 53);
+        this.RaiseFileError(w, w.ToIndex(fd), path, missing: 53);
         w.Return(IrBuilder.ConstInt(IrType.I16, 0));
       });
       w.B.Store(fd, this.ChainDescriptor);
       w.B.Ret(IrBuilder.ConstInt(IrType.I16, 1));
     }
 
-    private void ChainUnavailable(IrWriter w, IrValue? result = null) {
-      w.B.Call(IrType.Void, this.ErrorFunction, w.I32(5));
-      w.B.Ret(result);
-    }
-
     private void ChainScalar(IrWriter w, bool writing) {
-      if (!this.SupportsChain) {
-        this.ChainUnavailable(w);
-        return;
-      }
       this.TransferChain(w, w.Function.Parameters[0], w.Function.Parameters[1], writing);
       w.B.Ret();
     }
@@ -193,25 +179,22 @@ public static partial class PortableRuntime {
         });
         body.B.Ret();
       });
-      w.B.Call(IrType.Void, transfer, bytes, length);
+      w.B.Call(IrType.Void, transfer, bytes, length.Type.Bits == 32 ? length : w.B.ZExt(length, IrType.I32));
     }
 
     private void ChainWriteString(IrWriter w) {
-      if (!this.SupportsChain) {
-        this.ChainUnavailable(w);
-        return;
-      }
       var handle = w.Function.Parameters[0];
       var length = this.Length(w, handle);
-      w.If(w.Cmp(IrCmpPred.Sgt, length, w.Ix(65535)), () => {
-        w.B.Call(IrType.I32, this.CloseCall, w.B.Load(IrType.I32, this.ChainDescriptor));
-        w.B.Call(IrType.I32, this.UnlinkCall, this.ChainPath(w));
-        w.B.Store(IrBuilder.ConstBool(false), this.ChainPending);
-        w.B.Call(IrType.Void, this.ErrorFunction, w.I32(14));
-        w.Return();
-      });
+      if (this.Index.Bits > 16)
+        w.If(w.Cmp(IrCmpPred.Sgt, length, w.Ix(65535)), () => {
+          w.B.Call(IrType.I32, this.CloseCall, w.B.Load(IrType.I32, this.ChainDescriptor));
+          w.B.Call(IrType.I32, this.UnlinkCall, this.ChainPath(w));
+          w.B.Store(IrBuilder.ConstBool(false), this.ChainPending);
+          w.B.Call(IrType.Void, this.ErrorFunction, w.I32(14));
+          w.Return();
+        });
       var prefix = w.Buffer(2);
-      w.B.Store(w.B.Trunc(length, IrType.I16), prefix);
+      w.B.Store(w.FromIndex(length, IrType.I16), prefix);
       this.TransferChain(w, prefix, w.I32(2), writing: true);
       w.If(w.Cmp(IrCmpPred.Ne, length, w.Ix(0)),
         () => this.TransferChain(w, Bytes(w, handle), length, writing: true));
@@ -219,23 +202,22 @@ public static partial class PortableRuntime {
     }
 
     private void ChainReadString(IrWriter w) {
-      if (!this.SupportsChain) {
-        this.ChainUnavailable(w, new IrNullPtr());
-        return;
-      }
       var prefix = w.Buffer(2);
       this.TransferChain(w, prefix, w.I32(2), writing: false);
       var length = w.B.ZExt(w.B.Load(IrType.I16, prefix), IrType.I32);
-      var handle = w.B.Call(IrType.Ptr, this.NewString, length);
+      if (this.Index.Bits == 16)
+        w.If(w.Cmp(IrCmpPred.Ugt, length, w.I32((1 << 14) - BlockHeader - 4)), () => {
+          w.B.Call(IrType.I32, this.CloseCall, w.B.Load(IrType.I32, this.ChainDescriptor));
+          w.B.Call(IrType.I32, this.UnlinkCall, this.ChainPath(w));
+          w.B.Call(IrType.Void, this.ErrorFunction, w.I32(14));
+          w.Return(new IrNullPtr());
+        });
+      var handle = w.B.Call(IrType.Ptr, this.NewString, w.ToIndex(length));
       this.TransferChain(w, Bytes(w, handle), length, writing: false);
       w.B.Ret(handle);
     }
 
     private void ChainClose(IrWriter w) {
-      if (!this.SupportsChain) {
-        this.ChainUnavailable(w);
-        return;
-      }
       var result = w.B.Call(IrType.I32, this.CloseCall, w.B.Load(IrType.I32, this.ChainDescriptor));
       var remove = w.B.Or(w.Cmp(IrCmpPred.Ne, w.Function.Parameters[0], IrBuilder.ConstInt(IrType.I16, 0)),
         w.Cmp(IrCmpPred.Slt, result, w.I32(0)));
@@ -250,24 +232,30 @@ public static partial class PortableRuntime {
 
     private void ChainExec(IrWriter w) {
       var target = w.Function.Parameters[0];
-      if (!this.SupportsChain) {
-        this.Consume(w, target);
-        this.ChainUnavailable(w);
-        return;
-      }
       var path = w.B.Call(IrType.Ptr, this.PathOf, target, w.Buffer(PathBytes));
       this.Consume(w, target);
-      var argv = w.Buffer(IrType.Ptr, 2);
-      w.B.Store(path, argv);
-      w.B.Store(new IrNullPtr(), w.B.Gep(argv, w.Ix(1), IrType.Ptr));
-      var exec = this.Declare("sys_execve", IrType.I32, IrType.Ptr, IrType.Ptr);
-      var result = w.B.Call(IrType.I32, exec, path, argv);
-      // A successful execve does not return. Do not leave a failed CHAIN's values for a later RUN.
+      IrValue result;
+      if (this.Index.Bits == 16)
+        result = w.B.Call(IrType.I32, this.Declare("sys_chain_prg", IrType.I32, IrType.Ptr), path);
+      else {
+        var argv = w.Buffer(IrType.Ptr, 2);
+        w.B.Store(path, argv);
+        w.B.Store(new IrNullPtr(), w.B.Gep(argv, w.Ix(1), IrType.Ptr));
+        var exec = this.Declare("sys_execve", IrType.I32, IrType.Ptr, IrType.Ptr);
+        result = w.B.Call(IrType.I32, exec, path, argv);
+      }
+      // A successful transfer does not return. Do not leave a failed CHAIN's values for a later RUN.
       w.If(w.B.Load(IrType.I1, this.ChainPending), () => {
         w.B.Call(IrType.I32, this.UnlinkCall, this.ChainPath(w));
         w.B.Store(IrBuilder.ConstBool(false), this.ChainPending);
       });
-      this.RaiseFileError(w, result, path, missing: 53);
+      if (this.Index.Bits == 16) {
+        var code = w.B.Select(w.Cmp(IrCmpPred.Eq, result, w.I32(-8)), w.I32(5),
+          w.B.Select(w.Cmp(IrCmpPred.Eq, result, w.I32(-27)), w.I32(7),
+            w.B.Select(w.Cmp(IrCmpPred.Eq, result, w.I32(-2)), w.I32(53), w.I32(57))));
+        w.B.Call(IrType.Void, this.ErrorFunction, code);
+      } else
+        this.RaiseFileError(w, result, path, missing: 53);
       w.B.Ret();
     }
 
