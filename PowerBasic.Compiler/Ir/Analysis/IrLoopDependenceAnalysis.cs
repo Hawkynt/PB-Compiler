@@ -167,6 +167,41 @@ public static class IrLoopDependenceAnalysis {
     return true;
   }
 
+  /// <summary>
+  /// Proves that two complete loop regions may execute concurrently. Each loop retains its own
+  /// iteration order; only cross-region conflicts matter. Bounding intervals conservatively cover
+  /// even non-unit affine strides. Unknown footprints are never treated as disjoint.
+  /// </summary>
+  internal static bool CanRunConcurrently(IrFunction fn, CountedLoop first, CountedLoop second) {
+    if (!TryTaskFootprints(fn, first, out var a) || !TryTaskFootprints(fn, second, out var b))
+      return false;
+    foreach (var left in a)
+      foreach (var right in b)
+        if ((left.Writes || right.Writes) && ReferenceEquals(left.Root, right.Root)
+            && left.Start < right.End && right.Start < left.End)
+          return false;
+    return a.Any(access => access.Writes) && b.Any(access => access.Writes);
+  }
+
+  private readonly record struct TaskFootprint(IrGlobalVariable Root, long Start, long End, bool Writes);
+
+  private static bool TryTaskFootprints(IrFunction fn, CountedLoop loop, out List<TaskFootprint> footprints) {
+    footprints = [];
+    if (!TryFusionAddresses(fn, loop, out var addresses))
+      return false;
+    foreach (var (access, address) in addresses) {
+      if (address.Root is not IrGlobalVariable global || fn.Module is not { } module
+          || !module.Globals.Contains(global) || !global.ValueType.IsInteger
+          || global.ValueType.Bits is not (8 or 16 or 32 or 64)
+          || !Equals(access.AccessType, global.ValueType)
+          || address.Stride % address.Bytes != 0 || address.Constant % address.Bytes != 0
+          || !TryRange(new(address.Stride, address.Constant), loop.Trips, out var lo, out var hi))
+        return false;
+      footprints.Add(new(global, lo, checked(hi + address.Bytes), access.Writes));
+    }
+    return true;
+  }
+
   private static bool TryFusionAddresses(IrFunction fn, CountedLoop loop,
       out List<(IrLoopMemoryAccess Access, AffineAddress Address)> addresses) {
     addresses = [];

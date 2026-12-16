@@ -345,7 +345,9 @@ public static class IrMiddleEndPipeline {
       foreach (var function in module.Functions)
         if (!function.IsDeclaration)
           Mem2Reg.Run(function);
-      ParallelLoopVersioning.Run(module);
+      TaskGraphExtraction.Run(module, out var loopTasks);
+      // Each outlined task already owns its loop. Do not start a nested worker team for its iterations.
+      ParallelLoopVersioning.Run(module, loopTasks);
     }
 
     pipeline.RunOnModule(module);

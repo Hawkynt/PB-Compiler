@@ -40,7 +40,9 @@ public static class ParallelLoopVersioning {
     IrParallelReduction? Reduction);
 
   /// <summary>Versions every eligible loop in <paramref name="module"/>; returns the number changed.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, null);
+
+  internal static int Run(IrModule module, IReadOnlySet<IrFunction>? excludedFunctions) {
     ArgumentNullException.ThrowIfNull(module);
 
     var changed = 0;
@@ -49,7 +51,7 @@ public static class ParallelLoopVersioning {
     var helperOrdinal = 0;
 
     foreach (var fn in module.Functions.Where(function => !function.IsDeclaration).ToList()) {
-      if (fn.HasErrorHandler || fn.HasInlineAsm)
+      if (fn.HasErrorHandler || fn.HasInlineAsm || excludedFunctions?.Contains(fn) == true)
         continue;
 
       foreach (var header in fn.Blocks.ToList()) {
@@ -270,7 +272,7 @@ public static class ParallelLoopVersioning {
       IrType.I32,
       [new IrArgument(IrType.I64, 0, "trips")]));
 
-  private static IrFunction GetOrCreateParallelFor(IrModule module)
+  internal static IrFunction GetOrCreateParallelFor(IrModule module)
     => module.FindFunction("rt_parallel_for") ?? module.AddFunction(new IrFunction(
       "rt_parallel_for",
       IrType.Void,
