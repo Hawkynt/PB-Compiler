@@ -53,7 +53,6 @@ public sealed class BackendEventTrapTests {
       TIMER ON
       TIMER STOP
       FOR i% = 1 TO 60
-        t! = TIMER
       NEXT i%
       PRINT "stopped"
       TIMER ON
@@ -67,6 +66,28 @@ public sealed class BackendEventTrapTests {
     var output = Run(source, optimize);
     Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
       Is.EqualTo(new[] { "stopped", "tick", "resumed" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenPendingStoppedTimer_WhenDisabledAndReenabled_ThenPendingEventIsDiscarded(bool optimize) {
+    const string source = """
+      ON TIMER(1) GOSUB Tick
+      TIMER ON
+      TIMER STOP
+      FOR i% = 1 TO 60
+      NEXT i%
+      TIMER OFF
+      TIMER ON
+      PRINT "finished"
+      END
+      Tick:
+      TIMER OFF
+      PRINT "unexpected"
+      RETURN
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output, Does.Contain("finished").And.Not.Contain("unexpected"));
   }
 
   [TestCase(false)]
