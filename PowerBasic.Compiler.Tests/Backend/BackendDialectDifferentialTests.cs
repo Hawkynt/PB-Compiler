@@ -47,7 +47,7 @@ public sealed class BackendDialectDifferentialTests {
     50 PRINT A%; I%
     60 END
     """;
-  private const string _reductionProgram = """
+  private const string _generalReductionProgram = """
     10 S% = 7
     20 P% = 2
     30 M% = 99
@@ -97,7 +97,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   private static string ExecuteReductions(Dialect dialect, bool optimize) {
-    var generator = new CodeGenerator(Bind(dialect, _reductionProgram)) { Optimize = optimize };
+    var generator = new CodeGenerator(Bind(dialect, _generalReductionProgram)) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     var run = Cpu8086.Run(image);
