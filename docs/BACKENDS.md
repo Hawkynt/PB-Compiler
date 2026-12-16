@@ -200,7 +200,7 @@ runtime-aware passes rewrite (see `docs/PIPELINE.md`) - and `Backend/X86Native` 
 
 | Option | x86-16 (DOS, default) | x86-32 / x64 | 6502 |
 |---|---|---|---|
-| *(none)* | MZ `.EXE` | static ELF executable | C64 `.PRG` |
+| *(none)* | MZ `.EXE` | static ELF executable | C64/VIC-20 `.PRG`, Apple II `.BIN`, Atari `.XEX` |
 | `--emit-com` / `$COMPILE COM` | `.COM` | refused: a COM image is DOS's own container (a PSP, an entry at `0100h`) | refused, likewise |
 | `$COMPILE UNIT` | `.PBU` of 8086 code | `.PBU` of IR | `.PBU` of IR |
 | `pbc lib build` | `.PBL` / OMF `.LIB` | `.PBL` of IR units | `.PBL` of IR units |
@@ -2116,7 +2116,9 @@ with bit 7 set, CR for newline; Atari uses CIOV ($E456), channel zero (E:), PUT 
 ($0B) with zero buffer length, and ATASCII $9B for newline. Apple II and Atari use user
 page zero $80–$FF, not the low page zero used by the firmware; they save and restore the
 used range just as Commodore targets do. All targets return with RTS and restore the
-hardware stack. The Apple II monitor and Atari screen editor determine glyph availability.
+hardware stack. The Apple II monitor and Atari screen editor determine glyph availability. Import the Apple II
+`.BIN` as the contents of a DOS 3.3 B-type file (do not prepend another header); use `BRUN`.
+On the VIC-20 use `LOAD "PROG",8` then `RUN`; on Atari use the DOS binary-load command.
 IR units and libraries remain machine-independent within the 6502 family.
 
 **Should:** retain the existing KERNAL services on VIC-20 where the ROM ABI is shared.
@@ -2134,8 +2136,8 @@ when compiled for Apple II or Atari, then a diagnostic identifies the service.
 
 References (format and ABI facts, independently implemented; no external source code copied):
 [VIC-20 memory map](https://www.retroisle.com/commodore/vic20/Technical/Firmware/VIC_MemoryMap.php),
-[Apple II binary format](https://8bitworkshop.com/docs/platforms/apple2/index.html),
+[Apple II binary format](https://stason.org/TULARC/pc/apple2/faq/06-021-What-are-the-formats-of-DOS-3-3-s-main-file-types.html),
 [Apple II monitor entry points](https://fileformats.org/code/program/apple2/machine-code/),
 [Mapping the Atari](https://www.atarimagazines.com/v8n5/MappingAtari.php),
-[Atari CIO](https://atari8.com/news/cio-iocb-explained),
+[Atari 400 Technical Reference Manual, PUT CHARACTERS](https://www.manualslib.com/manual/911301/Atari-400.html?page=28),
 [Atari binary load format](https://slackware.uk/~urchlay/repos/bw-atari8-tools/tree/xex.rst?id=3f7e4450e61fb9d62b3c12baa5ffb9b7c1e1604d).

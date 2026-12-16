@@ -271,8 +271,6 @@ floor under how many they accept - they are this section's to-do list.
   32/64-bit register file is the obvious next step for speed.
 
 ### Could
-- **Other 6502 machines** - VIC-20, Apple II, Atari 8-bit: the code is the same, only the load
-  address, the character output routine and the container differ.
 - **Other operating systems for x86-32/x64** - only `sys_write`, `sys_exit` and the container change.
 
 ## Won't (for now)
