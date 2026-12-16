@@ -29,7 +29,10 @@ public sealed record TupleExpr(SourcePosition Position, IReadOnlyList<Expression
 public sealed record CallOrIndexExpr(SourcePosition Position, string Name, TypeSuffix Suffix, IReadOnlyList<Expression> Arguments, IReadOnlyList<TypeName>? TypeArguments = null) : Expression(Position);
 
 /// <summary>UDT member access, e.g. <c>ctx.CurrentMode</c>; <see cref="Target"/> is a name, index or another member access.</summary>
-public sealed record MemberExpr(SourcePosition Position, Expression Target, string Member, TypeSuffix Suffix) : Expression(Position);
+public sealed record MemberExpr(SourcePosition Position, Expression Target, string Member, TypeSuffix Suffix) : Expression(Position) {
+  /// <summary>Expected carrier type of a tag access lowered from a union-pattern SELECT.</summary>
+  public string? PatternUnionName { get; init; }
+}
 
 /// <summary>
 /// Indexing of a non-name target, e.g. the array-field access <c>ctx.NamedTimers(i)</c>

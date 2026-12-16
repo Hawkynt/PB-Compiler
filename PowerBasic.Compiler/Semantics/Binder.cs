@@ -3872,6 +3872,11 @@ public sealed class Binder {
           return flatType;
 
         var targetType = this.BindExpression(m.Target, scope);
+        if (m.PatternUnionName is { } unionName &&
+            (targetType is not UdtType carrier || !string.Equals(carrier.Name, unionName, StringComparison.OrdinalIgnoreCase))) {
+          this.Error(m.Position, $"union-pattern SELECT CASE requires a subject of type {unionName}");
+          return PbType.Integer;
+        }
         if (targetType is not UdtType udt) {
           this.Error(m.Position, "member access on non-TYPE value");
           return PbType.Integer;
