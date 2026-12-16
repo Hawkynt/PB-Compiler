@@ -193,6 +193,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     asm.EnableSchedule = standalone && this.OptimizeSpeed;
     if (asm.EnableSchedule)
       asm.ScheduleCost = this.Cost;
+    asm.EncodingCost = standalone && (this.OptimizeSpeed || this.OptimizeSize) ? this.Cost : null;
     asm.EnablePeephole = standalone && !asm.EnableSchedule;
     // jump threading composes with either pass: a pure fixup rewrite over the final stream,
     // collapsing ITERATE -> loop-end -> loop-head and GOTO -> GOTO cascades to one hop
