@@ -69,8 +69,7 @@ public sealed partial class IrLowering {
       throw new IrLoweringException("PRINT USING of a non-numeric, non-string value");
 
     var number = this.Coerce(this.LowerExpr(value), type, PbType.Ext);
-    var scaled = this._b.Call(IrType.I32, this.UsingScaleRoutine(), number,
-      this._b.And(spec, new IrConstantInt(IrType.I32, 0x7F)));
+    var scaled = this.ScaleRuntimeUsingValue(number, this._b.And(spec, new IrConstantInt(IrType.I32, 0x7F)));
     this.EmitIo(file, "using", "field", IrType.Void, [IrType.I32, IrType.I32], scaled, spec);
   }
 
@@ -143,18 +142,26 @@ public sealed partial class IrLowering {
     return fn;
   }
 
-  private IrFunction UsingScaleRoutine() {
-    var fn = this.RuntimeFn("pbc.using.scale", IrType.I32, IrType.F80, IrType.I32);
-    if (!fn.IsDeclaration)
-      return fn;
-    var w = new IrWriter(fn, IrType.I32);
-    var value = w.Variable(IrType.F80, fn.Parameters[0]);
-    var remaining = w.Variable(IrType.I32, fn.Parameters[1]);
-    w.While(() => w.Cmp(IrCmpPred.Sgt, remaining.Get(), w.Ix(0)), () => {
-      value.Set(w.B.Binary(IrBinaryOp.FMul, value.Get(), w.Extended(10)));
-      remaining.Set(w.B.Sub(remaining.Get(), w.Ix(1)));
-    });
-    w.B.Ret(w.B.Cast(IrCastOp.FPToSIRound, value.Get(), IrType.I32));
-    return fn;
+  /// <summary>Scale in the caller: routed x86-16 procedures cannot pass an F80 by value.</summary>
+  private IrValue ScaleRuntimeUsingValue(IrValue number, IrValue decimals) {
+    var value = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.F80) { Name = "using.scaled" });
+    var remaining = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I32) { Name = "using.decimals" });
+    this._b.Store(number, value);
+    this._b.Store(decimals, remaining);
+
+    var test = this.NewBlock("using.scale.test");
+    var multiply = this.NewBlock("using.scale.multiply");
+    var done = this.NewBlock("using.scale.done");
+    this._b.Br(test);
+    this._b.Position(test);
+    var count = this._b.Load(IrType.I32, remaining);
+    this._b.CondBr(this._b.Cmp(IrCmpPred.Sgt, count, new IrConstantInt(IrType.I32, 0)), multiply, done);
+    this._b.Position(multiply);
+    this._b.Store(this._b.Binary(IrBinaryOp.FMul, this._b.Load(IrType.F80, value),
+      new IrConstantFloat(IrType.F80, 10)), value);
+    this._b.Store(this._b.Sub(count, new IrConstantInt(IrType.I32, 1)), remaining);
+    this._b.Br(test);
+    this._b.Position(done);
+    return this._b.Cast(IrCastOp.FPToSIRound, this._b.Load(IrType.F80, value), IrType.I32);
   }
 }
