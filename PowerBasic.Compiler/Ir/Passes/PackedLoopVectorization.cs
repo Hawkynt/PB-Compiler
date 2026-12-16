@@ -741,8 +741,10 @@ public static class PackedLoopVectorization {
     // unsigned bytes have an exact integral sum/difference in [-255, 510], so the rounding store (a
     // signed word followed by its low byte on x86) has precisely the packed operation's modular
     // result, including underflow.
-    if (value is IrCast { Op: IrCastOp.FPToUIRound, Type: { IsInteger: true, Signed: false, Bits: 8 },
-          Value: IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub, Type.IsIeeeFloat: true } floating } rounded
+    // Float demotion may compute that sum in SINGLE and widen it again; integers this small are exact
+    // in every IEEE format, so the widening casts change nothing.
+    if (value is IrCast { Op: IrCastOp.FPToUIRound, Type: { IsInteger: true, Signed: false, Bits: 8 } } rounded
+        && Widened(rounded.Value) is IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub, Type.IsIeeeFloat: true } floating
         && UnsignedByteFloatLoad(floating.Lhs) is { } floatLeft
         && UnsignedByteFloatLoad(floating.Rhs) is { } floatRight)
       return new(floatLeft, floatRight, rounded.Type,
@@ -758,6 +760,12 @@ public static class PackedLoopVectorization {
       return null;
     var maximum = forward == (compare.Pred is IrCmpPred.Sgt or IrCmpPred.Sge);
     return new(compare.Lhs, compare.Rhs, select.Type, maximum ? "rt_packed16_max" : "rt_packed16_min", true);
+  }
+
+  private static IrValue Widened(IrValue value) {
+    while (value is IrCast { Op: IrCastOp.FPExt, Type.IsIeeeFloat: true, Value.Type.IsIeeeFloat: true } widening)
+      value = widening.Value;
+    return value;
   }
 
   private static IrLoad? ByteLoad(IrValue value) => value switch {
