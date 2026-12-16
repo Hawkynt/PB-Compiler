@@ -450,19 +450,31 @@ public sealed record DefSegStmt(SourcePosition Position, Expression? Segment) : 
 /// OUT, WAIT, LOCATE, COLOR, SOUND, RANDOMIZE, SHELL, KILL, CHDIR, DELAY, REG, ...).
 /// Keyword is upper-case; omitted positional arguments are null.
 /// </summary>
-public sealed record CommandStmt(SourcePosition Position, string Keyword, IReadOnlyList<Expression?> Arguments) : Statement(Position);
+public sealed record CommandStmt(SourcePosition Position, string Keyword, IReadOnlyList<Expression?> Arguments) : Statement(Position) {
+  public bool IsGraphicsStep { get; init; }
+}
 
 /// <summary>Graphics LINE [(x1,y1)]-(x2,y2) [,[color][,B[F][,style]]].</summary>
-public sealed record LineStmt(SourcePosition Position, (Expression X, Expression Y)? From, (Expression X, Expression Y) To, Expression? Color, bool Box, bool Fill, Expression? Style) : Statement(Position);
+public sealed record LineStmt(SourcePosition Position, (Expression X, Expression Y)? From, (Expression X, Expression Y) To, Expression? Color, bool Box, bool Fill, Expression? Style) : Statement(Position) {
+  public bool IsFromStep { get; init; }
+  public bool IsToStep { get; init; }
+}
 
 /// <summary>Graphics CIRCLE (x,y), r [,color [,start [,end [,aspect]]]].</summary>
-public sealed record CircleStmt(SourcePosition Position, (Expression X, Expression Y) Center, Expression Radius, Expression? Color, Expression? Start, Expression? End, Expression? Aspect) : Statement(Position);
+public sealed record CircleStmt(SourcePosition Position, (Expression X, Expression Y) Center, Expression Radius, Expression? Color, Expression? Start, Expression? End, Expression? Aspect) : Statement(Position) {
+  public bool IsStep { get; init; }
+}
 
 /// <summary>Graphics PSET/PRESET (x,y) [,color].</summary>
-public sealed record PsetStmt(SourcePosition Position, bool IsPreset, (Expression X, Expression Y) Point, Expression? Color) : Statement(Position);
+public sealed record PsetStmt(SourcePosition Position, bool IsPreset, (Expression X, Expression Y) Point, Expression? Color) : Statement(Position) {
+  public bool IsStep { get; init; }
+}
 
 /// <summary>Graphics GET/PUT (x1,y1)-(x2,y2), array / PUT (x,y), array [,verb].</summary>
-public sealed record GetPutGraphicsStmt(SourcePosition Position, bool IsGet, (Expression X, Expression Y) From, (Expression X, Expression Y)? To, Expression Array, string? Verb) : Statement(Position);
+public sealed record GetPutGraphicsStmt(SourcePosition Position, bool IsGet, (Expression X, Expression Y) From, (Expression X, Expression Y)? To, Expression Array, string? Verb) : Statement(Position) {
+  public bool IsFromStep { get; init; }
+  public bool IsToStep { get; init; }
+}
 
 /// <summary>A metastatement kept for the driver ($CPU, $STACK, $COMPILE, $LINK, $ERROR, ...), arguments as raw tokens.</summary>
 public sealed record MetaStmt(SourcePosition Position, string Command, IReadOnlyList<Token> Arguments) : Statement(Position);

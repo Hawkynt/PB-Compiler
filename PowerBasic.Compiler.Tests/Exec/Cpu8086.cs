@@ -884,6 +884,14 @@ public sealed partial class Cpu8086 {
       }
       return;
     }
+    if (opcode <= 0x3D && (opcode & 7) == 5 && repeat == 0) { // ALU EAX,imm32
+      var operation = opcode >> 3;
+      var immediate = this.FetchWord() | ((uint)this.FetchWord() << 16);
+      var result = this.Alu32(operation, this.Reg32(_AX), immediate);
+      if (operation != 7)
+        this.SetReg32(_AX, result);
+      return;
+    }
     if (opcode is 0x81 or 0x83 && repeat == 0) {       // ALU r/m32,imm32/sign-extended imm8
       var (mode, operation, address) = this.ModRm();
       var immediate = opcode == 0x83
@@ -983,6 +991,29 @@ public sealed partial class Cpu8086 {
 
   private void StepDwordTwoByte() {
     var opcode = this.Fetch();
+    if (opcode is >= 0xC8 and <= 0xCF) { // BSWAP r32; flags are unchanged
+      var register = opcode - 0xC8;
+      this.SetReg32(register, System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(this.Reg32(register)));
+      return;
+    }
+    if (opcode == 0xC1) { // XADD r/m32, r32
+      var (exchangeMode, exchangeSource, address) = this.ModRm();
+      var exchangeDestination = this.GetRm32(exchangeMode, address);
+      var sum = this.Add32(exchangeDestination, this.Reg32(exchangeSource), false);
+      this.SetReg32(exchangeSource, exchangeDestination);
+      this.SetRm32(exchangeMode, address, sum);
+      return;
+    }
+    if (opcode == 0xB1) { // CMPXCHG r/m32, r32
+      var (exchangeMode, exchangeSource, address) = this.ModRm();
+      var exchangeDestination = this.GetRm32(exchangeMode, address);
+      this.Sub32(this.Reg32(_AX), exchangeDestination, false);
+      if (this._zf)
+        this.SetRm32(exchangeMode, address, this.Reg32(exchangeSource));
+      else
+        this.SetReg32(_AX, exchangeDestination);
+      return;
+    }
     if (opcode is not (0xA4 or 0xAC))
       throw new Cpu8086Exception($"unimplemented opcode 66 0F {opcode:X2}");
 
@@ -1545,6 +1576,46 @@ public sealed partial class Cpu8086 {
   private void TwoByte() {
     var opcode = this.Fetch();
     switch (opcode) {
+      case 0xC0: { // XADD r/m8, r8
+        var (mode, source, address) = this.ModRm();
+        var destination = this.GetRm8(mode, address);
+        var value = this.Reg8(source);
+        var sum = this.Add8(destination, value, false);
+        this._af = ((destination ^ value ^ sum) & 0x10) != 0;
+        this.SetReg8(source, destination);
+        this.SetRm8(mode, address, sum);
+        return;
+      }
+      case 0xC1: { // XADD r/m16, r16
+        var (mode, source, address) = this.ModRm();
+        var destination = this.GetRm16(mode, address);
+        var sum = this.Add16(destination, this._r[source], false);
+        this._r[source] = destination;
+        this.SetRm16(mode, address, sum);
+        return;
+      }
+      case 0xB0: { // CMPXCHG r/m8, r8
+        var (mode, source, address) = this.ModRm();
+        var destination = this.GetRm8(mode, address);
+        var accumulator = this.Reg8(0);
+        var difference = this.Sub8(accumulator, destination, false);
+        this._af = ((accumulator ^ destination ^ difference) & 0x10) != 0;
+        if (this._zf)
+          this.SetRm8(mode, address, this.Reg8(source));
+        else
+          this.SetReg8(0, destination);
+        return;
+      }
+      case 0xB1: { // CMPXCHG r/m16, r16
+        var (mode, source, address) = this.ModRm();
+        var destination = this.GetRm16(mode, address);
+        this.Sub16(this._r[_AX], destination, false);
+        if (this._zf)
+          this.SetRm16(mode, address, this._r[source]);
+        else
+          this._r[_AX] = destination;
+        return;
+      }
       case >= 0x80 and <= 0x8F: {                       // Jcc rel16
         var delta = (short)this.FetchWord();
         if (this.Condition(opcode - 0x80))
