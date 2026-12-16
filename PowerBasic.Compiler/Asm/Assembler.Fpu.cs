@@ -72,6 +72,27 @@ public sealed partial class Assembler {
   public void Fxch(St other) => this.FpuStack(0xD9, 0xC8, other);
   public void Ffree(St target) => this.FpuStack(0xDD, 0xC0, target);
 
+  /// <summary>P6 conditional move to ST(0) from ST(i), using the integer condition flags.</summary>
+  public void Fcmovcc(Condition condition, St source) {
+    var (opcode, modRm) = condition switch {
+      Condition.Below => (0xDA, 0xC0),
+      Condition.Equal => (0xDA, 0xC8),
+      Condition.BelowOrEqual => (0xDA, 0xD0),
+      Condition.Parity => (0xDA, 0xD8),
+      Condition.AboveOrEqual => (0xDB, 0xC0),
+      Condition.NotEqual => (0xDB, 0xC8),
+      Condition.Above => (0xDB, 0xD0),
+      Condition.NotParity => (0xDB, 0xD8),
+      _ => throw new ArgumentOutOfRangeException(nameof(condition)),
+    };
+    if (this.X87Sink is not null)
+      throw new NotSupportedException("FCMOV requires hardware x87.");
+    var start = this.Position;
+    this.EmitByte((byte)opcode);
+    this.EmitByte((byte)(modRm + source.Index));
+    this.RecordSchedReg(start, _FPUSTACK, _FPUSTACK, readsFlags: true, writesFlags: false);
+  }
+
   #endregion
 
   #region arithmetic

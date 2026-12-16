@@ -203,7 +203,7 @@ public sealed class MInstr(MOpcode opcode, IReadOnlyList<MOperand> operands, MIn
   public IReadOnlyList<MOperand> Operands { get; } = operands;
   public MInstrEffect Effect { get; } = effect;
 
-  /// <summary>The flag condition for Jcc, Cmovcc or SetccMask; null for unconditional instructions.</summary>
+  /// <summary>The flag condition for Jcc, Cmovcc, Fcmovcc or SetccMask; null for unconditional instructions.</summary>
   public Condition? Condition { get; } = condition;
 
   /// <summary>Physical registers this instruction destroys (a CALL's caller-saved set); a value live across it must avoid them.</summary>
@@ -234,6 +234,8 @@ public enum MOpcode {
   Mov, Xchg, Lea,
   /// <summary>686+ conditional two-address move, reading the flags and the old destination.</summary>
   Cmovcc,
+  /// <summary>P6 x87 conditional move into ST(0) from ST(1).</summary>
+  Fcmovcc,
   /// <summary>386+ SETcc AL / NEG AL / CBW, producing the full-word mask in AX.</summary>
   SetccMask,
   Movzx, Movsx,
@@ -376,7 +378,7 @@ public static class MOpcodes {
     or MOpcode.Fcompp or MOpcode.FstswAx
     or MOpcode.Fsqrt or MOpcode.Fabs or MOpcode.Fchs
     or MOpcode.Fsin or MOpcode.Fcos or MOpcode.Fptan or MOpcode.Fpatan or MOpcode.Fyl2x
-    or MOpcode.Fxch or MOpcode.FstpSt0 or MOpcode.FldSt
+    or MOpcode.Fxch or MOpcode.FstpSt0 or MOpcode.FldSt or MOpcode.Fcmovcc
     or MOpcode.Fld1 or MOpcode.Fldln2 or MOpcode.Fldlg2 or MOpcode.Fldl2e or MOpcode.Fldl2t;
 }
 

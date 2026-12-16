@@ -2939,6 +2939,11 @@ public sealed partial class InstructionSelector {
     var (whenTrue, whenFalse) = this.HasSwappedArms(sel)
       ? (sel.IfFalse, sel.IfTrue)
       : (sel.IfTrue, sel.IfFalse);
+    if (wide && this._flagSelects.TryGetValue(sel, out var wideCompare)) {
+      if (!this.TryMinMaxDword(whenTrue, out var left) || !this.TryMinMaxDword(whenFalse, out var right))
+        return false;
+      return this.SelectBranchlessMinMax(sel, wideCompare, left, right);
+    }
     MOperand ifTrue, ifFalse, ifTrueHi = null!, ifFalseHi = null!;
     if (wide) {
       if (!this.TryOperandPair(whenTrue, out ifTrue, out ifTrueHi)
@@ -3012,6 +3017,8 @@ public sealed partial class InstructionSelector {
   /// materializing the comparison's truth value separately.
   /// </summary>
   private bool SelectFlagSelect(IrSelect sel, IrCmp compare, MOperand ifTrue, MOperand ifFalse) {
+    if (this.CanSelectBranchlessMinMax(sel, compare))
+      return this.SelectBranchlessMinMax(sel, compare, ifTrue, ifFalse);
     if (this.EmitCompareForFlags(compare, this.PredicateOf(compare)) is not { } cc)
       return false;
     var dest = this.FreshVreg(sel.Type);
@@ -3067,6 +3074,18 @@ public sealed partial class InstructionSelector {
       : (sel.IfTrue, sel.IfFalse);
     if (!this.TryFloatOperand(whenTrue, out var ifTrue) || !this.TryFloatOperand(whenFalse, out var ifFalse))
       return false;
+    if (this._flagSelects.TryGetValue(sel, out var compare)) {
+      if (this.EmitFloatCompareFlags(compare) is not { } cc)
+        return false;
+      // Preserve the predicate and operand order, including ties and the existing unordered behavior.
+      this.EmitX87(MOpcode.Fld, ifTrue, reads: true);
+      this.EmitX87(MOpcode.Fld, ifFalse, reads: true);
+      this._current.Instructions.Add(new MInstr(MOpcode.Fcmovcc, [],
+        new MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, WritesMemory: false), cc));
+      this.EmitX87(MOpcode.Fstp, this.FloatCell(sel), reads: false);
+      this._current.Instructions.Add(new MInstr(MOpcode.FstpSt0, [], MInstrEffect.None));
+      return true;
+    }
     if (!this.TryOperand(sel.Condition, out var cond))
       return false;
     if (cond is not MOperand.Register) {

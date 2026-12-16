@@ -457,7 +457,11 @@ public sealed class MachineEmitter {
     switch (instr.Opcode) {
       case MOpcode.Mov: this.Emit2(ops[0], ops[1], asm.Mov, asm.Mov, asm.Mov, asm.Mov, asm.Mov); break;
       case MOpcode.Cmovcc:
-        asm.Cmovcc(instr.Condition!.Value, this.Reg(ops[0]), this.Reg(ops[1]));
+        switch (this.ToSource(ops[1])) {
+          case Reg register: asm.Cmovcc(instr.Condition!.Value, this.Reg(ops[0]), register); break;
+          case Mem memory: asm.Cmovcc(instr.Condition!.Value, this.Reg(ops[0]), memory); break;
+          default: throw new BackendInvariantException("MachineEmitter.EmitInstruction", "CMOV requires r/m source");
+        }
         break;
       case MOpcode.SetccMask:
         asm.Setcc(instr.Condition!.Value, Asm.Reg.AL);
@@ -637,6 +641,7 @@ public sealed class MachineEmitter {
       case MOpcode.Fyl2x: asm.Fyl2x(); break;
       case MOpcode.Fxch: asm.Fxch(); break;
       case MOpcode.FstpSt0: asm.Fstp(St.St0); break;
+      case MOpcode.Fcmovcc: asm.Fcmovcc(instr.Condition!.Value, St.St1); break;
       case MOpcode.Fld1: asm.Fld1(); break;
       case MOpcode.Fldln2: asm.Fldln2(); break;
       case MOpcode.Fldlg2: asm.Fldlg2(); break;
