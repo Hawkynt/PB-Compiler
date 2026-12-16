@@ -146,6 +146,11 @@ public static partial class PortableRuntime {
         w.B.Ret();
       },
       "rt_str_len_borrow" => w => w.B.Ret(w.FromIndex(this.Length(w, w.Function.Parameters[0]), w.Function.ReturnType)),
+      "rt_str_char_at_borrow" => w => {
+        var handle = w.Function.Parameters[0];
+        var index = w.ToIndex(w.Function.Parameters[1]);
+        w.B.Ret(w.B.ZExt(w.ByteAt(Bytes(w, handle), index), IrType.I16));
+      },
       "rt_str_len" => w => this.ReturnConsuming(w, this.Length(w, w.Function.Parameters[0]), w.Function.Parameters[0]),
       "rt_print_strvar" => w => {
         var handle = w.Function.Parameters[0];

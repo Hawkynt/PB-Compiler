@@ -2920,11 +2920,8 @@ public sealed partial class IrLowering {
   /// </para>
   ///
   /// <para>
-  /// What DOES not lower: a format that is not a literal (there is nothing to read at compile time,
-  /// and the direct emitter refuses it too), and more values than the format has fields. A value
-  /// left without a field would have to print somewhere, and dropping it silently is the one answer
-  /// worse than declining. Trailing FIELDS with no value are not an error on either path - the
-  /// literal text after the last filled field prints, and the format is not recycled.
+  /// Literal masks with sufficient fields retain the specialized path; runtime masks and literal
+  /// masks that need cycling use the cursor-based scanner. Unused fields are not printed.
   /// </para>
   ///
   /// <para>
@@ -2943,9 +2940,12 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private void LowerPrintUsing(PrintStmt p, IrValue? file) {
-    if (p.UsingFormat is not StringLiteralExpr literal)
-      throw new IrLoweringException("non-literal PRINT USING format");
-    this.EmitUsingBody(file, literal.Value, p.Items.Where(i => i.Value is not null).Select(i => i.Value!));
+    var values = p.Items.Where(i => i.Value is not null).Select(i => i.Value!).ToArray();
+    if (p.UsingFormat is StringLiteralExpr literal
+        && Runtime.UsingFormat.Parse(literal.Value).Count(s => s.Field is not null) >= values.Length)
+      this.EmitUsingBody(file, literal.Value, values);
+    else
+      this.LowerRuntimePrintUsing(p.UsingFormat!, file, values);
 
     if (p.Items.Count == 0 || p.Items[^1].Separator == PrintSeparator.Newline)
       this.EmitIo(file, "print", "nl", IrType.Void, []);
