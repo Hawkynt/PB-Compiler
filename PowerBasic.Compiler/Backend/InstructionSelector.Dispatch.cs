@@ -40,8 +40,9 @@ namespace PowerBasic.Compiler.Backend;
 ///
 /// <para>
 /// A sparse 32-bit subject may use a hash when every key fits a signed word and the high word is
-/// checked before hashing. Otherwise it retains the high/low compare chain. Dense LONG sets also
-/// have a table path because subtracting the minimum reduces the window to a guarded word index.
+/// checked before hashing. Otherwise sparse wide subjects use signed high-word and unsigned low-word
+/// decisions; dense leaves subtract their minimum at full width before indexing. A table never
+/// truncates the subject.
 /// </para>
 /// </summary>
 public sealed partial class InstructionSelector {
@@ -105,6 +106,7 @@ public sealed partial class InstructionSelector {
     var selected = sw.Condition.Type.Bits == 32
       ? this.TryWideHashDispatch(sw.Condition, arms, span, fallback)
         || this.TryWideTableDispatch(sw.Condition, arms, min, max, span, fallback)
+        || this.TryWideTreeDispatch(sw.Condition, arms, fallback)
       : this.TryOperand(sw.Condition, out var operand) && operand is MOperand.Register subject && (
       this.TryRangeDispatch(subject, arms, targets, min, span, fallback)
       || this.TryMaskDispatch(subject, arms, targets, min, max, fallback)
@@ -215,6 +217,7 @@ public sealed partial class InstructionSelector {
     this.EmitDispatchSubject(subject, min, _tableRegisters);
     this.EmitDispatchCompare(span, _tableRegisters);
     this.EmitDispatchBranch(Condition.AboveOrEqual, fallback, _tableRegisters);
+    this.ContinueDispatch("table.index", _tableRegisters);
     this.EmitIndexedJump(this.BuildDispatchTable(arms, min, max, span, fallback), fallback, _tableRegisters);
     return true;
   }
@@ -229,6 +232,12 @@ public sealed partial class InstructionSelector {
     if (!IsDenseTable(arms, span) || !this.TryOperandPair(condition, out var low, out var high))
       return false;
 
+    this.EmitWideTableDispatch(low, high, arms, min, max, span, fallback);
+    return true;
+  }
+
+  private void EmitWideTableDispatch(MOperand low, MOperand high, List<(long Value, string Target)> arms,
+      long min, long max, long span, string fallback) {
     var ax = Pinned(Reg.AX);
     var dx = Pinned(Reg.DX);
     this.EmitPinned(MOpcode.Mov, [ax, low], DispatchMovEffect(low), _wideTableRegisters);
@@ -250,8 +259,8 @@ public sealed partial class InstructionSelector {
 
     this.EmitDispatchCompare(span, _wideTableRegisters);
     this.EmitDispatchBranch(Condition.AboveOrEqual, fallback, _wideTableRegisters);
+    this.ContinueDispatch("table.index", _wideTableRegisters);
     this.EmitIndexedJump(this.BuildDispatchTable(arms, min, max, span, fallback), fallback, _wideTableRegisters);
-    return true;
   }
 
   private static bool IsDenseTable(List<(long Value, string Target)> arms, long span)
@@ -367,6 +376,11 @@ public sealed partial class InstructionSelector {
 
     var root = this._current;
     var points = arms.OrderBy(arm => arm.Value).ToList();
+    var leaves = this.FindDispatchClusters(points);
+    if (leaves.Count < points.Count) {
+      this.EmitClusterTree(subject, null, leaves, fallback);
+      return true;
+    }
 
     MBlock NewNode() {
       var node = new MBlock($"{root.Label}.tree{this._splitCount++}");
@@ -418,6 +432,123 @@ public sealed partial class InstructionSelector {
     Build(root, 0, points.Count - 1);
     this._current = root;
     return true;
+  }
+
+  /// <summary>
+  /// A table must strictly beat the tree's estimated compare cost, not merely have a dense span.
+  /// The 186 uses the conservative baseline gate; the other tiers follow O0098's cost table.
+  /// </summary>
+  private int MinimumClusterCases => this._target.CpuLevel is >= 286 and < 586 ? 9 : 17;
+
+  private List<List<(long Value, string Target)>> FindDispatchClusters(List<(long Value, string Target)> points) {
+    var leaves = new List<List<(long Value, string Target)>>();
+    var minimum = this.MinimumClusterCases;
+    for (var start = 0; start < points.Count;) {
+      var end = start + 1;
+      for (var next = start + 1; next < points.Count; ++next) {
+        var span = points[next].Value - points[start].Value + 1;
+        if (span > _MAX_TABLE_SPAN)
+          break;
+        var count = next - start + 1;
+        if (count >= minimum && span <= _TABLE_DENSITY * (long)count)
+          end = next + 1;
+      }
+      leaves.Add(points.GetRange(start, end - start));
+      start = end;
+    }
+    return leaves;
+  }
+
+  private bool TryWideTreeDispatch(IrValue condition, List<(long Value, string Target)> arms, string fallback) {
+    if (!this._target.OptimizeSpeed || arms.Count < _MIN_TREE_CASES
+        || !this.TryOperandPair(condition, out var low, out var high)
+        || low is not MOperand.Register lowRegister || high is not MOperand.Register highRegister)
+      return false;
+
+    var leaves = this.FindDispatchClusters(arms.OrderBy(arm => arm.Value).ToList());
+    this.EmitClusterTree(lowRegister, highRegister, leaves, fallback);
+    return true;
+  }
+
+  /// <summary>
+  /// Split ordered, non-overlapping leaves at their median. A table leaf owns its entire window,
+  /// including holes; only at a terminal leaf may the subject be normalized or overwritten.
+  /// </summary>
+  private void EmitClusterTree(MOperand.Register low, MOperand.Register? high,
+      List<List<(long Value, string Target)>> leaves, string fallback) {
+    var root = this._current;
+    Build(root, 0, leaves.Count);
+    this._current = root;
+
+    void Build(MBlock node, int start, int end) {
+      this._current = node;
+      if (end - start == 1) {
+        this.EmitClusterLeaf(low, high, leaves[start], fallback);
+        return;
+      }
+
+      var middle = start + (end - start) / 2;
+      var left = this.NewClusterBlock(root, "left");
+      var right = this.NewClusterBlock(root, "right");
+      var boundary = leaves[middle][0].Value;
+      if (high is { } highWord) {
+        // Equal high words need a second, unsigned comparison; the signed high word orders the
+        // complete dword bit patterns even when the low word would compare the other way.
+        var equalHigh = this.NewClusterBlock(root, "low");
+        this.EmitCompare(highWord, WordImmediate(unchecked((ushort)(boundary >> 16))));
+        this.EmitClusterBranch(Condition.Less, left.Label);
+        this.EmitClusterBranch(Condition.Greater, right.Label);
+        this.EmitJump(equalHigh.Label);
+        AddSuccessor(this._current, equalHigh.Label);
+        this._current = equalHigh;
+      }
+
+      this.EmitCompare(low, WordImmediate(unchecked((ushort)boundary)));
+      this.EmitClusterBranch(high is null ? Condition.Less : Condition.Below, left.Label);
+      this.EmitJump(right.Label);
+      AddSuccessor(this._current, right.Label);
+      Build(left, start, middle);
+      Build(right, middle, end);
+    }
+  }
+
+  private MBlock NewClusterBlock(MBlock root, string suffix) {
+    var block = new MBlock($"{root.Label}.cluster.{suffix}{this._splitCount++}");
+    this._function.Blocks.Add(block);
+    return block;
+  }
+
+  private void EmitClusterBranch(Condition condition, string target) {
+    this.EmitBranch(condition, target);
+    AddSuccessor(this._current, target);
+  }
+
+  private void EmitClusterLeaf(MOperand.Register low, MOperand.Register? high,
+      List<(long Value, string Target)> leaf, string fallback) {
+    var (min, target) = leaf[0];
+    if (leaf.Count > 1) {
+      var max = leaf[^1].Value;
+      var span = max - min + 1;
+      if (high is { } highWord)
+        this.EmitWideTableDispatch(low, highWord, leaf, min, max, span, fallback);
+      else
+        this.TryTableDispatch(low, leaf, min, max, span, fallback);
+      return;
+    }
+
+    if (high is { } upper) {
+      var check = this.NewClusterBlock(this._current, "point");
+      this.EmitCompare(upper, WordImmediate(unchecked((ushort)(min >> 16))));
+      this.EmitClusterBranch(Condition.NotEqual, fallback);
+      this.EmitJump(check.Label);
+      AddSuccessor(this._current, check.Label);
+      this._current = check;
+    }
+
+    this.EmitCompare(low, WordImmediate(unchecked((ushort)min)));
+    this.EmitClusterBranch(Condition.Equal, target);
+    this.EmitJump(fallback);
+    AddSuccessor(this._current, fallback);
   }
 
   // ---- the pieces every shape is built from --------------------------------
