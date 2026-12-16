@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — IR-routed frame-free procedures, including register-resident stack parameters |
+| **Status** | ✅ Implemented — routed x86-16 frame-free procedures, including register arguments |
 | **Stage** | IR middle-end analysis + routed x86 emitter |
+| **Source** | `Ir/Passes/FrameElision.cs`, `Backend/MachineEmitter.cs`, `Backend/X86CallAbi.cs` |
+| **Tests** | `Ir/FrameElisionTests.cs`, `Backend/LeafFrameEmissionTests.cs`, `Backend/BackendRegisterConventionRoutingTests.cs` |
 | **Related** | [O0019](O0019-zero-elision.md), [O0021](O0021-register-parameters.md), [O0006](O0006-inlining.md), [O0170](O0170-leaf-register-save-elision.md) |
 
 ## The idea
@@ -100,13 +102,35 @@ that survived/spilled as `ParamCell` needs BP for the whole function.
 Unchanged — this is an ABI/prologue decision after the middle end has removed
 storage that has no observable identity.
 
-## Remaining work
+## Register conventions and acceptance criteria
 
-- Routed register-parameter ABI support can remove even the transient BP staging
-  window for parameters already delivered in registers.
-- Direct-emitter support; its O0021 register parameters are currently spilled
-  into BP-relative homes on entry, so removing BP there needs a separate
-  register-lifetime change rather than deleting four instructions.
-- [O0170](O0170-leaf-register-save-elision.md) additionally handles an optimized
-  leaf whose final allocated instructions no longer need the IR's fixed frame.
-  SI and DI are already caller-saved in the production DOS ABI.
+The ABI layout already records the push order of incoming argument registers.
+A register argument's negative home offset plus its word displacement identifies
+the original register: home offsets -2, -4, ... correspond to the first, second,
+... push. A LONG's high word precedes its low word in that order. The emitter
+must use this mapping for parallel entry moves, rather than assuming one register
+per parameter.
+
+- **Must:** Given an optimized frame-free function with word-sized allocated
+  incoming register values (including both halves of a WATCALL LONG), when
+  emitted, then it performs parallel entry moves without saving BP or creating
+  argument homes. A register permutation must not destroy an unread argument.
+- **Must:** Given mixed register and stack arguments, when only entry loads need
+  BP, then BP is restored before the body, and stack cleanup is unchanged.
+- **Must:** Given a surviving parameter cell, local slot, spill, inline assembly,
+  or an incoming register pair requiring a whole dword load, then the ordinary
+  frame path remains available. A native dword load cannot read a pair as a
+  single physical register.
+- **Must:** Given optimization disabled, then the persistent frame remains.
+  Observable output must match in both optimizer modes and across dialects.
+- **Should:** Reuse the existing ABI layout and parallel move sequencer.
+- **Could:** Avoid the native-dword bridge in a later target-specific optimization.
+- **Won't:** Revive the retired direct emitter (see
+  [direct emitter retirement](../DIRECT-EMITTER-RETIREMENT.md)) or change the ABI.
+  [O0170](O0170-leaf-register-save-elision.md) additionally elides the BP save for an
+  optimized leaf whose final allocated instructions no longer need the IR's fixed
+  frame; SI and DI are already caller-saved in the production DOS ABI.
+
+Reference: [Open Watcom C/C++ User's Guide, 16-bit register-based calling
+conventions](https://open-watcom.github.io/open-watcom-v2-wikidocs/cguide.html).
+The implementation uses the repository's existing ABI model, not external code.
