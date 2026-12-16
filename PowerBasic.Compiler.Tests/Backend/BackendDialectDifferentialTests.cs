@@ -63,6 +63,27 @@ public sealed class BackendDialectDifferentialTests {
     });
   }
 
+  [TestCase("80586")]
+  [TestCase("80686")]
+  public void Run_GivenSuperscalarSpeedTarget_ThenBothOptimizationModesProduceIdenticalOutput(string cpu) {
+    var source = $"$CPU {cpu}\n$OPTIMIZE SPEED\n" + _portableProgram;
+    var baseline = new CodeGenerator(Bind(Dialect.Pb36, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(Dialect.Pb36, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty, "baseline: " + string.Join("; ", baseline.Errors));
+    Assert.That(optimized.Errors, Is.Empty, "optimized: " + string.Join("; ", optimized.Errors));
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("42"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
   [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenFixedArray_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
     const string source = """

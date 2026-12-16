@@ -200,5 +200,7 @@ differential oracle; the pure queries added here cannot change output by themsel
 
 - Extend the encoding candidate table to additional instruction families beyond O0244's
   live cases ([O0244](O0244-microop-selection.md)) and add exact decode-boundary scheduling ([O0245](O0245-decode-width-scheduling.md)).
+  O0245 already consumes `DecodeWidth` under SPEED: two slots for Pentium, three for P6,
+  with conservative instruction-shape classification and a strict estimated-group improvement gate.
 - A cycle-estimate battery to regression-test the numbers —
   [O0177](O0177-cycle-estimate-battery.md).

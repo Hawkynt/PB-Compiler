@@ -54,7 +54,12 @@ public static class InlineAsmScheduler {
   /// so applying it never changes semantics. Shared by the inline-asm scheduler and the assembler-level
   /// post-codegen scheduler (which sees the fully unrolled / inlined / const-folded instruction stream).
   /// </summary>
-  public static int[]? ScheduleByDependency(int count, System.Func<int, int, bool> conflicts, System.Func<int, bool> touchesMemory) {
+  public static int[]? ScheduleByDependency(int count, System.Func<int, int, bool> conflicts,
+      System.Func<int, bool> touchesMemory)
+    => ScheduleByDependency(count, conflicts, touchesMemory, null, null);
+
+  internal static int[]? ScheduleByDependency(int count, Func<int, int, bool> conflicts,
+      Func<int, bool> touchesMemory, Func<int, int>? placementPriority, Action<int>? placed) {
     if (count < 3)
       return null;
 
@@ -79,13 +84,20 @@ public static class InlineAsmScheduler {
     var lastTouchedMemory = true;   // prefer issuing memory (loads) first to hide their latency, then ALU
     while (ready.Count > 0) {
       var pick = -1;
-      foreach (var c in ready)
-        if (pick < 0
-            || (touchesMemory(c) == lastTouchedMemory && touchesMemory(pick) != lastTouchedMemory)
-            || (touchesMemory(c) == touchesMemory(pick) && c < pick))
+      var bestPriority = int.MinValue;
+      foreach (var c in ready) {
+        var priority = placementPriority?.Invoke(c) ?? 0;
+        if (pick < 0 || priority > bestPriority
+            || (priority == bestPriority
+                && ((touchesMemory(c) == lastTouchedMemory && touchesMemory(pick) != lastTouchedMemory)
+                    || (touchesMemory(c) == touchesMemory(pick) && c < pick)))) {
           pick = c;
+          bestPriority = priority;
+        }
+      }
       ready.Remove(pick);
       order.Add(pick);
+      placed?.Invoke(pick);
       lastTouchedMemory = touchesMemory(pick);
       foreach (var k in after[pick])
         if (--indeg[k] == 0)
