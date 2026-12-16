@@ -13,7 +13,7 @@ public enum IrAliasResult {
 }
 
 /// <summary>
-/// Basic, target-independent alias analysis for ordinary IR loads and stores.
+/// Target-independent, width-aware and source-type-aware alias analysis for IR loads and stores.
 ///
 /// <para>
 /// A memory access is not just a pointer: its byte width is part of the question. Two two-byte
@@ -53,6 +53,7 @@ public static class IrAliasAnalysis {
     var second = Decompose(secondPointer, identities);
     if (!ReferenceEquals(first.Root, second.Root))
       return first.IsUniqueObject && second.IsUniqueObject
+        || AreDisjointElementTypes(firstPointer, firstAccessType, secondPointer, secondAccessType)
         ? IrAliasResult.NoAlias
         : IrAliasResult.MayAlias;
 
@@ -122,6 +123,20 @@ public static class IrAliasAnalysis {
       return null;
     }
   }
+
+  // Opaque IR access types are not a language-level alias promise. Require both independently
+  // established source facts, and never let this layer override a common root or known overlap.
+  private static bool AreDisjointElementTypes(
+      IrValue first, IrType firstType, IrValue second, IrType secondType)
+    => HasCheckedElementType(first, firstType)
+       && HasCheckedElementType(second, secondType)
+       && !firstType.SameStorage(secondType);
+
+  private static bool HasCheckedElementType(IrValue pointer, IrType accessType)
+    => pointer is IrGep { CheckedArrayElementType: { } declared, BasePtr: not IrFarPtr }
+       && declared.SameStorage(accessType)
+       && (accessType.IsInteger && accessType.Bits is 16 or 32 or 64
+           || accessType.IsFloat && accessType.Bits is 32 or 64 or 80);
 
   private static Address Decompose(IrValue pointer, IrPointerIdentityAnalysis? identities) {
     if (identities?.TryResolve(pointer) is { } identity)
