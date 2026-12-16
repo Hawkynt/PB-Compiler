@@ -84,6 +84,7 @@ public sealed partial class Cpu8086 {
 
   /// <summary>The BIOS tick counter INT 1Ah answers with, advanced one tick per read.</summary>
   private uint _ticks;
+  private readonly Queue<ushort> _keys = new();
 
   private const int _AX = 0, _CX = 1, _DX = 2, _BX = 3, _SP = 4, _BP = 5, _SI = 6, _DI = 7;
 
@@ -204,8 +205,12 @@ public sealed partial class Cpu8086 {
   /// </para>
   /// </summary>
   public static Cpu8086 Run(byte[] exe, IReadOnlyDictionary<string, byte[]> disk,
-      out Cpu8086Exception? fault, int maxSteps = 20_000_000, bool exactFloatingPoint = false) {
+      out Cpu8086Exception? fault, int maxSteps = 20_000_000, bool exactFloatingPoint = false,
+      IEnumerable<ushort>? keys = null) {
     var cpu = new Cpu8086(exactFloatingPoint);
+    if (keys is not null)
+      foreach (var key in keys)
+        cpu._keys.Enqueue(key);
     foreach (var (name, bytes) in disk)
       cpu._byName[name] = new MemoryFile { Name = name, Bytes = [.. bytes] };
     cpu.Load(exe);
@@ -1906,12 +1911,16 @@ public sealed partial class Cpu8086 {
         this._r[_DX] = (ushort)this._ticks;
         this.SetReg8(0, 0);                                    // AL = 0: midnight has not passed
         return;
-      // The KEYBOARD, with nothing in it. INKEY$ asks AH=01 whether a key is waiting and reads it with
-      // AH=00 when one is; answering "empty" is the only honest thing a non-interactive run can say,
-      // and it is what makes INKEY$ observable rather than a hang. The zero flag is the answer.
+      // BIOS keyboard buffer: a test can provide scan/character words; a peek does not consume.
       case 0x16:
         if (this.Reg8(4) is 0x01 or 0x11) {
-          this._zf = true;                                     // no keystroke available
+          this._zf = !this._keys.TryPeek(out var peek);
+          if (!this._zf)
+            this._r[_AX] = peek;
+          return;
+        }
+        if (this.Reg8(4) is 0x00 or 0x10 && this._keys.TryDequeue(out var key)) {
+          this._r[_AX] = key;
           return;
         }
         throw new Cpu8086Exception(
