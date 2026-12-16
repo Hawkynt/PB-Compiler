@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.CodeGen;
 
 namespace PowerBasic.Compiler.Tests.Semantics;
 
@@ -10,10 +11,13 @@ public sealed class LazySequenceTests {
   private const string _SOURCE = """
     DIM SHARED pulls AS INTEGER
     DIM SHARED maps AS INTEGER
+    FUNCTION NextNumber() AS INTEGER
+      pulls = pulls + 1
+      NextNumber = pulls
+    END FUNCTION
     FUNCTION Numbers() AS INTEGER
       DO
-        pulls = pulls + 1
-        YIELD pulls
+        YIELD NextNumber()
       LOOP
     END FUNCTION
     FUNCTION Twice(BYVAL n AS INTEGER) AS INTEGER
