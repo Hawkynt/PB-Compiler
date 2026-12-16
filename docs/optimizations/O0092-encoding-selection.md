@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (flag-safe zero idioms and early-target INC/DEC selection are wired; general per-target encoding competition remains) |
-| **Stage** | Emitter / assembler |
+| **Status** | ✅ Implemented (target-cost-driven encoding competition; per-family extensions tracked separately) |
+| **Stage** | Register allocation / emitter / assembler |
+| **Source** | `CodeGen/TargetCost.cs`, `Backend/LinearScanAllocator.cs`, `Asm/Assembler.EncodingSelect.cs`, `Asm/Assembler.Instructions.cs` |
+| **Verified by** | `O0092EncodingCompetitionTests`, existing assembler and allocator regressions; full dialect oracle gate required |
 | **Related** | [O0035](O0035-jump-relaxation.md), [O0038](O0038-instruction-scheduling.md), [O0174](O0174-target-cost-models.md) |
 | **Split into** | [O0244](O0244-microop-selection.md), [O0245](O0245-decode-width-scheduling.md), [O0246](O0246-move-elimination-aware.md) |
 
@@ -35,8 +37,11 @@ Every emitted instruction — this is a selection policy, not a pattern.
 
 ## Now
 
-`Assembler.EncodingSelect.cs` performs two shrink-only choices immediately before
-the `$OPTIMIZE SPEED` instruction scheduler consumes its def/use records.
+The standalone optimized pipeline shares `TargetCost` between register allocation
+and the assembler. SIZE and prefetch-bound SPEED prefer byte savings; later SPEED
+compares estimated decode pressure, micro-ops, then bytes. Balanced retains the
+incumbent. The late assembler pass runs before final layout, including under SIZE;
+SPEED additionally schedules the updated records.
 
 ### Zero materialization
 
@@ -62,13 +67,13 @@ definition. A conditional branch, `ADC`/`SBB`, any other recorded flag read, an
 unrecorded gap (`CALL`, inline asm, etc.), or the end of the run before such a
 kill makes it decline.
 
-An unresolved `MOV AX, OFFSET label` is explicitly excluded. Its immediate bytes
+An unresolved `MOV AX, OFFSET label` or a segment relocation is explicitly excluded. Its immediate bytes
 are zero placeholders before fixup resolution and are **not** the numeric value
 zero; treating those bytes as a zero idiom would replace an address with zero.
 
 ### `ADD/SUB r,1` versus `INC/DEC`
 
-On the default pre-386 target, when CF is dead by the same forward proof:
+Under SIZE or prefetch-bound SPEED, when CF is dead by the same forward proof:
 
 ```asm
     add     ax, 1            ; 83 C0 01
@@ -89,25 +94,85 @@ kill either, because it preserves exactly the flag whose difference matters.
 The optimization is deliberately **not** applied for a selectable 386-or-later
 CPU floor under SPEED. On early byte/prefetch-bound machines the two-byte saving
 is the dominant win; later cores make flag dependencies and execution behavior
-part of the cost. The compiler already exposes the 8086-vs-386+ boundary to the
-assembler, so this pass uses that existing target fact rather than inventing a
-second microarchitecture model.
+part of the cost. The shared cost model retains this conservative SPEED preference rather than
+introducing another CPU threshold in the assembler.
 
 Every rewrite repairs the scheduler record (length, register/flag effects) and
 all shrinking goes through the common `RemoveBytes` machinery, so labels, fixups,
 relocations and later instruction positions remain synchronized.
 
-## Still planned
+### Competing forms and allocation
 
-The general O0092 policy is larger than these two choices:
+Numeric word ALU immediates use the sign-extended byte form when their bit
+pattern permits it and the form wins the cost comparison. Symbolic immediates
+retain their fixup width. Accumulator-immediate and direct-memory load forms
+compete with ModRM encodings; late direct-load shortening preserves the recorded
+displacement and its fixup. A generated counted loop may select DEC/JNZ instead
+of LOOP before layout, but only with explicit proof of dead arithmetic flags.
+Literal LOOP is unchanged.
 
-- use [O0174](O0174-target-cost-models.md) directly for competing accumulator,
-  ModRM, microcoded and decomposed forms;
-- account for decode width and micro-op count on Pentium/P6-class targets;
-- make move-elimination and register reassignment costs part of encoding choice;
-- perform choices that require changing register assignment/layout, not only
-  shrink-only substitutions over an already emitted stream.
+Before emission, the allocator can prefer AX over an existing legal word-copy
+hint when accumulated immediate-encoding savings outweigh the surviving moves.
+The ordinary allocation is retried if the preference causes allocation failure.
+The represented Pentium/P6 cores charge register moves: register renaming alone
+does not imply zero-cost move elimination.
 
-Length-changing selection still belongs before final layout/fixup resolution;
-this implementation establishes that late-assembler path for the cases whose
-legality can be proven from the existing def/use stream.
+Pentium has two simple decode slots; P6 has three decoders, only one of which
+accepts complex instructions, and a 16-byte fetch window. The model estimates
+pressure from the candidate sequence, not its final address.
+
+## Further work
+
+O0244 tracks additional micro-op-priced instruction families, O0245 exact
+decode-boundary-aware scheduling, and O0246 move elimination for targets
+that actually support it. These extend the shared policy rather than introducing
+independent selection rules. Estimates are not hardware measurements.
+
+## Selection contract (O0092)
+
+### Requirements
+
+- **Must:** only compare semantically interchangeable, target-legal forms. Keep
+  unoptimized emission unchanged. Resolve length-changing decisions before
+  layout/fixups; never truncate a symbolic immediate.
+- **Must:** price encodings with the existing `TargetCost` tier and objective.
+  SIZE and prefetch-bound SPEED prioritize bytes; later SPEED considers decode
+  pressure, execution work and bytes, in that order. Equal scores keep the
+  incumbent form. The estimates are comparative, not measured cycle counts.
+- **Must:** account for register moves when competing for the accumulator.
+  Existing register legality, liveness, ABI and clobber restrictions remain
+  authoritative; a preference must not require spilling solely for encoding.
+- **Should:** select a decomposed counted-loop form when its caller proves the
+  arithmetic flags dead on both successors; literal inline assembly retains
+  its exact instruction semantics.
+- **Could:** extend the candidate table and placement heuristics as additional
+  instruction families receive legality proofs.
+- **Won't:** assume modern rename-stage move elimination on Pentium Pro/II/III,
+  or change arbitrary instructions merely because a different encoding is faster.
+
+### Observable behavior
+
+- Given a numeric immediate whose word bit pattern is a sign-extended
+  byte, when optimized emission compares immediate forms, then the short
+  immediate is eligible even when the source integer uses unsigned spelling.
+  Given a symbolic immediate, its full-width fixup is retained.
+- Given a flag-safe increment or decrement, when SPEED targets a prefetch-bound
+  CPU, then INC/DEC wins; when targeting 386 or later it retains the existing
+  ADD/SUB policy. A carry reader or an unknown region blocks the rewrite.
+- Given a generated counted loop with dead flags on both successors, when
+  SPEED targets 486 or later, then the simple decrement/branch competes with
+  the microcoded LOOP before branch relaxation; SIZE and early targets retain
+  LOOP. Literal LOOP retains flags and is not changed.
+- Given competing legal register assignments, when repeated full-width
+  immediate operations benefit from AX, then the allocator considers the
+  accumulated byte saving against an existing copy hint, including the move's
+  decode/execution cost. A conflicting or unavailable AX remains ineligible.
+
+### Reference material
+
+Intel Architecture Optimization Reference Manual (order 245127-001), decoder
+organization and instruction-selection guidance; Intel x86 instruction
+reference for ALU immediate and LOOP forms. Agner Fog's *The microarchitecture
+of Intel and AMD CPUs*, for the distinction between register renaming and
+move elimination on later cores. These are behavioral references; no external
+implementation code is copied.
