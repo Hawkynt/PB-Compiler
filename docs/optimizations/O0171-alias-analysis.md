@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Basic width-aware IR analysis implemented; type-based and allocation-site layers remain planned |
+| **Status** | 🟡 Basic width-aware and allocation-site IR analysis implemented; type-based layer remains planned |
 | **Stage** | Analysis infrastructure |
 | **Source** | `Ir/Analysis/IrAliasAnalysis.cs` |
 | **Related** | [O0060](O0060-memory-ssa.md), [O0140](O0140-load-store-motion.md), [O0152](O0152-vector-alias-versioning.md), [O0161](O0161-function-summaries.md), [O0172](O0172-loop-dependence-analysis.md) |
@@ -52,6 +52,13 @@ fixes two width bugs in their former private alias tests: a partial overlapping
 store now invalidates a cached wider load, and a narrow store at the same start
 address no longer kills a wider earlier store unless it covers the whole range.
 
+## Implemented allocation-site layer
+
+[O0263](O0263-allocation-site-alias.md) adds conservative provenance for live
+runtime array allocations and nonempty string handles, including non-escaping
+descriptor copies. The typed alias query and array-fact analysis use these facts
+when both memory ranges are provably within their objects.
+
 ## Why it matters for the loop family
 
 The next layer is [O0172](O0172-loop-dependence-analysis.md): affine loop-access
@@ -62,8 +69,8 @@ instead of each inventing a syntactic proxy.
 
 ## Still planned
 
-- Escape-aware allocation-site provenance for dynamic arrays, strings and heap
-  objects.
+- Wider allocation-site coverage for dynamic extents, escaped descriptors and
+  path-sensitive lifetimes (see [O0263](O0263-allocation-site-alias.md)).
 - PB-safe type-based alias rules, with explicit `UNION` exclusions.
 - Call Mod/Ref facts from [O0161](O0161-function-summaries.md).
 - A memory-SSA consumer layer ([O0060](O0060-memory-ssa.md)) so alias facts can
