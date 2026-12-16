@@ -212,6 +212,23 @@ The Microsoft-family behavior is documented in [PDS ON TIMER](https://dos-help.s
 and [QuickBASIC ON TIMER](https://qbasic.net/en/qb-manual/Statement/ON%20TIMER.htm).
 Exact PowerBASIC behavior and non-DOS unwind support remain unverified.
 
+## Shared polling graph
+
+Each body with local event registrations emits one acquisition and dispatch graph,
+regardless of the number of enabled statement or loop boundaries. Each boundary
+records its continuation in an activation-local slot indexed by current GOSUB
+depth. An event handler's nested polls use a deeper slot, so a plain RETURN
+restores the original poll continuation without consuming an additional BASIC
+GOSUB level. A RETURN to an explicit label abandons the corresponding poll
+continuation; the next poll at that depth replaces it. The extra slot at depth
+64 allows polling at the maximum supported GOSUB depth, while actual handler
+dispatch still enforces the existing stack limit. No polling graph or
+continuation storage is emitted for a body without local registrations.
+
+Given multiple statement and loop boundaries with a KEY registration, the
+lowered body contains exactly one BIOS key acquisition call. Given nested
+GOSUBs and event handlers, the interrupted statement still resumes normally.
+
 ## Remaining scope
 
 Non-DOS RETURN-to-label unwinding, abandoned procedure resource cleanup, procedure-owned registration lifetimes and exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY acquisition and dispatch, PEN/STRIG query functions and physical-device validation, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
