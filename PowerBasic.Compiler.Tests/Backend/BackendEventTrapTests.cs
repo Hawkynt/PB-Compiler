@@ -399,4 +399,53 @@ public sealed class BackendEventTrapTests {
       """;
     Assert.That(Run(source, optimize, keys: [0x3B00], dialect: Dialect.Qb45).Trim(), Is.EqualTo("2"));
   }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenPdsEventOffRegion_WhenClockAdvances_ThenDeliveryWaitsForEventOn(bool optimize) {
+    const string source = """
+      ON TIMER(1) GOSUB Tick
+      TIMER ON
+      EVENT OFF
+      FOR i% = 1 TO 60
+        t! = TIMER
+      NEXT i%
+      PRINT "excluded"
+      EVENT ON
+      PRINT "finished"
+      END
+      Tick:
+      TIMER OFF
+      PRINT "tick"
+      RETURN
+      """;
+    var output = Run(source, optimize, dialect: Dialect.Pds71);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "excluded", "tick", "finished" }));
+  }
+
+  [TestCase(false, "OFF")]
+  [TestCase(true, "OFF")]
+  [TestCase(false, "STOP")]
+  [TestCase(true, "STOP")]
+  public void Execute_GivenExcludedUserSignal_WhenEnabled_ThenPreviousModeDeterminesDelivery(bool optimize, string mode) {
+    var source = $$"""
+      ON UEVENT GOSUB Received
+      UEVENT {{mode}}
+      $EVENT OFF
+      ! CALL SetUevent
+      UEVENT ON
+      PRINT "excluded"
+      $EVENT ON
+      PRINT "finished"
+      END
+      Received:
+      PRINT "received"
+      RETURN
+      """;
+    var expected = mode == "STOP" ? new[] { "excluded", "received", "finished" } : new[] { "excluded", "finished" };
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(expected));
+  }
 }

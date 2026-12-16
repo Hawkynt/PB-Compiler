@@ -151,6 +151,8 @@ internal static class StatementSurface {
     new("meta.cpu.80586.sse2", "$CPU 80586 SSE2", Dialect.Pb36, _noMicrosoft),
     new("meta.cpu.80586.avx2", "$CPU 80586 AVX2", Dialect.Pb36, _noMicrosoft),
     new("meta.cpu.80586.avx512", "$CPU 80586 AVX512", Dialect.Pb36, _noMicrosoft),
+    new("event.poll.on", "EVENT ON", _noBorland, Dialect.Pds70),
+    new("event.poll.off", "EVENT OFF", _noBorland, Dialect.Pds70),
     new("meta.error.bounds.on", "$ERROR BOUNDS ON", MinMicrosoft: _noMicrosoft),
     new("meta.error.bounds.off", "$ERROR BOUNDS OFF", MinMicrosoft: _noMicrosoft),
     new("meta.error.numeric.on", "$ERROR NUMERIC ON", MinMicrosoft: _noMicrosoft),
@@ -802,6 +804,8 @@ internal static class StatementSurface {
   ];
 
   private static readonly string[] _pairPds71 = [
+    "event.poll.on",
+    "event.poll.off",
     "shared.global.qb",
     "pcopy",
     "view.print.range",
