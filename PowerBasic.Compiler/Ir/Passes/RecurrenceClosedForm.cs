@@ -27,23 +27,28 @@ namespace PowerBasic.Compiler.Ir.Passes;
 public static class RecurrenceClosedForm {
 
   /// <summary>Rewrites what it can in <paramref name="fn"/>; returns how many recurrences closed.</summary>
-  public static int Run(IrFunction fn) {
+  public static int Run(IrFunction fn) => Run(fn, foldSeries: false);
+
+  /// <summary>Also closes constant-trip arithmetic series when optimizing for speed (O0228).</summary>
+  public static int Run(IrFunction fn, bool foldSeries) {
+    ArgumentNullException.ThrowIfNull(fn);
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;                                  // control can arrive where the CFG does not say
 
     var closed = 0;
     foreach (var header in fn.Blocks.ToList())
       if (header.Parent is not null)
-        closed += CloseIn(fn, header);
+        closed += CloseIn(fn, header, foldSeries);
     return closed;
   }
 
-  private static int CloseIn(IrFunction fn, IrBasicBlock header) {
+  private static int CloseIn(IrFunction fn, IrBasicBlock header, bool foldSeries) {
     if (CountedLoop.Match(fn, header) is not { } loop || !loop.RunsItsFullCount(fn))
       return 0;
     var (_, preheader, latch, exit, region, _, _, trips) = loop;
 
     var closed = 0;
+    var seriesClosed = false;
     foreach (var phi in header.Instructions.OfType<IrPhi>().ToList()) {
       if (phi.Type.Kind != IrTypeKind.Int)
         continue;                                // a float accumulator rounds every step; see the note above
@@ -51,7 +56,12 @@ public static class RecurrenceClosedForm {
         continue;
       if (phi.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add } increment)
         continue;
-      if (!ReferenceEquals(increment.Lhs, phi) || increment.Rhs is not IrConstantInt step)
+      var term = ReferenceEquals(increment.Lhs, phi) ? increment.Rhs
+        : ReferenceEquals(increment.Rhs, phi) ? increment.Lhs : null;
+      var isSeries = foldSeries && !ReferenceEquals(phi, loop.Counter)
+        && ReferenceEquals(term, loop.Counter) && phi.Type.Equals(IrType.I16)
+        && loop.Counter.Type.Equals(phi.Type);
+      if (!isSeries && (!ReferenceEquals(increment.Lhs, phi) || term is not IrConstantInt))
         continue;
 
       // the accumulator's only use inside the loop is its own increment - otherwise the running
@@ -62,16 +72,49 @@ public static class RecurrenceClosedForm {
       if (increment.Users.Count != 1)
         continue;
 
-      var total = unchecked(step.Value * trips);
+      long total;
+      if (isSeries) {
+        if (!TrySeriesTotal(loop, out total, out _))
+          continue;
+        seriesClosed = true;
+      } else
+        total = unchecked(((IrConstantInt)term!).Value * trips);
+
       var finalValue = start is IrConstantInt from
         ? (IrValue)new IrConstantInt(phi.Type, CountedLoop.Truncate(phi.Type, unchecked(from.Value + total)))
-        : exit.InsertAt(0, new IrBinary(IrBinaryOp.Add, start, new IrConstantInt(phi.Type, CountedLoop.Truncate(phi.Type, total))));
+        : isSeries
+          // The preheader dominates even an exit phi's incoming edge; the exit itself need not.
+          ? preheader.InsertBefore(new IrBinary(IrBinaryOp.Add, start,
+            new IrConstantInt(phi.Type, CountedLoop.Truncate(phi.Type, total))), preheader.Terminator!)
+          : exit.InsertAt(0, new IrBinary(IrBinaryOp.Add, start,
+            new IrConstantInt(phi.Type, CountedLoop.Truncate(phi.Type, total))));
 
       foreach (var user in phi.Users.ToList())
         if (user.Parent is { } where && !region.Contains(where) && !ReferenceEquals(user, finalValue))
           user.ReplaceOperand(phi, finalValue);
       ++closed;
     }
+    // The accumulator's backedge still reads the counter until dead-loop elimination. Its
+    // external users nevertheless see the exact final counter, not the last value summed.
+    if (seriesClosed && TrySeriesTotal(loop, out _, out var finalCounter))
+      foreach (var user in loop.Counter.Users.ToList())
+        if (user.Parent is { } where && !region.Contains(where))
+          user.ReplaceOperand(loop.Counter, new IrConstantInt(loop.Counter.Type, finalCounter));
     return closed;
+  }
+
+  private static bool TrySeriesTotal(CountedLoop loop, out long total, out long finalCounter) {
+    total = finalCounter = 0;
+    if (!loop.TryConstantProgression(out var start, out var step))
+      return false;
+
+    // CountedLoop has already simulated the signed test and established finite termination.
+    // Reproduce the actual iterates, including counter and accumulator wrapping.
+    finalCounter = start.Value;
+    for (long trip = 0; trip < loop.Trips; ++trip) {
+      total = CountedLoop.Truncate(loop.Counter.Type, total + finalCounter);
+      finalCounter = CountedLoop.Truncate(loop.Counter.Type, finalCounter + step.Value);
+    }
+    return true;
   }
 }

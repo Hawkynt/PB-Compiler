@@ -64,6 +64,35 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenArithmeticSeries_ThenSpeedAndFaithfulProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      10 S% = 7
+      20 FOR I% = 1 TO 100
+      30 S% = S% + I%
+      40 NEXT I%
+      50 PRINT S%
+      60 PRINT I%
+      70 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true, OptimizeSpeed = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        .Select(line => line.Trim()).Where(line => line.Length != 0), Is.EqualTo(new[] { "5057", "101" }));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenExactTripCountBoundaries_ThenBothOptimizerModesPrintIdenticalOutput(Dialect dialect) {
     const string source = """
       10 FOR I% = 32760 TO 32765 STEP 3
