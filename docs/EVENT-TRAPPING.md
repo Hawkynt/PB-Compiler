@@ -182,17 +182,31 @@ the procedure's local variables and ordinary GOSUB stack.
 Given a procedure with no local TIMER registration, when it executes TIMER OFF,
 then the module timer is disarmed.
 
-A cross-procedure event's explicit RETURN label is a nonlocal control transfer,
-not an ordinary return to the poller. This slice deliberately diagnoses that path
-rather than executing a second copy of the main continuation on the wrong stack.
-Nonlocal unwinding and dialect-specific precedence/registration scopes remain
-unverified. Programs without separately compiled procedures retain the existing
-body-local implementation. Reference: [QuickBASIC ON TIMER](https://qbasic.net/en/qb-manual/Statement/ON%20TIMER.htm),
-which explicitly distinguishes plain RETURN from RETURN with a module-level label.
+A cross-procedure event's explicit RETURN label is a nonlocal control transfer.
+On DOS, the initial module activation captures its stack and frame pointers before
+running source statements, and a poll-only event RETURN label restores those pointers
+and branches to the target in that activation. The event unwind cells are independent
+of EXIT FAR and ON ERROR. The ordinary main GOSUB stack and loop state survive.
+Busy flags belonging to abandoned poll-only activations are released; a handler
+already active in the original module activation is not released. As with EXIT FAR,
+intervening procedure frames are abandoned rather than running their cleanup code.
+A plain RETURN does not unwind. Programs without separately compiled procedures
+retain the existing body-local implementation.
+
+Given a procedure that triggers a module event whose handler executes RETURN Done,
+then code after the interrupted procedure call is bypassed and Done executes in
+the original module activation.
+Given a module GOSUB that calls the interrupted procedure, when the event returns
+to a module label containing an ordinary RETURN, then the original GOSUB resumes.
+Given another event after the nonlocal return, then the abandoned handler does
+not remain permanently busy.
+The Microsoft-family behavior is documented in [PDS ON TIMER](https://dos-help.soulsphere.org/bas7advr.hlp/x_dot_ontimerrr.html)
+and [QuickBASIC ON TIMER](https://qbasic.net/en/qb-manual/Statement/ON%20TIMER.htm).
+Exact PowerBASIC behavior and non-DOS unwind support remain unverified.
 
 ## Remaining scope
 
-Nonlocal RETURN-to-label unwinding, procedure-owned registration lifetimes and exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY acquisition and dispatch, PEN/STRIG query functions and physical-device validation, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
+Non-DOS RETURN-to-label unwinding, abandoned procedure resource cleanup, procedure-owned registration lifetimes and exact PB35 interval limits and dialect-specific $EVENT variants, custom keyboard mapping and non-BIOS acquisition, full buffered serial I/O, PLAY acquisition and dispatch, PEN/STRIG query functions and physical-device validation, and historical UEVENT far-call linkage remain open. S4 remains open until these requirements are met.
 
 ## Sources
 
