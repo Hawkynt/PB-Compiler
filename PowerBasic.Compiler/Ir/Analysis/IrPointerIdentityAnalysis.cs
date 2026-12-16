@@ -49,6 +49,25 @@ public sealed class IrPointerIdentityAnalysis {
     }
   }
 
+  /// <summary>Proves a nonnegative byte interval lies inside compiler-owned integer storage.</summary>
+  public bool ContainsOwnedIntegerRange(IrValue pointer, long offset, long bytes) {
+    ArgumentNullException.ThrowIfNull(pointer);
+    if (offset < 0 || bytes < 0 || pointer.Type.AddressSpace != 0
+        || this.TryResolve(pointer) is not { IsUniqueObject: true, ByteOffset: >= 0 } identity)
+      return false;
+    var (type, count) = identity.Root switch {
+      IrAlloca slot => (slot.Allocated, slot.Count),
+      IrGlobalVariable { HasConstantInitializer: false } global => (global.ValueType, global.Count),
+      _ => ((IrType?)null, 0),
+    };
+    if (type is not { IsInteger: true, Bits: 8 or 16 or 32 or 64 } || count < 0)
+      return false;
+    var capacity = (long)count * (type.Bits / 8);
+    var displacement = identity.ByteOffset!.Value;
+    return displacement <= capacity && offset <= capacity - displacement
+      && bytes <= capacity - displacement - offset;
+  }
+
   private IrPointerIdentity? ResolveCore(IrValue value) => value switch {
     IrAlloca => new(value, 0, IsUniqueObject: true),
     IrGlobalVariable => new(value, 0, IsUniqueObject: true),

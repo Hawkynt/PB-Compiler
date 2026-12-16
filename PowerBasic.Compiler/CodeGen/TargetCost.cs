@@ -139,6 +139,10 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// <summary>Narrow only when the original spans more than one native scalar.</summary>
   public bool PreferDemandedIntegerNarrowing(int originalBits, int narrowedBits)
     => originalBits > this.MemoryScalarBits && narrowedBits < originalBits;
+  /// <summary>O0142: twice the representative Pentium III L1 data cache. The caller must separately
+  /// prove native SSE support and ordinary RAM; this is a conservative policy, not a hardware probe.</summary>
+  public int? NonTemporalStoreThresholdBytes =>
+    this.Tier >= CpuTier.P6 && this.Objective == CostObjective.Speed ? 32 * 1024 : null;
 
   /// <summary>
   /// Maximum scalar stores an inlined constant-size memcpy may spend (O0339). This is deliberately a

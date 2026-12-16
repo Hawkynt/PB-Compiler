@@ -46,7 +46,8 @@ public sealed partial class CodeGenerator {
     Optimize: this.Optimize,
     OptimizeSpeed: this.OptimizeSpeed, OptimizeSize: this.OptimizeSize,
     Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel, HardwareX87: this._asm.X87Sink is null) {
-    IndependentWordCells = this.Optimize && this.OptimizeSpeed ? this.IndependentWordCells() : null
+    IndependentWordCells = this.Optimize && this.OptimizeSpeed ? this.IndependentWordCells() : null,
+    HasSse = this._rt.Target.HasSse,
   };
 
   /// <summary>The module body compiled by the x86-16 back end, when the whole of it selects and allocates.</summary>
@@ -303,6 +304,7 @@ public sealed partial class CodeGenerator {
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
       packVideoStores: model.PackVideoStores,
+      minimumWordZeroFillBytes: this._rt.Target.HasSse ? this.SelectionCost?.NonTemporalStoreThresholdBytes : null,
       legalizeQwords: true, enableWordFill: true);
 
     if (this._closedLto)

@@ -26,7 +26,7 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
+      bool narrowProvenWords = false, int? minimumWordZeroFillBytes = null)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -126,7 +126,8 @@ public static class IrMiddleEndPipeline {
     .AddModuleAnalyzedWhen(includeModulePasses && optimizeForSpeed, "ctxclone", ContextSensitiveCloning.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-context",
       module => Inliner.Run(module, optimizeForSpeed: true))
-    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
+    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls",
+      module => LibraryCallRecognition.Run(module, minimumWordZeroFillBytes))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
     .AddModuleConservativeWhen(includeModulePasses, "bitsets", BitsetSubstitution.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen", LookupTableGeneration.Run)
@@ -170,7 +171,7 @@ public static class IrMiddleEndPipeline {
       TargetCost? targetCost = null,
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
-      bool packVideoStores = true,
+      bool packVideoStores = true, int? minimumWordZeroFillBytes = null,
       bool legalizeQwords = false, bool enableWordFill = false) {
     ArgumentNullException.ThrowIfNull(module);
 
@@ -197,7 +198,8 @@ public static class IrMiddleEndPipeline {
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
-          narrowProvenWords: minimumIntegerStorageBits <= 16)
+          narrowProvenWords: minimumIntegerStorageBits <= 16,
+          minimumWordZeroFillBytes: minimumWordZeroFillBytes)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);

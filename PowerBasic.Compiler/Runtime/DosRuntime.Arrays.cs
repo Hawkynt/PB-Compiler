@@ -59,6 +59,11 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DI, Reg.BX);
     if (this.Use32BitFastPath)
       asm.Push(Reg.EAX);
+    if (this.EnableTargetOptimizations && this.Target.HasSse && this.NonTemporalStoreThresholdBytes is not null) {
+      // O0142: stream the aligned bulk of a large fill; the widened kernel finishes the tail
+      asm.Xor(Reg.AL, Reg.AL);
+      this.EmitStreamingArrayZeroPrefix(asm);
+    }
     this.EmitRepStosbZeroWidened(asm);
     if (this.Use32BitFastPath)
       asm.Pop(Reg.EAX);

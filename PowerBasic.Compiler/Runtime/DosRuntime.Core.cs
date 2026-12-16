@@ -211,6 +211,8 @@ public sealed partial class DosRuntime {
       asm.Int(0x21);
       asm.MarkLabel(sized);
     }
+    // BSS initialization can itself borrow SIMD registers, so enable their architectural state first.
+    this.EmitTargetCpuStateInit(asm);
     if (this.EnableBss) {
       asm.Mov(Reg.DI, Imm.OffsetOf(asm.Lbl("rt_bss_off")));
       asm.Mov(Reg.CX, Imm.OffsetOf(asm.Lbl("rt_bss_words")));
