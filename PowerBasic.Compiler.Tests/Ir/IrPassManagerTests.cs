@@ -204,7 +204,7 @@ public sealed class IrPassManagerTests {
       "rangefold", "specnarrow", "conversion-rangefold", "overflow-coalesce", "sroa",
       "aggregate-sroa", "storagenarrow2", "mem2reg2", "storagenarrow-ssa2", "strcow",
       "ownership-elision", "fpsimplify", "reassociate", "fpfast", "eqsat", "verified-arith",
-      "polynomial", "demote", "loopfusion", "ivsimplify", "phicong", "gvn", "memopt", "dse",
+      "polynomial", "demote", "loopfusion", "ivsimplify", "phicong", "gvn", "memopt", "dse", "load-store-motion",
       "interchange", "licm", "reciprocal-reuse", "unswitch", "loopversion", "dce",
       "allocsink", "closed-form", "deadloop", "ifconv", "simplifycfg", "tailrec", "console-setters", "switchform",
     };

@@ -94,6 +94,39 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenIndependentArrayAccesses_ThenBothOptimizerModesPreserveOutput(Dialect dialect) {
+    const string source = """
+      10 DIM A%(3), B%(3)
+      20 FOR I% = 0 TO 3
+      30 A%(I%) = I% + 10
+      40 NEXT I%
+      50 T% = 0
+      60 FOR I% = 0 TO 3
+      70 B%(I%) = T% * 3
+      80 T% = A%(I%)
+      90 NEXT I%
+      100 PRINT B%(0) + B%(1) + B%(2) + B%(3) + T%
+      110 END
+      """;
+
+    string Observe(bool optimize, bool speed) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize, OptimizeSpeed = speed };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var faithful = Observe(false, false);
+    Assert.That(faithful.Trim(), Is.EqualTo("112"));
+    Assert.That(Observe(true, false), Is.EqualTo(faithful));
+    Assert.That(Observe(true, true), Is.EqualTo(faithful));
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
   public void Run_GivenFixedArray_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
     const string source = """
       10 DIM A%(3)
