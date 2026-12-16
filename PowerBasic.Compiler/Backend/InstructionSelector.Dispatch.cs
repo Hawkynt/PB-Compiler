@@ -22,8 +22,8 @@ namespace PowerBasic.Compiler.Backend;
 /// <para>
 /// <b>The shapes are tried cheapest-answer-first</b>, and the order is what makes each one's gate
 /// simple: a contiguous run to one arm is a range and never anything else; a scattered set to one arm
-/// is a mask; several arms over a small span are a table; a wide span whose values separate under a low
-/// bit mask is a hash; a many-case set no constant-time shape can cover is a balanced tree. Anything
+/// is a mask; the target cost model then prices a feasible hash against a dense table and a balanced
+/// tree. If the hash does not win, the existing dense-table and tree gates apply. Anything
 /// left falls through to the compare chain, which is what the selector already did and remains the
 /// right answer for a few cases.
 /// </para>
@@ -39,10 +39,9 @@ namespace PowerBasic.Compiler.Backend;
 /// </para>
 ///
 /// <para>
-/// <b>What is deliberately not here.</b> A sparse 32-bit subject still dispatches through the existing
-/// high/low compare chain: the tree below compares a 16-bit value, while a LONG needs a sign-extension
-/// guard before that is sound. Dense LONG sets do have a table path because subtracting the minimum
-/// reduces their bounded window to a guarded word index.
+/// A sparse 32-bit subject may use a hash when every key fits a signed word and the high word is
+/// checked before hashing. Otherwise it retains the high/low compare chain. Dense LONG sets also
+/// have a table path because subtracting the minimum reduces the window to a guarded word index.
 /// </para>
 /// </summary>
 public sealed partial class InstructionSelector {
@@ -75,6 +74,7 @@ public sealed partial class InstructionSelector {
   private static readonly IReadOnlyList<Reg> _tableRegisters = [Reg.AX, Reg.BX];
   private static readonly IReadOnlyList<Reg> _wideTableRegisters = [Reg.AX, Reg.BX, Reg.DX];
   private static readonly IReadOnlyList<Reg> _hashRegisters = [Reg.AX, Reg.BX, Reg.CX];
+  private static readonly IReadOnlyList<Reg> _wideHashRegisters = [Reg.AX, Reg.BX, Reg.CX, Reg.DX];
 
   /// <summary>
   /// Selects <paramref name="sw"/> into a constant-time dispatch, or false to leave it to the compare
@@ -103,12 +103,13 @@ public sealed partial class InstructionSelector {
     var targets = arms.Select(a => a.Target).Distinct(System.StringComparer.Ordinal).ToList();
 
     var selected = sw.Condition.Type.Bits == 32
-      ? this.TryWideTableDispatch(sw.Condition, arms, min, max, span, fallback)
+      ? this.TryWideHashDispatch(sw.Condition, arms, span, fallback)
+        || this.TryWideTableDispatch(sw.Condition, arms, min, max, span, fallback)
       : this.TryOperand(sw.Condition, out var operand) && operand is MOperand.Register subject && (
       this.TryRangeDispatch(subject, arms, targets, min, span, fallback)
       || this.TryMaskDispatch(subject, arms, targets, min, max, fallback)
+      || this.TryHashDispatch(subject, arms, span, fallback)
       || this.TryTableDispatch(subject, arms, min, max, span, fallback)
-      || this.TryHashDispatch(subject, arms, fallback)
       || this.TryTreeDispatch(subject, arms, fallback));
     if (!selected)
       return false;
@@ -286,36 +287,71 @@ public sealed partial class InstructionSelector {
   /// than merely fast. The direct emitter's O0100; gated on <c>$OPTIMIZE SPEED</c>, and on enough cases
   /// to be worth two tables.
   /// </summary>
-  private bool TryHashDispatch(MOperand.Register subject, List<(long Value, string Target)> arms, string fallback) {
-    if (!this._target.OptimizeSpeed || arms.Count < _MIN_HASH_CASES)
+  private bool TryHashDispatch(MOperand.Register subject, List<(long Value, string Target)> arms,
+      long span, string fallback) {
+    if (this.ChooseHashMask(arms, span, wide: false) is not { } keyMask)
       return false;
 
-    var bits = -1;
+    this.EmitDispatchSubject(subject, 0, _hashRegisters);
+    this.EmitHashDispatch(arms, keyMask, fallback, _hashRegisters);
+    return true;
+  }
+
+  private bool TryWideHashDispatch(IrValue condition, List<(long Value, string Target)> arms,
+      long span, string fallback) {
+    if (arms.Any(a => a.Value is < short.MinValue or > short.MaxValue)
+        || this.ChooseHashMask(arms, span, wide: true) is not { } keyMask
+        || !this.TryOperandPair(condition, out var low, out var high))
+      return false;
+
+    // CWD recreates the only high word a signed word key can have. Reject aliases before
+    // the indexed jump's low-word verification, which cannot distinguish them by itself.
+    var ax = Pinned(Reg.AX);
+    var bx = Pinned(Reg.BX);
+    var dx = Pinned(Reg.DX);
+    this.EmitPinned(MOpcode.Mov, [ax, low], DispatchMovEffect(low), _wideHashRegisters);
+    this.EmitPinned(MOpcode.Mov, [bx, high], DispatchMovEffect(high), _wideHashRegisters);
+    this.EmitPinned(MOpcode.Cwd, [], MInstrEffect.None, _wideHashRegisters);
+    this.EmitPinned(MOpcode.Cmp, [dx, bx],
+      new MInstrEffect([], [0, 1], ReadsFlags: false, WritesFlags: true,
+        ReadsMemory: false, WritesMemory: false), _wideHashRegisters);
+    this.EmitDispatchBranch(Condition.NotEqual, fallback, _wideHashRegisters);
+    this.ContinueDispatch("hash.word", _wideHashRegisters);
+    this.EmitHashDispatch(arms, keyMask, fallback, _wideHashRegisters);
+    return true;
+  }
+
+  /// <summary>Finds the smallest injective mask and prices it before modifying the machine CFG.</summary>
+  private int? ChooseHashMask(List<(long Value, string Target)> arms, long span, bool wide) {
+    if (!this._target.OptimizeSpeed || this._target.OptimizeSize || arms.Count < _MIN_HASH_CASES)
+      return null;
+
     for (var width = 3; width <= _MAX_HASH_BITS; ++width) {
       var mask = (1 << width) - 1;
       var used = new HashSet<long>();
-      if (arms.All(a => used.Add(a.Value & mask))) {
-        bits = width;
-        break;
-      }
-    }
-    if (bits < 0)
-      return false;
+      if (!arms.All(a => used.Add(a.Value & mask)))
+        continue;
 
-    var keyMask = (1 << bits) - 1;
-    var size = 1 << bits;
+      var cost = this._cost ?? CodeGen.TargetCost.For(this._target.CpuLevel, true, false);
+      var denseSpan = IsDenseTable(arms, span) ? span : 0;
+      // A larger mask cannot improve either the runtime shape or the footprint.
+      return cost.PreferPerfectHash(arms.Count, mask + 1, denseSpan, wide) ? mask : null;
+    }
+    return null;
+  }
+
+  private void EmitHashDispatch(List<(long Value, string Target)> arms, int keyMask,
+      string fallback, IReadOnlyList<Reg> clobbers) {
+    var size = keyMask + 1;
     var keys = new ushort[size];
     var slots = new string[size];
-    for (var slot = 0; slot < size; ++slot)
-      slots[slot] = fallback;                        // an empty slot answers the default whatever hashes there
+    Array.Fill(slots, fallback);                    // an empty slot answers the default whatever hashes there
     foreach (var (value, target) in arms) {
       keys[value & keyMask] = unchecked((ushort)value);
       slots[value & keyMask] = target;
     }
 
-    this.EmitDispatchSubject(subject, 0, _hashRegisters);
-    this.EmitIndexedJump(new MOperand.BlockAddressTable(slots, Keys: keys, KeyMask: keyMask), fallback, _hashRegisters);
-    return true;
+    this.EmitIndexedJump(new MOperand.BlockAddressTable(slots, Keys: keys, KeyMask: keyMask), fallback, clobbers);
   }
 
   /// <summary>

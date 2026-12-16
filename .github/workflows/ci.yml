@@ -67,11 +67,14 @@ jobs:
           if-no-files-found: error
 
   test:
-    name: ${{ matrix.os == 'ubuntu-latest' && 'Linux core' || matrix.os }}
+    name: ${{ matrix.os == 'ubuntu-latest' && 'Linux core' || matrix.os }} (${{ matrix.shard }})
+    # The suite runs serially (~37 min); the slowest fixtures take one runner and the rest, with the
+    # script gates, the other, so both finish in about half the time.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        shard: [heavy, rest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -90,7 +93,7 @@ jobs:
         run: dotnet build PB-Compiler.slnx --configuration Release --no-restore
 
       - name: Verify release archive packaging
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 'rest'
         run: bash .github/workflows/scripts/test-package-app-artifacts.sh
 
       # Classic DOSBox runs ordinary execution tests; DOSBox-X's Pentium-MMX
@@ -112,12 +115,24 @@ jobs:
       # Core tier - REQUIRED: compiler unit tests + corpus gates + DOSBox
       # execution tests. DOSBox-dependent tests self-skip when their emulator
       # is unavailable, so this tier also runs on Windows.
+      # The heavy and rest filters are exact complements, so every core test runs on exactly one shard.
       - name: Core tests
-        run: >
-          dotnet test PowerBasic.Compiler.Tests
-          --configuration Release --no-build
-          --filter "TestCategory!=Performance"
-          --logger "trx;LogFileName=core-tests.trx"
+        shell: bash
+        env:
+          HEAVY_FIXTURES: >-
+            StatementSurfaceBackendTests InlineAsmIsaCoverageTests DialectBatteryTests
+            BackendNeverThrowsTests OptimizeSpeedCorpusTests BackendCoverageTests
+        run: |
+          selection=()
+          for fixture in $HEAVY_FIXTURES; do selection+=( "FullyQualifiedName~.$fixture." ); done
+          if [ '${{ matrix.shard }}' = heavy ]; then
+            filter="TestCategory!=Performance&($(IFS='|'; echo "${selection[*]}"))"
+          else
+            filter="TestCategory!=Performance$(printf '&%s' "${selection[@]/\~/!~}")"
+          fi
+          echo "filter: $filter"
+          dotnet test PowerBasic.Compiler.Tests --configuration Release --no-build \
+            --filter "$filter" --logger "trx;LogFileName=core-tests.trx"
 
       # Failures surface as check-run annotations so they are diagnosable
       # from the run summary without downloading artifacts.
@@ -143,11 +158,15 @@ jobs:
                   print(f"::error::FAILED {r.get('testName')}: {message}")
 
       - name: Verify differential diagnostic isolation
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 'rest'
         run: bash scripts/tests/diff-diagnostics-test.sh
 
+      - name: Verify differential sidecars
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 'rest'
+        run: bash scripts/tests/diff-sidecar-test.sh
+
       - name: Verify required-result gate
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 'rest'
         run: bash scripts/tests/ci-result-gate-test.sh
 
       # REQUIRED, DOSBox-free: every corpus program (pb35 + pb36 + all dialect
@@ -155,14 +174,14 @@ jobs:
       # pb35 dialect - proving the back-emitter always produces compile-clean,
       # PB 3.5-compatible output. Deterministic (no emulator/oracle), so it gates.
       - name: Round-trip back-emitter gate
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 'rest'
         run: bash scripts/roundtrip-check.sh
 
       # Advisory tier: the full golden-output battery through the pbc CLI and
       # headless DOSBox (compile every tests/*.BAS on the host, run the EXE in
       # the emulator, diff against tests/*.expected).
       - name: DOS golden battery
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 'rest'
         continue-on-error: true                   # advisory: emulator quirks must not block merges
         run: bash scripts/run-dos-tests.sh
 
@@ -171,6 +190,7 @@ jobs:
       # narrows the REPORTING and still executes every fixture, which is how this
       # step used to re-run the whole suite behind continue-on-error.
       - name: Performance tests
+        if: matrix.shard == 'rest'
         continue-on-error: true
         run: >
           dotnet test PowerBasic.Compiler.Tests
@@ -182,14 +202,20 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results-${{ matrix.os }}
+          name: test-results-${{ matrix.os }}-${{ matrix.shard }}
           path: '**/TestResults/*.trx'
           if-no-files-found: ignore
 
   # Independent execution prevents package installation, the full compiler
   # matrix and the vintage batteries from sharing a single 90-minute budget.
   oracle:
-    name: DOS runtime oracle
+    name: DOS runtime oracle (${{ matrix.shard }}/4)
+    # Four runners each take every fourth program of every battery (DIFF_SHARD); serially the
+    # batteries need ~57 min, pb35 and pb36 alone ~21 min each.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -212,6 +238,7 @@ jobs:
       - name: Differential oracle battery
         env:
           PB_TOOLCHAIN_KEY: ${{ secrets.PB_TOOLCHAIN_KEY }}
+          DIFF_SHARD: ${{ matrix.shard }}/4
         run: |
           oracleEmulator="$(command -v dosbox-x)"
           DOSBOX_EXE="$oracleEmulator" bash scripts/run-diff-tests.sh
@@ -220,7 +247,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: differential-oracle-diagnostics
+          name: differential-oracle-diagnostics-${{ matrix.shard }}
           path: build/diff-failures/**
           if-no-files-found: ignore
 
