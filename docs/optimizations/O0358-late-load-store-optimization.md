@@ -16,7 +16,10 @@ before anyone reads it.
 `Backend/LateLoadStoreOptimization.cs` performs local value forwarding over
 allocator-owned `MOperand.StackSlot`s after register allocation. It can replace a
 reload by a register/immediate move, remove an exact redundant reload/store, and
-delete an unread spill store overwritten by a later one.
+delete an unread spill store overwritten by a later one. After forwarding, the
+[O0065](O0065-dead-frame-store-elimination.md) whole-function census also deletes
+plain spill stores whose written bytes have no surviving observer. The census
+uses the same spill boundary and declines opaque frame accesses.
 
 The compiler-private region is identified without guessing: when optimized
 instruction selection finishes, `MachineOptimizationState` records the current
