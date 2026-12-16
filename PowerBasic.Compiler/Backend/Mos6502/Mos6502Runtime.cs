@@ -101,7 +101,8 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
   /// bytes from <paramref name="clearStart"/> first. A program that opens files (<paramref name="closeFiles"/>)
   /// closes whatever it left open on the way back to BASIC.
   /// </summary>
-  public void EmitStartup(M6502Label main, M6502Address clearStart, int clearBytes, bool closeFiles = false) {
+  public void EmitStartup(M6502Label main, M6502Address clearStart, int clearBytes, bool closeFiles = false,
+      M6502Label? profileReset = null, M6502Label? profileFlush = null) {
     asm.Bind(this.Routine(M6502Routine.Startup));
     this._emitted.Add(M6502Routine.Startup);
     var savedStack = asm.NewLabel("rt.savedStack");
@@ -148,12 +149,16 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
     }
     asm.Immediate(Lda, 0x0E);
     asm.Call(Chrout);
+    if (profileReset is { } reset)
+      asm.Call(reset);
     asm.Call(main);
 
     asm.Bind(this.Routine(M6502Routine.Exit));
     this._emitted.Add(M6502Routine.Exit);
     if (closeFiles)
       asm.Call(this.Routine(M6502Routine.FileCloseAll));
+    if (profileFlush is { } flush)
+      asm.Call(flush);
     this.CopyPageZero(from: savedZeroPage, to: M6502Address.Absolute(Zp.First));
     asm.Memory(Lda, savedPort);
     asm.Memory(Sta, ProcessorPort);
