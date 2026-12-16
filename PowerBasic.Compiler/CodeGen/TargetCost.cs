@@ -16,7 +16,7 @@ public enum CpuTier {
   I80386 = 2,
   I80486 = 3,
   Pentium = 4,   // 80586, in-order U/V pairing
-  P6 = 5,        // Pentium Pro / II / III core: out-of-order, move elimination, deep misprediction penalty
+  P6 = 5,        // Pentium Pro / II / III core: out-of-order, deep misprediction penalty
 }
 
 /// <summary>What the optimizer is being asked to minimise (the <c>$OPTIMIZE SIZE|SPEED</c> objective).</summary>
@@ -43,6 +43,13 @@ public enum CostObjective {
 /// tables): exactness is not the point, the ordering of the trade-offs across tiers is.
 /// </remarks>
 public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
+  /// <summary>Maximum simple instructions decoded or paired per cycle on the represented core.</summary>
+  public int DecodeWidth => this.Tier switch {
+    CpuTier.Pentium => 2,
+    CpuTier.P6 => 3,
+    _ => 1,
+  };
+
   public CpuTier Tier { get; }
   public CostObjective Objective { get; }
 
@@ -77,6 +84,10 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// have 16-bit general registers; the 386 introduced the operand-size-prefixed 32-bit MOV forms.
   /// </summary>
   public int MemoryScalarBits => this.Tier >= CpuTier.I80386 ? 32 : 16;
+
+  /// <summary>Narrow only when the original spans more than one native scalar.</summary>
+  public bool PreferDemandedIntegerNarrowing(int originalBits, int narrowedBits)
+    => originalBits > this.MemoryScalarBits && narrowedBits < originalBits;
 
   /// <summary>
   /// Maximum scalar stores an inlined constant-size memcpy may spend (O0339). This is deliberately a
@@ -113,6 +124,37 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
       };
       return this.Objective == CostObjective.Size ? Math.Min(byTier, 8) : byTier;
     }
+  }
+
+  /// <summary>
+  /// O0100: price a key-verified hash against the existing tree and, if eligible, the dense table.
+  /// The score combines representative worst-path cycles with a static footprint surcharge; these
+  /// are relative estimates, not measured latencies. A tie keeps the existing alternative.
+  /// </summary>
+  internal bool PreferPerfectHash(int caseCount, int hashSlots, long denseSpan, bool wide) {
+    if (this.Objective != CostObjective.Speed)
+      return false;
+
+    var (treeStep, hashCycles, tableCycles, guardCycles) = this.Tier switch {
+      CpuTier.I8086 => (12, 36, 28, 8),
+      CpuTier.I80286 => (9, 27, 21, 6),
+      CpuTier.I80386 => (6, 18, 14, 4),
+      CpuTier.I80486 => (3, 9, 7, 3),
+      _ => (2, 6, 5, 2),
+    };
+    var footprintUnit = this.PrefetchBound ? 16 : 32;
+    long Footprint(long bytes) => (bytes + footprintUnit - 1) / footprintUnit;
+
+    var levels = System.Numerics.BitOperations.Log2((uint)caseCount) + 1;
+    var tree = (long)levels * (treeStep + this.BranchMispredictPenalty / 2)
+      + Footprint(10L * caseCount);
+    var hash = hashCycles + (wide ? guardCycles : 0)
+      + Footprint(24L + 4L * hashSlots + (wide ? 8 : 0));
+    if (hash >= tree)
+      return false;
+
+    return denseSpan == 0 || hash < tableCycles + (wide ? guardCycles : 0)
+      + Footprint(16L + 2L * denseSpan + (wide ? 8 : 0));
   }
 
   /// <summary>Representative latency of a 16-bit <c>MUL</c>/<c>IMUL</c> on this core, in cycles. The early
@@ -234,10 +276,55 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// too little ahead to benefit, and a size objective never pays bytes for it.</summary>
   public bool AlignHotLoops => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.I80486;
 
-  /// <summary>True when the one-byte <c>LOOP</c> instruction is preferable to the <c>DEC CX</c>/<c>JNZ</c>
+  /// <summary>
+  /// Compare only legal, equivalent forms. Fetch-bound targets and SIZE price bytes first;
+  /// later SPEED prices decoder demand and execution work first. Ties preserve the incumbent.
+  /// </summary>
+  internal bool PreferEncoding(EncodingFormCost candidate, EncodingFormCost incumbent) {
+    if (this.Objective == CostObjective.Balanced)
+      return false;
+    if (this.Objective == CostObjective.Size || this.PrefetchBound)
+      return candidate.Bytes < incumbent.Bytes;
+    var candidateScore = (this.DecodePressure(candidate), candidate.MicroOps, candidate.Bytes);
+    var incumbentScore = (this.DecodePressure(incumbent), incumbent.MicroOps, incumbent.Bytes);
+    return candidateScore.CompareTo(incumbentScore) < 0;
+  }
+
+  private long DecodePressure(EncodingFormCost form) {
+    // P6: one complex (up to four uops) decoder and two simple decoders. Pentium:
+    // two simple issue slots but no pairing assumed for a complex operation.
+    var simple = Math.Max(0, form.Instructions - form.ComplexInstructions);
+    var slots = this.Tier == CpuTier.P6
+      ? Math.Max(form.ComplexInstructions, (form.Instructions + this.DecodeWidth - 1) / this.DecodeWidth)
+      : form.ComplexInstructions + (simple + this.DecodeWidth - 1) / this.DecodeWidth;
+    var microOpWidth = this.Tier == CpuTier.P6 ? 6 : this.DecodeWidth;
+    var decode = Math.Max(slots, (form.MicroOps + microOpWidth - 1) / microOpWidth);
+    // P6 fetches aligned 16-byte chunks. Before final layout only a lower bound is knowable;
+    // exact boundary placement belongs to the scheduler (O0245).
+    if (this.Tier == CpuTier.P6)
+      decode = Math.Max(decode, (form.Bytes + 15) / 16);
+    return decode + form.SerialCycles;
+  }
+
+  /// <summary>INC/DEC is smaller, but keep the historical later-core SPEED carry-dependency policy.</summary>
+  internal bool PreferIncDecEncoding => this.PreferEncoding(
+    new(1, 1, 1, SerialCycles: 1), new(3, 1, 1));
+
+  /// <summary>
+  /// The supported historical cores do not provide general zero-cost integer move elimination.
+  /// Price each surviving word-register copy as two bytes, one decoded instruction and one uop.
+  /// </summary>
+  internal bool PreferAccumulatorRegister(int bytesSaved, int movesForAccumulator, int movesForOther)
+    => this.PreferEncoding(
+      new(2L * movesForAccumulator, movesForAccumulator, movesForAccumulator),
+      new(bytesSaved + 2L * movesForOther, movesForOther, movesForOther));
+
+  /// <summary>True when the two-byte <c>LOOP</c> instruction is preferable to the <c>DEC CX</c>/<c>JNZ</c>
   /// pair. It is smaller everywhere, but from the 486 on it is microcoded and slower than the two simple ops,
   /// so only a size objective (or a fetch-bound early part) should still choose it there.</summary>
-  public bool PreferLoopInstruction => this.Tier < CpuTier.I80486 || this.Objective == CostObjective.Size || this.PrefetchBound;
+  public bool PreferLoopInstruction => this.Tier < CpuTier.I80486 || this.Objective == CostObjective.Size
+    || (this.Objective == CostObjective.Speed && !this.PreferEncoding(
+      new(3, 2, 2), new(2, 1, 5, ComplexInstructions: 1, SerialCycles: 2)));
 
   /// <summary>
   /// The central profitability question for O0094/O0108/O0248: should a short data-dependent branch whose
@@ -307,3 +394,7 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     return new TargetCost(tier, objective);
   }
 }
+
+/// <summary>Relative cost of a candidate instruction sequence; not a cycle-accurate simulation.</summary>
+internal readonly record struct EncodingFormCost(long Bytes, long Instructions, long MicroOps,
+  long ComplexInstructions = 0, long SerialCycles = 0);
