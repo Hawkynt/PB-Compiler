@@ -232,6 +232,11 @@ public static class IrMiddleEndPipeline {
             SimplifyCfg.Run(function);
             Dce.Run(function);
           }
+      // O0128 consumes the same affine addresses as R4, after packed kernels get first refusal.
+      if (optimizeForSpeed && !optimizeForSize && targetCost is { PreferSoftwarePipelining: true })
+        foreach (var function in module.Functions)
+          if (!function.IsDeclaration)
+            SoftwarePipelining.Run(function, targetCost);
       // stepped addresses are what this target's addressing modes want; after R4, which matches the
       // counter-indexed loop they replace
       foreach (var function in module.Functions)

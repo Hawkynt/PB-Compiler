@@ -251,6 +251,9 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
   /// <summary>O0127: only pipeline-capable SPEED targets benefit from overlapping scalar loads.</summary>
   public bool InterleaveLoopLoads => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.I80486;
 
+  /// <summary>Whether a two-stage software pipeline is worth extra live values and code.</summary>
+  public bool PreferSoftwarePipelining => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.Pentium;
+
   /// <summary>
   /// Compare only legal, equivalent forms. Fetch-bound targets and SIZE price bytes first;
   /// later SPEED prices decoder demand and execution work first. Ties preserve the incumbent.
