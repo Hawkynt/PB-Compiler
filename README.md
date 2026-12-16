@@ -371,8 +371,8 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   loops, `IF`, `SELECT CASE`, a `FOR EACH` over *another* generator (the inner
   iterator's state is preserved across the outer yields), and `TRY`/`CATCH`/`FINALLY`
   (the ON ERROR handler is saved in enumerator fields and re-armed per resume, since a
-  yield unwinds the frame); all flattened to a resumable state machine. (Only a `TRY`
-  that yields while nested inside another yielding `TRY` is not yet supported.)
+  yield unwinds the frame); all flattened to a resumable state machine, including nested
+  yielding `TRY` blocks.
 
 **Structured exception handling**
 - **`TRY` / `CATCH` / `FINALLY`** — block-structured error handling lowered onto the
