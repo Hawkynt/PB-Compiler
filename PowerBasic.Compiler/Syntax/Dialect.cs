@@ -195,6 +195,9 @@ public enum LanguageFeature {
   /// </summary>
   ByValParameter,
 
+  /// <summary>User-defined event registration and control (UEVENT).</summary>
+  UserEventTrapping,
+
   /// <summary>
   /// The PB 3.0 machine-level wave: REG, and the SHIFT / ROTATE STATEMENTS. Not to be confused with
   /// <see cref="ShiftRotateOps"/>, which is the PB 3.6 operator spelling of the same idea
@@ -340,6 +343,8 @@ public static class DialectFacts {
     [LanguageFeature.ArraySortScan] = (Dialect.Tb10, "the ARRAY SORT / ARRAY SCAN statements"),
     [LanguageFeature.BitStatements] = (Dialect.Tb10, "the BIT SET / BIT RESET / BIT TOGGLE statements"),
     [LanguageFeature.ByValParameter] = (Dialect.Tb10, "a BYVAL parameter in a procedure definition"),
+    // The precise Borland version floor remains unverified.
+    [LanguageFeature.UserEventTrapping] = (Dialect.Tb10, "UEVENT event trapping"),
     [LanguageFeature.ReplaceStatement] = (Dialect.Tb10, "the REPLACE ... WITH ... IN statement"),
     // EXT parts company with PUBLIC, which it used to share a gate with: PBC 3.0 and 3.5 accept
     // PUBLIC p% and answer EXT e% with "Undefined SUB/FUNCTION reference" - they do not know the
@@ -418,6 +423,8 @@ public static class DialectFacts {
     // illegal" and BC 7.10 compiles it - the boundary is between the two PDS releases, which is
     // where the oracles put it rather than where the manuals were consulted.
     [LanguageFeature.ByValParameter] = Dialect.Pds71,
+    // Microsoft KB Q33488: introduced in 4.00b (represented by qb40).
+    [LanguageFeature.UserEventTrapping] = Dialect.Qb40,
     [LanguageFeature.ViewPrint] = Dialect.Qb10,
     [LanguageFeature.PCopy] = Dialect.Qb10,
     [LanguageFeature.DimShared] = Dialect.Qb10,
@@ -514,12 +521,15 @@ public static class DialectFacts {
   /// </summary>
   public static bool IsAvailable(LanguageFeature feature, Dialect dialect)
     => dialect.Family() == DialectFamily.Microsoft
-      ? _microsoftGates.TryGetValue(feature, out var min) && dialect >= min
+      ? !(feature == LanguageFeature.UserEventTrapping && dialect == Dialect.Qbasic)
+        && _microsoftGates.TryGetValue(feature, out var min) && dialect >= min
       : _gates[feature].Min is { } borland && dialect >= borland;
 
   /// <summary>Diagnostic text: "X requires PowerBASIC 3.2 (current dialect: PB 3.0)".</summary>
   public static string RequirementMessage(LanguageFeature feature, Dialect dialect) {
     var (min, what) = _gates[feature];
+    if (feature == LanguageFeature.UserEventTrapping && dialect == Dialect.Qbasic)
+      return $"{what} is not available in QBasic";
     if (dialect.Family() == DialectFamily.Microsoft)
       return _microsoftGates.TryGetValue(feature, out var msMin)
         ? $"{what} requires {msMin.DisplayName()} (current dialect: {dialect.DisplayName()})"
