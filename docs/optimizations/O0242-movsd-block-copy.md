@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — whole-`TYPE` copies run DWORD-wide on an optimized 386+ target; the 8086 word-wide form is not implemented |
+| **Status** | 🟡 Partial — whole-`TYPE` runtime copies are word-wide on optimized 8086/286 and DWORD-wide on optimized 386+; other copy paths are tracked separately |
 | **Stage** | IR middle end + runtime |
 | **Source** | `Ir/IrLowering.cs` (record copies as `llvm.memcpy`); `Ir/Passes/MemoryRoutineSpecialization.cs` (small constant sizes inline); `Runtime/DosRuntime.Memory.cs` — `rt_memcpy`; `Runtime/DosRuntime.Core.cs` — `EmitRepMovsbWidened` |
 | **Gate** | `--optimize` (word-wide, 8086-safe) + `$CPU 80386` (dword-wide) |
@@ -19,9 +19,9 @@ On the IR path a whole-record assignment lowers to `llvm.memcpy`.
 `MemoryRoutineSpecialization` expands a small constant-size copy into scalar
 loads and stores at the target's width; anything larger becomes a call to
 `rt_memcpy`, whose `EmitRepMovsbWidened` body runs `REP MOVSD` plus a `REP MOVSB`
-tail when the optimizer is on and the target has 32-bit registers, and plain
-`REP MOVSB` otherwise. The 8086 `REP MOVSW` form described here is not
-implemented.
+tail when the optimizer is on and the target has 32-bit registers, `REP MOVSW` plus a byte tail on optimized 8086/286 targets, and plain
+`REP MOVSB` without optimization. This word-wide path is enabled for
+`rt_memcpy`; other copy callers retain their existing behavior.
 
 ## Sample
 
@@ -47,6 +47,6 @@ b = a
 ## Why it is safe
 
 Same bytes, wider unit, explicit tail. The source and destination of a whole-UDT
-assignment are distinct storage (a self-copy is elided outright —
+assignment are distinct storage (self-copy elision is separately tracked by
 [O0215](O0215-udt-self-copy-elision.md)), so `REP MOVSD`'s forward order is
 never observable.

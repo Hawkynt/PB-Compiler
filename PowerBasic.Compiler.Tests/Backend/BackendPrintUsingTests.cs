@@ -25,8 +25,8 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class BackendPrintUsingTests {
 
-  private static SemanticModel Bind(string source) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+  private static SemanticModel Bind(string source, Dialect dialect = Dialect.Pb36) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
   }
@@ -71,6 +71,42 @@ public sealed class BackendPrintUsingTests {
   }
 
   private static string Normalize(string text) => text.Replace("\r\n", "\n").Replace("\r", "\n");
+
+  [Test]
+  public void Using_GivenRuntimeValues_WhenOptimized_ThenEveryDialectMatchesTheUnoptimizedBytes(
+      [Values] Dialect dialect) {
+    const string source = """
+      10 FOR N% = 998 TO 1001
+      20 PRINT USING "[###,###]"; N%
+      30 NEXT N%
+      40 END
+      """;
+    var oracle = new CodeGenerator(Bind(source, dialect)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(source, dialect)) { Optimize = true };
+    var expected = Cpu8086.Run(oracle.EmitExecutable()).Output;
+    var actual = Cpu8086.Run(optimized.EmitExecutable()).Output;
+
+    Assert.That(oracle.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    Assert.That(optimized.BackendRoutedNames, Does.Contain("main"));
+    Assert.That(actual, Is.EqualTo(expected));
+    Assert.That(Normalize(actual), Is.EqualTo("[    998]\n[    999]\n[  1,000]\n[  1,001]\n"));
+  }
+
+  [Test]
+  public void Using_GivenDynamicFields_WhenRouted_ThenFilePrinterAndCapturePreserveTheBytes() {
+    Behaves("""
+      OPEN "OUT.TXT" FOR OUTPUT AS #1
+      FOR N% = -1 TO 1
+        PRINT #1, USING "[##.##]"; N% / 100
+        LPRINT USING "[##.##]"; N% / 100
+        PRINT USING$("[##.##]", N% / 100)
+      NEXT N%
+      CLOSE #1
+      PRINT "back"
+      """, "[-0.01]\n[ 0.00]\n[ 0.01]\nback\n",
+      "[-0.01]\n[ 0.00]\n[ 0.01]\n", "[-0.01]\n[ 0.00]\n[ 0.01]\n");
+  }
 
   #region field width, digit positions, decimal alignment
 

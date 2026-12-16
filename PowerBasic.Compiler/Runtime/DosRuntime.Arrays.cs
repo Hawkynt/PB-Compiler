@@ -57,9 +57,11 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(asm.Lbl("rt_arrtop")), Reg.AX);
     asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_arrseg")));
     asm.Mov(Reg.DI, Reg.BX);
-    asm.Xor(Reg.AL, Reg.AL);
-    asm.Rep();
-    asm.Stosb();
+    if (this.Use32BitFastPath)
+      asm.Push(Reg.EAX);
+    this.EmitRepStosbZeroWidened(asm);
+    if (this.Use32BitFastPath)
+      asm.Pop(Reg.EAX);
     asm.Mov(Reg.AX, Reg.BX);
     asm.Pop(Reg.ES);
     asm.Pop(Reg.DI);
