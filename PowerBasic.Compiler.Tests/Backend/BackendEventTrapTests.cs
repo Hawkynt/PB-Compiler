@@ -22,6 +22,98 @@ public sealed class BackendEventTrapTests {
     return cpu.Output;
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenTimerRegisteredInProcedure_WhenItReturns_ThenModuleHandlerRemainsArmed(bool optimize) {
+    const string source = """
+      DECLARE SUB Arm(BYVAL n%)
+      CALL Arm(1)
+      FOR i% = 1 TO 60
+      NEXT i%
+      PRINT "finished"
+      END
+      Tick:
+      TIMER OFF
+      PRINT "tick"
+      RETURN
+      SUB Arm(BYVAL n%)
+        ON TIMER(n%) GOSUB Tick
+        TIMER ON
+      END SUB
+      """;
+    var output = Run(source, optimize, dialect: Dialect.Qb45);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "tick", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenKeyRegisteredInProcedure_WhenPressed_ThenModuleHandlerReturnsToProcedure(bool optimize) {
+    const string source = """
+      DECLARE SUB Arm(BYVAL n%)
+      CALL Arm(2)
+      PRINT "finished"
+      END
+      Pressed:
+      KEY(2) OFF
+      PRINT "pressed"
+      RETURN
+      SUB Arm(BYVAL n%)
+        ON KEY(n%) GOSUB Pressed
+        KEY(n%) ON
+        PRINT "procedure"
+      END SUB
+      """;
+    var output = Run(source, optimize, keys: [0x3C00], dialect: Dialect.Qb45);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+      Is.EqualTo(new[] { "pressed", "procedure", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenTwoProcedures_WhenSecondCancelsTimer_ThenNoHandlerRuns(bool optimize) {
+    const string source = """
+      DECLARE SUB Arm()
+      DECLARE SUB Cancel()
+      CALL Arm
+      CALL Cancel
+      TIMER ON
+      FOR i% = 1 TO 60
+      NEXT i%
+      PRINT "finished"
+      END
+      Tick:
+      PRINT "unexpected"
+      RETURN
+      SUB Arm
+        ON TIMER(1) GOSUB Tick
+        TIMER ON
+      END SUB
+      SUB Cancel
+        ON TIMER(1) GOSUB 0
+      END SUB
+      """;
+    Assert.That(Run(source, optimize, dialect: Dialect.Qb45).Trim(), Is.EqualTo("finished"));
+  }
+
+  [Test]
+  public void Bind_GivenMicrosoftProcedureLocalLabel_WhenRegistered_ThenTargetIsRejected() {
+    const string source = """
+      DECLARE SUB Arm()
+      CALL Arm
+      END
+      SUB Arm
+        ON TIMER(1) GOSUB LocalHandler
+        EXIT SUB
+        LocalHandler:
+        RETURN
+      END SUB
+      """;
+    const Dialect dialect = Dialect.Qb45;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Has.Some.Contains("undefined label LocalHandler").IgnoreCase);
+  }
+
   // The interpreter advances the BIOS clock on each read; no wall-clock assertion is needed.
   [TestCase(false)]
   [TestCase(true)]
