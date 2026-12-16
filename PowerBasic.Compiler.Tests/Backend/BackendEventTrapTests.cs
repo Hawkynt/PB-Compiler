@@ -448,4 +448,111 @@ public sealed class BackendEventTrapTests {
     Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
       .Select(line => line.Trim()), Is.EqualTo(expected));
   }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenModuleTimer_WhenProcedureLoops_ThenHandlerRunsBeforeProcedureReturns(bool optimize) {
+    const string source = """
+      DECLARE SUB Work()
+      ON TIMER(1) GOSUB Tick
+      TIMER ON
+      CALL Work
+      PRINT "finished"
+      END
+      Tick:
+      TIMER OFF
+      PRINT "tick"
+      RETURN
+      SUB Work
+        FOR i% = 1 TO 60
+        NEXT i%
+        PRINT "work"
+      END SUB
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "tick", "work", "finished" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenModuleUserTrap_WhenProcedureSignals_ThenModuleAndLocalStateSurviveReturn(bool optimize) {
+    const string source = """
+      DECLARE SUB Work()
+      total% = 10
+      ON UEVENT GOSUB Received
+      UEVENT ON
+      CALL Work
+      PRINT total%
+      END
+      Received:
+      total% = total% + 1
+      PRINT "received"
+      RETURN
+      SUB Work
+        n% = 42
+        GOSUB SignalIt
+        PRINT n%
+        EXIT SUB
+        SignalIt:
+        ! CALL SetUevent
+        RETURN
+      END SUB
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "received", "42", "11" }));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenModuleTimer_WhenProcedureDisablesIt_ThenItStaysDisabled(bool optimize) {
+    const string source = """
+      DECLARE SUB Work()
+      ON TIMER(1) GOSUB Tick
+      TIMER ON
+      CALL Work
+      FOR i% = 1 TO 60
+        t! = TIMER
+      NEXT i%
+      PRINT "finished"
+      END
+      Tick:
+      PRINT "unexpected"
+      RETURN
+      SUB Work
+        TIMER OFF
+        FOR j% = 1 TO 60
+          t! = TIMER
+        NEXT j%
+      END SUB
+      """;
+    Assert.That(Run(source, optimize).Trim(), Is.EqualTo("finished"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenActiveModuleHandler_WhenItCallsAnotherProcedure_ThenItDoesNotReenterItself(bool optimize) {
+    const string source = """
+      DECLARE SUB SignalAgain()
+      ON UEVENT GOSUB Received
+      UEVENT ON
+      ! CALL SetUevent
+      PRINT "finished"
+      END
+      Received:
+      PRINT "enter"
+      CALL SignalAgain
+      UEVENT OFF
+      PRINT "leave"
+      RETURN
+      SUB SignalAgain
+        ! CALL SetUevent
+        PRINT "inside"
+      END SUB
+      """;
+    var output = Run(source, optimize);
+    Assert.That(output.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+      .Select(line => line.Trim()), Is.EqualTo(new[] { "enter", "inside", "leave", "finished" }));
+  }
 }
