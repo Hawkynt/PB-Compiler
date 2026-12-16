@@ -39,7 +39,7 @@ public sealed class Linker {
 
   /// <summary>
   /// Supplies stable block/edge counts from a previous linked image. Once the participating unit set
-  /// is known, O0276 plans and applies fragment layout before final bases/fixups are assigned.
+  /// is known, O0276/O0375 plan and apply fragment layout before final bases/fixups are assigned.
   /// </summary>
   public void UsePostLinkProfile(PostLinkProfile profile)
     => this._postLinkProfile = profile ?? throw new ArgumentNullException(nameof(profile));
@@ -152,6 +152,9 @@ public sealed class Linker {
       // A speculative split must not turn a previously linkable program into an oversized image.
       if (rewritten.Sum(unit => ((unit.Code.Length + 1L) & ~1L) + ((unit.Data.Length + 1L) & ~1L)) > 0x10000)
         rewritten = LayOut(participating, false);
+      // O0375 keeps the planned layout unless the original or a packed one touches fewer pages.
+      if (this._postLinkProfile is { } workingSetProfile)
+        rewritten = PostLinkWorkingSet.Minimize(participating, workingSetProfile, rewritten);
       if (this._postLinkProfile is { } interproceduralProfile) {
         var interprocedural = rewritten
           .Select(unit => PostLinkLayoutRewriter.RewriteInterprocedural(unit, interproceduralProfile)).ToList();
