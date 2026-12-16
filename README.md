@@ -89,8 +89,21 @@ real optimization pipeline and a lean backend — that existing programs opt int
   and `DRAW` strokes. The normal graphics path remains for unproved modes, bounds and colors
 - DOS `DRAW` uses a typed-IR parser and shared scale/angle/colour/cursor operations; known complete
   text and safe leading spans of mixed strings inline after string folding. Arbitrary fragment
-  boundaries stay interpreted; general planar `GET/PUT`, `PAINT` and historical graphics fidelity
-  remain open
+  boundaries stay interpreted. Four-plane `GET/PUT` supports SCREEN 7/8/9/12; single-plane packed
+  sprites support SCREEN 1/2/11/13. Solid `PAINT` uses physical mode dimensions, and sprite buffers
+  are validated before transfer. Relative/absolute `VIEW`, independent active/visible graphics pages,
+  graphics `PCOPY` and viewport-aware `CLS` use the shared runtime. Tiled `PAINT` supports packed
+  and planar palettes with bounded flood traversal; `WINDOW`, `PMAP` and cursor `POINT` queries map
+  logical and viewport coordinates. Explicit-page console output and `VIEW PRINT` use BIOS page
+  addressing and bounded text scrolling. Explicit `CIRCLE` arcs cross angle zero, include their
+  endpoints and draw radial lines for negative angles. Graphics `STEP` coordinates use the current
+  logical reference, and `DRAW` preserves that reference under `WINDOW`. Microsoft BASIC `CIRCLE`
+  defaults to the mode's physical pixel aspect; invalid `CIRCLE` parameters raise Error 5 before
+  rasterization. Tiled `PAINT` stops on unchanged spans except for background slices. Text-mode
+  `COLOR` controls the foreground, background and blink attributes for active-page printing, CLS
+  and scrolling. Irregular historical tile traversal, subpixel cursor precision, Borland-family
+  default CIRCLE aspect and interactions with WINDOW, text key-line and border/palette behavior,
+  and complete error conformance remain open.
 - Whole-function, private MOV-immediate inline ASM can become ordinary SSA stores after an explicit
   no-escape proof; unrecognized instructions and register/flag dependencies remain opaque
 - Default QuickBASIC 1–3 uses MBF32/MBF64 storage, including numeric string codecs, near static arrays,
