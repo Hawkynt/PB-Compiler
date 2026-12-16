@@ -18,4 +18,7 @@ public interface IIrArithmeticCostModel {
   /// external/custom cost models do not silently acquire a new target assumption when this query is added.
   /// </summary>
   bool PreferExistingReciprocalUse(IrType type, int divisionCount) => false;
+
+  /// <summary>Whether reducing an integer producer to a supported smaller width saves target work.</summary>
+  bool PreferDemandedIntegerNarrowing(int originalBits, int narrowedBits) => false;
 }

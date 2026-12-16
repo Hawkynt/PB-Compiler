@@ -90,8 +90,21 @@ real optimization pipeline and a lean backend — that existing programs opt int
   and `DRAW` strokes. The normal graphics path remains for unproved modes, bounds and colors
 - DOS `DRAW` uses a typed-IR parser and shared scale/angle/colour/cursor operations; known complete
   text and safe leading spans of mixed strings inline after string folding. Arbitrary fragment
-  boundaries stay interpreted; general planar `GET/PUT`, `PAINT` and historical graphics fidelity
-  remain open
+  boundaries stay interpreted. Four-plane `GET/PUT` supports SCREEN 7/8/9/12; single-plane packed
+  sprites support SCREEN 1/2/11/13. Solid `PAINT` uses physical mode dimensions, and sprite buffers
+  are validated before transfer. Relative/absolute `VIEW`, independent active/visible graphics pages,
+  graphics `PCOPY` and viewport-aware `CLS` use the shared runtime. Tiled `PAINT` supports packed
+  and planar palettes with bounded flood traversal; `WINDOW`, `PMAP` and cursor `POINT` queries map
+  logical and viewport coordinates. Explicit-page console output and `VIEW PRINT` use BIOS page
+  addressing and bounded text scrolling. Explicit `CIRCLE` arcs cross angle zero, include their
+  endpoints and draw radial lines for negative angles. Graphics `STEP` coordinates use the current
+  logical reference, and `DRAW` preserves that reference under `WINDOW`. Microsoft BASIC `CIRCLE`
+  defaults to the mode's physical pixel aspect; invalid `CIRCLE` parameters raise Error 5 before
+  rasterization. Tiled `PAINT` stops on unchanged spans except for background slices. Text-mode
+  `COLOR` controls the foreground, background and blink attributes for active-page printing, CLS
+  and scrolling. Irregular historical tile traversal, subpixel cursor precision, Borland-family
+  default CIRCLE aspect and interactions with WINDOW, text key-line and border/palette behavior,
+  and complete error conformance remain open.
 - Whole-function, private MOV-immediate inline ASM can become ordinary SSA stores after an explicit
   no-escape proof; unrecognized instructions and register/flag dependencies remain opaque
 - Default QuickBASIC 1–3 uses MBF32/MBF64 storage, including numeric string codecs, near static arrays,
@@ -193,6 +206,11 @@ pbc HELLO.BAS                 # -> HELLO.EXE (DOS MZ, real mode)
 pbc --dialect pb36 HELLO.BAS  # pb36 syntax features (optimizer on by default)
 pbc --dialect qb45 OLD.BAS    # compile a QuickBASIC 4.5 source
 pbc --optimize OLD.BAS        # run the optimizer for any dialect
+pbc --optimize --profile-use profile.json OLD.BAS # load O0268 IR execution counts
+pbc --platform x64 --profile-generate profile.raw PROG.BAS # training executable
+pbc --platform 6502 --profile-generate TRAIN.RAW PROG.BAS # device-8 disk profile
+pbc --platform x86-16 --profile-generate TRAIN.RAW PROG.BAS # DOS disk profile
+pbc --platform x86-16 --profile-sample SAMPLE.RAW PROG.BAS # BIOS timer samples
 pbc --no-optimize APP.BAS     # disable the optimizer (faithful codegen)
 pbc --no-x-backend OLD.BAS    # rejected: the routed backend is mandatory
 pbc -G386 TEST.BAS            # allow 80386 instructions ($CPU 80386)
@@ -468,11 +486,11 @@ next free number rather than displacing anything.
 | ✅ | [O0008](docs/optimizations/O0008-peephole-zero-idiom.md) | Peephole / zero-idiom | `XOR r,r` for zero, immediate-folded ALU ops, `INC`/`DEC` and `OR AX,AX` collapses (16- and 32-bit paths). |
 | ✅ | [O0009](docs/optimizations/O0009-string-temp-economy.md) | String-temp economy | Folds literal concatenations into one pooled literal; self-append grows the topmost heap block in place instead of recopying. |
 | 🟡 | [O0010](docs/optimizations/O0010-redundant-statement-elimination.md) | Redundant-statement / statement coalescing | Drops a `DEF SEG`/`LOCATE` whose window contains only segment-transparent statements. |
-| 🟡 | [O0011](docs/optimizations/O0011-literal-overlap-pooling.md) | Literal overlap pooling | Proven contained literals share bytes in the common IR, including C/LLVM output; partial overlaps remain open. |
+| 🟡 | [O0011](docs/optimizations/O0011-literal-overlap-pooling.md) | Literal overlap pooling | Proven contained and suffix/prefix-overlapping literals share bytes in the common IR, including C/LLVM output. |
 | 🟡 | [O0012](docs/optimizations/O0012-float-demotion.md) | Float demotion | Re-types accidental SINGLE/DOUBLE loop counters back to INTEGER/LONG when every use is value-exact (`FloatDemotion`). |
 | ✅ | [O0013](docs/optimizations/O0013-promotion-lowering.md) | Promotion lowering | PB computes `+ - *` over integral operands in floating point; those trees run on the plain 16- or 32-bit ALU whenever that is bit-identical. |
 | ✅ | [O0014](docs/optimizations/O0014-tail-call-optimization.md) | Tail-call optimization | A tail self-call jumps to frame entry, a tail `CALL B` reuses the caller's frame — recursion in constant stack space. |
-| 🟡 | [O0015](docs/optimizations/O0015-udt-zero-cost.md) | UDT zero-cost copy/compare | Word/DWORD-wide block copy & compare; self-copy elided, self-compare folded. |
+| 🟡 | [O0015](docs/optimizations/O0015-udt-zero-cost.md) | UDT zero-cost copy/compare | Word/DWORD-wide whole-record block copy; compare and identity passes tracked separately. |
 | 🟡 | [O0016](docs/optimizations/O0016-value-fact-analysis.md) | Value-fact analysis (ranges, bits, congruences) | Three domains per value remove provably-safe `$ERROR` checks, fold impossible comparisons, drop identity operations and narrow 32-bit work onto the 16-bit ALU. |
 | ✅ | [O0017](docs/optimizations/O0017-sccp.md) | SCCP / branch folding | Sparse conditional constant propagation over SSA folds constant branches and proves zero-initialized reads (`Ssa/Sccp`). |
 | ✅ | [O0018](docs/optimizations/O0018-interprocedural-constant-propagation.md) | Interprocedural constant propagation | A parameter that is the same constant at every call site and never written reads as that literal inside the callee (`IpConstantProp`). |
@@ -480,7 +498,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0020](docs/optimizations/O0020-idiom-replacement.md) | Algorithmic idiom replacement | Removes unobserved computation loops, recognizes constant fill and arithmetic series; preserves source-empty waits. |
 | ✅ | [O0021](docs/optimizations/O0021-register-parameters.md) | Register parameters | Fully-owned word, near-pointer and LONG parameters use Watcom's AX/DX/BX/CX allocation before stack overflow. |
 | ✅ | [O0022](docs/optimizations/O0022-dead-procedure-elimination.md) | Dead procedure elimination | Procedures unreachable from the program entry are not emitted, transitively (`GlobalDce`). |
-| 🟡 | [O0023](docs/optimizations/O0023-dead-global-elimination.md) | Dead global / data tree-shaking | A module global nothing reachable ever reads stops being a data cell: `LocalizeGlobals` turns a write-first global one procedure uses into a local, which `Mem2Reg`/`Dce` then remove. |
+| 🟡 | [O0023](docs/optimizations/O0023-dead-global-elimination.md) | Dead global / data tree-shaking | Private write-only scalar globals and their stores disappear at a common fixpoint with procedure elimination, preserving observable effects. |
 | ✅ | [O0024](docs/optimizations/O0024-multi-concat.md) | Multi-concat single allocation | Three or more concatenated strings build with one heap allocation and one copy per operand instead of N−1 allocations. |
 | ✅ | [O0025](docs/optimizations/O0025-pure-function-folding.md) | Pure-function compile-time evaluation | An inferred-pure integer `FUNCTION` called with constant arguments is interpreted at compile time and replaced by the literal (`PureCallEvaluation`). |
 | ✅ | [O0026](docs/optimizations/O0026-auto-vectorization.md) | Auto-vectorization | `FOR i: c(i) = a(i) OP b(i)` over 2-byte arrays becomes 4/8/16/32-wide MMX/SSE2/AVX/AVX-512 with a scalar tail. |
@@ -527,7 +545,7 @@ next free number rather than displacing anything.
 | ✅ | [O0067](docs/optimizations/O0067-if-chain-jump-table.md) | `IF`-chain → jump table | A chain of mutually exclusive `IF x = k` tests dispatches like a dense `SELECT CASE`. |
 | 🟡 | [O0068](docs/optimizations/O0068-array-zero-fill-elision.md) | Array zero-fill elision | Skip an array's allocation zero-fill when an initializing loop provably dominates every read. |
 | ✅ | [O0069](docs/optimizations/O0069-dead-parameter-elimination.md) | Dead parameters & call-shape cloning | Drop parameters no callee reads; clone a procedure for a single dominant argument shape. |
-| 🟡 | [O0070](docs/optimizations/O0070-leaf-frame-elision.md) | Leaf-frame elision | IR-routed procedures with no surviving fixed stack slots can omit the BP frame; 8086 stack-parameter cases still need BP. |
+| 🟡 | [O0070](docs/optimizations/O0070-leaf-frame-elision.md) | Leaf-frame elision | Frame-free routed procedures omit persistent BP setup, including register pairs; stack arguments may need transient BP staging. |
 | ⬜ | [O0071](docs/optimizations/O0071-segment-register-allocation.md) | Segment-register allocation | Pin ES to the string/array heap across a statement run instead of reloading per access. |
 | ⬜ | [O0072](docs/optimizations/O0072-register-reassignment.md) | Register reassignment | Break the AX-centric serialization so independent statement chains interleave across registers. |
 | ⬜ | [O0073](docs/optimizations/O0073-algorithmic-idiom-catalog.md) | Wider idiom catalog | MIN/MAX scans, bubble-sort shapes → `ARRAY SORT`, series and fill recognitions beyond the first wave. |
@@ -701,7 +719,7 @@ next free number rather than displacing anything.
 | ✅ | [O0236](docs/optimizations/O0236-long-shift-rotate-collapse.md) | 32-bit shift/rotate collapse | A `LONG` `SHIFT`/`ROTATE` statement with a constant count of 1..31 becomes a single `SHL`/`SHR`/`ROL`/`ROR dword [cell], imm8`. |
 | ⬜ | [O0237](docs/optimizations/O0237-movzx-movsx-loads.md) | `MOVZX`/`MOVSX` byte loads | A `BYTE`/`SBYTE` cell read widens in one instruction instead of a load plus a separate extension. |
 | ⬜ | [O0238](docs/optimizations/O0238-setcc-relationals.md) | `SETcc` relational results | When a comparison's −1/0 value is genuinely needed, `SETcc` produces it branchlessly on a 386+, instead of the branch-and-load pair. |
-| 🟡 | [O0239](docs/optimizations/O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill | `ERASE` on a static array — and the zero-fill an array allocation performs — moves DWORDs instead of words, with the odd tail handled explicitly. |
+| 🟡 | [O0239](docs/optimizations/O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill | `ERASE` on a static array — and the zero-fill an array allocation performs — uses DWORD stores with an exact byte tail on optimized 386+ targets. |
 | ⬜ | [O0240](docs/optimizations/O0240-stosd-loop-fill.md) | `REP STOSD` constant loop fill | The constant `FOR`-loop array fill that O0227 lowers to `REP STOSW` widens further to `REP STOSD` under `$CPU 80386`. |
 | ✅ | [O0241](docs/optimizations/O0241-dword-string-copy.md) | DWORD-wide string copy | The string runtime's literal and concat copy moves DWORDs plus a ≤ 3-byte tail instead of `REP MOVSB` — roughly 4× on long strings. |
 | 🟡 | [O0242](docs/optimizations/O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` | Whole-`TYPE` copies, `LSET` and BCD block moves run word-wide (`REP MOVSW`, 8086-safe) under the optimizer and DWORD-wide (`REP MOVSD`) under `$CPU 80386`. |
@@ -737,7 +755,7 @@ next free number rather than displacing anything.
 | ⬜ | [O0263](docs/optimizations/O0263-allocation-site-alias.md) | Allocation-site alias analysis | Two objects created at different allocation sites are distinct, and stay distinct through copies of their descriptors. |
 | ⬜ | [O0264](docs/optimizations/O0264-live-range-splitting.md) | Live-range splitting around calls | A value that is live across a call currently loses its register for its entire lifetime, because the calling convention lets the callee clobber it. |
 | ⬜ | [O0265](docs/optimizations/O0265-vector-lane-coalescing.md) | Vector lane register coalescing | Vector code pays for data movement between lanes: a shuffle to bring operands into matching positions, a move to satisfy a two-operand instruction's destination. |
-| 🟡 | [O0266](docs/optimizations/O0266-zero-length-intrinsic-folding.md) | Zero-length string intrinsic folding | String intrinsics with a provably zero length produce the empty string and need no runtime call at all:. |
+| 🟡 | [O0266](docs/optimizations/O0266-zero-length-intrinsic-folding.md) | Zero-length string intrinsic folding | Zero-count intrinsics and two-argument MID$ with a proven past-end start fold to the empty handle. |
 | ⬜ | [O0267](docs/optimizations/O0267-modulo-scheduling.md) | Modulo scheduling | The general form of software pipelining: choose an initiation interval II — one new logical iteration started every II cycles. |
 
 ### O — profile-guided optimization
@@ -958,14 +976,14 @@ next free number rather than displacing anything.
 | ✅ | [R0001](docs/optimizations/R0001-fast-text-output.md) | Fast text output | `$OPTION VIDEO` writes printable runs straight to B800h text memory with one BIOS cursor resync. |
 | ✅ | [R0002](docs/optimizations/R0002-fast-graphics.md) | Fast graphics primitives | SCREEN 13 direct pixels and styled lines; SCREEN 12 planar filled rectangles, style-mask lines, circles and bounded ellipses use batched VGA byte masks. |
 | ✅ | [R0003](docs/optimizations/R0003-string-engine.md) | String engine | DWORD-wide string and block moves under `$CPU 80386`; in-place append paths in the heap. |
-| ✅ | [R0004](docs/optimizations/R0004-asm-intrinsics.md) | Inline-asm intrinsics | `BSWAP`, `CMOVcc` and the MMX/SSE2/AVX/AVX-512 integer-SIMD sets are available to `!` statements. |
+| ✅ | [R0004](docs/optimizations/R0004-asm-intrinsics.md) | Inline-asm intrinsics | `BSWAP`, `XADD`, `CMPXCHG`, `CMOVcc` and the MMX/SSE2/AVX/AVX-512 integer-SIMD sets are available to `!` statements. |
 
 ### C — target-CPU code generation
 
 | | # | Pass | What it does |
 |---|---|---|---|
 | ✅ | [C0001](docs/optimizations/C0001-386-codegen.md) | `$CPU 80386` codegen | 32-bit value flow: hardware `IDIV`/`DIV` for constant divisors, inline 64-bit bitwise, `SHLD`/`SHRD`, `MOVZX`/`MOVSX`, `REP STOSD`. |
-| 🟡 | [C0002](docs/optimizations/C0002-486-codegen.md) | `$CPU 80486` gate | `BSWAP`/`XADD`/`CMPXCHG`, 16-byte-aligned procedure entries and hot loop tops. |
+| 🟡 | [C0002](docs/optimizations/C0002-486-codegen.md) | `$CPU 80486` gate | 32-bit byte-reversal selection, inline `XADD`/`CMPXCHG`, 16-byte-aligned procedure entries and hot loop tops. |
 | ✅ | [C0003](docs/optimizations/C0003-x87-scheduling.md) | x87 scheduling | FPU instructions serialize on a pseudo-resource so independent integer work schedules around them. |
 
 Several passes are implemented as verified subsets with deeper forms on the

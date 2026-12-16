@@ -132,6 +132,13 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       return [];
     }
     var optimizeMeta = this.ResolveOptimizeMetastatement();
+    if (this.ProfileOutput is not null) {
+      if (this._allowExternalCalls || !IsDosProfilePath(this.ProfileOutput)) {
+        this.Errors.Add(new(default, "profile generation requires a standalone image and an ASCII DOS pathname"));
+        return [];
+      }
+      this.Optimize = false;
+    }
     this.ValidateRegisterConventions();
     if (this.Errors.Count > 0)
       return [];
@@ -168,14 +175,27 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // summary already promised "before backend selection and emission"; this is that promise.
     //
     this.ResolveOptimizeObjective(optimizeMeta);
+    if (this.ProfileOutput is not null) {
+      this.OptimizeSpeed = false;
+      this.OptimizeSize = false;
+    }
+
     this.PrepareLinkTimeInputs(units, libraries, omfLibraries);
     this.ValidateClosedRouting();
 
     // Asked HERE, after the optimizer has had its say about calling conventions and before a single
     // byte is emitted, because the routing's answer depends on both. Production routing is mandatory:
     // a decline is a compile failure and cannot reach artifact emission.
-    if (this.RaiseWhenRoutingIsMandatoryAndSomethingDeclined())
+    try {
+      if (this.RaiseWhenRoutingIsMandatoryAndSomethingDeclined())
+        return [];
+    } catch (InvalidDataException exception) when (this.ProfileOutput is not null) {
+      this.Errors.Add(new(default, exception.Message));
       return [];
+    }
+    this._rt.ProfileSnapshot = this._profileSnapshot;
+    this._rt.ProfileOutput = this.ProfileOutput;
+    this._rt.SampleProfile = this.SampleProfile && this.ProfileOutput is not null;
 
     var asm = this._asm;
     // Model COM's PSP:0100h load origin inside the assembler itself. The prefix is not written to
@@ -193,6 +213,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // back end could be asked anything.
     var standalone = this.Optimize && !this._allowExternalCalls && !this._isUnit;
     asm.EnableSchedule = standalone && this.OptimizeSpeed;
+    asm.EncodingCost = standalone && (this.OptimizeSpeed || this.OptimizeSize) ? this.Cost : null;
     asm.EnablePeephole = standalone && !asm.EnableSchedule;
     // jump threading composes with either pass: a pure fixup rewrite over the final stream,
     // collapsing ITERATE -> loop-end -> loop-head and GOTO -> GOTO cascades to one hop
@@ -300,6 +321,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         "IR/x86-16 compilation reached image emission without a machine body for main"));
       return [];
     }
+    if (this._rt.SampleProfile)
+      asm.Call(asm.Lbl("rt_profile_install"));
     this.EmitBackendMain();
 
     // Emit exactly the source definitions that survived the IR module pipeline, preserving source
@@ -311,6 +334,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         this.EmitBackendFunction(proc);
 
     this.EmitFarThunks();
+    if (this._rt.SampleProfile && !this.EmitDosSamplingRoutines())
+      return [];
 
     HashSet<string>? trimmedSections = null;
     if (trimRuntime) {
@@ -474,6 +499,14 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this.EmitStringLiterals(asm);
 
     this.EmitBackendDataPool(asm);
+    if (this._profileSnapshot is { } snapshot) {
+      asm.MarkLabel("rt_profile_data");
+      asm.Db(snapshot);
+      asm.MarkLabel("rt_profile_path");
+      asm.Db(System.Text.Encoding.ASCII.GetBytes(this.ProfileOutput + "\0"));
+      if (this._rt.SampleProfile)
+        this.EmitDosSamplingData(asm);
+    }
 
     if (!this._isUnit) {
       // The DOS runtime still contains the public READ/RESTORE compatibility entry points. Production
