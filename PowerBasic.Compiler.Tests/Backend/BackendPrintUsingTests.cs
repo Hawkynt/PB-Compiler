@@ -329,25 +329,43 @@ public sealed class BackendPrintUsingTests {
   #region what still declines
 
   [Test]
-  public void Using_GivenANonLiteralFormat_ThenTheLoweringDeclines() {
-    // there is nothing to read at compile time
-    var module = IrLowering.TryLowerModule(Bind("""
+  public void Using_GivenANonLiteralFormat_ThenTheValueIsFormatted()
+    => Prints("""
       f$ = "##.##"
       PRINT USING f$; 3.14159
-      """), out var why);
-
-    Assert.That(module, Is.Null);
-    Assert.That(why, Does.Contain("non-literal PRINT USING format"));
-  }
+      """, " 3.14\n");
 
   [Test]
-  public void Using_GivenMoreValuesThanFields_ThenTheLoweringDeclines() {
-    // a value with no field would have to print somewhere; dropping it silently is the worse answer
-    var module = IrLowering.TryLowerModule(Bind("""PRINT USING "##"; 1; 2"""), out var why);
+  public void Using_GivenARuntimeMaskWithTwoFields_ThenEachValueUsesItsOwnField()
+    => Prints("""
+      f$ = "x=###.#, y=###.#"
+      PRINT USING f$; 1.26; 20.5
+      """, "x=  1.3, y= 20.5\n");
 
-    Assert.That(module, Is.Null);
-    Assert.That(why, Does.Contain("more PRINT USING values than fields"));
-  }
+  [Test]
+  public void Using_GivenMoreValuesThanFields_ThenTheMaskRepeats()
+    => Prints("""PRINT USING "[##]"; 1; 2""", "[ 1][ 2]\n");
+
+  [Test]
+  public void Using_GivenARuntimeMaskAndMoreValuesThanFields_ThenTheMaskRepeats()
+    => Prints("""
+      f$ = "[##]"
+      PRINT USING f$; 1; 2;
+      """, "[ 1][ 2]");
+
+  [Test]
+  public void Using_GivenARuntimeMaskWithUnusedFields_ThenOnlyTheLiteralRunPrints()
+    => Prints("""
+      f$ = "## / ##!"
+      PRINT USING f$; 7
+      """, " 7 / \n");
+
+  [Test]
+  public void Using_GivenARuntimeMaskAndStringValue_ThenTheStringIsNotPadded()
+    => Prints("""
+      f$ = "[##]"
+      PRINT USING f$; "abc"
+      """, "[abc]\n");
 
   [Test]
   public void LPrint_GivenAFileNumber_ThenTheLoweringDeclines() {
