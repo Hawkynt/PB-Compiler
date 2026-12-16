@@ -35,7 +35,7 @@ The transform only fires when all of these are true:
   counters remain sequential in this first slice because `rt_parallel_for`
   reconstructs each logical counter value in `int64_t`; signed overflow there
   would be undefined C behavior, so O0311 does not speculate about it;
-- the body contains at least one write, no calls, no integer/FP division or
+- the body contains at least one write (or a supported [O0312 reduction](O0312-parallel-reduction.md)), no calls, no integer/FP division or
   remainder, and no value escaping the iteration;
 - the outlined iteration captures only constants and globals. Local/argument
   captures remain sequential until the IR has a target-independent closure
