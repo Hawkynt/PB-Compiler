@@ -16,6 +16,10 @@ public static partial class PackedLoopVectorization {
       return count.Trip >= Math.Max(MinimumTrip, lanes) && RewriteCount(module, function, count);
     if ((MatchLanes(function, header) ?? MatchLaneConditional(function, header)) is not { } loop)
       return false;
+    // As in MatchAbs: unary negation does not always carry its own overflow guard in the IR, so
+    // a module that armed overflow checking keeps the scalar loop that raises the error.
+    if (loop.Kernel == "rt_packed16_abs" && function.Module?.HasOverflowChecking == true)
+      return false;
     var minimumLanes = loop.Kernel.StartsWith("rt_packed8_", StringComparison.Ordinal) ? Math.Min(vectorBytes, 16) : lanes;
     if (loop.Trip < Math.Max(MinimumTrip, minimumLanes))
       return false;
@@ -170,7 +174,9 @@ public static partial class PackedLoopVectorization {
     foreach (var instruction in body.Instructions) {
       if (ReferenceEquals(instruction, store) || instruction is IrBr)
         continue;
-      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp or IrSelect))
+      // nothing that may trap or touch a device can be dropped with the loop
+      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrCmp or IrSelect)
+          || !IrEffects.ForInstruction(instruction).CanDiscard)
         return null;
       if (!requiresProof && instruction is (IrCmp or IrSelect))
         return null;
