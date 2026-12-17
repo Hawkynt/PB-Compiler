@@ -2,7 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented |
+| **Source** | `Ir/Analysis/IrRangeAnalysis.cs` — `WalkRelations`, `ProjectRelations`, `DecideRelation` |
+| **Gate** | `--optimize` |
+| **Verified by** | `RelationalRangePropagationTests`, `BackendDialectDifferentialTests`, `RELRANGE.BAS` |
 | **Stage** | SSA mid-end |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0097](O0097-repeated-comparison-elimination.md), [O0117](O0117-bounds-check-merging.md) |
 
@@ -28,21 +31,45 @@ IF n% <= 99 THEN
 END IF
 ```
 
-## Today
+## Specification
 
-The counter's range is `[0, n%]` with `n%` unknown, so the bounds check stays.
+- **Must:** represent dominating integer comparisons as sparse difference constraints
+  (`x - y <= 0`, or `<= -1` for strict order). True and false edges contribute
+  the predicate and its complement respectively; equality contributes both
+  directions. Direct disequality can decide equality but is not an interval.
+- **Must:** compose constraints transitively in both directions and project them
+  onto the existing intervals. `i% <= n%` plus `n% <= 99` gives `i% <= 99`.
+  The existing phi fixpoint evaluates incoming expressions at their predecessor,
+  so the latch receives the same bound and can preserve the lower endpoint if
+  the increment fits its type. Comparisons consume the same relation facts.
+- **Must:** only combine facts that dominate the query, with identical native
+  integer interpretation and representable intervals (widths 2–63). A join
+  without a dominating proof remains unknown. Relations name actual SSA values;
+  never substitute a wrapped arithmetic expression for a different SSA value.
+  Arithmetic and casts continue to use O0016's fit checks.
+- **Should:** bound the sparse walk's work; stopping early loses precision only.
+- **Could:** recover relations common to multiple incoming edges and derive
+  affine equalities from non-wrapping arithmetic in future extensions.
+- **Won't:** introduce a dense octagon solver, floating-point relations, or
+  cross-signedness reinterpretation in this pass.
 
-## Planned
+## Observable behavior
 
-`i% <= n%` (from the loop) plus `n% <= 99` (from the guard) gives
-`i% <= 99`, and the check is dropped
-([O0016](O0016-value-fact-analysis.md) does the rest).
+- Given `x < y` and `y <= z` on dominating edges, when querying `x < z`,
+  then it is true and `x >= z` is false even with overlapping intervals.
+- Given a guarded loop over an unknown limit at most 99, when optimized,
+  then its in-range subscript check is removed; without the guard it stays.
+- Given a false edge, equality, or direct disequality, when querying its
+  consequences, then only consequences of that edge are folded.
+- Given a join, incompatible signedness, or possibly wrapping increment,
+  when a proof is missing, then the comparison or runtime check stays.
+- Given the same program in faithful and optimized modes, then observable
+  output and runtime errors must agree.
 
-## What it needs
+## References
 
-- A relational domain — pairwise difference constraints (`x - y <= k`, the
-  "octagon"/DBM family) are the usual choice, and they are cheap enough for a
-  compiler that already runs a per-statement lattice.
-- Transfer functions for the branch refinements and for the loop fixpoint, plus
-  the same **wrap check** every other domain needs: a relation that holds
-  mathematically can fail once an operand wraps.
+Antoine Miné, [A New Numerical Abstract Domain Based on Difference-Bound
+Matrices](https://arxiv.org/abs/cs/0703073), describes difference constraints
+and closure by weighted paths. The implementation is independently derived
+from that mathematical model and the existing SSA interval analysis; no external
+implementation code is copied.

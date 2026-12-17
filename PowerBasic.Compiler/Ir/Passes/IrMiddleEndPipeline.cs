@@ -161,6 +161,8 @@ public static class IrMiddleEndPipeline {
       module => StorageNarrowing.RunGlobals(module, minimumIntegerStorageBits))
     .AddModuleAnalyzedWhen(includeModulePasses, "devirt", WholeProgramDevirtualization.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "ipconstprop", IpConstantProp.Run)
+    .AddModuleAnalyzedWhen(includeModulePasses, "iprangeprop",
+      (module, analyses) => IpRangeProp.Run(module, analyses, narrowProvenWords))
     .AddModuleConservativeWhen(includeModulePasses, "pure-calls", PureCallEvaluation.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "dead-pure-calls", FunctionSummaries.RemoveDeadPureCalls)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSize, "semantic-merge", SemanticFunctionMerging.Run);

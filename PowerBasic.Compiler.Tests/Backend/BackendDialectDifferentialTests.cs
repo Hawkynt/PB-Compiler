@@ -221,4 +221,163 @@ public sealed class BackendDialectDifferentialTests {
         faithful = run.Output;
     }
   }
+
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  public void Run_GivenRecursiveArguments_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
+    const string source = """
+      DECLARE FUNCTION Fact&(BYVAL n&)
+      PRINT Fact&(5)
+      PRINT Fact&(0)
+      END
+      FUNCTION Fact&(BYVAL n&)
+        IF n& <= 1 THEN
+          Fact& = 1
+        ELSE
+          Fact& = n& * Fact&(n& - 1)
+        END IF
+      END FUNCTION
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "120", "1" }));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenGuardedVariableLoopLimit_ThenBothOptimizationModesAgree(Dialect dialect) {
+    const string source = """
+      10 DIM A%(3)
+      20 S% = 0
+      30 FOR N% = 0 TO 5
+      40 IF N% > 3 THEN GOTO 80
+      50 FOR I% = 0 TO N%
+      60 A%(I%) = I% : S% = S% + A%(I%)
+      70 NEXT I%
+      80 NEXT N%
+      90 PRINT S%
+      100 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Trim(), Is.EqualTo("10"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenPathDependentValues_ThenBothOptimizationModesPrintTheSameBranches(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 1 TO 2
+      20 IF I% = 1 THEN 50
+      30 X% = 100
+      40 GOTO 60
+      50 X% = 5
+      60 IF X% < 50 THEN 90
+      70 PRINT "high"
+      80 GOTO 100
+      90 PRINT "low"
+      100 NEXT I%
+      110 END
+      """;
+    var baseline = new CodeGenerator(Bind(dialect, source)) { Optimize = false };
+    var optimized = new CodeGenerator(Bind(dialect, source)) { Optimize = true };
+    var baselineImage = baseline.EmitExecutable();
+    var optimizedImage = optimized.EmitExecutable();
+
+    Assert.That(baseline.Errors, Is.Empty);
+    Assert.That(optimized.Errors, Is.Empty);
+    var baselineRun = Cpu8086.Run(baselineImage);
+    var optimizedRun = Cpu8086.Run(optimizedImage);
+    Assert.Multiple(() => {
+      Assert.That(baselineRun.ExitCode, Is.Zero);
+      Assert.That(optimizedRun.ExitCode, Is.Zero);
+      Assert.That(baselineRun.Output.Replace("\r", "").Trim(), Is.EqualTo("low\nhigh"));
+      Assert.That(optimizedRun.Output, Is.EqualTo(baselineRun.Output));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenFactProvenRemainders_ThenBothModesPrintTheSameBytes(Dialect dialect) {
+    const string source = """
+      10 FOR I% = 1 TO 3
+      20 READ N%
+      30 PRINT ((N% AND 255) * 10) MOD 5; (((N% AND 255) * 10) + 2) MOD 5
+      40 NEXT I%
+      50 DATA 13, -6, 32767
+      60 END
+      """;
+    string Run(bool optimize) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      var result = Cpu8086.Run(image);
+      Assert.That(result.ExitCode, Is.Zero);
+      return result.Output;
+    }
+
+    var faithful = Run(false);
+    var optimized = Run(true);
+    Assert.Multiple(() => {
+      Assert.That(optimized, Is.EqualTo(faithful));
+      Assert.That(faithful.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries),
+        Is.EqualTo(new[] { "0", "2", "0", "2", "0", "2" }));
+    });
+  }
+
+  [TestCaseSource(nameof(_allDialects))]
+  public void Run_GivenRangeInvariantComparisons_ThenBothModesMatchTheExpectedOutput(Dialect dialect) {
+    const string source = """
+      10 FOR N% = 0 TO 7
+      20 T% = (N% AND 7) * 10
+      30 PRINT (T% = 24)
+      40 PRINT (24 <> T%)
+      50 PRINT (T% = 20)
+      60 PRINT (T% < 71)
+      70 NEXT N%
+      80 END
+      """;
+    string Run(bool optimize) {
+      var generator = new CodeGenerator(Bind(dialect, source)) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      var run = Cpu8086.Run(image);
+      Assert.That(run.ExitCode, Is.Zero);
+      return run.Output;
+    }
+
+    var faithful = Run(false);
+    var optimized = Run(true);
+    var expected = Enumerable.Range(0, 8).SelectMany(n => new[] { 0, -1, n == 2 ? -1 : 0, -1 });
+    var actual = faithful.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse);
+    Assert.Multiple(() => {
+      Assert.That(actual, Is.EqualTo(expected));
+      Assert.That(optimized, Is.EqualTo(faithful));
+    });
+  }
 }

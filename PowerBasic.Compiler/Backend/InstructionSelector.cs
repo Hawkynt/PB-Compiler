@@ -16,6 +16,7 @@ namespace PowerBasic.Compiler.Backend;
 /// </summary>
 public sealed partial class InstructionSelector {
 
+  private readonly IrKnownBitsAnalysis _knownBits = new();
   private readonly Dictionary<IrValue, MReg> _vregs = new(ReferenceEqualityComparer.Instance);
 
   /// <summary>
@@ -3084,6 +3085,32 @@ public sealed partial class InstructionSelector {
   /// from zero; narrowing a pair to a word is just its low half, which is already a register of its
   /// own - so a truncation costs no instruction at all.
   /// </summary>
+  /// <summary>Returns the constant high word of an extension when the source sign is known.</summary>
+  private MOperand.Immediate? KnownExtensionWord(IrCast cast) {
+    if (cast.Op == IrCastOp.ZExt)
+      return new MOperand.Immediate(0);
+    if (!this._target.Optimize)
+      return null;
+    var bits = this._knownBits.For(cast.Value);
+    if (bits.Width is <= 0 or > 64)
+      return null;
+    var sign = 1UL << (bits.Width - 1);
+    if (bits.AreZero(sign))
+      return new MOperand.Immediate(0);
+    return bits.AreOne(sign) ? new MOperand.Immediate(ushort.MaxValue) : null;
+  }
+
+  /// <summary>Use the 386 extending move only for a genuine narrow register or memory operand.</summary>
+  private bool TryEmitByteExtension(IrCast cast, MOperand source, MOperand.Register ax) {
+    if (!this._target.Optimize || !this._target.Cpu386OrLater
+        || source is not (MOperand.Register or MOperand.Memory or MOperand.StackSlot
+          or MOperand.DataCell or MOperand.ParamCell))
+      return false;
+    var opcode = this.KnownExtensionWord(cast) is { Value: 0 } ? MOpcode.Movzx : MOpcode.Movsx;
+    this._current.Instructions.Add(new MInstr(opcode, [ax, source], MovEffect(ax, source)));
+    return true;
+  }
+
   private bool SelectCast(IrCast cast, MBlock block) {
     var from = cast.Value.Type;
     var to = cast.Type;
@@ -3158,8 +3185,8 @@ public sealed partial class InstructionSelector {
       //
       // Staged through the physical AX rather than through a byte VIEW of the destination vreg.
       // The view is what ScratchU8ToWord does; it depends on every consumer handing a mention back
-      // its own size, and staging avoids the question. MOVZX is not in this back end's opcode set,
-      // which is why the extension is written out rather than named.
+      // its own size, and staging avoids the question. On an optimized 386, use MOVZX/MOVSX
+      // directly into AX instead of the two-instruction staging sequence.
       //
       // The 32-bit half arrived second, and its first diagnosis is kept here because it was WRONG. A
       // version of this case that also built the dword pair made five DRAW_* corpus suites fail with
@@ -3183,10 +3210,12 @@ public sealed partial class InstructionSelector {
         var al = new MOperand.Register(MReg.Physical_(Reg.AL, MRegSize.Byte));
         // Load first: the spiller may rematerialize a far-memory segment through AX.
         // Clearing AH before that load would retain the segment's high byte in the widened value.
-        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [al, source], MovEffect(al, source)));
-        this._current.Instructions.Add(new MInstr(MOpcode.Xor, [ah, ah],
-          new MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: true,
-            ReadsMemory: false, WritesMemory: false)));
+        if (!this.TryEmitByteExtension(cast, source, ax)) {
+          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [al, source], MovEffect(al, source)));
+          this._current.Instructions.Add(new MInstr(MOpcode.Xor, [ah, ah],
+            new MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: true,
+              ReadsMemory: false, WritesMemory: false)));
+        }
         if (IsWide(to)) {
           var (low, high) = this.FreshPair(cast);
           var zero = new MOperand.Immediate(0);
@@ -3210,20 +3239,26 @@ public sealed partial class InstructionSelector {
 
         var ax = new MOperand.Register(MReg.Physical_(Reg.AX, MRegSize.Word));
         var al = new MOperand.Register(MReg.Physical_(Reg.AL, MRegSize.Byte));
-        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [al, source], MovEffect(al, source)));
-        this._current.Instructions.Add(new MInstr(MOpcode.Cbw, [],
-          new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
-            ReadsMemory: false, WritesMemory: false), condition: null, clobbers: [Reg.AX]));
+        if (!this.TryEmitByteExtension(cast, source, ax)) {
+          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [al, source], MovEffect(al, source)));
+          this._current.Instructions.Add(new MInstr(MOpcode.Cbw, [],
+            new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
+              ReadsMemory: false, WritesMemory: false), condition: null, clobbers: [Reg.AX]));
+        }
         if (IsWide(to)) {
           // ...and CWD carries the sign on into the high word, which is what makes this a 32-bit
           // signed widening rather than a 16-bit one with rubbish above it.
           var (low, high) = this.FreshPair(cast);
           var dx = new MOperand.Register(MReg.Physical_(Reg.DX, MRegSize.Word));
-          this._current.Instructions.Add(new MInstr(MOpcode.Cwd, [],
-            new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
-              ReadsMemory: false, WritesMemory: false), condition: null, clobbers: [Reg.DX]));
+          MOperand upper = dx;
+          if (this.KnownExtensionWord(cast) is { } known)
+            upper = known;
+          else
+            this._current.Instructions.Add(new MInstr(MOpcode.Cwd, [],
+              new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
+                ReadsMemory: false, WritesMemory: false), condition: null, clobbers: [Reg.DX]));
           this._current.Instructions.Add(new MInstr(MOpcode.Mov, [low, ax], MovEffect(low, ax)));
-          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [high, dx], MovEffect(high, dx)));
+          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [high, upper], MovEffect(high, upper)));
           return true;
         }
         var widened = this.FreshVreg(cast.Type);
@@ -3237,9 +3272,8 @@ public sealed partial class InstructionSelector {
           return false;
         var (lo, hi) = this.FreshPair(cast);
         this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lo, source], MovEffect(lo, source)));
-        if (cast.Op == IrCastOp.ZExt) {
-          var zero = new MOperand.Immediate(0);
-          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [hi, zero], MovEffect(hi, zero)));
+        if (this.KnownExtensionWord(cast) is { } known) {
+          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [hi, known], MovEffect(hi, known)));
           return true;
         }
         // sign-extend: copy the value and smear its sign bit over the whole high word
@@ -5297,8 +5331,10 @@ public sealed partial class InstructionSelector {
     var cell = new MOperand.StackSlot(slot, MRegSize.Word);
     this.StoreWord(cell, source);
 
-    MOperand extension = new MOperand.Immediate(0);
-    if (cast.Op == IrCastOp.SExt) {
+    MOperand extension;
+    if (this.KnownExtensionWord(cast) is { } known)
+      extension = known;
+    else {
       var sign = new MOperand.Register(this.FreshVreg(IrType.I16));
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [sign, source], MovEffect(sign, source)));
       this._current.Instructions.Add(new MInstr(MOpcode.Sar, [sign, new MOperand.Immediate(15)],
@@ -5322,8 +5358,10 @@ public sealed partial class InstructionSelector {
     this.StoreWord(cell, low);
     this.StoreWord(Shifted(cell, 2), high);
 
-    MOperand extension = new MOperand.Immediate(0);
-    if (cast.Op == IrCastOp.SExt) {
+    MOperand extension;
+    if (this.KnownExtensionWord(cast) is { } known)
+      extension = known;
+    else {
       var sign = new MOperand.Register(this.FreshVreg(IrType.I16));
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [sign, high], MovEffect(sign, high)));
       this._current.Instructions.Add(new MInstr(MOpcode.Sar, [sign, new MOperand.Immediate(15)],

@@ -232,6 +232,8 @@ public readonly record struct MInstrEffect(
 /// <summary>The x86-16 opcodes the selector targets; each maps to an <see cref="Assembler"/> method at emission.</summary>
 public enum MOpcode {
   Mov, Xchg, Lea,
+  /// <summary>386 extending moves: register destination, narrower register or memory source.</summary>
+  Movzx, Movsx,
   /// <summary>686+ conditional two-address move, reading the flags and the old destination.</summary>
   Cmovcc,
   /// <summary>386+ SETcc AL / NEG AL / CBW, producing the full-word mask in AX.</summary>

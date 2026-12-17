@@ -135,6 +135,7 @@ public sealed class IrValueFactsTests {
       Assert.That(analyses.IsCached(IrAnalyses.Facts), Is.True);
       Assert.That(analyses.IsCached(IrAnalyses.Ranges), Is.True);
       Assert.That(analyses.IsCached(IrAnalyses.KnownBits), Is.True);
+      Assert.That(analyses.IsCached(IrAnalyses.Congruences), Is.True);
       Assert.That(analyses.IsCached(IrAnalyses.Nullness), Is.True);
       Assert.That(analyses.IsCached(IrAnalyses.Alignment), Is.True);
       Assert.That(analyses.IsCached(IrAnalyses.Dominators), Is.True);

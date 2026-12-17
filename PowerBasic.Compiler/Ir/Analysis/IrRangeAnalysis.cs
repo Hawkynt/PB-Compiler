@@ -60,8 +60,10 @@ public sealed class IrRangeAnalysis {
   private const int _REFINE_DEPTH = 10;
 
   private readonly IrDominators _dom;
+  private readonly IReadOnlyDictionary<IrArgument, ValueRange>? _entryRanges;
   private readonly IrArrayFactAnalysis? _arrays;
   private readonly IrStringFactAnalysis _strings;
+  private readonly IrRecursiveArgumentEvolution? _recursiveEvolution;
   private readonly Dictionary<IrValue, ValueRange> _global = new(ReferenceEqualityComparer.Instance);
   /// <summary>Every branch fact, by the value it constrains, with the block where it starts to hold.</summary>
   private readonly Dictionary<IrValue, List<(IrBasicBlock From, IrCmpPred Pred, IrValue Against)>> _facts =
@@ -71,8 +73,12 @@ public sealed class IrRangeAnalysis {
   private readonly Dictionary<IrBasicBlock, (int Enter, int Exit)> _treeOrder = new(ReferenceEqualityComparer.Instance);
   private bool _solved;
 
-  private IrRangeAnalysis(IrDominators dom, IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings) {
+  private IrRangeAnalysis(IrDominators dom, IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings,
+      IReadOnlyDictionary<IrArgument, ValueRange>? entryRanges,
+      IrRecursiveArgumentEvolution? recursiveEvolution) {
+    this._recursiveEvolution = recursiveEvolution;
     this._dom = dom;
+    this._entryRanges = entryRanges;
     this._arrays = arrays;
     this._strings = strings;
     this.CollectFacts();
@@ -88,9 +94,12 @@ public sealed class IrRangeAnalysis {
 
   /// <summary>Builds the analysis while reusing an already computed dominator result.</summary>
   internal static IrRangeAnalysis? Build(IrFunction fn, IrDominators? dominators,
-      IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings) {
+      IrArrayFactAnalysis? arrays, IrStringFactAnalysis strings,
+      IReadOnlyDictionary<IrArgument, ValueRange>? entryRanges = null,
+      IrRecursiveArgumentEvolution? recursiveEvolution = null) {
     ArgumentNullException.ThrowIfNull(fn);
-    return fn.Entry is null || dominators is null ? null : new IrRangeAnalysis(dominators, arrays, strings);
+    return fn.Entry is null || dominators is null
+      ? null : new IrRangeAnalysis(dominators, arrays, strings, entryRanges, recursiveEvolution);
   }
 
   /// <summary>The dominator tree the refinements were derived from, so a consumer need not rebuild it.</summary>
@@ -128,8 +137,189 @@ public sealed class IrRangeAnalysis {
       return null;
     var left = this.Refined(cmp.Lhs, block, _REFINE_DEPTH);
     var right = this.Refined(cmp.Rhs, block, _REFINE_DEPTH);
-    return CanCompare(cmp.Pred, cmp.Lhs.Type, cmp.Rhs.Type, left, right)
+    return (CanCompare(cmp.Pred, cmp.Lhs.Type, cmp.Rhs.Type, left, right)
+      ? DecideFrom(cmp.Pred, left, right) : null) ?? this.DecideRelation(cmp, block);
+  }
+
+  /// <summary>
+  /// Decide a guard in one incoming context of an acyclic single-entry forward region. Unlike the
+  /// global phi transfer, this query keeps all phi operands correlated by the same incoming edge.
+  /// The caller owns CFG legality and the region budget; the query itself bounds expression work.
+  /// </summary>
+  internal bool? DecideOnPath(IrCmp cmp, IReadOnlyList<IrBasicBlock> region, IrBasicBlock predecessor) {
+    var type = cmp.Lhs.Type;
+    if (!type.IsInteger || type.Bits is <= 1 or >= 64 || !type.Equals(cmp.Rhs.Type))
+      return null;
+    if (!type.Signed && cmp.Pred is IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge)
+      return null;
+    var state = new IncomingPathState(this, region, predecessor);
+    var left = state.Range(cmp.Lhs);
+    var right = state.Range(cmp.Rhs);
+    return state.HasPhi && !state.IsExhausted && CanCompare(cmp.Pred, cmp.Lhs.Type, cmp.Rhs.Type, left, right)
       ? DecideFrom(cmp.Pred, left, right) : null;
+  }
+
+  /// <summary>
+  /// Decide a comparison without cloning when every bounded predecessor context agrees. A cut at
+  /// a loop/back edge or the depth budget uses the existing widened state at that boundary, never
+  /// a guessed iteration. Context overflow abandons the proof rather than dropping a feasible path.
+  /// </summary>
+  internal bool? DecideAcrossPaths(IrCmp cmp, IrBasicBlock block) {
+    if (!this._dom.IsReachable(block) || !DependsOnPhi(cmp))
+      return null;
+
+    const int maxContexts = 4;
+    const int maxDepth = 16;
+    var suffix = new List<IrBasicBlock>(maxDepth);
+    var contexts = 0;
+    bool? agreed = null;
+    return Visit(block) ? agreed : null;
+
+    bool Visit(IrBasicBlock current) {
+      var predecessors = current.Predecessors.Take(maxContexts + 1).ToList();
+      if (predecessors.Count > maxContexts)
+        return false;
+      if (suffix.Count == maxDepth || predecessors.Count == 0
+          || predecessors.Any(pred => !this._dom.IsForwardEdge(pred, current))) {
+        if (++contexts > maxContexts || suffix.Count == 0)
+          return false;
+        // The boundary itself is excluded: its phis use the ordinary widened global solution.
+        var region = suffix.AsEnumerable().Reverse().ToArray();
+        if (this.DecideOnPath(cmp, region, current) is not { } decision
+            || (agreed is { } previous && previous != decision))
+          return false;
+        agreed = decision;
+        return true;
+      }
+
+      suffix.Add(current);
+      foreach (var pred in predecessors)
+        if (!Visit(pred)) {
+          suffix.RemoveAt(suffix.Count - 1);
+          return false;
+        }
+      suffix.RemoveAt(suffix.Count - 1);
+      return true;
+    }
+  }
+
+  /// <summary>Cheap eligibility check: do not enumerate CFG contexts for unrelated comparisons.</summary>
+  private static bool DependsOnPhi(IrCmp cmp) {
+    var work = new Stack<IrValue>([cmp.Lhs, cmp.Rhs]);
+    var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    while (work.TryPop(out var value)) {
+      if (!seen.Add(value))
+        continue;
+      if (seen.Count > 32)
+        return false;
+      if (value is IrPhi)
+        return true;
+      if (value is IrBinary { Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul } binary) {
+        work.Push(binary.Lhs);
+        work.Push(binary.Rhs);
+      }
+    }
+    return false;
+  }
+
+  /// <summary>One bounded partition; no path-local result is stored in the global lattice.</summary>
+  private sealed class IncomingPathState(
+      IrRangeAnalysis ranges, IReadOnlyList<IrBasicBlock> region, IrBasicBlock predecessor) {
+    private const int _MAX_QUERIES = 32;
+    private readonly Dictionary<IrValue, ValueRange> _cache = new(ReferenceEqualityComparer.Instance);
+    private int _remaining = _MAX_QUERIES;
+
+    public bool HasPhi { get; private set; }
+    public bool IsExhausted => this._remaining < 0;
+
+    public ValueRange Range(IrValue value) {
+      if (this._cache.TryGetValue(value, out var cached))
+        return cached;
+      if (--this._remaining < 0)
+        return ValueRange.Top;
+      var result = this.RefineAlongPath(value, this.Evaluate(value));
+      this._cache[value] = result;
+      return result;
+    }
+
+    private ValueRange Evaluate(IrValue value) {
+      var type = value.Type;
+      if (!type.IsInteger || type.Bits is <= 1 or >= 64)
+        return ValueRange.Top;
+      if (value is IrConstantInt constant)
+        return ValueRange.Of(type.Signed
+          ? IrConstFold.Wrap(constant.Value, type) : (long)constant.ZeroExtended);
+      if (value is not IrInstruction { Parent: { } block } instruction || !region.Contains(block))
+        return this.ExternalRange(value);
+      if (instruction is IrPhi phi) {
+        this.HasPhi = true;
+        var index = 0;
+        while (!ReferenceEquals(region[index], block))
+          ++index;
+        var from = index == 0 ? predecessor : region[index - 1];
+        if (phi.IncomingFrom(from) is not { } incoming || !type.Equals(incoming.Type))
+          return ValueRange.Top;
+        // An entry operand defined within the region would require a previous iteration's state.
+        if (index == 0 && incoming is IrInstruction { Parent: { } source } && region.Contains(source))
+          return ValueRange.Top;
+        return this.Range(incoming);
+      }
+      if (instruction is not IrBinary binary || !type.Equals(binary.Lhs.Type) || !type.Equals(binary.Rhs.Type))
+        return ValueRange.Top;
+      if (binary.Op is not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul))
+        return ValueRange.Top;
+      return EvaluateBinary(binary, this.Range(binary.Lhs), this.Range(binary.Rhs)).Fit(type);
+    }
+
+    private ValueRange RefineAlongPath(IrValue value, ValueRange own) {
+      if (own.IsEmpty || own.IsTop)
+        return own;
+      var from = predecessor;
+      foreach (var to in region) {
+        if (from.Terminator is IrCondBr { Condition: IrCmp cmp } branch
+            && !ReferenceEquals(branch.IfTrue, branch.IfFalse)) {
+          if (ReferenceEquals(branch.IfTrue, to))
+            own = RefineOnEdge(value, own, cmp, outcome: true);
+          else if (ReferenceEquals(branch.IfFalse, to))
+            own = RefineOnEdge(value, own, cmp, outcome: false);
+        }
+        from = to;
+      }
+      return own;
+    }
+
+    private static ValueRange RefineOnEdge(IrValue value, ValueRange own, IrCmp cmp, bool outcome) {
+      if (own.IsEmpty || !value.Type.IsInteger || value.Type.Bits is <= 1 or >= 64)
+        return own;
+      var pred = outcome ? cmp.Pred : Negate(cmp.Pred);
+      IrConstantInt constant;
+      if (ReferenceEquals(cmp.Lhs, value) && cmp.Rhs is IrConstantInt right)
+        constant = right;
+      else if (ReferenceEquals(cmp.Rhs, value) && cmp.Lhs is IrConstantInt left && pred is { } relation) {
+        constant = left;
+        pred = Swap(relation);
+      } else
+        return own;
+      if (pred is not { } predicate || !value.Type.Equals(constant.Type))
+        return own;
+      if (!value.Type.Signed && predicate is IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge)
+        return own;
+      var boundValue = value.Type.Signed
+        ? IrConstFold.Wrap(constant.Value, value.Type) : (long)constant.ZeroExtended;
+      if (IsUnsigned(predicate) && (own.Lo < 0 || boundValue < 0))
+        return own;
+      return Bound(predicate, ValueRange.Of(boundValue), own) is { } bound ? own.Meet(bound) : own;
+    }
+
+    private ValueRange ExternalRange(IrValue value) {
+      if (value is IrInstruction { Parent: { } block }
+          && !ranges.Dominators.Dominates(block, predecessor))
+        return ValueRange.Top;
+      // The signed interval domain is used as-is for signed inputs. Unsigned external
+      // inputs are conservatively type-bounded rather than interpreting signed guard facts.
+      return value.Type.Signed && ranges.Dominators.IsReachable(predecessor)
+        ? ranges.RangeAt(value, predecessor) : ValueRange.OfType(value.Type);
+    }
   }
 
   /// <summary>
@@ -247,6 +437,16 @@ public sealed class IrRangeAnalysis {
   private ValueRange Global(IrValue value) {
     if (value is IrConstantInt c)
       return _ConstantRange(c);
+    if (value is IrArgument argument
+        && (this._entryRanges?.ContainsKey(argument) == true || this._recursiveEvolution is not null)) {
+      // Both are sound entry ranges over every activation (O0158 from the call sites, O0168 from
+      // the self-call recurrence), so either bounds the parameter and their meet does too.
+      var whole = ValueRange.OfType(argument.Type);
+      var entry = this._entryRanges?.GetValueOrDefault(argument, whole) ?? whole;
+      var evolved = this._recursiveEvolution?.RangeFor(argument) ?? whole;
+      var both = entry.Meet(evolved);
+      return both.IsEmpty ? evolved : both;
+    }
     if (this._global.TryGetValue(value, out var known))
       return known;
     // During the solve an unswept instruction is optimistically empty; once it is over, a value with
@@ -354,6 +554,8 @@ public sealed class IrRangeAnalysis {
   internal static ValueRange Widened(IrCast cast, ValueRange inner) {
     var source = cast.Value.Type;
     return cast.Op switch {
+      // i1's range is in boolean space (0..1), but SEXT reads the true bit as -1.
+      IrCastOp.SExt when source.IsBool => inner.IsEmpty ? inner : new ValueRange(-inner.Hi, -inner.Lo),
       IrCastOp.SExt when _SignedCompatible(source, inner) => inner,
       IrCastOp.SExt => SignedSpan(source),
       IrCastOp.ZExt when inner.Lo >= 0 => inner,
@@ -456,7 +658,117 @@ public sealed class IrRangeAnalysis {
       if (Bound(pred, other, own) is { } bound)
         narrowed = narrowed.Meet(bound);
     }
-    return narrowed;
+    return narrowed.Meet(this.ProjectRelations(value, block));
+  }
+
+  /// <summary>
+  /// Project the sparse difference constraints onto the current global intervals. In particular,
+  /// this is also called on the loop latch during the interval fixpoint: no half-solved endpoint
+  /// is cached as a permanent relation.
+  /// </summary>
+  private ValueRange ProjectRelations(IrValue value, IrBasicBlock block) {
+    var lo = long.MinValue;
+    var hi = long.MaxValue;
+    foreach (var (other, distance) in this.WalkRelations(value, block, upper: true)) {
+      var range = this.Global(other);
+      if (!range.IsEmpty && range.Hi >= long.MinValue + distance)
+        hi = Math.Min(hi, range.Hi - distance);
+    }
+    foreach (var (other, distance) in this.WalkRelations(value, block, upper: false)) {
+      var range = this.Global(other);
+      if (!range.IsEmpty && range.Lo <= long.MaxValue - distance)
+        lo = Math.Max(lo, range.Lo + distance);
+    }
+    return new ValueRange(lo, hi);
+  }
+
+  // A sparse, demand-driven subset of difference-bound matrix closure: an order edge has
+  // weight zero (<=) or one (<). Along a path those weights add. A finite work budget bounds
+  // even a contradictory cycle; every visited path is itself a proof, regardless of the budget.
+  private const int _RELATION_BUDGET = 128;
+
+  private IEnumerable<(IrValue Value, int Distance)> WalkRelations(
+      IrValue value, IrBasicBlock block, bool upper) {
+    if (!this._facts.ContainsKey(value))
+      yield break;
+    var best = new Dictionary<IrValue, int>(ReferenceEqualityComparer.Instance) { [value] = 0 };
+    var pending = new Queue<(IrValue Value, int Distance)>();
+    pending.Enqueue((value, 0));
+    var budget = _RELATION_BUDGET;
+    while (pending.TryDequeue(out var current) && budget > 0) {
+      if (best[current.Value] != current.Distance || !this._facts.TryGetValue(current.Value, out var facts))
+        continue;
+      foreach (var (from, pred, against) in facts) {
+        if (budget-- <= 0)
+          yield break;
+        if (!this.HoldsAt(from, block) || !NativeRelation(current.Value, against, pred))
+          continue;
+        var weight = OrderWeight(pred, upper);
+        if (weight < 0)
+          continue;
+        var distance = current.Distance + weight;
+        if (best.TryGetValue(against, out var previous) && previous >= distance)
+          continue;
+        best[against] = distance;
+        pending.Enqueue((against, distance));
+        yield return (against, distance);
+      }
+    }
+  }
+
+  // A signed and an unsigned order are not interchangeable at the sign bit. The existing
+  // interval domain cannot represent wide unsigned values, so keep those out of this graph.
+  private static bool NativeRelation(IrValue left, IrValue right, IrCmpPred pred)
+    => left.Type.IsInteger && left.Type == right.Type && left.Type.Bits is > 1 and < 64
+      && (pred switch {
+        IrCmpPred.Eq or IrCmpPred.Ne => true,
+        IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge => left.Type.Signed,
+        IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge => !left.Type.Signed,
+        _ => false,
+      });
+
+  private static int OrderWeight(IrCmpPred pred, bool upper) => (upper ? pred : Swap(pred)) switch {
+    IrCmpPred.Eq or IrCmpPred.Sle or IrCmpPred.Ule => 0,
+    IrCmpPred.Slt or IrCmpPred.Ult => 1,
+    _ => -1,
+  };
+
+  private int? RelationDistance(IrValue left, IrValue right, IrBasicBlock block, bool upper) {
+    int? strongest = null;
+    foreach (var (other, distance) in this.WalkRelations(left, block, upper))
+      if (ReferenceEquals(other, right) && (strongest is null || distance > strongest.Value))
+        strongest = distance;
+    return strongest;
+  }
+
+  /// <summary>Decides a comparison from the order relations between its operands alone.</summary>
+  internal bool? DecideRelation(IrCmp cmp, IrBasicBlock block) {
+    if (!NativeRelation(cmp.Lhs, cmp.Rhs, cmp.Pred))
+      return null;
+    var upper = this.RelationDistance(cmp.Lhs, cmp.Rhs, block, upper: true);
+    var lower = this.RelationDistance(cmp.Lhs, cmp.Rhs, block, upper: false);
+    switch (cmp.Pred) {
+      case IrCmpPred.Eq:
+      case IrCmpPred.Ne:
+        var different = upper > 0 || lower > 0
+          || this._facts.TryGetValue(cmp.Lhs, out var facts) && facts.Any(f =>
+            f.Pred == IrCmpPred.Ne && ReferenceEquals(f.Against, cmp.Rhs) && this.HoldsAt(f.From, block));
+        if (different)
+          return cmp.Pred == IrCmpPred.Ne;
+        if (upper is not null && lower is not null)
+          return cmp.Pred == IrCmpPred.Eq;
+        return null;
+      case IrCmpPred.Slt or IrCmpPred.Ult:
+        return upper > 0 ? true : lower is not null ? false : null;
+      case IrCmpPred.Sle or IrCmpPred.Ule:
+        return upper is not null ? true : lower > 0 ? false : null;
+      case IrCmpPred.Sgt or IrCmpPred.Ugt:
+        return lower > 0 ? true : upper is not null ? false : null;
+      case IrCmpPred.Sge or IrCmpPred.Uge:
+        return lower is not null ? true : upper > 0 ? false : null;
+      default:
+        return null;
+    }
   }
 
   /// <summary>
@@ -503,20 +815,36 @@ public sealed class IrRangeAnalysis {
 
     foreach (var block in this._dom.ReversePostorder.Count > 0 ? (IEnumerable<IrBasicBlock>)this._dom.ReversePostorder : []) {
       var predecessors = block.Predecessors.ToList();
-      if (predecessors.Count != 1 || predecessors[0].Terminator is not IrCondBr { Condition: IrCmp cmp } branch)
+      if (predecessors.Count != 1 || predecessors[0].Terminator is not IrCondBr branch)
         continue;
       var holds = ReferenceEquals(branch.IfTrue, block) ? true
                 : ReferenceEquals(branch.IfFalse, block) ? false
                 : (bool?)null;
       if (holds is not { } outcome || ReferenceEquals(branch.IfTrue, branch.IfFalse))
         continue;
-      var pred = outcome ? cmp.Pred : Negate(cmp.Pred);
-      if (pred is null || !cmp.Lhs.Type.IsInteger || !cmp.Rhs.Type.IsInteger)
-        continue;
-      // both directions, because a check written 10 >= i constrains i exactly as i <= 10 does
-      this.AddFact(cmp.Lhs, block, pred.Value, cmp.Rhs);
-      this.AddFact(cmp.Rhs, block, Swap(pred.Value), cmp.Lhs);
+      this.CollectCondition(branch.Condition, outcome, block, _REFINE_DEPTH);
     }
+  }
+
+  // A false OR (the checked-multiply overflow guard) proves both comparisons false;
+  // a true AND similarly proves both true. The opposite outcomes prove neither individually.
+  private void CollectCondition(IrValue condition, bool outcome, IrBasicBlock block, int depth) {
+    if (depth <= 0)
+      return;
+    if (condition is IrBinary binary && binary.Type.IsBool
+        && binary.Rhs.Type.IsBool
+        && (binary.Op == IrBinaryOp.Or && !outcome || binary.Op == IrBinaryOp.And && outcome)) {
+      this.CollectCondition(binary.Lhs, outcome, block, depth - 1);
+      this.CollectCondition(binary.Rhs, outcome, block, depth - 1);
+      return;
+    }
+    if (condition is not IrCmp cmp || !cmp.Lhs.Type.IsInteger || !cmp.Rhs.Type.IsInteger)
+      return;
+    var pred = outcome ? cmp.Pred : Negate(cmp.Pred);
+    if (pred is null)
+      return;
+    this.AddFact(cmp.Lhs, block, pred.Value, cmp.Rhs);
+    this.AddFact(cmp.Rhs, block, Swap(pred.Value), cmp.Lhs);
   }
 
   private void AddFact(IrValue value, IrBasicBlock from, IrCmpPred pred, IrValue against) {
