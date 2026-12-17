@@ -121,7 +121,9 @@ public sealed class SegmentRegisterAllocationTests {
     Assert.That(Count(code, 0x8E, 0xC3), Is.EqualTo(3));
   }
 
-  [TestCase(false, 2)]
+  // The capacity append (O0294) writes no block header inside the append, so the unoptimized path
+  // loads rt_strseg once too: O0071's saving is subsumed there.
+  [TestCase(false, 1)]
   [TestCase(true, 1)]
   public void Runtime_GivenSelfAppendFastPaths_ThenHeapSegmentIsLoadedOnlyAsRequired(bool optimize, int expected) {
     var asm = new Assembler();
