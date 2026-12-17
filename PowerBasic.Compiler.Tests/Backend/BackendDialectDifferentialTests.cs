@@ -516,6 +516,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenLargeReduction_ThenDosOutputIsIdenticalInBothOptimizationModes(Dialect dialect) {
     const string source = """
       10 A% = 7
