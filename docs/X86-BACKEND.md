@@ -974,7 +974,10 @@ its frame cell, and every instruction that can legally name memory uses that cel
   address `[BP+6]` directly (`MOperand.ParamCell`);
 - any other value gets a fresh stack slot, and its defining instruction writes there.
 - a read-only pointer parameter used as a base/index reloads from its incoming cell immediately before
-  each dereference, because x86 cannot use memory as a memory-address base;
+  each dereference, because x86 cannot use memory as a memory-address base. Such a reload is itself
+  recomputable while nothing in the body writes that cell (and no inline assembly could): an address
+  `LEA` rematerialized next to a later use carries its read of the reload along, and without this the
+  reload's range stretched to that use with no way to shorten it;
 - a stable `LEA` address is rematerialized with a **fresh virtual register per use**. Reusing the old
   virtual id would leave one live interval spanning every call. Chained `LEA`/GEP addresses use the
   same rule recursively;
