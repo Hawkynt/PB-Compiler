@@ -107,9 +107,9 @@ public sealed partial class DosRuntime {
     this.EmitStrCat(asm);
     this.EmitStrCatLit(asm);
     this.EmitStrCatVar(asm);
+    this.EmitStrCatN(asm);
     this.EmitStrAppendRoom(asm);
     this.EmitStrReserve(asm);
-    this.EmitStrCatN(asm);
     this.EmitStrCmp(asm);
     this.EmitStrMid(asm);
     this.EmitStrLeftRight(asm);
