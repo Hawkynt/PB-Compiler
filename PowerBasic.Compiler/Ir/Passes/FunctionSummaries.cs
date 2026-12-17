@@ -153,7 +153,7 @@ public sealed class FunctionSummaries {
       if (function.IsDeclaration) {
         if (IrEffects.ForCall(function).CanCse)
           this._summaries[function] = this.For(function) with { AlwaysReturns = true };
-      } else if (HasReturningCfg(function) && !graph.HasIndirectCallsFrom(function)
+      } else if (HasReturningCfg(function, this.For(function).MustTerminate) && !graph.HasIndirectCallsFrom(function)
                  && function.AllInstructions.All(i => i is IrCall { Callee: IrFunction }
                    || (IrEffects.ForInstruction(i).Effects & (IrEffectKind.MayTrap | IrEffectKind.MayThrow
                      | IrEffectKind.MayBlock | IrEffectKind.MaySynchronize)) == 0)) {
@@ -177,7 +177,9 @@ public sealed class FunctionSummaries {
         this._summaries[function] = this.For(function) with { CanDiscard = false };
   }
 
-  private static bool HasReturningCfg(IrFunction function) {
+  // A cycle is accepted only when O0261 proved every loop finite: with no other way out of a block
+  // than a branch or a return, a finite run then has to end at a return.
+  private static bool HasReturningCfg(IrFunction function, bool loopsTerminate) {
     if (function.HasErrorHandler || function.HasInlineAsm)
       return false;
     // Reverse topological elimination: all successors must themselves lead to a return.
@@ -203,6 +205,8 @@ public sealed class FunctionSummaries {
         incoming.Add(block);
       }
     }
+    if (loopsTerminate)
+      return true;
     var visited = 0;
     while (ready.TryDequeue(out var block)) {
       ++visited;
