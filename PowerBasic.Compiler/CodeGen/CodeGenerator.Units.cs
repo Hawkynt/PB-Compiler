@@ -18,6 +18,10 @@ public sealed partial class CodeGenerator {
   // (the data area begins where the code ends). Pure reporting, never affects output.
   private int _listingCodeLength;
   private int _listingDataLength;
+  private IReadOnlyList<LinkedFragment> _listingLinkedFragments = [];
+  private IReadOnlyDictionary<string, uint>? _listingLinkedExports;
+  private LinkedImage? _listingLinkedImage;
+  private PbuFile? _listingUnit;
 
   /// <summary>One procedure entry in a <see cref="ListingInfo"/>.</summary>
   public readonly record struct ListingProcedure(string Name, bool IsFunction, string Signature, int CodeOffset, bool IsExternal);
@@ -47,7 +51,11 @@ public sealed partial class CodeGenerator {
     PbuCpuFlags CpuFlags,
     IReadOnlyList<ListingProcedure> Procedures,
     IReadOnlyList<ListingSymbol> RuntimeLabels,
-    IReadOnlyList<ListingSymbol> DataSlots);
+    IReadOnlyList<ListingSymbol> DataSlots) {
+    public IReadOnlyList<LinkedFragment> Fragments { get; init; } = [];
+    public LinkedImage? Layout { get; init; }
+    public IReadOnlyDictionary<PostLinkBlockId, ulong>? BlockCounts { get; init; }
+  }
 
   /// <summary>
   /// Builds a <see cref="ListingInfo"/> from the just-emitted image. Call AFTER
@@ -55,8 +63,13 @@ public sealed partial class CodeGenerator {
   /// or <see cref="EmitUnit"/> - the procedure/data labels are bound to their final
   /// offsets only then. Pure reporting (read-only), so it never alters output.
   /// </summary>
-  public ListingInfo DescribeImage() {
-    var relocatable = this._asm.ToRelocatable();
+  public ListingInfo DescribeImage() => this.DescribeImage(includeLayout: false);
+
+  /// <summary>Optionally includes the final block map for whole-image reporting.</summary>
+  public ListingInfo DescribeImage(bool includeLayout) {
+    var relocatable = includeLayout && this._listingLinkedImage == null && this._listingUnit == null
+      ? this._asm.ToPostLinkRelocatable()
+      : this._asm.ToRelocatable();
     var bound = relocatable.BoundLabels;
 
     var procedures = this._procLabels
@@ -64,7 +77,8 @@ public sealed partial class CodeGenerator {
         kv.Key.Name,
         kv.Key.IsFunction,
         SignatureOf(kv.Key),
-        kv.Value.IsBound ? kv.Value.Position : -1,
+        this._listingLinkedExports is { } exports && exports.TryGetValue(kv.Key.Alias ?? kv.Key.Name, out var offset)
+          ? checked((int)offset) : kv.Value.IsBound ? kv.Value.Position : -1,
         kv.Key.IsExternal))
       .OrderBy(p => p.IsExternal)        // defined first, then link-resolved
       .ThenBy(p => p.CodeOffset)
@@ -92,7 +106,27 @@ public sealed partial class CodeGenerator {
       : 0;
 
     var codeLength = this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length;
-    return new ListingInfo(codeLength, this._listingDataLength, bssSize, this.CpuRequirementFlags(), procedures, runtimeLabels, dataSlots);
+    var info = new ListingInfo(codeLength, this._listingDataLength, bssSize, this.CpuRequirementFlags(),
+      procedures, runtimeLabels, dataSlots) { Fragments = this._listingLinkedFragments };
+    if (!includeLayout)
+      return info;
+    var layout = this._listingLinkedImage ?? this.DescribeUnlinkedLayout(relocatable, codeLength);
+    return info with {
+      Layout = layout,
+      BlockCounts = this.PostLinkProfile?.BlockCounts.ToDictionary(pair => pair.Key, pair => pair.Value),
+    };
+  }
+
+  private LinkedImage DescribeUnlinkedLayout(RelocatableImage image, int codeLength) {
+    var unit = this._listingUnit;
+    if (unit == null) {
+      unit = new PbuFile { Name = "MAIN", Code = image.Image };
+      this.PopulatePostLinkMetadata(unit, image, Math.Min(codeLength, image.Image.Length));
+    }
+    return new(unit.Code, unit.Data, unit.BssSize, [], new Dictionary<string, uint>()) {
+      Fragments = LinkedLayoutMap.DescribeFragments(unit, 0).OrderBy(fragment => fragment.Offset).ToArray(),
+      RelativeFixups = unit.RelativeFixups.OrderBy(fixup => fixup.InstructionOffset).ToArray(),
+    };
   }
 
   /// <summary>The unit-style CPU/feature requirement flags derived from $CPU (listing/header reporting).</summary>
@@ -159,13 +193,8 @@ public sealed partial class CodeGenerator {
       return new PbuFile { Name = name, CpuFlags = this.CpuRequirementFlags() };
 
     foreach (var proc in model.Procedures.Values)
-      if (!proc.IsExternal) {
-        var start = this.ProcLabelOf(proc);
+      if (!proc.IsExternal)
         this.EmitBackendFunction(proc);
-        var end = asm.DefineLabel();
-        asm.MarkLabel(end);
-        this.TrackPostLinkFunction(proc, backend[proc].Machine.Function, start, end);
-      }
 
     this.EmitFarThunks();
     asm.Align(2, 0x90); // word-align so the data area stays aligned wherever the code lands
@@ -187,6 +216,7 @@ public sealed partial class CodeGenerator {
     unit.Code = relocatable.Image[..codeLength];
     unit.Data = relocatable.Image[codeLength..];
     unit.LinkTimeIr = this._unitLinkTimeIr;
+    this._listingUnit = unit;
     return unit;
   }
 
@@ -216,9 +246,16 @@ public sealed partial class CodeGenerator {
       this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length);
 
     Linker CreateLinker(PostLinkProfile? profile) {
-      var linker = new Linker();
-      if (profile is not null)
-        linker.UsePostLinkProfile(profile);
+      var linker = new Linker { PostLinkPageModel = this.PostLinkPageModel };
+      if (this.Optimize)
+        linker.UseFunctionClustering(this.FunctionClusteringProfile ?? this._backendModule?.Profile);
+      if (this.LayoutScenarios is { } scenarios)
+        linker.UseScenarioLayout(scenarios, this.ScenarioPageSize);
+      else if (profile is not null) {
+        linker.UsePostLinkProfile(profile, this.Optimize ? this.Cost.BranchTargetAlignment : 1);
+        if (this.Optimize)
+          linker.UseInstructionCachePlacement(this.Cost);
+      }
       foreach (var unit in units)
         linker.AddUnit(unit);
       foreach (var library in libraries)
@@ -227,21 +264,31 @@ public sealed partial class CodeGenerator {
         linker.AddOmfLibrary(omf);
       return linker;
     }
+    this.PostLinkProfileMatchReport = null;
 
     try {
-      var linked = CreateLinker(this.PostLinkProfile).Link(main);
+      var linker = CreateLinker(this.PostLinkProfile);
+      var linked = linker.Link(main);
+      this.PostLinkProfileMatchReport = linker.ProfileMatchReport;
       if (this.CapturePostLinkSamples)
         this.PostLinkSampleFingerprint = DosSampleCapture.Fingerprint(linked);
       if (this.PostLinkSamples is { } capture) {
         var sampled = capture.Attribute(linked);
-        if (sampled.BlockCounts.Count != 0)
-          linked = CreateLinker(sampled).Link(main);
+        if (sampled.BlockCounts.Count != 0) {
+          var sampledLinker = CreateLinker(sampled);
+          linked = sampledLinker.Link(main);
+          this.PostLinkProfileMatchReport = sampledLinker.ProfileMatchReport;
+        }
       }
       if (linked.Code.Length + linked.Data.Length > 0x10000) {
         this.Errors.Add(new(default, $"linked image is {linked.Code.Length + linked.Data.Length} bytes - the single-segment model allows at most 64 KiB"));
         return [];
       }
+      this.LastScenarioLayout = linked.ScenarioLayout;
       this._linkedSegmentSites = linked.SegmentRelocationSites;
+      this._listingLinkedFragments = linked.Fragments;
+      this._listingLinkedExports = linked.ResolvedExports;
+      this._listingLinkedImage = linked;
       return [.. linked.Code, .. linked.Data];
     } catch (Exception e) when (e is LinkException or InvalidDataException) {
       this.Errors.Add(new(default, $"link: {e.Message}"));

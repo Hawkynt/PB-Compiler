@@ -139,7 +139,11 @@ public sealed class BackendCoverageTests {
         proceduresNotLowered, threw, 0);
 
     // the whole corpus: the golden battery plus tests/diff, the 100+ differential programs
+    // tests/layout holds O0406 scenario fixtures, not programs: ExecutableLayoutBatteryTests links
+    // each one against a unit it builds in memory, so no $LINK directive exists for the census to follow.
+    var layoutFixtures = Path.Combine(dir, "layout") + Path.DirectorySeparatorChar;
     foreach (var file in Directory.EnumerateFiles(dir, "*.BAS", SearchOption.AllDirectories)
+               .Where(f => !f.StartsWith(layoutFixtures, StringComparison.OrdinalIgnoreCase))
                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) {
       ++total;
       var name = Path.GetFileName(file);

@@ -1,0 +1,4 @@
+# O0218: both direct optimizer modes must match the genuine oracle, in every
+# dialect battery and in the staged pb20/pb31/pb32 oracles.
+modes: off on
+batteries: all pb20 pb31 pb32

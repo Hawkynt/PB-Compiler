@@ -31,35 +31,14 @@ public sealed partial class CodeGenerator {
 
   /// <summary>
   /// Converts routed machine blocks plus the assembler's surviving internal branch records into the
-  /// PBU2 fragment map consumed by the final linker rewriter. Unit emission records exact end labels;
-  /// the main executable path historically did not, so its routed procedures infer the end from the
-  /// first assembler label after the final machine block. Routed functions contain no inline asm or
-  /// hidden block-local labels, making that boundary an assembler fact rather than byte disassembly.
+  /// PBU2 fragment map consumed by the final linker rewriter. Both linked executable and unit
+  /// procedures record exact boundaries, including any inline data after a final indexed jump.
   /// </summary>
   private void PopulatePostLinkMetadata(PbuFile unit, RelocatableImage image, int codeLength) {
     ArgumentNullException.ThrowIfNull(unit);
     ArgumentNullException.ThrowIfNull(image);
 
-    var ranges = new List<PostLinkFunctionRange>(this._postLinkFunctionRanges);
-    var tracked = new HashSet<ProcedureSymbol>(
-      this._postLinkFunctionRanges.Select(range => range.Procedure),
-      ReferenceEqualityComparer.Instance);
-
-    // MAIN does not wrap each routed function with a synthetic end label. Recover that one missing
-    // boundary from the complete bound-label map: hosted target machine emission binds exactly one label per block,
-    // and the first later label is therefore the next procedure/thunk/data region. The final block's
-    // epilogue lies before it and remains part of the block as required.
-    foreach (var (procedure, backend) in this.BackendProcs()) {
-      if (tracked.Contains(procedure)
-          || !this._procLabels.TryGetValue(procedure, out var procedureLabel)
-          || !procedureLabel.IsBound
-          || backend.Machine.Function.Blocks.Count == 0)
-        continue;
-      if (this.TryInferPostLinkRange(image, procedure, backend.Machine.Function, procedureLabel.Position, codeLength) is { } inferred)
-        ranges.Add(inferred);
-    }
-
-    if (ranges.Count == 0)
+    if (this._postLinkFunctionRanges.Count == 0)
       return;
 
     foreach (var relative in image.RelativeFixups) {
@@ -78,43 +57,8 @@ public sealed partial class CodeGenerator {
         (uint)relative.TargetOffset));
     }
 
-    foreach (var range in ranges.OrderBy(range => range.Start))
+    foreach (var range in this._postLinkFunctionRanges.OrderBy(range => range.Start))
       this.TryAppendFragments(unit, image, range, codeLength);
-  }
-
-  private PostLinkFunctionRange? TryInferPostLinkRange(RelocatableImage image,
-      ProcedureSymbol procedure, X86MachineFunction machine, int functionStart, int codeLength) {
-    if (functionStart < 0 || functionStart >= codeLength)
-      return null;
-
-    var previous = functionStart;
-    var lastBlockStart = -1;
-    foreach (var block in machine.Blocks) {
-      var matches = image.AllBoundLabels
-        .Where(bound => bound.Name == block.Label && bound.Offset >= previous && bound.Offset < codeLength)
-        .OrderBy(bound => bound.Offset)
-        .Take(2)
-        .ToArray();
-      if (matches.Length == 0)
-        return null;
-      // Two equally named labels after the current cursor are possible across different procedures.
-      // The first is the current machine block because hosted target machine emission binds blocks in list order; the
-      // monotonic cursor prevents a later function's same-spelled "entry" from being chosen early.
-      var match = matches[0];
-      lastBlockStart = match.Offset;
-      previous = match.Offset;
-    }
-    if (lastBlockStart < functionStart)
-      return null;
-
-    var functionEnd = image.AllBoundLabels
-      .Where(bound => bound.Offset > lastBlockStart && bound.Offset <= codeLength)
-      .Select(bound => bound.Offset)
-      .DefaultIfEmpty(codeLength)
-      .Min();
-    return functionEnd > functionStart
-      ? new(procedure, machine, functionStart, functionEnd)
-      : null;
   }
 
   private void TryAppendFragments(PbuFile unit, RelocatableImage image,
@@ -150,6 +94,8 @@ public sealed partial class CodeGenerator {
     var blockByLabel = range.Machine.Blocks
       .Select((block, index) => (block.Label, Index: index))
       .ToDictionary(item => item.Label, item => item.Index, StringComparer.Ordinal);
+    if (starts.Distinct().Count() != starts.Length)
+      return; // multiple blocks share an address: the map cannot give each a nonempty byte range
     var blockByTargetOffset = starts
       .Select((offset, index) => (offset, index))
       .ToDictionary(item => item.offset, item => item.index);
@@ -176,7 +122,11 @@ public sealed partial class CodeGenerator {
       var condition = (byte)0;
       var bodyLength = end - start;
 
-      if (successors.Count == 1) {
+      if (block.Instructions.Any(instruction => instruction.Opcode == MOpcode.JmpIndexed)) {
+        // The indirect jump owns inline data, even when several entries share one or two arms.
+        // Preserve the entire fragment; the linker remaps its table-base and entry fixups.
+        control = PbuFragmentControlKind.Preserve;
+      } else if (successors.Count == 1) {
         control = PbuFragmentControlKind.Unconditional;
         primary = successors[0];
         var targetOffset = starts[primary];
@@ -214,15 +164,14 @@ public sealed partial class CodeGenerator {
         control = PbuFragmentControlKind.Conditional;
         bodyLength = controlTail[0].InstructionOffset - start;
       } else if (successors.Count > 2) {
-        // Indexed/switch dispatch keeps its terminal bytes. All absolute table entries are ordinary
-        // PBU fixups and get remapped by the linker; no fall-through has to be reconstructed.
+        // Other multi-target transfers likewise keep their terminal bytes.
         control = PbuFragmentControlKind.Preserve;
       }
 
       if (bodyLength < 0 || bodyLength > end - start)
         return;
       staged.Add(new(
-        range.Procedure.Name,
+        Ir.IrLowering.IrNameOf(range.Procedure),
         index,
         (uint)start,
         (uint)(end - start),

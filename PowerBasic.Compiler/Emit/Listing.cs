@@ -50,6 +50,13 @@ public static class Listing {
       }
     text.AppendLine();
 
+    if (info.Fragments is { Count: > 0 }) {
+      text.AppendLine("Basic blocks (offset, length, unit:procedure#block)");
+      foreach (var fragment in info.Fragments.OrderBy(fragment => fragment.Offset))
+        text.AppendLine($"  {fragment.Offset:X4}  {fragment.Length:X4}  {fragment.Unit}:{fragment.Function}#{fragment.BlockId}");
+      text.AppendLine();
+    }
+
     // bound runtime labels (the program's runtime surface)
     text.AppendLine("Runtime");
     if (info.RuntimeLabels.Count == 0)
@@ -69,6 +76,21 @@ public static class Listing {
       foreach (var slot in info.DataSlots)
         text.AppendLine($"  {slot.Offset:X4}  {slot.Size,6}  {slot.Name}");
     text.AppendLine();
+
+    // Final block offsets, never inferred from the next procedure's pre-link label.
+    if (info.Layout is { } layout) {
+      text.AppendLine("Blocks");
+      if (layout.Fragments.Count == 0)
+        text.AppendLine("  (no mapped blocks)");
+      foreach (var fragment in layout.Fragments) {
+        var id = new PostLinkBlockId(fragment.Function, fragment.BlockId);
+        var temperature = info.BlockCounts != null && info.BlockCounts.TryGetValue(id, out var count)
+          ? count == 0 ? "cold" : "hot"
+          : "unknown";
+        text.AppendLine($"  {fragment.Offset:X4}  {fragment.Length,6}  {temperature,-7}  {fragment.Unit}:{id}");
+      }
+      text.AppendLine();
+    }
 
     // imports / exports (units / linked programs)
     if (isUnit) {

@@ -15,7 +15,8 @@ public sealed partial class Assembler {
   public bool EnableSchedule { get; set; }
 
   /// <summary>Optional target profitability policy for the final instruction schedule (O0109 fusion,
-  /// O0175 latency/port costs); null retains the targetless scheduler's historical policy.</summary>
+  /// O0175 latency/port costs, O0245 decode placement); null retains the targetless scheduler's
+  /// historical policy.</summary>
   public TargetCost? ScheduleCost { get; set; }
 
   /// <summary>
@@ -154,11 +155,7 @@ public sealed partial class Assembler {
         // the unreserved schedule by target latency and resources under SPEED.
         var order = fusion >= 0
           ? ScheduleWithLast(window, fusion - i)
-          : this.ClusterMemoryAccesses(window, this.ScheduleCost is { Objective: CostObjective.Speed } target
-            ? InlineAsmScheduler.ScheduleByDependency(count,
-              (a, b) => Conflicts(window[a], window[b]), a => window[a].Cost(target))
-            : InlineAsmScheduler.ScheduleByDependency(count,
-              (a, b) => Conflicts(window[a], window[b]), a => window[a].TouchesMemory));
+          : this.ScheduleWindow(window);
         if (order != null)
           this.PermuteWindow(window, order);
       }
@@ -249,6 +246,22 @@ public sealed partial class Assembler {
       (a, b) => Conflicts(window[remaining[a]], window[remaining[b]]),
       a => window[remaining[a]].TouchesMemory);
     return order is null ? [.. remaining, last] : [.. order.Select(k => remaining[k]), last];
+  }
+
+  private int[]? ScheduleWindow(List<SchedInstr> window) {
+    bool Depends(int a, int b) => Conflicts(window[a], window[b]);
+    bool TouchesMemory(int a) => window[a].TouchesMemory;
+
+    var order = this.ClusterMemoryAccesses(window, this.ScheduleCost is { Objective: CostObjective.Speed } target
+      ? InlineAsmScheduler.ScheduleByDependency(window.Count, Depends, a => window[a].Cost(target))
+      : InlineAsmScheduler.ScheduleByDependency(window.Count, Depends, TouchesMemory));
+    // O0245 consumes O0092's hardware DecodeWidth only for a superscalar SPEED target.
+    if (this.ScheduleCost is not { Objective: CostObjective.Speed, DecodeWidth: > 1 } cost)
+      return order;
+
+    var shapes = window.Select(w => DecodePlacement.Classify(cost, this._buffer[w.Start], w.Length,
+      w.MemRead, w.MemWrite)).ToArray();
+    return DecodePlacement.PreferSchedule(cost, shapes, Depends, TouchesMemory, order);
   }
 
   private static bool RangeHasFixup(HashSet<int> fixups, int start, int length) {

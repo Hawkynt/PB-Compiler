@@ -10,14 +10,22 @@ public sealed class IrAnalysisManager {
   private readonly Dictionary<IrAnalysisKey, HashSet<IrAnalysisKey>> _dependencies = new();
   private readonly Stack<IrAnalysisKey> _computing = new();
 
-  public IrAnalysisManager(IrFunction function, IrModuleAnalysisManager? moduleAnalyses = null) {
+  public IrAnalysisManager(IrFunction function, IrModuleAnalysisManager? moduleAnalyses = null)
+    : this(function, moduleAnalyses, null) { }
+
+  internal IrAnalysisManager(IrFunction function, IrModuleAnalysisManager? moduleAnalyses,
+      IReadOnlyDictionary<IrArgument, ValueRange>? entryRanges) {
     ArgumentNullException.ThrowIfNull(function);
+    this.EntryRanges = entryRanges;
     this.Function = function;
     this.ModuleAnalyses = moduleAnalyses;
   }
 
   /// <summary>The function whose analyses are owned by this manager.</summary>
   public IrFunction Function { get; }
+
+  // Entry facts belong to a single immutable call-graph snapshot, never to the IR itself.
+  internal IReadOnlyDictionary<IrArgument, ValueRange>? EntryRanges { get; }
 
   /// <summary>
   /// Module analysis owner enclosing this function-analysis lifetime, when the pipeline is executing

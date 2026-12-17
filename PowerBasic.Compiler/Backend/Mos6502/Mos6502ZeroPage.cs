@@ -13,7 +13,7 @@ public static class Mos6502ZeroPage {
   private static int _next = First;
 
   private static M6502Address Take(int bytes) {
-    var cell = M6502Address.Absolute(_next);
+    var cell = M6502Address.CompilerZeroPage(_next);
     _next += bytes;
     return cell;
   }

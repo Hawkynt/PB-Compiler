@@ -24,6 +24,9 @@ public sealed class IrCongruenceAnalysis {
     this._bits = bits;
   }
 
+  /// <summary>The interval analysis the product is reduced against, if the function has one.</summary>
+  internal IrRangeAnalysis? Ranges => this._ranges;
+
   /// <summary>Congruence of an SSA value everywhere in the function.</summary>
   public ValueCongruence For(IrValue value) {
     ArgumentNullException.ThrowIfNull(value);
@@ -36,6 +39,12 @@ public sealed class IrCongruenceAnalysis {
     if (!this._solved)
       this._Solve();
     return this._global.TryGetValue(value, out var fact) ? fact : this._Seed(value);
+  }
+
+  /// <summary>Congruence of the value as its type interprets it (signed or unsigned), not of its bit pattern.</summary>
+  internal ValueCongruence MathematicalFor(IrValue value) {
+    ArgumentNullException.ThrowIfNull(value);
+    return this._Mathematical(value, _MAX_MATHEMATICAL_DEPTH);
   }
 
   internal ReducedIntegerFacts FactsAt(IrValue value, IrBasicBlock block)
@@ -195,7 +204,7 @@ public sealed class IrCongruenceAnalysis {
     var seed = ReducedIntegerFacts.Reduce(value.Type, intersection, global.Bits, global.Congruence);
     if (depth <= 0 || value is not IrInstruction instruction)
       return seed;
-    var result = this._RefineInstruction(instruction, block, depth, seed);
+    var result = this._WithMathematical(instruction, this._RefineInstruction(instruction, block, depth, seed));
     this._points[(value, block)] = result;
     return result;
   }
@@ -244,6 +253,156 @@ public sealed class IrCongruenceAnalysis {
       }
     }
     return ReducedIntegerFacts.Reduce(instruction.Type, range, bits, congruence);
+  }
+
+  /// <summary>
+  /// Meets a fact with the congruence of the value's mathematical interpretation. Pattern congruences
+  /// lose odd factors when a signed value crosses zero (<c>(n AND 7) * -10</c> spans 0 and the top of
+  /// pattern space); the mathematical one keeps them while ranges exclude wrap, and translates back to
+  /// pattern space once the value is known to stay on one side of zero.
+  /// </summary>
+  private ReducedIntegerFacts _WithMathematical(IrInstruction instruction, ReducedIntegerFacts fact) {
+    var range = fact.Range;
+    if (range.IsEmpty || range.IsTop || instruction.Type.IsUnsigned && instruction.Type.Bits == 64)
+      return fact;
+    var mathematical = this._Mathematical(instruction, _MAX_MATHEMATICAL_DEPTH);
+    if (mathematical.Modulus.IsOne)
+      return fact;
+    ValueCongruence pattern;
+    if (range.Lo >= 0)
+      pattern = mathematical;
+    else if (range.Hi < 0)
+      pattern = mathematical.Add(ValueCongruence.Exact(BigInteger.One << instruction.Type.Bits));
+    else
+      return fact;
+    return fact.Congruence.Meet(pattern) is { } combined
+      ? ReducedIntegerFacts.Reduce(instruction.Type, range, fact.Bits, combined)
+      : fact;
+  }
+
+  // Mathematical congruences: residues of the value as its type interprets it (signed or unsigned),
+  // not of its bit pattern. Odd factors survive only where ranges prove that arithmetic cannot wrap.
+  private const int _MAX_MATHEMATICAL_DEPTH = 64;
+  private readonly Dictionary<IrValue, ValueCongruence> _mathematical = new(ReferenceEqualityComparer.Instance);
+  private readonly HashSet<IrValue> _computingMathematical = new(ReferenceEqualityComparer.Instance);
+
+  private ValueCongruence _Mathematical(IrValue value, int depth) {
+    if (!ReducedIntegerFacts.Supports(value.Type) || depth <= 0)
+      return ValueCongruence.Unknown;
+    if (this._mathematical.TryGetValue(value, out var cached))
+      return cached;
+    if (!this._computingMathematical.Add(value))
+      return ValueCongruence.Unknown;
+    try {
+      var result = value switch {
+        IrConstantInt constant => ValueCongruence.Exact(_Interpret(constant.ZeroExtended, constant.Type)),
+        IrBinary binary => this._MathematicalBinary(binary, depth - 1),
+        IrCast cast => this._MathematicalCast(cast, depth - 1),
+        IrSelect select => this._MathematicalJoin(select.Type, [select.IfTrue, select.IfFalse], depth - 1),
+        IrPhi phi => this._MathematicalJoin(phi.Type, phi.Operands, depth - 1),
+        _ => ValueCongruence.Unknown,
+      };
+      this._mathematical[value] = result;
+      return result;
+    } finally {
+      this._computingMathematical.Remove(value);
+    }
+  }
+
+  private ValueCongruence _MathematicalBinary(IrBinary binary, int depth) {
+    if (binary.Op is not (IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul)
+        || binary.Lhs.Type != binary.Type || binary.Rhs.Type != binary.Type)
+      return ValueCongruence.Unknown;
+    var left = this._Mathematical(binary.Lhs, depth);
+    var right = this._Mathematical(binary.Rhs, depth);
+    var result = binary.Op switch {
+      IrBinaryOp.Add => left.Add(right),
+      IrBinaryOp.Sub => left.Subtract(right),
+      _ => left.Multiply(right),
+    };
+    if (result.Modulus.IsZero)
+      return _WrapMathematical(result, binary.Type);
+    if (result.Modulus.IsOne)
+      return result;
+    // Reducing by the gcd with 2^width is sound even when the interval is unknown.
+    return result.Modulus <= (BigInteger.One << binary.Type.Bits) && this._CannotWrap(binary)
+      ? result : _WrapMathematical(result, binary.Type);
+  }
+
+  private bool _CannotWrap(IrBinary binary) {
+    // ValueRange is long-based and cannot represent the whole unsigned 64-bit domain.
+    if (binary.Type is { Bits: 64, IsUnsigned: true } || this._ranges is null || binary.Parent is not { } block)
+      return false;
+    var left = this._MathematicalRange(binary.Lhs, block);
+    var right = this._MathematicalRange(binary.Rhs, block);
+    if (!_FitsMathematical(left, binary.Type) || !_FitsMathematical(right, binary.Type))
+      return false;
+    var result = binary.Op switch {
+      IrBinaryOp.Add => left.Add(right),
+      IrBinaryOp.Sub => left.Subtract(right),
+      _ => left.Multiply(right),
+    };
+    return _FitsMathematical(result, binary.Type);
+  }
+
+  private ValueCongruence _MathematicalCast(IrCast cast, int depth) {
+    var source = cast.Value.Type;
+    if (!ReducedIntegerFacts.Supports(source))
+      return ValueCongruence.Unknown;
+    var fact = this._Mathematical(cast.Value, depth);
+    if (fact.Modulus.IsOne)
+      return fact;
+    return cast.Op switch {
+      IrCastOp.SExt when source.Signed && !source.IsBool && cast.Type.Signed && cast.Type.Bits > source.Bits => fact,
+      IrCastOp.ZExt when (source.IsUnsigned || source.IsBool) && cast.Type.Bits > source.Bits => fact,
+      IrCastOp.Trunc when cast.Type.Bits < source.Bits
+        => !fact.Modulus.IsZero && source is not { Bits: 64, IsUnsigned: true } && cast.Parent is { } block
+          && _FitsMathematical(this._MathematicalRange(cast.Value, block), cast.Type)
+          ? fact : _WrapMathematical(fact, cast.Type),
+      IrCastOp.BitCast when source == cast.Type => fact,
+      IrCastOp.BitCast when source.SameStorage(cast.Type) => _WrapMathematical(fact, cast.Type),
+      _ => ValueCongruence.Unknown,
+    };
+  }
+
+  private ValueCongruence _MathematicalJoin(IrType type, IEnumerable<IrValue> values, int depth) {
+    ValueCongruence? result = null;
+    foreach (var value in values) {
+      if (value.Type != type)
+        return ValueCongruence.Unknown;
+      var next = this._Mathematical(value, depth);
+      result = result is { } current ? current.Join(next) : next;
+      if (result.Value.Modulus.IsOne)
+        break;
+    }
+    return result ?? ValueCongruence.Unknown;
+  }
+
+  private ValueRange _MathematicalRange(IrValue value, IrBasicBlock block) {
+    if (value is IrConstantInt constant) {
+      var integer = _Interpret(constant.ZeroExtended, constant.Type);
+      return integer >= long.MinValue && integer <= long.MaxValue ? ValueRange.Of((long)integer) : ValueRange.Top;
+    }
+    return this._ranges?.RangeAt(value, block) ?? ValueRange.Top;
+  }
+
+  private static ValueCongruence _WrapMathematical(ValueCongruence congruence, IrType type)
+    => congruence.Modulus.IsZero
+      ? ValueCongruence.Exact(_Interpret(congruence.Residue, type))
+      : new(BigInteger.GreatestCommonDivisor(congruence.Modulus, BigInteger.One << type.Bits), congruence.Residue);
+
+  private static bool _FitsMathematical(ValueRange range, IrType type) {
+    if (range.IsTop || range.IsEmpty)
+      return false;
+    var signed = type.Signed && !type.IsBool;
+    var limit = BigInteger.One << (signed ? type.Bits - 1 : type.Bits);
+    return range.Lo >= (signed ? -limit : BigInteger.Zero) && range.Hi < limit;
+  }
+
+  private static BigInteger _Interpret(BigInteger value, IrType type) {
+    var modulus = BigInteger.One << type.Bits;
+    var bits = (value % modulus + modulus) % modulus;
+    return type.Signed && !type.IsBool && bits >= (modulus >> 1) ? bits - modulus : bits;
   }
 
   private static KnownBits _Combine(KnownBits left, KnownBits right)

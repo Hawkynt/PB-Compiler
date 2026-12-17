@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir;
 
 /// <summary>
@@ -98,6 +100,9 @@ public sealed class IrGlobalVariable(string name, IrType valueType) : IrGlobalVa
 
   /// <summary>Element count: greater than one for an array global (a module-level <c>DIM</c>).</summary>
   public int Count { get; init; } = 1;
+
+  /// <summary>Final-layout ownership of a proven read-only literal; null keeps it in the tail pool.</summary>
+  internal LiteralPoolRegion? HotLiteralRegion { get; set; }
 
   /// <summary>Whether this global carries an explicit constant initializer rather than BSS storage.</summary>
   public bool HasConstantInitializer => this.Bytes is not null || this.FloatingValues is not null || this.IntegerValues is not null || this.ExtendedValues is not null;

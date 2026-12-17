@@ -31,10 +31,14 @@ public sealed partial class Cpu6502 {
     public List<byte>? Data;
     public int Position;
     public bool Writing;
+    public int RecordLength;
+    public int RecordStart = -1;
+    public bool RecordWriting;
   }
 
   private Dictionary<string, List<byte>> _disk = [];
   private readonly Dictionary<int, Channel> _channels = [];
+  private readonly Dictionary<string, int> _relativeRecords = [];
   private int _pendingFile, _pendingDevice, _pendingSecondary;
   private byte[] _pendingName = [];
   private int _inputFile, _outputFile;
@@ -98,10 +102,26 @@ public sealed partial class Cpu6502 {
       this.Report("00, OK,00,00");
       return;
     }
+    var relative = text.IndexOf(",L,", StringComparison.Ordinal);
+    if (relative >= 0) {
+      this.OpenRelative(channel, text, relative);
+      return;
+    }
     var parts = text.Split(',');
     var name = parts[0];
     var mode = parts.Skip(1).FirstOrDefault(part => part is "R" or "W" or "A") ?? "R";
     channel.Name = name;
+    if (this._relativeRecords.TryGetValue(name, out var recordLength)) {
+      if (parts.Length != 1) {
+        this.Report("64,FILE TYPE MISMATCH,00,00");
+        return;
+      }
+      channel.RecordLength = recordLength;
+      channel.Data = this._disk[name];
+      channel.Writing = true;
+      this.Report("00, OK,00,00");
+      return;
+    }
     switch (mode) {
       case "R" when this._disk.TryGetValue(name, out var existing):
         channel.Data = existing;
@@ -124,6 +144,33 @@ public sealed partial class Cpu6502 {
     this.Report("00, OK,00,00");
   }
 
+  private void OpenRelative(Channel channel, string text, int relative) {
+    var name = text[..relative];
+    if (text.Length != relative + 4 || text[^1] is < (char)1 or > (char)254) {
+      this.Report("30,SYNTAX ERROR,00,00");
+      return;
+    }
+    var length = (int)text[^1];
+    if (this._relativeRecords.TryGetValue(name, out var existingLength)) {
+      if (existingLength != length) {
+        this.Report("50,RECORD NOT PRESENT,00,00");
+        return;
+      }
+      channel.Data = this._disk[name];
+    } else {
+      if (this._disk.ContainsKey(name) || this._channels.Values.Any(c => c != channel && c.Name == name)) {
+        this.Report("63,FILE EXISTS,00,00");
+        return;
+      }
+      channel.Data = [];
+      this._relativeRecords[name] = length;
+    }
+    channel.Name = name;
+    channel.RecordLength = length;
+    channel.Writing = true;
+    this.Report("00, OK,00,00");
+  }
+
   /// <summary>
   /// The 1541's directory as a BASIC program: load address $0401, a header line naming the disk, a
   /// line per file - its size in blocks as the line number, its quoted name and its type - and the
@@ -140,7 +187,7 @@ public sealed partial class Cpu6502 {
     foreach (var (name, data) in this._disk.OrderBy(entry => entry.Key, StringComparer.Ordinal)) {
       var blocks = Math.Max(1, (data.Count + 253) / 254);
       var quoted = $"\"{name}\"";
-      Line(blocks, $"{new string(' ', blocks < 10 ? 3 : blocks < 100 ? 2 : 1)}{quoted.PadRight(18)} SEQ");
+      Line(blocks, $"{new string(' ', blocks < 10 ? 3 : blocks < 100 ? 2 : 1)}{quoted.PadRight(18)} {(this._relativeRecords.ContainsKey(name) ? "REL" : "SEQ")}");
     }
     Line(664, "BLOCKS FREE.");
     listing.AddRange([0, 0]);
@@ -151,6 +198,10 @@ public sealed partial class Cpu6502 {
 
   /// <summary>A DOS command, from <c>OPEN</c>'s name or printed to channel 15: scratch (<c>S0:name</c>) and rename (<c>R0:new=old</c>).</summary>
   private void Execute(IReadOnlyList<byte> command) {
+    if (command.Count > 0 && command[0] == 'P') {
+      this.PositionRelative(command);
+      return;
+    }
     var text = Encoding.Latin1.GetString(command.ToArray()).TrimEnd('\r');
     if (text.Length == 0)
       return;
@@ -166,6 +217,8 @@ public sealed partial class Cpu6502 {
       }
       this._disk.Remove(names[1]);
       this._disk[names[0]] = data;
+      if (this._relativeRecords.Remove(names[1], out var recordLength))
+        this._relativeRecords[names[0]] = recordLength;
       this.Report("00, OK,00,00");
       return;
     }
@@ -176,7 +229,61 @@ public sealed partial class Cpu6502 {
     var colon = text.IndexOf(':');
     var name = colon < 0 ? "" : text[(colon + 1)..];
     var removed = this._disk.Remove(name) ? 1 : 0;
+    this._relativeRecords.Remove(name);
     this.Report($"01, FILES SCRATCHED,{removed:00},00");
+  }
+
+  private void PositionRelative(IReadOnlyList<byte> command) {
+    if (command.Count != 5 || command[1] is < 96 or > 110) {
+      this.Report("30,SYNTAX ERROR,00,00");
+      return;
+    }
+    var channel = this._channels.Values.FirstOrDefault(c => c.Secondary == command[1] - 96);
+    var record = command[2] | (command[3] << 8);
+    var offset = command[4];
+    if (channel is not { RecordLength: > 0, Data: { } data } || record == 0 || offset == 0) {
+      this.Report("50,RECORD NOT PRESENT,00,00");
+      return;
+    }
+    if (offset > channel.RecordLength) {
+      this.Report("51,RECORD OVERFLOW,00,00");
+      return;
+    }
+    channel.RecordStart = (record - 1) * channel.RecordLength;
+    channel.Position = channel.RecordStart + offset - 1;
+    this.Report(channel.RecordStart >= data.Count ? "50,RECORD NOT PRESENT,00,00" : "00, OK,00,00");
+  }
+
+  private void WriteRelative(Channel channel, byte character) {
+    if (channel.RecordStart < 0 || channel.Data is not { } data
+        || channel.Position >= channel.RecordStart + channel.RecordLength) {
+      this.Report("51,RECORD OVERFLOW,00,00");
+      this._status = 0x80;
+      return;
+    }
+    while (data.Count < channel.RecordStart + channel.RecordLength) {
+      data.Add(0xFF);
+      data.AddRange(new byte[channel.RecordLength - 1]);
+    }
+    data[channel.Position++] = character;
+    channel.RecordWriting = true;
+  }
+
+  private byte ReadRelative(Channel channel) {
+    if (channel.RecordStart < 0 || channel.Data is not { } data || channel.RecordStart >= data.Count) {
+      this._status = 0x42;
+      return 13;
+    }
+    var end = channel.RecordStart + channel.RecordLength;
+    while (end > channel.RecordStart + 1 && data[end - 1] == 0)
+      --end;
+    if (channel.Position >= end) {
+      this._status = 0x42;
+      return 13;
+    }
+    var next = data[channel.Position++];
+    this._status = channel.Position == end ? (byte)0x40 : (byte)0;
+    return next;
   }
 
   private void CloseFile(int file) {
@@ -190,6 +297,13 @@ public sealed partial class Cpu6502 {
   }
 
   private void ReleaseChannels() {
+    if (this._channels.TryGetValue(this._outputFile, out var channel)
+        && channel is { RecordWriting: true, Data: { } data }) {
+      // DOS pads an incompletely written record, not the next record.
+      while (channel.Position < channel.RecordStart + channel.RecordLength)
+        data[channel.Position++] = 0;
+      channel.RecordWriting = false;
+    }
     if (this._command.Count > 0) {
       this.Execute(this._command);
       this._command.Clear();
@@ -206,6 +320,8 @@ public sealed partial class Cpu6502 {
     this._carry = false;
     if (channel.Secondary == CommandChannel)
       this._command.Add(character);
+    else if (channel.RecordLength > 0)
+      this.WriteRelative(channel, character);
     else if (channel.Writing && channel.Data is { } data)
       data.Add(character);
     else
@@ -226,6 +342,8 @@ public sealed partial class Cpu6502 {
       }
       return character;
     }
+    if (channel.RecordLength > 0)
+      return this.ReadRelative(channel);
     if (channel.Writing || channel.Data is not { } data || channel.Position >= data.Count) {
       this._status = 0x42;
       return 13;

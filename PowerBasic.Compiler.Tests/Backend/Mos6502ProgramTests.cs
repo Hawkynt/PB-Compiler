@@ -392,16 +392,71 @@ public sealed class Mos6502ProgramTests {
   }
 
   [Test]
-  public void Run_GivenABinaryFileLongerThanTheCache_ThenErrorSixtyOneEndsTheProgram() {
-    var output = this.Run($"""
+  public void Run_GivenABinaryWriteAcrossTheCacheBoundary_ThenItPersists() {
+    var disk = new Dictionary<string, List<byte>>();
+    var output = this.Run("""
+      DIM s AS STRING
       OPEN "BIG.BIN" FOR BINARY AS #1
-      FOR i = 1 TO {Mos6502Runtime.FileCacheBytes / 64 + 1}
-        PUT$ #1, STRING$(64, "x")
-      NEXT
-      PRINT "never"
-      """);
+      SEEK #1, 4094
+      PUT$ #1, "ABCD"
+      PRINT LOF(1)
+      CLOSE #1
+      OPEN "BIG.BIN" FOR BINARY AS #1
+      SEEK #1, 4094
+      GET$ #1, 4, s
+      PRINT s
+      CLOSE #1
+      """, disk);
 
-    Assert.That(output, Does.Contain("61").And.Not.Contains("never"));
+    Assert.That(output, Is.EqualTo(" 4098 \nABCD"));
+    Assert.That(disk["BIG.BIN"], Is.EqualTo(new byte[4094].Concat("ABCD"u8.ToArray())));
+    Assert.That(disk.Keys, Is.EquivalentTo(new[] { "BIG.BIN" }));
+  }
+
+  [Test]
+  public void Run_GivenAnExistingLargeBinaryFile_ThenAnInteriorWritePreservesOtherBytes() {
+    var original = Enumerable.Range(0, 4353).Select(i => (byte)(i % 251)).ToArray();
+    var disk = new Dictionary<string, List<byte>> { ["BIG.BIN"] = [.. original] };
+    var output = this.Run("""
+      DIM s AS STRING
+      OPEN "BIG.BIN" FOR BINARY AS #1
+      SEEK #1, 4223
+      PUT$ #1, "XYZ"
+      SEEK #1, 4223
+      GET$ #1, 3, s
+      PRINT s; LOF(1)
+      """, disk);
+
+    "XYZ"u8.CopyTo(original.AsSpan(4223));
+    Assert.That(output, Is.EqualTo("XYZ 4353 "));
+    Assert.That(disk["BIG.BIN"], Is.EqualTo(original));
+    Assert.That(disk.Keys, Is.EquivalentTo(new[] { "BIG.BIN" }));
+  }
+
+  [Test]
+  public void Run_GivenRandomRecordsBeyondTheCache_ThenTheyCanBeReadOutOfOrder() {
+    var disk = new Dictionary<string, List<byte>>();
+    var output = this.Run("""
+      DIM n AS INTEGER
+      OPEN "RECORDS" FOR RANDOM AS #1 LEN = 2
+      n = 258: PUT #1, 2200, n
+      n = 513: PUT #1, 2048, n
+      CLOSE #1
+      OPEN "RECORDS" FOR RANDOM AS #1 LEN = 2
+      GET #1, 2200, n
+      PRINT n; LOF(1)
+      GET #1, 2048, n
+      PRINT n
+      CLOSE #1
+      """, disk);
+
+    var expected = new byte[4400];
+    expected[4094] = 1;
+    expected[4095] = 2;
+    expected[4398] = 2;
+    expected[4399] = 1;
+    Assert.That(output, Is.EqualTo(" 258  4400 \n 513 "));
+    Assert.That(disk["RECORDS"], Is.EqualTo(expected));
   }
 
   [Test]

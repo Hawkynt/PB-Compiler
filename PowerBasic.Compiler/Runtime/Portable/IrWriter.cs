@@ -57,7 +57,9 @@ internal sealed class IrWriter {
   }
 
   /// <summary>A byte buffer in the frame.</summary>
-  public IrValue Buffer(int bytes) => this._entry.InsertAt(0, new IrAlloca(IrType.I8) { Count = bytes });
+  public IrValue Buffer(int bytes) => this.Buffer(IrType.I8, bytes);
+
+  public IrValue Buffer(IrType type, int count) => this._entry.InsertAt(0, new IrAlloca(type) { Count = count });
 
   public IrBasicBlock Block(string name) => this.Function.CreateBlock($"{name}{this._blocks++}");
 

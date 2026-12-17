@@ -35,9 +35,13 @@ public enum M6502Routine {
   // files on the 1541: Mos6502Runtime.Files.cs
   FileData, FileOpen, FileClose, FileRead, FileWrite, FileUnlink, FileCloseAll, FileCommandChannel, FileStatus,
   FileAppendPath, FileOpenCached, FileReadCached, FileWriteCached, FileSeek, FileFlushCache,
+  FileCacheAddress, FileCacheFill, FileSpillOpen, FileSpillSwitch, FileSpillPosition, FileSpillFlush,
+  FileSpillLoad, FileSpillCleanup,
   /// <summary><c>sys_truncate(fd, length)</c> with the descriptor at <c>Arg</c> and the length at <c>Arg+2</c>: the cached file ends there.</summary>
   FileTruncate,
   FileDirectoryRead,
+  /// <summary>Replace this image with a validated native PRG on device 8, or return negative errno.</summary>
+  ChainPrg,
   /// <summary><c>sys_rename(old, new)</c> with the paths at <c>Arg</c> and <c>Arg+2</c>: <c>R0:new=old</c> to the command channel.</summary>
   FileRename,
 
@@ -69,6 +73,8 @@ public enum M6502Routine {
 /// </summary>
 public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
 
+  private Mos6502Machine Machine => asm.Machine;
+
   /// <summary>The KERNAL's character output.</summary>
   public static readonly M6502Address Chrout = M6502Address.Absolute(0xFFD2);
 
@@ -85,6 +91,7 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
   private readonly Dictionary<M6502Routine, M6502Label> _labels = [];
   private readonly Queue<M6502Routine> _pending = new();
   private readonly HashSet<M6502Routine> _emitted = [];
+  private M6502Label _savedStack, _savedPort, _savedZeroPage;
 
   /// <summary>The routine's entry, which will be assembled into the program.</summary>
   public M6502Label Routine(M6502Routine routine) {
@@ -105,18 +112,20 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
       M6502Label? profileReset = null, M6502Label? profileFlush = null) {
     asm.Bind(this.Routine(M6502Routine.Startup));
     this._emitted.Add(M6502Routine.Startup);
-    var savedStack = asm.NewLabel("rt.savedStack");
-    var savedPort = asm.NewLabel("rt.savedPort");
-    var savedZeroPage = asm.NewLabel("rt.savedZeroPage");
+    var savedStack = this._savedStack = asm.NewLabel("rt.savedStack");
+    var savedPort = this._savedPort = asm.NewLabel("rt.savedPort");
+    var savedZeroPage = this._savedZeroPage = asm.NewLabel("rt.savedZeroPage");
     asm.Emit(Tsx);
     asm.Memory(Stx, savedStack);
-    // the BASIC ROM out, the RAM under it in: the program may reach $C000
-    asm.Memory(Lda, ProcessorPort);
-    asm.Memory(Sta, savedPort);
-    asm.Immediate(M6502Op.And, 0xFE);
-    asm.Memory(Sta, ProcessorPort);
-    this.CopyPageZero(from: M6502Address.Absolute(Zp.First), to: savedZeroPage);
-    this.LoadWord(Zp.SoftStack, SoftStackTop);
+    // Only the 6510 in the C64 has a banking port at $01.
+    if (this.Machine == Mos6502Machine.C64) {
+      asm.Memory(Lda, ProcessorPort);
+      asm.Memory(Sta, savedPort);
+      asm.Immediate(M6502Op.And, 0xFE);
+      asm.Memory(Sta, ProcessorPort);
+    }
+    this.CopyPageZero(from: M6502Address.CompilerZeroPage(Zp.First), to: savedZeroPage);
+    this.LoadWord(Zp.SoftStack, this.Machine.SoftStackTop);
     if (clearBytes > 0) {
       asm.ImmediateLow(Lda, clearStart);
       asm.Memory(Sta, Zp.Ptr);
@@ -147,8 +156,10 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
         asm.Branch(Bne, rest);
       }
     }
-    asm.Immediate(Lda, 0x0E);
-    asm.Call(Chrout);
+    if (this.Machine.UsesKernal) {
+      asm.Immediate(Lda, 0x0E);
+      asm.Call(Chrout);
+    }
     if (profileReset is { } reset)
       asm.Call(reset);
     asm.Call(main);
@@ -159,19 +170,23 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
       asm.Call(this.Routine(M6502Routine.FileCloseAll));
     if (profileFlush is { } flush)
       asm.Call(flush);
-    this.CopyPageZero(from: savedZeroPage, to: M6502Address.Absolute(Zp.First));
-    asm.Memory(Lda, savedPort);
-    asm.Memory(Sta, ProcessorPort);
+    this.CopyPageZero(from: savedZeroPage, to: M6502Address.CompilerZeroPage(Zp.First));
+    if (this.Machine == Mos6502Machine.C64) {
+      asm.Memory(Lda, savedPort);
+      asm.Memory(Sta, ProcessorPort);
+    }
     asm.Memory(Ldx, savedStack);
     asm.Emit(Txs);
     asm.Emit(Rts);
     // the saved state is initialised data: the clear above must not wipe it
     asm.Bind(savedStack);
     asm.Bytes([0]);
-    asm.Bind(savedPort);
-    asm.Bytes([0]);
+    if (this.Machine == Mos6502Machine.C64) {
+      asm.Bind(savedPort);
+      asm.Bytes([0]);
+    }
     asm.Bind(savedZeroPage);
-    asm.Bytes(new byte[Zp.Last - Zp.First + 1]);
+    asm.Bytes(new byte[this.Machine.ZeroPageEnd - Zp.First]);
   }
 
   /// <summary>Assembles every routine asked for so far, and the ones those ask for.</summary>
@@ -195,7 +210,7 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
     asm.Memory(Lda, from, M6502Index.X);
     asm.Memory(Sta, to, M6502Index.X);
     asm.Emit(Inx);
-    asm.Immediate(Cpx, Zp.Last - Zp.First + 1);
+    asm.Immediate(Cpx, this.Machine.ZeroPageEnd - Zp.First);
     asm.Branch(Bne, loop);
   }
 
@@ -214,6 +229,7 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
       case M6502Routine.SystemClock: this.EmitSystemClock(); break;
       case M6502Routine.SystemSleep: this.EmitSystemSleep(); break;
       case M6502Routine.SystemKey: this.EmitSystemKey(); break;
+      case M6502Routine.ChainPrg: this.EmitChainPrg(); break;
       case M6502Routine.Multiply16: this.EmitMultiply(2); break;
       case M6502Routine.Multiply32: this.EmitMultiply(4); break;
       case M6502Routine.Multiply64: this.EmitMultiply(8); break;
@@ -235,6 +251,15 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
   }
 
   private void EmitPutChar() {
+    if (this.Machine == Mos6502Machine.AppleII) {
+      asm.Immediate(Ora, 0x80);
+      asm.Jump(M6502Address.Absolute(0xFDF0));
+      return;
+    }
+    if (this.Machine == Mos6502Machine.Atari8) {
+      this.EmitAtariPutChar();
+      return;
+    }
     var output = asm.NewLabel("rt.putChar.out");
     var capital = asm.NewLabel("rt.putChar.capital");
     asm.Immediate(Cmp, 'A');
@@ -251,6 +276,23 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
     asm.Immediate(Ora, 0x80);
     asm.Bind(output);
     asm.Jump(Chrout);
+  }
+
+  private void EmitAtariPutChar() {
+    var character = asm.NewLabel("rt.atari.character");
+    asm.Immediate(Cmp, 13);
+    asm.Branch(Bne, character);
+    asm.Immediate(Lda, 0x9B);
+    asm.Bind(character);
+    // E: is IOCB zero. A zero-length PUT CHARACTER transfers the byte in A.
+    asm.Emit(Pha);
+    asm.Immediate(Ldx, 0);
+    asm.Memory(Stx, M6502Address.Absolute(0x0348));
+    asm.Memory(Stx, M6502Address.Absolute(0x0349));
+    asm.Immediate(Lda, 0x0B);
+    asm.Memory(Sta, M6502Address.Absolute(0x0342));
+    asm.Emit(Pla);
+    asm.Jump(M6502Address.Absolute(0xE456));
   }
 
   private void EmitSystemRead() {
@@ -433,6 +475,10 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
     var character = asm.NewLabel("rt.systemWrite.character");
     var noBorrow = asm.NewLabel("rt.systemWrite.noBorrow");
     var noCarry = asm.NewLabel("rt.systemWrite.noCarry");
+    for (var i = 0; i < 4; ++i) {
+      asm.Memory(Lda, Zp.Arg.Plus(2 + i));
+      asm.Memory(Sta, Zp.Ret.Plus(i));
+    }
     asm.Bind(loop);
     asm.Memory(Lda, Zp.Arg.Plus(2));
     asm.Memory(Ora, Zp.Arg.Plus(3));
@@ -620,7 +666,7 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
     asm.Memory(Sbc, Zp.Arg.Plus(3));
     asm.Memory(Sta, Zp.SoftStack.Plus(1));
     asm.Memory(Sta, Zp.Ptr2.Plus(1));
-    asm.Immediate(Cmp, SoftStackBottom >> 8);
+    asm.Immediate(Cmp, this.Machine.MemoryTop >> 8);
     asm.Branch(Bcs, fits);
     this.RaiseError(7);
     asm.Bind(fits);

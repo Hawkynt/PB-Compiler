@@ -33,8 +33,13 @@ public sealed class IrPrinter {
   /// <summary>Renders a single function (with a fresh naming context).</summary>
   public static string Print(IrFunction function) => new IrPrinter().PrintFunction(function);
 
-  private string PrintFunction(IrFunction fn) {
-    this.AssignNames(fn);
+  internal static string PrintProfileStructure(IrFunction function)
+    => new IrPrinter().PrintFunction(function, function.Blocks.OrderBy(block => block.ProfileId).ToArray());
+
+  private string PrintFunction(IrFunction fn) => this.PrintFunction(fn, fn.Blocks);
+
+  private string PrintFunction(IrFunction fn, IReadOnlyList<IrBasicBlock> blocks) {
+    this.AssignNames(fn, blocks);
     var sb = new StringBuilder();
     var keyword = fn.IsDeclaration ? "declare" : "define";
     sb.Append(keyword).Append(FunctionConventionOf(fn)).Append(' ').Append(fn.ReturnType).Append(" @").Append(fn.Name).Append('(');
@@ -48,7 +53,7 @@ public sealed class IrPrinter {
       return sb.Append('\n').ToString();
 
     sb.Append(" {\n");
-    foreach (var block in fn.Blocks) {
+    foreach (var block in blocks) {
       sb.Append(block.Label).Append(":\n");
       if (block.IsSourceEmptyLoopHeader)
         sb.Append("  ; source-empty loop: preserve execution\n");
@@ -59,10 +64,10 @@ public sealed class IrPrinter {
     return sb.ToString();
   }
 
-  private void AssignNames(IrFunction fn) {
+  private void AssignNames(IrFunction fn, IReadOnlyList<IrBasicBlock> blocks) {
     foreach (var arg in fn.Parameters)
       this._names[arg] = "%" + (arg.Name ?? (this._slot++).ToString(CultureInfo.InvariantCulture));
-    foreach (var block in fn.Blocks)
+    foreach (var block in blocks)
       foreach (var inst in block.Instructions)
         if (!inst.Type.IsVoid)
           this._names[inst] = "%" + (inst.Name ?? (this._slot++).ToString(CultureInfo.InvariantCulture));

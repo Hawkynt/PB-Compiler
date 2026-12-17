@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Backend;
 
 namespace PowerBasic.Compiler.Runtime;
 
@@ -975,5 +976,126 @@ public sealed partial class DosRuntime {
     asm.VzeroUpper();
     asm.MarkLabel(done);
     asm.Ret();
+  }
+
+  /// <summary>
+  /// O0265 word multiply-add: DI -&gt; c, BX -&gt; a, SI -&gt; b, AX -&gt; d, CX words; c = a * b + d.
+  /// Spans that could wrap an offset take the scalar loop, like the other word kernels.
+  /// </summary>
+  private void EmitPackedMultiplyAdd(Assembler asm) {
+    asm.MarkLabel("rt_packed16_madd");
+    // The fifth near pointer arrives in AX. BP keeps it across scalar IMUL (which writes DX:AX).
+    // Swap through BX when addressing it, so memory still uses DS rather than BP's default SS.
+    asm.Push(Reg.BP);
+    asm.Mov(Reg.BP, Reg.AX);
+    var width = this.Target.PackedIntegerWidthBytes;
+    var scalarLoop = asm.DefineLabel();
+    if (width > 0) {
+      var (vector, laneShift) = width switch {
+        64 => (Reg.ZMM0, 5),
+        32 => (Reg.YMM0, 4),
+        16 => (Reg.XMM0, 3),
+        _ => (Reg.MM0, 2),
+      };
+      var lanes = Enumerable.Range(0, width / 2).ToArray();
+      EmitSegmentGuard(asm, scalarLoop);
+      // The guard proved 2 * CX does not carry; the addend span must not wrap either.
+      asm.Mov(Reg.AX, Reg.CX);
+      asm.Add(Reg.AX, Reg.AX);
+      asm.Dec(Reg.AX);
+      asm.Add(Reg.AX, Reg.BP);
+      asm.Jc(scalarLoop);
+      var tail = asm.DefineLabel();
+      var top = asm.DefineLabel();
+      asm.Push(Reg.CX);                            // the element count, for the tail
+      for (var k = 0; k < laneShift; ++k)
+        asm.Shr(Reg.CX, 1);                         // whole vectors
+      asm.Or(Reg.CX, Reg.CX);
+      asm.Jz(tail);
+      asm.MarkLabel(top);
+      EmitVectorLoad(asm, width, vector);
+      vector = EmitVectorOperation(asm, width, vector, 0xD5, Reg.SI, true, lanes);
+      asm.Xchg(Reg.BX, Reg.BP);
+      vector = EmitVectorOperation(asm, width, vector, 0xFD, Reg.BX, true, lanes);
+      asm.Xchg(Reg.BX, Reg.BP);
+      asm.Add(Reg.BP, width);
+      EmitVectorStore(asm, width, vector);
+      asm.Add(Reg.BX, width);
+      asm.Add(Reg.SI, width);
+      asm.Add(Reg.DI, width);
+      asm.Loop(top);
+      if (width == 8)
+        asm.Emms();                                 // MMX aliases the x87 stack
+      asm.MarkLabel(tail);
+      asm.Pop(Reg.CX);
+      asm.And(Reg.CX, (width / 2) - 1);             // the elements no whole vector covered
+    }
+
+    asm.MarkLabel(scalarLoop);
+    var done = asm.DefineLabel();
+    var word = asm.DefineLabel();
+    asm.Or(Reg.CX, Reg.CX);
+    asm.Jz(done);
+    asm.MarkLabel(word);
+    asm.Mov(Reg.AX, Mem.Word(Reg.BX));
+    asm.Imul(Mem.Word(Reg.SI));
+    asm.Xchg(Reg.BX, Reg.BP);
+    asm.Add(Reg.AX, Mem.Word(Reg.BX));
+    asm.Xchg(Reg.BX, Reg.BP);
+    asm.Add(Reg.BP, 2);
+    asm.Mov(Mem.Word(Reg.DI), Reg.AX);
+    asm.Add(Reg.BX, 2);
+    asm.Add(Reg.SI, 2);
+    asm.Add(Reg.DI, 2);
+    asm.Loop(word);
+    asm.MarkLabel(done);
+    asm.Pop(Reg.BP);
+    asm.Ret();
+  }
+
+  private static void EmitVectorLoad(Assembler asm, int width, Reg vector) {
+    switch (width) {
+      case 64: asm.Vmovdqu512(vector, Mem.At(Reg.BX)); break;
+      case 32: asm.Vmovdqu(vector, Mem.At(Reg.BX)); break;
+      case 16: asm.Movdqu(vector, Mem.At(Reg.BX)); break;
+      default: asm.Movq(vector, Mem.At(Reg.BX)); break;
+    }
+  }
+
+  // Every intermediate owns the same ordered lanes and dies at the next operation. The legacy
+  // destination must be tied to the first source; the three-operand forms can choose that same
+  // register without a move. Legacy SSE2 arithmetic requires an aligned memory operand, so the
+  // new chain loads each potentially unaligned right operand into a separate scratch register.
+  private static Reg EmitVectorOperation(Assembler asm, int width, Reg vector, byte op, Reg source,
+      bool chain, ReadOnlyMemory<int> lanes) {
+    var memory = Mem.At(source);
+    Reg? scratch = width == 16 && chain ? Reg.XMM1 : null;
+    // The accumulator's last use is this operation; the matcher established that the
+    // intermediate does not escape. All the loads have the same logical lane order.
+    var plan = PackedLaneAllocator.Allocate(new(vector, lanes, true), new(scratch, lanes, true),
+      lanes.Span, free: null, destructive: width <= 16, commutative: false)
+      ?? throw new InvalidOperationException("The packed kernel has no compatible accumulator.");
+    if (scratch is { } register)
+      asm.Movdqu(register, memory);
+    switch (width) {
+      case 64: asm.EvexPacked(op, plan.Destination, plan.FirstSource, memory); break;
+      case 32: asm.VexPacked(op, plan.Destination, plan.FirstSource, memory); break;
+      default:
+        if (plan.SecondSource is { } second)
+          asm.EmitPacked(op, plan.Destination, second);
+        else
+          asm.EmitPacked(op, plan.Destination, memory);
+        break;
+    }
+    return plan.Destination;
+  }
+
+  private static void EmitVectorStore(Assembler asm, int width, Reg vector) {
+    switch (width) {
+      case 64: asm.Vmovdqu512Store(Mem.At(Reg.DI), vector); break;
+      case 32: asm.VmovdquStore(Mem.At(Reg.DI), vector); break;
+      case 16: asm.MovdquStore(Mem.At(Reg.DI), vector); break;
+      default: asm.MovqStore(Mem.At(Reg.DI), vector); break;
+    }
   }
 }

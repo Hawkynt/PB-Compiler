@@ -53,6 +53,10 @@ public sealed class IrFunctionPassPipeline {
     return this.Run(function, new IrAnalysisManager(function));
   }
 
+  /// <summary>Runs one sweep against immutable entry facts from a module analysis snapshot.</summary>
+  internal int RunWithEntryRanges(IrFunction function, IReadOnlyDictionary<IrArgument, ValueRange> entryRanges)
+    => this.Run(function, new IrAnalysisManager(function, null, entryRanges));
+
   /// <summary>Runs the pipeline to a bounded fixed point while retaining analyses that passes explicitly preserve.</summary>
   public int RunToFixpoint(IrFunction function, int maxIterations = 16)
     => this.RunToFixpoint(function, moduleAnalyses: null, maxIterations: maxIterations);

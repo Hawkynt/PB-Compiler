@@ -29,11 +29,13 @@ public sealed class MachineEmitter {
 
   private MachineEmitter(Assembler asm, X86MachineFunction function, IReadOnlyDictionary<int, Reg> allocation,
       Func<string, Label?>? resolveCallee = null, Func<string, Mem?>? resolveData = null,
-      int[]? paramOffsets = null, int registerSpillBytes = 0) {
+      int[]? paramOffsets = null, int registerSpillBytes = 0, Ir.IrFunction? source = null) {
     PostRegisterAllocationPeepholes.Run(function, allocation);
     LateLoadStoreOptimization.Run(function, allocation);
     PostRegisterAllocationPeepholes.Run(function, allocation);
     SpillSlotReuse.Run(function);
+    if (MachineOptimizationState.IsMarked(function) && source is not { HasErrorHandler: true } and not { HasInlineAsm: true })
+      HotPathBlockChaining.Run(function, HotPathBlockChaining.ResolveProfile(source));
     this._asm = asm;
     this._retainSegment = MachineOptimizationState.IsMarked(function);
     this._allocation = allocation;
@@ -157,7 +159,7 @@ public sealed class MachineEmitter {
   /// be both wrong and unreachable.
   /// </param>
   /// <param name="alignLoops">
-  /// NOP-pads backward-edge targets to a 16-byte boundary. The target cost model enables this only
+  /// NOP-pads eligible backward-edge targets to a 16-byte boundary. The target cost model enables this only
   /// for the 486+ SPEED objective; placing the pad before the label means it runs on entry, not on
   /// each back-edge.
   /// </param>
@@ -174,7 +176,22 @@ public sealed class MachineEmitter {
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
-      Action<MBlock, Label, Label>? observeBlock = null, bool allowLeafRegisterSaveElision = false) {
+      Action<MBlock, Label, Label>? observeBlock = null, Label? procedureEntry = null,
+      Action<Action>? deferShutdown = null, Action<MBlock>? afterBlock = null,
+      bool allowLeafRegisterSaveElision = false)
+    => EmitProfiledFunction(asm, function, allocation, paramOffsets, paramBytes, null,
+      resolveCallee, resolveData, onReturn, alignLoops, allowFrameElision, registerSpills, emitInlineAsm,
+      observeBlock, procedureEntry, deferShutdown, afterBlock, allowLeafRegisterSaveElision);
+
+  internal static void EmitProfiledFunction(Assembler asm, X86MachineFunction function,
+      IReadOnlyDictionary<int, Reg> allocation, int[] paramOffsets, int paramBytes, Ir.IrFunction? source,
+      Func<string, Label?>? resolveCallee = null, Func<string, Mem?>? resolveData = null,
+      Action<Assembler>? onReturn = null, bool alignLoops = false, bool allowFrameElision = false,
+      IReadOnlyList<Asm.Reg>? registerSpills = null,
+      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
+      Action<MBlock, Label, Label>? observeBlock = null, Label? procedureEntry = null,
+      Action<Action>? deferShutdown = null, Action<MBlock>? afterBlock = null,
+      bool allowLeafRegisterSaveElision = false) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // The ABI's push order is also the inverse of its negative home offsets: [BP-2] is the first
@@ -189,8 +206,21 @@ public sealed class MachineEmitter {
           && index >= 0 && index < registerArguments.Count);
     var spills = direct ? [] : registerArguments;
     var emitter = new MachineEmitter(asm, function, allocation, resolveCallee, resolveData, paramOffsets,
-      registerSpillBytes: spills.Count * 2) { _emitInlineAsm = emitInlineAsm };
+      registerSpillBytes: spills.Count * 2, source: source) { _emitInlineAsm = emitInlineAsm };
     var loopHeaders = alignLoops ? FindLoopHeaders(function) : null;
+    // Opaque inline assembly may encode unrecorded position-dependent transfers.
+    if (function.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.InlineAsm))
+      asm.CacheLineBoundary = 0;
+    var targets = asm.CacheLineBoundary == 0 ? null : function.Blocks
+      .SelectMany(block => block.SuccessorsWithAsmJumps()).ToHashSet(StringComparer.Ordinal);
+    if (asm.CacheLineBoundary == 0)
+      procedureEntry = null;
+    void TrackPrologue() {
+      if (procedureEntry is null || asm.Position == procedureEntry.Position)
+        return;
+      asm.TrackCacheLineEntry(procedureEntry, asm.DefineLabel());
+      procedureEntry = null;
+    }
     // O0170 can discharge the frame proof later than O0070: selection may have removed the
     // last reference to an alloca that was still present in the IR.
     var elideFrame = CanElideFrame(function, emitter._frameBytes, spills.Count == 0
@@ -207,11 +237,23 @@ public sealed class MachineEmitter {
     // pushed by the caller, which is why no ABI table describes it. CX does not survive the frame
     // zero-fill below, so it is parked in DX first; BX and DX both do. The direct emitter's prologue
     // performs exactly this pair, in this order, for the same reason.
-    if (function.ClosureEnvSlots is not null)
+    if (function.ClosureEnvSlots is not null) {
       asm.Mov(Asm.Reg.DX, Asm.Reg.CX);
+      TrackPrologue();
+    }
 
-    if (!elideFrame || loadArgumentsThroughFrame) {
+    var frame = emitter._frameBytes;
+    var zeroRange = !elideFrame && frame > 0 ? ZeroStartRange(function, emitter._slotDisp, frame) : null;
+    // ENTER does not set the SUB flags. Only combine the entry when the existing zero fill
+    // independently overwrites them before the body, and no register parameters must be pushed
+    // between establishing BP and reserving local storage.
+    var compactEntry = asm.PreferLeaveInstruction && spills.Count == 0
+      && frame is > 0 and <= ushort.MaxValue && zeroRange is not null;
+    if (compactEntry)
+      asm.AllocateWordFrame((ushort)frame);
+    else if (!elideFrame || loadArgumentsThroughFrame) {
       asm.Push(Asm.Reg.BP);
+      TrackPrologue();
       asm.Mov(Asm.Reg.BP, Asm.Reg.SP);
     }
 
@@ -223,9 +265,9 @@ public sealed class MachineEmitter {
       asm.Push(spill);
 
     if (!elideFrame) {
-      var frame = emitter._frameBytes;                 // word-aligned space for allocas / spills
       if (frame > 0) {
-        asm.Sub(Asm.Reg.SP, (Imm)frame);
+        if (!compactEntry)
+          asm.Sub(Asm.Reg.SP, (Imm)frame);
         // PB gives every local a zero start, and the frame is where the locals live. Skipping it where
         // a local CAN be read first is not a size optimization, it is a miscompile: a SUB with
         // DIM a%(0 TO 49) that writes one element and sums all fifty read forty-nine words of whatever
@@ -238,7 +280,8 @@ public sealed class MachineEmitter {
         //
         // It has to happen before the arguments are loaded, because it clobbers AX, CX, DI and ES - at
         // this point no allocated register holds anything yet.
-        if (ZeroStartRange(function, emitter._slotDisp, frame) is var (low, words)) {
+        if (zeroRange is { } range) {
+          var (low, words) = range;
           asm.Push(Asm.Reg.DS);
           asm.Pop(Asm.Reg.ES);
           if (low == -(frame + spills.Count * 2))
@@ -291,19 +334,25 @@ public sealed class MachineEmitter {
     if (loadArgumentsThroughFrame)
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
-    emitter.EmitFunctionBody(function, paramBytes, onReturn, loopHeaders, elideFrame, observeBlock);
+    TrackPrologue();
+    emitter.EmitFunctionBody(function, paramBytes, onReturn, loopHeaders, elideFrame, observeBlock,
+      targets, procedureEntry, deferShutdown, afterBlock);
   }
 
   /// <summary>
   /// O0103: ordinary returns all have the same final stack teardown, but their preceding result
   /// moves and ownership cleanup belong to their own paths. Bind the shared label at the return
   /// instruction itself, not at the start of its block. Tail transfers and custom exits are distinct.
+  /// Blocks deferred to the shutdown partition are emitted after this function has finished, so a
+  /// function that defers any block neither shares returns nor merges branch tails.
   /// </summary>
   private void EmitFunctionBody(X86MachineFunction function, int paramBytes, Action<Assembler>? onReturn,
-      HashSet<string>? loopHeaders, bool elideFrame, Action<MBlock, Label, Label>? observeBlock) {
+      HashSet<string>? loopHeaders, bool elideFrame, Action<MBlock, Label, Label>? observeBlock,
+      HashSet<string>? targets, Label? procedureEntry, Action<Action>? deferShutdown, Action<MBlock>? afterBlock) {
     var asm = this._asm;
-    var epilogueBytes = (elideFrame ? 0 : 3) + (paramBytes > 0 ? 3 : 1);
-    var share = onReturn is null && MachineOptimizationState.IsMarked(function)
+    HashSet<MBlock> cold = deferShutdown is null ? [] : ShutdownCodeIsolation.PlanMachine(function, onReturn is not null);
+    var epilogueBytes = (elideFrame ? 0 : asm.PreferLeaveInstruction ? 1 : 3) + (paramBytes > 0 ? 3 : 1);
+    var share = onReturn is null && cold.Count == 0 && MachineOptimizationState.IsMarked(function)
       && !(epilogueBytes <= 4 && MachineOptimizationState.PreferLocalSmallEpilogues(function));
     // A forward near JMP is three bytes even if relaxation is disabled. A backwards short JMP
     // can save one byte over a bare RET n, but only when its already bound target is in range.
@@ -314,61 +363,91 @@ public sealed class MachineEmitter {
     var canShareShort = share && epilogueBytes == 3;
     Label? shortReturn = null;
 
-    var tails = this.CreateBranchTails(function);
+    var tails = cold.Count == 0 ? this.CreateBranchTails(function) : null;
     for (var index = 0; index < function.Blocks.Count; ++index) {
       var block = function.Blocks[index];
-      this.ForgetSegment();
-      if (!block.SuppressLoopAlignment && loopHeaders?.Contains(block.Label) == true)
-        asm.AlignCode(16);
-      var start = this._labels[block.Label];
-      asm.MarkLabel(start);
-      var segmentRunEnd = -1;
-      var starts = tails is null ? null : new List<int>();
-      for (var i = 0; i < block.Instructions.Count; ++i) {
-        var instr = block.Instructions[i];
-        starts?.Add(asm.Position);
-        if (instr.Opcode != MOpcode.Ret) {
-          this.EmitBlockInstruction(block, i, ref segmentRunEnd);
-          continue;
+      var blockIndex = index;
+      var next = index + 1 < function.Blocks.Count ? function.Blocks[index + 1] : null;
+      var restoreFallthrough = next is not null && cold.Contains(block) != cold.Contains(next)
+        && MachineBranchCleanup.FallsThrough(block);
+      void EmitBlock() {
+        this.ForgetSegment();
+        if (!block.SuppressLoopAlignment && block.LoopAlignmentPreference != false
+            && loopHeaders?.Contains(block.Label) == true)
+          asm.AlignLoopCode(16);
+        var entry = this._labels[block.Label];
+        asm.MarkLabel(entry);
+        var trackEntry = targets?.Contains(block.Label) == true || procedureEntry is not null;
+        var segmentRunEnd = -1;
+        var starts = tails is null ? null : new List<int>();
+        for (var i = 0; i < block.Instructions.Count; ++i) {
+          var instr = block.Instructions[i];
+          starts?.Add(asm.Position);
+          this.EmitBodyInstruction(block, i, instr, paramBytes, onReturn, elideFrame, ref segmentRunEnd,
+            ref remainingReturns, shared, canShareShort, ref shortReturn);
+          if (trackEntry && asm.Position > entry.Position) {
+            asm.TrackCacheLineEntry(entry, asm.DefineLabel());
+            trackEntry = false;
+            procedureEntry = null;
+          }
         }
-        if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes]) {
-          this.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
-          continue;
+        if (restoreFallthrough)
+          asm.Jmp(this._labels[next!.Label]);
+        if (starts is not null)
+          this.RecordBranchTail(function, blockIndex, starts, tails!);
+        if (observeBlock is not null) {
+          var end = asm.DefineLabel();
+          asm.MarkLabel(end);
+          observeBlock(block, entry, end);
         }
-        if (onReturn is not null) {
-          onReturn(asm);                             // the module body leaves through the runtime's exit
-          continue;
-        }
-        if (shared is not null && --remainingReturns > 0) {
-          asm.Jmp(shared);
-          continue;
-        }
-        if (shortReturn is not null && asm.Position + 2 - shortReturn.Position <= 128) {
-          asm.Jmp(shortReturn);
-          continue;
-        }
+        // O0394 pools follow only blocks that cannot fall through, outside the observed block range.
+        afterBlock?.Invoke(block);
+      }
 
-        if (shared is not null)
-          asm.MarkLabel(shared);
-        if (canShareShort) {
-          shortReturn = asm.DefineLabel();
-          asm.MarkLabel(shortReturn);
-        }
-        if (elideFrame)
-          this.EmitReturn(paramBytes);               // no BP state exists; return straight to the caller
-        else
-          this.EmitEpilogue(paramBytes);             // result already in AX; tear the frame down and RET n
-      }
-      if (starts is not null)
-        this.RecordBranchTail(function, index, starts, tails!);
-      if (observeBlock is not null) {
-        var end = asm.DefineLabel();
-        asm.MarkLabel(end);
-        observeBlock(block, start, end);
-      }
+      if (cold.Contains(block))
+        deferShutdown!(EmitBlock);
+      else
+        EmitBlock();
     }
     if (tails is not null)
       asm.MergeBranchTails(tails);
+  }
+
+  private void EmitBodyInstruction(MBlock block, int i, MInstr instr, int paramBytes, Action<Assembler>? onReturn,
+      bool elideFrame, ref int segmentRunEnd, ref int remainingReturns, Label? shared, bool canShareShort,
+      ref Label? shortReturn) {
+    var asm = this._asm;
+    if (instr.Opcode != MOpcode.Ret) {
+      this.EmitBlockInstruction(block, i, ref segmentRunEnd);
+      return;
+    }
+    if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes]) {
+      this.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
+      return;
+    }
+    if (onReturn is not null) {
+      onReturn(asm);                                 // the module body leaves through the runtime's exit
+      return;
+    }
+    if (shared is not null && --remainingReturns > 0) {
+      asm.Jmp(shared);
+      return;
+    }
+    if (shortReturn is not null && asm.Position + 2 - shortReturn.Position <= 128) {
+      asm.Jmp(shortReturn);
+      return;
+    }
+
+    if (shared is not null)
+      asm.MarkLabel(shared);
+    if (canShareShort) {
+      shortReturn = asm.DefineLabel();
+      asm.MarkLabel(shortReturn);
+    }
+    if (elideFrame)
+      this.EmitReturn(paramBytes);                   // no BP state exists; return straight to the caller
+    else
+      this.EmitEpilogue(paramBytes);                 // result already in AX; tear the frame down and RET n
   }
 
   private List<Assembler.BranchTail>? CreateBranchTails(X86MachineFunction function)
@@ -532,19 +611,38 @@ public sealed class MachineEmitter {
     => register is Asm.Reg.BP or Asm.Reg.EBP or Asm.Reg.SP or Asm.Reg.ESP;
 
   /// <summary>
-  /// Finds loop headers from machine layout: a successor at or before its predecessor is a backward
-  /// edge, and its target is the block a repeated iteration re-enters.
+  /// Finds backward layout edges that actually close a cycle. Rotation and branch placement can
+  /// put a loop exit before its predecessor; jumping back to that exit does not repeat anything.
+  /// Opaque inline assembly retains the conservative layout rule because its full CFG is unknown.
   /// </summary>
-  private static HashSet<string> FindLoopHeaders(X86MachineFunction function) {
+  internal static HashSet<string> FindLoopHeaders(X86MachineFunction function) {
     var positions = function.Blocks
       .Select((block, index) => (block.Label, Index: index))
       .ToDictionary(item => item.Label, item => item.Index, StringComparer.Ordinal);
+    var opaque = function.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.InlineAsm);
     var headers = new HashSet<string>(StringComparer.Ordinal);
     for (var index = 0; index < function.Blocks.Count; ++index)
       foreach (var successor in function.Blocks[index].SuccessorsWithAsmJumps())
-        if (positions.TryGetValue(successor, out var target) && target <= index)
+        if (positions.TryGetValue(successor, out var target) && target <= index
+            && !headers.Contains(successor) && (opaque || ClosesCycle(target, index)))
           headers.Add(successor);
     return headers;
+
+    bool ClosesCycle(int target, int source) {
+      var pending = new Stack<int>();
+      var seen = new HashSet<int>();
+      pending.Push(target);
+      while (pending.TryPop(out var at)) {
+        if (at == source)
+          return true;
+        if (!seen.Add(at))
+          continue;
+        foreach (var successor in function.Blocks[at].Successors)
+          if (positions.TryGetValue(successor, out var next))
+            pending.Push(next);
+      }
+      return false;
+    }
   }
 
   /// <summary>
@@ -570,8 +668,7 @@ public sealed class MachineEmitter {
   }
 
   private void EmitEpilogue(int paramBytes) {
-    this._asm.Mov(Asm.Reg.SP, Asm.Reg.BP);
-    this._asm.Pop(Asm.Reg.BP);
+    this._asm.RestoreWordFrame();
     this.EmitReturn(paramBytes);
   }
 

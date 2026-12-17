@@ -61,6 +61,7 @@ public sealed class IrPassObservableEquivalenceTests {
   private static readonly (string Name, Func<IrModule, int> Run)[] _modulePasses = [
     ("devirt", WholeProgramDevirtualization.Run),
     ("ipconstprop", IpConstantProp.Run),
+    ("iprangeprop", IpRangeProp.Run),
     ("readonly-globals", ReadOnlyGlobals.Run),
     ("localize-globals", LocalizeGlobals.Run),
   ];
@@ -193,6 +194,27 @@ public sealed class IrPassObservableEquivalenceTests {
       PRINT x
       END
       """),
+    ("interprocedural ranges", """
+      PRINT Bounded%(2)
+      PRINT Bounded%(8)
+      PRINT Variable%(9)
+      PRINT Variable%(10)
+      END
+      FUNCTION Bounded%(BYVAL n%)
+        IF n% < 10 THEN
+          Bounded% = n% + 1
+        ELSE
+          Bounded% = -1
+        END IF
+      END FUNCTION
+      FUNCTION Variable%(BYVAL n%)
+        IF n% < 10 THEN
+          Variable% = n% + 1
+        ELSE
+          Variable% = -1
+        END IF
+      END FUNCTION
+      """),
     ("nested loops", """
       DIM i AS INTEGER
       DIM j AS INTEGER
@@ -244,6 +266,36 @@ public sealed class IrPassObservableEquivalenceTests {
   public void Render_GivenTheUnoptimizedIr_ThenItAlreadyMatchesTheProgram() {
     foreach (var (name, source) in _programs)
       Assert.That(RunThrough(source, _ => { }), Is.EqualTo(Run(source)), $"program '{name}' before any pass");
+  }
+
+  [Test]
+  public void Interleave_GivenIndependentArrayIterations_ThenTheProgramStillPrintsTheSame() {
+    const string source = """
+      DIM a(0 TO 7) AS INTEGER, b(0 TO 7) AS INTEGER
+      DIM i AS INTEGER, n AS INTEGER
+      FOR i = 0 TO 7
+        a(i) = i * 7 - 10
+      NEXT i
+      FOR i = 0 TO 4
+        b(i) = a(i) * 3
+      NEXT i
+      PRINT i; b(0); b(1); b(4); b(5)
+      n = RuntimeLimit%(6)
+      FOR i = 0 TO n
+        b(i) = a(i) + 2
+      NEXT i
+      PRINT i; b(0); b(5); b(6); b(7)
+      END
+      FUNCTION RuntimeLimit%(BYVAL v%) NOINLINE
+        RuntimeLimit% = v%
+      END FUNCTION
+      """;
+    var expected = Run(source);
+    var actual = RunThrough(source, module => {
+      RunOnEveryFunction(module, Mem2Reg.Run);
+      RunOnEveryFunction(module, fn => LoopUnroll.Run(fn, interleaveLoads: true));
+    });
+    Assert.That(actual, Is.EqualTo(expected));
   }
 
   [Test]

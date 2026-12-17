@@ -64,6 +64,11 @@ public sealed class IrDominators {
     return true;
   }
 
+  /// <summary>Whether an edge advances in reverse postorder, without crossing a cycle boundary.</summary>
+  internal bool IsForwardEdge(IrBasicBlock from, IrBasicBlock to)
+    => this._rpoIndex.TryGetValue(from, out var first)
+      && this._rpoIndex.TryGetValue(to, out var second) && first < second;
+
   /// <summary>True if the given block is reachable from entry.</summary>
   public bool IsReachable(IrBasicBlock block) => this._rpoIndex.ContainsKey(block);
 

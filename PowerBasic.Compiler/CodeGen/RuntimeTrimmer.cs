@@ -21,6 +21,71 @@ internal static class RuntimeTrimmer {
     IReadOnlyDictionary<string, string> ProviderOf,
     IReadOnlySet<string> EntryNeeds) {
 
+    /// <summary>Orders the surviving procedure sections by static, symmetric label affinity (O0395).</summary>
+    internal IReadOnlyList<string> OrderProcedures(IEnumerable<string> procedureNames) {
+      var names = procedureNames.ToArray();
+      if (names.Length < 2)
+        return names;
+
+      var indices = names.Select((name, index) => (name, index))
+        .ToDictionary(item => item.name, item => item.index, StringComparer.OrdinalIgnoreCase);
+      var affinity = new int[names.Length, names.Length];
+      foreach (var section in this.Sections) {
+        if (!indices.TryGetValue(section.Name, out var from))
+          continue;
+        foreach (var label in section.Needs)
+          if (this.ProviderOf.TryGetValue(label, out var provider)
+              && indices.TryGetValue(provider, out var to) && from != to) {
+            ++affinity[from, to];
+            ++affinity[to, from];
+          }
+      }
+
+      var order = Cluster(affinity, names.Length);
+      // Static affinity is a proxy, not a profile. Do not disturb an equally good layout.
+      var original = Enumerable.Range(0, names.Length).ToArray();
+      return Score(order, affinity) > Score(original, affinity)
+        ? order.Select(index => names[index]).ToArray()
+        : names;
+    }
+
+    private static int[] Cluster(int[,] affinity, int count) {
+      var edges = new List<(int Left, int Right, int Weight)>();
+      for (var left = 0; left < count; ++left)
+        for (var right = left + 1; right < count; ++right)
+          if (affinity[left, right] > 0)
+            edges.Add((left, right, affinity[left, right]));
+
+      // Each section starts in its own chain. Join only endpoints, so a stronger
+      // already-selected adjacency is never broken by a weaker edge.
+      var chains = Enumerable.Range(0, count).Select(index => new List<int> { index }).ToArray();
+      foreach (var (left, right, _) in edges.OrderByDescending(edge => edge.Weight)
+          .ThenBy(edge => edge.Left).ThenBy(edge => edge.Right)) {
+        var a = chains[left];
+        var b = chains[right];
+        if (ReferenceEquals(a, b) || !IsEndpoint(a, left) || !IsEndpoint(b, right))
+          continue;
+        if (a[0] == left)
+          a.Reverse();
+        if (b[^1] == right)
+          b.Reverse();
+        a.AddRange(b);
+        foreach (var index in b)
+          chains[index] = a;
+      }
+
+      return chains.Distinct().OrderBy(chain => chain.Min()).SelectMany(chain => chain).ToArray();
+    }
+
+    private static bool IsEndpoint(List<int> chain, int index) => chain[0] == index || chain[^1] == index;
+
+    private static int Score(IReadOnlyList<int> order, int[,] affinity) {
+      var score = 0;
+      for (var i = 1; i < order.Count; ++i)
+        score += affinity[order[i - 1], order[i]];
+      return score;
+    }
+
     /// <summary>Closes <paramref name="seedLabels"/> (plus the entry stub's needs) over the section graph.</summary>
     internal HashSet<string> CloseOver(IEnumerable<string> seedLabels) {
       var byName = this.Sections.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);

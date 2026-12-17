@@ -5,16 +5,13 @@ namespace PowerBasic.Compiler.Backend.Mos6502;
 
 /// <summary>
 /// RANDOM and BINARY files - the mode that reads, writes and seeks - on a drive whose files only go
-/// forwards: the file lives in RAM while it is open. <c>OPEN</c> reads all of it into the cache (a
-/// file that is not there starts empty, and is created, as DOS creates it); reads, writes and seeks
-/// work on the cache; <c>CLOSE</c>, or the return to BASIC, writes it back whole with <c>@0:</c>
-/// when anything changed. The cache is <see cref="FileCacheBytes"/> long and holds one file at a
-/// time: a second such file fails to open, one too long to fit fails to open, and a write past the
-/// end of the cache is error 61, disk full.
+/// forwards: the first 4 KB stay in RAM and overflow pages live in a private REL file.
+/// OPEN imports the raw sequential bytes; CLOSE or the return to BASIC exports them with @0:
+/// if changed. One seekable file can be open at a time; signed 16-bit positions remain the limit.
 /// </summary>
 public sealed partial class Mos6502Runtime {
 
-  /// <summary>The largest RANDOM or BINARY file a C64 program can open.</summary>
+  /// <summary>The resident prefix of a RANDOM or BINARY file.</summary>
   public const int FileCacheBytes = 4096;
 
   /// <summary>
@@ -42,6 +39,7 @@ public sealed partial class Mos6502Runtime {
       asm.Bind(cell);
       asm.Bytes(new byte[bytes]);
     }
+    this.EmitSpillData();
   }
 
   /// <summary>
@@ -52,10 +50,16 @@ public sealed partial class Mos6502Runtime {
   private void EmitFileTruncate() {
     var refused = asm.NewLabel("rt.cache.truncate.refused");
     if (this.FileCache is not null) {
-      asm.Memory(Lda, Zp.Arg);
-      asm.Memory(Cmp, this.Cache.File);
+      asm.Memory(Lda, this.Cache.File);
+      asm.Branch(Beq, refused);
+      asm.Memory(Cmp, Zp.Arg);
       asm.Branch(Bne, refused);
-      this.Copy16(Zp.Arg.Plus(2), this.Cache.Size);
+      asm.Memory(Lda, Zp.Arg.Plus(3));
+      asm.Branch(Bmi, refused);
+      this.Copy16(Zp.Arg.Plus(2), this.Spill.Limit);
+      asm.Call(this.Routine(M6502Routine.FileCacheFill));
+      asm.Branch(Bcs, refused);
+      this.Copy16(this.Spill.Limit, this.Cache.Size);
       asm.Immediate(Lda, 1);
       asm.Memory(Sta, this.Cache.Dirty);
       asm.Immediate(Lda, 0);
@@ -99,6 +103,15 @@ public sealed partial class Mos6502Runtime {
     asm.Bind(done);
   }
 
+  private void Decrement16(M6502Address cell) {
+    var low = asm.NewLabel("rt.cache.decrement.low");
+    asm.Memory(Lda, cell);
+    asm.Branch(Bne, low);
+    asm.Memory(Dec, cell.Plus(1));
+    asm.Bind(low);
+    asm.Memory(Dec, cell);
+  }
+
   private void Copy16(M6502Address from, M6502Address to) {
     for (var i = 0; i < 2; ++i) {
       asm.Memory(Lda, from.Plus(i));
@@ -121,19 +134,25 @@ public sealed partial class Mos6502Runtime {
   private void EmitFileOpenCached() {
     var files = this.Files;
     var cache = this.Cache;
+    var spill = this.Spill;
     var copyName = asm.NewLabel("rt.cache.open.copyName");
     var named = asm.NewLabel("rt.cache.open.named");
     var load = asm.NewLabel("rt.cache.open.load");
     var loaded = asm.NewLabel("rt.cache.open.loaded");
     var missing = asm.NewLabel("rt.cache.open.missing");
-    var tooLong = asm.NewLabel("rt.cache.open.tooLong");
+    var gotByte = asm.NewLabel("rt.cache.open.gotByte");
     var ready = asm.NewLabel("rt.cache.open.ready");
+    var close = asm.NewLabel("rt.cache.open.close");
+    var release = asm.NewLabel("rt.cache.open.release");
     var fail = asm.NewLabel("rt.cache.open.fail");
     asm.Memory(Lda, cache.File);
     asm.Branch(Bne, fail);
-    // the bare name, kept for writing the file back
+    asm.Memory(Lda, files.File);
+    asm.Memory(Sta, cache.File);
     asm.Immediate(Lda, 0);
-    asm.Memory(Sta, files.NameLength);
+    foreach (var cell in (ReadOnlySpan<M6502Address>)[files.NameLength, cache.Size, ((M6502Address)cache.Size).Plus(1),
+        cache.Position, ((M6502Address)cache.Position).Plus(1), cache.Dirty])
+      asm.Memory(Sta, cell);
     asm.Call(this.Routine(M6502Routine.FileAppendPath));
     asm.Memory(Ldx, files.NameLength);
     asm.Memory(Stx, cache.NameLength);
@@ -145,70 +164,83 @@ public sealed partial class Mos6502Runtime {
     asm.Jump(copyName);
     asm.Bind(named);
     this.AppendText(",S,R");
-    this.OpenNamed(files.File);
-    asm.Branch(Bcs, fail);
+    this.OpenNamed(cache.File);
+    asm.Branch(Bcs, release);
     asm.Call(this.Routine(M6502Routine.FileStatus));
     asm.Branch(Bcs, missing);
 
-    asm.Immediate(Lda, 0);
-    asm.Memory(Sta, cache.Size);
-    asm.Memory(Sta, cache.Size.Plus(1));
-    asm.Memory(Ldx, files.File);
+    asm.Immediate(Lda, 1);
+    asm.Memory(Sta, spill.Transfer);
+    asm.Memory(Ldx, cache.File);
     asm.Call(Chkin);
-    asm.Branch(Bcs, loaded);
+    asm.Branch(Bcs, close);
     asm.Bind(load);
     asm.Call(Chrin);
-    asm.Emit(Pha);
-    this.CacheAddress(Zp.Ptr, cache.Size);
-    asm.Emit(Pla);
+    asm.Memory(Sta, spill.Byte);
+    asm.Call(Readst);
+    asm.Memory(Sta, spill.InputStatus);
+    asm.Immediate(M6502Op.And, 0x82);
+    asm.Branch(Beq, gotByte);
+    asm.Memory(Lda, spill.InputStatus);
+    asm.Immediate(Cmp, 0x42); // empty file: no byte accompanies EOI
+    asm.Branch(Beq, loaded);
+    asm.Jump(close);
+    asm.Bind(gotByte);
+    asm.Memory(Lda, cache.Size);
+    asm.Immediate(Cmp, 0xFF);
+    var fits = asm.NewLabel("rt.cache.open.fits");
+    asm.Branch(Bne, fits);
+    asm.Memory(Lda, cache.Size.Plus(1));
+    asm.Immediate(Cmp, 0x7F);
+    asm.Branch(Beq, close);
+    asm.Bind(fits);
+    this.CacheAccess(cache.Size, true);
+    asm.Branch(Bcs, close);
+    asm.Memory(Lda, spill.Byte);
     asm.Immediate(Ldy, 0);
     asm.IndirectY(Sta, Zp.Ptr);
-    asm.Call(Readst);
-    asm.Memory(Sta, files.Status);
-    asm.Immediate(M6502Op.And, 0x82);
-    asm.Branch(Bne, loaded);
     this.Increment16(cache.Size);
-    asm.Memory(Lda, files.Status);
+    asm.Memory(Lda, spill.InputStatus);
     asm.Immediate(M6502Op.And, 0x40);
-    asm.Branch(Bne, loaded);
-    asm.Memory(Lda, cache.Size.Plus(1));
-    asm.Immediate(Cmp, FileCacheBytes >> 8);
-    asm.Branch(Beq, tooLong);
-    asm.Jump(load);
+    asm.Branch(Beq, load);
     asm.Bind(loaded);
     asm.Call(Clrchn);
-    asm.Memory(Lda, files.File);
+    asm.Memory(Lda, cache.File);
     asm.Call(Close);
     asm.Immediate(Lda, 0);
-    asm.Memory(Sta, cache.Dirty);
+    asm.Memory(Sta, spill.Transfer);
     asm.Jump(ready);
 
     asm.Bind(missing);
-    // DOS creates a RANDOM or BINARY file that is not there: an empty one, to be written at the close
-    asm.Memory(Lda, files.File);
+    asm.Memory(Lda, cache.File);
     asm.Call(Close);
-    asm.Immediate(Lda, 0);
-    asm.Memory(Sta, cache.Size);
-    asm.Memory(Sta, cache.Size.Plus(1));
+    // Only 62 FILE NOT FOUND is an empty new file, not a bad disk or a type mismatch.
+    asm.Memory(Lda, files.Status);
+    asm.Immediate(Cmp, '6');
+    asm.Branch(Bne, release);
+    asm.Memory(Lda, files.StatusOnes);
+    asm.Immediate(Cmp, '2');
+    asm.Branch(Bne, release);
     asm.Immediate(Lda, 1);
     asm.Memory(Sta, cache.Dirty);
 
     asm.Bind(ready);
-    asm.Immediate(Lda, 0);
-    asm.Memory(Sta, cache.Position);
-    asm.Memory(Sta, cache.Position.Plus(1));
-    asm.Memory(Ldx, files.File);
-    asm.Memory(Stx, cache.File);
+    asm.Memory(Ldx, cache.File);
     asm.Immediate(Lda, 1);
     asm.Memory(Sta, files.InUse, M6502Index.X);
     asm.Emit(Txa);
     this.ReturnByte();
     asm.Emit(Rts);
 
-    asm.Bind(tooLong);
+    asm.Bind(close);
     asm.Call(Clrchn);
-    asm.Memory(Lda, files.File);
+    asm.Memory(Lda, cache.File);
     asm.Call(Close);
+    asm.Bind(release);
+    asm.Call(this.Routine(M6502Routine.FileSpillCleanup));
+    asm.Immediate(Lda, 0);
+    asm.Memory(Sta, cache.File);
+    asm.Memory(Sta, cache.Dirty);
     asm.Bind(fail);
     this.ReturnFailure();
     asm.Emit(Rts);
@@ -233,7 +265,10 @@ public sealed partial class Mos6502Runtime {
     var cache = this.Cache;
     var some = asm.NewLabel("rt.cache.read.some");
     var counted = asm.NewLabel("rt.cache.read.counted");
-    // Temp = size - position, or nothing when the position is at or past the end
+    var loop = asm.NewLabel("rt.cache.read.loop");
+    var done = asm.NewLabel("rt.cache.read.done");
+    var fail = asm.NewLabel("rt.cache.read.fail");
+    // Temp = max(0, size - position), limited to the requested length.
     asm.Emit(Sec);
     asm.Memory(Lda, cache.Size);
     asm.Memory(Sbc, cache.Position);
@@ -246,7 +281,6 @@ public sealed partial class Mos6502Runtime {
     asm.Memory(Sta, Zp.Temp);
     asm.Memory(Sta, Zp.Temp.Plus(1));
     asm.Bind(some);
-    // no more than was asked for (a length past 16 bits asks for everything)
     asm.Memory(Lda, Zp.Arg.Plus(8));
     asm.Memory(Ora, Zp.Arg.Plus(9));
     asm.Branch(Bne, counted);
@@ -258,16 +292,24 @@ public sealed partial class Mos6502Runtime {
     this.Copy16(Zp.Arg.Plus(6), Zp.Temp);
     asm.Bind(counted);
     this.Return16(Zp.Temp);
-    this.CacheAddress(Zp.Ptr, cache.Position);
     this.Copy16(Zp.Arg.Plus(4), Zp.Ptr2);
-    asm.Emit(Clc);
-    asm.Memory(Lda, cache.Position);
-    asm.Memory(Adc, Zp.Temp);
-    asm.Memory(Sta, cache.Position);
-    asm.Memory(Lda, cache.Position.Plus(1));
-    asm.Memory(Adc, Zp.Temp.Plus(1));
-    asm.Memory(Sta, cache.Position.Plus(1));
-    asm.Jump(this.Routine(M6502Routine.CopyMemory));
+    asm.Bind(loop);
+    asm.Memory(Lda, Zp.Temp);
+    asm.Memory(Ora, Zp.Temp.Plus(1));
+    asm.Branch(Beq, done);
+    this.CacheAccess(cache.Position, false);
+    asm.Branch(Bcs, fail);
+    asm.Immediate(Ldy, 0);
+    asm.IndirectY(Lda, Zp.Ptr);
+    asm.IndirectY(Sta, Zp.Ptr2);
+    this.Increment16(cache.Position);
+    this.Increment16(Zp.Ptr2);
+    this.Decrement16(Zp.Temp);
+    asm.Jump(loop);
+    asm.Bind(done);
+    asm.Emit(Rts);
+    asm.Bind(fail);
+    this.RaiseError(61);
   }
 
   /// <summary>
@@ -276,15 +318,17 @@ public sealed partial class Mos6502Runtime {
   /// </summary>
   private void EmitFileWriteCached() {
     var cache = this.Cache;
-    var fill = asm.NewLabel("rt.cache.write.fill");
-    var filled = asm.NewLabel("rt.cache.write.filled");
+    var loop = asm.NewLabel("rt.cache.write.loop");
+    var written = asm.NewLabel("rt.cache.write.written");
     var full = asm.NewLabel("rt.cache.write.full");
-    var longer = asm.NewLabel("rt.cache.write.longer");
     var done = asm.NewLabel("rt.cache.write.done");
-    // Temp2 = position + length, which must stay within the cache
+    // Validate the entire transfer before changing anything: the signed 16-bit seek ABI is unchanged.
     asm.Memory(Lda, Zp.Arg.Plus(4));
     asm.Memory(Ora, Zp.Arg.Plus(5));
     asm.Branch(Bne, full);
+    asm.Memory(Lda, Zp.Arg.Plus(2));
+    asm.Memory(Ora, Zp.Arg.Plus(3));
+    asm.Branch(Beq, done);
     asm.Emit(Clc);
     asm.Memory(Lda, cache.Position);
     asm.Memory(Adc, Zp.Arg.Plus(2));
@@ -293,41 +337,39 @@ public sealed partial class Mos6502Runtime {
     asm.Memory(Adc, Zp.Arg.Plus(3));
     asm.Memory(Sta, Zp.Temp2.Plus(1));
     asm.Branch(Bcs, full);
-    asm.Immediate(Lda, 0);
-    asm.Memory(Cmp, Zp.Temp2);
-    asm.Immediate(Lda, FileCacheBytes >> 8);
-    asm.Memory(Sbc, Zp.Temp2.Plus(1));
-    asm.Branch(Bcc, full);
-    // zeros from the end up to the position
-    asm.Bind(fill);
-    asm.Memory(Lda, cache.Size);
-    asm.Memory(Cmp, cache.Position);
-    asm.Memory(Lda, cache.Size.Plus(1));
-    asm.Memory(Sbc, cache.Position.Plus(1));
-    asm.Branch(Bcs, filled);
-    this.CacheAddress(Zp.Ptr, cache.Size);
-    asm.Immediate(Lda, 0);
-    asm.Emit(Tay);
-    asm.IndirectY(Sta, Zp.Ptr);
-    this.Increment16(cache.Size);
-    asm.Jump(fill);
-    asm.Bind(filled);
-    this.Copy16(Zp.Arg, Zp.Ptr);
-    this.CacheAddress(Zp.Ptr2, cache.Position);
+    asm.Branch(Bmi, full);
+    this.Copy16(cache.Position, this.Spill.Limit);
+    asm.Call(this.Routine(M6502Routine.FileCacheFill));
+    asm.Branch(Bcs, full);
+    this.Copy16(Zp.Arg, Zp.Ptr2);
     this.Copy16(Zp.Arg.Plus(2), Zp.Temp);
-    asm.Call(this.Routine(M6502Routine.CopyMemory));
-    this.Copy16(Zp.Temp2, cache.Position);
+    asm.Bind(loop);
+    asm.Memory(Lda, Zp.Temp);
+    asm.Memory(Ora, Zp.Temp.Plus(1));
+    asm.Branch(Beq, written);
+    this.CacheAccess(cache.Position, true);
+    asm.Branch(Bcs, full);
+    asm.Immediate(Ldy, 0);
+    asm.IndirectY(Lda, Zp.Ptr2);
+    asm.IndirectY(Sta, Zp.Ptr);
+    this.Increment16(cache.Position);
+    this.Increment16(Zp.Ptr2);
+    this.Decrement16(Zp.Temp);
+    asm.Jump(loop);
+    asm.Bind(written);
     asm.Immediate(Lda, 1);
     asm.Memory(Sta, cache.Dirty);
     asm.Memory(Lda, cache.Size);
     asm.Memory(Cmp, Zp.Temp2);
     asm.Memory(Lda, cache.Size.Plus(1));
     asm.Memory(Sbc, Zp.Temp2.Plus(1));
-    asm.Branch(Bcc, longer);
-    asm.Jump(done);
-    asm.Bind(longer);
+    asm.Branch(Bcs, done);
     this.Copy16(Zp.Temp2, cache.Size);
     asm.Bind(done);
+    for (var i = 0; i < 4; ++i) {
+      asm.Memory(Lda, Zp.Arg.Plus(2 + i));
+      asm.Memory(Sta, Zp.Ret.Plus(i));
+    }
     asm.Emit(Rts);
     asm.Bind(full);
     this.RaiseError(61);
@@ -344,10 +386,13 @@ public sealed partial class Mos6502Runtime {
     var fromEnd = asm.NewLabel("rt.cache.seek.fromEnd");
     var add = asm.NewLabel("rt.cache.seek.add");
     var placed = asm.NewLabel("rt.cache.seek.placed");
+    var full = asm.NewLabel("rt.cache.seek.full");
     var fail = asm.NewLabel("rt.cache.seek.fail");
     asm.Memory(Lda, cache.File);
     asm.Branch(Beq, fail);
     asm.Memory(Cmp, Zp.Arg);
+    asm.Branch(Bne, fail);
+    asm.Memory(Lda, this.Spill.Failed);
     asm.Branch(Bne, fail);
     asm.Memory(Lda, Zp.Arg.Plus(4));
     asm.Immediate(Cmp, 1);
@@ -367,17 +412,22 @@ public sealed partial class Mos6502Runtime {
     asm.Emit(Clc);
     asm.Memory(Lda, Zp.Temp);
     asm.Memory(Adc, Zp.Arg.Plus(2));
-    asm.Memory(Sta, cache.Position);
+    asm.Memory(Sta, Zp.Temp);
     asm.Memory(Lda, Zp.Temp.Plus(1));
     asm.Memory(Adc, Zp.Arg.Plus(3));
-    asm.Memory(Sta, cache.Position.Plus(1));
+    asm.Memory(Sta, Zp.Temp.Plus(1));
     asm.Branch(Bpl, placed);
+    asm.Memory(Lda, Zp.Arg.Plus(3));
+    asm.Branch(Bpl, full); // positive overflow is not a seek before the start
     asm.Immediate(Lda, 0);
-    asm.Memory(Sta, cache.Position);
-    asm.Memory(Sta, cache.Position.Plus(1));
+    asm.Memory(Sta, Zp.Temp);
+    asm.Memory(Sta, Zp.Temp.Plus(1));
     asm.Bind(placed);
+    this.Copy16(Zp.Temp, cache.Position);
     this.Return16(cache.Position);
     asm.Emit(Rts);
+    asm.Bind(full);
+    this.RaiseError(61);
     asm.Bind(fail);
     this.ReturnFailure();
     asm.Emit(Rts);
@@ -387,14 +437,22 @@ public sealed partial class Mos6502Runtime {
   private void EmitFileFlushCache() {
     var files = this.Files;
     var cache = this.Cache;
+    var spill = this.Spill;
     var copyName = asm.NewLabel("rt.cache.flush.copyName");
     var named = asm.NewLabel("rt.cache.flush.named");
     var loop = asm.NewLabel("rt.cache.flush.loop");
     var written = asm.NewLabel("rt.cache.flush.written");
     var shut = asm.NewLabel("rt.cache.flush.shut");
+    var fail = asm.NewLabel("rt.cache.flush.fail");
     var done = asm.NewLabel("rt.cache.flush.done");
+    var cleanup = asm.NewLabel("rt.cache.flush.cleanup");
+    asm.Memory(Lda, spill.Failed);
+    asm.Branch(Bne, done); // an earlier transfer failed: never export the damaged cache
     asm.Memory(Lda, cache.Dirty);
     asm.Branch(Beq, done);
+    // Commit the last dirty page before opening the user's file for replacement.
+    asm.Call(this.Routine(M6502Routine.FileSpillFlush));
+    asm.Branch(Bcs, fail);
     asm.Immediate(Lda, 0);
     asm.Memory(Sta, files.NameLength);
     this.AppendText("@0:");
@@ -412,41 +470,69 @@ public sealed partial class Mos6502Runtime {
     asm.Memory(Stx, files.NameLength);
     this.AppendText(",S,W");
     this.OpenNamed(cache.File);
-    asm.Branch(Bcs, done);
+    asm.Branch(Bcs, fail);
     asm.Call(this.Routine(M6502Routine.FileStatus));
     asm.Branch(Bcs, shut);
     asm.Memory(Ldx, cache.File);
     asm.Call(Chkout);
     asm.Branch(Bcs, shut);
-    asm.ImmediateLow(Lda, this.CacheBuffer);
-    asm.Memory(Sta, Zp.Ptr);
-    asm.ImmediateHigh(Lda, this.CacheBuffer);
-    asm.Memory(Sta, Zp.Ptr.Plus(1));
-    this.Copy16(cache.Size, Zp.Temp);
+    asm.Immediate(Lda, 2);
+    asm.Memory(Sta, spill.Transfer);
+    asm.Immediate(Lda, 0);
+    asm.Memory(Sta, spill.Limit);
+    asm.Memory(Sta, spill.Limit.Plus(1));
     asm.Bind(loop);
-    asm.Memory(Lda, Zp.Temp);
-    asm.Memory(Ora, Zp.Temp.Plus(1));
-    asm.Branch(Beq, written);
+    asm.Memory(Lda, spill.Limit);
+    asm.Memory(Cmp, cache.Size);
+    asm.Memory(Lda, spill.Limit.Plus(1));
+    asm.Memory(Sbc, cache.Size.Plus(1));
+    asm.Branch(Bcs, written);
+    this.CacheAccess(spill.Limit, false);
+    asm.Branch(Bcs, shut);
     asm.Immediate(Ldy, 0);
     asm.IndirectY(Lda, Zp.Ptr);
     asm.Call(Chrout);
-    this.Increment16(Zp.Ptr);
-    asm.Memory(Lda, Zp.Temp);
-    var noBorrow = asm.NewLabel("rt.cache.flush.noBorrow");
-    asm.Branch(Bne, noBorrow);
-    asm.Memory(Dec, Zp.Temp.Plus(1));
-    asm.Bind(noBorrow);
-    asm.Memory(Dec, Zp.Temp);
+    asm.Call(Readst);
+    asm.Immediate(M6502Op.And, 0x83);
+    asm.Branch(Bne, shut);
+    this.Increment16(spill.Limit);
     asm.Jump(loop);
     asm.Bind(written);
+    asm.Call(Clrchn);
+    asm.Memory(Lda, cache.File);
+    asm.Call(Close);
+    asm.Call(this.Routine(M6502Routine.FileStatus));
+    asm.Branch(Bcs, fail);
+    asm.Jump(done);
     asm.Bind(shut);
     asm.Call(Clrchn);
     asm.Memory(Lda, cache.File);
     asm.Call(Close);
+    asm.Bind(fail);
+    asm.Emit(Sec);
+    asm.Jump(cleanup);
     asm.Bind(done);
+    asm.Emit(Clc);
+    asm.Bind(cleanup);
+    // Reset ownership before raising an error, since the error exit also closes all files.
+    asm.Emit(Php);
+    asm.Call(this.Routine(M6502Routine.FileSpillCleanup));
+    var scratchOk = asm.NewLabel("rt.cache.flush.scratchOk");
+    asm.Branch(Bcc, scratchOk);
+    asm.Emit(Plp);
+    asm.Emit(Sec);
+    asm.Emit(Php);
+    asm.Bind(scratchOk);
+    asm.Memory(Ldx, cache.File);
     asm.Immediate(Lda, 0);
+    asm.Memory(Sta, files.InUse, M6502Index.X);
     asm.Memory(Sta, cache.File);
     asm.Memory(Sta, cache.Dirty);
+    asm.Emit(Plp);
+    var success = asm.NewLabel("rt.cache.flush.success");
+    asm.Branch(Bcc, success);
+    this.RaiseError(61);
+    asm.Bind(success);
     asm.Emit(Rts);
   }
 }

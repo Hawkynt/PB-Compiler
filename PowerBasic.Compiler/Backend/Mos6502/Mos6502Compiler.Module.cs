@@ -8,12 +8,14 @@ namespace PowerBasic.Compiler.Backend.Mos6502;
 public static partial class Mos6502Compiler {
 
   /// <summary>The whole-program half: what exists, where it lives, what can recurse.</summary>
-  private sealed partial class ModuleGenerator(IrModule module) {
+  private sealed partial class ModuleGenerator(IrModule module, Mos6502Machine machine) {
 
-    private readonly Mos6502Assembler _asm = new();
+    private readonly Mos6502Assembler _asm = new(machine);
+    private readonly Mos6502Machine _machine = machine;
     private readonly Dictionary<IrFunction, M6502Label> _entries = [];
     private readonly Dictionary<IrFunction, Frame> _frames = [];
     private readonly Dictionary<IrGlobalVariable, M6502Label> _globals = [];
+    private readonly HashSet<IrGlobalVariable> _placedLiterals = [];
     private readonly Dictionary<IrFunction, int> _cycleOf = [];
     private readonly HashSet<IrFunction> _recursive = [];
     private readonly List<List<IrFunction>> _cyclesCalleesFirst = [];
@@ -57,7 +59,7 @@ public static partial class Mos6502Compiler {
     /// <summary>The RAM behind the frame overlay: as deep as the deepest chain of calls.</summary>
     private int OverlayBytes => this._frames.Values.Select(frame => frame.Base + frame.Size).DefaultIfEmpty(0).Max();
 
-    private static int WindowBytes => Mos6502ZeroPage.FrameWindowEnd - Mos6502ZeroPage.FrameWindowStart;
+    private int WindowBytes => this._machine.ZeroPageEnd - Mos6502ZeroPage.FrameWindowStart;
 
     /// <summary>
     /// An overlay offset as an address: in the page-zero window when the whole slot fits there and
@@ -65,8 +67,8 @@ public static partial class Mos6502Compiler {
     /// zero is reached with two-byte instructions instead of three.
     /// </summary>
     private M6502Address Place(int offset, int size, bool contiguous)
-      => !contiguous && offset + size <= WindowBytes
-        ? M6502Address.Absolute(Mos6502ZeroPage.FrameWindowStart + offset)
+      => !contiguous && offset + size <= this.WindowBytes
+        ? M6502Address.CompilerZeroPage(Mos6502ZeroPage.FrameWindowStart + offset)
         : new M6502Address(this._overlay, offset);
 
     /// <summary>
@@ -99,7 +101,7 @@ public static partial class Mos6502Compiler {
     private readonly Dictionary<string, (M6502Label Label, byte[] Bytes)> _constants = [];
 
     /// <summary>Whether the program opens files: its reads then go through the file routines, and its exit closes them.</summary>
-    private bool UsesFiles => module.FindFunction("sys_open") is not null;
+    private bool UsesFiles => module.FindFunction("sys_open") is not null || module.FindFunction("sys_chain_prg") is not null;
 
     /// <summary>
     /// Whether the program may open a RANDOM or BINARY file, and so needs the file cache: it seeks,
@@ -140,6 +142,8 @@ public static partial class Mos6502Compiler {
 
     public Mos6502Assembler.Image Generate(int origin) {
       this._runtime = new(this._asm);
+      if (!this._machine.UsesKernal && this.UsesFiles)
+        throw Decline($"{this._machine.Name}: no lowering for sys_open (disk I/O)");
       if (this.Seeks)
         this._runtime.FileCache = this._asm.NewLabel("fileCache");
       // the portable runtime's block copy is the runtime's own CopyMemory here: its IR body is not needed
@@ -192,7 +196,8 @@ public static partial class Mos6502Compiler {
         this._asm.Bind(label);
         this._asm.Bytes(bytes);
       }
-      foreach (var (global, label) in this._globals.Where(pair => !IsUninitialized(pair.Key))) {
+      foreach (var (global, label) in this._globals.Where(pair => !IsUninitialized(pair.Key)
+          && !this._placedLiterals.Contains(pair.Key))) {
         this._asm.Bind(label);
         this._asm.Bytes(InitialBytes(global));
       }
@@ -296,6 +301,7 @@ public static partial class Mos6502Compiler {
           if (source is IrInstruction held)
             ranges[held] = (Math.Min(ranges[held].Start, ranges[cast].Start), Math.Max(ranges[held].End, ranges[cast].End));
         }
+      this.CoalescePhiCells(values, ranges, aliases);
       var floor = frame.Size;
       var active = new List<(int End, int Offset, int Bytes)>();
       foreach (var value in values.Where(value => !aliases.ContainsKey(value)).OrderBy(value => ranges[value].Start)) {
@@ -315,6 +321,26 @@ public static partial class Mos6502Compiler {
       foreach (var (cast, source) in aliases)
         frame.AddAt(cast, frame.Slots[source].Offset, SizeOf(cast.Type));
       return frame;
+    }
+
+
+    /// <summary>Coalesces the edge copy only where two conservative intervals touch, never overlap.</summary>
+    private void CoalescePhiCells(List<IrInstruction> values,
+      Dictionary<IrInstruction, (int Start, int End)> ranges, Dictionary<IrInstruction, IrValue> aliases) {
+      foreach (var phi in values.OfType<IrPhi>()) {
+        for (var k = 0; k < phi.Operands.Count; ++k) {
+          // A single phi use cannot also feed another parallel copy. Exclude address-valued
+          // producers and cast aliases, whose frame slot need not be their actual operand.
+          if (phi.Operands[k] is not IrInstruction source || source is not (IrBinary or IrLoad)
+              || source.Parent != phi.IncomingBlocks[k] || source.Users.Count != 1
+              || aliases.ContainsKey(source) || !ranges.TryGetValue(source, out var life)
+              || SizeOf(source.Type) != SizeOf(phi.Type) || life.End != ranges[phi].Start)
+            continue;
+          aliases[phi] = source;
+          ranges[source] = (life.Start, ranges[phi].End);
+          break;
+        }
+      }
     }
 
     /// <summary>Tarjan's strongly connected components over the direct-call graph.</summary>

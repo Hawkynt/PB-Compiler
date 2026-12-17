@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Runtime.Portable;
 using static PowerBasic.Compiler.Backend.Mos6502.M6502Op;
 using Zp = PowerBasic.Compiler.Backend.Mos6502.Mos6502ZeroPage;
@@ -18,6 +19,9 @@ public static partial class Mos6502Compiler {
       private readonly Dictionary<IrBasicBlock, M6502Label> _blocks = [];
       private IrBasicBlock? _next;
       private int _local;
+      private enum Residency { Frame, A, X }
+      private IrBinary? _resident;
+      private Residency _residency;
 
       /// <summary>Divisions whose answer an earlier divide already stored (<see cref="IrDivRem"/>).</summary>
       private readonly HashSet<IrInstruction> _paired = new(ReferenceEqualityComparer.Instance);
@@ -28,6 +32,7 @@ public static partial class Mos6502Compiler {
         this.PreserveHandler(save: true);
         foreach (var block in function.Blocks)
           this._blocks.Add(block, this._asm.NewLabel($"{function.Name}.{block.Label}"));
+        var pools = LiteralPoolPlacement.ForFunction(function, module._globals.Keys);
         for (var i = 0; i < function.Blocks.Count; ++i) {
           var block = function.Blocks[i];
           this._next = i + 1 < function.Blocks.Count ? function.Blocks[i + 1] : null;
@@ -41,9 +46,45 @@ public static partial class Mos6502Compiler {
                 && instructions[j + 1] is IrCondBr branch && branch.Condition == compare
                 && compare.Users.Count == 1)
               continue;
+            if (j + 1 < instructions.Count && instruction is IrBinary producer
+                && instructions[j + 1] is IrBinary consumer && this.TryKeep(producer, consumer)) {
+              ++j;
+              continue;
+            }
             this.Lower(block, instruction);
           }
+          if (pools.TryGetValue(block, out var literals))
+            foreach (var literal in literals) {
+              this._asm.Bind(module._globals[literal]);
+              this._asm.Bytes(literal.Bytes!);
+              module._placedLiterals.Add(literal);
+            }
         }
+      }
+
+      private static bool IsByteAlu(IrBinary binary)
+        => binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor
+          && binary.Type.IsInteger && SizeOf(binary.Type) == 1;
+
+      /// <summary>One straight-line use can consume the producer without going through its frame.</summary>
+      private bool TryKeep(IrBinary producer, IrBinary consumer) {
+        if (function.HasErrorHandler || !IsByteAlu(producer) || producer.Users.Count != 1
+            || producer.Users[0] != consumer || !this.Stored(consumer))
+          return false;
+        var residency = IsByteAlu(consumer) && consumer.Lhs == producer && consumer.Rhs != producer
+          ? Residency.A
+          : consumer.Op is IrBinaryOp.Shl or IrBinaryOp.LShr or IrBinaryOp.AShr
+            && consumer.Rhs == producer && consumer.Lhs != producer ? Residency.X : Residency.Frame;
+        if (residency == Residency.Frame)
+          return false;
+
+        this.LowerBinary(producer, residency);
+        this._resident = producer;
+        this._residency = residency;
+        this.LowerBinary(consumer);
+        this._resident = null;
+        this._residency = Residency.Frame;
+        return true;
       }
 
       private M6502Label Local(string what) => this._asm.NewLabel($"{function.Name}.{what}{this._local++}");
@@ -99,6 +140,8 @@ public static partial class Mos6502Compiler {
       // --- operands --------------------------------------------------------------------------
 
       private Operand Of(IrValue value) {
+        if (value == this._resident)
+          return new RegisterOperand(this._residency);
         switch (value) {
           case IrConstantInt constant:
             // an i1 is 0 or 1 in a register whatever sign its constant was written with: `true` as -1
@@ -144,6 +187,12 @@ public static partial class Mos6502Compiler {
       /// <summary><c>op</c> with byte <paramref name="k"/> of an operand <paramref name="size"/> bytes wide.</summary>
       private void WithByte(M6502Op op, Operand operand, int k, int size) {
         switch (operand) {
+          case RegisterOperand register when op == Lda && k == 0:
+            if (register.Location == Residency.X)
+              this._asm.Emit(Txa);
+            break;
+          case RegisterOperand:
+            throw new InvalidOperationException("the resident byte must be consumed through A");
           case ConstantOperand constant:
             this._asm.Immediate(op, k < 8 ? (int)((constant.Value >> (8 * k)) & 0xFF) : 0);
             break;
@@ -244,7 +293,18 @@ public static partial class Mos6502Compiler {
         }
       }
 
-      private void LowerBinary(IrBinary binary) {
+      private sealed record RegisterOperand(Residency Location) : Operand;
+
+      private void StoreBinaryByte(M6502Address destination, Residency residency) {
+        if (residency == Residency.Frame)
+          this._asm.Memory(Sta, destination);
+        else if (residency == Residency.X)
+          this._asm.Emit(Tax);
+      }
+
+      private void LowerBinary(IrBinary binary) => this.LowerBinary(binary, Residency.Frame);
+
+      private void LowerBinary(IrBinary binary, Residency residency) {
         if (binary.IsFloatOp) {
           this.Unpack(binary.Lhs, intoB: false);
           this.Unpack(binary.Rhs, intoB: true);
@@ -267,7 +327,7 @@ public static partial class Mos6502Compiler {
             for (var k = 0; k < size; ++k) {
               this.WithByte(Lda, lhs, k, size);
               this.WithByte(binary.Op == IrBinaryOp.Add ? Adc : Sbc, rhs, k, size);
-              this._asm.Memory(Sta, destination.Plus(k));
+              this.StoreBinaryByte(destination.Plus(k), residency);
             }
             return;
           case IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor:
@@ -275,7 +335,7 @@ public static partial class Mos6502Compiler {
             for (var k = 0; k < size; ++k) {
               this.WithByte(Lda, lhs, k, size);
               this.WithByte(op, rhs, k, size);
-              this._asm.Memory(Sta, destination.Plus(k));
+              this.StoreBinaryByte(destination.Plus(k), residency);
             }
             return;
           case IrBinaryOp.Mul:
@@ -345,13 +405,14 @@ public static partial class Mos6502Compiler {
             this.ShiftOnce(op, destination, size);
           return;
         }
-        if (count is not (MemoryOperand or ConstantOperand))
+        if (count is not (MemoryOperand or ConstantOperand or RegisterOperand))
           throw Decline("a shift by an address has no meaning");
         this.Copy(value, size, destination, size);
         var loop = this.Local("shift");
         var done = this.Local("shifted");
         this.WithByte(Lda, count, 0, countSize);
-        this._asm.Emit(Tax);
+        if (count is not RegisterOperand { Location: Residency.X })
+          this._asm.Emit(Tax);
         this._asm.Branch(Beq, done);
         this._asm.Bind(loop);
         this.ShiftOnce(op, destination, size);
@@ -712,18 +773,26 @@ public static partial class Mos6502Compiler {
       /// back to BASIC.
       /// </summary>
       private void CallRuntime(IrCall call, IrFunction callee) {
+        if (!module._machine.UsesKernal && callee.Name is
+            ("sys_read" or "sys_open" or "sys_close" or "sys_unlink" or "sys_rename" or "sys_dirents" or
+             "sys_truncate" or "sys_seek" or "sys_clock" or "sys_cls" or "sys_locate" or "sys_sleep" or "sys_key"))
+          throw Decline($"{module._machine.Name}: no lowering for {callee.Name}");
         switch (callee.Name) {
           case "sys_write": {
             // the screen, descriptor 1, is the common case and needs no file routines at all
             var fd = call.Args.ElementAt(0);
             this.Copy(this.Of(call.Args.ElementAt(1)), 2, Zp.Arg, 2);
             this.Copy(this.Of(call.Args.ElementAt(2)), 4, Zp.Arg.Plus(2), 4);
-            if (fd is IrConstantInt { Value: 1 }) {
+            if (fd is IrConstantInt { Value: 1 } || !module._machine.UsesKernal && fd is IrConstantInt { Value: 2 }) {
               this._asm.Call(this._runtime.Routine(M6502Routine.SystemWrite));
-              return;
+            } else {
+              if (!module._machine.UsesKernal)
+                throw Decline($"{module._machine.Name}: no lowering for sys_write to a non-console descriptor");
+              this.Copy(this.Of(fd), 1, Zp.Arg.Plus(6), 1);
+              this._asm.Call(this._runtime.Routine(M6502Routine.FileWrite));
             }
-            this.Copy(this.Of(fd), 1, Zp.Arg.Plus(6), 1);
-            this._asm.Call(this._runtime.Routine(M6502Routine.FileWrite));
+            if (this.Stored(call))
+              this.Copy(new MemoryOperand(Zp.Ret), 4, this.Destination(call), SizeOf(call.Type));
             return;
           }
           case "sys_exit":
@@ -840,6 +909,20 @@ public static partial class Mos6502Compiler {
             return;
           }
           // a program LOADed and RUN has no command line and no environment
+          case "sys_chain_prg":
+            // The trampoline loads a C64 PRG and restores the C64 processor port.
+            if (module._machine != Mos6502Machine.C64)
+              throw Decline($"{module._machine.Name}: no lowering for {callee.Name}");
+            this.Copy(this.Of(call.Args.ElementAt(0)), 2, Zp.Arg, 2);
+            this._asm.Call(this._runtime.Routine(M6502Routine.ChainPrg));
+            if (this.Stored(call))
+              this.Copy(new MemoryOperand(Zp.Ret), 4, this.Destination(call), SizeOf(call.Type));
+            return;
+          case "sys_fork" or "sys_execve" or "sys_wait":
+            // No process environment or returning shell on the C64: ENOSYS.
+            if (this.Stored(call))
+              this.Copy(new ConstantOperand(-38), 4, this.Destination(call), SizeOf(call.Type));
+            return;
           case "sys_arg" or "sys_env":
             if (this.Stored(call))
               this.Copy(new ConstantOperand(0), 2, this.Destination(call), SizeOf(call.Type));
@@ -882,7 +965,7 @@ public static partial class Mos6502Compiler {
               this.Copy(new MemoryOperand(Zp.Ret), 4, this.Destination(call), SizeOf(call.Type));
             return;
           case "sys_seek": {
-            // a descriptor, the offset's low word - a cached file is 4 KB at most - and whence
+            // a descriptor, the signed 16-bit seek offset, and whence
             var args = call.Args.ToList();
             this.Copy(this.Of(args[0]), 1, Zp.Arg, 1);
             this.Copy(this.Of(args[1]), 2, Zp.Arg.Plus(2), 2);

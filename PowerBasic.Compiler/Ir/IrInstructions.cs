@@ -199,6 +199,9 @@ public sealed class IrStore : IrInstruction {
 /// </summary>
 public sealed class IrInlineAsm(string text) : IrInstruction(IrType.Void) {
 
+  /// <summary>A flat dynamic string cell holds a native pointer, but assembly sees a word handle.</summary>
+  public const int VirtualStringHandle = -1;
+
   /// <summary>The assembly source, exactly as it was written after the <c>!</c>.</summary>
   public string Text { get; } = text;
 
@@ -266,6 +269,12 @@ public sealed class IrGep : IrInstruction {
 
   /// <summary>The element type for an element-indexed GEP, or null for a byte-offset GEP.</summary>
   public IrType? ElementType { get; }
+
+  /// <summary>
+  /// Source-proven ordinary, bounds-checked array element storage. This is not the GEP scaling type:
+  /// raw offsets, overlays and arbitrary pointer arithmetic must leave it null.
+  /// </summary>
+  internal IrType? CheckedArrayElementType { get; set; }
 }
 
 /// <summary>

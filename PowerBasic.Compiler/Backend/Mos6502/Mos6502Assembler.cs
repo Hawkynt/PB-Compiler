@@ -13,6 +13,8 @@ public readonly record struct M6502Label(int Id) {
 public readonly record struct M6502Address(M6502Label? Label, int Offset) {
   public static implicit operator M6502Address(M6502Label label) => new(label, 0);
   public static M6502Address Absolute(int address) => new(null, address);
+  internal bool IsCompilerZeroPage { get; init; }
+  internal static M6502Address CompilerZeroPage(int address) => new(null, address) { IsCompilerZeroPage = true };
   public M6502Address Plus(int bytes) => this with { Offset = this.Offset + bytes };
 
   /// <summary>True for a known address in page zero, which the short addressing modes can reach.</summary>
@@ -36,6 +38,16 @@ public enum M6502Index { None, X, Y }
 /// </para>
 /// </summary>
 public sealed class Mos6502Assembler {
+  private readonly Mos6502Machine _machine;
+
+  public Mos6502Assembler() : this(Mos6502Machine.C64) { }
+
+  internal Mos6502Assembler(Mos6502Machine machine) => this._machine = machine;
+
+  internal Mos6502Machine Machine => this._machine;
+
+  private M6502Address Relocate(M6502Address address)
+    => address.IsCompilerZeroPage ? M6502Address.Absolute(address.Offset + this._machine.ZeroPageOffset) : address;
 
   private enum ItemKind { Instruction, Branch, Label, Bytes, Word, Reserve }
 
@@ -106,7 +118,7 @@ public sealed class Mos6502Assembler {
 
   /// <summary><c>op (pointer),Y</c>: the pointer is a page-zero cell pair.</summary>
   public void IndirectY(M6502Op op, M6502Address pointer) {
-    if (!pointer.IsZeroPage || pointer.Offset == 0xFF)
+    if (!pointer.IsZeroPage || this.Relocate(pointer).Offset >= 0xFF)
       throw new ArgumentException($"(pointer),Y needs a page-zero pointer, not ${pointer.Offset:X}", nameof(pointer));
     this.Add(op, M6502Mode.IndirectIndexedY, pointer);
   }
@@ -134,7 +146,7 @@ public sealed class Mos6502Assembler {
   /// <summary>A little-endian address word.</summary>
   public void Word(M6502Address address) {
     this.RequireInitialized();
-    this._items.Add(new(ItemKind.Word) { Operand = address });
+    this._items.Add(new(ItemKind.Word) { Operand = this.Relocate(address) });
   }
 
   /// <summary>Starts the uninitialised tail: from here on only labels and <see cref="Reserve"/>.</summary>
@@ -160,7 +172,7 @@ public sealed class Mos6502Assembler {
     _ = M6502Isa.Opcode(op, mode);
     if (this._uninitializedStart >= 0)
       throw new InvalidOperationException("instructions cannot follow the uninitialised tail");
-    this._items.Add(new(ItemKind.Instruction) { Op = op, Mode = mode, Operand = operand, Select = select });
+    this._items.Add(new(ItemKind.Instruction) { Op = op, Mode = mode, Operand = this.Relocate(operand), Select = select });
   }
 
   /// <summary>The result of <see cref="Assemble"/>: the stored bytes and where everything landed.</summary>
@@ -238,8 +250,10 @@ public sealed class Mos6502Assembler {
   /// BASIC's page zero below <c>$90</c> - and not the KERNAL's cells the interrupt updates or the chips'
   /// registers, which can read differently twice in a row.
   /// </summary>
-  private static bool Remembered(Item item)
-    => item.Operand.Label is not null || item.Operand.Offset is >= 0x02 and < 0x90;
+  private bool Remembered(Item item)
+    => item.Operand.Label is not null
+      || item.Operand.Offset >= Mos6502ZeroPage.First + this._machine.ZeroPageOffset
+        && item.Operand.Offset < this._machine.ZeroPageEnd + this._machine.ZeroPageOffset;
 
   private static bool SameCell(Item a, Item b)
     => a.Mode == b.Mode && a.Operand == b.Operand && a.Select == b.Select;

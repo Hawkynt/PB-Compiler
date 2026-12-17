@@ -174,7 +174,8 @@ public sealed partial class DosRuntime {
     asm.Jne(noMatch);
     asm.Inc(Reg.SI);
     asm.Inc(Reg.BX);
-    asm.Loop(compareLoop);
+    // The taken edge compares bytes; the exit subtracts the match length before reading flags.
+    this.EmitCountedBranchDeadFlags(asm, compareLoop);
     asm.Pop(Reg.CX);                                   // matched: SI already past it
     asm.Pop(Reg.AX);                                   // drop the saved SI
     asm.Sub(Reg.CX, Mem.Word(asm.Lbl("rt_rvmlen")));
@@ -963,12 +964,19 @@ public sealed partial class DosRuntime {
     this.StoreFixedR = asm.MarkLabel("rt_storefixed_r");
     var copy = asm.DefineLabel();
     var done = asm.DefineLabel();
-    asm.Push(Reg.AX);
-    asm.Push(Reg.BX);
-    asm.Push(Reg.CX);
-    asm.Push(Reg.DX);
-    asm.Push(Reg.SI);
-    asm.Push(Reg.DI);
+    // The body has no stack-relative addressing; the extra BP and saved-SP words
+    // of PUSHA cannot be observed. Keep the segment save outside either GP save.
+    var compactSave = this.MicroOpSelectionCost?.PreferAllRegisterSave == true;
+    if (compactSave)
+      asm.Pusha();
+    else {
+      asm.Push(Reg.AX);
+      asm.Push(Reg.BX);
+      asm.Push(Reg.CX);
+      asm.Push(Reg.DX);
+      asm.Push(Reg.SI);
+      asm.Push(Reg.DI);
+    }
     asm.Push(Reg.ES);
 
     asm.Mov(Reg.ES, Reg.DX);
@@ -1004,12 +1012,16 @@ public sealed partial class DosRuntime {
     asm.MarkLabel(done);
     asm.Call(this.StrFree);                       // AX still = handle
     asm.Pop(Reg.ES);
-    asm.Pop(Reg.DI);
-    asm.Pop(Reg.SI);
-    asm.Pop(Reg.DX);
-    asm.Pop(Reg.CX);
-    asm.Pop(Reg.BX);
-    asm.Pop(Reg.AX);
+    if (compactSave)
+      asm.Popa();
+    else {
+      asm.Pop(Reg.DI);
+      asm.Pop(Reg.SI);
+      asm.Pop(Reg.DX);
+      asm.Pop(Reg.CX);
+      asm.Pop(Reg.BX);
+      asm.Pop(Reg.AX);
+    }
     asm.Ret();
   }
 
@@ -1220,7 +1232,8 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Byte(Reg.DI), Reg.AL);
     asm.Inc(Reg.SI);
     asm.Inc(Reg.DI);
-    asm.Loop(asm.Lbl("rt_shell_copy"));
+    // The next iteration increments SI/DI before any flag read; the exit adds to DX.
+    this.EmitCountedBranchDeadFlags(asm, asm.Lbl("rt_shell_copy"));
     asm.MarkLabel("rt_shell_copied");
     asm.Mov(Mem.Byte(Reg.DI), (Imm)0x0D);
     asm.Add(Reg.DX, 4);
@@ -2037,7 +2050,8 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Byte(Reg.DI), Reg.AL);
     asm.Inc(Reg.SI);
     asm.Inc(Reg.DI);
-    asm.Loop(baseLoop);
+    // Both successors compare the next filename character before reading flags.
+    this.EmitCountedBranchDeadFlags(asm, baseLoop);
     asm.Cmp(Mem.Byte(Reg.SI), (Imm)'.');
     asm.Jne(suffix);
 
@@ -2053,7 +2067,8 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Byte(Reg.DI), Reg.AL);
     asm.Inc(Reg.SI);
     asm.Inc(Reg.DI);
-    asm.Loop(extensionLoop);
+    // The taken edge compares a character; the exit jumps to the independent TEST at suffix.
+    this.EmitCountedBranchDeadFlags(asm, extensionLoop);
     asm.Jmp(suffix);
 
     asm.MarkLabel(specialDot);

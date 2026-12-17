@@ -58,6 +58,22 @@ public sealed class MachineLoopRotationTests {
     });
   }
 
+  [TestCase(false, null, false)]
+  [TestCase(true, null, true)]
+  [TestCase(false, true, true)]
+  [TestCase(true, false, true)]
+  [TestCase(null, false, false)]
+  public void Run_GivenLoopAlignmentPreferences_ThenRotationAndCloningPreserveEligibleTargets(
+      bool? headerPreference, bool? bodyPreference, bool? expected) {
+    var function = PreTestedLoop();
+    function.Blocks.Single(block => block.Label == "header").LoopAlignmentPreference = headerPreference;
+    function.Blocks.Single(block => block.Label == "body").LoopAlignmentPreference = bodyPreference;
+
+    Assert.That(MachineLoopRotation.Run(function), Is.EqualTo(1));
+    Assert.That(function.Clone().Blocks.Single(block => block.Label == "body").LoopAlignmentPreference,
+      Is.EqualTo(expected));
+  }
+
   [Test]
   public void Run_GivenMultiCompareGuard_ThenCompleteOrderedGuardIsRepeated() {
     var function = PreTestedLoop();

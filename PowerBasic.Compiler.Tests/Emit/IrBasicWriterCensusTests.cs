@@ -158,6 +158,7 @@ public sealed class IrBasicWriterCensusTests {
   /// O0303 adds PRTUSING once constant USING fields become ordinary literal prints.
   /// O0037 adds 15 fractional FOR fixtures confirmed to render and re-bind.
   /// O0111 adds 15 affine-loop oracle fixtures, all of which render and re-bind under pb35.
+  /// O0394 adds LITHOT, its hot-loop literal placement oracle fixture.
   ///
   /// Add a name when a program starts re-binding. Removing one is a regression and needs a reason.
   /// </summary>
@@ -179,6 +180,9 @@ public sealed class IrBasicWriterCensusTests {
     "basica/O0111.BAS",
     "basica/O0037.BAS",
     "basica/SKEW125.BAS",
+    "basica/PATHPROP.BAS",
+    "basica/RSQRT.BAS",
+    "basica/SHUTDOWN.BAS",
     "gw/DIFF01.BAS",
     "gw/LOOPDIST.BAS",
     "gw/MBFSGN.BAS",
@@ -191,6 +195,9 @@ public sealed class IrBasicWriterCensusTests {
     "gw/O0111.BAS",
     "gw/O0037.BAS",
     "gw/SKEW125.BAS",
+    "gw/PATHPROP.BAS",
+    "gw/RSQRT.BAS",
+    "gw/SHUTDOWN.BAS",
     "pb21/DIFF01.BAS",
     "pb21/DIFF02.BAS",
     "pb21/LOADHOIS.BAS",
@@ -203,6 +210,9 @@ public sealed class IrBasicWriterCensusTests {
     "pb21/O0111.BAS",
     "pb21/O0037.BAS",
     "pb21/SKEW125.BAS",
+    "pb21/PATHPROP.BAS",
+    "pb21/RSQRT.BAS",
+    "pb21/SHUTDOWN.BAS",
     "pb30/QUIRK30.BAS",
     "pb30/LOADHOIS.BAS",
     "pb30/SLIDEWIN.BAS",
@@ -213,6 +223,9 @@ public sealed class IrBasicWriterCensusTests {
     "pb30/O0111.BAS",
     "pb30/O0037.BAS",
     "pb30/SKEW125.BAS",
+    "pb30/PATHPROP.BAS",
+    "pb30/RSQRT.BAS",
+    "pb30/SHUTDOWN.BAS",
     "pb36/ARITH.BAS",
     "pb36/COLDDED.BAS", // O0391 cleanup paths round-trip through the IR writer
     "pb36/CTRL.BAS",
@@ -302,12 +315,14 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/DIFF134.BAS",
     "pb36/DIFF138.BAS",
     "pb36/DIFF139.BAS", // O0228 arithmetic-series differential fixture
+    "pb36/DIFFO368.BAS", // O0368 terminal CASE arm differential fixture
     "pb36/FLOATDEM.BAS", // O0012 shared differential fixture renders and re-binds
     "pb36/DIFF140.BAS", // O0080 shared division battery renders and rebinds under PB35
     "pb36/FIXPOINT.BAS", // O0075 fixed-point oracle fixture renders and re-binds
     "pb36/HELLO.BAS",
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
+    "pb36/LITHOT.BAS",  // O0394 hot-loop literal placement oracle fixture
     "pb36/LITPOOL.BAS", // O0011 literal overlap oracle fixture rebinds under pb35
     "pb36/MULCONST.BAS", // O0078 portable constant-multiply oracle fixture
     "pb36/LOOPDIST.BAS",
@@ -329,10 +344,15 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/O0107.BAS",
     "pb36/O0020.BAS",   // finite computation-loop oracle fixture also renders and re-binds
     "pb36/O0073.BAS",   // shared idiom oracle fixture renders and re-binds under pb35
+    "pb36/O0222.BAS",
+    "pb36/O0218.BAS",   // range-invariant comparison folding oracle fixture
+    "pb36/O0158.BAS",
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
     "pb36/REG386.BAS",   // O0058 fixture rebinds under pb35 (smoke run 4079)
     "pb36/REASSOC.BAS",
+    "pb36/RELRANGE.BAS", // O0157 relational range differential fixture
+    "pb36/RSQRT.BAS",
     "pb36/SHAREDG.BAS",
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/SLIDEWIN.BAS",
@@ -349,6 +369,8 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/O0037.BAS",
     "pb36/TILING.BAS",
     "pb36/SKEW125.BAS",
+    "pb36/PATHPROP.BAS",
+    "pb36/SHUTDOWN.BAS",
     "pds70/DIFF02.BAS",
     "pds70/O0286.BAS",
     "pds70/LOADHOIS.BAS",
@@ -360,6 +382,9 @@ public sealed class IrBasicWriterCensusTests {
     "pds70/O0111.BAS",
     "pds70/O0037.BAS",
     "pds70/SKEW125.BAS",
+    "pds70/PATHPROP.BAS",
+    "pds70/RSQRT.BAS",
+    "pds70/SHUTDOWN.BAS",
     "pds71/DIFF02.BAS",
     "pds71/O0286.BAS",
     "pds71/LOADHOIS.BAS",
@@ -371,6 +396,9 @@ public sealed class IrBasicWriterCensusTests {
     "pds71/O0111.BAS",
     "pds71/O0037.BAS",
     "pds71/SKEW125.BAS",
+    "pds71/PATHPROP.BAS",
+    "pds71/RSQRT.BAS",
+    "pds71/SHUTDOWN.BAS",
     "qb10/DIFF02.BAS",
     "qb10/O0286.BAS",
     "qb10/LOADHOIS.BAS",
@@ -382,6 +410,9 @@ public sealed class IrBasicWriterCensusTests {
     "qb10/O0111.BAS",
     "qb10/O0037.BAS",
     "qb10/SKEW125.BAS",
+    "qb10/PATHPROP.BAS",
+    "qb10/RSQRT.BAS",
+    "qb10/SHUTDOWN.BAS",
     "qb20/DIFF02.BAS",
     "qb20/O0286.BAS",
     "qb20/LOADHOIS.BAS",
@@ -393,6 +424,9 @@ public sealed class IrBasicWriterCensusTests {
     "qb20/O0111.BAS",
     "qb20/O0037.BAS",
     "qb20/SKEW125.BAS",
+    "qb20/PATHPROP.BAS",
+    "qb20/RSQRT.BAS",
+    "qb20/SHUTDOWN.BAS",
     "qb30/DIFF02.BAS",
     "qb30/O0286.BAS",
     "qb30/LOADHOIS.BAS",
@@ -404,6 +438,9 @@ public sealed class IrBasicWriterCensusTests {
     "qb30/O0111.BAS",
     "qb30/O0037.BAS",
     "qb30/SKEW125.BAS",
+    "qb30/PATHPROP.BAS",
+    "qb30/RSQRT.BAS",
+    "qb30/SHUTDOWN.BAS",
     "qb40/DIFF02.BAS",
     "qb40/O0286.BAS",
     "qb40/LOADHOIS.BAS",
@@ -415,6 +452,9 @@ public sealed class IrBasicWriterCensusTests {
     "qb40/O0111.BAS",
     "qb40/O0037.BAS",
     "qb40/SKEW125.BAS",
+    "qb40/PATHPROP.BAS",
+    "qb40/RSQRT.BAS",
+    "qb40/SHUTDOWN.BAS",
     "qb45/DIFF02.BAS",
     "qb45/O0286.BAS",
     "qb45/LOADHOIS.BAS",
@@ -426,6 +466,9 @@ public sealed class IrBasicWriterCensusTests {
     "qb45/O0111.BAS",
     "qb45/O0037.BAS",
     "qb45/SKEW125.BAS",
+    "qb45/PATHPROP.BAS",
+    "qb45/RSQRT.BAS",
+    "qb45/SHUTDOWN.BAS",
     "qbasic/DIFF01.BAS",
     "qbasic/O0286.BAS",
     "qbasic/LOADHOIS.BAS",
@@ -437,6 +480,9 @@ public sealed class IrBasicWriterCensusTests {
     "qbasic/O0111.BAS",
     "qbasic/O0037.BAS",
     "qbasic/SKEW125.BAS",
+    "qbasic/PATHPROP.BAS",
+    "qbasic/RSQRT.BAS",
+    "qbasic/SHUTDOWN.BAS",
     "tb10/DIFF01.BAS",
     "tb10/O0286.BAS",
     "tb10/LOADHOIS.BAS",
@@ -448,6 +494,9 @@ public sealed class IrBasicWriterCensusTests {
     "tb10/O0111.BAS",
     "tb10/O0037.BAS",
     "tb10/SKEW125.BAS",
+    "tb10/PATHPROP.BAS",
+    "tb10/RSQRT.BAS",
+    "tb10/SHUTDOWN.BAS",
     "tb11/DIFF01.BAS",
     "tb11/O0286.BAS",
     "tb11/LOADHOIS.BAS",
@@ -491,6 +540,9 @@ public sealed class IrBasicWriterCensusTests {
     "qbasic/VECWORD.BAS",
     "tb10/VECWORD.BAS",
     "tb11/VECWORD.BAS",
+    "tb11/PATHPROP.BAS",
+    "tb11/RSQRT.BAS",
+    "tb11/SHUTDOWN.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,

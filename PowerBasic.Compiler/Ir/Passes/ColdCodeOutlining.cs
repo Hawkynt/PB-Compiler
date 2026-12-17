@@ -32,7 +32,13 @@ public static class ColdCodeOutlining {
   private const string GeneratedHelperMarker = "__cold_";
 
   /// <summary>Outlines eligible cold side regions; returns the number of helpers created.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, null);
+
+  // The layout consumer supplies fresh profitability facts after each extraction. Keep the existing
+  // extraction checks shared between both policies so layout cannot authorize an unsafe region.
+  internal static int Run(IrModule module,
+      Func<IrFunction, IReadOnlyList<IrBasicBlock>, IReadOnlyList<IrValue>, bool>? isProfitable) {
+    ArgumentNullException.ThrowIfNull(module);
     var outlined = 0;
 
     // Snapshot: outlining appends helper functions to the module. A later RunOnModule call can see those
@@ -52,6 +58,9 @@ public static class ColdCodeOutlining {
 
         var liveIns = CollectLiveIns(function, region.Blocks);
         if (liveIns is null || liveIns.Count > MaxLiveIns)
+          continue;
+
+        if (isProfitable is not null && !isProfitable(function, region.Blocks, liveIns))
           continue;
 
         Outline(module, function, region.Blocks, liveIns, outlined++);

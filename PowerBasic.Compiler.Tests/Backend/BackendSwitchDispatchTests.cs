@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -557,4 +558,71 @@ public sealed class BackendSwitchDispatchTests {
       Assert.That(Cpu8086.Run(image).Output.Trim(), Is.EqualTo(expected));
     });
   }
+
+  [TestCase(false, false)]
+  [TestCase(true, false)]
+  [TestCase(false, true)]
+  public void Dispatch_GivenAnIndexedTable_WhenEmitted_ThenPayloadImmediatelyFollowsJump(bool size, bool hash) {
+    var image = Compile("$COMPILE EXE\n" + (hash ? _hash : _table).Replace("{v}", hash ? "67" : "5"), size);
+    var origin = ReadWord(image, 8) * 16;
+    var jump = Enumerable.Range(origin, image.Length - origin - 3)
+      .Single(at => image[at] == 0xFF && image[at + 1] == 0xA7
+        && ReadWord(image, at + 2) == at + 4 - origin + (hash ? 16 : size ? 15 : 0));
+    var payload = jump + 4;
+    Assert.That(ReadWord(image, jump + 2), Is.EqualTo(payload - origin + (hash ? 16 : size ? 15 : 0)));
+    if (hash)
+      Assert.That(ReadWord(image, payload), Is.EqualTo(16), "the first hash key is inline");
+    else if (size)
+      Assert.That(image[payload..(payload + 4)], Is.EqualTo(new byte[] { 0, 1, 2, 3 }),
+        "the first four byte indices precede the address words");
+  }
+
+  [Test]
+  public void Dispatch_GivenATwoSuccessorByteTable_WhenUnitLayoutChanges_ThenThePayloadMovesWithItsJump() {
+    const string source = """
+      SUB Pick(BYVAL x%)
+        SELECT CASE x%
+          CASE 0, 4, 8, 12
+            PRINT "member"
+          CASE ELSE
+            PRINT "other"
+        END SELECT
+      END SUB
+      """;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "U.BAS", Dialect.Pb36), "U.BAS", Dialect.Pb36),
+      Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = true, OptimizeSize = true, OptimizeSpeed = false };
+    var unit = generator.EmitUnit("PICKU");
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+
+    var jump = Enumerable.Range(0, unit.Code.Length - 3)
+      .Single(at => unit.Code[at] == 0xFF && unit.Code[at + 1] == 0xA7
+        && ReadWord(unit.Code, at + 2) == at + 4 + 13);
+    var fragment = unit.Fragments.Single(f => f.Offset <= jump && jump < f.Offset + f.Length);
+    Assert.Multiple(() => {
+      Assert.That(fragment.Successors, Has.Count.EqualTo(2));
+      Assert.That(fragment.Control, Is.EqualTo(PbuFragmentControlKind.Preserve));
+      Assert.That(fragment.BodyLength, Is.EqualTo(fragment.Length));
+      Assert.That(fragment.Offset + fragment.Length, Is.GreaterThanOrEqualTo(jump + 4 + 13 + 4));
+    });
+
+    var order = unit.Fragments.Where(f => f.Function == fragment.Function)
+      .OrderBy(f => f.Offset).Select(f => f.BlockId).ToArray();
+    var rewritten = PostLinkLayoutRewriter.Rewrite(unit,
+      new Dictionary<string, IReadOnlyList<int>> { [fragment.Function] = [order[0], .. order.Skip(1).Reverse()] });
+    var moved = rewritten.Fragments.Single(f => f.Function == fragment.Function && f.BlockId == fragment.BlockId);
+    var movedJump = checked((int)(moved.Offset + jump - fragment.Offset));
+    var table = movedJump + 4 + 13;
+    Assert.Multiple(() => {
+      Assert.That(ReadWord(rewritten.Code, movedJump + 2), Is.EqualTo(table));
+      Assert.That(rewritten.Code[(movedJump + 4)..table], Is.EqualTo(unit.Code[(jump + 4)..(jump + 4 + 13)]));
+      Assert.That(new[] { ReadWord(rewritten.Code, table), ReadWord(rewritten.Code, table + 2) },
+        Is.EquivalentTo(rewritten.Fragments.Where(f => f.Function == moved.Function
+          && moved.Successors.Contains(f.BlockId)).Select(f => (int)f.Offset)));
+    });
+  }
+
+  private static int ReadWord(byte[] image, int offset) => image[offset] | image[offset + 1] << 8;
+
 }

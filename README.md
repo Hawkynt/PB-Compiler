@@ -36,8 +36,14 @@ binaries you can run on actual DOS or in DOSBox:
 - **native x86-32 / x64** — static Linux ELF executables, `.o` objects and `.a` archives
   (`--platform x86-32|x64`), compiled from the same optimized IR by pbc's own x86 back end
   and portable runtime — no C compiler, assembler or linker.
-- **6502** — Commodore 64 `.PRG` programs (`--platform 6502`), compiled from the same
-  optimized IR by a native 6502 back end, files on the 1541 included; its objects and
+  Native integer temporaries use [linear-scan register allocation](docs/FLAT-X86-REGISTER-ALLOCATION.md)
+  where their live ranges permit it.
+  FreeBSD and NetBSD console executables are available for both widths with
+  `--platform freebsd-x86-32|freebsd-x64|netbsd-x86-32|netbsd-x64`;
+  see [native OS targets](docs/NATIVE-X86-OS.md) for the runtime subset.
+- **6502** — Commodore 64 (`--platform 6502`) and expanded VIC-20 `.PRG`, Apple II `.BIN`,
+  and Atari 8-bit `.XEX` programs (see [machine requirements](docs/BACKENDS.md#other-6502-machines-608)), compiled from the same
+  optimized IR by a native 6502 back end, files on the Commodore 1541 included; its objects and
   libraries (`--emit-obj`, `--emit-lib`) are IR units.
 
 Two things make it interesting. First, **fidelity**: for the historic dialects
@@ -220,6 +226,9 @@ pbc --emit-c PROG.BAS         # optimize through the IR and emit portable C99
 pbc --emit-llvm PROG.BAS      # ... or textual LLVM for the native toolchain
 pbc --platform x64 PROG.BAS   # a native x64 executable (also x86-32; --emit-obj/--emit-lib)
 pbc --platform 6502 PROG.BAS  # a Commodore 64 PROG.PRG
+pbc --platform vic20 PROG.BAS # a 24 KiB-expanded VIC-20 PROG.PRG
+pbc --platform apple2 PROG.BAS # a DOS 3.3 Apple II PROG.BIN
+pbc --platform atari8 PROG.BAS # an Atari DOS PROG.XEX (BASIC disabled)
 pbc lib build MY.PBL *.PBU    # bundle units into a library
 pbc lib list MY.PBL           # show exports/imports of a library or unit
 pbc --version                 # the version and the commit pbc was built from
@@ -462,6 +471,8 @@ unswitching, versioning, peeling) and interprocedural passes (IPCP, pure-call ev
 inlining, dead-procedure removal). The same IR feeds the x86-16 back end
 (`Backend/`: instruction selection, peephole, scheduling, linear-scan allocation)
 and the C and LLVM emitters, so all three get the same optimizer.
+Known-bit and congruence facts fold constant results, including exact multiples
+modulo a constant, without dropping observable operand effects.
 
 `MandatoryRoutingTests` compiles every differential-corpus source under its own
 dialect (root files use `pb35`) in both optimizer modes. A front-end rejection,
@@ -630,8 +641,8 @@ next free number rather than displacing anything.
 | ⬜ | [O0124](docs/optimizations/O0124-loop-tiling.md) | Loop tiling | Block independent rectangular affine nests on 486+ SPEED targets; preserve edge tiles and final counters. |
 | ⬜ | [O0125](docs/optimizations/O0125-loop-skewing.md) | Loop skewing | Reshape the iteration space so a diagonal dependence stops blocking the inner loop. |
 | ⬜ | [O0126](docs/optimizations/O0126-unroll-and-jam.md) | Unroll and jam | Unroll the outer loop and fuse the inner copies, so outer-loop values are reused. |
-| ⬜ | [O0127](docs/optimizations/O0127-loop-interleaving.md) | Loop interleaving | Separate each load from its consumer across unrolled copies to hide latency. |
-| ⬜ | [O0128](docs/optimizations/O0128-software-pipelining.md) | Software pipelining | Prologue/kernel/epilogue so different iterations occupy different pipeline stages; modulo scheduling. |
+| ⬜ | [O0127](docs/optimizations/O0127-loop-interleaving.md) | Loop interleaving | Issue independent scalar loads in adjacent unrolled copies before their consumers on 486+ SPEED targets. |
+| ⬜ | [O0128](docs/optimizations/O0128-software-pipelining.md) | Software pipelining | Bounded two-stage compute/store pipeline for independent word loops; general modulo scheduling is O0267. |
 | 🟡 | [O0129](docs/optimizations/O0129-unroll-factor-cost-model.md) | Unroll factor by cost model | Pick the factor from register pressure, code size, latency and trip count — not a constant 4. |
 | 🟡 | [O0130](docs/optimizations/O0130-trip-count-versioning.md) | Trip-count versioning | Scalar, unrolled and vector variants of a loop, selected at run time by the count. |
 | 🟡 | [O0131](docs/optimizations/O0131-exact-trip-count.md) | Exact trip count | Shared exact modular integer trip counts and range-proven symbolic counts; execution verification pending. |
@@ -730,8 +741,8 @@ next free number rather than displacing anything.
 | ✅ | [O0219](docs/optimizations/O0219-overflow-check-elimination.md) | Overflow-check elimination | An `INTEGER` add or subtract over an affine counter range that provably stays inside 16 bits cannot raise Error 6, so its `JNO` guard is not emitted. |
 | ✅ | [O0220](docs/optimizations/O0220-divide-guard-elimination.md) | Divide-by-zero guard elimination | The Error-11 guard before an `INTEGER` `\` or `MOD` is emitted unconditionally — it is not an `$ERROR` option but part of the language's behavior. |
 | ✅ | [O0221](docs/optimizations/O0221-operation-narrowing.md) | 32-bit operation narrowing | A 32-bit comparison or integral multiply whose operands the lattice proves both fit one 16-bit word runs on the 16-bit ALU:. |
-| 🟡 | [O0222](docs/optimizations/O0222-identity-operation-removal.md) | Fact-proven identity removal | An operation whose facts prove it changes nothing is not emitted — only its operand is:. |
-| 🟡 | [O0223](docs/optimizations/O0223-constant-result-folding.md) | Fact-proven constant result | An operation whose result the facts already know emits the constant — while still evaluating the operand for its effects:. |
+| 🟡 | [O0222](docs/optimizations/O0222-identity-operation-removal.md) | Fact-proven identity removal | An operation whose facts prove it changes nothing is not emitted — only its operand is used. |
+| 🟡 | [O0223](docs/optimizations/O0223-constant-result-folding.md) | Fact-proven constant result | Known-bit and congruence facts fold constant results, preserving observable operand effects and respecting fixed-width wrapping. |
 | ✅ | [O0224](docs/optimizations/O0224-bounded-multiply-off-fpu.md) | Bounded multiply stays off the FPU | PB promotes an integer multiply to floating point, so `p& = a% * b%` normally pays `FILD` for each operand, `FMUL`, and `FISTP`. |
 | ✅ | [O0225](docs/optimizations/O0225-ssa-construction.md) | SSA construction (CFG, dominators, phi placement) | The substrate every other SSA pass stands on:. |
 | ✅ | [O0226](docs/optimizations/O0226-proven-constant-reads.md) | Cross-block proven-constant reads | The emitter folds each read that O0017 proved constant — constant propagation across blocks, which the local folder (O0001) cannot do because it sees one expression at a time. |
@@ -890,7 +901,7 @@ next free number rather than displacing anything.
 | 🟡 | [O0330](docs/optimizations/O0330-library-call-recognition.md) | Library call recognition | Hand-written loops that reimplement a runtime primitive are replaced by the primitive: `memcpy`, `memset`, `memcmp`, `strlen`, a search, a math routine. |
 | 🟡 | [O0331](docs/optimizations/O0331-bitset-substitution.md) | Bitset substitution | An array of Booleans (or of a very small domain) stored one element per `INTEGER` wastes 15 bits out of 16. |
 | 🟡 | [O0332](docs/optimizations/O0332-lookup-table-generation.md) | Lookup-table generation | A pure function over a small proven domain becomes a typed integer or exact IEEE floating lookup table where supported; shared bounded interpretation and target profitability guard generation. |
-| 🟡 | [O0333](docs/optimizations/O0333-lookup-table-elimination.md) | Lookup-table elimination | The reverse trade. |
+| 🟡 | [O0333](docs/optimizations/O0333-lookup-table-elimination.md) | Lookup-table elimination | Exact bounded byte/word formulas replace read-only and fully initialized tables when profitable. |
 | 🟡 | [O0334](docs/optimizations/O0334-binary-search-recognition.md) | Binary-search recognition | Recognizes constant-progression integer, raw fixed-record and borrowed string-view searches; chooses a balanced tree or target-aware dispatch while preserving original indices. |
 | 🟡 | [O0335](docs/optimizations/O0335-perfect-hash-data.md) | Perfect-hash generation for static key sets | A fixed set of keys — keyword tables, enum names, command strings, file extensions — admits a collision-free hash computed at compile time. |
 | ✅ | [O0336](docs/optimizations/O0336-fsm-compilation.md) | Finite-state-machine compilation | Character-classification chains — `IF c >= "0" AND c <= "9" THEN … ELSEIF c = " " THEN …` — are a state machine written as branches. |

@@ -238,6 +238,27 @@ public sealed partial class Assembler {
 
   public void Pusha() => this.EmitByte(0x60);
   public void Popa() => this.EmitByte(0x61);
+
+  /// <summary>O0244 compiler-owned word frame exit policy. Default is the 8086-safe explicit sequence.</summary>
+  internal bool PreferLeaveInstruction { get; set; }
+
+  /// <summary>ENTER n,0: only a compiler-proven word frame with dead incoming arithmetic flags.</summary>
+  internal void AllocateWordFrame(ushort frameBytes) {
+    this.EmitByte(0xC8);
+    this.EmitWord(frameBytes);
+    this.EmitByte(0);
+  }
+
+  internal void RestoreWordFrame() {
+    if (this.PreferLeaveInstruction) {
+      this.EmitByte(0xC9); // LEAVE (186+): SP = BP, then POP BP; flags unchanged.
+      return;
+    }
+
+    this.Mov(Reg.SP, Reg.BP);
+    this.Pop(Reg.BP);
+  }
+
   public void Pushf() => this.EmitByte(0x9C);
   public void Popf() => this.EmitByte(0x9D);
 
@@ -1138,13 +1159,24 @@ public sealed partial class Assembler {
   }
 
   internal int CodeAlignmentPaddingBytes { get; private set; }
+  internal int LoopAlignmentPaddingBytes { get; private set; }
+
+  /// <summary>Aligns a loop entry while accounting for its padding separately from procedure entries.</summary>
+  internal void AlignLoopCode(int alignment) {
+    var start = this.Position;
+    this.AlignCode(alignment, isLoop: true);
+    this.LoopAlignmentPaddingBytes += this.Position - start;
+  }
 
   /// <summary>Pads with NOPs (0x90) to the next <paramref name="alignment"/>-byte boundary - safe to fall through or jump over.</summary>
-  public void AlignCode(int alignment) {
+  public void AlignCode(int alignment) => this.AlignCode(alignment, isLoop: false);
+
+  private void AlignCode(int alignment, bool isLoop) {
     var start = this.Position;
     while (this.Position % alignment != 0)
       this.EmitByte(0x90);
     this.CodeAlignmentPaddingBytes += this.Position - start;
+    this.RecordCodeAlignment(start, this.Position - start, alignment, isLoop);
   }
 
   #endregion
