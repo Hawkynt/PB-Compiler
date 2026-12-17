@@ -276,6 +276,7 @@ public sealed class BackendFieldTests {
   private static IEnumerable<Dialect> Dialects() => Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(Dialects))]
+  [Category("Slow")]
   public void Run_GivenFieldLsetInAnyDialect_ThenTheRecordBytesMatchBothOptimizerModes(Dialect dialect) {
     // Numbered lines and FIELD are common to the interpreter and compiler dialects alike.
     const string source = """

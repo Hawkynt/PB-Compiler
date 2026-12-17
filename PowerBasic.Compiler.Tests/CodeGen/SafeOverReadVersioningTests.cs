@@ -34,6 +34,7 @@ public sealed class SafeOverReadVersioningTests {
   }
 
   [TestCaseSource(nameof(_dialects))]
+  [Category("Slow")]
   public void Instr_GivenBoundaryLengthsAndStarts_ThenBothModesAgreeWithBytewiseSearch(Dialect dialect) {
     var baseline = Run(dialect, optimize: false);
     var optimized = Run(dialect, optimize: true);

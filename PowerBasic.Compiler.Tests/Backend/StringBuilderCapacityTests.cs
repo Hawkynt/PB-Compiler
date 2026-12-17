@@ -35,6 +35,7 @@ public sealed class StringBuilderCapacityTests {
        select new TestCaseData(dialect, optimize);
 
   [TestCaseSource(nameof(Cases))]
+  [Category("Slow")]
   public void Run_GivenDisplacedBuilderAndVariableSuffixes_ThenBytesAndBorrowedSourcesSurvive(
       Dialect dialect, bool optimize) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(_SOURCE, "T.BAS", dialect), "T.BAS", dialect), dialect);

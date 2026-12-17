@@ -110,6 +110,7 @@ public sealed class BackendDialectDifferentialTests {
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenStringFillLoops_WhenOptimizedAndFaithful_ThenEveryLogicalPrefixIsPrinted(Dialect dialect) {
     const string source = """
       10 FOR I% = 65 TO 68
@@ -1629,6 +1630,7 @@ public sealed class BackendDialectDifferentialTests {
     """;
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenLibraryIdioms_WhenOptimizedOrNot_ThenObservableOutputMatches(Dialect dialect) {
     var model = Binder.Bind(
       Parser.Parse(Lexer.Tokenize(_libraryProgram, "T.BAS", dialect), "T.BAS", dialect), dialect);
@@ -1652,6 +1654,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenWordConditionals_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
     const string source = """
       10 DIM A%(11), B%(11), C%(11)
