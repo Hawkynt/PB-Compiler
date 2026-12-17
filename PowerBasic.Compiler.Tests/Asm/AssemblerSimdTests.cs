@@ -141,6 +141,14 @@ public sealed class AssemblerSimdTests {
     => Assert.That(Assemble(emit), Is.EqualTo(expected));
 
   [Test]
+  public void Emit_GivenVmovdquStores_ThenReservedSourceBitsAreSet() {
+    Assert.That(Assemble(a => a.VmovdquStore(Mem.At(Reg.DI), Reg.YMM0)),
+      Is.EqualTo(new byte[] { 0xC5, 0xFE, 0x7F, 0x05 }));
+    Assert.That(Assemble(a => a.Vmovdqu512Store(Mem.At(Reg.DI), Reg.ZMM0)),
+      Is.EqualTo(new byte[] { 0x62, 0xF1, 0x7E, 0x48, 0x7F, 0x05 }));
+  }
+
+  [Test]
   public void Emit_GivenVmovdqu512Load_ThenF3PpAndL512() {
     // VMOVDQU32 ZMM0, [BX]: EVEX.512.F3.0F.W0 6F -> 62 F1 7E 48 6F 07 (W0, vvvv unused, pp=10=F3, P2 V'=1)
     Assert.That(Assemble(a => a.Vmovdqu512(Reg.ZMM0, Mem.At(Reg.BX))), Is.EqualTo(new byte[] { 0x62, 0xF1, 0x7E, 0x48, 0x6F, 0x07 }));

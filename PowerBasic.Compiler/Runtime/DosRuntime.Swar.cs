@@ -5,12 +5,16 @@ namespace PowerBasic.Compiler.Runtime;
 public sealed partial class DosRuntime {
   private enum ByteOperation { Add, Sub, And, Or, Xor, Not }
 
+  // One definition per label: with packed integers the O0074 byte lanes (PADDB, PSUBB and the shared
+  // bitwise ops) implement the same DI=c, BX=a, SI=b, CX=count contract; SWAR words serve the rest.
   private void EmitPacked8(Assembler asm) {
-    this.EmitByteKernel(asm, "rt_packed8_add", ByteOperation.Add);
-    this.EmitByteKernel(asm, "rt_packed8_sub", ByteOperation.Sub);
-    this.EmitByteKernel(asm, "rt_packed8_and", ByteOperation.And);
-    this.EmitByteKernel(asm, "rt_packed8_or", ByteOperation.Or);
-    this.EmitByteKernel(asm, "rt_packed8_xor", ByteOperation.Xor);
+    var width = this.Target.PackedIntegerWidthBytes;
+    foreach (var (name, byteOpcode, _, byteOp, _, _) in _widePackedKernels) {
+      if (width >= 8)
+        EmitWidePackedKernel(asm, $"rt_packed8_{name}", byteOpcode, byteOp, width, elementBytes: 1);
+      else
+        this.EmitByteKernel(asm, $"rt_packed8_{name}", Enum.Parse<ByteOperation>(name, ignoreCase: true));
+    }
     this.EmitByteKernel(asm, "rt_packed8_not", ByteOperation.Not);
   }
 
