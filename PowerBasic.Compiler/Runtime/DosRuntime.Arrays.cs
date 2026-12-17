@@ -233,8 +233,12 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.ES);
     asm.Mov(Reg.AX, Reg.BX);
     asm.Ret();
+    // A rejected region request is the trappable error 7 the contract promises (and the portable
+    // runtime raises), not the fatal out-of-array-space exit: the enclosing TRY's fault path then
+    // restores the previous high boundary, so earlier ordinary and region contents survive.
     asm.MarkLabel(oom);
-    asm.Jmp(asm.Lbl("rt_err_arr"));
+    asm.Mov(Reg.AX, 7);
+    asm.Jmp(asm.Lbl("rt_raise"));
   }
 
   private void EmitArrayData(Assembler asm) {
