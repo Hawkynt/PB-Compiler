@@ -672,6 +672,9 @@ public static partial class PackedLoopVectorization {
         continue;
       if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrFarPtr))
         return null;
+      // the packed path skips the body, so nothing in it may fault (an unused division still can)
+      if (instruction is not IrLoad && !IrEffects.ForInstruction(instruction).CanDiscard)
+        return null;
       // nothing computed in the loop may be read after it
       if (instruction.Users.Any(user => !body.Contains(user.Parent!) && !ReferenceEquals(user, counter)))
         return null;
