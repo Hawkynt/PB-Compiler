@@ -16,6 +16,9 @@ public interface IIrCallCostModel {
   /// Legality (profile validity, target membership and ABI compatibility) remains the transform's job.
   /// </summary>
   bool PreferIndirectCallPromotion(ulong targetCount, ulong totalCount);
+
+  /// <summary>Whether replacing an aggregate pointer by the selected scalar pieces is profitable.</summary>
+  bool PreferArgumentStructureReduction(IReadOnlyList<IrType> pieces) => pieces.Count is > 0 and <= 3;
 }
 
 /// <summary>

@@ -288,6 +288,7 @@ public sealed partial class CodeGenerator {
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
       packVideoStores: model.PackVideoStores,
+      pointerBits: 16,
       legalizeQwords: true);
 
     // The production DOS path used to call the per-function machine helpers directly here. Those

@@ -18,12 +18,14 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// proven not to write memory. Writable aggregate parameters remain O0281 territory.
 /// </para>
 /// </summary>
-public static class ArgumentStructureReduction {
+public sealed class ArgumentStructureReduction {
 
-  /// <summary>Conservative per-aggregate signature-growth cap for this target-neutral pass.</summary>
-  private const int _MAX_SCALAR_PARAMETERS = 3;
+  private readonly int? _pointerBytes;
 
-  private readonly record struct ConcreteLocation(IrValue Root, long Offset);
+  private ArgumentStructureReduction(IrDataLayoutTarget? layout)
+    => this._pointerBytes = layout is { PointerBits: 16 or 32 or 64 } ? layout.PointerBits / 8 : null;
+
+  private readonly record struct ConcreteLocation(IrValue Root, ValueRange Offsets);
 
   private sealed record FieldRegion(long Offset, IrType Type, int Size) {
     public List<IrLoad> Loads { get; } = [];
@@ -50,7 +52,16 @@ public static class ArgumentStructureReduction {
   }
 
   /// <summary>Analysis-aware module entry using the shared call graph and function summaries.</summary>
-  public static IrModulePassResult Run(IrModule module, IrModuleAnalysisManager analyses) {
+  public static IrModulePassResult Run(IrModule module, IrModuleAnalysisManager analyses)
+    => Run(module, analyses, null);
+
+  /// <summary>Analysis-aware entry with target-specific signature profitability.</summary>
+  public static IrModulePassResult Run(IrModule module, IrModuleAnalysisManager analyses, IIrCallCostModel? costModel)
+    => Run(module, analyses, costModel, null);
+
+  /// <summary>Analysis-aware entry with an explicit target layout for pointer-sized descriptor fields.</summary>
+  public static IrModulePassResult Run(IrModule module, IrModuleAnalysisManager analyses,
+      IIrCallCostModel? costModel, IrDataLayoutTarget? layout) {
     ArgumentNullException.ThrowIfNull(module);
     ArgumentNullException.ThrowIfNull(analyses);
     if (!ReferenceEquals(module, analyses.Module))
@@ -62,13 +73,18 @@ public static class ArgumentStructureReduction {
     if (!module.OwnsProcedureAbi)
       return IrModulePassResult.Unchanged;
 
+    return new ArgumentStructureReduction(layout).RunCore(module, analyses,
+      costModel ?? IrDefaultCallCostModel.Instance);
+  }
+
+  private IrModulePassResult RunCore(IrModule module, IrModuleAnalysisManager analyses, IIrCallCostModel costModel) {
     var changed = 0;
     for (var progress = true; progress;) {
       progress = false;
       var callGraph = analyses.Get(IrModuleAnalyses.CallGraph);
       var summaries = analyses.Get(IrModuleAnalyses.FunctionSummaries);
       foreach (var function in module.Functions.ToList()) {
-        if (BuildPlan(module, function, callGraph, summaries) is not { } plan)
+        if (BuildPlan(module, function, callGraph, summaries, costModel) is not { } plan)
           continue;
 
         Rewrite(plan);
@@ -84,11 +100,12 @@ public static class ArgumentStructureReduction {
     return changed == 0 ? IrModulePassResult.Unchanged : IrModulePassResult.Changed(changed);
   }
 
-  private static FunctionPlan? BuildPlan(
+  private FunctionPlan? BuildPlan(
       IrModule module,
       IrFunction function,
       IrCallGraph callGraph,
-      FunctionSummaries summaries) {
+      FunctionSummaries summaries,
+      IIrCallCostModel costModel) {
     if (function.IsDeclaration || function.IsVarArgs || function.HasErrorHandler || function.HasInlineAsm
         || function.Name.Equals("main", StringComparison.OrdinalIgnoreCase)
         || !callGraph.IsFullyVisible(function))
@@ -100,20 +117,21 @@ public static class ArgumentStructureReduction {
 
     var parameters = new List<ParameterPlan>();
     for (var i = 0; i < function.Parameters.Count; ++i)
-      if (TryPlanParameter(module, function, function.Parameters[i], calls, callGraph, summaries) is { } parameter)
+      if (TryPlanParameter(module, function, function.Parameters[i], calls, callGraph, summaries, costModel) is { } parameter)
         parameters.Add(parameter);
 
     return parameters.Count == 0 ? null : new(function, calls, parameters);
   }
 
-  private static ParameterPlan? TryPlanParameter(
+  private ParameterPlan? TryPlanParameter(
       IrModule module,
       IrFunction function,
       IrArgument parameter,
       IReadOnlyList<IrCall> calls,
       IrCallGraph callGraph,
-      FunctionSummaries summaries) {
-    if (!parameter.Type.IsPointer)
+      FunctionSummaries summaries,
+      IIrCallCostModel costModel) {
+    if (!parameter.Type.IsPointer || parameter.Type.AddressSpace != 0)
       return null;
 
     var readRoot = (IrValue)parameter;
@@ -128,10 +146,13 @@ public static class ArgumentStructureReduction {
     }
 
     if (!TryCollectRegions(readRoot, copyIn, out var regions)
-        || regions.Count is 0 or > _MAX_SCALAR_PARAMETERS)
+        || regions.Count == 0
+        || !costModel.PreferArgumentStructureReduction(regions.Select(region => region.Type).ToArray()))
       return null;
 
     regions.Sort((left, right) => left.Offset.CompareTo(right.Offset));
+    if (copyIn is not null && (regions[^1].End > requiredBytes || !CopyPrecedesReads(function, copyIn, regions)))
+      return null;
     requiredBytes = Math.Max(requiredBytes, regions[^1].End);
     foreach (var call in calls)
       if (!CanReadAtCallSite(module, callGraph, call, parameter.Index, requiredBytes))
@@ -146,21 +167,22 @@ public static class ArgumentStructureReduction {
     return new(parameter.Index, parameter, regions, copyIn, copyStorage);
   }
 
-  private static bool TryFindByValCopyIn(IrFunction function, IrArgument parameter,
+  private bool TryFindByValCopyIn(IrFunction function, IrArgument parameter,
       out IrCall copy, out IrAlloca storage, out long copiedBytes) {
     copy = null!;
     storage = null!;
     copiedBytes = 0;
     if (parameter.Users.Count != 1 || parameter.Users[0] is not IrCall candidate
-        || candidate.Callee is not IrFunction { Name: "llvm.memcpy.p0.p0.i32" }
+        || candidate.Callee is not IrFunction { IsDeclaration: true, Name: "llvm.memcpy.p0.p0.i32" }
         || candidate.ArgCount != 4
-        || candidate.Parent?.Parent is not { } owner || !ReferenceEquals(owner, function)
+        || function.Entry is not { } entry || !ReferenceEquals(candidate.Parent, entry)
         || !ReferenceEquals(candidate.GetOperand(2), parameter)
         || candidate.GetOperand(1) is not IrAlloca local
-        || !ReferenceEquals(local.Parent?.Parent, function)
+        || !ReferenceEquals(local.Parent, entry)
         || !local.Allocated.SameStorage(IrType.I8) || local.Count <= 1
         || candidate.GetOperand(3) is not IrConstantInt size || size.Value != local.Count
-        || candidate.GetOperand(4) is not IrConstantInt { Value: 0 })
+        || candidate.GetOperand(4) is not IrConstantInt { Value: 0 }
+        || !CopyPrefixIsSafe(function, entry, candidate))
       return false;
 
     copy = candidate;
@@ -169,36 +191,76 @@ public static class ArgumentStructureReduction {
     return true;
   }
 
-  private static bool TryCollectRegions(IrValue root, IrInstruction? ignoredUser, out List<FieldRegion> regions) {
+  private bool CopyPrefixIsSafe(IrFunction function, IrBasicBlock entry, IrCall copy) {
+    // The source is in the caller, so writes to fresh callee-local storage cannot change it.
+    // Unknown writes before the entry copy would make the promoted value an earlier snapshot.
+    foreach (var instruction in entry.Instructions) {
+      if (ReferenceEquals(instruction, copy))
+        return true;
+      if (!IrEffects.ForInstruction(instruction).DefinesMemory)
+        continue;
+      if (instruction is IrStore store && !store.IsPackedMode13Write
+          && store.Pointer is IrAlloca slot && ReferenceEquals(slot.Parent?.Parent, function)
+          && StorageBytes(store.Value.Type) is { } bytes && StorageExtent(slot) is { } extent && bytes <= extent)
+        continue;
+      if (instruction is IrCall { Callee: IrFunction { IsDeclaration: true, Name: "llvm.memcpy.p0.p0.i32" },
+            ArgCount: 4 } other && other.GetOperand(1) is IrAlloca destination
+          && ReferenceEquals(destination.Parent?.Parent, function)
+          && other.GetOperand(3) is IrConstantInt size && size.Value >= 0
+          && StorageExtent(destination) is { } capacity && size.Value <= capacity
+          && other.GetOperand(4) is IrConstantInt { Value: 0 })
+        continue;
+      return false;
+    }
+    return false;
+  }
+
+  private static bool CopyPrecedesReads(IrFunction function, IrCall copy, IReadOnlyList<FieldRegion> regions) {
+    var entry = function.Entry!;
+    var beforeCopy = entry.Instructions.TakeWhile(instruction => !ReferenceEquals(instruction, copy)).ToHashSet();
+    var dominators = IrDominators.Build(function);
+    return dominators is not null && regions.SelectMany(region => region.Loads).All(load =>
+      load.Parent is { } block && dominators.Dominates(entry, block) && !beforeCopy.Contains(load));
+  }
+
+  private bool TryCollectRegions(IrValue root, IrInstruction? ignoredUser, out List<FieldRegion> regions) {
     regions = [];
-    foreach (var user in root.Users.ToList()) {
+    var budget = 128;
+    return CollectRegions(root, 0, ignoredUser, regions, [], ref budget);
+  }
+
+  private bool CollectRegions(IrValue root, long offset, IrInstruction? ignoredUser,
+      List<FieldRegion> regions, List<IrGep> path, ref int budget) {
+    if (--budget < 0)
+      return false;
+    foreach (var user in root.Users) {
       if (ReferenceEquals(user, ignoredUser))
         continue;
       switch (user) {
-        case IrLoad load:
-          if (!TryAddRegion(regions, 0, load, null))
+        case IrLoad load when ReferenceEquals(load.Pointer, root):
+          if (!TryAddRegion(regions, offset, load, path))
             return false;
           break;
-
-        case IrGep { ElementType: null, ByteOffset: IrConstantInt offset } address when offset.Value >= 0:
+        case IrGep address when ReferenceEquals(address.BasePtr, root)
+                                && TryGepOffset(address, out var delta)
+                                && TryAdd(offset, delta, out var next) && next >= 0:
           if (address.Users.Count == 0)
             return false;
-          foreach (var addressUser in address.Users.ToList()) {
-            if (addressUser is not IrLoad fieldLoad || !TryAddRegion(regions, offset.Value, fieldLoad, address))
-              return false;
-          }
+          path.Add(address);
+          if (!CollectRegions(address, next, null, regions, path, ref budget))
+            return false;
+          path.RemoveAt(path.Count - 1);
           break;
-
         default:
-          return false;                                // dynamic indexing, writes and pointer escapes stay aggregate
+          return false;
       }
     }
     return true;
   }
 
-  private static bool TryAddRegion(List<FieldRegion> regions, long offset, IrLoad load, IrGep? address) {
+  private bool TryAddRegion(List<FieldRegion> regions, long offset, IrLoad load, IReadOnlyList<IrGep> path) {
     var size = SizeOf(load.Type);
-    if (size == 0 || offset < 0 || offset > long.MaxValue - size)
+    if (load.IsDeviceRead || size == 0 || offset < 0 || offset > int.MaxValue - size)
       return false;
     var end = offset + size;
 
@@ -207,8 +269,9 @@ public static class ArgumentStructureReduction {
         if (region.Size != size || !region.Type.Equals(load.Type))
           return false;                               // one byte range cannot become two differently typed formals
         region.Loads.Add(load);
-        if (address is not null && !region.Addresses.Contains(address))
-          region.Addresses.Add(address);
+        foreach (var address in path.Reverse())
+          if (!region.Addresses.Contains(address))
+            region.Addresses.Add(address);
         return true;
       }
       if (offset < region.End && region.Offset < end)
@@ -217,13 +280,12 @@ public static class ArgumentStructureReduction {
 
     var added = new FieldRegion(offset, load.Type, size);
     added.Loads.Add(load);
-    if (address is not null)
-      added.Addresses.Add(address);
+    added.Addresses.AddRange(path.Reverse());
     regions.Add(added);
     return true;
   }
 
-  private static bool CanReadAtCallSite(
+  private bool CanReadAtCallSite(
       IrModule module,
       IrCallGraph callGraph,
       IrCall call,
@@ -239,7 +301,7 @@ public static class ArgumentStructureReduction {
       && locations.All(location => IsValidAggregateLocation(location, requiredBytes));
   }
 
-  private static bool FieldsStayUnmodified(
+  private bool FieldsStayUnmodified(
       IrModule module,
       IrFunction function,
       IrArgument parameter,
@@ -256,7 +318,7 @@ public static class ArgumentStructureReduction {
         return false;
 
       foreach (var region in regions) {
-        if (!TryOffsetLocations(bases, region.Offset, out var targets))
+        if (!TryOffsetLocations(bases, ValueRange.Of(region.Offset), out var targets))
           return false;
         if (MayModifyLocations(module, function, bindings, targets, region.Type, summaries,
               new HashSet<IrFunction>(ReferenceEqualityComparer.Instance)))
@@ -266,7 +328,7 @@ public static class ArgumentStructureReduction {
     return true;
   }
 
-  private static Dictionary<IrArgument, IReadOnlyList<ConcreteLocation>> BuildBindings(
+  private Dictionary<IrArgument, IReadOnlyList<ConcreteLocation>> BuildBindings(
       IrModule module,
       IrCallGraph callGraph,
       IrFunction callee,
@@ -288,7 +350,7 @@ public static class ArgumentStructureReduction {
   /// call-graph summary. Writable internal calls are inspected recursively with pointer formals mapped
   /// to the concrete objects supplied by this call site; unknown/external writes remain a wall.
   /// </summary>
-  private static bool MayModifyLocations(IrModule module, IrFunction function,
+  private bool MayModifyLocations(IrModule module, IrFunction function,
       IReadOnlyDictionary<IrArgument, IReadOnlyList<ConcreteLocation>> bindings,
       IReadOnlyList<ConcreteLocation> targets, IrType targetType, FunctionSummaries summaries,
       HashSet<IrFunction> active) {
@@ -299,7 +361,7 @@ public static class ArgumentStructureReduction {
       foreach (var instruction in function.AllInstructions)
         switch (instruction) {
           case IrStore store:
-            if (!TryResolveInContext(function, store.Pointer, bindings, out var writes)
+            if (store.IsPackedMode13Write || !TryResolveInContext(function, store.Pointer, bindings, out var writes)
                 || LocationsMayOverlap(writes, store.Value.Type, targets, targetType))
               return true;
             break;
@@ -308,6 +370,11 @@ public static class ArgumentStructureReduction {
             if (!MayCallModifyLocations(module, function, call, bindings, targets, targetType, summaries, active))
               continue;
             return true;
+
+          default:
+            if (IrEffects.ForInstruction(instruction).DefinesMemory)
+              return true;
+            break;
         }
       return false;
     } finally {
@@ -315,7 +382,7 @@ public static class ArgumentStructureReduction {
     }
   }
 
-  private static bool MayCallModifyLocations(IrModule module, IrFunction caller, IrCall call,
+  private bool MayCallModifyLocations(IrModule module, IrFunction caller, IrCall call,
       IReadOnlyDictionary<IrArgument, IReadOnlyList<ConcreteLocation>> callerBindings,
       IReadOnlyList<ConcreteLocation> targets, IrType targetType, FunctionSummaries summaries,
       HashSet<IrFunction> active) {
@@ -323,7 +390,9 @@ public static class ArgumentStructureReduction {
       return true;
     if (!summaries.For(callee).WritesMemory)
       return false;
-    if (callee.IsDeclaration || callee.HasErrorHandler || callee.HasInlineAsm || !module.Functions.Contains(callee))
+    if (callee.IsDeclaration)
+      return MayExternalCallModifyLocations(caller, call, callerBindings, targets, targetType);
+    if (callee.HasErrorHandler || callee.HasInlineAsm || !module.Functions.Contains(callee))
       return true;
 
     var nested = new Dictionary<IrArgument, IReadOnlyList<ConcreteLocation>>(ReferenceEqualityComparer.Instance);
@@ -337,7 +406,30 @@ public static class ArgumentStructureReduction {
     return MayModifyLocations(module, callee, nested, targets, targetType, summaries, active);
   }
 
-  private static bool TryResolveInContext(IrFunction function, IrValue value,
+  private bool MayExternalCallModifyLocations(IrFunction caller, IrCall call,
+      IReadOnlyDictionary<IrArgument, IReadOnlyList<ConcreteLocation>> bindings,
+      IReadOnlyList<ConcreteLocation> targets, IrType targetType) {
+    // These intrinsics write exactly the explicit destination range. No name-based assumptions
+    // are made about other declarations or about volatile operations.
+    if (call.Callee is not IrFunction callee
+        || StorageBytes(targetType) is not { } targetBytes)
+      return true;
+    var known = callee.Name switch {
+      "llvm.memcpy.p0.p0.i32" or "llvm.memset.p0.i32"
+        => call.ArgCount == 4 && call.GetOperand(4) is IrConstantInt { Value: 0 },
+      "rt_mem_copy" => call.ArgCount == 3,
+      _ => false,
+    };
+    if (!known || call.GetOperand(3) is not IrConstantInt length
+        || length.Value < 0 || length.Value > ushort.MaxValue)
+      return true;
+    if (length.Value == 0)
+      return false;
+    return !TryResolveInContext(caller, call.GetOperand(1), bindings, out var writes)
+           || LocationsMayOverlap(writes, length.Value, targets, targetBytes);
+  }
+
+  private bool TryResolveInContext(IrFunction function, IrValue value,
       IReadOnlyDictionary<IrArgument, IReadOnlyList<ConcreteLocation>> bindings,
       out List<ConcreteLocation> locations) {
     locations = [];
@@ -363,7 +455,7 @@ public static class ArgumentStructureReduction {
   /// Resolves a pointer to concrete local/global roots. A forwarded argument is valid only when every
   /// direct caller is visible and recursively resolves; a cycle without a concrete base is not proof.
   /// </summary>
-  private static bool TryResolveProvenance(
+  private bool TryResolveProvenance(
       IrModule module,
       IrCallGraph callGraph,
       IrFunction function,
@@ -406,33 +498,108 @@ public static class ArgumentStructureReduction {
     }
   }
 
-  private static bool TryDecomposePointer(IrValue value, out IrValue root, out long offset) {
-    root = value;
-    offset = 0;
-    while (true)
-      switch (root) {
-        case IrCast { Op: IrCastOp.BitCast } cast when cast.Type.IsPointer && cast.Value.Type.IsPointer:
-          root = cast.Value;
-          continue;
-        case IrGep gep:
-          if (!TryGepOffset(gep, out var displacement) || !TryAdd(offset, displacement, out offset))
-            return false;
-          root = gep.BasePtr;
-          continue;
-        default:
-          return root.Type.IsPointer;
-      }
+  private bool TryDecomposePointer(IrValue value, out IrValue root, out ValueRange offset) {
+    var budget = 128;
+    return TryDecomposePointer(value, out root, out offset, ref budget);
   }
 
-  private static bool TryGepOffset(IrGep gep, out long offset) {
-    offset = 0;
-    if (gep.ByteOffset is not IrConstantInt index)
+  private bool TryDecomposePointer(IrValue value, out IrValue root, out ValueRange offset,
+      ref int budget) {
+    root = value;
+    offset = ValueRange.Of(0);
+    // Bound the entire walk, not just its depth: shared phi/select graphs can branch repeatedly.
+    if (!value.Type.IsPointer || value.Type.AddressSpace != 0 || --budget < 0)
       return false;
-    if (gep.ElementType is null) {
-      offset = index.Value;
-      return true;
+
+    switch (value) {
+      case IrCast { Op: IrCastOp.BitCast } cast when cast.Value.Type.Equals(cast.Type):
+        return TryDecomposePointer(cast.Value, out root, out offset, ref budget);
+      case IrCast { Op: IrCastOp.IntToPtr, Value: IrCast { Op: IrCastOp.PtrToInt } bits }
+          when bits.Type.Equals(IrType.U64) && bits.Value.Type.Equals(value.Type):
+        // All supported ordinary pointer representations fit in 64 bits.
+        return TryDecomposePointer(bits.Value, out root, out offset, ref budget);
+      case IrGep gep:
+        if (!TryDecomposePointer(gep.BasePtr, out root, out var basis, ref budget)
+            || !TryGepRange(gep, out var displacement))
+          return false;
+        offset = basis.Add(displacement);
+        return IsBoundedOffset(offset);
+      case IrLoad load when TryFindPointerDefinition(load, out var definition):
+        return TryDecomposePointer(definition, out root, out offset, ref budget);
+      case IrSelect select:
+        return TryMergePointers([select.IfTrue, select.IfFalse], ref budget, out root, out offset);
+      case IrPhi phi:
+        return TryMergePointers(phi.Operands, ref budget, out root, out offset);
+      default:
+        return value is IrAlloca or IrGlobalVariable or IrArgument;
     }
-    if (IrAliasAnalysis.StorageBytes(gep.ElementType) is not { } elementBytes)
+  }
+
+  private bool TryMergePointers(IEnumerable<IrValue> incoming, ref int budget,
+      out IrValue root, out ValueRange offsets) {
+    root = null!;
+    offsets = ValueRange.Bottom;
+    foreach (var value in incoming) {
+      if (!TryDecomposePointer(value, out var candidate, out var range, ref budget)
+          || root is not null && !ReferenceEquals(root, candidate))
+        return false;
+      root = candidate;
+      offsets = offsets.Join(range);
+    }
+    return root is not null && IsBoundedOffset(offsets);
+  }
+
+  private static bool IsBoundedOffset(ValueRange range)
+    => !range.IsEmpty && range.Lo >= int.MinValue && range.Hi <= int.MaxValue;
+
+  private bool TryGepRange(IrGep gep, out ValueRange range) {
+    range = ValueRange.Top;
+    if (TryGepOffset(gep, out var constant)) {
+      range = ValueRange.Of(constant);
+      return IsBoundedOffset(range);
+    }
+    if (gep.ByteOffset is IrConstantInt || gep.Parent is not { Parent: { } function } block
+        || IrRangeAnalysis.Build(function) is not { } analysis)
+      return false;
+    if (GepStride(gep) is not { } bytes)
+      return false;
+    var index = analysis.RangeAt(gep.ByteOffset, block);
+    if (!IsUnambiguousIndex(gep.ByteOffset.Type, index))
+      return false;
+    range = index.Multiply(ValueRange.Of(bytes));
+    return IsBoundedOffset(range);
+  }
+
+  private static bool TryFindPointerDefinition(IrLoad load, out IrValue definition) {
+    definition = null!;
+    if (load.IsDeviceRead || load.Pointer is not IrAlloca { Count: 1 } cell
+        || !cell.Allocated.Equals(load.Type) || load.Parent?.Parent is not { } function
+        || function.HasErrorHandler || function.HasInlineAsm
+        || !ReferenceEquals(cell.Parent?.Parent, function))
+      return false;
+
+    // No hidden alias of the pointer cell may reach a store or an opaque call.
+    foreach (var user in cell.Users)
+      if (user is not IrLoad read || !ReferenceEquals(read.Pointer, cell)) {
+        if (user is not IrStore write || !ReferenceEquals(write.Pointer, cell)
+            || ReferenceEquals(write.Value, cell) || write.IsPackedMode13Write)
+          return false;
+      }
+
+    var memory = IrMemorySsa.Build(function);
+    if (memory.AccessFor(load) is null
+        || memory.GetClobberingAccess(load) is not IrMemoryDef { Instruction: IrStore store }
+        || !ReferenceEquals(store.Pointer, cell) || !store.Value.Type.Equals(load.Type))
+      return false;
+    definition = store.Value;
+    return true;
+  }
+
+  private bool TryGepOffset(IrGep gep, out long offset) {
+    offset = 0;
+    if (gep.ByteOffset is not IrConstantInt index
+        || !IsUnambiguousIndex(index.Type, ValueRange.Of(index.Value))
+        || GepStride(gep) is not { } elementBytes)
       return false;
     try {
       offset = checked(index.Value * elementBytes);
@@ -442,45 +609,78 @@ public static class ArgumentStructureReduction {
     }
   }
 
-  private static bool IsValidAggregateLocation(ConcreteLocation location, long requiredBytes) {
-    if (location.Offset < 0 || requiredBytes <= 0 || !TryAdd(location.Offset, requiredBytes, out var end))
+  // LLVM sign-extends GEP indices; the C writer uses the declared signedness.
+  // A value outside their common mathematical range cannot prove a portable displacement.
+  private static bool IsUnambiguousIndex(IrType type, ValueRange range) {
+    if (!type.IsInteger || type.Bits is < 1 or > 64 || range.IsEmpty)
       return false;
-    return location.Root switch {
-      IrAlloca alloca => alloca.Allocated.SameStorage(IrType.I8) && alloca.Count > 1 && end <= alloca.Count,
-      IrGlobalVariable global => global.Bytes is null && global.ValueType.SameStorage(IrType.I8)
-                                 && global.Count > 1 && end <= global.Count,
-      _ => false,
-    };
+    if (type.IsUnsigned && range.Lo < 0)
+      return false;
+    if (type.Bits == 64)
+      return true;
+    var limit = 1L << (type.Bits - 1);
+    return range.Lo >= -limit && range.Hi < limit;
   }
 
-  private static bool LocationsMayOverlap(IReadOnlyList<ConcreteLocation> writes, IrType writeType,
-      IReadOnlyList<ConcreteLocation> targets, IrType targetType) {
-    var writeBytes = IrAliasAnalysis.StorageBytes(writeType);
-    var targetBytes = IrAliasAnalysis.StorageBytes(targetType);
-    if (writeBytes is not { } w || targetBytes is not { } t)
-      return true;
+  private int? GepStride(IrGep gep) {
+    if (gep.ElementType is not { } type)
+      return 1;
+    // The packed storage width is not an ABI allocation stride for types such as x87 f80.
+    var size = StorageBytes(type);
+    return size is 1 or 2 or 4 or 8 or 16 or 32 or 64 ? size : null;
+  }
 
-    foreach (var write in writes)
+  private bool IsValidAggregateLocation(ConcreteLocation location, long requiredBytes) {
+    if (location.Offsets.Lo < 0 || requiredBytes <= 0
+        || !TryAdd(location.Offsets.Hi, requiredBytes, out var end))
+      return false;
+    return location.Root is IrAlloca { Count: > 1 } or IrGlobalVariable { Count: > 1 }
+           && StorageExtent(location.Root) is { } extent && end <= extent;
+  }
+
+  private long? StorageExtent(IrValue root) => root switch {
+    IrAlloca { Count: > 0 } alloca when StorageBytes(alloca.Allocated) is { } bytes
+      => (long)alloca.Count * bytes,
+    IrGlobalVariable { Bytes: null, Count: > 0 } global
+      when StorageBytes(global.ValueType) is { } bytes
+      => (long)global.Count * bytes,
+    _ => null,
+  };
+
+  private bool LocationsMayOverlap(IReadOnlyList<ConcreteLocation> writes, IrType writeType,
+      IReadOnlyList<ConcreteLocation> targets, IrType targetType)
+    => StorageBytes(writeType) is not { } w
+       || StorageBytes(targetType) is not { } t
+       || LocationsMayOverlap(writes, w, targets, t);
+
+  private bool LocationsMayOverlap(IReadOnlyList<ConcreteLocation> writes, long writeBytes,
+      IReadOnlyList<ConcreteLocation> targets, long targetBytes) {
+    foreach (var write in writes) {
+      if (write.Offsets.Lo < 0 || StorageExtent(write.Root) is not { } extent
+          || !TryAdd(write.Offsets.Hi, writeBytes, out var writeEnd) || writeEnd > extent)
+        return true;
       foreach (var target in targets) {
         if (!ReferenceEquals(write.Root, target.Root))
           continue;
-        if (!TryAdd(write.Offset, w, out var writeEnd) || !TryAdd(target.Offset, t, out var targetEnd))
+        if (!TryAdd(target.Offsets.Hi, targetBytes, out var targetEnd))
           return true;
-        if (write.Offset < targetEnd && target.Offset < writeEnd)
+        if (write.Offsets.Lo < targetEnd && target.Offsets.Lo < writeEnd)
           return true;
       }
+    }
     return false;
   }
 
-  private static bool TryOffsetLocations(IReadOnlyList<ConcreteLocation> source, long delta,
+  private static bool TryOffsetLocations(IReadOnlyList<ConcreteLocation> source, ValueRange delta,
       out List<ConcreteLocation> shifted) {
     shifted = new List<ConcreteLocation>(source.Count);
     foreach (var location in source) {
-      if (!TryAdd(location.Offset, delta, out var offset)) {
+      var offsets = location.Offsets.Add(delta);
+      if (!IsBoundedOffset(offsets)) {
         shifted = [];
         return false;
       }
-      shifted.Add(new(location.Root, offset));
+      shifted.Add(new(location.Root, offsets));
     }
     return true;
   }
@@ -495,10 +695,10 @@ public static class ArgumentStructureReduction {
     }
   }
 
-  private static int SizeOf(IrType type) => type.Kind switch {
-    IrTypeKind.Int or IrTypeKind.Float => Math.Max(1, (type.Bits + 7) / 8),
-    _ => 0,                                           // pointer width is target-dependent
-  };
+  private int? StorageBytes(IrType type)
+    => type.IsPointer ? this._pointerBytes : IrAliasAnalysis.StorageBytes(type);
+
+  private int SizeOf(IrType type) => StorageBytes(type) ?? 0;
 
   private static void Rewrite(FunctionPlan plan) {
     RewriteCalls(plan);
@@ -561,9 +761,16 @@ public static class ArgumentStructureReduction {
         foreach (var load in region.Loads)
           if (load.Parent is not null)
             load.EraseFromParent();
-        foreach (var address in region.Addresses)
-          if (address.Parent is not null && address.HasNoUsers)
+      }
+
+      var addresses = parameter.Regions.SelectMany(region => region.Addresses).Distinct().ToList();
+      for (var progress = true; progress;) {
+        progress = false;
+        foreach (var address in addresses)
+          if (address.Parent is not null && address.HasNoUsers) {
             address.EraseFromParent();
+            progress = true;
+          }
       }
 
       if (parameter.CopyIn is { Parent: not null } copy)

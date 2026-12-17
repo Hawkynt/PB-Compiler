@@ -246,6 +246,18 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
   public bool PreferIndirectCallPromotion(ulong targetCount, ulong totalCount)
     => IrDefaultCallCostModel.Instance.PreferIndirectCallPromotion(targetCount, totalCount);
 
+  /// <summary>Price O0280 scalar arguments in native integer-width slots rather than raw field count.</summary>
+  public bool PreferArgumentStructureReduction(IReadOnlyList<IrType> pieces) {
+    ArgumentNullException.ThrowIfNull(pieces);
+    var budget = this.Objective switch {
+      CostObjective.Size => 2,
+      CostObjective.Speed when this.Tier >= CpuTier.I80386 => 4,
+      _ => 3,
+    };
+    return pieces.Count > 0 && pieces.Sum(piece =>
+      Math.Max(1L, ((long)piece.Bits + this.MemoryScalarBits - 1) / this.MemoryScalarBits)) <= budget;
+  }
+
   /// <summary>
   /// O0338's target-specific break-even: <c>N * FDIV</c> versus one reciprocal <c>FDIV</c> plus
   /// <c>N * FMUL</c>. Only SPEED asks to trade numerical reproducibility/code shape for cycles; strict
@@ -265,6 +277,24 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
   public bool PreferExistingReciprocalUse(IrType type, int divisionCount)
     => this.Objective == CostObjective.Speed && divisionCount >= 1 && IsX87ArithmeticType(type)
        && this.X87MultiplyCycles < this.X87DivideCycles;
+
+  /// <summary>O0333: compare static data savings and the target's estimated indexed-load latency.</summary>
+  public bool PreferLookupTableFormula(int tableBytes, int loads, int operations, int multiplies, int casts) {
+    // Conservatively charge six bytes per IR operation/cast, without crediting the deleted load.
+    if (this.Objective == CostObjective.Size)
+      return 6L * ((long)loads * operations + casts) < tableBytes;
+    if (operations <= 1 && multiplies == 0)
+      return casts <= loads;
+    var aluCycles = this.Tier <= CpuTier.I80286 ? 4 : 1;
+    var loadCycles = this.Tier switch {
+      <= CpuTier.I80286 => 16,
+      <= CpuTier.Pentium => 5,
+      _ => 8,
+    };
+    var cycles = (long)(operations - multiplies) * aluCycles + (long)multiplies * this.Mul16Cycles;
+    return cycles * loads + (long)casts * aluCycles <= (long)loadCycles * loads
+      && 6L * ((long)loads * operations + casts) < tableBytes;
+  }
 
   private static bool IsX87ArithmeticType(IrType type)
     => type is { Kind: IrTypeKind.Float, Format: IrFloatFormat.Ieee, Bits: 32 or 64 or 80 };

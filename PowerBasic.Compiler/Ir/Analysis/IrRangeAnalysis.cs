@@ -269,6 +269,7 @@ public sealed class IrRangeAnalysis {
   /// <summary>One transfer step: what an instruction computes from what its operands are known to be.</summary>
   private ValueRange Evaluate(IrInstruction instruction) => instruction switch {
     IrPhi phi => this.EvaluatePhi(phi),
+    IrSelect select => this.Global(select.IfTrue).Join(this.Global(select.IfFalse)),
     IrLoad load when this._arrays?.StoredValue(load) is { } stored => this.Global(stored),
     IrLoad load when this._arrays is not null => this._arrays.ElementRange(load),
     IrCmp => new ValueRange(0, 1),
@@ -278,7 +279,7 @@ public sealed class IrRangeAnalysis {
       when this.StringResult(call, stringName) is { } result => result,
     IrCall { Callee: IrFunction { IsDeclaration: true, Name: var name } } when RuntimeResult(name) is { } bounded
       => bounded.Meet(ValueRange.OfType(instruction.Type)),
-    // an unknown load, a call, a select over unknowns: nothing beyond the type
+    // an unknown load or an unmodeled call: nothing beyond the type
     _ => ValueRange.OfType(instruction.Type),
   };
 

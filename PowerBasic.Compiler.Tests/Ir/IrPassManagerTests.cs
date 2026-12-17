@@ -197,7 +197,7 @@ public sealed class IrPassManagerTests {
     var functionPlan = manager.PassPlan.Where(pass => pass.Scope == IrPassScope.Function).ToArray();
     var expected = new[] {
       "integer-recovery", "storagenarrow", "mem2reg", "storagenarrow-ssa",
-      "structpack", "fieldreorder", "hotcold", "aos2soa", "transpose", "arrayfusion",
+      "lutelim-local", "structpack", "fieldreorder", "hotcold", "aos2soa", "transpose", "arrayfusion",
       "arraycontract", "prefixscan", "ptrcompress", "cachepad", "arraypad", "arrayalign",
       "looptemp-reuse", "overflow-version", "ownershipbatch", "unroll",
       "instcombine", "knownbits", "demandedbits", "sccp", "correlate", "bbversion", "ptrcheck",
@@ -223,6 +223,8 @@ public sealed class IrPassManagerTests {
     Assert.Multiple(() => {
       Assert.That(functionPlan.Single(pass => pass.Name == "mem2reg").Phase,
         Is.EqualTo(IrMiddleEndPhase.SsaPreparation));
+      Assert.That(functionPlan.Single(pass => pass.Name == "lutelim-local").Phase,
+        Is.EqualTo(IrMiddleEndPhase.DataLayout));
       Assert.That(functionPlan.Single(pass => pass.Name == "structpack").Phase,
         Is.EqualTo(IrMiddleEndPhase.DataLayout));
       Assert.That(functionPlan.Single(pass => pass.Name == "instcombine").Phase,

@@ -90,11 +90,12 @@ public sealed class IrBackendModule {
         or IrBackendTarget.X86_32 or IrBackendTarget.X64)
       IrMiddleEndPipeline.RunHostedModule(module, options.Optimize, options.OptimizeForSpeed,
         options.EnableFpLookupTables, options.RecoverIntegerArithmetic, options.PrepareParallelLoops,
-        portableRuntime: options.PortableRuntimeHeapBytes is not null);
+        portableRuntime: options.PortableRuntimeHeapBytes is not null,
+        pointerBits: options.Target switch { IrBackendTarget.X86_32 => 32, IrBackendTarget.X64 => 64, _ => null });
     else if (options.Target is IrBackendTarget.X86_16 or IrBackendTarget.Mos6502)
       IrMiddleEndPipeline.RunNativeModule(module, options.Optimize, options.OptimizeForSpeed,
         options.OptimizeForSize, minimumIntegerStorageBits: 16,
-        recoverIntegerArithmetic: options.RecoverIntegerArithmetic,
+        recoverIntegerArithmetic: options.RecoverIntegerArithmetic, pointerBits: 16,
         legalizeQwords: options.Target == IrBackendTarget.X86_16);
     else {
       declinedBecause = $"target '{options.Target}' has no emitter yet";
