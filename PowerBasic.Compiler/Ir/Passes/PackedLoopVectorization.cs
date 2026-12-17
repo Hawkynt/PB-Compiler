@@ -186,6 +186,9 @@ public static partial class PackedLoopVectorization {
   private static bool TryRewrite(IrModule module, IrBasicBlock header, int maximumBytes,
       TargetCost cost, IrAnalysisManager analyses, bool enableSwar) {
     var function = analyses.Function;
+    // O0272 already acted on this loop's profile; its retained scalar loop is the guard-failure path.
+    if (IrProfileMetadata.IsLoopTripProfileConsumed(header))
+      return false;
     // O0272: a measured trip distribution owns the elementwise and checked loops its matchers recognize.
     if (maximumBytes >= 8 && HasSamples(header)
         && (MatchChecked(function, header) is not null || MatchShape(function, header) is not null))
