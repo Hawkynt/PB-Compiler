@@ -68,6 +68,17 @@ public sealed class ConditionalBranchInversionTests {
   }
 
   [Test]
+  public void Run_GivenShorterReturningArm_WhenSpeedObjective_ThenO0369OutlinesItInstead() {
+    var function = Diamond(returns: true);
+    function.PrefersSpeedLayout = true;
+
+    MachineBranchCleanup.Run(function);
+
+    Assert.That(function.Blocks.Select(block => block.Label), Is.EqualTo(new[] { "entry", "first", "join", "second" }));
+    Assert.That(MachineBranchCleanup.Run(function), Is.Zero, "the SPEED placement is stable");
+  }
+
+  [Test]
   public void Run_GivenShorterConvergingArm_WhenOptimized_ThenMovesRatherThanDeletesClosingJump() {
     var function = Diamond();
     MachineBranchCleanup.Run(function);

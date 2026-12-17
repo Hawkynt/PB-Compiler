@@ -59,6 +59,9 @@ size estimate; it is not an encoded-byte measurement. For a converging
 diamond require a strictly smaller new first arm absent a profile preference.
 For a terminating second arm, allow an equal estimate too, because a jump is
 removed. A measured preference for the existing first arm takes precedence.
+Without a measured preference, a terminating second arm is placed this way only
+when the objective is not SPEED; under SPEED, [O0369](O0369-cold-return-path-outlining.md)
+owns an unprofiled early return and moves it to the function's end instead.
 Equal-size ordinary diamonds and ties without a strict benefit keep their
 layout. Repeated application must not oscillate.
 
@@ -80,6 +83,8 @@ short encoding.
   jumps to the join and the new second arm falls into it.
 - Given measured unequal arm counts, then the more frequently executed arm
   takes precedence over the size estimate.
+- Given an unprofiled shorter returning arm under a SPEED objective, then O0094
+  leaves it to O0369, which moves the return after the join.
 - Given shared or address-taken arm labels, opaque assembly, an unsupported
   control-flow shape or no improvement, then no inversion is made.
 - Given a BASIC program exercising both outcomes, optimized and faithful

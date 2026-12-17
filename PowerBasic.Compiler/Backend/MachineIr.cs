@@ -450,6 +450,9 @@ public sealed class X86MachineFunction(string name) {
   /// <summary>Static SSA edge estimates projected onto selected machine exits; empty means no usable evidence.</summary>
   internal IReadOnlyDictionary<(string Source, string Target), double>? LayoutEdgeProbabilities { get; set; }
 
+  /// <summary>Selected for a SPEED (not SIZE) objective; decides unprofiled early-return placement.</summary>
+  internal bool PrefersSpeedLayout { get; set; }
+
   /// <summary>The frame stack slots (allocas + register spills), as byte sizes; frame offsets are assigned at emission.</summary>
   public List<int> StackSlots { get; } = [];
 
@@ -521,6 +524,7 @@ public sealed class X86MachineFunction(string name) {
       HasOpaqueControlFlow = this.HasOpaqueControlFlow,
       TargetFamily = this.TargetFamily,
       LayoutEdgeProbabilities = this.LayoutEdgeProbabilities,
+      PrefersSpeedLayout = this.PrefersSpeedLayout,
       ZeroStartSlots = this.ZeroStartSlots is null ? null : [.. this.ZeroStartSlots],
     };
     copy.StackSlots.AddRange(this.StackSlots);
@@ -551,6 +555,7 @@ public sealed class X86MachineFunction(string name) {
     this.HasOpaqueControlFlow = other.HasOpaqueControlFlow;
     this.TargetFamily = other.TargetFamily;
     this.LayoutEdgeProbabilities = other.LayoutEdgeProbabilities;
+    this.PrefersSpeedLayout = other.PrefersSpeedLayout;
     this.ZeroStartSlots = other.ZeroStartSlots is null ? null : [.. other.ZeroStartSlots];
     this.StackSlots.Clear();
     this.StackSlots.AddRange(other.StackSlots);

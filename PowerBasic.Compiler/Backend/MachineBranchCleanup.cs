@@ -41,7 +41,7 @@ public static class MachineBranchCleanup {
       var hot = function.Blocks[index + 2];
       if (guard.Successors.Count != 2 || !guard.Successors.Contains(cold.Label)
           || !guard.Successors.Contains(hot.Label) || !IsReturnBlock(cold)
-          || !IsColderReturn(cold, hot)
+          || !IsColderReturn(function, cold, hot)
           || function.Blocks.Count(block => block.Successors.Contains(cold.Label)) != 1
           || NamedOutsideBranches(function, cold.Label))
         continue;
@@ -60,13 +60,21 @@ public static class MachineBranchCleanup {
     => block.Successors.Count == 0 && block.Instructions.LastOrDefault()?.Opcode == MOpcode.Ret
        && !block.Instructions.Take(block.Instructions.Count - 1).Any(instruction => instruction.IsTerminator);
 
-  private static bool IsColderReturn(MBlock cold, MBlock hot) {
+  private static bool IsColderReturn(X86MachineFunction function, MBlock cold, MBlock hot) {
     if (cold.ExecutionCount is { } coldCount && hot.ExecutionCount is { } hotCount)
       return coldCount < hotCount;
     if (cold.ExecutionCount.HasValue || hot.ExecutionCount.HasValue)
       return false;
-    return !IsReturnBlock(hot) || cold.Instructions.Count < hot.Instructions.Count;
+    return OutlinesUnprofiledReturns(function)
+      && (!IsReturnBlock(hot) || cold.Instructions.Count < hot.Instructions.Count);
   }
+
+  /// <summary>
+  /// O0094 and O0369 disagree only about an unprofiled short returning arm. SIZE keeps O0094's
+  /// static placement beside its branch, which drops the closing jump; SPEED lets O0369 treat the
+  /// early return as cold and move it to the function's end. Measured counts decide both the same way.
+  /// </summary>
+  private static bool OutlinesUnprofiledReturns(X86MachineFunction function) => function.PrefersSpeedLayout;
 
   private static bool TryMakeColdBranch(MBlock guard, string cold, string hot) {
     var body = guard.Instructions;
@@ -180,7 +188,7 @@ public static class MachineBranchCleanup {
       return false;
     var secondSize = second.Instructions.Count - (secondJumps ? 1 : 0);
     if (second.Instructions.Take(secondSize - (secondReturns ? 1 : 0)).Any(i => i.IsTerminator)
-        || !PreferSecondArm(first, second, secondSize, secondReturns))
+        || !PreferSecondArm(function, first, second, secondSize, secondReturns))
       return false;
 
     // The local counts describe the two edges only when the arms are private to this condition.
@@ -210,10 +218,13 @@ public static class MachineBranchCleanup {
     => block.Successors.Contains(label) || block.Instructions.Any(i => (i.Opcode is MOpcode.Jmp or MOpcode.Jcc)
        && i.Operands is [MOperand.LabelRef reference] && reference.Name == label);
 
-  private static bool PreferSecondArm(MBlock first, MBlock second, int secondSize, bool secondReturns) {
+  private static bool PreferSecondArm(X86MachineFunction function, MBlock first, MBlock second,
+      int secondSize, bool secondReturns) {
     if (first.ExecutionCount is { } firstCount && second.ExecutionCount is { } secondCount
         && firstCount != secondCount)
       return secondCount > firstCount;
+    if (secondReturns && OutlinesUnprofiledReturns(function))
+      return false;
     var firstSize = first.Instructions.Count - 1;
     return secondSize < firstSize || (secondReturns && secondSize == firstSize);
   }

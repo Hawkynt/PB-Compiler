@@ -46,9 +46,11 @@ END SUB
   incomplete branch/return metadata). Never introduce a fall-through from the
   previous end of the function.
 - **Should:** use measured machine-block execution counts when both successors
-  have them; outline only the less-executed return arm. With neither count,
-  assume the early return is cold if the continuation is not itself a return,
-  or if the early return has a strictly shorter machine instruction sequence.
+  have them; outline only the less-executed return arm. With neither count and
+  a SPEED objective, assume the early return is cold if the continuation is not
+  itself a return, or if the early return has a strictly shorter machine
+  instruction sequence. Under any other objective an unprofiled return stays
+  where [O0094](O0094-branch-inversion.md)'s size rule places it, beside its branch.
   Partial counts and equal-sized unprofiled return arms do not justify a move.
 - **Could:** use a future general fragment layout pass to outline larger
   multi-block cold regions.

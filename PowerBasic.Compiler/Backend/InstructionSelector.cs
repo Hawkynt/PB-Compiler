@@ -374,6 +374,7 @@ public sealed partial class InstructionSelector {
       MachineBlockPlacement.Run(fn, this._function, mblocks);
     if (this._target.Optimize)
       this._function.LayoutEdgeProbabilities = ProjectLayoutProbabilities(fn, mblocks);
+    this._function.PrefersSpeedLayout = this._target is { Optimize: true, OptimizeSpeed: true, OptimizeSize: false };
     if (this._target is { Optimize: true, OptimizeSpeed: true })
       MachineLoopRotation.Run(this._function);
     // the encoding-level idioms, which only exist once every IR instruction has been given its own

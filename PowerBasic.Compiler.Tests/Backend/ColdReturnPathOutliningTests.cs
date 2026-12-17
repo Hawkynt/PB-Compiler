@@ -137,6 +137,16 @@ public sealed class ColdReturnPathOutliningTests {
   }
 
   [Test]
+  public void Guard_GivenUnprofiledExitWithoutSpeedObjective_WhenOptimized_ThenO0094PlacementStays() {
+    var (function, guard, cold, hot) = GuardedReturn(false);
+    function.PrefersSpeedLayout = false;
+
+    Optimize(function);
+
+    Assert.That(function.Blocks, Is.EqualTo(new[] { guard, cold, hot }));
+  }
+
+  [Test]
   public void Guard_GivenBothExitPaths_WhenExecuted_ThenOutputMatchesUnoptimizedCode() {
     const string source = """
       SUB Work(BYVAL n%) NOINLINE
@@ -170,7 +180,8 @@ public sealed class ColdReturnPathOutliningTests {
 
   private static (X86MachineFunction Function, MBlock Guard, MBlock Cold, MBlock Hot) GuardedReturn(
       bool explicitJump) {
-    var function = new X86MachineFunction("work");
+    // Unprofiled early returns are O0369's to move only under a SPEED objective.
+    var function = new X86MachineFunction("work") { PrefersSpeedLayout = true };
     var guard = new MBlock("guard");
     var cold = new MBlock("cold");
     var hot = new MBlock("hot");
