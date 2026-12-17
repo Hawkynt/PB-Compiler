@@ -31,6 +31,28 @@ public sealed class CacheLinePlacementTests {
   }
 
   [Test]
+  public void Assemble_GivenEntryPaddingBeforeAlignedCode_ThenTheLaterAlignmentStillHolds() {
+    var asm = new Assembler { CacheLineBoundary = 16 };
+    asm.Db(new byte[13]);
+    var entry = asm.MarkLabel("entry");
+    asm.Db(new byte[4]);
+    asm.TrackCacheLineEntry(entry, asm.MarkLabel("end"));
+    asm.Db(new byte[5]);
+    asm.AlignCode(16);
+    var loop = asm.MarkLabel("loop");
+    asm.Db(0xC3);
+
+    var image = asm.ToArray();
+
+    Assert.Multiple(() => {
+      Assert.That(entry.Position, Is.EqualTo(16));
+      Assert.That(loop.Position, Is.EqualTo(32));
+      Assert.That(image.Length, Is.EqualTo(33));
+      Assert.That(asm.CacheLinePaddingBytes, Is.EqualTo(3));
+    });
+  }
+
+  [Test]
   public void Assemble_GivenRelaxedBranch_ThenUsesFinalOffsetAndRemapsAbsoluteReference() {
     var asm = new Assembler { CacheLineBoundary = 16, EnableJumpRelaxation = true };
     var entry = asm.Lbl("entry");

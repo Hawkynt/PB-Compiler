@@ -24,6 +24,16 @@ public sealed partial class Assembler {
     }
   }
 
+  /// <summary>Keeps every recorded pad describing its bytes after <paramref name="length"/> bytes were inserted at <paramref name="start"/>.</summary>
+  private void ShiftCodeAlignments(int start, int length) {
+    if (this._codeAlignments is not { } pads)
+      return;
+
+    for (var i = 0; i < pads.Count; ++i)
+      if (pads[i].Start >= start)
+        pads[i] = pads[i] with { Start = pads[i].Start + length };
+  }
+
   private void TrimCodeAlignments(int position) {
     if (this._codeAlignments is not { } pads)
       return;

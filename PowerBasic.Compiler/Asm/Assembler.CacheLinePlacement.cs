@@ -51,6 +51,7 @@ public sealed partial class Assembler {
       for (var i = 0; i < this._segmentRelocations.Count; ++i)
         if (this._segmentRelocations[i] >= offset)
           this._segmentRelocations[i] += remaining;
+      this.ShiftCodeAlignments(offset, remaining);
       this.CacheLinePaddingBytes += remaining;
       this.CodeAlignmentPaddingBytes += remaining;
     }
