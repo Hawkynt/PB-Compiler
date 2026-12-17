@@ -2,7 +2,6 @@
 ' Keep this fixture in the PB 3.5 grammar for the genuine compiler oracle.
 DIM a%(0 TO 64, 0 TO 66)
 DIM b%(0 TO 66, 0 TO 64)
-DIM i%, j%, bad%
 OPEN "RESULT.TXT" FOR OUTPUT AS #1
 FOR i% = 0 TO 64
   FOR j% = 0 TO 66
