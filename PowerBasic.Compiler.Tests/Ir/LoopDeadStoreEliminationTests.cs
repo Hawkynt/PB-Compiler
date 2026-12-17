@@ -61,6 +61,7 @@ public sealed class LoopDeadStoreEliminationTests {
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void GivenPortableLoop_WhenBothOptimizerModesExecute_ThenOutputIsByteIdentical(Dialect dialect) {
     const string source = """
       10 DIM A%(10)

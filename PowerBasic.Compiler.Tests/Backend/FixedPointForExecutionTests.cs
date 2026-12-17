@@ -27,6 +27,7 @@ public sealed class FixedPointForExecutionTests {
   private static readonly Dialect[] _dialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_dialects))]
+  [Category("Slow")]
   public void Execute_GivenBinaryGridLoops_ThenBothOptimizerModesPreserveOutput(Dialect dialect) {
     string Run(bool optimize, bool speed) {
       var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(_SOURCE, "T.BAS", dialect),

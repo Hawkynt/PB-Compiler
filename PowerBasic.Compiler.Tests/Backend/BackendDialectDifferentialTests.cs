@@ -160,6 +160,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenIntegerReductions_ThenBothOptimizerModesAgree(Dialect dialect) {
     var faithful = ExecuteReductions(dialect, false);
     var optimized = ExecuteReductions(dialect, true);
@@ -181,6 +182,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenSignedIntegerStr_WhenCompiledInEitherMode_ThenTheBytesAgree(Dialect dialect) {
     const string source = """
       10 OPEN "N.TXT" FOR OUTPUT AS #1
@@ -399,6 +401,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenDistributableArrays_ThenBothOptimizerModesPrintIdenticalOutput(Dialect dialect) {
     string RunMode(bool optimize) {
       var model = Binder.Bind(
@@ -419,6 +422,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenPortableLinearSearch_ThenBothModesAgreeWithTheOracle(Dialect dialect) {
     // The explicit assignments exercise runtime-initialized arrays as well as the search's
     // observable contract. The IR fixtures separately require actual constant-table recognition.
@@ -931,6 +935,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenAnIntegerReduction_WhenOptimizerModesDiffer_ThenOutputIsByteIdentical(Dialect dialect) {
     var plain = RunReduction(dialect, _reductionProgram, optimize: false);
     var optimized = RunReduction(dialect, _reductionProgram, optimize: true);
@@ -976,6 +981,7 @@ public sealed class BackendDialectDifferentialTests {
     """;
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenRuntimeAffineLoop_ThenBothModesPrintIdenticalValues(Dialect dialect) {
     var faithful = new CodeGenerator(Bind(dialect, _affineProgram)) { Optimize = false };
     var optimized = new CodeGenerator(Bind(dialect, _affineProgram)) { Optimize = true };
@@ -996,6 +1002,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenMixedPrecisionExpression_ThenBothOptimizerModesPrintTheSameBytes(Dialect dialect) {
     const string source = """
       10 FOR I% = -2 TO 2
@@ -1046,6 +1053,7 @@ public sealed class BackendDialectDifferentialTests {
     """;
 
   [TestCaseSource(nameof(_longDialects))]
+  [Category("Slow")]
   public void Run_GivenWideArrayElements_ThenSpeedAndGenericProductsAgree(Dialect dialect) {
     string Execute(bool optimize, bool speed) {
       var model = Binder.Bind(
@@ -1072,6 +1080,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenStringAliasesAcrossBranches_ThenBothOptimizerModesPreserveValueSemantics(Dialect dialect) {
     const string program = """
       10 FOR I% = 1 TO 2
@@ -1107,6 +1116,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenReadsAndWritesAcrossCalls_ThenBothOptimizerModesAgree(Dialect dialect) {
     // BASICA/GW-BASIC have GOSUB instead of procedure definitions. Exercise their call-shaped
     // control-flow boundary without introducing syntax their language does not support.
@@ -1167,6 +1177,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenDistinctArrayStorage_WhenOptimizedOrFaithful_ThenOutputIsIdentical(Dialect dialect) {
     const string source = """
       10 DIM A%(3), B%(3)
@@ -1196,6 +1207,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenAffineInductionVariables_ThenBothOptimizerModesPrintIdenticalOutput(Dialect dialect) {
     const string source = """
       10 J% = 7
@@ -1227,6 +1239,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenBranchThroughPhi_ThenBothOptimizerModesPrintTheSameBytes(Dialect dialect) {
     const string source = """
       10 FOR I% = 0 TO 2
@@ -1280,6 +1293,7 @@ public sealed class BackendDialectDifferentialTests {
     """;
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenReassociatedIntegerChains_ThenBothOptimizerModesPrintIdenticalBytes(Dialect dialect) {
     string Run(bool optimize) {
       var model = Binder.Bind(
@@ -1302,6 +1316,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenRuntimeTripCounts_ThenSpeedAndFaithfulOutputMatch(Dialect dialect) {
     const string source = """
       10 DATA 0,1,3,4,7,8,9,13
@@ -1334,6 +1349,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenVersionableGuards_ThenBothOptimizerModesPrintTheSameBytes(Dialect dialect) {
     const string source = """
       10 FOR X% = 127 TO 257 STEP 65
@@ -1370,6 +1386,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenPortableStridedArrayLoops_ThenBothOptimizationModesAgreeWithTheExpectedSum(Dialect dialect) {
     const string source = """
       10 DIM A%(6)
@@ -1400,6 +1417,7 @@ public sealed class BackendDialectDifferentialTests {
 
   // The common BASIC surface keeps this regression independent of dialect-specific declarations.
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenSmallDomainArrays_WhenOptimized_ThenEveryElementRetainsItsValue(Dialect dialect) {
     const string source = """
       10 DIM A%(255), B%(255)
@@ -1445,6 +1463,7 @@ public sealed class BackendDialectDifferentialTests {
     """;
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenRepeatedBoundedFunctionCalls_ThenBothOptimizerModesPreserveOutput(Dialect dialect) {
     var faithful = RunLookupProgram(dialect, optimize: false);
     var optimized = RunLookupProgram(dialect, optimize: true);
@@ -1472,6 +1491,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenExactlyRepresentableFloatReductions_ThenBothOptimizerModesAgree(Dialect dialect) {
     const string source = """
       10 N% = 9
@@ -1503,6 +1523,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenPortableTranspose_ThenBothOptimizerModesPreserveEveryElement(Dialect dialect)
     => CheckTranspose(dialect, "");
 
@@ -1557,6 +1578,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenAlgorithmicIdioms_WhenSpeedOptimized_ThenOutputMatchesPlainBuild(Dialect dialect) {
     var plain = new CodeGenerator(Bind(dialect, _idiomProgram)) { Optimize = false };
     var optimized = new CodeGenerator(Bind(dialect, _idiomProgram)) { Optimize = true, OptimizeSpeed = true };

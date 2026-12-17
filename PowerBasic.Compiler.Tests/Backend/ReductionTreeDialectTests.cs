@@ -27,6 +27,7 @@ public sealed class ReductionTreeDialectTests {
     """;
 
   [TestCaseSource(nameof(_dialects))]
+  [Category("Slow")]
   public void Run_GivenPortableReduction_WhenOptimizerToggles_ThenOutputIsByteIdentical(Dialect dialect) {
     var baseline = Run(dialect, _SOURCE, false);
     var optimized = Run(dialect, _SOURCE, true);

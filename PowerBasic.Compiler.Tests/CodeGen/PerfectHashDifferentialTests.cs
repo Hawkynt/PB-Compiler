@@ -46,6 +46,7 @@ public sealed class PerfectHashDifferentialTests {
     """;
 
   [TestCaseSource(nameof(_dialects))]
+  [Category("Slow")]
   public void Run_GivenStaticKeywords_ThenMembersAndCollidingMissesAgreeWithFaithfulBuild(Dialect dialect) {
     var faithful = Execute(dialect, false, _SOURCE);
     var optimized = Execute(dialect, true, _SOURCE);
@@ -57,6 +58,7 @@ public sealed class PerfectHashDifferentialTests {
   }
 
   [TestCaseSource(nameof(_dialects))]
+  [Category("Slow")]
   public void Run_GivenVariableLengthKeywords_ThenShortCollidingMissesRetainOriginalBehavior(Dialect dialect) {
     var faithful = Execute(dialect, false, _SHORT_SOURCE);
     var optimized = Execute(dialect, true, _SHORT_SOURCE);

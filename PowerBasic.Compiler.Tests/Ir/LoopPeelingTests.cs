@@ -156,6 +156,7 @@ public sealed class LoopPeelingTests {
   }
 
   [TestCaseSource(nameof(DialectModes))]
+  [Category("Slow")]
   public void Program_GivenAnyDialectAndOptimizerMode_ThenOutputAndFinalCounterAgree(Dialect dialect, bool optimize) {
     var output = Run(_PORTABLE_PROGRAM, dialect, optimize);
     Assert.That(output, Is.EqualTo(Run(_PORTABLE_PROGRAM, dialect, false)));

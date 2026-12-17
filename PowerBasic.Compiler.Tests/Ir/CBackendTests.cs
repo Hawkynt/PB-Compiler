@@ -723,6 +723,7 @@ public sealed class CBackendTests {
   private static readonly Dialect[] _scanDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_scanDialects))]
+  [Category("Slow")]
   public void Emit_GivenPortablePrefixScan_ThenEveryDialectAndOptimizerModeMatchesSerialOutput(Dialect dialect) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
     const int trips = 1025;
