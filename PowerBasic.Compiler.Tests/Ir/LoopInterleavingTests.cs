@@ -41,7 +41,8 @@ public sealed class LoopInterleavingTests {
 
   private static IrInstruction[] Copies(IrFunction fn) => fn.Blocks
     .Where(b => b.Label.StartsWith("unroll", StringComparison.Ordinal)
-      && b.Label.EndsWith(".body", StringComparison.Ordinal))
+      && b.Label.EndsWith(".body", StringComparison.Ordinal)
+      && !b.Label.Contains(".scalar.", StringComparison.Ordinal))   // the runtime remainder loop
     .SelectMany(b => b.Instructions).ToArray();
 
   [TestCase(false)]
