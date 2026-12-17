@@ -158,6 +158,11 @@ public sealed partial class CodeGenerator {
     => generated.ClonedFrom
        ?? ContextSensitiveCloning.SourceOfGeneratedClone(module, generated)?.Name;
 
+  /// <summary>Whether whole-program DCE removed the source procedure with this IR name.</summary>
+  private bool IsEliminatedDefinition(string name)
+    => this._eliminatedProcedures.Any(procedure =>
+      Ir.IrLowering.IrNameOf(procedure).Equals(name, StringComparison.OrdinalIgnoreCase));
+
   /// <summary>Whether a name belongs to a generated definition the backend will actually emit.</summary>
   private bool IsBackendGeneratedDefinition(string name)
     => this._backendGenerated?.ContainsKey(name) == true;
@@ -179,8 +184,10 @@ public sealed partial class CodeGenerator {
       again = false;
       foreach (var generated in this._backendGenerated.Values.ToList()) {
         string? stranded;
+        // A source that whole-program DCE removed shares nothing with its clones any more: every call
+        // to it was specialized away, so there is no second native definition to split storage with.
         if (CloneSourceName(module, generated.Ir) is { } cloneSource)
-          stranded = this.BackendNameIsRouted(cloneSource) ? null : cloneSource;
+          stranded = this.BackendNameIsRouted(cloneSource) || this.IsEliminatedDefinition(cloneSource) ? null : cloneSource;
         else
           stranded = ContextSensitiveCloning.IsGeneratedClone(generated.Ir) ? "its source definition" : null;
         stranded ??= CalleeNames(generated.Ir).FirstOrDefault(name => !this.BackendNameIsRouted(name));

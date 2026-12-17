@@ -126,6 +126,7 @@ public sealed class AlgorithmicIdiomReplacementTests {
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Execute_GivenPortableComputationLoop_ThenBothOptimizerModesAgree(Dialect dialect) {
     const string source = """
       10 T% = 0

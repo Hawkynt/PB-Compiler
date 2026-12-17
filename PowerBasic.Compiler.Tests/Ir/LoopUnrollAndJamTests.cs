@@ -98,6 +98,7 @@ public sealed class LoopUnrollAndJamTests {
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Execute_GivenOddRectangularNest_ThenBothOptimizerModesPrintTheSameBytes(Dialect dialect) {
     const string source = """
       10 DIM A%(7, 7), B%(7)

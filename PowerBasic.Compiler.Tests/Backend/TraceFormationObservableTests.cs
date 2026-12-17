@@ -23,6 +23,7 @@ public sealed class TraceFormationObservableTests {
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Loop_GivenBothArmsAndASharedMask_ThenAllObjectivesPrintIdentically(Dialect dialect) {
     var faithful = Observe(dialect, optimize: false, speed: false);
     var balanced = Observe(dialect, optimize: true, speed: false);

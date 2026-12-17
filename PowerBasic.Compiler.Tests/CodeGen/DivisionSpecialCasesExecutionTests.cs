@@ -29,6 +29,7 @@ public sealed class DivisionSpecialCasesExecutionTests {
     """;
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void GivenPortableIntegerDivision_WhenCompiledInBothModes_ThenOutputIsUnchanged(Dialect dialect) {
     var faithful = Run(dialect, optimize: false);
     var optimized = Run(dialect, optimize: true);
