@@ -257,7 +257,8 @@ public static partial class PackedLoopVectorization {
       return RewriteRuntime(module, function, header, loop, tail);
     if (loop.RuntimeLimit is null && loop.C.Segment is null && HasWidthVariants(loop)) {
       // O0147: an exact trip selects the cheapest legal width, not necessarily the widest.
-      var width = cost.ChoosePackedIntegerWidth((int)loop.Trip, maximumBytes, checkedLoop: false);
+      var width = cost.ChoosePackedIntegerWidth((int)loop.Trip, maximumBytes, checkedLoop: false,
+        overlapTail: maximumBytes < 64 && CanOverlapTail(loop));
       if (width == 0)
         return false;
       var kernelName = KernelAtWidth(loop.Kernel, width, maximumBytes);

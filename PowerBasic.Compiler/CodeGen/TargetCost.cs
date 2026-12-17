@@ -637,8 +637,10 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
 
   /// <summary>O0147: cheapest legal packed INTEGER width in bytes, or zero to keep the scalar loop.
   /// Prices whole vectors, scalar remainder, transition/setup and vector register footprint in relative units.
-  /// The current packed kernels have a fixed small register working set; no spill estimate is needed.</summary>
-  public int ChoosePackedIntegerWidth(int tripCount, int maximumBytes, bool checkedLoop) {
+  /// The current packed kernels have a fixed small register working set; no spill estimate is needed.
+  /// The full-width kernel finishes an unchecked remainder in one masked vector on AVX-512BW (O0254), and
+  /// in one overlapping vector when <paramref name="overlapTail"/> says the storage allows it (O0255).</summary>
+  public int ChoosePackedIntegerWidth(int tripCount, int maximumBytes, bool checkedLoop, bool overlapTail = false) {
     if (this.Objective != CostObjective.Speed || maximumBytes is not (8 or 16 or 32 or 64)
         || tripCount < (checkedLoop ? 32 : 8))
       return 0;
@@ -657,7 +659,15 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
         32 => (5, 8),
         _ => (10, 10),
       };
-      var cost = setup + (long)vectors * vectorCost + (tripCount % lanes) * 5L;
+      var remainder = tripCount % lanes;
+      var tail = remainder * 5L;
+      if (remainder != 0 && !checkedLoop && width == maximumBytes) {
+        if (width == 64)
+          tail = 5;            // one masked vector, priced like a single scalar element
+        else if (overlapTail)
+          tail = vectorCost;   // one more, overlapping full vector
+      }
+      var cost = setup + (long)vectors * vectorCost + tail;
       if (cost >= bestCost)
         continue;
       bestCost = cost;
