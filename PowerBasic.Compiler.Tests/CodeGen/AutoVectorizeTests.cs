@@ -538,7 +538,7 @@ public sealed class AutoVectorizeTests {
   [TestCase(8, 16)]
   [TestCase(16, 32)]
   public void Compile_GivenMediumTripProfileOnAvx512_ThenEmitsOnlyTheSelectedNarrowerKernel(int trips, int width) {
-    var source = Loop("$CPU 80586 AVX512\n$OPTIMIZE SPEED", n: 103);
+    var source = Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED", n: 103);
     var (image, generator) = Compile(source, MiddleLoopProfile(source, trips));
     AssertPackedCall(generator, $"rt_packed16_add_w{width}");
 
