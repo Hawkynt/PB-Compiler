@@ -36,7 +36,8 @@ public sealed partial class DosRuntime {
   internal static IEnumerable<(string Label, PackedKernelKind Kind)> WiderPackedKernels() {
     foreach (var (label, packed, _) in _packedKernels) {
       yield return (label + "_scalar", PackedKernelKind.Broadcast);
-      if (packed is 0xFD or 0xDB or 0xEB or 0xEF)
+      // O0145's rt_packed16_sum owns the wrapping word sum
+      if (packed is 0xDB or 0xEB or 0xEF)
         yield return (label + "_reduce", PackedKernelKind.Reduction);
     }
     foreach (var (suffix, _, _, _, _, _) in _widePackedKernels) {
@@ -96,7 +97,7 @@ public sealed partial class DosRuntime {
     foreach (var (label, packed, _) in _packedKernels) {
       EmitWidePackedKernel(asm, label + "_scalar" + suffix, packed, a => EmitWordScalar(a, packed), width,
         broadcast: true);
-      if (packed is 0xFD or 0xDB or 0xEB or 0xEF)
+      if (packed is 0xDB or 0xEB or 0xEF)
         EmitPackedReduction(asm, label + "_reduce" + suffix, packed, width);
     }
     foreach (var (name, byteOpcode, dwordOpcode, byteOp, lowOp, highOp) in _widePackedKernels) {

@@ -55,7 +55,7 @@ complete vectors and then the remaining elements in scalar order.
 |---|---|---|
 | `c(i) = a(i) OP b(i)` | 8, 16, 32 bits | Add, subtract, AND, OR, XOR; multiply at 16 bits |
 | `c(i) = a(i) OP k` | 16 bits | Same word operations, invariant right operand |
-| `s = s OP a(i)` | 16 bits | Add, AND, OR, XOR |
+| `s = s OP a(i)` | 16 bits | AND, OR, XOR; the wrapping sum is [O0145](O0145-vector-reduction.md)'s `rt_packed16_sum` |
 | `c(i) = min/max(a(i), b(i))` | Signed 16 bits | Compare/select of the two operands |
 | Runtime-bound elementwise loop | Supported elementwise shapes | Same operations, with scalar fallback |
 

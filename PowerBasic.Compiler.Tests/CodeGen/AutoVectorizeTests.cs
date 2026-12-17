@@ -381,7 +381,9 @@ public sealed class AutoVectorizeTests {
   [TestCase("OR")]
   [TestCase("XOR")]
   public void Execute_GivenWordReductionWithSeedAndTail_ThenMatchesScalar(string op) {
-    var vectorized = CompileCalling(Reduction("$CPU 80586 MMX\n$OPTIMIZE SPEED", op), "rt_packed16_" + Suffix(op) + "_reduce");
+    // O0145 owns the wrapping word sum
+    var vectorized = CompileCalling(Reduction("$CPU 80586 MMX\n$OPTIMIZE SPEED", op),
+      op == "+" ? "rt_packed16_sum" : "rt_packed16_" + Suffix(op) + "_reduce");
     var scalar = Compile(Reduction("$CPU 80586 MMX\n$OPTIMIZE OFF", op));
     Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0));
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),

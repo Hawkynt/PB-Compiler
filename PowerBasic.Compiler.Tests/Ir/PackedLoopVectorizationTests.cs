@@ -59,7 +59,7 @@ public sealed class PackedLoopVectorizationTests {
   [TestCase(16, "binary", "rt_packed16_add")]
   [TestCase(32, "binary", "rt_packed32_add")]
   [TestCase(16, "scalar", "rt_packed16_add_scalar")]
-  [TestCase(16, "reduce", "rt_packed16_add_reduce")]
+  [TestCase(16, "reduce", "rt_packed16_sum")] // O0145 owns the wrapping word sum
   [TestCase(16, "max", "rt_packed16_max")]
   public void Run_GivenLegalLoop_ThenCallsExactKernel(int bits, string shape, string kernel) {
     var lane = bits == 8 ? IrType.I8 : bits == 16 ? IrType.I16 : IrType.I32;

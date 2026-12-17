@@ -1459,8 +1459,9 @@ public static partial class PackedLoopVectorization {
     string Kernel, Element Source);
 
   /// <summary>
-  /// O0074: <c>s = s OP a(i)</c> over words for an associative, lane-wise OP (+ AND OR XOR), with a
+  /// O0074: <c>s = s OP a(i)</c> over words for an associative, lane-wise OP (AND OR XOR), with a
   /// constant trip. The kernel answers the folded accumulator; the counter leaves at its final value.
+  /// The wrapping word sum is O0145's (<c>rt_packed16_sum</c>), which runs first.
   /// </summary>
   private static WordReduction? MatchWordReduction(IrFunction function, IrBasicBlock header) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
@@ -1491,7 +1492,7 @@ public static partial class PackedLoopVectorization {
         || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(next.Parent, body)
         || accumulator.IncomingFrom(preheader) is not { } seed
         || accumulator.IncomingFrom(body) is not IrBinary operation || !ReferenceEquals(operation.Parent, body)
-        || operation.Op is not (IrBinaryOp.Add or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor))
+        || operation.Op is not (IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor))
       return null;
     var last = compare.Pred == IrCmpPred.Sle ? limit : limit - 1;
     var trip = last - start + 1;
