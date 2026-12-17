@@ -1,6 +1,5 @@
 ' O0154: packed search must agree with the byte-at-a-time oracle.
 OPEN "RESULT.TXT" FOR OUTPUT AS #1
-DIM h$, n$, p%, i%
 FOR i% = 1 TO 8
   READ h$, n$, p%
   PRINT #1, INSTR(p%, h$, n$); INSTR(p%, h$, "x")
