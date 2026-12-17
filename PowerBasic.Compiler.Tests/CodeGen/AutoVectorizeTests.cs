@@ -271,7 +271,7 @@ public sealed class AutoVectorizeTests {
   [TestCase("MMX", "+", new byte[] { 0x0F, 0xFE })]
   [TestCase("SSE2", "+", new byte[] { 0x66, 0x0F, 0xFE })]
   [TestCase("AVX2", "-", new byte[] { 0xC5, 0xFD, 0xFA })]
-  [TestCase("AVX512", "-", new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFA })]
+  [TestCase("AVX512BW", "-", new byte[] { 0x62, 0xF1, 0x7D, 0x48, 0xFA })]
   public void Compile_GivenLongArrayLoop_ThenEmitsDwordLanes(string cpu, string op, byte[] opcode) {
     var image = CompileCalling(LongLoop("$CPU 80586 " + cpu + "\n$OPTIMIZE SPEED", op), "rt_packed32_" + Suffix(op));
     Assert.That(Count(image, opcode), Is.GreaterThan(0));
