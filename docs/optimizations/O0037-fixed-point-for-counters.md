@@ -122,3 +122,7 @@ first failing value, matching the genuine `FOR`'s increment-then-test semantics.
 Only the loop counter is handled. Turning general float chains that carry a
 provable constant scale into scaled-LONG arithmetic is
 [O0075](O0075-silent-fixed-point.md).
+
+The differential battery has no BASICA or GW-BASIC copy of `O0037.BAS`: under the
+genuine interpreters the program never reaches `SYSTEM` and leaves `RESULT.TXT` empty
+(train CI run 50170738971), so those oracles cannot compare it.
