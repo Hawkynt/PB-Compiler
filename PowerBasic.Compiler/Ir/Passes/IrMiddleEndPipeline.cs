@@ -126,7 +126,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("ivsimplify", InductionVariableSimplification.Run)
     .AddAnalyzed("phicong", (fn, _) => Conservative(() => PhiCongruence.Run(fn)))
     .AddAnalyzedWhen(optimizeForSpeed && !optimizeForSize && traceDuplicationBudget > 0, "trace",
-      (fn, _) => Conservative(() => TraceFormation.Run(fn, traceDuplicationBudget)))
+      (fn, _) => Conservative(() => TraceFormation.Run(fn, traceDuplicationBudget, fn.Module?.Profile,
+        keepSelectedStoreLatches: packedVectorBytes > 0)))
     .AddAnalyzed("gvn", Gvn.Run)
     .InFunctionPhase(IrMiddleEndPhase.MemoryOptimization)
     .AddAnalyzed("memopt", (fn, analyses) => RedundantMemory.Run(fn, analyses,
