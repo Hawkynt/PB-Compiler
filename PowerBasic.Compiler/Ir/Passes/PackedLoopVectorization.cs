@@ -186,7 +186,7 @@ public static partial class PackedLoopVectorization {
     => vectorBytes >= 8 && function.Module is not null && !function.HasInlineAsm && !function.HasErrorHandler
       && Match(function, header, vectorBytes / 2) is { } loop && Profitable(loop, Math.Max(MinimumTrip, vectorBytes / 2))
       && loop.Exit.Predecessors.Count() == 1
-      && NeedsVersion(loop);
+      && NeedsVersion(loop) && !Unversionable(loop);
 
   private static bool Profitable(Loop loop, int minimum) => loop.RuntimeLimit is not null || loop.Trip >= minimum;
 
@@ -194,6 +194,9 @@ public static partial class PackedLoopVectorization {
 
   // O0144 interleaved loops touch one array in place over a constant trip and never need a guard;
   // O0153 byte kernels carry their own constant-trip overlap proof.
+  private static bool Unversionable(Loop loop) => loop.RuntimeLimit is null && loop.A is { } a && loop.B is { } b
+    && !IsByteKernel(loop) && (ProvablyUnversionable(loop.C, a, loop.Trip) || ProvablyUnversionable(loop.C, b, loop.Trip));
+
   private static bool NeedsVersion(Loop loop) => loop.A is { } a && loop.B is { } b && !IsByteKernel(loop)
     && (loop.RuntimeLimit is not null || loop.C.Segment is not null
       || !StaticallySafe(loop.C, a, loop.Trip) || !StaticallySafe(loop.C, b, loop.Trip));
@@ -250,6 +253,8 @@ public static partial class PackedLoopVectorization {
     } else if (!Profitable(loop, IsByteKernel(loop) ? MinimumTrip : Math.Max(MinimumTrip, lanes)))
       return false;
 
+    if (Unversionable(loop))
+      return false;
     if (NeedsVersion(loop))
       return RewriteVersioned(module, function, header, loop, Math.Max(MinimumTrip, lanes));
     return Rewrite(module, function, header, loop);
@@ -577,14 +582,29 @@ public static partial class PackedLoopVectorization {
     return IrAliasAnalysis.Alias(destination.Base, IrType.I16, source.Base, IrType.I16) == IrAliasResult.NoAlias;
   }
 
-  private static bool WithinObject(Element element, long bytes) {
-    var extent = element.Base switch {
-      IrAlloca allocation => (long?)IrAliasAnalysis.StorageBytes(allocation.Allocated) * allocation.Count,
-      IrGlobalVariable { Bytes: { } data } => data.LongLength,
-      IrGlobalVariable global => (long?)IrAliasAnalysis.StorageBytes(global.ValueType) * global.Count,
-      _ => null,
-    };
-    return extent is { } size && element.Offset >= 0 && element.Offset + bytes <= Math.Min(size, 65536);
+  private static bool WithinObject(Element element, long bytes)
+    => Extent(element) is { } size && element.Offset >= 0 && element.Offset + bytes <= Math.Min(size, 65536);
+
+  private static long? Extent(Element element) => element.Base switch {
+    IrAlloca allocation => (long?)IrAliasAnalysis.StorageBytes(allocation.Allocated) * allocation.Count,
+    IrGlobalVariable { Bytes: { } data } => data.LongLength,
+    IrGlobalVariable global => (long?)IrAliasAnalysis.StorageBytes(global.ValueType) * global.Count,
+    _ => null,
+  };
+
+  /// <summary>
+  /// A constant-trip word stream that provably leaves its declared object, or that overlaps the
+  /// destination's other window of the same object: a runtime overlap check could never pass.
+  /// </summary>
+  private static bool ProvablyUnversionable(Element destination, Element source, long trip) {
+    if (destination.Segment is not null || source.Segment is not null)
+      return false;
+    var bytes = trip * 2;
+    if (Extent(destination) is not null && !WithinObject(destination, bytes)
+        || Extent(source) is not null && !WithinObject(source, bytes))
+      return true;
+    return ReferenceEquals(destination.Base, source.Base) && destination.Offset != source.Offset
+      && destination.Offset < source.Offset + bytes && source.Offset < destination.Offset + bytes;
   }
 
   private sealed record Loop(IrBasicBlock Preheader, IReadOnlyList<IrBasicBlock> Body, IrBasicBlock Exit, IrPhi Counter,
