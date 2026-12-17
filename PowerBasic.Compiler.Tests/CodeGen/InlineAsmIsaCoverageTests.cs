@@ -6,7 +6,9 @@ using PowerBasic.Compiler.Syntax;
 
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
-[TestFixture]
+// Slow: thousands of whole-image compiles (every instruction x target x policy) take minutes, more
+// than the fast tier's budget; the full CI gate still runs it in its heavy shard.
+[TestFixture, Category("Slow")]
 public sealed class InlineAsmIsaCoverageTests {
   private sealed record AdvertisedInstruction(
     string Mnemonic,
