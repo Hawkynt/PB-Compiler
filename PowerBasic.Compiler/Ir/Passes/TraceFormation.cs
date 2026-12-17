@@ -51,11 +51,12 @@ public static class TraceFormation {
     return 1;
   }
 
-  // The join of a loop body that stores its own phi, or that a conditionally storing IF arm falls into
-  // (the packed select and ABS recognizers' shape), and then reaches the loop's header, directly or
-  // through the FOR increment block.
+  // The join of a loop body that stores its own phi (possibly narrowed, as a clamped byte store is),
+  // or that a conditionally storing IF arm falls into (the packed select, ABS and saturating pack
+  // recognizers' shape), and then reaches the loop's header, directly or through the FOR increment block.
   private static bool IsSelectedStoreLatch(IrBasicBlock join, IrDominators dominators) {
-    if (!join.Instructions.OfType<IrStore>().Any(store => store.Value is IrPhi phi && ReferenceEquals(phi.Parent, join))
+    if (!join.Instructions.OfType<IrStore>().Any(store => (store.Value is IrCast { Op: IrCastOp.Trunc } narrow
+          ? narrow.Value : store.Value) is IrPhi phi && ReferenceEquals(phi.Parent, join))
         && !join.Predecessors.Any(arm => arm.Terminator is IrBr && arm.Instructions.OfType<IrStore>().Any()))
       return false;
     var block = join;
