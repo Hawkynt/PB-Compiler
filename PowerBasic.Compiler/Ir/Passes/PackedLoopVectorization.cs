@@ -212,6 +212,11 @@ public static partial class PackedLoopVectorization {
         && (MatchChecked(function, header) is not null || MatchShape(function, header) is not null))
       return TryRewriteProfiled(module, function, header, maximumBytes);
     var lanes = maximumBytes / 2;
+    // O0074: a signed-word select of its own compare operands is one min/max lane operation,
+    // cheaper than the general select kernel's compare and blend.
+    if (lanes >= 4 && MatchShape(function, header) is { Kernel: "rt_packed16_max" or "rt_packed16_min" }
+        && TryRewriteProfiled(module, function, header, maximumBytes))
+      return true;
     if (lanes >= 4 && PackedSelectVectorization.TryRewrite(module, function, header, lanes))
       return true;
     if (lanes >= 4 && TryRewriteReduction(module, analyses, header, lanes))
