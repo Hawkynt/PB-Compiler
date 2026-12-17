@@ -5,10 +5,6 @@ namespace PowerBasic.Compiler.Tests.Asm;
 
 [TestFixture]
 public sealed class DecodeWidthScheduleTests {
-  [TestCase(CpuTier.I8086, CostObjective.Speed)]
-  [TestCase(CpuTier.I80286, CostObjective.Speed)]
-  [TestCase(CpuTier.I80386, CostObjective.Speed)]
-  [TestCase(CpuTier.I80486, CostObjective.Speed)]
   [TestCase(CpuTier.Pentium, CostObjective.Size)]
   [TestCase(CpuTier.P6, CostObjective.Balanced)]
   public void RunSchedule_GivenNonSuperscalarSpeedCost_ThenKeepsLegacyOrder(CpuTier tier, CostObjective objective) {
@@ -16,6 +12,18 @@ public sealed class DecodeWidthScheduleTests {
       0x89, 0x46, 2, 0x89, 0x56, 4, 0x89, 0x76, 6,
       0xBB, 0x11, 0x11, 0xB9, 0x22, 0x22, 0xBF, 0x33, 0x33,
     }));
+  }
+
+  /// <summary>
+  /// A scalar SPEED target keeps the per-instruction cost schedule (O0092); decode-width placement
+  /// (O0245) adds nothing there. These are that schedule's bytes, with no superscalar pairing.
+  /// </summary>
+  [TestCase(CpuTier.I8086, "894602BB1111B92222BF3333895604897606")]
+  [TestCase(CpuTier.I80286, "894602BB1111B92222895604BF3333897606")]
+  [TestCase(CpuTier.I80386, "894602BB1111B92222BF3333895604897606")]
+  [TestCase(CpuTier.I80486, "894602BB1111B92222BF3333895604897606")]
+  public void RunSchedule_GivenNonSuperscalarSpeedCost_ThenKeepsTheCostSchedule(CpuTier tier, string expected) {
+    Assert.That(Convert.ToHexString(Assemble(tier, CostObjective.Speed, true)), Is.EqualTo(expected));
   }
 
   [Test]
