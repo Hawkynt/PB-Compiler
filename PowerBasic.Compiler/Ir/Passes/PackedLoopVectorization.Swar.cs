@@ -9,12 +9,13 @@ public static partial class PackedLoopVectorization {
       return null;
     var operation = store.Value is IrCast { Op: IrCastOp.Trunc, Value: IrBinary narrowed }
       ? narrowed : store.Value as IrBinary;
-    var floating = store.Value is IrCast {
-      Op: IrCastOp.FPToUIRound or IrCastOp.FPToSIRound,
-      Value: IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } sum,
-    } && sum.Type.IsIeeeFloat && sum.Type.Bits >= 32;
+    // Float demotion may compute the sum in SINGLE and widen it again before the rounding store;
+    // these small integers are exact in every IEEE format, so the widening casts change nothing.
+    var floating = store.Value is IrCast { Op: IrCastOp.FPToUIRound or IrCastOp.FPToSIRound } rounding
+      && WithoutFloatWidening(rounding.Value) is IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } sum
+      && sum.Type.IsIeeeFloat && sum.Type.Bits >= 32;
     if (floating)
-      operation = (IrBinary)((IrCast)store.Value).Value;
+      operation = (IrBinary)WithoutFloatWidening(((IrCast)store.Value).Value);
     if (operation is null || !floating && (!operation.Type.IsInteger || operation.Type.Bits < 8))
       return null;
     // PB promotes byte +/- to floating point before rounding into byte storage.
@@ -60,6 +61,12 @@ public static partial class PackedLoopVectorization {
     }
     return new(preheader, [body], exit, counter, trip, exitValue, kernel, c, a, b,
       null, start, compare.Pred == IrCmpPred.Sle);
+  }
+
+  private static IrValue WithoutFloatWidening(IrValue value) {
+    while (value is IrCast { Op: IrCastOp.FPExt, Type.IsIeeeFloat: true, Value.Type.IsIeeeFloat: true } widening)
+      value = widening.Value;
+    return value;
   }
 
   private static IrLoad? FloatByteLoad(IrValue value)
