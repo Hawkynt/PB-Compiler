@@ -45,9 +45,11 @@ public sealed class O0148PackedWidthTests {
     return (image, calls, generator.BackendModuleForTesting is { } module ? IrPrinter.Print(module) : "No backend IR");
   }
 
+  // A promoted BYTE sum or difference stored back into a byte wraps, and the stack's byte lanes
+  // (PADDB/PSUBB) claim it before the widening kernels are tried.
   [TestCase("(a(i%) \\ 2) + (b(i%) \\ 2)", "rt_packed8_half_add", false)]
-  [TestCase("a(i%) + b(i%)", "rt_packed8_add_wide", false)]
-  [TestCase("a(i%) - b(i%)", "rt_packed8_sub_wide", true)]
+  [TestCase("a(i%) + b(i%)", "rt_packed8_add", false)]
+  [TestCase("a(i%) - b(i%)", "rt_packed8_sub", true)]
   public void Execute_GivenByteLoopWithTail_ThenMatchesScalar(string expression, string kernel, bool inPlace) {
     var packed = Compile(Loop("MMX", "SPEED", expression, 103, inPlace));
     var scalar = Compile(Loop("MMX", "OFF", expression, 103, inPlace));
@@ -58,7 +60,7 @@ public sealed class O0148PackedWidthTests {
   }
 
   [TestCase("(a(i%) \\ 2) + (b(i%) \\ 2)", "rt_packed8_half_add", 0xFC)]
-  [TestCase("a(i%) + b(i%)", "rt_packed8_add_wide", 0x67)]
+  [TestCase("a(i%) + b(i%)", "rt_packed8_add", 0xFC)]
   public void Compile_GivenSse2ByteLoop_ThenSelectsExpectedKernel(string expression, string kernel, byte opcode) {
     var packed = Compile(Loop("SSE2", "SPEED", expression, 103, false));
     Assert.That(packed.Calls, Does.Contain(kernel), packed.Ir);
@@ -76,9 +78,9 @@ public sealed class O0148PackedWidthTests {
     Assert.That(compiled.Calls.Any(name => name.StartsWith("rt_packed8_", StringComparison.Ordinal)), Is.False);
   }
 
-  [TestCase("SSE2", "SPEED", 15)]
+  // Not ineligible on the combined stack: without MMX at 103 trips O0153's SWAR byte lanes apply,
+  // and SSE2 at 15 trips still fills MMX-width byte lanes.
   [TestCase("MMX", "SPEED", 7)]
-  [TestCase("", "SPEED", 103)]
   [TestCase("MMX", "OFF", 103)]
   public void Compile_GivenIneligibleByteLoop_ThenKeepsScalar(string feature, string optimize, int n) {
     var compiled = Compile(Loop(feature, optimize, "a(i%) + b(i%)", n, false));

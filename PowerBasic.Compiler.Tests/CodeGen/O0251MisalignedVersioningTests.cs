@@ -77,8 +77,9 @@ public sealed class O0251MisalignedVersioningTests {
     var main = generator.BackendModuleForTesting?.FindFunction("main");
     Assert.That(main, Is.Not.Null, "the program must lower through the production backend");
     // OFF emits the entire runtime, including unused packed kernels. Check the caller instead.
-    var calls = main!.AllInstructions.OfType<IrCall>().Count(call =>
-      call.Callee is IrFunction { Name: "rt_packed16_add" or "rt_packed16_add_aligned" });
+    // With a remainder over proven disjoint arrays, O0255's overlapping tail wins at full width.
+    var calls = main!.AllInstructions.OfType<IrCall>().Count(call => call.Callee is IrFunction {
+      Name: "rt_packed16_add" or "rt_packed16_add_aligned" or "rt_packed16_add_overlap" });
     Assert.That(calls, Is.EqualTo(eligible ? 1 : 0));
     if (eligible || optimize == "SPEED")
       Assert.That(Contains(image, 0x66, 0x0F, 0x6F, 0x07), Is.EqualTo(eligible));
