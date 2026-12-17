@@ -1,5 +1,5 @@
 $OPTIMIZE SPEED
-DIM a&(0 TO 7), i%, s&, p&
+DIM a&(0 TO 7)
 a&(0) = -32769
 a&(1) = -32768
 a&(2) = -1
