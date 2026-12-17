@@ -5,6 +5,7 @@ using PowerBasic.Compiler.Backend.Targets;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Ir.Profiling;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax.Ast;
 
@@ -23,6 +24,7 @@ public sealed partial class CodeGenerator {
   private readonly HashSet<string> _backendEmittedNames = new(StringComparer.OrdinalIgnoreCase);
   internal IReadOnlyCollection<string> BackendEmittedNamesForTesting => this._backendEmittedNames;
   internal int CodeAlignmentPaddingForTesting => this._asm.CodeAlignmentPaddingBytes;
+  internal int LoopAlignmentPaddingForTesting => this._asm.LoopAlignmentPaddingBytes;
 
   // the routed frame of a SOURCE procedure whose IR signature an interprocedural pass rewrote. It is
   // the same IR-derived layout a generated definition gets, kept here because the declaration the
@@ -45,7 +47,7 @@ public sealed partial class CodeGenerator {
   private Backend.SelectionTarget SelectionTarget => new(
     Optimize: this.Optimize,
     OptimizeSpeed: this.OptimizeSpeed, OptimizeSize: this.OptimizeSize,
-    Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel);
+    Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel) { CaseArmProfile = this.CaseArmProfile };
 
   /// <summary>The module body compiled by the x86-16 back end, when the whole of it selects and allocates.</summary>
   private IrMachineFunction? _backendMain;
@@ -278,6 +280,7 @@ public sealed partial class CodeGenerator {
     // register there rather than saving anything; only a 16-bit target profits from word storage.
     var narrowestStorageBits = this.Has32BitCpu ? 32 : 16;
     var definedBefore = module.Functions.Where(f => !f.IsDeclaration).Select(f => f.Name).ToList();
+    this._layoutOutliningActive = this.CanTrialLayoutOutlining;
     IrMiddleEndPipeline.RunNativeModule(module,
       optimize: this.Optimize,
       optimizeForSpeed: this.OptimizeSpeed,
@@ -289,7 +292,11 @@ public sealed partial class CodeGenerator {
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
       packVideoStores: model.PackVideoStores,
       pointerBits: 16,
-      legalizeQwords: true);
+      legalizeQwords: true,
+      placeHotLiterals: module.OwnsProcedureAbi && LiteralPoolPlacement.CanPlace(module),
+      deferColdOutlining: this._layoutOutliningActive);
+    if (this._layoutOutliningActive)
+      this.PrepareLayoutOutlining(module);
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the
@@ -667,12 +674,15 @@ public sealed partial class CodeGenerator {
   /// <summary>Emits the module body from the back end, ending in the implicit END the direct path also emits.</summary>
   private void EmitBackendMain() {
     var machine = this._backendMain!;
+    var layoutStart = this.BeginLayoutCaller();
     X86ProductionEmitter.EmitFunction(this._asm, machine, [], 0, this.CalleeLabel, this.DataCellOf,
       asm => {
         asm.Mov(Asm.Reg.AL, (Asm.Imm)0);
         asm.Jmp(this._rt.Exit);
       }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm,
-      observeBlock: this.SampleObserver(this._backendModule?.FindFunction("main")));
+      observeBlock: this.SampleObserver(this._backendModule?.FindFunction("main")),
+      deferShutdown: this.ShutdownFragmentSink, afterBlock: this.HotLiteralPoolsAfter(machine));
+    this.EndLayoutCaller("main", layoutStart);
     this._backendEmittedNames.Add("main");
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();
@@ -1265,14 +1275,69 @@ public sealed partial class CodeGenerator {
     }
   }
 
+  private HashSet<string> PlanShutdownFunctions() {
+    if (this._backendModule is not { OwnsProcedureAbi: true } module || this._backendMain is null)
+      return [];
+    var products = new List<IrMachineFunction> { this._backendMain };
+    products.AddRange(this.BackendProcs().Values.Select(item => item.Machine));
+    if (this._backendGenerated is { } generated)
+      products.AddRange(generated.Values.Select(item => item.MachineProduct));
+    if (this._backendSemanticMerges is { } helpers)
+      products.AddRange(helpers.Values.Select(item => item.MachineProduct));
+    if (products.Any(product => product.Source.HasInlineAsm || product.Source.HasErrorHandler
+          || product.Source.AddressTakenBlocks().Count != 0))
+      return [];
+
+    var graph = IrCallGraph.Build(module);
+    if (products.Any(product => graph.HasIndirectCallsFrom(product.Source)))
+      return [];
+    var visible = products.Where(product => graph.IsFullyVisible(product.Source))
+      .Select(product => product.Function.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    return ShutdownCodeIsolation.PlanFunctions(products.Select(product => product.Function).ToArray(), visible);
+  }
+
+  private bool TryDeferShutdownFunction(string name, Action emit) {
+    if (this._shutdownFragments is not { } fragments || this._shutdownFunctions?.Contains(name) != true)
+      return false;
+    fragments.Add(emit);
+    return true;
+  }
+
+  /// <summary>Places routed source definitions into O0385 chains only in a final standalone image.</summary>
+  private void EmitBackendProcedures(bool standalone) {
+    var backend = this.BackendProcs();
+    // O0397 first clusters callback targets; O0385 then chains already-proved tail transfers.
+    var procedures = this.OrderIndirectTargets(model.ProcedureList
+      .Where(proc => !proc.IsExternal && backend.ContainsKey(proc))).ToArray();
+    // O0388 shortens every selected tail transfer; O0385 below may then chain terminal ones.
+    procedures = [.. TailCallLayout.Order(procedures, proc => backend[proc].Machine.Function, this.CanPlaceTailCalls())];
+    // Opaque assembly anywhere in the module may depend on the original physical procedure order.
+    var optimize = standalone && this._backendModule?.Functions.Any(function => function.HasInlineAsm) == false;
+    if (!optimize) {
+      foreach (var proc in procedures)
+        this.EmitBackendFunction(proc);
+      return;
+    }
+
+    var byMachine = procedures.ToDictionary(proc => backend[proc].Machine);
+    var plan = CrossFunctionFallthrough.Plan(procedures.Select(proc => backend[proc].Machine).ToArray(), true);
+    foreach (var (function, isFallThroughTarget) in plan)
+      this.EmitBackendFunction(byMachine[function], isFallThroughTarget);
+  }
+
   /// <summary>Emits a back-end-compiled function, eliding its BP frame only when O0070's IR and final-machine proofs both hold.</summary>
-  private void EmitBackendFunction(ProcedureSymbol proc) {
+  private void EmitBackendFunction(ProcedureSymbol proc, bool isFallThroughTarget = false) {
     var (machine, elideFrame) = this.BackendProcs()[proc];
+    if (this.TryDeferShutdownFunction(machine.Function.Name, () => this.EmitBackendFunction(proc)))
+      return;
     var asm = this._asm;
     var paramBytes = this.LayoutFrame(proc);       // assigns each parameter its [BP+offset]
-    if (this.Optimize && this.Cpu486)
-      asm.AlignCode(16);
-    asm.MarkLabel(this.ProcLabelOf(proc));
+    // Padding would separate an O0385 fall-through target from its predecessor's tail.
+    if (!isFallThroughTarget)
+      this.AlignBackendFunction(IrLowering.IrNameOf(proc));
+    this.EmitLayoutEntryPadding(IrLowering.IrNameOf(proc));
+    var entryLabel = this.ProcLabelOf(proc);
+    asm.MarkLabel(entryLabel);
     var paramOffsets = proc.Parameters.Select(p => p.Offset).ToArray();
     IReadOnlyList<Asm.Reg>? irLayoutSpills = null;   // set where the layout comes from the IR signature
     // ...but a source parameter is not always ONE IR argument. A pb36 delegate is four, because eight
@@ -1310,7 +1375,16 @@ public sealed partial class CodeGenerator {
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
       emitInlineAsm: this.EmitRoutedInlineAsm,
       observeBlock: this.SampleObserver(this._backendModule?.FindFunction(IrLowering.IrNameOf(proc))),
-      procedureEntry: this.ProcLabelOf(proc));
+      procedureEntry: this.ProcLabelOf(proc),
+      deferShutdown: this.ShutdownFragmentSink, afterBlock: this.HotLiteralPoolsAfter(machine));
+    this.EndLayoutCaller(IrLowering.IrNameOf(proc), entryLabel);
+    if (this._allowExternalCalls || this._isUnit) {
+      // The final machine block can contain its own anonymous table labels. Record the actual end,
+      // before emitting any generated helpers, rather than treating those data labels as boundaries.
+      var end = asm.DefineLabel();
+      asm.MarkLabel(end);
+      this.TrackPostLinkFunction(proc, machine.Function, this.ProcLabelOf(proc), end);
+    }
     this._backendEmittedNames.Add(proc.Name);
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();

@@ -53,6 +53,10 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
     CpuTier.P6 => 3,
     _ => 1,
   };
+  /// <summary>O0380: hot procedure entries may use fetch alignment on 486+ unless optimizing for size.</summary>
+  public bool AlignHotFunctions => this.Tier >= CpuTier.I80486 && this.Objective != CostObjective.Size;
+  /// <summary>Representative hosted x86 instruction TLB; real-mode targets do not use this model.</summary>
+  public static (int PageSize, int Entries) HostedInstructionTlb => (4096, 32);
 
   public CpuTier Tier { get; }
   public CostObjective Objective { get; }
@@ -61,6 +65,23 @@ public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostMode
     this.Tier = tier;
     this.Objective = objective;
   }
+
+  /// <summary>Representative L1 instruction (unified on 486) cache geometry for SPEED layout.</summary>
+  public (int Size, int Associativity, int LineSize)? InstructionCache => this.Objective != CostObjective.Speed
+    ? null
+    : this.Tier switch {
+      CpuTier.I80486 => (8192, 4, 16),
+      CpuTier.Pentium => (8192, 2, 32),
+      CpuTier.P6 => (8192, 4, 32),
+      _ => null,
+    };
+
+  /// <summary>Instruction-cache line bytes for the modeled on-chip caches; zero if not modeled.</summary>
+  public int InstructionCacheLineBytes => this.Tier switch {
+    CpuTier.I80486 => 16,
+    >= CpuTier.Pentium => 32,
+    _ => 0,
+  };
 
   /// <summary>True while the machine has no dynamic branch predictor - every conditional branch resolves the
   /// same whether taken or not, so a not-taken branch is nearly free and branchless mask arithmetic buys

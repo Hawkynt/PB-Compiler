@@ -29,7 +29,8 @@ public static class IrMiddleEndPipeline {
       bool narrowProvenWords = false,
       TargetCost? targetCost = null,
       int? argumentPointerBits = null,
-      IIrArithmeticCostModel? lookupTableCostModel = null)
+      IIrArithmeticCostModel? lookupTableCostModel = null,
+      bool enableColdOutlining = true)
     => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
@@ -122,7 +123,8 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzed("console-setters", ConsoleSetterCoalescing.Run)
     .AddAnalyzed("switchform", (fn, _) => Conservative(() => SwitchFormation.Run(fn)))
     .InModulePhase(IrMiddleEndPhase.Interprocedural)
-    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "cold-outline", ColdCodeOutlining.Run)
+    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed && enableColdOutlining,
+      "cold-outline", ColdCodeOutlining.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "icp",
       (module, analyses) => IndirectCallPromotion.Run(module, analyses, callCostModel))
     .AddModuleAnalyzedWhen(includeModulePasses, "return-structure-reduction", ReturnStructureReduction.Run)
@@ -184,7 +186,8 @@ public static class IrMiddleEndPipeline {
       int packedVectorBytes = 0,
       bool packVideoStores = true,
       int? pointerBits = null,
-      bool legalizeQwords = false) {
+      bool legalizeQwords = false, bool placeHotLiterals = false,
+      bool deferColdOutlining = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     // The target-neutral IR can carry operations wider than the scalar machine. The DOS target
@@ -213,7 +216,8 @@ public static class IrMiddleEndPipeline {
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
           narrowProvenWords: minimumIntegerStorageBits <= 16,
-          targetCost: targetCost)
+          targetCost: targetCost,
+          enableColdOutlining: !deferColdOutlining)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);
@@ -293,7 +297,7 @@ public static class IrMiddleEndPipeline {
     // Final layout follows every literal-producing fold. Earlier string transforms deliberately
     // operate on whole literal globals; consumers now receive ordinary pointer/length slices.
     if (optimize) {
-      LiteralPooling.Run(module);
+      LiteralPooling.Run(module, placeHotLiterals && !optimizeForSize);
       // Keep the hardware write as a non-discardable runtime call throughout
       // ordinary IR optimization. Only immediately before native selection do
       // we form the segmented byte store, preserving its original observation.
@@ -322,7 +326,7 @@ public static class IrMiddleEndPipeline {
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
       bool portableRuntime = false,
-      int? pointerBits = null) {
+      int? pointerBits = null, bool placeHotLiterals = false) {
     ArgumentNullException.ThrowIfNull(module);
 
     if (IrExtendedTypes.Find(module) is not null) {
@@ -375,7 +379,7 @@ public static class IrMiddleEndPipeline {
       }
     GlobalDce.Run(module, removeDeadStores: true);
     // The same final literal layout as native emission, not an emitter-local string optimization.
-    LiteralPooling.Run(module);
+    LiteralPooling.Run(module, placeHotLiterals);
   }
 
   private static void CompleteSsaBoundary(IrModule module) {

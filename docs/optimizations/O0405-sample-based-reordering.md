@@ -54,15 +54,14 @@ point sampling recovered branch history it never observed. Hardware branch
 records can later populate `PostLinkProfile` edge counts directly without
 changing O0276.
 
-`PostLinkLayoutPlanner` validates every sampled edge against the PBU2 CFG and
-fails closed on stale/nonexistent block edges before those counts can change
-layout.
+`PostLinkLayoutPlanner` validates every supplied edge against the PBU2 CFG.
+For captured profiles, [O0404](O0404-stale-profile-matching.md) now filters stale
+observations before planning and reports the losses. Raw same-build profiles
+still fail closed on invalid edges.
 
 ## Still planned
 
 - the DOS timer/PIT sampling hook and bounded target-side sample buffer;
 - profile file/CLI plumbing that turns captured CS:IP values into
   `PostLinkIpSample` input automatically;
-- richer global flow reconstruction for under-determined joins and loop flow;
-- stale-profile structural matching across changed binaries
-  ([O0404](O0404-stale-profile-matching.md)).
+- richer global flow reconstruction for under-determined joins and loop flow.

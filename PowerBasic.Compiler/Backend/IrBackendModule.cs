@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Ir.Profiling;
 using PowerBasic.Compiler.Runtime.Portable;
 using PowerBasic.Compiler.Semantics;
@@ -73,10 +74,16 @@ public sealed class IrBackendModule {
       && module.Functions.All(function =>
         (!function.IsDeclaration || StorageNarrowing.IsRuntimeName(function.Name))
         && !StorageNarrowing.HasRawAddressObservation(function));
+    // Decide before the portable runtime introduces its own raw-address operations.
+    var placeHotLiterals = !options.OptimizeForSize && options.LinkedModules.Count == 0
+      && options.PortableRuntimeHeapBytes is not null
+      && options.Target is (IrBackendTarget.X86_32 or IrBackendTarget.X64 or IrBackendTarget.Mos6502)
+      && LiteralPoolPlacement.CanPlace(module);
     // x86 inline assembly as IR, for every target that does not assemble x86 text itself: x86-16
     // assembles and emulates it, and the BASIC writer gives the text back as it was
     if (options.Target is not (IrBackendTarget.X86_16 or IrBackendTarget.PowerBasic35)
-        && !InlineAsmLifting.TryRun(module, out var notLifted)) {
+        && !InlineAsmLifting.TryRun(module, out var notLifted,
+          segmentedMemory: options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64 or IrBackendTarget.Mos6502)) {
       declinedBecause = notLifted;
       return null;
     }
@@ -91,12 +98,13 @@ public sealed class IrBackendModule {
       IrMiddleEndPipeline.RunHostedModule(module, options.Optimize, options.OptimizeForSpeed,
         options.EnableFpLookupTables, options.RecoverIntegerArithmetic, options.PrepareParallelLoops,
         portableRuntime: options.PortableRuntimeHeapBytes is not null,
-        pointerBits: options.Target switch { IrBackendTarget.X86_32 => 32, IrBackendTarget.X64 => 64, _ => null });
+        pointerBits: options.Target switch { IrBackendTarget.X86_32 => 32, IrBackendTarget.X64 => 64, _ => null },
+        placeHotLiterals: placeHotLiterals);
     else if (options.Target is IrBackendTarget.X86_16 or IrBackendTarget.Mos6502)
       IrMiddleEndPipeline.RunNativeModule(module, options.Optimize, options.OptimizeForSpeed,
         options.OptimizeForSize, minimumIntegerStorageBits: 16,
         recoverIntegerArithmetic: options.RecoverIntegerArithmetic, pointerBits: 16,
-        legalizeQwords: options.Target == IrBackendTarget.X86_16);
+        legalizeQwords: options.Target == IrBackendTarget.X86_16, placeHotLiterals: placeHotLiterals);
     else {
       declinedBecause = $"target '{options.Target}' has no emitter yet";
       return null;

@@ -253,9 +253,11 @@ floor under how many they accept - they are this section's to-do list.
   `DIR$`/`COMMAND$`/`ENVIRON$`, `DEF SEG`/`PEEK`/`POKE`/`DIM AT`/`HUGE`, and the DOS and BIOS
   services behind `CALL INTERRUPT` - and `FlatTargetIdiomTests` holds x86-32, x64 and the 6502 to
   what each program's DOS build prints; every program is also checked against genuine PBC 3.50.
-  What a flat machine makes of each DOS idiom is tabled in `docs/BACKENDS.md`. Still declined, by
-  name: segment registers in inline assembly (`MOV ES, AX`, `ES:[BX]`), calls into the DOS runtime
-  from it (`CALL GetStrLoc`), and the DOS-only `CHAIN`/`SHELL`/`FILES`.
+  What a flat machine makes of each DOS idiom is tabled in `docs/BACKENDS.md`. Issue #603 adds
+  virtual segment-register moves and explicit numeric segment overrides, native `FILES`, and
+  native `CHAIN`/`RUN` with COMMON handoff, hosted `SHELL`/`EXECUTE` (trappable error 5 on the C64),
+  and virtual string-manager word handles and live character addresses (`CALL GetStrLoc`). Other
+  segmented addressing forms and full idiom/differential verification remain separate work.
 - **The differential battery on the flat targets.** `tests/diff/**/*.BAS` compiled for x86-32, x64
   and the 6502 against the DOS build: what is left besides the declines above is the 6502's 46 KB -
   a program the hosted targets run can be too big for a C64, and VIRTUAL arrays of 200 KB are.
@@ -263,19 +265,21 @@ floor under how many they accept - they are this section's to-do list.
   living in one. Done: frames overlay along the call graph (the innermost in page zero), values
   whose lives never meet share a cell, a narrowing cast takes its source's cell, phi copies move
   straight to their phis, redundant accumulator loads go, and branches fall through to their true
-  side (O0408-O0410). Next: coalescing a phi's cell with an incoming value whose life ends at the
-  edge, and keeping a value in A or X across the instruction that consumes it.
+  side (O0408-O0410). Phi cells coalesce with dying, non-interfering incoming cells; single-use
+  byte ALU results stay in A for adjacent arithmetic or X for an adjacent variable shift (#605).
+
+- **Registers on x86 (done, #607).** The native x86-32 and x64 emitter uses linear-scan allocation
+  for integer temporaries in scratch-safe regions, with frame slots for spills and other values.
+  See [the allocation contract](FLAT-X86-REGISTER-ALLOCATION.md).
 
 ### Should
 - **RANDOM and BINARY files past 4 KB on the 6502** - they live in a RAM cache while open; a larger
   one would need the 1541's REL files, whose `P` command positions by record.
-- **Registers on x86.** Every x86 SSA value lives in a frame slot; a linear-scan allocator over the
-  32/64-bit register file is the obvious next step for speed.
 
 ### Could
-- **Other 6502 machines** - VIC-20, Apple II, Atari 8-bit: the code is the same, only the load
-  address, the character output routine and the container differ.
-- **Other operating systems for x86-32/x64** - only `sys_write`, `sys_exit` and the container change.
+- **Further native OS runtime coverage** - FreeBSD and NetBSD console targets are implemented for
+  x86-32 and x64 (see [native OS specification](NATIVE-X86-OS.md)); port the remaining file, directory,
+  terminal and clock primitives before claiming the full Linux runtime feature set.
 
 ## Won't (for now)
 - Win16 / protected-mode targets; 32-bit OMF.

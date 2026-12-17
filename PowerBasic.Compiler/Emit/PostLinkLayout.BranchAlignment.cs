@@ -49,6 +49,14 @@ public static partial class PostLinkLayoutRewriter {
     }
   }
 
+  private static void CopyOpaque(byte[] source, uint oldStart, uint length, List<byte> output, OffsetMap map) {
+    if (length == 0)
+      return;
+    var newStart = checked((uint)output.Count);
+    output.AddRange(source.AsSpan(checked((int)oldStart), checked((int)length)).ToArray());
+    map.AddSpan(oldStart, length, newStart);
+  }
+
   private static SortedSet<uint> FindAlignmentSites(PbuFile source, PostLinkProfile profile) {
     var sites = new SortedSet<uint>();
     var jumpsEndingAt = source.RelativeFixups

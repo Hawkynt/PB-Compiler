@@ -102,6 +102,7 @@ public sealed partial class Assembler {
     this._segmentRelocations.RemoveAll(offset => offset >= position);
     this.TrimPeep(position);
     this.TrimSched(position);
+    this.TrimCodeAlignments(position);
   }
 
   #region image generation
@@ -115,6 +116,7 @@ public sealed partial class Assembler {
     this.RunTailMerge();
     this.RunJumpRelaxation();
     this.RunCacheLinePlacement();
+    this.RestoreCodeAlignment();
     var result = this._buffer.ToArray();
     foreach (var fixup in this._fixups) {
       if (!fixup.Target.IsBound)
@@ -140,6 +142,7 @@ public sealed partial class Assembler {
     this.RunTailMerge();
     this.RunJumpRelaxation();
     this.RunCacheLinePlacement();
+    this.RestoreCodeAlignment();
     var result = this._buffer.ToArray();
     var relocations = new List<AsmRelocation>();
     var registered = new HashSet<Label>(this._namedLabels.Values, ReferenceEqualityComparer.Instance);

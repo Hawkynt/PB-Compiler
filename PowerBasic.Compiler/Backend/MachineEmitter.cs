@@ -26,10 +26,12 @@ public sealed class MachineEmitter {
 
   private MachineEmitter(Assembler asm, X86MachineFunction function, IReadOnlyDictionary<int, Reg> allocation,
       Func<string, Label?>? resolveCallee = null, Func<string, Mem?>? resolveData = null,
-      int[]? paramOffsets = null, int registerSpillBytes = 0) {
+      int[]? paramOffsets = null, int registerSpillBytes = 0, Ir.IrFunction? source = null) {
     PostRegisterAllocationPeepholes.Run(function, allocation);
     LateLoadStoreOptimization.Run(function, allocation);
     PostRegisterAllocationPeepholes.Run(function, allocation);
+    if (MachineOptimizationState.IsMarked(function) && source is not { HasErrorHandler: true } and not { HasInlineAsm: true })
+      HotPathBlockChaining.Run(function, HotPathBlockChaining.ResolveProfile(source));
     this._asm = asm;
     this._allocation = allocation;
     this._resolveCallee = resolveCallee;
@@ -141,7 +143,7 @@ public sealed class MachineEmitter {
   /// be both wrong and unreachable.
   /// </param>
   /// <param name="alignLoops">
-  /// NOP-pads backward-edge targets to a 16-byte boundary. The target cost model enables this only
+  /// NOP-pads eligible backward-edge targets to a 16-byte boundary. The target cost model enables this only
   /// for the 486+ SPEED objective; placing the pad before the label means it runs on entry, not on
   /// each back-edge.
   /// </param>
@@ -154,7 +156,20 @@ public sealed class MachineEmitter {
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
-      Action<MBlock, Label, Label>? observeBlock = null, Label? procedureEntry = null) {
+      Action<MBlock, Label, Label>? observeBlock = null, Label? procedureEntry = null,
+      Action<Action>? deferShutdown = null, Action<MBlock>? afterBlock = null)
+    => EmitProfiledFunction(asm, function, allocation, paramOffsets, paramBytes, null,
+      resolveCallee, resolveData, onReturn, alignLoops, allowFrameElision, registerSpills, emitInlineAsm,
+      observeBlock, procedureEntry, deferShutdown, afterBlock);
+
+  internal static void EmitProfiledFunction(Assembler asm, X86MachineFunction function,
+      IReadOnlyDictionary<int, Reg> allocation, int[] paramOffsets, int paramBytes, Ir.IrFunction? source,
+      Func<string, Label?>? resolveCallee = null, Func<string, Mem?>? resolveData = null,
+      Action<Assembler>? onReturn = null, bool alignLoops = false, bool allowFrameElision = false,
+      IReadOnlyList<Asm.Reg>? registerSpills = null,
+      Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
+      Action<MBlock, Label, Label>? observeBlock = null, Label? procedureEntry = null,
+      Action<Action>? deferShutdown = null, Action<MBlock>? afterBlock = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // The ABI's push order is also the inverse of its negative home offsets: [BP-2] is the first
@@ -169,7 +184,7 @@ public sealed class MachineEmitter {
           && index >= 0 && index < registerArguments.Count);
     var spills = direct ? [] : registerArguments;
     var emitter = new MachineEmitter(asm, function, allocation, resolveCallee, resolveData, paramOffsets,
-      registerSpillBytes: spills.Count * 2) { _emitInlineAsm = emitInlineAsm };
+      registerSpillBytes: spills.Count * 2, source: source) { _emitInlineAsm = emitInlineAsm };
     var loopHeaders = alignLoops ? FindLoopHeaders(function) : null;
     // Opaque inline assembly may encode unrecorded position-dependent transfers.
     if (function.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.InlineAsm))
@@ -293,35 +308,51 @@ public sealed class MachineEmitter {
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
     TrackPrologue();
-    foreach (var block in function.Blocks) {
-      if (loopHeaders?.Contains(block.Label) == true)
-        asm.AlignCode(16);
-      var entry = emitter._labels[block.Label];
-      asm.MarkLabel(entry);
-      var trackEntry = targets?.Contains(block.Label) == true || procedureEntry is not null;
-      foreach (var instr in block.Instructions) {
-        if (instr.Opcode == MOpcode.Ret)
-          if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
-            emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
-          else if (onReturn is not null)
-            onReturn(asm);                           // the module body leaves through the runtime's exit
-          else if (elideFrame)
-            emitter.EmitReturn(paramBytes);          // no BP state exists; return straight to the caller
+    HashSet<MBlock> cold = deferShutdown is null ? [] : ShutdownCodeIsolation.PlanMachine(function, onReturn is not null);
+    for (var index = 0; index < function.Blocks.Count; ++index) {
+      var block = function.Blocks[index];
+      var next = index + 1 < function.Blocks.Count ? function.Blocks[index + 1] : null;
+      var restoreFallthrough = next is not null && cold.Contains(block) != cold.Contains(next)
+        && MachineBranchCleanup.FallsThrough(block);
+      void EmitBlock() {
+        if (block.LoopAlignmentPreference != false && loopHeaders?.Contains(block.Label) == true)
+          asm.AlignLoopCode(16);
+        var entry = emitter._labels[block.Label];
+        asm.MarkLabel(entry);
+        var trackEntry = targets?.Contains(block.Label) == true || procedureEntry is not null;
+        foreach (var instr in block.Instructions) {
+          if (instr.Opcode == MOpcode.Ret)
+            if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
+              emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
+            else if (onReturn is not null)
+              onReturn(asm);                         // the module body leaves through the runtime's exit
+            else if (elideFrame)
+              emitter.EmitReturn(paramBytes);        // no BP state exists; return straight to the caller
+            else
+              emitter.EmitEpilogue(paramBytes);      // result already in AX; tear the frame down and RET n
           else
-            emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
-        else
-          emitter.EmitInstruction(instr);
-        if (trackEntry && asm.Position > entry.Position) {
-          asm.TrackCacheLineEntry(entry, asm.DefineLabel());
-          trackEntry = false;
-          procedureEntry = null;
+            emitter.EmitInstruction(instr);
+          if (trackEntry && asm.Position > entry.Position) {
+            asm.TrackCacheLineEntry(entry, asm.DefineLabel());
+            trackEntry = false;
+            procedureEntry = null;
+          }
         }
+        if (restoreFallthrough)
+          asm.Jmp(emitter._labels[next!.Label]);
+        if (observeBlock is not null) {
+          var end = asm.DefineLabel();
+          asm.MarkLabel(end);
+          observeBlock(block, entry, end);
+        }
+        // O0394 pools follow only blocks that cannot fall through, outside the observed block range.
+        afterBlock?.Invoke(block);
       }
-      if (observeBlock is not null) {
-        var end = asm.DefineLabel();
-        asm.MarkLabel(end);
-        observeBlock(block, entry, end);
-      }
+
+      if (cold.Contains(block))
+        deferShutdown!(EmitBlock);
+      else
+        EmitBlock();
     }
   }
 
@@ -400,19 +431,38 @@ public sealed class MachineEmitter {
   }
 
   /// <summary>
-  /// Finds loop headers from machine layout: a successor at or before its predecessor is a backward
-  /// edge, and its target is the block a repeated iteration re-enters.
+  /// Finds backward layout edges that actually close a cycle. Rotation and branch placement can
+  /// put a loop exit before its predecessor; jumping back to that exit does not repeat anything.
+  /// Opaque inline assembly retains the conservative layout rule because its full CFG is unknown.
   /// </summary>
-  private static HashSet<string> FindLoopHeaders(X86MachineFunction function) {
+  internal static HashSet<string> FindLoopHeaders(X86MachineFunction function) {
     var positions = function.Blocks
       .Select((block, index) => (block.Label, Index: index))
       .ToDictionary(item => item.Label, item => item.Index, StringComparer.Ordinal);
+    var opaque = function.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.InlineAsm);
     var headers = new HashSet<string>(StringComparer.Ordinal);
     for (var index = 0; index < function.Blocks.Count; ++index)
       foreach (var successor in function.Blocks[index].SuccessorsWithAsmJumps())
-        if (positions.TryGetValue(successor, out var target) && target <= index)
+        if (positions.TryGetValue(successor, out var target) && target <= index
+            && !headers.Contains(successor) && (opaque || ClosesCycle(target, index)))
           headers.Add(successor);
     return headers;
+
+    bool ClosesCycle(int target, int source) {
+      var pending = new Stack<int>();
+      var seen = new HashSet<int>();
+      pending.Push(target);
+      while (pending.TryPop(out var at)) {
+        if (at == source)
+          return true;
+        if (!seen.Add(at))
+          continue;
+        foreach (var successor in function.Blocks[at].Successors)
+          if (positions.TryGetValue(successor, out var next))
+            pending.Push(next);
+      }
+      return false;
+    }
   }
 
   /// <summary>

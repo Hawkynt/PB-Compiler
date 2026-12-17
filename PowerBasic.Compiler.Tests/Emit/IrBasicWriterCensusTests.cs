@@ -156,6 +156,7 @@ public sealed class IrBasicWriterCensusTests {
   /// was written in, 95 with the TYPE-variable render fixed - and then back to 94 when an
   /// optimization-battery scenario using MIN%/MAX% was added, which is why this is a set now.
   /// O0303 adds PRTUSING once constant USING fields become ordinary literal prints.
+  /// O0394 adds LITHOT, its hot-loop literal placement oracle fixture.
   ///
   /// Add a name when a program starts re-binding. Removing one is a regression and needs a reason.
   /// </summary>
@@ -169,15 +170,19 @@ public sealed class IrBasicWriterCensusTests {
     "basica/DIFF01.BAS",
     "basica/O0286.BAS", // O0286 scalar-observation fixture, confirmed by smoke census
     "basica/PATHPROP.BAS",
+    "basica/SHUTDOWN.BAS",
     "gw/DIFF01.BAS",
     "gw/MBFSGN.BAS",
     "gw/O0286.BAS",
     "gw/PATHPROP.BAS",
+    "gw/SHUTDOWN.BAS",
     "pb21/DIFF01.BAS",
     "pb21/DIFF02.BAS",
     "pb21/PATHPROP.BAS",
+    "pb21/SHUTDOWN.BAS",
     "pb30/QUIRK30.BAS",
     "pb30/PATHPROP.BAS",
+    "pb30/SHUTDOWN.BAS",
     "pb36/ARITH.BAS",
     "pb36/CTRL.BAS",
     "pb36/DIFF01.BAS",
@@ -262,10 +267,12 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/DIFF128.BAS", // O0059 resolves nested constant aggregate addresses
     "pb36/DIFF134.BAS",
     "pb36/DIFF138.BAS",
+    "pb36/DIFFO368.BAS", // O0368 terminal CASE arm differential fixture
     "pb36/FLOATDEM.BAS", // O0012 shared differential fixture renders and re-binds
     "pb36/HELLO.BAS",
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
+    "pb36/LITHOT.BAS",  // O0394 hot-loop literal placement oracle fixture
     "pb36/LITPOOL.BAS", // O0011 literal overlap oracle fixture rebinds under pb35
     "pb36/NARROW.BAS",
     "pb36/O0090.BAS",
@@ -279,36 +286,47 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/STRHEAP.BAS",
     "pb36/PATHPROP.BAS",
+    "pb36/SHUTDOWN.BAS",
     "pds70/DIFF02.BAS",
     "pds70/O0286.BAS",
     "pds70/PATHPROP.BAS",
+    "pds70/SHUTDOWN.BAS",
     "pds71/DIFF02.BAS",
     "pds71/O0286.BAS",
     "pds71/PATHPROP.BAS",
+    "pds71/SHUTDOWN.BAS",
     "qb10/DIFF02.BAS",
     "qb10/O0286.BAS",
     "qb10/PATHPROP.BAS",
+    "qb10/SHUTDOWN.BAS",
     "qb20/DIFF02.BAS",
     "qb20/O0286.BAS",
     "qb20/PATHPROP.BAS",
+    "qb20/SHUTDOWN.BAS",
     "qb30/DIFF02.BAS",
     "qb30/O0286.BAS",
     "qb30/PATHPROP.BAS",
+    "qb30/SHUTDOWN.BAS",
     "qb40/DIFF02.BAS",
     "qb40/O0286.BAS",
     "qb40/PATHPROP.BAS",
+    "qb40/SHUTDOWN.BAS",
     "qb45/DIFF02.BAS",
     "qb45/O0286.BAS",
     "qb45/PATHPROP.BAS",
+    "qb45/SHUTDOWN.BAS",
     "qbasic/DIFF01.BAS",
     "qbasic/O0286.BAS",
     "qbasic/PATHPROP.BAS",
+    "qbasic/SHUTDOWN.BAS",
     "tb10/DIFF01.BAS",
     "tb10/O0286.BAS",
     "tb10/PATHPROP.BAS",
+    "tb10/SHUTDOWN.BAS",
     "tb11/DIFF01.BAS",
     "tb11/O0286.BAS",
     "tb11/PATHPROP.BAS",
+    "tb11/SHUTDOWN.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,

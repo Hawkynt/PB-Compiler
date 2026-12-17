@@ -20,15 +20,23 @@ public static class X86ProductionEmitter {
       bool allowFrameElision = false,
       IReadOnlyList<Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
-      Action<MBlock, Label, Label>? observeBlock = null, Label? procedureEntry = null) {
+      Action<MBlock, Label, Label>? observeBlock = null,
+      Label? procedureEntry = null,
+      Action<Action>? deferShutdown = null,
+      Action<MBlock>? afterBlock = null) {
     ArgumentNullException.ThrowIfNull(assembler);
     ArgumentNullException.ThrowIfNull(function);
-    MachineEmitter.EmitFunction(
+    if (deferShutdown is not null && (function.Source.HasInlineAsm || function.Source.HasErrorHandler
+        || function.Source.AddressTakenBlocks().Count != 0))
+      deferShutdown = null;
+
+    MachineEmitter.EmitProfiledFunction(
       assembler,
       function.Function,
       function.Allocation,
       parameterOffsets,
       calleeCleanupBytes,
+      function.Source,
       calleeLabel,
       dataCellOf,
       emitEpilogue,
@@ -37,6 +45,8 @@ public static class X86ProductionEmitter {
       registerSpills,
       emitInlineAsm,
       observeBlock,
-      procedureEntry);
+      procedureEntry,
+      deferShutdown,
+      afterBlock);
   }
 }

@@ -15,7 +15,7 @@ namespace PowerBasic.Compiler.Backend.Mos6502;
 /// read finds the end of the file and a write goes nowhere. The command channel stays open while any file is used;
 /// the return to BASIC closes whatever the program left open, so nothing written is lost. Sequential
 /// files cannot seek, so RANDOM and BINARY - the one mode that reads and writes - live in a RAM
-/// cache while they are open (<c>Mos6502Runtime.FileCache.cs</c>).
+/// cache with REL-backed overflow while they are open (<c>Mos6502Runtime.FileCache.cs</c>).
 /// </summary>
 public sealed partial class Mos6502Runtime {
 
@@ -35,7 +35,7 @@ public sealed partial class Mos6502Runtime {
 
   /// <summary>The cells the file routines share, laid out in <see cref="M6502Routine.FileData"/>.</summary>
   private sealed record FileCells(M6502Label InUse, M6502Label AtEnd, M6502Label CommandOpen, M6502Label File,
-    M6502Label NameLength, M6502Label Name, M6502Label Status);
+    M6502Label NameLength, M6502Label Name, M6502Label Status, M6502Label StatusOnes);
 
   private FileCells? _fileCells;
 
@@ -45,7 +45,7 @@ public sealed partial class Mos6502Runtime {
         this.Routine(M6502Routine.FileData);
         this._fileCells = new(asm.NewLabel("rt.files.inUse"), asm.NewLabel("rt.files.atEnd"), asm.NewLabel("rt.files.commandOpen"),
           asm.NewLabel("rt.files.file"), asm.NewLabel("rt.files.nameLength"), asm.NewLabel("rt.files.name"),
-          asm.NewLabel("rt.files.status"));
+          asm.NewLabel("rt.files.status"), asm.NewLabel("rt.files.statusOnes"));
       }
       return this._fileCells;
     }
@@ -71,6 +71,14 @@ public sealed partial class Mos6502Runtime {
       case M6502Routine.FileWriteCached: this.EmitFileWriteCached(); return true;
       case M6502Routine.FileSeek: this.EmitFileSeek(); return true;
       case M6502Routine.FileFlushCache: this.EmitFileFlushCache(); return true;
+      case M6502Routine.FileCacheAddress: this.EmitCacheAccess(); return true;
+      case M6502Routine.FileCacheFill: this.EmitCacheFill(); return true;
+      case M6502Routine.FileSpillOpen: this.EmitSpillOpen(); return true;
+      case M6502Routine.FileSpillSwitch: this.EmitSpillSwitch(); return true;
+      case M6502Routine.FileSpillPosition: this.EmitSpillPosition(); return true;
+      case M6502Routine.FileSpillFlush: this.EmitSpillFlush(); return true;
+      case M6502Routine.FileSpillLoad: this.EmitSpillLoad(); return true;
+      case M6502Routine.FileSpillCleanup: this.EmitSpillCleanup(); return true;
       default: return false;
     }
   }
@@ -82,7 +90,7 @@ public sealed partial class Mos6502Runtime {
     asm.Bytes(new byte[16]);
     asm.Bind(cells.AtEnd);
     asm.Bytes(new byte[16]);
-    foreach (var cell in (ReadOnlySpan<M6502Label>)[cells.CommandOpen, cells.File, cells.NameLength, cells.Status]) {
+    foreach (var cell in (ReadOnlySpan<M6502Label>)[cells.CommandOpen, cells.File, cells.NameLength, cells.Status, cells.StatusOnes]) {
       asm.Bind(cell);
       asm.Bytes([0]);
     }
@@ -174,6 +182,9 @@ public sealed partial class Mos6502Runtime {
     var loop = asm.NewLabel("rt.files.status.loop");
     var done = asm.NewLabel("rt.files.status.done");
     var failed = asm.NewLabel("rt.files.status.failed");
+    asm.Immediate(Lda, 0);
+    asm.Memory(Sta, cells.Status);
+    asm.Memory(Sta, cells.StatusOnes);
     asm.Memory(Lda, cells.CommandOpen);
     asm.Branch(Beq, failed);
     asm.Immediate(Ldx, CommandChannel);
@@ -181,6 +192,10 @@ public sealed partial class Mos6502Runtime {
     asm.Branch(Bcs, failed);
     asm.Call(Chrin);
     asm.Memory(Sta, cells.Status);
+    asm.Call(Readst);
+    asm.Branch(Bne, failed);
+    asm.Call(Chrin);
+    asm.Memory(Sta, cells.StatusOnes);
     asm.Bind(loop);
     asm.Call(Readst);
     asm.Branch(Bne, done);
@@ -215,8 +230,12 @@ public sealed partial class Mos6502Runtime {
     asm.Branch(Bne, notDirectory);
     asm.Jump(this.DirectoryOpen);
     asm.Bind(notDirectory);
+    var validMode = asm.NewLabel("rt.files.open.validMode");
+    asm.Immediate(Cmp, 5);                    // CHAIN: read a PRG, not a sequential data file
+    asm.Branch(Beq, validMode);
     asm.Immediate(Cmp, this.FileCache is null ? 3 : 4);
     asm.Branch(Bcs, fail);
+    asm.Bind(validMode);
     asm.Immediate(Ldx, FirstFile);
     asm.Bind(find);
     asm.Memory(Lda, cells.InUse, M6502Index.X);
@@ -255,6 +274,7 @@ public sealed partial class Mos6502Runtime {
       asm.Jump(named);
       asm.Bind(next);
     }
+    this.AppendText(",P,R");                  // mode 5
     asm.Bind(named);
     asm.Memory(Lda, cells.File);
     asm.Immediate(Ldx, Device);
@@ -554,6 +574,7 @@ public sealed partial class Mos6502Runtime {
     var noCarry = asm.NewLabel("rt.files.write.noCarry");
     var noBorrow = asm.NewLabel("rt.files.write.noBorrow");
     var done = asm.NewLabel("rt.files.write.done");
+    var failed = asm.NewLabel("rt.files.write.failed");
     asm.Memory(Lda, Zp.Arg.Plus(6));
     asm.Immediate(Cmp, 1);
     asm.Branch(Bne, file);
@@ -563,7 +584,11 @@ public sealed partial class Mos6502Runtime {
       this.WhenCached(Zp.Arg.Plus(6), this.Routine(M6502Routine.FileWriteCached));
     asm.Memory(Ldx, Zp.Arg.Plus(6));
     asm.Call(Chkout);
-    asm.Branch(Bcs, done);
+    asm.Branch(Bcs, failed);
+    for (var i = 0; i < 4; ++i) {
+      asm.Memory(Lda, Zp.Arg.Plus(2 + i));
+      asm.Memory(Sta, Zp.Ret.Plus(i));
+    }
     asm.Bind(loop);
     asm.Memory(Lda, Zp.Arg.Plus(2));
     asm.Memory(Ora, Zp.Arg.Plus(3));
@@ -571,6 +596,9 @@ public sealed partial class Mos6502Runtime {
     asm.Immediate(Ldy, 0);
     asm.IndirectY(Lda, Zp.Arg);
     asm.Call(Chrout);
+    asm.Call(Readst);
+    asm.Immediate(M6502Op.And, 0x83);
+    asm.Branch(Bne, failed);
     asm.Memory(Inc, Zp.Arg);
     asm.Branch(Bne, noCarry);
     asm.Memory(Inc, Zp.Arg.Plus(1));
@@ -581,6 +609,8 @@ public sealed partial class Mos6502Runtime {
     asm.Bind(noBorrow);
     asm.Memory(Dec, Zp.Arg.Plus(2));
     asm.Jump(loop);
+    asm.Bind(failed);
+    this.ReturnFailure();
     asm.Bind(done);
     asm.Call(Clrchn);
     asm.Emit(Rts);
@@ -744,6 +774,11 @@ public sealed partial class Mos6502Runtime {
     asm.Memory(Sta, cells.File);
     asm.Bind(loop);
     asm.Memory(Ldx, cells.File);
+    if (this.FileCache is not null) {
+      asm.Emit(Txa);
+      asm.Memory(Cmp, this.Spill.File);
+      asm.Branch(Beq, next); // the cache owns this private channel, regardless of descriptor order
+    }
     asm.Memory(Lda, cells.InUse, M6502Index.X);
     asm.Branch(Beq, next);
     asm.Immediate(Lda, 0);

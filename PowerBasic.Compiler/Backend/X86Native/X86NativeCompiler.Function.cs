@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Backend.X86Native;
 
@@ -6,7 +7,7 @@ public static partial class X86NativeCompiler {
 
   private sealed partial class ModuleGenerator {
 
-    /// <summary>One function: prologue, its blocks in IR order, each instruction lowered in place.</summary>
+    /// <summary>One function: prologue, its blocks in selected physical order, each instruction lowered in place.</summary>
     private sealed class FunctionGenerator(ModuleGenerator module, IrFunction function) {
 
       private readonly X86Assembler _asm = module._asm;
@@ -32,9 +33,13 @@ public static partial class X86NativeCompiler {
         this.PreserveHandler(save: true);
         foreach (var block in function.Blocks)
           this._blocks.Add(block, this._asm.NewLabel($"{function.Name}.{block.Label}"));
-        for (var i = 0; i < function.Blocks.Count; ++i) {
-          var block = function.Blocks[i];
-          this._next = i + 1 < function.Blocks.Count ? function.Blocks[i + 1] : null;
+        var order = module.OrderFor(function);
+        // O0394 islands must follow blocks that cannot fall through in the emitted block order.
+        var pools = LiteralPoolPlacement.ForFunction(function, order, module._globals.Keys);
+        for (var i = 0; i < order.Count; ++i) {
+          var block = order[i];
+          this._next = i + 1 < order.Count ? order[i + 1] : null;
+          var start = this._asm.Text.Count;
           this._asm.Bind(this._blocks[block]);
           module.CountProfile(block);
           var instructions = block.Instructions;
@@ -43,6 +48,10 @@ public static partial class X86NativeCompiler {
               continue;
             this.Lower(block, instructions[j]);
           }
+          module.Ranges?.Add(block, (start, this._asm.Text.Count));
+          if (pools.TryGetValue(block, out var literals))
+            foreach (var literal in literals)
+              this._asm.TextBytes(module._globals[literal], literal.Bytes!);
         }
       }
 
@@ -140,6 +149,8 @@ public static partial class X86NativeCompiler {
           case IrFunction:
             throw Decline($"'{function.Name}' takes a procedure's address, which has no native lowering yet");
           default:
+            if (value is IrInstruction instruction && this._frame.Registers.TryGetValue(instruction, out var register))
+              return new RegisterOperand(register);
             if (this._frame.Places.ContainsKey(value))
               return new MemoryOperand(this.Place(value));
             throw Decline($"'{function.Name}' uses a {value.GetType().Name}, which has no native lowering");
@@ -165,6 +176,10 @@ public static partial class X86NativeCompiler {
               _ => constant.Value,
             };
             this._asm.MovImmediate(width, register, value);
+            break;
+          case RegisterOperand resident:
+            if (resident.Register != register)
+              this._asm.Mov(width, register, resident.Register);
             break;
           case MemoryOperand memory:
             this._asm.Mov(width, register, memory.Place);
@@ -224,6 +239,9 @@ public static partial class X86NativeCompiler {
             for (var at = this.WordBytes; at < size; at += 4)
               this._asm.MovImmediate(X86Width.Dword, destination.Plus(at), 0);
             return;
+          case RegisterOperand resident:
+            this.Store(destination, resident.Register, WidthOf(size));
+            return;
           case MemoryOperand memory:
             this.CopyMemory(memory.Place, destination, size);
             return;
@@ -244,6 +262,10 @@ public static partial class X86NativeCompiler {
       // --- instructions ------------------------------------------------------------------------
 
       private void Lower(IrBasicBlock block, IrInstruction instruction) {
+        if (this._frame.Registers.TryGetValue(instruction, out var register)) {
+          this.LowerResident(instruction, register);
+          return;
+        }
         switch (instruction) {
           case IrPhi or IrAlloca:
             return;
@@ -272,6 +294,26 @@ public static partial class X86NativeCompiler {
             throw Decline($"'{function.Name}' uses {instruction.GetType().Name}, which has no native lowering yet");
         }
       }
+
+      private void LowerResident(IrInstruction instruction, X86Reg register) {
+        var width = WidthOf(module.SizeOf(instruction.Type));
+        if (instruction is IrLoad load) {
+          this._asm.Mov(width, register, this.Target(load.Pointer));
+          return;
+        }
+        var binary = (IrBinary)instruction;
+        this.Load(register, this.Of(binary.Lhs), width);
+        this.AluWith(SimpleAlu(binary.Op), width, register, this.Of(binary.Rhs));
+      }
+
+      private static X86Alu SimpleAlu(IrBinaryOp op) => op switch {
+        IrBinaryOp.Add => X86Alu.Add,
+        IrBinaryOp.Sub => X86Alu.Sub,
+        IrBinaryOp.And => X86Alu.And,
+        IrBinaryOp.Or => X86Alu.Or,
+        IrBinaryOp.Xor => X86Alu.Xor,
+        _ => throw Decline($"the {op} operation is not simple integer arithmetic"),
+      };
 
       private void LowerNegation(IrFNeg neg) {
         this.LoadFloat(neg.Value);
@@ -305,10 +347,7 @@ public static partial class X86NativeCompiler {
         switch (binary.Op) {
           case IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor:
             this.Load(X86Reg.Ax, lhs, width);
-            this.AluWith(binary.Op switch {
-              IrBinaryOp.Add => X86Alu.Add, IrBinaryOp.Sub => X86Alu.Sub, IrBinaryOp.And => X86Alu.And,
-              IrBinaryOp.Or => X86Alu.Or, _ => X86Alu.Xor,
-            }, width, X86Reg.Ax, rhs);
+            this.AluWith(SimpleAlu(binary.Op), width, X86Reg.Ax, rhs);
             this.Store(destination, X86Reg.Ax, width);
             return;
           case IrBinaryOp.Mul: {
@@ -347,6 +386,9 @@ public static partial class X86NativeCompiler {
               X86Width.Dword => (int)constant.Value,
               _ => constant.Value,
             });
+            return;
+          case RegisterOperand resident:
+            this._asm.Alu(op, width, register, resident.Register);
             return;
           case MemoryOperand memory:
             this._asm.Alu(op, width, register, memory.Place);
@@ -1186,6 +1228,9 @@ public static partial class X86NativeCompiler {
         ["sys_getcwd"] = (79, 183),
         ["sys_truncate"] = (77, 93),  // ftruncate: a descriptor and a length
         ["sys_dirents"] = (217, 220), // getdents64, whose record layout the runtime reads
+        ["sys_fork"] = (57, 2),
+        ["sys_execve"] = (59, 11),
+        ["sys_wait"] = (61, 7),       // wait4 on x64, waitpid on i386
         ["sys_exit"] = (231, 1),     // exit_group on x64, so no thread is left behind
       };
 
@@ -1198,6 +1243,12 @@ public static partial class X86NativeCompiler {
       private void SystemCall(IrCall call, (int Amd64, int I386) numbers, IReadOnlyList<IrValue> arguments) {
         if (call.Callee is IrFunction { Name: "sys_exit" })
           module.FlushProfile();
+        var bsdNumber = -1;
+        if (module.IsBsd)
+          bsdNumber = ((IrFunction)call.Callee).Name switch {
+            "sys_exit" => 1, "sys_read" => 3, "sys_write" => 4,
+            var name => throw Decline($"BSD: system primitive {name} is not supported yet"),
+          };
         X86Reg[] registers = this.Is64 ? [X86Reg.Di, X86Reg.Si, X86Reg.Dx] : [X86Reg.Bx, X86Reg.Cx, X86Reg.Dx];
         for (var i = 0; i < arguments.Count; ++i) {
           var argument = arguments[i];
@@ -1225,8 +1276,32 @@ public static partial class X86NativeCompiler {
           this._asm.Bind(done);
           this._asm.MovImmediate(X86Width.Dword, registers[2], 0x1A4);
         }
-        this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, this.Is64 ? numbers.Amd64 : numbers.I386);
-        this._asm.SystemCall();
+        if (module.IsBsd)
+          module.EmitBsdSystemCall(bsdNumber, arguments.Count);
+        else {
+          if (call.Callee is IrFunction { Name: "sys_execve" }) {
+            // The environment vector follows argc, argv and its terminating null on the initial stack.
+            var noEnvironment = this.Local("noEnvironment");
+            this._asm.Mov(this.Word, X86Reg.Dx, this.Cell(module._processStack));
+            this._asm.Alu(X86Alu.Or, this.Word, X86Reg.Dx, X86Reg.Dx);
+            this._asm.Jump(X86Cond.Equal, noEnvironment);
+            this._asm.Mov(this.Word, X86Reg.Ax, X86Mem.At(X86Reg.Dx));
+            this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Ax, 2);
+            this._asm.Shift(X86Shift.Shl, this.Word, X86Reg.Ax, this.Is64 ? 3 : 2);
+            this._asm.Alu(X86Alu.Add, this.Word, X86Reg.Dx, X86Reg.Ax);
+            this._asm.Bind(noEnvironment);
+          }
+          var waits = call.Callee is IrFunction { Name: "sys_wait" };
+          if (waits) {
+            this._asm.MovImmediate(X86Width.Dword, registers[1], 0);
+            this._asm.MovImmediate(X86Width.Dword, registers[2], 0);
+          }
+          this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, this.Is64 ? numbers.Amd64 : numbers.I386);
+          if (waits && this.Is64)
+            this._asm.SystemCallWithNullFourthArgument();
+          else
+            this._asm.SystemCall();
+        }
         if (this.Stored(call))
           this.Store(this.Place(call), X86Reg.Ax, WidthOf(module.SizeOf(call.Type)));
       }
@@ -1239,6 +1314,8 @@ public static partial class X86NativeCompiler {
       /// caller must not wait. Standard input is left in whatever mode the terminal has.
       /// </summary>
       private bool TryClockPrimitive(IrCall call, string name, IReadOnlyList<IrValue> arguments) {
+        if (module.IsBsd && name is ("sys_clock" or "sys_sleep" or "sys_key" or "sys_console" or "sys_cls" or "sys_locate"))
+          throw Decline($"BSD: system primitive {name} is not supported yet");
         var word = this.Word;
         var scratch = this.Scratch;
         X86Reg first = this.Is64 ? X86Reg.Di : X86Reg.Bx, second = this.Is64 ? X86Reg.Si : X86Reg.Cx, third = X86Reg.Dx;

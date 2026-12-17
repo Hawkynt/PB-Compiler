@@ -38,6 +38,11 @@ public static class MachineLoopRotation {
           || targets.Count(target => Reaches(blocks, target, latch.Label, header.Label)) != 1)
         continue;
 
+      // The repeated target moves from the original guard to the body entry.
+      if (header.LoopAlignmentPreference is { } preferAlignment) {
+        var body = targets.Single(target => Reaches(blocks, target, latch.Label, header.Label));
+        blocks[body].MergeLoopAlignmentPreference(preferAlignment);
+      }
       DuplicateGuard(function, header, latch, guard);
       ++changed;
     }
@@ -120,9 +125,13 @@ public static class MachineLoopRotation {
       do {
         label = $"{block.Label}.rotated{index++}";
       } while (!labels.Add(label));
-      var clone = new MBlock(label);
+      var clone = new MBlock(label) { IsColdCaseArm = latch.IsColdCaseArm };
       clones.Add(block.Label, clone);
-      function.Blocks.Add(clone);
+      var coldStart = latch.IsColdCaseArm ? -1 : function.Blocks.FindIndex(candidate => candidate.IsColdCaseArm);
+      if (coldStart < 0)
+        function.Blocks.Add(clone);
+      else
+        function.Blocks.Insert(coldStart, clone);
     }
 
     string Map(string target) => clones.TryGetValue(target, out var clone) ? clone.Label : target;

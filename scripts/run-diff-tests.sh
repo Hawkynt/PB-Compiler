@@ -376,6 +376,32 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     done
     [ "$directFailed" = 0 ] || continue
 
+    # --- shutdown isolation: verify the same dialect in BOTH explicit optimizer modes ----------
+    # This fixture writes its observation before END/SYSTEM and exercises the file-close path.
+    # Unlike the historic text-normalized lane, require exact bytes here.
+    if [ "$name" = "SHUTDOWN" ]; then
+      local shutdownMode shutdownDir="build/diff/$label/ours"
+      for shutdownMode in --optimize --no-optimize; do
+        rm -f "$shutdownDir/RESULT.TXT" "$shutdownDir/T.EXE"
+        if ! $PBC_OURS ${flags[@]+"${flags[@]}"} "$shutdownMode" "$shutdownDir/T.BAS" -O "$shutdownDir/T.EXE" > "$shutdownDir/pbcout.txt" 2>&1; then
+          echo "FAIL  $label/$name ($shutdownMode compile)"
+          sed 's/^/      /' "$shutdownDir/pbcout.txt"
+          fail=1; continue
+        fi
+        if ! run_dosbox "build/diff/$label/ours.conf" "$shutdownDir" || [ ! -f "$shutdownDir/RESULT.TXT" ]; then
+          echo "FAIL  $label/$name ($shutdownMode produced no RESULT.TXT)"
+          diff_capture_failure "$diagnosticsRoot/$label/$name/${shutdownMode#--}" "$shutdownDir" "build/diff/$label/ours.conf"
+          fail=1; continue
+        fi
+        if cmp -s "build/diff/$label/real/RESULT.TXT" "$shutdownDir/RESULT.TXT"; then
+          echo "PASS  $label/$name ($shutdownMode byte-identical to genuine $label)"
+        else
+          echo "FAIL  $label/$name ($shutdownMode output differs byte-for-byte from genuine $label)"
+          fail=1
+        fi
+      done
+    fi
+
     # --- round-trip lane: dialect program -> pb35 source -> OPTIMIZED pb35 EXE -------------
     # Proves the back-emitter turns the program back into PB 3.5 source that, recompiled under the
     # pb35 dialect WITH the optimizer on, still produces the genuine oracle's output - i.e. "fully

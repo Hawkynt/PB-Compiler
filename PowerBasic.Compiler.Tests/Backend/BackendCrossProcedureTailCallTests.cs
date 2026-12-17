@@ -98,12 +98,14 @@ public sealed class BackendCrossProcedureTailCallTests {
     // Construct the two bodies directly so inlining cannot turn this into a self-call.
     var module = new IrModule("tail");
     var a = module.AddFunction(new IrFunction("A", IrType.I16, [new IrArgument(IrType.I16, 0)]));
+    var padding = module.AddFunction(new IrFunction("Padding", IrType.Void));
+    new IrBuilder(padding.CreateBlock("entry")).Ret();
     var b = module.AddFunction(new IrFunction("B", IrType.I16,
       [new IrArgument(IrType.I16, 0), new IrArgument(IrType.I16, 1), new IrArgument(IrType.I16, 2)]));
     BuildRecursion(a, b, false);
     BuildRecursion(b, a, true);
 
-    var asm = new Assembler();
+    var asm = new Assembler { EnableJumpRelaxation = true };
     var labels = module.Functions.ToDictionary(f => f.Name, f => asm.DefineLabel(f.Name));
     var fail = asm.DefineLabel("fail");
     asm.Mov(Reg.SP, (Imm)0x4000);
@@ -123,13 +125,26 @@ public sealed class BackendCrossProcedureTailCallTests {
     asm.Mov(Reg.AX, (Imm)0x4C01);
     asm.Int(0x21);
 
+    var machines = new List<IrMachineFunction>();
     foreach (var function in module.Functions) {
       Assert.That(IrMachinePipeline.TryLowerFunction(function, new SelectionTarget(Optimize: optimize),
         out var machine, out var error), Is.True, error);
-      Assert.That(X86CallAbi.TryDefinitionStackLayout(function, out var layout, out error), Is.True, error);
       Assert.That(machine!.Function.AllInstructions.Any(i => i.Opcode == MOpcode.Ret
-        && i.Operands is [MOperand.LabelRef, MOperand.Immediate]), Is.EqualTo(optimize));
-      asm.MarkLabel(labels[function.Name]);
+        && i.Operands is [MOperand.LabelRef, MOperand.Immediate]),
+        Is.EqualTo(optimize && !ReferenceEquals(function, padding)));
+      machines.Add(machine!);
+    }
+    var order = TailCallLayout.Order(machines, machine => machine.Function, optimize);
+    if (optimize) {
+      var placed = order.ToArray();
+      Assert.That(Math.Abs(Array.IndexOf(placed, machines[0]) - Array.IndexOf(placed, machines[2])),
+        Is.EqualTo(1));
+    }
+    else
+      Assert.That(order, Is.EqualTo(machines));
+    foreach (var machine in order) {
+      Assert.That(X86CallAbi.TryDefinitionStackLayout(machine.Source, out var layout, out var error), Is.True, error);
+      asm.MarkLabel(labels[machine.Source.Name]);
       MachineEmitter.EmitFunction(asm, machine.Function, machine.Allocation,
         layout.ParameterOffsets, layout.ParameterBytes, name => labels[name], allowFrameElision: true);
     }

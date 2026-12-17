@@ -35,8 +35,14 @@ binaries you can run on actual DOS or in DOSBox:
 - **native x86-32 / x64** — static Linux ELF executables, `.o` objects and `.a` archives
   (`--platform x86-32|x64`), compiled from the same optimized IR by pbc's own x86 back end
   and portable runtime — no C compiler, assembler or linker.
-- **6502** — Commodore 64 `.PRG` programs (`--platform 6502`), compiled from the same
-  optimized IR by a native 6502 back end, files on the 1541 included; its objects and
+  Native integer temporaries use [linear-scan register allocation](docs/FLAT-X86-REGISTER-ALLOCATION.md)
+  where their live ranges permit it.
+  FreeBSD and NetBSD console executables are available for both widths with
+  `--platform freebsd-x86-32|freebsd-x64|netbsd-x86-32|netbsd-x64`;
+  see [native OS targets](docs/NATIVE-X86-OS.md) for the runtime subset.
+- **6502** — Commodore 64 (`--platform 6502`) and expanded VIC-20 `.PRG`, Apple II `.BIN`,
+  and Atari 8-bit `.XEX` programs (see [machine requirements](docs/BACKENDS.md#other-6502-machines-608)), compiled from the same
+  optimized IR by a native 6502 back end, files on the Commodore 1541 included; its objects and
   libraries (`--emit-obj`, `--emit-lib`) are IR units.
 
 Two things make it interesting. First, **fidelity**: for the historic dialects
@@ -219,6 +225,9 @@ pbc --emit-c PROG.BAS         # optimize through the IR and emit portable C99
 pbc --emit-llvm PROG.BAS      # ... or textual LLVM for the native toolchain
 pbc --platform x64 PROG.BAS   # a native x64 executable (also x86-32; --emit-obj/--emit-lib)
 pbc --platform 6502 PROG.BAS  # a Commodore 64 PROG.PRG
+pbc --platform vic20 PROG.BAS # a 24 KiB-expanded VIC-20 PROG.PRG
+pbc --platform apple2 PROG.BAS # a DOS 3.3 Apple II PROG.BIN
+pbc --platform atari8 PROG.BAS # an Atari DOS PROG.XEX (BASIC disabled)
 pbc lib build MY.PBL *.PBU    # bundle units into a library
 pbc lib list MY.PBL           # show exports/imports of a library or unit
 pbc --version                 # the version and the commit pbc was built from

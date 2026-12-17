@@ -216,21 +216,33 @@ public sealed partial class CodeGenerator {
       return;
     this._backendGeneratedEmitted = true;
 
-    foreach (var generated in this._backendGenerated.Values) {
-      if (this.Optimize && this.Cpu486)
-        this._asm.AlignCode(16);
-      this._asm.MarkLabel(this.GeneratedCalleeLabel(generated.Ir.Name)!);
-      var abi = X86CallAbi.For(generated.Ir.Convention);
-      var cleanupBytes = abi.StackCleanup == X86StackCleanup.Caller ? 0 : generated.StackLayout.ParameterBytes;
-      X86ProductionEmitter.EmitFunction(this._asm, generated.MachineProduct,
-        generated.StackLayout.ParameterOffsets, cleanupBytes, this.CalleeLabel, this.DataCellOf,
-        alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: generated.ElideFrame,
-        registerSpills: [.. generated.StackLayout.Spills], emitInlineAsm: this.EmitRoutedInlineAsm,
-        observeBlock: this.SampleObserver(generated.Ir),
-        procedureEntry: this.GeneratedCalleeLabel(generated.Ir.Name));
-      this._backendEmittedNames.Add(generated.Ir.Name);
-    }
+    var definitions = this._backendGenerated.Values.ToArray();
+    foreach (var generated in TailCallLayout.Order(definitions, definition => definition.MachineProduct.Function,
+        this.CanPlaceTailCalls()))
+      if (!this.TryDeferShutdownFunction(generated.MachineProduct.Function.Name,
+          () => this.EmitBackendGeneratedFunction(generated)))
+        this.EmitBackendGeneratedFunction(generated);
   }
+
+  private void EmitBackendGeneratedFunction(BackendGeneratedFunction generated) {
+    this.AlignBackendFunction(generated.Ir.Name);
+    this._asm.MarkLabel(this.GeneratedCalleeLabel(generated.Ir.Name)!);
+    var abi = X86CallAbi.For(generated.Ir.Convention);
+    var cleanupBytes = abi.StackCleanup == X86StackCleanup.Caller ? 0 : generated.StackLayout.ParameterBytes;
+    X86ProductionEmitter.EmitFunction(this._asm, generated.MachineProduct,
+      generated.StackLayout.ParameterOffsets, cleanupBytes, this.CalleeLabel, this.DataCellOf,
+      alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: generated.ElideFrame,
+      registerSpills: [.. generated.StackLayout.Spills], emitInlineAsm: this.EmitRoutedInlineAsm,
+      observeBlock: this.SampleObserver(generated.Ir),
+      procedureEntry: this.GeneratedCalleeLabel(generated.Ir.Name), deferShutdown: this.ShutdownFragmentSink,
+      afterBlock: this.HotLiteralPoolsAfter(generated.MachineProduct));
+    this._backendEmittedNames.Add(generated.Ir.Name);
+  }
+
+  // Keep opaque module control flow and separately linked code on their established layout.
+  private bool CanPlaceTailCalls()
+    => this.Optimize && !this._allowExternalCalls && !this._isUnit
+       && this._backendModule is not null && !this._backendModule.Functions.Any(function => function.HasInlineAsm);
 
   /// <summary>Clears generated routing when DATA/shared-descriptor ownership forces a second decision.</summary>
   private void ResetBackendGenerated() {
