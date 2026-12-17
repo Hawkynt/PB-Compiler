@@ -17,7 +17,7 @@ public sealed class O0288MiddleEndTests {
       new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1),
     ]);
     var free = new IrFunction("rt_str_free", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
-    var length = new IrFunction("rt_str_len", IrType.I32, [new IrArgument(IrType.Ptr, 0)]);
+    var length = new IrFunction("rt_str_len_borrow", IrType.I32, [new IrArgument(IrType.Ptr, 0)]);
     var entry = fn.CreateBlock("entry");
     var rare = fn.CreateBlock("rare");
     var exit = fn.CreateBlock("exit");
@@ -38,7 +38,7 @@ public sealed class O0288MiddleEndTests {
     Assert.That(changed, Is.EqualTo(1));
     Assert.That(entry.Instructions.OfType<IrCall>().Select(CallName), Is.EqualTo(new[] { "rt_str_free" }));
     Assert.That(rare.Instructions.OfType<IrCall>().Select(CallName),
-      Is.EqualTo(new[] { "rt_str_const", "rt_str_len", "rt_str_free" }));
+      Is.EqualTo(new[] { "rt_str_const", "rt_str_len_borrow", "rt_str_free" }));
     Assert.That(exit.Instructions.OfType<IrCall>(), Is.Empty);
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
@@ -67,7 +67,7 @@ public sealed class O0288MiddleEndTests {
     Assert.That(AllocationSinking.Run(fn), Is.EqualTo(1));
     Assert.That(entry.Instructions.OfType<IrCall>(), Is.Empty);
     Assert.That(rare.Instructions.OfType<IrCall>().Select(CallName),
-      Is.EqualTo(new[] { "rt_str_const", "rt_str_len", "rt_str_free" }));
+      Is.EqualTo(new[] { "rt_str_const", "rt_str_len_borrow", "rt_str_free" }));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 
@@ -181,6 +181,31 @@ public sealed class O0288MiddleEndTests {
     Assert.That(IrVerifier.Verify(function), Is.Empty);
   }
 
+  [TestCase("FRE")]
+  [TestCase("FRE(0)")]
+  public void AllocationSinking_GivenSourceFreeSpaceQuery_WhenLowered_ThenOtherBodiesCannotSink(string query) {
+    var source = $"""
+      PRINT {query}
+      SUB RareMessage(BYVAL err%)
+        DIM msg$
+        msg$ = "operation failed: code "
+        IF err% THEN PRINT msg$; err%
+      END SUB
+      """;
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35);
+    var model = Binder.Bind(unit, Dialect.Pb35);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var module = IrLowering.TryLowerModule(model, out var why);
+    Assert.That(module, Is.Not.Null, "lowering declined: " + why);
+    Assert.That(module!.AllocationSinkingDenied, Is.True);
+    var function = module.Functions.Single(fn =>
+      fn.Name.Equals("RareMessage", StringComparison.OrdinalIgnoreCase));
+    Mem2Reg.Run(function);
+
+    Assert.That(AllocationSinking.Run(function), Is.Zero, IrPrinter.Print(function));
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+  }
+
   private static IrFunction StringAllocator() => new("rt_str_const", IrType.Ptr, [
     new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1),
   ]);
@@ -189,7 +214,7 @@ public sealed class O0288MiddleEndTests {
     => new("rt_str_free", IrType.Void, [new IrArgument(IrType.Ptr, 0)]);
 
   private static IrFunction StringLength()
-    => new("rt_str_len", IrType.I32, [new IrArgument(IrType.Ptr, 0)]);
+    => new("rt_str_len_borrow", IrType.I32, [new IrArgument(IrType.Ptr, 0)]);
 
   private static string CallName(IrCall call) => ((IrFunction)call.Callee).Name;
 }

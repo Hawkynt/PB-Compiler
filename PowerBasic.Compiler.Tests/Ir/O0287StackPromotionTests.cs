@@ -1,5 +1,7 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -114,6 +116,216 @@ public sealed class O0287StackPromotionTests {
       Assert.That(raw.GetOperand(2), Is.SameAs(module.FindGlobal(".o0287.printbuf")));
       Assert.That(((IrConstantInt)raw.GetOperand(3)).Value, Is.EqualTo(1));
       Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  [TestCase(false, false)]
+  [TestCase(false, true)]
+  [TestCase(true, false)]
+  [TestCase(true, true)]
+  public void Run_GivenBoundedSignedStr_WhenPrinted_ThenItUsesTheFrameAndActualLength(bool local, bool file) {
+    var module = new IrModule("test");
+    var format = Declare(module, "rt_str_from_i32", IrType.Ptr, IrType.I32);
+    var duplicate = Declare(module, "rt_str_dup", IrType.Ptr, IrType.Ptr);
+    var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
+    var print = file
+      ? Declare(module, "rt_fprint_strvar", IrType.Void, IrType.I32, IrType.Ptr)
+      : Declare(module, "rt_print_strvar", IrType.Void, IrType.Ptr);
+    var value = new IrArgument(IrType.I32, 0, "value");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void, [value]));
+    var entry = function.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var text = builder.Call(IrType.Ptr, format, value);
+    var observed = local ? builder.Call(IrType.Ptr, duplicate, text) : text;
+    if (file)
+      builder.Call(IrType.Void, print, IrBuilder.ConstI32(1), observed);
+    else
+      builder.Call(IrType.Void, print, observed);
+    if (local)
+      builder.Call(IrType.Void, free, text);
+    builder.Ret();
+
+    Assert.That(StringStackPromotion.Run(module), Is.EqualTo(1));
+    var frame = entry.Instructions.OfType<IrAlloca>().Single();
+    var calls = entry.Instructions.OfType<IrCall>().ToList();
+    var formatted = calls.Single(call => call.Callee is IrFunction { Name: "rt_str_i32_frame" });
+    var raw = calls.Single(call => call.Callee is IrFunction fn
+      && fn.Name == (file ? "rt_fprint_frame_str" : "rt_print_frame_str"));
+    Assert.Multiple(() => {
+      Assert.That(frame.Count, Is.EqualTo(12));
+      Assert.That(formatted.GetOperand(1), Is.SameAs(value));
+      Assert.That(formatted.GetOperand(2), Is.SameAs(frame));
+      Assert.That(raw.GetOperand(file ? 2 : 1), Is.SameAs(frame));
+      Assert.That(raw.GetOperand(file ? 3 : 2), Is.SameAs(formatted));
+      if (file)
+        Assert.That(((IrConstantInt)raw.GetOperand(1)).Value, Is.EqualTo(1));
+      Assert.That(Callees(function), Does.Not.Contain("rt_str_from_i32"));
+      Assert.That(Callees(function), Does.Not.Contain("rt_str_dup"));
+      Assert.That(Callees(function), Does.Not.Contain("rt_str_free"));
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+      Assert.That(StringStackPromotion.Run(module), Is.Zero, "idempotent");
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenAnEscapingOrUnsupportedTargetStr_WhenRun_ThenTheHandleRemains(bool portable) {
+    var module = new IrModule("test");
+    var format = Declare(module, "rt_str_from_i16", IrType.Ptr, IrType.I16);
+    var print = Declare(module, "rt_print_strvar", IrType.Void, IrType.Ptr);
+    var unknown = Declare(module, "observe", IrType.Void, IrType.Ptr);
+    var value = new IrArgument(IrType.I16, 0, "value");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void, [value]));
+    var entry = function.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var text = builder.Call(IrType.Ptr, format, value);
+    if (!portable)
+      builder.Call(IrType.Void, unknown, text);
+    builder.Call(IrType.Void, print, text);
+    builder.Ret();
+
+    Assert.That(StringStackPromotion.Run(module, allowNumeric: !portable), Is.Zero);
+    Assert.Multiple(() => {
+      Assert.That(Callees(function), Does.Contain("rt_str_from_i16"));
+      Assert.That(entry.Instructions.OfType<IrAlloca>(), Is.Empty);
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void NativePipeline_GivenPrivateLocalStr_WhenCompiled_ThenOnlyOptimizedIrUsesAFrame(bool optimize) {
+    var unit = Parser.Parse(Lexer.Tokenize("""
+      DECLARE SUB FormatValue(BYVAL n&)
+      INPUT v&
+      CALL FormatValue(v&)
+      END
+      SUB FormatValue(BYVAL n&) NOINLINE
+        LOCAL t$
+        t$ = STR$(n&)
+        PRINT t$
+        PRINT t$
+      END SUB
+      """, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var module = IrLowering.TryLowerModule(model, out var why);
+    Assert.That(module, Is.Not.Null, why);
+
+    IrMiddleEndPipeline.RunNativeModule(module!, optimize);
+
+    var calls = Callees(module!.FindFunction("FormatValue")!);
+    Assert.Multiple(() => {
+      Assert.That(calls.Count(name => name == "rt_str_i32_frame"), Is.EqualTo(optimize ? 1 : 0));
+      Assert.That(calls.Count(name => name == "rt_print_frame_str"), Is.EqualTo(optimize ? 2 : 0));
+      Assert.That(calls.Count(name => name == "rt_str_from_i32"), Is.EqualTo(optimize ? 0 : 1));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+  }
+
+  [TestCase("diamond", true)]
+  [TestCase("loop", true)]
+  [TestCase("missing-release", false)]
+  [TestCase("live-backedge", false)]
+  [TestCase("released-read", false)]
+  public void Run_GivenNumericLifetimeAcrossBlocks_WhenOwnershipIsProven_ThenPromotes(
+      string shape, bool expected) {
+    var module = new IrModule("test");
+    var format = Declare(module, "rt_str_from_i32", IrType.Ptr, IrType.I32);
+    var duplicate = Declare(module, "rt_str_dup", IrType.Ptr, IrType.Ptr);
+    var free = Declare(module, "rt_str_free", IrType.Void, IrType.Ptr);
+    var print = Declare(module, "rt_print_strvar", IrType.Void, IrType.Ptr);
+    var value = new IrArgument(IrType.I32, 0, "value");
+    var condition = new IrArgument(IrType.I1, 1, "condition");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void, [value, condition]));
+    var entry = function.CreateBlock("entry");
+    var produce = function.CreateBlock("produce");
+    var left = function.CreateBlock("left");
+    var right = function.CreateBlock("right");
+    entry.Append(new IrBr(produce));
+    var text = produce.Append(new IrCall(IrType.Ptr, format, [value]));
+    produce.Append(new IrCondBr(condition, left, right));
+
+    void PrintCopy(IrBasicBlock block) {
+      var copy = block.Append(new IrCall(IrType.Ptr, duplicate, [text]));
+      block.Append(new IrCall(IrType.Void, print, [copy]));
+    }
+
+    if (shape == "released-read")
+      left.Append(new IrCall(IrType.Void, free, [text]));
+    PrintCopy(left);
+    switch (shape) {
+      case "loop":
+        left.Append(new IrCondBr(condition, left, right));
+        break;
+      case "live-backedge":
+        left.Append(new IrBr(produce));
+        break;
+      default:
+        if (shape != "released-read")
+          left.Append(new IrCall(IrType.Void, free, [text]));
+        left.Append(new IrRet());
+        break;
+    }
+    if (shape != "missing-release")
+      right.Append(new IrCall(IrType.Void, free, [text]));
+    right.Append(new IrRet());
+
+    Assert.That(IrVerifier.Verify(function), Is.Empty);
+    Assert.That(StringStackPromotion.Run(module), Is.EqualTo(expected ? 1 : 0));
+    Assert.Multiple(() => {
+      Assert.That(entry.Instructions.OfType<IrAlloca>().Count(), Is.EqualTo(expected ? 1 : 0));
+      Assert.That(Callees(function).Contains("rt_str_from_i32"), Is.EqualTo(!expected));
+      Assert.That(Callees(function).Contains("rt_str_free"), Is.EqualTo(!expected));
+      Assert.That(Callees(function).Contains("rt_print_frame_str"), Is.EqualTo(expected));
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+    });
+  }
+
+  [TestCase("concat", true)]
+  [TestCase("left", true)]
+  [TestCase("right", true)]
+  [TestCase("mid", true)]
+  [TestCase("mid2", true)]
+  [TestCase("oversize", false)]
+  [TestCase("escape", false)]
+  public void Run_GivenBoundedVariableLengthTree_WhenPrinted_ThenItUsesRawBytes(string shape, bool expected) {
+    var module = new IrModule("test");
+    var format = Declare(module, "rt_str_from_i32", IrType.Ptr, IrType.I32);
+    var literal = Declare(module, "rt_str_const", IrType.Ptr, IrType.Ptr, IrType.I32);
+    var concat = Declare(module, "rt_str_concat", IrType.Ptr, IrType.Ptr, IrType.Ptr);
+    var print = Declare(module, "rt_print_strvar", IrType.Void, IrType.Ptr);
+    var value = new IrArgument(IrType.I32, 0, "value");
+    var count = new IrArgument(IrType.I16, 1, "count");
+    var function = module.AddFunction(new IrFunction("f", IrType.Void, [value, count]));
+    var entry = function.CreateBlock("entry");
+    var builder = new IrBuilder(entry);
+    var number = builder.Call(IrType.Ptr, format, value);
+    IrValue root;
+    if (shape is "concat" or "oversize" or "escape") {
+      var bytes = module.AddStringConstant(Enumerable.Repeat((byte)'x', shape == "oversize" ? 64 : 1).ToArray());
+      var suffix = builder.Call(IrType.Ptr, literal, bytes, IrBuilder.ConstI32(shape == "oversize" ? 64 : 1));
+      root = builder.Call(IrType.Ptr, concat, number, suffix);
+    } else {
+      var slice = shape == "mid"
+        ? Declare(module, "rt_str_mid", IrType.Ptr, IrType.Ptr, IrType.I16, IrType.I16)
+        : Declare(module, "rt_str_" + shape, IrType.Ptr, IrType.Ptr, IrType.I16);
+      root = shape == "mid"
+        ? builder.Call(IrType.Ptr, slice, number, new IrConstantInt(IrType.I16, 2), count)
+        : builder.Call(IrType.Ptr, slice, number, count);
+    }
+    if (shape == "escape")
+      builder.Call(IrType.Void, Declare(module, "observe", IrType.Void, IrType.Ptr), root);
+    builder.Call(IrType.Void, print, root);
+    builder.Ret();
+
+    Assert.That(StringStackPromotion.Run(module), Is.EqualTo(expected ? 1 : 0));
+    Assert.Multiple(() => {
+      Assert.That(Callees(function).Contains("rt_str_from_i32"), Is.EqualTo(!expected));
+      Assert.That(Callees(function).Contains("rt_print_frame_str"), Is.EqualTo(expected));
+      Assert.That(entry.Instructions.OfType<IrAlloca>().All(slot => slot.Count <= 64), Is.True);
+      Assert.That(IrVerifier.Verify(function), Is.Empty);
+      Assert.That(StringStackPromotion.Run(module), Is.Zero);
     });
   }
 

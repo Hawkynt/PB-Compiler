@@ -484,6 +484,47 @@ public sealed class CBackendTests {
     }
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Emit_GivenPrivatePointerField_ThenDereferenceAndNullMatchOracle(bool optimize) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var module = new IrModule("pointer_field");
+    var fn = module.AddFunction(new IrFunction("ReadField", IrType.I16));
+    var entry = fn.CreateBlock("entry");
+    var region = entry.Append(new IrAlloca(IrType.I16) { Count = 2 });
+    var record = entry.Append(new IrAlloca(IrType.I8) { Count = IntPtr.Size + 2 });
+    var target = entry.Append(new IrGep(region, new IrConstantInt(IrType.I32, 1), IrType.I16));
+    var scalar = entry.Append(new IrGep(record, new IrConstantInt(IrType.I32, IntPtr.Size)));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I16, 123), target));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I16, 42), scalar));
+    entry.Append(new IrStore(target, record));
+    var loaded = entry.Append(new IrLoad(IrType.Ptr, record));
+    var value = entry.Append(new IrLoad(IrType.I16, loaded));
+    entry.Append(new IrStore(new IrNullPtr(), record));
+    var nul = entry.Append(new IrLoad(IrType.Ptr, record));
+    var isNull = entry.Append(new IrCmp(IrCmpPred.Eq, nul, new IrNullPtr()));
+    var neighbor = entry.Append(new IrLoad(IrType.I16, scalar));
+    var sum = entry.Append(new IrBinary(IrBinaryOp.Add, value, neighbor));
+    entry.Append(new IrRet(entry.Append(new IrSelect(isNull, sum, new IrConstantInt(IrType.I16, -1)))));
+
+    if (optimize)
+      Assert.That(PointerCompression.Run(fn, IntPtr.Size * 8), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var work = Directory.CreateTempSubdirectory("pbc-c-pointer-field-").FullName;
+    try {
+      var source = Path.Combine(work, "pointer_field.c");
+      File.WriteAllText(source, CEmitter.Emit(module) + "\nint main(void) { return ReadField() == 165 ? 0 : 1; }\n");
+      var executable = Path.Combine(work, "pointer_field.exe");
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var build = Run(_cc!, $"-std=c99 -O0 -I \"{runtime}\" -o \"{executable}\" \"{source}\"", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      Assert.That(Run(executable, "", work, null).ExitCode, Is.Zero,
+        "dereference, neighboring value or null did not match the uncompressed result");
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCaseSource(nameof(Programs))]
   public void Emit_GivenBatteryProgram_WhenBuiltThroughCBackend_ThenPrintsTheDosGoldenOutput(string program) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH - C back-end test skipped");
@@ -679,6 +720,242 @@ public sealed class CBackendTests {
     }
   }
 
+  private static readonly Dialect[] _scanDialects = Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(_scanDialects))]
+  public void Emit_GivenPortablePrefixScan_ThenEveryDialectAndOptimizerModeMatchesSerialOutput(Dialect dialect) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    const int trips = 1025;
+    // The line-numbered subset also runs in BASICA/GW. XOR has exact integer
+    // semantics in both families and does not rely on FP rounding or overflow.
+    const string source = """
+      10 DIM A%(1025), T%(1025)
+      20 FOR I% = 1 TO 1025
+      30 A%(I%) = I%
+      40 NEXT I%
+      50 T%(0) = 7
+      60 FOR I% = 1 TO 1025
+      70 T%(I%) = T%(I% - 1) XOR A%(I%)
+      80 NEXT I%
+      90 FOR I% = 0 TO 1025
+      100 PRINT T%(I%)
+      110 NEXT I%
+      120 END
+      """;
+    var work = Directory.CreateTempSubdirectory("pbc-dialect-scan-").FullName;
+    try {
+      var csource = Path.Combine(work, "scan.c");
+      var executable = Path.Combine(work, "scan.exe");
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      // Probe OpenMP support before selecting compiler flags, as in the
+      // dedicated runtime tests. The non-OpenMP build exercises the guard.
+      File.WriteAllText(csource, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+      var probe = Run(_cc!, $"-std=c99 -fopenmp -o \"{executable}\" \"{csource}\"", work, null);
+      var flags = probe.ExitCode == 0 ? "-fopenmp" : "";
+      string Execute(bool optimize, bool parallel) {
+        var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "SCAN.BAS", dialect),
+          "SCAN.BAS", dialect), dialect);
+        Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+        var compiled = IrBackendModule.TryCompile(model, new() {
+          Target = IrBackendTarget.C,
+          Optimize = optimize,
+          RecoverIntegerArithmetic = optimize,
+          PrepareParallelLoops = parallel,
+        }, out var why);
+        Assert.That(compiled, Is.Not.Null, why);
+        File.WriteAllText(csource, CEmitter.Emit(compiled!.Module));
+        var build = Run(_cc!, $"-std=c99 -O2 {flags} -I \"{runtime}\" -o \"{executable}\" \"{csource}\" "
+          + $"\"{Path.Combine(runtime, "pbc_rt.c")}\" \"{Path.Combine(runtime, "pbc_parallel.c")}\" -lm",
+          work, null);
+        Assert.That(build.ExitCode, Is.Zero, build.Output);
+        var run = Run(executable, "", work, null, openMpThreads: 3);
+        Assert.That(run.ExitCode, Is.Zero, run.Output);
+        return run.Output;
+      }
+
+      var serial = Execute(optimize: false, parallel: false);
+      var expected = new int[trips + 1];
+      expected[0] = 7;
+      for (var i = 1; i <= trips; ++i)
+        expected[i] = expected[i - 1] ^ i;
+      Assert.That(Normalize(serial).Split('\n').Select(line =>
+        int.Parse(line, System.Globalization.CultureInfo.InvariantCulture)), Is.EqualTo(expected),
+        "the faithful output must itself agree with the independent prefix calculation");
+      Assert.That(Execute(optimize: false, parallel: true), Is.EqualTo(serial),
+        "parallel preparation changed the faithful output");
+      Assert.That(Execute(optimize: true, parallel: true), Is.EqualTo(serial),
+        "optimized hosted output differs byte-for-byte from faithful output");
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Emit_GivenVersionedPrefixScan_ThenBothPathsMatchEverySerialPrefix(bool openMp) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    const int trips = 1025;
+    var module = new IrModule("scan-parity");
+    var input = module.AddGlobal(new IrGlobalVariable("scan_input", IrType.U32) { Count = trips + 2 });
+    var output = module.AddGlobal(new IrGlobalVariable("scan_output", IrType.U32) { Count = trips + 2 });
+    var fn = module.AddFunction(new IrFunction("scan_prefix", IrType.Void));
+    var entry = fn.CreateBlock("entry");
+    var head = fn.CreateBlock("head");
+    var body = fn.CreateBlock("body");
+    var exit = fn.CreateBlock("exit");
+    entry.Append(new IrBr(head));
+    var counter = head.AppendPhi(new IrPhi(IrType.I32));
+    var test = head.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I32, trips + 1)));
+    head.Append(new IrCondBr(test, body, exit));
+    var builder = new IrBuilder(body);
+    var previousIndex = builder.Add(counter, new IrConstantInt(IrType.I32, -1));
+    var previous = builder.Load(IrType.U32, builder.Gep(output, previousIndex, IrType.U32));
+    var current = builder.Load(IrType.U32, builder.Gep(input, counter, IrType.U32));
+    builder.Store(builder.Add(previous, current), builder.Gep(output, counter, IrType.U32));
+    var next = builder.Add(counter, new IrConstantInt(IrType.I32, 1));
+    builder.Br(head);
+    new IrBuilder(exit).Ret();
+    counter.AddIncoming(new IrConstantInt(IrType.I32, 1), entry);
+    counter.AddIncoming(next, body);
+
+    Assert.That(ParallelPrefixScan.RunHosted(module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var work = Directory.CreateTempSubdirectory("pbc-emitted-scan-").FullName;
+    try {
+      var source = Path.Combine(work, "scan.c");
+      var executable = Path.Combine(work, "scan.exe");
+      var flags = openMp ? "-fopenmp" : "";
+      if (openMp) {
+        File.WriteAllText(source, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+        var probe = Run(_cc!, $"-std=c99 {flags} -o \"{executable}\" \"{source}\"", work, null);
+        Assume.That(probe.ExitCode, Is.Zero, "host C compiler lacks OpenMP: " + probe.Output);
+      }
+
+      File.WriteAllText(source, CEmitter.Emit(module) + """
+        
+        #ifdef _OPENMP
+        #include <omp.h>
+        #endif
+
+        static int check_scan(void) {
+          uint32_t expected = UINT32_MAX - 7;
+          scan_output[0] = expected;
+          scan_output[1026] = 123;
+          for (int i = 1; i <= 1025; ++i) {
+            scan_input[i] = UINT32_MAX - (uint32_t)i;
+            scan_output[i] = 0;
+          }
+          scan_prefix();
+          for (int i = 1; i <= 1025; ++i) {
+            expected += scan_input[i];
+            if (scan_output[i] != expected) return 1;
+          }
+          return scan_output[0] != UINT32_MAX - 7 || scan_output[1026] != 123;
+        }
+
+        int main(void) {
+        #ifdef _OPENMP
+          omp_set_dynamic(0);
+          omp_set_num_threads(1);
+        #endif
+          if (check_scan()) return 1;
+        #ifdef _OPENMP
+          omp_set_num_threads(3);
+          if (!rt_parallel_should_run(1025)) return 2;
+          if (check_scan()) return 3;
+        #endif
+          return 0;
+        }
+        """);
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var build = Run(_cc!, $"-std=c99 -O2 {flags} -I \"{runtime}\" -o \"{executable}\" \"{source}\" "
+        + $"\"{Path.Combine(runtime, "pbc_parallel.c")}\"", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(executable, "", work, null);
+      Assert.That(run.ExitCode, Is.Zero, run.Output);
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void ParallelScan_GivenUnevenChunksAndNonzeroSeed_ThenEveryPrefixMatchesSerial(bool openMp) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var work = Directory.CreateTempSubdirectory("pbc-c-scan-").FullName;
+    try {
+      var source = Path.Combine(work, "scan.c");
+      var executable = Path.Combine(work, "scan.exe");
+      var flags = openMp ? "-fopenmp" : "";
+      if (openMp) {
+        File.WriteAllText(source, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+        var probe = Run(_cc!, $"-std=c99 {flags} -o \"{executable}\" \"{source}\"", work, null);
+        Assume.That(probe.ExitCode, Is.Zero, "host C compiler lacks OpenMP: " + probe.Output);
+      }
+
+      File.WriteAllText(source, """
+        #include <stdint.h>
+        #ifdef _OPENMP
+        #include <omp.h>
+        #endif
+
+        extern int32_t rt_parallel_should_run(int64_t);
+        extern void rt_parallel_scan(void *, void *, int64_t, int32_t, int32_t);
+        enum { trips = 1025 };
+
+        static uint64_t serial(int op, uint64_t prefix, uint64_t value) {
+          if (op == 0) return prefix + value;
+          if (op == 1) return prefix * value;
+          if (op == 2) return prefix & value;
+          if (op == 3) return prefix | value;
+          return prefix ^ value;
+        }
+
+        #define CHECK(T) do { \
+          T input[trips + 2], output[trips + 2]; \
+          for (int i = 0; i < trips + 2; ++i) input[i] = (T)(UINT64_MAX - 2 * (uint64_t)i); \
+          for (int op = 0; op < 5; ++op) { \
+            T seed = (T)(UINT64_MAX - 6), expected = seed; \
+            output[0] = seed; output[trips + 1] = (T)123; \
+            rt_parallel_scan(input + 2, output + 1, trips, sizeof(T), op); \
+            for (int i = 0; i < trips; ++i) { \
+              expected = (T)serial(op, expected, input[i + 2]); \
+              if (output[i + 1] != expected) return 1; \
+            } \
+            if (output[0] != seed || output[trips + 1] != (T)123) return 2; \
+          } \
+        } while (0)
+
+        int main(void) {
+        #ifdef _OPENMP
+          omp_set_dynamic(0);
+          omp_set_num_threads(3);
+          if (!rt_parallel_should_run(trips)) return 3;
+          omp_set_num_threads(1);
+          if (rt_parallel_should_run(trips)) return 4;
+          omp_set_num_threads(3);
+        #else
+          if (rt_parallel_should_run(trips)) return 5;
+        #endif
+          if (rt_parallel_should_run(1023)) return 6;
+          CHECK(uint8_t);
+          CHECK(uint16_t);
+          CHECK(uint32_t);
+          CHECK(uint64_t);
+          return 0;
+        }
+        """);
+      var runtime = Path.Combine(_repoRoot, "runtime", "pbc_parallel.c");
+      var build = Run(_cc!, $"-std=c99 -O2 {flags} -o \"{executable}\" \"{source}\" \"{runtime}\"",
+        work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(executable, "", work, null);
+      Assert.That(run.ExitCode, Is.Zero, run.Output);
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   private static SemanticModel Bind(string path) {
     var name = Path.GetFileName(path);
     var text = File.ReadAllText(path);
@@ -690,7 +967,7 @@ public sealed class CBackendTests {
   }
 
   private static (int ExitCode, string Output) Run(string file, string arguments, string workingDirectory, string? input,
-      bool bindWorkers = false) {
+      bool bindWorkers = false, int? openMpThreads = null) {
     var psi = new ProcessStartInfo(file, arguments) {
       WorkingDirectory = workingDirectory,
       RedirectStandardOutput = true,
@@ -703,6 +980,11 @@ public sealed class CBackendTests {
       psi.Environment["OMP_DYNAMIC"] = "FALSE";
       psi.Environment["OMP_PLACES"] = "cores";
       psi.Environment["OMP_PROC_BIND"] = "spread";
+    }
+
+    if (openMpThreads is { } threads) {
+      psi.Environment["OMP_NUM_THREADS"] = threads.ToString(System.Globalization.CultureInfo.InvariantCulture);
+      psi.Environment["OMP_DYNAMIC"] = "FALSE";
     }
     using var process = Process.Start(psi)!;
     if (input is not null) {

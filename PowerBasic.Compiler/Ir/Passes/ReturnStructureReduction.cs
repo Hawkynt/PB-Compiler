@@ -92,6 +92,63 @@ public static class ReturnStructureReduction {
         IrModuleAnalyses.Reachability);
   }
 
+  /// <summary>
+  /// A small producer can return its definitely written words in registers.
+  /// Reuse O0281's nonescaping-buffer proof; do not transport a word that was not written.
+  /// </summary>
+  internal static int[]? RegisterResultWordOffsets(IrFunction function, IReadOnlyList<IrCall> calls) {
+    if (function.HasErrorHandler || function.HasInlineAsm || function.Entry is not { } entry
+        || StructReturnParameter(function) is not { } sret
+        || !TryDescribeCallers(function, sret, calls, out var size, out _)
+        || size is < 2 or > 8
+        || !TryDescribeCallee(sret, size, out var writes, out var reads)
+        || reads.Count != 0 || writes.Count == 0)
+      return null;
+
+    var offsets = new SortedSet<int>();
+    var blockWrites = new Dictionary<IrBasicBlock, int>(ReferenceEqualityComparer.Instance);
+    var required = 0;
+    foreach (var write in writes) {
+      if (write.Store.Parent is not { } block
+          || write.Store.Value.Type is not { IsInteger: true, Bits: 16 or 32 }
+          || (write.Region.Offset & 1) != 0)
+        return null;
+      var mask = blockWrites.GetValueOrDefault(block);
+      for (var delta = 0; delta < write.Region.Size; delta += 2) {
+        var offset = (int)write.Region.Offset + delta;
+        offsets.Add(offset);
+        mask |= 1 << (offset / 2);
+      }
+      blockWrites[block] = mask;
+      required |= mask;
+    }
+
+    // Follow every CFG path with its accumulated writes. A word that is written on only
+    // some returning paths cannot be copied unconditionally back to the caller. The result
+    // is at most four words, so at most sixteen different masks can reach each block.
+    var pending = new Stack<(IrBasicBlock Block, int Mask)>();
+    var visited = new HashSet<(IrBasicBlock Block, int Mask)>();
+    pending.Push((entry, 0));
+    var hasReturn = false;
+    while (pending.TryPop(out var state)) {
+      var (block, mask) = state;
+      mask |= blockWrites.GetValueOrDefault(block);
+      if (!visited.Add((block, mask)))
+        continue;
+      if (block.Terminator is IrRet { HasValue: false }) {
+        if (mask != required)
+          return null;
+        hasReturn = true;
+        continue;
+      }
+      if (!block.Successors.Any())
+        return null;
+      foreach (var successor in block.Successors)
+        pending.Push((successor, mask));
+    }
+    return hasReturn && offsets.Count is > 0 and <= 4 ? [.. offsets] : null;
+  }
+
   private static IrArgument? StructReturnParameter(IrFunction function) {
     if (!function.ReturnType.IsVoid || function.Parameters.Count == 0)
       return null;

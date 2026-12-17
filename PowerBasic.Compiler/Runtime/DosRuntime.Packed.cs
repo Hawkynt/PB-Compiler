@@ -33,6 +33,23 @@ public sealed partial class DosRuntime {
     this.EmitPacked16AtWidth(asm, "", this.Target.PackedIntegerWidthBytes);
   }
 
+  // O0272: separate sections allow the runtime trimmer to keep ordinary, unprofiled binaries unchanged.
+  // Emit labels even during its baseline probe; the optimizer only selects supported widths.
+  private void EmitPacked16Width16(Assembler asm)
+    => this.EmitWidthKernels(asm, "_w16", this.Target.PackedIntegerWidthBytes >= 16 ? 16 : 0);
+
+  private void EmitPacked16Width32(Assembler asm)
+    => this.EmitWidthKernels(asm, "_w32", this.Target.PackedIntegerWidthBytes >= 32 ? 32 : 0);
+
+  private void EmitWidthKernels(Assembler asm, string suffix, int width) {
+    foreach (var (label, packed, scalar) in _packedKernels)
+      this.EmitPackedKernel(asm, label + suffix, packed, scalar, width);
+    EmitCheckedKernel(asm, "rt_packed16_add_checked" + suffix, "rt_packed16_add" + suffix,
+      a => a.Add(Reg.AX, Mem.Word(Reg.SI)));
+    EmitCheckedKernel(asm, "rt_packed16_sub_checked" + suffix, "rt_packed16_sub" + suffix,
+      a => a.Sub(Reg.AX, Mem.Word(Reg.SI)));
+  }
+
   private void EmitPacked16AtWidth(Assembler asm, string suffix, int width) {
     // The baseline optimized probe must bind every variant; unsupported variants are scalar there.
     // Unoptimized images never call the narrower variants and need not carry them.

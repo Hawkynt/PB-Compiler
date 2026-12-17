@@ -106,6 +106,7 @@ public sealed class OffsetInductionCongruenceTests {
   [Test]
   public void Phis_GivenStartsAcrossSignedWrap_ThenOffsetIsComputedModuloBitWidth() {
     var loop = CreateLoop(leaderStart: 32760, offsetStart: -32766, leaderStep: 5, offsetStep: 5);
+    loop.Body.InsertBefore(new IrStore(loop.Offset, loop.Sink), loop.NextLeader);
 
     Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
 
@@ -120,16 +121,18 @@ public sealed class OffsetInductionCongruenceTests {
   }
 
   [Test]
-  public void Phis_GivenOffsetPhiFeedsAnotherPhi_ThenLocalPassRefusesEdgeRewrite() {
+  public void Phis_GivenOffsetPhiFeedsDominatedExitEdge_ThenRewritesIncomingValue() {
     var loop = CreateLoop(leaderStart: 0, offsetStart: 100);
     var exitPhi = loop.Exit.AppendPhi(new IrPhi(IrType.I16));
     exitPhi.AddIncoming(loop.Offset, loop.Header);
 
     Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
 
-    Assert.That(PhiCongruence.Run(loop.Fn), Is.Zero);
+    Assert.That(PhiCongruence.Run(loop.Fn), Is.EqualTo(1));
 
     Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
-    Assert.That(loop.Offset.Parent, Is.SameAs(loop.Header));
+    Assert.That(loop.Offset.Parent, Is.Null);
+    Assert.That(exitPhi.IncomingFrom(loop.Header), Is.TypeOf<IrBinary>());
+    Assert.That(((IrBinary)exitPhi.IncomingFrom(loop.Header)!).Parent, Is.SameAs(loop.Header));
   }
 }

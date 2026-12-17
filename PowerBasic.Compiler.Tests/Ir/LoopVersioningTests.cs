@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -46,7 +47,7 @@ public sealed class LoopVersioningTests {
     }
   }
 
-  private static (IrFunction Function, IrLoad Load, IrStore Store) RuntimeAliasingLoop() {
+  private static (IrFunction Function, IrLoad Load, IrStore Store) RuntimeAliasingLoop(bool repeatLoad = false, bool checkAlignment = false, bool headerRead = false, bool singleRoot = false) {
     var source = new IrArgument(IrType.Ptr, 0, "source");
     var destination = new IrArgument(IrType.Ptr, 1, "destination");
     var limit = new IrArgument(IrType.I16, 2, "limit");
@@ -59,6 +60,11 @@ public sealed class LoopVersioningTests {
 
     entry.Append(new IrBr(header));
     var counter = header.AppendPhi(new IrPhi(IrType.I16) { Name = "i" });
+    if (headerRead) {
+      var headerOffset = header.Append(new IrBinary(IrBinaryOp.Mul, counter, new IrConstantInt(IrType.I16, 2)));
+      var headerAddress = header.Append(new IrGep(source, headerOffset));
+      header.Append(new IrLoad(IrType.I16, headerAddress));
+    }
     var inRange = header.Append(new IrCmp(IrCmpPred.Sle, counter, limit));
     header.Append(new IrCondBr(inRange, body, exit));
 
@@ -68,9 +74,19 @@ public sealed class LoopVersioningTests {
       new IrConstantInt(IrType.I16, 2)));
     var sourceAddress = body.Append(new IrGep(source, byteOffset));
     var load = body.Append(new IrLoad(IrType.I16, sourceAddress));
-    var destinationAddress = body.Append(new IrGep(destination, byteOffset));
+    var destinationAddress = body.Append(new IrGep(singleRoot ? source : destination, byteOffset));
     var store = body.Append(new IrStore(load, destinationAddress));
-    body.Append(new IrBr(latch));
+    if (repeatLoad)
+      body.Append(new IrLoad(IrType.I16, sourceAddress));
+    if (checkAlignment) {
+      var address = body.Append(new IrCast(IrCastOp.PtrToInt, sourceAddress, IrType.U16));
+      var masked = body.Append(new IrBinary(IrBinaryOp.And, address, new IrConstantInt(IrType.U16, 1)));
+      var aligned = body.Append(new IrCmp(IrCmpPred.Eq, masked, new IrConstantInt(IrType.U16, 0)));
+      var unaligned = fn.CreateBlock("unaligned");
+      unaligned.Append(new IrBr(latch));
+      body.Append(new IrCondBr(aligned, latch, unaligned));
+    } else
+      body.Append(new IrBr(latch));
 
     var next = latch.Append(new IrBinary(
       IrBinaryOp.Add,
@@ -325,6 +341,248 @@ public sealed class LoopVersioningTests {
 
     Assert.That(LoopVersioning.Run(fn), Is.Zero,
       "the chooser is now the preheader, so neither clone may recursively version itself");
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+  private static IrFunction ArithmeticGuardLoop(bool overflow, int factor) {
+    var fn = new IrFunction("work", IrType.Void, []);
+    var error = new IrFunction("rt_error", IrType.Void, [new IrArgument(IrType.I16, 0)]);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("head");
+    var body = fn.CreateBlock("body");
+    var trap = fn.CreateBlock("trap");
+    var latch = fn.CreateBlock("latch");
+    var exit = fn.CreateBlock("exit");
+
+    entry.Append(new IrBr(header));
+    var counter = header.AppendPhi(new IrPhi(IrType.I16));
+    var endpoint = new IrConstantInt(IrType.I16, 2);
+    var test = header.Append(new IrCmp(IrCmpPred.Sle, counter, endpoint));
+    header.Append(new IrCondBr(test, body, exit));
+
+    IrValue condition;
+    if (overflow) {
+      // This is a source predicate, not the signed overflow sign-bit test.
+      var sum = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+      condition = body.Append(new IrCmp(IrCmpPred.Sgt, sum, endpoint));
+    } else {
+      var product = body.Append(new IrBinary(IrBinaryOp.Mul, counter, new IrConstantInt(IrType.I16, factor)));
+      var wide = body.Append(new IrCast(IrCastOp.SExt, product, IrType.I32));
+      var index = body.Append(new IrBinary(IrBinaryOp.Sub, wide, new IrConstantInt(IrType.I32, factor * 2)));
+      condition = body.Append(new IrCmp(IrCmpPred.Slt, index, new IrConstantInt(IrType.I32, 0)));
+    }
+
+    body.Append(new IrCondBr(condition, trap, latch));
+    trap.Append(new IrCall(IrType.Void, error, [new IrConstantInt(IrType.I16, overflow ? 6 : 9)]));
+    trap.Append(new IrUnreachable());
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    latch.Append(new IrBr(header));
+    exit.Append(new IrRet());
+    counter.AddIncoming(endpoint, entry);
+    counter.AddIncoming(next, latch);
+    return fn;
+  }
+
+  [TestCase(16383, 1)]
+  [TestCase(16384, 0)]
+  [TestCase(32767, 0)]
+  public void Loop_GivenNarrowProductBeforeWidening_ThenOnlyNonWrappingEndpointsCanBeVersioned(
+      int factor, int expectedVersions) {
+    var fn = ArithmeticGuardLoop(overflow: false, factor);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(expectedVersions),
+      "a wide final expression cannot hide overflow of the original narrow multiplication");
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void Loop_GivenError6PredicateMerelyDependingOnAddition_ThenItIsNotRemoved() {
+    var fn = ArithmeticGuardLoop(overflow: true, factor: 0);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(LoopVersioning.Run(fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void FastMemory_GivenGuardedDisjointRoots_ThenOnlyFastLoadIsForwarded() {
+    var (fn, originalLoad, _) = RuntimeAliasingLoop(repeatLoad: true);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var fastBody = fn.Blocks.Single(block => block.Label.StartsWith("ver.fast.loop.body", StringComparison.Ordinal));
+    var fastLoad = fastBody.Instructions.OfType<IrLoad>().First();
+    var analyses = new IrAnalysisManager(fn);
+    var alignment = analyses.Get(IrAnalyses.Alignment);
+
+    Assert.That(alignment.MinimumAt(fastLoad.Pointer, fastBody), Is.EqualTo(2));
+    Assert.That(alignment.MinimumAt(originalLoad.Pointer, originalLoad.Parent!), Is.EqualTo(1));
+    Assert.That(RedundantMemory.Run(fn), Is.EqualTo(1));
+    Assert.That(fastBody.Instructions.OfType<IrLoad>().Count(), Is.EqualTo(1));
+    Assert.That(originalLoad.Parent!.Instructions.OfType<IrLoad>().Count(), Is.EqualTo(2));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void FastMemory_GivenChangedSelectingCondition_ThenGuardFactsAreUnavailable() {
+    var (fn, _, _) = RuntimeAliasingLoop(repeatLoad: true);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var fastBody = fn.Blocks.Single(block => block.Label.StartsWith("ver.fast.loop.body", StringComparison.Ordinal));
+    var fastLoad = fastBody.Instructions.OfType<IrLoad>().First();
+    var chooser = (IrCondBr)fn.Entry!.Terminator!;
+    chooser.SetOperand(0, new IrConstantInt(IrType.I1, 1));
+    var analyses = new IrAnalysisManager(fn);
+    Assert.That(analyses.Get(IrAnalyses.Alignment).MinimumAt(fastLoad.Pointer, fastBody), Is.EqualTo(1));
+    Assert.That(RedundantMemory.Run(fn), Is.Zero);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+  // Evaluate the emitted preheader expression, independently of its compile-time matcher.
+  private static IrConstantInt EvaluateGuard(IrValue value, IReadOnlyDictionary<IrValue, long> arguments) {
+    if (value is IrConstantInt constant)
+      return constant;
+    if (arguments.TryGetValue(value, out var argument) && value.Type.IsInteger)
+      return new IrConstantInt(value.Type, argument);
+    if (value is IrCast { Op: IrCastOp.PtrToInt } address && arguments.TryGetValue(address.Value, out var pointer))
+      return new IrConstantInt(address.Type, pointer);
+    if (value is IrSelect select)
+      return EvaluateGuard(EvaluateGuard(select.Condition, arguments).IsZero ? select.IfFalse : select.IfTrue, arguments);
+
+    IrInstruction folded = value switch {
+      IrBinary binary => new IrBinary(binary.Op, EvaluateGuard(binary.Lhs, arguments), EvaluateGuard(binary.Rhs, arguments)),
+      IrCmp comparison => new IrCmp(comparison.Pred, EvaluateGuard(comparison.Lhs, arguments),
+        EvaluateGuard(comparison.Rhs, arguments)),
+      IrCast cast => new IrCast(cast.Op, EvaluateGuard(cast.Value, arguments), cast.Type),
+      _ => throw new InvalidOperationException("unexpected guard expression: " + value.GetType().Name),
+    };
+    return IrConstFold.TryFold(folded) as IrConstantInt
+           ?? throw new InvalidOperationException("guard expression could not be evaluated");
+  }
+
+  [TestCase(4096, 4104, 3, true)]   // exactly adjacent half-open ranges
+  [TestCase(4104, 4096, 3, true)]   // either range may come first
+  [TestCase(4096, 4102, 3, false)]  // one element overlaps
+  [TestCase(4096, 4096, 3, false)]  // identical pointers
+  [TestCase(4097, 8192, 3, false)]  // misaligned
+  [TestCase(65534, 4096, 1, false)] // crosses the segment end
+  [TestCase(4096, 8192, 32767, false)] // inclusive counter wraps
+  public void MemoryGuard_GivenConcreteRanges_ThenOnlySafeRangesSelectFastPath(
+      int source, int destination, int limit, bool expectedFast) {
+    var (fn, _, _) = RuntimeAliasingLoop();
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var chooser = (IrCondBr)fn.Entry!.Terminator!;
+    var arguments = new Dictionary<IrValue, long>(ReferenceEqualityComparer.Instance) {
+      [fn.Parameters[0]] = source, [fn.Parameters[1]] = destination, [fn.Parameters[2]] = limit,
+    };
+    Assert.That(!EvaluateGuard(chooser.Condition, arguments).IsZero, Is.EqualTo(expectedFast));
+  }
+  private static IrFunction CheckedProductLoop(int bits, int factor) {
+    var narrow = IrType.Integer(bits, signed: true);
+    var wide = IrType.Integer(bits * 2, signed: true);
+    var limit = new IrArgument(narrow, 0, "limit");
+    var fn = new IrFunction("work", IrType.Void, [limit]);
+    var error = new IrFunction("rt_error", IrType.Void, [new IrArgument(IrType.I16, 0)]);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("head");
+    var body = fn.CreateBlock("body");
+    var trap = fn.CreateBlock("trap");
+    var latch = fn.CreateBlock("latch");
+    var exit = fn.CreateBlock("exit");
+    entry.Append(new IrBr(header));
+    var counter = header.AppendPhi(new IrPhi(narrow));
+    var test = header.Append(new IrCmp(IrCmpPred.Sle, counter, limit));
+    header.Append(new IrCondBr(test, body, exit));
+
+    var extended = body.Append(new IrCast(IrCastOp.SExt, counter, wide));
+    var product = body.Append(new IrBinary(IrBinaryOp.Mul, extended, new IrConstantInt(wide, factor)));
+    var low = body.Append(new IrCmp(IrCmpPred.Slt, product, new IrConstantInt(wide, -(1L << (bits - 1)))));
+    var high = body.Append(new IrCmp(IrCmpPred.Sgt, product, new IrConstantInt(wide, (1L << (bits - 1)) - 1)));
+    var outside = body.Append(new IrBinary(IrBinaryOp.Or, low, high));
+    body.Append(new IrCondBr(outside, trap, latch));
+    trap.Append(new IrCall(IrType.Void, error, [new IrConstantInt(IrType.I16, 6)]));
+    trap.Append(new IrUnreachable());
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(narrow, 1)));
+    latch.Append(new IrBr(header));
+    exit.Append(new IrRet());
+    counter.AddIncoming(new IrConstantInt(narrow, 0), entry);
+    counter.AddIncoming(next, latch);
+    return fn;
+  }
+
+  [TestCase(16, 2, 16383, true)]
+  [TestCase(16, 2, 16384, false)]
+  [TestCase(16, -2, 16384, true)]
+  [TestCase(16, -2, 16385, false)]
+  [TestCase(32, 2, 1073741823, true)]
+  [TestCase(32, 2, 1073741824, false)]
+  public void OverflowGuard_GivenWidenedConstantProduct_ThenNativeSignedRangeSelectsVersion(
+      int bits, int factor, int limit, bool expectedFast) {
+    var fn = CheckedProductLoop(bits, factor);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var chooser = (IrCondBr)fn.Entry!.Terminator!;
+    var arguments = new Dictionary<IrValue, long>(ReferenceEqualityComparer.Instance) {
+      [fn.Parameters[0]] = limit,
+    };
+    Assert.That(!EvaluateGuard(chooser.Condition, arguments).IsZero, Is.EqualTo(expectedFast));
+    Assert.That(ErrorGuards(fn, 6, fast: true).Single().Condition, Is.TypeOf<IrConstantInt>());
+    Assert.That(ErrorGuards(fn, 6, fast: false).Single().Condition, Is.TypeOf<IrBinary>());
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+  [Test]
+  public void FastMemory_GivenAlignmentComparison_ThenOnlyFastBranchIsSpecialized() {
+    var (fn, originalLoad, _) = RuntimeAliasingLoop(checkAlignment: true);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var fastBody = fn.Blocks.Single(block => block.Label.StartsWith("ver.fast.loop.body", StringComparison.Ordinal));
+    var fastBranch = (IrCondBr)fastBody.Terminator!;
+    var fallbackBranch = (IrCondBr)originalLoad.Parent!.Terminator!;
+    Assert.That(fastBranch.Condition, Is.TypeOf<IrConstantInt>());
+    Assert.That(((IrConstantInt)fastBranch.Condition).IsZero, Is.False);
+    Assert.That(fallbackBranch.Condition, Is.TypeOf<IrCmp>());
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void FastMemory_GivenHeaderAccess_ThenNoBodyRangeProofIsAttachedToIt() {
+    var (fn, _, _) = RuntimeAliasingLoop(headerRead: true);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var fastHeader = fn.Blocks.Single(block => block.Label.StartsWith("ver.fast.loop.head", StringComparison.Ordinal));
+    var load = fastHeader.Instructions.OfType<IrLoad>().Single();
+    Assert.That(LoopVersioningMemoryFacts.NoAliasGroupOf(load), Is.Zero);
+    Assert.That(LoopVersioningMemoryFacts.AlignmentOf(load), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+  [Test]
+  public void FastMemory_GivenSingleRootAlignmentCheck_ThenItIsVersionedWithoutAliasFacts() {
+    var (fn, originalLoad, _) = RuntimeAliasingLoop(checkAlignment: true, singleRoot: true);
+    Assert.That(LoopVersioning.Run(fn), Is.EqualTo(1));
+    var fastBody = fn.Blocks.Single(block => block.Label.StartsWith("ver.fast.loop.body", StringComparison.Ordinal));
+    var fastLoad = fastBody.Instructions.OfType<IrLoad>().Single();
+    Assert.That(LoopVersioningMemoryFacts.AlignmentOf(fastLoad), Is.EqualTo(2));
+    Assert.That(LoopVersioningMemoryFacts.NoAliasGroupOf(fastLoad), Is.Zero);
+    Assert.That(((IrCondBr)fastBody.Terminator!).Condition, Is.TypeOf<IrConstantInt>());
+    Assert.That(((IrCondBr)originalLoad.Parent!.Terminator!).Condition, Is.TypeOf<IrCmp>());
+    var chooser = (IrCondBr)fn.Entry!.Terminator!;
+    var arguments = new Dictionary<IrValue, long>(ReferenceEqualityComparer.Instance) {
+      [fn.Parameters[0]] = 4096, [fn.Parameters[1]] = 4096, [fn.Parameters[2]] = 3,
+    };
+    Assert.That(EvaluateGuard(chooser.Condition, arguments).IsZero, Is.False, "no disjointness test is required");
+    arguments[fn.Parameters[0]] = 4097;
+    Assert.That(EvaluateGuard(chooser.Condition, arguments).IsZero, Is.True);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+  [Test]
+  public void FastMemory_GivenPreviouslyCachedDominators_ThenAlignmentUsesTheVersionedCfg() {
+    var (fn, originalLoad, _) = RuntimeAliasingLoop(checkAlignment: true);
+    var analyses = new IrAnalysisManager(fn);
+    var originalDominators = analyses.Get(IrAnalyses.Dominators);
+    var originalAlignment = analyses.Get(IrAnalyses.Alignment);
+    Assert.That(originalAlignment.MinimumAt(originalLoad.Pointer, originalLoad.Parent!), Is.EqualTo(1));
+
+    var result = LoopVersioning.Run(fn, analyses);
+    Assert.That(result.Changes, Is.EqualTo(1));
+    Assert.That(result.PreservedAnalyses.IsPreserved(IrAnalyses.Dominators), Is.False);
+    Assert.That(analyses.Get(IrAnalyses.Dominators), Is.Not.SameAs(originalDominators));
+    Assert.That(analyses.Get(IrAnalyses.Alignment), Is.Not.SameAs(originalAlignment));
+
+    var fastBody = fn.Blocks.Single(block => block.Label == "ver.fast.loop.body");
+    Assert.That(((IrCondBr)fastBody.Terminator!).Condition, Is.TypeOf<IrConstantInt>());
+    Assert.That(((IrCondBr)originalLoad.Parent!.Terminator!).Condition, Is.TypeOf<IrCmp>());
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 }

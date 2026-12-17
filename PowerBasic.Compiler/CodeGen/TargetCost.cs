@@ -55,7 +55,7 @@ internal readonly record struct InstructionScheduleCost(int Latency, int Ports, 
 /// <c>Optimize</c>-gated. Cycle figures are representative period numbers for the named core (Intel timing
 /// tables): exactness is not the point, the ordering of the trade-offs across tiers is.
 /// </remarks>
-public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
+public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLoopCostModel {
   /// <summary>Maximum simple instructions decoded or paired per cycle on the represented core.</summary>
   public int DecodeWidth => this.Tier switch {
     CpuTier.Pentium => 2,
@@ -114,6 +114,33 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
       return false;
     return this.Objective == CostObjective.Speed && this.PrefetchBound
       || (long)useCount * recipeBytes <= spillDefinitionBytes + (long)useCount * spillUseBytes;
+  }
+
+  /// <summary>
+  /// Representative L1 data-cache line width for locality costing; zero denotes no modeled cache.
+  /// The 486 has a 16-byte line, the Pentium and P6 have 32-byte lines.
+  /// </summary>
+  public int LoopCacheLineBytes => this.Tier switch {
+    <= CpuTier.I80386 => 0,
+    CpuTier.I80486 => 16,
+    _ => 32,
+  };
+
+  /// <summary>
+  /// O0122 locality score in fractional bytes per access. A cache-line-sized stride saturates
+  /// at one line; consecutive elements receive a lane discount when packed execution is available.
+  /// This ranks alternatives, not cycle counts or guaranteed vectorization.
+  /// </summary>
+  public ulong LoopAccessCost(ulong stride, int accessBytes, int vectorBytes) {
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(accessBytes);
+    ArgumentOutOfRangeException.ThrowIfNegative(vectorBytes);
+
+    var line = this.LoopCacheLineBytes;
+    var bytes = line > 0 ? Math.Min(stride, (ulong)line) : stride;
+    var score = bytes > ulong.MaxValue / 256 ? ulong.MaxValue : bytes * 256;
+    return stride == (ulong)accessBytes && vectorBytes > accessBytes
+      ? Math.Max(1UL, score / (ulong)(vectorBytes / accessBytes))
+      : score;
   }
 
   /// <summary>True while the machine has no dynamic branch predictor - every conditional branch resolves the
@@ -234,6 +261,37 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     return this.Objective == CostObjective.Speed && byteCount <= 128
       && byteCount > budget * width && byteCount % width == 0 ? width : 0;
   }
+
+  /// <summary>
+  /// O0335: independently price the verified data lookup against a half-table linear scan.
+  /// Representative costs include two dependent indexed reads, the mask, the shift and a
+  /// comparison/branch. This is a conservative estimate, not a measured timing guarantee.
+  /// The small low-bit case already has compact switch lowering.
+  /// </summary>
+  public bool PreferDataPerfectHash(int keyCount, int slotCount, int shift) {
+    if (this.Objective != CostObjective.Speed || keyCount is < 8 or > 256
+        || slotCount < keyCount || slotCount > 2 * keyCount
+        || (slotCount & (slotCount - 1)) != 0 || shift is < 0 or > 15
+        || shift == 0 && keyCount < 16)
+      return false;
+    var load = this.Tier switch {
+      CpuTier.I8086 => 12,
+      CpuTier.I80286 => 7,
+      CpuTier.I80386 => 4,
+      _ => 3,
+    };
+    var arithmetic = this.PrefetchBound ? 3 : 1;
+    var compareAndBranch = this.PrefetchBound ? 6 : 3 + this.BranchMispredictPenalty;
+    var shiftCost = shift == 0 ? 0 : this.Tier == CpuTier.I8086 ? 4 + 4 * shift : 2;
+    var scan = (keyCount / 2) * (load + arithmetic + compareAndBranch);
+    var hash = 2 * load + arithmetic + compareAndBranch + shiftCost;
+    return hash < scan;
+  }
+
+  /// <summary>O0106: maximum extra IR operations worth spending to remove a trace join.
+  /// This is a conservative proxy for encoded size, not a byte estimate.</summary>
+  public int MaxTraceDuplicationInstructions => this.Objective != CostObjective.Speed ? 0
+    : this.PrefetchBound ? 2 : this.Tier < CpuTier.I80486 ? 4 : 6;
 
   /// <summary>Representative latency of a 16-bit <c>MUL</c>/<c>IMUL</c> on this core, in cycles. The early
   /// parts pay dearly (the 8086 microcodes it into three digits), the 386 an order of magnitude less, the P6
@@ -371,6 +429,18 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     => IrDefaultCallCostModel.Instance.PreferIndirectCallPromotion(targetCount, totalCount);
 
   /// <summary>
+  /// O0332: trade estimated removed body operations at the static call sites against table storage.
+  /// Prefetch-bound targets price storage more heavily; these are heuristic units, not cycle timings.
+  /// </summary>
+  public bool PreferLookupTable(int bodyCost, int dynamicCallCount, int tableBytes) {
+    if (this.Objective != CostObjective.Speed || bodyCost <= 0 || dynamicCallCount < 2 || tableBytes <= 0)
+      return false;
+    var bytesPerWorkUnit = this.PrefetchBound ? 8 : 32;
+    var storageCost = ((long)tableBytes + bytesPerWorkUnit - 1) / bytesPerWorkUnit;
+    return (long)bodyCost * dynamicCallCount > storageCost;
+  }
+
+  /// <summary>
   /// O0338's target-specific break-even: <c>N * FDIV</c> versus one reciprocal <c>FDIV</c> plus
   /// <c>N * FMUL</c>. Only SPEED asks to trade numerical reproducibility/code shape for cycles; strict
   /// exact-constant reciprocals never query this because their rewrite is semantics-preserving.
@@ -417,6 +487,11 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     return (byte)condition >= 12
       && (this._features & (RuntimeCpuFeatures.Sse42 | RuntimeCpuFeatures.Avx)) != 0;
   }
+
+  /// <summary>Independent scalar arithmetic can overlap on Pentium and later SPEED targets.</summary>
+  public bool PreferBalancedReductionTrees => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.Pentium;
+  /// <summary>O0120: only pipelined SPEED targets can amortize four independent scalar chains.</summary>
+  public bool PreferMultipleAccumulators => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.Pentium;
 
   /// <summary>True when a hot loop's top is worth NOP-padding to a 16-byte instruction-fetch boundary (O0104
   /// block placement / C2): a speed objective on a core with a cache line to align to. The early parts fetch
@@ -490,12 +565,49 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     return armInstrBytes <= this.BranchMispredictPenalty;
   }
 
+  /// <summary>
+  /// O0334 static-search break-even. Fetch-bound targets keep small loops instead of expanding
+  /// their code; later targets tolerate more dispatch machinery. Dense and collision-free word
+  /// switches may use the selector's constant-time paths. The thresholds are heuristics, not
+  /// measured timings; the selector still verifies each encoding.
+  /// </summary>
+  internal IrStaticSearchForm ChooseStaticSearch(long[] keys, int count, bool ordered, bool fixedRecord) {
+    if (this.Objective != CostObjective.Speed || count < (this.PrefetchBound ? 8 : 4))
+      return IrStaticSearchForm.Linear;
+    var treeThreshold = this.PrefetchBound ? 12 : 8;
+    if (fixedRecord)
+      return count >= treeThreshold ? IrStaticSearchForm.Binary : IrStaticSearchForm.Linear;
+
+    // The native word selector normalizes case patterns to signed words before pricing the span.
+    var patterns = keys.Select(value => (long)unchecked((short)value)).ToArray();
+    var span = patterns.Max() - patterns.Min() + 1;
+    if (IrSwitchQueries.IsDenseDispatch(count, span)
+        || count >= 8 && IrSwitchQueries.FindLowBitPerfectHashWidth(patterns) >= 0)
+      return IrStaticSearchForm.Switch;
+    if (count < treeThreshold)
+      return IrStaticSearchForm.Linear;
+    return ordered ? IrStaticSearchForm.Binary : IrStaticSearchForm.Switch;
+  }
+
   /// <summary>The largest constant trip count a tiny FOR loop is worth *fully* unrolling (O7/O0129). A
   /// fetch-bound early part (≤386) keeps the conservative four copies - more instruction bytes throttle the
   /// prefetch queue that is its bottleneck; a 486 or later, with a real instruction cache, tolerates a wider
   /// unroll that deletes more of the per-iteration compare/branch. Only consulted under a speed objective (the
   /// unroller is speed-gated), so it is never a size regression.</summary>
   public int MaxFullUnrollTrips => this.Tier >= CpuTier.I80486 ? 8 : 4;
+
+  /// <summary>O0124 square tile edge for the combined byte width of one iteration's accesses.
+  /// Reserve at most a quarter of representative L1 capacity for the tile, leaving room
+  /// for other data, code and cache conflicts. Earlier targets and non-speed objectives decline.</summary>
+  public int LoopTileSize(int bytesPerPoint) {
+    if (this.Tier < CpuTier.I80486 || this.Objective != CostObjective.Speed || bytesPerPoint <= 0)
+      return 0;
+    var budget = this.Tier >= CpuTier.P6 ? 4096 : 2048;
+    var edge = 1;
+    while ((long)edge * edge * 4 * bytesPerPoint <= budget)
+      edge *= 2;
+    return edge >= 2 ? edge : 0;
+  }
 
   /// <summary>
   /// The loop-unroll factor O0129 should apply to a body of <paramref name="bodyInstrBytes"/> bytes with the

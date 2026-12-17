@@ -38,6 +38,10 @@ public sealed partial class CodeGenerator {
   private IReadOnlyDictionary<IrFunction, IrCmpPred>? _returnedConditions;
   internal int ReturnedConditionCountForTesting => this._returnedConditions?.Count ?? 0;
 
+  // A direct-emitted or foreign body can observe the shared runtime heap without being visible
+  // to the IR pass. Disable sinking on the second routing attempt if any body stayed outside IR.
+  private bool _backendHeapSinkingDenied;
+
   /// <summary>
   /// What the x86-16 selector is compiling for: the instruction set the directives declared and the
   /// objective they asked for. It is assembled here rather than passed piecemeal because both answers
@@ -158,8 +162,9 @@ public sealed partial class CodeGenerator {
     // a FUNCTION with no resolved return type is refused along with the rest, exactly as the pattern
     // this replaced did - `null is not ScalarType{...}` was true, and the shape has no ABI either way
     // A bound structure return is a void machine return; its trailing BYREF parameter carries the result.
-    if (proc.IsFunction && !(proc.HasSretParam && proc.ReturnType is UdtType) && (proc.ReturnType is not { } returnType
-        || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)))
+    if (proc.IsFunction && (proc.ReturnType is not { } returnType
+        || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)
+          && !(proc.HasSretParam && !proc.IsExternal && proc.CallConv == CallConvention.Basic)))
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
     foreach (var parameter in proc.Parameters) {
@@ -279,6 +284,7 @@ public sealed partial class CodeGenerator {
 
     if (this.Optimize && this.LayoutProfile is { } profile)
       module.Profile = profile;
+    module.AllocationSinkingDenied |= this._backendHeapSinkingDenied || this._isUnit || this._allowExternalCalls;
     // Whether the middle end may change a SOURCE procedure's ABI. It may only do so when every call
     // to that procedure is built from THIS module. A $COMPILE UNIT exports its procedures to callers
     // that are not here at all, and a linked object may DECLARE one of ours. Either case means the IR
@@ -318,7 +324,8 @@ public sealed partial class CodeGenerator {
       minimumWordZeroFillBytes: this._rt.Target.HasSse ? this.SelectionCost?.NonTemporalStoreThresholdBytes : null,
       legalizeQwords: true, enableWordFill: true,
       enableSwar: true,
-      enableTrivialIoLowering: !model.FastVideo);
+      enableTrivialIoLowering: !model.FastVideo,
+      nativeX87LookupTables: true);
 
     if (this._closedLto)
       foreach (var global in module.Globals.Where(global => DosIrLink.IsImportedCell(global) && global.HasNoUsers).ToArray())
@@ -548,8 +555,13 @@ public sealed partial class CodeGenerator {
     // whether every caller of one routed cannot be known until every caller has been decided, and the
     // module body is decided last of all.
     var abiSplit = !this._backendAbiRewriteDenied && !this.RewrittenSignaturesRouteTogether();
-    if (!dataSplit && !dynSplit && !abiSplit)
+    var heapSplit = !this._backendHeapSinkingDenied && this._backendModule is { HasSunkAllocations: true }
+      && (this._backendMain is null || model.ProcedureList.Any(proc => !proc.IsExternal && proc.Body is not null
+        && !this._eliminatedProcedures.Contains(proc) && this._backendProcs?.ContainsKey(proc) != true));
+    if (!dataSplit && !dynSplit && !abiSplit && !heapSplit)
       return answer;
+    // A second routing attempt can itself decline a body; do not make a new closed-heap claim.
+    this._backendHeapSinkingDenied = true;
     this._backendDataOwnershipDenied |= dataSplit;
     this._backendDynArrayOwnershipDenied |= dynSplit;
     this._backendAbiRewriteDenied |= abiSplit;
@@ -593,7 +605,8 @@ public sealed partial class CodeGenerator {
       return true;
     if (this._returnedConditions is not { Count: > 0 }
         && !model.ProcedureList.Any(proc => !proc.IsExternal && proc.Body is not null
-          && this._backendModule.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { IsDeclaration: false, SignatureRewritten: true }))
+          && this._backendModule.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { IsDeclaration: false } function
+          && (function.SignatureRewritten || function.PrivateReturnCondition is not null)))
       return true;
     return this._backendMain is not null
       && model.ProcedureList.All(proc => proc.IsExternal || proc.Body is null
@@ -728,6 +741,7 @@ public sealed partial class CodeGenerator {
   private Asm.Label? _irDataPool;
   private Asm.Label? _irDataCursor;
   private byte[]? _irDataBytes;
+  private readonly Dictionary<string, (Asm.Label Label, byte[] Bytes)> _irLookupTables = new(StringComparer.Ordinal);
 
   /// <summary>O0287's DS staging block, minted on demand together with the byte count it asked for.</summary>
   private Asm.Label? _irPrintBuf;
@@ -765,6 +779,11 @@ public sealed partial class CodeGenerator {
       asm.Align(2);
       asm.MarkLabel(pool);
       asm.Db(this._irDataBytes ?? []);
+    }
+    foreach (var (_, table) in this._irLookupTables.OrderBy(item => item.Key, StringComparer.Ordinal)) {
+      asm.Align(2);
+      asm.MarkLabel(table.Label);
+      asm.Db(table.Bytes);
     }
     // O0287 copies a finished frame object here and prints it in the same breath, so nothing reads
     // the block before it is written; zeroed only because BSS has to be some byte.
@@ -1204,6 +1223,19 @@ public sealed partial class CodeGenerator {
       this._irPrintBuf ??= this._asm.DefineLabel("ir_o0287_printbuf");
       this._irPrintBufBytes = System.Math.Max(this._irPrintBufBytes, staging.Count);
       return Asm.Mem.Word(this._irPrintBuf);
+    }
+    // Compiler-generated immutable lookup data has no corresponding source variable.
+    if (name.StartsWith(".lut.", StringComparison.Ordinal)
+        && this._backendModule?.FindGlobal(name) is { } lut
+        && lut.HasLookupTableInitializer) {
+      if (!materialize)
+        return _ProbeCell;
+      if (!this._irLookupTables.TryGetValue(name, out var table)) {
+        table = (this._asm.DefineLabel($"ir_lut_{this._irLookupTables.Count}"),
+          lut.GetLookupTableInitializerLittleEndian());
+        this._irLookupTables.Add(name, table);
+      }
+      return Asm.Mem.Word(table.Label);
     }
     // a string constant the IR interned (".str0"): its bytes go through this codegen's own literal
     // pool, so the routed PRINT and a directly-emitted one share the identical pooled bytes

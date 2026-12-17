@@ -318,7 +318,7 @@ public sealed class MachineEmitter {
     for (var index = 0; index < function.Blocks.Count; ++index) {
       var block = function.Blocks[index];
       this.ForgetSegment();
-      if (loopHeaders?.Contains(block.Label) == true)
+      if (!block.SuppressLoopAlignment && loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
       var start = this._labels[block.Label];
       asm.MarkLabel(start);

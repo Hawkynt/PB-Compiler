@@ -56,13 +56,62 @@ public static class DeadStoreElim {
               IrAliasAnalysis.MayAlias(
                 store.Pointer, store.Value.Type, load.Pointer, load.Type, identities));
             break;
-          case IrCall:
-            pending.Clear();                         // a call may read any memory visible to it
+          case IrCall call when IsSegmentTransparent(call):
+            // Console output is not pure: it may observe other memory. Only the segment cell
+            // has the narrower no-mod/ref contract below.
+            pending.RemoveAll(store => !IsSegmentStore(store, identities));
+            break;
+          case IrCall or IrInlineAsm:
+            pending.Clear();                         // opaque code may observe any visible memory
             break;
         }
       }
     }
     return removed;
+  }
+
+  private static bool IsSegmentStore(IrStore store, IrPointerIdentityAnalysis identities)
+    => store.Value.Type == IrType.I16
+      && identities.TryResolve(store.Pointer) is {
+        Root: IrGlobalVariable { Name: "rt_defseg", ValueType: var type }, ByteOffset: 0
+      } && type == IrType.I16;
+
+  /// <summary>
+  /// O0010: these exact runtime ABI entries do not read or write rt_defseg.
+  /// DOS Print/Misc and the hosted console runtime use their own output/cursor state.
+  /// This is deliberately not a generic purity or memory-effect claim, nor a prefix match.
+  /// </summary>
+  private static bool IsSegmentTransparent(IrCall call) {
+    if (call.Convention != IrCallConvention.Basic || call.Type != IrType.Void
+        || call.Callee is not IrFunction { IsDeclaration: true, Convention: IrCallConvention.Basic } callee
+        || callee.ReturnType != IrType.Void)
+      return false;
+
+    IrType[]? parameters = callee.Name switch {
+      "rt_print_nl" or "rt_print_comma" => [],
+      "rt_locate" => [IrType.I16, IrType.I16],
+      "rt_print_i8" => [IrType.I8],
+      "rt_print_i16" => [IrType.I16],
+      "rt_print_i32" => [IrType.I32],
+      "rt_print_i64" => [IrType.I64],
+      "rt_print_u8" => [IrType.U8],
+      "rt_print_u16" => [IrType.U16],
+      "rt_print_u32" => [IrType.U32],
+      "rt_print_single" or "rt_print_double" or "rt_print_ext" => [IrType.F80],
+      "rt_print_tab" or "rt_print_spc" => [IrType.I32],
+      "rt_print_str" => [IrType.Ptr, IrType.I32],
+      _ => null,
+    };
+    if (parameters is null || call.ArgCount != parameters.Length
+        || !callee.Parameters.Select(parameter => parameter.Type).SequenceEqual(parameters)
+        || !call.Args.Select(argument => argument.Type).SequenceEqual(parameters))
+      return false;
+
+    // Literal PRINT reads its buffer. Do not extend the contract to arbitrary pointers
+    // (including the segment cell itself) or an out-of-bounds byte count.
+    return callee.Name != "rt_print_str"
+      || call.GetOperand(1) is IrGlobalVariable { Name: not "rt_defseg", Bytes: { } bytes }
+        && call.GetOperand(2) is IrConstantInt { Value: >= 0 } length && length.Value <= bytes.Length;
   }
 
   /// <summary>

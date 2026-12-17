@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (no benefit before a pipelined target) |
+| **Status** | ✅ Implemented (exact counted integer reductions; target-gated) |
 | **Stage** | Mid-end |
+| **Source** | [`MultipleAccumulators`](../../PowerBasic.Compiler/Ir/Passes/MultipleAccumulators.cs), `TargetCost`, `IrMiddleEndPipeline` |
+| **Tests** | [`ParallelReductionTests`](../../PowerBasic.Compiler.Tests/Ir/ParallelReductionTests.cs) |
 | **Related** | [O0119](O0119-reduction-recognition.md), [O0121](O0121-reduction-tree-balancing.md), [O0126](O0126-unroll-and-jam.md) |
 
 ## The idea
@@ -31,22 +33,41 @@ NEXT
 
 ## Today
 
-One accumulator in DI, one add per iteration — which is optimal on an 8086,
-where the add is not pipelined and nothing overlaps.
+On 8086–486 the original single accumulator remains. On Pentium-class native
+SPEED targets the late middle end splits eligible scalar reductions after packed
+vectorization and before address induction.
 
-## Planned (target-gated)
+## Specification (target-gated)
 
-Four accumulators on a Pentium-class target, where four independent adds issue
-in the latency of one chain; a single final reduction restores the value.
+Four independent scalar accumulators on a Pentium-class or newer native target
+under SPEED; combine them once on the exit edge. The original seed belongs to
+exactly one lane, with the other lanes initialized to the operator identity.
 
-## What it needs
+### Requirements (MoSCoW)
 
-- [O0119](O0119-reduction-recognition.md) to classify the reduction, and
-  unrolling to expose the independent operations.
-- **Registers to hold them**, which on an 8086 do not exist — so this is gated
-  on [O0058](O0058-386-register-allocation.md) and on a target where the split
-  pays at all ([O0174](O0174-target-cost-models.md)). On an 8086 it is strictly
-  a loss.
-- Exact wrap semantics: splitting a sum is legal because addition is associative
-  modulo 2ⁿ; it is **not** legal for a float reduction, where the rounding
-  differs.
+- **Must:** preserve exact modular integer add, multiply, AND, OR and XOR
+  semantics; preserve the order of the original input computations and the
+  final induction value. Reject observable running totals and checked or
+  floating-point reductions. Never activate on 8086–486 or outside SPEED.
+- **Must:** use the existing `ParallelReduction` and `CountedLoop` proofs;
+  require an exact, single-entry, straight-line counted loop, with at least
+  32 iterations divisible by four, one reduction and no other carried state
+  besides the induction variable. Bound the duplicated body size.
+- **Should:** preserve exit phi edges and SSA validity; do not repeatedly split
+  a loop that already has multiple accumulators.
+- **Could:** support remainder iterations, variable counts, and other loop
+  shapes later. Unsupported shapes stay serial.
+- **Won't:** introduce relaxed floating-point arithmetic, SIMD, threads, or
+  an independent register allocator.
+
+### Observable behavior
+
+Given a supported integer reduction with a nonzero seed, when the eligible
+native SPEED pass runs, then four independent loop-carried partial results
+feed the original exit value, with exactly the same width-wrapped result and
+final counter. Given an unsupported target, objective, count, or observable
+running value, when optimization runs, then the original loop is unchanged.
+
+Reference: [LLVM vectorizer documentation, partial unrolling](https://llvm.org/docs/Vectorizers.html#partial-unrolling-during-vectorization).
+The implementation is original and uses the existing SSA utilities; no external
+code or dependency is imported.

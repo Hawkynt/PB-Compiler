@@ -1,4 +1,6 @@
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
 using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Tests.Ir;
@@ -145,6 +147,120 @@ public sealed class ParallelReductionTests {
     var module = new IrModule("parallel-reduction");
     module.AddFunction(Build(op, type, trips: 2048, initial: -13).Fn);
     return module;
+  }
+
+  [TestCase(IrBinaryOp.Add, 0L)]
+  [TestCase(IrBinaryOp.Mul, 1L)]
+  [TestCase(IrBinaryOp.And, -1L)]
+  [TestCase(IrBinaryOp.Or, 0L)]
+  [TestCase(IrBinaryOp.Xor, 0L)]
+  public void Split_GivenAnExactIntegerReduction_WhenPentiumSpeed_ThenFourIndependentLanes(
+      IrBinaryOp op, long identity) {
+    var fixture = Build(op, initial: 13);
+    var cost = new TargetCost(CpuTier.Pentium, CostObjective.Speed);
+
+    var expected = Evaluate(fixture.Fn);
+    Assert.That(MultipleAccumulators.Run(fixture.Fn, cost), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+    var header = fixture.Accumulator.Parent!;
+    var lanes = header.Phis.Skip(1).ToArray();
+    Assert.That(lanes, Has.Length.EqualTo(4));
+    var entry = header.Predecessors.Single(block => block.Label == "entry");
+    var latch = header.Predecessors.Single(block => block.Label == "body");
+    Assert.That(lanes.Select(phi => ((IrConstantInt)phi.IncomingFrom(entry)!).Value),
+      Is.EqualTo(new[] { 13L, identity, identity, identity }));
+    foreach (var lane in lanes) {
+      var update = (IrBinary)lane.IncomingFrom(latch)!;
+      Assert.That(update.Op, Is.EqualTo(op));
+      Assert.That(update.Operands, Does.Contain(lane));
+      Assert.That(update.Operands.OfType<IrPhi>().Intersect(lanes), Is.EqualTo(new[] { lane }));
+    }
+    Assert.That(MultipleAccumulators.Run(fixture.Fn, cost), Is.Zero);
+    Assert.That(Evaluate(fixture.Fn), Is.EqualTo(expected), "the grouped SSA executes the same width-wrapped fold");
+  }
+
+  [TestCase(CpuTier.I8086, CostObjective.Speed)]
+  [TestCase(CpuTier.I80486, CostObjective.Speed)]
+  [TestCase(CpuTier.Pentium, CostObjective.Balanced)]
+  [TestCase(CpuTier.P6, CostObjective.Size)]
+  public void Split_GivenAnUnprofitableTarget_ThenTheLoopStaysSerial(CpuTier tier, CostObjective objective) {
+    var fixture = Build(IrBinaryOp.Add);
+
+    Assert.That(MultipleAccumulators.Run(fixture.Fn, new TargetCost(tier, objective)), Is.Zero);
+    Assert.That(fixture.Accumulator.Parent!.Phis.Count(), Is.EqualTo(2));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [TestCase(4)]
+  [TestCase(63)]
+  [TestCase(0)]
+  public void Split_GivenAnUnsupportedTripCount_ThenTheLoopStaysSerial(int trips) {
+    var fixture = Build(IrBinaryOp.Add, trips: trips);
+
+    Assert.That(MultipleAccumulators.Run(fixture.Fn, new TargetCost(CpuTier.Pentium, CostObjective.Speed)),
+      Is.Zero);
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+  }
+
+  [Test]
+  public void Split_GivenAnObservableRunningTotalOrFloat_ThenTheLoopStaysSerial() {
+    var cost = new TargetCost(CpuTier.Pentium, CostObjective.Speed);
+
+    Assert.That(MultipleAccumulators.Run(Build(IrBinaryOp.Add, observeAccumulator: true).Fn, cost), Is.Zero);
+    Assert.That(MultipleAccumulators.Run(Build(IrBinaryOp.FAdd, type: IrType.F64).Fn, cost), Is.Zero);
+  }
+
+  [TestCase(32)]
+  [TestCase(64)]
+  [TestCase(1000)]
+  public void Split_GivenWrappingSumAndFinalCounter_ThenBothMatchTheSerialLoop(int trips) {
+    var fixture = Build(IrBinaryOp.Add, trips: trips, initial: 32760);
+    var counter = fixture.Accumulator.Parent!.Phis.First();
+    var exit = fixture.Fn.Blocks.Single(block => block.Label == "exit");
+    var ret = exit.Terminator!;
+    var result = exit.InsertBefore(new IrBinary(IrBinaryOp.Xor, fixture.Accumulator, counter), ret);
+    ret.SetOperand(0, result);
+    var expected = Evaluate(fixture.Fn);
+
+    Assert.That(MultipleAccumulators.Run(fixture.Fn, new TargetCost(CpuTier.P6, CostObjective.Speed)),
+      Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+    Assert.That(Evaluate(fixture.Fn), Is.EqualTo(expected));
+  }
+
+  // Reuse the production integer evaluator instead of building a second interpreter for the test.
+  private static long Evaluate(IrFunction reduction) {
+    var module = new IrModule("reduction-test");
+    module.AddFunction(reduction);
+    var caller = module.AddFunction(new IrFunction("caller", reduction.ReturnType));
+    var block = caller.CreateBlock("entry");
+    var call = block.Append(new IrCall(reduction.ReturnType, reduction, []));
+    var ret = block.Append(new IrRet(call));
+    Assert.That(PureCallEvaluation.Run(module), Is.EqualTo(1));
+    Assert.That(ret.Value, Is.TypeOf<IrConstantInt>());
+    return ((IrConstantInt)ret.Value!).Value;
+  }
+
+  [Test]
+  public void Analyze_GivenSharedManager_ThenReusesCachedReductionFacts() {
+    var fixture = Build(IrBinaryOp.Add);
+    var analyses = new IrAnalysisManager(fixture.Fn);
+    var shared = analyses.Get(IrAnalyses.Reductions);
+    var result = ParallelReduction.Analyze(fixture.Fn, analyses).Single();
+
+    Assert.Multiple(() => {
+      Assert.That(result.Identity, Is.SameAs(shared.ReductionFor(fixture.Accumulator)!.Identity));
+      Assert.That(analyses.Get(IrAnalyses.Reductions), Is.SameAs(shared));
+      Assert.That(IrVerifier.Verify(fixture.Fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void Analyze_GivenManagerForAnotherFunction_ThenRejectsIt() {
+    var fixture = Build(IrBinaryOp.Add);
+    var analyses = new IrAnalysisManager(Build(IrBinaryOp.Add).Fn);
+
+    Assert.That(() => ParallelReduction.Analyze(fixture.Fn, analyses), Throws.ArgumentException);
   }
 
   private static Fixture Build(IrBinaryOp op, IrType? type = null, bool commute = false,

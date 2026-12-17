@@ -7,17 +7,21 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// forwarding blocks, and merges single-predecessor runs. It runs to an internal fixpoint and reports
 /// the number of simplifications.
 /// </summary>
-public static class SimplifyCfg {
+public static partial class SimplifyCfg {
 
-  public static int Run(IrFunction fn) {
+  public static int Run(IrFunction fn) => Run(fn, allowDuplication: true);
+
+  public static int Run(IrFunction fn, bool allowDuplication) {
+    ArgumentNullException.ThrowIfNull(fn);
     if (fn.Entry is null)
       return 0;
     var total = 0;
+    var threadingBudget = allowDuplication ? _THREADING_BUDGET : 0;
     bool changed;
     do {
       changed = false;
       total += FoldBranches(fn, ref changed);
-      total += ThreadBranchesThroughPhis(fn, ref changed);
+      total += ThreadBranchesThroughPhis(fn, ref threadingBudget, ref changed);
       total += RemoveUnreachable(fn, ref changed);
       // Forwarding blocks go before trivial-phi removal: collapsing a successor phi first can
       // leave the bridge phi used by a non-phi, which permanently blocks the elision below and
@@ -66,54 +70,6 @@ public static class SimplifyCfg {
   }
 
   /// <summary>
-  /// Threads an unconditional predecessor around a phi-only branch block when that predecessor's
-  /// incoming value makes the branch constant. This is deliberately edge-local: no instruction is
-  /// speculated or duplicated, and a block containing anything between its phis and terminator is
-  /// left for a stronger jump-threading pass.
-  /// </summary>
-  private static int ThreadBranchesThroughPhis(IrFunction fn, ref bool changed) {
-    var threaded = 0;
-    foreach (var block in fn.Blocks.ToList()) {
-      if (block.Terminator is not IrCondBr cb
-          || cb.Condition is not IrPhi condition
-          || !ReferenceEquals(condition.Parent, block))
-        continue;
-
-      var phis = block.Phis.ToList();
-      if (block.Instructions.Count != phis.Count + 1)
-        continue;                                      // never bypass executable work
-
-      foreach (var pred in block.Predecessors.ToList()) {
-        if (pred.Terminator is not IrBr br || !ReferenceEquals(br.Target, block))
-          continue;                                    // one edge only: no critical-edge surgery here
-        if (condition.IncomingFrom(pred) is not IrConstantInt incoming)
-          continue;
-
-        var target = incoming.IsZero ? cb.IfFalse : cb.IfTrue;
-        if (ReferenceEquals(target, block) || ReferenceEquals(target, pred))
-          continue;                                    // keep loop/self-edge shapes for dedicated passes
-        if (Reaches(target, block) || !PhiUsesStayLocal(block, phis, target))
-          continue;
-        if (!TryTranslateSuccessorPhis(block, pred, target, out var translated))
-          continue;
-
-        // The old path was pred -> block -> target. A target phi therefore saw the value attached to
-        // `block`; after threading it must see that same value as evaluated on `pred`. When that value
-        // is itself one of block's phis, its pred-specific incoming is exactly that edge value.
-        foreach (var (phi, value) in translated)
-          phi.AddIncoming(value, pred);
-        foreach (var phi in phis)
-          phi.RemoveIncoming(pred);
-        br.Target = target;
-
-        ++threaded;
-        changed = true;
-      }
-    }
-    return threaded;
-  }
-
-  /// <summary>
   /// Whether <paramref name="to"/> is reachable from <paramref name="from"/>. A target that loops back
   /// to the block being bypassed makes that block a loop header, and a header phi's incoming value
   /// on the back edge may be the phi itself - "unchanged this iteration" - which silently becomes the
@@ -131,47 +87,6 @@ public static class SimplifyCfg {
           work.Push(successor);
     }
     return false;
-  }
-
-  /// <summary>
-  /// Whether every use of the bypassed block's phis is one the threading accounts for: the block's own
-  /// phis and terminator, or the target's phis on their edge from the block (which are translated).
-  /// Any other use - an instruction downstream of the target - would no longer be dominated by the
-  /// phi once the target is reachable without passing through the block.
-  /// </summary>
-  private static bool PhiUsesStayLocal(IrBasicBlock block, List<IrPhi> phis, IrBasicBlock target) {
-    foreach (var phi in phis)
-      foreach (var user in phi.Users) {
-        if (ReferenceEquals(user.Parent, block))
-          continue;
-        if (user is IrPhi targetPhi && ReferenceEquals(targetPhi.Parent, target)
-            && Enumerable.Range(0, targetPhi.IncomingBlocks.Count).All(i =>
-              ReferenceEquals(targetPhi.IncomingBlocks[i], block) || !ReferenceEquals(targetPhi.Operands[i], phi)))
-          continue;
-        return false;
-      }
-    return true;
-  }
-
-  private static bool TryTranslateSuccessorPhis(
-      IrBasicBlock block,
-      IrBasicBlock pred,
-      IrBasicBlock target,
-      out List<(IrPhi Phi, IrValue Value)> translated) {
-    translated = [];
-    foreach (var phi in target.Phis) {
-      if (phi.IncomingFrom(block) is not { } value)
-        return false;                                  // malformed/unsupported edge: do not guess
-
-      if (value is IrInstruction { Parent: { } valueBlock } && ReferenceEquals(valueBlock, block)) {
-        if (value is not IrPhi sourcePhi || sourcePhi.IncomingFrom(pred) is not { } incoming)
-          return false;                                // a non-phi local would have to be cloned
-        value = incoming;
-      }
-
-      translated.Add((phi, value));
-    }
-    return true;
   }
 
   private static int RemoveUnreachable(IrFunction fn, ref bool changed) {

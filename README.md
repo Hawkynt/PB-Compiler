@@ -443,7 +443,7 @@ fidelity.
 At its center is an LLVM-shaped mid-end (`Ir/Passes/IrMiddleEndPipeline.cs`) over
 that IR: SSA construction, then named phases of scalar simplification (InstCombine,
 SCCP, GVN), memory optimization (dead-store elimination), loop optimization (LICM,
-unswitching, versioning) and interprocedural passes (IPCP, pure-call evaluation,
+unswitching, versioning, peeling) and interprocedural passes (IPCP, pure-call evaluation,
 inlining, dead-procedure removal). The same IR feeds the x86-16 back end
 (`Backend/`: instruction selection, peephole, scheduling, linear-scan allocation)
 and the C and LLVM emitters, so all three get the same optimizer.
@@ -498,7 +498,7 @@ next free number rather than displacing anything.
 | ✅ | [O0007](docs/optimizations/O0007-loop-unrolling.md) | Loop unrolling | Fully unrolls small constant-trip INTEGER FOR loops under `$OPTIMIZE SPEED`. |
 | ✅ | [O0008](docs/optimizations/O0008-peephole-zero-idiom.md) | Peephole / zero-idiom | `XOR r,r` for zero, immediate-folded ALU ops, `INC`/`DEC` and `OR AX,AX` collapses (16- and 32-bit paths). |
 | ✅ | [O0009](docs/optimizations/O0009-string-temp-economy.md) | String-temp economy | Folds literal concatenations into one pooled literal; self-append grows the topmost heap block in place instead of recopying. |
-| 🟡 | [O0010](docs/optimizations/O0010-redundant-statement-elimination.md) | Redundant-statement / statement coalescing | Drops a `DEF SEG`/`LOCATE` whose window contains only segment-transparent statements. |
+| 🟡 | [O0010](docs/optimizations/O0010-redundant-statement-elimination.md) | Redundant-statement / `DEF SEG` coalescing | Drops a `DEF SEG` overwritten across proven segment-transparent statements. |
 | 🟡 | [O0011](docs/optimizations/O0011-literal-overlap-pooling.md) | Literal overlap pooling | Proven contained and suffix/prefix-overlapping literals share bytes in the common IR, including C/LLVM output. |
 | 🟡 | [O0012](docs/optimizations/O0012-float-demotion.md) | Float demotion | Re-types exact integral SINGLE/DOUBLE resets, bounded counters and accumulators to integer SSA (`FloatDemotion`). |
 | ✅ | [O0013](docs/optimizations/O0013-promotion-lowering.md) | Promotion lowering | PB computes `+ - *` over integral operands in floating point; those trees run on the plain 16- or 32-bit ALU whenever that is bit-identical. |
@@ -508,7 +508,7 @@ next free number rather than displacing anything.
 | ✅ | [O0017](docs/optimizations/O0017-sccp.md) | SCCP / branch folding | Sparse conditional constant propagation over SSA folds constant branches and proves zero-initialized reads (`Ssa/Sccp`). |
 | ✅ | [O0018](docs/optimizations/O0018-interprocedural-constant-propagation.md) | Interprocedural constant propagation | A parameter that is the same constant at every call site and never written reads as that literal inside the callee (`IpConstantProp`). |
 | ✅ | [O0019](docs/optimizations/O0019-zero-elision.md) | Definite-assignment zero elision | Drops per-invocation frame zeroing when a straight-line proof shows no local is read before assignment. |
-| 🟡 | [O0020](docs/optimizations/O0020-idiom-replacement.md) | Algorithmic idiom replacement | Removes unobserved computation loops, recognizes constant fill and arithmetic series; preserves source-empty waits. |
+| 🟡 | [O0020](docs/optimizations/O0020-idiom-replacement.md) | Algorithmic idiom replacement | Removes finite unobserved computation loops, preserves exact live-out counters and source-empty waits; inlines scalar SWAP. |
 | ✅ | [O0021](docs/optimizations/O0021-register-parameters.md) | Register parameters | Fully-owned word, near-pointer and LONG parameters use Watcom's AX/DX/BX/CX allocation before stack overflow. |
 | ✅ | [O0022](docs/optimizations/O0022-dead-procedure-elimination.md) | Dead procedure elimination | Procedures unreachable from the program entry are not emitted, transitively (`GlobalDce`). |
 | ✅ | [O0023](docs/optimizations/O0023-dead-global-elimination.md) | Dead global / data tree-shaking | Private write-only scalar globals and their stores disappear at a common fixpoint with procedure elimination, preserving observable effects. |
@@ -609,10 +609,10 @@ next free number rather than displacing anything.
 | ⬜ | [O0118](docs/optimizations/O0118-loop-dead-store-elimination.md) | Loop dead stores | A store the next iteration overwrites happens once, after the loop. |
 | ⬜ | [O0119](docs/optimizations/O0119-reduction-recognition.md) | Reduction recognition | Sum, product, min, max, `AND`, `OR`, `XOR` folds are classified as reductions, not arbitrary dependencies. |
 | ⬜ | [O0120](docs/optimizations/O0120-multiple-accumulators.md) | Multiple accumulators | Split a reduction into independent chains on pipelined targets (a loss on an 8086). |
-| ⬜ | [O0121](docs/optimizations/O0121-reduction-tree-balancing.md) | Reduction tree balancing | A long associative chain becomes a balanced tree, a third of the dependency depth. |
+| ⬜ | [O0121](docs/optimizations/O0121-reduction-tree-balancing.md) | Reduction tree balancing | Balances private wrapping integer chains on Pentium-or-later SPEED targets after canonicalization. |
 | 🟡 | [O0122](docs/optimizations/O0122-loop-interchange.md) | Loop interchange | Swap the nesting so the inner loop walks contiguous memory. |
 | ⬜ | [O0123](docs/optimizations/O0123-loop-distribution.md) | Loop distribution / fission | Split a loop to enable vectorization or to relieve register pressure. |
-| ⬜ | [O0124](docs/optimizations/O0124-loop-tiling.md) | Loop tiling | Process multidimensional arrays in cache-sized blocks (386+ only — an 8086 has no cache). |
+| ⬜ | [O0124](docs/optimizations/O0124-loop-tiling.md) | Loop tiling | Block independent rectangular affine nests on 486+ SPEED targets; preserve edge tiles and final counters. |
 | ⬜ | [O0125](docs/optimizations/O0125-loop-skewing.md) | Loop skewing | Reshape the iteration space so a diagonal dependence stops blocking the inner loop. |
 | ⬜ | [O0126](docs/optimizations/O0126-unroll-and-jam.md) | Unroll and jam | Unroll the outer loop and fuse the inner copies, so outer-loop values are reused. |
 | ⬜ | [O0127](docs/optimizations/O0127-loop-interleaving.md) | Loop interleaving | Separate each load from its consumer across unrolled copies to hide latency. |
@@ -704,7 +704,7 @@ next free number rather than displacing anything.
 | ✅ | [O0208](docs/optimizations/O0208-inplace-literal-append.md) | In-place literal append | `s$ = s$ + "literal"` calls `rt_strcatlit`, which — when `s$` is the topmost heap block and there is room under the `$STRING` cap. |
 | ✅ | [O0209](docs/optimizations/O0209-inplace-variable-append.md) | In-place variable append | `s$ = s$ + v$` (with `v$` a bare string variable) reads `v$`'s raw handle — no `StrDup` temp, so `s$` stays topmost. |
 | ✅ | [O0210](docs/optimizations/O0210-concat-chain-temp-reuse.md) | Concat-chain dead-temp reuse | In a left-associative chain `a$ + b$ + c$` = `(a$ + b$) + c$`, the inner concat produces a fresh, dead, topmost temp. |
-| 🟡 | [O0211](docs/optimizations/O0211-console-setter-elimination.md) | Redundant console-setter elimination | Coalesces full clears, identical constant screen modes and covered cursor positions; distinct modes and observers remain barriers. |
+| 🟡 | [O0211](docs/optimizations/O0211-console-setter-elimination.md) | Redundant console-setter elimination | Coalesces full clears, identical constant screen modes and foreground colors, and covered cursor positions; observers remain barriers. |
 | ✅ | [O0212](docs/optimizations/O0212-promotion-lowering-32.md) | 32-bit promotion lowering | `total& = total& + delta&` lowered faithfully is `FILD` / the x87 op / `FISTP` plus a memory staging cell at each end. |
 | ✅ | [O0213](docs/optimizations/O0213-cross-procedure-tail-call.md) | Cross-procedure tail call | A `SUB A` whose last action is `CALL B(args)` — B another in-module `SUB`. |
 | ✅ | [O0214](docs/optimizations/O0214-udt-compare-widening.md) | Whole-UDT compare widening | The PowerBASIC 3.1 whole-value `=`/`<>` comparison of two `TYPE` values is a memory compare. |
@@ -794,7 +794,7 @@ next free number rather than displacing anything.
 | ✅ | [O0279](docs/optimizations/O0279-whole-program-devirtualization.md) | Whole-program devirtualization | When the complete set of possible targets of an indirect call is known, the call can be resolved statically. |
 | 🟡 | [O0280](docs/optimizations/O0280-argument-structure-reduction.md) | Argument structure reduction | A procedure that takes a whole `TYPE` (or a descriptor) but reads only two of its fields does not need the aggregate. |
 | ✅ | [O0281](docs/optimizations/O0281-return-structure-reduction.md) | Return structure reduction | A `FUNCTION` returning a `TYPE` by value (or a tuple — `FUNCTION DivMod(...) AS (LONG, LONG)`) writes the whole aggregate through a struct return. |
-| 🟡 | [O0282](docs/optimizations/O0282-internal-calling-convention.md) | Internal calling-convention specialization | Fully owned word/BYREF values and LONG pairs use WATCALL; floats, far pointers and multi-register returns remain planned. |
+| 🟡 | [O0282](docs/optimizations/O0282-internal-calling-convention.md) | Internal calling-convention specialization | Fully owned scalar and explicit far arguments use private registers; eligible comparisons and small hidden-buffer results use private return channels. |
 | ✅ | [O0283](docs/optimizations/O0283-context-sensitive-cloning.md) | Context-sensitive cloning | Interprocedural facts are joined over all callers, so one imprecise caller destroys the precision for everybody. |
 | ✅ | [O0284](docs/optimizations/O0284-semantic-function-merging.md) | Semantic function merging | O0040 merges procedures whose bytes are identical. |
 | ✅ | [O0285](docs/optimizations/O0285-constant-data-merging.md) | Program-wide constant data merging | O0011 packs *string* literals within one compilation. |
@@ -804,13 +804,13 @@ next free number rather than displacing anything.
 | | # | Optimization | What it does |
 |---|---|---|---|
 | 🟡 | [O0286](docs/optimizations/O0286-allocation-elimination.md) | Allocation elimination | A heap allocation whose contents can live entirely in registers or a frame slot should not happen at all. |
-| 🟡 | [O0287](docs/optimizations/O0287-stack-promotion.md) | Stack promotion | A non-escaping dynamic allocation of bounded size can live in the frame instead of the heap. |
+| 🟡 | [O0287](docs/optimizations/O0287-stack-promotion.md) | Stack promotion | Exact-size PRINT trees and private signed INTEGER/LONG STR$ values can live in the frame instead of the heap; broader lifetimes remain open. |
 | 🟡 | [O0288](docs/optimizations/O0288-allocation-sinking.md) | Allocation sinking | An allocation performed unconditionally but used only on a rare path should happen on that path. |
 | ✅ | [O0289](docs/optimizations/O0289-allocation-coalescing.md) | Allocation coalescing | Several short-lived allocations with overlapping lifetimes become one block, carved up internally. |
 | 🟡 | [O0290](docs/optimizations/O0290-loop-temporary-reuse.md) | Temporary reuse across loop iterations | A temporary allocated and freed inside a loop body is allocated and freed once per iteration. |
 | ✅ | [O0291](docs/optimizations/O0291-handle-ownership-elision.md) | Handle ownership elision | The string manager's discipline is: assigning a value duplicates it and frees the old handle; leaving scope frees it. |
 | ✅ | [O0292](docs/optimizations/O0292-ownership-batching.md) | Ownership operation batching | Where a dup/free pair cannot be removed, it can often be moved out of a loop: acquire once before, release once after, instead of per iteration. |
-| 🟡 | [O0293](docs/optimizations/O0293-copy-on-write-elision.md) | Copy-on-write elision | A copy made only because two names might both be live is unnecessary when ownership is provably exclusive: the source is dead, or neither party ever mutates the value. |
+| 🟡 | [O0293](docs/optimizations/O0293-copy-on-write-elision.md) | Copy-on-write elision | Tracks immutable SSA ownership across CFG paths and removes eager duplicates while preserving each path's final release. |
 
 ### O — strings
 
@@ -833,10 +833,10 @@ next free number rather than displacing anything.
 |---|---|---|---|
 | ✅ | [O0304](docs/optimizations/O0304-guarded-specialization.md) | Guarded specialization | Check a profitable assumption once, then execute a version compiled under it:. |
 | 🟡 | [O0305](docs/optimizations/O0305-basic-block-versioning.md) | Basic-block versioning | Create specialized copies of a CFG region for different fact sets — a range, an alignment, a known value — and route execution into the right one. |
-| 🟡 | [O0306](docs/optimizations/O0306-loop-versioning.md) | Loop versioning | Keep the fully general loop, and generate a second one with no alias, bounds, alignment or overflow checks at all. |
+| 🟡 | [O0306](docs/optimizations/O0306-loop-versioning.md) | Loop versioning | Select a specialized loop with one combined bounds, overflow, alignment and alias guard; retain the checked fallback. |
 | ✅ | [O0307](docs/optimizations/O0307-speculative-devirtualization.md) | Speculative devirtualization | Where the target set of an indirect call is not provably complete, optimize for the likely target anyway and keep the indirect call as the fallback. |
 | ✅ | [O0308](docs/optimizations/O0308-speculative-overflow-elimination.md) | Speculative overflow elimination | O0219 drops a check only when the range proof succeeds. |
-| 🟡 | [O0309](docs/optimizations/O0309-speculative-narrowing.md) | Speculative integer narrowing | O0221 narrows a 32-bit operation when the lattice proves both operands fit a word. |
+| 🟡 | [O0309](docs/optimizations/O0309-speculative-narrowing.md) | Speculative integer narrowing | Guard scalar loops and indexed word products, retaining the wide fallback. |
 | ✅ | [O0310](docs/optimizations/O0310-side-exit-deoptimization.md) | Side exits and deoptimization | Enter optimized code under an assumption and exit to generic code the moment it fails — mid-loop, not only at the entry guard. |
 
 ### O — automatic parallelization (hosted back ends only)
@@ -874,9 +874,9 @@ next free number rather than displacing anything.
 |---|---|---|---|
 | 🟡 | [O0330](docs/optimizations/O0330-library-call-recognition.md) | Library call recognition | Hand-written loops that reimplement a runtime primitive are replaced by the primitive: `memcpy`, `memset`, `memcmp`, `strlen`, a search, a math routine. |
 | 🟡 | [O0331](docs/optimizations/O0331-bitset-substitution.md) | Bitset substitution | An array of Booleans (or of a very small domain) stored one element per `INTEGER` wastes 15 bits out of 16. |
-| 🟡 | [O0332](docs/optimizations/O0332-lookup-table-generation.md) | Lookup-table generation | A pure function over a small domain can be evaluated at compile time for every input and emitted as a table. |
+| 🟡 | [O0332](docs/optimizations/O0332-lookup-table-generation.md) | Lookup-table generation | A pure function over a small proven domain becomes a typed integer or exact IEEE floating lookup table where supported; shared bounded interpretation and target profitability guard generation. |
 | 🟡 | [O0333](docs/optimizations/O0333-lookup-table-elimination.md) | Lookup-table elimination | The reverse trade. |
-| 🟡 | [O0334](docs/optimizations/O0334-binary-search-recognition.md) | Binary-search recognition | A linear scan over compile-time-sorted constant data is O(n) for no reason: the compiler knows the data is sorted, because it emitted it. |
+| 🟡 | [O0334](docs/optimizations/O0334-binary-search-recognition.md) | Binary-search recognition | Recognizes constant-progression integer, raw fixed-record and borrowed string-view searches; chooses a balanced tree or target-aware dispatch while preserving original indices. |
 | 🟡 | [O0335](docs/optimizations/O0335-perfect-hash-data.md) | Perfect-hash generation for static key sets | A fixed set of keys — keyword tables, enum names, command strings, file extensions — admits a collision-free hash computed at compile time. |
 | ✅ | [O0336](docs/optimizations/O0336-fsm-compilation.md) | Finite-state-machine compilation | Character-classification chains — `IF c >= "0" AND c <= "9" THEN … ELSEIF c = " " THEN …` — are a state machine written as branches. |
 | ✅ | [O0337](docs/optimizations/O0337-polynomial-evaluation.md) | Horner / Estrin polynomial evaluation | `a*x^3 + b*x^2 + c*x + d` evaluated literally costs three powers and three multiplies. |

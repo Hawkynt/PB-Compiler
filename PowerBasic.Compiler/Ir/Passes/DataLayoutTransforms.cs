@@ -8,7 +8,11 @@ public sealed record IrDataLayoutTarget(
   int VectorBytes = 1,
   int CacheSizeBytes = 0,
   int CacheLineBytes = 0,
-  int CacheAssociativity = 1);
+  int CacheAssociativity = 1) {
+
+  /// <summary>The default pointer space uses linear integral byte addresses, not segmented offsets.</summary>
+  public bool LinearPointerAddresses { get; init; }
+}
 
 /// <summary>O0320 — converts private arrays of packed scalar records into one scalar array per used field.</summary>
 public static class ArrayOfStructsToStructOfArrays {
@@ -197,92 +201,189 @@ internal static class DataLayoutTransformCore {
     return changed;
   }
 
+  private sealed record PointerRegion(IrAlloca Base, IrType? Element);
+
   internal static int CompressPointerArrays(IrFunction fn, int pointerBits) {
-    if (pointerBits <= 16 || fn.Entry is null || IrRangeAnalysis.Build(fn) is not { } ranges)
+    if (pointerBits <= 16 || pointerBits % 8 != 0 || fn.Entry is null || fn.HasInlineAsm
+        || IrRangeAnalysis.Build(fn) is not { } ranges || IrDominators.Build(fn) is not { } dom)
       return 0;
     var changed = 0;
-    foreach (var root in fn.Entry.Instructions.OfType<IrAlloca>().Where(a => a.Allocated.IsPointer && a.Count > 1).ToList()) {
-      if (!PrivatePointerTree(root))
-        continue;
-      var geps = root.Users.OfType<IrGep>().ToList();
-      if (geps.Count == 0 || root.Users.Any(user => user is not IrGep)
-          || geps.Any(g => g.ElementType is not { IsPointer: true }))
-        continue;
-      IrValue? region = null;
-      IrType? regionElement = null;
-      var stores = new List<IrStore>();
-      var loads = new List<IrLoad>();
-      var valid = true;
-      foreach (var gep in geps)
-        foreach (var user in gep.Users)
-          switch (user) {
-            case IrStore store when ReferenceEquals(store.Pointer, gep): {
-              stores.Add(store);
-              if (store.Value is IrNullPtr)
-                break;
-              if (store.Value is not IrGep target || target.ElementType is null) { valid = false; break; }
-              region ??= target.BasePtr;
-              regionElement ??= target.ElementType;
-              if (!ReferenceEquals(region, target.BasePtr) || !regionElement.SameStorage(target.ElementType)) { valid = false; break; }
-              if (store.Parent is null) { valid = false; break; }
-              var range = ranges.RangeAt(target.ByteOffset, store.Parent);
-              if (range.IsTop || range.IsEmpty || range.Lo < 0 || range.Hi >= ushort.MaxValue) { valid = false; break; }
-              break;
-            }
-            case IrLoad load when ReferenceEquals(load.Pointer, gep):
-              loads.Add(load);
-              break;
-            default:
-              valid = false;
-              break;
-          }
-      if (!valid || region is null || regionElement is null || stores.Count == 0 || loads.Count == 0)
-        continue;
-
-      var replacement = InsertAllocaAfter(root, IrType.U16, root.Count, (root.Name ?? "ptrs") + ".compressed");
-      foreach (var gep in geps.ToList()) {
-        var narrowPtr = gep.Parent!.InsertBefore(new IrGep(replacement, gep.ByteOffset, IrType.U16), gep);
-        foreach (var user in gep.Users.ToList())
-          switch (user) {
-            case IrStore store: {
-              IrValue compressed;
-              if (store.Value is IrNullPtr)
-                compressed = new IrConstantInt(IrType.U16, 0);
-              else {
-                var target = (IrGep)store.Value;
-                IrValue index = target.ByteOffset;
-                if (!index.Type.SameStorage(IrType.U16))
-                  index = store.Parent!.InsertBefore(new IrCast(
-                    index.Type.Bits > 16 ? IrCastOp.Trunc : IrCastOp.ZExt, index, IrType.U16), store);
-                compressed = store.Parent!.InsertBefore(new IrBinary(
-                  IrBinaryOp.Add, index, new IrConstantInt(IrType.U16, 1)), store);
-              }
-              store.Parent!.InsertBefore(new IrStore(compressed, narrowPtr), store);
-              store.EraseFromParent();
-              break;
-            }
-            case IrLoad load: {
-              var block = load.Parent!;
-              var encoded = block.InsertBefore(new IrLoad(IrType.U16, narrowPtr), load);
-              var isNull = block.InsertBefore(new IrCmp(IrCmpPred.Eq, encoded, new IrConstantInt(IrType.U16, 0)), load);
-              var decoded = block.InsertBefore(new IrBinary(IrBinaryOp.Sub, encoded, new IrConstantInt(IrType.U16, 1)), load);
-              var safeIndex = block.InsertBefore(new IrSelect(isNull, new IrConstantInt(IrType.U16, 0), decoded), load);
-              var index = block.InsertBefore(new IrCast(IrCastOp.ZExt, safeIndex, IrType.I32), load);
-              var target = block.InsertBefore(new IrGep(region, index, regionElement), load);
-              var value = block.InsertBefore(new IrSelect(isNull, new IrNullPtr(target.Type), target), load);
-              load.ReplaceAllUsesWith(value);
-              load.EraseFromParent();
-              break;
-            }
-          }
-        if (gep.HasNoUsers)
-          gep.EraseFromParent();
-      }
-      if (root.HasNoUsers)
-        root.EraseFromParent();
-      ++changed;
+    foreach (var root in fn.Entry.Instructions.OfType<IrAlloca>().ToList()) {
+      if (root.Allocated == IrType.Ptr && root.Count > 1) {
+        if (CompressTypedPointerArray(root, ranges, dom))
+          ++changed;
+      } else if (root.Allocated == IrType.I8
+          && TryRecordShape(fn, root, out var shape, pointerBits / 8) && ExactFields(shape!)
+          && CompressRecordPointers(shape!, ranges, dom))
+        ++changed;
     }
     return changed;
+  }
+
+  private static bool CompressTypedPointerArray(IrAlloca root, IrRangeAnalysis ranges, IrDominators dom) {
+    if (!PrivatePointerTree(root))
+      return false;
+    var geps = root.Users.OfType<IrGep>().ToList();
+    if (geps.Count == 0 || root.Users.Any(user => user is not IrGep)
+        || geps.Any(g => g.ElementType != IrType.Ptr))
+      return false;
+    var stores = new List<IrStore>();
+    var loads = new List<IrLoad>();
+    foreach (var gep in geps)
+      foreach (var user in gep.Users) {
+        if (user.Parent is not { } block
+            || !InBounds(ranges.RangeAt(gep.ByteOffset, block), root.Count - 1))
+          return false;
+        switch (user) {
+          case IrStore store when ReferenceEquals(store.Pointer, gep) && store.Value.Type == IrType.Ptr:
+            stores.Add(store);
+            break;
+          case IrLoad load when ReferenceEquals(load.Pointer, gep) && load.Type == IrType.Ptr:
+            loads.Add(load);
+            break;
+          default:
+            return false;
+        }
+      }
+    if (FindPointerRegion(root, stores, loads, ranges, dom) is not { } region)
+      return false;
+
+    var replacement = InsertAllocaAfter(root, IrType.U16, root.Count, (root.Name ?? "ptrs") + ".compressed");
+    foreach (var gep in geps) {
+      var narrowPtr = gep.Parent!.InsertBefore(new IrGep(replacement, gep.ByteOffset, IrType.U16), gep);
+      foreach (var user in gep.Users.ToList())
+        RewriteCompressedPointer((IrInstruction)user, narrowPtr, region);
+    }
+    CleanupDeadGeps(root);
+    root.EraseFromParent();
+    return true;
+  }
+
+  private static PointerRegion? FindPointerRegion(IrAlloca root, IReadOnlyList<IrStore> stores,
+      IReadOnlyList<IrLoad> loads, IrRangeAnalysis ranges, IrDominators dom) {
+    if (stores.Count == 0 || loads.Count == 0)
+      return null;
+    PointerRegion? region = null;
+    foreach (var store in stores) {
+      if (store.Value.Type != IrType.Ptr || store.Parent is not { } block)
+        return null;
+      if (store.Value is IrNullPtr)
+        continue;
+      if (store.Value is not IrGep { BasePtr: IrAlloca target } gep || ReferenceEquals(target, root)
+          || !ReferenceEquals(target.Parent, root.Parent) || target.Count <= 0
+          || IrAliasAnalysis.StorageBytes(target.Allocated) is not { } elementBytes)
+        return null;
+      if (gep.ElementType is { } element && !element.SameStorage(target.Allocated))
+        return null;
+      var capacity = gep.ElementType is null ? (long)target.Count * elementBytes : target.Count;
+      if (!InBounds(ranges.RangeAt(gep.ByteOffset, block), Math.Min(capacity - 1, ushort.MaxValue - 1)))
+        return null;
+      if (region is null)
+        region = new PointerRegion(target, gep.ElementType);
+      else if (!ReferenceEquals(region.Base, target) || region.Element != gep.ElementType)
+        return null;
+    }
+    if (region is null || loads.Any(load => load.Type != IrType.Ptr || load.IsDeviceRead
+        || !DominatesLoad(region.Base, load, dom)))
+      return null;
+    return region;
+  }
+
+  private static bool DominatesLoad(IrAlloca region, IrLoad load, IrDominators dom) {
+    if (region.Parent is not { } entry || load.Parent is not { } block || !dom.Dominates(entry, block))
+      return false;
+    return !ReferenceEquals(entry, block)
+      || entry.Instructions.ToList().IndexOf(region) < entry.Instructions.ToList().IndexOf(load);
+  }
+
+  private static bool InBounds(ValueRange range, long max) =>
+    !range.IsTop && !range.IsEmpty && range.Lo >= 0 && range.Hi <= max;
+
+  private static bool BoundedLinear(Linear bytes, IrRangeAnalysis ranges, IrBasicBlock block, long max) {
+    var range = ValueRange.Of(bytes.Constant);
+    foreach (var (term, coefficient) in bytes.Terms)
+      range = range.Add(ranges.RangeAt(term, block).Multiply(ValueRange.Of(coefficient)));
+    return InBounds(range, max);
+  }
+
+  private static bool CompressRecordPointers(RecordShape shape, IrRangeAnalysis ranges, IrDominators dom) {
+    var regions = new Dictionary<Field, PointerRegion>();
+    var offsets = new Dictionary<Field, long>();
+    long stride = 0;
+    foreach (var field in shape.Fields) {
+      offsets[field] = stride;
+      if (field.Type == IrType.Ptr) {
+        var stores = field.Accesses.Select(a => a.Instruction).OfType<IrStore>().ToList();
+        var loads = field.Accesses.Select(a => a.Instruction).OfType<IrLoad>().ToList();
+        if (FindPointerRegion(shape.Root, stores, loads, ranges, dom) is not { } region)
+          return false;
+        regions[field] = region;
+        stride += 2;
+      } else
+        stride += field.Size;
+    }
+    if (regions.Count == 0 || stride >= shape.Stride)
+      return false;
+
+    var newCount = checked((int)(shape.Elements * stride));
+    var rewrites = new Dictionary<Access, Linear>();
+    foreach (var field in shape.Fields)
+      foreach (var access in field.Accesses) {
+        if (access.Instruction.Parent is not { } block
+            || !LinearizedPointerIsExact(access.Pointer, shape.Root, ranges, block)
+            || !BoundedLinear(access.Bytes, ranges, block, shape.Root.Count - access.BytesWide))
+          return false;
+        var index = access.Bytes.Clone();
+        if (!index.Add(new Linear(-field.Offset)) || !index.DivideExact(shape.Stride)
+            || !index.Scale(stride) || !index.Add(new Linear(offsets[field]))
+            || !CanBuildLinearExactly(index, ranges, block)
+            || !BoundedLinear(index, ranges, block, newCount - (regions.ContainsKey(field) ? 2 : field.Size)))
+          return false;
+        rewrites[access] = index;
+      }
+
+    var replacement = InsertAllocaAfter(shape.Root, IrType.I8, newCount,
+      (shape.Root.Name ?? "record") + ".compressed");
+    foreach (var field in shape.Fields)
+      foreach (var access in field.Accesses) {
+        var block = access.Instruction.Parent!;
+        var offset = BuildLinear(block, access.Instruction, rewrites[access])!;
+        var pointer = block.InsertBefore(new IrGep(replacement, offset), access.Instruction);
+        if (regions.TryGetValue(field, out var region))
+          RewriteCompressedPointer(access.Instruction, pointer, region);
+        else
+          SetPointer(access.Instruction, pointer);
+      }
+    CleanupDeadGeps(shape.Root);
+    shape.Root.EraseFromParent();
+    return true;
+  }
+
+  private static void RewriteCompressedPointer(IrInstruction access, IrValue pointer, PointerRegion region) {
+    var block = access.Parent!;
+    if (access is IrStore store) {
+      IrValue compressed = new IrConstantInt(IrType.U16, 0);
+      if (store.Value is IrGep target) {
+        IrValue index = target.ByteOffset;
+        if (!index.Type.SameStorage(IrType.U16))
+          index = block.InsertBefore(new IrCast(
+            index.Type.Bits > 16 ? IrCastOp.Trunc : IrCastOp.ZExt, index, IrType.U16), store);
+        compressed = block.InsertBefore(new IrBinary(
+          IrBinaryOp.Add, index, new IrConstantInt(IrType.U16, 1)), store);
+      }
+      block.InsertBefore(new IrStore(compressed, pointer), store);
+    } else if (access is IrLoad load) {
+      var encoded = block.InsertBefore(new IrLoad(IrType.U16, pointer), load);
+      var isNull = block.InsertBefore(new IrCmp(IrCmpPred.Eq, encoded, new IrConstantInt(IrType.U16, 0)), load);
+      var decoded = block.InsertBefore(new IrBinary(IrBinaryOp.Sub, encoded, new IrConstantInt(IrType.U16, 1)), load);
+      var safeIndex = block.InsertBefore(new IrSelect(isNull, new IrConstantInt(IrType.U16, 0), decoded), load);
+      var index = block.InsertBefore(new IrCast(IrCastOp.ZExt, safeIndex, IrType.I32), load);
+      var target = block.InsertBefore(region.Element is { } element
+        ? new IrGep(region.Base, index, element) : new IrGep(region.Base, index), load);
+      var value = block.InsertBefore(new IrSelect(isNull, new IrNullPtr(target.Type), target), load);
+      load.ReplaceAllUsesWith(value);
+    }
+    access.EraseFromParent();
   }
 
   internal static int PadScalarArrays(IrFunction fn, int vectorBytes) {
@@ -935,13 +1036,19 @@ internal static class DataLayoutTransformCore {
     return original;
   }
 
-  private static bool TryRecordShape(IrFunction fn, IrAlloca root, out RecordShape? shape) {
+  private static bool TryRecordShape(IrFunction fn, IrAlloca root, out RecordShape? shape, int pointerBytes = 0) {
     shape = null;
     if (!ReferenceEquals(root.Parent, fn.Entry) || root.Allocated != IrType.I8 || root.Count < 4 || !PrivatePointerTree(root))
       return false;
-    var accesses = CollectAccesses(fn, root);
+    var accesses = CollectAccesses(fn, root, pointerBytes);
     if (accesses is null || accesses.Count < 2)
       return false;
+    if (pointerBytes > 0) {
+      var actual = DescendantGeps(root).Cast<IrValue>().Prepend(root)
+        .SelectMany(p => p.Users).Where(u => u is IrLoad or IrStore).Distinct().Count();
+      if (actual != accesses.Count)
+        return false; // every memory use of the storage must have been classified.
+    }
     long stride = 0;
     foreach (var access in accesses)
       foreach (var coefficient in access.Bytes.Terms.Values)
@@ -950,6 +1057,8 @@ internal static class DataLayoutTransformCore {
             return false;
           stride = Gcd(stride, Math.Abs(coefficient));
         }
+    if (pointerBytes > 0 && stride == 0)
+      stride = root.Count; // fixed offsets: the entire buffer is one exact record.
     if (stride < 2 || stride > root.Count || root.Count % stride != 0)
       return false;
     var fields = new Dictionary<long, Field>();
@@ -987,18 +1096,20 @@ internal static class DataLayoutTransformCore {
     return cursor == shape.Stride;
   }
 
-  private static List<Access>? CollectAccesses(IrFunction fn, IrAlloca root) {
+  private static List<Access>? CollectAccesses(IrFunction fn, IrAlloca root, int pointerBytes = 0) {
     var result = new List<Access>();
     foreach (var instruction in fn.AllInstructions)
       switch (instruction) {
         case IrLoad load when TryPointerLinear(load.Pointer, root, out var bytes): {
-          if (IrAliasAnalysis.StorageBytes(load.Type) is not { } width)
+          if ((pointerBytes > 0 && load.Type == IrType.Ptr ? pointerBytes : IrAliasAnalysis.StorageBytes(load.Type))
+              is not { } width)
             return null;
           result.Add(new Access(load, load.Pointer, bytes!, load.Type, width));
           break;
         }
         case IrStore store when TryPointerLinear(store.Pointer, root, out var bytes): {
-          if (IrAliasAnalysis.StorageBytes(store.Value.Type) is not { } width)
+          if ((pointerBytes > 0 && store.Value.Type == IrType.Ptr ? pointerBytes : IrAliasAnalysis.StorageBytes(store.Value.Type))
+              is not { } width)
             return null;
           result.Add(new Access(store, store.Pointer, bytes!, store.Value.Type, width));
           break;

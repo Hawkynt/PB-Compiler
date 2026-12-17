@@ -39,6 +39,10 @@ public static class MachineLoopRotation {
         continue;
 
       DuplicateGuard(function, header, latch, guard);
+      if (header.SuppressLoopAlignment) {
+        var loopTop = targets.Single(target => Reaches(blocks, target, latch.Label, header.Label));
+        blocks[loopTop].SuppressLoopAlignment = true;
+      }
       ++changed;
     }
     return changed;

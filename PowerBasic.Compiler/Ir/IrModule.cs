@@ -86,6 +86,15 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   public bool OwnsFrameStorageLayout { get; set; }
 
   /// <summary>
+  /// A source-level heap query or an open compilation boundary prevents allocation sinking.
+  /// The fact survives lowering and scalar folding, which can erase the query from the IR.
+  /// </summary>
+  public bool AllocationSinkingDenied { get; internal set; }
+
+  /// <summary>Whether a lifetime was sunk; hybrid emitters must then keep all source bodies in IR.</summary>
+  public bool HasSunkAllocations { get; internal set; }
+
+  /// <summary>
   /// Whether an array passed to a procedure is described by a pointer-width data address rather than
   /// the DOS descriptor's segment and offset words. A flat machine's addresses do not fit a word, and
   /// it has no segment to put beside one; DOS keeps the vintage layout, which is the ABI a genuine

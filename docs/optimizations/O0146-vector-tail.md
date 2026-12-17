@@ -59,6 +59,8 @@ NEXT
 - **Won't:** Implement masked or overlapping tails here; these are tracked
   separately by O0254 and O0255.
 
+For the bounded fixed-object loops accepted by [O0130](O0130-trip-count-versioning.md), the packed kernel computes whole vectors and executes the dynamic scalar remainder. Other layouts stay scalar.
+
 ### Observable behaviour (Given / When / Then)
 
 - Given an opaque runtime limit, when SPEED and SIMD are enabled and the

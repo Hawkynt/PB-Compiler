@@ -1,9 +1,11 @@
+using System.Numerics;
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
 /// O0111 — redundant induction-variable elimination. Equal loop-carried values are merged outright;
-/// same-width integer recurrences with the same constant step and a constant start offset are reduced
-/// to one carried phi plus a derived <c>leader + delta</c> value.
+/// integer recurrences with provably affine steps are reduced to one carried phi plus a derived value.
 ///
 /// <para>
 /// It is <see cref="Gvn"/> for phis, which GVN itself cannot do. GVN numbers an instruction from its
@@ -20,32 +22,31 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// until proven) can never conclude anything about a cycle, because the proof is circular.
 /// </para>
 /// <para>
-/// The offset case is deliberately narrower than a general SCEV analysis. If two integer phis have
-/// constant starts and recurrences <c>next = phi + step</c> on the same two edges, with the same
-/// constant step, then their bit-pattern difference is invariant under the IR's wrapping arithmetic:
-/// <c>right[n] = left[n] + (right[0] - left[0]) mod 2^width</c>. Replacing the second phi by that
-/// derived value removes one loop-carried register and lets InstCombine cancel common offsets.
+/// If the invariant steps satisfy <c>q = k*p</c> in the wrapping bit domain, the induction values
+/// satisfy <c>j = k*i + (j0 - k*i0)</c> on every iteration. Expensive reconstructions are limited to
+/// exit uses so this pass does not undo profitable strength reduction.
 /// </para>
 /// </summary>
 public static class PhiCongruence {
 
-  private sealed record AffineIv(
-    IrPhi Phi,
-    IrBasicBlock Entry,
-    IrBasicBlock Latch,
-    IrConstantInt Start,
-    IrConstantInt Step);
-
-  /// <summary>Merges congruent/constant-offset induction phis in <paramref name="fn"/>; returns how many were eliminated.</summary>
+  /// <summary>Merges congruent and affine induction phis; returns how many were eliminated.</summary>
   public static int Run(IrFunction fn) {
-    if (fn.HasErrorHandler || fn.HasInlineAsm)
+    ArgumentNullException.ThrowIfNull(fn);
+    if (fn.HasErrorHandler || fn.HasInlineAsm || fn.Entry is null)
       return 0;                                  // control can arrive where the CFG does not say
 
     var eliminated = 0;
-    foreach (var block in fn.Blocks.ToList()) {
+    foreach (var block in fn.Blocks)
       eliminated += MergeIn(block);
-      eliminated += MergeOffsetInductions(block);
-    }
+    if (!fn.Blocks.Any(block => block.Phis.Skip(1).Any()))
+      return eliminated;
+
+    var dominators = IrDominators.Build(fn)!;
+    var loops = IrLoopAnalysis.Build(fn, dominators);
+    // Inner loops may use an outer induction value as an invariant start or step. Rewrite them
+    // first so later outer replacements update those uses rather than invalidating a stale fact.
+    foreach (var loop in loops.Loops.OrderByDescending(loop => loop.Depth))
+      eliminated += MergeAffineInductions(loop, dominators);
     return eliminated;
   }
 
@@ -92,94 +93,131 @@ public static class PhiCongruence {
     return eliminated;
   }
 
-  /// <summary>
-  /// Reduces two affine recurrences with the same step to one carried phi plus a constant offset.
-  /// Phi users are left alone: an incoming value is evaluated on a predecessor edge, and moving a
-  /// header-defined derived value onto an arbitrary phi edge needs a dominance/LCSSA rewrite rather
-  /// than this local canonicalization.
-  /// </summary>
-  private static int MergeOffsetInductions(IrBasicBlock block) {
-    var phis = block.Instructions.OfType<IrPhi>().ToList();
-    if (phis.Count < 2)
+  private static int MergeAffineInductions(IrLoopAnalysis.Loop loop, IrDominators dominators) {
+    var recurrences = IrScalarEvolution.FindRecurrences(loop);
+    if (recurrences.Count < 2)
       return 0;
 
     var eliminated = 0;
-    for (var i = 0; i < phis.Count; ++i) {
-      var leader = phis[i];
-      if (leader.Parent is null || MatchAffineIv(leader) is not { } left)
+    foreach (var leader in recurrences) {
+      if (leader.Phi.Parent is null)
         continue;
-
-      for (var j = i + 1; j < phis.Count; ++j) {
-        var candidate = phis[j];
-        if (candidate.Parent is null || MatchAffineIv(candidate) is not { } right)
+      // Try both directions: an odd step can represent an even step, but not necessarily the reverse.
+      foreach (var candidate in recurrences) {
+        if (ReferenceEquals(leader, candidate) || candidate.Phi.Parent is null)
           continue;
-        if (!Equals(left.Phi.Type, right.Phi.Type)
-            || !ReferenceEquals(left.Entry, right.Entry)
-            || !ReferenceEquals(left.Latch, right.Latch)
-            || left.Step.ZeroExtended != right.Step.ZeroExtended)
-          continue;
-        if (candidate.Users.Any(user => user is IrPhi))
-          continue;
-
-        var deltaValue = IrConstFold.Wrap(unchecked(right.Start.Value - left.Start.Value), candidate.Type);
-        var delta = new IrConstantInt(candidate.Type, deltaValue);
-        IrValue replacement = leader;
-        if (!delta.IsZero) {
-          var derived = new IrBinary(IrBinaryOp.Add, leader, delta);
-          var firstNonPhi = block.Instructions.First(inst => inst is not IrPhi);
-          block.InsertBefore(derived, firstNonPhi);
-          replacement = derived;
-        }
-
-        candidate.ReplaceAllUsesWith(replacement);
-        candidate.EraseFromParent();
-        ++eliminated;
+        if (TryEliminate(leader, candidate, dominators))
+          ++eliminated;
       }
     }
     return eliminated;
   }
 
-  private static AffineIv? MatchAffineIv(IrPhi phi) {
-    if (!phi.Type.IsInteger || phi.IncomingBlocks.Count != 2)
-      return null;
+  private static bool TryEliminate(IrScalarEvolution.AddRecurrence leader,
+      IrScalarEvolution.AddRecurrence candidate, IrDominators dominators) {
+    var type = candidate.Phi.Type;
+    if (!Equals(type, leader.Phi.Type) || !Equals(type, leader.Start.Type)
+        || !Equals(type, candidate.Start.Type) || leader.Start is IrUndef || candidate.Start is IrUndef
+        || !IrAffineStep.TryScale(leader.Step, candidate.Step, out var scale))
+      return false;
 
-    IrBasicBlock? entry = null;
-    IrBasicBlock? latch = null;
-    IrConstantInt? start = null;
-    IrConstantInt? step = null;
+    var loop = candidate.Loop;
+    var phi = candidate.Phi;
+    var update = candidate.Update;
+    var users = phi.Users.Where(user => !ReferenceEquals(user, update)).Distinct().ToList();
+    if (users.OfType<IrPhi>().Any(user => !CanRewriteEdges(user, phi, loop.Header, dominators)))
+      return false;
 
-    foreach (var predecessor in phi.IncomingBlocks) {
-      var incoming = phi.IncomingFrom(predecessor)!;
-      if (TryMatchStep(incoming, phi, predecessor) is { } incomingStep) {
-        if (latch is not null)
-          return null;
-        latch = predecessor;
-        step = incomingStep;
-        continue;
-      }
+    var updateIsDead = update.Users.All(user => ReferenceEquals(user, phi));
+    // Phi uses are edge uses, not ordinary instructions at which we can sink the arithmetic.
+    var exitOnly = updateIsDead && users.All(user => user is not IrPhi && user.Parent is { } block
+      && !loop.Contains(block));
+    var constantOffset = ConstantOffset(leader.Start, candidate.Start, scale, type);
+    if (!exitOnly && !IsCheap(scale, constantOffset, type))
+      return false;
 
-      if (incoming is not IrConstantInt incomingStart || entry is not null || !Equals(incomingStart.Type, phi.Type))
-        return null;
-      entry = predecessor;
-      start = incomingStart;
+    // No observations at all: drop the cycle without manufacturing arithmetic for DCE.
+    if (exitOnly && users.Count == 0) {
+      phi.EraseFromParent();
+      update.EraseFromParent();
+      return true;
     }
 
-    return entry is not null && latch is not null && start is not null && step is not null && !step.IsZero
-      ? new(phi, entry, latch, start, step)
+    var entry = loop.UniqueEnteringBlock!;
+    var offset = constantOffset is { } delta
+      ? new IrConstantInt(type, delta)
+      : BuildOffset(leader.Start, candidate.Start, scale, entry);
+
+    if (exitOnly && scale != 1) {
+      foreach (var user in users)
+        user.ReplaceOperand(phi, BuildValue(leader.Phi, scale, offset, user.Parent!, user));
+    } else {
+      var header = loop.Header;
+      var anchor = header.Instructions.First(instruction => instruction is not IrPhi);
+      phi.ReplaceAllUsesWith(BuildValue(leader.Phi, scale, offset, header, anchor));
+    }
+
+    phi.EraseFromParent();
+    if (update.HasNoUsers)
+      update.EraseFromParent();
+    return true;
+  }
+
+  private static bool CanRewriteEdges(IrPhi user, IrPhi value, IrBasicBlock header, IrDominators dominators) {
+    for (var i = 0; i < user.Operands.Count; ++i)
+      if (ReferenceEquals(user.GetOperand(i), value)
+          && !dominators.Dominates(header, user.IncomingBlocks[i]))
+        return false;
+    return true;
+  }
+
+  private static long? ConstantOffset(IrValue left, IrValue right, long scale, IrType type) {
+    if (scale == 1 && ReferenceEquals(left, right))
+      return 0;
+    if (scale == 0 && right is IrConstantInt initial)
+      return IrConstFold.Wrap(initial.Value, type);
+    return left is IrConstantInt a && right is IrConstantInt b
+      ? IrConstFold.Wrap(unchecked(b.Value - scale * a.Value), type)
       : null;
   }
 
-  private static IrConstantInt? TryMatchStep(IrValue value, IrPhi phi, IrBasicBlock predecessor) {
-    if (value is not IrBinary { Op: IrBinaryOp.Add } add || !ReferenceEquals(add.Parent, predecessor))
-      return null;
+  private static bool IsCheap(long scale, long? offset, IrType type)
+    => scale is 0 or 1 or -1 || (offset == 0 && BitOperations.IsPow2(new IrConstantInt(type, scale).ZeroExtended));
 
-    IrConstantInt? step = null;
-    if (ReferenceEquals(add.Lhs, phi) && add.Rhs is IrConstantInt rhs)
-      step = rhs;
-    else if (ReferenceEquals(add.Rhs, phi) && add.Lhs is IrConstantInt lhs)
-      step = lhs;
+  private static IrValue BuildOffset(IrValue left, IrValue right, long scale, IrBasicBlock entry) {
+    if (scale == 0)
+      return right;
+    var anchor = entry.Terminator!;
+    if (scale == -1)
+      return entry.InsertBefore(new IrBinary(IrBinaryOp.Add, right, left), anchor);
+    var scaled = Scale(left, scale, entry, anchor);
+    return scaled is IrConstantInt { IsZero: true }
+      ? right
+      : entry.InsertBefore(new IrBinary(IrBinaryOp.Sub, right, scaled), anchor);
+  }
 
-    return step is not null && Equals(step.Type, phi.Type) ? step : null;
+  private static IrValue BuildValue(IrValue leader, long scale, IrValue offset,
+      IrBasicBlock block, IrInstruction anchor) {
+    if (scale == 0)
+      return offset;
+    if (scale == -1)
+      return block.InsertBefore(new IrBinary(IrBinaryOp.Sub, offset, leader), anchor);
+    var scaled = Scale(leader, scale, block, anchor);
+    return offset is IrConstantInt { IsZero: true }
+      ? scaled
+      : block.InsertBefore(new IrBinary(IrBinaryOp.Add, scaled, offset), anchor);
+  }
+
+  private static IrValue Scale(IrValue value, long scale, IrBasicBlock block, IrInstruction anchor) {
+    if (scale == 1)
+      return value;
+    if (value is IrConstantInt constant)
+      return new IrConstantInt(value.Type, IrConstFold.Wrap(unchecked(constant.Value * scale), value.Type));
+    var factor = new IrConstantInt(value.Type, scale);
+    if (BitOperations.IsPow2(factor.ZeroExtended))
+      return block.InsertBefore(new IrBinary(IrBinaryOp.Shl, value,
+        new IrConstantInt(value.Type, BitOperations.TrailingZeroCount(factor.ZeroExtended))), anchor);
+    return block.InsertBefore(new IrBinary(IrBinaryOp.Mul, value, factor), anchor);
   }
 
   /// <summary>

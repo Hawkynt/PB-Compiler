@@ -34,7 +34,7 @@ implementing something and rediscovering it.
 **Two more things a reader of the 🟡 list should know, from auditing all 22 on
 2026-08-06.**
 
-*Four have no "Still planned" section at all* — O0061, O0081, O0085 and
+*Three have no "Still planned" section at all* — O0081, O0085 and
 O0286 carry their remaining work only in the status line, so skimming for the
 heading makes them look finished.
 
@@ -596,10 +596,11 @@ Binder → IrLowering (bound model → typed SSA IR)
                            check elimination (O0351, O0352) → overflow coalescing (O0350)
                          → scalar replacement (O0059, O0182) → mem2reg again
                          → reassociation (O0061) → equality saturation (O0354)
-                         → float demotion (O0012) → IV simplification (O0111)
+                         → fixed-point FOR counters (O0037, SPEED) → float demotion (O0012) → IV simplification (O0111)
                          → GVN (O0003, O0046) → redundant memory (O0047)
                          → dead store (O0048) → interchange (O0122)
                          → LICM (O0028, O0049) → unswitch / versioning (O0114, O0306)
+                         → peeling (O0115)
                          → DCE (O0050) → closed forms (O0134) → if-conversion (O0051)
                          → simplify CFG (O0052) → tail recursion (O0014)
                          → switch formation

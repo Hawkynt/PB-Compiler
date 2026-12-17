@@ -53,6 +53,9 @@ doc opens with:
   `IIrArithmeticCostModel`; exact power-of-two reciprocal rewrites do not need a
   profitability permission because they preserve strict semantics and replace
   FDIV by the cheaper FMUL on every modelled tier.
+- `MaxTraceDuplicationInstructions` — O0106's SPEED-only cap on additional IR
+  operations when duplicating a trace tail; 2 on fetch-bound targets, 4 on the
+  386 and 6 on later targets. SIZE and balanced decline code growth.
 - `PreferIndirectCallPromotion(targetCount, totalCount)` — O0271's guarded-call
   code-growth decision. Legality remains in O0271, while the historical 30% policy
   is owned by `IIrCallCostModel`/`TargetCost`. Targetless callers use
@@ -72,6 +75,11 @@ The [O0175](O0175-critical-path-scheduling.md) scheduler also consumes
 `GetScheduleCost`, which prices latency, execution-resource occupancy and
 address-generation pressure for already legal instructions. It is an estimate,
 not an exact hardware simulation, and does not change dependency legality.
+
+- `LoopAccessCost(stride, accessBytes, vectorBytes)` — O0122 compares locality
+  costs across adjacent dimensions, using representative cache-line sizes and
+  a packed-width discount for contiguous accesses. Native pipelines supply
+  the target model through `IIrLoopCostModel`; targetless use retains raw strides.
 
 Live consumers now include `AlignHotLoops`, `MaxFullUnrollTrips`,
 `PreferConstantMultiplyChain` (actual O0078 instruction count), `PreferReciprocalReuse`, `CanMacroFuse`, and guarded indirect-call

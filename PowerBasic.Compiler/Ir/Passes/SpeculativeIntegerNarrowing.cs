@@ -5,13 +5,14 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <summary>
 /// O0309 — speculative integer narrowing. A cheap loop-invariant scalar range guard versions a
 /// canonical loop into a narrow fast path and the untouched wide loop as its fallback.
+/// Indexed loads instead guard the already-read element at its multiply.
 /// </summary>
 public static class SpeculativeIntegerNarrowing {
 
   private const int _MAX_INSTRUCTIONS = 96;
   private const int _MAX_GUARDS = 2;
 
-  /// <summary>Versions at most one loop; the pass manager's fixpoint reaches further candidates.</summary>
+  /// <summary>Versions at most one loop or indexed multiply; the fixpoint reaches further candidates.</summary>
   public static int Run(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
     if (fn.Entry is null || fn.HasErrorHandler || fn.HasInlineAsm
@@ -19,12 +20,16 @@ public static class SpeculativeIntegerNarrowing {
       return 0;
 
     var addressTaken = fn.AddressTakenBlocks();
-    foreach (var header in fn.Blocks.ToList())
-      if (Match(fn, header, addressTaken) is { } loop
-          && BuildPlan(loop, ranges) is { } plan) {
+    foreach (var header in fn.Blocks.ToList()) {
+      if (Match(fn, header, addressTaken) is not { } loop)
+        continue;
+      if (BuildPlan(loop, ranges) is { } plan) {
         Version(fn, plan, ranges);
         return 1;
       }
+      if (TryGuardIndexedMultiply(fn, loop, ranges))
+        return 1;
+    }
 
     return 0;
   }
@@ -39,7 +44,9 @@ public static class SpeculativeIntegerNarrowing {
     public IReadOnlyList<IrBasicBlock> Region => [this.Header, .. this.Body];
   }
 
-  private sealed record NarrowingPlan(Loop Loop, List<IrInstruction> Candidates, List<IrValue> Guards);
+  private sealed record Candidate(IrInstruction Instruction, bool WideProduct);
+
+  private sealed record NarrowingPlan(Loop Loop, List<Candidate> Candidates, List<IrValue> Guards);
 
   private static Loop? Match(IrFunction fn, IrBasicBlock header, HashSet<IrBasicBlock> addressTaken) {
     if (header.Terminator is not IrCondBr headerBranch)
@@ -121,19 +128,19 @@ public static class SpeculativeIntegerNarrowing {
 
   private static NarrowingPlan? BuildPlan(Loop loop, IrRangeAnalysis ranges) {
     var region = new HashSet<IrBasicBlock>(loop.Region, ReferenceEqualityComparer.Instance);
-    var candidates = new List<IrInstruction>();
+    var candidates = new List<Candidate>();
     var guards = new List<IrValue>();
     var guardSet = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
 
     foreach (var instruction in loop.Region.SelectMany(block => block.Instructions)) {
-      if (!TryPlanCandidate(instruction, loop, region, ranges, out var candidateGuards))
+      if (!TryPlanCandidate(instruction, loop, region, ranges, out var candidateGuards, out var wideProduct))
         continue;
 
       var additional = candidateGuards.Count(value => !guardSet.Contains(value));
       if (guardSet.Count + additional > _MAX_GUARDS)
         continue;
 
-      candidates.Add(instruction);
+      candidates.Add(new(instruction, wideProduct));
       foreach (var value in candidateGuards)
         if (guardSet.Add(value))
           guards.Add(value);
@@ -145,7 +152,7 @@ public static class SpeculativeIntegerNarrowing {
     // One cheap multiply can already repay the guard on a 16-bit target. For the cheaper operation
     // classes require at least two wins, which is the point of guarding a region rather than a value.
     if (candidates.Count < 2
-        && !candidates.Any(instruction => instruction is IrBinary { Op: IrBinaryOp.Mul }))
+        && !candidates.Any(candidate => candidate.Instruction is IrBinary { Op: IrBinaryOp.Mul }))
       return null;
 
     return new(loop, candidates, guards);
@@ -156,8 +163,10 @@ public static class SpeculativeIntegerNarrowing {
       Loop loop,
       HashSet<IrBasicBlock> region,
       IrRangeAnalysis ranges,
-      out List<IrValue> candidateGuards) {
+      out List<IrValue> candidateGuards,
+      out bool wideProduct) {
     candidateGuards = [];
+    wideProduct = false;
     var guardSet = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
     var visiting = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
 
@@ -171,7 +180,13 @@ public static class SpeculativeIntegerNarrowing {
             || !FitsWord(rhs, binary.Rhs.Type))
           return false;
 
-        return FitsWord(Evaluate(binary.Op, lhs, rhs).Fit(binary.Type), binary.Type);
+        if (FitsWord(Evaluate(binary.Op, lhs, rhs).Fit(binary.Type), binary.Type))
+          return true;
+
+        // A word-by-word product fits 32 bits even when it does not fit a word.
+        // Keep the result wide, but expose the word factors to the native selector.
+        wideProduct = binary.Op == IrBinaryOp.Mul;
+        return wideProduct;
 
       case IrCmp cmp when !cmp.HasNoUsers && IsNarrowable(cmp):
         return RangeUnderGuard(cmp.Lhs, cmp.Parent!, loop, region, ranges, candidateGuards, guardSet, visiting)
@@ -287,8 +302,9 @@ public static class SpeculativeIntegerNarrowing {
     var fastBlocks = IrCloner.Clone(fn, region, valueMap, "narrow.", out _);
     var fastHeader = fastBlocks[loop.Header];
 
-    foreach (var original in plan.Candidates)
-      valueMap[original] = RewriteCandidate((IrInstruction)valueMap[original]);
+    foreach (var candidate in plan.Candidates)
+      valueMap[candidate.Instruction] = RewriteCandidate(
+        (IrInstruction)valueMap[candidate.Instruction], candidate.WideProduct);
 
     // Existing exit phis need one incoming for the new fast predecessor.
     foreach (var phi in loop.Exit.Phis.ToList())
@@ -328,35 +344,116 @@ public static class SpeculativeIntegerNarrowing {
     var terminator = preheader.Terminator
       ?? throw new InvalidOperationException("speculative narrowing preheader lost its terminator");
     var checks = new List<IrValue>();
+    AppendGuardChecks(roots, preheader, terminator, ranges, checks);
+    return CombineChecks(preheader, terminator, checks);
+  }
 
+  private static void AppendGuardChecks(
+      IReadOnlyList<IrValue> roots, IrBasicBlock block, IrInstruction before,
+      IrRangeAnalysis ranges, List<IrValue> checks) {
     foreach (var root in roots) {
-      var known = ranges.RangeAt(root, preheader);
+      var known = ranges.RangeAt(root, block);
       var word = WordRange(root.Type);
 
       if (root.Type.Signed && known.Lo < word.Lo)
-        checks.Add(preheader.InsertBefore(
-          new IrCmp(IrCmpPred.Sge, root, new IrConstantInt(root.Type, word.Lo)), terminator));
+        checks.Add(block.InsertBefore(
+          new IrCmp(IrCmpPred.Sge, root, new IrConstantInt(root.Type, word.Lo)), before));
 
       if (known.Hi > word.Hi)
-        checks.Add(preheader.InsertBefore(
+        checks.Add(block.InsertBefore(
           new IrCmp(root.Type.Signed ? IrCmpPred.Sle : IrCmpPred.Ule,
-            root, new IrConstantInt(root.Type, word.Hi)), terminator));
+            root, new IrConstantInt(root.Type, word.Hi)), before));
     }
+  }
 
+  private static IrValue CombineChecks(IrBasicBlock block, IrInstruction before, List<IrValue> checks) {
     if (checks.Count == 0)
       throw new InvalidOperationException("speculative narrowing plan has no runtime guard");
 
     var guard = checks[0];
     for (var i = 1; i < checks.Count; ++i)
-      guard = preheader.InsertBefore(new IrBinary(IrBinaryOp.And, guard, checks[i]), terminator);
+      guard = block.InsertBefore(new IrBinary(IrBinaryOp.And, guard, checks[i]), before);
     return guard;
   }
 
-  private static IrValue RewriteCandidate(IrInstruction instruction) => instruction switch {
+  private static IrValue RewriteCandidate(IrInstruction instruction, bool wideProduct) => instruction switch {
+    IrBinary binary when wideProduct => RewriteWideProduct(binary),
     IrBinary binary => RewriteBinary(binary),
     IrCmp cmp => RewriteComparison(cmp),
     _ => throw new InvalidOperationException($"cannot narrow {instruction.GetType().Name}"),
   };
+
+  private static IrValue RewriteWideProduct(IrBinary binary) {
+    var extension = binary.Type.Signed ? IrCastOp.SExt : IrCastOp.ZExt;
+    binary.SetOperand(0, ProvenIntegerNarrowing.AsWidenedWord(binary, binary.Lhs, extension));
+    binary.SetOperand(1, ProvenIntegerNarrowing.AsWidenedWord(binary, binary.Rhs, extension));
+    return binary;
+  }
+
+  /// <summary>
+  /// Guard the actual element, not its address or a prediction about future loads. The generic
+  /// multiply is moved to a separate block, so a later sweep cannot guard it against the same load.
+  /// </summary>
+  private static bool TryGuardIndexedMultiply(IrFunction fn, Loop loop, IrRangeAnalysis ranges) {
+    foreach (var block in loop.Body)
+      foreach (var binary in block.Instructions.OfType<IrBinary>()) {
+        if (binary.Op != IrBinaryOp.Mul || binary.HasNoUsers || !IsNarrowable(binary))
+          continue;
+        var load = IndexedFactor(binary.Lhs, binary.Rhs, block, ranges)
+          ?? IndexedFactor(binary.Rhs, binary.Lhs, block, ranges);
+        if (load is null)
+          continue;
+        GuardIndexedMultiply(fn, block, binary, load, ranges);
+        return true;
+      }
+    return false;
+  }
+
+  private static IrLoad? IndexedFactor(IrValue value, IrValue other, IrBasicBlock block, IrRangeAnalysis ranges) {
+    if (value is not IrLoad { Pointer: IrGep } load || !ReferenceEquals(load.Parent, block)
+        || !FitsWord(ranges.RangeAt(other, block), other.Type))
+      return null;
+
+    var known = ranges.RangeAt(load, block);
+    var word = WordRange(load.Type);
+    return FitsWord(known, load.Type) || known.Meet(word).IsEmpty ? null : load;
+  }
+
+  private static void GuardIndexedMultiply(
+      IrFunction fn, IrBasicBlock block, IrBinary product, IrLoad load, IrRangeAnalysis ranges) {
+    var checks = new List<IrValue>();
+    AppendGuardChecks([load], block, product, ranges, checks);
+    var guard = CombineChecks(block, product, checks);
+
+    var fast = fn.CreateBlock("narrow.element.fast");
+    var slow = fn.CreateBlock("narrow.element.slow");
+    var continuation = fn.CreateBlock("narrow.element.cont");
+
+    // Split at the multiply, leaving the load and all preceding side effects in their original block.
+    var suffix = block.Instructions.SkipWhile(instruction => !ReferenceEquals(instruction, product)).Skip(1).ToList();
+    foreach (var instruction in suffix) {
+      block.Remove(instruction);
+      continuation.Append(instruction);
+    }
+    foreach (var successor in continuation.Successors)
+      foreach (var phi in successor.Phis)
+        phi.RenameIncomingBlock(block, continuation);
+
+    block.Remove(product);
+    block.Append(new IrCondBr(guard, fast, slow));
+
+    var fastProduct = fast.Append(new IrBinary(product.Op, product.Lhs, product.Rhs));
+    RewriteWideProduct(fastProduct);
+    fast.Append(new IrBr(continuation));
+
+    slow.Append(product);
+    slow.Append(new IrBr(continuation));
+
+    var joined = continuation.AppendPhi(new IrPhi(product.Type) { Name = product.Name });
+    product.ReplaceAllUsesWith(joined);
+    joined.AddIncoming(fastProduct, fast);
+    joined.AddIncoming(product, slow);
+  }
 
   private static IrValue RewriteBinary(IrBinary binary) {
     var block = binary.Parent

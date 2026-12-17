@@ -30,6 +30,11 @@ public static class IrAnalyses {
     new("scalar-evolution", static (function, analyses) =>
       IrScalarEvolution.Build(function, analyses.Get(Loops)));
 
+  /// <summary>Associative integer reductions over natural loops.</summary>
+  public static IrAnalysisKey<IrReductionAnalysis> Reductions { get; } =
+    new("reductions", static (_, analyses) =>
+      new IrReductionAnalysis(analyses.Get(Loops), analyses.Get(Dominators)));
+
   /// <summary>Branch-refined integer range facts derived from SSA and dominance.</summary>
   public static IrAnalysisKey<IrRangeAnalysis?> Ranges { get; } =
     new("ranges", static (function, analyses) =>

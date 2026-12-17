@@ -55,6 +55,199 @@ public sealed class PerfectHashStaticSearchTests {
     });
   }
 
+  [Test]
+  public void StaticSearch_GivenHigherBitWindow_ThenDataHashVerifiesEveryBytePattern() {
+    byte[] keys = [0x50, 0x10, 0x70, 0x30, 0x20, 0x60, 0x40, 0x00];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "window", IrType.U8, IrType.U8, keys);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var table = module.Globals.Single(global => global.Name.StartsWith(".datahash.", StringComparison.Ordinal));
+    var pre = fn.Blocks.Single(block => block.Label == "pre");
+    var shift = pre.Instructions.OfType<IrBinary>().Single(binary => binary.Op == IrBinaryOp.LShr);
+    var mask = pre.Instructions.OfType<IrBinary>().Single(binary => binary.Op == IrBinaryOp.And);
+    var shiftCount = (int)((IrConstantInt)shift.Rhs).Value;
+    var maskValue = (int)((IrConstantInt)mask.Rhs).Value;
+    Assert.Multiple(() => {
+      Assert.That(fn.AllInstructions.OfType<IrSwitch>(), Is.Empty);
+      Assert.That(table.Bytes, Has.Length.EqualTo(8));
+      Assert.That(pre.Instructions.OfType<IrLoad>().Count(), Is.EqualTo(2));
+      Assert.That(((IrCondBr)pre.Terminator!).Condition, Is.TypeOf<IrCmp>());
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+
+    for (var input = 0; input < 256; ++input) {
+      var index = table.Bytes![(input >> shiftCount) & maskValue];
+      var actual = keys[index] == input ? index : -1;
+      Assert.That(actual, Is.EqualTo(Array.IndexOf(keys, (byte)input)), $"key {input}");
+    }
+  }
+
+  [Test]
+  public void StaticSearch_GivenNoCompactWindow_ThenExistingSwitchIsRetained() {
+    byte[] keys = [0x80, 0x01, 0x40, 0x02, 0x20, 0x04, 0x10, 0x08];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "sparse", IrType.U8, IrType.U8, keys);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(fn.AllInstructions.OfType<IrSwitch>().Count(), Is.EqualTo(1));
+      Assert.That(module.Globals.Count, Is.EqualTo(1));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void StaticSearch_GivenParallelRecordPayload_ThenOnlyReadAfterVerification(bool mutable) {
+    byte[] keys = [0x50, 0x10, 0x70, 0x30, 0x20, 0x60, 0x40, 0x00];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "record", IrType.U8, IrType.U8, keys);
+    var payload = module.AddGlobal(new IrGlobalVariable("records.values", IrType.I16) {
+      Bytes = [10, 0, 20, 0, 30, 0, 40, 0, 50, 0, 60, 0, 70, 0, 80, 0],
+      Count = keys.Length,
+      IsZeroInitialized = false,
+    });
+    var found = fn.Blocks.Single(block => block.Label == "found");
+    var originalReturn = (IrRet)found.Terminator!;
+    var address = found.InsertBefore(new IrGep(payload, originalReturn.Value!, IrType.I16), originalReturn);
+    var value = found.InsertBefore(new IrLoad(IrType.I16, address), originalReturn);
+    originalReturn.EraseFromParent();
+    found.Append(new IrRet(value));
+
+    if (mutable) {
+      var pre = fn.Blocks.Single(block => block.Label == "pre");
+      var writable = pre.InsertBefore(new IrGep(payload, new IrConstantInt(IrType.I16, 0), IrType.I16),
+        pre.Terminator!);
+      pre.InsertBefore(new IrStore(new IrConstantInt(IrType.I16, 99), writable), pre.Terminator!);
+      Assert.That(StaticSearchRecognition.Run(module), Is.Zero);
+      return;
+    }
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var branch = (IrCondBr)fn.Blocks.Single(block => block.Label == "pre").Terminator!;
+    var payloadLoad = fn.AllInstructions.OfType<IrLoad>()
+      .Single(load => load.Pointer is IrGep gep && ReferenceEquals(gep.BasePtr, payload));
+    Assert.Multiple(() => {
+      Assert.That(payloadLoad.Parent, Is.SameAs(branch.IfTrue));
+      Assert.That(((IrRet)branch.IfTrue.Terminator!).Value, Is.SameAs(payloadLoad));
+      Assert.That(((IrConstantInt)((IrRet)branch.IfFalse.Terminator!).Value!).Value, Is.EqualTo(-1));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void StaticSearch_GivenForwardingBlock_ThenOnlyUnconditionalPathIsRewritten(bool bypass) {
+    byte[] keys = [0x50, 0x10, 0x70, 0x30, 0x20, 0x60, 0x40, 0x00];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "forward", IrType.U8, IrType.U8, keys);
+    var body = fn.Blocks.Single(block => block.Label == "body");
+    var branch = (IrCondBr)body.Terminator!;
+    var latch = branch.IfFalse;
+    var forwarding = fn.CreateBlock("forwarding");
+    branch.IfFalse = forwarding;
+    if (bypass) {
+      // A conditional early exit cannot be deleted just because its predicate
+      // is defined outside the loop and hence is not in the instruction whitelist.
+      var pre = fn.Blocks.Single(block => block.Label == "pre");
+      var test = pre.InsertBefore(new IrCmp(IrCmpPred.Eq, fn.Parameters[0],
+        new IrConstantInt(IrType.U8, 42)), pre.Terminator!);
+      var other = fn.CreateBlock("other.return");
+      other.Append(new IrRet(new IrConstantInt(IrType.I16, -99)));
+      forwarding.Append(new IrCondBr(test, other, latch));
+    } else
+      forwarding.Append(new IrBr(latch));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(bypass ? 0 : 1));
+    Assert.Multiple(() => {
+      Assert.That(fn.Blocks.Contains(forwarding), Is.EqualTo(bypass));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void StaticSearch_GivenStridedRecordLookup_ThenTheOriginalHitReceivesOnlyVerifiedIndices() {
+    byte[] keys = [0x50, 0x10, 0x70, 0x30, 0x20, 0x60, 0x40, 0x00];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "records", IrType.U8, IrType.U8, keys);
+    var records = module.AddGlobal(new IrGlobalVariable("records", IrType.U8) {
+      Count = keys.Length * 4,
+      Bytes = new byte[keys.Length * 4],
+      IsZeroInitialized = false,
+    });
+    var found = fn.Blocks.Single(block => block.Label == "found");
+    var ret = (IrRet)found.Terminator!;
+    var stride = found.InsertBefore(new IrBinary(IrBinaryOp.Mul, ret.Value!,
+      new IrConstantInt(IrType.I16, 4)), ret);
+    var offset = found.InsertBefore(new IrBinary(IrBinaryOp.Add, stride,
+      new IrConstantInt(IrType.I16, 2)), ret);
+    var field = found.InsertBefore(new IrGep(records, offset), ret);
+    var value = found.InsertBefore(new IrLoad(IrType.I16, field), ret);
+    ret.EraseFromParent();
+    found.Append(new IrRet(value));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var phi = found.Phis.Single();
+    var pre = fn.Blocks.Single(block => block.Label == "pre");
+    var verification = (IrCondBr)pre.Terminator!;
+    Assert.Multiple(() => {
+      Assert.That(fn.Blocks.Contains(found), Is.True);
+      Assert.That(stride.Lhs, Is.SameAs(phi));
+      Assert.That(phi.IncomingBlocks.Single(), Is.SameAs(verification.IfTrue));
+      Assert.That(((IrBr)verification.IfTrue.Terminator!).Target, Is.SameAs(found));
+      Assert.That(((IrRet)found.Terminator!).Value, Is.SameAs(value));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void StaticSearch_GivenMultiBlockRecordLookup_ThenPreservesContinuationAndFailurePhi() {
+    byte[] keys = [0x50, 0x10, 0x70, 0x30, 0x20, 0x60, 0x40, 0x00];
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "region", IrType.U8, IrType.U8, keys);
+    var records = module.AddGlobal(new IrGlobalVariable("records", IrType.U8) {
+      Count = keys.Length * 4,
+      Bytes = new byte[keys.Length * 4],
+      IsZeroInitialized = false,
+    });
+    var found = fn.Blocks.Single(block => block.Label == "found");
+    var header = fn.Blocks.Single(block => block.Label == "header");
+    var exit = fn.Blocks.Single(block => block.Label == "exit");
+    var ret = (IrRet)found.Terminator!;
+    var stride = found.InsertBefore(new IrBinary(IrBinaryOp.Mul, ret.Value!,
+      new IrConstantInt(IrType.I16, 4)), ret);
+    var read = fn.CreateBlock("record.read");
+    var field = read.Append(new IrGep(records, stride));
+    var value = read.Append(new IrLoad(IrType.I16, field));
+    read.Append(new IrBr(exit));
+    ret.EraseFromParent();
+    found.Append(new IrBr(read));
+    var failure = ((IrRet)exit.Terminator!).Value!;
+    exit.Terminator!.EraseFromParent();
+    var result = exit.AppendPhi(new IrPhi(IrType.I16));
+    result.AddIncoming(failure, header);
+    result.AddIncoming(value, read);
+    exit.Append(new IrRet(result));
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var index = found.Phis.Single();
+    var pre = fn.Blocks.Single(block => block.Label == "pre");
+    var verification = (IrCondBr)pre.Terminator!;
+    Assert.Multiple(() => {
+      Assert.That(fn.Blocks.Contains(read), Is.True);
+      Assert.That(stride.Lhs, Is.SameAs(index));
+      Assert.That(index.IncomingBlocks.Single(), Is.SameAs(verification.IfTrue));
+      Assert.That(result.IncomingFrom(read), Is.SameAs(value));
+      Assert.That(result.IncomingFrom(verification.IfFalse), Is.SameAs(failure));
+      Assert.That(result.IncomingFrom(header), Is.Null);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys) {
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,

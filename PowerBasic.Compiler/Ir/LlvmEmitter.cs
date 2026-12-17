@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using PowerBasic.Compiler.Ir.Analysis;
 
 namespace PowerBasic.Compiler.Ir;
 
@@ -17,6 +18,8 @@ public sealed class LlvmEmitter {
   private readonly HashSet<string> _taken = new(StringComparer.Ordinal);
   private Dictionary<IrBasicBlock, string> _labels = new(ReferenceEqualityComparer.Instance);
   private int _slot;
+  private bool _linearPointerAddresses;
+  private IrAlignmentAnalysis? _alignment;
 
   /// <summary>
   /// Emits a complete module, or returns null and reports WHICH construct this back end has no
@@ -57,8 +60,12 @@ public sealed class LlvmEmitter {
       if (g.Bytes is { } bytes)
         sb.Append('@').Append(g.Name).Append(" = private constant [").Append(bytes.Length).Append(" x i8] c\"")
           .Append(EscapeBytes(bytes)).Append("\"\n");
+      else if (g.IntegerValues is { } integers)
+        EmitIntegerGlobal(sb, g, integers);
       else if (g.FloatingValues is { } values)
         EmitFloatingGlobal(sb, g, values);
+      else if (g.ExtendedValues is { } extended)
+        EmitExtendedGlobal(sb, g, extended);
       else
         sb.Append('@').Append(g.Name).Append(" = global ")
           .Append(g.Count > 1 ? $"[{g.Count} x {Ty(g.ValueType)}]" : Ty(g.ValueType))
@@ -68,9 +75,39 @@ public sealed class LlvmEmitter {
     for (var i = 0; i < module.Functions.Count; ++i) {
       if (i > 0)
         sb.Append('\n');
-      sb.Append(new LlvmEmitter().EmitFunction(module.Functions[i]));
+      sb.Append(new LlvmEmitter {
+        _linearPointerAddresses = HasLinearPointerAddresses(targetTriple),
+      }.EmitFunction(module.Functions[i]));
     }
     return sb.ToString();
+  }
+
+  private static void EmitExtendedGlobal(StringBuilder sb, IrGlobalVariable global, IrFloat80[] values) {
+    if (!global.HasValidExtendedInitializer)
+      throw new EmitDeclinedException($"LLVM emission: invalid extended initializer for '{global.Name}'");
+    sb.Append('@').Append(global.Name).Append(" = private constant [").Append(values.Length)
+      .Append(" x x86_fp80] [");
+    for (var i = 0; i < values.Length; ++i) {
+      if (i > 0)
+        sb.Append(", ");
+      sb.Append("x86_fp80 ").Append(values[i].ToLlvmHexString());
+    }
+    sb.Append("]\n");
+  }
+
+  private static void EmitIntegerGlobal(StringBuilder sb, IrGlobalVariable global, long[] values) {
+    if (!global.HasValidIntegerInitializer)
+      throw new EmitDeclinedException($"LLVM emission: invalid typed initializer for '{global.Name}'");
+    var type = Ty(global.ValueType);
+    sb.Append('@').Append(global.Name).Append(" = private constant [").Append(values.Length).Append(" x ")
+      .Append(type).Append("] [");
+    for (var i = 0; i < values.Length; ++i) {
+      if (i > 0)
+        sb.Append(", ");
+      sb.Append(type).Append(' ').Append(IrConstFold.Wrap(values[i], global.ValueType)
+        .ToString(CultureInfo.InvariantCulture));
+    }
+    sb.Append("]\n");
   }
 
   private static void EmitFloatingGlobal(StringBuilder sb, IrGlobalVariable global, IReadOnlyList<double> values) {
@@ -92,7 +129,15 @@ public sealed class LlvmEmitter {
   /// <summary>Emits a single function as a self-contained module fragment.</summary>
   public static string Emit(IrFunction function) => new LlvmEmitter().EmitFunction(function);
 
+  private static bool HasLinearPointerAddresses(string? triple)
+    => triple?.Split('-')[0] is "x86_64" or "i386" or "i486" or "i586" or "i686";
+
+  private ulong AccessAlignment(IrInstruction access)
+    => Math.Min(this._alignment?.AccessAlignmentAt(access, this._linearPointerAddresses) ?? 1UL, 1UL << 29);
+
   private string EmitFunction(IrFunction fn) {
+    if (this._linearPointerAddresses && !fn.IsDeclaration)
+      this._alignment = new IrAlignmentAnalysis(IrDominators.Build(fn));
     this.AssignNames(fn);
     var sb = new StringBuilder();
     sb.Append(fn.IsDeclaration ? "declare " : "define ").Append(Ty(fn.ReturnType)).Append(" @").Append(fn.Name).Append('(');
@@ -204,11 +249,10 @@ public sealed class LlvmEmitter {
       IrCmp c => $"icmp {Mnemonic(c.Pred)} {Ty(c.Lhs.Type)} {this.Ref(c.Lhs)}, {this.Ref(c.Rhs)}",
       IrCast c => $"{Mnemonic(c.Op)} {Ty(c.Value.Type)} {this.Ref(c.Value)} to {Ty(c.Type)}",
       IrAlloca a => a.Count > 1 ? $"alloca {Ty(a.Allocated)}, i32 {a.Count}" : $"alloca {Ty(a.Allocated)}",
-      // The IR has deliberately opaque pointers and no alignment fact. Packed UDT members may begin
-      // at any byte offset, so claiming LLVM's omitted/ABI alignment would be unsound. align 1 is the
-      // strongest statement that is valid for every IR load/store; later alignment analysis may raise it.
-      IrLoad l => $"load {Ty(l.Type)}, ptr {this.Ref(l.Pointer)}, align 1",
-      IrStore s => $"store {Ty(s.Value.Type)} {this.Ref(s.Value)}, ptr {this.Ref(s.Pointer)}, align 1",
+      // Packed UDT members may begin at any byte offset. Only a target-compatible dominating
+      // guard on the exact pointer can raise the conservative byte-alignment default.
+      IrLoad l => $"load {Ty(l.Type)}, ptr {this.Ref(l.Pointer)}, align {this.AccessAlignment(l)}",
+      IrStore s => $"store {Ty(s.Value.Type)} {this.Ref(s.Value)}, ptr {this.Ref(s.Pointer)}, align {this.AccessAlignment(s)}",
       IrGep g => $"getelementptr {Ty(g.ElementType ?? IrType.I8)}, ptr {this.Ref(g.BasePtr)}, {Ty(g.ByteOffset.Type)} {this.Ref(g.ByteOffset)}",
       IrPhi p => $"phi {Ty(p.Type)} {this.PhiInputs(p)}",
       IrSelect sel => $"select i1 {this.Ref(sel.Condition)}, {Ty(sel.Type)} {this.Ref(sel.IfTrue)}, {Ty(sel.Type)} {this.Ref(sel.IfFalse)}",

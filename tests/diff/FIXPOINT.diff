@@ -1,0 +1,4 @@
+# O0075: both explicit optimizer modes must match the same genuine oracle,
+# in every dialect battery.
+modes: off on
+batteries: all

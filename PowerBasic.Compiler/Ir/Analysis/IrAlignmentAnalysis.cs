@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Passes;
+
 namespace PowerBasic.Compiler.Ir.Analysis;
 
 /// <summary>
@@ -39,8 +41,39 @@ public sealed class IrAlignmentAnalysis {
 
   private ulong MinimumAt(IrValue value, IrBasicBlock block, HashSet<IrValue> active, int depth) {
     var alignment = this.StructuralAlignment(value, active, depth);
+    return Math.Max(alignment, this.GuardedAlignmentAt(value, block));
+  }
+
+  /// <summary>
+  /// Machine-access alignment from an explicit dominating low-bit guard, only when the target
+  /// guarantees that pointer-to-integer low bits are physical byte-address low bits.
+  /// Unlike a structural pointer fact, this contract does not rely on layout-dependent GEPs.
+  /// </summary>
+  public ulong AccessAlignmentAt(IrInstruction access, bool linearPointerAddresses) {
+    ArgumentNullException.ThrowIfNull(access);
+    var pointer = access switch {
+      IrLoad load => load.Pointer,
+      IrStore store => store.Pointer,
+      _ => throw new ArgumentException("expected a load or store", nameof(access)),
+    };
+    if (!linearPointerAddresses || pointer.Type.AddressSpace != 0
+        || access.Parent is not { Parent: { } function } block
+        || function.HasErrorHandler || function.HasInlineAsm || function.AddressTakenBlocks().Count != 0)
+      return 1;
+    return this.GuardedAlignmentAt(pointer, block);
+  }
+
+  private ulong GuardedAlignmentAt(IrValue value, IrBasicBlock block) {
+    var alignment = 1UL;
     if (this._dominators is not { } dom)
       return alignment;
+
+    // The full selecting guard may be a conjunction of range and alignment tests.
+    // Access facts carry the additional affine offset proof for this exact pointer.
+    foreach (var instruction in value.Users)
+      if (instruction is IrLoad load && ReferenceEquals(load.Pointer, value)
+          || instruction is IrStore store && ReferenceEquals(store.Pointer, value))
+        alignment = Math.Max(alignment, (ulong)LoopVersioningMemoryFacts.AlignmentAt(instruction, block, dom));
 
     for (var at = dom.ImmediateDominatorOf(block); at is not null; at = dom.ImmediateDominatorOf(at)) {
       if (at.Terminator is IrCondBr branch
@@ -108,6 +141,10 @@ public sealed class IrAlignmentAnalysis {
       return null;   // the bit known non-zero may have been excluded by the candidate mask
     return !candidate.IsZero;
   }
+
+  internal static ulong GuardedMinimumUnder(IrValue pointer, IrCmp assumption, bool outcome)
+    => pointer.Type.AddressSpace == 0 && TryAlignmentTest(assumption, out var test)
+       && ReferenceEquals(test.Pointer, pointer) && test.IsZero == outcome ? test.Alignment : 1;
 
   private ulong StructuralAlignment(IrValue value, HashSet<IrValue> active, int depth) {
     if (depth <= 0 || !active.Add(value))
@@ -194,6 +231,9 @@ public sealed class IrAlignmentAnalysis {
     => TryAlignmentTest(comparison, out var test) && minimum(test.Pointer) >= test.Alignment
       ? test.IsZero
       : null;
+  internal static bool IsAlignmentTest(IrCmp comparison, IrValue pointer, int alignment)
+    => TryAlignmentTest(comparison, out var test) && ReferenceEquals(test.Pointer, pointer)
+       && test.Alignment <= (ulong)alignment;
 
   private static bool TryAlignmentTest(IrCmp comparison, out AlignmentTest test) {
     test = default;

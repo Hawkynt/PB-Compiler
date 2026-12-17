@@ -28,7 +28,11 @@ internal sealed record CountedLoop(
   private const int _MAX_TRIPS = 1 << 20;
 
   /// <summary>Recognizes the loop headed by <paramref name="header"/>, or null when it is not one.</summary>
-  public static CountedLoop? Match(IrFunction fn, IrBasicBlock header) {
+  public static CountedLoop? Match(IrFunction fn, IrBasicBlock header)
+    => Match(fn, header, false);
+
+  /// <summary>Optionally admits unsigned predicates within a proven nonnegative signed range.</summary>
+  public static CountedLoop? Match(IrFunction fn, IrBasicBlock header, bool allowNonnegativeUnsigned) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp test } branch)
       return null;
 
@@ -44,7 +48,8 @@ internal sealed record CountedLoop(
     if (preheader is null)
       return null;
 
-    if (TripCount(header, test, preheader, latch) is not { } trips || trips == 0 || trips > _MAX_TRIPS)
+    if (TripCount(header, test, preheader, latch, allowNonnegativeUnsigned) is not { } trips || trips == 0
+        || trips > _MAX_TRIPS)
       return null;
 
     return new(header, preheader, latch, exit, region, test, (IrPhi)test.Lhs, trips);
@@ -186,8 +191,10 @@ internal sealed record CountedLoop(
   }
 
   /// <summary>The header-test count, subject to the historical consumer budget.</summary>
-  private static long? TripCount(IrBasicBlock header, IrCmp test, IrBasicBlock preheader, IrBasicBlock latch) {
-    if (!SupportsCountedPredicate(test.Pred)
+  private static long? TripCount(IrBasicBlock header, IrCmp test, IrBasicBlock preheader,
+      IrBasicBlock latch, bool allowNonnegativeUnsigned) {
+    var unsigned = test.Pred is IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge;
+    if (!(SupportsCountedPredicate(test.Pred) || unsigned && allowNonnegativeUnsigned)
         || test.Lhs is not IrPhi counter || !ReferenceEquals(counter.Parent, header)
         || test.Rhs is not IrConstantInt limit
         || counter.IncomingFrom(preheader) is not IrConstantInt init
@@ -196,7 +203,19 @@ internal sealed record CountedLoop(
         || !Equals(init.Type, counter.Type) || !Equals(limit.Type, counter.Type)
         || !Equals(step.Type, counter.Type))
       return null;
-    return IrTripCount.Calculate(counter.Type, init.Value, limit.Value, step.Value, test.Pred);
+    if (unsigned && (init.Value < 0 || limit.Value < 0
+        || Truncate(counter.Type, init.Value) != init.Value
+        || Truncate(counter.Type, limit.Value) != limit.Value))
+      return null;
+    var trips = IrTripCount.Calculate(counter.Type, init.Value, limit.Value, step.Value, test.Pred);
+    if (unsigned && trips is { } count) {
+      // Signed and unsigned ordering agree only while the sign bit is clear: every counter value,
+      // including the one that leaves the loop, must stay nonnegative and unwrapped.
+      var exit = (Int128)init.Value + (Int128)step.Value * count;
+      if (exit < 0 || exit > (Int128)((1UL << (counter.Type.Bits - 1)) - 1))
+        return null;
+    }
+    return trips;
   }
 
   private static bool SupportsCountedPredicate(IrCmpPred predicate)

@@ -57,11 +57,16 @@ public sealed class IrBackendModule {
       }
     }
 
+    module.Profile = options.Profile;
     if (options.Target != IrBackendTarget.Llvm
         && !IrExtendedLegalization.TryRun(module, out declinedBecause))
       return null;
     var profileSites = options.CollectProfile ? IrProfileSites.Capture(module) : null;
     module.Profile = options.Profile;
+    // The capacity proof is specific to the closed DOS runtime's separate heaps.
+    // Other emitters and linked modules cannot inherit that resource contract.
+    module.AllocationSinkingDenied |= options.Target != IrBackendTarget.X86_16
+      || options.LinkedModules.Count != 0 || options.PortableRuntimeHeapBytes is not null;
     module.AsciiOnly = model.AsciiOnly;
     // The flat native writer reserves each private data label from IrGlobalVariable.ValueType/Count.
     // DOS uses a separate bound-source layout, and C/LLVM expose linkable global symbols. Claim
@@ -97,11 +102,14 @@ public sealed class IrBackendModule {
         gpuOffload: options.PrepareGpuOffload && options.Target is (IrBackendTarget.C or IrBackendTarget.Llvm),
         optimizeForSize: options.OptimizeForSize,
         prepareScatterStores: options.Target is (IrBackendTarget.X86_32 or IrBackendTarget.X64)
-          && options.RuntimeTarget.HasAvx512);
+          && options.RuntimeTarget.HasAvx512,
+        roundedIeeeLookupTables: options.Target == IrBackendTarget.Llvm,
+        nativeX87LookupTables: options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64);
     else if (options.Target is IrBackendTarget.X86_16 or IrBackendTarget.Mos6502)
       IrMiddleEndPipeline.RunNativeModule(module, options.Optimize, options.OptimizeForSpeed,
         options.OptimizeForSize, minimumIntegerStorageBits: 16,
         recoverIntegerArithmetic: options.RecoverIntegerArithmetic,
+        nativeX87LookupTables: options.Target == IrBackendTarget.X86_16,
         legalizeQwords: options.Target == IrBackendTarget.X86_16,
         enableWordFill: options.Target == IrBackendTarget.X86_16);
     else {

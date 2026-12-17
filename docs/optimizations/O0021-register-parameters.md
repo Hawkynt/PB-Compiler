@@ -92,7 +92,7 @@ The `pb36` spelling of the same thing by hand would be a `WATCALL` declaration.
 
 ## Limits
 
-Float and far-pointer arguments in register pairs remain (see
+Private IEEE real arguments are covered by O0282; far-pointer arguments in register pairs remain (see
 [O0282](O0282-internal-calling-convention.md)); the general internal calling
 convention also composes with BYREF collapse and dead-parameter elimination
 ([O0069](O0069-dead-parameter-elimination.md)) and segment-register allocation

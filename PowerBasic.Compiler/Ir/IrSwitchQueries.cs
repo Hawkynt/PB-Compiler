@@ -13,6 +13,28 @@ namespace PowerBasic.Compiler.Ir;
 /// </remarks>
 public static class IrSwitchQueries {
 
+  /// <summary>The widest span a dense table covers: past it the table is mostly default entries.</summary>
+  internal const int MaxDenseTableSpan = 256;
+
+  /// <summary>How many table entries one case value may buy before the table stops being dense enough to pay.</summary>
+  internal const int DenseTableDensity = 4;
+
+  /// <summary>Whether the word dispatch selector can cover a case set with a dense address table.</summary>
+  internal static bool IsDenseDispatch(int count, long span)
+    => count >= DenseTableDensity && span <= MaxDenseTableSpan && span <= DenseTableDensity * (long)count;
+
+  /// <summary>The smallest low-bit mask that separates all keys, or -1 when none fits the selector.</summary>
+  internal static int FindLowBitPerfectHashWidth(IEnumerable<long> values) {
+    for (var width = 3; width <= 8; ++width) {
+      var mask = (1 << width) - 1;
+      var used = new HashSet<long>();
+      if (values.All(value => used.Add(value & mask)))
+        return width;
+    }
+    return -1;
+  }
+
+
   /// <summary>
   /// True when <paramref name="value"/> survives being truncated to the condition's storage width
   /// and read back. A switch decides by EQUALITY, which is a question about bits, so a value is

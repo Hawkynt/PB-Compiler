@@ -17,9 +17,8 @@ namespace PowerBasic.Compiler.Tests.Backend;
 /// <see cref="MInstr.Clobbers"/> keeping the allocator's values out of AX/DX, and the scheduler
 /// treating a clobber as a write so the divide cannot drift past the MOV that reads its result out.
 ///
-/// The inline 16-bit form selects only a non-zero compile-time constant divisor. The 32-bit form uses
-/// the long-runtime helper, which accepts a runtime divisor and raises PowerBASIC
-/// Error 11 on zero.
+/// The inline 16-bit form accepts literal and runtime divisors; lowering supplies the Error 11 guard.
+/// The 32-bit form uses the long-runtime helper, which also handles a zero divisor.
 /// </summary>
 [TestFixture]
 public sealed class BackendDivisionTests {
@@ -93,19 +92,26 @@ public sealed class BackendDivisionTests {
   }
 
   /// <summary>
-  /// MININT / -1 is the one divisor IDIV cannot survive: the quotient does not fit, and the machine
-  /// faults rather than answering. A LITERAL -1 therefore still declines.
-  ///
-  /// <para>
-  /// A zero divisor no longer does, and that is not a relaxation. Error 11 is raised by the LOWERING
-  /// now - a comparison and a raise ahead of the divide, settled at compile time when the divisor is
-  /// a literal - so what reaches the selector has already been guarded, and declining it here would
-  /// only cost coverage. See <c>IrLowering.LowerArithmetic</c>.
-  /// </para>
+  /// Both quotient and remainder use IDIV, which faults when MININT / -1 cannot fit in AX.
+  /// Selection must retain that instruction even with literal operands: rejecting the function
+  /// is not a substitute for preserving the runtime fault.
   /// </summary>
-  [Test]
-  public void Select_GivenMinIntOverMinusOne_ThenDeclines()
-    => Assert.That(InstructionSelector.TrySelect(Divide(IrBinaryOp.SDiv, -1)), Is.Null);
+  [TestCase(IrBinaryOp.SDiv)]
+  [TestCase(IrBinaryOp.SRem)]
+  public void Select_GivenMinIntOverMinusOne_ThenRetainsHardwareOverflow(IrBinaryOp op) {
+    var fn = new IrFunction("D", IrType.I16, []);
+    var entry = fn.CreateBlock("entry");
+    var value = entry.Append(new IrBinary(op, new IrConstantInt(IrType.I16, short.MinValue),
+      new IrConstantInt(IrType.I16, -1)));
+    entry.Append(new IrRet(value));
+
+    var machine = InstructionSelector.TrySelect(fn, out var reason);
+
+    Assert.That(machine, Is.Not.Null, $"declined: {reason}");
+    Assert.That(machine!.AllInstructions.Select(i => i.Opcode), Does.Contain(MOpcode.Idiv),
+      "the signed-minimum quotient must retain the processor's overflow behavior");
+    Assert.That(ResultRegister(machine!), Is.EqualTo(op == IrBinaryOp.SDiv ? Reg.AX : Reg.DX));
+  }
 
   [Test]
   public void Select_GivenAZeroDivisor_ThenSelectsBecauseTheGuardIsUpstream()

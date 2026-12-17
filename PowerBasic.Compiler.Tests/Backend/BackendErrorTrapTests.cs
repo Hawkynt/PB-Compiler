@@ -42,10 +42,10 @@ public sealed class BackendErrorTrapTests {
     return model;
   }
 
-  private static byte[] Compile(string source) => Compile(source, out _);
+  private static byte[] Compile(string source, bool optimize = true) => Compile(source, out _, optimize);
 
-  private static byte[] Compile(string source, out CodeGenerator generator) {
-    generator = new CodeGenerator(Bind(source)) { Optimize = true };
+  private static byte[] Compile(string source, out CodeGenerator generator, bool optimize = true) {
+    generator = new CodeGenerator(Bind(source)) { Optimize = optimize };
     var image = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
     Assert.That(generator.BackendRoutedNames, Is.Not.Empty, "the back end declined every procedure");
@@ -239,6 +239,31 @@ public sealed class BackendErrorTrapTests {
       Assert.That(CountRaise(provenImage, 0x09), Is.Positive, "the shared raise is emitted");
       Assert.That(CountRaise(unprovenImage, 0x09), Is.EqualTo(CountRaise(provenImage, 0x09)),
         "O0391 shares the raise body independently of how many checks reach it");
+    });
+  }
+  [Test]
+  public void Execute_GivenRuntimeStrideAndBounds_WhenVersioned_ThenFastAndFallbackAgreeWithFaithfulCode() {
+    const string source = """
+      $ERROR BOUNDS ON
+      DECLARE SUB Walk(BYVAL n%, BYVAL stride%)
+      Walk 6, 2
+      Walk -1, 2
+      Walk 8, 2
+      END
+      SUB Walk(BYVAL n%, BYVAL stride%) NOINLINE
+        DIM a%(0 TO 7), i%
+        FOR i% = 0 TO n% STEP stride%
+          a%(i%) = i%
+          PRINT a%(i%)
+        NEXT i%
+      END SUB
+      """;
+    var faithful = Run(Compile(source, optimize: false));
+    var optimized = Run(Compile(source, optimize: true));
+    Assert.Multiple(() => {
+      Assert.That(faithful, Does.Contain(" 6 "), "the safe loop must reach its final valid subscript");
+      Assert.That(faithful, Does.Contain("RUNTIME ERROR"), "the final call must trap on subscript 8");
+      Assert.That(optimized, Is.EqualTo(faithful), "the fast, zero-trip and checked paths must agree byte for byte");
     });
   }
 }

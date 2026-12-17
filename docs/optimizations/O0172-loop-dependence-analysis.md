@@ -2,10 +2,46 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — exact equal-stride affine dependences plus GCD/interval disproval are implemented; general SIV/MIV and nested-loop direction vectors remain |
+| **Status** | ✅ Implemented — bounded SIV/MIV analysis and rectangular-nest direction vectors; unsupported cases remain conservative |
 | **Stage** | Analysis infrastructure |
-| **Source** | `Ir/Analysis/IrLoopDependenceAnalysis.cs` |
+| **Source** | `Ir/Analysis/IrLoopDependenceAnalysis.cs`, `Ir/Analysis/IrAffineDependenceSolver.cs`, `Ir/Analysis/IrNestedLoopDependenceAnalysis.cs` |
+| **Tests** | `LoopDependenceAnalysisTests`, `NestedLoopDependenceAnalysisTests`, `SelfDifferentialTests`, `tests/diff/LOOPDEP.BAS` |
 | **Related** | [O0171](O0171-alias-analysis.md), [O0122](O0122-loop-interchange.md), [O0123](O0123-loop-distribution.md), [O0026](O0026-auto-vectorization.md) |
+
+## Completion specification
+
+**Must:** Solve bounded single-index equations for unequal, zero and negative
+strides, retaining the existing byte-width and distance contract. Provide a
+direction-vector query for rectangular counted nests (outermost to innermost),
+including multiple independent induction variables and mixed coefficients.
+A result is complete only when all relevant memory pairs and directions have
+been decided; unsupported control, unknown roots, arithmetic wrap or exhausted
+work/output budgets must never imply independence.
+
+**Should:** Reuse the counted-loop matcher, natural-loop forest, alias and
+affine-range checks. Use interval and GCD disproval before bounded integer
+search. Use exact integer arithmetic for the solver itself.
+
+**Could:** Improve precision for very large nests through further pruning.
+
+**Won't:** Change the loop transformations, analyze triangular/variable-trip
+nests or introduce runtime alias checks in this analysis-only change.
+
+### Observable behavior
+
+- Given unequal affine strides with a bounded integer solution, when a loop
+  is analyzed, then the actual signed iteration distances and memory-order
+  kinds are reported; when there is no bounded solution, the result is complete
+  and independent.
+- Given a rectangular nest with accesses in its innermost body, when analyzed,
+  then each feasible conflict direction is oriented in original lexicographic
+  execution order, including vectors such as `(<, >)`.
+- Given overlapping multi-byte accesses, descending counters or zero
+  coefficients, when analyzed, then directions are based on iteration ordinals
+  and byte intervals, not numeric counter order or element starts.
+- Given unproved affine arithmetic, ambiguous same-iteration order, unsupported
+  nesting or exhausted analysis budget, when queried, then the analysis must
+  remain incomplete rather than report a false independence proof.
 
 ## The idea
 
@@ -15,21 +51,29 @@ may be vectorized, interchanged, distributed, fused, tiled or skewed. It is the
 analysis layer that keeps those transformations from substituting a syntactic
 "looks independent" test for a legality proof.
 
-The classical machinery expresses each address as an affine function of the
-loop counters and then solves or disproves the resulting integer equations. The
-implemented first layer uses the same hierarchy deliberately:
+The analysis expresses each address as an affine function of the iteration
+ordinals and solves or disproves the integer overlap equations:
 
-1. ask [O0171](O0171-alias-analysis.md) whether the underlying objects are
-   already disjoint;
-2. recognize a wrap-free byte address of the form
-   `base + stride * iteration + constant`;
-3. solve **equal-stride** pairs exactly, including the byte width of each load
-   or store;
-4. for unequal strides, use the **GCD test** and the bounded coefficient
-   interval (the one-dimensional Banerjee bound) to disprove impossible
-   equations;
-5. if those cheap tests still admit a solution, report the result as
-   **incomplete** rather than guessing.
+1. Ask [O0171](O0171-alias-analysis.md) whether the underlying objects are
+   already disjoint.
+2. Recognize wrap-free byte addresses of the form
+   `base + sum(stride[k] * ordinal[k]) + constant`.
+3. Solve a single-axis equation using extended GCD and the integer parameter
+   interval imposed by the two iteration bounds. The single-loop API retains
+   exact finite distances (and the nearest witnesses for overlapping
+   loop-invariant accesses).
+4. For nested loops, test each direction vector using signed interval and GCD
+   disproval. Enumerate the remaining bounded dimensions and solve the most
+   expensive axis arithmetically, also constraining the sink-minus-source
+   ordinal to the requested direction.
+5. If any relevant equation remains unresolved, report incomplete rather than
+   guessing.
+
+The byte-range overlap equation for addresses `A` and `B` with widths
+`wA` and `wB` is `1-wA <= A-B <= wB-1`. Its coefficients use iteration
+ordinals, so negative and non-unit counter steps are naturally represented.
+The solver uses arbitrary-precision integers for the equation itself; it does
+not assume that products in a proof fit the target machine type.
 
 That last point is part of the API contract: a consumer may use known
 `Flow`/`Anti`/`Output` dependences for diagnostics or costing, but may only infer
@@ -72,8 +116,10 @@ alias oracle width-aware.
 ## What is recognized
 
 The loop itself currently uses the repository's shared `CountedLoop` matcher:
-one canonical integer phi, constant start/step/limit, one preheader and one
-latch. Within it, an address expression may contain:
+one canonical integer phi per dimension, constant start/step/limit, one
+preheader and one latch. The nest query also uses the natural-loop forest and
+requires memory accesses in the innermost body and no unrecognized cycles.
+Within it, an address expression may contain:
 
 - the canonical counter;
 - integer constants;
@@ -89,23 +135,44 @@ as the mathematical affine function `4000*i`; the pair stays unknown. This is
 required because PB integer wrapping is observable and a wrapped subscript does
 not obey the affine equation the dependence test would otherwise solve.
 
-## Current limits
+## Querying the analysis
 
-- Unequal-stride equations that survive GCD and interval disproval are not yet
-  solved exactly. Strong/weak SIV and general MIV tests are the next precision
-  layer.
-- Only one loop level is analyzed today. The public direction enum already has
-  `<`, `=`, and `>` components so nested-loop direction vectors can extend the
-  result without changing consumers.
+- `Analyze(fn, header)` retains the single-loop distance API. It does not
+  pretend that a nested loop is one-dimensional; use `AnalyzeNest` for that.
+- `AnalyzeNest(fn, outerHeader)` returns headers, trip counts and dependence
+  direction vectors in outermost-to-innermost order. The first non-equal
+  component of every carried dependence is `Less`; later components may be
+  `Greater`. This is the original execution order, regardless of counter sign.
+  A self-access does not produce an all-equal edge.
+- `IrNestedLoopDependenceAnalysis.MayReverseAdjacent` is the arbitrary-rank,
+  wildcard-component query O0122 uses for adjacent-dimension swaps; equal
+  coefficients are solved within a fixed work budget, otherwise the
+  interval/GCD bounds conservatively report possible overlap.
+- Both APIs require `IsComplete` before an absent edge or direction can be
+  used as a legality proof. Address conflicts are overapproximated across
+  conditional paths; equality across distinct blocks remains incomplete
+  without same-iteration statement ordering.
+
+## Conservative limits
+
+- Rectangular nests of up to six dimensions are supported. Sibling loops,
+  variable trip counts, early exits, irreducible cycles and memory accesses in
+  loop-control blocks are not modeled as rectangular iteration domains.
+- The exact search has a budget of 4,096 steps per direction query, and the
+  single-loop distance set is capped at 65,536 distinct distances. Exhausting
+  either budget returns an incomplete result, never independence.
 - A pointer-producing instruction executed inside the loop is conservatively
-  considered loop-varying. This means dynamic-array bases loaded from a
-  descriptor inside the body remain unknown until pointer-value invariance is
-  proved or represented explicitly.
-- Calls are a memory wall except for the existing checked pure external math
-  intrinsic list from O0161 function summaries.
-- Equal-address dependences between instructions in different basic blocks are
-  conservatively incomplete because path-sensitive same-iteration statement
-  order is not yet represented.
+  considered loop-varying. Dynamic-array bases loaded inside the body remain
+  unknown until pointer-value invariance is proved.
+- Calls and special device accesses with unmodeled memory effects are barriers.
+- A complete result is a memory-dependence fact, not a proof of scalar SSA,
+  exception, or profitability legality for a transformation.
+
+The NUnit tests compare exact distances and small mixed-coefficient direction
+queries against exhaustive byte-range enumeration. The differential fixture
+compares both explicit optimizer modes with each staged vintage oracle;
+self-differential tests cover every supported dialect, including dialects
+without a staged oracle.
 
 ## Why this comes before interchange / tiling
 
@@ -120,7 +187,7 @@ different alias/dependence matcher.
 LLVM's `LoopAccessAnalysis` likewise separates memory legality from
 profitability, uses underlying-object alias information before dependence
 reasoning, and leaves unresolved pointer relations to conservative handling or
-runtime checks. LLVM's general `DependenceAnalysis` contains the classical GCD,
-SIV and Banerjee-family tests. Those sources were used as behavioral/design
-references only; this implementation is independently written for PB-Compiler's
-IR and its wrapping semantics.
+runtime checks. LLVM's general [DependenceAnalysis](https://llvm.org/docs/doxygen/DependenceAnalysis_8cpp.html)
+contains the classical GCD, SIV and Banerjee-family tests (Apache-2.0 with LLVM
+exception). It is a design reference only; the bounded integer solver and
+IR integration are independently written, with no imported code or dependency.

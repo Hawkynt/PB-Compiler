@@ -400,6 +400,20 @@ internal static class RuntimeAbi {
     // (consumes)". PRINT of a string VARIABLE goes through this rather than through rt_print_str,
     // which takes literal bytes at DS:SI and has no handle to release. Consuming is what the IR wants
     // anyway: every string value in generated code is an owned temporary.
+    // O0287: signed decimal bytes are written into the caller's frame, not a string descriptor.
+    // DX:AX = signed input, BX:DI = destination, AX = actual byte length.
+    ["rt_str_i32_frame"] = new("rt_str_i32_frame",
+      [new(ArgKind.Pair, Reg.AX, Reg.DX), new(ArgKind.Pointer, Reg.DI, Reg.BX)], _callerSaved, Result: Reg.AX),
+    // Same segmented memcpy kernel, with a byte count already proven to fit a word by O0287.
+    ["rt_copy_frame_bytes"] = new("rt_memcpy",
+      [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
+       new(ArgKind.Word, Reg.CX)], _callerSaved),
+    ["rt_print_frame_str"] = new("rt_str_print_frame",
+      [new(ArgKind.Pointer, Reg.SI, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
+    ["rt_fprint_frame_str"] = new("rt_str_print_frame",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Pointer, Reg.SI, Reg.DX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, FileSelect: true),
+
     ["rt_print_strvar"] = new("rt_str_print", [new(ArgKind.Word, Reg.AX)], _callerSaved),
     ["rt_fprint_strvar"] = new("rt_str_print",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.AX)], _callerSaved, FileSelect: true),
@@ -581,6 +595,22 @@ internal static class RuntimeAbi {
     ["rt_packed16_mul_ymm"] = PackedKernel("rt_packed16_mul_ymm"),
     ["rt_packed16_add_checked_ymm"] = PackedKernel("rt_packed16_add_checked_ymm") with { Result = Reg.AX },
     ["rt_packed16_sub_checked_ymm"] = PackedKernel("rt_packed16_sub_checked_ymm") with { Result = Reg.AX },
+    ["rt_packed16_add_w16"] = PackedKernel("rt_packed16_add_w16"),
+    ["rt_packed16_add_w32"] = PackedKernel("rt_packed16_add_w32"),
+    ["rt_packed16_sub_w16"] = PackedKernel("rt_packed16_sub_w16"),
+    ["rt_packed16_sub_w32"] = PackedKernel("rt_packed16_sub_w32"),
+    ["rt_packed16_and_w16"] = PackedKernel("rt_packed16_and_w16"),
+    ["rt_packed16_and_w32"] = PackedKernel("rt_packed16_and_w32"),
+    ["rt_packed16_or_w16"] = PackedKernel("rt_packed16_or_w16"),
+    ["rt_packed16_or_w32"] = PackedKernel("rt_packed16_or_w32"),
+    ["rt_packed16_xor_w16"] = PackedKernel("rt_packed16_xor_w16"),
+    ["rt_packed16_xor_w32"] = PackedKernel("rt_packed16_xor_w32"),
+    ["rt_packed16_mul_w16"] = PackedKernel("rt_packed16_mul_w16"),
+    ["rt_packed16_mul_w32"] = PackedKernel("rt_packed16_mul_w32"),
+    ["rt_packed16_add_checked_w16"] = PackedKernel("rt_packed16_add_checked_w16") with { Result = Reg.AX },
+    ["rt_packed16_add_checked_w32"] = PackedKernel("rt_packed16_add_checked_w32") with { Result = Reg.AX },
+    ["rt_packed16_sub_checked_w16"] = PackedKernel("rt_packed16_sub_checked_w16") with { Result = Reg.AX },
+    ["rt_packed16_sub_checked_w32"] = PackedKernel("rt_packed16_sub_checked_w32") with { Result = Reg.AX },
     ["llvm.memcpy.p0.p0.i32"] = new("rt_memcpy",
       [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
        new(ArgKind.Word, Reg.CX), new(ArgKind.VolatileFlag, default)],

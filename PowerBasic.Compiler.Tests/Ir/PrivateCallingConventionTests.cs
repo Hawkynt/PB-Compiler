@@ -58,6 +58,61 @@ public sealed class PrivateCallingConventionTests {
       "an owned LONG fits Watcom's documented DX:AX register pair");
   }
 
+  [TestCase("SINGLE")]
+  [TestCase("DOUBLE")]
+  public void Run_GivenAnOwnedRealParameter_ThenItUsesThePrivateRegisterConvention(string type) {
+    var module = Lower($"""
+      DECLARE FUNCTION f(BYVAL x AS {type}) AS {type}
+      PRINT f(1.25)
+      FUNCTION f(BYVAL x AS {type}) AS {type}
+        f = x
+      END FUNCTION
+      """);
+
+    Assert.That(PrivateCallingConvention.Run(module), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(ConventionOf(module, "f"), Is.EqualTo(IrCallConvention.Watcall));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Run_GivenIndirectCall_WhenTargetsAreComplete_ThenOnlyPossibleTargetsKeepTheirAbi(bool complete) {
+    var module = new IrModule("t") { OwnsProcedureAbi = true };
+    IrFunction Unary(string name) {
+      var value = new IrArgument(IrType.I16, 0);
+      var function = module.AddFunction(new IrFunction(name, IrType.I16, [value]));
+      function.CreateBlock("entry").Append(new IrRet(value));
+      return function;
+    }
+
+    var first = Unary("first");
+    var second = Unary("second");
+    var owned = Unary("owned");
+    var pointer = new IrArgument(IrType.Ptr, 0);
+    var invoke = module.AddFunction(new IrFunction("invoke", IrType.Void, [pointer]) { MayGainCallers = !complete });
+    var body = invoke.CreateBlock("entry");
+    body.Append(new IrCall(IrType.I16, pointer, [new IrConstantInt(IrType.I16, 7)]));
+    body.Append(new IrRet());
+    var main = module.AddFunction(new IrFunction("main", IrType.Void)).CreateBlock("entry");
+    main.Append(new IrCall(IrType.Void, invoke, [first]));
+    main.Append(new IrCall(IrType.Void, invoke, [second]));
+    main.Append(new IrCall(IrType.I16, first, [new IrConstantInt(IrType.I16, 1)]));
+    main.Append(new IrCall(IrType.I16, second, [new IrConstantInt(IrType.I16, 2)]));
+    var direct = main.Append(new IrCall(IrType.I16, owned, [new IrConstantInt(IrType.I16, 3)]));
+    main.Append(new IrRet());
+
+    PrivateCallingConvention.Run(module);
+    Assert.Multiple(() => {
+      Assert.That(first.Convention, Is.EqualTo(IrCallConvention.Basic));
+      Assert.That(second.Convention, Is.EqualTo(IrCallConvention.Basic));
+      Assert.That(owned.Convention, Is.EqualTo(complete ? IrCallConvention.Watcall : IrCallConvention.Basic));
+      Assert.That(direct.Convention, Is.EqualTo(owned.Convention));
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+  }
+
   [Test]
   public void Run_GivenOneEscapedAndOneOwnedProcedure_ThenOnlyTheOwnedOneChanges() {
     var module = Lower("""
@@ -149,6 +204,20 @@ public sealed class PrivateCallingConventionTests {
       mix = s
     END FUNCTION
     """)]
+  [TestCase("""
+    DECLARE FUNCTION mixreal(BYVAL a AS SINGLE, BYVAL b AS INTEGER, BYVAL c AS DOUBLE) AS DOUBLE
+    PRINT mixreal(1.25, 3, 0.125); mixreal(-2.5, 7, 0.0625)
+    FUNCTION mixreal(BYVAL a AS SINGLE, BYVAL b AS INTEGER, BYVAL c AS DOUBLE) AS DOUBLE NOINLINE
+      mixreal = a * b + c
+    END FUNCTION
+    """)]
+  [TestCase("""
+    DECLARE FUNCTION mixdouble(BYVAL a AS DOUBLE, BYVAL b AS INTEGER) AS DOUBLE
+    PRINT mixdouble(1.125, 3); mixdouble(-0.25, 7)
+    FUNCTION mixdouble(BYVAL a AS DOUBLE, BYVAL b AS INTEGER) AS DOUBLE NOINLINE
+      mixdouble = a * b
+    END FUNCTION
+    """)]
   public void Execute_GivenARegisterConventionCall_ThenItAnswersAsTheStackOneDoes(string source) {
     static string Run(string text) {
       var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(text, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
@@ -188,5 +257,53 @@ public sealed class PrivateCallingConventionTests {
       Assert.That(optimized, Is.EqualTo(unoptimized));
       Assert.That(optimized.Trim(), Is.EqualTo("973507"));
     });
+  }
+
+  [TestCase("""
+    FUNCTION MakePair(BYVAL n AS INTEGER) AS (INTEGER, INTEGER) NOINLINE
+      MakePair.Item1 = n
+      MakePair.Item2 = n + 4
+    END FUNCTION
+    DIM a AS INTEGER, b AS INTEGER
+    a, b = MakePair(19)
+    PRINT a + b
+    """)]
+  [TestCase("""
+    TYPE PairType
+      First AS INTEGER
+      Second AS INTEGER
+    END TYPE
+    FUNCTION MakePair(BYVAL n AS INTEGER) AS PairType NOINLINE
+      MakePair.First = n
+      MakePair.Second = n + 4
+    END FUNCTION
+    DIM p AS PairType
+    p = MakePair(19)
+    PRINT p.First + p.Second
+    """)]
+  public void Run_GivenSourceAggregateReturn_ThenTheBinderBufferReachesThePrivateAbi(string source) {
+    var module = Lower(source);
+    var callee = module.Functions.Single(function => function.Name.Equals("MakePair", StringComparison.OrdinalIgnoreCase));
+    Assert.Multiple(() => {
+      Assert.That(callee.IsDeclaration, Is.False);
+      Assert.That(callee.ReturnType, Is.EqualTo(IrType.Void));
+      Assert.That(callee.Parameters[^1].Name, Is.EqualTo("$sret"));
+      Assert.That(callee.AllInstructions.OfType<IrRet>().All(ret => !ret.HasValue), Is.True);
+      Assert.That(IrVerifier.Verify(module), Is.Empty);
+    });
+    PrivateCallingConvention.Run(module);
+    Assert.That(callee.PrivateResultWordOffsets, Is.EqualTo(new[] { 0, 2 }));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+
+    static string Execute(string text) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(text, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model);
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      return Exec.Cpu8086.Run(image).Output.Trim();
+    }
+    Assert.That(Execute("$OPTIMIZE OFF\n" + source), Is.EqualTo("42"));
+    Assert.That(Execute("$OPTIMIZE SPEED\n" + source), Is.EqualTo("42"));
   }
 }

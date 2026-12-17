@@ -35,7 +35,7 @@ public sealed class DataRepresentationOptimizationTests {
   }
 
   [Test]
-  public void BooleanGlobalArray_GivenAThirdStoredValue_ThenItsRepresentationStaysObservable() {
+  public void SmallDomainGlobalArray_GivenAnUnrepresentableStoredValue_ThenItsRepresentationStaysObservable() {
     var module = new IrModule("test");
     var flags = module.AddGlobal(new IrGlobalVariable("flags", IrType.I16) {
       Count = 32,
@@ -44,7 +44,7 @@ public sealed class DataRepresentationOptimizationTests {
     var fn = module.AddFunction(new IrFunction("f", IrType.Void));
     var entry = fn.AddBlock(new IrBasicBlock("entry"));
     var at = entry.Append(new IrGep(flags, new IrConstantInt(IrType.I16, 3), IrType.I16));
-    entry.Append(new IrStore(new IrConstantInt(IrType.I16, 1), at));
+    entry.Append(new IrStore(new IrConstantInt(IrType.I16, 16), at));
     entry.Append(new IrRet());
 
     Assert.That(BitsetSubstitution.Run(module), Is.Zero);

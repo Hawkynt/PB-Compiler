@@ -88,7 +88,7 @@ public sealed class PhiBranchFoldingTests {
   }
 
   [Test]
-  public void PhiCondition_GivenExecutableWorkInJoin_DoesNotBypassIt() {
+  public void PhiCondition_GivenFoldableWorkInJoin_ThreadsBothPredecessors() {
     var choose = new IrArgument(IrType.I1, 0, "choose");
     var fn = new IrFunction("f", IrType.I16, [choose]);
     var entry = fn.CreateBlock("entry");
@@ -114,8 +114,8 @@ public sealed class PhiBranchFoldingTests {
     SimplifyCfg.Run(fn);
 
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
-    Assert.That((left.Terminator as IrBr)?.Target, Is.SameAs(test));
-    Assert.That((right.Terminator as IrBr)?.Target, Is.SameAs(test));
-    Assert.That(test.Parent, Is.SameAs(fn));
+    Assert.That(test.Parent, Is.Null);
+    Assert.That(fn.AllInstructions.OfType<IrBinary>(), Is.Empty);
+    Assert.That(fn.AllInstructions.OfType<IrCondBr>().Count(), Is.EqualTo(1));
   }
 }

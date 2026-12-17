@@ -123,6 +123,9 @@ state.
 
 Wrapping 16-bit sum reductions are handled by [O0145](O0145-vector-reduction.md).
 Other reductions, `a(i) OP scalar`, non-2-byte elements and more general variable trip counts are
-[O0074](O0074-wider-vectorization.md). Only the MMX path executes under DOSBox;
+[O0074](O0074-wider-vectorization.md). [O0130](O0130-trip-count-versioning.md)
+also selects this kernel at runtime for bounded unit-stride signed 16-bit
+loops with a constant nonnegative start and proven contiguous fixed-object
+addresses. Its count and scalar tail are dynamic. Only the MMX path executes under DOSBox;
 the XMM/YMM/ZMM encodings are verified by assembler unit tests against
 hand-computed VEX/EVEX opcodes.

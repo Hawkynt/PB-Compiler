@@ -223,15 +223,18 @@ public sealed class LoopUnrollTests {
       CALL Emit(3)
       CALL Emit(4)
       CALL Emit(5)
+      CALL Emit(7)
+      CALL Emit(8)
+      CALL Emit(9)
       END
       SUB Emit(BYVAL n AS INTEGER)
         DIM i AS INTEGER
         DIM s AS INTEGER
         s = 0
         FOR i = 1 TO n
-          s = s * 10 + i
+          s = s + i * 7
         NEXT i
-        PRINT s
+        PRINT s; i
       END SUB
       """;
     var expected = Run(source, optimize: false);
@@ -242,6 +245,14 @@ public sealed class LoopUnrollTests {
     var emit = module.Functions.Single(f => f.Name.Equals("Emit", StringComparison.OrdinalIgnoreCase));
     var guard = emit.Blocks.Single(b => b.Label == "unroll4.guard");
     Assert.That(guard.Terminator, Is.InstanceOf<IrCondBr>(), "a zero-trip loop has to be able to skip everything");
+    var dispatch = emit.Blocks.Single(b => b.Label == "unroll4.dispatch");
+    Assert.That(dispatch.Terminator, Is.InstanceOf<IrCondBr>());
+    var choice = (IrCondBr)dispatch.Terminator!;
+    Assert.That(choice.Condition, Is.InstanceOf<IrCmp>());
+    Assert.That(((IrCmp)choice.Condition).Pred, Is.EqualTo(IrCmpPred.Uge),
+      "the distance must be compared unsigned after the entry guard");
+    Assert.That(choice.IfTrue.Label, Is.EqualTo("unroll4.setup"));
+    Assert.That(choice.IfFalse.Label, Does.StartWith("unroll4.scalar."));
     for (var copy = 0; copy < 4; ++copy)
       Assert.That(emit.Blocks.Any(b => b.Label.StartsWith($"unroll4.c{copy}.", StringComparison.Ordinal)),
         Is.True, $"the main loop is missing body copy {copy}");
@@ -354,5 +365,95 @@ public sealed class LoopUnrollTests {
       """);
 
     Assert.That(Unroll(module), Is.Zero);
+  }
+
+  [TestCase("s + x", true)]
+  [TestCase("s * x", true)]
+  [TestCase("s + x", false)]
+  [TestCase("s * x", false)]
+  public void Unroll_GivenAnIndependentFloatReduction_ThenOnlyRelaxedHostedModeSplitsIt(
+      string expression, bool split) {
+    var source = $$"""
+      DECLARE SUB Emit(BYVAL n AS INTEGER, BYVAL x AS DOUBLE)
+      CALL Emit(0, 2)
+      CALL Emit(1, 2)
+      CALL Emit(2, 2)
+      CALL Emit(3, 2)
+      CALL Emit(4, 2)
+      CALL Emit(5, 2)
+      CALL Emit(10, 2)
+      CALL Emit(11, 2)
+      END
+      SUB Emit(BYVAL n AS INTEGER, BYVAL x AS DOUBLE)
+        DIM i AS INTEGER
+        DIM s AS DOUBLE
+        s = 3.5
+        FOR i = 1 TO n
+          s = {{expression}}
+        NEXT i
+        PRINT s
+      END SUB
+      """;
+    var expected = Run(source, optimize: false);
+    var module = Lowered(source);
+    var emit = module.Functions.Single(f => f.Name.Equals("Emit", StringComparison.OrdinalIgnoreCase));
+    Assert.That(LoopUnroll.Run(emit, fpReductionFlags: split ? IrFastMathFlags.Fast : IrFastMathFlags.None),
+      Is.EqualTo(1));
+    var main = emit.Blocks.Single(b => b.Label == "unroll4.main");
+    Assert.That(main.Phis.Count(p => p.Type.IsIeeeFloat), Is.EqualTo(split ? 2 : 1));
+    Assert.That(emit.Blocks.Any(b => b.Label == "unroll4.reduce"), Is.EqualTo(split));
+    Assert.That(IrVerifier.Verify(emit), Is.Empty);
+    Assert.That(Run(IrBasicWriter.Write(module), optimize: false), Is.EqualTo(expected));
+  }
+
+  [TestCase("PRINT s")]
+  [TestCase("x = s")]
+  public void Unroll_GivenAnObservedRunningFloatTotal_ThenItIsNotSplit(string observation) {
+    var module = Lowered($$"""
+      DECLARE SUB Emit(BYVAL n AS INTEGER, BYVAL x AS DOUBLE)
+      CALL Emit(10, 2)
+      END
+      SUB Emit(BYVAL n AS INTEGER, BYVAL x AS DOUBLE)
+        DIM i AS INTEGER
+        DIM s AS DOUBLE
+        s = 3.5
+        FOR i = 1 TO n
+          {{observation}}
+          s = s + x
+        NEXT i
+        PRINT s
+      END SUB
+      """);
+    var emit = module.Functions.Single(f => f.Name.Equals("Emit", StringComparison.OrdinalIgnoreCase));
+    LoopUnroll.Run(emit, fpReductionFlags: IrFastMathFlags.Fast);
+    Assert.That(emit.Blocks.Any(b => b.Label == "unroll4.reduce"), Is.False);
+    Assert.That(IrVerifier.Verify(emit), Is.Empty);
+  }
+
+  [TestCase(19, true)]
+  [TestCase(20, true)]
+  [TestCase(20, false)]
+  public void Unroll_GivenALongConstantFloatReduction_ThenOnlyRelaxedHostedModeSplitsIt(int trips, bool split) {
+    var source = $$"""
+      DECLARE SUB Emit(BYVAL x AS DOUBLE)
+      CALL Emit(2)
+      END
+      SUB Emit(BYVAL x AS DOUBLE)
+        DIM i AS INTEGER
+        DIM s AS DOUBLE
+        s = 3.5
+        FOR i = 1 TO {{trips}}
+          s = s + x
+        NEXT i
+        PRINT s
+      END SUB
+      """;
+    var module = Lowered(source);
+    var emit = module.Functions.Single(f => f.Name.Equals("Emit", StringComparison.OrdinalIgnoreCase));
+    Assert.That(LoopUnroll.Run(emit, fpReductionFlags: split ? IrFastMathFlags.Fast : IrFastMathFlags.None),
+      Is.EqualTo(split ? 1 : 0));
+    Assert.That(emit.Blocks.Any(b => b.Label == "unroll4.reduce"), Is.EqualTo(split));
+    Assert.That(IrVerifier.Verify(emit), Is.Empty);
+    Assert.That(Run(IrBasicWriter.Write(module), optimize: false), Is.EqualTo(Run(source, optimize: false)));
   }
 }

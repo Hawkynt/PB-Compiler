@@ -1,5 +1,9 @@
+using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Backend;
+using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Ir;
 
@@ -19,6 +23,215 @@ public sealed class StaticDispatchOptimizationTests {
       Assert.That(HasCycle(fn), Is.False, "the search loop should have become an acyclic decision tree");
       Assert.That(IrVerifier.Verify(fn), Is.Empty);
     });
+  }
+
+  [Test]
+  public void NativeTree_GivenSignedKeys_ThenEmittedCodeAgreesWithLinearSearch() {
+    short[] keys = [-32768, -1000, -10, -1, 0, 10, 1000, 32767];
+    var data = keys.SelectMany(key => new byte[] { unchecked((byte)key), unchecked((byte)(key >> 8)) }).ToArray();
+    var module = new IrModule("native-search");
+    var fn = BuildSearch(module, "search", IrType.I16, IrType.I16, data);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(IrMachinePipeline.TryLowerFunction(fn, new SelectionTarget(Optimize: true),
+      out var machine, out var error), Is.True, error);
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(fn, out var layout, out error), Is.True, error);
+
+    var asm = new Assembler();
+    var search = asm.DefineLabel("search");
+    var fail = asm.DefineLabel("fail");
+    asm.Mov(Reg.SP, (Imm)0x4000);
+    foreach (var key in keys.SelectMany(key => new[] { (int)key - 1, key, key + 1 })
+        .Where(key => key is >= short.MinValue and <= short.MaxValue).Distinct()) {
+      var expected = Array.IndexOf(keys, (short)key);
+      asm.Mov(Reg.AX, (Imm)key);
+      asm.Push(Reg.AX);
+      asm.Call(search);
+      asm.Cmp(Reg.AX, (Imm)expected);
+      asm.J(Condition.NotEqual, fail);
+      asm.Cmp(Reg.SP, (Imm)0x4000);
+      asm.J(Condition.NotEqual, fail);
+    }
+    asm.Mov(Reg.AX, (Imm)0x4C00);
+    asm.Int(0x21);
+    asm.MarkLabel(fail);
+    asm.Mov(Reg.AX, (Imm)0x4C01);
+    asm.Int(0x21);
+    asm.MarkLabel(search);
+    MachineEmitter.EmitFunction(asm, machine!.Function, machine.Allocation,
+      layout.ParameterOffsets, layout.ParameterBytes, allowFrameElision: true);
+
+    Assert.That(Cpu8086.Run(asm.ToArray()).ExitCode, Is.Zero,
+      "all hits and neighboring misses must agree with the linear oracle, without leaking stack space");
+  }
+
+  [TestCase(CpuTier.I8086, CostObjective.Speed, 0)]
+  [TestCase(CpuTier.P6, CostObjective.Speed, 1)]
+  [TestCase(CpuTier.P6, CostObjective.Size, 0)]
+  public void StaticSearch_GivenSmallDenseTable_ThenTargetCostSelectsLinearOrDispatch(
+      CpuTier tier, CostObjective objective, int expectedChanges) {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "dense", [1, 2, 3, 4, 5, 6]);
+
+    Assert.That(StaticSearchRecognition.Run(module, new TargetCost(tier, objective)), Is.EqualTo(expectedChanges));
+    Assert.Multiple(() => {
+      Assert.That(HasCycle(fn), Is.EqualTo(expectedChanges == 0));
+      Assert.That(fn.AllInstructions.OfType<IrSwitch>().Count(), Is.EqualTo(expectedChanges));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void StaticSearch_GivenSparseWordKeys_ThenDispatchRequiresAFeasibleHash(bool hashable) {
+    var module = new IrModule("test");
+    var keys = Enumerable.Range(0, 8).SelectMany(i => new byte[] { (byte)(hashable ? i : 0), (byte)i }).ToArray();
+    var fn = BuildSearch(module, "sparse", IrType.U16, IrType.U16, keys);
+
+    Assert.That(StaticSearchRecognition.Run(module, new TargetCost(CpuTier.P6, CostObjective.Speed)), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(fn.AllInstructions.OfType<IrSwitch>().Any(), Is.EqualTo(hashable));
+      Assert.That(fn.Blocks.Any(block => block.Label.StartsWith("bsearch.", StringComparison.Ordinal)),
+        Is.EqualTo(!hashable));
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void StaticSearch_GivenScaledByteAddressedWordTable_ThenTheOriginalIndexIsReturned(bool widenIndex) {
+    var module = new IrModule("test");
+    var keys = Enumerable.Range(0, 8).SelectMany(i => new byte[] { (byte)i, (byte)i }).ToArray();
+    var fn = BuildSearch(module, "scaled", IrType.U16, IrType.U16, keys,
+      byteAddressed: true, widenIndex: widenIndex);
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+      Assert.That(HasCycle(fn), Is.False);
+      for (var key = 0; key < 2048; ++key)
+        Assert.That(EvaluateTree(fn, key), Is.EqualTo(key % 257 == 0 ? key / 257 : -1));
+    });
+  }
+
+  [Test]
+  public void StaticSearch_GivenAStoreThroughAnotherGlobalUse_ThenTheLoopRemains() {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "mutable", [1, 3, 5, 7, 9, 11, 13, 15]);
+    var writer = module.AddFunction(new IrFunction("write", IrType.Void, []));
+    var block = writer.CreateBlock("entry");
+    var address = block.Append(new IrGep(module.Globals.Single(), new IrConstantInt(IrType.I16, 0)));
+    block.Append(new IrStore(new IrConstantInt(IrType.U8, 42), address));
+    block.Append(new IrRet());
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.Zero);
+    Assert.That(HasCycle(fn), Is.True);
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+  }
+
+  [TestCase(1, 2, 18, false)]
+  [TestCase(17, -2, 0, false)]
+  [TestCase(2, 1, 17, true)]
+  public void SortedConstantSearch_GivenAnInBoundsProgression_ThenEveryKeyReturnsItsOriginalIndex(
+      int start, int step, int limit, bool byteAddressed) {
+    var module = new IrModule("test");
+    var keys = Enumerable.Range(0, 20).Select(i => (byte)(2 * i + 1)).ToArray();
+    var fn = BuildSearch(module, "progression", IrType.U8, IrType.U8, keys,
+      start: start, step: step, limit: limit, byteAddressed: byteAddressed);
+    var visited = new List<int>();
+    for (var i = start; step > 0 ? i < limit : i > limit; i += step)
+      visited.Add(i);
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(HasCycle(fn), Is.False);
+      Assert.That(fn.AllInstructions.OfType<IrLoad>(), Is.Empty);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+      for (var key = 0; key <= byte.MaxValue; ++key) {
+        var expected = visited.FindIndex(i => keys[i] == key);
+        Assert.That(EvaluateTree(fn, key), Is.EqualTo(expected < 0 ? -1 : visited[expected]),
+          $"key {key}");
+      }
+    });
+  }
+
+  [TestCase(1, 2, 18)]
+  [TestCase(18, -2, 0)]
+  public void SortedConstantSearch_GivenNonnegativeUnsignedInduction_ThenOriginalIndicesArePreserved(
+      int start, int step, int limit) {
+    var module = new IrModule("test");
+    var keys = Enumerable.Range(0, 20).Select(i => (byte)(2 * i + 1)).ToArray();
+    var fn = BuildSearch(module, "unsigned", IrType.U8, IrType.U8, keys,
+      start: start, step: step, limit: limit, unsignedCondition: true);
+    var visited = new List<int>();
+    for (var i = start; step > 0 ? i < limit : i > limit; i += step)
+      visited.Add(i);
+
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    Assert.Multiple(() => {
+      Assert.That(HasCycle(fn), Is.False);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+      for (var key = 0; key <= byte.MaxValue; ++key) {
+        var index = visited.FindIndex(i => keys[i] == key);
+        Assert.That(EvaluateTree(fn, key), Is.EqualTo(index < 0 ? -1 : visited[index]));
+      }
+    });
+  }
+
+  [TestCase(-1, 1, 18)]
+  [TestCase(17, -2, 0)]
+  [TestCase(1, 2, -1)]
+  public void SortedConstantSearch_GivenUnsignedInductionCrossingSignedRange_ThenLoopRemains(
+      int start, int step, int limit) {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "unsigned-range", IrType.U8, IrType.U8,
+      Enumerable.Range(0, 20).Select(i => (byte)i).ToArray(),
+      start: start, step: step, limit: limit, unsignedCondition: true);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.Zero);
+    Assert.That(HasCycle(fn), Is.True);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [TestCase(-1, 1, 10)]
+  [TestCase(1, 2, 20)]
+  public void SortedConstantSearch_GivenAnOutOfBoundsProgression_ThenTheLoopRemains(
+      int start, int step, int limit) {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "out-of-bounds", IrType.U8, IrType.U8,
+      [1, 3, 5, 7, 9, 11, 13, 15, 17, 19], start: start, step: step, limit: limit);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.Zero);
+    Assert.That(HasCycle(fn), Is.True);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  private static long EvaluateTree(IrFunction fn, int key) {
+    var block = fn.Blocks[0];
+    for (var i = 0; i < fn.Blocks.Count; ++i) {
+      switch (block.Terminator) {
+        case IrRet { Value: IrConstantInt value }:
+          return value.Value;
+        case IrBr branch:
+          block = branch.Target;
+          break;
+        case IrCondBr { Condition: IrCmp { Rhs: IrConstantInt constant } cmp } branch:
+          var takeTrue = cmp.Pred switch {
+            IrCmpPred.Eq => key == constant.Value,
+            IrCmpPred.Ult => key < constant.Value,
+            _ => throw new InvalidOperationException("Unexpected tree predicate"),
+          };
+          block = takeTrue ? branch.IfTrue : branch.IfFalse;
+          break;
+        default:
+          throw new InvalidOperationException("Unexpected search tree terminator");
+      }
+    }
+    throw new InvalidOperationException("Search tree did not terminate");
   }
 
   [Test]
@@ -141,10 +354,12 @@ public sealed class StaticDispatchOptimizationTests {
     => BuildSearch(module, name, IrType.U8, IrType.U8, keys);
 
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys,
-      bool invertedEquality = false) {
+      bool invertedEquality = false, int start = 0, int step = 1, int? limit = null, bool byteAddressed = false,
+      bool widenIndex = false, bool unsignedCondition = false) {
+    var count = keys.Length / (tableType.Bits / 8);
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
       Bytes = keys,
-      Count = keys.Length,
+      Count = count,
       IsZeroInitialized = false,
     });
     var key = new IrArgument(keyType, 0, "key");
@@ -158,16 +373,25 @@ public sealed class StaticDispatchOptimizationTests {
 
     pre.Append(new IrBr(header));
     var counter = header.AppendPhi(new IrPhi(IrType.I16));
-    var inRange = header.Append(new IrCmp(IrCmpPred.Slt, counter, new IrConstantInt(IrType.I16, keys.Length)));
+    var predicate = unsignedCondition
+      ? step < 0 ? IrCmpPred.Ugt : IrCmpPred.Ult
+      : step < 0 ? IrCmpPred.Sgt : IrCmpPred.Slt;
+    var inRange = header.Append(new IrCmp(predicate, counter,
+      new IrConstantInt(IrType.I16, limit ?? count)));
     header.Append(new IrCondBr(inRange, body, exit));
-    var at = body.Append(new IrGep(table, counter, tableType));
+    IrValue index = counter;
+    if (widenIndex)
+      index = body.Append(new IrCast(IrCastOp.ZExt, counter, IrType.I32));
+    if (byteAddressed && tableType.Bits == 16)
+      index = body.Append(new IrBinary(IrBinaryOp.Shl, index, new IrConstantInt(index.Type, 1)));
+    var at = body.Append(byteAddressed ? new IrGep(table, index) : new IrGep(table, index, tableType));
     var current = body.Append(new IrLoad(tableType, at));
     var comparison = body.Append(new IrCmp(invertedEquality ? IrCmpPred.Ne : IrCmpPred.Eq, current, key));
     body.Append(invertedEquality ? new IrCondBr(comparison, latch, found) : new IrCondBr(comparison, found, latch));
     found.Append(new IrRet(counter));
-    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, step)));
     latch.Append(new IrBr(header));
-    counter.AddIncoming(new IrConstantInt(IrType.I16, 0), pre);
+    counter.AddIncoming(new IrConstantInt(IrType.I16, start), pre);
     counter.AddIncoming(next, latch);
     exit.Append(new IrRet(new IrConstantInt(IrType.I16, -1)));
     return fn;

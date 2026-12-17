@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the sum shape is recognized for register residency and pointer stepping — [O0005](O0005-register-residency.md), [O0030](O0030-induction-variable-strength-reduction.md)) |
+| **Status** | ✅ Implemented (recognition; no reassociation) |
 | **Stage** | Mid-end |
+| **IR** | `Ir/Analysis/IrReductionAnalysis.cs`, `IrAnalyses.Reductions`; consumer: `Ir/Passes/ParallelReduction.cs` |
+| **Verified by** | `IrReductionAnalysisTests`, `ParallelReductionTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0005](O0005-register-residency.md), [O0120](O0120-multiple-accumulators.md), [O0145](O0145-vector-reduction.md), [O0073](O0073-algorithmic-idiom-catalog.md) |
 
 ## The idea
@@ -34,22 +36,58 @@ FOR i% = 0 TO 999
 NEXT
 ```
 
-## Today
+## Specification
 
-The sum is recognized by name in `FindAccumulator`; the max and the xor-fold are
-ordinary loop-carried variables that happen to be eligible for residency.
+**Must:** expose a read-only SSA analysis of natural loops with a unique entry
+and latch. For each integer header phi of width 1–64 bits, identify its initial value, update,
+independent input, reduction kind and width-correct identity. Recognize addition
+(including counts), multiplication, AND, OR and XOR with either operand order.
+Recognize signed and unsigned minimum/maximum using a compare/select or a
+conditional branch whose two incoming values merge at a phi. Strict and
+inclusive comparisons are equivalent when the operands tie.
 
-## Planned
+**Must:** reject floating-point folds, non-associative operations, inputs
+transitively dependent on the accumulator, and recurrences with extra in-loop
+uses of the running value or update (including loop-control uses).
+Do not classify a recurrence whose update is outside the loop, or a conditional
+merge with ambiguous control flow. Constant inputs are allowed for counts and
+other repeated folds. Identity is zero for add/or/xor, one for multiply,
+all bits set for AND, and the opposite extreme of the comparison domain for
+min/max. The comparison predicate, not the storage type, determines signedness.
 
-All three are classified as reductions with an identity element and a combining
-operator, and the downstream passes act on that classification rather than on
-syntax.
+**Should:** reuse this classification in O0312 while retaining its existing
+counted-loop and worker-privatization restrictions. Cache the analysis through
+the function analysis manager, using the existing natural-loop forest.
 
-## What it needs
+**Could:** expose these descriptors to future register-allocation and vectorization
+consumers. **Won't:** change execution order, remove overflow checks, or perform
+parallelization, multiple-accumulator splitting or vectorization in O0119.
+Those transformations require separate legality proofs (including memory and
+error effects); a recognized recurrence is not such a proof.
 
-- A recognizer over the SSA loop phi: `phi(init, op(phi, x))` where `op` is one
-  of the associative set and `x` is loop-varying.
-- The **min/max form is a conditional**, not an operator, so it needs the
-  branch shape recognized too (`IF a > m THEN m = a`).
-- Associativity is exact for the integer operators PB has (modulo 2ⁿ), which is
-  what makes reassociation legal here where it is not for floats.
+## Acceptance behaviour
+
+- Given an integer fold in SSA, when analyzed, then its kind, operands, seed
+  and neutral element are reported without changing the IR.
+- Given a conditional min/max with matching values and comparison, when
+  analyzed, then the correct signed/unsigned kind and identity are reported
+  regardless of operand or branch order.
+- Given an observed running value, dependent input, ambiguous merge, or
+  non-associative/float operation, when analyzed, then no reduction is reported.
+- Given a counted loop eligible for O0312, when its existing consumer runs,
+  then its supported binary descriptors retain their existing contract.
+- Given any dialect and optimizer mode, observable output remains identical
+  to the oracle; recognition alone makes no IR edits.
+
+Reference: [LLVM loop vectorizer documentation](https://llvm.org/docs/Vectorizers.html#reductions)
+describes the same associative integer operator families. The implementation is
+derived from the repository's SSA and existing O0312 matcher, without external
+source reuse.
+
+## Implementation
+
+`IrAnalyses.Reductions` caches descriptors keyed by header phi and natural loop.
+The existing parallel-reduction consumer uses the descriptors for its binary
+fold subset; its counted-loop and use restrictions remain in place. Conditional
+extrema are reported as facts, not rewritten. Register residency and packed
+vectorization retain their existing legality and profitability checks.

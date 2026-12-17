@@ -13,7 +13,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </para>
 ///
 /// <para>
-/// For a straight-line pair of such lifetimes, the assignment duplicate is unnecessary. Both SSA
+/// For a proven pair of such lifetimes, the assignment duplicate is unnecessary. Both SSA
 /// names may reference the same immutable handle; the earlier of their two releases merely drops one
 /// alias and is removed, while the later release remains the single owner release. If either variable
 /// is subsequently changed, lowering already reads its old value through <c>rt_str_dup</c> before the
@@ -21,11 +21,10 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </para>
 ///
 /// <para>
-/// This first slice is deliberately local and proof-driven: every use of both owned values must be in
-/// one basic block, and the only raw uses allowed are <c>rt_str_dup</c> and exactly one
-/// <c>rt_str_free</c>. Calls that consume/escape the raw handle, phis and cross-block lifetimes all
-/// decline. Full path-sensitive sharing or runtime reference counts remain separate extensions rather
-/// than guesses hidden inside this transform.
+/// The CFG proof tracks the two live owners independently on each reachable path. Only borrowed
+/// duplicates and releases may observe the raw handles. A release must have the same keep/drop
+/// decision on all paths reaching it; opaque calls, overlapping lifetimes and ambiguous releases
+/// decline rather than changing the runtime ownership protocol.
 /// </para>
 /// </summary>
 public static class StringCopyOnWriteElision {
@@ -49,69 +48,114 @@ public static class StringCopyOnWriteElision {
     return changed;
   }
 
+  [Flags]
+  private enum Owner {
+    None = 0,
+    Source = 1,
+    Copy = 2,
+    Both = Source | Copy,
+  }
+
   private static bool TryElide(IrCall copy, IrValue source) {
-    var block = copy.Parent!;
-    if (!TryLifetime(source, block, out var sourceFree)
-        || !TryLifetime(copy, block, out var copyFree))
+    // Loads and unproven pointer producers may name storage released through a different SSA value.
+    if (!source.Type.IsPointer || !IsOwnedSource(source))
       return false;
 
-    var copyIndex = IndexIn(block, copy);
-    if (copyIndex < 0)
+    var function = copy.Parent!.Parent!;
+    var uses = new Dictionary<IrInstruction, (Owner Owner, bool IsRelease)>(ReferenceEqualityComparer.Instance);
+    if (!TryCollectUses(function, source, Owner.Source, uses)
+        || !TryCollectUses(function, copy, Owner.Copy, uses)
+        || !TryProveReleases(function, copy, source, uses, out var releases))
       return false;
 
-    // A lifetime the function never ends outlives every local one, so it sorts after any release.
-    var sourceFreeIndex = sourceFree is null ? int.MaxValue : IndexIn(block, sourceFree);
-    var copyFreeIndex = copyFree is null ? int.MaxValue : IndexIn(block, copyFree);
-    if (sourceFreeIndex <= copyIndex || copyFreeIndex <= copyIndex)
-      return false;
-
-    // Repoint the copied name first. This also rewrites its surviving later free to the shared handle.
+    // Do not change any use until every reachable path agrees on every release.
     copy.ReplaceAllUsesWith(source);
     copy.EraseFromParent();
+    foreach (var (release, isAliasDrop) in releases)
+      if (isAliasDrop)
+        release.EraseFromParent();
+    return true;
+  }
 
-    // Before sharing there were two independently owned blocks and therefore up to two frees.
-    // Afterwards there is one block: the earlier lifetime death drops only a name, and the later one
-    // owns the actual release. Keeping the later free also keeps the shared handle valid for either
-    // name's intervening borrows. When the later lifetime is never ended, the surviving block is one
-    // the function already leaked, so no release is left behind either.
-    (sourceFreeIndex < copyFreeIndex ? sourceFree : copyFree)?.EraseFromParent();
+  private static bool IsOwnedSource(IrValue source)
+    => source is IrArgument or IrNullPtr
+       || source is IrCall { Callee: IrFunction callee }
+       && (callee.Name == _DUP || StringAppendInPlace.IsFreshStringAllocation(callee.Name));
+
+  private static bool TryCollectUses(IrFunction function, IrValue value, Owner owner,
+      Dictionary<IrInstruction, (Owner Owner, bool IsRelease)> uses) {
+    foreach (var user in value.Users) {
+      if (!ReferenceEquals(user.Parent?.Parent, function))
+        return false;
+      var isRelease = IsCall(user, _FREE, out var argument) && ReferenceEquals(argument, value);
+      if (!isRelease && !(IsCall(user, _DUP, out argument) && ReferenceEquals(argument, value)))
+        return false;
+      uses[user] = (owner, isRelease);
+    }
     return true;
   }
 
   /// <summary>
-  /// Proves a local immutable ownership lifetime: only borrowed duplicates plus at most one final
-  /// free may observe the raw handle, and every borrow must precede that free in the same block.
-  /// A value with no release at all still has a provable lifetime - the function simply never ends
-  /// it, so <paramref name="free"/> stays null and the lifetime outlives every local one.
+  /// Forward finite-state ownership analysis. Keep the four possible live-owner sets separate
+  /// at joins: unioning them would lose the distinction between first and last releases.
   /// </summary>
-  private static bool TryLifetime(IrValue value, IrBasicBlock block, out IrCall? free) {
-    free = null;
-    var users = value.Users
-      .Distinct<IrInstruction>(ReferenceEqualityComparer.Instance)
-      .ToList();
-    IrCall? release = null;
-    foreach (var user in users) {
-      if (!ReferenceEquals(user.Parent, block))
-        return false;
-      if (IsCall(user, _DUP, out var duplicated) && ReferenceEquals(duplicated, value))
+  private static bool TryProveReleases(IrFunction function, IrCall copy, IrValue source,
+      Dictionary<IrInstruction, (Owner Owner, bool IsRelease)> uses,
+      out Dictionary<IrInstruction, bool> releases) {
+    releases = new(ReferenceEqualityComparer.Instance);
+    var remaining = new HashSet<IrInstruction>(uses.Keys, ReferenceEqualityComparer.Instance);
+    var visited = new HashSet<(IrBasicBlock Block, Owner Live)>();
+    var pending = new Queue<(IrBasicBlock Block, Owner Live)>();
+    pending.Enqueue((function.Entry!, source is IrInstruction ? Owner.None : Owner.Source));
+
+    while (pending.TryDequeue(out var state)) {
+      if (!visited.Add(state))
         continue;
-      if (IsCall(user, _FREE, out var released) && ReferenceEquals(released, value)) {
-        if (release is not null)
+      var (block, live) = state;
+      foreach (var instruction in block.Instructions) {
+        if (ReferenceEquals(instruction, source)) {
+          // A new dynamic source must not replace storage still named by either old owner.
+          if (live != Owner.None)
+            return false;
+          live = Owner.Source;
+        }
+
+        if (!uses.TryGetValue(instruction, out var use))
+          continue;
+        remaining.Remove(instruction);
+        if (!TryTransfer(instruction, copy, use, releases, ref live))
           return false;
-        release = (IrCall)user;
-        continue;
       }
-      return false;
+
+      foreach (var successor in block.Successors)
+        pending.Enqueue((successor, live));
     }
 
-    if (release is null)
+    // Unreachable raw uses have no proven ownership state and must not be rewritten.
+    return remaining.Count == 0;
+  }
+
+  private static bool TryTransfer(IrInstruction instruction, IrCall copy, (Owner Owner, bool IsRelease) use,
+      Dictionary<IrInstruction, bool> releases, ref Owner live) {
+    if ((live & use.Owner) == Owner.None)
+      return false; // borrow or release of a dead owner
+
+    if (ReferenceEquals(instruction, copy)) {
+      if ((live & Owner.Copy) != Owner.None)
+        return false; // the previous dynamic copy is still live on a backedge
+      live |= Owner.Copy;
+      return true;
+    }
+
+    if (!use.IsRelease)
       return true;
 
-    var freeIndex = IndexIn(block, release);
-    if (freeIndex < 0 || users.Any(user => !ReferenceEquals(user, release) && IndexIn(block, user) >= freeIndex))
-      return false;
+    var isAliasDrop = live == Owner.Both;
+    if (releases.TryGetValue(instruction, out var previous) && previous != isAliasDrop)
+      return false; // a static free cannot be both an alias drop and a real release
 
-    free = release;
+    releases[instruction] = isAliasDrop;
+    live &= ~use.Owner;
     return true;
   }
 
@@ -121,12 +165,5 @@ public static class StringCopyOnWriteElision {
       return false;
     argument = call.GetOperand(1);
     return true;
-  }
-
-  private static int IndexIn(IrBasicBlock block, IrInstruction instruction) {
-    for (var i = 0; i < block.Instructions.Count; ++i)
-      if (ReferenceEquals(block.Instructions[i], instruction))
-        return i;
-    return -1;
   }
 }

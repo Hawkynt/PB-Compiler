@@ -1,5 +1,7 @@
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Analysis;
+using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -14,16 +16,88 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class HostedPipelineParityTests {
 
-  private static IrModule Compile(string source, IrBackendTarget target) {
+  private static IrModule Compile(string source, IrBackendTarget target, bool optimize = true, bool parallelLoops = false) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = target,
-      Optimize = true,
+      Optimize = optimize,
+      RecoverIntegerArithmetic = optimize,
+      PrepareParallelLoops = parallelLoops,
       PortableRuntimeHeapBytes = target is IrBackendTarget.X86_32 or IrBackendTarget.X64 ? 1 << 16 : null,
     }, out var declined);
     Assert.That(compiled, Is.Not.Null, declined);
     return compiled!.Module;
+  }
+
+  [TestCase(IrBackendTarget.C, false)]
+  [TestCase(IrBackendTarget.C, true)]
+  [TestCase(IrBackendTarget.Llvm, false)]
+  [TestCase(IrBackendTarget.Llvm, true)]
+  public void Compile_GivenLongPrefixScan_ThenVersionsOnlyWithIntegerRecovery(
+      IrBackendTarget target, bool optimize) {
+    const string source = """
+      DIM i&, a&(0 TO 1025), t&(0 TO 1025)
+      t&(0) = 7
+      FOR i& = 1 TO 1025
+        t&(i&) = t&(i& - 1) + a&(i&)
+      NEXT
+      PRINT t&(1025)
+      """;
+    var sequential = Compile(source, target, optimize);
+    var parallel = Compile(source, target, optimize, parallelLoops: true);
+    Assert.That(Callees(sequential, "main"), Has.None.EqualTo("rt_parallel_scan"));
+    if (optimize)
+      Assert.That(Callees(parallel, "main"), Has.Some.EqualTo("rt_parallel_scan"),
+        () => DescribeScanInput(source, optimize) + "\nFinal IR:\n" + IrPrinter.Print(parallel));
+    else
+      Assert.That(Callees(parallel, "main"), Has.None.EqualTo("rt_parallel_scan"),
+        "without integer recovery, the source expression still contains FP arithmetic");
+    Assert.That(IrVerifier.Verify(parallel), Is.Empty);
+  }
+
+  [TestCase(IrBackendTarget.C, false)]
+  [TestCase(IrBackendTarget.C, true)]
+  [TestCase(IrBackendTarget.Llvm, false)]
+  [TestCase(IrBackendTarget.Llvm, true)]
+  public void Compile_GivenIntegerOnlyPrefixScan_ThenHostedOptInVersionsTheForLoop(
+      IrBackendTarget target, bool optimize) {
+    // QUAD subtraction remains integral even without recovery; XOR never
+    // promotes the LONG values to floating point.
+    const string source = """
+      DIM i&&, a&(0 TO 1025), t&(0 TO 1025)
+      t&(0) = 7
+      FOR i&& = 1 TO 1025
+        t&(i&&) = t&(i&& - 1) XOR a&(i&&)
+      NEXT
+      PRINT t&(1025)
+      """;
+    var sequential = Compile(source, target, optimize);
+    var parallel = Compile(source, target, optimize, parallelLoops: true);
+    Assert.That(Callees(sequential, "main"), Has.None.EqualTo("rt_parallel_scan"));
+    Assert.That(Callees(parallel, "main"), Has.Some.EqualTo("rt_parallel_scan"),
+      () => DescribeScanInput(source, optimize) + "\nFinal IR:\n" + IrPrinter.Print(parallel));
+    Assert.That(IrVerifier.Verify(parallel), Is.Empty);
+  }
+
+  private static string DescribeScanInput(string source, bool optimize) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36),
+      "T.BAS", Dialect.Pb36), Dialect.Pb36);
+    var module = IrLowering.TryLowerModule(model, flatArrayDescriptors: true, out var declined);
+    if (module is null)
+      return declined ?? "Lowering declined";
+    var function = module.FindFunction("main")!;
+    if (optimize)
+      IntegerRecovery.Run(function);
+    Mem2Reg.Run(function);
+    InstCombine.RunForFaithfulSelection(function);
+    Dce.Run(function);
+    SimplifyCfg.Run(function);
+    var facts = function.Blocks.Select(block => IrLoopDependenceAnalysis.Analyze(function, block))
+      .OfType<IrLoopDependenceInfo>()
+      .Select(info => $"{info.Header.Label}: trips={info.Trips}, complete={info.IsComplete}, "
+        + $"accesses={info.Accesses.Count}, dependences={info.Dependences.Count}");
+    return "Prepared IR:\n" + IrPrinter.Print(function) + "\nDependences:\n" + string.Join("\n", facts);
   }
 
   private static IEnumerable<string> Callees(IrModule module, string function)
