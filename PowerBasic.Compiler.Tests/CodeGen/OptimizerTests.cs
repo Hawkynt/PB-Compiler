@@ -1141,11 +1141,15 @@ public sealed class OptimizerTests {
       "the range-known LONG compare should be one word compare, the unknown one two");
   }
 
-  // CMP r/m16, r16 (39) or CMP r16, r/m16 (3B) with register or memory operands, or CMP r/m16, imm (83/81 /7)
+  // CMP r/m16, r16 (39) or CMP r16, r/m16 (3B) with register or memory operands, or CMP r/m16, imm (83/81 /7).
+  // The immediate of MOV r16, imm16 (B8-BF) is skipped: it holds data addresses, whose bytes move whenever
+  // the runtime's data does and can spell 39 or 3B.
   private static int CountRegisterCompares(ReadOnlySpan<byte> code) {
     var count = 0;
     for (var i = 0; i + 1 < code.Length; ++i)
-      if (code[i] is 0x39 or 0x3B || (code[i] is 0x83 or 0x81 && ((code[i + 1] >> 3) & 7) == 7))
+      if (code[i] is >= 0xB8 and <= 0xBF)
+        i += 2;
+      else if (code[i] is 0x39 or 0x3B || (code[i] is 0x83 or 0x81 && ((code[i + 1] >> 3) & 7) == 7))
         ++count;
     return count;
   }

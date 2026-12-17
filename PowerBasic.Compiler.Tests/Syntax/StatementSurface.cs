@@ -37,6 +37,7 @@ internal static class StatementSurface {
   /// tokenizing a line, and the compilers that followed answer it "Invalid character", the
   /// expansion having lived in the editor rather than in BC.
   /// </param>
+  /// <param name="ExcludeQBasic">The compiled Microsoft lineage supports this form, but QBasic does not.</param>
   /// <param name="OwnExtension">
   /// This compiler's own directive rather than any vintage dialect's, so no oracle is asked about
   /// it. <c>$COMPAT</c> is the case: the decompiler writes it so a cross-family program recompiles
@@ -51,7 +52,8 @@ internal static class StatementSurface {
     Dialect? MinMicrosoft = Dialect.Basica,
     string Preamble = "",
     bool OwnExtension = false,
-    Dialect? MaxMicrosoft = null);
+    Dialect? MaxMicrosoft = null,
+    bool ExcludeQBasic = false);
 
   /// <summary>A form only Turbo Basic / PowerBASIC ever had.</summary>
   private static readonly Dialect? _noMicrosoft = null;
@@ -151,6 +153,8 @@ internal static class StatementSurface {
     new("meta.cpu.80586.sse2", "$CPU 80586 SSE2", Dialect.Pb36, _noMicrosoft),
     new("meta.cpu.80586.avx2", "$CPU 80586 AVX2", Dialect.Pb36, _noMicrosoft),
     new("meta.cpu.80586.avx512", "$CPU 80586 AVX512", Dialect.Pb36, _noMicrosoft),
+    new("event.poll.on", "EVENT ON", _noBorland, Dialect.Pds70),
+    new("event.poll.off", "EVENT OFF", _noBorland, Dialect.Pds70),
     new("meta.error.bounds.on", "$ERROR BOUNDS ON", MinMicrosoft: _noMicrosoft),
     new("meta.error.bounds.off", "$ERROR BOUNDS OFF", MinMicrosoft: _noMicrosoft),
     new("meta.error.numeric.on", "$ERROR NUMERIC ON", MinMicrosoft: _noMicrosoft),
@@ -438,6 +442,10 @@ internal static class StatementSurface {
     new("com.on", "COM(1) ON"),
     new("pen.on", "PEN ON"),
     new("strig.on", "STRIG(0) ON"),
+    // Microsoft KB Q33488: introduced in QB 4.00b; original QBasic help excludes UEVENT.
+    // The precise Borland version floor remains unverified.
+    new("uevent.on", "ON UEVENT GOSUB Handler\nUEVENT ON\nGOTO Past\nHandler:\nRETURN\nPast:",
+      MinMicrosoft: Dialect.Qb40, ExcludeQBasic: true),
     new("reg", "REG 1, 0", Dialect.Pb30, _noMicrosoft),
     // PB 3.5 additions: DOS-handle I/O and truncation
     new("stdout", "STDOUT \"text\"", Dialect.Pb35, _noMicrosoft),
@@ -706,6 +714,7 @@ internal static class StatementSurface {
     "com.on",
     "pen.on",
     "strig.on",
+    "uevent.on",
     "sub.call",
     "sub.call.bare",
     "function.call",
@@ -799,6 +808,8 @@ internal static class StatementSurface {
   ];
 
   private static readonly string[] _pairPds71 = [
+    "event.poll.on",
+    "event.poll.off",
     "shared.global.qb",
     "pcopy",
     "view.print.range",
@@ -885,6 +896,11 @@ internal static class StatementSurface {
     if (!dialect.IsGwBasica())
       return source;
 
+    // The UEVENT probe has real branch targets. Numbering named-label lines would
+    // test the interpreter's label restriction instead of the event syntax.
+    if (form.Id == "uevent.on")
+      return NumberPhysicalLines("ON UEVENT GOSUB 40\nUEVENT ON\nGOTO 50\nRETURN\nEND\n");
+
     return NumberPhysicalLines(source);
   }
 
@@ -914,6 +930,8 @@ internal static class StatementSurface {
   /// <summary>Whether <paramref name="dialect"/> should accept <paramref name="form"/> at all.</summary>
   internal static bool ShouldAccept(Form form, Dialect dialect) {
     var microsoft = dialect.Family() == DialectFamily.Microsoft;
+    if (form.ExcludeQBasic && dialect == Dialect.Qbasic)
+      return false;
     var min = microsoft ? form.MinMicrosoft : form.MinBorland;
     if (min is not { } floor || dialect < floor)
       return false;

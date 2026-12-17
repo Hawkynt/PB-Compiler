@@ -3868,6 +3868,7 @@ public sealed partial class InstructionSelector {
     "rt_onerr_arm", "rt_onerr_disarm", "rt_onerr_resume_next",
     "rt_err_clear", "rt_resume_mark", "rt_resume_same", "rt_resume_next",
     "rt_efar_arm", "rt_efar_go",
+    "rt_event_unwind_arm", "rt_event_unwind_go",
   };
 
   /// <summary>A word store into a named runtime cell.</summary>
@@ -3918,6 +3919,25 @@ public sealed partial class InstructionSelector {
         this.LoadCell(Reg.BP, "rt_efar_bp");
         this._current.Instructions.Add(new MInstr(MOpcode.JmpIndirect,
           [new MOperand.DataCell("rt_efar_tgt", 0, MRegSize.Word)],
+          new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
+            ReadsMemory: true, WritesMemory: false)));
+        return true;
+
+      // Event unwinding must not disturb an independently armed EXIT FAR.
+      // Capture the original dispatcher activation, not any recursive poll-only activation.
+      case "rt_event_unwind_arm":
+        this.StoreCell("rt_event_unwind_sp", new MOperand.Register(MReg.Physical_(Reg.SP)));
+        this.StoreCell("rt_event_unwind_bp", new MOperand.Register(MReg.Physical_(Reg.BP)));
+        return true;
+
+      case "rt_event_unwind_go":
+        if (call.Args.FirstOrDefault() is not IrBlockAddress eventTarget)
+          return this.Decline("event RETURN: the unwind target is not a block address");
+        this.StoreCell("rt_event_unwind_tgt", new MOperand.BlockOffset(eventTarget.Block.Label));
+        this.LoadCell(Reg.SP, "rt_event_unwind_sp");
+        this.LoadCell(Reg.BP, "rt_event_unwind_bp");
+        this._current.Instructions.Add(new MInstr(MOpcode.JmpIndirect,
+          [new MOperand.DataCell("rt_event_unwind_tgt", 0, MRegSize.Word)],
           new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
             ReadsMemory: true, WritesMemory: false)));
         return true;
@@ -5845,6 +5865,8 @@ public sealed partial class InstructionSelector {
        // owns outright, kept apart from the direct emitter's packed block, and only ever live when
        // every user of the array routed (CodeGenerator.SharedDynArrayUsersRouteTogether)
        || global.Name.StartsWith(".dyn.", System.StringComparison.Ordinal)
+       // Module event registrations have compiler-owned zero-initialized data cells.
+       || IsEventStateGlobal(global)
        // O0287's DS staging buffer. A frame object is SS-relative and the raw print ABI names a
        // DS offset, so the pass copies through one compiler-owned block of bytes; it holds no value
        // across the copy, so a single module-wide cell is all it needs.
@@ -5853,6 +5875,13 @@ public sealed partial class InstructionSelector {
        // it - see CodeGenerator.ResolveDataCell. Only a global that CARRIES bytes qualifies: the name
        // is the resolver's key and a ".str" with nothing behind it has no pool entry to point at.
        || (global.Name.StartsWith(".str", System.StringComparison.Ordinal) && global.Bytes is not null);
+
+  /// <summary>Event state allocated by the DOS data emitter; both ends use the same contract.</summary>
+  internal static bool IsEventStateGlobal(IrGlobalVariable global)
+    => global.Name.StartsWith(".event.", StringComparison.Ordinal)
+       && global.IsZeroInitialized && !global.HasConstantInitializer
+       && global.Count > 0 && global.ValueType is var type
+       && (type == IrType.I32 || type == IrType.F64);
 
   /// <summary>The same cell shifted by <paramref name="delta"/> bytes - the high word of a 32-bit access.</summary>
   private static MOperand Shifted(MOperand cell, int delta) => cell switch {

@@ -20,7 +20,7 @@ public sealed partial class Parser {
     "ON", "RESUME", "ERROR", "TRY", "END", "STOP", "SYSTEM",
     "PRINT", "LPRINT", "INPUT", "LINE", "OPEN", "CLOSE", "GET", "PUT", "SEEK", "FIELD", "LSET", "RSET",
     "DATA", "READ", "RESTORE", "INCR", "DECR", "SWAP", "PSET", "PRESET", "CIRCLE",
-    "KEY", "TIMER", "COM", "PEN", "STRIG", "PLAY", "VIEW", "PALETTE",
+    "KEY", "TIMER", "COM", "PEN", "STRIG", "PLAY", "UEVENT", "VIEW", "PALETTE",
     "NEXT", "LOOP", "WEND", "CASE", "ELSE", "ELSEIF",
     "BEEP", "CLS", "SCREEN", "COLOR", "LOCATE", "WINDOW", "PAINT", "SOUND", "RANDOMIZE",
     "SLEEP", "DELAY", "SHELL", "KILL", "NAME", "CHDIR", "MKDIR", "RMDIR", "ENVIRON", "WIDTH",
@@ -360,6 +360,11 @@ public sealed partial class Parser {
       case "TYPE": return this.ParseTypeDecl(isUnion: false);
       case "UNION": return this.ParseTypeDecl(isUnion: true);
       case "ENUM": return this.ParseEnum();
+      case "EVENT" when this._dialect is Dialect.Pds70 or Dialect.Pds71
+          && (this.IsKeyword(1, "ON") || this.IsKeyword(1, "OFF")): {
+        var directive = this.Advance();
+        return new MetaStmt(directive.Position, "EVENT", [this.Advance()]);
+      }
       case "EVENT": return this.ParseEventDecl();
       case "USING": return this.ParseUsing();
       case "WITH": return this.ParseWith();
@@ -466,7 +471,7 @@ public sealed partial class Parser {
       case "PSET": return this.ParsePset(isPreset: false);
       case "PRESET": return this.ParsePset(isPreset: true);
       case "CIRCLE": return this.ParseCircle();
-      case "KEY" or "TIMER" or "COM" or "PEN" or "STRIG" or "PLAY": return this.ParseEventOrCommand(keyword);
+      case "KEY" or "TIMER" or "COM" or "PEN" or "STRIG" or "PLAY" or "UEVENT": return this.ParseEventOrCommand(keyword);
       case "SHIFT" or "ROTATE": return this.ParseShiftRotate(keyword);
       case "STDOUT": return this.ParseStdOut();
       case "STDIN": return this.ParseStdIn();
@@ -569,6 +574,9 @@ public sealed partial class Parser {
         return;
       case "ERROR":
         RequirePair(command, arguments, ["BOUNDS", "NUMERIC", "OVERFLOW", "STACK", "ALL"], ["ON", "OFF"]);
+        return;
+      case "EVENT":
+        RequireOneOf(command, arguments, "ON", "OFF");
         return;
       case "OPTIMIZE":
         if (arguments is [{ Kind: TokenKind.Identifier } optimize]

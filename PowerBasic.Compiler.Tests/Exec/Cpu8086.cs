@@ -88,8 +88,14 @@ public sealed partial class Cpu8086 {
   private bool _cf, _zf, _sf, _of, _pf, _af, _df;
   private bool _halted;
 
-  /// <summary>The BIOS tick counter INT 1Ah answers with, advanced one tick per read.</summary>
+  /// <summary>The BIOS tick counter INT 1Ah answers with, advanced by a configurable step per read.</summary>
   private uint _ticks;
+  private uint _clockTicksPerRead = 1;
+  private const uint _TICKS_PER_DAY = 0x1800B0;
+  private readonly Queue<ushort> _keys = new();
+  private readonly Dictionary<ushort, Queue<byte>> _serialStatus = new();
+  private readonly Queue<byte> _penStatus = new();
+  private readonly Queue<byte> _joystickStatus = new();
 
   private const int _AX = 0, _CX = 1, _DX = 2, _BX = 3, _SP = 4, _BP = 5, _SI = 6, _DI = 7;
 
@@ -211,8 +217,20 @@ public sealed partial class Cpu8086 {
   /// </para>
   /// </summary>
   public static Cpu8086 Run(byte[] exe, IReadOnlyDictionary<string, byte[]> disk,
-      out Cpu8086Exception? fault, int maxSteps = 20_000_000, bool exactFloatingPoint = false) {
-    var cpu = new Cpu8086(exactFloatingPoint);
+      out Cpu8086Exception? fault, int maxSteps = 20_000_000, bool exactFloatingPoint = false,
+      IEnumerable<ushort>? keys = null, IReadOnlyDictionary<ushort, byte[]>? serialStatus = null,
+      IEnumerable<byte>? penStatus = null, IEnumerable<byte>? joystickStatus = null, uint clockTicksPerRead = 1) {
+    var cpu = new Cpu8086(exactFloatingPoint) { _clockTicksPerRead = clockTicksPerRead };
+    if (keys is not null)
+      foreach (var key in keys)
+        cpu._keys.Enqueue(key);
+    if (serialStatus is not null)
+      foreach (var (port, status) in serialStatus)
+        cpu._serialStatus[port] = new Queue<byte>(status);
+    foreach (var status in penStatus ?? [])
+      cpu._penStatus.Enqueue(status);
+    foreach (var status in joystickStatus ?? [])
+      cpu._joystickStatus.Enqueue(status);
     foreach (var (name, bytes) in disk)
       cpu._byName[name] = new MemoryFile { Name = name, Bytes = [.. bytes] };
     cpu.Load(exe);
@@ -2019,23 +2037,39 @@ public sealed partial class Cpu8086 {
       case 0x67: this.Ems(); return;
       case 0x10: ++this.VideoBiosCalls; this.Bios10(); return;
       case 0x20: this._halted = true; return;
-      // The BIOS tick counter. It ADVANCES by one tick per read rather than standing at zero, which
+      // The BIOS tick counter. It ADVANCES by the configured step per read rather than standing at zero, which
       // is what makes TIMER observable here at all: a clock that never moves cannot be told apart
       // from a routine that answers a constant, so a back end that dropped the read entirely would
       // have passed. It also gives the runtime's busy-waits (rt_delay, rt_sound) a counter that
       // eventually reaches their budget instead of spinning forever.
-      case 0x1A:
-        ++this._ticks;
+      case 0x1A: {
+        var advanced = (ulong)this._ticks + this._clockTicksPerRead;
+        this._ticks = (uint)(advanced % _TICKS_PER_DAY);
         this._r[_CX] = (ushort)(this._ticks >> 16);
         this._r[_DX] = (ushort)this._ticks;
-        this.SetReg8(0, 0);                                    // AL = 0: midnight has not passed
+        this.SetReg8(0, (byte)(advanced >= _TICKS_PER_DAY ? 1 : 0));
         return;
-      // The KEYBOARD, with nothing in it. INKEY$ asks AH=01 whether a key is waiting and reads it with
-      // AH=00 when one is; answering "empty" is the only honest thing a non-interactive run can say,
-      // and it is what makes INKEY$ observable rather than a hang. The zero flag is the answer.
+      }
+      // Serial status reads do not consume receive data. Tests specify the observed status sequence.
+      case 0x14 when this.Reg8(4) == 3:
+        var status = this._serialStatus.TryGetValue(this._r[_DX], out var samples) && samples.TryDequeue(out var sample)
+          ? sample : (byte)0;
+        this._r[_AX] = (ushort)(status << 8);
+        return;
+      case 0x15 when this.Reg8(4) == 0x84 && this._r[_DX] == 0:
+        this._cf = false;
+        this.SetReg8(0, this._joystickStatus.TryDequeue(out var switches) ? switches : (byte)0xF0);
+        return;
+      // BIOS keyboard buffer: a test can provide scan/character words; a peek does not consume.
       case 0x16:
         if (this.Reg8(4) is 0x01 or 0x11) {
-          this._zf = true;                                     // no keystroke available
+          this._zf = !this._keys.TryPeek(out var peek);
+          if (!this._zf)
+            this._r[_AX] = peek;
+          return;
+        }
+        if (this.Reg8(4) is 0x00 or 0x10 && this._keys.TryDequeue(out var key)) {
+          this._r[_AX] = key;
           return;
         }
         throw new Cpu8086Exception(
@@ -2474,6 +2508,9 @@ public sealed partial class Cpu8086 {
 
   private void Bios10() {
     switch (this.Reg8(4)) {
+      case 0x04:
+        this.SetReg8(4, this._penStatus.TryDequeue(out var pen) ? pen : (byte)0);
+        return;
       // set video mode. A real BIOS CLEARS the frame buffer on a mode set, and a test that read a
       // stale pixel or a stale character from a previous statement would pass or fail for the wrong
       // reason; the mode itself is remembered for AH=0Fh.

@@ -33,6 +33,48 @@ public sealed partial class DosRuntime {
   public Label UseFmt { get; private set; } = null!;
   public Label ReadData { get; private set; } = null!;
 
+  private static void EmitEventKeyProcedures(Assembler asm, bool enhanced) {
+    // Only inspect the BIOS queue head; leave unmatched keys for ordinary input.
+    asm.MarkLabel(enhanced ? "rt_event_key_peek_enhanced" : "rt_event_key_peek");
+    var none = asm.DefineLabel();
+    asm.Mov(Reg.AH, (Imm)(enhanced ? 0x11 : 1));
+    asm.Int(0x16);
+    asm.Jz(none);
+    int[] scanCodes = [0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42,
+      0x43, 0x44, 0x48, 0x4B, 0x4D, 0x50, 0x85, 0x86];
+    for (var i = 0; i < (enhanced ? scanCodes.Length : 14); ++i) {
+      var next = asm.DefineLabel();
+      asm.Cmp(Reg.AX, scanCodes[i] << 8);
+      if (enhanced && (i < 10 || i >= 14)) {
+        // BIOS translates modified function keys to distinct scan/character words.
+        var match = asm.DefineLabel();
+        asm.Je(match);
+        var shifted = i < 10 ? 0x54 + i : 0x87 + i - 14;
+        var controlled = i < 10 ? 0x5E + i : 0x89 + i - 14;
+        var alternate = i < 10 ? 0x68 + i : 0x8B + i - 14;
+        asm.Cmp(Reg.AX, shifted << 8);
+        asm.Je(match);
+        asm.Cmp(Reg.AX, controlled << 8);
+        asm.Je(match);
+        asm.Cmp(Reg.AX, alternate << 8);
+        asm.Jne(next);
+        asm.MarkLabel(match);
+      } else
+        asm.Jne(next);
+      asm.Mov(Reg.AX, i + 1);
+      asm.Ret();
+      asm.MarkLabel(next);
+    }
+    asm.MarkLabel(none);
+    asm.Xor(Reg.AX, Reg.AX);
+    asm.Ret();
+
+    asm.MarkLabel(enhanced ? "rt_event_key_take_enhanced" : "rt_event_key_take");
+    asm.Mov(Reg.AH, (Imm)(enhanced ? 0x10 : 0));
+    asm.Int(0x16);
+    asm.Ret();
+  }
+
   private void EmitCls(Assembler asm) {
     this.Cls = asm.MarkLabel("rt_cls");
     asm.Push(Reg.AX);
@@ -206,6 +248,71 @@ public sealed partial class DosRuntime {
       asm.Pop(Reg.CX);
       asm.Ret();
     }
+
+    EmitEventKeyProcedures(asm, enhanced: false);
+    EmitEventKeyProcedures(asm, enhanced: true);
+
+    // The status service leaves the byte in the receive buffer; timeout is not a ready event.
+    asm.MarkLabel("rt_event_com_ready");
+    {
+      var none = asm.DefineLabel();
+      asm.Mov(Reg.DX, Reg.AX);
+      asm.Dec(Reg.DX);                       // BASIC ports are one-based; BIOS ports are zero-based
+      asm.Mov(Reg.AX, 0x0300);
+      asm.Int(0x14);
+      asm.And(Reg.AX, 0x8100);
+      asm.Cmp(Reg.AX, 0x0100);
+      asm.Jne(none);
+      asm.Mov(Reg.AX, 1);
+      asm.Ret();
+      asm.MarkLabel(none);
+      asm.Xor(Reg.AX, Reg.AX);
+      asm.Ret();
+    }
+
+    asm.MarkLabel("rt_event_pen_ready");
+    {
+      var none = asm.DefineLabel();
+      asm.Mov(Reg.AX, 0x0400);
+      asm.Int(0x10);
+      asm.Cmp(Reg.AH, (Imm)1);
+      asm.Jne(none);
+      asm.Mov(Reg.AX, 1);
+      asm.Ret();
+      asm.MarkLabel(none);
+      asm.Xor(Reg.AX, Reg.AX);
+      asm.Ret();
+    }
+
+    // One BIOS sample returns all four active-low switches. Return active-high masks.
+    asm.MarkLabel("rt_event_strig_mask");
+    {
+      var none = asm.DefineLabel();
+      asm.Mov(Reg.AX, 0x8400);
+      asm.Xor(Reg.DX, Reg.DX);
+      asm.Int(0x15);
+      asm.Jc(none);
+      asm.And(Reg.AX, 0x00F0);
+      asm.Xor(Reg.AX, (Imm)0x00F0);
+      asm.Ret();
+      asm.MarkLabel(none);
+      asm.Xor(Reg.AX, Reg.AX);
+      asm.Ret();
+    }
+
+    // The signaler may run with a foreign DS. The word lives in CS, and XCHG consumes it
+    // atomically with respect to a signal arriving from an interrupt.
+    var userEvent = asm.DefineLabel();
+    asm.MarkLabel("SetUevent");
+    asm.MarkLabel("rt_event_uevent_signal");
+    asm.Mov(Mem.Word(userEvent).Cs(), (Imm)1);
+    asm.Ret();
+    asm.MarkLabel("rt_event_uevent_take");
+    asm.Xor(Reg.AX, Reg.AX);
+    asm.Xchg(Reg.AX, Mem.Word(userEvent).Cs());
+    asm.Ret();
+    asm.MarkLabel(userEvent);
+    asm.Dw(0);
 
     this.Rnd = asm.MarkLabel("rt_rnd");
     {
