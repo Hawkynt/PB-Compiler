@@ -1,7 +1,7 @@
 ' O0256: signed per-lane selection, equality, zero arms, tail and final counter.
 $OPTIMIZE SPEED
 OPEN "RESULT.TXT" FOR OUTPUT AS #1
-DIM a%(0 TO 12), b%(0 TO 12), c%(0 TO 12), i%
+DIM a%(0 TO 12), b%(0 TO 12), c%(0 TO 12)
 FOR i% = 0 TO 12
   a%(i%) = i% * 37 - 185
   b%(i%) = i% * 73 - 365

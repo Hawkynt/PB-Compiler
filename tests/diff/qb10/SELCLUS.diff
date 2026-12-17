@@ -1,2 +1,6 @@
-# O0098: same program as tests/diff/SELCLUS.BAS, line-numbered for this dialect.
+# O0098: the INTEGER half of tests/diff/SELCLUS.BAS, line-numbered for this dialect.
+# QuickBASIC before 4.0 has no LONG: QB 2.0 and 3.0 build nothing from the LONG
+# selector half (QB 3.0 answers x& and every n& CASE with "Missing =" / "Illegal
+# syntax", CI run 49983600593), and genuine BASCOM 1.0 printed 36 extra arm lines
+# for it, so that half runs only from QB 4.0 on.
 modes: off speed
