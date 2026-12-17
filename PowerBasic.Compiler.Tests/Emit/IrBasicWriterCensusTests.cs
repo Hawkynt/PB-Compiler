@@ -327,6 +327,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/O0111.BAS",
     "pb36/O0107.BAS",
     "pb36/O0020.BAS",   // finite computation-loop oracle fixture also renders and re-binds
+    "pb36/O0073.BAS",   // shared idiom oracle fixture renders and re-binds under pb35
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
     "pb36/REG386.BAS",   // O0058 fixture rebinds under pb35 (smoke run 4079)

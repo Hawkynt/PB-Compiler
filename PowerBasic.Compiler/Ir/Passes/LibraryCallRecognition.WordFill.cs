@@ -30,7 +30,7 @@ public static partial class LibraryCallRecognition {
       return false;
     var final = initial.Value + loop.Trips;
     if (IrConstFold.Wrap(final, initial.Type) != final
-        || !HasSingleIterationControlFlow(loop)
+        || !loop.HasSingleIterationControlFlow()
         || loop.Region.Any(function.AddressTakenBlocks().Contains)
         || IrDominators.Build(function) is not { } dominators)
       return false;

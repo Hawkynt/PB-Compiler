@@ -252,10 +252,11 @@ public sealed class StaticDispatchOptimizationTests {
     });
   }
 
-  [Test]
-  public void SortedConstantSearch_GivenPromotedResultPhi_ThenDecisionTreePreservesStoredResultAndFailure() {
+  [TestCase(false)]
+  [TestCase(true)]
+  public void SortedConstantSearch_GivenPromotedResultPhi_ThenDecisionTreePreservesStoredResultAndFailure(bool directHit) {
     var module = new IrModule("test");
-    var (fn, result) = BuildPhiSearch(module, "stored", [1, 3, 5, 7, 9, 11, 13, 15], -7);
+    var (fn, result) = BuildPhiSearch(module, "stored", [1, 3, 5, 7, 9, 11, 13, 15], -7, directHit);
 
     Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
     var incoming = result.Operands.Cast<IrConstantInt>().Select(value => value.Value).ToArray();
@@ -313,12 +314,82 @@ public sealed class StaticDispatchOptimizationTests {
   }
 
   [Test]
-  public void StaticSearch_GivenDuplicateKeys_ThenFirstMatchSemanticsPreventRewriting() {
+  public void StaticSearch_GivenDuplicateKeys_ThenDispatchKeepsFirstMatch() {
     var module = new IrModule("test");
     var fn = BuildSearch(module, "duplicates", [1, 4, 4, 7, 9, 12, 20, 30]);
 
-    Assert.That(StaticSearchRecognition.Run(module), Is.Zero);
-    Assert.That(HasCycle(fn), Is.True, "the declined linear search must retain its counted loop");
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var dispatch = fn.AllInstructions.OfType<IrSwitch>().Single();
+    Assert.Multiple(() => {
+      Assert.That(dispatch.Cases.Count, Is.EqualTo(7));
+      Assert.That(((IrConstantInt)((IrRet)dispatch.TargetFor(4).Terminator!).Value!).Value, Is.EqualTo(1));
+      Assert.That(((IrConstantInt)((IrRet)dispatch.TargetFor(7).Terminator!).Value!).Value, Is.EqualTo(3));
+      Assert.That(((IrConstantInt)((IrRet)dispatch.TargetFor(99).Terminator!).Value!).Value, Is.EqualTo(-1));
+      Assert.That(HasCycle(fn), Is.False);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void SortedConstantSearch_GivenRepeatedKey_ThenDecisionTreeReturnsTheEarliestIndex() {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "sorted-duplicates", [1, 3, 3, 5, 7, 9, 11, 13, 15]);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var hits = fn.Blocks
+      .Where(block => block.Label.StartsWith("bsearch.", StringComparison.Ordinal)
+        && !block.Label.StartsWith("bsearch.order.", StringComparison.Ordinal))
+      .Select(block => (IrCondBr)block.Terminator!)
+      .ToDictionary(
+        branch => ((IrConstantInt)((IrCmp)branch.Condition).Rhs).Value,
+        branch => ((IrConstantInt)((IrRet)branch.IfTrue.Terminator!).Value!).Value);
+    Assert.Multiple(() => {
+      Assert.That(hits, Has.Count.EqualTo(8), "a later copy of a key is unreachable and gets no node");
+      Assert.That(hits[3], Is.EqualTo(1));
+      Assert.That(hits[5], Is.EqualTo(3));
+      Assert.That(hits[15], Is.EqualTo(8));
+      Assert.That(HasCycle(fn), Is.False);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
+  }
+
+  [Test]
+  public void RuntimeSearch_GivenMutableWordStorageFromIndexOne_ThenTheLoopRemains() {
+    var module = new IrModule("test");
+    var fn = BuildSearch(module, "mutable-offset", IrType.I16, IrType.I16, new byte[16], start: 1,
+      mutableStorage: true);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.Zero, "ARRAY SCAN covers the complete array only");
+    Assert.That(HasCycle(fn), Is.True);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void RuntimeSearch_GivenMutableWordStorage_ThenArrayScanPreservesHitAndFailure(bool unsigned) {
+    var module = new IrModule("test");
+    var type = unsigned ? IrType.U16 : IrType.I16;
+    var fn = BuildSearch(module, "mutable", type, type, new byte[16], mutableStorage: true);
+
+    Assert.That(StaticSearchRecognition.Run(module), Is.EqualTo(1));
+    var calls = fn.AllInstructions.OfType<IrCall>().ToList();
+    var scan = calls.Single(call => call.Callee.Name == "rt_array_scan_num");
+    Assert.Multiple(() => {
+      Assert.That(calls.Select(call => call.Callee.Name), Does.Contain("rt_arr_desc"));
+      var match = fn.AllInstructions.OfType<IrStore>()
+        .Single(store => store.Pointer is IrGlobalVariable { Name: "rt_num_match" }).Value;
+      if (unsigned) {
+        Assert.That(match, Is.TypeOf<IrCast>());
+        Assert.That(((IrCast)match).Op, Is.EqualTo(IrCastOp.ZExt));
+        Assert.That(match.Type, Is.EqualTo(IrType.I32), "clear stale upper match bytes before unsigned FILD");
+      } else
+        Assert.That(match.Type, Is.EqualTo(IrType.I16));
+      Assert.That(fn.AllInstructions.OfType<IrLoad>(), Is.Empty);
+      Assert.That(fn.AllInstructions.OfType<IrBinary>().Any(binary => binary.Op == IrBinaryOp.Sub
+        && ReferenceEquals(binary.Lhs, scan) && binary.Rhs is IrConstantInt { Value: 1 }), Is.True);
+      Assert.That(fn.AllInstructions.OfType<IrRet>().Any(ret => ret.Value is IrConstantInt { Value: -1 }), Is.True);
+      Assert.That(HasCycle(fn), Is.False);
+      Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    });
   }
 
   [Test]
@@ -355,12 +426,12 @@ public sealed class StaticDispatchOptimizationTests {
 
   private static IrFunction BuildSearch(IrModule module, string name, IrType tableType, IrType keyType, byte[] keys,
       bool invertedEquality = false, int start = 0, int step = 1, int? limit = null, bool byteAddressed = false,
-      bool widenIndex = false, bool unsignedCondition = false) {
+      bool widenIndex = false, bool unsignedCondition = false, bool mutableStorage = false) {
     var count = keys.Length / (tableType.Bits / 8);
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", tableType) {
-      Bytes = keys,
+      Bytes = mutableStorage ? null : keys,
       Count = count,
-      IsZeroInitialized = false,
+      IsZeroInitialized = mutableStorage,
     });
     var key = new IrArgument(keyType, 0, "key");
     var fn = module.AddFunction(new IrFunction(name, IrType.I16, [key]));
@@ -398,7 +469,7 @@ public sealed class StaticDispatchOptimizationTests {
   }
 
   private static (IrFunction Function, IrPhi Result) BuildPhiSearch(IrModule module, string name, byte[] keys,
-      long failure) {
+      long failure, bool directHit) {
     var table = module.AddGlobal(new IrGlobalVariable($"{name}.keys", IrType.U8) {
       Bytes = keys,
       Count = keys.Length,
@@ -409,7 +480,7 @@ public sealed class StaticDispatchOptimizationTests {
     var pre = fn.AddBlock(new IrBasicBlock("pre"));
     var header = fn.AddBlock(new IrBasicBlock("header"));
     var body = fn.AddBlock(new IrBasicBlock("body"));
-    var found = fn.AddBlock(new IrBasicBlock("found"));
+    var found = directHit ? body : fn.AddBlock(new IrBasicBlock("found"));
     var latch = fn.AddBlock(new IrBasicBlock("latch"));
     var exit = fn.AddBlock(new IrBasicBlock("exit"));
 
@@ -420,8 +491,9 @@ public sealed class StaticDispatchOptimizationTests {
     var at = body.Append(new IrGep(table, counter, IrType.U8));
     var current = body.Append(new IrLoad(IrType.U8, at));
     var equal = body.Append(new IrCmp(IrCmpPred.Eq, current, key));
-    body.Append(new IrCondBr(equal, found, latch));
-    found.Append(new IrBr(exit));
+    body.Append(new IrCondBr(equal, directHit ? exit : found, latch));
+    if (!directHit)
+      found.Append(new IrBr(exit));
     var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
     latch.Append(new IrBr(header));
     counter.AddIncoming(new IrConstantInt(IrType.I16, 0), pre);

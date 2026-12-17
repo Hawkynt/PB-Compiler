@@ -24,13 +24,16 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// only the final one is being replaced here.
 /// </para>
 /// </summary>
-public static class RecurrenceClosedForm {
+public static partial class RecurrenceClosedForm {
 
   /// <summary>Rewrites what it can in <paramref name="fn"/>; returns how many recurrences closed.</summary>
-  public static int Run(IrFunction fn) => Run(fn, foldSeries: false);
+  public static int Run(IrFunction fn) => Run(fn, foldSeries: false, includeGeometric: true);
 
-  /// <summary>Also closes constant-trip arithmetic series when optimizing for speed (O0228).</summary>
-  public static int Run(IrFunction fn, bool foldSeries) {
+  /// <summary>
+  /// Also closes constant-trip arithmetic series when optimizing for speed (O0228); the wider
+  /// geometric catalog (O0073) is likewise meant only for the SPEED objective.
+  /// </summary>
+  public static int Run(IrFunction fn, bool foldSeries = false, bool includeGeometric = true) {
     ArgumentNullException.ThrowIfNull(fn);
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;                                  // control can arrive where the CFG does not say
@@ -38,11 +41,11 @@ public static class RecurrenceClosedForm {
     var closed = 0;
     foreach (var header in fn.Blocks.ToList())
       if (header.Parent is not null)
-        closed += CloseIn(fn, header, foldSeries);
+        closed += CloseIn(fn, header, foldSeries, includeGeometric);
     return closed;
   }
 
-  private static int CloseIn(IrFunction fn, IrBasicBlock header, bool foldSeries) {
+  private static int CloseIn(IrFunction fn, IrBasicBlock header, bool foldSeries, bool includeGeometric) {
     if (CountedLoop.Match(fn, header) is not { } loop || !loop.RunsItsFullCount(fn))
       return 0;
     var (_, preheader, latch, exit, region, _, _, trips) = loop;
@@ -54,15 +57,21 @@ public static class RecurrenceClosedForm {
         continue;                                // a float accumulator rounds every step; see the note above
       if (phi.IncomingFrom(preheader) is not { } start)
         continue;
-      if (phi.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add } increment)
+      if (phi.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add } increment) {
+        if (includeGeometric && TryCloseGeometric(fn, loop, phi, start))
+          ++closed;
         continue;
+      }
       var term = ReferenceEquals(increment.Lhs, phi) ? increment.Rhs
         : ReferenceEquals(increment.Rhs, phi) ? increment.Lhs : null;
       var isSeries = foldSeries && !ReferenceEquals(phi, loop.Counter)
         && ReferenceEquals(term, loop.Counter) && phi.Type.Equals(IrType.I16)
         && loop.Counter.Type.Equals(phi.Type);
-      if (!isSeries && (!ReferenceEquals(increment.Lhs, phi) || term is not IrConstantInt))
+      if (!isSeries && (!ReferenceEquals(increment.Lhs, phi) || term is not IrConstantInt)) {
+        if (includeGeometric && TryCloseGeometric(fn, loop, phi, start))
+          ++closed;
         continue;
+      }
 
       // the accumulator's only use inside the loop is its own increment - otherwise the running
       // total is observable and the final value is not the only thing being replaced

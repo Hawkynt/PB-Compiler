@@ -23,7 +23,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <c>rt_str_repeat</c> so the variable's owner is not consumed.
 /// </para>
 /// </summary>
-public static class StringCapacityHoisting {
+public static partial class StringCapacityHoisting {
 
   private const string _APPEND_LIT = "rt_str_append_lit";
   private const string _APPEND_VAR = "rt_str_append_var";
@@ -33,13 +33,19 @@ public static class StringCapacityHoisting {
   private const string _CONCAT = "rt_str_concat";
 
   /// <summary>Hoists qualifying counted builders; returns the number of loops rewritten.</summary>
-  public static int Run(IrModule module) {
+  public static int Run(IrModule module) => Run(module, includeCharacterFill: true);
+
+  public static int Run(IrModule module, bool includeCharacterFill) {
     ArgumentNullException.ThrowIfNull(module);
     var changed = 0;
     foreach (var function in module.Functions.ToList()) {
       if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
         continue;
       foreach (var header in function.Blocks.ToList()) {
+        if (includeCharacterFill && TryFillCharacters(module, header)) {
+          ++changed;
+          continue;
+        }
         if (Match(header) is not { } loop || !TryRewrite(module, loop))
           continue;
         ++changed;
@@ -50,7 +56,7 @@ public static class StringCapacityHoisting {
 
   private sealed record Loop(CountedLoop Counted, IrCall Append, IrPhi StringPhi);
 
-  private static Loop? Match(IrBasicBlock header) {
+  private static CountedLoop? MatchCounted(IrBasicBlock header) {
     if (header.Parent is not { } function
         || header.Terminator is not IrCondBr branch
         || CountedLoop.Match(function, header) is not { } counted
@@ -88,7 +94,14 @@ public static class StringCapacityHoisting {
           if (counted.Region.Contains(successor) && !ReferenceEquals(successor, header))
             return null;
 
-    var appends = body.SelectMany(b => b.Instructions).OfType<IrCall>()
+    return counted;
+  }
+
+  private static Loop? Match(IrBasicBlock header) {
+    if (MatchCounted(header) is not { } counted)
+      return null;
+
+    var appends = counted.Region.SelectMany(b => b.Instructions).OfType<IrCall>()
       .Where(c => c.Callee is IrFunction { Name: _APPEND_LIT or _APPEND_VAR })
       .ToList();
     if (appends.Count != 1)

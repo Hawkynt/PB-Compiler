@@ -5,10 +5,12 @@ namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
 /// O0334/O0335 — recognizes a counted linear search over a read-only constant integer table. A
-/// strictly sorted unique table becomes a balanced binary-search CFG; other unique sets use a verified
-/// data hash or an <see cref="IrSwitch"/>. Literal string comparison chains also use verified hashing.
+/// strictly sorted table becomes a balanced binary-search CFG; other fixed sets use a verified
+/// data hash or an <see cref="IrSwitch"/>. Repeated scalar keys keep their first match. Literal string
+/// comparison chains also use verified hashing. O0073 — a first-match search over mutable word storage
+/// becomes one runtime ARRAY SCAN.
 /// </summary>
-public static class StaticSearchRecognition {
+public static partial class StaticSearchRecognition {
 
   private const int _MIN_BINARY_KEYS = 8;
   private const int _MIN_STATIC_KEYS = 4;
@@ -21,9 +23,12 @@ public static class StaticSearchRecognition {
     IrType OffsetType, IrCallConvention Convention);
   private sealed record StringViewComparison(IrCall Table, IrFunction Callee, IrConstantInt Size,
     IrValue[] KeyView, IrCallConvention Convention);
+  /// <summary>O0073 mutable word storage, scanned at run time from index zero.</summary>
+  private sealed record RuntimeScan(IrValue Storage, IrType Element, int Count);
   /// <summary><paramref name="Table"/> is the scalar key table; compound searches compare through a call.</summary>
   private sealed record Search(IrValue Key, IrGlobalVariable? Table, long[] Keys, int[] Indices, bool Unsigned,
-    SearchResult Result, RecordComparison? Record = null, StringViewComparison? View = null) {
+    SearchResult Result, RecordComparison? Record = null, StringViewComparison? View = null,
+    RuntimeScan? Runtime = null) {
     public bool IsCompound => this.Record is not null || this.View is not null;
   }
 
@@ -48,6 +53,11 @@ public static class StaticSearchRecognition {
         if (header.Parent is null || CountedLoop.Match(function, header, allowNonnegativeUnsigned: true) is not { } loop
             || !TryMatch(function, loop, out var search))
           continue;
+        if (search.Runtime is not null) {
+          RewriteRuntimeScan(module, function, loop, search);
+          ++rewritten;
+          continue;
+        }
         var ordered = search.IsCompound || StrictlySorted(search.Keys);
         var form = cost?.ChooseStaticSearch(search.Keys, search.Indices.Length, ordered, search.IsCompound)
           ?? (ordered && search.Indices.Length >= _MIN_BINARY_KEYS ? IrStaticSearchForm.Binary : IrStaticSearchForm.Switch);
@@ -83,7 +93,8 @@ public static class StaticSearchRecognition {
         || !loop.TryConstantProgression(out var start, out var step)
         || loop.Counter.IncomingFrom(loop.Latch) is not IrBinary next
         || loop.Counter.Type.Bits is not (8 or 16 or 32 or 64)
-        || !HasSingleEntry(loop) || loop.Region.Overlaps(function.AddressTakenBlocks()))
+        || !HasSingleEntry(loop) || loop.Region.Overlaps(function.AddressTakenBlocks())
+        || loop.Region.Any(block => block.IsSourceEmptyLoopHeader))
       return false;
 
     foreach (var block in loop.Region) {
@@ -91,20 +102,26 @@ public static class StaticSearchRecognition {
           || branch.Condition is not IrCmp { Pred: IrCmpPred.Eq or IrCmpPred.Ne } comparison)
         continue;
       var equalMeansFound = comparison.Pred == IrCmpPred.Eq;
-      var found = equalMeansFound ? branch.IfTrue : branch.IfFalse;
       var miss = equalMeansFound ? branch.IfFalse : branch.IfTrue;
-      if ((!TryResultShape(function, loop, found, out var result)
-          && !TryPreservedResult(loop, found, out result)) || !HasSearchPaths(loop, block, found, miss, result.HitRegion))
+      // Branch-only bridges on the hit edge are source-level CFG debris (GOTO, empty THEN blocks).
+      // Following them may reach the exit directly: the comparison or its last bridge feeds the result.
+      var bridges = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
+      if (!loop.TryFollowEmpty(block, equalMeansFound ? branch.IfTrue : branch.IfFalse, bridges,
+            out var found, out var hitPredecessor)
+          || (!TryResultShape(function, loop, found, hitPredecessor, bridges, out var result)
+            && !TryPreservedResult(loop, found, out result))
+          || !HasSearchPaths(loop, block, found, miss, bridges, result.HitRegion))
         continue;
 
       if (!TryScalarSearch(loop, start, step, comparison, result, out var candidate, out var operands)
           && !TryRecordSearch(loop, start, step, comparison, result, out candidate, out operands)
-          && !TryStringSearch(loop, start, step, comparison, result, out candidate, out operands))
+          && !TryStringSearch(loop, start, step, comparison, result, out candidate, out operands)
+          && !TryRuntimeScan(function, loop, start, step, comparison, result, out candidate, out operands))
         continue;
       if (candidate.Key is IrInstruction { Parent: { } keyBlock } && loop.Region.Contains(keyBlock))
         continue;
       var allowed = new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance) {
-        loop.Counter, loop.Test, next, comparison, branch, found.Terminator!,
+        loop.Counter, loop.Test, next, comparison, branch,
       };
       allowed.UnionWith(operands);
       foreach (var regionBlock in loop.Region)
@@ -143,8 +160,14 @@ public static class StaticSearchRecognition {
         || load.IsDeviceRead || !ReadOnly(table)
         || !TryKeys(table, loop, start, step, out var keys, out var indices)
         || !TryIndexExpression(gep.ByteOffset, loop.Counter, gep.ElementType is null ? table.ValueType.Bits / 8 : 1,
-          indices, out var indexOps)
-        || keys.Distinct().Count() != keys.Length)
+          indices, out var indexOps))
+      return false;
+    // O0073 — a repeated key can never be the first match again; keep only its earliest visit.
+    var seen = new HashSet<long>();
+    var first = keys.Select(value => seen.Add(value)).ToArray();
+    keys = keys.Where((_, i) => first[i]).ToArray();
+    indices = indices.Where((_, i) => first[i]).ToArray();
+    if (keys.Length < _MIN_STATIC_KEYS)
       return false;
     // Reverse a descending traversal into ascending key order without renumbering its hits.
     if (keys.Length >= _MIN_BINARY_KEYS && StrictlyDescending(keys)) {
@@ -267,8 +290,21 @@ public static class StaticSearchRecognition {
     return true;
   }
 
-  private static bool TryResultShape(IrFunction function, CountedLoop loop, IrBasicBlock found, out SearchResult result) {
+  private static bool TryResultShape(IrFunction function, CountedLoop loop, IrBasicBlock found,
+      IrBasicBlock hitPredecessor, HashSet<IrBasicBlock> bridges, out SearchResult result) {
     result = null!;
+    if (ReferenceEquals(found, loop.Exit)) {
+      // A direct hit edge carries no payload block: only the counter itself can be the result.
+      if (loop.Exit.Phis.ToList() is not [var directPhi]
+          || !ReferenceEquals(directPhi.IncomingFrom(hitPredecessor), loop.Counter)
+          || !directPhi.Type.SameStorage(loop.Counter.Type)
+          || directPhi.IncomingFrom(loop.Header) is not { } directFailure
+          || directFailure is IrInstruction { Parent: { } directDefinition } && loop.Region.Contains(directDefinition))
+        return false;
+      result = new(loop.Exit, directPhi.Type, directPhi, directFailure, null);
+      return true;
+    }
+
     if (found.Terminator is IrRet { HasValue: true, Value: { } returned }
         && !loop.Exit.Phis.Any() && loop.Exit.Terminator is IrRet { HasValue: true }
         && function.ReturnType.SameStorage(returned.Type)
@@ -278,14 +314,18 @@ public static class StaticSearchRecognition {
     }
 
     var phis = loop.Exit.Phis.ToList();
-    if (found.Terminator is not IrBr foundBranch || !ReferenceEquals(foundBranch.Target, loop.Exit)
+    var tail = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
+    if (found.Terminator is not IrBr foundBranch
+        || !loop.TryFollowEmpty(found, foundBranch.Target, tail, out var end, out var incoming)
+        || !ReferenceEquals(end, loop.Exit) || tail.Overlaps(bridges)
         || phis is not [var resultPhi]
-        || resultPhi.IncomingFrom(found) is not { } foundValue || !resultPhi.Type.SameStorage(foundValue.Type)
+        || resultPhi.IncomingFrom(incoming) is not { } foundValue || !resultPhi.Type.SameStorage(foundValue.Type)
         || !TryPayload(loop, found, foundValue, out var payload)
         || resultPhi.IncomingFrom(loop.Header) is not { } failure
         || failure is IrInstruction { Parent: { } failureBlock } && loop.Region.Contains(failureBlock))
       return false;
 
+    bridges.UnionWith(tail);
     result = new(loop.Exit, resultPhi.Type, resultPhi, failure, payload);
     return true;
   }
@@ -353,13 +393,20 @@ public static class StaticSearchRecognition {
   }
 
   private static bool HasSearchPaths(CountedLoop loop, IrBasicBlock comparison, IrBasicBlock found,
-      IrBasicBlock miss, HashSet<IrBasicBlock>? hitRegion) {
+      IrBasicBlock miss, HashSet<IrBasicBlock> bridges, HashSet<IrBasicBlock>? hitRegion) {
     if (loop.Header.Terminator is not IrCondBr header
         || loop.Latch.Terminator is not IrBr back || !ReferenceEquals(back.Target, loop.Header)
-        || !loop.Region.Contains(found))
-      return false;
+        || !loop.Region.Contains(found) && !ReferenceEquals(found, loop.Exit)
+        || bridges.Contains(loop.Header) || bridges.Contains(comparison) || bridges.Contains(loop.Latch)
+        || hitRegion is not null && hitRegion.Overlaps(bridges))
+      return false;                                 // a preserved hit must not re-enter its own bridge
 
-    var visited = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance) { loop.Header, found };
+    var visited = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance) { loop.Header };
+    if (loop.Region.Contains(found) && !visited.Add(found))
+      return false;
+    foreach (var bridge in bridges)
+      if (!visited.Add(bridge))
+        return false;
     if (hitRegion is not null)
       visited.UnionWith(hitRegion);
     return Follow(header.IfTrue, comparison) && Follow(miss, loop.Latch) && visited.SetEquals(loop.Region);
