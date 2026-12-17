@@ -179,6 +179,7 @@ public sealed class ProfileWeightedTailMergingTests {
       .Select(optimize => new TestCaseData(dialect, optimize)));
 
   [TestCaseSource(nameof(DialectModes))]
+  [Category("Slow")]
   public void Compile_GivenEachDialectAndOptimizerMode_WhenLinkedWithColdTails_ThenOutputMatches(Dialect dialect, bool optimize) {
     const string source = """
       10 A% = 0

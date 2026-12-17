@@ -147,6 +147,7 @@ public sealed class ScenarioLayoutTests {
   }
 
   [TestCaseSource(nameof(DialectModes))]
+  [Category("Slow")]
   public void Execute_GivenLinkedScenarioLayout_ThenPortableOutputIsUnchanged(Dialect dialect, bool optimize) {
     const string source = """
       10 A% = 0

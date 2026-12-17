@@ -116,6 +116,7 @@ public sealed class PhaseAwareLayoutTests {
   }
 
   [TestCaseSource(nameof(DialectModes))]
+  [Category("Slow")]
   public void Emit_GivenPhaseProfileInEveryDialectAndMode_ThenPortableOutputIsUnchanged(
       Dialect dialect, bool optimize) {
     var profile = new PostLinkProfile();

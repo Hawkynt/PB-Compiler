@@ -90,6 +90,7 @@ public sealed class OptimizeAllDialectsTests {
   }
 
   [TestCaseSource(nameof(_compilingDialects))]
+  [Category("Slow")]
   public void LookupTable_GivenBothOptimizerModes_ThenEveryPrintedValueAgrees(Dialect dialect) {
     const string source = """
       DIM A%(0 TO 31)

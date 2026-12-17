@@ -85,6 +85,7 @@ public sealed class SteadyStateCodeClusteringTests {
   }
 
   [TestCaseSource(nameof(_DialectModes))]
+  [Category("Slow")]
   public void LinkedProgram_GivenPhaseProfile_ThenBothModesPreserveDialectOutput(Dialect dialect, bool optimize) {
     const string source = """
       10 A% = 0

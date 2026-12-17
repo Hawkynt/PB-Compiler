@@ -33,6 +33,7 @@ public sealed class ArgumentStructureReductionObservableTests {
       && DialectFacts.IsAvailable(LanguageFeature.Procedures, dialect));
 
   [TestCaseSource(nameof(RecordDialects))]
+  [Category("Slow")]
   public void Record_GivenChangedFieldBetweenCalls_WhenOptimizedAndUnoptimized_ThenBothPrintTheSnapshot(
       Dialect dialect) {
     foreach (var optimize in new[] { false, true }) {

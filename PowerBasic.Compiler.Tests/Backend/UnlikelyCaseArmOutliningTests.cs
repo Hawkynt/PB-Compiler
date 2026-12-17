@@ -153,6 +153,7 @@ public sealed class UnlikelyCaseArmOutliningTests {
     .Where(dialect => DialectFacts.IsAvailable(LanguageFeature.SelectCase, dialect));
 
   [TestCaseSource(nameof(_SelectDialects))]
+  [Category("Slow")]
   public void Execute_GivenEarlyEndInCase_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
     const string source = """
       FOR i% = 1 TO 6

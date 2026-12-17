@@ -202,6 +202,7 @@ public sealed class HotColdFunctionSplittingTests {
   }
 
   [TestCaseSource(nameof(DialectsAndModes))]
+  [Category("Slow")]
   public void EmitExecutable_GivenProfiledUnit_ThenPortableOutputIsIdentical(Dialect dialect, bool optimize) {
     const string source = """
       10 A% = 0

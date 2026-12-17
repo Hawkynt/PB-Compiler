@@ -535,6 +535,7 @@ public sealed class PostLinkLayoutTests {
   }
 
   [TestCaseSource(nameof(DialectModes))]
+  [Category("Slow")]
   public void Run_GivenLinkedPhaseProfileInEveryDialect_ThenObservableOutputIsUnchanged(Dialect dialect, bool optimize) {
     // Same portable integer program as the backend dialect differential gate.
     const string source = """

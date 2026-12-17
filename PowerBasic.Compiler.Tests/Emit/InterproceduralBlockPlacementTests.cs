@@ -149,6 +149,7 @@ public sealed class InterproceduralBlockPlacementTests {
   }
 
   [TestCaseSource(nameof(DialectModes))]
+  [Category("Slow")]
   public void Run_GivenAnyDialectAndOptimizerMode_ThenProfiledLinkMatchesBaseline(Dialect dialect, bool optimize) {
     var hasProcedures = DialectFacts.IsAvailable(LanguageFeature.Procedures, dialect);
     var source = hasProcedures

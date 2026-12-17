@@ -15,6 +15,7 @@ public sealed class BackendLayoutAwareOutliningTests {
   }
 
   [TestCaseSource(nameof(Dialects))]
+  [Category("Slow")]
   public void Compile_GivenNoTargetGeometry_ThenTheEstablishedArtifactIsUnchanged(Dialect dialect, bool optimize) {
     const string source = "10 PRINT \"ok\"\n20 END\n";
     var baseline = Create(source, dialect, optimize);

@@ -112,6 +112,7 @@ public sealed class TypeBasedAliasAnalysisTests {
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenMixedArrayTypes_ThenOptimizerModesAgree(Dialect dialect) {
     const string source = """
       10 DIM A%(3), B!(3)

@@ -176,6 +176,7 @@ public sealed class FactProvenIdentityTests {
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Execute_GivenPortableIdentities_WhenOptimized_ThenOutputMatchesFaithfulExecution(Dialect dialect) {
     const string source = """
       10 FOR I% = 1 TO 5

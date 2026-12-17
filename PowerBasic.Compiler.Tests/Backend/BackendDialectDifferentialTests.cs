@@ -299,6 +299,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenShortAndLongLoops_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
     const string source = """
       10 A% = 0
@@ -1752,6 +1753,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenGuardedVariableLoopLimit_ThenBothOptimizationModesAgree(Dialect dialect) {
     const string source = """
       10 DIM A%(3)
@@ -1783,6 +1785,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenPathDependentValues_ThenBothOptimizationModesPrintTheSameBranches(Dialect dialect) {
     const string source = """
       10 FOR I% = 1 TO 2
@@ -1815,6 +1818,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenFactProvenRemainders_ThenBothModesPrintTheSameBytes(Dialect dialect) {
     const string source = """
       10 FOR I% = 1 TO 3
@@ -1845,6 +1849,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenRangeInvariantComparisons_ThenBothModesMatchTheExpectedOutput(Dialect dialect) {
     const string source = """
       10 FOR N% = 0 TO 7
@@ -1877,6 +1882,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenComputedGoto_ThenBothOptimizationModesProduceIdenticalOutput(Dialect dialect) {
     const string source = """
       10 FOR I% = 1 TO 6
@@ -1910,6 +1916,7 @@ public sealed class BackendDialectDifferentialTests {
   }
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenReciprocalSquareRoots_ThenBothOptimizerModesPrintTheSameValues(Dialect dialect) {
     const string source = """
       10 A! = 1

@@ -92,6 +92,7 @@ public sealed class O0246MoveEliminationTests {
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenEveryDialect_ThenBothModesPrintIdenticalBytes(Dialect dialect) {
     const string source = """
       10 A% = 0

@@ -103,6 +103,7 @@ public sealed class TemporalFunctionClusteringTests {
   }
 
   [TestCaseSource(nameof(AllDialects))]
+  [Category("Slow")]
   public void Run_GivenProfiledLink_ThenBothOptimizationModesPreserveOutput(Dialect dialect) {
     const string source = "10 A% = 21\n20 PRINT A% * 2\n30 END\n";
     var profile = new PostLinkProfile();

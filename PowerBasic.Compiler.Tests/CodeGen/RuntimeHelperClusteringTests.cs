@@ -69,6 +69,7 @@ public sealed class RuntimeHelperClusteringTests {
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Run_GivenStringAndArrayHelpers_ThenBothModesProduceIdenticalOutput(Dialect dialect) {
     const string source = """
       10 DIM A%(3)

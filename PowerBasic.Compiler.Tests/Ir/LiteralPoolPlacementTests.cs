@@ -99,6 +99,7 @@ public sealed class LiteralPoolPlacementTests {
   }
 
   [TestCaseSource(nameof(_dialects))]
+  [Category("Slow")]
   public void Emit_GivenAnyDialect_ThenBothOptimizerModesPrintIdenticalBytes(Dialect dialect) {
     var expected = "COLD HOT marker diagnostic\r\n" + string.Concat(Enumerable.Repeat("HOT marker\r\n", 20))
       + "diagnostic\r\n";
