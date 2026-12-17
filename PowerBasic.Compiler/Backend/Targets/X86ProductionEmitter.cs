@@ -20,7 +20,7 @@ public static class X86ProductionEmitter {
       bool allowFrameElision = false,
       IReadOnlyList<Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
-      Action<MBlock, Label, Label>? observeBlock = null) {
+      Action<MBlock, Label, Label>? observeBlock = null, Label? procedureEntry = null) {
     ArgumentNullException.ThrowIfNull(assembler);
     ArgumentNullException.ThrowIfNull(function);
     MachineEmitter.EmitFunction(
@@ -36,6 +36,7 @@ public static class X86ProductionEmitter {
       allowFrameElision,
       registerSpills,
       emitInlineAsm,
-      observeBlock);
+      observeBlock,
+      procedureEntry);
   }
 }

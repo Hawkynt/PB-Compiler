@@ -1308,7 +1308,8 @@ public sealed partial class CodeGenerator {
     X86ProductionEmitter.EmitFunction(asm, machine, paramOffsets, calleeCleanupBytes, this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
       emitInlineAsm: this.EmitRoutedInlineAsm,
-      observeBlock: this.SampleObserver(this._backendModule?.FindFunction(IrLowering.IrNameOf(proc))));
+      observeBlock: this.SampleObserver(this._backendModule?.FindFunction(IrLowering.IrNameOf(proc))),
+      procedureEntry: this.ProcLabelOf(proc));
     this._backendEmittedNames.Add(proc.Name);
     this.EmitBackendSemanticMerges();
     this.EmitBackendGeneratedFunctions();

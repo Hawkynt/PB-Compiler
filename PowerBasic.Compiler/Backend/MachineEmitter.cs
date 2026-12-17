@@ -154,7 +154,7 @@ public sealed class MachineEmitter {
       Func<string, Mem?>? resolveData = null, Action<Assembler>? onReturn = null, bool alignLoops = false,
       bool allowFrameElision = false, IReadOnlyList<Asm.Reg>? registerSpills = null,
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
-      Action<MBlock, Label, Label>? observeBlock = null) {
+      Action<MBlock, Label, Label>? observeBlock = null, Label? procedureEntry = null) {
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // The ABI's push order is also the inverse of its negative home offsets: [BP-2] is the first
@@ -171,6 +171,19 @@ public sealed class MachineEmitter {
     var emitter = new MachineEmitter(asm, function, allocation, resolveCallee, resolveData, paramOffsets,
       registerSpillBytes: spills.Count * 2) { _emitInlineAsm = emitInlineAsm };
     var loopHeaders = alignLoops ? FindLoopHeaders(function) : null;
+    // Opaque inline assembly may encode unrecorded position-dependent transfers.
+    if (function.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.InlineAsm))
+      asm.CacheLineBoundary = 0;
+    var targets = asm.CacheLineBoundary == 0 ? null : function.Blocks
+      .SelectMany(block => block.SuccessorsWithAsmJumps()).ToHashSet(StringComparer.Ordinal);
+    if (asm.CacheLineBoundary == 0)
+      procedureEntry = null;
+    void TrackPrologue() {
+      if (procedureEntry is null || asm.Position == procedureEntry.Position)
+        return;
+      asm.TrackCacheLineEntry(procedureEntry, asm.DefineLabel());
+      procedureEntry = null;
+    }
     var elideFrame = CanElideFrame(function, emitter._frameBytes, allowFrameElision && spills.Count == 0);
     bool FromStack((int VirtualId, int ArgumentIndex, int ByteDelta) load)
       => !direct || load.ArgumentIndex >= registerParameters;
@@ -182,11 +195,23 @@ public sealed class MachineEmitter {
     // pushed by the caller, which is why no ABI table describes it. CX does not survive the frame
     // zero-fill below, so it is parked in DX first; BX and DX both do. The direct emitter's prologue
     // performs exactly this pair, in this order, for the same reason.
-    if (function.ClosureEnvSlots is not null)
+    if (function.ClosureEnvSlots is not null) {
       asm.Mov(Asm.Reg.DX, Asm.Reg.CX);
+      TrackPrologue();
+    }
 
-    if (!elideFrame || loadArgumentsThroughFrame) {
+    var frame = emitter._frameBytes;
+    var zeroRange = !elideFrame && frame > 0 ? ZeroStartRange(function, emitter._slotDisp, frame) : null;
+    // ENTER does not set the SUB flags. Only combine the entry when the existing zero fill
+    // independently overwrites them before the body, and no register parameters must be pushed
+    // between establishing BP and reserving local storage.
+    var compactEntry = asm.PreferLeaveInstruction && spills.Count == 0
+      && frame is > 0 and <= ushort.MaxValue && zeroRange is not null;
+    if (compactEntry)
+      asm.AllocateWordFrame((ushort)frame);
+    else if (!elideFrame || loadArgumentsThroughFrame) {
       asm.Push(Asm.Reg.BP);
+      TrackPrologue();
       asm.Mov(Asm.Reg.BP, Asm.Reg.SP);
     }
 
@@ -198,9 +223,9 @@ public sealed class MachineEmitter {
       asm.Push(spill);
 
     if (!elideFrame) {
-      var frame = emitter._frameBytes;                 // word-aligned space for allocas / spills
       if (frame > 0) {
-        asm.Sub(Asm.Reg.SP, (Imm)frame);
+        if (!compactEntry)
+          asm.Sub(Asm.Reg.SP, (Imm)frame);
         // PB gives every local a zero start, and the frame is where the locals live. Skipping it where
         // a local CAN be read first is not a size optimization, it is a miscompile: a SUB with
         // DIM a%(0 TO 49) that writes one element and sums all fifty read forty-nine words of whatever
@@ -213,7 +238,8 @@ public sealed class MachineEmitter {
         //
         // It has to happen before the arguments are loaded, because it clobbers AX, CX, DI and ES - at
         // this point no allocated register holds anything yet.
-        if (ZeroStartRange(function, emitter._slotDisp, frame) is var (low, words)) {
+        if (zeroRange is { } range) {
+          var (low, words) = range;
           asm.Push(Asm.Reg.DS);
           asm.Pop(Asm.Reg.ES);
           if (low == -(frame + spills.Count * 2))
@@ -266,12 +292,14 @@ public sealed class MachineEmitter {
     if (loadArgumentsThroughFrame)
       asm.Pop(Asm.Reg.BP);                           // parameter staging is done; the body owns no frame state
 
+    TrackPrologue();
     foreach (var block in function.Blocks) {
       if (loopHeaders?.Contains(block.Label) == true)
         asm.AlignCode(16);
-      var start = emitter._labels[block.Label];
-      asm.MarkLabel(start);
-      foreach (var instr in block.Instructions)
+      var entry = emitter._labels[block.Label];
+      asm.MarkLabel(entry);
+      var trackEntry = targets?.Contains(block.Label) == true || procedureEntry is not null;
+      foreach (var instr in block.Instructions) {
         if (instr.Opcode == MOpcode.Ret)
           if (instr.Operands is [MOperand.LabelRef target, MOperand.Immediate bytes])
             emitter.EmitTailTransfer(target.Name, paramBytes, checked((int)bytes.Value));
@@ -283,10 +311,16 @@ public sealed class MachineEmitter {
             emitter.EmitEpilogue(paramBytes);        // result already in AX; tear the frame down and RET n
         else
           emitter.EmitInstruction(instr);
+        if (trackEntry && asm.Position > entry.Position) {
+          asm.TrackCacheLineEntry(entry, asm.DefineLabel());
+          trackEntry = false;
+          procedureEntry = null;
+        }
+      }
       if (observeBlock is not null) {
         var end = asm.DefineLabel();
         asm.MarkLabel(end);
-        observeBlock(block, start, end);
+        observeBlock(block, entry, end);
       }
     }
   }
@@ -404,8 +438,7 @@ public sealed class MachineEmitter {
   }
 
   private void EmitEpilogue(int paramBytes) {
-    this._asm.Mov(Asm.Reg.SP, Asm.Reg.BP);
-    this._asm.Pop(Asm.Reg.BP);
+    this._asm.RestoreWordFrame();
     this.EmitReturn(paramBytes);
   }
 

@@ -212,7 +212,7 @@ public sealed partial class CodeGenerator {
 
     var linker = new Linker();
     if (this.PostLinkProfile is { } profile)
-      linker.UsePostLinkProfile(profile);
+      linker.UsePostLinkProfile(profile, this.Optimize ? this.Cost.BranchTargetAlignment : 1);
     foreach (var unit in units)
       linker.AddUnit(unit);
     foreach (var library in libraries)

@@ -226,7 +226,8 @@ public sealed partial class CodeGenerator {
         generated.StackLayout.ParameterOffsets, cleanupBytes, this.CalleeLabel, this.DataCellOf,
         alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: generated.ElideFrame,
         registerSpills: [.. generated.StackLayout.Spills], emitInlineAsm: this.EmitRoutedInlineAsm,
-        observeBlock: this.SampleObserver(generated.Ir));
+        observeBlock: this.SampleObserver(generated.Ir),
+        procedureEntry: this.GeneratedCalleeLabel(generated.Ir.Name));
       this._backendEmittedNames.Add(generated.Ir.Name);
     }
   }

@@ -9,6 +9,17 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class O0339MemoryRoutineSpecializationTests {
 
+  [TestCase(CostObjective.Speed, 32, 1)]
+  [TestCase(CostObjective.Speed, 33, 0)]
+  [TestCase(CostObjective.Size, 16, 1)]
+  [TestCase(CostObjective.Size, 17, 0)]
+  public void GivenP6ConstantCopy_WhenPriced_ThenRespectsScalarWorkBudget(
+      CostObjective objective, int bytes, int expected) {
+    var fn = MemcpyFunction(bytes);
+    Assert.That(MemoryRoutineSpecialization.Run(fn, new TargetCost(CpuTier.P6, objective)),
+      Is.EqualTo(expected));
+  }
+
   [Test]
   public void Schedule_GivenFourByteMemcpyOn386_ThenUsesOneNativeDwordTransfer() {
     var cost = new TargetCost(CpuTier.I80386, CostObjective.Balanced);

@@ -21,6 +21,7 @@ public sealed class Linker {
   private readonly List<PblFile> _libraries = [];
   private readonly List<Omf.OmfLibrary> _omfLibraries = [];
   private PostLinkProfile? _postLinkProfile;
+  private int _branchTargetAlignment = 1;
   private bool _crtSupportPulled;
 
   public void AddUnit(PbuFile unit) => this._mandatoryUnits.Add(unit);
@@ -33,8 +34,16 @@ public sealed class Linker {
   /// Supplies stable block/edge counts from a previous linked image. Once the participating unit set
   /// is known, O0276 plans and applies fragment layout before final bases/fixups are assigned.
   /// </summary>
-  public void UsePostLinkProfile(PostLinkProfile profile)
-    => this._postLinkProfile = profile ?? throw new ArgumentNullException(nameof(profile));
+  public void UsePostLinkProfile(PostLinkProfile profile) => this.UsePostLinkProfile(profile, 1);
+
+  /// <summary>Also enables jump-only target alignment at the supplied target fetch granularity.</summary>
+  public void UsePostLinkProfile(PostLinkProfile profile, int branchTargetAlignment) {
+    ArgumentNullException.ThrowIfNull(profile);
+    if (branchTargetAlignment is not (1 or 16))
+      throw new ArgumentOutOfRangeException(nameof(branchTargetAlignment));
+    this._postLinkProfile = profile;
+    this._branchTargetAlignment = branchTargetAlignment;
+  }
 
   /// <summary>
   /// Links <paramref name="main"/> (a unit-shaped image whose exports are the
@@ -121,6 +130,8 @@ public sealed class Linker {
         var layouts = PostLinkLayoutPlanner.Plan(unit, profile);
         rewritten.Add(layouts.Count == 0 ? unit : PostLinkLayoutRewriter.Rewrite(unit, layouts));
       }
+      if (this._branchTargetAlignment > 1)
+        rewritten = this.AlignBranchTargets(rewritten, profile);
       participating = rewritten;
       bySensitive.Clear();
       byInsensitive.Clear();
@@ -214,6 +225,22 @@ public sealed class Linker {
       .OrderBy(fragment => fragment.Offset)
       .ToArray();
     return new(code, data, bssSize, segmentSites, resolved) { Fragments = fragments };
+  }
+
+  private List<PbuFile> AlignBranchTargets(List<PbuFile> units, PostLinkProfile profile) {
+    var aligned = new List<PbuFile>(units.Count);
+    var codeSize = 0u;
+    var dataSize = 0u;
+    foreach (var unit in units) {
+      codeSize = (codeSize + 1) & ~1u;
+      var candidate = PostLinkLayoutRewriter.AlignBranchTargets(unit, profile, codeSize, this._branchTargetAlignment);
+      aligned.Add(candidate);
+      codeSize += (uint)candidate.Code.Length;
+      dataSize = ((dataSize + 1) & ~1u) + (uint)candidate.Data.Length;
+    }
+
+    // Alignment is optional; do not turn an otherwise valid near image into an oversized one.
+    return ((codeSize + 1) & ~1u) + (ulong)dataSize > 0x10000 ? units : aligned;
   }
 
   private static ushort Read16(byte[] image, int site) => (ushort)(image[site] | (image[site + 1] << 8));

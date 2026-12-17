@@ -108,6 +108,7 @@ under `--optimize` at every objective; only the runtime unroll of
 ## Limits
 
 - More than 16 iterations, or an unrolled result above 192 instructions,
-  keeps the loop.
+  declines full unrolling. Under native SPEED, eligible unit-stride loops may instead
+  be partially unrolled by [O0129](O0129-unroll-factor-cost-model.md).
 - Variable-trip loops are not fully unrolled; that is
   [O0063](O0063-duff-unrolling.md).

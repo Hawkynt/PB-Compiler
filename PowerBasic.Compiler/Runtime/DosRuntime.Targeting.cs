@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.CodeGen;
 
 namespace PowerBasic.Compiler.Runtime;
 
@@ -23,6 +24,22 @@ public sealed partial class DosRuntime {
   /// yet must not rewrite a copy the user did not ask to have rewritten.
   /// </summary>
   public bool EnableTargetOptimizations { get; set; }
+
+  /// <summary>O0244: the target encoding cost model, or null when optimization is disabled.</summary>
+  internal TargetCost? MicroOpSelectionCost { get; set; }
+
+  /// <summary>Counted branch whose arithmetic flags are dead on both successors.
+  /// Keep literal LOOP emission separate: unlike DEC, LOOP preserves all flags.</summary>
+  private void EmitCountedBranchDeadFlags(Assembler asm, Label target) {
+    // Same policy as Assembler.LoopWithDeadFlags (O0092): only a SPEED objective may expand LOOP.
+    if (this.MicroOpSelectionCost is not { Objective: CostObjective.Speed } cost || cost.PreferLoopInstruction) {
+      asm.Loop(target);
+      return;
+    }
+
+    asm.Dec(Reg.CX);
+    asm.Jnz(target);
+  }
 
   /// <summary>Permit the conditional 32/80-byte planar PAINT prefetch, independently of other optimizations.</summary>
   public bool EnableAdaptivePaintPrefetch { get; set; } = true;

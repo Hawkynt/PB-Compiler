@@ -42,7 +42,11 @@ public enum CostObjective {
 /// <c>Optimize</c>-gated. Cycle figures are representative period numbers for the named core (Intel timing
 /// tables): exactness is not the point, the ordering of the trade-offs across tiers is.
 /// </remarks>
-public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
+public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
+  // Fog's P6 tables: MOV r,m = one micro-op; MOV m,r = two.
+  private const int _P6_SCALAR_COPY_WORK = 3;
+  private const int _P6_INLINE_COPY_BUDGET = 24;
+
   /// <summary>Maximum simple instructions decoded or paired per cycle on the represented core.</summary>
   public int DecodeWidth => this.Tier switch {
     CpuTier.Pentium => 2,
@@ -102,7 +106,8 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
         CpuTier.I80286 => 4,
         CpuTier.I80386 => 4,
         CpuTier.I80486 => 6,
-        _ => 8,
+        CpuTier.Pentium => 8,
+        _ => _P6_INLINE_COPY_BUDGET / _P6_SCALAR_COPY_WORK,
       };
       return this.Objective == CostObjective.Size ? Math.Min(byTier, 4) : byTier;
     }
@@ -264,6 +269,34 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   private static bool IsX87ArithmeticType(IrType type)
     => type is { Kind: IrTypeKind.Float, Format: IrFloatFormat.Ieee, Bits: 32 or 64 or 80 };
 
+  /// <summary>
+  /// Explicit microarchitecture tuning for rename-stage elimination of plain GPR copies (O0246).
+  /// The ISA floor alone never establishes this capability, including the original P6.
+  /// </summary>
+  public bool HasRegisterMoveElimination { get; init; }
+
+  /// <summary>
+  /// Whether a distinct, same-width GPR MOV can avoid execution on this tuned target.
+  /// Of the widths used by the x86-16 allocator, only dword copies qualify (Intel 248966-050,
+  /// section 3.5.1.12). Elimination is opportunistic; the instruction still consumes front-end bytes.
+  /// </summary>
+  public bool CanEliminateRegisterMove(int bits) => this.HasRegisterMoveElimination && bits == 32;
+
+  /// <summary>
+  /// Relative allocation cost of a surviving plain GPR copy in 16-bit code: encoded bytes plus
+  /// an objective-dependent execution premium. The weights are heuristic, not cycle counts.
+  /// </summary>
+  internal int RegisterMoveCost(int bits) {
+    var bytes = bits == 32 ? 3 : 2;
+    if (this.CanEliminateRegisterMove(bits))
+      return bytes;
+    return bytes + (this.Objective switch {
+      CostObjective.Speed => 2,
+      CostObjective.Balanced => 1,
+      _ => 0,
+    });
+  }
+
   /// <summary>True when writing an 8-bit sub-register (packing two BYTE locals into <c>AL</c>/<c>AH</c>,
   /// O0058) is a net win: on the byte-starved early parts it saves real bytes and a full-width move, but on a
   /// P6 the partial-register write introduces a false dependency / merge stall that costs more than it saves.</summary>
@@ -278,6 +311,18 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
   /// block placement / C2): a speed objective on a core with a cache line to align to. The early parts fetch
   /// too little ahead to benefit, and a size objective never pays bytes for it.</summary>
   public bool AlignHotLoops => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.I80486;
+
+  /// <summary>O0127: only pipeline-capable SPEED targets benefit from overlapping scalar loads.</summary>
+  public bool InterleaveLoopLoads => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.I80486;
+
+  /// <summary>Whether a two-stage software pipeline is worth extra live values and code.</summary>
+  public bool PreferSoftwarePipelining => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.Pentium;
+
+  /// <summary>O0378: physical instruction-cache line size when speed can trade bytes for fetches.</summary>
+  public int CacheLineEntryBytes => !this.AlignHotLoops ? 0 : this.Tier == CpuTier.I80486 ? 16 : 32;
+
+  /// <summary>Fetch granularity for profiled jump-only targets (O0398); one disables padding.</summary>
+  public int BranchTargetAlignment => this.AlignHotLoops ? 16 : 1;
 
   /// <summary>
   /// Compare only legal, equivalent forms. Fetch-bound targets and SIZE price bytes first;
@@ -329,6 +374,29 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
     || (this.Objective == CostObjective.Speed && !this.PreferEncoding(
       new(3, 2, 2), new(2, 1, 5, ComplexInstructions: 1, SerialCycles: 2)));
 
+  /// <summary>O0244 cost of XLAT plus zeroing AH versus zeroing AH, copying AX to a dead DI,
+  /// and loading AL from DS:BX+DI. The expansion includes an address-generation stall on the
+  /// in-order cores; on P6 the costs tie and the compact lookup wins.</summary>
+  private (int Compact, int Expanded) XlatWork => this.Tier switch {
+    <= CpuTier.I80386 => (1, 2),
+    CpuTier.I80486 or CpuTier.Pentium => (5, 4),
+    _ => (3, 3),
+  };
+
+  /// <summary>Whether to keep XLAT when its result must be zero-extended and DI is dead.</summary>
+  public bool PreferXlatInstruction => this.PreferCompactEncoding(this.XlatWork);
+
+  /// <summary>LEAVE is one byte instead of three, but does not reduce execution work on later cores.
+  /// Only SIZE chooses it; the model conservatively treats the unmodelled 186 as the 8086 tier.</summary>
+  public bool PreferLeaveInstruction => this.Tier >= CpuTier.I80286 && this.Objective == CostObjective.Size;
+
+  /// <summary>Choose PUSHA/POPA for a balanced save region when the caller has certified that the
+  /// additional stack slots are unobservable. SPEED retains the explicit live-register set.</summary>
+  public bool PreferAllRegisterSave => this.Tier >= CpuTier.I80286 && this.Objective == CostObjective.Size;
+
+  private bool PreferCompactEncoding((int Compact, int Expanded) work)
+    => this.Objective != CostObjective.Speed || work.Compact <= work.Expanded;
+
   /// <summary>
   /// The central profitability question for O0094/O0108/O0248: should a short data-dependent branch whose
   /// arms are <paramref name="armInstrBytes"/> bytes of straight-line, side-effect-free code be replaced by
@@ -377,6 +445,38 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel {
       while (byTier > 1 && tripCount % byTier != 0)
         --byTier; // prefer a factor that divides the trip count so no remainder tail is needed
     return byTier < 1 ? 1 : byTier;
+  }
+
+  /// <summary>
+  /// O0129 scalar partial-unroll policy. Only powers of two are legal for the fixed-width remainder
+  /// mask. The live-value budget approximates the pressure of overlapping copies; expensive serial
+  /// operations reduce the payoff of removing loop control. These are conservative estimates, not
+  /// measured register allocation or cycle counts.
+  /// </summary>
+  public int PartialUnrollFactor(long tripCount, int bodyInstrBytes, int liveValues, int latencyCycles) {
+    if (this.Objective != CostObjective.Speed || tripCount < 0 || liveValues < 0 || latencyCycles < 0
+        || tripCount is > 0 and < 4 || latencyCycles > 128)
+      return 1; // loop-control savings cannot justify copying an opaque call or very costly operation
+
+    var factor = this.UnrollFactor(0, bodyInstrBytes);
+    var pressureBudget = this.Tier switch {
+      <= CpuTier.I80286 => 16,
+      <= CpuTier.I80486 => 32,
+      _ => 48,
+    };
+    while (factor > 1 && ((long)factor * liveValues > pressureBudget
+                         || tripCount > 0 && factor > tripCount
+                         || factor > 2 && latencyCycles > 32
+                         || factor > 4 && latencyCycles > 8))
+      factor /= 2;
+
+    // Prefer a whole number of groups if a useful divisor exists; otherwise the prologue handles
+    // the remainder. Odd trip counts need not lose partial unrolling altogether.
+    if (tripCount > 0)
+      for (var divisor = factor; divisor > 1; divisor /= 2)
+        if (tripCount % divisor == 0)
+          return divisor;
+    return factor;
   }
 
   /// <summary>The cost model implied by a <c>$CPU</c> floor and an <c>$OPTIMIZE</c> objective. The four

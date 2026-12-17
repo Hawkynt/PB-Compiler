@@ -209,7 +209,11 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // optimizer is dialect-agnostic; SPEED merely defaults on for pb36) - resolved above, before the
     // back end could be asked anything.
     var standalone = this.Optimize && !this._allowExternalCalls && !this._isUnit;
+    // DOS supplies only paragraph alignment, including when a COM starts at offset 100h.
+    asm.CacheLineBoundary = standalone ? Math.Min(16, this.Cost.CacheLineEntryBytes) : 0;
     asm.EnableSchedule = standalone && this.OptimizeSpeed;
+    if (asm.EnableSchedule)
+      asm.ScheduleCost = this.Cost;
     asm.EncodingCost = standalone && (this.OptimizeSpeed || this.OptimizeSize) ? this.Cost : null;
     asm.EnablePeephole = standalone && !asm.EnableSchedule;
     // jump threading composes with either pass: a pure fixup rewrite over the final stream,
@@ -247,6 +251,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // Keeping the second out of the target is what lets $FLOAT NPX still reach native x87 with the
     // optimizer off, while a copy stays the copy the user wrote.
     this._rt.EnableTargetOptimizations = this.Optimize;
+    this._rt.MicroOpSelectionCost = this.Optimize ? this.Cost : null;
+    asm.PreferLeaveInstruction = this._rt.MicroOpSelectionCost?.PreferLeaveInstruction == true;
     this._rt.EnableAdaptivePaintPrefetch = this.EnableAdaptivePaintPrefetch;
     // The immediate-count shift and rotate (C0/C1 ib) is 80186, and the runtime is where it leaked:
     // an array index scaled by SHL BX,2 is a C1 in an image whose declared target is an 8086. This

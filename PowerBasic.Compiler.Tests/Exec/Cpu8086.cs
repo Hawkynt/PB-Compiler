@@ -732,6 +732,21 @@ public sealed partial class Cpu8086 {
       case 0x1E: this.Push(this._ds); return;
       case 0x1F: this._ds = this.Pop(); return;
 
+      case 0x60: {                                    // PUSHA: the saved SP is the original value
+        var sp = this._r[_SP];
+        for (var reg = 0; reg < 8; ++reg)
+          this.Push(reg == _SP ? sp : this._r[reg]);
+        return;
+      }
+      case 0x61: {                                    // POPA: discard the saved SP
+        for (var reg = 7; reg >= 0; --reg) {
+          if (reg == _SP)
+            this._r[_SP] += 2;
+          else
+            this._r[reg] = this.Pop();
+        }
+        return;
+      }
       case 0x68: this.Push(this.FetchWord()); return;   // 186, but the emitter uses it
       case 0x69 or 0x6B: {                              // IMUL r16, r/m16, imm (186)
         var (mode, reg, address) = this.ModRm();
@@ -839,6 +854,16 @@ public sealed partial class Cpu8086 {
       case 0xC3: this._ip = this.Pop(); return;
       case 0xC6: { var (m, _, a) = this.ModRm(); this.SetRm8(m, a, this.Fetch()); return; }
       case 0xC7: { var (m, _, a) = this.ModRm(); this.SetRm16(m, a, this.FetchWord()); return; }
+      case 0xC8: {                                    // ENTER n,0
+        var bytes = this.FetchWord();
+        if (this.Fetch() != 0)
+          throw new Cpu8086Exception("Only ENTER nesting level zero is supported");
+        this.Push(this._r[_BP]);
+        this._r[_BP] = this._r[_SP];
+        this._r[_SP] = (ushort)(this._r[_SP] - bytes);
+        return;
+      }
+      case 0xC9: { this._r[_SP] = this._r[_BP]; this._r[_BP] = this.Pop(); return; }
       case 0xCB: { this._ip = this.Pop(); this._cs = this.Pop(); return; }
       case 0xCD: this.Interrupt(this.Fetch()); return;
       case 0xCF: {
