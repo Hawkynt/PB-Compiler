@@ -4,5 +4,8 @@
 # Turbo Basic 1.0 and 1.1 are not listed: their IDE-driven oracles build no EXE
 # from this program (three attempts each, CI run 49983600593) and leave no
 # compiler log to say which construct they refuse.
+# QuickBASIC 1.0 and 2.0 have no line-numbered copy either: on the INTEGER half
+# genuine BASCOM 1.0's RESULT.TXT and ours differ by 36 "word" lines,
+# and QB 2.0's BC leaves an empty log and no object (CI run 50007257007).
 modes: off speed
 batteries: pb21 pb30
