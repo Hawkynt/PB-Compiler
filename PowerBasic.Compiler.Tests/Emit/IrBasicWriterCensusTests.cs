@@ -30,7 +30,11 @@ public sealed class IrBasicWriterCensusTests {
     var dir = Path.Combine(_repoRoot, "tests");
     Assume.That(Directory.Exists(dir), "no tests/*.BAS corpus present");
 
+    // the census names upper-case .BAS programs only: Windows matches "*.BAS" case-insensitively,
+    // so without the ordinal check a lower-case oracle such as tests/oracles/trace-formation.bas
+    // would join the census there and nowhere else
     foreach (var file in Directory.EnumerateFiles(dir, "*.BAS", SearchOption.AllDirectories)
+               .Where(f => Path.GetExtension(f).Equals(".BAS", StringComparison.Ordinal))
                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) {
       var name = Path.GetFileName(file);
       IrModule? module;
@@ -95,7 +99,11 @@ public sealed class IrBasicWriterCensusTests {
     // every dialect, each program lowered in the one it was WRITTEN in - a GW-BASIC or QuickBASIC
     // program goes in and pb35 comes out, which is the point of rendering from the IR rather than
     // from the tree the front end happened to parse
+    // the census names upper-case .BAS programs only: Windows matches "*.BAS" case-insensitively,
+    // so without the ordinal check a lower-case oracle such as tests/oracles/trace-formation.bas
+    // would join the census there and nowhere else
     foreach (var file in Directory.EnumerateFiles(dir, "*.BAS", SearchOption.AllDirectories)
+               .Where(f => Path.GetExtension(f).Equals(".BAS", StringComparison.Ordinal))
                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) {
       var name = Path.GetFileName(file);
       var folder = Path.GetFileName(Path.GetDirectoryName(file)) ?? "";
