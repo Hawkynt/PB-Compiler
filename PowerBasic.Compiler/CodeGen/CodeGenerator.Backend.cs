@@ -732,6 +732,7 @@ public sealed partial class CodeGenerator {
   /// <summary>O0287's DS staging block, minted on demand together with the byte count it asked for.</summary>
   private Asm.Label? _irPrintBuf;
   private int _irPrintBufBytes;
+  private readonly Dictionary<string, (Asm.Label Label, int Bytes)> _irEventCells = new(StringComparer.Ordinal);
 
   /// <summary>
   /// Emits the IR's DATA pool and read cursor, when a routed function asked for them. The cursor is
@@ -748,6 +749,11 @@ public sealed partial class CodeGenerator {
       asm.MarkLabel(label);
       asm.Dw(0);
       asm.Dw(0);
+    }
+    foreach (var (_, cell) in this._irEventCells.OrderBy(e => e.Key, StringComparer.Ordinal)) {
+      asm.Align(2);
+      asm.MarkLabel(cell.Label);
+      asm.Db(new byte[cell.Bytes]);
     }
     if (this._irDataCursor is { } cursor) {
       asm.Align(2);
@@ -1174,6 +1180,18 @@ public sealed partial class CodeGenerator {
         this._irDynCells[name] = label;
       }
       return Asm.Mem.Word(label);
+    }
+    // The module dispatcher and interrupted procedures share zero-initialized registration state.
+    if (this._backendModule?.FindGlobal(name) is { } eventCell
+        && InstructionSelector.IsEventStateGlobal(eventCell)) {
+      if (!materialize)
+        return _ProbeCell;
+      if (!this._irEventCells.TryGetValue(name, out var cell)) {
+        cell = (this._asm.DefineLabel("ir_" + name[1..].Replace('.', '_')),
+          checked(eventCell.Count * (eventCell.ValueType.Bits / 8)));
+        this._irEventCells[name] = cell;
+      }
+      return Asm.Mem.Word(cell.Label);
     }
     // O0287's DS staging block. It is the routed path's own storage and carries no value between
     // the copy that fills it and the print that reads it, so one module-wide cell serves every

@@ -2802,21 +2802,27 @@ public sealed class Binder {
         scope.PendingLabelRefs.Add((rs.Target, rs.Position));
         break;
 
-      // The event system is recorded but inert - there is no dispatch, so a handler is bound, its
-      // label is resolved, and it is then never called. That is the quietest failure in the compiler:
-      // ON TIMER(1) GOSUB Tick compiles without a word and simply never fires. Refusing it would be
-      // wrong (the genuine compiler takes it), so it is warned about instead.
+      // TIMER, predefined KEY, COM, UEVENT, PEN and STRIG have dispatch.
       case OnEventStmt ev:
         if (ev.Index != null)
           this.BindExpression(ev.Index, scope);
-        scope.PendingLabelRefs.Add((ev.Target, ev.Position));
-        this.Warn(ev.Position, $"ON {ev.EventKind} is accepted but has no effect: this runtime has no event dispatch");
+        if (this.EffectiveDialect.Family() == DialectFamily.Microsoft) {
+          if (ev.Target != "0" && !this._model.Labels[""].Contains(ev.Target))
+            this.Error(ev.Position, $"undefined label {ev.Target}");
+        } else
+          scope.PendingLabelRefs.Add((ev.Target, ev.Position));
+        if (!(ev.EventKind is ("TIMER" or "KEY" or "COM" or "STRIG") && ev.Index is not null
+            || ev.EventKind is ("UEVENT" or "PEN") && ev.Index is null))
+          this.Warn(ev.Position, $"ON {ev.EventKind} is accepted but has no effect: this runtime has no event dispatch");
         break;
 
       case EventControlStmt ec:
         if (ec.Index != null)
           this.BindExpression(ec.Index, scope);
-        this.Warn(ec.Position, $"{ec.EventKind} {ec.Mode} is accepted but has no effect: this runtime has no event dispatch");
+        if (!(ec.EventKind is ("TIMER" or "UEVENT" or "PEN") && ec.Index is null
+            || ec.EventKind is ("KEY" or "COM" or "STRIG") && ec.Index is not null)
+            || ec.Mode is not ("ON" or "OFF" or "STOP"))
+          this.Warn(ec.Position, $"{ec.EventKind} {ec.Mode} is accepted but has no effect: this runtime has no event dispatch");
         break;
 
       case IncrDecrStmt id: {

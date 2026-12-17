@@ -158,6 +158,8 @@ public sealed class IrFunction : IrGlobalValue {
   /// <see cref="Passes.IrPassManager"/> skips such a function outright rather than each pass carrying
   /// its own guard - one place to be right instead of a dozen. It is the same trade the direct
   /// emitter makes, where <c>_trackResume</c> disables the optimizations wholesale.
+  /// Legacy event-trapping bodies also use this conservative barrier until the optimizer's
+  /// handling of their dynamically selected GOSUB return destinations is proven.
   /// </summary>
   public bool HasErrorHandler { get; set; }
 

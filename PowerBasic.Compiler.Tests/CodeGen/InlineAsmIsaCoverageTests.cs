@@ -23,16 +23,18 @@ public sealed class InlineAsmIsaCoverageTests {
 
   private static readonly string[] _policies = ["AUTO", "NATIVE", "EMULATE", "ERROR"];
 
-  [Test]
-  public void AdvertisedExtendedIntegerInstructions_GivenTargetPolicyMatrix_ThenEveryInstructionHasAnExplicitResolution() {
+  // Report each CPU target separately: the full Cartesian product is too long for one
+  // smoke hang-detection interval. Every instruction/policy combination is still checked.
+  [TestCaseSource(nameof(_targets))]
+  public void AdvertisedExtendedIntegerInstructions_GivenTargetPolicyMatrix_ThenEveryInstructionHasAnExplicitResolution(
+      string targetName) {
     var advertised = DiscoverAdvertisedInstructions();
     Assert.That(advertised, Is.Not.Empty, "extended integer/SIMD encoder discovery returned no instructions");
 
     var failures = new List<string>();
     foreach (var instruction in advertised)
-      foreach (var targetName in _targets)
-        foreach (var policy in _policies)
-          AssertResolution(instruction, targetName, policy, failures);
+      foreach (var policy in _policies)
+        AssertResolution(instruction, targetName, policy, failures);
 
     Assert.That(failures, Is.Empty, string.Join(Environment.NewLine, failures));
   }

@@ -7,7 +7,7 @@ namespace PowerBasic.Compiler.Tests.Semantics;
 /// The statements this runtime accepts and then does nothing with.
 ///
 /// PALETTE, WIDTH, VIEW, WINDOW, KEY and PLAY all parse, bind and emit no code, and the whole
-/// event system - ON KEY/TIMER/COM/PEN/STRIG/PLAY and the KEY ON|OFF|STOP that arms it - is bound,
+/// remaining event system - ON PEN/STRIG/PLAY and the control statements that arm it - is bound,
 /// has its handler label resolved, and is then never dispatched.
 ///
 /// Refusing any of them is not an option: the genuine compiler takes every one, and the sibling
@@ -73,14 +73,41 @@ public sealed class CommandsWithNoEffectTests {
       "the list of commands with no effect and the spellings that exercise it have drifted apart");
   }
 
-  [TestCase("ON TIMER(1) GOSUB Tick", "ON TIMER")]
-  [TestCase("ON KEY(1) GOSUB Tick", "ON KEY")]
-  [TestCase("ON PEN GOSUB Tick", "ON PEN")]
+  [TestCase("ON PLAY(1) GOSUB Tick", "ON PLAY")]
   public void Events_GivenAHandler_WhenBound_ThenItIsWarnedAboutRatherThanSilentlyNeverCalled(string statement, string expected) {
     // The quietest failure in the compiler: the handler binds, its label resolves, and it never runs
     var (errors, warnings) = Bind($"{statement}\nGOTO Done\nTick:\nRETURN\nDone:");
     Assert.That(errors, Is.Empty);
     Assert.That(warnings, Has.Some.Contains($"{expected} is accepted but has no effect"));
+  }
+
+  [Test]
+  public void Events_GivenTimerRegistrationAndControl_WhenBound_ThenNoInertWarningIsIssued() {
+    var (errors, warnings) = Bind("ON TIMER(1) GOSUB Tick\nTIMER ON\nTIMER STOP\nTIMER OFF\nGOTO Done\nTick:\nRETURN\nDone:");
+    Assert.That(errors, Is.Empty);
+    Assert.That(warnings, Has.None.Contains("has no effect"));
+  }
+
+  [Test]
+  public void Events_GivenIndexedKeyRegistrationAndControl_WhenBound_ThenNoInertWarningIsIssued() {
+    var (errors, warnings) = Bind("ON KEY(1) GOSUB Tick\nKEY(1) ON\nKEY(1) STOP\nKEY(1) OFF\nGOTO Done\nTick:\nRETURN\nDone:");
+    Assert.That(errors, Is.Empty);
+    Assert.That(warnings, Has.None.Contains("has no effect"));
+  }
+
+  [Test]
+  public void Events_GivenComRegistrationAndControl_WhenBound_ThenNoInertWarningIsIssued() {
+    var (errors, warnings) = Bind("ON COM(1) GOSUB Tick\nCOM(1) ON\nCOM(1) STOP\nCOM(1) OFF\nGOTO Done\nTick:\nRETURN\nDone:");
+    Assert.That(errors, Is.Empty);
+    Assert.That(warnings, Has.None.Contains("has no effect"));
+  }
+
+  [TestCase("ON PEN GOSUB Tick\nPEN ON\nPEN STOP\nPEN OFF")]
+  [TestCase("ON STRIG(0) GOSUB Tick\nSTRIG(0) ON\nSTRIG(0) STOP\nSTRIG(0) OFF")]
+  public void Events_GivenHardwareTrap_WhenBound_ThenNoInertWarningIsIssued(string source) {
+    var (errors, warnings) = Bind(source + "\nGOTO Done\nTick:\nRETURN\nDone:");
+    Assert.That(errors, Is.Empty);
+    Assert.That(warnings, Has.None.Contains("has no effect"));
   }
 
   [TestCase("KEY OFF", "KEY OFF")]

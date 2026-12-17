@@ -195,9 +195,29 @@ public sealed partial class IrLowering {
     PrepareRecordLayouts(model, module, escapes);
     var main = new IrFunction("main", IrType.Void);
     module.AddFunction(main);
+    IrFunction? moduleEventDispatcher = null;
+    // Microsoft event declarations always name module labels, even inside a procedure.
+    var moduleRegistrations = CollectEventRegistrations(hir.EntryPoint.Body);
+    var microsoftRegistrations = model.EffectiveDialect.Family() == DialectFamily.Microsoft
+      ? moduleRegistrations.Concat(hirProcedures.SelectMany(f => CollectEventRegistrations(f.Body))).ToArray()
+      : null;
+    // A module handler needs a callable entry when another BASIC procedure is executing.
+    // The two entries share module storage, not their temporary frame or GOSUB return stack.
+    if (hirProcedures.Any(f => f.Procedure is { IsExternal: false })
+        && (microsoftRegistrations ?? moduleRegistrations).Any(IsSupportedEventRegistration)) {
+      escapes.UnionWith(model.ModuleVariables.Values);
+      moduleEventDispatcher = module.AddFunction(new IrFunction(".event.dispatch", IrType.Void,
+        [new IrArgument(IrType.I16, 0, "poll.only")]) { NoInline = true });
+      var entry = new IrBuilder(main.CreateBlock("entry"));
+      entry.Call(IrType.Void, moduleEventDispatcher, IrBuilder.ConstInt(IrType.I16, 0));
+      entry.Ret();
+    }
     try {
-      new IrLowering(model, procMap, module, shared, escapes, unreachableDeferred)
-        .LowerBodyInto(main, hir.EntryPoint.Body, null);
+      new IrLowering(model, procMap, module, shared, escapes, unreachableDeferred) {
+        _moduleEventDispatcher = moduleEventDispatcher,
+        _isModuleEventDispatcher = moduleEventDispatcher is not null,
+        _moduleEventRegistrations = microsoftRegistrations,
+      }.LowerBodyInto(moduleEventDispatcher ?? main, hir.EntryPoint.Body, null);
     } catch (IrLoweringException e) {
       declinedBecause = e.Message;
       return null;
@@ -210,7 +230,10 @@ public sealed partial class IrLowering {
       if (proc.IsExternal)
         continue;                                      // no body to lower, and that is the point
       try {
-        new IrLowering(model, procMap, module, shared, escapes).LowerProcedure(hirFunction, irfn);
+        new IrLowering(model, procMap, module, shared, escapes) {
+          _moduleEventDispatcher = moduleEventDispatcher,
+          _moduleEventRegistrations = microsoftRegistrations,
+        }.LowerProcedure(hirFunction, irfn);
       } catch (IrLoweringException e) {
         irfn.ClearBody();                              // leave it a declaration; callers can still call it
         // ...and SAY SO. A cleared body leaves no trace in Functions' defined half, so a census over
@@ -485,8 +508,10 @@ public sealed partial class IrLowering {
     foreach (var label in CollectHirLabels(body))
       this._labels[label] = this._fn.CreateBlock("lbl." + label);
 
-    if (ContainsHirGosub(body))
+    if (ContainsHirGosub(body)
+        || (this._isMain && this._moduleEventRegistrations?.Any(IsSupportedEventRegistration) == true))
       this.SetupGosub();
+    this.SetupEventTraps(body);
 
     // whether statements must publish their boundaries has to be known BEFORE the first one is
     // lowered: RESUME NEXT can name a statement that ran long before the handler was armed
@@ -497,9 +522,12 @@ public sealed partial class IrLowering {
     // into the COMMON cells before the first statement runs. The direct emitter writes this at the
     // head of its module body too, but only on the path where it owns that body - so a routed main
     // that did not carry it would start every chained-to pass with the values it was handed missing.
+    if (this._isModuleEventDispatcher)
+      this.EmitModuleEventEntry();
     this.LowerChainCommonLoad();
 
     this.LowerHirStatements(body);
+    this.FinishEventPolling();
 
     if (this._gosubSwitch is not null)              // wire each GOSUB's continuation into the shared dispatch
       foreach (var (id, cont) in this._gosubConts)
@@ -512,8 +540,14 @@ public sealed partial class IrLowering {
   private void LowerHirStatements(IReadOnlyList<HirStatement> statements) {
     foreach (var statement in statements) {
       var source = statement.BoundSource;
+      if (source is MetaStmt { Command: "EVENT" } eventDirective) {
+        this.LowerMeta(eventDirective);
+        continue;
+      }
       if (this.Terminated && source is not LabelStmt)
         continue;
+      if (source is not (LabelStmt or DataStmt or MetaStmt))
+        this.PollEventTraps();
       if (this._resumeTracking && source is not (LabelStmt or DataStmt or MetaStmt)) {
         this.LowerHirStatementWithResumeBoundary(statement);
         continue;
@@ -542,6 +576,7 @@ public sealed partial class IrLowering {
     var saved = this._b.Block!;
     this._b.Position(this._gosubDispatch);
     var sp = this._b.Load(IrType.I32, this._gosubSp!);
+    this.ReleaseEventTrap(sp);
     var top = this._b.Sub(sp, new IrConstantInt(IrType.I32, 1));
     this._b.Store(top, this._gosubSp!);                               // pop
     var id = this._b.Load(IrType.I32, this._b.Gep(this._gosubStack!, top, IrType.I32));
@@ -653,11 +688,7 @@ public sealed partial class IrLowering {
         // all three push a return id onto the same stack - the dispatched form no less than the two
         // that name their destination, since what it dispatches to is a GOSUB
         case GosubStmt or GosubPtrStmt or OnGotoStmt { IsGosub: true }: return true;
-        // ...and so does ON TIMER(n) GOSUB, which is a GOSUB nothing in the program performs. This
-        // runtime has no event dispatch, so the handler is unreachable and its RETURN never runs -
-        // but it is still a RETURN in the body, and refusing to build the stack for it is what
-        // declined the whole module with "RETURN without a matching GOSUB". The direct emitter
-        // compiles the same handler to the same never-taken return.
+        // Event handlers return through the ordinary GOSUB stack.
         case OnEventStmt: return true;
         case IfStmt i when ContainsGosub(i.Then) || i.ElseIfs.Any(e => ContainsGosub(e.Body)) || (i.Else is { } el && ContainsGosub(el)):
           return true;
@@ -1683,8 +1714,14 @@ public sealed partial class IrLowering {
 
   private void LowerStatements(IReadOnlyList<Statement> statements) {
     foreach (var statement in statements) {
+      if (statement is MetaStmt { Command: "EVENT" } eventDirective) {
+        this.LowerMeta(eventDirective);
+        continue;
+      }
       if (this.Terminated && statement is not LabelStmt)
         continue;                                      // code unreachable until the next label
+      if (statement is not (LabelStmt or DataStmt or MetaStmt))
+        this.PollEventTraps();
       if (this._resumeTracking && statement is not (LabelStmt or DataStmt or MetaStmt))
         this.LowerStatementWithResumeBoundary(statement);
       else
@@ -2193,10 +2230,43 @@ public sealed partial class IrLowering {
         this._b.Call(IrType.Void, this.RuntimeFn("rt_poke_str", IrType.Void, IrType.I16, IrType.Ptr),
           this.IntegerValue(pokeStrAddress), this.LowerStringExpr(pokeStrValue));
         break;
-      // TIMER/KEY/COM/PEN/STRIG ON|OFF|STOP and their ON <event> GOSUB handlers. This runtime has no
-      // event dispatch at all, so the direct emitter reaches a bare `break` for both - and the BINDER
-      // has already warned that they do nothing, which is where that belongs. A program hooking the
-      // timer does it the way TIMER.SUB does, with an interrupt vector and inline assembly.
+      case OnEventStmt { EventKind: "TIMER" } timer:
+        this.RegisterTimer(timer);
+        break;
+      case EventControlStmt { EventKind: "TIMER" } timerControl:
+        this.ControlTimer(timerControl);
+        break;
+      case OnEventStmt { EventKind: "KEY", Index: not null } key:
+        this.RegisterIndexedTrap(this._keyTraps, key);
+        break;
+      case EventControlStmt { EventKind: "KEY", Index: not null } keyControl:
+        this.ControlIndexedTrap(this._keyTraps ?? this.ModuleIndexedControl("key", this.PredefinedKeyTrapCount), keyControl, allowAll: true);
+        break;
+      case OnEventStmt { EventKind: "COM", Index: not null } com:
+        this.RegisterIndexedTrap(this._comTraps, com);
+        break;
+      case EventControlStmt { EventKind: "COM", Index: not null } comControl:
+        this.ControlIndexedTrap(this._comTraps ?? this.ModuleIndexedControl("com", 2), comControl, allowAll: false);
+        break;
+      case OnEventStmt { EventKind: "UEVENT", Index: null } user:
+        this.RegisterUserTrap(user);
+        break;
+      case EventControlStmt { EventKind: "UEVENT", Index: null } userControl:
+        this.ControlUserTrap(userControl);
+        break;
+      case OnEventStmt { EventKind: "PEN", Index: null } pen:
+        this.RegisterIndexedTrap(this._penTraps, pen);
+        break;
+      case EventControlStmt { EventKind: "PEN", Index: null } penControl:
+        this.ControlIndexedTrap(this._penTraps ?? this.ModuleIndexedControl("pen", 1, implicitIndex: true), penControl, allowAll: false);
+        break;
+      case OnEventStmt { EventKind: "STRIG", Index: not null } strig:
+        this.RegisterIndexedTrap(this._strigTraps, strig);
+        break;
+      case EventControlStmt { EventKind: "STRIG", Index: not null } strigControl:
+        this.ControlIndexedTrap(this._strigTraps ?? this.ModuleIndexedControl("strig", 4), strigControl, allowAll: false);
+        break;
+      // Other event sources still have no acquisition implementation; the binder warns.
       case OnEventStmt or EventControlStmt:
         break;
       // Text foreground/background are a single attribute transaction.
@@ -4070,10 +4140,12 @@ public sealed partial class IrLowering {
     if (this._gosubSp is null)
       throw new IrLoweringException("RETURN without a matching GOSUB");
     if (r.Target is { } label) {                       // RETURN <label>: pop the id, jump to the explicit label
-      var sp = this._b.Load(IrType.I32, this._gosubSp);
-      this._b.Store(this._b.Sub(sp, new IrConstantInt(IrType.I32, 1)), this._gosubSp);
       if (!this._labels.TryGetValue(label, out var target))
         throw new IrLoweringException($"RETURN to unknown label {label}");
+      var sp = this._b.Load(IrType.I32, this._gosubSp);
+      this.CheckCrossProcedureEventReturn(sp, target);
+      this.ReleaseEventTrap(sp);
+      this._b.Store(this._b.Sub(sp, new IrConstantInt(IrType.I32, 1)), this._gosubSp);
       this._b.Br(target);
       return;
     }
@@ -4248,7 +4320,7 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private void LowerEnd(Expression? exitCode) {
-    if (this._isMain && exitCode is null) {
+    if (this._isMain && !this._isModuleEventDispatcher && exitCode is null) {
       this.ReturnFromFunction();
       return;
     }
@@ -5187,12 +5259,14 @@ public sealed partial class IrLowering {
     this._b.Store(this.Coerce(this.LowerExpr(f.From), this._model.TypeOf(f.From), symbol.Type), slot);
     this._b.Store(this.Coerce(this.LowerExpr(f.To), this._model.TypeOf(f.To), symbol.Type), limitSlot);
 
-    // a non-constant step has an unknown direction, so keep it as a loop-invariant SSA value
+    // A non-constant step is captured once, even if a trap changes its source.
     IrValue? stepValue = null;
+    IrValue? stepSlot = null;
     if (constStep is null) {
       if (!signed)
         throw new IrLoweringException("FOR with a runtime STEP over an unsigned counter");
       stepValue = this.Coerce(this.LowerExpr(f.Step!), this._model.TypeOf(f.Step!), symbol.Type);
+      stepSlot = this.CaptureAcrossEventPoll(stepValue, symbol.Name + ".step");
     }
 
     var header = this.NewBlock("for.head");
@@ -5203,6 +5277,7 @@ public sealed partial class IrLowering {
     this._b.Br(header);
 
     this._b.Position(header);
+    this.PollEventTraps();
     var i = this._b.Load(ty, slot);
     var limit = this._b.Load(ty, limitSlot);
     IrValue cond;
@@ -5212,7 +5287,7 @@ public sealed partial class IrLowering {
       cond = this._b.Cmp(pred, i, limit);
     } else {
       // continue = step >= 0 ? i <= limit : i >= limit  (the sign test is loop-invariant; LICM hoists it)
-      var ascending = this._b.Cmp(IrCmpPred.Sge, stepValue!, new IrConstantInt(ty, 0));
+      var ascending = this._b.Cmp(IrCmpPred.Sge, this.ReloadAcrossEventPoll(stepValue!, stepSlot), new IrConstantInt(ty, 0));
       var inAsc = this._b.And(ascending, this._b.Cmp(IrCmpPred.Sle, i, limit));
       var notAsc = this._b.Xor(ascending, new IrConstantInt(IrType.I1, 1));
       var inDesc = this._b.And(notAsc, this._b.Cmp(IrCmpPred.Sge, i, limit));
@@ -5229,7 +5304,8 @@ public sealed partial class IrLowering {
 
     this._b.Position(inc);
     var iv = this._b.Load(ty, slot);
-    var increment = constStep is { } c2 ? (IrValue)new IrConstantInt(ty, c2) : stepValue!;
+    var increment = constStep is { } c2 ? (IrValue)new IrConstantInt(ty, c2)
+      : this.ReloadAcrossEventPoll(stepValue!, stepSlot);
     // $ERROR NUMERIC ON traps the counter's own wrap (QUIRK 2.28/2.29: a BYTE counter FOR b? = 1 TO
     // 255 wraps past 255 and loops forever without it). It is the ONLY thing NUMERIC raises, so the
     // check goes here and nowhere else - the direct emitter puts its JNO/JNC on this same increment
@@ -5273,6 +5349,7 @@ public sealed partial class IrLowering {
     // run time. In particular, an unsuffixed 0.3 is a SINGLE literal before it widens to a DOUBLE
     // counter; constructing a raw f64 constant from ConstantFolder's host double loses that boundary.
     var stepValue = this.LowerFloatForStep(f, symbol);
+    var stepSlot = this.CaptureAcrossEventPoll(stepValue, symbol.Name + ".step");
 
     var header = this.NewBlock("for.head");
     header.IsSourceEmptyLoopHeader = f.IsSourceEmpty;
@@ -5282,13 +5359,15 @@ public sealed partial class IrLowering {
     this._b.Br(header);
 
     this._b.Position(header);
+    this.PollEventTraps();
     var i = LoadValue(slot);
     var limit = LoadValue(limitSlot);
     IrValue cond;
     if (constStep is { } cs and not 0) {
       cond = this._b.Cmp(cs > 0 ? IrCmpPred.Fole : IrCmpPred.Foge, i, limit);
     } else {
-      var ascending = this._b.Cmp(IrCmpPred.Foge, stepValue!, new IrConstantFloat(arithmeticType, 0));
+      var ascending = this._b.Cmp(IrCmpPred.Foge, this.ReloadAcrossEventPoll(stepValue, stepSlot),
+        new IrConstantFloat(arithmeticType, 0));
       var inAsc = this._b.And(ascending, this._b.Cmp(IrCmpPred.Fole, i, limit));
       var notAsc = this._b.Xor(ascending, new IrConstantInt(IrType.I1, 1));
       var inDesc = this._b.And(notAsc, this._b.Cmp(IrCmpPred.Foge, i, limit));
@@ -5305,7 +5384,8 @@ public sealed partial class IrLowering {
 
     this._b.Position(inc);
     var iv = LoadValue(slot);
-    this._b.Store(this.Coerce(this._b.Binary(IrBinaryOp.FAdd, iv, stepValue), arithmeticPb, symbol.Type), slot);
+    var increment = this.ReloadAcrossEventPoll(stepValue, stepSlot);
+    this._b.Store(this.Coerce(this._b.Binary(IrBinaryOp.FAdd, iv, increment), arithmeticPb, symbol.Type), slot);
     this._b.Br(header);
 
     this._b.Position(exit);
@@ -5323,6 +5403,7 @@ public sealed partial class IrLowering {
     this._b.Br(header);
 
     this._b.Position(header);
+    this.PollEventTraps();
     if (d.PreTest != LoopTestKind.None) {
       var c = this.LowerCondition(d.PreCondition!);
       if (d.PreTest == LoopTestKind.While)
@@ -5437,6 +5518,14 @@ public sealed partial class IrLowering {
   }
 
   private void LowerCallStatement(HirDirectCall call) {
+    // A documented runtime SUB may be DECLAREd in BASIC as well as named by inline ASM.
+    // Do not intercept a user definition, an aliased import or a different signature.
+    if (call.Target is { IsExternal: true, IsFunction: false, Alias: null, Parameters.Count: 0 }
+        && call.Target.Name.Equals("SetUevent", StringComparison.OrdinalIgnoreCase)
+        && call.Arguments.Count == 0) {
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_event_uevent_signal", IrType.Void));
+      return;
+    }
     if (this._procMap is null || !this._procMap.TryGetValue(call.Target, out var callee))
       throw new IrLoweringException($"call to {call.Target.Name} outside the modelled subset");
     var result = this.EmitCall(callee, call);
@@ -5452,6 +5541,7 @@ public sealed partial class IrLowering {
     if (subjectPb is not (ScalarType or StringType))
       throw new IrLoweringException("SELECT CASE on a non-scalar subject");
     var subject = subjectPb is StringType ? this.LowerStringExpr(s.Subject) : this.LowerExpr(s.Subject);
+    var subjectSlot = this.CaptureAcrossEventPoll(subject, "select.subject");
 
     var endsel = this.NewBlock("sel.end");
     HirCaseArm? elseArm = null;
@@ -5472,7 +5562,7 @@ public sealed partial class IrLowering {
       var next = this.NewBlock("sel.next");
       IrValue? cond = null;
       foreach (var selector in arm.Selectors) {
-        var test = this.SelectorTest(subject, subjectPb, selector);
+        var test = this.SelectorTest(this.ReloadAcrossEventPoll(subject, subjectSlot), subjectPb, selector);
         cond = cond is null ? test : this._b.Or(cond, test);
       }
       this._b.CondBr(cond!, body, next);
@@ -5493,7 +5583,8 @@ public sealed partial class IrLowering {
     // nothing consumed is the subject's own - released here, where every path through the block
     // arrives. EXIT SELECT targets this block too, so the release is on that path as well.
     if (subjectPb is StringType)
-      this._b.Call(IrType.Void, this.RuntimeFn("rt_str_free", IrType.Void, IrType.Ptr), subject);
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_str_free", IrType.Void, IrType.Ptr),
+        this.ReloadAcrossEventPoll(subject, subjectSlot));
   }
 
   private IrValue SelectorTest(IrValue subject, PbType subjectPb, CaseSelector selector) {
@@ -7538,6 +7629,12 @@ public sealed partial class IrLowering {
     var arm = meta.Arguments.Count > 0 ? meta.Arguments[0].Text : "";
     var on = meta.Arguments.Count >= 2 && meta.Arguments[^1].Text.Equals("ON", StringComparison.OrdinalIgnoreCase);
     switch (meta.Command.ToUpperInvariant()) {
+      case "EVENT" when arm.Equals("OFF", StringComparison.OrdinalIgnoreCase):
+        this._eventPolling = false;
+        return;
+      case "EVENT" when arm.Equals("ON", StringComparison.OrdinalIgnoreCase):
+        this._eventPolling = true;
+        return;
       case "OPTIMIZE":   // optimizer policy - the IR path runs its own pipeline
       case "CPU":        // the instruction-set floor of the DOS emitter; an IR back end picks its own
       // $COMPILE UNIT / EXE says what KIND of artefact to produce. It is output policy, not runtime

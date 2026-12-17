@@ -98,8 +98,13 @@ interpreter (M13, M14).
 - **S2** `PRINT USING` full format-mask semantics.
 - **S3** PBC.EXE-compatible command-line switches (`-FN..`, `-G386`, `-O..`,
   `-CE`, `-E..`, `-L..`) plus modern long options.
-- **S4** Event trapping (`ON KEY`, `ON TIMER`, `ON COM`, … with
-  `KEY ON/OFF/STOP` family).
+- **S4** Event trapping ([specification](docs/EVENT-TRAPPING.md)): body-local
+  `ON TIMER`, predefined DOS `ON KEY` (including F11/F12 in QB45/QBasic/PDS),
+  BIOS receive-ready `ON COM`, and near-call
+  `ON UEVENT`, BIOS `ON PEN` and `ON STRIG` dispatch; `$EVENT ON/OFF` controls polling within a body.
+  Module-level handlers can run at procedure boundaries, including DOS nonlocal RETURN to labels.
+  Microsoft-family procedures register module-level handlers; their registration persists after return.
+  Non-DOS unwinding, Borland-family procedure-owned registration lifetimes, custom keys, buffered serial I/O and PLAY remain open.
 - **S5** Chaining & overlays: `CHAIN`, `RUN`, `SHELL`, `ENVIRON`.
 
 ### Could

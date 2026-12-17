@@ -400,6 +400,8 @@ public sealed partial class Parser {
 
     if (this.Current.Kind == TokenKind.Identifier && _eventKinds.Contains(this.Current.Text)
         && (this.Peek().Kind == TokenKind.LParen || this.IsKeyword(1, "GOSUB"))) {
+      if (this.IsKeyword(0, "UEVENT"))
+        this.Require(LanguageFeature.UserEventTrapping);
       var kind = this.Advance().Text.ToUpperInvariant();
       Expression? index = null;
       if (this.Match(TokenKind.LParen)) {
@@ -531,6 +533,8 @@ public sealed partial class Parser {
 
   /// <summary>KEY(n) ON / TIMER OFF / ... event arming, otherwise the generic command form (KEY n, s$ / PLAY s$).</summary>
   private Statement ParseEventOrCommand(string keyword) {
+    if (keyword == "UEVENT")
+      this.Require(LanguageFeature.UserEventTrapping);
     var pos = this.Current.Position;
 
     if (this.Peek().Kind == TokenKind.LParen) {

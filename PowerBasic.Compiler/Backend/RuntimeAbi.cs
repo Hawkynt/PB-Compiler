@@ -885,6 +885,15 @@ internal static class RuntimeAbi {
 
     // "Timer: -> ST0 = BIOS tick count / 18.2065 (seconds since midnight)"
     ["rt_timer"] = new("rt_timer", [], _callerSaved, Answer: ResultKind.St0),
+    ["rt_event_key_peek"] = new("rt_event_key_peek", [], _callerSaved, Result: Reg.AX),
+    ["rt_event_key_take"] = new("rt_event_key_take", [], _callerSaved),
+    ["rt_event_key_peek_enhanced"] = new("rt_event_key_peek_enhanced", [], _callerSaved, Result: Reg.AX),
+    ["rt_event_key_take_enhanced"] = new("rt_event_key_take_enhanced", [], _callerSaved),
+    ["rt_event_com_ready"] = new("rt_event_com_ready", [new(ArgKind.Word, Reg.AX)], _callerSaved, Result: Reg.AX),
+    ["rt_event_uevent_signal"] = new("rt_event_uevent_signal", [], _callerSaved),
+    ["rt_event_uevent_take"] = new("rt_event_uevent_take", [], _callerSaved, Result: Reg.AX),
+    ["rt_event_pen_ready"] = new("rt_event_pen_ready", [], _callerSaved, Result: Reg.AX),
+    ["rt_event_strig_mask"] = new("rt_event_strig_mask", [], _callerSaved, Result: Reg.AX),
 
     // "Randomize: reseeds rt_rndseed from the BIOS tick counter" - the ARGUMENTLESS form only; a
     // seed the program supplies is a plain store into the same cell and needs no routine. Both paths

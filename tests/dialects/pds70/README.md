@@ -9,8 +9,8 @@ passes; an empty box means nobody has checked yet, which is not the same as fail
 
 | | Dimension | Measured | Notes |
 |---|---|---|---|
-| [x] | Statement syntax and parameter combinations | 206 / 206 | all 206 accepted |
-| [x] | Lowers through the production IR/x86-16 route | 206 / 206 | all 206 accepted forms reach verified Low IR and x86-16 machine lowering |
+| [x] | Statement syntax and parameter combinations | 209 / 209 | all 209 accepted |
+| [x] | Lowers through the production IR/x86-16 route | 209 / 209 | all 209 accepted forms reach verified Low IR and x86-16 machine lowering |
 | [-] | Syntax errors in unreachable branches are ignored, and warned about | - | no conditional compilation in this family; $STATIC/$DYNAMIC are storage directives, not branches |
 | [-] | Syntax errors on reachable flow fail | - | the dead-branch dimension's reason: no conditional compilation in this family; $STATIC/$DYNAMIC are storage directives, not branches |
 | [x] | Syntax belonging to another dialect is rejected | 98 / 98 | all 98 cleanly refused |

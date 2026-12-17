@@ -84,6 +84,15 @@ public sealed partial class DosRuntime {
     asm.MarkLabel("rt_efar_tgt");
     asm.Dw(0);
 
+    // Independent event return context; a module trap can unwind across a procedure
+    // without replacing the source program's EXIT FAR target.
+    asm.MarkLabel("rt_event_unwind_sp");
+    asm.Dw(0);
+    asm.MarkLabel("rt_event_unwind_bp");
+    asm.Dw(0);
+    asm.MarkLabel("rt_event_unwind_tgt");
+    asm.Dw(0);
+
     // DIR$ state: private DTA and the ASCIIZ search spec
     asm.MarkLabel("rt_dta");
     asm.Db(new byte[44]);

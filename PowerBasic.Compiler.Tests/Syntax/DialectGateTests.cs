@@ -52,6 +52,28 @@ public sealed class DialectGateTests {
 
   #endregion
 
+  [TestCase(Dialect.Basica)]
+  [TestCase(Dialect.Gw)]
+  [TestCase(Dialect.Qb10)]
+  [TestCase(Dialect.Qb20)]
+  [TestCase(Dialect.Qb30)]
+  [TestCase(Dialect.Qbasic)]
+  public void Gate_GivenMicrosoftDialectWithoutUserEvents_ThenBothEventFormsAreRejected(Dialect dialect) {
+    foreach (var source in new[] { "ON UEVENT GOSUB 20\nRETURN", "UEVENT ON", "UEVENT OFF", "UEVENT STOP" })
+      Assert.That(() => Compile(source, dialect),
+        Throws.TypeOf<ParserException>().With.Message.Contains("UEVENT"), source);
+  }
+
+  [TestCase(Dialect.Qb40)]
+  [TestCase(Dialect.Qb45)]
+  [TestCase(Dialect.Pds70)]
+  [TestCase(Dialect.Pds71)]
+  [TestCase(Dialect.Pb35)]
+  public void Gate_GivenDialectWithUserEvents_ThenRegistrationAndControlsBind(Dialect dialect) {
+    const string source = "ON UEVENT GOSUB Handler\nUEVENT ON\nUEVENT STOP\nUEVENT OFF\nEND\nHandler:\nRETURN";
+    Assert.That(Compile(source, dialect), Is.Empty);
+  }
+
   #region PB 3.0 gates
 
   [TestCase("! mov ax, 1", "3.0")]
